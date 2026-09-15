@@ -364,7 +364,8 @@ export function tileImprovementAdds(tile: Tile, civ: CivState): string[] {
 }
 
 export interface YieldTogglePreview {
-  action: 'work' | 'unwork' | 'none';
+  /** work = free citizen / specialist reclaim; swap = at cap, drops poorest worked tile. */
+  action: 'work' | 'unwork' | 'swap' | 'none';
   tileYield: TileBaseYield;
   before: CityYield;
   after: CityYield;
@@ -427,8 +428,16 @@ export function previewYieldIfToggle(
     };
   }
   const after = calcCityYield(clone, map, civ, capitalDist, allCities);
+  let action: YieldTogglePreview['action'];
+  if (wasWorked) {
+    action = 'unwork';
+  } else if (result.message === 'Reassigned citizen from poorest tile.') {
+    action = 'swap';
+  } else {
+    action = 'work';
+  }
   return {
-    action: wasWorked ? 'unwork' : 'work',
+    action,
     tileYield,
     before,
     after,

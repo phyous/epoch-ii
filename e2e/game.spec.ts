@@ -2988,14 +2988,47 @@ test.describe('Epoch II', () => {
     if (await idle.count()) {
       const idleTitle = await idle.getAttribute('title');
       expect(idleTitle || '').toMatch(/F\d+ S\d+ T\d+/);
-      expect(idleTitle || '').toMatch(/If work:/);
+      expect(idleTitle || '').toMatch(/If (work|swap)/);
     }
 
     const center = page.locator('.mini-cell.is-city').first();
     await expect(center).toBeVisible();
     const centerTitle = await center.getAttribute('title');
     expect(centerTitle || '').toMatch(/always worked/i);
-    expect(centerTitle || '').not.toMatch(/If (work|unwork):/);
+    expect(centerTitle || '').not.toMatch(/If (work|unwork|swap)/);
+
+    // At citizen cap, idle hover must describe swap (not bare If work: 0/0/0)
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            size: number;
+            worked: { dx: number; dy: number }[];
+            specialists: { entertainer: number; taxman: number; scientist: number };
+          }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          screen: string;
+        };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.size = Math.max(1, city.worked.length);
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+    });
+    const idleAtCap = page.locator('.mini-cell.idle.clickable').first();
+    await expect(idleAtCap).toBeVisible();
+    const swapTitle = await idleAtCap.getAttribute('title');
+    expect(swapTitle || '').toMatch(/If swap \(drops poorest\)/);
+    expect(swapTitle || '').toMatch(/Adds F\d+ S\d+ T\d+/);
+    expect(swapTitle || '').toMatch(/City Food/);
+    expect(swapTitle || '').not.toMatch(/If work: Food 0 · Shields 0 · Trade 0/);
   });
 
   test('FEAT-GOTO: multi-turn path advances after endTurn', async ({ page }) => {

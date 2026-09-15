@@ -1696,6 +1696,24 @@ export class App {
           if (preview.action === 'work') {
             deltaHtml = fmtDeltaLine('If work', preview.delta.food, preview.delta.shields, preview.delta.trade, true);
             titleBits += ` · If work: Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
+          } else if (preview.action === 'swap') {
+            // At citizen cap: toggle swaps poorest tile — city Δ may be ~0; show tile Adds + net.
+            const ty = preview.tileYield;
+            const addsYield = `Adds Food ${ty.food} · Shields ${ty.shields} · Trade ${ty.trade}`;
+            const netPos =
+              preview.delta.food + preview.delta.shields + preview.delta.trade >= 0;
+            deltaHtml =
+              `<div class="tip-delta tip-delta-pos">If swap (drops poorest): ${addsYield}</div>` +
+              fmtDeltaLine(
+                'City net',
+                preview.delta.food,
+                preview.delta.shields,
+                preview.delta.trade,
+                netPos
+              );
+            titleBits +=
+              ` · If swap (drops poorest): Adds F${ty.food} S${ty.shields} T${ty.trade}` +
+              ` · City Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
           } else if (preview.action === 'unwork') {
             deltaHtml = fmtDeltaLine('If unwork', preview.delta.food, preview.delta.shields, preview.delta.trade, false);
             titleBits += ` · If unwork: Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
