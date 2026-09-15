@@ -1,7 +1,7 @@
 import type { Game } from './game';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
 import { getGovernment } from './government';
-import { calcCityYield, isInDisorder } from './economy';
+import { calcCityYield, isInDisorder, civBuildingMaintenance } from './economy';
 import { countGlobalPollution } from './pollution';
 import { relationLabel } from './diplomacy';
 import { availableTechs } from './tech';
@@ -41,7 +41,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       unhappyCities
         ? `${unhappyCities} cities in disorder — raise luxuries or build temples.`
         : 'People are content.',
-      `Treasury: ${civ.gold} gold.`,
+      `Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid)}/turn.`,
       `Pollution tiles: ${countGlobalPollution(game.map)}.`,
     ],
   };
@@ -50,6 +50,16 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     ? TECHS.find((t) => t.id === civ.researching)
     : null;
   const avail = availableTechs(civ);
+  // BALANCE-EARLY: only recommend Library when Writing is known / Library buildable
+  let libraryTip: string;
+  if (cities.some((c) => c.buildings.includes('library'))) {
+    libraryTip = 'Libraries boosting research.';
+  } else if (civ.techs.includes('writing')) {
+    libraryTip = 'Consider Libraries for beakers.';
+  } else {
+    // Pre-Writing: growth/science-rate only — never say Library/Libraries
+    libraryTip = 'Raise science rate or grow cities.';
+  }
   const science: AdvisorReport = {
     id: 'science',
     title: 'Science Advisor',
@@ -60,9 +70,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         .slice(0, 5)
         .map((t) => t.name)
         .join(', ') || '—'}`,
-      cities.some((c) => c.buildings.includes('library'))
-        ? 'Libraries boosting research.'
-        : 'Consider Libraries for beakers.',
+      libraryTip,
       civ.techs.includes('space_flight')
         ? 'Epoch Spire is available — path to science victory.'
         : 'Space Flight unlocks the Epoch Spire.',

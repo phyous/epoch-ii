@@ -247,7 +247,7 @@ export function buildTechLayout(): TechLayout {
     nodes,
     edges,
     width: PAD_X * 2 + (maxDepth + 1) * COL_W,
-    height: Math.max(maxY + PAD_Y + 16, 360),
+    height: Math.max(maxY + PAD_Y + 56, 360),
     colW: COL_W,
     rowH: ROW_H,
   };
@@ -265,11 +265,22 @@ export function resetTechLayoutCache(): void {
   depthCache.clear();
 }
 
-export function advanceResearch(civ: CivState, beakers: number): string | null {
+/** Clear stale targets and auto-pick an available tech when none is set. */
+export function ensureResearching(civ: CivState): void {
+  if (civ.researching && civ.techs.includes(civ.researching)) {
+    civ.researching = null;
+    civ.researchProgress = 0;
+  }
   if (!civ.researching) {
     const avail = availableTechs(civ);
     if (avail.length) civ.researching = avail[0]!.id;
-    else return null;
+  }
+}
+
+export function advanceResearch(civ: CivState, beakers: number): string | null {
+  ensureResearching(civ);
+  if (!civ.researching) {
+    return null;
   }
   const tech = getTech(civ.researching!);
   if (!tech) return null;

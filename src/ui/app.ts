@@ -10,6 +10,7 @@ import {
   techNodeState,
   unlockSummary,
   estimateResearchTurns,
+  ensureResearching,
   getTech,
   leadsTo,
   effectBlurb,
@@ -20,10 +21,11 @@ import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import type { AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount } from '../game/economy';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund } from '../game/economy';
 import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
 import { buildAdvisorReports } from '../game/advisors';
+import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
 import { isCoastal } from '../game/map';
 import {
   unlockAudio,
@@ -88,19 +90,27 @@ function wonderFrameSx(id: string): number {
   return h * 32;
 }
 
-function govPlainChips(gov: { corruption: number; production: number; science: number; happiness: number }): string {
-  const chips: string[] = [];
-  if (gov.corruption >= 1.2) chips.push('High corruption');
-  else if (gov.corruption <= 0.5) chips.push('Low corruption');
-  else chips.push('Moderate corruption');
-  if (gov.production >= 1.15) chips.push('Strong production');
-  else if (gov.production > 1) chips.push('Solid production');
-  if (gov.science >= 1.2) chips.push('Strong science');
-  else if (gov.science < 0.95) chips.push('Weak science');
-  else if (gov.science > 1) chips.push('Good science');
-  if (gov.happiness >= 2) chips.push('Very happy');
-  else if (gov.happiness >= 1) chips.push('Happier citizens');
-  return chips.map((c) => `<span class="gov-chip">${c}</span>`).join('');
+/** Map raw gov multipliers → Low / Med / High (shared vocabulary). */
+function govMeterLevel(kind: 'corruption' | 'production' | 'science', value: number): 'Low' | 'Med' | 'High' {
+  if (kind === 'corruption') {
+    if (value >= 1.2) return 'High';
+    if (value <= 0.5) return 'Low';
+    return 'Med';
+  }
+  if (kind === 'production') {
+    if (value >= 1.15) return 'High';
+    if (value < 1.0) return 'Low';
+    return 'Med';
+  }
+  // science
+  if (value >= 1.15) return 'High';
+  if (value < 0.95) return 'Low';
+  return 'Med';
+}
+
+function govPips(level: 'Low' | 'Med' | 'High'): string {
+  const n = level === 'High' ? 3 : level === 'Med' ? 2 : 1;
+  return `<span class="gov-pips" data-level="${level.toLowerCase()}" aria-label="${level}">${'●'.repeat(n)}<span class="gov-pips-empty">${'○'.repeat(3 - n)}</span></span>`;
 }
 
 export class App {
@@ -108,7 +118,7 @@ export class App {
   assets: AssetPack;
   game: Game | null = null;
   renderer: MapRenderer | null = null;
-  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' =
+  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' =
     'title';
   keys = new Set<string>();
   techTreePanX = 40;
@@ -136,6 +146,9 @@ export class App {
   improveMenuOpen = false;
   coachDismissed = false;
   cityProdTab: 'units' | 'buildings' | 'wonders' = 'units';
+  pediaCategory: PediaCategory | 'all' = 'units';
+  pediaQuery = '';
+  pediaSelectedId: string | null = null;
   spyMenuOpen = false;
   toastTimer: number | null = null;
 
@@ -399,6 +412,7 @@ export class App {
             <button data-testid="btn-diplo" title="Diplomacy — treaties and gifts">${this.sheetIcon('diplo')} Diplo</button>
             <button data-testid="btn-gov" title="Government — change civic order">${this.sheetIcon('fortify')} Gov</button>
             <button data-testid="btn-advisors" title="Advisors — empire reports">${this.sheetIcon('happy')} Advisors</button>
+            <button data-testid="btn-pedia" title="Civilopedia — units, buildings, techs, governments">${this.sheetIcon('tech')} Pedia</button>
             <button data-testid="btn-save" title="Save Game">${this.sheetIcon('save')} Save</button>
             <button data-testid="btn-load" title="Load Game">${this.sheetIcon('load')} Load</button>
             <button type="button" data-testid="btn-mute-sfx" class="hud-audio" title="Toggle sound effects"></button>
@@ -407,7 +421,7 @@ export class App {
           </nav>
         </header>
         <div class="coach-strip" data-testid="coach-strip" hidden>
-          <span class="coach-text">Select · Move · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>U</kbd> wake · <kbd>Enter</kbd> end turn</span>
+          <span class="coach-text">Select · Move · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> end</span>
           <button type="button" data-testid="btn-coach-dismiss" class="coach-dismiss" title="Dismiss">Got it</button>
         </div>
         <div class="game-main">
@@ -467,6 +481,7 @@ export class App {
         if (u.fortified) g.wakeUnit(u);
         else g.fortifyUnit(u);
         this.updateHUD();
+        this.focusPlayShell();
       }
     });
     canvas.addEventListener('dblclick', (e) => this.onMapDblClick(e));
@@ -482,6 +497,13 @@ export class App {
 
     this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', (ev) => {
       unlockAudio();
+      // One primary End Turn: toast when idle. Header cycles when units need orders.
+      if (this.playerMovableUnits().length > 0) {
+        this.selectNextMovableUnit();
+        this.updateHUD();
+        this.afterOrdersUi(ev);
+        return;
+      }
       g.endTurn();
       this.afterTurn();
       (ev.currentTarget as HTMLElement).blur();
@@ -509,6 +531,10 @@ export class App {
     this.root.querySelector('[data-testid="btn-advisors"]')!.addEventListener('click', () => {
       sfxUiClick();
       this.showAdvisors();
+    });
+    this.root.querySelector('[data-testid="btn-pedia"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showPedia();
     });
     this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => {
       sfxUiConfirm();
@@ -551,8 +577,16 @@ export class App {
       }
       this.root.querySelector('[data-testid="coach-strip"]')?.setAttribute('hidden', '');
     });
-    if (!this.coachDismissed) {
-      this.root.querySelector('[data-testid="coach-strip"]')?.removeAttribute('hidden');
+    // Re-sync each mount so never-dismissed / cleared storage always shows on fresh play
+    try {
+      this.coachDismissed = localStorage.getItem('epoch-ii-coach-dismissed') === '1';
+    } catch {
+      this.coachDismissed = false;
+    }
+    const coachEl = this.root.querySelector('[data-testid="coach-strip"]');
+    if (coachEl) {
+      if (this.coachDismissed) coachEl.setAttribute('hidden', '');
+      else coachEl.removeAttribute('hidden');
     }
 
     const shell = this.root.querySelector('#game') as HTMLElement | null;
@@ -578,6 +612,61 @@ export class App {
       (this.root.querySelector('#game') as HTMLElement | null) ??
       (this.root.querySelector('[data-testid="play-screen"]') as HTMLElement | null);
     shell?.focus({ preventScroll: true });
+  }
+
+  /** Blur orders control and return focus so Enter / Space / Tab hotkeys work. */
+  afterOrdersUi(ev?: Event): void {
+    if (ev?.currentTarget instanceof HTMLElement) ev.currentTarget.blur();
+    this.focusPlayShell();
+  }
+
+  /** Cycle to the next player unit that still needs orders. */
+  selectNextMovableUnit(): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const movable = this.playerMovableUnits();
+    if (!movable.length) return false;
+    const cur = g.selectedUnitId;
+    const idx = movable.findIndex((u) => u.id === cur);
+    const next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
+    g.selectedUnitId = next.id;
+    g.cameraX = next.x;
+    g.cameraY = next.y;
+    sfxUnitSelect();
+    return true;
+  }
+
+  /** Flash ticker + pulse Unit Needs Orders when Enter is pressed while units remain. */
+  flashUnitsNeedOrdersHint(): void {
+    const msg = 'Units need orders — Tab to cycle · Space to skip · Enter ends when idle';
+    const g = this.game;
+    if (g) g.statusMessage = msg;
+    const ticker = this.root.querySelector('[data-testid="log-panel"]');
+    if (ticker) {
+      ticker.textContent = msg;
+      ticker.classList.remove('status-flash');
+      void (ticker as HTMLElement).offsetWidth;
+      ticker.classList.add('status-flash');
+    }
+    const headerBtn = this.root.querySelector('[data-testid="btn-endturn"]');
+    if (headerBtn) {
+      headerBtn.classList.remove('end-turn-pulse');
+      void (headerBtn as HTMLElement).offsetWidth;
+      headerBtn.classList.add('end-turn-pulse');
+    }
+  }
+
+  /** Spend remaining moves on the selected unit, then advance to next needing orders. */
+  skipSelectedUnitMoves(): void {
+    const g = this.game;
+    if (!g) return;
+    const u = g.selectedUnit();
+    if (u && u.civId === g.config.playerCivId && !u.fortified && u.movesLeft > 0) {
+      u.movesLeft = 0;
+      const name = UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? u.typeId;
+      g.log(`${name} skips remaining moves.`, 'info');
+    }
+    this.selectNextMovableUnit();
   }
 
   fitCanvas(canvas: HTMLCanvasElement): void {
@@ -771,16 +860,11 @@ export class App {
       e.stopPropagation();
       const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
       if (overlayOpen) return;
-      const movable = this.playerMovableUnits();
-      if (movable.length) {
-        const cur = g.selectedUnitId;
-        const idx = Math.max(0, movable.findIndex((u) => u.id === cur));
-        const next = movable[(idx + 1) % movable.length]!;
-        g.selectedUnitId = next.id;
-        g.cameraX = next.x;
-        g.cameraY = next.y;
-        sfxUnitSelect();
+      // Enter ends turn only when idle. With units needing orders: hint + cycle (like header).
+      if (this.playerMovableUnits().length > 0) {
+        this.selectNextMovableUnit();
         this.updateHUD();
+        this.flashUnitsNeedOrdersHint();
         this.focusPlayShell();
         return;
       }
@@ -804,58 +888,66 @@ export class App {
     }
     if (this.screen !== 'playing') return;
 
+    if (k === ' ' || k === 'spacebar') {
+      e.preventDefault();
+      this.skipSelectedUnitMoves();
+      this.updateHUD();
+      this.focusPlayShell();
+      return;
+    }
+    if (k === 'tab' || k === '.') {
+      e.preventDefault();
+      this.selectNextMovableUnit();
+      this.updateHUD();
+      this.focusPlayShell();
+      return;
+    }
+
     const u = g.selectedUnit();
     if (k === 'b' && u) {
       g.foundCity(u);
       if (g.screen === 'city') this.showCity();
       this.updateHUD();
+      if (this.screen === 'playing') this.focusPlayShell();
     }
     if (k === 'f' && u) {
       g.fortifyUnit(u);
       this.updateHUD();
+      this.focusPlayShell();
     }
     if (k === 'u' && u && u.fortified) {
       g.wakeUnit(u);
       this.updateHUD();
+      this.focusPlayShell();
     }
     if (k === 'i' && u) {
       g.improveTile(u, 'irrigation');
       this.updateHUD();
+      this.focusPlayShell();
     }
     if (k === 'm' && u && e.shiftKey === false && !e.ctrlKey) {
       // mine
       g.improveTile(u, 'mine');
       this.updateHUD();
+      this.focusPlayShell();
     }
     if (k === 'r' && u) {
       g.improveTile(u, 'road');
       this.updateHUD();
+      this.focusPlayShell();
     }
     if (k === 'l' && u) {
       g.improveTile(u, 'rail');
       this.updateHUD();
+      this.focusPlayShell();
     }
     if (k === 'o' && u) {
       g.improveTile(u, 'fortress');
       this.updateHUD();
+      this.focusPlayShell();
     }
     if (k === '=' || k === '+') g.zoom = Math.min(2.5, g.zoom + 0.1);
     if (k === '-' || k === '_') g.zoom = Math.max(0.5, g.zoom - 0.1);
-    if (k === ' ') {
-      // next unit
-      const units = g.units.filter(
-        (x) => x.civId === g.config.playerCivId && x.movesLeft > 0 && !x.fortified
-      );
-      if (units.length) {
-        const idx = units.findIndex((x) => x.id === g.selectedUnitId);
-        g.selectedUnitId = units[(idx + 1) % units.length]!.id;
-        const nu = g.selectedUnit()!;
-        g.cameraX = nu.x;
-        g.cameraY = nu.y;
-        sfxUnitSelect();
-        this.updateHUD();
-      }
-    }
   }
 
   afterTurn(): void {
@@ -903,21 +995,29 @@ export class App {
     const headerBtn = this.root.querySelector('[data-testid="btn-endturn"]');
     if (!toast || !g || this.screen !== 'playing') {
       toast?.classList.add('hidden');
-      headerBtn?.classList.remove('end-turn-secondary');
+      headerBtn?.classList.remove('end-turn-secondary', 'end-turn-needs-orders');
       return;
     }
     const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
-    const show = this.playerMovableUnits().length === 0 && !overlayOpen && !g.victory;
+    const movable = this.playerMovableUnits();
+    const needsOrders = movable.length > 0;
+    const show = !needsOrders && !overlayOpen && !g.victory;
     toast.classList.toggle('hidden', !show);
-    // One primary CTA: toast when exhausted; header demoted to icon/secondary
+    // One primary CTA: toast when idle; header is Unit Needs Orders (cycle) or compact secondary End
     headerBtn?.classList.toggle('end-turn-secondary', show);
+    headerBtn?.classList.toggle('end-turn-needs-orders', needsOrders);
     if (headerBtn) {
-      headerBtn.innerHTML = show
-        ? `${this.sheetIcon('endturn', 'End Turn')} End`
-        : 'End Turn';
-      (headerBtn as HTMLButtonElement).title = show
-        ? 'End Turn (use banner or Enter)'
-        : 'End Turn (Enter)';
+      if (show) {
+        headerBtn.innerHTML = `${this.sheetIcon('endturn', 'End Turn')}<span class="end-label">End</span>`;
+        (headerBtn as HTMLButtonElement).title = 'End Turn — banner or Enter (idle)';
+      } else if (needsOrders) {
+        headerBtn.textContent = 'Unit Needs Orders';
+        (headerBtn as HTMLButtonElement).title =
+          'Unit Needs Orders — click / Tab / Enter cycle · Space skip · Enter ends when idle';
+      } else {
+        headerBtn.innerHTML = `${this.sheetIcon('endturn', 'End Turn')} End Turn`;
+        (headerBtn as HTMLButtonElement).title = 'End Turn (Enter)';
+      }
     }
   }
 
@@ -925,6 +1025,7 @@ export class App {
     const g = this.game;
     if (!g) return;
     const civ = g.playerCiv;
+    ensureResearching(civ);
     const def = CIVS[g.config.playerCivId]!;
     const civEl = this.root.querySelector('[data-testid="hud-civ"]');
     if (civEl) {
@@ -1019,10 +1120,14 @@ export class App {
           </div>` : ''}
           ${improveGrid}
           <p class="muted">Gov: ${gov.name}</p>`;
-        up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.foundCity(u);
           if (g.screen === 'city') this.showCity();
-          this.updateHUD();
+          else {
+            this.updateHUD();
+            this.focusPlayShell();
+          }
         });
         up.querySelector('[data-testid="btn-improve-toggle"]')?.addEventListener('click', () => {
           this.improveMenuOpen = !this.improveMenuOpen;
@@ -1037,63 +1142,90 @@ export class App {
           this.showCity();
           this.updateHUD();
         });
-        up.querySelector('[data-testid="btn-fortify"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-fortify"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.fortifyUnit(u);
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-wake"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-wake"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.wakeUnit(u);
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-irrigate"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-irrigate"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.improveTile(u, 'irrigation');
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-road"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-road"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.improveTile(u, 'road');
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-mine"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-mine"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.improveTile(u, 'mine');
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-rail"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-rail"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.improveTile(u, 'rail');
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-fortress"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-fortress"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.improveTile(u, 'fortress');
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-farmland"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-farmland"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.improveTile(u, 'farmland');
           this.updateHUD();
+          this.focusPlayShell();
         });
-        up.querySelector('[data-testid="btn-clean"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-clean"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           g.improveTile(u, 'clean');
           this.updateHUD();
+          this.focusPlayShell();
         });
         up.querySelector('[data-testid="btn-spy-menu"]')?.addEventListener('click', () => {
           this.spyMenuOpen = !this.spyMenuOpen;
           this.updateHUD();
         });
         up.querySelectorAll('[data-spy-action]').forEach((btn) => {
-          btn.addEventListener('click', () => {
+          btn.addEventListener('click', (ev) => {
             const action = (btn as HTMLElement).dataset.spyAction as 'investigate' | 'steal_tech' | 'sabotage' | 'incite' | 'embassy';
             if (['steal_tech', 'sabotage', 'incite'].includes(action) &&
                 !confirm(`Proceed with hostile operation: ${(btn as HTMLElement).textContent?.trim()}?`)) return;
+            this.afterOrdersUi(ev);
             sfxUiConfirm();
             g.doSpy(u, action);
             this.spyMenuOpen = false;
             this.updateHUD();
+            this.focusPlayShell();
           });
         });
-        up.querySelector('[data-testid="btn-trade"]')?.addEventListener('click', () => { g.beginTradeRoute(u); this.updateHUD(); });
-        up.querySelector('[data-testid="btn-disembark"]')?.addEventListener('click', () => {
+        up.querySelector('[data-testid="btn-trade"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
+          g.beginTradeRoute(u);
+          this.updateHUD();
+          this.focusPlayShell();
+        });
+        up.querySelector('[data-testid="btn-disembark"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
           for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
             if (g.disembark(u, u.x + dx, u.y + dy)) break;
           }
           this.updateHUD();
+          this.focusPlayShell();
         });
       } else {
         const selCity = g.selectedCity();
@@ -1159,12 +1291,12 @@ export class App {
               <div class="cheat-grid">
                 <span>${this.sheetIcon('move')} Select / move</span>
                 <span>${this.sheetIcon('fortify')} F fortify</span>
-                <span>${this.sheetIcon('endturn')} Enter end turn</span>
+                <span>${this.sheetIcon('endturn')} Space skip · Tab cycle · Enter end</span>
                 <span>${this.sheetIcon('tech')} Tech</span>
                 <span>${this.sheetIcon('diplo')} Diplo</span>
                 <span>${this.sheetIcon('save')} Save</span>
               </div>
-              <p class="muted cheat-hint">B found · F fortify · U wake · drag pan · city name opens city</p>
+              <p class="muted cheat-hint">B found · F fortify · Space skip · Tab next · Enter end · drag pan</p>
             </div>`;
         }
       }
@@ -1288,9 +1420,34 @@ export class App {
       faces.push(`<img class="citizen-face" src="./assets/city-ui/content.png" alt="content" title="Content" width="20" height="20" />`);
     for (let i = 0; i < unhappy; i++)
       faces.push(`<img class="citizen-face" src="./assets/city-ui/unhappy.png" alt="unhappy" title="Unhappy" width="20" height="20" />`);
+    const counts =
+      faces.length > 0
+        ? `<span class="citizen-counts" data-testid="citizen-counts" title="Happy / Content / Unhappy">${happy} happy · ${content} content · ${unhappy} unhappy</span>`
+        : '';
     return faces.length
-      ? `<div class="citizen-strip">${faces.join('')}</div>`
+      ? `<div class="citizen-strip">${faces.join('')}${counts}</div>`
       : `<div class="citizen-strip muted">No citizens</div>`;
+  }
+
+  /** Compact key for yield icons + mood + specialists (UX-CITY-YIELD-LEGEND). */
+  cityYieldLegend(): string {
+    const item = (src: string, label: string) =>
+      `<span class="yield-leg-item"><img class="pix-icon" src="${src}" alt="" width="14" height="14" /><span>${label}</span></span>`;
+    return `<div class="city-yield-legend" data-testid="city-yield-legend" aria-label="Yield and specialist legend">
+      ${item('./assets/city-ui/food.png', 'Food')}
+      ${item('./assets/city-ui/shield.png', 'Shields')}
+      ${item('./assets/city-ui/trade.png', 'Trade')}
+      ${item('./assets/city-ui/gold.png', 'Gold')}
+      ${item('./assets/city-ui/science.png', 'Science')}
+      <span class="yield-leg-sep" aria-hidden="true"></span>
+      ${item('./assets/city-ui/happy.png', 'Happy')}
+      ${item('./assets/city-ui/content.png', 'Content')}
+      ${item('./assets/city-ui/unhappy.png', 'Unhappy')}
+      <span class="yield-leg-sep" aria-hidden="true"></span>
+      ${item('./assets/city-ui/entertainer.png', 'Entertainer')}
+      ${item('./assets/city-ui/taxman.png', 'Taxman')}
+      ${item('./assets/city-ui/scientist.png', 'Scientist')}
+    </div>`;
   }
 
   showCity(): void {
@@ -1447,26 +1604,42 @@ export class App {
       <div class="specialist-row" data-testid="specialist-row" title="Unwork a tile to free a citizen, then assign">
         ${specFaces.join('') || '<span class="muted">No specialists</span>'}
         <span class="specialist-actions">
-          <button type="button" data-testid="btn-add-entertainer" ${idle <= 0 ? 'disabled' : ''} title="+1 happy">+E</button>
-          <button type="button" data-testid="btn-add-taxman" ${idle <= 0 ? 'disabled' : ''} title="+1 gold">+T</button>
-          <button type="button" data-testid="btn-add-scientist" ${idle <= 0 ? 'disabled' : ''} title="+1 science">+S</button>
+          <button type="button" data-testid="btn-add-entertainer" ${idle <= 0 ? 'disabled' : ''} title="Assign entertainer (+1 happy)">
+            <img class="pix-icon" src="./assets/city-ui/entertainer.png" alt="" width="14" height="14" /> Ent
+          </button>
+          <button type="button" data-testid="btn-add-taxman" ${idle <= 0 ? 'disabled' : ''} title="Assign taxman (+1 gold)">
+            <img class="pix-icon" src="./assets/city-ui/taxman.png" alt="" width="14" height="14" /> Tax
+          </button>
+          <button type="button" data-testid="btn-add-scientist" ${idle <= 0 ? 'disabled' : ''} title="Assign scientist (+1 science)">
+            <img class="pix-icon" src="./assets/city-ui/scientist.png" alt="" width="14" height="14" /> Sci
+          </button>
         </span>
         <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${specialistCount(city)} specialists</span>
       </div>`;
 
     const uniqueBldIds = [...new Set(city.buildings)];
+    const maintCost = cityBuildingMaintenance(city);
     const bldList = uniqueBldIds.length
       ? uniqueBldIds
           .map((id) => {
             const b = BUILDINGS.find((x) => x.id === id);
             const name = b?.name ?? id;
             const wonder = b?.wonder ? ' wonder' : '';
+            const maint = b?.maintenance ?? 0;
             const icon = b?.wonder
               ? `<span class="bld-icon wonder-art" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0" title="${name}"></span>`
               : `<span class="bld-icon" data-bld="${id}"></span>`;
+            const sellable = canSellBuilding(id);
+            const refund = sellBuildingRefund(id);
+            const sellBtn = sellable
+              ? `<button type="button" class="bld-sell" data-sell="${id}" data-testid="btn-sell-${id}" title="Sell for ${refund} gold">Sell</button>`
+              : '';
+            const maintHint = maint > 0 ? `<span class="bld-maint" title="Maintenance">−${maint}</span>` : '';
             return `<li class="bld-item${wonder}" data-bld="${id}">
               ${icon}
               <span class="bld-name">${name}</span>
+              ${maintHint}
+              ${sellBtn}
             </li>`;
           })
           .join('')
@@ -1486,7 +1659,7 @@ export class App {
                 <span class="res-num">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span>
               </div>
               <div class="res-row">
-                <span class="res-label">Prod</span>
+                <span class="res-label">Shields</span>
                 ${this.iconRow('shield', shieldPerTurn)}
                 <span class="res-num">+${shieldPerTurn}</span>
               </div>
@@ -1502,6 +1675,10 @@ export class App {
                 <span class="res-label">Sci</span>
                 ${this.iconRow('science', yld.science)}
                 <span class="res-num">+${yld.science}</span>
+              </div>
+              <div class="res-row" data-testid="city-maint">
+                <span class="res-label">Maint</span>
+                <span class="res-num">${maintCost > 0 ? `−${maintCost}` : '0'} gold/turn</span>
               </div>
             </div>
             <div class="city-view-panel">
@@ -1522,6 +1699,7 @@ export class App {
           </div>
 
           <div class="citizen-block">
+            ${this.cityYieldLegend()}
             ${this.citizenStrip(city.happy, city.content, city.unhappy)}
             ${specialistHtml}
           </div>
@@ -1554,7 +1732,7 @@ export class App {
 
           <div class="city-lower">
             <div class="city-col">
-              <div class="section-title">Improvements</div>
+              <div class="section-title">Improvements${maintCost ? ` (−${maintCost} gold)` : ''}</div>
               <ul class="bld-list" data-testid="bld-list">${bldList}</ul>
             </div>
             <div class="city-col">
@@ -1674,6 +1852,14 @@ export class App {
         refreshCity();
       });
     });
+    overlay.querySelectorAll('[data-sell]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.sell!;
+        g.statusMessage = g.sellBuilding(city.id, id);
+        this.showCity();
+        this.updateHUD();
+      });
+    });
     this.bindModalClose(overlay);
   }
 
@@ -1681,6 +1867,7 @@ export class App {
     const g = this.game!;
     const civ = g.playerCiv;
     normalizedRates(civ);
+    ensureResearching(civ);
     if (this.screen !== 'tech') sfxUiOpenModal();
     this.screen = 'tech';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -1933,13 +2120,18 @@ export class App {
       } else if (hint) {
         hint.remove();
       }
+      ensureResearching(civ);
       const cur = civ.researching ? getTech(civ.researching) : undefined;
       const curEl = overlay.querySelector('[data-testid="tech-current"]');
-      if (curEl && cur) {
-        const t =
-          yld.science > 0 ? estimateResearchTurns(civ, cur, yld.science) : Infinity;
-        const tLabel = Number.isFinite(t) ? `, ~${t} turns` : ', ∞ turns';
-        curEl.innerHTML = `Current: <strong>${cur.name}</strong> (${civ.researchProgress}/${cur.cost}${tLabel})`;
+      if (curEl) {
+        if (cur) {
+          const t =
+            yld.science > 0 ? estimateResearchTurns(civ, cur, yld.science) : Infinity;
+          const tLabel = Number.isFinite(t) ? `, ~${t} turns` : ', ∞ turns';
+          curEl.innerHTML = `Current: <strong>${cur.name}</strong> (${civ.researchProgress}/${cur.cost}${tLabel})`;
+        } else {
+          curEl.innerHTML = `Current: <strong>None</strong>`;
+        }
       }
     };
 
@@ -2220,29 +2412,155 @@ export class App {
     overlay.classList.remove('hidden');
     const cur = getGovernment(civ.government);
     const avail = availableGovernments(civ);
+    const anarchyNote = civ.anarchyTurns
+      ? ` · Anarchy ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}`
+      : '';
+    const cards = GOVERNMENTS.map((gov) => {
+      const unlocked = avail.some((a) => a.id === gov.id);
+      const isCurrent = civ.government === gov.id;
+      const corr = govMeterLevel('corruption', gov.corruption);
+      const prod = govMeterLevel('production', gov.production);
+      const sci = govMeterLevel('science', gov.science);
+      const reqTech = gov.requires ? TECHS.find((t) => t.id === gov.requires) : null;
+      const lockTitle = !unlocked
+        ? `Requires ${reqTech?.name ?? gov.requires}`
+        : `Corruption ${corr} · Production ${prod} · Science ${sci}`;
+      const stateClass = isCurrent ? 'current' : unlocked ? 'available' : 'locked';
+      const titleBits = [
+        `<strong class="gov-name">${gov.name}</strong>`,
+        isCurrent ? '<span class="gov-current-pip" title="Current">Current</span>' : '',
+        !unlocked ? '<span class="gov-lock" aria-hidden="true">▣</span><span class="gov-lock-label">Locked</span>' : '',
+      ]
+        .filter(Boolean)
+        .join('');
+      return `<button type="button" data-gov="${gov.id}" data-testid="gov-${gov.id}" class="gov-pick ${stateClass}" title="${lockTitle}" ${unlocked ? '' : 'disabled'}>
+              <div class="gov-title-row">${titleBits}</div>
+              <div class="gov-stats">
+                <div class="gov-stat" title="Corruption ${corr}">
+                  ${this.sheetIcon('unhappy', 'Corruption')}
+                  <span class="gov-stat-lab">Corr</span>
+                  ${govPips(corr)}
+                  <span class="gov-stat-val">${corr}</span>
+                </div>
+                <div class="gov-stat" title="Production ${prod}">
+                  ${this.sheetIcon('shield', 'Production')}
+                  <span class="gov-stat-lab">Prod</span>
+                  ${govPips(prod)}
+                  <span class="gov-stat-val">${prod}</span>
+                </div>
+                <div class="gov-stat" title="Science ${sci}">
+                  ${this.sheetIcon('tech', 'Science')}
+                  <span class="gov-stat-lab">Sci</span>
+                  ${govPips(sci)}
+                  <span class="gov-stat-val">${sci}</span>
+                </div>
+              </div>
+            </button>`;
+    }).join('');
     overlay.innerHTML = `
       <div class="modal gov-modal" data-testid="gov-modal">
         ${this.modalTitlebar('Government')}
         <div class="modal-body">
-        <p data-testid="gov-current">Current: <strong>${cur.name}</strong>${civ.anarchyTurns ? ` · Anarchy ${civ.anarchyTurns} → ${civ.pendingGovernment}` : ''}</p>
-        <p>${cur.desc}</p>
-        <div class="tech-list">
-          ${GOVERNMENTS.map((gov) => {
-            const unlocked = avail.some((a) => a.id === gov.id);
-            return `<button data-gov="${gov.id}" data-testid="gov-${gov.id}" class="gov-pick ${civ.government === gov.id ? 'active' : ''}" title="Corruption ${gov.corruption} · Production ${gov.production} · Science ${gov.science}" ${unlocked ? '' : 'disabled'}>
-              <strong>${gov.name}${unlocked ? '' : ' (locked)'}</strong>
-              <span class="gov-chips">${govPlainChips(gov)}</span>
-            </button>`;
-          }).join('')}
+        <p data-testid="gov-current">Current: <strong>${cur.name}</strong>${anarchyNote}</p>
+        <p class="gov-current-desc muted">${cur.desc}</p>
+        <p class="gov-hint muted">Revolution costs anarchy turns.</p>
+        <div class="gov-grid" data-testid="gov-grid">
+          ${cards}
         </div>
         </div>
       </div>`;
     overlay.querySelectorAll('[data-gov]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if ((btn as HTMLButtonElement).disabled) return;
         g.changeGovernment((btn as HTMLElement).dataset.gov as GovernmentId);
         this.showGov();
         this.updateHUD();
       });
+    });
+    this.bindModalClose(overlay);
+  }
+
+  showPedia(): void {
+    const g = this.game!;
+    if (this.screen !== 'pedia') sfxUiOpenModal();
+    this.screen = 'pedia';
+    g.screen = 'pedia';
+    const entries = filterPediaEntries(this.pediaCategory, this.pediaQuery);
+    if (this.pediaSelectedId && !entries.some((e) => e.id === this.pediaSelectedId)) {
+      this.pediaSelectedId = entries[0]?.id ?? null;
+    }
+    if (!this.pediaSelectedId && entries.length) {
+      this.pediaSelectedId = entries[0]!.id;
+    }
+    const selected: PediaEntry | undefined = entries.find((e) => e.id === this.pediaSelectedId) ?? entries[0];
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    const catBtns = [
+      { id: 'all' as const, label: 'All' },
+      ...PEDIA_CATEGORIES,
+    ]
+      .map(
+        (c) =>
+          `<button type="button" class="pedia-cat${this.pediaCategory === c.id ? ' active' : ''}" data-pedia-cat="${c.id}" data-testid="pedia-cat-${c.id}">${c.label}</button>`
+      )
+      .join('');
+    const listHtml = entries.length
+      ? entries
+          .map(
+            (e) =>
+              `<button type="button" class="pedia-item${selected?.id === e.id ? ' active' : ''}" data-pedia-id="${e.id}" data-testid="pedia-item-${e.id}">
+                <strong>${e.name}</strong>
+                <span class="muted">${e.blurb}</span>
+              </button>`
+          )
+          .join('')
+      : '<p class="muted" data-testid="pedia-empty">No entries match.</p>';
+    const detailHtml = selected
+      ? `<h3 data-testid="pedia-detail-title">${selected.name}</h3>
+         <p class="muted pedia-cat-label">${selected.category}</p>
+         <ul class="pedia-detail-lines" data-testid="pedia-detail-lines">
+           ${selected.lines.map((l) => `<li>${l}</li>`).join('')}
+         </ul>`
+      : '<p class="muted">Select an entry.</p>';
+    overlay.innerHTML = `
+      <div class="modal pedia-modal" data-testid="pedia-modal">
+        ${this.modalTitlebar('Civilopedia', `${entries.length} entries`)}
+        <div class="modal-body pedia-body">
+          <div class="pedia-toolbar">
+            <div class="pedia-cats" data-testid="pedia-cats">${catBtns}</div>
+            <input type="search" class="pedia-search" data-testid="pedia-search"
+              placeholder="Search…" value="${this.pediaQuery.replace(/"/g, '&quot;')}" />
+          </div>
+          <div class="pedia-split">
+            <div class="pedia-list" data-testid="pedia-list">${listHtml}</div>
+            <div class="pedia-detail" data-testid="pedia-detail">${detailHtml}</div>
+          </div>
+        </div>
+      </div>`;
+    overlay.querySelectorAll('[data-pedia-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.pediaCategory = (btn as HTMLElement).dataset.pediaCat as PediaCategory | 'all';
+        this.pediaSelectedId = null;
+        this.showPedia();
+      });
+    });
+    overlay.querySelectorAll('[data-pedia-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.pediaSelectedId = (btn as HTMLElement).dataset.pediaId!;
+        this.showPedia();
+      });
+    });
+    const search = overlay.querySelector('[data-testid="pedia-search"]') as HTMLInputElement | null;
+    search?.addEventListener('input', () => {
+      this.pediaQuery = search.value;
+      this.pediaSelectedId = null;
+      this.showPedia();
+      const again = this.root.querySelector('[data-testid="pedia-search"]') as HTMLInputElement | null;
+      if (again) {
+        again.focus();
+        const len = again.value.length;
+        again.setSelectionRange(len, len);
+      }
     });
     this.bindModalClose(overlay);
   }

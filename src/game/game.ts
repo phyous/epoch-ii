@@ -56,6 +56,10 @@ import {
   onCityShrinkAssign,
   ensureWorkedTiles,
   normalizedRates,
+  cityBuildingMaintenance,
+  civBuildingMaintenance,
+  canSellBuilding,
+  sellBuildingRefund,
 } from './economy';
 import {
   areAtWar,
@@ -217,7 +221,7 @@ export class Game {
   private blankCiv(i: number): CivState {
     return {
       id: i,
-      gold: 50,
+      gold: 25,
       science: 0,
       scienceRate: 5,
       luxRate: 0,
@@ -1378,6 +1382,14 @@ export class Game {
     }
   }
 
+  /** Deduct per-turn building maintenance; treasury floors at 0. */
+  applyBuildingMaintenance(civ: CivState): void {
+    const cost = civBuildingMaintenance(this.cities, civ.id);
+    if (cost <= 0) return;
+    civ.gold -= cost;
+    if (civ.gold < 0) civ.gold = 0;
+  }
+
   endTurn(): void {
     if (this.victory) return;
     sfxEndTurn();
@@ -1431,6 +1443,7 @@ export class Game {
         );
       }
       civ.gold += gold;
+      this.applyBuildingMaintenance(civ);
       this.applyUnitSupport(civ);
       const done = advanceResearch(civ, beakers);
       if (done) {
@@ -1772,6 +1785,36 @@ export class Game {
     return msg;
   }
 
+  /**
+   * Sell a city improvement for half its shield cost in gold.
+   * Palace and wonders cannot be sold. Player cities only via UI.
+   */
+  sellBuilding(cityId: number, buildingId: string): string {
+    const city = this.cities.find((c) => c.id === cityId);
+    if (!city || city.civId !== this.config.playerCivId) {
+      return 'Cannot sell in that city.';
+    }
+    if (!canSellBuilding(buildingId)) {
+      return 'That improvement cannot be sold.';
+    }
+    const idx = city.buildings.indexOf(buildingId);
+    if (idx < 0) return 'City does not have that improvement.';
+    const b = BUILDINGS.find((x) => x.id === buildingId);
+    const refund = sellBuildingRefund(buildingId);
+    city.buildings.splice(idx, 1);
+    const civ = this.civs[city.civId]!;
+    civ.gold += refund;
+    const name = b?.name ?? buildingId;
+    const msg = `${city.name} sold ${name} for ${refund} gold.`;
+    this.log(msg, 'city');
+    return msg;
+  }
+
+  /** City building maintenance (for UI). */
+  cityMaintenance(city: City): number {
+    return cityBuildingMaintenance(city);
+  }
+
   playerDiplo(
     targetId: number,
     action: 'war' | 'peace' | 'alliance' | 'ceasefire' | 'gift',
@@ -1814,6 +1857,17 @@ export class Game {
     this.log(`Tech trade with ${CIVS[b.id]!.name} completed.`, 'diplomacy');
   }
 
+  /** Fresh-start zoom for a config (Tiny Duel uses closer camera). */
+  static defaultZoomFor(config: GameConfig): number {
+    if (config.scenario === 'tiny' || config.mapSize === 'tiny') return 1.45;
+    return 1;
+  }
+
+  static clampZoom(z: number): number {
+    // Range only — do not snap; Tiny fresh-start uses 1.45 (not on 0.1 wheel steps).
+    return Math.min(2.5, Math.max(0.5, z));
+  }
+
   serialize(): unknown {
     return {
       saveVersion: this.saveVersion,
@@ -1833,6 +1887,9 @@ export class Game {
       },
       logEntries: this.logEntries.slice(-40),
       victory: this.victory,
+      cameraX: this.cameraX,
+      cameraY: this.cameraY,
+      zoom: this.zoom,
     };
   }
 
@@ -1911,6 +1968,9 @@ export class Game {
       map: GameMap;
       logEntries: GameLogEntry[];
       victory: VictoryInfo | null;
+      cameraX?: number;
+      cameraY?: number;
+      zoom?: number;
     };
     const data = loadGame<SaveData>();
     if (!data || !data.config) return null;
@@ -1926,9 +1986,21 @@ export class Game {
     g.selectedUnitId = null;
     g.selectedCityId = null;
     g.pendingTradeUnitId = null;
-    g.cameraX = 0;
-    g.cameraY = 0;
-    g.zoom = 1;
+    // UX-LOAD-ZOOM: restore persisted zoom, or clamp to fresh-start default (Tiny = 1.45)
+    const savedZoom = typeof data.zoom === 'number' && Number.isFinite(data.zoom) ? data.zoom : null;
+    g.zoom = Game.clampZoom(savedZoom ?? Game.defaultZoomFor(data.config));
+    const hasCam =
+      typeof data.cameraX === 'number' &&
+      Number.isFinite(data.cameraX) &&
+      typeof data.cameraY === 'number' &&
+      Number.isFinite(data.cameraY);
+    if (hasCam) {
+      g.cameraX = data.cameraX!;
+      g.cameraY = data.cameraY!;
+    } else {
+      g.cameraX = 0;
+      g.cameraY = 0;
+    }
     g.statusMessage = 'Game loaded.';
     g.screen = data.victory
       ? data.victory.winnerCivId === data.config.playerCivId
@@ -1936,7 +2008,11 @@ export class Game {
         : 'defeat'
       : 'playing';
     ensureBarbarianCiv(g);
-    g.centerOnPlayer();
+    if (!hasCam) g.centerOnPlayer();
+    else {
+      g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
+      g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
+    }
     return g;
   }
 }

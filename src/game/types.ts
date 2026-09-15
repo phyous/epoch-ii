@@ -91,6 +91,8 @@ export interface BuildingType {
   id: string;
   name: string;
   cost: number;
+  /** Gold upkeep per turn (0 for palace / wonders). */
+  maintenance: number;
   requires?: string;
   effect: string;
   wonder?: boolean;
@@ -251,7 +253,8 @@ export type Screen =
   | 'victory'
   | 'defeat'
   | 'advisors'
-  | 'gov';
+  | 'gov'
+  | 'pedia';
 
 export interface VictoryInfo {
   type: 'conquest' | 'science' | 'wonder';
@@ -593,32 +596,33 @@ export const UNIT_TYPES: UnitType[] = [
 ];
 
 export const BUILDINGS: BuildingType[] = [
-  { id: 'granary', name: 'Granary', cost: 40, requires: 'pottery', effect: 'Halves growth food needed' },
-  { id: 'barracks', name: 'Barracks', cost: 30, effect: 'New units start veteran' },
-  { id: 'library', name: 'Library', cost: 50, requires: 'writing', effect: '+50% science' },
-  { id: 'marketplace', name: 'Marketplace', cost: 50, requires: 'currency', effect: '+50% gold' },
-  { id: 'temple', name: 'Temple', cost: 30, requires: 'ceremonial_burial', effect: '-1 unhappy' },
-  { id: 'walls', name: 'Walls', cost: 40, requires: 'masonry', effect: '+100% city defense' },
-  { id: 'aqueduct', name: 'Aqueduct', cost: 80, requires: 'construction', effect: 'City may grow past 8' },
-  { id: 'sewer', name: 'Sewer System', cost: 100, requires: 'sanitation', effect: 'City may grow past 12' },
-  { id: 'clinic', name: 'Gene Clinic', cost: 120, requires: 'genetic_engineering', effect: '+1 food; −1 unhappy' },
-  { id: 'atomics_lab', name: 'Atomics Lab', cost: 140, requires: 'nuclear_fission', effect: '+2 science' },
-  { id: 'colosseum', name: 'Colosseum', cost: 70, requires: 'construction', effect: '-2 unhappy' },
-  { id: 'cathedral', name: 'Cathedral', cost: 100, requires: 'theology', effect: '-3 unhappy' },
-  { id: 'university', name: 'University', cost: 100, requires: 'university', effect: '+50% science' },
-  { id: 'bank', name: 'Bank', cost: 90, requires: 'banking', effect: '+50% gold' },
-  { id: 'factory', name: 'Factory', cost: 120, requires: 'industrialization', effect: '+50% shields' },
-  { id: 'power_plant', name: 'Power Plant', cost: 100, requires: 'electronics', effect: '+50% factory shields; pollution' },
-  { id: 'recycling', name: 'Recycling Center', cost: 80, requires: 'recycling', effect: 'Cuts city pollution' },
-  { id: 'airport', name: 'Airport', cost: 120, requires: 'flight', effect: 'Build/rebase air units' },
-  { id: 'port', name: 'Port Facility', cost: 60, requires: 'map_making', effect: 'Coastal: build ships faster' },
-  { id: 'police', name: 'Police Station', cost: 70, requires: 'communism', effect: '-2 unhappy under Collective' },
-  { id: 'courthouse', name: 'Courthouse', cost: 60, requires: 'code_of_laws', effect: 'Halves corruption' },
-  { id: 'palace', name: 'Palace', cost: 100, effect: 'Capital; reduces corruption' },
+  { id: 'granary', name: 'Granary', cost: 40, maintenance: 1, requires: 'pottery', effect: 'Halves growth food needed' },
+  { id: 'barracks', name: 'Barracks', cost: 18, maintenance: 1, effect: 'New units start veteran' },
+  { id: 'library', name: 'Library', cost: 50, maintenance: 1, requires: 'writing', effect: '+50% science' },
+  { id: 'marketplace', name: 'Marketplace', cost: 50, maintenance: 1, requires: 'currency', effect: '+50% gold' },
+  { id: 'temple', name: 'Temple', cost: 30, maintenance: 1, requires: 'ceremonial_burial', effect: '-1 unhappy' },
+  { id: 'walls', name: 'Walls', cost: 40, maintenance: 1, requires: 'masonry', effect: '+100% city defense' },
+  { id: 'aqueduct', name: 'Aqueduct', cost: 80, maintenance: 2, requires: 'construction', effect: 'City may grow past 8' },
+  { id: 'sewer', name: 'Sewer System', cost: 100, maintenance: 2, requires: 'sanitation', effect: 'City may grow past 12' },
+  { id: 'clinic', name: 'Gene Clinic', cost: 120, maintenance: 2, requires: 'genetic_engineering', effect: '+1 food; −1 unhappy' },
+  { id: 'atomics_lab', name: 'Atomics Lab', cost: 140, maintenance: 3, requires: 'nuclear_fission', effect: '+2 science' },
+  { id: 'colosseum', name: 'Colosseum', cost: 70, maintenance: 2, requires: 'construction', effect: '-2 unhappy' },
+  { id: 'cathedral', name: 'Cathedral', cost: 100, maintenance: 2, requires: 'theology', effect: '-3 unhappy' },
+  { id: 'university', name: 'University', cost: 100, maintenance: 2, requires: 'university', effect: '+50% science' },
+  { id: 'bank', name: 'Bank', cost: 90, maintenance: 2, requires: 'banking', effect: '+50% gold' },
+  { id: 'factory', name: 'Factory', cost: 120, maintenance: 3, requires: 'industrialization', effect: '+50% shields' },
+  { id: 'power_plant', name: 'Power Plant', cost: 100, maintenance: 2, requires: 'electronics', effect: '+50% factory shields; pollution' },
+  { id: 'recycling', name: 'Recycling Center', cost: 80, maintenance: 1, requires: 'recycling', effect: 'Cuts city pollution' },
+  { id: 'airport', name: 'Airport', cost: 120, maintenance: 2, requires: 'flight', effect: 'Build/rebase air units' },
+  { id: 'port', name: 'Port Facility', cost: 60, maintenance: 1, requires: 'map_making', effect: 'Coastal: build ships faster' },
+  { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: '-2 unhappy under Collective' },
+  { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption' },
+  { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, effect: 'Capital; +1 science; +2 free shields; reduces corruption' },
   {
     id: 'oracle',
     name: 'Oracle of Epochs',
     cost: 200,
+    maintenance: 0,
     requires: 'mysticism',
     effect: 'Wonder: +2 happy all cities',
     wonder: true,
@@ -627,6 +631,7 @@ export const BUILDINGS: BuildingType[] = [
     id: 'colossus',
     name: 'Colossus of Dawn',
     cost: 200,
+    maintenance: 0,
     requires: 'bronze_working',
     effect: 'Wonder: +1 trade on coastal tiles',
     wonder: true,
@@ -635,6 +640,7 @@ export const BUILDINGS: BuildingType[] = [
     id: 'great_library',
     name: 'Archive of Ages',
     cost: 250,
+    maintenance: 0,
     requires: 'literacy',
     effect: 'Wonder: +1 science all cities',
     wonder: true,
@@ -643,6 +649,7 @@ export const BUILDINGS: BuildingType[] = [
     id: 'hanging_gardens',
     name: 'Sky Gardens',
     cost: 200,
+    maintenance: 0,
     requires: 'pottery',
     effect: 'Wonder: +1 happy in host city',
     wonder: true,
@@ -651,6 +658,7 @@ export const BUILDINGS: BuildingType[] = [
     id: 'sun_temple',
     name: 'Sun Temple',
     cost: 220,
+    maintenance: 0,
     requires: 'theology',
     effect: 'Wonder: temples give -2 unhappy',
     wonder: true,
@@ -659,6 +667,7 @@ export const BUILDINGS: BuildingType[] = [
     id: 'ironworks',
     name: 'Ironworks',
     cost: 280,
+    maintenance: 0,
     requires: 'industrialization',
     effect: 'Wonder: +50% shields in host city',
     wonder: true,
@@ -667,6 +676,7 @@ export const BUILDINGS: BuildingType[] = [
     id: 'apollo',
     name: 'Epoch Spire',
     cost: 400,
+    maintenance: 0,
     requires: 'space_flight',
     effect: 'Wonder: Science Victory',
     wonder: true,
@@ -674,13 +684,13 @@ export const BUILDINGS: BuildingType[] = [
 ];
 
 export const TECHS: TechDef[] = [
-  { id: 'alphabet', name: 'Alphabet', cost: 18, requires: [], unlocks: '+1 science all cities', era: 'ancient' },
-  { id: 'bronze_working', name: 'Bronze Working', cost: 18, requires: [], unlocks: 'Spearman / Colossus', era: 'ancient' },
-  { id: 'ceremonial_burial', name: 'Ceremonial Burial', cost: 18, requires: [], unlocks: 'Temple', era: 'ancient' },
-  { id: 'horseback_riding', name: 'Horseback Riding', cost: 18, requires: [], unlocks: 'Horseman', era: 'ancient' },
-  { id: 'masonry', name: 'Masonry', cost: 18, requires: [], unlocks: 'Walls', era: 'ancient' },
-  { id: 'pottery', name: 'Pottery', cost: 18, requires: [], unlocks: 'Granary / Sky Gardens', era: 'ancient' },
-  { id: 'warrior_code', name: 'Warrior Code', cost: 18, requires: [], unlocks: 'Archer', era: 'ancient' },
+  { id: 'alphabet', name: 'Alphabet', cost: 11, requires: [], unlocks: '+1 science all cities', era: 'ancient' },
+  { id: 'bronze_working', name: 'Bronze Working', cost: 11, requires: [], unlocks: 'Spearman / Colossus', era: 'ancient' },
+  { id: 'ceremonial_burial', name: 'Ceremonial Burial', cost: 11, requires: [], unlocks: 'Temple', era: 'ancient' },
+  { id: 'horseback_riding', name: 'Horseback Riding', cost: 11, requires: [], unlocks: 'Horseman', era: 'ancient' },
+  { id: 'masonry', name: 'Masonry', cost: 11, requires: [], unlocks: 'Walls', era: 'ancient' },
+  { id: 'pottery', name: 'Pottery', cost: 11, requires: [], unlocks: 'Granary / Sky Gardens', era: 'ancient' },
+  { id: 'warrior_code', name: 'Warrior Code', cost: 11, requires: [], unlocks: 'Archer', era: 'ancient' },
   { id: 'code_of_laws', name: 'Code of Laws', cost: 24, requires: ['alphabet'], unlocks: 'Courthouse', era: 'ancient' },
   { id: 'map_making', name: 'Map Making', cost: 24, requires: ['alphabet'], unlocks: 'Trireme / Port', era: 'ancient' },
   { id: 'writing', name: 'Writing', cost: 24, requires: ['alphabet'], unlocks: 'Library / Envoy', era: 'ancient' },

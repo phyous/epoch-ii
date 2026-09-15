@@ -82,6 +82,22 @@ test.describe('Epoch II', () => {
 
     expect(progress.ok || progress.victory).toBeTruthy();
 
+    // Exhaust moves so header secondary / toast is the End Turn CTA (not Unit Needs Orders)
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { updateHUD: () => void };
+        __epochGame: {
+          units: { civId: number; movesLeft: number; fortified: boolean }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const u of g.units) {
+        if (u.civId === p) u.movesLeft = 0;
+      }
+      w.__epochApp.updateHUD();
+    });
     const before = await page.getByTestId('hud-turn').innerText();
     await page.getByTestId('btn-endturn').click();
     await expect(page.getByTestId('hud-turn')).not.toHaveText(before);
@@ -495,8 +511,25 @@ test.describe('Epoch II', () => {
     await page.getByTestId('sel-size').selectOption('tiny');
     await page.getByTestId('btn-start').click();
     await expect(page.getByTestId('play-screen')).toBeVisible();
+    // Idle CTA: exhaust units → toast / secondary End (Unit Needs Orders cycles, does not end)
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { updateHUD: () => void };
+        __epochGame: {
+          units: { civId: number; movesLeft: number }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const u of g.units) {
+        if (u.civId === p) u.movesLeft = 0;
+      }
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('end-turn-toast')).toBeVisible();
     const before = await page.getByTestId('hud-turn').innerText();
-    await page.getByTestId('btn-endturn').click();
+    await page.getByTestId('btn-endturn-toast').click();
     await expect(page.getByTestId('hud-turn')).not.toHaveText(before);
   });
 
@@ -1951,12 +1984,15 @@ test.describe('Epoch II', () => {
           w.__epochApp.updateHUD();
         }
       });
+      // Fortify click must restore shell focus (PLAY-ENTER-2) — no manual shell.focus needed
       await page.getByTestId('btn-fortify').click();
-      await shell.focus();
     }
 
     await expect(page.getByTestId('end-turn-toast')).toBeVisible();
     await expect(page.getByTestId('end-turn-toast')).not.toHaveClass(/hidden/);
+    // Idle header secondary: label is "End" with no leading space (Art Director)
+    const endLabel = await page.getByTestId('btn-endturn').evaluate((el) => el.textContent);
+    expect(endLabel).toBe('End');
 
     // Chrome steals focus (e.g. Wake/orders), then return to shell
     const wake = page.getByTestId('btn-wake');
@@ -1977,6 +2013,254 @@ test.describe('Epoch II', () => {
         });
       })
       .toBeGreaterThan(before);
+  });
+
+  test('PLAY-ENTER-2 Fortify then Enter; Space/Tab when units remain', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    // Ensure ≥2 movable units, select first, fortify via UI
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: {
+          playerMovableUnits: () => { id: number; movesLeft: number }[];
+          updateHUD: () => void;
+          focusPlayShell: () => void;
+        };
+        __epochGame: {
+          turn: number;
+          selectedUnitId: number | null;
+          units: { id: number; civId: number; movesLeft: number; fortified: boolean; embarkedOn: number | null }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const u of g.units) {
+        if (u.civId === p && u.embarkedOn === null) {
+          u.fortified = false;
+          u.movesLeft = Math.max(u.movesLeft, 1);
+        }
+      }
+      w.__epochApp.updateHUD();
+      const movable = w.__epochApp.playerMovableUnits();
+      if (movable.length < 2) return { ok: false as const, turn: g.turn, movable: movable.length };
+      g.selectedUnitId = movable[0]!.id;
+      w.__epochApp.updateHUD();
+      return { ok: true as const, turn: g.turn, firstId: movable[0]!.id, secondId: movable[1]!.id, movable: movable.length };
+    });
+    expect(setup.ok).toBeTruthy();
+
+    await page.getByTestId('btn-fortify').click();
+
+    // Focus restored to play shell after Fortify
+    await expect.poll(async () => page.evaluate(() => document.activeElement?.id === 'game')).toBeTruthy();
+
+    // Another unit remains → button shows Unit Needs Orders; click cycles, Enter must NOT end turn
+    await expect(page.getByTestId('btn-endturn')).toHaveText('Unit Needs Orders');
+    const afterFortify = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => { id: number }[] };
+        __epochGame: { turn: number; selectedUnitId: number | null };
+      };
+      return {
+        turn: w.__epochGame.turn,
+        movable: w.__epochApp.playerMovableUnits().length,
+        selected: w.__epochGame.selectedUnitId,
+      };
+    });
+    expect(afterFortify.movable).toBeGreaterThan(0);
+
+    await page.getByTestId('btn-endturn').click();
+    const afterHeaderClick = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => { id: number }[] };
+        __epochGame: { turn: number; selectedUnitId: number | null };
+      };
+      return {
+        turn: w.__epochGame.turn,
+        movable: w.__epochApp.playerMovableUnits().length,
+        selected: w.__epochGame.selectedUnitId,
+      };
+    });
+    expect(afterHeaderClick.turn).toBe(afterFortify.turn);
+    expect(afterHeaderClick.movable).toBe(afterFortify.movable);
+    expect(afterHeaderClick.selected).not.toBeNull();
+
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(150);
+    const afterEnter = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => { id: number }[] };
+        __epochGame: { turn: number; selectedUnitId: number | null };
+      };
+      return {
+        turn: w.__epochGame.turn,
+        movable: w.__epochApp.playerMovableUnits().length,
+        selected: w.__epochGame.selectedUnitId,
+      };
+    });
+    expect(afterEnter.turn).toBe(afterFortify.turn);
+    expect(afterEnter.movable).toBe(afterFortify.movable);
+
+    // Tab cycles to another unit needing orders
+    await page.keyboard.press('Tab');
+    const afterTab = await page.evaluate(() => {
+      const w = window as unknown as { __epochGame: { selectedUnitId: number | null } };
+      return w.__epochGame.selectedUnitId;
+    });
+    expect(afterTab).not.toBeNull();
+
+    // Space skips remaining moves on selected, advances toward exhaustion
+    const beforeSpace = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => { id: number }[] };
+        __epochGame: {
+          selectedUnitId: number | null;
+          units: { id: number; movesLeft: number }[];
+        };
+      };
+      const id = w.__epochGame.selectedUnitId;
+      const u = w.__epochGame.units.find((x) => x.id === id);
+      return { movable: w.__epochApp.playerMovableUnits().length, id, moves: u?.movesLeft ?? 0 };
+    });
+    await page.keyboard.press('Space');
+    const afterSpace = await page.evaluate((skippedId: number | null) => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => { id: number }[] };
+        __epochGame: {
+          selectedUnitId: number | null;
+          units: { id: number; movesLeft: number }[];
+        };
+      };
+      const skipped = w.__epochGame.units.find((x) => x.id === skippedId);
+      return {
+        movable: w.__epochApp.playerMovableUnits().length,
+        selected: w.__epochGame.selectedUnitId,
+        skippedMoves: skipped?.movesLeft ?? null,
+      };
+    }, beforeSpace.id);
+    if (beforeSpace.moves > 0) {
+      expect(afterSpace.skippedMoves).toBe(0);
+      expect(afterSpace.movable).toBeLessThan(beforeSpace.movable);
+    }
+
+    // Exhaust remaining via fortify, then Enter ends turn
+    for (let i = 0; i < 40; i++) {
+      const left = await page.evaluate(() => {
+        const w = window as unknown as {
+          __epochApp: {
+            playerMovableUnits: () => { id: number }[];
+            updateHUD: () => void;
+          };
+          __epochGame: { selectedUnitId: number | null };
+        };
+        return w.__epochApp.playerMovableUnits().length;
+      });
+      if (left === 0) break;
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          __epochApp: {
+            playerMovableUnits: () => { id: number }[];
+            updateHUD: () => void;
+          };
+          __epochGame: { selectedUnitId: number | null };
+        };
+        const next = w.__epochApp.playerMovableUnits()[0];
+        if (next) {
+          w.__epochGame.selectedUnitId = next.id;
+          w.__epochApp.updateHUD();
+        }
+      });
+      await page.getByTestId('btn-fortify').click();
+    }
+
+    await expect(page.getByTestId('end-turn-toast')).toBeVisible();
+    const turnBefore = await page.evaluate(() => {
+      const w = window as unknown as { __epochGame: { turn: number } };
+      return w.__epochGame.turn;
+    });
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const w = window as unknown as { __epochGame: { turn: number } };
+          return w.__epochGame.turn;
+        })
+      )
+      .toBeGreaterThan(turnBefore);
+  });
+
+  test('PLAY-ENTER-3 Enter with movable units cycles and does not end turn', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: {
+          playerMovableUnits: () => { id: number }[];
+          updateHUD: () => void;
+          focusPlayShell: () => void;
+        };
+        __epochGame: {
+          turn: number;
+          selectedUnitId: number | null;
+          units: { id: number; civId: number; movesLeft: number; fortified: boolean; embarkedOn: number | null }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const u of g.units) {
+        if (u.civId === p && u.embarkedOn === null) {
+          u.fortified = false;
+          u.movesLeft = Math.max(u.movesLeft, 1);
+        }
+      }
+      w.__epochApp.updateHUD();
+      const movable = w.__epochApp.playerMovableUnits();
+      if (movable.length < 2) return { ok: false as const, movable: movable.length };
+      g.selectedUnitId = movable[0]!.id;
+      w.__epochApp.updateHUD();
+      w.__epochApp.focusPlayShell();
+      return {
+        ok: true as const,
+        turn: g.turn,
+        selected: movable[0]!.id,
+        nextId: movable[1]!.id,
+        movable: movable.length,
+      };
+    });
+    expect(setup.ok).toBeTruthy();
+    if (!setup.ok) return;
+
+    await expect.poll(async () => page.evaluate(() => document.activeElement?.id === 'game')).toBeTruthy();
+    await expect(page.getByTestId('btn-endturn')).toHaveText('Unit Needs Orders');
+
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(120);
+
+    const after = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => { id: number }[] };
+        __epochGame: { turn: number; selectedUnitId: number | null; statusMessage: string };
+      };
+      const ticker = document.querySelector('[data-testid="log-panel"]')?.textContent ?? '';
+      return {
+        turn: w.__epochGame.turn,
+        selected: w.__epochGame.selectedUnitId,
+        movable: w.__epochApp.playerMovableUnits().length,
+        ticker,
+        status: w.__epochGame.statusMessage,
+      };
+    });
+
+    expect(after.turn).toBe(setup.turn);
+    expect(after.movable).toBe(setup.movable);
+    expect(after.selected).not.toBe(setup.selected);
+    expect(after.selected).not.toBeNull();
+    expect(after.ticker).toContain('Units need orders');
+    expect(after.ticker).toContain('Tab to cycle');
   });
 
   test('PLAY-003 war log uses plural declare + the', async ({ page }) => {
@@ -2069,10 +2353,16 @@ test.describe('Epoch II', () => {
     await page.reload();
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
     const coach = page.getByTestId('coach-strip');
-    if (await coach.isVisible()) {
-      await page.getByTestId('btn-coach-dismiss').click();
-      await expect(coach).toBeHidden();
-    }
+    // Fresh / never-dismissed must show the first-run hint strip
+    await expect(coach).toBeVisible();
+    await expect(coach).toContainText(/Select/i);
+    await expect(page.getByTestId('btn-coach-dismiss')).toBeVisible();
+    await page.getByTestId('btn-coach-dismiss').click();
+    await expect(coach).toBeHidden();
+    // Dismiss persists across reload
+    await page.reload();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('coach-strip')).toBeHidden();
     const gated = await page.evaluate(() => {
       const w = window as unknown as {
         __epochGame: {
@@ -2282,6 +2572,323 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('btn-mute-sfx')).toHaveAttribute('aria-pressed', 'true');
     await page.getByTestId('btn-mute-sfx').click();
     await expect(page.getByTestId('btn-mute-sfx')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('Civilopedia opens from HUD with categories and search', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('btn-pedia')).toBeVisible();
+    await page.getByTestId('btn-pedia').click();
+    await expect(page.getByTestId('pedia-modal')).toBeVisible();
+    await expect(page.getByTestId('pedia-cats')).toBeVisible();
+    await expect(page.getByTestId('pedia-list')).toBeVisible();
+    await expect(page.getByTestId('pedia-detail')).toBeVisible();
+    await expect(page.getByTestId('pedia-detail-title')).toBeVisible();
+    await page.getByTestId('pedia-cat-buildings').click();
+    await expect(page.getByTestId('pedia-item-granary')).toBeVisible();
+    await page.getByTestId('pedia-item-granary').click();
+    await expect(page.getByTestId('pedia-detail-title')).toHaveText('Granary');
+    await expect(page.getByTestId('pedia-detail-lines')).toContainText(/Maintenance/i);
+    await page.getByTestId('pedia-search').fill('tank');
+    await expect(page.getByTestId('pedia-empty')).toBeVisible();
+    await page.getByTestId('pedia-cat-all').click();
+    await page.getByTestId('pedia-search').fill('tank');
+    await expect(page.getByTestId('pedia-item-tank')).toBeVisible();
+    await page.getByTestId('pedia-item-tank').click();
+    await expect(page.getByTestId('pedia-detail-title')).toHaveText('Tank');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pedia-modal')).toHaveCount(0);
+  });
+
+  test('Art batch9 first-run coach, tech current, pedia terrain, minimap markers', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => localStorage.removeItem('epoch-ii-coach-dismissed'));
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    // Minimap frame + canvas present (viewport/player markers drawn on canvas)
+    await expect(page.getByTestId('minimap-frame')).toBeVisible();
+    await expect(page.getByTestId('minimap')).toBeVisible();
+    const miniHasInk = await page.evaluate(() => {
+      const c = document.querySelector('[data-testid="minimap"]') as HTMLCanvasElement | null;
+      if (!c) return false;
+      const ctx = c.getContext('2d')!;
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+      let nonBlack = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i]! > 20 || data[i + 1]! > 20 || data[i + 2]! > 30) nonBlack++;
+      }
+      return nonBlack > 40;
+    });
+    expect(miniHasInk).toBe(true);
+
+    // Tech: Current tracks researching, not merely selection of a discovered tech
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    await expect(page.getByTestId('tech-current')).not.toHaveText(/Current:\s*None/i);
+    const currentLabel = await page.getByTestId('tech-current').innerText();
+    expect(currentLabel).toMatch(/Current:/i);
+    const discovered = page.locator('.tech-node.tech-discovered').first();
+    if (await discovered.count()) {
+      await discovered.click();
+      await expect(page.getByTestId('tech-detail')).toContainText(/discovered|Already/i);
+      // Selecting a discovered advance must not rewrite Current to that name unless it is researching
+      const after = await page.getByTestId('tech-current').innerText();
+      expect(after).toBe(currentLabel);
+    }
+    await page.getByTestId('btn-modal-close').click();
+
+    // Pedia terrain list uses Food/Shields/Trade wording
+    await page.getByTestId('btn-pedia').click();
+    await expect(page.getByTestId('pedia-modal')).toBeVisible();
+    await page.getByTestId('pedia-cat-terrain').click();
+    await expect(page.getByTestId('pedia-item-ocean')).toBeVisible();
+    await expect(page.getByTestId('pedia-item-ocean')).toContainText(/Food\s*\d/i);
+    await expect(page.getByTestId('pedia-item-ocean')).toContainText(/Shields\s*\d/i);
+    await expect(page.getByTestId('pedia-item-ocean')).toContainText(/Trade\s*\d/i);
+    await expect(page.getByTestId('pedia-item-ocean')).not.toContainText(/F\d\s+S\d\s+T\d/);
+    await page.keyboard.press('Escape');
+  });
+
+  test('building maintenance deducted and sell from city screen', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const before = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; name: string; buildings: string[] }[];
+          civs: { id: number; gold: number }[];
+          cityMaintenance: (city: { buildings: string[] }) => number;
+          applyBuildingMaintenance: (civ: { gold: number }) => void;
+          sellBuilding: (cityId: number, buildingId: string) => string;
+          prodCost: (id: string) => number;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      if (!city.buildings.includes('barracks')) city.buildings.push('barracks');
+      if (!city.buildings.includes('temple')) city.buildings.push('temple');
+      const maint = g.cityMaintenance(city);
+      const civ = g.civs[p]!;
+      civ.gold = 100;
+      g.applyBuildingMaintenance(civ);
+      const goldAfterMaint = civ.gold;
+      const blocked = g.sellBuilding(city.id, 'palace');
+      const goldBeforeSell = civ.gold;
+      const barracksRefund = Math.floor(g.prodCost('barracks') / 2);
+      const sold = g.sellBuilding(city.id, 'barracks');
+      return {
+        maint,
+        goldAfterMaint,
+        blocked,
+        sold,
+        goldBeforeSell,
+        goldAfter: civ.gold,
+        hasBarracks: city.buildings.includes('barracks'),
+        hasTemple: city.buildings.includes('temple'),
+        hasPalace: city.buildings.includes('palace'),
+        cityId: city.id,
+        barracksRefund,
+      };
+    });
+
+    expect(before.maint).toBeGreaterThan(0);
+    expect(before.goldAfterMaint).toBe(100 - before.maint);
+    expect(before.blocked).toMatch(/cannot be sold/i);
+    expect(before.sold).toMatch(new RegExp(`sold Barracks for ${before.barracksRefund} gold`, 'i'));
+    expect(before.hasBarracks).toBe(false);
+    expect(before.hasPalace).toBe(true);
+    expect(before.goldAfter).toBe(before.goldBeforeSell + before.barracksRefund);
+
+    // UI: open city and sell temple
+    await page.evaluate((cityId) => {
+      const w = window as unknown as {
+        __epochGame: { selectedCityId: number | null; screen: string };
+        __epochApp: { showCity: () => void };
+      };
+      w.__epochGame.selectedCityId = cityId;
+      w.__epochGame.screen = 'city';
+      w.__epochApp.showCity();
+    }, before.cityId);
+
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    await expect(page.getByTestId('city-maint')).toContainText(/gold\/turn/);
+    await expect(page.getByTestId('btn-sell-temple')).toBeVisible();
+    await page.getByTestId('btn-sell-temple').click();
+    await expect(page.getByTestId('btn-sell-temple')).toHaveCount(0);
+    await expect(page.getByTestId('bld-list').locator('[data-bld="temple"]')).toHaveCount(0);
+  });
+
+  test('UX-LOAD-ZOOM: load restores Tiny zoom (not tiny 1.0)', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const before = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { zoom: number; cameraX: number; cameraY: number; save: () => void } }).__epochGame;
+      const startZoom = g.zoom;
+      g.zoom = 1.8;
+      g.cameraX = 8;
+      g.cameraY = 7;
+      g.save();
+      return { startZoom };
+    });
+    expect(before.startZoom).toBeCloseTo(1.45, 2);
+
+    await page.getByTestId('btn-load').click();
+    await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
+
+    const after = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { zoom: number; cameraX: number; cameraY: number } }).__epochGame;
+      return { zoom: g.zoom, cameraX: g.cameraX, cameraY: g.cameraY };
+    });
+    expect(after.zoom).toBeCloseTo(1.8, 2);
+    expect(after.cameraX).toBeCloseTo(8, 1);
+    expect(after.cameraY).toBeCloseTo(7, 1);
+
+    // Legacy save without zoom → Tiny default 1.45 (not 1.0)
+    await page.evaluate(() => {
+      const raw = localStorage.getItem('epoch-ii-save');
+      if (!raw) throw new Error('no save');
+      const data = JSON.parse(raw) as Record<string, unknown>;
+      delete data.zoom;
+      delete data.cameraX;
+      delete data.cameraY;
+      localStorage.setItem('epoch-ii-save', JSON.stringify(data));
+    });
+    await page.getByTestId('btn-load').click();
+    await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
+    const legacy = await page.evaluate(() => {
+      return (window as unknown as { __epochGame: { zoom: number } }).__epochGame.zoom;
+    });
+    expect(legacy).toBeCloseTo(1.45, 2);
+  });
+
+
+  test('BALANCE-EARLY: start gold 25, palace science, cheap openers, advisor Writing gate', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    const start = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { gold: number; scienceRate: number; researching: string | null }[];
+          prodCost: (id: string) => number;
+        };
+      }).__epochGame;
+      const civ = g.civs[g.config.playerCivId]!;
+      return {
+        gold: civ.gold,
+        scienceRate: civ.scienceRate,
+        researching: civ.researching,
+        barracksCost: g.prodCost('barracks'),
+        warriorCost: g.prodCost('warrior'),
+      };
+    });
+    expect(start.gold).toBe(25);
+    expect(start.scienceRate).toBe(5);
+    expect(start.researching).toBe('alphabet');
+    expect(start.barracksCost).toBe(18);
+    expect(start.warriorCost).toBe(10);
+
+    const founded = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          units: { id: number; civId: number; typeId: string; x: number; y: number }[];
+          cities: { civId: number; buildings: string[] }[];
+          foundCity: (u: unknown) => boolean;
+        };
+      }).__epochGame;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!settler) throw new Error('no settler');
+      if (!g.foundCity(settler)) throw new Error('foundCity failed');
+      const city = g.cities.find((c) => c.civId === p)!;
+      return { hasPalace: city.buildings.includes('palace') };
+    });
+    expect(founded.hasPalace).toBeTruthy();
+
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    const techInfo = await page.evaluate(() => {
+      const beakers = document.querySelector('[data-testid="tech-beakers"]')?.textContent ?? '';
+      const nodes = Array.from(document.querySelectorAll('.tech-node')).map((n) =>
+        (n as HTMLElement).innerText.replace(/\s+/g, ' ').trim()
+      );
+      const alphabetText = nodes.find((t) => /Alphabet/i.test(t)) ?? '';
+      const bpt = Number((beakers.match(/(\d+)\s*beakers/i) || [])[1] || 0);
+      return { alphabetText, beakers, bpt };
+    });
+    expect(techInfo.alphabetText).toMatch(/Alphabet/);
+    expect(techInfo.alphabetText).toMatch(/\b11\b/);
+    expect(techInfo.bpt).toBeGreaterThanOrEqual(1);
+    expect(Math.ceil(11 / Math.max(1, techInfo.bpt))).toBeLessThanOrEqual(15);
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const advisorText = await page.getByTestId('advisor-science').innerText();
+    expect(advisorText).not.toMatch(/[Ll]ibrar/);
+    expect(advisorText).toMatch(/science rate|grow cities/i);
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: { config: { playerCivId: number }; civs: { techs: string[] }[] };
+        __epochApp: { showAdvisors: () => void };
+      };
+      const civ = w.__epochGame.civs[w.__epochGame.config.playerCivId]!;
+      if (!civ.techs.includes('alphabet')) civ.techs.push('alphabet');
+      if (!civ.techs.includes('writing')) civ.techs.push('writing');
+      w.__epochApp.showAdvisors();
+    });
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    await expect(page.getByTestId('advisor-science')).toContainText(/Consider Libraries/i);
+  });
+
+  test('UX-CITY-YIELD-LEGEND: city modal shows yield/specialist legend', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: { selectedCityId: number | null; screen: string; cities: { id: number; civId: number }[]; config: { playerCivId: number } };
+        __epochApp: { showCity: () => void };
+      };
+      const city = w.__epochGame.cities.find((c) => c.civId === w.__epochGame.config.playerCivId)!;
+      w.__epochGame.selectedCityId = city.id;
+      w.__epochGame.screen = 'city';
+      w.__epochApp.showCity();
+    });
+
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    const legend = page.getByTestId('city-yield-legend');
+    await expect(legend).toBeVisible();
+    await expect(legend).toContainText(/Food/);
+    await expect(legend).toContainText(/Shields/);
+    await expect(legend).toContainText(/Trade/);
+    await expect(legend).toContainText(/Gold/);
+    await expect(legend).toContainText(/Science/);
+    await expect(legend).toContainText(/Happy/);
+    await expect(legend).toContainText(/Entertainer/);
+    await expect(legend).toContainText(/Taxman/);
+    await expect(legend).toContainText(/Scientist/);
+    await expect(page.getByTestId('citizen-counts')).toBeVisible();
+    await expect(page.getByTestId('btn-add-entertainer')).toContainText(/Ent/);
+    await expect(page.getByTestId('btn-add-taxman')).toContainText(/Tax/);
+    await expect(page.getByTestId('btn-add-scientist')).toContainText(/Sci/);
   });
 
 });

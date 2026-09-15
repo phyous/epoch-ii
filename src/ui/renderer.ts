@@ -244,7 +244,7 @@ export class MapRenderer {
 
       // Optional 1px dark underlay under multi-unit fan so companions don't melt into city sprite
       if (n > 1) {
-        const fanHalf = ((n - 1) / 2) * (7 * zoom);
+        const fanHalf = ((n - 1) / 2) * (6.5 * zoom);
         ctx.save();
         ctx.fillStyle = 'rgba(20, 16, 12, 0.5)';
         ctx.beginPath();
@@ -265,7 +265,7 @@ export class MapRenderer {
       }
 
       stack.forEach((unit, i) => {
-        const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (7 * zoom);
+        const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
         const idx = unitFrameIndex(unit.typeId, assets.unitMeta);
         const col = idx % assets.unitMeta.cols;
@@ -275,8 +275,8 @@ export class MapRenderer {
         const dw = fw * zoom * 1.1;
         const dh = fh * zoom * 1.1;
 
-        // Selected crisp + front; companions ~0.65 so silhouettes stay readable
-        ctx.globalAlpha = n > 1 && unit.id !== game.selectedUnitId ? 0.65 : 1;
+        // Selected crisp + front; companions ≥0.7 so mid-zoom silhouettes stay countable
+        ctx.globalAlpha = n > 1 && unit.id !== game.selectedUnitId ? 0.7 : 1;
         const civ = CIVS[unit.civId]!;
         ctx.fillStyle = civ.color;
         ctx.beginPath();
@@ -341,7 +341,7 @@ export class MapRenderer {
       });
 
       if (n > 1) {
-        const fanHalf = ((n - 1) / 2) * (7 * zoom);
+        const fanHalf = ((n - 1) / 2) * (6.5 * zoom);
         const unitTop = scr0.y - assets.unitMeta.frameH * zoom * 1.1 + 6 * zoom;
         // Default: top-right of fan, clearly above sprite tops (never under name plate)
         stackBadges.push({
@@ -568,7 +568,7 @@ export class MapRenderer {
       const dh = fh * zoom * 1.1;
       for (let i = n - 1; i >= 0; i--) {
         const unit = stack[i]!;
-        const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (7 * zoom);
+        const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
         const left = scr.x - dw / 2;
         const top = scr.y - dh + 6 * zoom;
@@ -641,14 +641,40 @@ export class MapRenderer {
       ctx.fillStyle = CIVS[c.civId]!.color;
       ctx.fillRect(c.x * tw - 1, c.y * th - 1, tw + 2, th + 2);
     }
-    // Camera rect
+    // Player units — always mark so a near-empty fogged minimap still shows "you are here"
+    const unitSeen = new Set<string>();
+    for (const u of game.units) {
+      if (u.civId !== pid) continue;
+      const key = `${u.x},${u.y}`;
+      if (unitSeen.has(key)) continue;
+      unitSeen.add(key);
+      const ux = u.x * tw + tw / 2;
+      const uy = u.y * th + th / 2;
+      const rad = Math.max(2.5, Math.min(tw, th) * 0.55);
+      ctx.beginPath();
+      ctx.arc(ux, uy, rad + 1.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#0a0e18';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(ux, uy, rad, 0, Math.PI * 2);
+      ctx.fillStyle = CIVS[pid]?.color ?? '#4a90d9';
+      ctx.fill();
+      ctx.strokeStyle = '#ffe066';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    }
+    // Viewport rect (camera) — thicker gold so it reads on near-black fog
+    const viewW = Math.max(10, Math.min(game.map.width, 18));
+    const viewH = Math.max(8, Math.min(game.map.height, 14));
+    const vx = (game.cameraX - viewW / 2) * tw;
+    const vy = (game.cameraY - viewH / 2) * th;
+    const vw = viewW * tw;
+    const vh = viewH * th;
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(vx, vy, vw, vh);
     ctx.strokeStyle = '#ffe066';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(
-      (game.cameraX - 8) * tw,
-      (game.cameraY - 6) * th,
-      16 * tw,
-      12 * th
-    );
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(vx, vy, vw, vh);
   }
 }

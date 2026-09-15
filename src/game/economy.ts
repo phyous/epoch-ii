@@ -348,7 +348,8 @@ export function calcCityYield(
   }
 
   food += 1;
-  shields += 1;
+  // BALANCE-EARLY: capital (palace) free shields +2; other cities keep +1
+  shields += city.buildings.includes('palace') ? 2 : 1;
 
   trade += tradeRouteBonus(city, allCities.length ? allCities : [city]);
 
@@ -385,6 +386,8 @@ export function calcCityYield(
   if (hasArchive) science += 1;
   if (city.buildings.includes('atomics_lab')) science += 2;
   science += techScienceFlat(civ);
+  // BALANCE-EARLY: palace grants +1 flat science from founding (no Alphabet chicken-egg)
+  if (city.buildings.includes('palace')) science += 1;
   gold += techGoldFlat(civ);
 
   science = Math.floor(science * mods.science * techScienceMult(civ));
@@ -503,4 +506,37 @@ export function canGrow(city: City): boolean {
   if (city.size < 8) return true;
   if (city.size < 12) return city.buildings.includes('aqueduct');
   return city.buildings.includes('sewer');
+}
+
+/** Per-turn gold upkeep for a city's improvements (palace/wonders are 0). */
+export function cityBuildingMaintenance(city: City): number {
+  let total = 0;
+  for (const id of city.buildings) {
+    const b = BUILDINGS.find((x) => x.id === id);
+    if (b) total += b.maintenance;
+  }
+  return total;
+}
+
+/** Empire total building maintenance for a civ. */
+export function civBuildingMaintenance(cities: City[], civId: number): number {
+  return cities
+    .filter((c) => c.civId === civId)
+    .reduce((sum, c) => sum + cityBuildingMaintenance(c), 0);
+}
+
+/** Gold refund when selling a building (half cost, floored). */
+export function sellBuildingRefund(buildingId: string): number {
+  const b = BUILDINGS.find((x) => x.id === buildingId);
+  if (!b) return 0;
+  return Math.floor(b.cost / 2);
+}
+
+/** Whether a building may be sold from the city screen. */
+export function canSellBuilding(buildingId: string): boolean {
+  const b = BUILDINGS.find((x) => x.id === buildingId);
+  if (!b) return false;
+  if (b.wonder) return false;
+  if (b.id === 'palace') return false;
+  return true;
 }
