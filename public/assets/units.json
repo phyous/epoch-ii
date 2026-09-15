@@ -1,0 +1,19 @@
+{
+  "frameW": 32,
+  "frameH": 32,
+  "cols": 4,
+  "types": [
+    "settler",
+    "warrior",
+    "archer",
+    "spearman",
+    "horseman",
+    "swordsman",
+    "knight",
+    "musketman",
+    "cannon",
+    "rifleman",
+    "cavalry",
+    "tank"
+  ]
+}

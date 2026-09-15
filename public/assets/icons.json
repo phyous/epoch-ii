@@ -1,0 +1,19 @@
+{
+  "size": 16,
+  "icons": [
+    "food",
+    "shield",
+    "trade",
+    "gold",
+    "science",
+    "happy",
+    "unhappy",
+    "move",
+    "fortify",
+    "endturn",
+    "tech",
+    "diplo",
+    "save",
+    "load"
+  ]
+}

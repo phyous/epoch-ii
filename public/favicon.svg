@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="8" fill="#1a2744"/>
+  <polygon points="32,8 56,32 32,56 8,32" fill="#c9a227"/>
+  <circle cx="32" cy="32" r="10" fill="#2d5a3d"/>
+  <text x="32" y="38" text-anchor="middle" font-size="14" font-family="serif" fill="#f5e6c8">E2</text>
+</svg>

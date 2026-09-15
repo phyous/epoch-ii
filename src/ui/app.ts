@@ -1,0 +1,641 @@
+import type { Game } from '../game/game';
+import { Game as GameClass } from '../game/game';
+import type { Difficulty, MapSize } from '../game/types';
+import { CIVS, UNIT_TYPES, BUILDINGS, TECHS } from '../game/types';
+import { availableTechs, unlockedUnits, unlockedBuildings } from '../game/tech';
+import { hasSave } from '../game/save';
+import { relationLabel } from '../game/diplomacy';
+import type { AssetPack } from './assets';
+import { MapRenderer } from './renderer';
+import { calcCityYield } from '../game/economy';
+
+export class App {
+  root: HTMLElement;
+  assets: AssetPack;
+  game: Game | null = null;
+  renderer: MapRenderer | null = null;
+  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' =
+    'title';
+  keys = new Set<string>();
+  newGameOpts = {
+    mapSize: 'small' as MapSize,
+    difficulty: 'warlord' as Difficulty,
+    civId: 0,
+    seed: Math.floor(Math.random() * 1e9),
+  };
+  raf = 0;
+
+  constructor(root: HTMLElement, assets: AssetPack) {
+    this.root = root;
+    this.assets = assets;
+    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+  }
+
+  start(): void {
+    const params = new URLSearchParams(location.search);
+    const scenario = params.get('scenario');
+    if (scenario === 'tiny' || scenario === 'tiny-duel') {
+      this.startGame({
+        mapSize: 'tiny',
+        difficulty: 'chieftain',
+        playerCivId: 0,
+        seed: 42,
+        scenario: 'tiny',
+      });
+      return;
+    }
+    this.showTitle();
+  }
+
+  showTitle(): void {
+    this.screen = 'title';
+    this.root.innerHTML = `
+      <div class="screen title-screen" data-testid="title-screen">
+        <div class="title-bg"></div>
+        <img class="title-banner" src="./assets/title_banner.png" alt="" />
+        <h1 class="game-title">EPOCH II</h1>
+        <p class="subtitle">An original homage to classic turn-based empire building</p>
+        <div class="title-menu">
+          <button data-testid="btn-new" class="menu-btn">New Game</button>
+          <button data-testid="btn-continue" class="menu-btn" ${hasSave() ? '' : 'disabled'}>Continue</button>
+          <button data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel (quick)</button>
+        </div>
+        <p class="ip-note">Original pixel art &amp; design. Not affiliated with Civilization or MicroProse.</p>
+      </div>`;
+    this.root.querySelector('[data-testid="btn-new"]')!.addEventListener('click', () =>
+      this.showNewGame()
+    );
+    this.root.querySelector('[data-testid="btn-continue"]')!.addEventListener('click', () => {
+      const g = GameClass.tryLoad();
+      if (g) this.attachGame(g);
+    });
+    this.root.querySelector('[data-testid="btn-tiny"]')!.addEventListener('click', () => {
+      this.startGame({
+        mapSize: 'tiny',
+        difficulty: 'chieftain',
+        playerCivId: 0,
+        seed: 42,
+        scenario: 'tiny',
+      });
+    });
+  }
+
+  showNewGame(): void {
+    this.screen = 'newgame';
+    const o = this.newGameOpts;
+    this.root.innerHTML = `
+      <div class="screen newgame-screen" data-testid="newgame-screen">
+        <h2>New Game</h2>
+        <div class="form-grid">
+          <label>Civilization
+            <select data-testid="sel-civ">
+              ${CIVS.map(
+                (c) =>
+                  `<option value="${c.id}" ${c.id === o.civId ? 'selected' : ''}>${c.leader} — ${c.name}</option>`
+              ).join('')}
+            </select>
+          </label>
+          <label>Map Size
+            <select data-testid="sel-size">
+              ${(['tiny', 'small', 'medium', 'large'] as MapSize[])
+                .map(
+                  (s) =>
+                    `<option value="${s}" ${s === o.mapSize ? 'selected' : ''}>${s}</option>`
+                )
+                .join('')}
+            </select>
+          </label>
+          <label>Difficulty
+            <select data-testid="sel-diff">
+              ${(['chieftain', 'warlord', 'prince', 'king'] as Difficulty[])
+                .map(
+                  (d) =>
+                    `<option value="${d}" ${d === o.difficulty ? 'selected' : ''}>${d}</option>`
+                )
+                .join('')}
+            </select>
+          </label>
+          <label>Seed
+            <input data-testid="input-seed" type="number" value="${o.seed}" />
+          </label>
+        </div>
+        <div class="title-menu">
+          <button data-testid="btn-start" class="menu-btn">Start</button>
+          <button data-testid="btn-back" class="menu-btn secondary">Back</button>
+        </div>
+      </div>`;
+    this.root.querySelector('[data-testid="btn-back"]')!.addEventListener('click', () =>
+      this.showTitle()
+    );
+    this.root.querySelector('[data-testid="btn-start"]')!.addEventListener('click', () => {
+      const civId = Number(
+        (this.root.querySelector('[data-testid="sel-civ"]') as HTMLSelectElement).value
+      );
+      const mapSize = (this.root.querySelector('[data-testid="sel-size"]') as HTMLSelectElement)
+        .value as MapSize;
+      const difficulty = (
+        this.root.querySelector('[data-testid="sel-diff"]') as HTMLSelectElement
+      ).value as Difficulty;
+      const seed = Number(
+        (this.root.querySelector('[data-testid="input-seed"]') as HTMLInputElement).value
+      );
+      this.startGame({ mapSize, difficulty, playerCivId: civId, seed });
+    });
+  }
+
+  startGame(config: {
+    mapSize: MapSize;
+    difficulty: Difficulty;
+    playerCivId: number;
+    seed: number;
+    scenario?: string;
+  }): void {
+    const game = new GameClass(config);
+    this.attachGame(game);
+  }
+
+  attachGame(game: Game): void {
+    this.game = game;
+    (window as unknown as { __epochGame: Game; __epochApp: App }).__epochGame = game;
+    (window as unknown as { __epochApp: App }).__epochApp = this;
+    const params = new URLSearchParams(location.search);
+    if (params.get('autowin') === '1') {
+      this.forceScienceVictory();
+    }
+    this.screen = game.screen === 'victory' || game.screen === 'defeat' ? game.screen : 'playing';
+    this.mountPlayUI();
+    if (game.screen === 'victory' || game.screen === 'defeat') {
+      this.showEndScreen();
+    }
+    this.loop();
+  }
+
+  forceScienceVictory(): void {
+    const g = this.game;
+    if (!g) return;
+    const city = g.cities.find((c) => c.civId === g.config.playerCivId);
+    if (city && !city.buildings.includes('apollo')) city.buildings.push('apollo');
+    const name = CIVS[g.config.playerCivId]!.name;
+    g.victory = {
+      type: 'science',
+      winnerCivId: g.config.playerCivId,
+      message: `${name} completed the Epoch Spire — Science Victory!`,
+    };
+    g.screen = 'victory';
+    g.log(g.victory.message, 'victory');
+  }
+
+  mountPlayUI(): void {
+    const g = this.game!;
+    this.root.innerHTML = `
+      <div class="play-root" data-testid="play-screen">
+        <canvas id="map-canvas" data-testid="map-canvas" width="1280" height="720"></canvas>
+        <div class="hud" data-testid="hud">
+          <div class="hud-top">
+            <div class="hud-civ" data-testid="hud-civ"></div>
+            <div class="hud-stats">
+              <span data-testid="hud-year"></span>
+              <span data-testid="hud-gold"></span>
+              <span data-testid="hud-science"></span>
+              <span data-testid="hud-turn"></span>
+            </div>
+            <div class="hud-actions">
+              <button data-testid="btn-tech" title="Research">🔬 Tech</button>
+              <button data-testid="btn-diplo" title="Diplomacy">🤝 Diplo</button>
+              <button data-testid="btn-save" title="Save">💾</button>
+              <button data-testid="btn-endturn" class="end-turn" title="End Turn (Enter)">End Turn ↵</button>
+            </div>
+          </div>
+          <div class="hud-bottom">
+            <canvas id="minimap" data-testid="minimap" width="160" height="120"></canvas>
+            <div class="panel unit-panel" data-testid="unit-panel"></div>
+            <div class="panel log-panel" data-testid="log-panel"></div>
+          </div>
+          <div class="status-bar" data-testid="status-bar"></div>
+        </div>
+        <div class="overlay hidden" data-testid="overlay"></div>
+      </div>`;
+
+    const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
+    this.fitCanvas(canvas);
+    this.renderer = new MapRenderer(canvas, this.assets);
+
+    canvas.addEventListener('click', (e) => this.onMapClick(e));
+    canvas.addEventListener('mousemove', (e) => this.onMapHover(e));
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const u = g.selectedUnit();
+      if (u && u.civId === g.config.playerCivId) g.fortifyUnit(u);
+    });
+    window.addEventListener('resize', () => this.fitCanvas(canvas));
+
+    this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', () => {
+      g.endTurn();
+      this.afterTurn();
+    });
+    this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () =>
+      this.showTech()
+    );
+    this.root.querySelector('[data-testid="btn-diplo"]')!.addEventListener('click', () =>
+      this.showDiplo()
+    );
+    this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => g.save());
+
+    this.updateHUD();
+  }
+
+  fitCanvas(canvas: HTMLCanvasElement): void {
+    const parent = canvas.parentElement!;
+    const w = Math.min(1280, parent.clientWidth || 1280);
+    const h = Math.min(720, (parent.clientHeight || 800) - 80);
+    canvas.width = w;
+    canvas.height = Math.max(400, h);
+  }
+
+  onMapClick(e: MouseEvent): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || this.screen !== 'playing') return;
+    const canvas = r.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const tile = r.screenToTile(
+      sx,
+      sy,
+      g.cameraX,
+      g.cameraY,
+      g.zoom,
+      canvas.width / 2,
+      canvas.height / 2 + 20
+    );
+    if (
+      tile.x >= 0 &&
+      tile.y >= 0 &&
+      tile.x < g.map.width &&
+      tile.y < g.map.height
+    ) {
+      g.selectTile(tile.x, tile.y);
+      if (g.screen === 'city') this.showCity();
+      this.updateHUD();
+    }
+  }
+
+  onMapHover(e: MouseEvent): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return;
+    const canvas = r.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const tile = r.screenToTile(
+      sx,
+      sy,
+      g.cameraX,
+      g.cameraY,
+      g.zoom,
+      canvas.width / 2,
+      canvas.height / 2 + 20
+    );
+    r.hoverX = tile.x;
+    r.hoverY = tile.y;
+  }
+
+  onKeyDown(e: KeyboardEvent): void {
+    const k = e.key.toLowerCase();
+    this.keys.add(k);
+    const g = this.game;
+    if (!g) return;
+
+    if (k === 'enter' && this.screen === 'playing') {
+      e.preventDefault();
+      g.endTurn();
+      this.afterTurn();
+      return;
+    }
+    if (k === 'escape') {
+      this.hideOverlay();
+      g.screen = 'playing';
+      this.screen = 'playing';
+      return;
+    }
+    if (this.screen !== 'playing') return;
+
+    const u = g.selectedUnit();
+    if (k === 'b' && u) {
+      g.foundCity(u);
+      this.updateHUD();
+    }
+    if (k === 'f' && u) {
+      g.fortifyUnit(u);
+      this.updateHUD();
+    }
+    if (k === 'i' && u) {
+      g.improveTile(u, 'irrigation');
+      this.updateHUD();
+    }
+    if (k === 'm' && u && e.shiftKey === false && !e.ctrlKey) {
+      // mine
+      g.improveTile(u, 'mine');
+      this.updateHUD();
+    }
+    if (k === 'r' && u) {
+      g.improveTile(u, 'road');
+      this.updateHUD();
+    }
+    if (k === '=' || k === '+') g.zoom = Math.min(2.5, g.zoom + 0.1);
+    if (k === '-' || k === '_') g.zoom = Math.max(0.5, g.zoom - 0.1);
+    if (k === ' ') {
+      // next unit
+      const units = g.units.filter(
+        (x) => x.civId === g.config.playerCivId && x.movesLeft > 0 && !x.fortified
+      );
+      if (units.length) {
+        const idx = units.findIndex((x) => x.id === g.selectedUnitId);
+        g.selectedUnitId = units[(idx + 1) % units.length]!.id;
+        const nu = g.selectedUnit()!;
+        g.cameraX = nu.x;
+        g.cameraY = nu.y;
+        this.updateHUD();
+      }
+    }
+  }
+
+  afterTurn(): void {
+    const g = this.game!;
+    if (g.screen === 'victory' || g.screen === 'defeat') {
+      this.showEndScreen();
+    }
+    this.updateHUD();
+  }
+
+  loop = (): void => {
+    const g = this.game;
+    if (g && this.renderer && (this.screen === 'playing' || this.screen === 'city')) {
+      // pan
+      const speed = 0.25 / g.zoom;
+      if (this.keys.has('w') || this.keys.has('arrowup')) g.cameraY -= speed;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) g.cameraY += speed;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) g.cameraX -= speed;
+      if (this.keys.has('d') || this.keys.has('arrowright')) g.cameraX += speed;
+      g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
+      g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
+
+      this.renderer.render(g);
+      const mini = this.root.querySelector('#minimap') as HTMLCanvasElement | null;
+      if (mini) this.renderer.renderMinimap(g, mini);
+    }
+    this.raf = requestAnimationFrame(this.loop);
+  };
+
+  updateHUD(): void {
+    const g = this.game;
+    if (!g) return;
+    const civ = g.playerCiv;
+    const def = CIVS[g.config.playerCivId]!;
+    const civEl = this.root.querySelector('[data-testid="hud-civ"]');
+    if (civEl) {
+      civEl.innerHTML = `<span class="civ-swatch" style="background:${def.color}"></span> ${def.name} — ${def.leader}`;
+    }
+    const set = (sel: string, t: string) => {
+      const el = this.root.querySelector(sel);
+      if (el) el.textContent = t;
+    };
+    const y = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
+    set('[data-testid="hud-year"]', y);
+    set('[data-testid="hud-gold"]', `💰 ${civ.gold}`);
+    const tech = civ.researching
+      ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
+      : '—';
+    set(
+      '[data-testid="hud-science"]',
+      `🔬 ${tech} (${civ.researchProgress})`
+    );
+    set('[data-testid="hud-turn"]', `Turn ${g.turn}`);
+    set('[data-testid="status-bar"]', g.statusMessage);
+
+    // Unit panel
+    const up = this.root.querySelector('[data-testid="unit-panel"]');
+    if (up) {
+      const u = g.selectedUnit();
+      if (u && u.civId === g.config.playerCivId) {
+        const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
+        up.innerHTML = `
+          <h3 data-testid="unit-name">${ut.name}</h3>
+          <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
+          <p>HP ${u.hp}/${u.maxHp} ${u.fortified ? '🛡 Fortified' : ''}</p>
+          <div class="btn-row">
+            ${ut.settler ? `<button data-testid="btn-found">Found City (B)</button>` : ''}
+            <button data-testid="btn-fortify">Fortify (F)</button>
+            ${ut.settler ? `<button data-testid="btn-irrigate">Irrigate</button><button data-testid="btn-road">Road</button>` : ''}
+          </div>`;
+        up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', () => {
+          g.foundCity(u);
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-fortify"]')?.addEventListener('click', () => {
+          g.fortifyUnit(u);
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-irrigate"]')?.addEventListener('click', () => {
+          g.improveTile(u, 'irrigation');
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-road"]')?.addEventListener('click', () => {
+          g.improveTile(u, 'road');
+          this.updateHUD();
+        });
+      } else {
+        const city = g.cities.find((c) => c.civId === g.config.playerCivId);
+        up.innerHTML = city
+          ? `<h3>Empire</h3><p>${g.cities.filter((c) => c.civId === g.config.playerCivId).length} cities · ${g.units.filter((u) => u.civId === g.config.playerCivId).length} units</p><p>Click a unit or city. WASD pan, +/- zoom, Enter end turn.</p>`
+          : `<h3>No selection</h3>`;
+      }
+    }
+
+    // Log
+    const lp = this.root.querySelector('[data-testid="log-panel"]');
+    if (lp) {
+      lp.innerHTML = g.logEntries
+        .slice(-8)
+        .map((e) => `<div class="log-${e.kind}">${e.text}</div>`)
+        .join('');
+    }
+  }
+
+  showCity(): void {
+    const g = this.game!;
+    const city = g.selectedCity();
+    if (!city) return;
+    this.screen = 'city';
+    const civ = g.civs[city.civId]!;
+    const cap = g.cities.find(
+      (c) => c.civId === city.civId && c.buildings.includes('palace')
+    );
+    const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
+    const yld = calcCityYield(city, g.map, civ, dist);
+    const units = unlockedUnits(civ);
+    const buildings = unlockedBuildings(civ).filter((b) => !city.buildings.includes(b));
+
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    overlay.innerHTML = `
+      <div class="modal city-modal" data-testid="city-modal">
+        <h2>${city.name} <small>Size ${city.size}</small></h2>
+        <p>🍎 Food ${yld.food >= 0 ? '+' : ''}${yld.food} · 🛡 Shields +${yld.shields} · 💱 Trade ${yld.trade}</p>
+        <p>💰 +${yld.gold} 🔬 +${yld.science} · Happy ${city.happy} / Unhappy ${city.unhappy}</p>
+        <p>Buildings: ${city.buildings.map((b) => BUILDINGS.find((x) => x.id === b)?.name ?? b).join(', ') || 'none'}</p>
+        <h3>Production: ${city.production ?? '—'}</h3>
+        <div class="prod-list" data-testid="prod-list">
+          ${units
+            .map(
+              (id) =>
+                `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${UNIT_TYPES.find((u) => u.id === id)!.name} (${UNIT_TYPES.find((u) => u.id === id)!.cost})</button>`
+            )
+            .join('')}
+          ${buildings
+            .map((id) => {
+              const b = BUILDINGS.find((x) => x.id === id)!;
+              return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${b.name} (${b.cost})</button>`;
+            })
+            .join('')}
+        </div>
+        <button data-testid="btn-close-city" class="menu-btn">Close</button>
+      </div>`;
+    overlay.querySelectorAll('[data-prod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        g.setProduction(city.id, (btn as HTMLElement).dataset.prod!);
+        this.showCity();
+      });
+    });
+    overlay.querySelector('[data-testid="btn-close-city"]')!.addEventListener('click', () => {
+      this.hideOverlay();
+      g.screen = 'playing';
+      this.screen = 'playing';
+    });
+  }
+
+  showTech(): void {
+    const g = this.game!;
+    const civ = g.playerCiv;
+    const avail = availableTechs(civ);
+    this.screen = 'tech';
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    overlay.innerHTML = `
+      <div class="modal tech-modal" data-testid="tech-modal">
+        <h2>Research</h2>
+        <p>Science rate: <input data-testid="sci-rate" type="range" min="0" max="10" value="${civ.scienceRate}" /> <span data-testid="sci-val">${civ.scienceRate * 10}%</span></p>
+        <p>Current: <strong>${civ.researching ? TECHS.find((t) => t.id === civ.researching)?.name : 'None'}</strong> (${civ.researchProgress})</p>
+        <div class="tech-list">
+          ${avail
+            .map(
+              (t) =>
+                `<button data-tech="${t.id}" class="${civ.researching === t.id ? 'active' : ''}">${t.name} (${t.cost}) — ${t.unlocks}</button>`
+            )
+            .join('')}
+        </div>
+        <h3>Discovered (${civ.techs.length})</h3>
+        <p class="tech-known">${civ.techs.map((id) => TECHS.find((t) => t.id === id)?.name ?? id).join(', ') || 'None yet'}</p>
+        <button data-testid="btn-close-tech" class="menu-btn">Close</button>
+      </div>`;
+    const range = overlay.querySelector('[data-testid="sci-rate"]') as HTMLInputElement;
+    range.addEventListener('input', () => {
+      civ.scienceRate = Number(range.value);
+      (overlay.querySelector('[data-testid="sci-val"]') as HTMLElement).textContent =
+        `${civ.scienceRate * 10}%`;
+    });
+    overlay.querySelectorAll('[data-tech]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        civ.researching = (btn as HTMLElement).dataset.tech!;
+        civ.researchProgress = 0;
+        this.showTech();
+        this.updateHUD();
+      });
+    });
+    overlay.querySelector('[data-testid="btn-close-tech"]')!.addEventListener('click', () => {
+      this.hideOverlay();
+      this.screen = 'playing';
+    });
+  }
+
+  showDiplo(): void {
+    const g = this.game!;
+    const civ = g.playerCiv;
+    this.screen = 'diplomacy';
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    const rows = CIVS.filter((c) => c.id !== civ.id)
+      .map((c) => {
+        const st = g.civs[c.id]!;
+        if (!st.alive) return `<div>${c.name}: Eliminated</div>`;
+        const rel = relationLabel(civ, c.id);
+        const met = civ.met.includes(c.id);
+        return `<div class="diplo-row" data-testid="diplo-${c.id}">
+          <span class="civ-swatch" style="background:${c.color}"></span>
+          <strong>${c.leader}</strong> (${c.name}) — ${met ? rel : 'Unknown'}
+          ${
+            met
+              ? `<button data-war="${c.id}">Declare War</button><button data-peace="${c.id}">Offer Peace</button>`
+              : ''
+          }
+        </div>`;
+      })
+      .join('');
+    overlay.innerHTML = `
+      <div class="modal diplo-modal" data-testid="diplo-modal">
+        <h2>Diplomacy</h2>
+        ${rows}
+        <button data-testid="btn-close-diplo" class="menu-btn">Close</button>
+      </div>`;
+    overlay.querySelectorAll('[data-war]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        g.playerDiplo(Number((btn as HTMLElement).dataset.war), 'war');
+        this.showDiplo();
+        this.updateHUD();
+      });
+    });
+    overlay.querySelectorAll('[data-peace]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        g.playerDiplo(Number((btn as HTMLElement).dataset.peace), 'peace');
+        this.showDiplo();
+        this.updateHUD();
+      });
+    });
+    overlay.querySelector('[data-testid="btn-close-diplo"]')!.addEventListener('click', () => {
+      this.hideOverlay();
+      this.screen = 'playing';
+    });
+  }
+
+  showEndScreen(): void {
+    const g = this.game!;
+    const v = g.victory!;
+    const win = v.winnerCivId === g.config.playerCivId;
+    this.screen = win ? 'victory' : 'defeat';
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    overlay.innerHTML = `
+      <div class="modal end-modal" data-testid="${win ? 'victory-screen' : 'defeat-screen'}">
+        <h1>${win ? '🏆 Victory!' : '💀 Defeat'}</h1>
+        <p data-testid="victory-message">${v.message}</p>
+        <p>Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year}</p>
+        <button data-testid="btn-title" class="menu-btn">Title Screen</button>
+      </div>`;
+    overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', () => {
+      cancelAnimationFrame(this.raf);
+      this.game = null;
+      this.showTitle();
+    });
+  }
+
+  hideOverlay(): void {
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    if (overlay) {
+      overlay.classList.add('hidden');
+      overlay.innerHTML = '';
+    }
+  }
+}
