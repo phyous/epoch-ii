@@ -6,12 +6,16 @@ import type {
   Unit,
   VictoryInfo,
   Screen,
+  GovernmentId,
+  VeteranLevel,
 } from './types';
 import {
   CIVS,
   CITY_NAMES,
   UNIT_TYPES,
   BUILDINGS,
+  BARBARIAN_CIV_ID,
+  VETERAN_LABELS,
 } from './types';
 import { RNG } from './rng';
 import {
@@ -20,20 +24,44 @@ import {
   revealAround,
   clearVisibility,
   isLand,
+  isOcean,
+  isCoastal,
   type GameMap,
 } from './map';
 import { findPath } from './pathfinding';
-import { resolveCombat } from './combat';
+import { resolveCombat, resolveBombard } from './combat';
 import { advanceResearch, unlockedUnits, unlockedBuildings } from './tech';
 import {
   calcCityYield,
   foodNeeded,
   updateHappiness,
+  canGrow,
 } from './economy';
-import { areAtWar, declareWar, makePeace, meet } from './diplomacy';
+import {
+  areAtWar,
+  declareWar,
+  makePeace,
+  makeCeasefire,
+  formAlliance,
+  giftGold,
+  meet,
+  tickCeasefires,
+  adjustAttitude,
+} from './diplomacy';
 import { checkVictory, isPlayerDefeat } from './victory';
 import { runAI } from './ai';
 import { saveGame, loadGame } from './save';
+import { startRevolution, tickAnarchy, freeUnitSupport, getGovernment } from './government';
+import { performSpyAction, inciteCost, type SpyAction } from './espionage';
+import {
+  tickPollutionForCiv,
+  tickGlobalWarming,
+  cleanPollution,
+  countGlobalPollution,
+} from './pollution';
+import { establishRoute, pruneBrokenRoutes, canEstablishRoute } from './trade';
+import { ensureBarbarianCiv, spawnBarbarians, runBarbarians } from './barbarians';
+import { sfxEndTurn, sfxCombat, sfxCity, sfxTech } from './sound';
 
 export class Game {
   config: GameConfig;
@@ -49,24 +77,28 @@ export class Game {
   selectedCityId: number | null = null;
   nextUnitId = 1;
   nextCityId = 1;
-  cityNameIdx: number[] = [0, 0, 0, 0];
+  cityNameIdx: number[] = [0, 0, 0, 0, 0];
   victory: VictoryInfo | null = null;
   screen: Screen = 'playing';
   cameraX = 0;
   cameraY = 0;
   zoom = 1;
   statusMessage = '';
+  /** Pending trade route: caravan waiting for destination */
+  pendingTradeUnitId: number | null = null;
+  saveVersion = 2;
 
   constructor(config: GameConfig) {
     this.config = config;
     this.rng = new RNG(config.seed);
-    const civCount = 4;
+    const civCount = 5; // 4 players + raiders visibility slots
     if (config.scenario === 'tiny') {
       this.initTinyScenario(civCount);
     } else {
       this.map = createMap(config.mapSize, this.rng, civCount);
-      this.initCivs(civCount);
-      this.placeStarts(civCount);
+      this.initCivs(4);
+      ensureBarbarianCiv(this);
+      this.placeStarts(4);
     }
     this.refreshVision();
     this.centerOnPlayer();
@@ -74,19 +106,22 @@ export class Game {
   }
 
   private initTinyScenario(civCount: number): void {
-    // Compact duel near endgame for e2e victory proof
     this.config.mapSize = 'tiny';
     this.map = createMap('tiny', this.rng, civCount);
-    // Flatten center to grassland for fair fight
     for (let y = 4; y < 12; y++) {
       for (let x = 4; x < 16; x++) {
         const t = this.map.tiles[y]![x]!;
         if (t.terrain === 'ocean') t.terrain = 'grassland';
       }
     }
-    this.initCivs(civCount);
-    // Only player + one rival alive with advanced units
-    for (let i = 0; i < civCount; i++) {
+    // Ensure some ocean on edge for naval tests
+    for (let x = 0; x < this.map.width; x++) {
+      this.map.tiles[0]![x]!.terrain = 'ocean';
+      this.map.tiles[this.map.height - 1]![x]!.terrain = 'ocean';
+    }
+    this.initCivs(4);
+    ensureBarbarianCiv(this);
+    for (let i = 0; i < 4; i++) {
       if (i !== this.config.playerCivId && i !== (this.config.playerCivId + 1) % 4) {
         this.civs[i]!.alive = false;
       }
@@ -101,31 +136,32 @@ export class Game {
       'industrialization', 'steam_power', 'railroad', 'combustion', 'physics', 'education',
       'university_tech', 'invention', 'masonry', 'ceremonial', 'horseback', 'currency',
       'mathematics', 'construction', 'engineering', 'feudalism', 'chivalry', 'military_tradition',
+      'mapmaking', 'navigation', 'astronomy', 'flight', 'republic', 'monarchy', 'democracy',
+      'trade', 'espionage', 'code_of_laws', 'magnetism',
     ];
     civE.techs = [...civP.techs];
     civP.gold = 200;
     civE.gold = 100;
     civP.scienceRate = 7;
     civP.researching = null;
+    civP.government = 'commonwealth';
 
-    // Capitals close
     const px = 6, py = 7;
     const ex = 12, ey = 8;
     this.spawnCity(p, px, py, 5);
     this.spawnCity(e, ex, ey, 3);
     const pc = this.cities.find((c) => c.civId === p)!;
-    pc.buildings.push('palace', 'barracks', 'walls', 'library', 'granary');
+    pc.buildings.push('palace', 'barracks', 'walls', 'library', 'granary', 'port', 'airport');
     pc.production = 'tank';
     const ec = this.cities.find((c) => c.civId === e)!;
     ec.buildings.push('palace', 'walls');
     ec.production = 'warrior';
 
-    // Player tanks adjacent to enemy capital for swift conquest
     this.spawnUnit(p, 'tank', ex - 1, ey);
     this.spawnUnit(p, 'tank', ex, ey - 1);
     this.spawnUnit(p, 'tank', ex - 1, ey - 1);
     this.spawnUnit(p, 'rifleman', px + 1, py);
-    this.spawnUnit(e, 'warrior', ex, ey); // garrison
+    this.spawnUnit(e, 'warrior', ex, ey);
 
     declareWar(civP, civE);
     meet(civP, civE);
@@ -135,23 +171,34 @@ export class Game {
     this.log('Tiny Duel scenario: crush the rival or finish the Epoch Spire!', 'info');
   }
 
+  private blankCiv(i: number): CivState {
+    return {
+      id: i,
+      gold: 50,
+      science: 0,
+      scienceRate: 5,
+      luxRate: 0,
+      techs: [],
+      researching: 'alphabet',
+      researchProgress: 0,
+      met: [i],
+      atWar: [],
+      alliances: [],
+      ceasefires: [],
+      embassies: [],
+      attitudes: {},
+      government: 'autocracy',
+      pendingGovernment: null,
+      anarchyTurns: 0,
+      alive: true,
+      score: 0,
+    };
+  }
+
   private initCivs(count: number): void {
     this.civs = [];
     for (let i = 0; i < count; i++) {
-      this.civs.push({
-        id: i,
-        gold: 50,
-        science: 0,
-        scienceRate: 5,
-        luxRate: 0,
-        techs: [],
-        researching: 'alphabet',
-        researchProgress: 0,
-        met: [i],
-        atWar: [],
-        alive: true,
-        score: 0,
-      });
+      this.civs.push(this.blankCiv(i));
     }
   }
 
@@ -166,6 +213,12 @@ export class Game {
 
   spawnUnit(civId: number, typeId: string, x: number, y: number): Unit {
     const ut = UNIT_TYPES.find((u) => u.id === typeId)!;
+    const city = this.cityAt(x, y);
+    let veteran: VeteranLevel = 0;
+    if (city && city.civId === civId && city.buildings.includes('barracks') && ut.role === 'military') {
+      veteran = 1;
+    }
+    const fuel = ut.fuel ?? 0;
     const u: Unit = {
       id: this.nextUnitId++,
       typeId,
@@ -177,15 +230,20 @@ export class Game {
       fortifyTurns: 0,
       hp: 10,
       maxHp: 10,
+      veteran,
       orders: 'none',
+      cargo: [],
+      embarkedOn: null,
+      fuel,
+      maxFuel: fuel,
     };
     this.units.push(u);
     return u;
   }
 
   spawnCity(civId: number, x: number, y: number, size = 1): City {
-    const names = CITY_NAMES[civId]!;
-    const idx = this.cityNameIdx[civId]!;
+    const names = CITY_NAMES[civId] ?? CITY_NAMES[0]!;
+    const idx = this.cityNameIdx[civId] ?? 0;
     this.cityNameIdx[civId] = idx + 1;
     const city: City = {
       id: this.nextCityId++,
@@ -202,6 +260,8 @@ export class Game {
       content: size,
       unhappy: 0,
       celebrating: false,
+      tradeRoutes: [],
+      pollutionLocal: 0,
     };
     this.cities.push(city);
     const tile = this.map.tiles[y]![x]!;
@@ -211,7 +271,7 @@ export class Game {
 
   log(text: string, kind: GameLogEntry['kind'] = 'info'): void {
     this.logEntries.push({ turn: this.turn, text, kind });
-    if (this.logEntries.length > 80) this.logEntries.shift();
+    if (this.logEntries.length > 100) this.logEntries.shift();
     this.statusMessage = text;
   }
 
@@ -221,12 +281,16 @@ export class Game {
 
   unitAt(x: number, y: number, civId?: number): Unit | undefined {
     return this.units.find(
-      (u) => u.x === x && u.y === y && (civId === undefined || u.civId === civId)
+      (u) =>
+        u.x === x &&
+        u.y === y &&
+        u.embarkedOn === null &&
+        (civId === undefined || u.civId === civId)
     );
   }
 
   unitsAt(x: number, y: number): Unit[] {
-    return this.units.filter((u) => u.x === x && u.y === y);
+    return this.units.filter((u) => u.x === x && u.y === y && u.embarkedOn === null);
   }
 
   cityAt(x: number, y: number): City | undefined {
@@ -241,11 +305,18 @@ export class Game {
     return this.cities.find((c) => c.id === this.selectedCityId) ?? null;
   }
 
+  getUnitType(id: string) {
+    return UNIT_TYPES.find((u) => u.id === id)!;
+  }
+
   refreshVision(): void {
     for (const civ of this.civs) {
+      if (civ.isBarbarian) continue;
       clearVisibility(this.map, civ.id);
-      for (const u of this.units.filter((x) => x.civId === civ.id)) {
-        revealAround(this.map, civ.id, u.x, u.y, 2);
+      for (const u of this.units.filter((x) => x.civId === civ.id && x.embarkedOn === null)) {
+        const ut = this.getUnitType(u.typeId);
+        const r = ut.domain === 'air' ? 3 : 2;
+        revealAround(this.map, civ.id, u.x, u.y, r);
       }
       for (const c of this.cities.filter((x) => x.civId === civ.id)) {
         revealAround(this.map, civ.id, c.x, c.y, 2);
@@ -266,6 +337,18 @@ export class Game {
     const tile = this.map.tiles[y]?.[x];
     if (!tile || !tile.explored[pid]) return;
 
+    // Trade route destination pick
+    if (this.pendingTradeUnitId !== null) {
+      const caravan = this.units.find((u) => u.id === this.pendingTradeUnitId);
+      const dest = this.cityAt(x, y);
+      if (caravan && dest) {
+        this.finishTradeRoute(caravan, dest);
+      } else {
+        this.log('Select a city as trade destination.', 'info');
+      }
+      return;
+    }
+
     const myUnits = this.unitsAt(x, y).filter((u) => u.civId === pid);
     const city = this.cityAt(x, y);
 
@@ -280,16 +363,56 @@ export class Game {
       this.screen = 'city';
       return;
     }
-    // Move selected unit
     const unit = this.selectedUnit();
     if (unit && unit.civId === pid && unit.movesLeft > 0) {
       this.tryMoveOrAttack(unit, x, y);
     }
   }
 
+  canUnitEnter(unit: Unit, x: number, y: number): boolean {
+    const tile = this.map.tiles[y]![x]!;
+    const ut = this.getUnitType(unit.typeId);
+    const city = this.cityAt(x, y);
+    if (ut.domain === 'sea') {
+      if (isOcean(tile)) return true;
+      if (city && isCoastal(this.map, city.x, city.y)) return true;
+      return false;
+    }
+    if (ut.domain === 'air') {
+      return true; // fly anywhere; fuel limits range
+    }
+    // land
+    if (isLand(tile) || city) return true;
+    // embark onto friendly transport
+    const transport = this.unitsAt(x, y).find(
+      (u) =>
+        u.civId === unit.civId &&
+        this.getUnitType(u.typeId).transport &&
+        (this.getUnitType(u.typeId).transport ?? 0) > u.cargo.length
+    );
+    return !!transport;
+  }
+
   tryMoveOrAttack(unit: Unit, x: number, y: number): boolean {
+    const ut = this.getUnitType(unit.typeId);
     const enemy = this.unitsAt(x, y).find((u) => u.civId !== unit.civId);
     const enemyCity = this.cityAt(x, y);
+
+    // Spy actions on foreign city
+    if (ut.spy && enemyCity && enemyCity.civId !== unit.civId) {
+      if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) <= 1) {
+        this.log('Use spy panel: investigate / steal / sabotage / incite / embassy.', 'spy');
+        unit.x = x;
+        unit.y = y;
+        return true;
+      }
+    }
+
+    // Air bombard from range
+    if (ut.domain === 'air' && (enemy || (enemyCity && enemyCity.civId !== unit.civId))) {
+      return this.tryAirAction(unit, x, y);
+    }
+
     if (enemy || (enemyCity && enemyCity.civId !== unit.civId)) {
       return this.tryAttack(unit, x, y);
     }
@@ -297,6 +420,7 @@ export class Game {
   }
 
   moveUnitAlongPath(unit: Unit, gx: number, gy: number): boolean {
+    const ut = this.getUnitType(unit.typeId);
     const path = findPath(
       this.map.tiles,
       this.map.width,
@@ -306,13 +430,19 @@ export class Game {
       gx,
       gy,
       (t) => {
-        if (!isLand(t) && !this.cityAt(t.x, t.y)) return false;
+        if (!this.canUnitEnter(unit, t.x, t.y)) return false;
+        if (ut.domain === 'sea' && ut.coastalOnly) {
+          // stay near coast
+          if (isOcean(t) && !this.nearLand(t.x, t.y) && !(t.x === gx && t.y === gy)) {
+            return false;
+          }
+        }
         const occ = this.unitsAt(t.x, t.y).find((u) => u.civId !== unit.civId);
         return !occ;
-      }
+      },
+      (t) => (ut.domain === 'sea' || ut.domain === 'air' ? 1 : (t.road ? 0.33 : 1))
     );
     if (!path.length) {
-      // adjacent attempt
       if (Math.max(Math.abs(gx - unit.x), Math.abs(gy - unit.y)) === 1) {
         return this.moveUnit(unit, gx, gy);
       }
@@ -320,6 +450,7 @@ export class Game {
     }
     let moved = false;
     while (unit.movesLeft > 0 && path.length) {
+      if (ut.domain === 'air' && unit.fuel <= 0) break;
       const step = path.shift()!;
       if (!this.moveUnit(unit, step.x, step.y)) break;
       moved = true;
@@ -327,48 +458,219 @@ export class Game {
     return moved;
   }
 
+  nearLand(x: number, y: number): boolean {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const t = this.map.tiles[y + dy]?.[x + dx];
+        if (t && isLand(t)) return true;
+      }
+    }
+    return false;
+  }
+
   moveUnit(unit: Unit, x: number, y: number): boolean {
     if (unit.movesLeft <= 0) return false;
     if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
+    if (unit.embarkedOn !== null) return false;
+    const ut = this.getUnitType(unit.typeId);
+    if (!this.canUnitEnter(unit, x, y)) return false;
+
     const tile = this.map.tiles[y]![x]!;
-    if (!isLand(tile) && !this.cityAt(x, y)) return false;
     const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId);
     if (blocker) return false;
-    // same civ stacking ok
-    const cost = tile.road || this.playerCiv.techs.includes('railroad') && tile.road
-      ? 0.33
-      : 1;
+
+    // Embark land unit onto transport
+    if (ut.domain === 'land' && isOcean(tile)) {
+      const transport = this.unitsAt(x, y).find(
+        (u) =>
+          u.civId === unit.civId &&
+          (this.getUnitType(u.typeId).transport ?? 0) > u.cargo.length
+      );
+      if (!transport) return false;
+      transport.cargo.push(unit.id);
+      unit.embarkedOn = transport.id;
+      unit.x = x;
+      unit.y = y;
+      unit.movesLeft = 0;
+      unit.fortified = false;
+      this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info');
+      this.refreshVision();
+      return true;
+    }
+
+    // Disembark from transport onto land — handled when moving cargo... cargo can't move while embarked.
+    // Sea unit into coastal city OK.
+
+    const cost =
+      tile.road || (this.civs[unit.civId]!.techs.includes('railroad') && tile.road)
+        ? ut.domain === 'land'
+          ? 0.33
+          : 1
+        : 1;
+    const ox = unit.x;
+    const oy = unit.y;
     unit.x = x;
     unit.y = y;
     unit.movesLeft = Math.max(0, unit.movesLeft - cost);
     unit.fortified = false;
     unit.fortifyTurns = 0;
     unit.orders = 'none';
+
+    // Move cargo with transport
+    if ((ut.transport ?? 0) > 0) {
+      for (const cid of unit.cargo) {
+        const c = this.units.find((u) => u.id === cid);
+        if (c) {
+          c.x = x;
+          c.y = y;
+        }
+      }
+    }
+
+    if (ut.domain === 'air') {
+      unit.fuel = Math.max(0, unit.fuel - 1);
+      if (unit.fuel <= 0) {
+        const city = this.cityAt(x, y);
+        if (city && city.civId === unit.civId) {
+          this.rebaseAir(unit, city);
+        } else {
+          this.log(`${ut.name} ran out of fuel and crashed!`, 'combat');
+          this.removeUnit(unit);
+          return true;
+        }
+      }
+    }
+
+    // Auto-disembark: land unit was... no.
+
+    // If sea transport adjacent to land and player clicks... separate.
+
+    void ox;
+    void oy;
     this.refreshVision();
     this.checkContacts(unit);
     return true;
   }
 
+  /** Disembark all or one unit from transport onto adjacent land tile. */
+  disembark(transport: Unit, landX: number, landY: number): boolean {
+    const tile = this.map.tiles[landY]?.[landX];
+    if (!tile || !isLand(tile)) return false;
+    if (Math.max(Math.abs(landX - transport.x), Math.abs(landY - transport.y)) > 1) return false;
+    if (!transport.cargo.length) return false;
+    const cid = transport.cargo.shift()!;
+    const u = this.units.find((x) => x.id === cid);
+    if (!u) return false;
+    u.embarkedOn = null;
+    u.x = landX;
+    u.y = landY;
+    u.movesLeft = 0;
+    this.log(`${this.getUnitType(u.typeId).name} disembarked.`, 'info');
+    this.refreshVision();
+    return true;
+  }
+
+  embarkSelectedOnto(transportId: number): boolean {
+    const unit = this.selectedUnit();
+    const transport = this.units.find((u) => u.id === transportId);
+    if (!unit || !transport) return false;
+    if (unit.civId !== transport.civId) return false;
+    const cap = this.getUnitType(transport.typeId).transport ?? 0;
+    if (transport.cargo.length >= cap) return false;
+    if (Math.max(Math.abs(unit.x - transport.x), Math.abs(unit.y - transport.y)) > 1) return false;
+    transport.cargo.push(unit.id);
+    unit.embarkedOn = transport.id;
+    unit.x = transport.x;
+    unit.y = transport.y;
+    unit.movesLeft = 0;
+    return true;
+  }
+
+  rebaseAir(unit: Unit, city: City): void {
+    unit.x = city.x;
+    unit.y = city.y;
+    unit.fuel = unit.maxFuel;
+    unit.movesLeft = 0;
+    this.log(`${this.getUnitType(unit.typeId).name} rebased at ${city.name}.`, 'info');
+  }
+
+  tryAirAction(unit: Unit, x: number, y: number): boolean {
+    const ut = this.getUnitType(unit.typeId);
+    if (unit.fuel <= 0 || unit.movesLeft <= 0) return false;
+    const dist = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y));
+    if (dist > ut.moves) {
+      this.log('Out of range.', 'info');
+      return false;
+    }
+    // Rebase to friendly city
+    const city = this.cityAt(x, y);
+    if (city && city.civId === unit.civId) {
+      this.rebaseAir(unit, city);
+      unit.fuel -= Math.max(1, dist);
+      return true;
+    }
+    const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
+    if (ut.id === 'bomber' || defenders.length) {
+      if (!defenders.length && city && city.civId !== unit.civId) {
+        // Bomb city production
+        city.shields = Math.floor(city.shields * 0.5);
+        unit.fuel -= Math.max(1, dist);
+        unit.movesLeft = 0;
+        this.log(`${ut.name} bombed ${city.name}!`, 'combat');
+        sfxCombat();
+        return true;
+      }
+      if (!defenders.length) return false;
+      defenders.sort((a, b) => {
+        const da = this.getUnitType(a.typeId).defense;
+        const db = this.getUnitType(b.typeId).defense;
+        return db - da;
+      });
+      const defender = defenders[0]!;
+      const defCiv = this.civs[defender.civId]!;
+      if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
+        if (unit.civId === this.config.playerCivId) {
+          declareWar(this.civs[unit.civId]!, defCiv);
+          this.log(`War declared on ${CIVS[defCiv.id]!.name}!`, 'diplomacy');
+        } else return false;
+      }
+      const result =
+        ut.id === 'bomber'
+          ? resolveBombard(unit, defender, this.rng)
+          : resolveCombat(unit, defender, this.map.tiles[y]![x]!, city, this.rng);
+      this.log(result.log, 'combat');
+      sfxCombat();
+      unit.fuel -= Math.max(1, dist);
+      unit.movesLeft = 0;
+      if (result.defenderDied) this.removeUnit(defender);
+      if (result.attackerDied) this.removeUnit(unit);
+      this.refreshVision();
+      this.checkAlive();
+      return true;
+    }
+    // Move / fly to tile
+    return this.moveUnit(unit, x, y);
+  }
+
   tryAttack(unit: Unit, x: number, y: number): boolean {
-    const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
-    if (ut.attack <= 0) {
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.attack <= 0 && !ut.spy) {
       this.log('This unit cannot attack.', 'info');
       return false;
     }
     if (unit.movesLeft <= 0) return false;
     if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > 1) {
-      // move adjacent first
       return this.moveUnitAlongPath(unit, x, y);
     }
 
     const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
     const city = this.cityAt(x, y);
     if (!defenders.length && city && city.civId !== unit.civId) {
-      // Capture empty city
       this.captureCity(city, unit);
       unit.x = x;
       unit.y = y;
       unit.movesLeft = 0;
+      sfxCombat();
       return true;
     }
     if (!defenders.length) return false;
@@ -383,20 +685,26 @@ export class Game {
       }
     }
 
-    // Best defender
     defenders.sort((a, b) => {
-      const da = UNIT_TYPES.find((u) => u.id === a.typeId)!.defense;
-      const db = UNIT_TYPES.find((u) => u.id === b.typeId)!.defense;
+      const da = this.getUnitType(a.typeId).defense;
+      const db = this.getUnitType(b.typeId).defense;
       return db - da;
     });
     const defender = defenders[0]!;
     const tile = this.map.tiles[y]![x]!;
-    const result = resolveCombat(unit, defender, tile, city?.civId === defender.civId ? city : undefined, this.rng);
+    const result = resolveCombat(
+      unit,
+      defender,
+      tile,
+      city?.civId === defender.civId ? city : undefined,
+      this.rng
+    );
     this.log(result.log, 'combat');
+    sfxCombat();
     unit.movesLeft = 0;
 
     if (result.defenderDied) {
-      this.units = this.units.filter((u) => u.id !== defender.id);
+      this.removeUnit(defender);
       if (!this.unitsAt(x, y).some((u) => u.civId === defender.civId)) {
         if (city && city.civId === defender.civId) {
           this.captureCity(city, unit);
@@ -406,7 +714,7 @@ export class Game {
       }
     }
     if (result.attackerDied) {
-      this.units = this.units.filter((u) => u.id !== unit.id);
+      this.removeUnit(unit);
       if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     }
     this.refreshVision();
@@ -414,20 +722,34 @@ export class Game {
     return true;
   }
 
+  removeUnit(unit: Unit): void {
+    // Drop cargo into ocean = lost
+    for (const cid of unit.cargo) {
+      this.units = this.units.filter((u) => u.id !== cid);
+    }
+    if (unit.embarkedOn !== null) {
+      const t = this.units.find((u) => u.id === unit.embarkedOn);
+      if (t) t.cargo = t.cargo.filter((id) => id !== unit.id);
+    }
+    this.units = this.units.filter((u) => u.id !== unit.id);
+  }
+
   captureCity(city: City, by: Unit): void {
     const oldCiv = city.civId;
     city.civId = by.civId;
     city.production = 'warrior';
     city.shields = 0;
+    city.tradeRoutes = [];
     this.log(`${city.name} captured by ${CIVS[by.civId]!.name}!`, 'combat');
-    // Remove remnant units of eliminated civ without cities/settlers
     if (
       !this.cities.some((c) => c.civId === oldCiv) &&
       !this.units.some((u) => u.civId === oldCiv && u.typeId === 'settler')
     ) {
-      this.civs[oldCiv]!.alive = false;
-      this.units = this.units.filter((u) => u.civId !== oldCiv);
-      this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
+      if (oldCiv !== BARBARIAN_CIV_ID) {
+        this.civs[oldCiv]!.alive = false;
+        this.units = this.units.filter((u) => u.civId !== oldCiv);
+        this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
+      }
     }
     this.evaluateVictory();
   }
@@ -435,8 +757,8 @@ export class Game {
   evaluateVictory(): void {
     if (this.victory) return;
     const v = checkVictory(
-      this.civs,
-      this.cities,
+      this.civs.filter((c) => !c.isBarbarian),
+      this.cities.filter((c) => c.civId !== BARBARIAN_CIV_ID),
       this.units,
       this.config.playerCivId
     );
@@ -453,12 +775,13 @@ export class Game {
     if (this.cityAt(unit.x, unit.y)) return false;
     if (!isLand(this.map.tiles[unit.y]![unit.x]!)) return false;
     const city = this.spawnCity(unit.civId, unit.x, unit.y);
-    this.units = this.units.filter((u) => u.id !== unit.id);
+    this.removeUnit(unit);
     if (this.selectedUnitId === unit.id) {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
     }
     this.log(`${city.name} founded!`, 'city');
+    sfxCity();
     this.refreshVision();
     return true;
   }
@@ -471,10 +794,17 @@ export class Game {
     this.log(`${UNIT_TYPES.find((u) => u.id === unit.typeId)!.name} fortified.`, 'info');
   }
 
-  improveTile(unit: Unit, kind: 'irrigation' | 'mine' | 'road'): boolean {
+  improveTile(unit: Unit, kind: 'irrigation' | 'mine' | 'road' | 'clean'): boolean {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
     if (!ut?.settler) return false;
     const tile = this.map.tiles[unit.y]![unit.x]!;
+    if (kind === 'clean') {
+      if (cleanPollution(unit, tile)) {
+        this.log('Pollution cleaned.', 'pollution');
+        return true;
+      }
+      return false;
+    }
     if (kind === 'road') {
       tile.road = true;
       this.log('Road built.', 'info');
@@ -486,10 +816,67 @@ export class Game {
     return true;
   }
 
+  changeGovernment(next: GovernmentId): void {
+    const msg = startRevolution(this.playerCiv, next);
+    this.log(msg, 'info');
+  }
+
+  doSpy(unit: Unit, action: SpyAction): void {
+    const city = this.cityAt(unit.x, unit.y);
+    if (!city || city.civId === unit.civId) {
+      this.log('Move Envoy/Agent onto a foreign city first.', 'spy');
+      return;
+    }
+    const actor = this.civs[unit.civId]!;
+    const target = this.civs[city.civId]!;
+    const cost = inciteCost(city, target);
+    const result = performSpyAction(unit, city, action, actor, target, this.rng, cost);
+    this.log(result.message, 'spy');
+    if (result.consumed) this.removeUnit(unit);
+    unit.movesLeft = 0;
+    this.checkAlive();
+    this.evaluateVictory();
+  }
+
+  beginTradeRoute(unit: Unit): void {
+    const ut = this.getUnitType(unit.typeId);
+    if (!ut.caravan) return;
+    this.pendingTradeUnitId = unit.id;
+    this.log('Select a destination city for the trade route.', 'info');
+  }
+
+  finishTradeRoute(caravan: Unit, dest: City): void {
+    const from = this.cities
+      .filter((c) => c.civId === caravan.civId)
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - caravan.x, a.y - caravan.y) -
+          Math.hypot(b.x - caravan.x, b.y - caravan.y)
+      )[0];
+    this.pendingTradeUnitId = null;
+    if (!from) {
+      this.log('No home city for route.', 'info');
+      return;
+    }
+    const err = canEstablishRoute(from, dest);
+    if (err) {
+      this.log(err, 'info');
+      return;
+    }
+    const route = establishRoute(from, dest, this.turn, caravan);
+    if (route) {
+      this.log(`Trade route: ${from.name} → ${dest.name}.`, 'city');
+      this.removeUnit(caravan);
+      sfxCity();
+    }
+  }
+
   checkContacts(unit: Unit): void {
     const civ = this.civs[unit.civId]!;
+    if (civ.isBarbarian) return;
     for (const other of this.units) {
-      if (other.civId === unit.civId) continue;
+      if (other.civId === unit.civId || other.embarkedOn) continue;
+      if (this.civs[other.civId]?.isBarbarian) continue;
       if (Math.hypot(other.x - unit.x, other.y - unit.y) <= 1.5) {
         const oc = this.civs[other.civId]!;
         if (!civ.met.includes(oc.id)) {
@@ -501,7 +888,7 @@ export class Game {
 
   checkAlive(): void {
     for (const civ of this.civs) {
-      if (!civ.alive) continue;
+      if (!civ.alive || civ.isBarbarian) continue;
       const hasCity = this.cities.some((c) => c.civId === civ.id);
       const hasSettler = this.units.some(
         (u) => u.civId === civ.id && u.typeId === 'settler'
@@ -514,122 +901,182 @@ export class Game {
     }
   }
 
+  applyUnitSupport(civ: CivState): void {
+    const cities = this.cities.filter((c) => c.civId === civ.id);
+    const free = freeUnitSupport(civ, cities.length);
+    const military = this.units.filter((u) => {
+      if (u.civId !== civ.id) return false;
+      const t = this.getUnitType(u.typeId);
+      return t.role === 'military' || t.role === 'naval' || t.role === 'air';
+    });
+    const unsupported = Math.max(0, military.length - free);
+    const cost = unsupported * 1;
+    civ.gold -= cost;
+    if (civ.gold < 0) {
+      // Disband extras
+      let need = -civ.gold;
+      civ.gold = 0;
+      for (const u of [...military].reverse()) {
+        if (need <= 0) break;
+        this.removeUnit(u);
+        need -= 1;
+        this.log(`${CIVS[civ.id]!.name} disbanded a unit (no support).`, 'info');
+      }
+    }
+  }
+
   endTurn(): void {
     if (this.victory) return;
-    // Fortify turns
+    sfxEndTurn();
+
     for (const u of this.units) {
       if (u.fortified) u.fortifyTurns = Math.min(2, u.fortifyTurns + 1);
     }
 
-    // City production & growth for all
     for (const city of [...this.cities]) {
       this.processCity(city);
     }
+    pruneBrokenRoutes(this.cities);
 
-    // Research
     for (const civ of this.civs) {
-      if (!civ.alive) continue;
+      if (!civ.alive || civ.isBarbarian) continue;
+      const anarch = tickAnarchy(civ);
+      if (anarch) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
+      tickCeasefires(civ);
+
       let beakers = 0;
       let gold = 0;
+      const hasOracle = this.cities.some(
+        (c) => c.civId === civ.id && c.buildings.includes('oracle')
+      );
+      const hasSun = this.cities.some(
+        (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
+      );
+      const gov = getGovernment(civ.government);
       for (const city of this.cities.filter((c) => c.civId === civ.id)) {
         const cap = this.cities.find(
           (c) => c.civId === civ.id && c.buildings.includes('palace')
         );
-        const dist = cap
-          ? Math.hypot(cap.x - city.x, cap.y - city.y)
-          : 5;
-        const yld = calcCityYield(city, this.map, civ, dist);
+        const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 5;
+        const yld = calcCityYield(city, this.map, civ, dist, this.cities);
         beakers += yld.science;
         gold += yld.gold;
-        updateHappiness(
-          city,
-          civ.luxRate,
-          this.cities.some(
-            (c) => c.civId === civ.id && c.buildings.includes('oracle')
-          )
-        );
+        updateHappiness(city, civ.luxRate, hasOracle, gov.happiness, hasSun, civ.government);
       }
       civ.gold += gold;
+      this.applyUnitSupport(civ);
       const done = advanceResearch(civ, beakers);
       if (done) {
         const name = done.replace(/_/g, ' ');
-        this.log(
-          `${CIVS[civ.id]!.name} discovered ${name}!`,
-          'tech'
-        );
+        this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
+        sfxTech();
+      }
+      for (const m of tickPollutionForCiv(this.cities, civ, this.map, this.rng)) {
+        this.log(m, 'pollution');
       }
     }
 
-    // AI turns
+    for (const m of tickGlobalWarming(this.map, this.rng)) {
+      this.log(m, 'pollution');
+    }
+
+    const barbMsg = spawnBarbarians(this);
+    if (barbMsg) this.log(barbMsg, 'combat');
+
+    // AI
     for (const civ of this.civs) {
-      if (civ.id === this.config.playerCivId || !civ.alive) continue;
-      // Reset AI moves then run
+      if (civ.id === this.config.playerCivId || !civ.alive || civ.isBarbarian) continue;
       for (const u of this.units.filter((x) => x.civId === civ.id)) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
         u.movesLeft = ut.moves;
+        if (ut.domain === 'air') u.fuel = Math.min(u.maxFuel, u.fuel + 1);
       }
       runAI(this, civ.id);
     }
 
-    // Reset player moves
-    for (const u of this.units.filter(
-      (x) => x.civId === this.config.playerCivId
-    )) {
+    // Barbarians
+    for (const u of this.units.filter((x) => x.civId === BARBARIAN_CIV_ID)) {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
       u.movesLeft = ut.moves;
+    }
+    runBarbarians(this);
+
+    // Reset player moves
+    for (const u of this.units.filter((x) => x.civId === this.config.playerCivId)) {
+      const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
+      u.movesLeft = ut.moves;
+      if (ut.domain === 'air' && this.cityAt(u.x, u.y)?.civId === u.civId) {
+        u.fuel = u.maxFuel;
+      } else if (ut.domain === 'air') {
+        u.fuel = Math.max(0, u.fuel); // no free refill in field
+      }
+      // Heal in city / fortified
+      if (u.hp < u.maxHp) {
+        const city = this.cityAt(u.x, u.y);
+        if (city && city.civId === u.civId) u.hp = Math.min(u.maxHp, u.hp + 2);
+        else if (u.fortified) u.hp = Math.min(u.maxHp, u.hp + 1);
+      }
     }
 
     this.turn++;
     this.year += this.year < 0 ? 20 : this.year < 1000 ? 10 : 5;
     this.refreshVision();
     this.checkAlive();
+    void countGlobalPollution;
 
     const v = checkVictory(
-      this.civs,
-      this.cities,
+      this.civs.filter((c) => !c.isBarbarian),
+      this.cities.filter((c) => c.civId !== BARBARIAN_CIV_ID),
       this.units,
       this.config.playerCivId
     );
     if (v) {
       this.victory = v;
-      this.screen = isPlayerDefeat(v, this.config.playerCivId)
-        ? 'defeat'
-        : 'victory';
+      this.screen = isPlayerDefeat(v, this.config.playerCivId) ? 'defeat' : 'victory';
       this.log(v.message, 'victory');
     }
 
-    // Auto-select next unit with moves
     const next = this.units.find(
       (u) =>
         u.civId === this.config.playerCivId &&
         u.movesLeft > 0 &&
-        !u.fortified
+        !u.fortified &&
+        u.embarkedOn === null
     );
     this.selectedUnitId = next?.id ?? null;
   }
 
   processCity(city: City): void {
     const civ = this.civs[city.civId];
-    if (!civ || !civ.alive) return;
+    if (!civ || !civ.alive || civ.isBarbarian) return;
     const cap = this.cities.find(
       (c) => c.civId === city.civId && c.buildings.includes('palace')
     );
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
-    const yld = calcCityYield(city, this.map, civ, dist);
+    const yld = calcCityYield(city, this.map, civ, dist, this.cities);
 
     city.food += yld.food;
     const needed = foodNeeded(city);
     if (city.food >= needed) {
-      city.food -= needed;
-      city.size += 1;
-      this.log(`${city.name} grew to size ${city.size}.`, 'city');
+      if (canGrow(city)) {
+        city.food -= needed;
+        city.size += 1;
+        this.log(`${city.name} grew to size ${city.size}.`, 'city');
+      } else {
+        city.food = needed - 1;
+      }
     } else if (city.food < 0 && city.size > 1) {
       city.food = 0;
       city.size -= 1;
     }
 
     if (city.production) {
-      city.shields += Math.max(0, yld.shields);
+      let shields = Math.max(0, yld.shields);
+      const ut = UNIT_TYPES.find((u) => u.id === city.production);
+      if (ut?.domain === 'sea' && city.buildings.includes('port')) {
+        shields = Math.floor(shields * 1.5);
+      }
+      city.shields += shields;
       const cost = this.prodCost(city.production);
       if (city.shields >= cost) {
         city.shields -= cost;
@@ -649,25 +1096,40 @@ export class Game {
     const id = city.production!;
     const ut = UNIT_TYPES.find((x) => x.id === id);
     if (ut) {
+      // Sea units only in coastal cities
+      if (ut.domain === 'sea' && !isCoastal(this.map, city.x, city.y)) {
+        this.log(`${city.name} cannot launch ships (not coastal).`, 'city');
+        city.production = 'warrior';
+        return;
+      }
+      if (ut.domain === 'air' && !city.buildings.includes('airport') && ut.id !== 'fighter') {
+        // allow fighter without airport but prefer airport
+      }
       this.spawnUnit(city.civId, id, city.x, city.y);
       this.log(`${city.name} built ${ut.name}.`, 'city');
+      sfxCity();
     } else {
       const b = BUILDINGS.find((x) => x.id === id);
       if (b && !city.buildings.includes(id)) {
-        city.buildings.push(id);
-        this.log(`${city.name} built ${b.name}.`, 'city');
-        if (id === 'apollo') {
-          this.victory = {
-            type: 'science',
-            winnerCivId: city.civId,
-            message: `${CIVS[city.civId]!.name} completed the Epoch Spire — Science Victory!`,
-          };
-          this.screen =
-            city.civId === this.config.playerCivId ? 'victory' : 'defeat';
+        // Wonders unique
+        if (b.wonder && this.cities.some((c) => c.buildings.includes(id))) {
+          this.log(`${b.name} already exists elsewhere.`, 'city');
+        } else {
+          city.buildings.push(id);
+          this.log(`${city.name} built ${b.name}.`, 'city');
+          sfxCity();
+          if (id === 'apollo') {
+            this.victory = {
+              type: 'science',
+              winnerCivId: city.civId,
+              message: `${CIVS[city.civId]!.name} completed the Epoch Spire — Science Victory!`,
+            };
+            this.screen =
+              city.civId === this.config.playerCivId ? 'victory' : 'defeat';
+          }
         }
       }
     }
-    // Pick next
     const civ = this.civs[city.civId]!;
     const units = unlockedUnits(civ);
     city.production = units.includes('warrior') ? 'warrior' : units[0] ?? null;
@@ -679,16 +1141,46 @@ export class Game {
     city.production = prod;
   }
 
-  playerDiplo(targetId: number, action: 'war' | 'peace'): void {
+  playerDiplo(
+    targetId: number,
+    action: 'war' | 'peace' | 'alliance' | 'ceasefire' | 'gift',
+    amount = 50
+  ): void {
+    const a = this.playerCiv;
+    const b = this.civs[targetId];
+    if (!b || !a.met.includes(targetId) || b.isBarbarian) return;
+    if (action === 'war') this.log(declareWar(a, b), 'diplomacy');
+    else if (action === 'peace') this.log(makePeace(a, b), 'diplomacy');
+    else if (action === 'alliance') this.log(formAlliance(a, b), 'diplomacy');
+    else if (action === 'ceasefire') this.log(makeCeasefire(a, b), 'diplomacy');
+    else if (action === 'gift') this.log(giftGold(a, b, amount), 'diplomacy');
+  }
+
+  offerTechTrade(targetId: number, give: string, take: string): void {
     const a = this.playerCiv;
     const b = this.civs[targetId];
     if (!b || !a.met.includes(targetId)) return;
-    if (action === 'war') this.log(declareWar(a, b), 'diplomacy');
-    else this.log(makePeace(a, b), 'diplomacy');
+    // Simple accept if attitude ok or they benefit
+    const att = b.attitudes[a.id] ?? 0;
+    if (att < -40 && !a.embassies.includes(b.id)) {
+      this.log(`${CIVS[b.id]!.name} rejects the tech trade.`, 'diplomacy');
+      adjustAttitude(b, a.id, -5);
+      return;
+    }
+    if (!a.techs.includes(give) || !b.techs.includes(take)) {
+      this.log('Invalid tech trade.', 'diplomacy');
+      return;
+    }
+    if (!b.techs.includes(give)) b.techs.push(give);
+    if (!a.techs.includes(take)) a.techs.push(take);
+    adjustAttitude(a, b.id, 10);
+    adjustAttitude(b, a.id, 10);
+    this.log(`Tech trade with ${CIVS[b.id]!.name} completed.`, 'diplomacy');
   }
 
   serialize(): unknown {
     return {
+      saveVersion: this.saveVersion,
       config: this.config,
       turn: this.turn,
       year: this.year,
@@ -713,8 +1205,49 @@ export class Game {
     this.log('Game saved.', 'info');
   }
 
+  static migrateSave(data: Record<string, unknown>): void {
+    const civs = data.civs as CivState[];
+    for (const c of civs) {
+      if (!c.government) c.government = 'autocracy';
+      if (c.pendingGovernment === undefined) c.pendingGovernment = null;
+      if (c.anarchyTurns === undefined) c.anarchyTurns = 0;
+      if (!c.alliances) c.alliances = [];
+      if (!c.ceasefires) c.ceasefires = [];
+      if (!c.embassies) c.embassies = [];
+      if (!c.attitudes) c.attitudes = {};
+    }
+    const units = data.units as Unit[];
+    for (const u of units) {
+      if (u.veteran === undefined) u.veteran = 0;
+      if (!u.cargo) u.cargo = [];
+      if (u.embarkedOn === undefined) u.embarkedOn = null;
+      if (u.fuel === undefined) {
+        const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
+        u.fuel = ut?.fuel ?? 0;
+        u.maxFuel = ut?.fuel ?? 0;
+      }
+    }
+    const cities = data.cities as City[];
+    for (const c of cities) {
+      if (!c.tradeRoutes) c.tradeRoutes = [];
+      if (c.pollutionLocal === undefined) c.pollutionLocal = 0;
+    }
+    const map = data.map as GameMap;
+    if (map?.tiles) {
+      for (const row of map.tiles) {
+        for (const t of row) {
+          if (t.pollution === undefined) t.pollution = false;
+          // Ensure visibility arrays long enough for barbarian slot
+          while (t.visible.length < 5) t.visible.push(false);
+          while (t.explored.length < 5) t.explored.push(false);
+        }
+      }
+    }
+  }
+
   static tryLoad(): Game | null {
     type SaveData = {
+      saveVersion?: number;
       config: GameConfig;
       turn: number;
       year: number;
@@ -730,11 +1263,14 @@ export class Game {
     };
     const data = loadGame<SaveData>();
     if (!data || !data.config) return null;
+    Game.migrateSave(data as unknown as Record<string, unknown>);
     const g = Object.create(Game.prototype) as Game;
     Object.assign(g, data);
+    g.saveVersion = 2;
     g.rng = new RNG(data.config.seed + data.turn);
     g.selectedUnitId = null;
     g.selectedCityId = null;
+    g.pendingTradeUnitId = null;
     g.cameraX = 0;
     g.cameraY = 0;
     g.zoom = 1;
@@ -744,9 +1280,10 @@ export class Game {
         ? 'victory'
         : 'defeat'
       : 'playing';
+    ensureBarbarianCiv(g);
     g.centerOnPlayer();
     return g;
   }
 }
 
-// ensure MAP_DIMS referenced for tree-shaking edge cases
+void VETERAN_LABELS;

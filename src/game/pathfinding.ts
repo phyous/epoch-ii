@@ -29,7 +29,9 @@ export function findPath(
   sy: number,
   gx: number,
   gy: number,
-  canEnter: (t: Tile) => boolean
+  canEnter: (t: Tile) => boolean,
+  /** If provided, overrides terrain moveCost (e.g. ships on ocean = 1). */
+  moveCostFn?: (t: Tile) => number
 ): PathNode[] {
   if (sx === gx && sy === gy) return [];
   const open: { x: number; y: number; g: number; f: number }[] = [];
@@ -59,8 +61,14 @@ export function findPath(
       if (!canEnter(tile) && !(nx === gx && ny === gy)) continue;
       const nk = key(nx, ny);
       if (closed.has(nk)) continue;
-      const moveCost = TERRAIN_YIELD[tile.terrain as Terrain].moveCost;
-      if (moveCost >= 99 && !(nx === gx && ny === gy)) continue;
+      let moveCost = moveCostFn
+        ? moveCostFn(tile)
+        : TERRAIN_YIELD[tile.terrain as Terrain].moveCost;
+      if (moveCost >= 99) {
+        if (canEnter(tile)) moveCost = 1;
+        else if (!(nx === gx && ny === gy)) continue;
+        else moveCost = 1;
+      }
       const diag = dx !== 0 && dy !== 0 ? 1.4 : 1;
       const tg = cur.g + moveCost * diag;
       if (tg < (gScore.get(nk) ?? Infinity)) {

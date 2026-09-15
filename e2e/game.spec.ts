@@ -34,7 +34,6 @@ test.describe('Epoch II', () => {
     await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(SHOTS, 'in-game.png'), fullPage: true });
 
-    // Drive gameplay through the exposed game API + UI end turn
     const progress = await page.evaluate(() => {
       const w = window as unknown as {
         __epochGame: {
@@ -64,7 +63,6 @@ test.describe('Epoch II', () => {
         g.selectedUnitId = tank.id;
         g.fortifyUnit(tank);
         tank.movesLeft = 3;
-        // unfortify by moving / attacking
         const enemyCity = g.cities.find((c) => c.civId !== p);
         if (enemyCity) g.tryAttack(tank, enemyCity.x, enemyCity.y);
       }
@@ -81,17 +79,14 @@ test.describe('Epoch II', () => {
 
     expect(progress.ok || progress.victory).toBeTruthy();
 
-    // End turn via UI
     const before = await page.getByTestId('hud-turn').innerText();
     await page.getByTestId('btn-endturn').click();
     await expect(page.getByTestId('hud-turn')).not.toHaveText(before);
 
-    // Tech modal
     await page.getByTestId('btn-tech').click();
     await expect(page.getByTestId('tech-modal')).toBeVisible();
     await page.getByTestId('btn-close-tech').click();
 
-    // Diplomacy
     await page.getByTestId('btn-diplo').click();
     await expect(page.getByTestId('diplo-modal')).toBeVisible();
     await page.getByTestId('btn-close-diplo').click();
@@ -175,5 +170,277 @@ test.describe('Epoch II', () => {
     const before = await page.getByTestId('hud-turn').innerText();
     await page.getByTestId('btn-endturn').click();
     await expect(page.getByTestId('hud-turn')).not.toHaveText(before);
+  });
+
+  test('government change via UI and API', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.getByTestId('btn-gov').click();
+    await expect(page.getByTestId('gov-modal')).toBeVisible();
+    await expect(page.getByTestId('gov-current')).toContainText('Commonwealth');
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          playerCiv: {
+            government: string;
+            anarchyTurns: number;
+            pendingGovernment: string | null;
+            techs: string[];
+          };
+          changeGovernment: (id: string) => void;
+          endTurn: () => void;
+          logEntries: { text: string }[];
+        };
+      };
+      const g = w.__epochGame;
+      g.changeGovernment('monarchy');
+      const afterRev = {
+        gov: g.playerCiv.government,
+        anarchy: g.playerCiv.anarchyTurns,
+        pending: g.playerCiv.pendingGovernment,
+      };
+      for (let i = 0; i < 4; i++) g.endTurn();
+      return {
+        afterRev,
+        finalGov: g.playerCiv.government,
+        blob: g.logEntries.map((e) => e.text).join(' '),
+      };
+    });
+
+    expect(result.afterRev.anarchy).toBeGreaterThan(0);
+    expect(result.afterRev.pending).toBe('monarchy');
+    expect(result.finalGov).toBe('monarchy');
+    expect(result.blob).toMatch(/Revolution|Anarchy|Monarchy|Order restored/i);
+
+    await page.getByTestId('btn-close-gov').click();
+  });
+
+  test('naval move or embark works', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const naval = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          cities: { civId: number; x: number; y: number }[];
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+            cargo: number[];
+            embarkedOn: number | null;
+          }[];
+          config: { playerCivId: number };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => {
+            id: number;
+            x: number;
+            y: number;
+            movesLeft: number;
+            cargo: number[];
+            embarkedOn: number | null;
+            typeId: string;
+          };
+          moveUnit: (u: unknown, x: number, y: number) => boolean;
+          canUnitEnter: (u: unknown, x: number, y: number) => boolean;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      // Find ocean tile adjacent to land near player city
+      const city = g.cities.find((c) => c.civId === p)!;
+      let ocean: { x: number; y: number } | null = null;
+      let land: { x: number; y: number } | null = null;
+      for (let y = 0; y < g.map.height && !ocean; y++) {
+        for (let x = 0; x < g.map.width && !ocean; x++) {
+          if (g.map.tiles[y]![x]!.terrain !== 'ocean') continue;
+          for (const [dx, dy] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ]) {
+            const nx = x + dx;
+            const ny = y + dy;
+            const t = g.map.tiles[ny]?.[nx];
+            if (t && t.terrain !== 'ocean') {
+              ocean = { x, y };
+              land = { x: nx, y: ny };
+              break;
+            }
+          }
+        }
+      }
+      if (!ocean || !land) {
+        // force an ocean next to city
+        const ox = Math.min(g.map.width - 1, city.x + 1);
+        const oy = city.y;
+        g.map.tiles[oy]![ox]!.terrain = 'ocean';
+        ocean = { x: ox, y: oy };
+        land = { x: city.x, y: city.y };
+      }
+      const ship = g.spawnUnit(p, 'caravel', ocean.x, ocean.y);
+      ship.movesLeft = 4;
+      // move ship along coast/ocean
+      let moved = false;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const tx = ship.x + dx;
+        const ty = ship.y + dy;
+        if (tx < 0 || ty < 0 || tx >= g.map.width || ty >= g.map.height) continue;
+        if (g.map.tiles[ty]![tx]!.terrain === 'ocean') {
+          moved = g.moveUnit(ship, tx, ty);
+          if (moved) break;
+        }
+      }
+      const settler = g.spawnUnit(p, 'settler', land.x, land.y);
+      settler.movesLeft = 2;
+      // place ship adjacent if needed
+      ship.x = ocean.x;
+      ship.y = ocean.y;
+      settler.x = land.x;
+      settler.y = land.y;
+      const embarked = g.moveUnit(settler, ocean.x, ocean.y);
+      const settlerState = g.units.find((u) => u.id === settler.id)!;
+      return {
+        moved,
+        embarked,
+        cargo: ship.cargo.length,
+        embarkedOn: settlerState?.embarkedOn ?? null,
+        shipId: ship.id,
+      };
+    });
+
+    expect(naval.moved || naval.embarked).toBeTruthy();
+    if (naval.embarked) {
+      expect(naval.cargo).toBeGreaterThan(0);
+      expect(naval.embarkedOn).toBe(naval.shipId);
+    }
+  });
+
+  test('spy action or pollution tick', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          units: { id: number; civId: number; typeId: string; x: number; y: number; movesLeft: number }[];
+          cities: {
+            id: number;
+            civId: number;
+            x: number;
+            y: number;
+            size: number;
+            buildings: string[];
+            shields: number;
+          }[];
+          config: { playerCivId: number };
+          map: { tiles: { pollution: boolean }[][] };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          doSpy: (u: unknown, action: string) => void;
+          endTurn: () => void;
+          logEntries: { text: string; kind: string }[];
+          civs: { id: number; gold: number }[];
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemyCity = g.cities.find((c) => c.civId !== p)!;
+      const agent = g.spawnUnit(p, 'agent', enemyCity.x, enemyCity.y);
+      const unit = g.units.find((u) => u.id === (agent as { id: number }).id)!;
+      g.doSpy(unit, 'investigate');
+      const spyLog = g.logEntries.filter((e) => e.kind === 'spy' || /Report on|Counterspies|Embassy|Stole|Sabotaged/i.test(e.text));
+
+      // Force pollution
+      const myCity = g.cities.find((c) => c.civId === p)!;
+      myCity.size = 12;
+      myCity.buildings.push('factory', 'power_plant');
+      for (let i = 0; i < 25; i++) g.endTurn();
+      let polluted = 0;
+      for (const row of g.map.tiles) for (const t of row) if (t.pollution) polluted++;
+      const pollLog = g.logEntries.some((e) => /Pollution|Climate/i.test(e.text));
+      return {
+        spyOk: spyLog.length > 0,
+        polluted,
+        pollLog,
+      };
+    });
+
+    expect(result.spyOk || result.polluted > 0 || result.pollLog).toBeTruthy();
+  });
+
+  test('veteran and HP combat', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const combat = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+            hp: number;
+            maxHp: number;
+            veteran: number;
+          }[];
+          cities: { civId: number; x: number; y: number; buildings: string[] }[];
+          config: { playerCivId: number };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number; veteran: number };
+          tryAttack: (u: unknown, x: number, y: number) => boolean;
+          logEntries: { text: string }[];
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemyCity = g.cities.find((c) => c.civId !== p)!;
+      const e = enemyCity.civId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      if (!city.buildings.includes('barracks')) city.buildings.push('barracks');
+      const vetSpawn = g.spawnUnit(p, 'rifleman', city.x, city.y);
+      const barracksVet = vetSpawn.veteran >= 1;
+
+      // Clear tile for a clean duel away from cities
+      const ax = 9;
+      const ay = 6;
+      // remove any units on duel tiles
+      g.units = g.units.filter((u) => !(u.x === ax && u.y === ay) && !(u.x === ax + 1 && u.y === ay));
+      const tankSpawn = g.spawnUnit(p, 'tank', ax, ay);
+      const foeSpawn = g.spawnUnit(e, 'warrior', ax + 1, ay);
+      const tank = g.units.find((u) => u.id === tankSpawn.id)!;
+      const foe = g.units.find((u) => u.id === foeSpawn.id)!;
+      tank.movesLeft = 3;
+      tank.hp = 10;
+      tank.veteran = 0;
+      foe.hp = 10;
+      const foeHpBefore = foe.hp;
+      const logBefore = g.logEntries.length;
+      g.tryAttack(tank, foe.x, foe.y);
+      const newLogs = g.logEntries.slice(logBefore).map((e) => e.text).join(' ');
+      const tankAfter = g.units.find((u) => u.id === tank.id);
+      const foeAfter = g.units.find((u) => u.id === foe.id);
+      const hpChanged =
+        !foeAfter ||
+        (foeAfter !== undefined && foeAfter.hp < foeHpBefore) ||
+        (tankAfter !== undefined && tankAfter.hp < tankAfter.maxHp);
+      const combatLog = /defeated|wounded|repelled|held against|promoted/i.test(newLogs);
+      return { barracksVet, hpChanged, combatLog, newLogs };
+    });
+
+    expect(combat.barracksVet).toBeTruthy();
+    expect(combat.hpChanged || combat.combatLog).toBeTruthy();
   });
 });

@@ -250,8 +250,10 @@ function genUnits() {
   const types = [
     'settler','warrior','archer','spearman','horseman','swordsman',
     'knight','musketman','cannon','rifleman','cavalry','tank',
+    'trireme','caravel','frigate','battleship','fighter','bomber',
+    'envoy','agent','caravan','freight',
   ];
-  const cols = 4, rows = 3, cw = 32, ch = 32;
+  const cols = 4, rows = 6, cw = 32, ch = 32;
   const png = createPNG(cols * cw, rows * ch);
 
   const makers = {
@@ -379,13 +381,82 @@ function genUnits() {
       rect(px, 20, 7, 30, 11, P.metalDark);
       rect(px, 14, 6, 18, 10, P.window);
     },
+    trireme(px) {
+      rect(px, 4, 18, 28, 26, P.oceanMid);
+      rect(px, 6, 16, 26, 22, P.wood);
+      rect(px, 14, 6, 16, 18, P.wood);
+      rect(px, 16, 8, 24, 16, P.wall);
+    },
+    caravel(px) {
+      rect(px, 5, 18, 27, 26, P.oceanLite);
+      rect(px, 7, 14, 25, 22, P.wood);
+      rect(px, 12, 4, 14, 18, P.wood);
+      rect(px, 14, 5, 22, 14, P.wall);
+      rect(px, 18, 6, 20, 16, P.wood);
+    },
+    frigate(px) {
+      rect(px, 4, 16, 28, 26, P.metalDark);
+      rect(px, 6, 14, 26, 22, P.wood);
+      for (let x of [10, 16, 22]) rect(px, x, 4, x+1, 16, P.wood);
+      rect(px, 11, 5, 15, 12, P.wall);
+      rect(px, 17, 5, 21, 12, P.wall);
+    },
+    battleship(px) {
+      rect(px, 2, 18, 30, 28, P.outline);
+      rect(px, 4, 16, 28, 24, P.metalDark);
+      rect(px, 6, 12, 26, 18, P.metal);
+      rect(px, 10, 8, 18, 14, P.metalDark);
+      rect(px, 20, 10, 28, 14, P.outline);
+      rect(px, 12, 6, 16, 10, P.window);
+    },
+    fighter(px) {
+      rect(px, 6, 14, 26, 18, P.metal);
+      rect(px, 14, 8, 18, 22, P.metalDark);
+      rect(px, 4, 12, 10, 16, P.metalDark);
+      rect(px, 22, 12, 28, 16, P.metalDark);
+      rect(px, 15, 6, 17, 10, P.window);
+    },
+    bomber(px) {
+      rect(px, 4, 14, 28, 20, P.metalDark);
+      rect(px, 12, 8, 20, 24, P.metal);
+      rect(px, 2, 12, 8, 16, P.metal);
+      rect(px, 24, 12, 30, 16, P.metal);
+      rect(px, 14, 10, 18, 14, P.window);
+    },
+    envoy(px) {
+      rect(px, 12, 8, 20, 20, P.clothPurple);
+      rect(px, 13, 4, 19, 8, P.skin);
+      rect(px, 18, 10, 24, 14, P.gold);
+      rect(px, 14, 20, 15, 28, P.outline);
+      rect(px, 17, 20, 18, 28, P.outline);
+    },
+    agent(px) {
+      rect(px, 12, 8, 20, 20, P.outline);
+      rect(px, 13, 9, 19, 18, P.metalDark);
+      rect(px, 13, 4, 19, 8, P.skin);
+      rect(px, 20, 12, 24, 16, P.gold);
+      rect(px, 14, 20, 15, 28, P.outline);
+      rect(px, 17, 20, 18, 28, P.outline);
+    },
+    caravan(px) {
+      rect(px, 6, 16, 26, 24, P.plainsMid);
+      rect(px, 8, 10, 20, 18, P.wood);
+      rect(px, 10, 8, 18, 12, P.clothGreen);
+      rect(px, 20, 12, 26, 18, P.plainsDark);
+    },
+    freight(px) {
+      rect(px, 4, 14, 28, 26, P.metalDark);
+      rect(px, 6, 12, 26, 20, P.metal);
+      rect(px, 8, 8, 14, 14, P.window);
+      rect(px, 16, 10, 24, 16, P.clothBlue);
+    },
   };
 
   types.forEach((t, i) => {
     const col = i % cols, row = (i / cols) | 0;
     const ox = col * cw, oy = row * ch;
     const px = [];
-    makers[t](px);
+    if (makers[t]) makers[t](px); else { rect(px, 8, 8, 24, 24, P.metal); }
     blit(png, ox, oy, px);
     outlineSprite(png, ox, oy, cw, ch);
   });

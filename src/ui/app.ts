@@ -1,20 +1,23 @@
 import type { Game } from '../game/game';
 import { Game as GameClass } from '../game/game';
-import type { Difficulty, MapSize } from '../game/types';
-import { CIVS, UNIT_TYPES, BUILDINGS, TECHS } from '../game/types';
+import type { Difficulty, MapSize, GovernmentId } from '../game/types';
+import { CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS } from '../game/types';
 import { availableTechs, unlockedUnits, unlockedBuildings } from '../game/tech';
 import { hasSave } from '../game/save';
-import { relationLabel } from '../game/diplomacy';
+import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import type { AssetPack } from './assets';
 import { MapRenderer } from './renderer';
 import { calcCityYield } from '../game/economy';
+import { GOVERNMENTS, availableGovernments, getGovernment } from '../game/government';
+import { buildAdvisorReports } from '../game/advisors';
+import { isCoastal } from '../game/map';
 
 export class App {
   root: HTMLElement;
   assets: AssetPack;
   game: Game | null = null;
   renderer: MapRenderer | null = null;
-  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' =
+  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' =
     'title';
   keys = new Set<string>();
   newGameOpts = {
@@ -90,7 +93,7 @@ export class App {
         <div class="form-grid">
           <label>Civilization
             <select data-testid="sel-civ">
-              ${CIVS.map(
+              ${CIVS.filter((c) => c.id < 4).map(
                 (c) =>
                   `<option value="${c.id}" ${c.id === o.civId ? 'selected' : ''}>${c.leader} — ${c.name}</option>`
               ).join('')}
@@ -203,6 +206,8 @@ export class App {
             <div class="hud-actions">
               <button data-testid="btn-tech" title="Research">🔬 Tech</button>
               <button data-testid="btn-diplo" title="Diplomacy">🤝 Diplo</button>
+              <button data-testid="btn-gov" title="Government">⚖ Gov</button>
+              <button data-testid="btn-advisors" title="Advisors">📋 Advisors</button>
               <button data-testid="btn-save" title="Save">💾</button>
               <button data-testid="btn-endturn" class="end-turn" title="End Turn (Enter)">End Turn ↵</button>
             </div>
@@ -239,6 +244,12 @@ export class App {
     );
     this.root.querySelector('[data-testid="btn-diplo"]')!.addEventListener('click', () =>
       this.showDiplo()
+    );
+    this.root.querySelector('[data-testid="btn-gov"]')!.addEventListener('click', () =>
+      this.showGov()
+    );
+    this.root.querySelector('[data-testid="btn-advisors"]')!.addEventListener('click', () =>
+      this.showAdvisors()
     );
     this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => g.save());
 
@@ -405,7 +416,7 @@ export class App {
     };
     const y = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
     set('[data-testid="hud-year"]', y);
-    set('[data-testid="hud-gold"]', `💰 ${civ.gold}`);
+    set('[data-testid="hud-gold"]', `💰 ${civ.gold} · ${getGovernment(civ.government).name}`);
     const tech = civ.researching
       ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
       : '—';
@@ -420,17 +431,25 @@ export class App {
     const up = this.root.querySelector('[data-testid="unit-panel"]');
     if (up) {
       const u = g.selectedUnit();
+      const gov = getGovernment(civ.government);
       if (u && u.civId === g.config.playerCivId) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
+        const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
         up.innerHTML = `
           <h3 data-testid="unit-name">${ut.name}</h3>
           <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
-          <p>HP ${u.hp}/${u.maxHp} ${u.fortified ? '🛡 Fortified' : ''}</p>
+          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · 🛡' : ''}</p>
+          ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
+          ${ut.transport ? `<p>Cargo ${u.cargo.length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
             ${ut.settler ? `<button data-testid="btn-found">Found City (B)</button>` : ''}
             <button data-testid="btn-fortify">Fortify (F)</button>
-            ${ut.settler ? `<button data-testid="btn-irrigate">Irrigate</button><button data-testid="btn-road">Road</button>` : ''}
-          </div>`;
+            ${ut.settler ? `<button data-testid="btn-irrigate">Irrigate</button><button data-testid="btn-road">Road</button><button data-testid="btn-clean">Clean Pollution</button>` : ''}
+            ${ut.spy ? `<button data-testid="btn-spy-inv">Investigate</button><button data-testid="btn-spy-steal">Steal Tech</button><button data-testid="btn-spy-sab">Sabotage</button><button data-testid="btn-spy-incite">Incite</button><button data-testid="btn-spy-emb">Embassy</button>` : ''}
+            ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
+            ${ut.transport && u.cargo.length ? `<button data-testid="btn-disembark">Disembark</button>` : ''}
+          </div>
+          <p class="muted">Gov: ${gov.name}</p>`;
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', () => {
           g.foundCity(u);
           this.updateHUD();
@@ -447,10 +466,26 @@ export class App {
           g.improveTile(u, 'road');
           this.updateHUD();
         });
+        up.querySelector('[data-testid="btn-clean"]')?.addEventListener('click', () => {
+          g.improveTile(u, 'clean');
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-spy-inv"]')?.addEventListener('click', () => { g.doSpy(u, 'investigate'); this.updateHUD(); });
+        up.querySelector('[data-testid="btn-spy-steal"]')?.addEventListener('click', () => { g.doSpy(u, 'steal_tech'); this.updateHUD(); });
+        up.querySelector('[data-testid="btn-spy-sab"]')?.addEventListener('click', () => { g.doSpy(u, 'sabotage'); this.updateHUD(); });
+        up.querySelector('[data-testid="btn-spy-incite"]')?.addEventListener('click', () => { g.doSpy(u, 'incite'); this.updateHUD(); });
+        up.querySelector('[data-testid="btn-spy-emb"]')?.addEventListener('click', () => { g.doSpy(u, 'embassy'); this.updateHUD(); });
+        up.querySelector('[data-testid="btn-trade"]')?.addEventListener('click', () => { g.beginTradeRoute(u); this.updateHUD(); });
+        up.querySelector('[data-testid="btn-disembark"]')?.addEventListener('click', () => {
+          for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+            if (g.disembark(u, u.x + dx, u.y + dy)) break;
+          }
+          this.updateHUD();
+        });
       } else {
         const city = g.cities.find((c) => c.civId === g.config.playerCivId);
         up.innerHTML = city
-          ? `<h3>Empire</h3><p>${g.cities.filter((c) => c.civId === g.config.playerCivId).length} cities · ${g.units.filter((u) => u.civId === g.config.playerCivId).length} units</p><p>Click a unit or city. WASD pan, +/- zoom, Enter end turn.</p>`
+          ? `<h3>Empire</h3><p>${g.cities.filter((c) => c.civId === g.config.playerCivId).length} cities · ${g.units.filter((u) => u.civId === g.config.playerCivId).length} units</p><p>${gov.name}${civ.anarchyTurns ? ` · Anarchy ${civ.anarchyTurns}` : ''}</p><p>Click a unit or city. WASD pan, +/- zoom, Enter end turn.</p>`
           : `<h3>No selection</h3>`;
       }
     }
@@ -475,7 +510,7 @@ export class App {
       (c) => c.civId === city.civId && c.buildings.includes('palace')
     );
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
-    const yld = calcCityYield(city, g.map, civ, dist);
+    const yld = calcCityYield(city, g.map, civ, dist, g.cities);
     const units = unlockedUnits(civ);
     const buildings = unlockedBuildings(civ).filter((b) => !city.buildings.includes(b));
 
@@ -487,6 +522,7 @@ export class App {
         <p>🍎 Food ${yld.food >= 0 ? '+' : ''}${yld.food} · 🛡 Shields +${yld.shields} · 💱 Trade ${yld.trade}</p>
         <p>💰 +${yld.gold} 🔬 +${yld.science} · Happy ${city.happy} / Unhappy ${city.unhappy}</p>
         <p>Buildings: ${city.buildings.map((b) => BUILDINGS.find((x) => x.id === b)?.name ?? b).join(', ') || 'none'}</p>
+        <p>Trade routes: ${city.tradeRoutes.length} · ${isCoastal(g.map, city.x, city.y) ? 'Coastal port city' : 'Inland'}</p>
         <h3>Production: ${city.production ?? '—'}</h3>
         <div class="prod-list" data-testid="prod-list">
           ${units
@@ -567,18 +603,27 @@ export class App {
     this.screen = 'diplomacy';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
-    const rows = CIVS.filter((c) => c.id !== civ.id)
+    const rows = CIVS.filter((c) => c.id !== civ.id && c.id < 4)
       .map((c) => {
-        const st = g.civs[c.id]!;
-        if (!st.alive) return `<div>${c.name}: Eliminated</div>`;
+        const st = g.civs[c.id];
+        if (!st || !st.alive) return `<div>${c.name}: Eliminated</div>`;
         const rel = relationLabel(civ, c.id);
         const met = civ.met.includes(c.id);
+        const att = ensureAttitude(civ, c.id);
         return `<div class="diplo-row" data-testid="diplo-${c.id}">
           <span class="civ-swatch" style="background:${c.color}"></span>
           <strong>${c.leader}</strong> (${c.name}) — ${met ? rel : 'Unknown'}
+          ${met ? `· Attitude: ${attitudeLabel(att)} (${att})` : ''}
+          ${civ.embassies.includes(c.id) ? ' · Embassy' : ''}
           ${
             met
-              ? `<button data-war="${c.id}">Declare War</button><button data-peace="${c.id}">Offer Peace</button>`
+              ? `<div class="btn-row">
+                  <button data-war="${c.id}">War</button>
+                  <button data-peace="${c.id}">Peace</button>
+                  <button data-cease="${c.id}">Cease-fire</button>
+                  <button data-ally="${c.id}">Alliance</button>
+                  <button data-gift="${c.id}">Gift 50¤</button>
+                </div>`
               : ''
           }
         </div>`;
@@ -590,6 +635,19 @@ export class App {
         ${rows}
         <button data-testid="btn-close-diplo" class="menu-btn">Close</button>
       </div>`;
+    const bind = (sel: string, action: 'war' | 'peace' | 'alliance' | 'ceasefire' | 'gift') => {
+      overlay.querySelectorAll(sel).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = Number((btn as HTMLElement).dataset[sel.replace(/[\[\]data-]/g, '')] ?? (btn as HTMLElement).getAttribute(sel.slice(1, -1)));
+          // dataset from attribute
+          const raw = (btn as HTMLElement).getAttributeNames().find((n) => n.startsWith('data-'));
+          const tid = Number((btn as HTMLElement).getAttribute(raw!));
+          g.playerDiplo(tid, action);
+          this.showDiplo();
+          this.updateHUD();
+        });
+      });
+    };
     overlay.querySelectorAll('[data-war]').forEach((btn) => {
       btn.addEventListener('click', () => {
         g.playerDiplo(Number((btn as HTMLElement).dataset.war), 'war');
@@ -604,7 +662,92 @@ export class App {
         this.updateHUD();
       });
     });
+    overlay.querySelectorAll('[data-cease]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        g.playerDiplo(Number((btn as HTMLElement).dataset.cease), 'ceasefire');
+        this.showDiplo();
+        this.updateHUD();
+      });
+    });
+    overlay.querySelectorAll('[data-ally]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        g.playerDiplo(Number((btn as HTMLElement).dataset.ally), 'alliance');
+        this.showDiplo();
+        this.updateHUD();
+      });
+    });
+    overlay.querySelectorAll('[data-gift]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        g.playerDiplo(Number((btn as HTMLElement).dataset.gift), 'gift', 50);
+        this.showDiplo();
+        this.updateHUD();
+      });
+    });
+    void bind;
     overlay.querySelector('[data-testid="btn-close-diplo"]')!.addEventListener('click', () => {
+      this.hideOverlay();
+      this.screen = 'playing';
+    });
+  }
+
+  showGov(): void {
+    const g = this.game!;
+    const civ = g.playerCiv;
+    this.screen = 'gov';
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    const cur = getGovernment(civ.government);
+    const avail = availableGovernments(civ);
+    overlay.innerHTML = `
+      <div class="modal gov-modal" data-testid="gov-modal">
+        <h2>Government</h2>
+        <p data-testid="gov-current">Current: <strong>${cur.name}</strong>${civ.anarchyTurns ? ` · Anarchy ${civ.anarchyTurns} → ${civ.pendingGovernment}` : ''}</p>
+        <p>${cur.desc}</p>
+        <div class="tech-list">
+          ${GOVERNMENTS.map((gov) => {
+            const unlocked = avail.some((a) => a.id === gov.id);
+            return `<button data-gov="${gov.id}" data-testid="gov-${gov.id}" class="${civ.government === gov.id ? 'active' : ''}" ${unlocked ? '' : 'disabled'}>
+              ${gov.name}${unlocked ? '' : ' (locked)'} — corr×${gov.corruption} prod×${gov.production} sci×${gov.science}
+            </button>`;
+          }).join('')}
+        </div>
+        <button data-testid="btn-close-gov" class="menu-btn">Close</button>
+      </div>`;
+    overlay.querySelectorAll('[data-gov]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        g.changeGovernment((btn as HTMLElement).dataset.gov as GovernmentId);
+        this.showGov();
+        this.updateHUD();
+      });
+    });
+    overlay.querySelector('[data-testid="btn-close-gov"]')!.addEventListener('click', () => {
+      this.hideOverlay();
+      this.screen = 'playing';
+    });
+  }
+
+  showAdvisors(): void {
+    const g = this.game!;
+    this.screen = 'advisors';
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    const reports = buildAdvisorReports(g);
+    overlay.innerHTML = `
+      <div class="modal advisors-modal" data-testid="advisors-modal">
+        <h2>Advisors</h2>
+        <div class="advisor-grid">
+          ${reports
+            .map(
+              (r) => `<div class="advisor-card" data-testid="advisor-${r.id}">
+                <h3>${r.title}</h3>
+                ${r.lines.map((l) => `<p>${l}</p>`).join('')}
+              </div>`
+            )
+            .join('')}
+        </div>
+        <button data-testid="btn-close-advisors" class="menu-btn">Close</button>
+      </div>`;
+    overlay.querySelector('[data-testid="btn-close-advisors"]')!.addEventListener('click', () => {
       this.hideOverlay();
       this.screen = 'playing';
     });

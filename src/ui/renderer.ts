@@ -117,6 +117,16 @@ export class MapRenderer {
       } else if (tile.improvement === 'fortress') {
         ctx.drawImage(assets.improvements, 128, 0, 64, 32, dx, dy, tw, th);
       }
+      if (tile.pollution) {
+        ctx.fillStyle = 'rgba(40,40,40,0.7)';
+        ctx.beginPath();
+        ctx.arc(scr.x, scr.y - th * 0.15, 4 * zoom, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(80,80,80,0.45)';
+        ctx.beginPath();
+        ctx.arc(scr.x + 3 * zoom, scr.y - th * 0.35, 5 * zoom, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       if (!tile.visible[pid]) {
         ctx.globalAlpha = 0.55;

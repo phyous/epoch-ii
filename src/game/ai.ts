@@ -1,15 +1,25 @@
 import type { City, CivState, Unit } from './types';
-import { UNIT_TYPES } from './types';
+import { UNIT_TYPES, BARBARIAN_CIV_ID } from './types';
 import type { Game } from './game';
 import { findPath } from './pathfinding';
-import { isLand } from './map';
+import { isLand, isCoastal, isOcean } from './map';
 import { unlockedUnits, unlockedBuildings, availableTechs } from './tech';
-import { areAtWar, declareWar, makePeace, aiDiploDecision, meet } from './diplomacy';
+import {
+  areAtWar,
+  declareWar,
+  makePeace,
+  makeCeasefire,
+  formAlliance,
+  aiDiploDecision,
+  meet,
+} from './diplomacy';
+import { startRevolution, availableGovernments } from './government';
+import { autoPickResearchTowardMilitary } from './espionage';
 
 export function runAI(game: Game, civId: number): void {
   if (civId === game.config.playerCivId) return;
   const civ = game.civs[civId];
-  if (!civ || !civ.alive) return;
+  if (!civ || !civ.alive || civ.isBarbarian) return;
 
   const aggression =
     game.config.difficulty === 'chieftain'
@@ -20,22 +30,46 @@ export function runAI(game: Game, civId: number): void {
           ? 0.7
           : 0.9;
 
+  manageGovernment(civ);
   manageResearch(game, civ);
   manageCities(game, civId);
   manageUnits(game, civId, aggression);
   manageDiplomacy(game, civ, aggression);
 }
 
-function manageResearch(_game: Game, civ: CivState): void {
+function manageGovernment(civ: CivState): void {
+  if (civ.anarchyTurns > 0) return;
+  const avail = availableGovernments(civ);
+  // Prefer better govs when unlocked
+  const prefer = ['commonwealth', 'collective', 'senate', 'monarchy', 'creed', 'autocracy'];
+  for (const id of prefer) {
+    const g = avail.find((x) => x.id === id);
+    if (g && g.id !== civ.government && civ.techs.length > 8) {
+      if (Math.random() < 0.04) startRevolution(civ, g.id);
+      break;
+    }
+  }
+}
+
+function manageResearch(game: Game, civ: CivState): void {
+  const atWar = civ.atWar.some((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
+  if (atWar) {
+    autoPickResearchTowardMilitary(civ);
+    civ.scienceRate = 5;
+    return;
+  }
   if (!civ.researching || civ.techs.includes(civ.researching)) {
     const avail = availableTechs(civ);
     const prefer = [
       'bronze_working',
+      'mapmaking',
       'archery',
       'iron_working',
-      'gunpowder',
       'writing',
       'alphabet',
+      'gunpowder',
+      'flight',
+      'industrialization',
     ];
     const pick = avail.find((t) => prefer.includes(t.id)) ?? avail[0];
     civ.researching = pick?.id ?? null;
@@ -48,31 +82,69 @@ function manageCities(game: Game, civId: number): void {
   const civ = game.civs[civId]!;
   const units = unlockedUnits(civ);
   const buildings = unlockedBuildings(civ);
+  const atWar = civ.atWar.some((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
+  const era =
+    civ.techs.includes('industrialization')
+      ? 'ind'
+      : civ.techs.includes('gunpowder')
+        ? 'gun'
+        : civ.techs.includes('mapmaking')
+          ? 'nav'
+          : 'anc';
 
   for (const city of cities) {
-    if (city.production) continue;
+    // Always re-evaluate production for smarter AI
     const myUnits = game.units.filter((u) => u.civId === civId);
     const settlers = myUnits.filter((u) => u.typeId === 'settler').length;
     const military = myUnits.filter((u) => {
       const t = UNIT_TYPES.find((x) => x.id === u.typeId);
-      return t && t.role === 'military';
+      return t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
     }).length;
+    const coastal = isCoastal(game.map, city.x, city.y);
+    const ships = myUnits.filter(
+      (u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'sea'
+    ).length;
 
     if (
-      cities.length < 4 &&
+      cities.length < (era === 'anc' ? 3 : 5) &&
       settlers === 0 &&
       units.includes('settler') &&
-      city.size >= 2
+      city.size >= 2 &&
+      !atWar
     ) {
       city.production = 'settler';
+    } else if (atWar && military < cities.length * 3) {
+      city.production = pickBestMilitary(units) ?? 'warrior';
+    } else if (coastal && era !== 'anc' && ships < Math.ceil(cities.length / 2)) {
+      const ship =
+        units.includes('battleship')
+          ? 'battleship'
+          : units.includes('frigate')
+            ? 'frigate'
+            : units.includes('caravel')
+              ? 'caravel'
+              : units.includes('trireme')
+                ? 'trireme'
+                : null;
+      city.production = ship ?? pickBestMilitary(units) ?? 'warrior';
     } else if (military < cities.length * 2) {
       city.production = pickBestMilitary(units) ?? 'warrior';
     } else if (!city.buildings.includes('granary') && buildings.includes('granary')) {
       city.production = 'granary';
     } else if (!city.buildings.includes('barracks') && buildings.includes('barracks')) {
       city.production = 'barracks';
+    } else if (!city.buildings.includes('temple') && buildings.includes('temple')) {
+      city.production = 'temple';
     } else if (!city.buildings.includes('library') && buildings.includes('library')) {
       city.production = 'library';
+    } else if (
+      coastal &&
+      !city.buildings.includes('port') &&
+      buildings.includes('port')
+    ) {
+      city.production = 'port';
+    } else if (!city.buildings.includes('factory') && buildings.includes('factory')) {
+      city.production = 'factory';
     } else if (!city.buildings.includes('apollo') && buildings.includes('apollo')) {
       city.production = 'apollo';
     } else {
@@ -83,7 +155,9 @@ function manageCities(game: Game, civId: number): void {
 
 function pickBestMilitary(unitIds: string[]): string | null {
   const military = UNIT_TYPES.filter(
-    (u) => unitIds.includes(u.id) && u.role === 'military'
+    (u) =>
+      unitIds.includes(u.id) &&
+      (u.role === 'military' || u.role === 'naval' || u.role === 'air')
   );
   if (!military.length) return null;
   military.sort((a, b) => b.attack + b.defense - (a.attack + a.defense));
@@ -91,11 +165,16 @@ function pickBestMilitary(unitIds: string[]): string | null {
 }
 
 function manageUnits(game: Game, civId: number, aggression: number): void {
-  const units = game.units.filter((u) => u.civId === civId && u.movesLeft > 0);
+  const units = game.units.filter(
+    (u) => u.civId === civId && u.movesLeft > 0 && u.embarkedOn === null
+  );
   const cities = game.cities.filter((c) => c.civId === civId);
   const enemies = game.civs.filter(
     (c) =>
-      c.id !== civId && c.alive && (areAtWar(game.civs[civId]!, c) || aggression > 0.6)
+      c.id !== civId &&
+      c.alive &&
+      !c.isBarbarian &&
+      (areAtWar(game.civs[civId]!, c) || aggression > 0.65)
   );
 
   for (const unit of units) {
@@ -107,31 +186,34 @@ function manageUnits(game: Game, civId: number, aggression: number): void {
       continue;
     }
 
+    // Naval exploration / invasion
+    if (ut.domain === 'sea') {
+      aiNaval(game, unit, civId, enemies);
+      continue;
+    }
+
     const target = findNearbyEnemy(game, unit, civId);
     if (target) {
       game.tryAttack(unit, target.x, target.y);
       continue;
     }
 
-    if (cities.length && game.rng.chance(0.3)) {
-      const city = game.rng.pick(cities);
-      moveToward(game, unit, city.x, city.y);
-      continue;
-    }
-
-    if (enemies.length && aggression > 0.4) {
+    // Target weakest enemy city
+    if (enemies.length && aggression > 0.35) {
       const enemyCities = game.cities.filter((c) =>
         enemies.some((e) => e.id === c.civId)
       );
       if (enemyCities.length) {
-        const ec = enemyCities.reduce((a, b) => {
-          const da = Math.hypot(a.x - unit.x, a.y - unit.y);
-          const db = Math.hypot(b.x - unit.x, b.y - unit.y);
-          return da < db ? a : b;
-        });
+        const ec = enemyCities
+          .map((c) => ({
+            c,
+            garrison: game.unitsAt(c.x, c.y).filter((u) => u.civId === c.civId).length,
+            dist: Math.hypot(c.x - unit.x, c.y - unit.y),
+          }))
+          .sort((a, b) => a.garrison - b.garrison || a.dist - b.dist)[0]!.c;
         const civ = game.civs[civId]!;
         const other = game.civs[ec.civId]!;
-        if (!areAtWar(civ, other) && game.rng.chance(aggression * 0.2)) {
+        if (!areAtWar(civ, other) && game.rng.chance(aggression * 0.15)) {
           game.log(declareWar(civ, other), 'diplomacy');
         }
         if (areAtWar(civ, other)) {
@@ -139,6 +221,12 @@ function manageUnits(game: Game, civId: number, aggression: number): void {
           continue;
         }
       }
+    }
+
+    if (cities.length && game.rng.chance(0.25)) {
+      const city = game.rng.pick(cities);
+      moveToward(game, unit, city.x, city.y);
+      continue;
     }
 
     const dx = game.rng.intRange(-2, 2);
@@ -150,6 +238,57 @@ function manageUnits(game: Game, civId: number, aggression: number): void {
       Math.max(0, Math.min(game.map.height - 1, unit.y + dy))
     );
   }
+}
+
+function aiNaval(game: Game, unit: Unit, civId: number, enemies: CivState[]): void {
+  const enemy = game.unitsAt(unit.x, unit.y).find((u) => u.civId !== civId);
+  // Seek sea combat
+  for (const other of game.units) {
+    if (other.civId === civId) continue;
+    const ot = UNIT_TYPES.find((t) => t.id === other.typeId)!;
+    if (ot.domain !== 'sea' && ot.domain !== 'land') continue;
+    if (Math.hypot(other.x - unit.x, other.y - unit.y) <= 1.5) {
+      if (areAtWar(game.civs[civId]!, game.civs[other.civId]!)) {
+        game.tryAttack(unit, other.x, other.y);
+        return;
+      }
+    }
+  }
+  void enemy;
+  // Drop cargo on enemy coast
+  if (unit.cargo.length && enemies.length) {
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const lx = unit.x + dx;
+      const ly = unit.y + dy;
+      const t = game.map.tiles[ly]?.[lx];
+      if (t && isLand(t)) {
+        game.disembark(unit, lx, ly);
+        return;
+      }
+    }
+  }
+  const targetCities = game.cities.filter((c) => enemies.some((e) => e.id === c.civId));
+  if (targetCities.length) {
+    const ec = targetCities.reduce((a, b) => {
+      const da = Math.hypot(a.x - unit.x, a.y - unit.y);
+      const db = Math.hypot(b.x - unit.x, b.y - unit.y);
+      return da < db ? a : b;
+    });
+    // Move toward coastal adjacent
+    moveTowardSea(game, unit, ec.x, ec.y);
+    return;
+  }
+  moveTowardSea(
+    game,
+    unit,
+    Math.max(0, Math.min(game.map.width - 1, unit.x + game.rng.intRange(-3, 3))),
+    Math.max(0, Math.min(game.map.height - 1, unit.y + game.rng.intRange(-3, 3)))
+  );
 }
 
 function aiSettler(game: Game, unit: Unit, cities: City[]): void {
@@ -181,7 +320,7 @@ function aiSettler(game: Game, unit: Unit, cities: City[]): void {
 function findNearbyEnemy(game: Game, unit: Unit, civId: number): Unit | null {
   const civ = game.civs[civId]!;
   for (const other of game.units) {
-    if (other.civId === civId) continue;
+    if (other.civId === civId || other.embarkedOn) continue;
     if (!areAtWar(civ, game.civs[other.civId]!)) continue;
     if (Math.hypot(other.x - unit.x, other.y - unit.y) <= 1.5) return other;
   }
@@ -211,9 +350,29 @@ function moveToward(game: Game, unit: Unit, gx: number, gy: number): void {
   game.moveUnit(unit, step.x, step.y);
 }
 
+function moveTowardSea(game: Game, unit: Unit, gx: number, gy: number): void {
+  const path = findPath(
+    game.map.tiles,
+    game.map.width,
+    game.map.height,
+    unit.x,
+    unit.y,
+    gx,
+    gy,
+    (t) => {
+      if (isOcean(t)) return true;
+      const city = game.cityAt(t.x, t.y);
+      return !!city && isCoastal(game.map, city.x, city.y);
+    }
+  );
+  if (!path.length) return;
+  const step = path[0]!;
+  game.moveUnit(unit, step.x, step.y);
+}
+
 function manageDiplomacy(game: Game, civ: CivState, aggression: number): void {
   for (const other of game.civs) {
-    if (other.id === civ.id || !other.alive) continue;
+    if (other.id === civ.id || !other.alive || other.isBarbarian) continue;
     if (!civ.met.includes(other.id)) {
       const myU = game.units.filter((u) => u.civId === civ.id);
       const theirU = game.units.filter((u) => u.civId === other.id);
@@ -230,5 +389,7 @@ function manageDiplomacy(game: Game, civ: CivState, aggression: number): void {
     const action = aiDiploDecision(civ, other, myPower, theirPower, aggression);
     if (action === 'war') game.log(declareWar(civ, other), 'diplomacy');
     if (action === 'peace') game.log(makePeace(civ, other), 'diplomacy');
+    if (action === 'ceasefire') game.log(makeCeasefire(civ, other), 'diplomacy');
+    if (action === 'alliance') game.log(formAlliance(civ, other), 'diplomacy');
   }
 }

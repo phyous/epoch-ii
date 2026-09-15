@@ -318,3 +318,21 @@ html, body {
 }
 .title-screen { position: relative; overflow: hidden; }
 .title-screen > *:not(.title-bg) { position: relative; z-index: 1; }
+
+.advisor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.advisor-card {
+  background: rgba(0,0,0,0.25);
+  border: 1px solid rgba(180,148,64,0.35);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+.advisor-card h3 { margin: 0 0 6px; color: #e8c86a; font-size: 14px; }
+.advisor-card p { margin: 4px 0; font-size: 12px; line-height: 1.35; }
+.muted { opacity: 0.75; font-size: 12px; }
+.gov-modal .tech-list button { text-align: left; }

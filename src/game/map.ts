@@ -65,6 +65,7 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
         river: false,
         improvement: null,
         road: false,
+        pollution: false,
         visible: Array(civCount).fill(false),
         explored: Array(civCount).fill(false),
       };
@@ -211,4 +212,26 @@ export function findStartPositions(
     });
   }
   return starts;
+}
+
+export function isOcean(t: Tile): boolean {
+  return t.terrain === 'ocean';
+}
+
+export function isCoastal(map: GameMap, x: number, y: number): boolean {
+  if (!isLand(map.tiles[y]![x]!)) return false;
+  for (const [dx, dy] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+  ]) {
+    const n = map.tiles[y + dy]?.[x + dx];
+    if (n && isOcean(n)) return true;
+  }
+  return false;
 }

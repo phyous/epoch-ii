@@ -14,6 +14,16 @@
     "cannon",
     "rifleman",
     "cavalry",
-    "tank"
+    "tank",
+    "trireme",
+    "caravel",
+    "frigate",
+    "battleship",
+    "fighter",
+    "bomber",
+    "envoy",
+    "agent",
+    "caravan",
+    "freight"
   ]
 }

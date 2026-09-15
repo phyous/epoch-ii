@@ -1,5 +1,5 @@
 import type { City, CivState, Unit, VictoryInfo } from './types';
-import { CIVS } from './types';
+import { CIVS, BARBARIAN_CIV_ID } from './types';
 
 export function checkVictory(
   civs: CivState[],
@@ -7,10 +7,11 @@ export function checkVictory(
   units: Unit[],
   playerCivId: number
 ): VictoryInfo | null {
-  const alive = civs.filter((c) => c.alive);
-  // Conquest: only one civ with cities left
-  const civsWithCities = new Set(cities.map((c) => c.civId));
-  const remaining = [...civsWithCities].filter((id) => civs[id]?.alive);
+  const playable = civs.filter((c) => !c.isBarbarian && c.id !== BARBARIAN_CIV_ID);
+  const alive = playable.filter((c) => c.alive);
+  const realCities = cities.filter((c) => c.civId !== BARBARIAN_CIV_ID);
+  const civsWithCities = new Set(realCities.map((c) => c.civId));
+  const remaining = [...civsWithCities].filter((id) => playable.find((c) => c.id === id)?.alive);
   if (remaining.length === 1) {
     const winner = remaining[0]!;
     const def = CIVS[winner]!;
@@ -21,8 +22,7 @@ export function checkVictory(
     };
   }
 
-  // Science / wonder: Epoch Spire built
-  for (const city of cities) {
+  for (const city of realCities) {
     if (city.buildings.includes('apollo')) {
       const def = CIVS[city.civId]!;
       return {
@@ -33,19 +33,7 @@ export function checkVictory(
     }
   }
 
-  // Alternate science: researched space_flight + have 10 techs industrial
-  for (const civ of alive) {
-    if (
-      civ.techs.includes('space_flight') &&
-      civ.techs.includes('automobile') &&
-      civ.techs.length >= 30
-    ) {
-      // Need to build Apollo — not auto win; skip
-    }
-  }
-
-  // Defeat check for player: no cities and no settlers
-  const playerCities = cities.filter((c) => c.civId === playerCivId);
+  const playerCities = realCities.filter((c) => c.civId === playerCivId);
   const playerSettlers = units.filter(
     (u) => u.civId === playerCivId && u.typeId === 'settler'
   );
@@ -60,6 +48,7 @@ export function checkVictory(
     };
   }
 
+  void alive;
   return null;
 }
 
