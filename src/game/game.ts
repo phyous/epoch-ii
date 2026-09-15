@@ -309,6 +309,7 @@ export class Game {
       tradeRoutes: [],
       pollutionLocal: 0,
       worked: [],
+      specialists: { entertainer: 0, taxman: 0, scientist: 0 },
     };
     this.cities.push(city);
     const tile = this.map.tiles[y]![x]!;
@@ -1674,6 +1675,7 @@ export class Game {
       if (c.pollutionLocal === undefined) c.pollutionLocal = 0;
       if (!c.worked) c.worked = [];
       if (c.disorderTurns === undefined) c.disorderTurns = 0;
+      if (!c.specialists) c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
     }
     const map = data.map as GameMap;
     if (map?.tiles) {

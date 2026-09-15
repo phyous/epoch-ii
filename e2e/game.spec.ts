@@ -1409,4 +1409,115 @@ test.describe('Epoch II', () => {
     // Winner keeps a single palace (their original)
     expect(result.winnerPalaceCount).toBe(1);
   });
+
+  test('specialists add happy, gold, and science', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const seeded = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            size: number;
+            happy: number;
+            worked: { dx: number; dy: number }[];
+            specialists: { entertainer: number; taxman: number; scientist: number };
+            buildings: string[];
+          }[];
+          civs: { luxRate: number; government: string; atWar: number[]; anarchyTurns: number }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+        };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      const civ = g.civs[p]!;
+      civ.luxRate = 0;
+      civ.government = 'monarchy';
+      civ.atWar = [];
+      civ.anarchyTurns = 0;
+      city.buildings = ['palace', 'temple', 'colosseum'];
+      city.size = 5;
+      city.worked = city.worked.slice(0, 2);
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+      return { worked: city.worked.length, size: city.size };
+    });
+
+    expect(seeded.worked).toBe(2);
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    await expect(page.getByTestId('specialist-row')).toBeVisible();
+    await expect(page.getByTestId('specialist-idle')).toContainText(/3 idle/);
+
+    // Baseline gold/science from modal before specialists
+    const beforeNums = await page.evaluate(() => {
+      const modal = document.querySelector('[data-testid="city-modal"]');
+      const rows = Array.from(modal?.querySelectorAll('.res-row.split .res-num') ?? []);
+      return rows.map((el) => el.textContent ?? '');
+    });
+
+    await page.getByTestId('btn-add-entertainer').click();
+    await page.getByTestId('btn-add-taxman').click();
+    await page.getByTestId('btn-add-scientist').click();
+
+    const after = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            happy: number;
+            specialists: { entertainer: number; taxman: number; scientist: number };
+          }[];
+          selectedCityId: number | null;
+        };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+      const modal = document.querySelector('[data-testid="city-modal"]');
+      const rows = Array.from(modal?.querySelectorAll('.res-row.split .res-num') ?? []);
+      return {
+        specialists: { ...city.specialists },
+        happy: city.happy,
+        yieldNums: rows.map((el) => el.textContent ?? ''),
+      };
+    });
+
+    expect(after.specialists.entertainer).toBe(1);
+    expect(after.specialists.taxman).toBe(1);
+    expect(after.specialists.scientist).toBe(1);
+    expect(after.happy).toBeGreaterThan(0);
+
+    // Gold and science res-nums should each be at least +1 higher than baseline
+    const beforeGold = Number((beforeNums[0] ?? '0').replace('+', '')) || 0;
+    const beforeSci = Number((beforeNums[1] ?? '0').replace('+', '')) || 0;
+    const afterGold = Number((after.yieldNums[0] ?? '0').replace('+', '')) || 0;
+    const afterSci = Number((after.yieldNums[1] ?? '0').replace('+', '')) || 0;
+    expect(afterGold).toBeGreaterThanOrEqual(beforeGold + 1);
+    expect(afterSci).toBeGreaterThanOrEqual(beforeSci + 1);
+
+    await page.getByTestId('spec-entertainer').click();
+    const cycled = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { id: number; specialists: { entertainer: number; taxman: number; scientist: number } }[];
+          selectedCityId: number | null;
+        };
+      };
+      const g = w.__epochGame;
+      return g.cities.find((c) => c.id === g.selectedCityId)!.specialists;
+    });
+    expect(cycled.entertainer).toBe(0);
+    expect(cycled.taxman).toBe(2);
+    expect(cycled.scientist).toBe(1);
+    await expect(page.getByTestId('specialist-idle')).toContainText(/0 idle/);
+  });
 });

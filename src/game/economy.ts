@@ -1,4 +1,4 @@
-import type { City, Tile, CivState, WorkedOffset } from './types';
+import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialists } from './types';
 import type { GameMap } from './map';
 import { TERRAIN_YIELD, BUILDINGS } from './types';
 import { govModifiers } from './government';
@@ -20,6 +20,87 @@ export interface ToggleWorkResult {
   ok: boolean;
   message: string;
 }
+
+export function emptySpecialists(): CitySpecialists {
+  return { entertainer: 0, taxman: 0, scientist: 0 };
+}
+
+export function specialistCount(city: City): number {
+  const s = city.specialists ?? emptySpecialists();
+  return Math.max(0, (s.entertainer | 0) + (s.taxman | 0) + (s.scientist | 0));
+}
+
+export function ensureSpecialistsShape(city: City): void {
+  if (!city.specialists) city.specialists = emptySpecialists();
+  city.specialists.entertainer = Math.max(0, Math.floor(city.specialists.entertainer || 0));
+  city.specialists.taxman = Math.max(0, Math.floor(city.specialists.taxman || 0));
+  city.specialists.scientist = Math.max(0, Math.floor(city.specialists.scientist || 0));
+}
+
+/** Citizens neither working a radius tile nor assigned as specialists. */
+export function idleCitizens(city: City): number {
+  ensureSpecialistsShape(city);
+  return Math.max(0, city.size - city.worked.length - specialistCount(city));
+}
+
+/** Clamp specialists so worked + specialists ≤ size. */
+export function clampSpecialists(city: City): void {
+  ensureSpecialistsShape(city);
+  let overflow = specialistCount(city) + city.worked.length - city.size;
+  if (overflow <= 0) return;
+  for (const kind of ['scientist', 'taxman', 'entertainer'] as SpecialistKind[]) {
+    while (overflow > 0 && city.specialists[kind] > 0) {
+      city.specialists[kind] -= 1;
+      overflow -= 1;
+    }
+  }
+}
+
+export function dropOneSpecialist(city: City): boolean {
+  ensureSpecialistsShape(city);
+  for (const kind of ['scientist', 'taxman', 'entertainer'] as SpecialistKind[]) {
+    if (city.specialists[kind] > 0) {
+      city.specialists[kind] -= 1;
+      return true;
+    }
+  }
+  return false;
+}
+
+export function addSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
+  ensureSpecialistsShape(city);
+  if (idleCitizens(city) <= 0) {
+    return { ok: false, message: 'No idle citizens — unwork a tile first.' };
+  }
+  city.specialists[kind] += 1;
+  return { ok: true, message: `Assigned ${kind}.` };
+}
+
+export function removeSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
+  ensureSpecialistsShape(city);
+  if (city.specialists[kind] <= 0) {
+    return { ok: false, message: `No ${kind} to remove.` };
+  }
+  city.specialists[kind] -= 1;
+  return { ok: true, message: `Removed ${kind}.` };
+}
+
+/** Cycle one specialist face: entertainer → taxman → scientist → remove. */
+export function cycleSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
+  ensureSpecialistsShape(city);
+  if (city.specialists[kind] <= 0) {
+    return { ok: false, message: 'No specialist there.' };
+  }
+  city.specialists[kind] -= 1;
+  const next: SpecialistKind | null =
+    kind === 'entertainer' ? 'taxman' : kind === 'taxman' ? 'scientist' : null;
+  if (next) {
+    city.specialists[next] += 1;
+    return { ok: true, message: `Now a ${next}.` };
+  }
+  return { ok: true, message: 'Specialist returned to idle labor.' };
+}
+
 
 /** Civ II–style city radius: 5×5 square minus the four corner tiles. */
 export function isWorkableOffset(dx: number, dy: number): boolean {
@@ -109,6 +190,8 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
   if (city.worked.length > city.size) {
     trimWorstWorked(city, map, city.worked.length - city.size);
   }
+  // Specialists share the citizen pool with worked tiles
+  clampSpecialists(city);
 }
 
 function trimWorstWorked(city: City, map: GameMap, count: number): void {
@@ -191,9 +274,17 @@ export function toggleWorkedTile(
     return { ok: true, message: 'Citizen withdrawn from tile.' };
   }
 
-  if (city.worked.length < city.size) {
+  const laborUsed = city.worked.length + specialistCount(city);
+  if (laborUsed < city.size) {
     city.worked.push({ dx, dy });
+    clampSpecialists(city);
     return { ok: true, message: 'Citizen assigned to tile.' };
+  }
+
+  // Prefer reclaiming a specialist before swapping tiles
+  if (dropOneSpecialist(city)) {
+    city.worked.push({ dx, dy });
+    return { ok: true, message: 'Specialist reassigned to tile.' };
   }
 
   // At cap: swap out worst worked tile for the clicked one.
@@ -282,6 +373,10 @@ export function calcCityYield(
 
   science = Math.floor(science * mods.science);
 
+  ensureSpecialistsShape(city);
+  gold += city.specialists.taxman;
+  science += city.specialists.scientist;
+
   const eaten = city.size * 2;
   food -= eaten;
 
@@ -344,8 +439,12 @@ export function updateHappiness(
   extraUnhappy = 0
 ): void {
   const pop = city.size;
+  ensureSpecialistsShape(city);
   let happy =
-    Math.floor(Math.max(0, luxuries) / 2) + (hasOracle ? 2 : 0) + govHappy;
+    Math.floor(Math.max(0, luxuries) / 2) +
+    (hasOracle ? 2 : 0) +
+    govHappy +
+    city.specialists.entertainer;
   if (city.buildings.includes('hanging_gardens')) happy += 1;
   let unhappy = Math.max(0, pop - 2) + Math.max(0, extraUnhappy);
   const templeRelief = hasSunTemple ? 2 : 1;

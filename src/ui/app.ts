@@ -19,7 +19,7 @@ import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import type { AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder } from '../game/economy';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount } from '../game/economy';
 import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest } from '../game/government';
 import { buildAdvisorReports } from '../game/advisors';
 import { isCoastal } from '../game/map';
@@ -986,23 +986,41 @@ export class App {
       }
     }
 
-    // Specialist lite: surplus food can support entertainers display slots
-    const specialistSlots = Math.max(0, Math.min(3, Math.floor(Math.max(0, yld.food) / 2)));
-    const specialistHtml =
-      specialistSlots > 0
-        ? `<div class="specialist-row" title="Surplus can support specialists">
-            ${Array.from({ length: specialistSlots }, (_, i) => {
-              const src =
-                i % 3 === 0
-                  ? 'entertainer'
-                  : i % 3 === 1
-                    ? 'taxman'
-                    : 'scientist';
-              return `<img class="citizen-face specialist" src="./assets/city-ui/${src}.png" alt="${src}" title="${src}" width="20" height="20" />`;
-            }).join('')}
-            <span class="muted specialist-label">specialists</span>
-          </div>`
-        : '';
+    ensureSpecialistsShape(city);
+    const idle = idleCitizens(city);
+    const specs = city.specialists;
+    const specFaces: string[] = [];
+    for (let i = 0; i < specs.entertainer; i++) {
+      specFaces.push(
+        `<button type="button" class="citizen-face specialist" data-testid="spec-entertainer" data-spec="entertainer" title="Entertainer (+1 happy) — click to cycle" aria-label="Entertainer">
+          <img src="./assets/city-ui/entertainer.png" alt="entertainer" width="20" height="20" />
+        </button>`
+      );
+    }
+    for (let i = 0; i < specs.taxman; i++) {
+      specFaces.push(
+        `<button type="button" class="citizen-face specialist" data-testid="spec-taxman" data-spec="taxman" title="Taxman (+1 gold) — click to cycle" aria-label="Taxman">
+          <img src="./assets/city-ui/taxman.png" alt="taxman" width="20" height="20" />
+        </button>`
+      );
+    }
+    for (let i = 0; i < specs.scientist; i++) {
+      specFaces.push(
+        `<button type="button" class="citizen-face specialist" data-testid="spec-scientist" data-spec="scientist" title="Scientist (+1 science) — click to cycle" aria-label="Scientist">
+          <img src="./assets/city-ui/scientist.png" alt="scientist" width="20" height="20" />
+        </button>`
+      );
+    }
+    const specialistHtml = `
+      <div class="specialist-row" data-testid="specialist-row" title="Unwork a tile to free a citizen, then assign">
+        ${specFaces.join('') || '<span class="muted">No specialists</span>'}
+        <span class="specialist-actions">
+          <button type="button" data-testid="btn-add-entertainer" ${idle <= 0 ? 'disabled' : ''} title="+1 happy">+E</button>
+          <button type="button" data-testid="btn-add-taxman" ${idle <= 0 ? 'disabled' : ''} title="+1 gold">+T</button>
+          <button type="button" data-testid="btn-add-scientist" ${idle <= 0 ? 'disabled' : ''} title="+1 science">+S</button>
+        </span>
+        <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${specialistCount(city)} specialists</span>
+      </div>`;
 
     const bldList = city.buildings.length
       ? city.buildings
@@ -1163,6 +1181,29 @@ export class App {
         g.statusMessage = result.message;
         this.showCity();
         this.updateHUD();
+      });
+    });
+    const refreshCity = () => {
+      this.showCity();
+      this.updateHUD();
+    };
+    overlay.querySelector('[data-testid="btn-add-entertainer"]')?.addEventListener('click', () => {
+      g.statusMessage = addSpecialist(city, 'entertainer').message;
+      refreshCity();
+    });
+    overlay.querySelector('[data-testid="btn-add-taxman"]')?.addEventListener('click', () => {
+      g.statusMessage = addSpecialist(city, 'taxman').message;
+      refreshCity();
+    });
+    overlay.querySelector('[data-testid="btn-add-scientist"]')?.addEventListener('click', () => {
+      g.statusMessage = addSpecialist(city, 'scientist').message;
+      refreshCity();
+    });
+    overlay.querySelectorAll('[data-spec]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const kind = (el as HTMLElement).dataset.spec as 'entertainer' | 'taxman' | 'scientist';
+        g.statusMessage = cycleSpecialist(city, kind).message;
+        refreshCity();
       });
     });
     this.bindModalClose(overlay);

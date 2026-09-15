@@ -136,6 +136,14 @@ export interface TradeRoute {
 }
 
 /** Relative offset from city center for a citizen-worked tile (center is never stored). */
+export type SpecialistKind = 'entertainer' | 'taxman' | 'scientist';
+
+export interface CitySpecialists {
+  entertainer: number;
+  taxman: number;
+  scientist: number;
+}
+
 export interface WorkedOffset {
   dx: number;
   dy: number;
@@ -165,8 +173,11 @@ export interface City {
    * Citizen-worked tiles as offsets from the city center.
    * City center is always worked automatically (Civ II) and is not listed here.
    * Length is capped at `size` (one citizen per worked tile).
+   * `worked.length + specialistCount ≤ size` — idle/specialist labor.
    */
   worked: WorkedOffset[];
+  /** Citizens not working tiles: entertainers (+happy), taxmen (+gold), scientists (+beakers). */
+  specialists: CitySpecialists;
 }
 
 export type TreatyKind = 'peace' | 'war' | 'alliance' | 'ceasefire';
