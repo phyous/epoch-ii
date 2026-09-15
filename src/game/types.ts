@@ -183,6 +183,8 @@ export interface GameConfig {
   difficulty: Difficulty;
   playerCivId: number;
   seed: number;
+  /** Number of AI civilizations (1–3). Default 3. */
+  opponents?: number;
   scenario?: string;
 }
 

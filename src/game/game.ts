@@ -99,6 +99,7 @@ export class Game {
       this.initCivs(4);
       ensureBarbarianCiv(this);
       this.placeStarts(4);
+      this.applyOpponentCount(config.opponents ?? 3);
     }
     this.refreshVision();
     this.centerOnPlayer();
@@ -208,6 +209,22 @@ export class Game {
       const s = starts[i]!;
       this.spawnUnit(i, 'settler', s.x, s.y);
       this.spawnUnit(i, 'warrior', s.x, Math.max(0, s.y - 1));
+    }
+  }
+
+  /** Keep player + N AI civs; deactivate the rest (and strip their starters). */
+  private applyOpponentCount(opponents: number): void {
+    const ai = Math.min(3, Math.max(1, opponents));
+    const player = this.config.playerCivId;
+    const rivals = [0, 1, 2, 3].filter((i) => i !== player);
+    const keep = new Set<number>([player, ...rivals.slice(0, ai)]);
+    for (let i = 0; i < 4; i++) {
+      if (keep.has(i)) continue;
+      const civ = this.civs[i];
+      if (!civ) continue;
+      civ.alive = false;
+      this.units = this.units.filter((u) => u.civId !== i);
+      this.cities = this.cities.filter((c) => c.civId !== i);
     }
   }
 
