@@ -1520,4 +1520,206 @@ test.describe('Epoch II', () => {
     expect(cycled.scientist).toBe(1);
     await expect(page.getByTestId('specialist-idle')).toContainText(/0 idle/);
   });
+
+  test('PLAY-001 city opens after founding and via View City / second click', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    // Place settler on empty land and found via UI button → city modal auto-opens
+    const founded = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; x: number; y: number }[];
+          units: { id: number; x: number; y: number; typeId: string; civId: number; movesLeft: number }[];
+          map: { tiles: { terrain: string }[][]; width: number; height: number };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          cityAt: (x: number, y: number) => { id: number } | null;
+          cameraX: number;
+          cameraY: number;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city0 = g.cities.find((c) => c.civId === p)!;
+      let fx = -1;
+      let fy = -1;
+      for (let dy = -3; dy <= 3 && fx < 0; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const x = city0.x + dx;
+          const y = city0.y + dy;
+          if (x < 1 || y < 1 || x >= g.map.width - 1 || y >= g.map.height - 1) continue;
+          const t = g.map.tiles[y]![x]!;
+          if (t.terrain === 'ocean') continue;
+          if (g.cityAt(x, y)) continue;
+          // Prefer empty tile
+          fx = x;
+          fy = y;
+          break;
+        }
+      }
+      if (fx < 0) return { ok: false as const, reason: 'no tile' };
+      // Clear units on tile
+      // @ts-expect-error test mutate
+      g.units = g.units.filter((u) => !(u.x === fx && u.y === fy));
+      const su = g.spawnUnit(p, 'settler', fx, fy);
+      const u = g.units.find((x) => x.id === su.id)!;
+      u.movesLeft = 2;
+      g.selectedUnitId = u.id;
+      g.selectedCityId = null;
+      g.cameraX = fx;
+      g.cameraY = fy;
+      w.__epochApp.updateHUD();
+      return { ok: true as const, x: fx, y: fy, settlerId: u.id };
+    });
+    expect(founded.ok).toBe(true);
+
+    await expect(page.getByTestId('btn-found')).toBeVisible();
+    await page.getByTestId('btn-found').click();
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+
+    // Close city screen
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('city-modal')).toHaveCount(0);
+
+    // Garrison a unit on the new city; first click selects unit; View City opens modal
+    const garrison = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; x: number; y: number; name: string }[];
+          units: { id: number; x: number; y: number; typeId: string; civId: number; movesLeft: number }[];
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          selectTile: (x: number, y: number) => void;
+        };
+        __epochApp: { updateHUD: () => void; showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      // Newest non-capital-ish: last city for player
+      const cities = g.cities.filter((c) => c.civId === p);
+      const city = cities[cities.length - 1]!;
+      // @ts-expect-error
+      g.units = g.units.filter((u) => !(u.x === city.x && u.y === city.y));
+      const wu = g.spawnUnit(p, 'warrior', city.x, city.y);
+      g.selectedUnitId = null;
+      g.selectedCityId = null;
+      g.screen = 'playing';
+      g.selectTile(city.x, city.y); // first click: select unit, keep city id
+      const afterFirst = {
+        unitId: g.selectedUnitId,
+        cityId: g.selectedCityId,
+        screen: g.screen,
+        cityName: city.name,
+        x: city.x,
+        y: city.y,
+      };
+      w.__epochApp.updateHUD();
+      return afterFirst;
+    });
+    expect(garrison.unitId).not.toBeNull();
+    expect(garrison.cityId).not.toBeNull();
+    expect(garrison.screen).toBe('playing');
+
+    await expect(page.getByTestId('btn-view-city')).toBeVisible();
+    await page.getByTestId('btn-view-city').click();
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('city-modal')).toHaveCount(0);
+
+    // Second selectTile on same garrisoned city opens city screen
+    const second = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          selectTile: (x: number, y: number) => void;
+          cities: { id: number; civId: number; x: number; y: number }[];
+          config: { playerCivId: number };
+        };
+        __epochApp: { showCity: () => void; updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const cities = g.cities.filter((c) => c.civId === p);
+      const city = cities[cities.length - 1]!;
+      // Reset to "first click done" state
+      g.selectedCityId = city.id;
+      g.selectedUnitId = 1;
+      g.screen = 'playing';
+      g.selectTile(city.x, city.y); // second click
+      if (g.screen === 'city') w.__epochApp.showCity();
+      w.__epochApp.updateHUD();
+      return { screen: g.screen, cityId: g.selectedCityId, unitId: g.selectedUnitId };
+    });
+    expect(second.screen).toBe('city');
+    expect(second.unitId).toBeNull();
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+  });
+
+  test('PLAY-002 Enter ends turn when no movable units', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const before = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          turn: number;
+          config: { playerCivId: number };
+          units: { civId: number; movesLeft: number; fortified: boolean; embarkedOn: number | null }[];
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const u of g.units) {
+        if (u.civId === p) {
+          u.movesLeft = 0;
+          u.fortified = true;
+        }
+      }
+      return g.turn;
+    });
+
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+
+    const after = await page.evaluate(() => {
+      const w = window as unknown as { __epochGame: { turn: number } };
+      return w.__epochGame.turn;
+    });
+    expect(after).toBeGreaterThan(before);
+  });
+
+  test('PLAY-003 war log uses plural declare + the', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const msg = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          civs: { id: number; alive: boolean; met: number[] }[];
+          config: { playerCivId: number };
+          playerDiplo: (targetId: number, action: string) => void;
+          logEntries: { text: string }[];
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const other = g.civs.find((c) => c.id !== p && c.alive && c.id !== 19)!;
+      if (!g.civs[p]!.met.includes(other.id)) g.civs[p]!.met.push(other.id);
+      if (!other.met.includes(p)) other.met.push(p);
+      const before = g.logEntries.length;
+      g.playerDiplo(other.id, 'war');
+      return g.logEntries.slice(before).map((e) => e.text).join(' | ');
+    });
+    expect(msg).toMatch(/The .+ declare war on the .+!/);
+  });
+
 });

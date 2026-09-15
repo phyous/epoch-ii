@@ -58,7 +58,8 @@ export function declareWar(a: CivState, b: CivState): string {
   // Commonwealth war unrest (extra unhappy) is applied in updateHappiness via commonwealthWarUnrest
   const ca = CIVS[a.id]!;
   const cb = CIVS[b.id]!;
-  return `${ca.name} declares war on ${cb.name}!`;
+  // Plural civ demonyms → plural verb + definite article
+  return `The ${ca.name} declare war on the ${cb.name}!`;
 }
 
 export function makePeace(a: CivState, b: CivState): string {

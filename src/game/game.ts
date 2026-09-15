@@ -400,14 +400,28 @@ export class Game {
 
     const myUnits = this.unitsAt(x, y).filter((u) => u.civId === pid);
     const city = this.cityAt(x, y);
+    const playerCity = city && city.civId === pid ? city : null;
 
+    // Garrisoned city: first click selects top unit (keeps city selected);
+    // second click on the same city opens the city screen (Civ-like).
+    if (myUnits.length && playerCity) {
+      if (this.selectedCityId === playerCity.id) {
+        this.selectedUnitId = null;
+        this.selectedCityId = playerCity.id;
+        this.screen = 'city';
+        return;
+      }
+      this.selectedUnitId = myUnits[0]!.id;
+      this.selectedCityId = playerCity.id;
+      return;
+    }
     if (myUnits.length) {
       this.selectedUnitId = myUnits[0]!.id;
       this.selectedCityId = null;
       return;
     }
-    if (city && city.civId === pid) {
-      this.selectedCityId = city.id;
+    if (playerCity) {
+      this.selectedCityId = playerCity.id;
       this.selectedUnitId = null;
       this.screen = 'city';
       return;
@@ -911,7 +925,11 @@ export class Game {
     if (!isLand(this.map.tiles[unit.y]![unit.x]!)) return false;
     const city = this.spawnCity(unit.civId, unit.x, unit.y);
     this.removeUnit(unit);
-    if (this.selectedUnitId === unit.id) {
+    if (unit.civId === this.config.playerCivId) {
+      this.selectedUnitId = null;
+      this.selectedCityId = city.id;
+      this.screen = 'city';
+    } else if (this.selectedUnitId === unit.id) {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
     }

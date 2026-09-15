@@ -349,6 +349,7 @@ export class App {
         this.updateHUD();
       }
     });
+    canvas.addEventListener('dblclick', (e) => this.onMapDblClick(e));
     const onResize = () => this.fitCanvas(canvas);
     window.addEventListener('resize', onResize);
     const stage = canvas.parentElement;
@@ -471,6 +472,34 @@ export class App {
     }
   }
 
+  /** Double-click a player city tile always opens the city screen (even with garrison). */
+  onMapDblClick(e: MouseEvent): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || this.screen !== 'playing') return;
+    const canvas = r.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const tile = r.screenToTile(
+      sx,
+      sy,
+      g.cameraX,
+      g.cameraY,
+      g.zoom,
+      canvas.width / 2,
+      canvas.height / 2 + 20
+    );
+    if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) return;
+    const city = g.cityAt(tile.x, tile.y);
+    if (!city || city.civId !== g.config.playerCivId) return;
+    g.selectedCityId = city.id;
+    g.selectedUnitId = null;
+    g.screen = 'city';
+    this.showCity();
+    this.updateHUD();
+  }
+
   onMapHover(e: MouseEvent): void {
     const g = this.game;
     const r = this.renderer;
@@ -568,6 +597,7 @@ export class App {
     const u = g.selectedUnit();
     if (k === 'b' && u) {
       g.foundCity(u);
+      if (g.screen === 'city') this.showCity();
       this.updateHUD();
     }
     if (k === 'f' && u) {
@@ -709,6 +739,11 @@ export class App {
       if (u && u.civId === g.config.playerCivId) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
+        const cityHere = g.cityAt(u.x, u.y);
+        const viewCityBtn =
+          cityHere && cityHere.civId === g.config.playerCivId
+            ? `<button data-testid="btn-view-city" class="primary">View City</button>`
+            : '';
         up.innerHTML = `
           <h3 data-testid="unit-name">${ut.name}</h3>
           <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
@@ -734,10 +769,21 @@ export class App {
             ${ut.spy ? `<button data-testid="btn-spy-inv">Investigate</button><button data-testid="btn-spy-steal">Steal Tech</button><button data-testid="btn-spy-sab">Sabotage</button><button data-testid="btn-spy-incite">Incite</button><button data-testid="btn-spy-emb">Embassy</button>` : ''}
             ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
             ${ut.transport && u.cargo.length ? `<button data-testid="btn-disembark">Disembark</button>` : ''}
+            ${viewCityBtn}
           </div>
           <p class="muted">Gov: ${gov.name}</p>`;
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', () => {
           g.foundCity(u);
+          if (g.screen === 'city') this.showCity();
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-view-city"]')?.addEventListener('click', () => {
+          const cHere = g.cityAt(u.x, u.y);
+          if (!cHere || cHere.civId !== g.config.playerCivId) return;
+          g.selectedCityId = cHere.id;
+          g.selectedUnitId = null;
+          g.screen = 'city';
+          this.showCity();
           this.updateHUD();
         });
         up.querySelector('[data-testid="btn-fortify"]')?.addEventListener('click', () => {
@@ -795,7 +841,17 @@ export class App {
             <h3 data-testid="unit-name">${selCity.name}</h3>
             <p>Size ${selCity.size} · ${selCity.production ?? 'Idle'}</p>
             <p>${gov.name}${civ.anarchyTurns ? ` · Anarchy ${civ.anarchyTurns}` : ''}</p>
-            <p class="muted">Open city screen by clicking the city again, or use Advisors.</p>`;
+            <div class="btn-row">
+              <button data-testid="btn-view-city" class="primary">View City</button>
+            </div>
+            <p class="muted">Double-click the city tile, or click View City.</p>`;
+          up.querySelector('[data-testid="btn-view-city"]')?.addEventListener('click', () => {
+            g.selectedCityId = selCity.id;
+            g.selectedUnitId = null;
+            g.screen = 'city';
+            this.showCity();
+            this.updateHUD();
+          });
         } else {
           const nCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
           const nUnits = g.units.filter((x) => x.civId === g.config.playerCivId).length;
