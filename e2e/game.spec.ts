@@ -1307,4 +1307,106 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('btn-rail')).toBeEnabled();
     await expect(page.getByTestId('btn-fortress')).toBeVisible();
   });
+
+  test('capture strips palace, destroys Spire, reassigns loser capital', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            name: string;
+            civId: number;
+            size: number;
+            buildings: string[];
+            x: number;
+            y: number;
+          }[];
+          civs: { id: number; alive: boolean }[];
+          config: { playerCivId: number };
+          units: { id: number; civId: number; typeId: string; x: number; y: number; movesLeft: number }[];
+          spawnUnit: (civId: number, type: string, x: number, y: number) => { id: number };
+          spawnCity: (civId: number, x: number, y: number, size?: number) => { id: number };
+          captureCity: (city: unknown, by: unknown) => void;
+          victory: unknown;
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemy = g.cities.find((c) => c.civId !== p)!;
+      const enemyCiv = enemy.civId;
+
+      // Second enemy city so loser survives and needs a new capital
+      let second = g.cities.find((c) => c.civId === enemyCiv && c.id !== enemy.id);
+      if (!second) {
+        // Find empty land near enemy
+        let placed = false;
+        for (let dy = -2; dy <= 2 && !placed; dy++) {
+          for (let dx = -2; dx <= 2 && !placed; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const x = enemy.x + dx;
+            const y = enemy.y + dy;
+            if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) continue;
+            if (g.cities.some((c) => c.x === x && c.y === y)) continue;
+            const t = g.map.tiles[y]![x]!;
+            if (t.terrain === 'ocean') continue;
+            g.spawnCity(enemyCiv, x, y, 4);
+            placed = true;
+          }
+        }
+        second = g.cities.find((c) => c.civId === enemyCiv && c.id !== enemy.id);
+      }
+      if (second) {
+        second.size = 5;
+        second.buildings = second.buildings.filter((b) => b !== 'palace');
+      }
+
+      // Capital has palace + wonder + apollo + barracks
+      enemy.buildings = ['palace', 'walls', 'barracks', 'colossus', 'apollo'];
+      enemy.size = 3;
+
+      const attacker = g.spawnUnit(p, 'tank', enemy.x, enemy.y);
+      const unit = g.units.find((u) => u.id === attacker.id)!;
+
+      g.captureCity(enemy, unit);
+
+      const captured = g.cities.find((c) => c.id === enemy.id)!;
+      const loserCities = g.cities.filter((c) => c.civId === enemyCiv);
+      const loserPalaces = loserCities.filter((c) => c.buildings.includes('palace'));
+      const winnerPalaces = g.cities.filter(
+        (c) => c.civId === p && c.buildings.includes('palace')
+      );
+
+      return {
+        capturedCiv: captured.civId,
+        hasPalace: captured.buildings.includes('palace'),
+        hasApollo: captured.buildings.includes('apollo'),
+        hasColossus: captured.buildings.includes('colossus'),
+        loserAlive: g.civs[enemyCiv]?.alive,
+        loserPalaceCount: loserPalaces.length,
+        loserCapitalId: loserPalaces[0]?.id ?? null,
+        secondId: second?.id ?? null,
+        winnerPalaceCount: winnerPalaces.length,
+        scienceVictory: !!(g.victory && (g.victory as { type: string }).type === 'science'),
+      };
+    });
+
+    expect(result.capturedCiv).not.toBeUndefined();
+    expect(result.hasPalace).toBe(false);
+    expect(result.hasApollo).toBe(false);
+    // Colossus wonder transfers with the city
+    expect(result.hasColossus).toBe(true);
+    // Capturing Spire must not grant science victory
+    expect(result.scienceVictory).toBe(false);
+    // Loser still has cities → exactly one new capital
+    if (result.loserAlive && result.secondId != null) {
+      expect(result.loserPalaceCount).toBe(1);
+      expect(result.loserCapitalId).toBe(result.secondId);
+    }
+    // Winner keeps a single palace (their original)
+    expect(result.winnerPalaceCount).toBe(1);
+  });
 });

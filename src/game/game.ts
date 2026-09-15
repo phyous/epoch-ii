@@ -789,13 +789,92 @@ export class Game {
     this.units = this.units.filter((u) => u.id !== unit.id);
   }
 
+  /**
+   * On ownership change: strip palace, destroy Epoch Spire (no stolen science win),
+   * keep other wonders with the city, and raze some normal improvements.
+   */
+  applyCaptureBuildingRules(city: City): void {
+    const kept: string[] = [];
+    const razed: string[] = [];
+    for (const id of city.buildings) {
+      if (id === 'palace') {
+        razed.push('palace');
+        continue;
+      }
+      const def = BUILDINGS.find((b) => b.id === id);
+      if (id === 'apollo') {
+        // Capturing the Spire does not grant science victory — it is destroyed.
+        razed.push(id);
+        continue;
+      }
+      if (def?.wonder) {
+        kept.push(id);
+        continue;
+      }
+      // ~35% chance each ordinary improvement is destroyed in the sack
+      if (this.rng.chance(0.35)) {
+        razed.push(id);
+      } else {
+        kept.push(id);
+      }
+    }
+    city.buildings = kept;
+    if (razed.includes('palace')) {
+      this.log(`The palace in ${city.name} fell with the city.`, 'combat');
+    }
+    if (razed.includes('apollo')) {
+      this.log(`The Epoch Spire in ${city.name} was destroyed in the capture!`, 'combat');
+    }
+    const other = razed.filter((id) => id !== 'palace' && id !== 'apollo');
+    if (other.length) {
+      const names = other
+        .map((id) => BUILDINGS.find((b) => b.id === id)?.name ?? id)
+        .join(', ');
+      this.log(`Sacked in ${city.name}: ${names}.`, 'combat');
+    }
+    const wondersKept = kept.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
+    if (wondersKept.length) {
+      const names = wondersKept
+        .map((id) => BUILDINGS.find((b) => b.id === id)?.name ?? id)
+        .join(', ');
+      this.log(`Wonders seized with ${city.name}: ${names}.`, 'combat');
+    }
+  }
+
+  /** Ensure civ has exactly one palace in its largest city (if any cities remain). */
+  ensurePalace(civId: number): void {
+    if (civId === BARBARIAN_CIV_ID) return;
+    const cities = this.cities.filter((c) => c.civId === civId);
+    if (!cities.length) return;
+    const withPalace = cities.filter((c) => c.buildings.includes('palace'));
+    if (withPalace.length === 1) return;
+    // Strip extras first (should be rare)
+    for (const c of withPalace.slice(1)) {
+      c.buildings = c.buildings.filter((b) => b !== 'palace');
+    }
+    if (withPalace.length >= 1) return;
+    cities.sort((a, b) => b.size - a.size || a.id - b.id);
+    const cap = cities[0]!;
+    if (!cap.buildings.includes('palace')) cap.buildings.push('palace');
+    const name = CIVS[civId]?.name ?? 'Unknown';
+    this.log(`${cap.name} is now the capital of ${name}.`, 'city');
+  }
+
   captureCity(city: City, by: Unit): void {
     const oldCiv = city.civId;
-    city.civId = by.civId;
+    const newCiv = by.civId;
+    this.applyCaptureBuildingRules(city);
+    city.civId = newCiv;
     city.production = 'warrior';
     city.shields = 0;
     city.tradeRoutes = [];
-    this.log(`${city.name} captured by ${CIVS[by.civId]!.name}!`, 'combat');
+    city.disorderTurns = 0;
+    this.log(`${city.name} captured by ${CIVS[newCiv]!.name}!`, 'combat');
+
+    // Reassign capitals: loser needs a new palace; winner must not lack one
+    this.ensurePalace(oldCiv);
+    this.ensurePalace(newCiv);
+
     if (
       !this.cities.some((c) => c.civId === oldCiv) &&
       !this.units.some((u) => u.civId === oldCiv && u.typeId === 'settler')
@@ -1351,6 +1430,7 @@ export class Game {
   revoltCity(city: City, newCivId: number): void {
     const oldCiv = city.civId;
     if (newCivId === oldCiv) return;
+    this.applyCaptureBuildingRules(city);
     city.civId = newCivId;
     city.production = 'warrior';
     city.shields = 0;
@@ -1363,6 +1443,8 @@ export class Game {
     const toName =
       newCivId === BARBARIAN_CIV_ID ? 'Barbarians' : CIVS[newCivId]?.name ?? 'rebels';
     this.log(`${city.name} revolted and joined ${toName}!`, 'city');
+    this.ensurePalace(oldCiv);
+    this.ensurePalace(newCivId);
     if (
       !this.cities.some((c) => c.civId === oldCiv) &&
       !this.units.some((u) => u.civId === oldCiv && u.typeId === 'settler')
