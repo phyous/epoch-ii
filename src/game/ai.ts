@@ -62,8 +62,8 @@ function manageResearch(game: Game, civ: CivState): void {
     const avail = availableTechs(civ);
     const prefer = [
       'bronze_working',
-      'mapmaking',
-      'archery',
+      'map_making',
+      'warrior_code',
       'iron_working',
       'writing',
       'alphabet',
@@ -88,7 +88,7 @@ function manageCities(game: Game, civId: number): void {
       ? 'ind'
       : civ.techs.includes('gunpowder')
         ? 'gun'
-        : civ.techs.includes('mapmaking')
+        : civ.techs.includes('map_making')
           ? 'nav'
           : 'anc';
 

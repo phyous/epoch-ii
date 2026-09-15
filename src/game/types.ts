@@ -37,7 +37,13 @@ export interface Tile {
   x: number;
   y: number;
   terrain: Terrain;
+  /** True when a river runs through this land tile (overlay; biome stays). */
   river: boolean;
+  /**
+   * 4-dir river connection bitmask for overlay sprites.
+   * N=1, E=2, S=4, W=8 (map neighbors). 0 if no river.
+   */
+  riverMask: number;
   improvement: Improvement | null;
   road: boolean;
   pollution: boolean;
@@ -127,6 +133,12 @@ export interface TradeRoute {
   establishedTurn: number;
 }
 
+/** Relative offset from city center for a citizen-worked tile (center is never stored). */
+export interface WorkedOffset {
+  dx: number;
+  dy: number;
+}
+
 export interface City {
   id: number;
   name: string;
@@ -145,6 +157,12 @@ export interface City {
   tradeRoutes: TradeRoute[];
   /** Local pollution points this turn */
   pollutionLocal: number;
+  /**
+   * Citizen-worked tiles as offsets from the city center.
+   * City center is always worked automatically (Civ II) and is not listed here.
+   * Length is capped at `size` (one citizen per worked tile).
+   */
+  worked: WorkedOffset[];
 }
 
 export type TreatyKind = 'peace' | 'war' | 'alliance' | 'ceasefire';
@@ -178,13 +196,25 @@ export interface CivState {
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';
 
+/** Civ II–style barbarian activity. Off = never spawn. */
+export type BarbarianLevel = 'off' | 'sedentary' | 'restless' | 'raging';
+
+export const BARBARIAN_LEVEL_LABELS: Record<BarbarianLevel, string> = {
+  off: 'Off',
+  sedentary: 'Sedentary',
+  restless: 'Restless',
+  raging: 'Raging',
+};
+
 export interface GameConfig {
   mapSize: MapSize;
   difficulty: Difficulty;
   playerCivId: number;
   seed: number;
-  /** Number of AI civilizations (1–3). Default 3. */
+  /** Number of AI civilizations. Default 3. Cap: min(7, playable−1). */
   opponents?: number;
+  /** Barbarian activity. Default restless. */
+  barbarians?: BarbarianLevel;
   scenario?: string;
 }
 
@@ -212,7 +242,14 @@ export interface VictoryInfo {
   message: string;
 }
 
-export const BARBARIAN_CIV_ID = 4;
+/**
+ * Classic Civ II–style playable roster (ids 0..18) + Barbarians (non-playable).
+ * City roof art sheet still has 4 tint columns — renderers use civId % 4.
+ */
+export const BARBARIAN_CIV_ID = 19;
+
+/** Max AI opponents on New Game (also capped by playable−1). */
+export const MAX_OPPONENTS = 7;
 
 export const MAP_DIMS: Record<MapSize, { w: number; h: number }> = {
   tiny: { w: 20, h: 16 },
@@ -222,47 +259,41 @@ export const MAP_DIMS: Record<MapSize, { w: number; h: number }> = {
 };
 
 export const CIVS: CivDef[] = [
-  {
-    id: 0,
-    name: 'Aurora',
-    adjective: 'Auroran',
-    leader: 'Queen Lyra',
-    color: '#4a90d9',
-    colorDark: '#1e4a7a',
-  },
-  {
-    id: 1,
-    name: 'Solara',
-    adjective: 'Solaran',
-    leader: 'Emperor Sol',
-    color: '#d94a4a',
-    colorDark: '#7a1e1e',
-  },
-  {
-    id: 2,
-    name: 'Verdant',
-    adjective: 'Verdanti',
-    leader: 'Chief Thorn',
-    color: '#4ad96a',
-    colorDark: '#1e7a30',
-  },
-  {
-    id: 3,
-    name: 'Obsidian',
-    adjective: 'Obsidian',
-    leader: 'Lord Basalt',
-    color: '#9a4ad9',
-    colorDark: '#4a1e7a',
-  },
-  {
-    id: 4,
-    name: 'Raiders',
-    adjective: 'Raider',
-    leader: 'Warlord Ash',
-    color: '#8a6a3a',
-    colorDark: '#4a3a1a',
-  },
+  { id: 0, name: 'Romans', adjective: 'Roman', leader: 'Caesar', color: '#4a90d9', colorDark: '#1e4a7a' },
+  { id: 1, name: 'Egyptians', adjective: 'Egyptian', leader: 'Cleopatra', color: '#d4a017', colorDark: '#7a5a08' },
+  { id: 2, name: 'Chinese', adjective: 'Chinese', leader: 'Mao', color: '#d94a4a', colorDark: '#7a1e1e' },
+  { id: 3, name: 'Greeks', adjective: 'Greek', leader: 'Alexander', color: '#4ad9d0', colorDark: '#1e6a66' },
+  { id: 4, name: 'Americans', adjective: 'American', leader: 'Lincoln', color: '#3a5fd9', colorDark: '#1a2a7a' },
+  { id: 5, name: 'Aztecs', adjective: 'Aztec', leader: 'Montezuma', color: '#c45a12', colorDark: '#6a2e08' },
+  { id: 6, name: 'Babylonians', adjective: 'Babylonian', leader: 'Hammurabi', color: '#b8860b', colorDark: '#6a4e08' },
+  { id: 7, name: 'English', adjective: 'English', leader: 'Elizabeth', color: '#c0c0d8', colorDark: '#505068' },
+  { id: 8, name: 'French', adjective: 'French', leader: 'Napoleon', color: '#5a7ad9', colorDark: '#2a3a7a' },
+  { id: 9, name: 'Germans', adjective: 'German', leader: 'Frederick', color: '#6a6a6a', colorDark: '#2a2a2a' },
+  { id: 10, name: 'Indians', adjective: 'Indian', leader: 'Gandhi', color: '#e8a838', colorDark: '#8a6010' },
+  { id: 11, name: 'Japanese', adjective: 'Japanese', leader: 'Tokugawa', color: '#e05070', colorDark: '#7a2038' },
+  { id: 12, name: 'Mongols', adjective: 'Mongol', leader: 'Genghis Khan', color: '#8b6914', colorDark: '#4a3808' },
+  { id: 13, name: 'Persians', adjective: 'Persian', leader: 'Xerxes', color: '#9a4ad9', colorDark: '#4a1e7a' },
+  { id: 14, name: 'Russians', adjective: 'Russian', leader: 'Catherine', color: '#e8e8e8', colorDark: '#606070' },
+  { id: 15, name: 'Spanish', adjective: 'Spanish', leader: 'Philip II', color: '#d9c44a', colorDark: '#7a6a1e' },
+  { id: 16, name: 'Zulus', adjective: 'Zulu', leader: 'Shaka', color: '#4ad96a', colorDark: '#1e7a30' },
+  { id: 17, name: 'Vikings', adjective: 'Viking', leader: 'Canute', color: '#4a8a9a', colorDark: '#1e4a5a' },
+  { id: 18, name: 'Celts', adjective: 'Celtic', leader: 'Brennus', color: '#3a9a4a', colorDark: '#1e5a28' },
+  { id: 19, name: 'Barbarians', adjective: 'Barbarian', leader: 'Attila', color: '#8a6a3a', colorDark: '#4a3a1a' },
 ];
+
+/** Playable civilizations (excludes Barbarians). */
+export const PLAYABLE_CIVS: CivDef[] = CIVS.filter((c) => c.id !== BARBARIAN_CIV_ID);
+
+export const PLAYABLE_CIV_COUNT = PLAYABLE_CIVS.length;
+
+export function maxOpponents(): number {
+  return Math.min(MAX_OPPONENTS, PLAYABLE_CIV_COUNT - 1);
+}
+
+/** City roof atlas has 4 tint columns; cycle by civId % 4. */
+export function cityRoofColumn(civId: number, roofColumns = 4): number {
+  return ((civId % roofColumns) + roofColumns) % roofColumns;
+}
 
 export const UNIT_TYPES: UnitType[] = [
   {
@@ -294,7 +325,7 @@ export const UNIT_TYPES: UnitType[] = [
     defense: 2,
     moves: 1,
     cost: 20,
-    requires: 'archery',
+    requires: 'warrior_code',
     role: 'military',
   },
   {
@@ -316,7 +347,7 @@ export const UNIT_TYPES: UnitType[] = [
     defense: 1,
     moves: 2,
     cost: 30,
-    requires: 'horseback',
+    requires: 'horseback_riding',
     role: 'military',
   },
   {
@@ -371,7 +402,7 @@ export const UNIT_TYPES: UnitType[] = [
     defense: 6,
     moves: 1,
     cost: 80,
-    requires: 'rifling',
+    requires: 'conscription',
     role: 'military',
   },
   {
@@ -382,7 +413,7 @@ export const UNIT_TYPES: UnitType[] = [
     defense: 3,
     moves: 3,
     cost: 80,
-    requires: 'military_tradition',
+    requires: 'leadership',
     role: 'military',
   },
   {
@@ -405,7 +436,7 @@ export const UNIT_TYPES: UnitType[] = [
     defense: 1,
     moves: 3,
     cost: 40,
-    requires: 'mapmaking',
+    requires: 'map_making',
     role: 'naval',
     transport: 2,
     coastalOnly: true,
@@ -527,19 +558,19 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'barracks', name: 'Barracks', cost: 30, effect: 'New units start veteran' },
   { id: 'library', name: 'Library', cost: 50, requires: 'writing', effect: '+50% science' },
   { id: 'marketplace', name: 'Marketplace', cost: 50, requires: 'currency', effect: '+50% gold' },
-  { id: 'temple', name: 'Temple', cost: 30, requires: 'ceremonial', effect: '-1 unhappy' },
+  { id: 'temple', name: 'Temple', cost: 30, requires: 'ceremonial_burial', effect: '-1 unhappy' },
   { id: 'walls', name: 'Walls', cost: 40, requires: 'masonry', effect: '+100% city defense' },
   { id: 'aqueduct', name: 'Aqueduct', cost: 80, requires: 'construction', effect: 'City may grow past 8' },
   { id: 'colosseum', name: 'Colosseum', cost: 70, requires: 'construction', effect: '-2 unhappy' },
   { id: 'cathedral', name: 'Cathedral', cost: 100, requires: 'theology', effect: '-3 unhappy' },
-  { id: 'university', name: 'University', cost: 100, requires: 'education', effect: '+50% science' },
+  { id: 'university', name: 'University', cost: 100, requires: 'university', effect: '+50% science' },
   { id: 'bank', name: 'Bank', cost: 90, requires: 'banking', effect: '+50% gold' },
   { id: 'factory', name: 'Factory', cost: 120, requires: 'industrialization', effect: '+50% shields' },
   { id: 'power_plant', name: 'Power Plant', cost: 100, requires: 'electronics', effect: '+50% factory shields; pollution' },
-  { id: 'recycling', name: 'Recycling Center', cost: 80, requires: 'recycling_tech', effect: 'Cuts city pollution' },
+  { id: 'recycling', name: 'Recycling Center', cost: 80, requires: 'recycling', effect: 'Cuts city pollution' },
   { id: 'airport', name: 'Airport', cost: 120, requires: 'flight', effect: 'Build/rebase air units' },
-  { id: 'port', name: 'Port Facility', cost: 60, requires: 'mapmaking', effect: 'Coastal: build ships faster' },
-  { id: 'police', name: 'Police Station', cost: 70, requires: 'communism_tech', effect: '-2 unhappy under Collective' },
+  { id: 'port', name: 'Port Facility', cost: 60, requires: 'map_making', effect: 'Coastal: build ships faster' },
+  { id: 'police', name: 'Police Station', cost: 70, requires: 'communism', effect: '-2 unhappy under Collective' },
   { id: 'courthouse', name: 'Courthouse', cost: 60, requires: 'code_of_laws', effect: 'Halves corruption' },
   { id: 'palace', name: 'Palace', cost: 100, effect: 'Capital; reduces corruption' },
   {
@@ -601,57 +632,95 @@ export const BUILDINGS: BuildingType[] = [
 ];
 
 export const TECHS: TechDef[] = [
-  { id: 'alphabet', name: 'Alphabet', cost: 20, requires: [], unlocks: 'Writing path', era: 'ancient' },
-  { id: 'pottery', name: 'Pottery', cost: 15, requires: [], unlocks: 'Granary / Sky Gardens', era: 'ancient' },
-  { id: 'ceremonial', name: 'Ceremonial Burial', cost: 15, requires: [], unlocks: 'Temple', era: 'ancient' },
-  { id: 'masonry', name: 'Masonry', cost: 25, requires: [], unlocks: 'Walls', era: 'ancient' },
-  { id: 'bronze_working', name: 'Bronze Working', cost: 25, requires: [], unlocks: 'Spearman', era: 'ancient' },
-  { id: 'archery', name: 'Archery', cost: 20, requires: [], unlocks: 'Archer', era: 'ancient' },
-  { id: 'horseback', name: 'Horseback Riding', cost: 30, requires: [], unlocks: 'Horseman', era: 'ancient' },
-  { id: 'wheel', name: 'The Wheel', cost: 30, requires: [], unlocks: 'Roads bonus', era: 'ancient' },
-  { id: 'writing', name: 'Writing', cost: 35, requires: ['alphabet'], unlocks: 'Library / Envoy', era: 'ancient' },
-  { id: 'mysticism', name: 'Mysticism', cost: 40, requires: ['ceremonial'], unlocks: 'Oracle', era: 'ancient' },
-  { id: 'mapmaking', name: 'Map Making', cost: 40, requires: ['alphabet'], unlocks: 'Trireme / Port', era: 'ancient' },
-  { id: 'code_of_laws', name: 'Code of Laws', cost: 35, requires: ['alphabet'], unlocks: 'Courthouse', era: 'ancient' },
-  { id: 'iron_working', name: 'Iron Working', cost: 45, requires: ['bronze_working'], unlocks: 'Swordsman', era: 'classical' },
-  { id: 'mathematics', name: 'Mathematics', cost: 50, requires: ['alphabet', 'masonry'], unlocks: 'Engineering path', era: 'classical' },
-  { id: 'currency', name: 'Currency', cost: 40, requires: ['bronze_working'], unlocks: 'Marketplace', era: 'classical' },
-  { id: 'trade', name: 'Trade', cost: 45, requires: ['currency', 'writing'], unlocks: 'Caravan', era: 'classical' },
-  { id: 'literacy', name: 'Literacy', cost: 50, requires: ['writing'], unlocks: 'Education / Archive', era: 'classical' },
-  { id: 'philosophy', name: 'Philosophy', cost: 55, requires: ['mysticism', 'literacy'], unlocks: 'Senate path', era: 'classical' },
-  { id: 'republic', name: 'Republic', cost: 60, requires: ['literacy', 'code_of_laws'], unlocks: 'Senate government', era: 'classical' },
-  { id: 'monarchy', name: 'Monarchy', cost: 55, requires: ['ceremonial', 'writing'], unlocks: 'Monarchy government', era: 'classical' },
-  { id: 'construction', name: 'Construction', cost: 60, requires: ['masonry', 'mathematics'], unlocks: 'Aqueduct / Colosseum', era: 'classical' },
-  { id: 'engineering', name: 'Engineering', cost: 70, requires: ['construction', 'wheel'], unlocks: 'Roads+', era: 'medieval' },
-  { id: 'feudalism', name: 'Feudalism', cost: 65, requires: ['monarchy', 'iron_working'], unlocks: 'Chivalry path', era: 'medieval' },
-  { id: 'chivalry', name: 'Chivalry', cost: 75, requires: ['feudalism', 'horseback'], unlocks: 'Knight', era: 'medieval' },
-  { id: 'theology', name: 'Theology', cost: 70, requires: ['philosophy', 'feudalism'], unlocks: 'Cathedral', era: 'medieval' },
-  { id: 'education', name: 'Education', cost: 80, requires: ['philosophy'], unlocks: 'University', era: 'medieval' },
-  { id: 'invention', name: 'Invention', cost: 85, requires: ['engineering', 'literacy'], unlocks: 'Gunpowder path', era: 'medieval' },
-  { id: 'gunpowder', name: 'Gunpowder', cost: 90, requires: ['invention', 'iron_working'], unlocks: 'Musketman', era: 'medieval' },
-  { id: 'navigation', name: 'Navigation', cost: 80, requires: ['mapmaking', 'astronomy'], unlocks: 'Caravel', era: 'medieval' },
-  { id: 'astronomy', name: 'Astronomy', cost: 70, requires: ['mathematics', 'mysticism'], unlocks: 'Navigation path', era: 'medieval' },
-  { id: 'banking', name: 'Banking', cost: 85, requires: ['trade', 'republic'], unlocks: 'Bank', era: 'medieval' },
-  { id: 'democracy', name: 'Democracy', cost: 100, requires: ['republic', 'literacy'], unlocks: 'Commonwealth', era: 'industrial' },
-  { id: 'collective_gov', name: 'Collectivism', cost: 100, requires: ['philosophy', 'industrialization'], unlocks: 'Collective government', era: 'industrial' },
-  { id: 'creed_gov', name: 'Doctrine', cost: 90, requires: ['theology', 'monarchy'], unlocks: 'Creed government', era: 'industrial' },
-  { id: 'communism_tech', name: 'Central Planning', cost: 95, requires: ['collective_gov'], unlocks: 'Police Station', era: 'industrial' },
-  { id: 'metallurgy', name: 'Metallurgy', cost: 95, requires: ['gunpowder', 'university_tech'], unlocks: 'Cannon', era: 'industrial' },
-  { id: 'university_tech', name: 'University', cost: 80, requires: ['education'], unlocks: 'Campus', era: 'medieval' },
-  { id: 'magnetism', name: 'Magnetism', cost: 90, requires: ['physics', 'navigation'], unlocks: 'Frigate', era: 'industrial' },
-  { id: 'physics', name: 'Physics', cost: 85, requires: ['education', 'invention'], unlocks: 'Science', era: 'industrial' },
-  { id: 'steam_power', name: 'Steam Power', cost: 110, requires: ['physics', 'metallurgy'], unlocks: 'Railroad path', era: 'industrial' },
-  { id: 'railroad', name: 'Railroad', cost: 120, requires: ['steam_power'], unlocks: 'Double move roads', era: 'industrial' },
-  { id: 'industrialization', name: 'Industrialization', cost: 130, requires: ['railroad'], unlocks: 'Factory / Freight', era: 'industrial' },
-  { id: 'rifling', name: 'Rifling', cost: 115, requires: ['metallurgy'], unlocks: 'Rifleman', era: 'industrial' },
-  { id: 'military_tradition', name: 'Military Tradition', cost: 110, requires: ['chivalry', 'gunpowder'], unlocks: 'Cavalry', era: 'industrial' },
-  { id: 'combustion', name: 'Combustion', cost: 140, requires: ['industrialization', 'steam_power'], unlocks: 'Automobile / Battleship', era: 'industrial' },
-  { id: 'automobile', name: 'Automobile', cost: 150, requires: ['combustion'], unlocks: 'Tank', era: 'industrial' },
-  { id: 'electronics', name: 'Electronics', cost: 160, requires: ['industrialization', 'physics'], unlocks: 'Power Plant', era: 'industrial' },
-  { id: 'flight', name: 'Flight', cost: 150, requires: ['combustion', 'physics'], unlocks: 'Fighter / Bomber / Airport', era: 'modern' },
-  { id: 'espionage', name: 'Espionage', cost: 100, requires: ['writing', 'democracy'], unlocks: 'Agent', era: 'industrial' },
-  { id: 'recycling_tech', name: 'Recycling', cost: 110, requires: ['industrialization'], unlocks: 'Recycling Center', era: 'modern' },
-  { id: 'space_flight', name: 'Space Flight', cost: 200, requires: ['electronics', 'flight'], unlocks: 'Epoch Spire', era: 'modern' },
+  { id: 'alphabet', name: 'Alphabet', cost: 18, requires: [], unlocks: 'Writing path', era: 'ancient' },
+  { id: 'bronze_working', name: 'Bronze Working', cost: 18, requires: [], unlocks: 'Spearman / Colossus', era: 'ancient' },
+  { id: 'ceremonial_burial', name: 'Ceremonial Burial', cost: 18, requires: [], unlocks: 'Temple', era: 'ancient' },
+  { id: 'horseback_riding', name: 'Horseback Riding', cost: 18, requires: [], unlocks: 'Horseman', era: 'ancient' },
+  { id: 'masonry', name: 'Masonry', cost: 18, requires: [], unlocks: 'Walls', era: 'ancient' },
+  { id: 'pottery', name: 'Pottery', cost: 18, requires: [], unlocks: 'Granary / Sky Gardens', era: 'ancient' },
+  { id: 'warrior_code', name: 'Warrior Code', cost: 18, requires: [], unlocks: 'Archer', era: 'ancient' },
+  { id: 'code_of_laws', name: 'Code of Laws', cost: 24, requires: ['alphabet'], unlocks: 'Courthouse', era: 'ancient' },
+  { id: 'map_making', name: 'Map Making', cost: 24, requires: ['alphabet'], unlocks: 'Trireme / Port', era: 'ancient' },
+  { id: 'writing', name: 'Writing', cost: 24, requires: ['alphabet'], unlocks: 'Library / Envoy', era: 'ancient' },
+  { id: 'mysticism', name: 'Mysticism', cost: 24, requires: ['ceremonial_burial'], unlocks: 'Oracle', era: 'ancient' },
+  { id: 'currency', name: 'Currency', cost: 24, requires: ['bronze_working'], unlocks: 'Marketplace', era: 'ancient' },
+  { id: 'the_wheel', name: 'The Wheel', cost: 24, requires: ['horseback_riding'], unlocks: 'Roads / Chariot path', era: 'ancient' },
+  { id: 'polytheism', name: 'Polytheism', cost: 24, requires: ['ceremonial_burial', 'horseback_riding'], unlocks: 'Monotheism path', era: 'ancient' },
+  { id: 'iron_working', name: 'Iron Working', cost: 48, requires: ['bronze_working', 'warrior_code'], unlocks: 'Swordsman', era: 'classical' },
+  { id: 'mathematics', name: 'Mathematics', cost: 48, requires: ['alphabet', 'masonry'], unlocks: 'Astronomy / University', era: 'classical' },
+  { id: 'construction', name: 'Construction', cost: 54, requires: ['currency', 'masonry'], unlocks: 'Aqueduct / Colosseum', era: 'classical' },
+  { id: 'literacy', name: 'Literacy', cost: 54, requires: ['code_of_laws', 'writing'], unlocks: 'Archive of Ages', era: 'classical' },
+  { id: 'monarchy', name: 'Monarchy', cost: 54, requires: ['ceremonial_burial', 'code_of_laws'], unlocks: 'Monarchy government', era: 'classical' },
+  { id: 'trade', name: 'Trade', cost: 54, requires: ['code_of_laws', 'currency'], unlocks: 'Caravan', era: 'classical' },
+  { id: 'seafaring', name: 'Seafaring', cost: 54, requires: ['map_making', 'pottery'], unlocks: 'Navigation path', era: 'classical' },
+  { id: 'astronomy', name: 'Astronomy', cost: 54, requires: ['mathematics', 'mysticism'], unlocks: 'Navigation / Gravity', era: 'classical' },
+  { id: 'the_republic', name: 'The Republic', cost: 60, requires: ['code_of_laws', 'literacy'], unlocks: 'Senate government', era: 'classical' },
+  { id: 'philosophy', name: 'Philosophy', cost: 60, requires: ['literacy', 'mysticism'], unlocks: 'University / Theology path', era: 'classical' },
+  { id: 'feudalism', name: 'Feudalism', cost: 88, requires: ['monarchy', 'warrior_code'], unlocks: 'Chivalry / Theology', era: 'medieval' },
+  { id: 'bridge_building', name: 'Bridge Building', cost: 88, requires: ['construction', 'iron_working'], unlocks: 'Roads on rivers', era: 'medieval' },
+  { id: 'engineering', name: 'Engineering', cost: 88, requires: ['construction', 'the_wheel'], unlocks: 'Invention / Sanitation', era: 'medieval' },
+  { id: 'navigation', name: 'Navigation', cost: 88, requires: ['astronomy', 'seafaring'], unlocks: 'Caravel', era: 'medieval' },
+  { id: 'banking', name: 'Banking', cost: 94, requires: ['the_republic', 'trade'], unlocks: 'Bank', era: 'medieval' },
+  { id: 'medicine', name: 'Medicine', cost: 94, requires: ['philosophy', 'trade'], unlocks: 'Chemistry / Sanitation', era: 'medieval' },
+  { id: 'university', name: 'University', cost: 94, requires: ['mathematics', 'philosophy'], unlocks: 'University building', era: 'medieval' },
+  { id: 'monotheism', name: 'Monotheism', cost: 94, requires: ['philosophy', 'polytheism'], unlocks: 'Theology path', era: 'medieval' },
+  { id: 'invention', name: 'Invention', cost: 94, requires: ['engineering', 'literacy'], unlocks: 'Gunpowder path', era: 'medieval' },
+  { id: 'chivalry', name: 'Chivalry', cost: 94, requires: ['feudalism', 'horseback_riding'], unlocks: 'Knight', era: 'medieval' },
+  { id: 'physics', name: 'Physics', cost: 94, requires: ['literacy', 'navigation'], unlocks: 'Steam / Magnetism', era: 'medieval' },
+  { id: 'theology', name: 'Theology', cost: 100, requires: ['feudalism', 'monotheism'], unlocks: 'Cathedral / Sun Temple', era: 'medieval' },
+  { id: 'democracy', name: 'Democracy', cost: 130, requires: ['banking', 'invention'], unlocks: 'Commonwealth', era: 'industrial' },
+  { id: 'economics', name: 'Economics', cost: 130, requires: ['banking', 'university'], unlocks: 'Corporation path', era: 'industrial' },
+  { id: 'sanitation', name: 'Sanitation', cost: 130, requires: ['engineering', 'medicine'], unlocks: 'Refrigeration path', era: 'industrial' },
+  { id: 'steam_engine', name: 'Steam Engine', cost: 130, requires: ['invention', 'physics'], unlocks: 'Railroad path', era: 'industrial' },
+  { id: 'chemistry', name: 'Chemistry', cost: 130, requires: ['medicine', 'university'], unlocks: 'Explosives / Refining', era: 'industrial' },
+  { id: 'magnetism', name: 'Magnetism', cost: 130, requires: ['iron_working', 'physics'], unlocks: 'Frigate', era: 'industrial' },
+  { id: 'theory_of_gravity', name: 'Theory of Gravity', cost: 130, requires: ['astronomy', 'university'], unlocks: 'Flight / Atomic Theory', era: 'industrial' },
+  { id: 'gunpowder', name: 'Gunpowder', cost: 130, requires: ['invention', 'iron_working'], unlocks: 'Musketman', era: 'industrial' },
+  { id: 'railroad', name: 'Railroad', cost: 136, requires: ['bridge_building', 'steam_engine'], unlocks: 'Railroads', era: 'industrial' },
+  { id: 'atomic_theory', name: 'Atomic Theory', cost: 136, requires: ['physics', 'theory_of_gravity'], unlocks: 'Nuclear Fission path', era: 'industrial' },
+  { id: 'explosives', name: 'Explosives', cost: 136, requires: ['chemistry', 'gunpowder'], unlocks: 'Combustion path', era: 'industrial' },
+  { id: 'leadership', name: 'Leadership', cost: 136, requires: ['chivalry', 'gunpowder'], unlocks: 'Cavalry', era: 'industrial' },
+  { id: 'metallurgy', name: 'Metallurgy', cost: 136, requires: ['gunpowder', 'university'], unlocks: 'Cannon', era: 'industrial' },
+  { id: 'industrialization', name: 'Industrialization', cost: 142, requires: ['banking', 'railroad'], unlocks: 'Factory / Freight / Ironworks', era: 'industrial' },
+  { id: 'conscription', name: 'Conscription', cost: 142, requires: ['democracy', 'metallurgy'], unlocks: 'Rifleman', era: 'industrial' },
+  { id: 'electricity', name: 'Electricity', cost: 142, requires: ['magnetism', 'metallurgy'], unlocks: 'Electronics path', era: 'industrial' },
+  { id: 'communism', name: 'Communism', cost: 148, requires: ['industrialization', 'philosophy'], unlocks: 'Collective / Police Station', era: 'industrial' },
+  { id: 'the_corporation', name: 'The Corporation', cost: 148, requires: ['economics', 'industrialization'], unlocks: 'Electronics / Mass Production', era: 'industrial' },
+  { id: 'steel', name: 'Steel', cost: 148, requires: ['electricity', 'industrialization'], unlocks: 'Automobile / Machine Tools', era: 'industrial' },
+  { id: 'refrigeration', name: 'Refrigeration', cost: 148, requires: ['electricity', 'sanitation'], unlocks: 'Farmland path', era: 'industrial' },
+  { id: 'tactics', name: 'Tactics', cost: 148, requires: ['conscription', 'leadership'], unlocks: 'Mobile Warfare path', era: 'industrial' },
+  { id: 'fundamentalism', name: 'Fundamentalism', cost: 148, requires: ['conscription', 'theology'], unlocks: 'Creed government', era: 'industrial' },
+  { id: 'espionage', name: 'Espionage', cost: 154, requires: ['communism', 'democracy'], unlocks: 'Agent', era: 'industrial' },
+  { id: 'genetic_engineering', name: 'Genetic Engineering', cost: 204, requires: ['medicine', 'the_corporation'], unlocks: 'Cure path', era: 'modern' },
+  { id: 'electronics', name: 'Electronics', cost: 204, requires: ['the_corporation', 'electricity'], unlocks: 'Power Plant', era: 'modern' },
+  { id: 'guerrilla_warfare', name: 'Guerrilla Warfare', cost: 204, requires: ['communism', 'tactics'], unlocks: 'Labor Union path', era: 'modern' },
+  { id: 'refining', name: 'Refining', cost: 204, requires: ['chemistry', 'the_corporation'], unlocks: 'Combustion / Plastics', era: 'modern' },
+  { id: 'machine_tools', name: 'Machine Tools', cost: 204, requires: ['steel', 'tactics'], unlocks: 'Advanced Flight path', era: 'modern' },
+  { id: 'amphibious_warfare', name: 'Amphibious Warfare', cost: 204, requires: ['navigation', 'tactics'], unlocks: 'Marines path', era: 'modern' },
+  { id: 'combustion', name: 'Combustion', cost: 210, requires: ['explosives', 'refining'], unlocks: 'Battleship', era: 'modern' },
+  { id: 'miniaturization', name: 'Miniaturization', cost: 210, requires: ['electronics', 'machine_tools'], unlocks: 'Computers path', era: 'modern' },
+  { id: 'automobile', name: 'Automobile', cost: 216, requires: ['combustion', 'steel'], unlocks: 'Tank', era: 'modern' },
+  { id: 'flight', name: 'Flight', cost: 216, requires: ['combustion', 'theory_of_gravity'], unlocks: 'Fighter / Bomber / Airport', era: 'modern' },
+  { id: 'mass_production', name: 'Mass Production', cost: 222, requires: ['automobile', 'the_corporation'], unlocks: 'Computers / Recycling', era: 'modern' },
+  { id: 'radio', name: 'Radio', cost: 222, requires: ['electricity', 'flight'], unlocks: 'Advanced Flight path', era: 'modern' },
+  { id: 'mobile_warfare', name: 'Mobile Warfare', cost: 222, requires: ['automobile', 'tactics'], unlocks: 'Robotics path', era: 'modern' },
+  { id: 'recycling', name: 'Recycling', cost: 228, requires: ['democracy', 'mass_production'], unlocks: 'Recycling Center', era: 'modern' },
+  { id: 'computers', name: 'Computers', cost: 228, requires: ['mass_production', 'miniaturization'], unlocks: 'Space Flight path', era: 'modern' },
+  { id: 'nuclear_fission', name: 'Nuclear Fission', cost: 228, requires: ['atomic_theory', 'mass_production'], unlocks: 'Nuclear Power path', era: 'modern' },
+  { id: 'labor_union', name: 'Labor Union', cost: 228, requires: ['guerrilla_warfare', 'mass_production'], unlocks: '—', era: 'modern' },
+  { id: 'advanced_flight', name: 'Advanced Flight', cost: 228, requires: ['machine_tools', 'radio'], unlocks: 'Rocketry path', era: 'modern' },
+  { id: 'robotics', name: 'Robotics', cost: 234, requires: ['computers', 'mobile_warfare'], unlocks: 'Stealth path', era: 'modern' },
+  { id: 'nuclear_power', name: 'Nuclear Power', cost: 234, requires: ['electronics', 'nuclear_fission'], unlocks: 'Laser / Fusion path', era: 'modern' },
+  { id: 'combined_arms', name: 'Combined Arms', cost: 234, requires: ['advanced_flight', 'mobile_warfare'], unlocks: '—', era: 'modern' },
+  { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Space Flight path', era: 'modern' },
+  { id: 'laser', name: 'Laser', cost: 240, requires: ['mass_production', 'nuclear_power'], unlocks: 'Superconductor path', era: 'modern' },
+  { id: 'space_flight', name: 'Space Flight', cost: 240, requires: ['computers', 'rocketry'], unlocks: 'Epoch Spire', era: 'modern' },
+  { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: '—', era: 'modern' },
+  { id: 'plastics', name: 'Plastics', cost: 246, requires: ['refining', 'space_flight'], unlocks: 'Superconductor path', era: 'modern' },
+  { id: 'superconductor', name: 'Superconductor', cost: 252, requires: ['laser', 'plastics'], unlocks: 'Fusion / Stealth', era: 'modern' },
+  { id: 'stealth', name: 'Stealth', cost: 258, requires: ['robotics', 'superconductor'], unlocks: '—', era: 'modern' },
+  { id: 'fusion_power', name: 'Fusion Power', cost: 258, requires: ['nuclear_power', 'superconductor'], unlocks: 'Future Technology', era: 'modern' },
+  { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: 'Score / prestige', era: 'modern' },
 ];
 
 export const TERRAIN_YIELD: Record<
@@ -670,11 +739,46 @@ export const TERRAIN_YIELD: Record<
 };
 
 export const CITY_NAMES: string[][] = [
-  ['Lyra', 'Polaris', 'Vega', 'Altair', 'Deneb', 'Sirius', 'Rigel', 'Castor'],
-  ['Helios', 'Phoenix', 'Solara', 'Ember', 'Cinder', 'Ashfall', 'Suncrest', 'Pyre'],
-  ['Oakhold', 'Mossvale', 'Thornwick', 'Greenhaven', 'Willowmere', 'Fernwood', 'Briar', 'Aspen'],
-  ['Basalt', 'Obsidia', 'Nightfall', 'Shade', 'Onyx', 'Umbral', 'Ravenpeak', 'Voidspire'],
-  ['Camp Ash', 'Raidhold', 'Soot', 'Spoil', 'Wreck', 'Plunder', 'Cinderden', 'Skullford'],
+  // 0 Romans
+  ['Rome', 'Caesarea', 'Antium', 'Cumae', 'Neapolis', 'Pompeii', 'Pisae', 'Ravenna'],
+  // 1 Egyptians
+  ['Thebes', 'Memphis', 'Heliopolis', 'Elephantine', 'Alexandria', 'Pi-Ramesses', 'Byblos', 'El-Amarna'],
+  // 2 Chinese
+  ['Peking', 'Shanghai', 'Canton', 'Nanking', 'Tsingtao', 'Xian', 'Chengdu', 'Hangchow'],
+  // 3 Greeks
+  ['Athens', 'Sparta', 'Corinth', 'Delphi', 'Eretria', 'Pharsalos', 'Argos', 'Mycenae'],
+  // 4 Americans
+  ['Washington', 'New York', 'Boston', 'Philadelphia', 'Atlanta', 'Chicago', 'Seattle', 'San Francisco'],
+  // 5 Aztecs
+  ['Tenochtitlan', 'Teotihuacan', 'Tlatelolco', 'Texcoco', 'Calixtlahuaca', 'Tzintzuntzan', 'Malinalco', 'Tula'],
+  // 6 Babylonians
+  ['Babylon', 'Sumer', 'Uruk', 'Ninevah', 'Ashur', 'Ellipi', 'Akkad', 'Eridu'],
+  // 7 English
+  ['London', 'York', 'Nottingham', 'Hastings', 'Canterbury', 'Coventry', 'Warwick', 'Newcastle'],
+  // 8 French
+  ['Paris', 'Orleans', 'Lyons', 'Rheims', 'Tours', 'Chartres', 'Marseille', 'Besancon'],
+  // 9 Germans
+  ['Berlin', 'Leipzig', 'Hamburg', 'Cologne', 'Frankfurt', 'Munich', 'Heidelberg', 'Nuremberg'],
+  // 10 Indians
+  ['Delhi', 'Bombay', 'Madras', 'Bangalore', 'Calcutta', 'Lahore', 'Karachi', 'Kolhapur'],
+  // 11 Japanese
+  ['Kyoto', 'Osaka', 'Tokyo', 'Satsuma', 'Kagoshima', 'Nara', 'Nagoya', 'Izumo'],
+  // 12 Mongols
+  ['Samarkand', 'Bokhara', 'Nishapur', 'Karakorum', 'Kashgar', 'Tabriz', 'Aleppo', 'Kabul'],
+  // 13 Persians
+  ['Persepolis', 'Susa', 'Pasargadae', 'Ecbatana', 'Tarsus', 'Antioch', 'Gordium', 'Bactra'],
+  // 14 Russians
+  ['Moscow', 'St. Petersburg', 'Kiev', 'Minsk', 'Smolensk', 'Odessa', 'Sevastopol', 'Tblisi'],
+  // 15 Spanish
+  ['Madrid', 'Barcelona', 'Seville', 'Toledo', 'Santiago', 'Salamanca', 'Cordoba', 'Valencia'],
+  // 16 Zulus
+  ['Zimbabwe', 'Ulundi', 'Bapedi', 'Hlobane', 'Isandhlwana', 'Intombe', 'Mpondo', 'Ngome'],
+  // 17 Vikings
+  ['Trondheim', 'Oslo', 'Bergen', 'Reykjavik', 'Kaupang', 'Jelling', 'Birka', 'Uppsala'],
+  // 18 Celts
+  ['Cardiff', 'Dublin', 'Edinburgh', 'Cork', 'Limerick', 'Caernarfon', 'Armagh', 'Tintagel'],
+  // 19 Barbarians
+  ['Camp', 'Horde', 'Outpost', 'Raider Den', 'Spoil', 'Wreckage', 'Plunder', 'Skullford'],
 ];
 
 export const VETERAN_LABELS = ['Recruit', 'Veteran', 'Hardened', 'Elite'] as const;

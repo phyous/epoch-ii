@@ -85,11 +85,143 @@ test.describe('Epoch II', () => {
 
     await page.getByTestId('btn-tech').click();
     await expect(page.getByTestId('tech-modal')).toBeVisible();
-    await page.getByTestId('btn-close-tech').click();
+    await expect(page.getByTestId('tech-canvas')).toBeVisible();
+    await expect(page.getByTestId('sci-rate')).toBeVisible();
+    await expect(page.getByTestId('tech-rates')).toBeVisible();
+    await expect(page.getByTestId('tech-beakers')).toContainText(/beakers\/turn/);
+    await expect(page.getByTestId('tech-gold-tax')).toContainText(/gold\/turn/);
+    await expect(page.getByTestId('tech-detail')).toBeVisible();
+    // No legacy Close button — titlebar ✕ only
+    await expect(page.getByTestId('tech-modal').locator('button', { hasText: /^Close$/ })).toHaveCount(0);
+    const nodes = page.locator('.tech-node');
+    await expect(nodes.first()).toBeVisible();
+    const avail = page.locator('.tech-node.tech-available').first();
+    if (await avail.count()) {
+      await avail.click();
+      await expect(page.getByTestId('tech-detail-name')).toBeVisible();
+      const researchBtn = page.getByTestId('tech-research-btn');
+      if (await researchBtn.count()) {
+        await researchBtn.click();
+        await expect(page.getByTestId('tech-current')).toContainText(/.+/);
+      }
+    }
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('tech-modal')).toHaveCount(0);
 
     await page.getByTestId('btn-diplo').click();
     await expect(page.getByTestId('diplo-modal')).toBeVisible();
-    await page.getByTestId('btn-close-diplo').click();
+    await page.getByTestId('btn-modal-close').click();
+  });
+
+  test('city screen opens as Civ2-style dialog', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { id: number; civId: number; buildings: string[]; food: number; shields: number; size: number }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+        };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      if (!city.buildings.includes('palace')) city.buildings.push('palace');
+      if (!city.buildings.includes('barracks')) city.buildings.push('barracks');
+      if (!city.buildings.includes('granary')) city.buildings.push('granary');
+      city.food = Math.max(city.food, 8);
+      city.shields = Math.max(city.shields, 12);
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+    });
+
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('prod-list')).toBeVisible();
+    await expect(page.getByTestId('bld-list')).toBeVisible();
+    await expect(page.locator('.res-row').first()).toBeVisible();
+    await expect(page.locator('.citizen-strip')).toBeVisible();
+    await expect(page.locator('.prog-fill.shield-fill')).toBeVisible();
+    await expect(page.getByTestId('city-radius')).toBeVisible();
+    await expect(page.locator('.mini-cell.worked').first()).toBeVisible();
+    const bodyText = await page.getByTestId('city-modal').innerText();
+    expect(bodyText).not.toMatch(/🍎|🛡|💱|💰|🔬/);
+    await page.screenshot({ path: path.join(SHOTS, 'city-modal.png') });
+
+    // Toggle a worked radius tile and confirm assignment + yield refresh
+    const before = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { id: number; civId: number; size: number; worked: { dx: number; dy: number }[] }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+        };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+      return { worked: city.worked.map((o) => `${o.dx},${o.dy}`), size: city.size };
+    });
+    expect(before.worked.length).toBeGreaterThan(0);
+    expect(before.worked.length).toBeLessThanOrEqual(before.size);
+
+    // Unwork first citizen tile via UI click
+    const workedBtn = page.locator('.mini-cell.worked.clickable').first();
+    await expect(workedBtn).toBeVisible();
+    const dx = await workedBtn.getAttribute('data-dx');
+    const dy = await workedBtn.getAttribute('data-dy');
+    await workedBtn.click();
+
+    const afterUnwork = await page.evaluate(
+      ({ dx, dy }) => {
+        const w = window as unknown as {
+          __epochGame: {
+            cities: { id: number; worked: { dx: number; dy: number }[] }[];
+            selectedCityId: number | null;
+          };
+        };
+        const g = w.__epochGame;
+        const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+        return {
+          stillWorked: city.worked.some((o) => String(o.dx) === dx && String(o.dy) === dy),
+          count: city.worked.length,
+        };
+      },
+      { dx, dy }
+    );
+    expect(afterUnwork.stillWorked).toBe(false);
+    expect(afterUnwork.count).toBe(before.worked.length - 1);
+    await expect(page.locator(`.mini-cell.clickable[data-dx="${dx}"][data-dy="${dy}"]`)).toHaveClass(
+      /idle/
+    );
+
+    // Re-work the same tile
+    await page.locator(`.mini-cell.clickable[data-dx="${dx}"][data-dy="${dy}"]`).click();
+    const afterRework = await page.evaluate(
+      ({ dx, dy }) => {
+        const w = window as unknown as {
+          __epochGame: {
+            cities: { id: number; worked: { dx: number; dy: number }[] }[];
+            selectedCityId: number | null;
+          };
+        };
+        const g = w.__epochGame;
+        const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+        return city.worked.some((o) => String(o.dx) === dx && String(o.dy) === dy);
+      },
+      { dx, dy }
+    );
+    expect(afterRework).toBe(true);
+    await expect(page.locator(`.mini-cell.clickable[data-dx="${dx}"][data-dy="${dy}"]`)).toHaveClass(
+      /worked/
+    );
+
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('city-modal')).toHaveCount(0);
   });
 
   test('victory reachable via tiny scenario (conquest or science)', async ({ page }) => {
@@ -214,7 +346,7 @@ test.describe('Epoch II', () => {
     expect(result.finalGov).toBe('monarchy');
     expect(result.blob).toMatch(/Revolution|Anarchy|Monarchy|Order restored/i);
 
-    await page.getByTestId('btn-close-gov').click();
+    await page.getByTestId('btn-modal-close').click();
   });
 
   test('naval move or embark works', async ({ page }) => {
@@ -377,6 +509,40 @@ test.describe('Epoch II', () => {
     });
 
     expect(result.spyOk || result.polluted > 0 || result.pollLog).toBeTruthy();
+  });
+
+
+  test('new game lists full civ roster and barbarian settings', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+
+    const civSelect = page.getByTestId('sel-civ');
+    const civCount = await civSelect.locator('option').count();
+    expect(civCount).toBe(19);
+
+    const civLabels = await civSelect.locator('option').allTextContents();
+    expect(civLabels.some((t) => /Lincoln/i.test(t))).toBeTruthy();
+    expect(civLabels.some((t) => /Genghis/i.test(t))).toBeTruthy();
+    expect(civLabels.some((t) => /Shaka/i.test(t))).toBeTruthy();
+    expect(civLabels.every((t) => !/Attila|Barbarian/i.test(t))).toBeTruthy();
+
+    const oppCount = await page.getByTestId('sel-opponents').locator('option').count();
+    expect(oppCount).toBe(7);
+
+    const barbSelect = page.getByTestId('sel-barbarians');
+    await expect(barbSelect).toBeVisible();
+    const barbLabels = await barbSelect.locator('option').allTextContents();
+    expect(barbLabels.map((t) => t.trim())).toEqual(['Off', 'Sedentary', 'Restless', 'Raging']);
+
+    await barbSelect.selectOption('raging');
+    await page.getByTestId('sel-civ').selectOption('4'); // Americans — Lincoln
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('hud-turn')).toContainText(/Barbs:\s*Raging/i);
+    await expect(page.getByTestId('hud-civ')).toContainText(/Americans/i);
   });
 
   test('veteran and HP combat', async ({ page }) => {

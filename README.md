@@ -28,7 +28,7 @@ npm run e2e          # Playwright proof (build + preview + tests)
 |--------|--------|
 | Click tile | Select unit / city, or move / attack |
 | WASD / Arrows | Pan map |
-| `+` / `-` | Zoom |
+| `+` / `-` / scroll wheel | Zoom (wheel zooms toward cursor) |
 | Enter | End turn |
 | B | Found city (Settler) |
 | F / Right-click | Fortify |
@@ -39,7 +39,7 @@ npm run e2e          # Playwright proof (build + preview + tests)
 ## Features shipped
 
 1. **Isometric map** — ocean, grassland, plains, forest, hills, mountains, desert, swamp, river; fog of war; pollution smokestacks; click, pan, zoom  
-2. **4 civilizations** — Aurora, Solara, Verdant, Obsidian (leaders + colors); **Raiders** barbarian faction  
+2. **19 playable civilizations** — classic Civ II–style roster (Romans, Egyptians, Chinese, Greeks, Americans, Aztecs, Babylonians, English, French, Germans, Indians, Japanese, Mongols, Persians, Russians, Spanish, Zulus, Vikings, Celts) with historical leaders; **Barbarians** (Attila) non-playable. City roof art cycles 4 tint columns via `civId % 4`.  
 3. **Units** — settlers, warriors → tanks; **naval** Trireme→Caravel→Frigate→Battleship (embark/disembark); **air** Fighter/Bomber with fuel & rebase; Envoy/Agent; Caravan/Freight  
 4. **Cities** — founding, food/shields/trade, build queue, growth (aqueduct cap), happiness/corruption  
 5. **Governments** — Autocracy, Monarchy, Senate, Commonwealth, Collective, Creed; revolution/anarchy; support & yield modifiers  
@@ -51,7 +51,7 @@ npm run e2e          # Playwright proof (build + preview + tests)
 11. **Espionage** — investigate, steal tech, sabotage, incite revolt, establish embassy; counterspy chance  
 12. **Combat** — terrain & city/walls bonuses; **HP** + **veterancy** (barracks → veteran on build; promotions from wins)  
 13. **Pollution** — late-game smokestacks; settler cleanup; lite global warming terrain flips  
-14. **Barbarians** — spawn on unsettled/unexplored land; raid; can take empty cities  
+14. **Barbarians** — New Game Off / Sedentary / Restless / Raging; spawn on unsettled/unexplored land; raid; can take empty cities (scaled by setting + difficulty)  
 15. **Richer AI** — era-aware builds, naval expansion when coastal, targets weak cities, military research when at war  
 16. **Advisors** — domestic, science, military, trade summary panels  
 17. **Sound** — original WebAudio beeps (end turn / combat / city / tech)  

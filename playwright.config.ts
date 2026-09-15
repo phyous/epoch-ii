@@ -15,9 +15,11 @@ export default defineConfig({
     screenshot: 'off',
   },
   webServer: {
-    command: 'npm run build && npm run preview -- --host 127.0.0.1 --port 4173',
+    // Use local bins — nested `npm run` can fail in this environment (ENOENT ~/.local/lib)
+    command:
+      './node_modules/.bin/tsc && ./node_modules/.bin/vite build && ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4173',
     url: 'http://127.0.0.1:4173',
-    reuseExistingServer: false,
+    reuseExistingServer: true,
     timeout: 120_000,
   },
 });

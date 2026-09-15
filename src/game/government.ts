@@ -35,7 +35,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
     unitSupportFree: 0,
     unitSupportPerCity: 1,
     happiness: 1,
-    requires: 'republic',
+    requires: 'the_republic',
     desc: 'Civic debate. Strong science; units cost more support.',
   },
   {
@@ -59,7 +59,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
     unitSupportFree: 2,
     unitSupportPerCity: 3,
     happiness: 0,
-    requires: 'collective_gov',
+    requires: 'communism',
     desc: 'Planned industry. High production and unit support.',
   },
   {
@@ -71,7 +71,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
     unitSupportFree: 3,
     unitSupportPerCity: 2,
     happiness: 1,
-    requires: 'creed_gov',
+    requires: 'fundamentalism',
     desc: 'Zealous order. Cheap armies; science suffers.',
   },
 ];

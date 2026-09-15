@@ -1,8 +1,60 @@
 import { TECHS, UNIT_TYPES, BUILDINGS } from './types';
 import type { TechDef, CivState } from './types';
+import { GOVERNMENTS } from './government';
+
+export type TechNodeState = 'locked' | 'available' | 'researching' | 'discovered';
+
+export interface TechLayoutNode {
+  tech: TechDef;
+  depth: number;
+  x: number;
+  y: number;
+}
+
+export interface TechLayoutEdge {
+  from: string;
+  to: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** Orthogonal elbow path for SVG */
+  d: string;
+}
+
+export interface TechLayout {
+  nodes: TechLayoutNode[];
+  edges: TechLayoutEdge[];
+  width: number;
+  height: number;
+  colW: number;
+  rowH: number;
+}
+
+const COL_W = 176;
+const ROW_H = 58;
+const NODE_W = 132;
+const NODE_H = 42;
+const PAD_X = 28;
+const PAD_Y = 24;
+
+const depthCache = new Map<string, number>();
 
 export function getTech(id: string): TechDef | undefined {
   return TECHS.find((t) => t.id === id);
+}
+
+export function techDepth(techId: string): number {
+  const cached = depthCache.get(techId);
+  if (cached !== undefined) return cached;
+  const tech = getTech(techId);
+  if (!tech || tech.requires.length === 0) {
+    depthCache.set(techId, 0);
+    return 0;
+  }
+  const d = 1 + Math.max(...tech.requires.map((r) => techDepth(r)));
+  depthCache.set(techId, d);
+  return d;
 }
 
 export function canResearch(civ: CivState, techId: string): boolean {
@@ -20,10 +72,200 @@ export function techCost(tech: TechDef): number {
   return tech.cost;
 }
 
-export function advanceResearch(
-  civ: CivState,
-  beakers: number
-): string | null {
+export function techNodeState(civ: CivState, techId: string): TechNodeState {
+  if (civ.techs.includes(techId)) return 'discovered';
+  if (civ.researching === techId) return 'researching';
+  if (canResearch(civ, techId)) return 'available';
+  return 'locked';
+}
+
+export function estimateResearchTurns(civ: CivState, tech: TechDef, beakersPerTurn: number): number {
+  const remaining = Math.max(0, tech.cost - (civ.researching === tech.id ? civ.researchProgress : 0));
+  if (beakersPerTurn <= 0) return Infinity;
+  return Math.ceil(remaining / beakersPerTurn);
+}
+
+export function unlockSummary(techId: string): {
+  units: string[];
+  buildings: string[];
+  govs: string[];
+  text: string;
+} {
+  const units = UNIT_TYPES.filter((u) => u.requires === techId).map((u) => u.name);
+  const buildings = BUILDINGS.filter((b) => b.requires === techId).map((b) => b.name);
+  const govs = GOVERNMENTS.filter((g) => g.requires === techId).map((g) => g.name);
+  const tech = getTech(techId);
+  const parts = [
+    ...units.map((n) => `Unit: ${n}`),
+    ...buildings.map((n) => `Building: ${n}`),
+    ...govs.map((n) => `Gov: ${n}`),
+  ];
+  const text = parts.length
+    ? parts.join(' · ')
+    : tech?.unlocks && tech.unlocks !== '—'
+      ? tech.unlocks
+      : 'No direct unlocks';
+  return { units, buildings, govs, text };
+}
+
+export function leadsTo(techId: string): TechDef[] {
+  return TECHS.filter((t) => t.requires.includes(techId));
+}
+
+export function effectBlurb(tech: TechDef): string {
+  const unlock = unlockSummary(tech.id);
+  if (unlock.units.length || unlock.buildings.length || unlock.govs.length) {
+    return unlock.text;
+  }
+  if (tech.unlocks && tech.unlocks !== '—') return tech.unlocks;
+  return 'Advances your civilization toward later discoveries.';
+}
+
+function median(nums: number[]): number {
+  if (!nums.length) return 0;
+  const s = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+}
+
+/**
+ * Civ II–style left-to-right tree: layer by prerequisite depth,
+ * barycentric row ordering to cut crossings, orthogonal elbow edges.
+ */
+export function buildTechLayout(): TechLayout {
+  const byDepth = new Map<number, string[]>();
+  let maxDepth = 0;
+  for (const t of TECHS) {
+    const d = techDepth(t.id);
+    maxDepth = Math.max(maxDepth, d);
+    const list = byDepth.get(d) ?? [];
+    list.push(t.id);
+    byDepth.set(d, list);
+  }
+
+  // Initial alpha sort within columns
+  for (const list of byDepth.values()) {
+    list.sort((a, b) => (getTech(a)?.name ?? a).localeCompare(getTech(b)?.name ?? b));
+  }
+
+  // Barycentric crossing reduction (sweep L→R then R→L)
+  const orderAt = (d: number) => byDepth.get(d) ?? [];
+  for (let iter = 0; iter < 12; iter++) {
+    // Forward: place each node near median of prerequisites
+    for (let d = 1; d <= maxDepth; d++) {
+      const prev = orderAt(d - 1);
+      const prevIndex = new Map(prev.map((id, i) => [id, i]));
+      const cur = orderAt(d);
+      const scored = cur.map((id) => {
+        const tech = getTech(id)!;
+        const idxs = tech.requires
+          .map((r) => prevIndex.get(r))
+          .filter((i): i is number => i !== undefined);
+        const bary = idxs.length ? median(idxs) : cur.indexOf(id);
+        return { id, bary, name: tech.name };
+      });
+      scored.sort((a, b) => a.bary - b.bary || a.name.localeCompare(b.name));
+      byDepth.set(
+        d,
+        scored.map((s) => s.id)
+      );
+    }
+    // Backward: place each node near median of children
+    for (let d = maxDepth - 1; d >= 0; d--) {
+      const next = orderAt(d + 1);
+      const nextIndex = new Map(next.map((id, i) => [id, i]));
+      const cur = orderAt(d);
+      const childrenOf = new Map<string, string[]>();
+      for (const nid of next) {
+        const tech = getTech(nid)!;
+        for (const r of tech.requires) {
+          const list = childrenOf.get(r) ?? [];
+          list.push(nid);
+          childrenOf.set(r, list);
+        }
+      }
+      const scored = cur.map((id) => {
+        const kids = childrenOf.get(id) ?? [];
+        const idxs = kids
+          .map((c) => nextIndex.get(c))
+          .filter((i): i is number => i !== undefined);
+        const bary = idxs.length ? median(idxs) : cur.indexOf(id);
+        return { id, bary, name: getTech(id)!.name };
+      });
+      scored.sort((a, b) => a.bary - b.bary || a.name.localeCompare(b.name));
+      byDepth.set(
+        d,
+        scored.map((s) => s.id)
+      );
+    }
+  }
+
+  // Assign coordinates; pad shorter columns toward vertical center of tallest
+  let maxRows = 0;
+  for (const list of byDepth.values()) maxRows = Math.max(maxRows, list.length);
+
+  const nodes: TechLayoutNode[] = [];
+  const pos = new Map<string, { x: number; y: number }>();
+  let maxY = 0;
+
+  for (let d = 0; d <= maxDepth; d++) {
+    const list = orderAt(d);
+    const colH = list.length * ROW_H;
+    const tallH = maxRows * ROW_H;
+    const y0 = PAD_Y + Math.max(0, (tallH - colH) / 2);
+    list.forEach((id, i) => {
+      const tech = getTech(id)!;
+      const x = PAD_X + d * COL_W;
+      const y = y0 + i * ROW_H;
+      nodes.push({ tech, depth: d, x, y });
+      pos.set(id, { x, y });
+      maxY = Math.max(maxY, y + NODE_H);
+    });
+  }
+
+  const edges: TechLayoutEdge[] = [];
+  for (const t of TECHS) {
+    for (const r of t.requires) {
+      const a = pos.get(r);
+      const b = pos.get(t.id);
+      if (!a || !b) continue;
+      const x1 = a.x + NODE_W;
+      const y1 = a.y + NODE_H / 2;
+      const x2 = b.x;
+      const y2 = b.y + NODE_H / 2;
+      // Bundle elbows at mid-column gutter
+      const midX = a.x + NODE_W + (COL_W - NODE_W) * 0.55;
+      const dPath =
+        Math.abs(y1 - y2) < 1
+          ? `M ${x1} ${y1} H ${x2}`
+          : `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
+      edges.push({ from: r, to: t.id, x1, y1, x2, y2, d: dPath });
+    }
+  }
+
+  return {
+    nodes,
+    edges,
+    width: PAD_X * 2 + (maxDepth + 1) * COL_W,
+    height: Math.max(maxY + PAD_Y + 16, 360),
+    colW: COL_W,
+    rowH: ROW_H,
+  };
+}
+
+let cachedLayout: TechLayout | null = null;
+export function getTechLayout(): TechLayout {
+  if (!cachedLayout) cachedLayout = buildTechLayout();
+  return cachedLayout;
+}
+
+/** Invalidate layout cache after TECHS mutations (tests / hot reload). */
+export function resetTechLayoutCache(): void {
+  cachedLayout = null;
+  depthCache.clear();
+}
+
+export function advanceResearch(civ: CivState, beakers: number): string | null {
   if (!civ.researching) {
     const avail = availableTechs(civ);
     if (avail.length) civ.researching = avail[0]!.id;
@@ -45,17 +287,16 @@ export function advanceResearch(
 }
 
 export function unlockedUnits(civ: CivState): string[] {
-  return UNIT_TYPES.filter(
-    (u) => !u.requires || civ.techs.includes(u.requires)
-  ).map((u) => u.id);
+  return UNIT_TYPES.filter((u) => !u.requires || civ.techs.includes(u.requires)).map((u) => u.id);
 }
 
 export function unlockedBuildings(civ: CivState): string[] {
-  return BUILDINGS.filter(
-    (b) => !b.requires || civ.techs.includes(b.requires)
-  ).map((b) => b.id);
+  return BUILDINGS.filter((b) => !b.requires || civ.techs.includes(b.requires)).map((b) => b.id);
 }
 
 export function hasTech(civ: CivState, id: string): boolean {
   return civ.techs.includes(id);
 }
+
+export const TECH_NODE_W = NODE_W;
+export const TECH_NODE_H = NODE_H;

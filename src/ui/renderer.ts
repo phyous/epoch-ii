@@ -1,5 +1,5 @@
 import type { Game } from '../game/game';
-import { CIVS, UNIT_TYPES } from '../game/types';
+import { CIVS, UNIT_TYPES, cityRoofColumn } from '../game/types';
 import type { AssetPack } from './assets';
 import { unitFrameIndex } from './assets';
 
@@ -103,8 +103,33 @@ export class MapRenderer {
         continue;
       }
 
-      const img = assets.terrain[tile.terrain];
+      // Base biome (legacy 'river' terrain → grassland underlay)
+      const baseTerrain =
+        tile.terrain === 'river' ? 'grassland' : tile.terrain;
+      const img = assets.terrain[baseTerrain] ?? assets.terrain.grassland;
       ctx.drawImage(img, dx, dy, tw, th);
+
+      // River overlay from neighbor bitmask
+      const riverMask =
+        tile.riverMask ||
+        (tile.river ? 4 : 0); /* fallback stub if mask missing */
+      if (tile.river && riverMask > 0 && assets.riverSheet) {
+        const fw = assets.riverMeta.frameW;
+        const fh = assets.riverMeta.frameH;
+        const col = riverMask % assets.riverMeta.cols;
+        const row = (riverMask / assets.riverMeta.cols) | 0;
+        ctx.drawImage(
+          assets.riverSheet,
+          col * fw,
+          row * fh,
+          fw,
+          fh,
+          dx,
+          dy,
+          tw,
+          th
+        );
+      }
 
       // Improvements
       if (tile.road) {
@@ -164,7 +189,8 @@ export class MapRenderer {
       const tier = Math.min(3, Math.floor((city.size - 1) / 3));
       const fw = assets.cityMeta.frameW;
       const fh = assets.cityMeta.frameH;
-      const sx = city.civId * fw;
+      // City atlas has 4 roof tint columns; cycle by civId % 4
+      const sx = cityRoofColumn(city.civId, assets.cityMeta.civs) * fw;
       const sy = tier * fh;
       const dw = fw * zoom * 1.05;
       const dh = fh * zoom * 1.05;
@@ -291,9 +317,9 @@ export class MapRenderer {
           swamp: '#3a5c40',
           river: '#3a7ab0',
         };
-        ctx.fillStyle = t.visible[pid]
-          ? colors[t.terrain] ?? '#444'
-          : '#1a2030';
+        let fill = colors[t.terrain === 'river' ? 'grassland' : t.terrain] ?? '#444';
+        if (t.river) fill = '#3a7ab0';
+        ctx.fillStyle = t.visible[pid] ? fill : '#1a2030';
         ctx.fillRect(x * tw, y * th, tw + 1, th + 1);
       }
     }

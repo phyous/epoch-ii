@@ -1,0 +1,28 @@
+{
+  "frameW": 64,
+  "frameH": 32,
+  "cols": 16,
+  "rows": 1,
+  "bitN": 1,
+  "bitE": 2,
+  "bitS": 4,
+  "bitW": 8,
+  "frames": [
+    "none",
+    "N",
+    "E",
+    "NE",
+    "S",
+    "NS",
+    "ES",
+    "NES",
+    "W",
+    "NW",
+    "EW",
+    "NEW",
+    "SW",
+    "NSW",
+    "ESW",
+    "NESW"
+  ]
+}

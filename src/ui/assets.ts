@@ -1,7 +1,22 @@
 import type { Terrain } from '../game/types';
 
+export interface RiverSheetMeta {
+  frameW: number;
+  frameH: number;
+  cols: number;
+  rows: number;
+  bitN: number;
+  bitE: number;
+  bitS: number;
+  bitW: number;
+  frames: string[];
+}
+
 export interface AssetPack {
   terrain: Record<Terrain, HTMLImageElement>;
+  /** Overlay atlas indexed by riverMask (0..15) */
+  riverSheet: HTMLImageElement;
+  riverMeta: RiverSheetMeta;
   units: HTMLImageElement;
   unitMeta: { frameW: number; frameH: number; cols: number; types: string[] };
   cities: HTMLImageElement;
@@ -54,6 +69,8 @@ export async function loadAssets(): Promise<AssetPack> {
   });
 
   const [
+    riverSheet,
+    riverMeta,
     units,
     unitMeta,
     cities,
@@ -69,6 +86,8 @@ export async function loadAssets(): Promise<AssetPack> {
     wonders,
     titleBanner,
   ] = await Promise.all([
+    loadImage('./assets/terrain_river_sheet.png'),
+    loadJSON<RiverSheetMeta>('./assets/terrain_river_sheet.json'),
     loadImage('./assets/units.png'),
     loadJSON<AssetPack['unitMeta']>('./assets/units.json'),
     loadImage('./assets/cities.png'),
@@ -87,6 +106,8 @@ export async function loadAssets(): Promise<AssetPack> {
 
   return {
     terrain: terrain as Record<Terrain, HTMLImageElement>,
+    riverSheet,
+    riverMeta,
     units,
     unitMeta,
     cities,

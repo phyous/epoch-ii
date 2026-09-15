@@ -15,6 +15,9 @@ import {
   UNIT_TYPES,
   BUILDINGS,
   BARBARIAN_CIV_ID,
+  PLAYABLE_CIV_COUNT,
+  PLAYABLE_CIVS,
+  maxOpponents,
   VETERAN_LABELS,
 } from './types';
 import { RNG } from './rng';
@@ -26,6 +29,7 @@ import {
   isLand,
   isOcean,
   isCoastal,
+  computeRiverMasks,
   type GameMap,
 } from './map';
 import { findPath } from './pathfinding';
@@ -36,6 +40,10 @@ import {
   foodNeeded,
   updateHappiness,
   canGrow,
+  autoAssignWorkedTiles,
+  onCityGrowthAssign,
+  onCityShrinkAssign,
+  ensureWorkedTiles,
 } from './economy';
 import {
   areAtWar,
@@ -77,7 +85,7 @@ export class Game {
   selectedCityId: number | null = null;
   nextUnitId = 1;
   nextCityId = 1;
-  cityNameIdx: number[] = [0, 0, 0, 0, 0];
+  cityNameIdx: number[] = Array.from({ length: CIVS.length }, () => 0);
   victory: VictoryInfo | null = null;
   screen: Screen = 'playing';
   cameraX = 0;
@@ -89,17 +97,23 @@ export class Game {
   saveVersion = 2;
 
   constructor(config: GameConfig) {
-    this.config = config;
+    this.config = {
+      ...config,
+      opponents: config.opponents ?? 3,
+      barbarians: config.barbarians ?? 'restless',
+    };
     this.rng = new RNG(config.seed);
-    const civCount = 5; // 4 players + raiders visibility slots
+    this.cityNameIdx = Array.from({ length: CIVS.length }, () => 0);
+    const civCount = CIVS.length; // visibility slots for every civ id incl. barbarians
     if (config.scenario === 'tiny') {
       this.initTinyScenario(civCount);
     } else {
       this.map = createMap(config.mapSize, this.rng, civCount);
-      this.initCivs(4);
+      this.initCivs(PLAYABLE_CIV_COUNT);
       ensureBarbarianCiv(this);
-      this.placeStarts(4);
-      this.applyOpponentCount(config.opponents ?? 3);
+      const active = this.pickActiveCivs(this.config.playerCivId, this.config.opponents ?? 3);
+      this.deactivateInactive(active);
+      this.placeStartsFor(active);
     }
     this.refreshVision();
     this.centerOnPlayer();
@@ -120,25 +134,28 @@ export class Game {
       this.map.tiles[0]![x]!.terrain = 'ocean';
       this.map.tiles[this.map.height - 1]![x]!.terrain = 'ocean';
     }
-    this.initCivs(4);
+    this.initCivs(PLAYABLE_CIV_COUNT);
     ensureBarbarianCiv(this);
-    for (let i = 0; i < 4; i++) {
-      if (i !== this.config.playerCivId && i !== (this.config.playerCivId + 1) % 4) {
+    const p = this.config.playerCivId;
+    const e = (p + 1) % PLAYABLE_CIV_COUNT;
+    for (let i = 0; i < PLAYABLE_CIV_COUNT; i++) {
+      if (i !== p && i !== e) {
         this.civs[i]!.alive = false;
       }
     }
-    const p = this.config.playerCivId;
-    const e = (p + 1) % 4;
     const civP = this.civs[p]!;
     const civE = this.civs[e]!;
     civP.techs = [
-      'alphabet', 'pottery', 'bronze_working', 'archery', 'writing', 'iron_working',
-      'gunpowder', 'metallurgy', 'rifling', 'automobile', 'electronics', 'space_flight',
-      'industrialization', 'steam_power', 'railroad', 'combustion', 'physics', 'education',
-      'university_tech', 'invention', 'masonry', 'ceremonial', 'horseback', 'currency',
-      'mathematics', 'construction', 'engineering', 'feudalism', 'chivalry', 'military_tradition',
-      'mapmaking', 'navigation', 'astronomy', 'flight', 'republic', 'monarchy', 'democracy',
-      'trade', 'espionage', 'code_of_laws', 'magnetism',
+      'alphabet', 'pottery', 'bronze_working', 'warrior_code', 'writing', 'iron_working',
+      'gunpowder', 'metallurgy', 'conscription', 'automobile', 'electronics', 'space_flight',
+      'industrialization', 'steam_engine', 'railroad', 'combustion', 'physics', 'university',
+      'invention', 'masonry', 'ceremonial_burial', 'horseback_riding', 'currency',
+      'mathematics', 'construction', 'engineering', 'feudalism', 'chivalry', 'leadership',
+      'map_making', 'navigation', 'astronomy', 'flight', 'the_republic', 'monarchy', 'democracy',
+      'trade', 'espionage', 'code_of_laws', 'magnetism', 'the_wheel', 'literacy', 'philosophy',
+      'banking', 'bridge_building', 'theory_of_gravity', 'steel', 'explosives', 'refining',
+      'the_corporation', 'economics', 'electricity', 'computers', 'rocketry', 'advanced_flight',
+      'machine_tools', 'radio', 'mass_production', 'miniaturization', 'tactics',
     ];
     civE.techs = [...civP.techs];
     civP.gold = 200;
@@ -203,28 +220,37 @@ export class Game {
     }
   }
 
-  private placeStarts(count: number): void {
-    const starts = findStartPositions(this.map, count, this.rng);
-    for (let i = 0; i < count; i++) {
-      const s = starts[i]!;
-      this.spawnUnit(i, 'settler', s.x, s.y);
-      this.spawnUnit(i, 'warrior', s.x, Math.max(0, s.y - 1));
+  /** Shuffle-pick player + N AI from the playable roster (exclude barbs). */
+  private pickActiveCivs(playerId: number, opponents: number): number[] {
+    const ai = Math.min(maxOpponents(), Math.max(1, opponents));
+    const pool = PLAYABLE_CIVS.map((c) => c.id).filter((id) => id !== playerId);
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = this.rng.intRange(0, i);
+      const tmp = pool[i]!;
+      pool[i] = pool[j]!;
+      pool[j] = tmp;
+    }
+    return [playerId, ...pool.slice(0, ai)];
+  }
+
+  private deactivateInactive(active: number[]): void {
+    const keep = new Set(active);
+    for (const civ of this.civs) {
+      if (civ.isBarbarian || civ.id === BARBARIAN_CIV_ID) continue;
+      if (keep.has(civ.id)) continue;
+      civ.alive = false;
+      this.units = this.units.filter((u) => u.civId !== civ.id);
+      this.cities = this.cities.filter((c) => c.civId !== civ.id);
     }
   }
 
-  /** Keep player + N AI civs; deactivate the rest (and strip their starters). */
-  private applyOpponentCount(opponents: number): void {
-    const ai = Math.min(3, Math.max(1, opponents));
-    const player = this.config.playerCivId;
-    const rivals = [0, 1, 2, 3].filter((i) => i !== player);
-    const keep = new Set<number>([player, ...rivals.slice(0, ai)]);
-    for (let i = 0; i < 4; i++) {
-      if (keep.has(i)) continue;
-      const civ = this.civs[i];
-      if (!civ) continue;
-      civ.alive = false;
-      this.units = this.units.filter((u) => u.civId !== i);
-      this.cities = this.cities.filter((c) => c.civId !== i);
+  private placeStartsFor(civIds: number[]): void {
+    const starts = findStartPositions(this.map, civIds.length, this.rng);
+    for (let i = 0; i < civIds.length; i++) {
+      const civId = civIds[i]!;
+      const s = starts[i]!;
+      this.spawnUnit(civId, 'settler', s.x, s.y);
+      this.spawnUnit(civId, 'warrior', s.x, Math.max(0, s.y - 1));
     }
   }
 
@@ -279,10 +305,12 @@ export class Game {
       celebrating: false,
       tradeRoutes: [],
       pollutionLocal: 0,
+      worked: [],
     };
     this.cities.push(city);
     const tile = this.map.tiles[y]![x]!;
     if (tile.terrain === 'ocean') tile.terrain = 'grassland';
+    autoAssignWorkedTiles(city, this.map);
     return city;
   }
 
@@ -804,11 +832,26 @@ export class Game {
   }
 
   fortifyUnit(unit: Unit): void {
+    if (unit.fortified) {
+      this.wakeUnit(unit);
+      return;
+    }
     unit.fortified = true;
     unit.orders = 'fortify';
     unit.movesLeft = 0;
     unit.fortifyTurns = Math.min(2, unit.fortifyTurns + 1);
     this.log(`${UNIT_TYPES.find((u) => u.id === unit.typeId)!.name} fortified.`, 'info');
+  }
+
+  /** Clear fortify/sleep so the unit can take orders again. */
+  wakeUnit(unit: Unit): void {
+    const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
+    unit.orders = 'none';
+    // Restore movement so accidental fortify (or wake after end turn) is not a soft-lock
+    if (unit.movesLeft <= 0) unit.movesLeft = ut.moves;
+    this.log(`${ut.name} awake.`, 'info');
   }
 
   improveTile(unit: Unit, kind: 'irrigation' | 'mine' | 'road' | 'clean'): boolean {
@@ -1078,6 +1121,7 @@ export class Game {
       if (canGrow(city)) {
         city.food -= needed;
         city.size += 1;
+        onCityGrowthAssign(city, this.map);
         this.log(`${city.name} grew to size ${city.size}.`, 'city');
       } else {
         city.food = needed - 1;
@@ -1085,6 +1129,7 @@ export class Game {
     } else if (city.food < 0 && city.size > 1) {
       city.food = 0;
       city.size -= 1;
+      onCityShrinkAssign(city, this.map);
     }
 
     if (city.production) {
@@ -1248,18 +1293,27 @@ export class Game {
     for (const c of cities) {
       if (!c.tradeRoutes) c.tradeRoutes = [];
       if (c.pollutionLocal === undefined) c.pollutionLocal = 0;
+      if (!c.worked) c.worked = [];
     }
     const map = data.map as GameMap;
     if (map?.tiles) {
       for (const row of map.tiles) {
         for (const t of row) {
           if (t.pollution === undefined) t.pollution = false;
-          // Ensure visibility arrays long enough for barbarian slot
-          while (t.visible.length < 5) t.visible.push(false);
-          while (t.explored.length < 5) t.explored.push(false);
+          if (t.terrain === 'river') {
+            t.terrain = 'grassland';
+            t.river = true;
+          }
+          if (t.riverMask === undefined) t.riverMask = 0;
+          // Ensure visibility arrays long enough for full civ roster
+          while (t.visible.length < CIVS.length) t.visible.push(false);
+          while (t.explored.length < CIVS.length) t.explored.push(false);
         }
       }
+      computeRiverMasks(map);
     }
+    const cfg = data.config as GameConfig | undefined;
+    if (cfg && cfg.barbarians === undefined) cfg.barbarians = 'restless';
   }
 
   static tryLoad(): Game | null {
@@ -1283,6 +1337,10 @@ export class Game {
     Game.migrateSave(data as unknown as Record<string, unknown>);
     const g = Object.create(Game.prototype) as Game;
     Object.assign(g, data);
+    // Migrate / auto-fill worked tiles for saves that predate citizen assignment
+    if (g.map && g.cities) {
+      for (const c of g.cities) ensureWorkedTiles(c, g.map);
+    }
     g.saveVersion = 2;
     g.rng = new RNG(data.config.seed + data.turn);
     g.selectedUnitId = null;

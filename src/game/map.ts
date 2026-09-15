@@ -8,61 +8,113 @@ export interface GameMap {
   tiles: Tile[][];
 }
 
+/** Cardinal dirs: N E S W matching riverMask bits 1,2,4,8 */
+const RIVER_DIRS: { dx: number; dy: number; bit: number }[] = [
+  { dx: 0, dy: -1, bit: 1 }, // N
+  { dx: 1, dy: 0, bit: 2 }, // E
+  { dx: 0, dy: 1, bit: 4 }, // S
+  { dx: -1, dy: 0, bit: 8 }, // W
+];
+
+const MAX_RIVER_FRACTION = 0.06;
+const RIVER_MIN_STEPS = 8;
+const RIVER_MAX_STEPS = 25;
+
 export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
   const { w, h } = MAP_DIMS[size];
-  const tiles: Tile[][] = [];
+  const elevSeed = (rng.int(1_000_000_000) || 1) | 0;
+  const moistSeed = (rng.int(1_000_000_000) || 2) | 0;
+  const landSeed = (rng.int(1_000_000_000) || 3) | 0;
 
-  // Height noise
   const elev: number[][] = [];
   const moist: number[][] = [];
+  const landMask: boolean[][] = [];
+  const landSignal: number[][] = [];
+  const detailArr: number[][] = [];
+
+  // --- Heightmap (fBm) + low-frequency continent blobs ---
   for (let y = 0; y < h; y++) {
     elev[y] = [];
     moist[y] = [];
+    landMask[y] = [];
+    landSignal[y] = [];
+    detailArr[y] = [];
     for (let x = 0; x < w; x++) {
       const nx = x / w;
       const ny = y / h;
-      // multi-octave value noise via RNG lattice
-      let e = 0;
-      let amp = 1;
-      let freq = 1;
-      let norm = 0;
-      for (let o = 0; o < 4; o++) {
-        e += amp * valueNoise(x * freq * 0.12, y * freq * 0.12, rng, 100 + o);
-        norm += amp;
-        amp *= 0.5;
-        freq *= 2;
-      }
-      e /= norm;
-      // island falloff
+
+      // Large-scale landmass noise (continent / island blobs — not salt-and-pepper)
+      const continent = fbm(x, y, 4, 0.04, landSeed);
+      const detail = fbm(x, y, 4, 0.1, elevSeed);
+
+      // Soft radial falloff favors ocean near map edges without a perfect circle
       const dx = (nx - 0.5) * 2;
       const dy = (ny - 0.5) * 2;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      e = e * 0.7 + 0.3 * (1 - Math.pow(Math.min(1, dist * 1.1), 2));
-      elev[y]![x] = e;
-      moist[y]![x] = valueNoise(x * 0.15 + 50, y * 0.15 + 50, rng, 200);
+      const falloff = 1 - Math.pow(Math.min(1, dist * 1.0), 1.5);
+
+      // Contrast continent so blobs read as continents/islands
+      const c = smoothstep(0.28, 0.72, continent);
+      landSignal[y]![x] = c * 0.78 + falloff * 0.22;
+      detailArr[y]![x] = detail;
+      moist[y]![x] = fbm(x + 17, y + 31, 4, 0.07, moistSeed);
     }
   }
 
+  // Percentile threshold → stable ~55% land across seeds (Civ-like oceans)
+  const targetLandFrac = 0.55;
+  const flat = landSignal.flat().slice().sort((a, b) => a - b);
+  const thrIdx = Math.floor(flat.length * (1 - targetLandFrac));
+  const landThr = flat[Math.max(0, Math.min(flat.length - 1, thrIdx))]!;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const isLandCell = landSignal[y]![x]! >= landThr;
+      landMask[y]![x] = isLandCell;
+      // Detail-led elevation so most land is low/mid (grass/plains/forest), peaks rare
+      let e = detailArr[y]![x]! * 0.7 + landSignal[y]![x]! * 0.3;
+      if (!isLandCell) e *= 0.45;
+      elev[y]![x] = clamp01(e);
+    }
+  }
+
+  // Soften coasts (cellular smooth) — removes 1-tile speckles
+  softenCoasts(landMask, w, h, 2);
+
+  // Optional small inland lakes: closed low pockets on land
+  carveSmallLakes(landMask, elev, w, h, rng);
+
+  const tiles: Tile[][] = [];
   for (let y = 0; y < h; y++) {
     tiles[y] = [];
     for (let x = 0; x < w; x++) {
       const e = elev[y]![x]!;
       const m = moist[y]![x]!;
       let terrain: Terrain;
-      if (e < 0.32) terrain = 'ocean';
-      else if (e > 0.78) terrain = 'mountains';
-      else if (e > 0.65) terrain = 'hills';
-      else if (m < 0.25 && e < 0.55) terrain = 'desert';
-      else if (m > 0.75 && e < 0.5) terrain = 'swamp';
-      else if (m > 0.55) terrain = 'forest';
-      else if (m > 0.4) terrain = 'grassland';
-      else terrain = 'plains';
+      if (!landMask[y]![x]!) {
+        terrain = 'ocean';
+      } else if (e > 0.78) {
+        terrain = 'mountains';
+      } else if (e > 0.62) {
+        terrain = 'hills';
+      } else if (m < 0.28 && e < 0.52) {
+        terrain = 'desert';
+      } else if (m > 0.72 && e < 0.48) {
+        terrain = 'swamp';
+      } else if (m > 0.58) {
+        terrain = 'forest';
+      } else if (m > 0.4) {
+        terrain = 'grassland';
+      } else {
+        terrain = 'plains';
+      }
 
       tiles[y]![x] = {
         x,
         y,
         terrain,
         river: false,
+        riverMask: 0,
         improvement: null,
         road: false,
         pollution: false,
@@ -72,50 +124,402 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
     }
   }
 
-  // Rivers
-  const riverCount = Math.max(2, Math.floor((w * h) / 200));
-  for (let r = 0; r < riverCount; r++) {
-    let x = rng.int(w);
-    let y = rng.int(h);
-    let tries = 0;
-    while (elev[y]![x]! < 0.55 && tries++ < 50) {
-      x = rng.int(w);
-      y = rng.int(h);
-    }
-    for (let step = 0; step < w; step++) {
-      const t = tiles[y]![x]!;
-      if (t.terrain === 'ocean') break;
-      t.river = true;
-      if (t.terrain !== 'mountains' && t.terrain !== 'hills') t.terrain = 'river';
-      // flow downhill
-      let bestX = x;
-      let bestY = y;
-      let bestE = elev[y]![x]!;
-      for (const [dx, dy] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        if (elev[ny]![nx]! < bestE) {
-          bestE = elev[ny]![nx]!;
-          bestX = nx;
-          bestY = ny;
-        }
-      }
-      if (bestX === x && bestY === y) break;
-      x = bestX;
-      y = bestY;
-    }
-  }
+  const flowDir = carveRivers(tiles, elev, w, h, rng);
+  computeRiverMasks({ width: w, height: h, tiles }, flowDir);
 
   return { width: w, height: h, tiles };
 }
 
-function valueNoise(x: number, y: number, rng: RNG, salt: number): number {
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function fbm(
+  x: number,
+  y: number,
+  octaves: number,
+  baseFreq: number,
+  seed: number
+): number {
+  let e = 0;
+  let amp = 1;
+  let freq = baseFreq;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    e += amp * valueNoise(x * freq, y * freq, seed + o * 97);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2;
+  }
+  return e / norm;
+}
+
+function softenCoasts(
+  land: boolean[][],
+  w: number,
+  h: number,
+  passes: number
+): void {
+  for (let p = 0; p < passes; p++) {
+    const next: boolean[][] = land.map((row) => row.slice());
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let landN = 0;
+        let total = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            total++;
+            if (land[ny]![nx]!) landN++;
+          }
+        }
+        if (total === 0) continue;
+        // Fill ocean speckles surrounded by land; erode lone land pixels
+        if (!land[y]![x]! && landN >= 6) next[y]![x] = true;
+        else if (land[y]![x]! && landN <= 2) next[y]![x] = false;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) land[y]![x] = next[y]![x]!;
+    }
+  }
+}
+
+/** Turn a few small inland low pockets into lakes (ocean tiles). */
+function carveSmallLakes(
+  land: boolean[][],
+  elev: number[][],
+  w: number,
+  h: number,
+  rng: RNG
+): void {
+  const lakeBudget = Math.max(1, Math.floor((w * h) / 500));
+  let made = 0;
+  for (let attempt = 0; attempt < lakeBudget * 8 && made < lakeBudget; attempt++) {
+    const x = rng.int(w);
+    const y = rng.int(h);
+    if (!land[y]![x]!) continue;
+    if (elev[y]![x]! > 0.45) continue;
+    // Must be inland (no ocean in Moore neighborhood)
+    let nearOcean = false;
+    for (let dy = -2; dy <= 2 && !nearOcean; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const n = land[y + dy]?.[x + dx];
+        if (n === false) {
+          nearOcean = true;
+          break;
+        }
+      }
+    }
+    if (nearOcean) continue;
+
+    // Flood a tiny basin of similarly low elevation
+    const maxSize = rng.intRange(2, 5);
+    const cells: { x: number; y: number }[] = [];
+    const seen = new Set<string>();
+    const q: { x: number; y: number }[] = [{ x, y }];
+    const seedE = elev[y]![x]!;
+    while (q.length && cells.length < maxSize) {
+      const c = q.shift()!;
+      const k = `${c.x},${c.y}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (!land[c.y]?.[c.x]) continue;
+      if (elev[c.y]![c.x]! > seedE + 0.04) continue;
+      cells.push(c);
+      for (const { dx, dy } of RIVER_DIRS) {
+        const nx = c.x + dx;
+        const ny = c.y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        q.push({ x: nx, y: ny });
+      }
+    }
+    if (cells.length < 2) continue;
+    for (const c of cells) land[c.y]![c.x] = false;
+    made++;
+  }
+}
+
+/**
+ * Sparse contiguous rivers: few streams from high inland → ocean/lake.
+ * Rivers are overlay flags only — never replace biome, never mark ocean.
+ */
+function carveRivers(
+  tiles: Tile[][],
+  elev: number[][],
+  w: number,
+  h: number,
+  rng: RNG
+): number[][] {
+  /** Bit toward downstream neighbor (0 if unknown / mouth). */
+  const flowDir: number[][] = Array.from({ length: h }, () =>
+    Array(w).fill(0)
+  );
+
+  let landTiles = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (tiles[y]![x]!.terrain !== 'ocean') landTiles++;
+    }
+  }
+  if (landTiles === 0) return flowDir;
+
+  // ~1–3 on tiny; scales slowly. Cap so large maps stay sparse.
+  const targetRivers = Math.min(
+    8,
+    Math.max(1, 1 + Math.floor(landTiles / 400))
+  );
+  const riverBudget = Math.max(
+    RIVER_MIN_STEPS,
+    Math.floor(landTiles * MAX_RIVER_FRACTION)
+  );
+  let riverTiles = 0;
+  const key = (x: number, y: number) => `${x},${y}`;
+
+  const isOcean = (x: number, y: number) =>
+    x < 0 || y < 0 || x >= w || y >= h || tiles[y]![x]!.terrain === 'ocean';
+
+  const isInlandHigh = (x: number, y: number): boolean => {
+    if (isOcean(x, y)) return false;
+    if (elev[y]![x]! < 0.52) return false;
+    // Prefer not starting on coast
+    for (const { dx, dy } of RIVER_DIRS) {
+      if (isOcean(x + dx, y + dy)) return false;
+    }
+    return true;
+  };
+
+  const flowPath = (
+    sx: number,
+    sy: number,
+    maxSteps: number,
+    avoid: Set<string>,
+    budgetLeft: number
+  ): { x: number; y: number }[] => {
+    const path: { x: number; y: number }[] = [];
+    let x = sx;
+    let y = sy;
+    const local = new Set<string>(avoid);
+
+    for (let step = 0; step < maxSteps; step++) {
+      if (budgetLeft - path.length <= 0) break;
+      if (isOcean(x, y)) break;
+      const t = tiles[y]![x]!;
+      if (t.terrain === 'ocean') break;
+
+      if (!t.river) {
+        t.river = true;
+        riverTiles++;
+      }
+      path.push({ x, y });
+      local.add(key(x, y));
+
+      type Cand = {
+        nx: number;
+        ny: number;
+        e: number;
+        ocean: boolean;
+        bit: number;
+      };
+      const cands: Cand[] = [];
+      for (const { dx, dy, bit } of RIVER_DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        if (local.has(key(nx, ny))) continue;
+        const nt = tiles[ny]![nx]!;
+        cands.push({
+          nx,
+          ny,
+          e: elev[ny]![nx]!,
+          ocean: nt.terrain === 'ocean',
+          bit,
+        });
+      }
+      if (cands.length === 0) break;
+
+      // Prefer ocean mouth, then strictly downhill; light meander among near-best
+      cands.sort((a, b) => {
+        if (a.ocean !== b.ocean) return a.ocean ? -1 : 1;
+        return a.e - b.e;
+      });
+
+      let pick = cands[0]!;
+      const curE = elev[y]![x]!;
+      // Meander only among candidates that are not a big climb
+      const downhill = cands.filter((c) => c.ocean || c.e <= curE + 0.015);
+      if (downhill.length > 1 && !pick.ocean && rng.next() < 0.28) {
+        pick = downhill[Math.min(1, downhill.length - 1)]!;
+      }
+
+      // Record flow direction on current tile toward next
+      flowDir[y]![x] = pick.bit;
+
+      if (pick.ocean) {
+        // Reach mouth — do NOT mark ocean as river
+        break;
+      }
+
+      // Abort if we'd climb (stuck) — no flood-join webs
+      if (pick.e > curE + 0.03) break;
+
+      x = pick.nx;
+      y = pick.ny;
+    }
+    return path;
+  };
+
+  for (let r = 0; r < targetRivers; r++) {
+    if (riverTiles >= riverBudget) break;
+
+    let sx = -1;
+    let sy = -1;
+    // Prefer high inland springs; fall back to any elevated land
+    for (let tries = 0; tries < 160; tries++) {
+      const x = rng.int(w);
+      const y = rng.int(h);
+      if (tiles[y]![x]!.river) continue;
+      if (tries < 100) {
+        if (!isInlandHigh(x, y)) continue;
+      } else {
+        if (isOcean(x, y) || elev[y]![x]! < 0.48) continue;
+      }
+      sx = x;
+      sy = y;
+      break;
+    }
+    if (sx < 0) continue;
+
+    const maxSteps = rng.intRange(RIVER_MIN_STEPS, RIVER_MAX_STEPS);
+    const budgetLeft = riverBudget - riverTiles;
+    const path = flowPath(sx, sy, maxSteps, new Set(), budgetLeft);
+
+    // At most one short fork per river, and only if budget allows
+    if (
+      path.length >= 6 &&
+      rng.next() < 0.35 &&
+      riverTiles < riverBudget
+    ) {
+      const mid = path[rng.intRange(2, path.length - 2)]!;
+      const branchAvoid = new Set(path.map((p) => key(p.x, p.y)));
+      // Start fork on a downhill land neighbor not on main path
+      const sides = [...RIVER_DIRS];
+      for (let i = sides.length - 1; i > 0; i--) {
+        const j = rng.int(i + 1);
+        const tmp = sides[i]!;
+        sides[i] = sides[j]!;
+        sides[j] = tmp;
+      }
+      for (const side of sides) {
+        const bx = mid.x + side.dx;
+        const by = mid.y + side.dy;
+        if (bx < 0 || by < 0 || bx >= w || by >= h) continue;
+        if (tiles[by]![bx]!.terrain === 'ocean') continue;
+        if (branchAvoid.has(key(bx, by))) continue;
+        if (elev[by]![bx]! > elev[mid.y]![mid.x]! + 0.02) continue;
+        // Link mid → fork start in mask sense via flow on mid if unset
+        if (!flowDir[mid.y]![mid.x]) flowDir[mid.y]![mid.x] = side.bit;
+        const forkLen = rng.intRange(3, 8);
+        flowPath(bx, by, forkLen, branchAvoid, riverBudget - riverTiles);
+        break;
+      }
+    }
+  }
+
+  // Drop isolated single-tile (or pair) stubs that never formed a stream
+  pruneShortRiverStubs(tiles, w, h, 3);
+  // Recount after prune — flowDir for pruned tiles cleared in prune
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!tiles[y]![x]!.river) flowDir[y]![x] = 0;
+    }
+  }
+
+  return flowDir;
+}
+
+/** Remove river components smaller than minSize (connected via N/E/S/W river). */
+function pruneShortRiverStubs(
+  tiles: Tile[][],
+  w: number,
+  h: number,
+  minSize: number
+): void {
+  const seen = new Set<string>();
+  const key = (x: number, y: number) => `${x},${y}`;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!tiles[y]![x]!.river || seen.has(key(x, y))) continue;
+      const comp: { x: number; y: number }[] = [];
+      const q = [{ x, y }];
+      while (q.length) {
+        const c = q.pop()!;
+        const k = key(c.x, c.y);
+        if (seen.has(k)) continue;
+        if (!tiles[c.y]?.[c.x]?.river) continue;
+        seen.add(k);
+        comp.push(c);
+        for (const { dx, dy } of RIVER_DIRS) {
+          const nx = c.x + dx;
+          const ny = c.y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          if (tiles[ny]![nx]!.river) q.push({ x: nx, y: ny });
+        }
+      }
+      if (comp.length < minSize) {
+        for (const c of comp) tiles[c.y]![c.x]!.river = false;
+      }
+    }
+  }
+}
+
+/**
+ * Compute riverMask from river flags + ocean mouths.
+ * Springs use recorded flowDir (single bit toward downstream) — never a forced S stub.
+ */
+export function computeRiverMasks(
+  map: GameMap,
+  flowDir?: number[][]
+): void {
+  const { width: w, height: h, tiles } = map;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = tiles[y]![x]!;
+      if (!t.river || t.terrain === 'ocean') {
+        // Never treat ocean as river overlay
+        if (t.terrain === 'ocean') t.river = false;
+        t.riverMask = 0;
+        continue;
+      }
+      let mask = 0;
+      for (const { dx, dy, bit } of RIVER_DIRS) {
+        const n = tiles[y + dy]?.[x + dx];
+        if (!n) continue;
+        if (n.river || n.terrain === 'ocean') mask |= bit;
+      }
+      if (mask === 0) {
+        // Spring / dangling: point along recorded flow if available
+        const fd = flowDir?.[y]?.[x] ?? 0;
+        t.riverMask = fd > 0 ? fd : 0;
+        // If still 0, drop the river flag — no wrong S stub web
+        if (t.riverMask === 0) t.river = false;
+      } else {
+        t.riverMask = mask;
+      }
+    }
+  }
+}
+
+function valueNoise(x: number, y: number, salt: number): number {
   const x0 = Math.floor(x);
   const y0 = Math.floor(y);
   const fx = x - x0;
@@ -186,10 +590,11 @@ export function findStartPositions(
         for (let dx = -2; dx <= 2; dx++) {
           const n = map.tiles[y + dy]?.[x + dx];
           if (!n) continue;
-          if (n.terrain === 'grassland' || n.terrain === 'river') score += 3;
+          if (n.terrain === 'grassland' || n.river) score += 3;
           else if (n.terrain === 'plains' || n.terrain === 'forest') score += 2;
           else if (n.terrain === 'hills') score += 1;
           else if (n.terrain === 'ocean') score += 1;
+          if (n.river && n.terrain !== 'grassland') score += 1;
         }
       }
       candidates.push({ x, y, score });
@@ -234,4 +639,62 @@ export function isCoastal(map: GameMap, x: number, y: number): boolean {
     if (n && isOcean(n)) return true;
   }
   return false;
+}
+
+/** Stats helper for self-checks / debugging. */
+export function mapRiverStats(map: GameMap): {
+  land: number;
+  river: number;
+  riverFraction: number;
+  components: { size: number }[];
+  oceanMarkedRiver: number;
+} {
+  let land = 0;
+  let river = 0;
+  let oceanMarkedRiver = 0;
+  const seen = new Set<string>();
+  const components: { size: number }[] = [];
+  const key = (x: number, y: number) => `${x},${y}`;
+
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      const t = map.tiles[y]![x]!;
+      if (t.terrain !== 'ocean') land++;
+      if (t.river) {
+        river++;
+        if (t.terrain === 'ocean') oceanMarkedRiver++;
+      }
+    }
+  }
+
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      if (!map.tiles[y]![x]!.river || seen.has(key(x, y))) continue;
+      let size = 0;
+      const q = [{ x, y }];
+      while (q.length) {
+        const c = q.pop()!;
+        const k = key(c.x, c.y);
+        if (seen.has(k)) continue;
+        if (!map.tiles[c.y]?.[c.x]?.river) continue;
+        seen.add(k);
+        size++;
+        for (const { dx, dy } of RIVER_DIRS) {
+          const nx = c.x + dx;
+          const ny = c.y + dy;
+          if (nx < 0 || ny < 0 || nx >= map.width || ny >= map.height) continue;
+          if (map.tiles[ny]![nx]!.river) q.push({ x: nx, y: ny });
+        }
+      }
+      components.push({ size });
+    }
+  }
+
+  return {
+    land,
+    river,
+    riverFraction: land > 0 ? river / land : 0,
+    components,
+    oceanMarkedRiver,
+  };
 }

@@ -1,13 +1,25 @@
 import type { Game } from '../game/game';
 import { Game as GameClass } from '../game/game';
-import type { Difficulty, MapSize, GovernmentId } from '../game/types';
-import { CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS } from '../game/types';
-import { availableTechs, unlockedUnits, unlockedBuildings } from '../game/tech';
+import type { Difficulty, MapSize, GovernmentId, BarbarianLevel } from '../game/types';
+import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, maxOpponents, cityRoofColumn } from '../game/types';
+import {
+  unlockedUnits,
+  unlockedBuildings,
+  getTechLayout,
+  techNodeState,
+  unlockSummary,
+  estimateResearchTurns,
+  getTech,
+  leadsTo,
+  effectBlurb,
+  TECH_NODE_W,
+  TECH_NODE_H,
+} from '../game/tech';
 import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import type { AssetPack } from './assets';
-import { MapRenderer } from './renderer';
-import { calcCityYield } from '../game/economy';
+import { MapRenderer, TILE_W, TILE_H } from './renderer';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles } from '../game/economy';
 import { GOVERNMENTS, availableGovernments, getGovernment } from '../game/government';
 import { buildAdvisorReports } from '../game/advisors';
 import { isCoastal } from '../game/map';
@@ -20,14 +32,27 @@ export class App {
   screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' =
     'title';
   keys = new Set<string>();
+  techTreePanX = 40;
+  techTreePanY = 20;
+  techHideDiscovered = false;
+  techSelectedId: string | null = null;
+  techFocusEdges = true;
+  techHoverId: string | null = null;
   newGameOpts = {
     mapSize: 'small' as MapSize,
     difficulty: 'warlord' as Difficulty,
     civId: 0,
     opponents: 3,
+    barbarians: 'restless' as BarbarianLevel,
     seed: Math.floor(Math.random() * 1e9),
   };
   raf = 0;
+  mapDrag: null | {
+    pointerId: number;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+  } = null;
 
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
@@ -93,8 +118,11 @@ export class App {
   showNewGame(): void {
     this.screen = 'newgame';
     const o = this.newGameOpts;
-    const civOptions = CIVS.filter((c) => c.id < 4);
+    const civOptions = PLAYABLE_CIVS;
     const selected = CIVS[o.civId] ?? civOptions[0]!;
+    const oppMax = maxOpponents();
+    const oppChoices = Array.from({ length: oppMax }, (_, i) => i + 1);
+    const barbLevels = Object.keys(BARBARIAN_LEVEL_LABELS) as BarbarianLevel[];
     this.root.innerHTML = `
       <div class="screen newgame-screen" data-testid="newgame-screen">
         <div class="civ2-frame newgame-frame">
@@ -138,10 +166,20 @@ export class App {
                 </label>
                 <label>Opponents
                   <select data-testid="sel-opponents">
-                    ${[1, 2, 3]
+                    ${oppChoices
                       .map(
                         (n) =>
                           `<option value="${n}" ${n === o.opponents ? 'selected' : ''}>${n}</option>`
+                      )
+                      .join('')}
+                  </select>
+                </label>
+                <label>Barbarians
+                  <select data-testid="sel-barbarians">
+                    ${barbLevels
+                      .map(
+                        (b) =>
+                          `<option value="${b}" ${b === o.barbarians ? 'selected' : ''}>${BARBARIAN_LEVEL_LABELS[b]}</option>`
                       )
                       .join('')}
                   </select>
@@ -181,11 +219,14 @@ export class App {
       const opponents = Number(
         (this.root.querySelector('[data-testid="sel-opponents"]') as HTMLSelectElement).value
       );
+      const barbarians = (
+        this.root.querySelector('[data-testid="sel-barbarians"]') as HTMLSelectElement
+      ).value as BarbarianLevel;
       const seed = Number(
         (this.root.querySelector('[data-testid="input-seed"]') as HTMLInputElement).value
       );
-      this.newGameOpts = { mapSize, difficulty, civId, opponents, seed };
-      this.startGame({ mapSize, difficulty, playerCivId: civId, seed, opponents });
+      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed };
+      this.startGame({ mapSize, difficulty, playerCivId: civId, seed, opponents, barbarians });
     });
   }
 
@@ -195,6 +236,7 @@ export class App {
     playerCivId: number;
     seed: number;
     opponents?: number;
+    barbarians?: BarbarianLevel;
     scenario?: string;
   }): void {
     const game = new GameClass(config);
@@ -270,18 +312,42 @@ export class App {
           <span class="status-ticker" data-testid="log-panel"></span>
         </footer>
         <div class="overlay hidden" data-testid="overlay"></div>
+        <div class="end-turn-toast hidden" data-testid="end-turn-toast" role="status">
+          <div class="end-turn-toast-inner">
+            <strong>End of Turn</strong>
+            <span class="muted">No units left to move</span>
+            <button type="button" data-testid="btn-endturn-toast" class="end-turn">End Turn (Enter)</button>
+          </div>
+        </div>
       </div>`;
 
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
     this.fitCanvas(canvas);
     this.renderer = new MapRenderer(canvas, this.assets);
 
-    canvas.addEventListener('click', (e) => this.onMapClick(e));
-    canvas.addEventListener('mousemove', (e) => this.onMapHover(e));
+    canvas.addEventListener('pointerdown', (e) => this.onMapPointerDown(e));
+    canvas.addEventListener('pointermove', (e) => this.onMapPointerMove(e));
+    canvas.addEventListener('pointerup', (e) => this.onMapPointerUp(e));
+    canvas.addEventListener('pointercancel', (e) => this.onMapPointerUp(e));
+    canvas.addEventListener('mousemove', (e) => {
+      if (!this.mapDrag) this.onMapHover(e);
+    });
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.onMapWheel(e);
+      },
+      { passive: false }
+    );
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const u = g.selectedUnit();
-      if (u && u.civId === g.config.playerCivId) g.fortifyUnit(u);
+      if (u && u.civId === g.config.playerCivId) {
+        if (u.fortified) g.wakeUnit(u);
+        else g.fortifyUnit(u);
+        this.updateHUD();
+      }
     });
     const onResize = () => this.fitCanvas(canvas);
     window.addEventListener('resize', onResize);
@@ -294,6 +360,10 @@ export class App {
     requestAnimationFrame(() => this.fitCanvas(canvas));
 
     this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', () => {
+      g.endTurn();
+      this.afterTurn();
+    });
+    this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', () => {
       g.endTurn();
       this.afterTurn();
     });
@@ -320,6 +390,56 @@ export class App {
     const h = Math.max(240, stage.clientHeight || 720);
     canvas.width = w;
     canvas.height = h;
+  }
+
+
+  onMapPointerDown(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    const canvas = this.renderer?.canvas;
+    if (!canvas || this.screen !== 'playing') return;
+    canvas.setPointerCapture(e.pointerId);
+    this.mapDrag = {
+      pointerId: e.pointerId,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      moved: false,
+    };
+    canvas.style.cursor = 'grabbing';
+  }
+
+  onMapPointerMove(e: PointerEvent): void {
+    const g = this.game;
+    const drag = this.mapDrag;
+    if (!g || !drag || e.pointerId !== drag.pointerId) return;
+    const dx = e.clientX - drag.lastX;
+    const dy = e.clientY - drag.lastY;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    drag.lastX = e.clientX;
+    drag.lastY = e.clientY;
+    const a = (TILE_W / 2) * g.zoom;
+    const b = (TILE_H / 2) * g.zoom;
+    const dCamX = -(dx / a + dy / b) / 2;
+    const dCamY = (dx / a - dy / b) / 2;
+    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX + dCamX));
+    g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY + dCamY));
+  }
+
+  onMapPointerUp(e: PointerEvent): void {
+    const drag = this.mapDrag;
+    const canvas = this.renderer?.canvas;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (canvas) {
+      try {
+        canvas.releasePointerCapture(e.pointerId);
+      } catch {
+        /* already released */
+      }
+      canvas.style.cursor = 'crosshair';
+    }
+    const wasDrag = drag.moved;
+    this.mapDrag = null;
+    if (!wasDrag) this.onMapClick(e);
   }
 
   onMapClick(e: MouseEvent): void {
@@ -372,6 +492,40 @@ export class App {
     r.hoverY = tile.y;
   }
 
+  onMapWheel(e: WheelEvent): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return;
+    if (this.screen !== 'playing' && this.screen !== 'city') return;
+    const canvas = r.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2 + 20;
+    // Fractional world point under cursor (same limits as +/- keys)
+    const worldAt = (zoom: number, camX: number, camY: number) => {
+      const rx = (sx - cx) / zoom;
+      const ry = (sy - cy) / zoom;
+      const isoX = rx / (TILE_W / 2);
+      const isoY = ry / (TILE_H / 2);
+      return {
+        x: (isoX + isoY) / 2 + camX,
+        y: (isoY - isoX) / 2 + camY,
+      };
+    };
+    const step = e.deltaY > 0 ? -0.1 : 0.1;
+    const next = Math.min(2.5, Math.max(0.5, Math.round((g.zoom + step) * 10) / 10));
+    if (next === g.zoom) return;
+    const before = worldAt(g.zoom, g.cameraX, g.cameraY);
+    g.zoom = next;
+    const after = worldAt(g.zoom, g.cameraX, g.cameraY);
+    g.cameraX += before.x - after.x;
+    g.cameraY += before.y - after.y;
+    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
+    g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
+  }
+
   onKeyDown(e: KeyboardEvent): void {
     const k = e.key.toLowerCase();
     this.keys.add(k);
@@ -380,11 +534,30 @@ export class App {
 
     if (k === 'enter' && this.screen === 'playing') {
       e.preventDefault();
+      const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
+      if (overlayOpen) return;
+      const movable = this.playerMovableUnits();
+      if (movable.length) {
+        const cur = g.selectedUnitId;
+        const idx = Math.max(0, movable.findIndex((u) => u.id === cur));
+        const next = movable[(idx + 1) % movable.length]!;
+        g.selectedUnitId = next.id;
+        g.cameraX = next.x;
+        g.cameraY = next.y;
+        this.updateHUD();
+        return;
+      }
       g.endTurn();
       this.afterTurn();
       return;
     }
     if (k === 'escape') {
+      if (this.screen === 'victory' || this.screen === 'defeat') {
+        cancelAnimationFrame(this.raf);
+        this.game = null;
+        this.showTitle();
+        return;
+      }
       this.hideOverlay();
       g.screen = 'playing';
       this.screen = 'playing';
@@ -399,6 +572,10 @@ export class App {
     }
     if (k === 'f' && u) {
       g.fortifyUnit(u);
+      this.updateHUD();
+    }
+    if (k === 'w' && u && u.fortified) {
+      g.wakeUnit(u);
       this.updateHUD();
     }
     if (k === 'i' && u) {
@@ -459,6 +636,30 @@ export class App {
     this.raf = requestAnimationFrame(this.loop);
   };
 
+  playerMovableUnits() {
+    const g = this.game;
+    if (!g) return [];
+    return g.units.filter(
+      (u) =>
+        u.civId === g.config.playerCivId &&
+        u.movesLeft > 0 &&
+        !u.fortified &&
+        u.embarkedOn === null
+    );
+  }
+
+  syncEndTurnToast(): void {
+    const g = this.game;
+    const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
+    if (!toast || !g || this.screen !== 'playing') {
+      toast?.classList.add('hidden');
+      return;
+    }
+    const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
+    const show = this.playerMovableUnits().length === 0 && !overlayOpen && !g.victory;
+    toast.classList.toggle('hidden', !show);
+  }
+
   updateHUD(): void {
     const g = this.game;
     if (!g) return;
@@ -482,7 +683,8 @@ export class App {
       '[data-testid="hud-science"]',
       `🔬 ${tech} (${civ.researchProgress})`
     );
-    set('[data-testid="hud-turn"]', `Turn ${g.turn}`);
+    const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
+    set('[data-testid="hud-turn"]', `Turn ${g.turn} · Barbs: ${barbLabel}`);
     const latest = g.logEntries.length
       ? g.logEntries[g.logEntries.length - 1]!.text
       : g.statusMessage;
@@ -507,7 +709,9 @@ export class App {
           ${ut.transport ? `<p>Cargo ${u.cargo.length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
             ${ut.settler ? `<button data-testid="btn-found">Found City (B)</button>` : ''}
-            <button data-testid="btn-fortify">Fortify (F)</button>
+            ${u.fortified
+              ? `<button data-testid="btn-wake">Wake (W)</button>`
+              : `<button data-testid="btn-fortify">Fortify (F)</button>`}
             ${ut.settler ? `<button data-testid="btn-irrigate">Irrigate</button><button data-testid="btn-road">Road</button><button data-testid="btn-clean">Clean Pollution</button>` : ''}
             ${ut.spy ? `<button data-testid="btn-spy-inv">Investigate</button><button data-testid="btn-spy-steal">Steal Tech</button><button data-testid="btn-spy-sab">Sabotage</button><button data-testid="btn-spy-incite">Incite</button><button data-testid="btn-spy-emb">Embassy</button>` : ''}
             ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
@@ -520,6 +724,10 @@ export class App {
         });
         up.querySelector('[data-testid="btn-fortify"]')?.addEventListener('click', () => {
           g.fortifyUnit(u);
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-wake"]')?.addEventListener('click', () => {
+          g.wakeUnit(u);
           this.updateHUD();
         });
         up.querySelector('[data-testid="btn-irrigate"]')?.addEventListener('click', () => {
@@ -561,10 +769,65 @@ export class App {
             <h3>No selection</h3>
             <p class="muted">${nCities} cities · ${nUnits} units</p>
             <p class="muted">${gov.name}</p>
-            <p class="muted">Click a unit or city. WASD pan · +/- zoom · Enter end turn.</p>`;
+            <p class="muted">Click unit/city · drag to pan · WASD · scroll/+/- zoom · Enter end turn.</p>`;
         }
       }
     }
+    this.syncEndTurnToast();
+  }
+
+  /** Classic gold titlebar with ✕ close control */
+  modalTitlebar(title: string, meta = '', testId = 'btn-modal-close'): string {
+    return `<div class="civ2-titlebar">
+        <span class="title-text">${title}</span>
+        ${meta ? `<span class="title-meta">${meta}</span>` : ''}
+        <button type="button" class="modal-x" data-testid="${testId}" aria-label="Close" title="Close (Esc)">✕</button>
+      </div>`;
+  }
+
+  bindModalClose(overlay: HTMLElement, onClose?: () => void): void {
+    const btn = overlay.querySelector('[data-testid="btn-modal-close"]');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      if (onClose) onClose();
+      else {
+        this.hideOverlay();
+        if (this.game) this.game.screen = 'playing';
+        this.screen = 'playing';
+      }
+    });
+  }
+
+  iconRow(kind: string, count: number, surplusFrom = 0): string {
+    const n = Math.max(0, Math.min(40, Math.floor(count)));
+    if (n === 0) return `<span class="icon-row empty">—</span>`;
+    const icons: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const surplus = i >= surplusFrom;
+      const src =
+        kind === 'food'
+          ? surplus
+            ? './assets/city-ui/food-surplus.png'
+            : './assets/city-ui/food.png'
+          : `./assets/city-ui/${kind}.png`;
+      icons.push(
+        `<img class="pix-icon${surplus && kind === 'food' ? ' surplus' : ''}" src="${src}" alt="" width="16" height="16" />`
+      );
+    }
+    return `<span class="icon-row" data-kind="${kind}">${icons.join('')}</span>`;
+  }
+
+  citizenStrip(happy: number, content: number, unhappy: number): string {
+    const faces: string[] = [];
+    for (let i = 0; i < happy; i++)
+      faces.push(`<img class="citizen-face" src="./assets/city-ui/happy.png" alt="happy" title="Happy" width="20" height="20" />`);
+    for (let i = 0; i < content; i++)
+      faces.push(`<img class="citizen-face" src="./assets/city-ui/content.png" alt="content" title="Content" width="20" height="20" />`);
+    for (let i = 0; i < unhappy; i++)
+      faces.push(`<img class="citizen-face" src="./assets/city-ui/unhappy.png" alt="unhappy" title="Unhappy" width="20" height="20" />`);
+    return faces.length
+      ? `<div class="citizen-strip">${faces.join('')}</div>`
+      : `<div class="citizen-strip muted">No citizens</div>`;
   }
 
   showCity(): void {
@@ -573,6 +836,7 @@ export class App {
     if (!city) return;
     this.screen = 'city';
     const civ = g.civs[city.civId]!;
+    const civDef = CIVS[city.civId]!;
     const cap = g.cities.find(
       (c) => c.civId === city.civId && c.buildings.includes('palace')
     );
@@ -580,33 +844,231 @@ export class App {
     const yld = calcCityYield(city, g.map, civ, dist, g.cities);
     const units = unlockedUnits(civ);
     const buildings = unlockedBuildings(civ).filter((b) => !city.buildings.includes(b));
+    const eaten = city.size * 2;
+    const grossFood = Math.max(0, yld.food + eaten);
+    const foodConsumed = Math.min(eaten, grossFood);
+    const needed = foodNeeded(city);
+    const foodPct = needed > 0 ? Math.min(100, Math.floor((city.food / needed) * 100)) : 0;
+
+    const prodId = city.production;
+    const prodName =
+      UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+      BUILDINGS.find((b) => b.id === prodId)?.name ??
+      'Idle';
+    const prodCost = prodId ? g.prodCost(prodId) : 0;
+    const shields = city.shields;
+    const shieldPct = prodCost > 0 ? Math.min(100, Math.floor((shields / prodCost) * 100)) : 0;
+    const perTurn = Math.max(0, yld.shields);
+    const turnsLeft =
+      prodId && perTurn > 0
+        ? Math.max(1, Math.ceil((prodCost - shields) / perTurn))
+        : prodId
+          ? '∞'
+          : '—';
+
+    const tier = Math.min(3, Math.floor((city.size - 1) / 3));
+    const fw = this.assets.cityMeta.frameW;
+    const fh = this.assets.cityMeta.frameH;
+    const citySpriteStyle = `width:${fw * 2}px;height:${fh * 2}px;background-image:url(./assets/cities.png);background-position:-${cityRoofColumn(city.civId, this.assets.cityMeta.civs) * fw * 2}px -${tier * fh * 2}px;background-size:${this.assets.cityMeta.civs * fw * 2}px ${this.assets.cityMeta.tiers * fh * 2}px;`;
+
+    const supported = g.units.filter(
+      (u) => u.civId === city.civId && Math.abs(u.x - city.x) <= 1 && Math.abs(u.y - city.y) <= 1
+    );
+
+    const routeLines = city.tradeRoutes
+      .map((r) => {
+        const dest = g.cities.find((c) => c.id === r.toCityId);
+        return dest
+          ? `<li>${dest.name} <span class="muted">(turn ${r.establishedTurn})</span></li>`
+          : '';
+      })
+      .filter(Boolean)
+      .join('');
+
+    // Mini radius map — clickable Civ II–style worked-tile assignment
+    ensureWorkedTiles(city, g.map);
+    const worked = workedTiles(city, g.map);
+    const workedSet = new Set(worked.map((t) => `${t.x},${t.y}`));
+    let miniCells = '';
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) === 2 && Math.abs(dy) === 2) {
+          miniCells += `<span class="mini-cell void"></span>`;
+          continue;
+        }
+        const x = city.x + dx;
+        const y = city.y + dy;
+        const inMap = x >= 0 && y >= 0 && x < g.map.width && y < g.map.height;
+        if (!inMap) {
+          miniCells += `<span class="mini-cell void"></span>`;
+          continue;
+        }
+        const t = g.map.tiles[y]![x]!;
+        const isCity = dx === 0 && dy === 0;
+        const isWorked = workedSet.has(`${x},${y}`);
+        const cls = [
+          'mini-cell',
+          `terrain-${t.terrain}`,
+          isCity ? 'is-city' : 'clickable',
+          isWorked ? 'worked' : 'idle',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const title = isCity
+          ? `${t.terrain} (city center — always worked)`
+          : `${t.terrain}${isWorked ? ' — worked (click to unwork)' : ' — click to work'}`;
+        miniCells += `<button type="button" class="${cls}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" title="${title}" aria-label="${title}"></button>`;
+      }
+    }
+
+    // Specialist lite: surplus food can support entertainers display slots
+    const specialistSlots = Math.max(0, Math.min(3, Math.floor(Math.max(0, yld.food) / 2)));
+    const specialistHtml =
+      specialistSlots > 0
+        ? `<div class="specialist-row" title="Surplus can support specialists">
+            ${Array.from({ length: specialistSlots }, (_, i) => {
+              const src =
+                i % 3 === 0
+                  ? 'entertainer'
+                  : i % 3 === 1
+                    ? 'taxman'
+                    : 'scientist';
+              return `<img class="citizen-face specialist" src="./assets/city-ui/${src}.png" alt="${src}" title="${src}" width="20" height="20" />`;
+            }).join('')}
+            <span class="muted specialist-label">specialists</span>
+          </div>`
+        : '';
+
+    const bldList = city.buildings.length
+      ? city.buildings
+          .map((id) => {
+            const b = BUILDINGS.find((x) => x.id === id);
+            const name = b?.name ?? id;
+            const wonder = b?.wonder ? ' wonder' : '';
+            return `<li class="bld-item${wonder}" data-bld="${id}">
+              <span class="bld-icon" data-bld="${id}"></span>
+              <span class="bld-name">${name}</span>
+            </li>`;
+          })
+          .join('')
+      : `<li class="muted">No improvements</li>`;
 
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     overlay.innerHTML = `
       <div class="modal city-modal" data-testid="city-modal">
-        <div class="civ2-titlebar">${city.name} <span class="title-meta">Size ${city.size}</span></div>
-        <div class="modal-body">
-        <p>🍎 Food ${yld.food >= 0 ? '+' : ''}${yld.food} · 🛡 Shields +${yld.shields} · 💱 Trade ${yld.trade}</p>
-        <p>💰 +${yld.gold} 🔬 +${yld.science} · Happy ${city.happy} / Unhappy ${city.unhappy}</p>
-        <p>Buildings: ${city.buildings.map((b) => BUILDINGS.find((x) => x.id === b)?.name ?? b).join(', ') || 'none'}</p>
-        <p>Trade routes: ${city.tradeRoutes.length} · ${isCoastal(g.map, city.x, city.y) ? 'Coastal port city' : 'Inland'}</p>
-        <h3>Production: ${city.production ?? '—'}</h3>
-        <div class="prod-list" data-testid="prod-list">
-          ${units
-            .map(
-              (id) =>
-                `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${UNIT_TYPES.find((u) => u.id === id)!.name} (${UNIT_TYPES.find((u) => u.id === id)!.cost})</button>`
-            )
-            .join('')}
-          ${buildings
-            .map((id) => {
-              const b = BUILDINGS.find((x) => x.id === id)!;
-              return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${b.name} (${b.cost})</button>`;
-            })
-            .join('')}
-        </div>
-        <button data-testid="btn-close-city" class="menu-btn">Close</button>
+        ${this.modalTitlebar(city.name, `Size ${city.size}`)}
+        <div class="modal-body city-body">
+          <div class="city-top">
+            <div class="resource-panel">
+              <div class="res-row">
+                <span class="res-label">Food</span>
+                ${this.iconRow('food', grossFood, foodConsumed)}
+                <span class="res-num">${yld.food >= 0 ? '+' : ''}${yld.food}</span>
+              </div>
+              <div class="res-row">
+                <span class="res-label">Prod</span>
+                ${this.iconRow('shield', yld.shields)}
+                <span class="res-num">+${yld.shields}</span>
+              </div>
+              <div class="res-row">
+                <span class="res-label">Trade</span>
+                ${this.iconRow('trade', yld.trade)}
+                <span class="res-num">${yld.trade}</span>
+              </div>
+              <div class="res-row split">
+                <span class="res-label">Gold</span>
+                ${this.iconRow('gold', yld.gold)}
+                <span class="res-num">+${yld.gold}</span>
+                <span class="res-label">Sci</span>
+                ${this.iconRow('science', yld.science)}
+                <span class="res-num">+${yld.science}</span>
+              </div>
+            </div>
+            <div class="city-view-panel">
+              <div class="city-sprite" style="${citySpriteStyle}" title="${civDef.name} city"></div>
+              <div class="city-view-meta">
+                <div>${isCoastal(g.map, city.x, city.y) ? 'Coastal port' : 'Inland'}</div>
+                <div class="muted">${civDef.name}</div>
+                ${city.celebrating ? '<div class="celeb">We Love the Leader Day!</div>' : ''}
+              </div>
+            </div>
+            <div class="city-radius-wrap">
+              <div class="city-radius-mini" title="Click tiles to assign citizens" data-testid="city-radius">
+                ${miniCells}
+              </div>
+              <div class="city-work-hint muted" data-testid="city-work-hint">Click tiles to work</div>
+            </div>
+          </div>
+
+          <div class="citizen-block">
+            ${this.citizenStrip(city.happy, city.content, city.unhappy)}
+            ${specialistHtml}
+          </div>
+
+          <div class="city-mid">
+            <div class="storage-box food-box">
+              <div class="box-title">Food Storage</div>
+              <div class="prog-track">
+                <div class="prog-fill food-fill" style="width:${foodPct}%"></div>
+              </div>
+              <div class="box-nums">${city.food} / ${needed}</div>
+            </div>
+            <div class="storage-box prod-box">
+              <div class="box-title">Production — ${prodName}</div>
+              <div class="prog-track">
+                <div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>
+              </div>
+              <div class="box-nums">
+                <img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="14" height="14" />
+                ${shields} / ${prodCost || '—'}
+                <span class="muted">· ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="city-lower">
+            <div class="city-col">
+              <div class="section-title">Improvements</div>
+              <ul class="bld-list" data-testid="bld-list">${bldList}</ul>
+            </div>
+            <div class="city-col">
+              <div class="section-title">Change Production</div>
+              <div class="prod-list" data-testid="prod-list">
+                ${units
+                  .map((id) => {
+                    const u = UNIT_TYPES.find((x) => x.id === id)!;
+                    return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${u.name} <span class="cost">(${u.cost})</span></button>`;
+                  })
+                  .join('')}
+                ${buildings
+                  .map((id) => {
+                    const b = BUILDINGS.find((x) => x.id === id)!;
+                    return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${b.name} <span class="cost">(${b.cost})</span></button>`;
+                  })
+                  .join('')}
+              </div>
+            </div>
+            <div class="city-col narrow">
+              <div class="section-title">Supported Units</div>
+              <ul class="unit-support-list" data-testid="unit-support">
+                ${
+                  supported.length
+                    ? supported
+                        .map((u) => {
+                          const ut = UNIT_TYPES.find((x) => x.id === u.typeId);
+                          return `<li>${ut?.name ?? u.typeId}</li>`;
+                        })
+                        .join('')
+                    : '<li class="muted">None nearby</li>'
+                }
+              </ul>
+              <div class="section-title">Trade Routes</div>
+              <ul class="trade-list" data-testid="trade-routes">
+                ${routeLines || '<li class="muted">No routes</li>'}
+              </ul>
+            </div>
+          </div>
         </div>
       </div>`;
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
@@ -615,57 +1077,379 @@ export class App {
         this.showCity();
       });
     });
-    overlay.querySelector('[data-testid="btn-close-city"]')!.addEventListener('click', () => {
-      this.hideOverlay();
-      g.screen = 'playing';
-      this.screen = 'playing';
+    overlay.querySelectorAll('[data-dx][data-dy]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const dx = Number((el as HTMLElement).dataset.dx);
+        const dy = Number((el as HTMLElement).dataset.dy);
+        const result = toggleWorkedTile(city, g.map, dx, dy);
+        g.statusMessage = result.message;
+        this.showCity();
+        this.updateHUD();
+      });
     });
+    this.bindModalClose(overlay);
   }
 
   showTech(): void {
     const g = this.game!;
     const civ = g.playerCiv;
-    const avail = availableTechs(civ);
     this.screen = 'tech';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
+
+    const layout = getTechLayout();
+    const capital = g.cities.find((c) => c.civId === civ.id && c.buildings.includes('palace'));
+    const empireYield = g.cities
+      .filter((c) => c.civId === civ.id)
+      .reduce(
+        (acc, c) => {
+          const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+          const yld = calcCityYield(c, g.map, civ, dist, g.cities);
+          acc.science += yld.science;
+          acc.gold += yld.gold;
+          acc.trade += yld.trade;
+          return acc;
+        },
+        { science: 0, gold: 0, trade: 0 }
+      );
+    const beakers = empireYield.science;
+    const goldFromTax = empireYield.gold;
+    const current = civ.researching ? getTech(civ.researching) : undefined;
+    const currentTurns =
+      current && beakers > 0 ? estimateResearchTurns(civ, current, beakers) : null;
+
+    if (!this.techSelectedId) {
+      this.techSelectedId = civ.researching ?? layout.nodes[0]?.tech.id ?? null;
+    }
+
+    const selectedId = this.techSelectedId;
+    const selectedTech = selectedId ? getTech(selectedId) : undefined;
+    const selectedState = selectedId ? techNodeState(civ, selectedId) : null;
+    const focusRelated = new Set<string>();
+    if (selectedId && this.techFocusEdges) {
+      focusRelated.add(selectedId);
+      const sel = getTech(selectedId);
+      sel?.requires.forEach((r) => focusRelated.add(r));
+      leadsTo(selectedId).forEach((t) => focusRelated.add(t.id));
+    }
+
+    const nodesHtml = layout.nodes
+      .map(({ tech, x, y }) => {
+        const state = techNodeState(civ, tech.id);
+        if (this.techHideDiscovered && state === 'discovered') return '';
+        const unlock = unlockSummary(tech.id);
+        const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
+        const turns =
+          state === 'available' || state === 'researching'
+            ? beakers > 0
+              ? estimateResearchTurns(civ, tech, beakers)
+              : Infinity
+            : null;
+        const turnsLabel =
+          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${turns} turns`;
+        const tip = [
+          tech.name,
+          `Cost ${tech.cost}${turnsLabel}`,
+          prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
+          unlock.text,
+        ].join('\n');
+        const selected = tech.id === selectedId ? ' selected' : '';
+        return `<button type="button" class="tech-node tech-${state}${selected}" data-tech="${tech.id}" data-state="${state}"
+          style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
+          title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
+          <span class="tech-node-name">${tech.name}</span>
+          <span class="tech-node-meta">${tech.cost}${turnsLabel}</span>
+        </button>`;
+      })
+      .join('');
+
+    const edgesSvg = layout.edges
+      .map((e) => {
+        const fromState = techNodeState(civ, e.from);
+        const toState = techNodeState(civ, e.to);
+        const bothHidden =
+          this.techHideDiscovered && fromState === 'discovered' && toState === 'discovered';
+        if (bothHidden) return '';
+        const inFocus =
+          !this.techFocusEdges ||
+          !selectedId ||
+          (focusRelated.has(e.from) && focusRelated.has(e.to) && (e.from === selectedId || e.to === selectedId));
+        const classes = ['tech-edge'];
+        if (toState === 'locked') classes.push('locked');
+        if (this.techFocusEdges && selectedId) {
+          classes.push(inFocus ? 'focus' : 'faint');
+        }
+        if (this.techHoverId && (e.from === this.techHoverId || e.to === this.techHoverId)) {
+          classes.push('hover');
+        }
+        return `<path class="${classes.join(' ')}" d="${e.d}" data-from="${e.from}" data-to="${e.to}" />`;
+      })
+      .join('');
+
+    const zeroHint =
+      beakers <= 0
+        ? empireYield.trade <= 0
+          ? '<span class="tech-zero-hint" data-testid="tech-zero-hint">Need trade from cities/tiles</span>'
+          : '<span class="tech-zero-hint" data-testid="tech-zero-hint">Raise science rate or build Libraries</span>'
+        : '';
+
+    const detailHtml = selectedTech
+      ? (() => {
+          const unlock = unlockSummary(selectedTech.id);
+          const prereqs = selectedTech.requires.length
+            ? selectedTech.requires
+                .map((id) => {
+                  const t = getTech(id);
+                  const st = techNodeState(civ, id);
+                  return `<button type="button" class="tech-chip tech-chip-${st}" data-jump="${id}">${t?.name ?? id}</button>`;
+                })
+                .join(' ')
+            : '<span class="muted">None (starting advance)</span>';
+          const children = leadsTo(selectedTech.id);
+          const leads = children.length
+            ? children
+                .map((t) => {
+                  const st = techNodeState(civ, t.id);
+                  return `<button type="button" class="tech-chip tech-chip-${st}" data-jump="${t.id}">${t.name}</button>`;
+                })
+                .join(' ')
+            : '<span class="muted">—</span>';
+          const unlockBits = [
+            unlock.units.length ? `<div><strong>Units</strong>: ${unlock.units.join(', ')}</div>` : '',
+            unlock.buildings.length
+              ? `<div><strong>Buildings</strong>: ${unlock.buildings.join(', ')}</div>`
+              : '',
+            unlock.govs.length ? `<div><strong>Governments</strong>: ${unlock.govs.join(', ')}</div>` : '',
+          ]
+            .filter(Boolean)
+            .join('');
+          const canPick = selectedState === 'available' || selectedState === 'researching';
+          const turns =
+            canPick && beakers > 0
+              ? estimateResearchTurns(civ, selectedTech, beakers)
+              : canPick
+                ? Infinity
+                : null;
+          const turnsTxt =
+            turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ~${turns} turns`;
+          return `
+            <div class="tech-detail" data-testid="tech-detail">
+              <div class="tech-detail-head">
+                <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
+                <span class="tech-detail-era">${selectedTech.era}</span>
+              </div>
+              <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${selectedTech.cost}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
+              <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
+              <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
+              <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
+              <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${unlock.text}</span>`}</div></div>
+              ${
+                canPick
+                  ? `<button type="button" class="tech-research-btn" data-testid="tech-research-btn"${
+                      selectedState === 'researching' ? ' disabled' : ''
+                    }>${selectedState === 'researching' ? 'Currently researching' : 'Research this'}</button>`
+                  : selectedState === 'discovered'
+                    ? '<p class="muted tech-detail-done">Already discovered</p>'
+                    : '<p class="muted tech-detail-done">Prerequisites not met</p>'
+              }
+            </div>`;
+        })()
+      : '<div class="tech-detail empty" data-testid="tech-detail"><p class="muted">Select an advance</p></div>';
+
     overlay.innerHTML = `
-      <div class="modal tech-modal" data-testid="tech-modal">
-        <div class="civ2-titlebar">Research</div>
-        <div class="modal-body">
-        <p>Science rate: <input data-testid="sci-rate" type="range" min="0" max="10" value="${civ.scienceRate}" /> <span data-testid="sci-val">${civ.scienceRate * 10}%</span></p>
-        <p>Current: <strong>${civ.researching ? TECHS.find((t) => t.id === civ.researching)?.name : 'None'}</strong> (${civ.researchProgress})</p>
-        <div class="tech-list">
-          ${avail
-            .map(
-              (t) =>
-                `<button data-tech="${t.id}" class="${civ.researching === t.id ? 'active' : ''}">${t.name} (${t.cost}) — ${t.unlocks}</button>`
-            )
-            .join('')}
-        </div>
-        <h3>Discovered (${civ.techs.length})</h3>
-        <p class="tech-known">${civ.techs.map((id) => TECHS.find((t) => t.id === id)?.name ?? id).join(', ') || 'None yet'}</p>
-        <button data-testid="btn-close-tech" class="menu-btn">Close</button>
+      <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
+        ${this.modalTitlebar('Research', `${civ.techs.length}/${TECHS.length}`)}
+        <div class="modal-body tech-body">
+          <div class="tech-toolbar">
+            <label class="tech-rate">Science rate
+              <input data-testid="sci-rate" type="range" min="0" max="10" value="${civ.scienceRate}" />
+              <span data-testid="sci-val">${civ.scienceRate * 10}%</span>
+            </label>
+            <p class="tech-rates" data-testid="tech-rates">
+              <span data-testid="tech-beakers">${beakers} beakers/turn</span>
+              <span class="sep">·</span>
+              <span data-testid="tech-gold-tax">${goldFromTax} gold/turn from tax</span>
+              ${zeroHint}
+            </p>
+            <p class="tech-current" data-testid="tech-current">
+              Current: <strong>${current?.name ?? 'None'}</strong>
+              ${current ? `(${civ.researchProgress}/${current.cost}${currentTurns != null ? `, ~${currentTurns} turns` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
+            </p>
+            <label class="tech-filter">
+              <input type="checkbox" data-testid="tech-dim" ${this.techHideDiscovered ? 'checked' : ''} />
+              Hide discovered
+            </label>
+            <label class="tech-filter">
+              <input type="checkbox" data-testid="tech-focus-edges" ${this.techFocusEdges ? 'checked' : ''} />
+              Focus edges
+            </label>
+            <span class="tech-hint muted">Drag / arrows pan · click for details · Esc closes</span>
+          </div>
+          <div class="tech-main">
+            <div class="tech-canvas-wrap" data-testid="tech-canvas" tabindex="0">
+              <div class="tech-canvas" data-testid="tech-canvas-inner"
+                style="width:${layout.width}px;height:${layout.height}px;transform:translate(${this.techTreePanX}px,${this.techTreePanY}px)">
+                <svg class="tech-edges" width="${layout.width}" height="${layout.height}" aria-hidden="true">${edgesSvg}</svg>
+                ${nodesHtml}
+              </div>
+            </div>
+            ${detailHtml}
+          </div>
+          <div class="tech-legend">
+            <span class="leg discovered">Discovered</span>
+            <span class="leg researching">Researching</span>
+            <span class="leg available">Available</span>
+            <span class="leg locked">Locked</span>
+          </div>
         </div>
       </div>`;
+
+    const refreshRates = () => {
+      const yld = g.cities
+        .filter((c) => c.civId === civ.id)
+        .reduce(
+          (acc, c) => {
+            const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+            const cy = calcCityYield(c, g.map, civ, dist, g.cities);
+            acc.science += cy.science;
+            acc.gold += cy.gold;
+            acc.trade += cy.trade;
+            return acc;
+          },
+          { science: 0, gold: 0, trade: 0 }
+        );
+      const beakersEl = overlay.querySelector('[data-testid="tech-beakers"]');
+      const goldEl = overlay.querySelector('[data-testid="tech-gold-tax"]');
+      if (beakersEl) beakersEl.textContent = `${yld.science} beakers/turn`;
+      if (goldEl) goldEl.textContent = `${yld.gold} gold/turn from tax`;
+      let hint = overlay.querySelector('[data-testid="tech-zero-hint"]') as HTMLElement | null;
+      const rates = overlay.querySelector('[data-testid="tech-rates"]');
+      if (yld.science <= 0) {
+        const msg =
+          yld.trade <= 0
+            ? 'Need trade from cities/tiles'
+            : 'Raise science rate or build Libraries';
+        if (!hint && rates) {
+          hint = document.createElement('span');
+          hint.className = 'tech-zero-hint';
+          hint.dataset.testid = 'tech-zero-hint';
+          rates.appendChild(hint);
+        }
+        if (hint) hint.textContent = msg;
+      } else if (hint) {
+        hint.remove();
+      }
+      const cur = civ.researching ? getTech(civ.researching) : undefined;
+      const curEl = overlay.querySelector('[data-testid="tech-current"]');
+      if (curEl && cur) {
+        const t =
+          yld.science > 0 ? estimateResearchTurns(civ, cur, yld.science) : Infinity;
+        const tLabel = Number.isFinite(t) ? `, ~${t} turns` : ', ∞ turns';
+        curEl.innerHTML = `Current: <strong>${cur.name}</strong> (${civ.researchProgress}/${cur.cost}${tLabel})`;
+      }
+    };
+
     const range = overlay.querySelector('[data-testid="sci-rate"]') as HTMLInputElement;
     range.addEventListener('input', () => {
       civ.scienceRate = Number(range.value);
       (overlay.querySelector('[data-testid="sci-val"]') as HTMLElement).textContent =
         `${civ.scienceRate * 10}%`;
+      refreshRates();
+      this.updateHUD();
     });
+    range.addEventListener('change', () => {
+      // Rebuild nodes so turn estimates match the new rate
+      this.showTech();
+    });
+
+    overlay.querySelector('[data-testid="tech-dim"]')?.addEventListener('change', (ev) => {
+      this.techHideDiscovered = (ev.target as HTMLInputElement).checked;
+      this.showTech();
+    });
+
+    overlay.querySelector('[data-testid="tech-focus-edges"]')?.addEventListener('change', (ev) => {
+      this.techFocusEdges = (ev.target as HTMLInputElement).checked;
+      this.showTech();
+    });
+
     overlay.querySelectorAll('[data-tech]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        civ.researching = (btn as HTMLElement).dataset.tech!;
-        civ.researchProgress = 0;
+      const el = btn as HTMLElement;
+      el.addEventListener('click', () => {
+        this.techSelectedId = el.dataset.tech!;
         this.showTech();
-        this.updateHUD();
+      });
+      el.addEventListener('pointerenter', () => {
+        this.techHoverId = el.dataset.tech!;
+        overlay.querySelectorAll('.tech-edge').forEach((path) => {
+          const p = path as SVGPathElement;
+          const from = p.dataset.from;
+          const to = p.dataset.to;
+          p.classList.toggle('hover', from === this.techHoverId || to === this.techHoverId);
+        });
+      });
+      el.addEventListener('pointerleave', () => {
+        this.techHoverId = null;
+        overlay.querySelectorAll('.tech-edge.hover').forEach((path) => path.classList.remove('hover'));
       });
     });
-    overlay.querySelector('[data-testid="btn-close-tech"]')!.addEventListener('click', () => {
-      this.hideOverlay();
-      this.screen = 'playing';
+
+    overlay.querySelectorAll('[data-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.techSelectedId = (btn as HTMLElement).dataset.jump!;
+        this.showTech();
+      });
     });
+
+    overlay.querySelector('[data-testid="tech-research-btn"]')?.addEventListener('click', () => {
+      if (!this.techSelectedId) return;
+      const state = techNodeState(civ, this.techSelectedId);
+      if (state !== 'available' && state !== 'researching') return;
+      civ.researching = this.techSelectedId;
+      civ.researchProgress = 0;
+      this.showTech();
+      this.updateHUD();
+    });
+
+    const wrap = overlay.querySelector('[data-testid="tech-canvas"]') as HTMLElement;
+    const inner = overlay.querySelector('[data-testid="tech-canvas-inner"]') as HTMLElement;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    const applyPan = () => {
+      inner.style.transform = `translate(${this.techTreePanX}px,${this.techTreePanY}px)`;
+    };
+    wrap.addEventListener('pointerdown', (ev) => {
+      if ((ev.target as HTMLElement).closest('[data-tech]')) return;
+      dragging = true;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      wrap.setPointerCapture(ev.pointerId);
+    });
+    wrap.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      this.techTreePanX += ev.clientX - lastX;
+      this.techTreePanY += ev.clientY - lastY;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      applyPan();
+    });
+    wrap.addEventListener('pointerup', () => {
+      dragging = false;
+    });
+    wrap.addEventListener('keydown', (ev) => {
+      const step = 48;
+      if (ev.key === 'ArrowLeft') this.techTreePanX += step;
+      else if (ev.key === 'ArrowRight') this.techTreePanX -= step;
+      else if (ev.key === 'ArrowUp') this.techTreePanY += step;
+      else if (ev.key === 'ArrowDown') this.techTreePanY -= step;
+      else return;
+      ev.preventDefault();
+      applyPan();
+    });
+
+    queueMicrotask(() => wrap.focus());
+    this.bindModalClose(overlay);
   }
 
   showDiplo(): void {
@@ -674,7 +1458,11 @@ export class App {
     this.screen = 'diplomacy';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
-    const rows = CIVS.filter((c) => c.id !== civ.id && c.id < 4)
+    const rows = PLAYABLE_CIVS.filter((c) => {
+      if (c.id === civ.id) return false;
+      const st = g.civs[c.id];
+      return !!st && (st.alive || civ.met.includes(c.id));
+    })
       .map((c) => {
         const st = g.civs[c.id];
         if (!st || !st.alive) return `<div>${c.name}: Eliminated</div>`;
@@ -702,10 +1490,9 @@ export class App {
       .join('');
     overlay.innerHTML = `
       <div class="modal diplo-modal" data-testid="diplo-modal">
-        <div class="civ2-titlebar">Diplomacy</div>
+        ${this.modalTitlebar('Diplomacy')}
         <div class="modal-body">
         ${rows}
-        <button data-testid="btn-close-diplo" class="menu-btn">Close</button>
         </div>
       </div>`;
     const bind = (sel: string, action: 'war' | 'peace' | 'alliance' | 'ceasefire' | 'gift') => {
@@ -757,10 +1544,7 @@ export class App {
       });
     });
     void bind;
-    overlay.querySelector('[data-testid="btn-close-diplo"]')!.addEventListener('click', () => {
-      this.hideOverlay();
-      this.screen = 'playing';
-    });
+    this.bindModalClose(overlay);
   }
 
   showGov(): void {
@@ -773,7 +1557,7 @@ export class App {
     const avail = availableGovernments(civ);
     overlay.innerHTML = `
       <div class="modal gov-modal" data-testid="gov-modal">
-        <div class="civ2-titlebar">Government</div>
+        ${this.modalTitlebar('Government')}
         <div class="modal-body">
         <p data-testid="gov-current">Current: <strong>${cur.name}</strong>${civ.anarchyTurns ? ` · Anarchy ${civ.anarchyTurns} → ${civ.pendingGovernment}` : ''}</p>
         <p>${cur.desc}</p>
@@ -785,7 +1569,6 @@ export class App {
             </button>`;
           }).join('')}
         </div>
-        <button data-testid="btn-close-gov" class="menu-btn">Close</button>
         </div>
       </div>`;
     overlay.querySelectorAll('[data-gov]').forEach((btn) => {
@@ -795,10 +1578,7 @@ export class App {
         this.updateHUD();
       });
     });
-    overlay.querySelector('[data-testid="btn-close-gov"]')!.addEventListener('click', () => {
-      this.hideOverlay();
-      this.screen = 'playing';
-    });
+    this.bindModalClose(overlay);
   }
 
   showAdvisors(): void {
@@ -809,7 +1589,7 @@ export class App {
     const reports = buildAdvisorReports(g);
     overlay.innerHTML = `
       <div class="modal advisors-modal" data-testid="advisors-modal">
-        <div class="civ2-titlebar">Advisors</div>
+        ${this.modalTitlebar('Advisors')}
         <div class="modal-body">
         <div class="advisor-grid">
           ${reports
@@ -821,13 +1601,9 @@ export class App {
             )
             .join('')}
         </div>
-        <button data-testid="btn-close-advisors" class="menu-btn">Close</button>
         </div>
       </div>`;
-    overlay.querySelector('[data-testid="btn-close-advisors"]')!.addEventListener('click', () => {
-      this.hideOverlay();
-      this.screen = 'playing';
-    });
+    this.bindModalClose(overlay);
   }
 
   showEndScreen(): void {
@@ -837,9 +1613,14 @@ export class App {
     this.screen = win ? 'victory' : 'defeat';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
+    const goTitle = () => {
+      cancelAnimationFrame(this.raf);
+      this.game = null;
+      this.showTitle();
+    };
     overlay.innerHTML = `
       <div class="modal end-modal" data-testid="${win ? 'victory-screen' : 'defeat-screen'}">
-        <div class="civ2-titlebar">${win ? 'Victory' : 'Defeat'}</div>
+        ${this.modalTitlebar(win ? 'Victory' : 'Defeat')}
         <div class="modal-body">
         <h1>${win ? 'Victory!' : 'Defeat'}</h1>
         <p data-testid="victory-message">${v.message}</p>
@@ -847,11 +1628,8 @@ export class App {
         <button data-testid="btn-title" class="menu-btn">Title Screen</button>
         </div>
       </div>`;
-    overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', () => {
-      cancelAnimationFrame(this.raf);
-      this.game = null;
-      this.showTitle();
-    });
+    overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', goTitle);
+    this.bindModalClose(overlay, goTitle);
   }
 
   hideOverlay(): void {
@@ -860,5 +1638,6 @@ export class App {
       overlay.classList.add('hidden');
       overlay.innerHTML = '';
     }
+    this.syncEndTurnToast();
   }
 }

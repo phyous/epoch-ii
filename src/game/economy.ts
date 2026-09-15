@@ -1,4 +1,4 @@
-import type { City, Tile, CivState } from './types';
+import type { City, Tile, CivState, WorkedOffset } from './types';
 import type { GameMap } from './map';
 import { TERRAIN_YIELD, BUILDINGS } from './types';
 import { govModifiers } from './government';
@@ -14,34 +14,194 @@ export interface CityYield {
   corruption: number;
 }
 
-export function workedTiles(city: City, map: GameMap): Tile[] {
-  const tiles: Tile[] = [];
-  const needed = city.size + 1;
-  const candidates: { t: Tile; score: number }[] = [];
+export interface ToggleWorkResult {
+  ok: boolean;
+  message: string;
+}
+
+/** Civ II–style city radius: 5×5 square minus the four corner tiles. */
+export function isWorkableOffset(dx: number, dy: number): boolean {
+  if (dx === 0 && dy === 0) return false; // center handled separately
+  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) return false;
+  if (Math.abs(dx) === 2 && Math.abs(dy) === 2) return false;
+  return true;
+}
+
+export function tileWorkScore(t: Tile): number {
+  const yld = TERRAIN_YIELD[t.terrain];
+  let score = yld.food * 3 + yld.shields * 2 + yld.trade;
+  if (t.river) score += 2;
+  if (t.improvement === 'irrigation') score += 2;
+  if (t.improvement === 'mine') score += 2;
+  if (t.road) score += 1;
+  if (t.pollution) score -= 3;
+  return score;
+}
+
+function offsetKey(o: WorkedOffset): string {
+  return `${o.dx},${o.dy}`;
+}
+
+function tileAtOffset(city: City, map: GameMap, dx: number, dy: number): Tile | null {
+  const x = city.x + dx;
+  const y = city.y + dy;
+  if (x < 0 || y < 0 || x >= map.width || y >= map.height) return null;
+  return map.tiles[y]![x]!;
+}
+
+/** All valid radius candidates (excluding city center), with scores. */
+export function listWorkCandidates(
+  city: City,
+  map: GameMap
+): { dx: number; dy: number; tile: Tile; score: number }[] {
+  const out: { dx: number; dy: number; tile: Tile; score: number }[] = [];
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
-      if (dx === 0 && dy === 0) continue;
-      if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-      const x = city.x + dx;
-      const y = city.y + dy;
-      if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;
-      const t = map.tiles[y]![x]!;
-      const yld = TERRAIN_YIELD[t.terrain];
-      let score = yld.food * 3 + yld.shields * 2 + yld.trade;
-      if (t.river) score += 2;
-      if (t.improvement === 'irrigation') score += 2;
-      if (t.improvement === 'mine') score += 2;
-      if (t.road) score += 1;
-      if (t.pollution) score -= 3;
-      candidates.push({ t, score });
+      if (!isWorkableOffset(dx, dy)) continue;
+      const tile = tileAtOffset(city, map, dx, dy);
+      if (!tile) continue;
+      out.push({ dx, dy, tile, score: tileWorkScore(tile) });
     }
   }
-  candidates.sort((a, b) => b.score - a.score);
-  tiles.push(map.tiles[city.y]![city.x]!);
-  for (let i = 0; i < Math.min(needed - 1, candidates.length); i++) {
-    tiles.push(candidates[i]!.t);
+  return out;
+}
+
+/** Auto-pick best tiles for `city.size` citizens. Center is never stored. */
+export function autoAssignWorkedTiles(city: City, map: GameMap): void {
+  const candidates = listWorkCandidates(city, map);
+  candidates.sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
+  const n = Math.min(city.size, candidates.length);
+  city.worked = candidates.slice(0, n).map((c) => ({ dx: c.dx, dy: c.dy }));
+}
+
+/**
+ * Ensure `city.worked` is valid: migrate missing arrays, drop OOB/invalid,
+ * trim to citizen cap, and fill empties by auto-assign.
+ */
+export function ensureWorkedTiles(city: City, map: GameMap): void {
+  if (!city.worked || !Array.isArray(city.worked)) {
+    city.worked = [];
+  }
+  // Dedup + validate offsets still in radius / on map
+  const seen = new Set<string>();
+  const valid: WorkedOffset[] = [];
+  for (const o of city.worked) {
+    if (!o || typeof o.dx !== 'number' || typeof o.dy !== 'number') continue;
+    if (!isWorkableOffset(o.dx, o.dy)) continue;
+    if (!tileAtOffset(city, map, o.dx, o.dy)) continue;
+    const k = offsetKey(o);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    valid.push({ dx: o.dx, dy: o.dy });
+  }
+  city.worked = valid;
+
+  if (city.worked.length === 0) {
+    autoAssignWorkedTiles(city, map);
+    return;
+  }
+
+  // Over citizen cap (e.g. after shrink): drop worst first
+  if (city.worked.length > city.size) {
+    trimWorstWorked(city, map, city.worked.length - city.size);
+  }
+}
+
+function trimWorstWorked(city: City, map: GameMap, count: number): void {
+  if (count <= 0 || city.worked.length === 0) return;
+  const scored = city.worked.map((o) => {
+    const t = tileAtOffset(city, map, o.dx, o.dy)!;
+    return { o, score: tileWorkScore(t) };
+  });
+  scored.sort((a, b) => a.score - b.score || a.o.dx - b.o.dx || a.o.dy - b.o.dy);
+  const drop = new Set(scored.slice(0, count).map((s) => offsetKey(s.o)));
+  city.worked = city.worked.filter((o) => !drop.has(offsetKey(o)));
+}
+
+/** On growth: auto-work the best available unworked tile. */
+export function onCityGrowthAssign(city: City, map: GameMap): void {
+  ensureWorkedTiles(city, map);
+  if (city.worked.length >= city.size) return;
+  const workedKeys = new Set(city.worked.map(offsetKey));
+  const candidates = listWorkCandidates(city, map)
+    .filter((c) => !workedKeys.has(`${c.dx},${c.dy}`))
+    .sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
+  const next = candidates[0];
+  if (next) city.worked.push({ dx: next.dx, dy: next.dy });
+}
+
+/** On shrink: drop the worst worked tile. */
+export function onCityShrinkAssign(city: City, map: GameMap): void {
+  ensureWorkedTiles(city, map);
+  if (city.worked.length > city.size) {
+    trimWorstWorked(city, map, city.worked.length - city.size);
+  }
+}
+
+/**
+ * Tiles currently contributing yield: city center + citizen-worked tiles.
+ * Uses player assignment when present; auto-assigns if empty.
+ */
+export function workedTiles(city: City, map: GameMap): Tile[] {
+  ensureWorkedTiles(city, map);
+  const tiles: Tile[] = [map.tiles[city.y]![city.x]!];
+  for (const o of city.worked) {
+    const t = tileAtOffset(city, map, o.dx, o.dy);
+    if (t) tiles.push(t);
   }
   return tiles;
+}
+
+/**
+ * Toggle / assign work on a radius tile (city-view click).
+ *
+ * Civ-like rules (center always worked, not stored in `city.worked`):
+ * - Click city center → no-op (always worked).
+ * - Click a worked tile → unwork it.
+ * - Click an unworked tile under citizen cap → work it.
+ * - At citizen cap (`worked.length >= size`), clicking an unworked tile
+ *   auto-unworks the lowest-scoring currently worked tile and works the
+ *   clicked one (reassignment), matching Civ II “force this tile” feel.
+ */
+export function toggleWorkedTile(
+  city: City,
+  map: GameMap,
+  dx: number,
+  dy: number
+): ToggleWorkResult {
+  ensureWorkedTiles(city, map);
+
+  if (dx === 0 && dy === 0) {
+    return { ok: false, message: 'City center is always worked.' };
+  }
+  if (!isWorkableOffset(dx, dy)) {
+    return { ok: false, message: 'Outside city radius.' };
+  }
+  if (!tileAtOffset(city, map, dx, dy)) {
+    return { ok: false, message: 'Tile is off the map.' };
+  }
+
+  const idx = city.worked.findIndex((o) => o.dx === dx && o.dy === dy);
+  if (idx >= 0) {
+    city.worked.splice(idx, 1);
+    return { ok: true, message: 'Citizen withdrawn from tile.' };
+  }
+
+  if (city.worked.length < city.size) {
+    city.worked.push({ dx, dy });
+    return { ok: true, message: 'Citizen assigned to tile.' };
+  }
+
+  // At cap: swap out worst worked tile for the clicked one.
+  if (city.worked.length === 0) {
+    return { ok: false, message: 'No free citizens to assign.' };
+  }
+  trimWorstWorked(city, map, 1);
+  city.worked.push({ dx, dy });
+  return {
+    ok: true,
+    message: 'Reassigned citizen from poorest tile.',
+  };
 }
 
 export function calcCityYield(

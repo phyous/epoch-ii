@@ -1,5 +1,5 @@
 import type { Game } from './game';
-import { CIVS, UNIT_TYPES, TECHS, BUILDINGS } from './types';
+import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
 import { getGovernment } from './government';
 import { calcCityYield } from './economy';
 import { countGlobalPollution } from './pollution';
@@ -73,7 +73,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     const t = UNIT_TYPES.find((x) => x.id === u.typeId);
     return t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
   });
-  const wars = civ.atWar.filter((id) => id !== 4 && game.civs[id]?.alive);
+  const wars = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
   const military: AdvisorReport = {
     id: 'military',
     title: 'Military Advisor',
@@ -85,6 +85,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         ? 'Warning: some cities lack garrison!'
         : 'Cities have garrisons.',
       `Naval: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'sea').length} · Air: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air').length}`,
+      `Barbarians: ${BARBARIAN_LEVEL_LABELS[game.config.barbarians ?? 'restless']}`,
     ],
   };
 
