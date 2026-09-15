@@ -24,9 +24,13 @@ export interface CityYield {
   corruption: number;
 }
 
+/** Structured tile-toggle outcome — branch on this, not message copy. */
+export type ToggleWorkKind = 'work' | 'unwork' | 'swap' | 'none';
+
 export interface ToggleWorkResult {
   ok: boolean;
   message: string;
+  kind: ToggleWorkKind;
 }
 
 export function emptySpecialists(): CitySpecialists {
@@ -78,35 +82,35 @@ export function dropOneSpecialist(city: City): boolean {
 export function addSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
   ensureSpecialistsShape(city);
   if (idleCitizens(city) <= 0) {
-    return { ok: false, message: 'No idle citizens — unwork a tile first.' };
+    return { ok: false, message: 'No idle citizens — unwork a tile first.', kind: 'none' };
   }
   city.specialists[kind] += 1;
-  return { ok: true, message: `Assigned ${kind}.` };
+  return { ok: true, message: `Assigned ${kind}.`, kind: 'none' };
 }
 
 export function removeSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
   ensureSpecialistsShape(city);
   if (city.specialists[kind] <= 0) {
-    return { ok: false, message: `No ${kind} to remove.` };
+    return { ok: false, message: `No ${kind} to remove.`, kind: 'none' };
   }
   city.specialists[kind] -= 1;
-  return { ok: true, message: `Removed ${kind}.` };
+  return { ok: true, message: `Removed ${kind}.`, kind: 'none' };
 }
 
 /** Cycle one specialist face: entertainer → taxman → scientist → remove. */
 export function cycleSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
   ensureSpecialistsShape(city);
   if (city.specialists[kind] <= 0) {
-    return { ok: false, message: 'No specialist there.' };
+    return { ok: false, message: 'No specialist there.', kind: 'none' };
   }
   city.specialists[kind] -= 1;
   const next: SpecialistKind | null =
     kind === 'entertainer' ? 'taxman' : kind === 'taxman' ? 'scientist' : null;
   if (next) {
     city.specialists[next] += 1;
-    return { ok: true, message: `Now a ${next}.` };
+    return { ok: true, message: `Now a ${next}.`, kind: 'none' };
   }
-  return { ok: true, message: 'Specialist returned to idle labor.' };
+  return { ok: true, message: 'Specialist returned to idle labor.', kind: 'none' };
 }
 
 
@@ -267,43 +271,44 @@ export function toggleWorkedTile(
   ensureWorkedTiles(city, map);
 
   if (dx === 0 && dy === 0) {
-    return { ok: false, message: 'City center is always worked.' };
+    return { ok: false, message: 'City center is always worked.', kind: 'none' };
   }
   if (!isWorkableOffset(dx, dy)) {
-    return { ok: false, message: 'Outside city radius.' };
+    return { ok: false, message: 'Outside city radius.', kind: 'none' };
   }
   if (!tileAtOffset(city, map, dx, dy)) {
-    return { ok: false, message: 'Tile is off the map.' };
+    return { ok: false, message: 'Tile is off the map.', kind: 'none' };
   }
 
   const idx = city.worked.findIndex((o) => o.dx === dx && o.dy === dy);
   if (idx >= 0) {
     city.worked.splice(idx, 1);
-    return { ok: true, message: 'Citizen withdrawn from tile.' };
+    return { ok: true, message: 'Citizen withdrawn from tile.', kind: 'unwork' };
   }
 
   const laborUsed = city.worked.length + specialistCount(city);
   if (laborUsed < city.size) {
     city.worked.push({ dx, dy });
     clampSpecialists(city);
-    return { ok: true, message: 'Citizen assigned to tile.' };
+    return { ok: true, message: 'Citizen assigned to tile.', kind: 'work' };
   }
 
   // Prefer reclaiming a specialist before swapping tiles
   if (dropOneSpecialist(city)) {
     city.worked.push({ dx, dy });
-    return { ok: true, message: 'Specialist reassigned to tile.' };
+    return { ok: true, message: 'Specialist reassigned to tile.', kind: 'work' };
   }
 
   // At cap: swap out worst worked tile for the clicked one.
   if (city.worked.length === 0) {
-    return { ok: false, message: 'No free citizens to assign.' };
+    return { ok: false, message: 'No free citizens to assign.', kind: 'none' };
   }
   trimWorstWorked(city, map, 1);
   city.worked.push({ dx, dy });
   return {
     ok: true,
     message: 'Reassigned citizen from poorest tile.',
+    kind: 'swap',
   };
 }
 
@@ -416,7 +421,6 @@ export function previewYieldIfToggle(
       scientist: city.specialists.scientist,
     },
   };
-  const wasWorked = clone.worked.some((o) => o.dx === dx && o.dy === dy);
   const result = toggleWorkedTile(clone, map, dx, dy);
   if (!result.ok) {
     return {
@@ -428,14 +432,11 @@ export function previewYieldIfToggle(
     };
   }
   const after = calcCityYield(clone, map, civ, capitalDist, allCities);
-  let action: YieldTogglePreview['action'];
-  if (wasWorked) {
-    action = 'unwork';
-  } else if (result.message === 'Reassigned citizen from poorest tile.') {
-    action = 'swap';
-  } else {
-    action = 'work';
-  }
+  // Prefer structured kind from toggleWorkedTile (copy-stable).
+  const action: YieldTogglePreview['action'] =
+    result.kind === 'swap' || result.kind === 'unwork' || result.kind === 'work'
+      ? result.kind
+      : 'work';
   return {
     action,
     tileYield,

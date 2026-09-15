@@ -1688,11 +1688,13 @@ export class App {
           : '';
         let deltaHtml = '';
         let titleBits = `${status} · F${absY.food} S${absY.shields} T${absY.trade}`;
+        let tipAction: 'work' | 'unwork' | 'swap' | 'none' = 'none';
         if (isCity) {
           deltaHtml = `<div class="tip-delta tip-delta-muted">Always worked</div>`;
           titleBits = `${status} (city center — always worked) · F${absY.food} S${absY.shields} T${absY.trade}`;
         } else {
           const preview = previewYieldIfToggle(city, g.map, civ, dist, g.cities, dx, dy);
+          tipAction = preview.action;
           if (preview.action === 'work') {
             deltaHtml = fmtDeltaLine('If work', preview.delta.food, preview.delta.shields, preview.delta.trade, true);
             titleBits += ` · If work: Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
@@ -1728,7 +1730,7 @@ export class App {
             : '';
         const tip = `<span class="tile-tip" role="tooltip" data-testid="tile-tip"><div class="tip-status">${escAttr(status)}</div><div class="tip-abs">${absLine}</div>${addsHtml}${deltaHtml}</span>`;
         const title = escAttr(titleBits);
-        miniCells += `<button type="button" class="${cls}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" title="${title}" aria-label="${title}">${pips}${tip}</button>`;
+        miniCells += `<button type="button" class="${cls}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" data-action="${tipAction}" title="${title}" aria-label="${title}">${pips}${tip}</button>`;
       }
     }
 

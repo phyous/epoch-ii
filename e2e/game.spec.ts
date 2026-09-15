@@ -2983,12 +2983,15 @@ test.describe('Epoch II', () => {
     const tipTitle = await worked.getAttribute('title');
     expect(tipTitle || '').toMatch(/F\d+ S\d+ T\d+/);
     expect(tipTitle || '').toMatch(/If unwork:/);
+    expect(await worked.getAttribute('data-action')).toBe('unwork');
 
     const idle = page.locator('.mini-cell.idle.clickable').first();
     if (await idle.count()) {
       const idleTitle = await idle.getAttribute('title');
       expect(idleTitle || '').toMatch(/F\d+ S\d+ T\d+/);
       expect(idleTitle || '').toMatch(/If (work|swap)/);
+      const idleAction = await idle.getAttribute('data-action');
+      expect(idleAction === 'work' || idleAction === 'swap').toBeTruthy();
     }
 
     const center = page.locator('.mini-cell.is-city').first();
@@ -2996,6 +2999,7 @@ test.describe('Epoch II', () => {
     const centerTitle = await center.getAttribute('title');
     expect(centerTitle || '').toMatch(/always worked/i);
     expect(centerTitle || '').not.toMatch(/If (work|unwork|swap)/);
+    expect(await center.getAttribute('data-action')).toBe('none');
 
     // At citizen cap, idle hover must describe swap (not bare If work: 0/0/0)
     await page.evaluate(() => {
@@ -3024,6 +3028,8 @@ test.describe('Epoch II', () => {
     });
     const idleAtCap = page.locator('.mini-cell.idle.clickable').first();
     await expect(idleAtCap).toBeVisible();
+    // Structured action (copy-stable) — not message string
+    expect(await idleAtCap.getAttribute('data-action')).toBe('swap');
     const swapTitle = await idleAtCap.getAttribute('title');
     expect(swapTitle || '').toMatch(/If swap \(drops poorest\)/);
     expect(swapTitle || '').toMatch(/Adds F\d+ S\d+ T\d+/);
