@@ -41,6 +41,10 @@ import {
   isSfxMuted,
   setMusicMuted,
   setSfxMuted,
+  getMusicVolume,
+  getSfxVolume,
+  setMusicVolume,
+  setSfxVolume,
 } from '../game/sound';
 
 
@@ -219,21 +223,37 @@ export class App {
     this.screen = 'title';
     this.root.innerHTML = `
       <div class="screen title-screen" data-testid="title-screen">
-        <div class="title-bg"></div>
+        <div class="title-vista" aria-hidden="true">
+          <div class="title-parallax title-layer-sky"></div>
+          <div class="title-parallax title-layer-splash"></div>
+          <div class="title-parallax title-layer-map"></div>
+          <div class="title-parallax title-layer-near"></div>
+          <div class="title-vista-vignette"></div>
+        </div>
         <div class="civ2-frame title-frame">
-          <div class="civ2-titlebar">Epoch II</div>
+          <div class="civ2-titlebar"><span class="title-text">Epoch II</span></div>
           <div class="title-frame-body">
-            <img class="title-banner" src="./assets/title_banner.png" alt="" />
-            <h1 class="game-title">EPOCH II</h1>
+            <div class="title-logo-stack">
+              <div class="title-wordmark" aria-hidden="true">
+                <span class="title-wordmark-plate"></span>
+              </div>
+              <h1 class="game-title">EPOCH II</h1>
+              <div class="title-logo-rule" aria-hidden="true"></div>
+            </div>
             <p class="subtitle">An original homage to classic turn-based empire building</p>
             <div class="title-menu">
-              <button data-testid="btn-new" class="menu-btn">New Game</button>
-              <button data-testid="btn-continue" class="menu-btn" ${hasSave() ? '' : 'disabled'}>Continue</button>
-              <button data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel</button>
+              <button type="button" data-testid="btn-new" class="menu-btn menu-btn-primary">New Game</button>
+              <button type="button" data-testid="btn-continue" class="menu-btn" ${hasSave() ? '' : 'disabled'}>Continue</button>
+              <button type="button" data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel</button>
+              <div class="title-menu-row">
+                <button type="button" data-testid="btn-options" class="menu-btn secondary">Options</button>
+                <button type="button" data-testid="btn-credits" class="menu-btn secondary">Credits</button>
+              </div>
             </div>
             <p class="ip-note">Original pixel art &amp; design. Not affiliated with Civilization or MicroProse.</p>
           </div>
         </div>
+        <div class="title-modal-host" data-testid="title-modal-host" hidden></div>
       </div>`;
     this.restoreAudioPrefs();
     playTitleMusic();
@@ -259,6 +279,167 @@ export class App {
         scenario: 'tiny',
       });
     });
+    this.root.querySelector('[data-testid="btn-options"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiOpenModal();
+      this.openTitleOptions();
+    });
+    this.root.querySelector('[data-testid="btn-credits"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiOpenModal();
+      this.openTitleCredits();
+    });
+  }
+
+  closeTitleModal(): void {
+    const host = this.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null;
+    if (!host) return;
+    host.hidden = true;
+    host.innerHTML = '';
+  }
+
+  openTitleOptions(): void {
+    const host = this.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null;
+    if (!host) return;
+    const musicMuted = isMusicMuted();
+    const sfxMuted = isSfxMuted();
+    const musicVol = Math.round(getMusicVolume() * 100);
+    const sfxVol = Math.round(getSfxVolume() * 100);
+    host.hidden = false;
+    host.innerHTML = `
+      <div class="title-modal-backdrop" data-testid="options-modal">
+        <div class="civ2-frame title-modal-frame" role="dialog" aria-labelledby="options-title">
+          ${this.modalTitlebar('Options', '', 'btn-options-close')}
+          <div class="title-modal-body">
+            <div class="options-grid">
+              <label class="options-row">
+                <span>Music</span>
+                <button type="button" data-testid="opt-mute-music" class="menu-btn secondary" aria-pressed="${musicMuted}">${musicMuted ? 'Muted' : 'On'}</button>
+              </label>
+              <label class="options-row">
+                <span>Music volume</span>
+                <input data-testid="opt-music-vol" type="range" min="0" max="100" value="${musicVol}" />
+              </label>
+              <label class="options-row">
+                <span>Sound effects</span>
+                <button type="button" data-testid="opt-mute-sfx" class="menu-btn secondary" aria-pressed="${sfxMuted}">${sfxMuted ? 'Muted' : 'On'}</button>
+              </label>
+              <label class="options-row">
+                <span>SFX volume</span>
+                <input data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${sfxVol}" />
+              </label>
+            </div>
+            <div class="title-menu horizontal-menu">
+              <button type="button" data-testid="btn-options-done" class="menu-btn">Done</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const close = () => {
+      sfxUiCancel();
+      this.closeTitleModal();
+    };
+    host.querySelector('[data-testid="btn-options-close"]')!.addEventListener('click', close);
+    host.querySelector('[data-testid="btn-options-done"]')!.addEventListener('click', () => {
+      sfxUiConfirm();
+      this.persistAudioPrefs();
+      this.closeTitleModal();
+    });
+    host.querySelector('.title-modal-backdrop')!.addEventListener('click', (ev) => {
+      if (ev.target === ev.currentTarget) close();
+    });
+    const musBtn = host.querySelector('[data-testid="opt-mute-music"]') as HTMLButtonElement;
+    const sfxBtn = host.querySelector('[data-testid="opt-mute-sfx"]') as HTMLButtonElement;
+    musBtn.addEventListener('click', () => {
+      unlockAudio();
+      setMusicMuted(!isMusicMuted());
+      const m = isMusicMuted();
+      musBtn.textContent = m ? 'Muted' : 'On';
+      musBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+      this.persistAudioPrefs();
+      sfxUiClick();
+    });
+    sfxBtn.addEventListener('click', () => {
+      unlockAudio();
+      setSfxMuted(!isSfxMuted());
+      const m = isSfxMuted();
+      sfxBtn.textContent = m ? 'Muted' : 'On';
+      sfxBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+      this.persistAudioPrefs();
+      sfxUiClick();
+    });
+    (host.querySelector('[data-testid="opt-music-vol"]') as HTMLInputElement).addEventListener('input', (ev) => {
+      const v = Number((ev.target as HTMLInputElement).value) / 100;
+      setMusicVolume(v);
+      this.persistAudioPrefs();
+    });
+    (host.querySelector('[data-testid="opt-sfx-vol"]') as HTMLInputElement).addEventListener('input', (ev) => {
+      const v = Number((ev.target as HTMLInputElement).value) / 100;
+      setSfxVolume(v);
+      this.persistAudioPrefs();
+    });
+  }
+
+  openTitleCredits(): void {
+    const host = this.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null;
+    if (!host) return;
+    host.hidden = false;
+    host.innerHTML = `
+      <div class="title-modal-backdrop" data-testid="credits-modal">
+        <div class="civ2-frame title-modal-frame" role="dialog" aria-labelledby="credits-title">
+          ${this.modalTitlebar('Credits', '', 'btn-credits-close')}
+          <div class="title-modal-body credits-body">
+            <p><strong>Epoch II</strong> — original empire-builder homage.</p>
+            <ul class="credits-list">
+              <li>Design &amp; code — Epoch II team</li>
+              <li>Pixel art &amp; chrome — original assets only</li>
+              <li>Audio — original loops &amp; stingers</li>
+            </ul>
+            <p class="ip-note credits-disclaimer">Not affiliated with Civilization, MicroProse, or any related trademarks. All art and design are original.</p>
+            <div class="title-menu horizontal-menu">
+              <button type="button" data-testid="btn-credits-done" class="menu-btn">Close</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const close = () => {
+      sfxUiCancel();
+      this.closeTitleModal();
+    };
+    host.querySelector('[data-testid="btn-credits-close"]')!.addEventListener('click', close);
+    host.querySelector('[data-testid="btn-credits-done"]')!.addEventListener('click', close);
+    host.querySelector('.title-modal-backdrop')!.addEventListener('click', (ev) => {
+      if (ev.target === ev.currentTarget) close();
+    });
+  }
+
+  /** Leader bust path: ./assets/leaders/{civId}.png (0–18). Barbarian 19 skipped. */
+  leaderPortraitSrc(civId: number): string {
+    return `./assets/leaders/${civId}.png`;
+  }
+
+  bindLeaderPortrait(portrait: HTMLElement, civId: number, leader: string): void {
+    const img = portrait.querySelector('.civ-portrait-img') as HTMLImageElement | null;
+    const inner = portrait.querySelector('.civ-portrait-inner');
+    if (!img || !inner) return;
+    portrait.classList.remove('has-art');
+    img.classList.remove('is-loaded', 'is-missing');
+    img.alt = `Portrait of ${leader}`;
+    const onLoad = () => {
+      img.classList.add('is-loaded');
+      img.classList.remove('is-missing');
+      portrait.classList.add('has-art');
+    };
+    const onErr = () => {
+      img.classList.add('is-missing');
+      img.classList.remove('is-loaded');
+      portrait.classList.remove('has-art');
+    };
+    img.onload = onLoad;
+    img.onerror = onErr;
+    // Force reload even if same path when switching away and back
+    img.removeAttribute('src');
+    img.src = this.leaderPortraitSrc(civId);
   }
 
   showNewGame(): void {
@@ -271,13 +452,22 @@ export class App {
     const barbLevels = Object.keys(BARBARIAN_LEVEL_LABELS) as BarbarianLevel[];
     this.root.innerHTML = `
       <div class="screen newgame-screen" data-testid="newgame-screen">
+        <div class="title-vista newgame-vista" aria-hidden="true">
+          <div class="title-parallax title-layer-sky"></div>
+          <div class="title-parallax title-layer-map"></div>
+          <div class="title-vista-vignette"></div>
+        </div>
         <div class="civ2-frame newgame-frame">
-          <div class="civ2-titlebar">Select Your Civilization</div>
+          <div class="civ2-titlebar"><span class="title-text">Select Your Civilization</span></div>
           <div class="newgame-body">
             <div class="civ-picker">
               <div class="civ-portrait" data-testid="civ-portrait" data-civ="${selected.id}" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
-                <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${selected.leader}"><span class="leader-hair"></span></div>
+                <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${selected.leader}">
+                  <img class="civ-portrait-img" data-testid="civ-portrait-img" alt="" decoding="async" />
+                  <span class="leader-hair" aria-hidden="true"></span>
+                </div>
                 <div class="civ-portrait-label">${selected.leader}</div>
+                <div class="civ-portrait-civ">${selected.name}</div>
               </div>
               <div class="civ-details">
               <p class="civ-trait" data-testid="civ-trait">${CIV_TRAIT_BLURBS[selected.id] ?? selected.adjective + ' civilization.'}</p>
@@ -328,18 +518,21 @@ export class App {
                       .join('')}
                   </select>
                 </label>
-                <details class="advanced-seed">
-                  <summary>Advanced</summary>
-                  <label>Seed
-                    <input data-testid="input-seed" type="number" value="${o.seed}" />
-                  </label>
+                <details class="advanced-seed advanced-options">
+                  <summary>Advanced options</summary>
+                  <div class="advanced-options-body">
+                    <label>Map seed
+                      <input data-testid="input-seed" type="number" value="${o.seed}" />
+                    </label>
+                    <p class="advanced-hint">Same seed + settings reproduce the map layout. Leave default for a fresh world.</p>
+                  </div>
                 </details>
               </div>
               </div>
             </div>
-            <div class="title-menu horizontal-menu">
-              <button data-testid="btn-back" class="menu-btn secondary">Cancel</button>
-              <button data-testid="btn-start" class="menu-btn">Start Game</button>
+            <div class="title-menu horizontal-menu newgame-actions">
+              <button type="button" data-testid="btn-back" class="menu-btn secondary">Cancel</button>
+              <button type="button" data-testid="btn-start" class="menu-btn menu-btn-primary">Start Game</button>
             </div>
           </div>
         </div>
@@ -353,10 +546,14 @@ export class App {
       portrait.dataset.civ = String(c.id);
       portrait.querySelector('.civ-portrait-inner')!.setAttribute('aria-label', `Portrait of ${c.leader}`);
       portrait.querySelector('.civ-portrait-label')!.textContent = c.leader;
+      const civName = portrait.querySelector('.civ-portrait-civ');
+      if (civName) civName.textContent = c.name;
       const trait = this.root.querySelector('[data-testid="civ-trait"]');
       if (trait) trait.textContent = CIV_TRAIT_BLURBS[c.id] ?? `${c.adjective} civilization.`;
+      this.bindLeaderPortrait(portrait, c.id, c.leader);
     };
     civSel.addEventListener('change', refreshPortrait);
+    refreshPortrait();
     this.root.querySelector('[data-testid="btn-back"]')!.addEventListener('click', () => {
       sfxUiCancel();
       this.showTitle();
@@ -1414,9 +1611,16 @@ export class App {
     try {
       const raw = localStorage.getItem('epoch2-audio');
       if (!raw) return;
-      const pref = JSON.parse(raw) as { musicMuted?: boolean; sfxMuted?: boolean };
+      const pref = JSON.parse(raw) as {
+        musicMuted?: boolean;
+        sfxMuted?: boolean;
+        musicVolume?: number;
+        sfxVolume?: number;
+      };
       if (typeof pref.musicMuted === 'boolean') setMusicMuted(pref.musicMuted);
       if (typeof pref.sfxMuted === 'boolean') setSfxMuted(pref.sfxMuted);
+      if (typeof pref.musicVolume === 'number') setMusicVolume(pref.musicVolume);
+      if (typeof pref.sfxVolume === 'number') setSfxVolume(pref.sfxVolume);
     } catch {
       /* ignore */
     }
@@ -1426,7 +1630,12 @@ export class App {
     try {
       localStorage.setItem(
         'epoch2-audio',
-        JSON.stringify({ musicMuted: isMusicMuted(), sfxMuted: isSfxMuted() })
+        JSON.stringify({
+          musicMuted: isMusicMuted(),
+          sfxMuted: isSfxMuted(),
+          musicVolume: getMusicVolume(),
+          sfxVolume: getSfxVolume(),
+        })
       );
     } catch {
       /* ignore */
@@ -2874,7 +3083,6 @@ export class App {
       <div class="modal end-modal" data-testid="${win ? 'victory-screen' : 'defeat-screen'}">
         ${this.modalTitlebar(win ? 'Victory' : 'Defeat')}
         <div class="modal-body end-body">
-        <img class="end-banner" src="./assets/title_banner.png" alt="" />
         <h1>${win ? 'Victory!' : 'Defeat'}</h1>
         <p data-testid="victory-message">${v.message}</p>
         <p class="muted">Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year}</p>

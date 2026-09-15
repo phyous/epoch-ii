@@ -265,6 +265,14 @@ export function isSfxMuted(): boolean {
   return sfxMuted;
 }
 
+export function getMusicVolume(): number {
+  return musicVolume;
+}
+
+export function getSfxVolume(): number {
+  return sfxVolume;
+}
+
 function playStinger(rel: string, fallback: () => void): void {
   if (sfxMuted) return;
   const el = acquireSfx(rel);
