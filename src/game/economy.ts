@@ -4,6 +4,14 @@ import { TERRAIN_YIELD, BUILDINGS } from './types';
 import { govModifiers } from './government';
 import { tradeRouteBonus } from './trade';
 import { pollutionPenalty } from './pollution';
+import {
+  techScienceFlat,
+  techGoldFlat,
+  techShieldFlat,
+  techMineBonus,
+  techScienceMult,
+  techFactoryBonus,
+} from './techBonuses';
 
 export interface CityYield {
   food: number;
@@ -326,7 +334,7 @@ export function calcCityYield(
     let tr = y.trade;
     if (t.improvement === 'irrigation') f += 1;
     if (t.improvement === 'farmland') f += 2;
-    if (t.improvement === 'mine') s += 2;
+    if (t.improvement === 'mine') s += 2 + techMineBonus(civ);
     if (t.road) tr += 1;
     if (t.rail) tr += 1;
     if (t.river && t.terrain !== 'river') tr += 1;
@@ -344,12 +352,17 @@ export function calcCityYield(
 
   trade += tradeRouteBonus(city, allCities.length ? allCities : [city]);
 
-  if (city.buildings.includes('factory')) shields = Math.floor(shields * 1.5);
+  if (city.buildings.includes('factory')) {
+    shields = Math.floor(shields * 1.5);
+    if (techFactoryBonus(civ)) shields = Math.floor(shields * 1.25);
+  }
   if (city.buildings.includes('power_plant') && city.buildings.includes('factory')) {
     shields = Math.floor(shields * 1.5);
   }
   if (hasIronworks) shields = Math.floor(shields * 1.5);
 
+  shields += techShieldFlat(civ);
+  if (city.buildings.includes('clinic')) food += 1;
   shields = Math.floor(shields * mods.production);
 
   let corruptionRate = Math.min(
@@ -370,8 +383,11 @@ export function calcCityYield(
   if (city.buildings.includes('library')) science = Math.floor(science * 1.5);
   if (city.buildings.includes('university')) science = Math.floor(science * 1.5);
   if (hasArchive) science += 1;
+  if (city.buildings.includes('atomics_lab')) science += 2;
+  science += techScienceFlat(civ);
+  gold += techGoldFlat(civ);
 
-  science = Math.floor(science * mods.science);
+  science = Math.floor(science * mods.science * techScienceMult(civ));
 
   ensureSpecialistsShape(city);
   gold += city.specialists.taxman;
@@ -436,7 +452,10 @@ export function updateHappiness(
   govHappy: number,
   hasSunTemple: boolean,
   govId: string,
-  extraUnhappy = 0
+  extraUnhappy = 0,
+  /** Polytheism temples −2; defaults to sun-temple / base. */
+  templeReliefOverride?: number,
+  techHappy = 0
 ): void {
   const pop = city.size;
   ensureSpecialistsShape(city);
@@ -444,13 +463,20 @@ export function updateHappiness(
     Math.floor(Math.max(0, luxuries) / 2) +
     (hasOracle ? 2 : 0) +
     govHappy +
-    city.specialists.entertainer;
+    city.specialists.entertainer +
+    Math.max(0, techHappy);
   if (city.buildings.includes('hanging_gardens')) happy += 1;
   let unhappy = Math.max(0, pop - 2) + Math.max(0, extraUnhappy);
-  const templeRelief = hasSunTemple ? 2 : 1;
+  const templeRelief =
+    templeReliefOverride !== undefined
+      ? templeReliefOverride
+      : hasSunTemple
+        ? 2
+        : 1;
   if (city.buildings.includes('temple')) unhappy = Math.max(0, unhappy - templeRelief);
   if (city.buildings.includes('colosseum')) unhappy = Math.max(0, unhappy - 2);
   if (city.buildings.includes('cathedral')) unhappy = Math.max(0, unhappy - 3);
+  if (city.buildings.includes('clinic')) unhappy = Math.max(0, unhappy - 1);
   if (city.buildings.includes('police') && govId === 'collective') {
     unhappy = Math.max(0, unhappy - 2);
   }
@@ -474,5 +500,6 @@ export function productionCost(id: string): number {
 
 export function canGrow(city: City): boolean {
   if (city.size < 8) return true;
-  return city.buildings.includes('aqueduct');
+  if (city.size < 12) return city.buildings.includes('aqueduct');
+  return city.buildings.includes('sewer');
 }

@@ -21,6 +21,7 @@ import type { AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount } from '../game/economy';
 import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest } from '../game/government';
+import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
 import { buildAdvisorReports } from '../game/advisors';
 import { isCoastal } from '../game/map';
 
@@ -951,7 +952,9 @@ export class App {
         gov.happiness,
         hasSun,
         civ.government,
-        commonwealthWarUnrest(civ, warCount)
+        commonwealthWarUnrest(civ, warCount),
+        hasSun ? 2 : techTempleRelief(civ),
+        techHappyFlat(civ)
       );
     }
     const disorder = isInDisorder(city);
@@ -1565,7 +1568,9 @@ export class App {
           gov.happiness,
           hasSun,
           civ.government,
-          warUnrest
+          warUnrest,
+          hasSun ? 2 : techTempleRelief(civ),
+          techHappyFlat(civ)
         );
       }
     };

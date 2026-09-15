@@ -131,19 +131,11 @@ export class MapRenderer {
         );
       }
 
-      // Improvements: irrig/mine/farmland → road/rail → fortress (sheet 320×32)
-      if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') {
+      // Improvements strip 448×32: irrig@0 mine@64 fortress@128 road@192 rail@256 farmland@320 pollution@384
+      if (tile.improvement === 'irrigation') {
         ctx.drawImage(assets.improvements, 0, 0, 64, 32, dx, dy, tw, th);
-        if (tile.improvement === 'farmland') {
-          ctx.fillStyle = 'rgba(220, 188, 96, 0.18)';
-          ctx.beginPath();
-          ctx.moveTo(scr.x, scr.y - th / 2);
-          ctx.lineTo(scr.x + tw / 2, scr.y);
-          ctx.lineTo(scr.x, scr.y + th / 2);
-          ctx.lineTo(scr.x - tw / 2, scr.y);
-          ctx.closePath();
-          ctx.fill();
-        }
+      } else if (tile.improvement === 'farmland') {
+        ctx.drawImage(assets.improvements, 320, 0, 64, 32, dx, dy, tw, th);
       } else if (tile.improvement === 'mine') {
         ctx.drawImage(assets.improvements, 64, 0, 64, 32, dx, dy, tw, th);
       }
@@ -156,14 +148,7 @@ export class MapRenderer {
         ctx.drawImage(assets.improvements, 128, 0, 64, 32, dx, dy, tw, th);
       }
       if (tile.pollution) {
-        ctx.fillStyle = 'rgba(40,40,40,0.7)';
-        ctx.beginPath();
-        ctx.arc(scr.x, scr.y - th * 0.15, 4 * zoom, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(80,80,80,0.45)';
-        ctx.beginPath();
-        ctx.arc(scr.x + 3 * zoom, scr.y - th * 0.35, 5 * zoom, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(assets.improvements, 384, 0, 64, 32, dx, dy, tw, th);
       }
 
       if (!tile.visible[pid]) {

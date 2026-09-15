@@ -594,8 +594,8 @@ function genFog() {
 }
 
 function genImprovements() {
-  console.log('Improvements (320×32: irrig/mine/fortress/road/rail)...');
-  // Prefer authored strip if present (Art Director pack) — do not clobber 320×32.
+  console.log('Improvements (448×32: irrig/mine/fortress/road/rail/farmland/pollution)...');
+  // Prefer authored strip if present (Art Director pack) — do not clobber authored 448×32 strip.
   const existing = path.join(OUT, 'improvements.png');
   if (fs.existsSync(existing)) {
     try {

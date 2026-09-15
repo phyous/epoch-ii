@@ -24,6 +24,8 @@
     "envoy",
     "agent",
     "caravan",
-    "freight"
+    "freight",
+    "chariot",
+    "marines"
   ]
 }

@@ -36,6 +36,15 @@ import { findPath } from './pathfinding';
 import { resolveCombat, resolveBombard } from './combat';
 import { advanceResearch, unlockedUnits, unlockedBuildings } from './tech';
 import {
+  techOpenOcean,
+  techExtraMoves,
+  techAttackBonus,
+  techDefenseBonus,
+  techTempleRelief,
+  techHappyFlat,
+  FUTURE_TECH_SCORE,
+} from './techBonuses';
+import {
   calcCityYield,
   foodNeeded,
   updateHappiness,
@@ -270,7 +279,7 @@ export class Game {
       civId,
       x,
       y,
-      movesLeft: ut.moves,
+      movesLeft: ut.moves + techExtraMoves(this.civs[civId]!, typeId),
       fortified: false,
       fortifyTurns: 0,
       hp: 10,
@@ -356,6 +365,14 @@ export class Game {
 
   getUnitType(id: string) {
     return UNIT_TYPES.find((u) => u.id === id)!;
+  }
+
+  /** Base moves + tech extras (e.g. Mobile Warfare → tanks). */
+  unitMaxMoves(civId: number, typeId: string): number {
+    const ut = this.getUnitType(typeId);
+    const civ = this.civs[civId];
+    const extra = civ ? techExtraMoves(civ, typeId) : 0;
+    return ut.moves + extra;
   }
 
   refreshVision(): void {
@@ -494,8 +511,12 @@ export class Game {
       gy,
       (t) => {
         if (!this.canUnitEnter(unit, t.x, t.y)) return false;
-        if (ut.domain === 'sea' && ut.coastalOnly) {
-          // stay near coast
+        if (
+          ut.domain === 'sea' &&
+          ut.coastalOnly &&
+          !techOpenOcean(this.civs[unit.civId]!)
+        ) {
+          // stay near coast unless Seafaring
           if (isOcean(t) && !this.nearLand(t.x, t.y) && !(t.x === gx && t.y === gy)) {
             return false;
           }
@@ -707,7 +728,7 @@ export class Game {
       const result =
         ut.id === 'bomber'
           ? resolveBombard(unit, defender, this.rng)
-          : resolveCombat(unit, defender, this.map.tiles[y]![x]!, city, this.rng);
+          : resolveCombat(unit, defender, this.map.tiles[y]![x]!, city, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!city));
       this.log(result.log, 'combat');
       sfxCombat();
       unit.fuel -= Math.max(1, dist);
@@ -767,7 +788,9 @@ export class Game {
       defender,
       tile,
       city?.civId === defender.civId ? city : undefined,
-      this.rng
+      this.rng,
+      techAttackBonus(this.civs[unit.civId]!, unit),
+      techDefenseBonus(this.civs[defender.civId]!, defender, !!city)
     );
     this.log(result.log, 'combat');
     sfxCombat();
@@ -958,7 +981,7 @@ export class Game {
     unit.fortifyTurns = 0;
     unit.orders = 'none';
     // Restore movement so accidental fortify (or wake after end turn) is not a soft-lock
-    if (unit.movesLeft <= 0) unit.movesLeft = ut.moves;
+    if (unit.movesLeft <= 0) unit.movesLeft = this.unitMaxMoves(unit.civId, unit.typeId);
     this.log(`${ut.name} awake.`, 'info');
   }
 
@@ -986,6 +1009,10 @@ export class Game {
     }
 
     if (kind === 'road') {
+      if (!civ.techs.includes('the_wheel')) {
+        this.log('The Wheel required to build roads.', 'info');
+        return false;
+      }
       if (tile.road) {
         this.log('Road already present.', 'info');
         return false;
@@ -1249,7 +1276,9 @@ export class Game {
           gov.happiness,
           hasSun,
           civ.government,
-          warUnrest
+          warUnrest,
+          hasSun ? 2 : techTempleRelief(civ),
+          techHappyFlat(civ)
         );
       }
       civ.gold += gold;
@@ -1258,6 +1287,10 @@ export class Game {
       if (done) {
         const name = done.replace(/_/g, ' ');
         this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
+        if (done === 'future_tech') {
+          civ.score = (civ.score || 0) + FUTURE_TECH_SCORE;
+          this.log(`+${FUTURE_TECH_SCORE} prestige score.`, 'tech');
+        }
         sfxTech();
       }
       for (const m of tickPollutionForCiv(this.cities, civ, this.map, this.rng)) {
@@ -1277,7 +1310,7 @@ export class Game {
       if (civ.id === this.config.playerCivId || !civ.alive || civ.isBarbarian) continue;
       for (const u of this.units.filter((x) => x.civId === civ.id)) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-        u.movesLeft = ut.moves;
+        u.movesLeft = this.unitMaxMoves(civ.id, u.typeId);
         if (ut.domain === 'air') u.fuel = Math.min(u.maxFuel, u.fuel + 1);
       }
       runAI(this, civ.id);
@@ -1285,15 +1318,14 @@ export class Game {
 
     // Barbarians
     for (const u of this.units.filter((x) => x.civId === BARBARIAN_CIV_ID)) {
-      const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-      u.movesLeft = ut.moves;
+      u.movesLeft = this.unitMaxMoves(BARBARIAN_CIV_ID, u.typeId);
     }
     runBarbarians(this);
 
     // Reset player moves
     for (const u of this.units.filter((x) => x.civId === this.config.playerCivId)) {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-      u.movesLeft = ut.moves;
+      u.movesLeft = this.unitMaxMoves(u.civId, u.typeId);
       if (ut.domain === 'air' && this.cityAt(u.x, u.y)?.civId === u.civId) {
         u.fuel = u.maxFuel;
       } else if (ut.domain === 'air') {
@@ -1363,7 +1395,9 @@ export class Game {
       gov.happiness,
       hasSun,
       civ.government,
-      warUnrest
+      warUnrest,
+      hasSun ? 2 : techTempleRelief(civ),
+      techHappyFlat(civ)
     );
 
     const disorder = isInDisorder(city);

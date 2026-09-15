@@ -3,14 +3,23 @@ import type { GameMap } from './map';
 import { isLand } from './map';
 import type { RNG } from './rng';
 import { UNIT_TYPES } from './types';
+import {
+  techPollutionFactor,
+  techCleanPower,
+  techSuperRecycling,
+} from './techBonuses';
 
-export function cityPollutionPoints(city: City): number {
+export function cityPollutionPoints(city: City, civ?: CivState): number {
   let p = 0;
   if (city.size >= 8) p += city.size - 7;
   if (city.buildings.includes('factory')) p += 2;
-  if (city.buildings.includes('power_plant')) p += 3;
-  if (city.buildings.includes('recycling')) p = Math.floor(p / 2);
+  if (city.buildings.includes('power_plant') && !(civ && techCleanPower(civ))) p += 3;
   if (city.buildings.includes('ironworks')) p += 1;
+  if (city.buildings.includes('recycling')) {
+    if (civ && techSuperRecycling(civ)) p = 0;
+    else p = Math.floor(p / 2);
+  }
+  if (civ) p = Math.floor(p * techPollutionFactor(civ));
   city.pollutionLocal = p;
   return p;
 }
@@ -18,9 +27,10 @@ export function cityPollutionPoints(city: City): number {
 export function placePollution(
   city: City,
   map: GameMap,
-  rng: RNG
+  rng: RNG,
+  civ?: CivState
 ): Tile | null {
-  const pts = cityPollutionPoints(city);
+  const pts = cityPollutionPoints(city, civ);
   if (pts < 3) return null;
   if (!rng.chance(Math.min(0.6, pts * 0.08))) return null;
 
@@ -115,7 +125,7 @@ export function tickPollutionForCiv(
 ): string[] {
   const msgs: string[] = [];
   for (const city of cities.filter((c) => c.civId === civ.id)) {
-    const tile = placePollution(city, map, rng);
+    const tile = placePollution(city, map, rng, civ);
     if (tile) {
       msgs.push(`Pollution near ${city.name}.`);
     }

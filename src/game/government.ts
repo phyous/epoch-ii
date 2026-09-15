@@ -1,4 +1,5 @@
 import type { CivState, GovernmentId, GovernmentDef } from './types';
+import { techFreeSupportBonus } from './techBonuses';
 
 /** Original-named governments (homage balance, not Civ IP). */
 export const GOVERNMENTS: GovernmentDef[] = [
@@ -124,7 +125,11 @@ export function tickAnarchy(civ: CivState): string | null {
 export function freeUnitSupport(civ: CivState, cityCount: number): number {
   const g = getGovernment(civ.government);
   if (civ.anarchyTurns > 0) return 0;
-  return g.unitSupportFree + g.unitSupportPerCity * cityCount;
+  return (
+    g.unitSupportFree +
+    g.unitSupportPerCity * cityCount +
+    techFreeSupportBonus(civ, cityCount)
+  );
 }
 
 /**

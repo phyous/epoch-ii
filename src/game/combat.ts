@@ -17,15 +17,21 @@ export function resolveCombat(
   defender: Unit,
   tile: Tile,
   city: City | undefined,
-  rng: RNG
+  rng: RNG,
+  atkBonus = 0,
+  defBonus = 0
 ): CombatResult {
   const at = UNIT_TYPES.find((u) => u.id === attacker.typeId)!;
   const dt = UNIT_TYPES.find((u) => u.id === defender.typeId)!;
 
   let attack =
-    at.attack * (attacker.hp / attacker.maxHp) * (VET_BONUS[attacker.veteran] ?? 1);
+    (at.attack + atkBonus) *
+    (attacker.hp / attacker.maxHp) *
+    (VET_BONUS[attacker.veteran] ?? 1);
   let defense =
-    dt.defense * (defender.hp / defender.maxHp) * (VET_BONUS[defender.veteran] ?? 1);
+    (dt.defense + defBonus) *
+    (defender.hp / defender.maxHp) *
+    (VET_BONUS[defender.veteran] ?? 1);
 
   // Domain modifiers
   if (at.domain === 'air' && dt.domain !== 'air') {
