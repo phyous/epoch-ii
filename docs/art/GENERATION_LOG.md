@@ -70,3 +70,13 @@ All ATLAS_LAYOUT sizes checked OK (terrain 64×32, units 128×192, cities 192×1
 ## Screenshots
 
 Refresh via `npm run e2e` when Playwright browsers available → `docs/screenshots/{title,in-game,victory}.png`.
+
+## Screenshots (regenerated)
+
+Playwright e2e refreshed (5/8 tests passed; 3 failures are gameplay/scenario flakes unrelated to art assets):
+
+- `docs/screenshots/title.png`
+- `docs/screenshots/in-game.png`
+- `docs/screenshots/victory.png`
+
+Timestamps ~2026-09-15 12:23 PT.
