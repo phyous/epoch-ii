@@ -11,7 +11,13 @@ export function formatStackBadge(n: number): string {
   return n > 1 ? `×${n}` : '';
 }
 
+/** City map plate text: `Name · sz N` (not bare `(N)`). Size numeral is civ-colored at draw. */
+export function formatCitySizeLabel(name: string, size: number): string {
+  return `${name} · sz ${size}`;
+}
+
 export type StackBadgeInfo = { count: number; label: string; x: number; y: number };
+export type CityLabelInfo = { name: string; size: number; label: string; x: number; y: number };
 
 export class MapRenderer {
   canvas: HTMLCanvasElement;
@@ -21,6 +27,8 @@ export class MapRenderer {
   hoverY = -1;
   /** Last rendered stack badges (e2e / debug). */
   lastStackBadges: StackBadgeInfo[] = [];
+  /** Last rendered city size plates (e2e / debug). */
+  lastCityLabels: CityLabelInfo[] = [];
 
   constructor(canvas: HTMLCanvasElement, assets: AssetPack) {
     this.canvas = canvas;
@@ -167,9 +175,9 @@ export class MapRenderer {
         ctx.globalAlpha = 1;
       }
 
-      // Hover iso diamond (locked gold)
+      // Hover: soft GOLD_DIM iso outline (occupancy cue; not a fake ×N)
       if (x === this.hoverX && y === this.hoverY) {
-        this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, '#DCBC60', 2, 0.9);
+        this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, '#DCBC60', 1.5, 0.55);
       }
     }
 
@@ -233,6 +241,28 @@ export class MapRenderer {
       const n = stack.length;
       const base = stack[0]!;
       const scr0 = this.tileToScreen(base.x, base.y, game.cameraX, game.cameraY, zoom, cx, cy);
+
+      // Optional 1px dark underlay under multi-unit fan so companions don't melt into city sprite
+      if (n > 1) {
+        const fanHalf = ((n - 1) / 2) * (7 * zoom);
+        ctx.save();
+        ctx.fillStyle = 'rgba(20, 16, 12, 0.5)';
+        ctx.beginPath();
+        ctx.ellipse(
+          scr0.x,
+          scr0.y + 4 * zoom,
+          9 * zoom + fanHalf + 1,
+          4.5 * zoom + 1,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(20, 16, 12, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       stack.forEach((unit, i) => {
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (7 * zoom);
@@ -325,7 +355,9 @@ export class MapRenderer {
     }
 
     // City name plates ON TOP (readable + hit-test target; never bury stack badge under these)
+    // UX-CITY-SIZE: `Name · sz N` — · sz in GOLD_DIM; size numeral + name in civ color
     const cityLabelAnchor = new Map<string, { right: number; top: number }>();
+    this.lastCityLabels = [];
     for (const city of game.cities) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
@@ -333,8 +365,11 @@ export class MapRenderer {
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const civ = CIVS[city.civId]!;
       ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
-      ctx.textAlign = 'center';
-      const label = `${city.name} (${city.size})`;
+      ctx.textBaseline = 'alphabetic';
+      const label = formatCitySizeLabel(city.name, city.size);
+      const namePart = city.name;
+      const midPart = ' · sz ';
+      const sizePart = String(city.size);
       const twm = ctx.measureText(label).width;
       const plateX = scr.x - twm / 2 - 4;
       const plateY = scr.y + 6;
@@ -343,11 +378,28 @@ export class MapRenderer {
       ctx.strokeStyle = GOLD_DIM;
       ctx.lineWidth = 1;
       ctx.strokeRect(plateX, plateY, twm + 8, 15);
+      // Segmented draw: name + size numeral civ color; ` · sz ` dim gold
+      let tx = scr.x - twm / 2;
+      const ty = scr.y + 17;
+      ctx.textAlign = 'left';
       ctx.fillStyle = civ.color;
-      ctx.fillText(label, scr.x, scr.y + 17);
+      ctx.fillText(namePart, tx, ty);
+      tx += ctx.measureText(namePart).width;
+      ctx.fillStyle = GOLD_DIM;
+      ctx.fillText(midPart, tx, ty);
+      tx += ctx.measureText(midPart).width;
+      ctx.fillStyle = civ.color;
+      ctx.fillText(sizePart, tx, ty);
       cityLabelAnchor.set(`${city.x},${city.y}`, {
         right: plateX + twm + 8,
         top: plateY,
+      });
+      this.lastCityLabels.push({
+        name: city.name,
+        size: city.size,
+        label,
+        x: plateX,
+        y: plateY,
       });
     }
 
@@ -360,7 +412,7 @@ export class MapRenderer {
       let ax = item.x;
       let ay = item.y;
       if (beside) {
-        // Sit to the right of "Thebes (3)" — unmistakable next to the city plate
+        // Sit to the right of "Thebes · sz 3" — unmistakable next to the city plate
         ax = beside.right + 4;
         ay = beside.top;
       }
@@ -482,7 +534,7 @@ export class MapRenderer {
       if (!(tile.visible[pid] || city.civId === pid)) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
       this.ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
-      const label = `${city.name} (${city.size})`;
+      const label = formatCitySizeLabel(city.name, city.size);
       const twm = this.ctx.measureText(label).width;
       const left = scr.x - twm / 2 - 4;
       const top = scr.y + 6;

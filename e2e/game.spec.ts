@@ -2161,6 +2161,65 @@ test.describe('Epoch II', () => {
     expect(hit!.label.startsWith('×')).toBe(true);
   });
 
+  test('city map label uses Name · sz N (not bare (N))', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const info = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; x: number; y: number; civId: number; name: string; size: number }[];
+          units: { id: number; x: number; y: number; civId: number; embarkedOn: number | null }[];
+        };
+        __epochApp: {
+          renderer: {
+            render: (g: unknown) => void;
+            lastCityLabels: { name: string; size: number; label: string; x: number; y: number }[];
+            hoverX: number;
+            hoverY: number;
+          };
+          updateHUD: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      city.size = 3;
+      // Leave at most one unit on the city tile so size cannot be confused with ×N
+      let kept = false;
+      g.units = g.units.filter((u) => {
+        if (u.x === city.x && u.y === city.y && u.embarkedOn === null) {
+          if (kept) return false;
+          kept = true;
+          return true;
+        }
+        return true;
+      });
+      app.updateHUD();
+      app.renderer.hoverX = city.x;
+      app.renderer.hoverY = city.y;
+      app.renderer.render(g);
+      const mine = app.renderer.lastCityLabels.find((l) => l.name === city.name);
+      const onCity = g.units.filter(
+        (u) => u.x === city.x && u.y === city.y && u.embarkedOn === null
+      ).length;
+      return {
+        label: mine?.label ?? null,
+        expect: `${city.name} · sz ${city.size}`,
+        onCity,
+        hover: { x: app.renderer.hoverX, y: app.renderer.hoverY },
+      };
+    });
+
+    expect(info.label).toBe(info.expect);
+    expect(info.label).toMatch(/ · sz \d+$/);
+    expect(info.label).not.toMatch(/\(\d+\)/);
+    expect(info.onCity).toBeLessThanOrEqual(1);
+    expect(info.hover.x).toBeGreaterThanOrEqual(0);
+  });
+
   test('settler Improve ▾ opens grid on normal path', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
