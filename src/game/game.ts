@@ -81,7 +81,20 @@ import {
 } from './pollution';
 import { establishRoute, pruneBrokenRoutes, canEstablishRoute } from './trade';
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians } from './barbarians';
-import { sfxEndTurn, sfxCombat, sfxCity, sfxTech } from './sound';
+import {
+  sfxEndTurn,
+  sfxCombat,
+  sfxCity,
+  sfxTech,
+  sfxUnitSelect,
+  sfxUnitMove,
+  stingerWonder,
+  stingerWarDeclared,
+  stingerVictory,
+  stingerDefeat,
+  syncEraMusic,
+  playEraBed,
+} from './sound';
 
 export class Game {
   config: GameConfig;
@@ -458,6 +471,7 @@ export class Game {
         }
       }
       this.selectedCityId = playerCity ? playerCity.id : null;
+      sfxUnitSelect();
       return;
     }
 
@@ -619,7 +633,9 @@ export class Game {
     );
     if (!path.length) {
       if (Math.max(Math.abs(gx - unit.x), Math.abs(gy - unit.y)) === 1) {
-        return this.moveUnit(unit, gx, gy);
+        const ok = this.moveUnit(unit, gx, gy);
+        if (ok && unit.civId === this.config.playerCivId) sfxUnitMove();
+        return ok;
       }
       return false;
     }
@@ -630,6 +646,7 @@ export class Game {
       if (!this.moveUnit(unit, step.x, step.y)) break;
       moved = true;
     }
+    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
     return moved;
   }
 
@@ -794,7 +811,7 @@ export class Game {
         unit.fuel -= Math.max(1, dist);
         unit.movesLeft = 0;
         this.log(`${ut.name} bombed ${city.name}!`, 'combat');
-        sfxCombat();
+        sfxCombat(ut.id);
         return true;
       }
       if (!defenders.length) return false;
@@ -809,6 +826,7 @@ export class Game {
         if (unit.civId === this.config.playerCivId) {
           declareWar(this.civs[unit.civId]!, defCiv);
           this.log(`War declared on ${CIVS[defCiv.id]!.name}!`, 'diplomacy');
+          this.notifyDiplomacyAudio('war');
         } else return false;
       }
       const result =
@@ -816,7 +834,7 @@ export class Game {
           ? resolveBombard(unit, defender, this.rng)
           : resolveCombat(unit, defender, this.map.tiles[y]![x]!, city, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!city));
       this.log(result.log, 'combat');
-      sfxCombat();
+      sfxCombat(ut.id);
       unit.fuel -= Math.max(1, dist);
       unit.movesLeft = 0;
       if (result.defenderDied) this.removeUnit(defender);
@@ -847,7 +865,7 @@ export class Game {
       unit.x = x;
       unit.y = y;
       unit.movesLeft = 0;
-      sfxCombat();
+      sfxCombat(ut.id);
       return true;
     }
     if (!defenders.length) return false;
@@ -857,6 +875,7 @@ export class Game {
       if (unit.civId === this.config.playerCivId) {
         declareWar(this.civs[unit.civId]!, defCiv);
         this.log(`War declared on ${CIVS[defCiv.id]!.name}!`, 'diplomacy');
+        this.notifyDiplomacyAudio('war');
       } else {
         return false;
       }
@@ -879,7 +898,7 @@ export class Game {
       techDefenseBonus(this.civs[defender.civId]!, defender, !!city)
     );
     this.log(result.log, 'combat');
-    sfxCombat();
+    sfxCombat(ut.id);
     unit.movesLeft = 0;
 
     if (result.defenderDied) {
@@ -1012,6 +1031,24 @@ export class Game {
     this.evaluateVictory();
   }
 
+
+  /** True if player is at war with any living non-barb civ. */
+  playerInWar(): boolean {
+    const p = this.playerCiv;
+    return p.atWar.some((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive);
+  }
+
+  /** Stinger + era bed swap when war/peace involves the player. */
+  notifyDiplomacyAudio(kind: 'war' | 'peace'): void {
+    if (kind === 'war') stingerWarDeclared();
+    const atWar = this.playerInWar();
+    if (this.screen === 'playing' || this.screen === 'city' || this.screen === 'diplomacy') {
+      playEraBed(atWar);
+    } else {
+      syncEraMusic(atWar);
+    }
+  }
+
   evaluateVictory(): void {
     if (this.victory) return;
     const v = checkVictory(
@@ -1022,8 +1059,11 @@ export class Game {
     );
     if (v) {
       this.victory = v;
-      this.screen = isPlayerDefeat(v, this.config.playerCivId) ? 'defeat' : 'victory';
+      const defeat = isPlayerDefeat(v, this.config.playerCivId);
+      this.screen = defeat ? 'defeat' : 'victory';
       this.log(v.message, 'victory');
+      if (defeat) stingerDefeat();
+      else stingerVictory();
     }
   }
 
@@ -1136,6 +1176,10 @@ export class Game {
     }
 
     if (kind === 'fortress') {
+      if (!civ.techs.includes('construction') && !civ.techs.includes('masonry')) {
+        this.log('Masonry or Construction required for fortress.', 'info');
+        return false;
+      }
       if (tile.improvement === 'fortress') {
         this.log('Fortress already present.', 'info');
         return false;
@@ -1170,6 +1214,10 @@ export class Game {
     }
 
     if (kind === 'irrigation') {
+      if (!civ.techs.includes('pottery')) {
+        this.log('Pottery required to irrigate.', 'info');
+        return false;
+      }
       if (tile.terrain === 'mountains') {
         this.log('Cannot irrigate mountains.', 'info');
         return false;
@@ -1185,6 +1233,10 @@ export class Game {
     }
 
     if (kind === 'mine') {
+      if (!civ.techs.includes('bronze_working')) {
+        this.log('Bronze Working required to mine.', 'info');
+        return false;
+      }
       if (
         tile.terrain !== 'hills' &&
         tile.terrain !== 'mountains' &&
@@ -1439,8 +1491,11 @@ export class Game {
     );
     if (v) {
       this.victory = v;
-      this.screen = isPlayerDefeat(v, this.config.playerCivId) ? 'defeat' : 'victory';
+      const defeat = isPlayerDefeat(v, this.config.playerCivId);
+      this.screen = defeat ? 'defeat' : 'victory';
       this.log(v.message, 'victory');
+      if (defeat) stingerDefeat();
+      else stingerVictory();
     }
 
     const next = this.units.find(
@@ -1629,7 +1684,8 @@ export class Game {
         } else {
           city.buildings.push(id);
           this.log(`${city.name} built ${b.name}.`, 'city');
-          sfxCity();
+          if (b.wonder) stingerWonder();
+          else sfxCity();
           if (id === 'apollo') {
             this.victory = {
               type: 'science',
@@ -1638,6 +1694,8 @@ export class Game {
             };
             this.screen =
               city.civId === this.config.playerCivId ? 'victory' : 'defeat';
+            if (city.civId === this.config.playerCivId) stingerVictory();
+            else stingerDefeat();
           }
         }
       }
@@ -1726,8 +1784,13 @@ export class Game {
     const a = this.playerCiv;
     const b = this.civs[targetId];
     if (!b || !a.met.includes(targetId) || b.isBarbarian) return;
-    if (action === 'war') this.log(declareWar(a, b), 'diplomacy');
-    else if (action === 'peace') this.log(makePeace(a, b), 'diplomacy');
+    if (action === 'war') {
+      this.log(declareWar(a, b), 'diplomacy');
+      this.notifyDiplomacyAudio('war');
+    } else if (action === 'peace') {
+      this.log(makePeace(a, b), 'diplomacy');
+      this.notifyDiplomacyAudio('peace');
+    }
     else if (action === 'alliance') this.log(formAlliance(a, b), 'diplomacy');
     else if (action === 'ceasefire') this.log(makeCeasefire(a, b), 'diplomacy');
     else if (action === 'gift') this.log(giftGold(a, b, amount), 'diplomacy');

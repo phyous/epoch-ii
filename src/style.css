@@ -351,7 +351,7 @@ html, body {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: #0c1220;
+  background: #0a1830;
 }
 
 #map-canvas {
@@ -360,7 +360,7 @@ html, body {
   height: 100%;
   cursor: crosshair;
   image-rendering: pixelated;
-  background: #0c1220;
+  background: #0a1830;
 }
 
 /* Docked right panel — never floats over map center */
@@ -1389,3 +1389,63 @@ html, body {
   gap: 0.28rem;
 }
 .cheat-hint { margin-top: 0.45rem; }
+
+
+/* Art P1 — HUD / coach / settler improve */
+.hud-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+.end-turn-secondary {
+  background: linear-gradient(180deg, #2a3a48 0%, #1a2430 100%) !important;
+  border-color: #5a6a78 !important;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.coach-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0.75rem;
+  background: linear-gradient(180deg, #2a2418 0%, #1a1810 100%);
+  border-bottom: 1px solid #DCBC60;
+  font-size: 0.8rem;
+  color: #e8dcc0;
+}
+.coach-strip[hidden] { display: none !important; }
+.coach-strip kbd {
+  display: inline-block;
+  padding: 0 0.28rem;
+  border: 1px solid #8a7a50;
+  border-radius: 3px;
+  background: #14100C;
+  font-size: 0.72rem;
+}
+.coach-dismiss {
+  flex-shrink: 0;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.75rem;
+}
+.improve-wrap { margin-top: 0.45rem; }
+.improve-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+.improve-grid.hidden { display: none; }
+.imp-icon-btn {
+  position: relative;
+  min-height: 40px;
+  padding: 22px 2px 2px;
+  background-color: #1a1810 !important;
+  background-size: 448px 32px !important;
+  background-repeat: no-repeat !important;
+  image-rendering: pixelated;
+  font-size: 0.65rem;
+  line-height: 1.1;
+}
+.imp-icon-btn:disabled { opacity: 0.4; }
+.imp-label { display: block; text-align: center; }

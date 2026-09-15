@@ -1,6 +1,6 @@
 import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialists } from './types';
 import type { GameMap } from './map';
-import { TERRAIN_YIELD, BUILDINGS } from './types';
+import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES } from './types';
 import { govModifiers } from './government';
 import { tradeRouteBonus } from './trade';
 import { pollutionPenalty } from './pollution';
@@ -493,9 +493,10 @@ export function updateHappiness(
 }
 
 export function productionCost(id: string): number {
-  const u = BUILDINGS.find((b) => b.id === id);
-  if (u) return u.cost;
-  return 40;
+  const unit = UNIT_TYPES.find((u) => u.id === id);
+  if (unit) return unit.cost;
+  const b = BUILDINGS.find((x) => x.id === id);
+  return b?.cost ?? 40;
 }
 
 export function canGrow(city: City): boolean {

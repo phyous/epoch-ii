@@ -64,10 +64,11 @@ export class MapRenderer {
     const h = canvas.height;
     ctx.imageSmoothingEnabled = false;
 
-    // Sky / void
+    // Sky / void — match shell --bg
     const grd = ctx.createLinearGradient(0, 0, 0, h);
-    grd.addColorStop(0, '#0c1220');
-    grd.addColorStop(1, '#1a2438');
+    grd.addColorStop(0, '#0a1830');
+    grd.addColorStop(0.55, '#0c1e38');
+    grd.addColorStop(1, '#122848');
     ctx.fillStyle = grd;
     ctx.fillRect(0, 0, w, h);
 
@@ -152,7 +153,7 @@ export class MapRenderer {
       }
 
       if (!tile.visible[pid]) {
-        ctx.globalAlpha = 0.55;
+        ctx.globalAlpha = 0.4;
         ctx.drawImage(assets.fog, dx, dy, tw, th);
         ctx.globalAlpha = 1;
       }
@@ -229,8 +230,8 @@ export class MapRenderer {
         const row = (idx / assets.unitMeta.cols) | 0;
         const fw = assets.unitMeta.frameW;
         const fh = assets.unitMeta.frameH;
-        const dw = fw * zoom * 1.25;
-        const dh = fh * zoom * 1.25;
+        const dw = fw * zoom * 1.1;
+        const dh = fh * zoom * 1.1;
 
         const civ = CIVS[unit.civId]!;
         ctx.fillStyle = civ.color;
@@ -442,8 +443,8 @@ export class MapRenderer {
       const scr0 = this.tileToScreen(base.x, base.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const fw = this.assets.unitMeta.frameW;
       const fh = this.assets.unitMeta.frameH;
-      const dw = fw * zoom * 1.25;
-      const dh = fh * zoom * 1.25;
+      const dw = fw * zoom * 1.1;
+      const dh = fh * zoom * 1.1;
       for (let i = n - 1; i >= 0; i--) {
         const unit = stack[i]!;
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (7 * zoom);

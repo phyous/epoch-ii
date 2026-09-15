@@ -1303,6 +1303,10 @@ test.describe('Epoch II', () => {
         w.__epochApp.updateHUD();
       }
     });
+    // Improve orders live in a collapsible icon grid
+    await expect(page.getByTestId('btn-improve-toggle')).toBeVisible();
+    await page.getByTestId('btn-improve-toggle').click();
+    await expect(page.getByTestId('improve-grid')).toBeVisible();
     await expect(page.getByTestId('btn-rail')).toBeVisible();
     await expect(page.getByTestId('btn-rail')).toBeEnabled();
     await expect(page.getByTestId('btn-fortress')).toBeVisible();
@@ -1791,6 +1795,56 @@ test.describe('Epoch II', () => {
     });
     expect(result.logs).not.toMatch(/war|wounded|defeated|bombed/i);
     expect(result.foeHpAfter).toEqual(result.foeHpBefore);
+  });
+
+
+  test('Art P1 coach dismiss and irrigation needs Pottery', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    // Coach may already be dismissed from prior tests in same origin — force show
+    await page.evaluate(() => {
+      localStorage.removeItem('epoch-ii-coach-dismissed');
+    });
+    await page.reload();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    const coach = page.getByTestId('coach-strip');
+    if (await coach.isVisible()) {
+      await page.getByTestId('btn-coach-dismiss').click();
+      await expect(coach).toBeHidden();
+    }
+    const gated = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { x: number; y: number; civId: number }[];
+          units: { id: number; x: number; y: number; typeId: string; movesLeft: number }[];
+          civs: { techs: string[] }[];
+          map: { tiles: { terrain: string; improvement: string | null }[][] };
+          spawnUnit: (c: number, t: string, x: number, y: number) => { id: number };
+          improveTile: (u: { id: number }, kind: string) => boolean;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      const x = city.x + 1;
+      const y = city.y;
+      const tile = g.map.tiles[y]![x]!;
+      tile.terrain = 'grassland';
+      tile.improvement = null;
+      g.civs[p]!.techs = g.civs[p]!.techs.filter((t) => t !== 'pottery');
+      const s = g.spawnUnit(p, 'settler', x, y);
+      const u = g.units.find((z) => z.id === s.id)!;
+      u.movesLeft = 2;
+      const blocked = g.improveTile(u, 'irrigation');
+      g.civs[p]!.techs.push('pottery');
+      u.movesLeft = 2;
+      const ok = g.improveTile(u, 'irrigation');
+      return { blocked, ok, imp: tile.improvement };
+    });
+    expect(gated.blocked).toBe(false);
+    expect(gated.ok).toBe(true);
+    expect(gated.imp).toBe('irrigation');
   });
 
 });

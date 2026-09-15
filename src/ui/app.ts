@@ -24,6 +24,16 @@ import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
 import { buildAdvisorReports } from '../game/advisors';
 import { isCoastal } from '../game/map';
+import {
+  unlockAudio,
+  playTitleMusic,
+  playEraBed,
+  sfxUiClick,
+  sfxUiConfirm,
+  sfxUiCancel,
+  sfxUiOpenModal,
+  sfxUnitSelect,
+} from '../game/sound';
 
 export class App {
   root: HTMLElement;
@@ -54,10 +64,18 @@ export class App {
     lastY: number;
     moved: boolean;
   } = null;
+  /** Settler Improve submenu open */
+  improveMenuOpen = false;
+  coachDismissed = false;
 
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
     this.assets = assets;
+    try {
+      this.coachDismissed = localStorage.getItem('epoch-ii-coach-dismissed') === '1';
+    } catch {
+      this.coachDismissed = false;
+    }
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
   }
@@ -98,14 +116,21 @@ export class App {
           </div>
         </div>
       </div>`;
-    this.root.querySelector('[data-testid="btn-new"]')!.addEventListener('click', () =>
-      this.showNewGame()
-    );
+    playTitleMusic();
+    this.root.querySelector('[data-testid="btn-new"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiClick();
+      this.showNewGame();
+    });
     this.root.querySelector('[data-testid="btn-continue"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiConfirm();
       const g = GameClass.tryLoad();
       if (g) this.attachGame(g);
     });
     this.root.querySelector('[data-testid="btn-tiny"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiConfirm();
       this.startGame({
         mapSize: 'tiny',
         difficulty: 'chieftain',
@@ -207,10 +232,13 @@ export class App {
       portrait.querySelector('.civ-portrait-label')!.textContent = c.leader;
     };
     civSel.addEventListener('change', refreshPortrait);
-    this.root.querySelector('[data-testid="btn-back"]')!.addEventListener('click', () =>
-      this.showTitle()
-    );
+    this.root.querySelector('[data-testid="btn-back"]')!.addEventListener('click', () => {
+      sfxUiCancel();
+      this.showTitle();
+    });
     this.root.querySelector('[data-testid="btn-start"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiConfirm();
       const civId = Number(civSel.value);
       const mapSize = (this.root.querySelector('[data-testid="sel-size"]') as HTMLSelectElement)
         .value as MapSize;
@@ -256,6 +284,8 @@ export class App {
     this.mountPlayUI();
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
+    } else {
+      playEraBed(game.playerInWar());
     }
     this.loop();
   }
@@ -296,6 +326,10 @@ export class App {
             <button data-testid="btn-endturn" class="end-turn" title="End Turn (Enter)">End Turn</button>
           </nav>
         </header>
+        <div class="coach-strip" data-testid="coach-strip" hidden>
+          <span class="coach-text">Select · Move · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>U</kbd> wake · <kbd>Enter</kbd> end turn</span>
+          <button type="button" data-testid="btn-coach-dismiss" class="coach-dismiss" title="Dismiss">Got it</button>
+        </div>
         <div class="game-main">
           <div class="map-stage">
             <canvas id="map-canvas" data-testid="map-canvas" width="1280" height="720"></canvas>
@@ -362,26 +396,47 @@ export class App {
     requestAnimationFrame(() => this.fitCanvas(canvas));
 
     this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', () => {
+      unlockAudio();
       g.endTurn();
       this.afterTurn();
     });
     this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', () => {
+      unlockAudio();
       g.endTurn();
       this.afterTurn();
     });
-    this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () =>
-      this.showTech()
-    );
-    this.root.querySelector('[data-testid="btn-diplo"]')!.addEventListener('click', () =>
-      this.showDiplo()
-    );
-    this.root.querySelector('[data-testid="btn-gov"]')!.addEventListener('click', () =>
-      this.showGov()
-    );
-    this.root.querySelector('[data-testid="btn-advisors"]')!.addEventListener('click', () =>
-      this.showAdvisors()
-    );
-    this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => g.save());
+    this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showTech();
+    });
+    this.root.querySelector('[data-testid="btn-diplo"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showDiplo();
+    });
+    this.root.querySelector('[data-testid="btn-gov"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showGov();
+    });
+    this.root.querySelector('[data-testid="btn-advisors"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showAdvisors();
+    });
+    this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => {
+      sfxUiConfirm();
+      g.save();
+    });
+    this.root.querySelector('[data-testid="btn-coach-dismiss"]')?.addEventListener('click', () => {
+      this.coachDismissed = true;
+      try {
+        localStorage.setItem('epoch-ii-coach-dismissed', '1');
+      } catch {
+        /* ignore */
+      }
+      this.root.querySelector('[data-testid="coach-strip"]')?.setAttribute('hidden', '');
+    });
+    if (!this.coachDismissed) {
+      this.root.querySelector('[data-testid="coach-strip"]')?.removeAttribute('hidden');
+    }
 
     this.updateHUD();
   }
@@ -574,6 +629,7 @@ export class App {
         g.selectedUnitId = next.id;
         g.cameraX = next.x;
         g.cameraY = next.y;
+        sfxUnitSelect();
         this.updateHUD();
         return;
       }
@@ -588,6 +644,7 @@ export class App {
         this.showTitle();
         return;
       }
+      sfxUiCancel();
       this.hideOverlay();
       g.screen = 'playing';
       this.screen = 'playing';
@@ -605,7 +662,7 @@ export class App {
       g.fortifyUnit(u);
       this.updateHUD();
     }
-    if (k === 'w' && u && u.fortified) {
+    if (k === 'u' && u && u.fortified) {
       g.wakeUnit(u);
       this.updateHUD();
     }
@@ -643,6 +700,7 @@ export class App {
         const nu = g.selectedUnit()!;
         g.cameraX = nu.x;
         g.cameraY = nu.y;
+        sfxUnitSelect();
         this.updateHUD();
       }
     }
@@ -690,13 +748,25 @@ export class App {
   syncEndTurnToast(): void {
     const g = this.game;
     const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
+    const headerBtn = this.root.querySelector('[data-testid="btn-endturn"]');
     if (!toast || !g || this.screen !== 'playing') {
       toast?.classList.add('hidden');
+      headerBtn?.classList.remove('end-turn-secondary');
       return;
     }
     const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
     const show = this.playerMovableUnits().length === 0 && !overlayOpen && !g.victory;
     toast.classList.toggle('hidden', !show);
+    // One primary CTA: toast when exhausted; header demoted to icon/secondary
+    headerBtn?.classList.toggle('end-turn-secondary', show);
+    if (headerBtn) {
+      headerBtn.innerHTML = show
+        ? `${this.sheetIcon('endturn', 'End Turn')} End`
+        : 'End Turn';
+      (headerBtn as HTMLButtonElement).title = show
+        ? 'End Turn (use banner or Enter)'
+        : 'End Turn (Enter)';
+    }
   }
 
   updateHUD(): void {
@@ -714,14 +784,19 @@ export class App {
     };
     const y = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
     set('[data-testid="hud-year"]', y);
-    set('[data-testid="hud-gold"]', `💰 ${civ.gold} · ${getGovernment(civ.government).name}`);
-    const tech = civ.researching
-      ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
-      : '—';
-    set(
-      '[data-testid="hud-science"]',
-      `🔬 ${tech} (${civ.researchProgress})`
-    );
+    {
+      const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
+      if (goldEl) {
+        goldEl.innerHTML = `${this.sheetIcon('gold', 'Gold')} ${civ.gold} · ${getGovernment(civ.government).name}`;
+      }
+      const tech = civ.researching
+        ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
+        : '—';
+      const sciEl = this.root.querySelector('[data-testid="hud-science"]');
+      if (sciEl) {
+        sciEl.innerHTML = `${this.sheetIcon('science', 'Science')} ${tech} (${civ.researchProgress})`;
+      }
+    }
     const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
     set('[data-testid="hud-turn"]', `Turn ${g.turn} · Barbs: ${barbLabel}`);
     const latest = g.logEntries.length
@@ -739,43 +814,58 @@ export class App {
       const gov = getGovernment(civ.government);
       if (u && u.civId === g.config.playerCivId) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
+        if (!ut.settler) this.improveMenuOpen = false;
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
         const cityHere = g.cityAt(u.x, u.y);
         const viewCityBtn =
           cityHere && cityHere.civId === g.config.playerCivId
-            ? `<button data-testid="btn-view-city" class="primary">View City</button>`
+            ? `<button data-testid="btn-view-city" class="primary">Open City</button>`
             : '';
+        const canRail = civ.techs.includes('railroad');
+        const canFarm = civ.techs.includes('refrigeration');
+        const canIrrig = civ.techs.includes('pottery');
+        const canMine = civ.techs.includes('bronze_working');
+        const canFort =
+          civ.techs.includes('construction') || civ.techs.includes('masonry');
+        const improveGrid = ut.settler
+          ? `<div class="improve-wrap">
+              <button type="button" data-testid="btn-improve-toggle">${this.improveMenuOpen ? 'Improve ▴' : 'Improve ▾'}</button>
+              <div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">
+                <button type="button" class="imp-icon-btn" data-testid="btn-irrigate" title="Irrigate (I)${canIrrig ? '' : ' — needs Pottery'}" ${canIrrig ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:0 0"><span class="imp-label">Irrigate</span></button>
+                <button type="button" class="imp-icon-btn" data-testid="btn-mine" title="Mine (M)${canMine ? '' : ' — needs Bronze Working'}" ${canMine ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-64px 0"><span class="imp-label">Mine</span></button>
+                <button type="button" class="imp-icon-btn" data-testid="btn-road" title="Road (R)" style="background-image:url(./assets/improvements.png);background-position:-192px 0"><span class="imp-label">Road</span></button>
+                <button type="button" class="imp-icon-btn" data-testid="btn-rail" title="${canRail ? 'Railroad (L)' : 'Needs Railroad tech'}" ${canRail ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-256px 0"><span class="imp-label">Rail</span></button>
+                <button type="button" class="imp-icon-btn" data-testid="btn-fortress" title="Fortress (O)${canFort ? '' : ' — needs Masonry/Construction'}" ${canFort ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-128px 0"><span class="imp-label">Fort</span></button>
+                <button type="button" class="imp-icon-btn" data-testid="btn-farmland" title="${canFarm ? 'Farmland' : 'Needs Refrigeration'}" ${canFarm ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-320px 0"><span class="imp-label">Farm</span></button>
+                <button type="button" class="imp-icon-btn" data-testid="btn-clean" title="Clean pollution" style="background-image:url(./assets/improvements.png);background-position:-384px 0"><span class="imp-label">Clean</span></button>
+              </div>
+            </div>`
+          : '';
         up.innerHTML = `
           <h3 data-testid="unit-name">${ut.name}</h3>
           <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
-          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · 🛡' : ''}</p>
+          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}</p>
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${u.cargo.length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
             ${ut.settler ? `<button data-testid="btn-found">Found City (B)</button>` : ''}
             ${u.fortified
-              ? `<button data-testid="btn-wake">Wake (W)</button>`
+              ? `<button data-testid="btn-wake">Wake (U)</button>`
               : `<button data-testid="btn-fortify">Fortify (F)</button>`}
-            ${
-              ut.settler
-                ? `<button data-testid="btn-irrigate">Irrigate (I)</button>
-                   <button data-testid="btn-mine">Mine (M)</button>
-                   <button data-testid="btn-road">Road (R)</button>
-                   <button data-testid="btn-rail" ${civ.techs.includes('railroad') ? '' : 'disabled'} title="${civ.techs.includes('railroad') ? 'Upgrade road to railroad' : 'Requires Railroad tech'}">Rail (L)</button>
-                   <button data-testid="btn-fortress">Fortress (O)</button>
-                   <button data-testid="btn-farmland" ${civ.techs.includes('refrigeration') ? '' : 'disabled'} title="${civ.techs.includes('refrigeration') ? 'Build farmland' : 'Requires Refrigeration'}">Farmland</button>
-                   <button data-testid="btn-clean">Clean Pollution</button>`
-                : ''
-            }
             ${ut.spy ? `<button data-testid="btn-spy-inv">Investigate</button><button data-testid="btn-spy-steal">Steal Tech</button><button data-testid="btn-spy-sab">Sabotage</button><button data-testid="btn-spy-incite">Incite</button><button data-testid="btn-spy-emb">Embassy</button>` : ''}
             ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
             ${ut.transport && u.cargo.length ? `<button data-testid="btn-disembark">Disembark</button>` : ''}
             ${viewCityBtn}
           </div>
+          ${improveGrid}
           <p class="muted">Gov: ${gov.name}</p>`;
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', () => {
           g.foundCity(u);
           if (g.screen === 'city') this.showCity();
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-improve-toggle"]')?.addEventListener('click', () => {
+          this.improveMenuOpen = !this.improveMenuOpen;
           this.updateHUD();
         });
         up.querySelector('[data-testid="btn-view-city"]')?.addEventListener('click', () => {
@@ -843,9 +933,9 @@ export class App {
             <p>Size ${selCity.size} · ${selCity.production ?? 'Idle'}</p>
             <p>${gov.name}${civ.anarchyTurns ? ` · Anarchy ${civ.anarchyTurns}` : ''}</p>
             <div class="btn-row">
-              <button data-testid="btn-view-city" class="primary">View City</button>
+              <button data-testid="btn-view-city" class="primary">Open City</button>
             </div>
-            <p class="muted">Double-click the city tile, or click View City.</p>`;
+            <p class="muted">Double-click the city tile, or click Open City.</p>`;
           up.querySelector('[data-testid="btn-view-city"]')?.addEventListener('click', () => {
             g.selectedCityId = selCity.id;
             g.selectedUnitId = null;
@@ -854,6 +944,7 @@ export class App {
             this.updateHUD();
           });
         } else {
+          this.improveMenuOpen = false;
           const pid = g.config.playerCivId;
           const cities = g.cities.filter((c) => c.civId === pid);
           const units = g.units.filter((x) => x.civId === pid && x.embarkedOn === null);
@@ -898,7 +989,7 @@ export class App {
                 <span>${this.sheetIcon('diplo')} Diplo</span>
                 <span>${this.sheetIcon('save')} Save</span>
               </div>
-              <p class="muted cheat-hint">B found · drag pan · scroll zoom · city name opens city</p>
+              <p class="muted cheat-hint">B found · F fortify · U wake · drag pan · city name opens city</p>
             </div>`;
         }
       }
@@ -919,6 +1010,7 @@ export class App {
     const btn = overlay.querySelector('[data-testid="btn-modal-close"]');
     if (!btn) return;
     btn.addEventListener('click', () => {
+      sfxUiCancel();
       if (onClose) onClose();
       else {
         this.hideOverlay();
@@ -974,6 +1066,7 @@ export class App {
     const g = this.game!;
     const city = g.selectedCity();
     if (!city) return;
+    if (this.screen !== 'city') sfxUiOpenModal();
     this.screen = 'city';
     const civ = g.civs[city.civId]!;
     const civDef = CIVS[city.civId]!;
@@ -1321,6 +1414,7 @@ export class App {
     const g = this.game!;
     const civ = g.playerCiv;
     normalizedRates(civ);
+    if (this.screen !== 'tech') sfxUiOpenModal();
     this.screen = 'tech';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
@@ -1690,6 +1784,7 @@ export class App {
       if (!this.techSelectedId) return;
       const state = techNodeState(civ, this.techSelectedId);
       if (state !== 'available' && state !== 'researching') return;
+      sfxUiConfirm();
       civ.researching = this.techSelectedId;
       civ.researchProgress = 0;
       this.showTech();
@@ -1740,6 +1835,7 @@ export class App {
   showDiplo(): void {
     const g = this.game!;
     const civ = g.playerCiv;
+    if (this.screen !== 'diplomacy') sfxUiOpenModal();
     this.screen = 'diplomacy';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
@@ -1795,6 +1891,7 @@ export class App {
     };
     overlay.querySelectorAll('[data-war]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        sfxUiConfirm();
         g.playerDiplo(Number((btn as HTMLElement).dataset.war), 'war');
         this.showDiplo();
         this.updateHUD();
@@ -1802,6 +1899,7 @@ export class App {
     });
     overlay.querySelectorAll('[data-peace]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        sfxUiConfirm();
         g.playerDiplo(Number((btn as HTMLElement).dataset.peace), 'peace');
         this.showDiplo();
         this.updateHUD();
@@ -1835,6 +1933,7 @@ export class App {
   showGov(): void {
     const g = this.game!;
     const civ = g.playerCiv;
+    if (this.screen !== 'gov') sfxUiOpenModal();
     this.screen = 'gov';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
@@ -1868,6 +1967,7 @@ export class App {
 
   showAdvisors(): void {
     const g = this.game!;
+    if (this.screen !== 'advisors') sfxUiOpenModal();
     this.screen = 'advisors';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
