@@ -46,12 +46,14 @@ export interface Tile {
   riverMask: number;
   improvement: Improvement | null;
   road: boolean;
+  /** Railroad upgrade on a road (requires Railroad tech to build). */
+  rail: boolean;
   pollution: boolean;
   visible: boolean[];
   explored: boolean[];
 }
 
-export type Improvement = 'irrigation' | 'mine' | 'fortress';
+export type Improvement = 'irrigation' | 'mine' | 'fortress' | 'farmland';
 
 export interface CivDef {
   id: number;
@@ -661,7 +663,7 @@ export const TECHS: TechDef[] = [
   { id: 'the_republic', name: 'The Republic', cost: 60, requires: ['code_of_laws', 'literacy'], unlocks: 'Senate government', era: 'classical' },
   { id: 'philosophy', name: 'Philosophy', cost: 60, requires: ['literacy', 'mysticism'], unlocks: 'University / Theology path', era: 'classical' },
   { id: 'feudalism', name: 'Feudalism', cost: 88, requires: ['monarchy', 'warrior_code'], unlocks: 'Chivalry / Theology', era: 'medieval' },
-  { id: 'bridge_building', name: 'Bridge Building', cost: 88, requires: ['construction', 'iron_working'], unlocks: 'Roads on rivers', era: 'medieval' },
+  { id: 'bridge_building', name: 'Bridge Building', cost: 88, requires: ['construction', 'iron_working'], unlocks: 'Roads across rivers', era: 'medieval' },
   { id: 'engineering', name: 'Engineering', cost: 88, requires: ['construction', 'the_wheel'], unlocks: 'Invention / Sanitation', era: 'medieval' },
   { id: 'navigation', name: 'Navigation', cost: 88, requires: ['astronomy', 'seafaring'], unlocks: 'Caravel', era: 'medieval' },
   { id: 'banking', name: 'Banking', cost: 94, requires: ['the_republic', 'trade'], unlocks: 'Bank', era: 'medieval' },
@@ -680,7 +682,7 @@ export const TECHS: TechDef[] = [
   { id: 'magnetism', name: 'Magnetism', cost: 130, requires: ['iron_working', 'physics'], unlocks: 'Frigate', era: 'industrial' },
   { id: 'theory_of_gravity', name: 'Theory of Gravity', cost: 130, requires: ['astronomy', 'university'], unlocks: 'Flight / Atomic Theory', era: 'industrial' },
   { id: 'gunpowder', name: 'Gunpowder', cost: 130, requires: ['invention', 'iron_working'], unlocks: 'Musketman', era: 'industrial' },
-  { id: 'railroad', name: 'Railroad', cost: 136, requires: ['bridge_building', 'steam_engine'], unlocks: 'Railroads', era: 'industrial' },
+  { id: 'railroad', name: 'Railroad', cost: 136, requires: ['bridge_building', 'steam_engine'], unlocks: 'Build railroads (1/10 move on rail)', era: 'industrial' },
   { id: 'atomic_theory', name: 'Atomic Theory', cost: 136, requires: ['physics', 'theory_of_gravity'], unlocks: 'Nuclear Fission path', era: 'industrial' },
   { id: 'explosives', name: 'Explosives', cost: 136, requires: ['chemistry', 'gunpowder'], unlocks: 'Combustion path', era: 'industrial' },
   { id: 'leadership', name: 'Leadership', cost: 136, requires: ['chivalry', 'gunpowder'], unlocks: 'Cavalry', era: 'industrial' },
@@ -691,7 +693,7 @@ export const TECHS: TechDef[] = [
   { id: 'communism', name: 'Communism', cost: 148, requires: ['industrialization', 'philosophy'], unlocks: 'Collective / Police Station', era: 'industrial' },
   { id: 'the_corporation', name: 'The Corporation', cost: 148, requires: ['economics', 'industrialization'], unlocks: 'Electronics / Mass Production', era: 'industrial' },
   { id: 'steel', name: 'Steel', cost: 148, requires: ['electricity', 'industrialization'], unlocks: 'Automobile / Machine Tools', era: 'industrial' },
-  { id: 'refrigeration', name: 'Refrigeration', cost: 148, requires: ['electricity', 'sanitation'], unlocks: 'Farmland path', era: 'industrial' },
+  { id: 'refrigeration', name: 'Refrigeration', cost: 148, requires: ['electricity', 'sanitation'], unlocks: 'Farmland (+2 food on irrigated land)', era: 'industrial' },
   { id: 'tactics', name: 'Tactics', cost: 148, requires: ['conscription', 'leadership'], unlocks: 'Mobile Warfare path', era: 'industrial' },
   { id: 'fundamentalism', name: 'Fundamentalism', cost: 148, requires: ['conscription', 'theology'], unlocks: 'Creed government', era: 'industrial' },
   { id: 'espionage', name: 'Espionage', cost: 154, requires: ['communism', 'democracy'], unlocks: 'Agent', era: 'industrial' },

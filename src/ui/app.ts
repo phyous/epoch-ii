@@ -591,6 +591,14 @@ export class App {
       g.improveTile(u, 'road');
       this.updateHUD();
     }
+    if (k === 'l' && u) {
+      g.improveTile(u, 'rail');
+      this.updateHUD();
+    }
+    if (k === 'o' && u) {
+      g.improveTile(u, 'fortress');
+      this.updateHUD();
+    }
     if (k === '=' || k === '+') g.zoom = Math.min(2.5, g.zoom + 0.1);
     if (k === '-' || k === '_') g.zoom = Math.max(0.5, g.zoom - 0.1);
     if (k === ' ') {
@@ -712,7 +720,17 @@ export class App {
             ${u.fortified
               ? `<button data-testid="btn-wake">Wake (W)</button>`
               : `<button data-testid="btn-fortify">Fortify (F)</button>`}
-            ${ut.settler ? `<button data-testid="btn-irrigate">Irrigate</button><button data-testid="btn-road">Road</button><button data-testid="btn-clean">Clean Pollution</button>` : ''}
+            ${
+              ut.settler
+                ? `<button data-testid="btn-irrigate">Irrigate (I)</button>
+                   <button data-testid="btn-mine">Mine (M)</button>
+                   <button data-testid="btn-road">Road (R)</button>
+                   <button data-testid="btn-rail" ${civ.techs.includes('railroad') ? '' : 'disabled'} title="${civ.techs.includes('railroad') ? 'Upgrade road to railroad' : 'Requires Railroad tech'}">Rail (L)</button>
+                   <button data-testid="btn-fortress">Fortress (O)</button>
+                   <button data-testid="btn-farmland" ${civ.techs.includes('refrigeration') ? '' : 'disabled'} title="${civ.techs.includes('refrigeration') ? 'Build farmland' : 'Requires Refrigeration'}">Farmland</button>
+                   <button data-testid="btn-clean">Clean Pollution</button>`
+                : ''
+            }
             ${ut.spy ? `<button data-testid="btn-spy-inv">Investigate</button><button data-testid="btn-spy-steal">Steal Tech</button><button data-testid="btn-spy-sab">Sabotage</button><button data-testid="btn-spy-incite">Incite</button><button data-testid="btn-spy-emb">Embassy</button>` : ''}
             ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
             ${ut.transport && u.cargo.length ? `<button data-testid="btn-disembark">Disembark</button>` : ''}
@@ -736,6 +754,22 @@ export class App {
         });
         up.querySelector('[data-testid="btn-road"]')?.addEventListener('click', () => {
           g.improveTile(u, 'road');
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-mine"]')?.addEventListener('click', () => {
+          g.improveTile(u, 'mine');
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-rail"]')?.addEventListener('click', () => {
+          g.improveTile(u, 'rail');
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-fortress"]')?.addEventListener('click', () => {
+          g.improveTile(u, 'fortress');
+          this.updateHUD();
+        });
+        up.querySelector('[data-testid="btn-farmland"]')?.addEventListener('click', () => {
+          g.improveTile(u, 'farmland');
           this.updateHUD();
         });
         up.querySelector('[data-testid="btn-clean"]')?.addEventListener('click', () => {

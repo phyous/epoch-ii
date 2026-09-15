@@ -32,7 +32,7 @@ npm run e2e          # Playwright proof (build + preview + tests)
 | Enter | End turn |
 | B | Found city (Settler) |
 | F / Right-click | Fortify |
-| I / R | Irrigate / Road (Settler) |
+| I / M / R / L / O | Irrigate / Mine / Road / Rail / Fortress (Settler) |
 | Space | Next unit with moves |
 | Esc | Close modal |
 

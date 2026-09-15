@@ -594,28 +594,52 @@ function genFog() {
 }
 
 function genImprovements() {
-  console.log('Improvements...');
-  const png = createPNG(256, 32);
+  console.log('Improvements (320×32: irrig/mine/fortress/road/rail)...');
+  // Prefer authored strip if present (Art Director pack) — do not clobber 320×32.
+  const existing = path.join(OUT, 'improvements.png');
+  if (fs.existsSync(existing)) {
+    try {
+      const cur = PNG.sync.read(fs.readFileSync(existing));
+      if (cur.width >= 320 && cur.height >= 32) {
+        console.log('  keep existing improvements.png', cur.width + 'x' + cur.height);
+        return;
+      }
+    } catch (_) { /* regenerate */ }
+  }
+  const png = createPNG(320, 32);
+  // 0 irrigation — canal furrows
   for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
     if (!inDiamond(x, y, 64, 32)) continue;
-    if ((x + y * 2) % 6 < 2) setPx(png, x, y, [70, 130, 190, 170]);
+    if ((x + y * 2) % 7 < 2) setPx(png, x, y, [P.river[0], P.river[1], P.river[2], 200]);
   }
+  // 1 mine
   for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
     if (!inDiamond(x, y, 64, 32)) continue;
     if ((x - 32) ** 2 + (y - 14) ** 2 < 48) setPx(png, 64 + x, y, P.rockDark);
     if (x >= 30 && x <= 34 && y >= 3 && y <= 14) setPx(png, 64 + x, y, P.wood);
   }
+  // 2 fortress — stone curtain
   for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
     if (!inDiamond(x, y, 64, 32)) continue;
-    if (x >= 18 && x <= 46 && (y === 9 || y === 22)) setPx(png, 128 + x, y, P.rockMid);
-    if ((x === 18 || x === 46) && y >= 9 && y <= 22) setPx(png, 128 + x, y, P.rockMid);
-    if ((x === 18 || x === 32 || x === 46) && y >= 5 && y <= 9) setPx(png, 128 + x, y, P.rockLite);
+    if (x >= 16 && x <= 48 && (y === 8 || y === 22)) setPx(png, 128 + x, y, P.rockMid);
+    if ((x === 16 || x === 48) && y >= 8 && y <= 22) setPx(png, 128 + x, y, P.rockMid);
+    if ((x === 16 || x === 32 || x === 48) && y >= 4 && y <= 8) setPx(png, 128 + x, y, P.rockLite);
   }
+  // 3 road — dirt path
   for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
     if (!inDiamond(x, y, 64, 32)) continue;
     const d1 = Math.abs((x - 32) * 0.5 - (y - 16));
     const d2 = Math.abs((x - 32) * 0.5 + (y - 16));
     if (d1 < 1.8 || d2 < 1.8) setPx(png, 192 + x, y, P.plainsDark);
+  }
+  // 4 rail — dual metal rails + ties
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
+    if (!inDiamond(x, y, 64, 32)) continue;
+    const along = (x - 32) * 0.5 + (y - 16);
+    const across = (x - 32) * 0.5 - (y - 16);
+    if (Math.abs(across) < 0.9 || Math.abs(across - 3) < 0.9) setPx(png, 256 + x, y, P.metal);
+    if (Math.abs(across) < 0.5 || Math.abs(across - 3) < 0.5) setPx(png, 256 + x, y, P.metalDark || P.rockDark);
+    if (Math.abs(along) % 4 < 1 && Math.abs(across) < 4) setPx(png, 256 + x, y, P.wood);
   }
   save(png, 'improvements.png');
 }

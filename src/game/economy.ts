@@ -34,8 +34,10 @@ export function tileWorkScore(t: Tile): number {
   let score = yld.food * 3 + yld.shields * 2 + yld.trade;
   if (t.river) score += 2;
   if (t.improvement === 'irrigation') score += 2;
+  if (t.improvement === 'farmland') score += 4;
   if (t.improvement === 'mine') score += 2;
   if (t.road) score += 1;
+  if (t.rail) score += 1;
   if (t.pollution) score -= 3;
   return score;
 }
@@ -232,8 +234,10 @@ export function calcCityYield(
     let s = y.shields;
     let tr = y.trade;
     if (t.improvement === 'irrigation') f += 1;
+    if (t.improvement === 'farmland') f += 2;
     if (t.improvement === 'mine') s += 2;
     if (t.road) tr += 1;
+    if (t.rail) tr += 1;
     if (t.river && t.terrain !== 'river') tr += 1;
     if (hasColossus && t.terrain === 'ocean') tr += 1;
     const pen = pollutionPenalty(t);

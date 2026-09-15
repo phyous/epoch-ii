@@ -1049,7 +1049,17 @@ function genFog() {
 
 function genImprovements() {
   console.log('Improvements (+ outlines)...');
-  const png = createPNG(256, 32);
+  const existing = path.join(OUT, 'improvements.png');
+  if (fs.existsSync(existing)) {
+    try {
+      const cur = PNG.sync.read(fs.readFileSync(existing));
+      if (cur.width >= 320) {
+        console.log('  keep existing improvements.png', cur.width + 'x' + cur.height);
+        return;
+      }
+    } catch (_) {}
+  }
+  const png = createPNG(320, 32);
   // irrigation — locked river colors
   for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
     if (!inDiamond(x, y)) continue;
@@ -1084,8 +1094,17 @@ function genImprovements() {
     if (d1 < 2 || d2 < 2) setPx(png, 192 + x, y, P.plainsDark);
     if (d1 < 1 || d2 < 1) setPx(png, 192 + x, y, P.plainsMid);
   }
+  // 4 rail — dual metal rails
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 64; x++) {
+    if (!inDiamond(x, y)) continue;
+    const across = (x - 32) * 0.5 - (y - 16);
+    const along = (x - 32) * 0.5 + (y - 16);
+    if (Math.abs(across) < 1.0 || Math.abs(across - 3) < 1.0) setPx(png, 256 + x, y, P.metal);
+    if (Math.abs(across) < 0.5 || Math.abs(across - 3) < 0.5) setPx(png, 256 + x, y, P.metalDark);
+    if (Math.abs(along) % 4 < 1.2 && Math.abs(across) < 4) setPx(png, 256 + x, y, P.wood);
+  }
   // 1px outlines per cell
-  for (let cell = 0; cell < 4; cell++) {
+  for (let cell = 0; cell < 5; cell++) {
     outlineSprite(png, cell * 64, 0, 64, 32);
   }
   saveBoth(png, 'improvements.png');

@@ -1127,4 +1127,184 @@ test.describe('Epoch II', () => {
     expect(afterUi.hasGranary).toBeTruthy();
     expect(afterUi.gold).toBeLessThan(400);
   });
+
+  test('railroad and fortress settler improvements', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { civId: number; x: number; y: number }[];
+          civs: { techs: string[]; gold: number }[];
+          config: { playerCivId: number };
+          units: { id: number; civId: number; typeId: string; x: number; y: number; movesLeft: number }[];
+          map: {
+            tiles: {
+              terrain: string;
+              road: boolean;
+              rail: boolean;
+              river: boolean;
+              improvement: string | null;
+            }[][];
+          };
+          spawnUnit: (civId: number, type: string, x: number, y: number) => { id: number };
+          improveTile: (u: unknown, kind: string) => boolean;
+          moveUnit: (u: unknown, x: number, y: number) => boolean;
+          unitsAt: (x: number, y: number) => { id: number }[];
+        };
+        __epochApp: { updateHUD: () => void; showPlay?: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p]!;
+      const city = g.cities.find((c) => c.civId === p)!;
+
+      // Place settler on grassland near city
+      const sx = city.x + 2;
+      const sy = city.y;
+      const tile = g.map.tiles[sy]![sx]!;
+      tile.terrain = 'grassland';
+      tile.river = false;
+      tile.road = false;
+      tile.rail = false;
+      tile.improvement = null;
+
+      // Clear occupants
+      // @ts-expect-error mutate for test
+      g.units = g.units.filter((u) => !(u.x === sx && u.y === sy));
+      const settler = g.spawnUnit(p, 'settler', sx, sy);
+      const u = g.units.find((x) => x.id === settler.id)!;
+      u.movesLeft = 3;
+
+      // Bridge Building gate: river road blocked without tech
+      const riverTile = g.map.tiles[sy]![sx]!;
+      riverTile.river = true;
+      civ.techs = civ.techs.filter((t) => t !== 'bridge_building' && t !== 'railroad' && t !== 'refrigeration');
+      const blockedRiverRoad = g.improveTile(u, 'road');
+      const afterBlocked = { road: riverTile.road, blockedRiverRoad };
+
+      // With Bridge Building, road works on river
+      u.movesLeft = 3;
+      if (!civ.techs.includes('bridge_building')) civ.techs.push('bridge_building');
+      const roadOk = g.improveTile(u, 'road');
+      const roadState = { road: riverTile.road, roadOk };
+
+      // Rail without Railroad tech fails
+      u.movesLeft = 3;
+      const railNoTech = g.improveTile(u, 'rail');
+      const railBefore = riverTile.rail;
+
+      // With Railroad tech, rail upgrades
+      if (!civ.techs.includes('railroad')) civ.techs.push('railroad');
+      u.movesLeft = 3;
+      const railOk = g.improveTile(u, 'rail');
+      const railState = { rail: riverTile.rail, railOk, railNoTech, railBefore };
+
+      // Move cost: rail should be cheaper than walking
+      const warrior = g.spawnUnit(p, 'warrior', sx, sy);
+      const wu = g.units.find((x) => x.id === warrior.id)!;
+      wu.movesLeft = 1;
+      // step onto adjacent grassland with rail
+      const tx = sx + 1;
+      const ty = sy;
+      const dest = g.map.tiles[ty]![tx]!;
+      dest.terrain = 'grassland';
+      dest.river = false;
+      dest.road = true;
+      dest.rail = true;
+      dest.improvement = null;
+      const movesBefore = wu.movesLeft;
+      g.moveUnit(wu, tx, ty);
+      const railMoveCost = movesBefore - wu.movesLeft;
+
+      // Fortress on hills
+      const fx = city.x - 1;
+      const fy = city.y;
+      const ft = g.map.tiles[fy]![fx]!;
+      ft.terrain = 'hills';
+      ft.improvement = null;
+      ft.road = false;
+      ft.rail = false;
+      // @ts-expect-error
+      g.units = g.units.filter((u) => !(u.x === fx && u.y === fy && u.typeId === 'settler'));
+      const s2 = g.spawnUnit(p, 'settler', fx, fy);
+      const su2 = g.units.find((x) => x.id === s2.id)!;
+      su2.movesLeft = 2;
+      const fortOk = g.improveTile(su2, 'fortress');
+      const fortState = { fortOk, improvement: ft.improvement };
+
+      // Farmland needs refrigeration
+      const farmNo = g.improveTile(su2, 'farmland');
+      if (!civ.techs.includes('refrigeration')) civ.techs.push('refrigeration');
+      // fortress blocks farmland on same tile — move settler to grassland
+      const gx = city.x + 1;
+      const gy = city.y + 1;
+      const gt = g.map.tiles[gy]?.[gx];
+      let farmOk = false;
+      let farmImp: string | null = null;
+      if (gt) {
+        gt.terrain = 'grassland';
+        gt.improvement = null;
+        su2.x = gx;
+        su2.y = gy;
+        su2.movesLeft = 2;
+        farmOk = g.improveTile(su2, 'farmland');
+        farmImp = gt.improvement;
+      }
+
+      return {
+        afterBlocked,
+        roadState,
+        railState,
+        railMoveCost,
+        fortState,
+        farmNo,
+        farmOk,
+        farmImp,
+      };
+    });
+
+    expect(result.afterBlocked.blockedRiverRoad).toBe(false);
+    expect(result.afterBlocked.road).toBe(false);
+    expect(result.roadState.roadOk).toBe(true);
+    expect(result.roadState.road).toBe(true);
+    expect(result.railState.railNoTech).toBe(false);
+    expect(result.railState.railBefore).toBe(false);
+    expect(result.railState.railOk).toBe(true);
+    expect(result.railState.rail).toBe(true);
+    expect(result.railMoveCost).toBeLessThanOrEqual(0.15);
+    expect(result.fortState.fortOk).toBe(true);
+    expect(result.fortState.improvement).toBe('fortress');
+    expect(result.farmNo).toBe(false);
+    expect(result.farmOk).toBe(true);
+    expect(result.farmImp).toBe('farmland');
+
+    // UI: select settler with railroad tech → Rail button enabled
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          units: { id: number; civId: number; typeId: string; movesLeft: number }[];
+          civs: { techs: string[] }[];
+          config: { playerCivId: number };
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      if (!g.civs[p]!.techs.includes('railroad')) g.civs[p]!.techs.push('railroad');
+      const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (settler) {
+        settler.movesLeft = 2;
+        g.selectedUnitId = settler.id;
+        g.selectedCityId = null;
+        w.__epochApp.updateHUD();
+      }
+    });
+    await expect(page.getByTestId('btn-rail')).toBeVisible();
+    await expect(page.getByTestId('btn-rail')).toBeEnabled();
+    await expect(page.getByTestId('btn-fortress')).toBeVisible();
+  });
 });

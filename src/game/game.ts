@@ -488,7 +488,12 @@ export class Game {
         const occ = this.unitsAt(t.x, t.y).find((u) => u.civId !== unit.civId);
         return !occ;
       },
-      (t) => (ut.domain === 'sea' || ut.domain === 'air' ? 1 : (t.road ? 0.33 : 1))
+      (t) => {
+        if (ut.domain === 'sea' || ut.domain === 'air') return 1;
+        if (t.rail) return 0.1;
+        if (t.road) return 0.33;
+        return 1;
+      }
     );
     if (!path.length) {
       if (Math.max(Math.abs(gx - unit.x), Math.abs(gy - unit.y)) === 1) {
@@ -550,10 +555,12 @@ export class Game {
     // Sea unit into coastal city OK.
 
     const cost =
-      tile.road || (this.civs[unit.civId]!.techs.includes('railroad') && tile.road)
-        ? ut.domain === 'land'
-          ? 0.33
-          : 1
+      ut.domain === 'land'
+        ? tile.rail
+          ? 0.1
+          : tile.road
+            ? 0.33
+            : 1
         : 1;
     const ox = unit.x;
     const oy = unit.y;
@@ -857,10 +864,16 @@ export class Game {
     this.log(`${ut.name} awake.`, 'info');
   }
 
-  improveTile(unit: Unit, kind: 'irrigation' | 'mine' | 'road' | 'clean'): boolean {
+  improveTile(
+    unit: Unit,
+    kind: 'irrigation' | 'mine' | 'road' | 'rail' | 'fortress' | 'farmland' | 'clean'
+  ): boolean {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
     if (!ut?.settler) return false;
+    const civ = this.civs[unit.civId];
+    if (!civ) return false;
     const tile = this.map.tiles[unit.y]![unit.x]!;
+
     if (kind === 'clean') {
       if (cleanPollution(unit, tile)) {
         this.log('Pollution cleaned.', 'pollution');
@@ -868,15 +881,118 @@ export class Game {
       }
       return false;
     }
+
+    if (tile.terrain === 'ocean') {
+      this.log('Cannot improve ocean.', 'info');
+      return false;
+    }
+
     if (kind === 'road') {
+      if (tile.road) {
+        this.log('Road already present.', 'info');
+        return false;
+      }
+      if (tile.river && !civ.techs.includes('bridge_building')) {
+        this.log('Bridge Building required for roads on rivers.', 'info');
+        return false;
+      }
       tile.road = true;
       this.log('Road built.', 'info');
-    } else {
-      tile.improvement = kind;
-      this.log(`${kind} built.`, 'info');
+      unit.movesLeft = 0;
+      return true;
     }
-    unit.movesLeft = 0;
-    return true;
+
+    if (kind === 'rail') {
+      if (!civ.techs.includes('railroad')) {
+        this.log('Railroad tech required.', 'info');
+        return false;
+      }
+      if (!tile.road) {
+        if (tile.river && !civ.techs.includes('bridge_building')) {
+          this.log('Need a road (Bridge Building for rivers) before rail.', 'info');
+          return false;
+        }
+        tile.road = true;
+      }
+      if (tile.rail) {
+        this.log('Railroad already present.', 'info');
+        return false;
+      }
+      tile.rail = true;
+      this.log('Railroad built.', 'info');
+      unit.movesLeft = 0;
+      return true;
+    }
+
+    if (kind === 'fortress') {
+      if (tile.improvement === 'fortress') {
+        this.log('Fortress already present.', 'info');
+        return false;
+      }
+      tile.improvement = 'fortress';
+      this.log('Fortress built.', 'info');
+      unit.movesLeft = 0;
+      return true;
+    }
+
+    if (kind === 'farmland') {
+      if (!civ.techs.includes('refrigeration')) {
+        this.log('Refrigeration tech required for farmland.', 'info');
+        return false;
+      }
+      if (
+        tile.terrain === 'mountains' ||
+        tile.terrain === 'hills' ||
+        tile.terrain === 'desert'
+      ) {
+        this.log('Cannot farm this terrain.', 'info');
+        return false;
+      }
+      if (tile.improvement === 'farmland') {
+        this.log('Farmland already present.', 'info');
+        return false;
+      }
+      tile.improvement = 'farmland';
+      this.log('Farmland built.', 'info');
+      unit.movesLeft = 0;
+      return true;
+    }
+
+    if (kind === 'irrigation') {
+      if (tile.terrain === 'mountains') {
+        this.log('Cannot irrigate mountains.', 'info');
+        return false;
+      }
+      if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') {
+        this.log('Already irrigated.', 'info');
+        return false;
+      }
+      tile.improvement = 'irrigation';
+      this.log('Irrigation built.', 'info');
+      unit.movesLeft = 0;
+      return true;
+    }
+
+    if (kind === 'mine') {
+      if (
+        tile.terrain !== 'hills' &&
+        tile.terrain !== 'mountains' &&
+        tile.terrain !== 'desert'
+      ) {
+        this.log('Mines need hills, mountains, or desert.', 'info');
+        return false;
+      }
+      if (tile.improvement === 'mine') {
+        this.log('Mine already present.', 'info');
+        return false;
+      }
+      tile.improvement = 'mine';
+      this.log('Mine built.', 'info');
+      unit.movesLeft = 0;
+      return true;
+    }
+
+    return false;
   }
 
   changeGovernment(next: GovernmentId): void {
@@ -1482,6 +1598,7 @@ export class Game {
       for (const row of map.tiles) {
         for (const t of row) {
           if (t.pollution === undefined) t.pollution = false;
+          if (t.rail === undefined) t.rail = false;
           if (t.terrain === 'river') {
             t.terrain = 'grassland';
             t.river = true;

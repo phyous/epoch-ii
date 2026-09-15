@@ -131,15 +131,28 @@ export class MapRenderer {
         );
       }
 
-      // Improvements
-      if (tile.road) {
-        ctx.drawImage(assets.improvements, 192, 0, 64, 32, dx, dy, tw, th);
-      }
-      if (tile.improvement === 'irrigation') {
+      // Improvements: irrig/mine/farmland → road/rail → fortress (sheet 320×32)
+      if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') {
         ctx.drawImage(assets.improvements, 0, 0, 64, 32, dx, dy, tw, th);
+        if (tile.improvement === 'farmland') {
+          ctx.fillStyle = 'rgba(220, 188, 96, 0.18)';
+          ctx.beginPath();
+          ctx.moveTo(scr.x, scr.y - th / 2);
+          ctx.lineTo(scr.x + tw / 2, scr.y);
+          ctx.lineTo(scr.x, scr.y + th / 2);
+          ctx.lineTo(scr.x - tw / 2, scr.y);
+          ctx.closePath();
+          ctx.fill();
+        }
       } else if (tile.improvement === 'mine') {
         ctx.drawImage(assets.improvements, 64, 0, 64, 32, dx, dy, tw, th);
-      } else if (tile.improvement === 'fortress') {
+      }
+      if (tile.rail) {
+        ctx.drawImage(assets.improvements, 256, 0, 64, 32, dx, dy, tw, th);
+      } else if (tile.road) {
+        ctx.drawImage(assets.improvements, 192, 0, 64, 32, dx, dy, tw, th);
+      }
+      if (tile.improvement === 'fortress') {
         ctx.drawImage(assets.improvements, 128, 0, 64, 32, dx, dy, tw, th);
       }
       if (tile.pollution) {

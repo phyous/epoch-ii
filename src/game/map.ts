@@ -117,6 +117,7 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
         riverMask: 0,
         improvement: null,
         road: false,
+        rail: false,
         pollution: false,
         visible: Array(civCount).fill(false),
         explored: Array(civCount).fill(false),
