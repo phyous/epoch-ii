@@ -55,7 +55,7 @@ export function declareWar(a: CivState, b: CivState): string {
   if (!b.atWar.includes(a.id)) b.atWar.push(a.id);
   adjustAttitude(a, b.id, -40);
   adjustAttitude(b, a.id, -40);
-  // Commonwealth war unrest penalty modeled as attitude only here
+  // Commonwealth war unrest (extra unhappy) is applied in updateHappiness via commonwealthWarUnrest
   const ca = CIVS[a.id]!;
   const cb = CIVS[b.id]!;
   return `${ca.name} declares war on ${cb.name}!`;

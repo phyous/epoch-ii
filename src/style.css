@@ -620,6 +620,7 @@ html, body {
 }
 .city-view-meta { text-align: center; font-size: 0.75rem; }
 .celeb { color: #e8c86a; font-weight: 700; font-size: 0.7rem; margin-top: 0.2rem; }
+.disorder { color: #e07070; font-weight: 700; font-size: 0.7rem; margin-top: 0.2rem; }
 
 .city-radius-wrap {
   display: flex;

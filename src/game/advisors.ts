@@ -1,7 +1,7 @@
 import type { Game } from './game';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
 import { getGovernment } from './government';
-import { calcCityYield } from './economy';
+import { calcCityYield, isInDisorder } from './economy';
 import { countGlobalPollution } from './pollution';
 import { relationLabel } from './diplomacy';
 import { availableTechs } from './tech';
@@ -29,7 +29,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     const y = calcCityYield(city, game.map, civ, dist, game.cities);
     foodNet += y.food;
     shieldNet += y.shields;
-    if (city.unhappy > city.happy) unhappyCities++;
+    if (isInDisorder(city)) unhappyCities++;
   }
   const domestic: AdvisorReport = {
     id: 'domestic',
@@ -39,7 +39,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       `Cities: ${cities.length} · Pop: ${cities.reduce((s, c) => s + c.size, 0)}`,
       `Net food ${foodNet >= 0 ? '+' : ''}${foodNet} · Shields +${shieldNet}`,
       unhappyCities
-        ? `${unhappyCities} cities restless — temples/colosseums or luxuries.`
+        ? `${unhappyCities} cities in disorder — raise luxuries or build temples.`
         : 'People are content.',
       `Treasury: ${civ.gold} gold.`,
       `Pollution tiles: ${countGlobalPollution(game.map)}.`,

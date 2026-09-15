@@ -1,7 +1,7 @@
 import type { Game } from '../game/game';
 import { Game as GameClass } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel } from '../game/types';
-import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, maxOpponents, cityRoofColumn } from '../game/types';
+import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, cityRoofColumn } from '../game/types';
 import {
   unlockedUnits,
   unlockedBuildings,
@@ -19,8 +19,8 @@ import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import type { AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates } from '../game/economy';
-import { GOVERNMENTS, availableGovernments, getGovernment } from '../game/government';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder } from '../game/economy';
+import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest } from '../game/government';
 import { buildAdvisorReports } from '../game/advisors';
 import { isCoastal } from '../game/map';
 
@@ -842,6 +842,31 @@ export class App {
     );
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, g.cities);
+    // Refresh mood so disorder / WLTKD banners match current rates & war unrest
+    {
+      const hasOracle = g.cities.some(
+        (c) => c.civId === civ.id && c.buildings.includes('oracle')
+      );
+      const hasSun = g.cities.some(
+        (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
+      );
+      const gov = getGovernment(civ.government);
+      const warCount = civ.atWar.filter(
+        (id) => id !== BARBARIAN_CIV_ID && g.civs[id]?.alive
+      ).length;
+      updateHappiness(
+        city,
+        yld.luxuries,
+        hasOracle,
+        gov.happiness,
+        hasSun,
+        civ.government,
+        commonwealthWarUnrest(civ, warCount)
+      );
+    }
+    const disorder = isInDisorder(city);
+    const foodPerTurn = yld.food + (city.celebrating ? 1 : 0) + (disorder ? -1 : 0);
+    const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
     const units = unlockedUnits(civ);
     const buildings = unlockedBuildings(civ).filter((b) => !city.buildings.includes(b));
     const eaten = city.size * 2;
@@ -858,7 +883,7 @@ export class App {
     const prodCost = prodId ? g.prodCost(prodId) : 0;
     const shields = city.shields;
     const shieldPct = prodCost > 0 ? Math.min(100, Math.floor((shields / prodCost) * 100)) : 0;
-    const perTurn = Math.max(0, yld.shields);
+    const perTurn = shieldPerTurn;
     const turnsLeft =
       prodId && perTurn > 0
         ? Math.max(1, Math.ceil((prodCost - shields) / perTurn))
@@ -964,12 +989,12 @@ export class App {
               <div class="res-row">
                 <span class="res-label">Food</span>
                 ${this.iconRow('food', grossFood, foodConsumed)}
-                <span class="res-num">${yld.food >= 0 ? '+' : ''}${yld.food}</span>
+                <span class="res-num">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span>
               </div>
               <div class="res-row">
                 <span class="res-label">Prod</span>
-                ${this.iconRow('shield', yld.shields)}
-                <span class="res-num">+${yld.shields}</span>
+                ${this.iconRow('shield', shieldPerTurn)}
+                <span class="res-num">+${shieldPerTurn}</span>
               </div>
               <div class="res-row">
                 <span class="res-label">Trade</span>
@@ -990,7 +1015,8 @@ export class App {
               <div class="city-view-meta">
                 <div>${isCoastal(g.map, city.x, city.y) ? 'Coastal port' : 'Inland'}</div>
                 <div class="muted">${civDef.name}</div>
-                ${city.celebrating ? '<div class="celeb">We Love the Leader Day!</div>' : ''}
+                ${city.celebrating ? '<div class="celeb" data-testid="city-wltkd">We Love the Leader Day!</div>' : ''}
+                ${isInDisorder(city) ? `<div class="disorder" data-testid="city-disorder">Civil Disorder${city.disorderTurns ? ` (${city.disorderTurns}t)` : ''} — production frozen</div>` : ''}
               </div>
             </div>
             <div class="city-radius-wrap">
@@ -1015,7 +1041,7 @@ export class App {
               <div class="box-nums">${city.food} / ${needed}</div>
             </div>
             <div class="storage-box prod-box">
-              <div class="box-title">Production — ${prodName}</div>
+              <div class="box-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</div>
               <div class="prog-track">
                 <div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>
               </div>
@@ -1377,10 +1403,22 @@ export class App {
         (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
       );
       const gov = getGovernment(civ.government);
+      const warCount = civ.atWar.filter(
+        (id) => id !== BARBARIAN_CIV_ID && g.civs[id]?.alive
+      ).length;
+      const warUnrest = commonwealthWarUnrest(civ, warCount);
       for (const city of g.cities.filter((c) => c.civId === civ.id)) {
         const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
         const cy = calcCityYield(city, g.map, civ, dist, g.cities);
-        updateHappiness(city, cy.luxuries, hasOracle, gov.happiness, hasSun, civ.government);
+        updateHappiness(
+          city,
+          cy.luxuries,
+          hasOracle,
+          gov.happiness,
+          hasSun,
+          civ.government,
+          warUnrest
+        );
       }
     };
 

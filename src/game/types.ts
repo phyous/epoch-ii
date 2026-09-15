@@ -154,6 +154,8 @@ export interface City {
   content: number;
   unhappy: number;
   celebrating: boolean;
+  /** Consecutive turns in civil disorder (unhappy ≥ happy with unrest). */
+  disorderTurns: number;
   tradeRoutes: TradeRoute[];
   /** Local pollution points this turn */
   pollutionLocal: number;

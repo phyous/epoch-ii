@@ -39,6 +39,7 @@ import {
   calcCityYield,
   foodNeeded,
   updateHappiness,
+  isInDisorder,
   canGrow,
   autoAssignWorkedTiles,
   onCityGrowthAssign,
@@ -60,7 +61,7 @@ import {
 import { checkVictory, isPlayerDefeat } from './victory';
 import { runAI } from './ai';
 import { saveGame, loadGame } from './save';
-import { startRevolution, tickAnarchy, freeUnitSupport, getGovernment } from './government';
+import { startRevolution, tickAnarchy, freeUnitSupport, getGovernment, commonwealthWarUnrest } from './government';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
 import {
   tickPollutionForCiv,
@@ -170,7 +171,7 @@ export class Game {
     this.spawnCity(p, px, py, 5);
     this.spawnCity(e, ex, ey, 3);
     const pc = this.cities.find((c) => c.civId === p)!;
-    pc.buildings.push('palace', 'barracks', 'walls', 'library', 'granary', 'port', 'airport');
+    pc.buildings.push('palace', 'barracks', 'walls', 'library', 'granary', 'port', 'airport', 'temple', 'colosseum');
     pc.production = 'tank';
     const ec = this.cities.find((c) => c.civId === e)!;
     ec.buildings.push('palace', 'walls');
@@ -304,6 +305,7 @@ export class Game {
       content: size,
       unhappy: 0,
       celebrating: false,
+      disorderTurns: 0,
       tradeRoutes: [],
       pollutionLocal: 0,
       worked: [],
@@ -1014,6 +1016,10 @@ export class Game {
         (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
       );
       const gov = getGovernment(civ.government);
+      const warCount = civ.atWar.filter(
+        (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
+      ).length;
+      const warUnrest = commonwealthWarUnrest(civ, warCount);
       for (const city of this.cities.filter((c) => c.civId === civ.id)) {
         const cap = this.cities.find(
           (c) => c.civId === civ.id && c.buildings.includes('palace')
@@ -1022,7 +1028,15 @@ export class Game {
         const yld = calcCityYield(city, this.map, civ, dist, this.cities);
         beakers += yld.science;
         gold += yld.gold;
-        updateHappiness(city, yld.luxuries, hasOracle, gov.happiness, hasSun, civ.government);
+        updateHappiness(
+          city,
+          yld.luxuries,
+          hasOracle,
+          gov.happiness,
+          hasSun,
+          civ.government,
+          warUnrest
+        );
       }
       civ.gold += gold;
       this.applyUnitSupport(civ);
@@ -1116,14 +1130,58 @@ export class Game {
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const yld = calcCityYield(city, this.map, civ, dist, this.cities);
 
-    city.food += yld.food;
+    // Mood before yields so disorder / WLTKD affect this turn
+    const hasOracle = this.cities.some(
+      (c) => c.civId === civ.id && c.buildings.includes('oracle')
+    );
+    const hasSun = this.cities.some(
+      (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
+    );
+    const gov = getGovernment(civ.government);
+    const warCount = civ.atWar.filter(
+      (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
+    ).length;
+    const warUnrest = commonwealthWarUnrest(civ, warCount);
+    updateHappiness(
+      city,
+      yld.luxuries,
+      hasOracle,
+      gov.happiness,
+      hasSun,
+      civ.government,
+      warUnrest
+    );
+
+    const disorder = isInDisorder(city);
+    if (disorder) {
+      city.disorderTurns = (city.disorderTurns ?? 0) + 1;
+      if (city.disorderTurns === 1) {
+        this.log(`${city.name} is in civil disorder!`, 'city');
+      }
+    } else {
+      if ((city.disorderTurns ?? 0) > 0) {
+        this.log(`${city.name} restored order.`, 'city');
+      }
+      city.disorderTurns = 0;
+    }
+
+    let foodGain = yld.food;
+    if (city.celebrating) foodGain += 1; // WLTKD growth bonus
+    if (disorder) foodGain -= 1; // unrest food penalty
+
+    city.food += foodGain;
     const needed = foodNeeded(city);
     if (city.food >= needed) {
       if (canGrow(city)) {
         city.food -= needed;
         city.size += 1;
         onCityGrowthAssign(city, this.map);
-        this.log(`${city.name} grew to size ${city.size}.`, 'city');
+        this.log(
+          city.celebrating
+            ? `${city.name} grew to size ${city.size} (We Love the Leader Day!).`
+            : `${city.name} grew to size ${city.size}.`,
+          'city'
+        );
       } else {
         city.food = needed - 1;
       }
@@ -1131,13 +1189,38 @@ export class Game {
       city.food = 0;
       city.size -= 1;
       onCityShrinkAssign(city, this.map);
+      this.log(`${city.name} starved to size ${city.size}.`, 'city');
+    }
+
+    // Prolonged disorder: population loss every 3 turns
+    if (disorder && city.disorderTurns > 0 && city.disorderTurns % 3 === 0 && city.size > 1) {
+      city.size -= 1;
+      onCityShrinkAssign(city, this.map);
+      this.log(`${city.name} lost citizens to prolonged disorder (size ${city.size}).`, 'city');
+    }
+
+    // Prolonged disorder flip risk: after 6+ turns with no garrison
+    if (disorder && city.disorderTurns >= 6 && city.size >= 2) {
+      const garrison = this.unitsAt(city.x, city.y).some(
+        (u) => u.civId === city.civId && UNIT_TYPES.find((t) => t.id === u.typeId)?.role === 'military'
+      );
+      if (!garrison) {
+        const enemies = civ.atWar.filter(
+          (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
+        );
+        const target = enemies.length > 0 ? this.rng.pick(enemies) : BARBARIAN_CIV_ID;
+        this.revoltCity(city, target);
+        return;
+      }
     }
 
     if (city.production) {
-      let shields = Math.max(0, yld.shields);
-      const ut = UNIT_TYPES.find((u) => u.id === city.production);
-      if (ut?.domain === 'sea' && city.buildings.includes('port')) {
-        shields = Math.floor(shields * 1.5);
+      let shields = disorder ? 0 : Math.max(0, yld.shields);
+      if (!disorder) {
+        const ut = UNIT_TYPES.find((u) => u.id === city.production);
+        if (ut?.domain === 'sea' && city.buildings.includes('port')) {
+          shields = Math.floor(shields * 1.5);
+        }
       }
       city.shields += shields;
       const cost = this.prodCost(city.production);
@@ -1146,6 +1229,35 @@ export class Game {
         this.completeProduction(city);
       }
     }
+  }
+
+  /** City flips from prolonged disorder (no garrison). */
+  revoltCity(city: City, newCivId: number): void {
+    const oldCiv = city.civId;
+    if (newCivId === oldCiv) return;
+    city.civId = newCivId;
+    city.production = 'warrior';
+    city.shields = 0;
+    city.tradeRoutes = [];
+    city.disorderTurns = 0;
+    city.happy = 0;
+    city.unhappy = 0;
+    city.content = city.size;
+    city.celebrating = false;
+    const toName =
+      newCivId === BARBARIAN_CIV_ID ? 'Barbarians' : CIVS[newCivId]?.name ?? 'rebels';
+    this.log(`${city.name} revolted and joined ${toName}!`, 'city');
+    if (
+      !this.cities.some((c) => c.civId === oldCiv) &&
+      !this.units.some((u) => u.civId === oldCiv && u.typeId === 'settler')
+    ) {
+      if (oldCiv !== BARBARIAN_CIV_ID) {
+        this.civs[oldCiv]!.alive = false;
+        this.units = this.units.filter((u) => u.civId !== oldCiv);
+        this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
+      }
+    }
+    this.evaluateVictory();
   }
 
   prodCost(id: string): number {
@@ -1298,6 +1410,7 @@ export class Game {
       if (!c.tradeRoutes) c.tradeRoutes = [];
       if (c.pollutionLocal === undefined) c.pollutionLocal = 0;
       if (!c.worked) c.worked = [];
+      if (c.disorderTurns === undefined) c.disorderTurns = 0;
     }
     const map = data.map as GameMap;
     if (map?.tiles) {

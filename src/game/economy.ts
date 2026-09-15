@@ -320,9 +320,15 @@ export function setLuxRate(civ: CivState, value: number): void {
   if (civ.scienceRate + lux > 10) civ.scienceRate = 10 - lux;
 }
 
+/** Civil disorder when there is unrest and unhappy citizens dominate. */
+export function isInDisorder(city: City): boolean {
+  return city.unhappy > 0 && city.unhappy >= city.happy;
+}
+
 /**
  * Apply citizen happiness. `luxuries` are trade points spent on lux this city
  * (from calcCityYield); every 2 luxuries → 1 happy citizen.
+ * `extraUnhappy` covers Commonwealth war unrest and similar modifiers.
  */
 export function updateHappiness(
   city: City,
@@ -330,13 +336,14 @@ export function updateHappiness(
   hasOracle: boolean,
   govHappy: number,
   hasSunTemple: boolean,
-  govId: string
+  govId: string,
+  extraUnhappy = 0
 ): void {
   const pop = city.size;
   let happy =
     Math.floor(Math.max(0, luxuries) / 2) + (hasOracle ? 2 : 0) + govHappy;
   if (city.buildings.includes('hanging_gardens')) happy += 1;
-  let unhappy = Math.max(0, pop - 2);
+  let unhappy = Math.max(0, pop - 2) + Math.max(0, extraUnhappy);
   const templeRelief = hasSunTemple ? 2 : 1;
   if (city.buildings.includes('temple')) unhappy = Math.max(0, unhappy - templeRelief);
   if (city.buildings.includes('colosseum')) unhappy = Math.max(0, unhappy - 2);

@@ -48,7 +48,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
     unitSupportPerCity: 0,
     happiness: 2,
     requires: 'democracy',
-    desc: 'Popular mandate. Best science; war unrest if aggressive.',
+    desc: 'Popular mandate. Best science; cities gain unhappy citizens while at war.',
   },
   {
     id: 'collective',
@@ -125,6 +125,16 @@ export function freeUnitSupport(civ: CivState, cityCount: number): number {
   const g = getGovernment(civ.government);
   if (civ.anarchyTurns > 0) return 0;
   return g.unitSupportFree + g.unitSupportPerCity * cityCount;
+}
+
+/**
+ * Extra unhappy citizens under Commonwealth while at war (non-barb wars).
+ * Real unrest — not attitude-only.
+ */
+export function commonwealthWarUnrest(civ: CivState, nonBarbWarCount: number): number {
+  if (civ.government !== 'commonwealth' || civ.anarchyTurns > 0) return 0;
+  if (nonBarbWarCount <= 0) return 0;
+  return Math.min(2, nonBarbWarCount); // +1 per war, cap +2
 }
 
 export function govModifiers(civ: CivState): {
