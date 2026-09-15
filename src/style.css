@@ -1347,3 +1347,45 @@ html, body {
     max-height: 220px;
   }
 }
+
+
+/* Visual P0 — empire glance + sheet icons */
+.sheet-icon {
+  display: inline-block;
+  vertical-align: middle;
+  image-rendering: pixelated;
+  background-repeat: no-repeat;
+  flex-shrink: 0;
+}
+.empire-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0;
+  font-size: 0.85rem;
+}
+.cheat-sheet {
+  margin-top: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(220, 188, 96, 0.35);
+}
+.cheat-title {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #DCBC60;
+  margin-bottom: 0.35rem;
+}
+.cheat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.28rem 0.5rem;
+  font-size: 0.75rem;
+}
+.cheat-grid span {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+.cheat-hint { margin-top: 0.45rem; }

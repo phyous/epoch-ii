@@ -452,25 +452,25 @@ export class App {
     const rect = canvas.getBoundingClientRect();
     const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    const tile = r.screenToTile(
-      sx,
-      sy,
-      g.cameraX,
-      g.cameraY,
-      g.zoom,
-      canvas.width / 2,
-      canvas.height / 2 + 20
-    );
-    if (
-      tile.x >= 0 &&
-      tile.y >= 0 &&
-      tile.x < g.map.width &&
-      tile.y < g.map.height
-    ) {
-      g.selectTile(tile.x, tile.y);
+    const hit = r.hitTest(sx, sy, g);
+    if (hit.x < 0 || hit.y < 0 || hit.x >= g.map.width || hit.y >= g.map.height) return;
+
+    if (hit.kind === 'city-label' || hit.kind === 'city-sprite') {
+      // Never combat from name tag / city sprite
+      g.selectTile(hit.x, hit.y, { preferCity: true });
       if (g.screen === 'city') this.showCity();
       this.updateHUD();
+      return;
     }
+    if (hit.kind === 'unit') {
+      g.selectTile(hit.x, hit.y, { unitId: hit.unitId });
+      if (g.screen === 'city') this.showCity();
+      this.updateHUD();
+      return;
+    }
+    g.selectTile(hit.x, hit.y);
+    if (g.screen === 'city') this.showCity();
+    this.updateHUD();
   }
 
   /** Double-click a player city tile always opens the city screen (even with garrison). */
@@ -854,13 +854,52 @@ export class App {
             this.updateHUD();
           });
         } else {
-          const nCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
-          const nUnits = g.units.filter((x) => x.civId === g.config.playerCivId).length;
+          const pid = g.config.playerCivId;
+          const cities = g.cities.filter((c) => c.civId === pid);
+          const units = g.units.filter((x) => x.civId === pid && x.embarkedOn === null);
+          const movable = this.playerMovableUnits();
+          const nextU = movable[0];
+          const nextName = nextU
+            ? UNIT_TYPES.find((t) => t.id === nextU.typeId)?.name ?? nextU.typeId
+            : 'None';
+          let beakers = 0;
+          let happy = 0;
+          let unhappy = 0;
+          const cap = cities.find((c) => c.buildings.includes('palace'));
+          for (const city of cities) {
+            const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
+            const yld = calcCityYield(city, g.map, civ, dist, g.cities);
+            beakers += yld.science;
+            happy += city.happy;
+            unhappy += city.unhappy;
+          }
+          const tech = civ.researching ? TECHS.find((t) => t.id === civ.researching) : undefined;
+          const turns =
+            tech && beakers > 0 ? estimateResearchTurns(civ, tech, beakers) : null;
+          const turnsTxt =
+            turns === null ? '—' : turns === Infinity ? '∞' : `${turns} turns`;
           up.innerHTML = `
-            <h3>No selection</h3>
-            <p class="muted">${nCities} cities · ${nUnits} units</p>
-            <p class="muted">${gov.name}</p>
-            <p class="muted">Click unit/city · drag to pan · WASD · scroll/+/- zoom · Enter end turn.</p>`;
+            <h3 data-testid="empire-glance">Empire</h3>
+            <div class="empire-row">${this.sheetIcon('gold', 'Gold')} <strong>${civ.gold}</strong>
+              <span class="muted">${gov.name}</span></div>
+            <div class="empire-row">${this.sheetIcon('science', 'Science')} ${tech?.name ?? 'No research'}
+              <span class="muted">(${turnsTxt})</span></div>
+            <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy}
+              ${this.sheetIcon('unhappy', 'Unhappy')} ${unhappy}
+              <span class="muted">${cities.length} cities · ${units.length} units</span></div>
+            <div class="empire-row">${this.sheetIcon('move', 'Next unit')} Next: <strong>${nextName}</strong></div>
+            <div class="cheat-sheet" data-testid="control-cheatsheet">
+              <div class="cheat-title">Controls</div>
+              <div class="cheat-grid">
+                <span>${this.sheetIcon('move')} Select / move</span>
+                <span>${this.sheetIcon('fortify')} F fortify</span>
+                <span>${this.sheetIcon('endturn')} Enter end turn</span>
+                <span>${this.sheetIcon('tech')} Tech</span>
+                <span>${this.sheetIcon('diplo')} Diplo</span>
+                <span>${this.sheetIcon('save')} Save</span>
+              </div>
+              <p class="muted cheat-hint">B found · drag pan · scroll zoom · city name opens city</p>
+            </div>`;
         }
       }
     }
@@ -887,6 +926,16 @@ export class App {
         this.screen = 'playing';
       }
     });
+  }
+
+  /** Pixel icon from icons.png strip (16×16). */
+  sheetIcon(name: string, title = ''): string {
+    const meta = this.assets.iconMeta;
+    const i = meta.icons.indexOf(name);
+    const idx = i >= 0 ? i : 0;
+    const s = meta.size;
+    const tip = title || name;
+    return `<span class="sheet-icon" title="${tip}" style="width:${s}px;height:${s}px;background-image:url(./assets/icons.png);background-position:-${idx * s}px 0;background-size:${meta.icons.length * s}px ${s}px"></span>`;
   }
 
   iconRow(kind: string, count: number, surplusFrom = 0): string {

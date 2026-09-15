@@ -1633,15 +1633,17 @@ test.describe('Epoch II', () => {
     await page.getByTestId('btn-modal-close').click();
     await expect(page.getByTestId('city-modal')).toHaveCount(0);
 
-    // Second selectTile on same garrisoned city opens city screen
-    const second = await page.evaluate(() => {
+    // Stack selectTile cycles units (does not auto-open); preferCity opens city
+    const cycle = await page.evaluate(() => {
       const w = window as unknown as {
         __epochGame: {
           selectedUnitId: number | null;
           selectedCityId: number | null;
           screen: string;
-          selectTile: (x: number, y: number) => void;
+          selectTile: (x: number, y: number, opts?: { preferCity?: boolean; unitId?: number }) => void;
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
           cities: { id: number; civId: number; x: number; y: number }[];
+          units: { id: number; x: number; y: number; civId: number; embarkedOn: number | null }[];
           config: { playerCivId: number };
         };
         __epochApp: { showCity: () => void; updateHUD: () => void };
@@ -1650,17 +1652,32 @@ test.describe('Epoch II', () => {
       const p = g.config.playerCivId;
       const cities = g.cities.filter((c) => c.civId === p);
       const city = cities[cities.length - 1]!;
-      // Reset to "first click done" state
+      const stack = g.units.filter((u) => u.civId === p && u.x === city.x && u.y === city.y && u.embarkedOn === null);
+      if (stack.length < 2) {
+        g.spawnUnit(p, 'warrior', city.x, city.y);
+      }
+      const stack2 = g.units.filter((u) => u.civId === p && u.x === city.x && u.y === city.y && u.embarkedOn === null);
       g.selectedCityId = city.id;
-      g.selectedUnitId = 1;
+      g.selectedUnitId = stack2[0]!.id;
       g.screen = 'playing';
-      g.selectTile(city.x, city.y); // second click
+      g.selectTile(city.x, city.y); // cycle stack
+      const afterCycle = { screen: g.screen, unitId: g.selectedUnitId, firstId: stack2[0]!.id };
+      g.selectTile(city.x, city.y, { preferCity: true }); // name-tag path
       if (g.screen === 'city') w.__epochApp.showCity();
       w.__epochApp.updateHUD();
-      return { screen: g.screen, cityId: g.selectedCityId, unitId: g.selectedUnitId };
+      return {
+        afterCycle,
+        screen: g.screen,
+        unitId: g.selectedUnitId,
+        stackLen: stack2.length,
+      };
     });
-    expect(second.screen).toBe('city');
-    expect(second.unitId).toBeNull();
+    expect(cycle.afterCycle.screen).toBe('playing');
+    if (cycle.stackLen > 1) {
+      expect(cycle.afterCycle.unitId).not.toBe(cycle.afterCycle.firstId);
+    }
+    expect(cycle.screen).toBe('city');
+    expect(cycle.unitId).toBeNull();
     await expect(page.getByTestId('city-modal')).toBeVisible();
   });
 
@@ -1720,6 +1737,60 @@ test.describe('Epoch II', () => {
       return g.logEntries.slice(before).map((e) => e.text).join(' | ');
     });
     expect(msg).toMatch(/The .+ declare war on the .+!/);
+  });
+
+
+  test('visual P0 empire glance panel and preferCity never attacks', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: { selectedUnitId: number | null; selectedCityId: number | null };
+        __epochApp: { updateHUD: () => void };
+      };
+      w.__epochGame.selectedUnitId = null;
+      w.__epochGame.selectedCityId = null;
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('empire-glance')).toBeVisible();
+    await expect(page.getByTestId('control-cheatsheet')).toBeVisible();
+    const emoji = await page.getByTestId('unit-panel').innerText();
+    expect(emoji).not.toMatch(/💰|🔬|🛡/);
+
+    // preferCity on enemy city tile must not declare war / attack
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; x: number; y: number }[];
+          units: { id: number; civId: number; x: number; y: number; hp: number; typeId: string }[];
+          selectedUnitId: number | null;
+          logEntries: { text: string }[];
+          selectTile: (x: number, y: number, opts?: { preferCity?: boolean }) => void;
+          spawnUnit: (c: number, t: string, x: number, y: number) => { id: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemyCity = g.cities.find((c) => c.civId !== p)!;
+      const tank = g.spawnUnit(p, 'tank', enemyCity.x - 1, enemyCity.y);
+      const tu = g.units.find((u) => u.id === tank.id)!;
+      tu.movesLeft = 3;
+      g.selectedUnitId = tu.id;
+      const before = g.logEntries.length;
+      const foeHpBefore = g.units
+        .filter((u) => u.civId === enemyCity.civId && u.x === enemyCity.x && u.y === enemyCity.y)
+        .map((u) => u.hp);
+      g.selectTile(enemyCity.x, enemyCity.y, { preferCity: true });
+      const logs = g.logEntries.slice(before).map((e) => e.text).join(' | ');
+      const foeHpAfter = g.units
+        .filter((u) => u.civId === enemyCity.civId && u.x === enemyCity.x && u.y === enemyCity.y)
+        .map((u) => u.hp);
+      return { logs, foeHpBefore, foeHpAfter, selectedUnitId: g.selectedUnitId };
+    });
+    expect(result.logs).not.toMatch(/war|wounded|defeated|bombed/i);
+    expect(result.foeHpAfter).toEqual(result.foeHpBefore);
   });
 
 });

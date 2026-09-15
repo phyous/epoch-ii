@@ -19,6 +19,7 @@ import {
   PLAYABLE_CIVS,
   maxOpponents,
   VETERAN_LABELS,
+  TERRAIN_YIELD,
 } from './types';
 import { RNG } from './rng';
 import {
@@ -398,7 +399,11 @@ export class Game {
     this.cameraY = t.y;
   }
 
-  selectTile(x: number, y: number): void {
+  /**
+   * Map click. `preferCity` = name-tag / city-sprite hit — never combat.
+   * Stack tiles cycle units; city opens via preferCity, View City, or empty city tile.
+   */
+  selectTile(x: number, y: number, opts?: { preferCity?: boolean; unitId?: number }): void {
     const pid = this.config.playerCivId;
     const tile = this.map.tiles[y]?.[x];
     if (!tile || !tile.explored[pid]) return;
@@ -415,39 +420,120 @@ export class Game {
       return;
     }
 
-    const myUnits = this.unitsAt(x, y).filter((u) => u.civId === pid);
+    const myUnits = this.unitsAt(x, y)
+      .filter((u) => u.civId === pid && u.embarkedOn === null)
+      .sort((a, b) => a.id - b.id);
     const city = this.cityAt(x, y);
     const playerCity = city && city.civId === pid ? city : null;
 
-    // Garrisoned city: first click selects top unit (keeps city selected);
-    // second click on the same city opens the city screen (Civ-like).
-    if (myUnits.length && playerCity) {
-      if (this.selectedCityId === playerCity.id) {
-        this.selectedUnitId = null;
+    // Name tag / city sprite: select+open player city; never attack from label
+    if (opts?.preferCity) {
+      if (playerCity) {
         this.selectedCityId = playerCity.id;
+        this.selectedUnitId = null;
         this.screen = 'city';
-        return;
       }
-      this.selectedUnitId = myUnits[0]!.id;
-      this.selectedCityId = playerCity.id;
+      // Foreign city label: soft-select tile only (no combat)
       return;
     }
+
+    // Stack click: cycle units; keep city id for View City but do not auto-open
     if (myUnits.length) {
-      this.selectedUnitId = myUnits[0]!.id;
-      this.selectedCityId = null;
+      if (opts?.unitId && myUnits.some((u) => u.id === opts.unitId)) {
+        const cur = myUnits.findIndex((u) => u.id === this.selectedUnitId);
+        const hit = myUnits.findIndex((u) => u.id === opts.unitId);
+        if (this.selectedUnitId === opts.unitId && myUnits.length > 1) {
+          this.selectedUnitId = myUnits[(hit + 1) % myUnits.length]!.id;
+        } else if (cur >= 0 && myUnits[cur]!.x === x && myUnits[cur]!.y === y && myUnits.length > 1) {
+          this.selectedUnitId = myUnits[(cur + 1) % myUnits.length]!.id;
+        } else {
+          this.selectedUnitId = opts.unitId;
+        }
+      } else {
+        const cur = myUnits.findIndex((u) => u.id === this.selectedUnitId);
+        if (cur >= 0 && myUnits.length > 1) {
+          this.selectedUnitId = myUnits[(cur + 1) % myUnits.length]!.id;
+        } else {
+          this.selectedUnitId = myUnits[0]!.id;
+        }
+      }
+      this.selectedCityId = playerCity ? playerCity.id : null;
       return;
     }
+
     if (playerCity) {
       this.selectedCityId = playerCity.id;
       this.selectedUnitId = null;
       this.screen = 'city';
       return;
     }
+
     const unit = this.selectedUnit();
     if (unit && unit.civId === pid && unit.movesLeft > 0) {
       this.tryMoveOrAttack(unit, x, y);
     }
   }
+
+  /** Reachable move tiles + adjacent attack targets for destination tints. */
+  moveAttackHints(unit: Unit): { move: { x: number; y: number }[]; attack: { x: number; y: number }[] } {
+    const move: { x: number; y: number }[] = [];
+    const attack: { x: number; y: number }[] = [];
+    const budget = unit.movesLeft;
+    if (budget <= 0) return { move, attack };
+    const ut = this.getUnitType(unit.typeId);
+    const dirs = [
+      [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
+    ];
+
+    // Attack: adjacent hostiles (always, if we have moves)
+    for (const [dx, dy] of dirs) {
+      const nx = unit.x + dx;
+      const ny = unit.y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.map.width || ny >= this.map.height) continue;
+      const enemy = this.unitsAt(nx, ny).find((u) => u.civId !== unit.civId && !u.embarkedOn);
+      const ec = this.cityAt(nx, ny);
+      if (enemy || (ec && ec.civId !== unit.civId)) {
+        attack.push({ x: nx, y: ny });
+      }
+    }
+
+    const seen = new Map<string, number>();
+    const q: { x: number; y: number; left: number }[] = [{ x: unit.x, y: unit.y, left: budget }];
+    seen.set(`${unit.x},${unit.y}`, budget);
+    while (q.length) {
+      const cur = q.shift()!;
+      for (const [dx, dy] of dirs) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        if (nx < 0 || ny < 0 || nx >= this.map.width || ny >= this.map.height) continue;
+        const tile = this.map.tiles[ny]![nx]!;
+        const enemy = this.unitsAt(nx, ny).find((u) => u.civId !== unit.civId && !u.embarkedOn);
+        const ec = this.cityAt(nx, ny);
+        if (enemy || (ec && ec.civId !== unit.civId)) continue;
+        if (!this.canUnitEnter(unit, nx, ny)) continue;
+        let cost = 1;
+        if (ut.domain === 'land') {
+          if (tile.rail) cost = 0.1;
+          else if (tile.road) cost = 0.33;
+          else {
+            const mc = TERRAIN_YIELD[tile.terrain].moveCost;
+            cost = mc >= 99 ? 1 : Math.min(3, mc || 1);
+          }
+        }
+        const diag = dx !== 0 && dy !== 0 ? 1.15 : 1;
+        const left = cur.left - cost * diag;
+        if (left < -0.05) continue;
+        const k = `${nx},${ny}`;
+        const prev = seen.get(k);
+        if (prev !== undefined && prev >= left) continue;
+        seen.set(k, left);
+        move.push({ x: nx, y: ny });
+        if (left > 0.05) q.push({ x: nx, y: ny, left });
+      }
+    }
+    return { move, attack };
+  }
+
 
   canUnitEnter(unit: Unit, x: number, y: number): boolean {
     const tile = this.map.tiles[y]![x]!;

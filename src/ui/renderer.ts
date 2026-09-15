@@ -157,41 +157,28 @@ export class MapRenderer {
         ctx.globalAlpha = 1;
       }
 
-      // Selection / hover
+      // Hover iso diamond (locked gold)
       if (x === this.hoverX && y === this.hoverY) {
-        ctx.strokeStyle = 'rgba(255, 220, 100, 0.9)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(scr.x, scr.y - th / 2);
-        ctx.lineTo(scr.x + tw / 2, scr.y);
-        ctx.lineTo(scr.x, scr.y + th / 2);
-        ctx.lineTo(scr.x - tw / 2, scr.y);
-        ctx.closePath();
-        ctx.stroke();
+        this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, '#DCBC60', 2, 0.9);
       }
     }
 
-    // Cities
+    // Move / attack destination tints (selected unit)
+    this.drawMoveHints(game, cx, cy, zoom, tw, th);
+
+    // Cities (sprites under units so roofs peek through stacks)
     for (const city of game.cities) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
-      const scr = this.tileToScreen(
-        city.x,
-        city.y,
-        game.cameraX,
-        game.cameraY,
-        zoom,
-        cx,
-        cy
-      );
+      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const tier = Math.min(3, Math.floor((city.size - 1) / 3));
       const fw = assets.cityMeta.frameW;
       const fh = assets.cityMeta.frameH;
-      // City atlas has 4 roof tint columns; cycle by civId % 4
       const sx = cityRoofColumn(city.civId, assets.cityMeta.civs) * fw;
       const sy = tier * fh;
       const dw = fw * zoom * 1.05;
       const dh = fh * zoom * 1.05;
+      // Slight upward bias so roofs remain visible under stacks
       ctx.drawImage(
         assets.cities,
         sx,
@@ -199,89 +186,295 @@ export class MapRenderer {
         fw,
         fh,
         scr.x - dw / 2,
-        scr.y - dh * 0.75,
+        scr.y - dh * 0.82,
         dw,
         dh
       );
-
-      // Name plate
-      if (tile.visible[pid] || city.civId === pid) {
-        const civ = CIVS[city.civId]!;
-        ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(0,0,0,0.65)';
-        const label = `${city.name} (${city.size})`;
-        const twm = ctx.measureText(label).width;
-        ctx.fillRect(scr.x - twm / 2 - 4, scr.y + 4, twm + 8, 14);
-        ctx.fillStyle = civ.color;
-        ctx.fillText(label, scr.x, scr.y + 15);
-      }
     }
 
-    // Units
+    // Units — fan-out stacks; badge ×N
+    const unitGroups = new Map<string, typeof game.units>();
     for (const unit of game.units) {
+      if (unit.embarkedOn !== null) continue;
       const tile = game.map.tiles[unit.y]![unit.x]!;
       if (!tile.visible[pid] && unit.civId !== pid) continue;
       if (!tile.explored[pid]) continue;
-      const scr = this.tileToScreen(
-        unit.x,
-        unit.y,
-        game.cameraX,
-        game.cameraY,
-        zoom,
-        cx,
-        cy
-      );
-      const idx = unitFrameIndex(unit.typeId, assets.unitMeta);
-      const col = idx % assets.unitMeta.cols;
-      const row = (idx / assets.unitMeta.cols) | 0;
-      const fw = assets.unitMeta.frameW;
-      const fh = assets.unitMeta.frameH;
-      const dw = fw * zoom * 1.35;
-      const dh = fh * zoom * 1.35;
+      const k = `${unit.x},${unit.y}`;
+      const list = unitGroups.get(k) ?? [];
+      list.push(unit);
+      unitGroups.set(k, list);
+    }
 
-      // Civ color badge under unit
-      const civ = CIVS[unit.civId]!;
+    const GOLD = '#DCBC60';
+    const GOLD_DIM = 'rgba(220, 188, 96, 0.55)';
+    const OUTLINE = '#14100C';
+    const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 280);
+
+    for (const [, stack] of unitGroups) {
+      // Stable order: selected first visually on top of fan
+      stack.sort((a, b) => {
+        if (a.id === game.selectedUnitId) return 1;
+        if (b.id === game.selectedUnitId) return -1;
+        return a.id - b.id;
+      });
+      const n = stack.length;
+      const base = stack[0]!;
+      const scr0 = this.tileToScreen(base.x, base.y, game.cameraX, game.cameraY, zoom, cx, cy);
+
+      stack.forEach((unit, i) => {
+        const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (7 * zoom);
+        const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
+        const idx = unitFrameIndex(unit.typeId, assets.unitMeta);
+        const col = idx % assets.unitMeta.cols;
+        const row = (idx / assets.unitMeta.cols) | 0;
+        const fw = assets.unitMeta.frameW;
+        const fh = assets.unitMeta.frameH;
+        const dw = fw * zoom * 1.25;
+        const dh = fh * zoom * 1.25;
+
+        const civ = CIVS[unit.civId]!;
+        ctx.fillStyle = civ.color;
+        ctx.beginPath();
+        ctx.ellipse(scr.x, scr.y + 4 * zoom, 9 * zoom, 4.5 * zoom, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.drawImage(
+          assets.units,
+          col * fw,
+          row * fh,
+          fw,
+          fh,
+          scr.x - dw / 2,
+          scr.y - dh + 6 * zoom,
+          dw,
+          dh
+        );
+
+        if (unit.id === game.selectedUnitId) {
+          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, GOLD, 2.5, pulse);
+          ctx.strokeStyle = OUTLINE;
+          ctx.lineWidth = 1;
+          ctx.globalAlpha = 0.85;
+          this.strokeIsoDiamondPath(ctx, scr0.x, scr0.y, tw * 0.92, th * 0.92);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        if (unit.fortified) {
+          ctx.fillStyle = 'rgba(200,200,255,0.5)';
+          ctx.fillRect(scr.x - 6, scr.y - dh + 4, 12, 4);
+        }
+
+        if (unit.hp < unit.maxHp) {
+          const pct = unit.hp / unit.maxHp;
+          ctx.fillStyle = '#333';
+          ctx.fillRect(scr.x - 12, scr.y + 8, 24, 3);
+          ctx.fillStyle = pct > 0.5 ? '#4d4' : pct > 0.25 ? '#cc4' : '#c44';
+          ctx.fillRect(scr.x - 12, scr.y + 8, 24 * pct, 3);
+        }
+      });
+
+      if (n > 1) {
+        const badge = `×${n}`;
+        ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
+        ctx.textAlign = 'left';
+        const bw = ctx.measureText(badge).width + 6;
+        const bx = scr0.x + 10 * zoom;
+        const by = scr0.y - 18 * zoom;
+        ctx.fillStyle = 'rgba(20, 16, 12, 0.85)';
+        ctx.fillRect(bx, by, bw, 14);
+        ctx.strokeStyle = GOLD;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx, by, bw, 14);
+        ctx.fillStyle = GOLD;
+        ctx.fillText(badge, bx + 3, by + 11);
+      }
+    }
+
+    // City name plates ON TOP (readable + hit-test target; never buried)
+    for (const city of game.cities) {
+      const tile = game.map.tiles[city.y]![city.x]!;
+      if (!tile.explored[pid]) continue;
+      if (!(tile.visible[pid] || city.civId === pid)) continue;
+      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      const civ = CIVS[city.civId]!;
+      ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      const label = `${city.name} (${city.size})`;
+      const twm = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(0,0,0,0.72)';
+      ctx.fillRect(scr.x - twm / 2 - 4, scr.y + 6, twm + 8, 15);
+      ctx.strokeStyle = GOLD_DIM;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(scr.x - twm / 2 - 4, scr.y + 6, twm + 8, 15);
       ctx.fillStyle = civ.color;
-      ctx.beginPath();
-      ctx.ellipse(scr.x, scr.y + 4 * zoom, 10 * zoom, 5 * zoom, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.drawImage(
-        assets.units,
-        col * fw,
-        row * fh,
-        fw,
-        fh,
-        scr.x - dw / 2,
-        scr.y - dh + 6 * zoom,
-        dw,
-        dh
-      );
-
-      if (unit.id === game.selectedUnitId) {
-        ctx.strokeStyle = '#ffe066';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(scr.x - dw / 2, scr.y - dh + 6 * zoom, dw, dh);
-      }
-
-      if (unit.fortified) {
-        ctx.fillStyle = 'rgba(200,200,255,0.5)';
-        ctx.fillRect(scr.x - 6, scr.y - dh + 4, 12, 4);
-      }
-
-      // HP bar if damaged
-      if (unit.hp < unit.maxHp) {
-        const pct = unit.hp / unit.maxHp;
-        ctx.fillStyle = '#333';
-        ctx.fillRect(scr.x - 12, scr.y + 8, 24, 3);
-        ctx.fillStyle = pct > 0.5 ? '#4d4' : pct > 0.25 ? '#cc4' : '#c44';
-        ctx.fillRect(scr.x - 12, scr.y + 8, 24 * pct, 3);
-      }
+      ctx.fillText(label, scr.x, scr.y + 17);
     }
 
     void margin;
     void UNIT_TYPES;
+  }
+
+  private strokeIsoDiamondPath(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    tw: number,
+    th: number
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(x, y - th / 2);
+    ctx.lineTo(x + tw / 2, y);
+    ctx.lineTo(x, y + th / 2);
+    ctx.lineTo(x - tw / 2, y);
+    ctx.closePath();
+  }
+
+  private strokeIsoDiamond(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    tw: number,
+    th: number,
+    color: string,
+    lineWidth: number,
+    alpha = 1
+  ): void {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    this.strokeIsoDiamondPath(ctx, x, y, tw, th);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private fillIsoDiamond(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    tw: number,
+    th: number,
+    color: string
+  ): void {
+    ctx.fillStyle = color;
+    this.strokeIsoDiamondPath(ctx, x, y, tw, th);
+    ctx.fill();
+  }
+
+  private drawMoveHints(
+    game: Game,
+    cx: number,
+    cy: number,
+    zoom: number,
+    tw: number,
+    th: number
+  ): void {
+    const unit = game.selectedUnit();
+    if (!unit || unit.civId !== game.config.playerCivId || unit.movesLeft <= 0) return;
+    const hints = game.moveAttackHints(unit);
+    const { ctx } = this;
+    for (const t of hints.move) {
+      const scr = this.tileToScreen(t.x, t.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      this.fillIsoDiamond(ctx, scr.x, scr.y, tw, th, 'rgba(218, 176, 42, 0.22)');
+    }
+    for (const t of hints.attack) {
+      const scr = this.tileToScreen(t.x, t.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      this.fillIsoDiamond(ctx, scr.x, scr.y, tw, th, 'rgba(172, 42, 42, 0.32)');
+    }
+  }
+
+  /**
+   * Screen-space hit test. Name tags and city sprites beat unit/combat targets.
+   */
+  hitTest(
+    sx: number,
+    sy: number,
+    game: Game
+  ): {
+    kind: 'city-label' | 'city-sprite' | 'unit' | 'tile';
+    x: number;
+    y: number;
+    cityId?: number;
+    unitId?: number;
+  } {
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const cx = w / 2;
+    const cy = h / 2 + 20;
+    const zoom = game.zoom;
+    const pid = game.config.playerCivId;
+
+    // 1) City name labels (topmost)
+    for (const city of game.cities) {
+      const tile = game.map.tiles[city.y]![city.x]!;
+      if (!tile.explored[pid]) continue;
+      if (!(tile.visible[pid] || city.civId === pid)) continue;
+      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      this.ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
+      const label = `${city.name} (${city.size})`;
+      const twm = this.ctx.measureText(label).width;
+      const left = scr.x - twm / 2 - 4;
+      const top = scr.y + 6;
+      if (sx >= left && sx <= left + twm + 8 && sy >= top && sy <= top + 15) {
+        return { kind: 'city-label', x: city.x, y: city.y, cityId: city.id };
+      }
+    }
+
+    // 2) Unit sprites (fan-out)
+    const byTile = new Map<string, typeof game.units>();
+    for (const unit of game.units) {
+      if (unit.embarkedOn !== null) continue;
+      const tile = game.map.tiles[unit.y]?.[unit.x];
+      if (!tile) continue;
+      if (!tile.visible[pid] && unit.civId !== pid) continue;
+      if (!tile.explored[pid]) continue;
+      const k = `${unit.x},${unit.y}`;
+      const list = byTile.get(k) ?? [];
+      list.push(unit);
+      byTile.set(k, list);
+    }
+    // Reverse iterate stacks for topmost fan member
+    for (const [, stack] of [...byTile.entries()].reverse()) {
+      stack.sort((a, b) => a.id - b.id);
+      const n = stack.length;
+      const base = stack[0]!;
+      const scr0 = this.tileToScreen(base.x, base.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      const fw = this.assets.unitMeta.frameW;
+      const fh = this.assets.unitMeta.frameH;
+      const dw = fw * zoom * 1.25;
+      const dh = fh * zoom * 1.25;
+      for (let i = n - 1; i >= 0; i--) {
+        const unit = stack[i]!;
+        const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (7 * zoom);
+        const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
+        const left = scr.x - dw / 2;
+        const top = scr.y - dh + 6 * zoom;
+        if (sx >= left && sx <= left + dw && sy >= top && sy <= top + dh) {
+          return { kind: 'unit', x: unit.x, y: unit.y, unitId: unit.id };
+        }
+      }
+    }
+
+    // 3) City sprites
+    for (const city of game.cities) {
+      const tile = game.map.tiles[city.y]![city.x]!;
+      if (!tile.explored[pid]) continue;
+      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      const fw = this.assets.cityMeta.frameW;
+      const fh = this.assets.cityMeta.frameH;
+      const dw = fw * zoom * 1.05;
+      const dh = fh * zoom * 1.05;
+      const left = scr.x - dw / 2;
+      const top = scr.y - dh * 0.82;
+      if (sx >= left && sx <= left + dw && sy >= top && sy <= top + dh) {
+        return { kind: 'city-sprite', x: city.x, y: city.y, cityId: city.id };
+      }
+    }
+
+    // 4) Tile
+    const tile = this.screenToTile(sx, sy, game.cameraX, game.cameraY, zoom, cx, cy);
+    return { kind: 'tile', x: tile.x, y: tile.y };
   }
 
   renderMinimap(
