@@ -33,7 +33,74 @@ import {
   sfxUiCancel,
   sfxUiOpenModal,
   sfxUnitSelect,
+  isMusicMuted,
+  isSfxMuted,
+  setMusicMuted,
+  setSfxMuted,
 } from '../game/sound';
+
+
+/** Original one-line civ flavor (not Civ wiki text). */
+const CIV_TRAIT_BLURBS: Record<number, string> = {
+  0: 'Disciplined builders — roads and early steel.',
+  1: 'River empire — strong growth along fertile banks.',
+  2: 'Enduring scholars — libraries and long games.',
+  3: 'City-states of thought — science and wonder races.',
+  4: 'Frontier republic — flexible production and trade.',
+  5: 'Highland warriors — fierce defense, bold conquest.',
+  6: 'Code and canal — laws and irrigated heartlands.',
+  7: 'Seafarers — navy and distant trade.',
+  8: 'Artillery and élan — mid-game punch.',
+  9: 'Efficient industry — factories and rails.',
+  10: 'Peaceful growth — happiness and sprawling cities.',
+  11: 'Swift blades — elite early military.',
+  12: 'Horse lords — mobility across the steppe.',
+  13: 'Treasure roads — gold and caravan wealth.',
+  14: 'Winter empire — resilient cities, deep research.',
+  15: 'New World fleets — exploration and colonies.',
+  16: 'Impi strike — fast aggressive starts.',
+  17: 'Longships — coastal raids and settlement.',
+  18: 'Hill forts — tough defense and mysticism.',
+};
+
+const DIFFICULTY_OPTIONS: { id: Difficulty; label: string; hint: string }[] = [
+  { id: 'chieftain', label: 'Chieftain', hint: 'Forgiving AI' },
+  { id: 'warlord', label: 'Warlord', hint: 'Balanced' },
+  { id: 'prince', label: 'Prince', hint: 'Sharp AI' },
+  { id: 'king', label: 'King', hint: 'Brutal AI' },
+];
+
+const MAP_SIZE_OPTIONS: { id: MapSize; label: string; hint: string }[] = [
+  { id: 'tiny', label: 'Tiny', hint: 'Duel / quick' },
+  { id: 'small', label: 'Small', hint: 'Compact' },
+  { id: 'medium', label: 'Medium', hint: 'Standard' },
+  { id: 'large', label: 'Large', hint: 'Epic map' },
+];
+
+function wonderFrameSx(id: string): number {
+  const order = ['oracle', 'colossus', 'apollo'];
+  const i = order.indexOf(id);
+  if (i >= 0) return i * 32;
+  // Extra wonders share frames until sheet expands
+  let h = 0;
+  for (let k = 0; k < id.length; k++) h = (h + id.charCodeAt(k) * (k + 1)) % 3;
+  return h * 32;
+}
+
+function govPlainChips(gov: { corruption: number; production: number; science: number; happiness: number }): string {
+  const chips: string[] = [];
+  if (gov.corruption >= 1.2) chips.push('High corruption');
+  else if (gov.corruption <= 0.5) chips.push('Low corruption');
+  else chips.push('Moderate corruption');
+  if (gov.production >= 1.15) chips.push('Strong production');
+  else if (gov.production > 1) chips.push('Solid production');
+  if (gov.science >= 1.2) chips.push('Strong science');
+  else if (gov.science < 0.95) chips.push('Weak science');
+  else if (gov.science > 1) chips.push('Good science');
+  if (gov.happiness >= 2) chips.push('Very happy');
+  else if (gov.happiness >= 1) chips.push('Happier citizens');
+  return chips.map((c) => `<span class="gov-chip">${c}</span>`).join('');
+}
 
 export class App {
   root: HTMLElement;
@@ -67,6 +134,9 @@ export class App {
   /** Settler Improve submenu open */
   improveMenuOpen = false;
   coachDismissed = false;
+  cityProdTab: 'units' | 'buildings' | 'wonders' = 'units';
+  spyMenuOpen = false;
+  toastTimer: number | null = null;
 
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
@@ -116,6 +186,7 @@ export class App {
           </div>
         </div>
       </div>`;
+    this.restoreAudioPrefs();
     playTitleMusic();
     this.root.querySelector('[data-testid="btn-new"]')!.addEventListener('click', () => {
       unlockAudio();
@@ -155,10 +226,12 @@ export class App {
           <div class="civ2-titlebar">Select Your Civilization</div>
           <div class="newgame-body">
             <div class="civ-picker">
-              <div class="civ-portrait" data-testid="civ-portrait" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
-                <div class="civ-portrait-inner">${selected.name.slice(0, 1)}</div>
+              <div class="civ-portrait" data-testid="civ-portrait" data-civ="${selected.id}" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
+                <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${selected.leader}"><span class="leader-hair"></span></div>
                 <div class="civ-portrait-label">${selected.leader}</div>
               </div>
+              <div class="civ-details">
+              <p class="civ-trait" data-testid="civ-trait">${CIV_TRAIT_BLURBS[selected.id] ?? selected.adjective + ' civilization.'}</p>
               <div class="form-grid">
                 <label>Civilization
                   <select data-testid="sel-civ">
@@ -172,22 +245,18 @@ export class App {
                 </label>
                 <label>Difficulty
                   <select data-testid="sel-diff">
-                    ${(['chieftain', 'warlord', 'prince', 'king'] as Difficulty[])
-                      .map(
-                        (d) =>
-                          `<option value="${d}" ${d === o.difficulty ? 'selected' : ''}>${d}</option>`
-                      )
-                      .join('')}
+                    ${DIFFICULTY_OPTIONS.map(
+                      (d) =>
+                        `<option value="${d.id}" ${d.id === o.difficulty ? 'selected' : ''}>${d.label} — ${d.hint}</option>`
+                    ).join('')}
                   </select>
                 </label>
                 <label>Map Size
                   <select data-testid="sel-size">
-                    ${(['tiny', 'small', 'medium', 'large'] as MapSize[])
-                      .map(
-                        (s) =>
-                          `<option value="${s}" ${s === o.mapSize ? 'selected' : ''}>${s}</option>`
-                      )
-                      .join('')}
+                    ${MAP_SIZE_OPTIONS.map(
+                      (s) =>
+                        `<option value="${s.id}" ${s.id === o.mapSize ? 'selected' : ''}>${s.label} — ${s.hint}</option>`
+                    ).join('')}
                   </select>
                 </label>
                 <label>Opponents
@@ -210,9 +279,13 @@ export class App {
                       .join('')}
                   </select>
                 </label>
-                <label>Seed
-                  <input data-testid="input-seed" type="number" value="${o.seed}" />
-                </label>
+                <details class="advanced-seed">
+                  <summary>Advanced</summary>
+                  <label>Seed
+                    <input data-testid="input-seed" type="number" value="${o.seed}" />
+                  </label>
+                </details>
+              </div>
               </div>
             </div>
             <div class="title-menu horizontal-menu">
@@ -228,8 +301,11 @@ export class App {
       const c = CIVS[Number(civSel.value)]!;
       portrait.style.setProperty('--civ-color', c.color);
       portrait.style.setProperty('--civ-dark', c.colorDark);
-      portrait.querySelector('.civ-portrait-inner')!.textContent = c.name.slice(0, 1);
+      portrait.dataset.civ = String(c.id);
+      portrait.querySelector('.civ-portrait-inner')!.setAttribute('aria-label', `Portrait of ${c.leader}`);
       portrait.querySelector('.civ-portrait-label')!.textContent = c.leader;
+      const trait = this.root.querySelector('[data-testid="civ-trait"]');
+      if (trait) trait.textContent = CIV_TRAIT_BLURBS[c.id] ?? `${c.adjective} civilization.`;
     };
     civSel.addEventListener('change', refreshPortrait);
     this.root.querySelector('[data-testid="btn-back"]')!.addEventListener('click', () => {
@@ -318,11 +394,14 @@ export class App {
             <span data-testid="hud-turn"></span>
           </div>
           <nav class="hud-actions" aria-label="Game menus">
-            <button data-testid="btn-tech" title="Research (Game → Science)">Tech</button>
-            <button data-testid="btn-diplo" title="Diplomacy">Diplo</button>
-            <button data-testid="btn-gov" title="Government">Gov</button>
-            <button data-testid="btn-advisors" title="Advisors">Advisors</button>
-            <button data-testid="btn-save" title="Save Game">Save</button>
+            <button data-testid="btn-tech" title="Research — science rates and tech tree">${this.sheetIcon('tech')} Tech</button>
+            <button data-testid="btn-diplo" title="Diplomacy — treaties and gifts">${this.sheetIcon('diplo')} Diplo</button>
+            <button data-testid="btn-gov" title="Government — change civic order">${this.sheetIcon('fortify')} Gov</button>
+            <button data-testid="btn-advisors" title="Advisors — empire reports">${this.sheetIcon('happy')} Advisors</button>
+            <button data-testid="btn-save" title="Save Game">${this.sheetIcon('save')} Save</button>
+            <button data-testid="btn-load" title="Load Game">${this.sheetIcon('load')} Load</button>
+            <button type="button" data-testid="btn-mute-sfx" class="hud-audio" title="Toggle sound effects"></button>
+            <button type="button" data-testid="btn-mute-music" class="hud-audio" title="Toggle music"></button>
             <button data-testid="btn-endturn" class="end-turn" title="End Turn (Enter)">End Turn</button>
           </nav>
         </header>
@@ -337,7 +416,9 @@ export class App {
           <aside class="hud-side" id="hud-side" data-testid="hud-side">
             <div class="side-label">World Map</div>
             <div class="minimap-wrap">
-              <canvas id="minimap" data-testid="minimap" width="240" height="160"></canvas>
+              <div class="minimap-frame" data-testid="minimap-frame">
+                <canvas id="minimap" data-testid="minimap" width="240" height="160"></canvas>
+              </div>
             </div>
             <div class="side-label">Orders</div>
             <div class="panel unit-panel" data-testid="unit-panel"></div>
@@ -346,6 +427,7 @@ export class App {
         <footer class="status-bar" data-testid="status-bar">
           <span class="status-ticker" data-testid="log-panel"></span>
         </footer>
+        <div class="ui-toast hidden" data-testid="ui-toast" role="status"></div>
         <div class="overlay hidden" data-testid="overlay"></div>
         <div class="end-turn-toast hidden" data-testid="end-turn-toast" role="status">
           <div class="end-turn-toast-inner">
@@ -359,6 +441,8 @@ export class App {
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
     this.fitCanvas(canvas);
     this.renderer = new MapRenderer(canvas, this.assets);
+    this.restoreAudioPrefs();
+    this.refreshAudioButtons();
 
     canvas.addEventListener('pointerdown', (e) => this.onMapPointerDown(e));
     canvas.addEventListener('pointermove', (e) => this.onMapPointerMove(e));
@@ -424,6 +508,34 @@ export class App {
     this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => {
       sfxUiConfirm();
       g.save();
+      this.showToast('Game saved');
+    });
+    this.root.querySelector('[data-testid="btn-load"]')?.addEventListener('click', () => {
+      sfxUiClick();
+      const loaded = GameClass.tryLoad();
+      if (!loaded) {
+        this.showToast('No save found');
+        return;
+      }
+      sfxUiConfirm();
+      cancelAnimationFrame(this.raf);
+      this.attachGame(loaded);
+      this.showToast('Game loaded');
+    });
+
+    this.root.querySelector('[data-testid="btn-mute-sfx"]')?.addEventListener('click', () => {
+      unlockAudio();
+      setSfxMuted(!isSfxMuted());
+      this.persistAudioPrefs();
+      this.refreshAudioButtons();
+      sfxUiClick();
+    });
+    this.root.querySelector('[data-testid="btn-mute-music"]')?.addEventListener('click', () => {
+      unlockAudio();
+      setMusicMuted(!isMusicMuted());
+      this.persistAudioPrefs();
+      this.refreshAudioButtons();
+      sfxUiClick();
     });
     this.root.querySelector('[data-testid="btn-coach-dismiss"]')?.addEventListener('click', () => {
       this.coachDismissed = true;
@@ -492,7 +604,7 @@ export class App {
       } catch {
         /* already released */
       }
-      canvas.style.cursor = 'crosshair';
+      canvas.style.cursor = 'default';
     }
     const wasDrag = drag.moved;
     this.mapDrag = null;
@@ -575,6 +687,15 @@ export class App {
     );
     r.hoverX = tile.x;
     r.hoverY = tile.y;
+    if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) {
+      canvas.style.cursor = 'default';
+      return;
+    }
+    const hit = r.hitTest(sx, sy, g);
+    canvas.style.cursor =
+      hit.kind === 'unit' || hit.kind === 'city-label' || hit.kind === 'city-sprite'
+        ? 'pointer'
+        : 'default';
   }
 
   onMapWheel(e: WheelEvent): void {
@@ -852,11 +973,19 @@ export class App {
             ${u.fortified
               ? `<button data-testid="btn-wake">Wake (U)</button>`
               : `<button data-testid="btn-fortify">Fortify (F)</button>`}
-            ${ut.spy ? `<button data-testid="btn-spy-inv">Investigate</button><button data-testid="btn-spy-steal">Steal Tech</button><button data-testid="btn-spy-sab">Sabotage</button><button data-testid="btn-spy-incite">Incite</button><button data-testid="btn-spy-emb">Embassy</button>` : ''}
+            ${ut.spy ? `<button data-testid="btn-spy-menu" title="Open espionage operations">Espionage…</button>` : ''}
             ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
             ${ut.transport && u.cargo.length ? `<button data-testid="btn-disembark">Disembark</button>` : ''}
             ${viewCityBtn}
           </div>
+          ${ut.spy && this.spyMenuOpen ? `<div class="spy-menu" data-testid="spy-menu">
+            <strong>Espionage</strong>
+            <button data-spy-action="investigate">Investigate City</button>
+            <button data-spy-action="steal_tech">Steal Tech</button>
+            <button data-spy-action="sabotage">Sabotage</button>
+            <button data-spy-action="incite">Incite Revolt</button>
+            <button data-spy-action="embassy">Establish Embassy</button>
+          </div>` : ''}
           ${improveGrid}
           <p class="muted">Gov: ${gov.name}</p>`;
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', () => {
@@ -913,11 +1042,21 @@ export class App {
           g.improveTile(u, 'clean');
           this.updateHUD();
         });
-        up.querySelector('[data-testid="btn-spy-inv"]')?.addEventListener('click', () => { g.doSpy(u, 'investigate'); this.updateHUD(); });
-        up.querySelector('[data-testid="btn-spy-steal"]')?.addEventListener('click', () => { g.doSpy(u, 'steal_tech'); this.updateHUD(); });
-        up.querySelector('[data-testid="btn-spy-sab"]')?.addEventListener('click', () => { g.doSpy(u, 'sabotage'); this.updateHUD(); });
-        up.querySelector('[data-testid="btn-spy-incite"]')?.addEventListener('click', () => { g.doSpy(u, 'incite'); this.updateHUD(); });
-        up.querySelector('[data-testid="btn-spy-emb"]')?.addEventListener('click', () => { g.doSpy(u, 'embassy'); this.updateHUD(); });
+        up.querySelector('[data-testid="btn-spy-menu"]')?.addEventListener('click', () => {
+          this.spyMenuOpen = !this.spyMenuOpen;
+          this.updateHUD();
+        });
+        up.querySelectorAll('[data-spy-action]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const action = (btn as HTMLElement).dataset.spyAction as 'investigate' | 'steal_tech' | 'sabotage' | 'incite' | 'embassy';
+            if (['steal_tech', 'sabotage', 'incite'].includes(action) &&
+                !confirm(`Proceed with hostile operation: ${(btn as HTMLElement).textContent?.trim()}?`)) return;
+            sfxUiConfirm();
+            g.doSpy(u, action);
+            this.spyMenuOpen = false;
+            this.updateHUD();
+          });
+        });
         up.querySelector('[data-testid="btn-trade"]')?.addEventListener('click', () => { g.beginTradeRoute(u); this.updateHUD(); });
         up.querySelector('[data-testid="btn-disembark"]')?.addEventListener('click', () => {
           for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
@@ -978,6 +1117,11 @@ export class App {
             <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy}
               ${this.sheetIcon('unhappy', 'Unhappy')} ${unhappy}
               <span class="muted">${cities.length} cities · ${units.length} units</span></div>
+            <button type="button" class="empire-rates" data-testid="empire-rates" title="Open science and treasury rates">
+              <span>Sci <strong>${civ.scienceRate * 10}%</strong></span>
+              <span>Lux <strong>${civ.luxRate * 10}%</strong></span>
+              <span>Tax <strong>${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
+            </button>
             <div class="empire-row">${this.sheetIcon('move', 'Next unit')} Next: <strong>${nextName}</strong></div>
             <div class="cheat-sheet" data-testid="control-cheatsheet">
               <div class="cheat-title">Controls</div>
@@ -994,7 +1138,63 @@ export class App {
         }
       }
     }
+    this.root.querySelector('[data-testid="empire-rates"]')?.addEventListener('click', () => {
+      sfxUiClick();
+      this.showTech();
+    });
     this.syncEndTurnToast();
+  }
+
+  restoreAudioPrefs(): void {
+    try {
+      const raw = localStorage.getItem('epoch2-audio');
+      if (!raw) return;
+      const pref = JSON.parse(raw) as { musicMuted?: boolean; sfxMuted?: boolean };
+      if (typeof pref.musicMuted === 'boolean') setMusicMuted(pref.musicMuted);
+      if (typeof pref.sfxMuted === 'boolean') setSfxMuted(pref.sfxMuted);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  persistAudioPrefs(): void {
+    try {
+      localStorage.setItem(
+        'epoch2-audio',
+        JSON.stringify({ musicMuted: isMusicMuted(), sfxMuted: isSfxMuted() })
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+
+  refreshAudioButtons(): void {
+    const sfxBtn = this.root.querySelector('[data-testid="btn-mute-sfx"]');
+    const musBtn = this.root.querySelector('[data-testid="btn-mute-music"]');
+    if (sfxBtn) {
+      const muted = isSfxMuted();
+      sfxBtn.innerHTML = muted ? this.sheetIcon('speaker_mute') : this.sheetIcon('speaker');
+      sfxBtn.setAttribute('title', muted ? 'Unmute sound effects' : 'Mute sound effects');
+      sfxBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    }
+    if (musBtn) {
+      const muted = isMusicMuted();
+      musBtn.innerHTML = muted ? this.sheetIcon('music_mute') : this.sheetIcon('music');
+      musBtn.setAttribute('title', muted ? 'Unmute music' : 'Mute music');
+      musBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    }
+  }
+
+  showToast(message: string): void {
+    const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
+    if (!toast) return;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    toast.textContent = message;
+    toast.classList.remove('hidden');
+    this.toastTimer = window.setTimeout(() => {
+      toast.classList.add('hidden');
+      this.toastTimer = null;
+    }, 1800);
   }
 
   /** Classic gold titlebar with ✕ close control */
@@ -1223,14 +1423,18 @@ export class App {
         <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${specialistCount(city)} specialists</span>
       </div>`;
 
-    const bldList = city.buildings.length
-      ? city.buildings
+    const uniqueBldIds = [...new Set(city.buildings)];
+    const bldList = uniqueBldIds.length
+      ? uniqueBldIds
           .map((id) => {
             const b = BUILDINGS.find((x) => x.id === id);
             const name = b?.name ?? id;
             const wonder = b?.wonder ? ' wonder' : '';
+            const icon = b?.wonder
+              ? `<span class="bld-icon wonder-art" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0" title="${name}"></span>`
+              : `<span class="bld-icon" data-bld="${id}"></span>`;
             return `<li class="bld-item${wonder}" data-bld="${id}">
-              <span class="bld-icon" data-bld="${id}"></span>
+              ${icon}
               <span class="bld-name">${name}</span>
             </li>`;
           })
@@ -1324,19 +1528,45 @@ export class App {
             </div>
             <div class="city-col">
               <div class="section-title">Change Production</div>
+              <div class="prod-tabs" data-testid="prod-tabs">
+                <button type="button" data-prod-tab="units" class="${this.cityProdTab === 'units' ? 'active' : ''}">Units</button>
+                <button type="button" data-prod-tab="buildings" class="${this.cityProdTab === 'buildings' ? 'active' : ''}">Buildings</button>
+                <button type="button" data-prod-tab="wonders" class="${this.cityProdTab === 'wonders' ? 'active' : ''}">Wonders</button>
+              </div>
               <div class="prod-list" data-testid="prod-list">
-                ${units
-                  .map((id) => {
-                    const u = UNIT_TYPES.find((x) => x.id === id)!;
-                    return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${u.name} <span class="cost">(${u.cost})</span></button>`;
-                  })
-                  .join('')}
-                ${buildings
-                  .map((id) => {
-                    const b = BUILDINGS.find((x) => x.id === id)!;
-                    return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${b.name} <span class="cost">(${b.cost})</span></button>`;
-                  })
-                  .join('')}
+                ${(() => {
+                  const worldWonders = new Set(
+                    g.cities.flatMap((c) =>
+                      c.buildings.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder)
+                    )
+                  );
+                  const unitBtns = units
+                    .map((id) => {
+                      const u = UNIT_TYPES.find((x) => x.id === id)!;
+                      return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${u.name} <span class="cost">(${u.cost})</span></button>`;
+                    })
+                    .join('');
+                  const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+                  const wonderOnly = buildings.filter((id) => {
+                    const b = BUILDINGS.find((x) => x.id === id);
+                    return b?.wonder && !worldWonders.has(id);
+                  });
+                  const bldBtns = bldOnly
+                    .map((id) => {
+                      const b = BUILDINGS.find((x) => x.id === id)!;
+                      return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${b.name} <span class="cost">(${b.cost})</span></button>`;
+                    })
+                    .join('');
+                  const wonderBtns = wonderOnly
+                    .map((id) => {
+                      const b = BUILDINGS.find((x) => x.id === id)!;
+                      return `<button data-prod="${id}" class="prod-wonder ${city.production === id ? 'active' : ''}" style="background-image:linear-gradient(90deg,transparent,transparent),url(./assets/wonders.png);background-position:4px center,-${wonderFrameSx(id)}px 0;background-repeat:no-repeat;background-size:auto,96px 32px;padding-left:40px">${b.name} <span class="cost">(${b.cost})</span></button>`;
+                    })
+                    .join('');
+                  if (this.cityProdTab === 'units') return unitBtns || '<span class="muted">No units</span>';
+                  if (this.cityProdTab === 'wonders') return wonderBtns || '<span class="muted">No wonders available</span>';
+                  return bldBtns || '<span class="muted">No buildings</span>';
+                })()}
               </div>
             </div>
             <div class="city-col narrow">
@@ -1361,6 +1591,12 @@ export class App {
           </div>
         </div>
       </div>`;
+    overlay.querySelectorAll('[data-prod-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cityProdTab = (btn as HTMLElement).dataset.prodTab as 'units' | 'buildings' | 'wonders';
+        this.showCity();
+      });
+    });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
         g.setProduction(city.id, (btn as HTMLElement).dataset.prod!);
@@ -1842,33 +2078,39 @@ export class App {
     const rows = PLAYABLE_CIVS.filter((c) => {
       if (c.id === civ.id) return false;
       const st = g.civs[c.id];
-      return !!st && (st.alive || civ.met.includes(c.id));
+      // Only met (or eliminated) civs — hide Unknown clutter
+      return !!st && civ.met.includes(c.id);
     })
       .map((c) => {
         const st = g.civs[c.id];
-        if (!st || !st.alive) return `<div>${c.name}: Eliminated</div>`;
+        if (!st || !st.alive) return `<div class="diplo-row muted">${c.name}: Eliminated</div>`;
         const rel = relationLabel(civ, c.id);
-        const met = civ.met.includes(c.id);
         const att = ensureAttitude(civ, c.id);
+        const hasEmbassy = civ.embassies.includes(c.id);
+        const atWar = civ.atWar.includes(c.id);
         return `<div class="diplo-row" data-testid="diplo-${c.id}">
           <span class="civ-swatch" style="background:${c.color}"></span>
-          <strong>${c.leader}</strong> (${c.name}) — ${met ? rel : 'Unknown'}
-          ${met ? `· Attitude: ${attitudeLabel(att)} (${att})` : ''}
-          ${civ.embassies.includes(c.id) ? ' · Embassy' : ''}
-          ${
-            met
-              ? `<div class="btn-row">
-                  <button data-war="${c.id}">War</button>
-                  <button data-peace="${c.id}">Peace</button>
-                  <button data-cease="${c.id}">Cease-fire</button>
-                  <button data-ally="${c.id}">Alliance</button>
-                  <button data-gift="${c.id}">Gift 50¤</button>
-                </div>`
-              : ''
-          }
+          <strong>${c.leader}</strong> (${c.name}) — ${rel}
+          · ${attitudeLabel(att)}
+          ${hasEmbassy ? ' · Embassy' : ''}
+          <div class="btn-row">
+            ${atWar ? '' : `<button data-war="${c.id}">War</button>`}
+            <button data-peace="${c.id}">Peace</button>
+            <button data-cease="${c.id}">Cease-fire</button>
+            ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}
+            <label class="gift-wrap">Gift
+              <select data-gift-amt="${c.id}">
+                <option value="10">10</option>
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="all">All</option>
+              </select>
+              <button data-gift="${c.id}">Send</button>
+            </label>
+          </div>
         </div>`;
       })
-      .join('');
+      .join('') || '<p class="muted">No civilizations contacted yet.</p>';
     overlay.innerHTML = `
       <div class="modal diplo-modal" data-testid="diplo-modal">
         ${this.modalTitlebar('Diplomacy')}
@@ -1891,8 +2133,11 @@ export class App {
     };
     overlay.querySelectorAll('[data-war]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const tid = Number((btn as HTMLElement).dataset.war);
+        const name = CIVS[tid]?.name ?? 'them';
+        if (!confirm(`Declare war on the ${name}?`)) return;
         sfxUiConfirm();
-        g.playerDiplo(Number((btn as HTMLElement).dataset.war), 'war');
+        g.playerDiplo(tid, 'war');
         this.showDiplo();
         this.updateHUD();
       });
@@ -1921,7 +2166,12 @@ export class App {
     });
     overlay.querySelectorAll('[data-gift]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        g.playerDiplo(Number((btn as HTMLElement).dataset.gift), 'gift', 50);
+        const tid = Number((btn as HTMLElement).dataset.gift);
+        const sel = overlay.querySelector(`[data-gift-amt="${tid}"]`) as HTMLSelectElement | null;
+        const raw = sel?.value ?? '50';
+        const amount = raw === 'all' ? Math.max(0, civ.gold) : Number(raw);
+        sfxUiConfirm();
+        g.playerDiplo(tid, 'gift', amount);
         this.showDiplo();
         this.updateHUD();
       });
@@ -1948,8 +2198,9 @@ export class App {
         <div class="tech-list">
           ${GOVERNMENTS.map((gov) => {
             const unlocked = avail.some((a) => a.id === gov.id);
-            return `<button data-gov="${gov.id}" data-testid="gov-${gov.id}" class="${civ.government === gov.id ? 'active' : ''}" ${unlocked ? '' : 'disabled'}>
-              ${gov.name}${unlocked ? '' : ' (locked)'} — corr×${gov.corruption} prod×${gov.production} sci×${gov.science}
+            return `<button data-gov="${gov.id}" data-testid="gov-${gov.id}" class="gov-pick ${civ.government === gov.id ? 'active' : ''}" title="Corruption ${gov.corruption} · Production ${gov.production} · Science ${gov.science}" ${unlocked ? '' : 'disabled'}>
+              <strong>${gov.name}${unlocked ? '' : ' (locked)'}</strong>
+              <span class="gov-chips">${govPlainChips(gov)}</span>
             </button>`;
           }).join('')}
         </div>
@@ -1998,22 +2249,42 @@ export class App {
     this.screen = win ? 'victory' : 'defeat';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
+    const pid = g.config.playerCivId;
+    const cities = g.cities.filter((c) => c.civId === pid).length;
+    const techs = g.civs[pid]?.techs.length ?? 0;
+    const units = g.units.filter((u) => u.civId === pid).length;
     const goTitle = () => {
       cancelAnimationFrame(this.raf);
       this.game = null;
       this.showTitle();
     };
+    const playAgain = () => {
+      cancelAnimationFrame(this.raf);
+      const cfg = { ...g.config };
+      this.startGame(cfg);
+    };
     overlay.innerHTML = `
       <div class="modal end-modal" data-testid="${win ? 'victory-screen' : 'defeat-screen'}">
         ${this.modalTitlebar(win ? 'Victory' : 'Defeat')}
-        <div class="modal-body">
+        <div class="modal-body end-body">
+        <img class="end-banner" src="./assets/title_banner.png" alt="" />
         <h1>${win ? 'Victory!' : 'Defeat'}</h1>
         <p data-testid="victory-message">${v.message}</p>
-        <p>Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year}</p>
-        <button data-testid="btn-title" class="menu-btn">Title Screen</button>
+        <p class="muted">Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year}</p>
+        <div class="end-stats" data-testid="end-stats">
+          <div>${this.sheetIcon('gold')} Score ${g.civs[pid]?.score ?? 0}</div>
+          <div>Cities ${cities}</div>
+          <div>${this.sheetIcon('tech')} Techs ${techs}</div>
+          <div>Units ${units}</div>
+        </div>
+        <div class="title-menu horizontal-menu">
+          <button data-testid="btn-play-again" class="menu-btn">Play Again</button>
+          <button data-testid="btn-title" class="menu-btn secondary">Title Screen</button>
+        </div>
         </div>
       </div>`;
     overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', goTitle);
+    overlay.querySelector('[data-testid="btn-play-again"]')!.addEventListener('click', playAgain);
     this.bindModalClose(overlay, goTitle);
   }
 

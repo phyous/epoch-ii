@@ -18,6 +18,9 @@ test.describe('Epoch II', () => {
 
     await page.getByTestId('btn-new').click();
     await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
     await page.getByTestId('input-seed').fill('12345');
     await page.getByTestId('btn-start').click();
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
@@ -538,6 +541,9 @@ test.describe('Epoch II', () => {
 
     await barbSelect.selectOption('raging');
     await page.getByTestId('sel-civ').selectOption('4'); // Americans — Lincoln
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
     await page.getByTestId('input-seed').fill('424242');
     await page.getByTestId('btn-start').click();
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
@@ -1845,6 +1851,123 @@ test.describe('Epoch II', () => {
     expect(gated.blocked).toBe(false);
     expect(gated.ok).toBe(true);
     expect(gated.imp).toBe('irrigation');
+  });
+
+
+  test('stack ×N badge visible for multi-unit tile', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const info = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; x: number; y: number; civId: number; name: string; size: number }[];
+          units: { id: number; x: number; y: number; civId: number; typeId: string; embarkedOn: number | null }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+        };
+        __epochApp: {
+          renderer: {
+            render: (g: unknown) => void;
+            lastStackBadges: { count: number; label: string; x: number; y: number }[];
+          };
+          updateHUD: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      // Ensure a 3-stack on the capital (fan + badge)
+      const onTile = () =>
+        g.units.filter((u) => u.x === city.x && u.y === city.y && u.embarkedOn === null);
+      while (onTile().length < 3) {
+        g.spawnUnit(p, 'warrior', city.x, city.y);
+      }
+      g.selectedCityId = null;
+      g.selectedUnitId = onTile()[0]!.id;
+      app.updateHUD();
+      app.renderer.render(g);
+      const badges = app.renderer.lastStackBadges.slice();
+      const stackN = onTile().length;
+      // formatStackBadge contract mirrored for presence assert
+      const expectLabel = stackN > 1 ? `×${stackN}` : '';
+      return { badges, stackN, expectLabel, city: city.name };
+    });
+
+    expect(info.stackN).toBeGreaterThan(1);
+    expect(info.expectLabel).toMatch(/^×\d+$/);
+    expect(info.badges.length).toBeGreaterThan(0);
+    const hit = info.badges.find((b) => b.count === info.stackN);
+    expect(hit).toBeTruthy();
+    expect(hit!.label).toBe(info.expectLabel);
+    expect(hit!.label.startsWith('×')).toBe(true);
+  });
+
+  test('settler Improve ▾ opens grid on normal path', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const placed = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { x: number; y: number; civId: number }[];
+          units: { id: number; civId: number; typeId: string; x: number; y: number; movesLeft: number }[];
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      let sx = city.x;
+      let sy = city.y;
+      outer: for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const x = city.x + dx;
+          const y = city.y + dy;
+          if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) continue;
+          if (g.map.tiles[y]![x]!.terrain === 'ocean') continue;
+          if (g.cities.some((c) => c.x === x && c.y === y)) continue;
+          sx = x;
+          sy = y;
+          break outer;
+        }
+      }
+      const s = g.spawnUnit(p, 'settler', sx, sy);
+      const u = g.units.find((z) => z.id === s.id)!;
+      u.movesLeft = 2;
+      g.selectedCityId = null;
+      g.selectedUnitId = u.id;
+      w.__epochApp.updateHUD();
+      return { id: u.id, typeId: u.typeId };
+    });
+
+    expect(placed.typeId).toBe('settler');
+    await expect(page.getByTestId('unit-name')).toHaveText(/Settler/i);
+    await expect(page.getByTestId('btn-improve-toggle')).toBeVisible();
+    await page.getByTestId('btn-improve-toggle').click();
+    await expect(page.getByTestId('improve-grid')).toBeVisible();
+    await expect(page.getByTestId('btn-irrigate')).toBeVisible();
+    await expect(page.getByTestId('btn-road')).toBeVisible();
+  });
+
+  test('HUD mute toggles and minimap frame present', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('btn-mute-sfx')).toBeVisible();
+    await expect(page.getByTestId('btn-mute-music')).toBeVisible();
+    await expect(page.getByTestId('minimap-frame')).toBeVisible();
+    await page.getByTestId('btn-mute-sfx').click();
+    await expect(page.getByTestId('btn-mute-sfx')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('btn-mute-sfx').click();
+    await expect(page.getByTestId('btn-mute-sfx')).toHaveAttribute('aria-pressed', 'false');
   });
 
 });

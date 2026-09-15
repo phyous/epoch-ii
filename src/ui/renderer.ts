@@ -6,12 +6,21 @@ import { unitFrameIndex } from './assets';
 export const TILE_W = 64;
 export const TILE_H = 32;
 
+/** Stack count label for map badges and tests (`×N` when n>1). */
+export function formatStackBadge(n: number): string {
+  return n > 1 ? `×${n}` : '';
+}
+
+export type StackBadgeInfo = { count: number; label: string; x: number; y: number };
+
 export class MapRenderer {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   assets: AssetPack;
   hoverX = -1;
   hoverY = -1;
+  /** Last rendered stack badges (e2e / debug). */
+  lastStackBadges: StackBadgeInfo[] = [];
 
   constructor(canvas: HTMLCanvasElement, assets: AssetPack) {
     this.canvas = canvas;
@@ -210,9 +219,12 @@ export class MapRenderer {
     const GOLD_DIM = 'rgba(220, 188, 96, 0.55)';
     const OUTLINE = '#14100C';
     const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 280);
+    const stackBadges: { x: number; y: number; count: number; tileX: number; tileY: number }[] = [];
+    const fortifyIdx = assets.iconMeta.icons.indexOf('fortify');
+    const iconSize = assets.iconMeta.size;
 
     for (const [, stack] of unitGroups) {
-      // Stable order: selected first visually on top of fan
+      // Stable order: selected last so it draws on top of the fan
       stack.sort((a, b) => {
         if (a.id === game.selectedUnitId) return 1;
         if (b.id === game.selectedUnitId) return -1;
@@ -233,6 +245,8 @@ export class MapRenderer {
         const dw = fw * zoom * 1.1;
         const dh = fh * zoom * 1.1;
 
+        // Selected crisp + front; companions ~0.65 so silhouettes stay readable
+        ctx.globalAlpha = n > 1 && unit.id !== game.selectedUnitId ? 0.65 : 1;
         const civ = CIVS[unit.civId]!;
         ctx.fillStyle = civ.color;
         ctx.beginPath();
@@ -250,6 +264,7 @@ export class MapRenderer {
           dw,
           dh
         );
+        ctx.globalAlpha = 1;
 
         if (unit.id === game.selectedUnitId) {
           this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, GOLD, 2.5, pulse);
@@ -261,38 +276,56 @@ export class MapRenderer {
           ctx.globalAlpha = 1;
         }
 
-        if (unit.fortified) {
-          ctx.fillStyle = 'rgba(200,200,255,0.5)';
-          ctx.fillRect(scr.x - 6, scr.y - dh + 4, 12, 4);
+        // Fortify pip from icons.png (not soft blue rect)
+        if (unit.fortified && fortifyIdx >= 0) {
+          const pip = Math.max(10, Math.round(12 * zoom));
+          ctx.drawImage(
+            assets.icons,
+            fortifyIdx * iconSize,
+            0,
+            iconSize,
+            iconSize,
+            scr.x - pip / 2,
+            scr.y - dh + 2 * zoom,
+            pip,
+            pip
+          );
         }
 
-        if (unit.hp < unit.maxHp) {
-          const pct = unit.hp / unit.maxHp;
-          ctx.fillStyle = '#333';
-          ctx.fillRect(scr.x - 12, scr.y + 8, 24, 3);
-          ctx.fillStyle = pct > 0.5 ? '#4d4' : pct > 0.25 ? '#cc4' : '#c44';
-          ctx.fillRect(scr.x - 12, scr.y + 8, 24 * pct, 3);
+        // Civ-style thin HP bar (always; locked palette)
+        {
+          const pct = unit.maxHp > 0 ? unit.hp / unit.maxHp : 0;
+          const barW = Math.max(16, 22 * zoom);
+          const barH = Math.max(3, 3.5 * zoom);
+          const bx = scr.x - barW / 2;
+          const by = scr.y + 7 * zoom;
+          ctx.fillStyle = '#14100C';
+          ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+          ctx.fillStyle = '#3A3844';
+          ctx.fillRect(bx, by, barW, barH);
+          const fill =
+            pct > 0.5 ? '#2A803E' : pct > 0.25 ? '#DAB02A' : '#AC2A2A';
+          ctx.fillStyle = fill;
+          ctx.fillRect(bx, by, barW * Math.max(0, Math.min(1, pct)), barH);
         }
       });
 
       if (n > 1) {
-        const badge = `×${n}`;
-        ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
-        ctx.textAlign = 'left';
-        const bw = ctx.measureText(badge).width + 6;
-        const bx = scr0.x + 10 * zoom;
-        const by = scr0.y - 18 * zoom;
-        ctx.fillStyle = 'rgba(20, 16, 12, 0.85)';
-        ctx.fillRect(bx, by, bw, 14);
-        ctx.strokeStyle = GOLD;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(bx, by, bw, 14);
-        ctx.fillStyle = GOLD;
-        ctx.fillText(badge, bx + 3, by + 11);
+        const fanHalf = ((n - 1) / 2) * (7 * zoom);
+        const unitTop = scr0.y - assets.unitMeta.frameH * zoom * 1.1 + 6 * zoom;
+        // Default: top-right of fan, clearly above sprite tops (never under name plate)
+        stackBadges.push({
+          x: scr0.x + fanHalf + 4 * zoom,
+          y: unitTop - 16,
+          count: n,
+          tileX: base.x,
+          tileY: base.y,
+        });
       }
     }
 
-    // City name plates ON TOP (readable + hit-test target; never buried)
+    // City name plates ON TOP (readable + hit-test target; never bury stack badge under these)
+    const cityLabelAnchor = new Map<string, { right: number; top: number }>();
     for (const city of game.cities) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
@@ -303,13 +336,49 @@ export class MapRenderer {
       ctx.textAlign = 'center';
       const label = `${city.name} (${city.size})`;
       const twm = ctx.measureText(label).width;
+      const plateX = scr.x - twm / 2 - 4;
+      const plateY = scr.y + 6;
       ctx.fillStyle = 'rgba(0,0,0,0.72)';
-      ctx.fillRect(scr.x - twm / 2 - 4, scr.y + 6, twm + 8, 15);
+      ctx.fillRect(plateX, plateY, twm + 8, 15);
       ctx.strokeStyle = GOLD_DIM;
       ctx.lineWidth = 1;
-      ctx.strokeRect(scr.x - twm / 2 - 4, scr.y + 6, twm + 8, 15);
+      ctx.strokeRect(plateX, plateY, twm + 8, 15);
       ctx.fillStyle = civ.color;
       ctx.fillText(label, scr.x, scr.y + 17);
+      cityLabelAnchor.set(`${city.x},${city.y}`, {
+        right: plateX + twm + 8,
+        top: plateY,
+      });
+    }
+
+    // Stack badges: topmost map annotation. Prefer beside city name plate when present.
+    this.lastStackBadges = [];
+    for (const item of stackBadges) {
+      const badge = formatStackBadge(item.count);
+      if (!badge) continue;
+      const beside = cityLabelAnchor.get(`${item.tileX},${item.tileY}`);
+      let ax = item.x;
+      let ay = item.y;
+      if (beside) {
+        // Sit to the right of "Thebes (3)" — unmistakable next to the city plate
+        ax = beside.right + 4;
+        ay = beside.top;
+      }
+      ctx.font = `bold ${Math.max(11, 12 * zoom)}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      const bw = Math.ceil(ctx.measureText(badge).width) + 10;
+      const bh = 16;
+      const bx = Math.max(2, Math.min(ctx.canvas.width - bw - 2, ax));
+      const by = Math.max(2, Math.min(ctx.canvas.height - bh - 2, ay));
+      ctx.fillStyle = 'rgba(20, 16, 12, 0.96)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = GOLD;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+      ctx.fillStyle = '#FFF0B8';
+      ctx.fillText(badge, bx + 5, by + 12);
+      this.lastStackBadges.push({ count: item.count, label: badge, x: bx, y: by });
     }
 
     void margin;

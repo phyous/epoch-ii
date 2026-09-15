@@ -42,6 +42,8 @@ let musicMuted = false;
 let sfxMuted = false;
 let musicVolume = 0.4;
 let sfxVolume = 0.75;
+/** Stingers sit under beds — dedicated gain vs SFX bus. */
+const STINGER_GAIN = 0.85;
 
 let musicEl: HTMLAudioElement | null = null;
 let musicKey: string | null = null;
@@ -264,7 +266,21 @@ export function isSfxMuted(): boolean {
 }
 
 function playStinger(rel: string, fallback: () => void): void {
-  playSfxOrBeep(rel, fallback);
+  if (sfxMuted) return;
+  const el = acquireSfx(rel);
+  if (!el || missing.has(rel)) {
+    fallback();
+    return;
+  }
+  try {
+    el.loop = false;
+    el.currentTime = 0;
+    el.muted = false;
+    el.volume = Math.max(0, Math.min(1, sfxVolume * STINGER_GAIN));
+    safePlay(el);
+  } catch {
+    fallback();
+  }
 }
 
 export function stingerWonder(): void {
@@ -331,9 +347,9 @@ export function sfxCity(): void {
 }
 
 export function sfxTech(): void {
-  playSfxOrBeep(PATHS.stingerTech, () => {
-    beep(660, 0.08, 'sine', 0.04);
-    setTimeout(() => beep(880, 0.12, 'sine', 0.04), 100);
+  playStinger(PATHS.stingerTech, () => {
+    beep(660, 0.08, 'sine', 0.04 * STINGER_GAIN);
+    setTimeout(() => beep(880, 0.12, 'sine', 0.04 * STINGER_GAIN), 100);
   });
 }
 
