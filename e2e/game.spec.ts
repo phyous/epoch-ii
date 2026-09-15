@@ -163,7 +163,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('prod-list')).toBeVisible();
     await expect(page.getByTestId('bld-list')).toBeVisible();
-    await expect(page.locator('.res-row').first()).toBeVisible();
+    await expect(page.getByTestId('yield-ledger')).toBeVisible();
     await expect(page.locator('.citizen-strip')).toBeVisible();
     await expect(page.locator('.prog-fill.shield-fill')).toBeVisible();
     await expect(page.getByTestId('city-radius')).toBeVisible();
@@ -1696,9 +1696,9 @@ test.describe('Epoch II', () => {
 
     // Baseline gold/science from modal before specialists
     const beforeNums = await page.evaluate(() => {
-      const modal = document.querySelector('[data-testid="city-modal"]');
-      const rows = Array.from(modal?.querySelectorAll('.res-row.split .res-num') ?? []);
-      return rows.map((el) => el.textContent ?? '');
+      const gold = document.querySelector('[data-testid="yield-gold"]')?.textContent ?? '0';
+      const sci = document.querySelector('[data-testid="yield-science"]')?.textContent ?? '0';
+      return [gold, sci];
     });
 
     await page.getByTestId('btn-add-entertainer').click();
@@ -1718,12 +1718,12 @@ test.describe('Epoch II', () => {
       };
       const g = w.__epochGame;
       const city = g.cities.find((c) => c.id === g.selectedCityId)!;
-      const modal = document.querySelector('[data-testid="city-modal"]');
-      const rows = Array.from(modal?.querySelectorAll('.res-row.split .res-num') ?? []);
+      const gold = document.querySelector('[data-testid="yield-gold"]')?.textContent ?? '0';
+      const sci = document.querySelector('[data-testid="yield-science"]')?.textContent ?? '0';
       return {
         specialists: { ...city.specialists },
         happy: city.happy,
-        yieldNums: rows.map((el) => el.textContent ?? ''),
+        yieldNums: [gold, sci],
       };
     });
 
@@ -2891,6 +2891,112 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('btn-add-scientist')).toContainText(/Sci/);
   });
 
+
+  test('Batch 12 city UX: tile tip, bld tooltip, prod icons, yield ledger', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            x: number;
+            y: number;
+            buildings: string[];
+            size: number;
+            food: number;
+            shields: number;
+            production: string;
+            worked: { dx: number; dy: number }[];
+          }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+          map: { tiles: { improvement: string | null; road: boolean; rail: boolean; pollution: boolean }[][] };
+        };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      if (!city.buildings.includes('palace')) city.buildings.push('palace');
+      if (!city.buildings.includes('barracks')) city.buildings.push('barracks');
+      if (!city.buildings.includes('library')) city.buildings.push('library');
+      city.size = Math.max(city.size, 6);
+      city.food = Math.max(city.food, 10);
+      city.shields = Math.max(city.shields, 8);
+      city.production = city.production || 'warrior';
+      // Ensure at least one improved worked tile for tip coverage
+      const off = city.worked[0];
+      if (off) {
+        const t = g.map.tiles[city.y + off.dy]?.[city.x + off.dx];
+        if (t && !t.improvement) {
+          t.improvement = 'irrigation';
+          t.road = true;
+        }
+      }
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+    });
+
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+
+    // UX-CITY-YIELD-LEDGER
+    const ledger = page.getByTestId('yield-ledger');
+    await expect(ledger).toBeVisible();
+    await expect(page.getByTestId('yield-food-produced')).toContainText(/produced/);
+    await expect(page.getByTestId('yield-food-net')).toBeVisible();
+    await expect(page.getByTestId('yield-trade-split')).toBeVisible();
+    await expect(page.getByTestId('yield-gold')).toBeVisible();
+    await expect(page.getByTestId('yield-science')).toBeVisible();
+    await expect(page.getByTestId('yield-lux')).toBeVisible();
+    await expect(ledger).toContainText(/eaten/);
+    await expect(ledger).toContainText(/Lux/);
+
+    // UX-CITY-BLD-TOOLTIP
+    const barracks = page.getByTestId('bld-item-barracks');
+    await expect(barracks).toBeVisible();
+    await expect(barracks).toHaveAttribute('title', /New units start veteran/);
+    await expect(barracks).toHaveAttribute('title', /Maintenance/);
+    const library = page.getByTestId('bld-item-library');
+    await expect(library).toHaveAttribute('title', /\+50% science/);
+
+    // UX-CITY-PROD-ICONS
+    await expect(page.getByTestId('prod-list')).toBeVisible();
+    const prodRow = page.locator('.prod-list .prod-row').first();
+    await expect(prodRow).toBeVisible();
+    await expect(prodRow.locator('.prod-icon')).toBeVisible();
+    await expect(prodRow.locator('.prod-cost')).toBeVisible();
+    await expect(prodRow.locator('.prod-eta')).toBeVisible();
+    // Buildings tab also uses unified rows
+    await page.getByTestId('prod-tabs').getByRole('button', { name: 'Buildings' }).click();
+    await expect(page.locator('.prod-list .prod-row').first()).toBeVisible();
+
+    // UX-CITY-TILE-DELTA
+    const worked = page.locator('.mini-cell.worked.clickable').first();
+    await expect(worked).toBeVisible();
+    await expect(worked.locator('.tile-tip')).toHaveCount(1);
+    const tipTitle = await worked.getAttribute('title');
+    expect(tipTitle || '').toMatch(/F\d+ S\d+ T\d+/);
+    expect(tipTitle || '').toMatch(/If unwork:/);
+
+    const idle = page.locator('.mini-cell.idle.clickable').first();
+    if (await idle.count()) {
+      const idleTitle = await idle.getAttribute('title');
+      expect(idleTitle || '').toMatch(/F\d+ S\d+ T\d+/);
+      expect(idleTitle || '').toMatch(/If work:/);
+    }
+
+    const center = page.locator('.mini-cell.is-city').first();
+    await expect(center).toBeVisible();
+    const centerTitle = await center.getAttribute('title');
+    expect(centerTitle || '').toMatch(/always worked/i);
+    expect(centerTitle || '').not.toMatch(/If (work|unwork):/);
+  });
 
   test('FEAT-GOTO: multi-turn path advances after endTurn', async ({ page }) => {
     await page.goto('/?scenario=tiny');

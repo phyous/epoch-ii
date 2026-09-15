@@ -19,9 +19,10 @@ import {
 } from '../game/tech';
 import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
-import type { AssetPack } from './assets';
+import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund } from '../game/economy';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
+import type { Tile } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
 import { buildAdvisorReports } from '../game/advisors';
@@ -88,6 +89,37 @@ function wonderFrameSx(id: string): number {
   let h = 0;
   for (let k = 0; k < id.length; k++) h = (h + id.charCodeAt(k) * (k + 1)) % 3;
   return h * 32;
+}
+
+
+function escAttr(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function signedDelta(n: number): string {
+  if (n > 0) return `+${n}`;
+  if (n < 0) return `${n}`;
+  return '0';
+}
+
+function capitalizeTerrain(t: string): string {
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+
+function tileStatusLabel(tile: Tile): string {
+  const parts = [capitalizeTerrain(tile.terrain)];
+  if (tile.improvement === 'irrigation') parts.push('Irrigated');
+  else if (tile.improvement === 'farmland') parts.push('Farmland');
+  else if (tile.improvement === 'mine') parts.push('Mined');
+  else if (tile.improvement === 'fortress') parts.push('Fortress');
+  if (tile.rail) parts.push('Rail');
+  else if (tile.road) parts.push('Road');
+  if (tile.pollution) parts.push('Pollution');
+  return parts.join(' · ');
 }
 
 /** Map raw gov multipliers → Low / Med / High (shared vocabulary). */
@@ -1609,10 +1641,19 @@ export class App {
       .filter(Boolean)
       .join('');
 
-    // Mini radius map — clickable Civ II–style worked-tile assignment
+    // Mini radius map — clickable Civ II–style worked-tile assignment (UX-CITY-TILE-DELTA)
     ensureWorkedTiles(city, g.map);
     const worked = workedTiles(city, g.map);
     const workedSet = new Set(worked.map((t) => `${t.x},${t.y}`));
+    const hasColossus = g.cities.some(
+      (c) => c.civId === civ.id && c.buildings.includes('colossus')
+    );
+    const yieldIcon = (kind: string) =>
+      `<img class="pix-icon tip-yield-ico" src="./assets/city-ui/${kind}.png" alt="" width="12" height="12" />`;
+    const fmtDeltaLine = (label: string, dFood: number, dShields: number, dTrade: number, positive: boolean) => {
+      const cls = positive ? 'tip-delta tip-delta-pos' : 'tip-delta tip-delta-neg';
+      return `<div class="${cls}">${label}: Food ${signedDelta(dFood)} · Shields ${signedDelta(dShields)} · Trade ${signedDelta(dTrade)}</div>`;
+    };
     let miniCells = '';
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
@@ -1638,10 +1679,38 @@ export class App {
         ]
           .filter(Boolean)
           .join(' ');
-        const title = isCity
-          ? `${t.terrain} (city center — always worked)`
-          : `${t.terrain}${isWorked ? ' — worked (click to unwork)' : ' — click to work'}`;
-        miniCells += `<button type="button" class="${cls}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" title="${title}" aria-label="${title}"></button>`;
+        const absY = tileBaseYield(t, civ, { hasColossus });
+        const adds = tileImprovementAdds(t, civ);
+        const status = tileStatusLabel(t);
+        const absLine = `${yieldIcon('food')}${absY.food} ${yieldIcon('shield')}${absY.shields} ${yieldIcon('trade')}${absY.trade}`;
+        const addsHtml = adds.length
+          ? `<div class="tip-adds">${adds.map((a) => escAttr(a)).join(' · ')}</div>`
+          : '';
+        let deltaHtml = '';
+        let titleBits = `${status} · F${absY.food} S${absY.shields} T${absY.trade}`;
+        if (isCity) {
+          deltaHtml = `<div class="tip-delta tip-delta-muted">Always worked</div>`;
+          titleBits = `${status} (city center — always worked) · F${absY.food} S${absY.shields} T${absY.trade}`;
+        } else {
+          const preview = previewYieldIfToggle(city, g.map, civ, dist, g.cities, dx, dy);
+          if (preview.action === 'work') {
+            deltaHtml = fmtDeltaLine('If work', preview.delta.food, preview.delta.shields, preview.delta.trade, true);
+            titleBits += ` · If work: Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
+          } else if (preview.action === 'unwork') {
+            deltaHtml = fmtDeltaLine('If unwork', preview.delta.food, preview.delta.shields, preview.delta.trade, false);
+            titleBits += ` · If unwork: Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
+          } else {
+            titleBits += isWorked ? ' — worked' : ' — click to work';
+          }
+          if (adds.length) titleBits += ` · ${adds.join(' · ')}`;
+        }
+        const pips =
+          isWorked || isCity
+            ? `<span class="mini-yield-pips" aria-hidden="true">${absY.food > 0 ? yieldIcon('food') : ''}${absY.shields > 0 ? yieldIcon('shield') : ''}${absY.trade > 0 ? yieldIcon('trade') : ''}</span>`
+            : '';
+        const tip = `<span class="tile-tip" role="tooltip" data-testid="tile-tip"><div class="tip-status">${escAttr(status)}</div><div class="tip-abs">${absLine}</div>${addsHtml}${deltaHtml}</span>`;
+        const title = escAttr(titleBits);
+        miniCells += `<button type="button" class="${cls}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" title="${title}" aria-label="${title}">${pips}${tip}</button>`;
       }
     }
 
@@ -1696,8 +1765,9 @@ export class App {
             const name = b?.name ?? id;
             const wonder = b?.wonder ? ' wonder' : '';
             const maint = b?.maintenance ?? 0;
+            const effect = b?.effect ?? '';
             const icon = b?.wonder
-              ? `<span class="bld-icon wonder-art" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0" title="${name}"></span>`
+              ? `<span class="bld-icon wonder-art" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0"></span>`
               : `<span class="bld-icon" data-bld="${id}"></span>`;
             const sellable = canSellBuilding(id);
             const refund = sellBuildingRefund(id);
@@ -1705,7 +1775,13 @@ export class App {
               ? `<button type="button" class="bld-sell" data-sell="${id}" data-testid="btn-sell-${id}" title="Sell for ${refund} gold">Sell</button>`
               : '';
             const maintHint = maint > 0 ? `<span class="bld-maint" title="Maintenance">−${maint}</span>` : '';
-            return `<li class="bld-item${wonder}" data-bld="${id}">
+            const tipParts = [name];
+            if (effect) tipParts.push(effect);
+            if (maint > 0) tipParts.push(`Maintenance −${maint} gold/turn`);
+            else tipParts.push('No maintenance');
+            if (sellable) tipParts.push(`Sell for ${refund}g`);
+            const tip = escAttr(tipParts.join(' · '));
+            return `<li class="bld-item${wonder}" data-bld="${id}" data-testid="bld-item-${id}" title="${tip}">
               ${icon}
               <span class="bld-name">${name}</span>
               ${maintHint}
@@ -1715,6 +1791,38 @@ export class App {
           .join('')
       : `<li class="muted">No improvements</li>`;
 
+    const unitMeta = this.assets.unitMeta;
+    const unitIconStyle = (typeId: string): string => {
+      const idx = unitFrameIndex(typeId, unitMeta);
+      const col = idx % unitMeta.cols;
+      const row = Math.floor(idx / unitMeta.cols);
+      const fw = unitMeta.frameW;
+      const fh = unitMeta.frameH;
+      const sheetW = unitMeta.cols * fw;
+      const rows = Math.max(1, Math.ceil(unitMeta.types.length / unitMeta.cols));
+      const sheetH = rows * fh;
+      return `width:32px;height:32px;background-image:url(./assets/units.png);background-position:-${col * fw}px -${row * fh}px;background-size:${sheetW}px ${sheetH}px;image-rendering:pixelated`;
+    };
+    const etaForCost = (cost: number): string => {
+      if (perTurn <= 0) return '∞';
+      const remain = Math.max(0, cost - shields);
+      if (remain === 0) return '1t';
+      return `${Math.max(1, Math.ceil(remain / perTurn))}t`;
+    };
+    const foodProducedPct = grossFood > 0 ? Math.min(100, Math.floor((grossFood / Math.max(grossFood, eaten, 1)) * 100)) : 0;
+    const foodEatenPct = grossFood > 0 ? Math.min(100, Math.floor((foodConsumed / Math.max(grossFood, eaten, 1)) * 100)) : 0;
+    const foodChips = [
+      disorder ? '<span class="yield-chip yield-chip-bad" data-testid="food-chip-disorder">frozen mood</span>' : '',
+      city.celebrating ? '<span class="yield-chip yield-chip-good" data-testid="food-chip-wltkd">+1 celeb</span>' : '',
+    ].filter(Boolean).join('');
+    const shieldChips = disorder
+      ? '<span class="yield-chip yield-chip-bad" data-testid="shield-chip-disorder">frozen</span>'
+      : '';
+    const corruptionLine =
+      yld.corruption > 0
+        ? `<div class="ledger-sub muted" data-testid="yield-corruption">Trade lost to corruption −${yld.corruption}</div>`
+        : '';
+
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     overlay.innerHTML = `
@@ -1722,33 +1830,55 @@ export class App {
         ${this.modalTitlebar(city.name, `Size ${city.size}`)}
         <div class="modal-body city-body">
           <div class="city-top">
-            <div class="resource-panel">
-              <div class="res-row">
-                <span class="res-label">Food</span>
-                ${this.iconRow('food', grossFood, foodConsumed)}
-                <span class="res-num">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span>
+            <div class="yield-ledger" data-testid="yield-ledger">
+              <div class="ledger-title">City yields</div>
+              <div class="ledger-row ledger-food" data-testid="yield-food">
+                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/food.png" alt="" width="14" height="14" /> Food</span>
+                <div class="ledger-body">
+                  <div class="ledger-bar-row">
+                    <div class="ledger-bar" title="Produced"><div class="ledger-bar-fill food-prod" style="width:${foodProducedPct}%"></div></div>
+                    <span class="ledger-num" data-testid="yield-food-produced">${grossFood} produced</span>
+                  </div>
+                  <div class="ledger-bar-row">
+                    <div class="ledger-bar" title="Eaten"><div class="ledger-bar-fill food-eaten" style="width:${foodEatenPct}%"></div></div>
+                    <span class="ledger-num muted">${foodConsumed} eaten (size×2)</span>
+                  </div>
+                  <div class="ledger-net">
+                    Net <span class="ledger-net-val ${foodPerTurn >= 0 ? 'pos' : 'neg'}" data-testid="yield-food-net">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span> /turn
+                    <span class="muted">· Storage ${city.food}/${needed}</span>
+                    ${foodChips}
+                  </div>
+                </div>
               </div>
-              <div class="res-row">
-                <span class="res-label">Shields</span>
-                ${this.iconRow('shield', shieldPerTurn)}
-                <span class="res-num">+${shieldPerTurn}</span>
+              <div class="ledger-row ledger-shields" data-testid="yield-shields">
+                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="14" height="14" /> Shields</span>
+                <div class="ledger-body">
+                  <div class="ledger-net">
+                    <div class="ledger-bar inline"><div class="ledger-bar-fill shield-prod" style="width:${shieldPct}%"></div></div>
+                    <span data-testid="yield-shield-rate">+${shieldPerTurn}</span> /turn
+                    <span class="muted">· ${shields}/${prodCost || '—'} · ${turnsLeft}t</span>
+                    ${shieldChips}
+                  </div>
+                </div>
               </div>
-              <div class="res-row">
-                <span class="res-label">Trade</span>
-                ${this.iconRow('trade', yld.trade)}
-                <span class="res-num">${yld.trade}</span>
+              <div class="ledger-row ledger-trade" data-testid="yield-trade">
+                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/trade.png" alt="" width="14" height="14" /> Trade</span>
+                <div class="ledger-body">
+                  <div class="ledger-split" data-testid="yield-trade-split">
+                    <span data-testid="yield-trade-total">${yld.trade}</span>
+                    <span class="muted">→</span>
+                    <span><img class="pix-icon" src="./assets/city-ui/gold.png" alt="" width="12" height="12" /> Gold <span data-testid="yield-gold">+${yld.gold}</span></span>
+                    <span><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="12" height="12" /> Sci <span data-testid="yield-science">+${yld.science}</span></span>
+                    <span>Lux <span data-testid="yield-lux">+${yld.luxuries}</span></span>
+                  </div>
+                  ${corruptionLine}
+                </div>
               </div>
-              <div class="res-row split">
-                <span class="res-label">Gold</span>
-                ${this.iconRow('gold', yld.gold)}
-                <span class="res-num">+${yld.gold}</span>
-                <span class="res-label">Sci</span>
-                ${this.iconRow('science', yld.science)}
-                <span class="res-num">+${yld.science}</span>
-              </div>
-              <div class="res-row" data-testid="city-maint">
-                <span class="res-label">Maint</span>
-                <span class="res-num">${maintCost > 0 ? `−${maintCost}` : '0'} gold/turn</span>
+              <div class="ledger-row ledger-maint" data-testid="city-maint">
+                <span class="ledger-label">Maint</span>
+                <div class="ledger-body">
+                  <span class="ledger-num">${maintCost > 0 ? `−${maintCost}` : '0'} gold/turn</span>
+                </div>
               </div>
             </div>
             <div class="city-view-panel">
@@ -1819,10 +1949,32 @@ export class App {
                       c.buildings.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder)
                     )
                   );
+                  const prodRow = (
+                    id: string,
+                    name: string,
+                    cost: number,
+                    iconHtml: string,
+                    blurb: string,
+                    extraClass = ''
+                  ) => {
+                    const active = city.production === id ? ' active' : '';
+                    const tip = escAttr(blurb ? `${name} — ${blurb}` : name);
+                    return `<button type="button" data-prod="${id}" class="prod-row${extraClass}${active}" title="${tip}" data-testid="prod-row-${id}">
+                      <span class="prod-icon">${iconHtml}</span>
+                      <span class="prod-meta">
+                        <span class="prod-name">${name}</span>
+                        ${blurb ? `<span class="prod-sub muted">${escAttr(blurb)}</span>` : ''}
+                      </span>
+                      <span class="prod-cost cost">(${cost})</span>
+                      <span class="prod-eta" data-testid="prod-eta-${id}">${etaForCost(cost)}</span>
+                    </button>`;
+                  };
                   const unitBtns = units
                     .map((id) => {
                       const u = UNIT_TYPES.find((x) => x.id === id)!;
-                      return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${u.name} <span class="cost">(${u.cost})</span></button>`;
+                      const icon = `<span class="prod-unit-sprite" style="${unitIconStyle(id)}"></span>`;
+                      const blurb = `Att ${u.attack} · Def ${u.defense} · Mov ${u.moves}`;
+                      return prodRow(id, u.name, u.cost, icon, blurb);
                     })
                     .join('');
                   const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
@@ -1833,13 +1985,15 @@ export class App {
                   const bldBtns = bldOnly
                     .map((id) => {
                       const b = BUILDINGS.find((x) => x.id === id)!;
-                      return `<button data-prod="${id}" class="${city.production === id ? 'active' : ''}">${b.name} <span class="cost">(${b.cost})</span></button>`;
+                      const icon = `<span class="bld-icon prod-bld-icon" data-bld="${id}"></span>`;
+                      return prodRow(id, b.name, b.cost, icon, b.effect || '');
                     })
                     .join('');
                   const wonderBtns = wonderOnly
                     .map((id) => {
                       const b = BUILDINGS.find((x) => x.id === id)!;
-                      return `<button data-prod="${id}" class="prod-wonder ${city.production === id ? 'active' : ''}" style="background-image:linear-gradient(90deg,transparent,transparent),url(./assets/wonders.png);background-position:4px center,-${wonderFrameSx(id)}px 0;background-repeat:no-repeat;background-size:auto,96px 32px;padding-left:40px">${b.name} <span class="cost">(${b.cost})</span></button>`;
+                      const icon = `<span class="bld-icon wonder-art prod-wonder-icon" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0"></span>`;
+                      return prodRow(id, b.name, b.cost, icon, b.effect || '', ' prod-wonder');
                     })
                     .join('');
                   if (this.cityProdTab === 'units') return unitBtns || '<span class="muted">No units</span>';
@@ -1856,7 +2010,11 @@ export class App {
                     ? supported
                         .map((u) => {
                           const ut = UNIT_TYPES.find((x) => x.id === u.typeId);
-                          return `<li>${ut?.name ?? u.typeId}</li>`;
+                          const name = ut?.name ?? u.typeId;
+                          return `<li class="support-unit-row" title="${escAttr(name)}">
+                            <span class="prod-unit-sprite support-unit-ico" style="${unitIconStyle(u.typeId)}"></span>
+                            <span>${name}</span>
+                          </li>`;
                         })
                         .join('')
                     : '<li class="muted">None nearby</li>'

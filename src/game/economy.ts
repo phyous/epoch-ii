@@ -307,6 +307,142 @@ export function toggleWorkedTile(
   };
 }
 
+/** Per-tile F/S/T after terrain + improvements (shared with city yield). */
+export interface TileBaseYield {
+  food: number;
+  shields: number;
+  trade: number;
+}
+
+export interface TileYieldFlags {
+  hasColossus?: boolean;
+}
+
+/**
+ * Absolute yield for one map tile after terrain + tile improvements.
+ * Extracted from calcCityYield so UI hover chips cannot drift.
+ */
+export function tileBaseYield(
+  tile: Tile,
+  civ: CivState,
+  flags: TileYieldFlags = {}
+): TileBaseYield {
+  const y = TERRAIN_YIELD[tile.terrain];
+  let f = y.food;
+  let s = y.shields;
+  let tr = y.trade;
+  if (tile.improvement === 'irrigation') f += 1;
+  if (tile.improvement === 'farmland') f += 2;
+  if (tile.improvement === 'mine') s += 2 + techMineBonus(civ);
+  if (tile.road) tr += 1;
+  if (tile.rail) tr += 1;
+  if (tile.river && tile.terrain !== 'river') tr += 1;
+  if (flags.hasColossus && tile.terrain === 'ocean') tr += 1;
+  const pen = pollutionPenalty(tile);
+  f += pen.food;
+  s += pen.shields;
+  return {
+    food: Math.max(0, f),
+    shields: Math.max(0, s),
+    trade: Math.max(0, tr),
+  };
+}
+
+/** Human-readable tile-improvement adds for tooltips (irrigation/mine/road/…). */
+export function tileImprovementAdds(tile: Tile, civ: CivState): string[] {
+  const lines: string[] = [];
+  if (tile.improvement === 'irrigation') lines.push('Irrigation +1 food');
+  if (tile.improvement === 'farmland') lines.push('Farmland +2 food');
+  if (tile.improvement === 'mine') {
+    lines.push(`Mine +${2 + techMineBonus(civ)} shields`);
+  }
+  if (tile.improvement === 'fortress') lines.push('Fortress');
+  if (tile.road) lines.push('Road +1 trade');
+  if (tile.rail) lines.push('Rail +1 trade');
+  if (tile.pollution) lines.push('Pollution −1 food · −1 shields');
+  return lines;
+}
+
+export interface YieldTogglePreview {
+  action: 'work' | 'unwork' | 'none';
+  tileYield: TileBaseYield;
+  before: CityYield;
+  after: CityYield;
+  /** City-level deltas (after − before) using calcCityYield. */
+  delta: Pick<CityYield, 'food' | 'shields' | 'trade' | 'gold' | 'science' | 'luxuries'>;
+}
+
+/**
+ * Preview city yield if the given radius tile were toggled (work ↔ unwork).
+ * Clones worked/specialists and runs toggleWorkedTile + calcCityYield — no hand-rolled math.
+ */
+export function previewYieldIfToggle(
+  city: City,
+  map: GameMap,
+  civ: CivState,
+  capitalDist: number,
+  allCities: City[],
+  dx: number,
+  dy: number
+): YieldTogglePreview {
+  const hasColossus = allCities.some(
+    (c) => c.civId === civ.id && c.buildings.includes('colossus')
+  );
+  const tile = tileAtOffset(city, map, dx, dy);
+  const tileYield = tile
+    ? tileBaseYield(tile, civ, { hasColossus })
+    : { food: 0, shields: 0, trade: 0 };
+
+  const before = calcCityYield(city, map, civ, capitalDist, allCities);
+
+  if (dx === 0 && dy === 0 || !tile || !isWorkableOffset(dx, dy)) {
+    return {
+      action: 'none',
+      tileYield,
+      before,
+      after: before,
+      delta: { food: 0, shields: 0, trade: 0, gold: 0, science: 0, luxuries: 0 },
+    };
+  }
+
+  ensureSpecialistsShape(city);
+  const clone: City = {
+    ...city,
+    worked: city.worked.map((o) => ({ dx: o.dx, dy: o.dy })),
+    specialists: {
+      entertainer: city.specialists.entertainer,
+      taxman: city.specialists.taxman,
+      scientist: city.specialists.scientist,
+    },
+  };
+  const wasWorked = clone.worked.some((o) => o.dx === dx && o.dy === dy);
+  const result = toggleWorkedTile(clone, map, dx, dy);
+  if (!result.ok) {
+    return {
+      action: 'none',
+      tileYield,
+      before,
+      after: before,
+      delta: { food: 0, shields: 0, trade: 0, gold: 0, science: 0, luxuries: 0 },
+    };
+  }
+  const after = calcCityYield(clone, map, civ, capitalDist, allCities);
+  return {
+    action: wasWorked ? 'unwork' : 'work',
+    tileYield,
+    before,
+    after,
+    delta: {
+      food: after.food - before.food,
+      shields: after.shields - before.shields,
+      trade: after.trade - before.trade,
+      gold: after.gold - before.gold,
+      science: after.science - before.science,
+      luxuries: after.luxuries - before.luxuries,
+    },
+  };
+}
+
 export function calcCityYield(
   city: City,
   map: GameMap,
@@ -328,23 +464,10 @@ export function calcCityYield(
   const hasIronworks = city.buildings.includes('ironworks');
 
   for (const t of tiles) {
-    const y = TERRAIN_YIELD[t.terrain];
-    let f = y.food;
-    let s = y.shields;
-    let tr = y.trade;
-    if (t.improvement === 'irrigation') f += 1;
-    if (t.improvement === 'farmland') f += 2;
-    if (t.improvement === 'mine') s += 2 + techMineBonus(civ);
-    if (t.road) tr += 1;
-    if (t.rail) tr += 1;
-    if (t.river && t.terrain !== 'river') tr += 1;
-    if (hasColossus && t.terrain === 'ocean') tr += 1;
-    const pen = pollutionPenalty(t);
-    f += pen.food;
-    s += pen.shields;
-    food += Math.max(0, f);
-    shields += Math.max(0, s);
-    trade += Math.max(0, tr);
+    const y = tileBaseYield(t, civ, { hasColossus });
+    food += y.food;
+    shields += y.shields;
+    trade += y.trade;
   }
 
   food += 1;
