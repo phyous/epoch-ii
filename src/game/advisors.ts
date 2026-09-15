@@ -55,7 +55,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     title: 'Science Advisor',
     lines: [
       `Researching: ${tech?.name ?? 'Nothing'} (${civ.researchProgress}/${tech?.cost ?? 0})`,
-      `Science rate: ${civ.scienceRate * 10}% · Known techs: ${civ.techs.length}`,
+      `Rates: sci ${civ.scienceRate * 10}% / lux ${civ.luxRate * 10}% / tax ${(10 - civ.scienceRate - civ.luxRate) * 10}% · Techs: ${civ.techs.length}`,
       `Available next: ${avail
         .slice(0, 5)
         .map((t) => t.name)

@@ -933,6 +933,14 @@ html, body {
   width: 120px;
   accent-color: #c9a227;
 }
+.tech-rate.tax-rate {
+  color: #c8d4e8;
+  gap: 0.25rem;
+}
+.tech-rate.tax-rate strong {
+  color: #e8c86a;
+  font-weight: 700;
+}
 .tech-rates {
   margin: 0;
   display: inline-flex;

@@ -44,6 +44,7 @@ import {
   onCityGrowthAssign,
   onCityShrinkAssign,
   ensureWorkedTiles,
+  normalizedRates,
 } from './economy';
 import {
   areAtWar,
@@ -1021,7 +1022,7 @@ export class Game {
         const yld = calcCityYield(city, this.map, civ, dist, this.cities);
         beakers += yld.science;
         gold += yld.gold;
-        updateHappiness(city, civ.luxRate, hasOracle, gov.happiness, hasSun, civ.government);
+        updateHappiness(city, yld.luxuries, hasOracle, gov.happiness, hasSun, civ.government);
       }
       civ.gold += gold;
       this.applyUnitSupport(civ);
@@ -1277,6 +1278,9 @@ export class Game {
       if (!c.ceasefires) c.ceasefires = [];
       if (!c.embassies) c.embassies = [];
       if (!c.attitudes) c.attitudes = {};
+      if (c.scienceRate === undefined) c.scienceRate = 5;
+      if (c.luxRate === undefined) c.luxRate = 0;
+      normalizedRates(c);
     }
     const units = data.units as Unit[];
     for (const u of units) {

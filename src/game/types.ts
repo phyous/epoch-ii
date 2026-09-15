@@ -175,7 +175,9 @@ export interface CivState {
   id: number;
   gold: number;
   science: number;
-  scienceRate: number; // 0-10, rest to gold
+  /** 0–10 tenths of trade to science. scienceRate + luxRate ≤ 10; remainder is tax (gold). */
+  scienceRate: number;
+  /** 0–10 tenths of trade to luxuries (happy citizens). */
   luxRate: number;
   techs: string[];
   researching: string | null;

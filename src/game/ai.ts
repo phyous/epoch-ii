@@ -14,6 +14,7 @@ import {
   meet,
 } from './diplomacy';
 import { startRevolution, availableGovernments } from './government';
+import { setLuxRate, setScienceRate } from './economy';
 import { autoPickResearchTowardMilitary } from './espionage';
 
 export function runAI(game: Game, civId: number): void {
@@ -53,28 +54,41 @@ function manageGovernment(civ: CivState): void {
 
 function manageResearch(game: Game, civ: CivState): void {
   const atWar = civ.atWar.some((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
+  const cities = game.cities.filter((c) => c.civId === civ.id);
+  const restless = cities.filter((c) => c.unhappy >= c.happy && c.size > 2).length;
+
   if (atWar) {
     autoPickResearchTowardMilitary(civ);
-    civ.scienceRate = 5;
-    return;
+    setScienceRate(civ, 5);
+  } else {
+    if (!civ.researching || civ.techs.includes(civ.researching)) {
+      const avail = availableTechs(civ);
+      const prefer = [
+        'bronze_working',
+        'map_making',
+        'warrior_code',
+        'iron_working',
+        'writing',
+        'alphabet',
+        'gunpowder',
+        'flight',
+        'industrialization',
+      ];
+      const pick = avail.find((t) => prefer.includes(t.id)) ?? avail[0];
+      civ.researching = pick?.id ?? null;
+    }
+    setScienceRate(civ, 6);
   }
-  if (!civ.researching || civ.techs.includes(civ.researching)) {
-    const avail = availableTechs(civ);
-    const prefer = [
-      'bronze_working',
-      'map_making',
-      'warrior_code',
-      'iron_working',
-      'writing',
-      'alphabet',
-      'gunpowder',
-      'flight',
-      'industrialization',
-    ];
-    const pick = avail.find((t) => prefer.includes(t.id)) ?? avail[0];
-    civ.researching = pick?.id ?? null;
+
+  // Clamp lux under unrest: divert trade to luxuries when cities are restless
+  if (restless > 0) {
+    const lux = Math.min(4, 2 + restless);
+    setLuxRate(civ, lux);
+  } else if (civ.luxRate > 2) {
+    setLuxRate(civ, 1);
+  } else if (civ.luxRate === undefined) {
+    setLuxRate(civ, 0);
   }
-  civ.scienceRate = 6;
 }
 
 function manageCities(game: Game, civId: number): void {

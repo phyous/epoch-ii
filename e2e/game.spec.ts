@@ -609,4 +609,126 @@ test.describe('Epoch II', () => {
     expect(combat.barracksVet).toBeTruthy();
     expect(combat.hpChanged || combat.combatLog).toBeTruthy();
   });
+
+  test('tax/lux/science triad and lux increases happiness', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            x: number;
+            y: number;
+            size: number;
+            happy: number;
+            buildings: string[];
+          }[];
+          civs: { id: number; scienceRate: number; luxRate: number; government: string }[];
+          config: { playerCivId: number };
+          map: { tiles: { terrain: string; road: boolean; river: boolean }[][] };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p]!;
+      civ.scienceRate = 5;
+      civ.luxRate = 0;
+      const city = g.cities.find((c) => c.civId === p)!;
+      city.size = 8;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const t = g.map.tiles[city.y + dy]?.[city.x + dx];
+          if (t && t.terrain !== 'ocean') {
+            t.road = true;
+            t.river = true;
+          }
+        }
+      }
+    });
+
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    await expect(page.getByTestId('sci-rate')).toBeVisible();
+    await expect(page.getByTestId('lux-rate')).toBeVisible();
+    await expect(page.getByTestId('tax-rate')).toBeVisible();
+    await expect(page.getByTestId('tax-val')).toHaveText('50%');
+
+    // Baseline happiness at lux 0 (forces refresh via input handler)
+    await page.getByTestId('lux-rate').evaluate((el) => {
+      const input = el as HTMLInputElement;
+      input.value = '0';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const happyAtZeroLux = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { civId: number; happy: number }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      return g.cities.find((c) => c.civId === g.config.playerCivId)!.happy;
+    });
+
+    // Raise lux to 40% — science stays 50%, tax drops to 10%
+    await page.getByTestId('lux-rate').evaluate((el) => {
+      const input = el as HTMLInputElement;
+      input.value = '4';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.getByTestId('lux-val')).toHaveText('40%');
+    await expect(page.getByTestId('sci-val')).toHaveText('50%');
+    await expect(page.getByTestId('tax-val')).toHaveText('10%');
+
+    const afterLux = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { civId: number; happy: number; size: number }[];
+          civs: { scienceRate: number; luxRate: number }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      return {
+        scienceRate: g.civs[p]!.scienceRate,
+        luxRate: g.civs[p]!.luxRate,
+        happy: city.happy,
+        sum: g.civs[p]!.scienceRate + g.civs[p]!.luxRate,
+      };
+    });
+    expect(afterLux.scienceRate).toBe(5);
+    expect(afterLux.luxRate).toBe(4);
+    expect(afterLux.sum).toBeLessThanOrEqual(10);
+    expect(afterLux.happy).toBeGreaterThan(happyAtZeroLux);
+
+    await page.getByTestId('sci-rate').evaluate((el) => {
+      const input = el as HTMLInputElement;
+      input.value = '10';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.getByTestId('sci-val')).toHaveText('100%');
+    await expect(page.getByTestId('lux-val')).toHaveText('0%');
+    await expect(page.getByTestId('tax-val')).toHaveText('0%');
+
+    const clamped = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          civs: { scienceRate: number; luxRate: number }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const c = g.civs[g.config.playerCivId]!;
+      return { scienceRate: c.scienceRate, luxRate: c.luxRate };
+    });
+    expect(clamped.scienceRate).toBe(10);
+    expect(clamped.luxRate).toBe(0);
+
+    await page.getByTestId('btn-modal-close').click();
+  });
 });

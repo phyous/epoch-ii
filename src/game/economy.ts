@@ -11,6 +11,8 @@ export interface CityYield {
   trade: number;
   gold: number;
   science: number;
+  /** Trade diverted to luxuries this turn (before building multipliers). */
+  luxuries: number;
   corruption: number;
 }
 
@@ -263,9 +265,10 @@ export function calcCityYield(
   const lost = Math.floor(trade * corruptionRate);
   trade -= lost;
 
-  const sciShare = civ.scienceRate / 10;
-  let science = Math.floor(trade * sciShare);
-  let gold = trade - science;
+  const rates = normalizedRates(civ);
+  let science = Math.floor(trade * (rates.science / 10));
+  let luxuries = Math.floor(trade * (rates.lux / 10));
+  let gold = Math.max(0, trade - science - luxuries);
 
   if (city.buildings.includes('marketplace')) gold = Math.floor(gold * 1.5);
   if (city.buildings.includes('bank')) gold = Math.floor(gold * 1.5);
@@ -278,7 +281,7 @@ export function calcCityYield(
   const eaten = city.size * 2;
   food -= eaten;
 
-  return { food, shields, trade, gold, science, corruption: lost };
+  return { food, shields, trade, gold, science, luxuries, corruption: lost };
 }
 
 export function foodNeeded(city: City): number {
@@ -287,9 +290,43 @@ export function foodNeeded(city: City): number {
   return base;
 }
 
+/**
+ * Normalize science/lux tenths so they sum to ≤ 10; tax is the remainder.
+ * Mutates civ rates when they overflow.
+ */
+export function normalizedRates(civ: CivState): { science: number; lux: number; tax: number } {
+  let science = Math.max(0, Math.min(10, Math.floor(civ.scienceRate ?? 0)));
+  let lux = Math.max(0, Math.min(10, Math.floor(civ.luxRate ?? 0)));
+  if (science + lux > 10) {
+    // Prefer keeping the last-touched field by caller; here clamp lux first if both stale.
+    lux = Math.max(0, 10 - science);
+  }
+  civ.scienceRate = science;
+  civ.luxRate = lux;
+  return { science, lux, tax: 10 - science - lux };
+}
+
+/** Set science tenths (0–10); lux shrinks if needed so science + lux ≤ 10. */
+export function setScienceRate(civ: CivState, value: number): void {
+  const science = Math.max(0, Math.min(10, Math.floor(value)));
+  civ.scienceRate = science;
+  if (civ.luxRate + science > 10) civ.luxRate = 10 - science;
+}
+
+/** Set luxury tenths (0–10); science shrinks if needed so science + lux ≤ 10. */
+export function setLuxRate(civ: CivState, value: number): void {
+  const lux = Math.max(0, Math.min(10, Math.floor(value)));
+  civ.luxRate = lux;
+  if (civ.scienceRate + lux > 10) civ.scienceRate = 10 - lux;
+}
+
+/**
+ * Apply citizen happiness. `luxuries` are trade points spent on lux this city
+ * (from calcCityYield); every 2 luxuries → 1 happy citizen.
+ */
 export function updateHappiness(
   city: City,
-  luxRate: number,
+  luxuries: number,
   hasOracle: boolean,
   govHappy: number,
   hasSunTemple: boolean,
@@ -297,7 +334,7 @@ export function updateHappiness(
 ): void {
   const pop = city.size;
   let happy =
-    Math.floor(luxRate / 3) + (hasOracle ? 2 : 0) + govHappy;
+    Math.floor(Math.max(0, luxuries) / 2) + (hasOracle ? 2 : 0) + govHappy;
   if (city.buildings.includes('hanging_gardens')) happy += 1;
   let unhappy = Math.max(0, pop - 2);
   const templeRelief = hasSunTemple ? 2 : 1;
@@ -308,6 +345,10 @@ export function updateHappiness(
     unhappy = Math.max(0, unhappy - 2);
   }
   happy = Math.min(pop, Math.max(0, happy));
+  // Prefer happy over unhappy when they compete for the same citizens
+  if (happy + unhappy > pop) {
+    unhappy = Math.max(0, pop - happy);
+  }
   const content = Math.max(0, pop - happy - unhappy);
   city.happy = happy;
   city.content = content;

@@ -19,7 +19,7 @@ import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import type { AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles } from '../game/economy';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates } from '../game/economy';
 import { GOVERNMENTS, availableGovernments, getGovernment } from '../game/government';
 import { buildAdvisorReports } from '../game/advisors';
 import { isCoastal } from '../game/map';
@@ -1094,6 +1094,7 @@ export class App {
   showTech(): void {
     const g = this.game!;
     const civ = g.playerCiv;
+    normalizedRates(civ);
     this.screen = 'tech';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
@@ -1262,10 +1263,15 @@ export class App {
         ${this.modalTitlebar('Research', `${civ.techs.length}/${TECHS.length}`)}
         <div class="modal-body tech-body">
           <div class="tech-toolbar">
-            <label class="tech-rate">Science rate
+            <label class="tech-rate">Science
               <input data-testid="sci-rate" type="range" min="0" max="10" value="${civ.scienceRate}" />
               <span data-testid="sci-val">${civ.scienceRate * 10}%</span>
             </label>
+            <label class="tech-rate">Luxury
+              <input data-testid="lux-rate" type="range" min="0" max="10" value="${civ.luxRate}" />
+              <span data-testid="lux-val">${civ.luxRate * 10}%</span>
+            </label>
+            <span class="tech-rate tax-rate" data-testid="tax-rate">Tax <strong data-testid="tax-val">${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
             <p class="tech-rates" data-testid="tech-rates">
               <span data-testid="tech-beakers">${beakers} beakers/turn</span>
               <span class="sep">·</span>
@@ -1350,16 +1356,55 @@ export class App {
       }
     };
 
-    const range = overlay.querySelector('[data-testid="sci-rate"]') as HTMLInputElement;
-    range.addEventListener('input', () => {
-      civ.scienceRate = Number(range.value);
-      (overlay.querySelector('[data-testid="sci-val"]') as HTMLElement).textContent =
-        `${civ.scienceRate * 10}%`;
+    const syncRateLabels = () => {
+      const sciEl = overlay.querySelector('[data-testid="sci-val"]') as HTMLElement | null;
+      const luxEl = overlay.querySelector('[data-testid="lux-val"]') as HTMLElement | null;
+      const taxEl = overlay.querySelector('[data-testid="tax-val"]') as HTMLElement | null;
+      const sciRange = overlay.querySelector('[data-testid="sci-rate"]') as HTMLInputElement | null;
+      const luxRange = overlay.querySelector('[data-testid="lux-rate"]') as HTMLInputElement | null;
+      if (sciEl) sciEl.textContent = `${civ.scienceRate * 10}%`;
+      if (luxEl) luxEl.textContent = `${civ.luxRate * 10}%`;
+      if (taxEl) taxEl.textContent = `${(10 - civ.scienceRate - civ.luxRate) * 10}%`;
+      if (sciRange) sciRange.value = String(civ.scienceRate);
+      if (luxRange) luxRange.value = String(civ.luxRate);
+    };
+
+    const refreshCityHappiness = () => {
+      const hasOracle = g.cities.some(
+        (c) => c.civId === civ.id && c.buildings.includes('oracle')
+      );
+      const hasSun = g.cities.some(
+        (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
+      );
+      const gov = getGovernment(civ.government);
+      for (const city of g.cities.filter((c) => c.civId === civ.id)) {
+        const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
+        const cy = calcCityYield(city, g.map, civ, dist, g.cities);
+        updateHappiness(city, cy.luxuries, hasOracle, gov.happiness, hasSun, civ.government);
+      }
+    };
+
+    const sciRange = overlay.querySelector('[data-testid="sci-rate"]') as HTMLInputElement;
+    sciRange.addEventListener('input', () => {
+      setScienceRate(civ, Number(sciRange.value));
+      syncRateLabels();
       refreshRates();
+      refreshCityHappiness();
       this.updateHUD();
     });
-    range.addEventListener('change', () => {
-      // Rebuild nodes so turn estimates match the new rate
+    sciRange.addEventListener('change', () => {
+      this.showTech();
+    });
+
+    const luxRange = overlay.querySelector('[data-testid="lux-rate"]') as HTMLInputElement;
+    luxRange.addEventListener('input', () => {
+      setLuxRate(civ, Number(luxRange.value));
+      syncRateLabels();
+      refreshRates();
+      refreshCityHappiness();
+      this.updateHUD();
+    });
+    luxRange.addEventListener('change', () => {
       this.showTech();
     });
 
