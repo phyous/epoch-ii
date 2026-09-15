@@ -858,6 +858,27 @@ html, body {
   padding: 0.25rem 0.45rem;
 }
 .city-col .prod-list .cost { color: var(--muted); }
+.hurry-btn {
+  margin-top: 0.35rem;
+  width: 100%;
+  font-size: 0.78rem;
+  padding: 0.28rem 0.45rem;
+  background: linear-gradient(180deg, #3a4a2a, #2a3420);
+  border: 1px solid #8a9a4a;
+  color: #e8e0a8;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.hurry-btn:hover:not(:disabled) {
+  border-color: #c9a227;
+  color: #ffe9a0;
+}
+.hurry-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  border-color: #555;
+  color: #aaa;
+}
 .unit-support-list li, .trade-list li {
   padding: 0.15rem 0;
   border-bottom: 1px solid #1a2438;

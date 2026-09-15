@@ -955,4 +955,176 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('city-disorder')).toBeVisible();
     await expect(page.getByTestId('city-disorder')).toContainText(/Civil Disorder/i);
   });
+
+  test('rush buy finishes production for gold; blocked in disorder', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const api = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            size: number;
+            shields: number;
+            production: string | null;
+            buildings: string[];
+            happy: number;
+            unhappy: number;
+            content: number;
+            disorderTurns: number;
+            celebrating: boolean;
+          }[];
+          civs: { gold: number; anarchyTurns: number; government: string; atWar: number[] }[];
+          config: { playerCivId: number };
+          hurryInfo: (city: unknown) => { ok: boolean; cost: number; reason: string };
+          hurryProduction: (id: number) => string;
+          prodCost: (id: string) => number;
+          units: { civId: number; typeId: string }[];
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      const civ = g.civs[p]!;
+
+      // Stable mood (not disorder), enough gold, partial shields on barracks
+      city.buildings = city.buildings.filter((b) => b !== 'barracks');
+      if (!city.buildings.includes('temple')) city.buildings.push('temple');
+      if (!city.buildings.includes('colosseum')) city.buildings.push('colosseum');
+      civ.government = 'monarchy';
+      civ.anarchyTurns = 0;
+      civ.atWar = [];
+      civ.gold = 500;
+      city.size = 4;
+      city.happy = 2;
+      city.unhappy = 0;
+      city.content = 2;
+      city.celebrating = false;
+      city.disorderTurns = 0;
+      city.production = 'barracks';
+      const cost = g.prodCost('barracks');
+      city.shields = Math.max(0, cost - 10); // 10 shields remaining
+      const info = g.hurryInfo(city);
+      const goldBefore = civ.gold;
+      const msg = g.hurryProduction(city.id);
+      const built = city.buildings.includes('barracks');
+      const goldAfter = civ.gold;
+
+      // Disorder blocks rush
+      city.production = 'walls';
+      city.shields = 0;
+      city.happy = 0;
+      city.unhappy = 4;
+      city.content = 0;
+      city.disorderTurns = 1;
+      civ.gold = 500;
+      const blocked = g.hurryInfo(city);
+
+      // Anarchy blocks rush
+      city.happy = 3;
+      city.unhappy = 0;
+      city.disorderTurns = 0;
+      civ.anarchyTurns = 2;
+      const anarch = g.hurryInfo(city);
+
+      return {
+        info,
+        msg,
+        built,
+        goldBefore,
+        goldAfter,
+        spent: goldBefore - goldAfter,
+        blockedOk: blocked.ok,
+        blockedReason: blocked.reason,
+        anarchOk: anarch.ok,
+        anarchReason: anarch.reason,
+        expectedCost: 10 * 2, // monarchy = 2g/shield
+      };
+    });
+
+    expect(api.info.ok).toBeTruthy();
+    expect(api.built).toBeTruthy();
+    expect(api.spent).toBe(api.expectedCost);
+    expect(api.msg).toMatch(/rushed|barracks/i);
+    expect(api.blockedOk).toBeFalsy();
+    expect(api.blockedReason).toMatch(/disorder/i);
+    expect(api.anarchOk).toBeFalsy();
+    expect(api.anarchReason).toMatch(/anarchy/i);
+
+    // UI button path
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            shields: number;
+            buildings: string[];
+            happy: number;
+            unhappy: number;
+            content: number;
+            disorderTurns: number;
+            size: number;
+          }[];
+          civs: { gold: number; anarchyTurns: number; government: string; atWar: number[] }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+          prodCost: (id: string) => number;
+        };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      const civ = g.civs[p]!;
+      civ.anarchyTurns = 0;
+      civ.government = 'monarchy';
+      civ.atWar = [];
+      civ.gold = 400;
+      city.buildings = city.buildings.filter((b) => b !== 'granary');
+      city.production = 'granary';
+      city.shields = Math.max(0, g.prodCost('granary') - 5);
+      city.size = 4;
+      city.happy = 2;
+      city.unhappy = 0;
+      city.content = 2;
+      city.disorderTurns = 0;
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+    });
+
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    const hurryBtn = page.getByTestId('btn-hurry');
+    await expect(hurryBtn).toBeVisible();
+    await expect(hurryBtn).toBeEnabled();
+    await expect(hurryBtn).toContainText(/Buy for \d+ gold/);
+    await hurryBtn.click();
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+
+    const afterUi = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { civId: number; buildings: string[]; production: string | null }[];
+          civs: { gold: number }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      return {
+        hasGranary: city.buildings.includes('granary'),
+        gold: g.civs[p]!.gold,
+      };
+    });
+    expect(afterUi.hasGranary).toBeTruthy();
+    expect(afterUi.gold).toBeLessThan(400);
+  });
 });

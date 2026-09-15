@@ -61,7 +61,7 @@ import {
 import { checkVictory, isPlayerDefeat } from './victory';
 import { runAI } from './ai';
 import { saveGame, loadGame } from './save';
-import { startRevolution, tickAnarchy, freeUnitSupport, getGovernment, commonwealthWarUnrest } from './government';
+import { startRevolution, tickAnarchy, freeUnitSupport, getGovernment, commonwealthWarUnrest, hurryGoldPerShield } from './government';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
 import {
   tickPollutionForCiv,
@@ -1314,6 +1314,71 @@ export class Game {
     const city = this.cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) return;
     city.production = prod;
+  }
+
+  /** Remaining shields still needed for current production (0 if idle/done). */
+  remainingProduction(city: City): number {
+    if (!city.production) return 0;
+    return Math.max(0, this.prodCost(city.production) - city.shields);
+  }
+
+  /**
+   * Gold cost to hurry current production, or null if hurry is unavailable.
+   * Cost = remaining shields × gov-dependent gold-per-shield.
+   */
+  hurryCost(city: City): number | null {
+    const info = this.hurryInfo(city);
+    return info.ok ? info.cost : null;
+  }
+
+  hurryInfo(city: City): { ok: boolean; cost: number; reason: string } {
+    const civ = this.civs[city.civId];
+    if (!civ || !civ.alive) {
+      return { ok: false, cost: 0, reason: 'No civilization.' };
+    }
+    if (!city.production) {
+      return { ok: false, cost: 0, reason: 'Nothing in production.' };
+    }
+    const remaining = this.remainingProduction(city);
+    if (remaining <= 0) {
+      return { ok: false, cost: 0, reason: 'Production already complete.' };
+    }
+    if (civ.anarchyTurns > 0) {
+      return { ok: false, cost: 0, reason: 'Cannot rush during anarchy.' };
+    }
+    if (isInDisorder(city)) {
+      return { ok: false, cost: 0, reason: 'Cannot rush during civil disorder.' };
+    }
+    const cost = remaining * hurryGoldPerShield(civ);
+    if (civ.gold < cost) {
+      return { ok: false, cost, reason: `Need ${cost} gold (have ${civ.gold}).` };
+    }
+    return { ok: true, cost, reason: '' };
+  }
+
+  /**
+   * Pay gold to finish city production immediately.
+   * Player cities only via UI; returns a status message.
+   */
+  hurryProduction(cityId: number): string {
+    const city = this.cities.find((c) => c.id === cityId);
+    if (!city || city.civId !== this.config.playerCivId) {
+      return 'Cannot hurry that city.';
+    }
+    const civ = this.civs[city.civId]!;
+    const info = this.hurryInfo(city);
+    if (!info.ok) return info.reason;
+    const prodId = city.production!;
+    const prodName =
+      UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+      BUILDINGS.find((b) => b.id === prodId)?.name ??
+      prodId;
+    civ.gold -= info.cost;
+    city.shields = 0;
+    this.completeProduction(city);
+    const msg = `${city.name} rushed ${prodName} for ${info.cost} gold.`;
+    this.log(msg, 'city');
+    return msg;
   }
 
   playerDiplo(

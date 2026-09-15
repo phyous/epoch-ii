@@ -890,6 +890,12 @@ export class App {
         : prodId
           ? '∞'
           : '—';
+    const hurry = g.hurryInfo(city);
+    const hurryLabel = hurry.ok
+      ? `Buy for ${hurry.cost} gold`
+      : hurry.cost > 0
+        ? `Buy (${hurry.cost}g) — ${hurry.reason}`
+        : hurry.reason || 'Cannot buy';
 
     const tier = Math.min(3, Math.floor((city.size - 1) / 3));
     const fw = this.assets.cityMeta.frameW;
@@ -1050,6 +1056,11 @@ export class App {
                 ${shields} / ${prodCost || '—'}
                 <span class="muted">· ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}</span>
               </div>
+              <button type="button" class="hurry-btn" data-testid="btn-hurry"
+                ${hurry.ok ? '' : 'disabled'}
+                title="${hurry.ok ? `Spend ${hurry.cost} gold to finish ${prodName}` : hurryLabel}">
+                ${hurry.ok ? `Buy for ${hurry.cost} gold` : hurryLabel}
+              </button>
             </div>
           </div>
 
@@ -1102,6 +1113,12 @@ export class App {
         g.setProduction(city.id, (btn as HTMLElement).dataset.prod!);
         this.showCity();
       });
+    });
+    overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', () => {
+      const msg = g.hurryProduction(city.id);
+      g.statusMessage = msg;
+      this.showCity();
+      this.updateHUD();
     });
     overlay.querySelectorAll('[data-dx][data-dy]').forEach((el) => {
       el.addEventListener('click', (ev) => {

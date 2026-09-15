@@ -137,6 +137,28 @@ export function commonwealthWarUnrest(civ: CivState, nonBarbWarCount: number): n
   return Math.min(2, nonBarbWarCount); // +1 per war, cap +2
 }
 
+/**
+ * Gold paid per remaining shield when hurrying production.
+ * Collective is cheapest; Senate/Commonwealth pay a civic premium.
+ * Anarchy callers should block rush entirely (not use this).
+ */
+export function hurryGoldPerShield(civ: CivState): number {
+  if (civ.anarchyTurns > 0) return 99;
+  switch (civ.government) {
+    case 'collective':
+      return 1;
+    case 'autocracy':
+    case 'monarchy':
+    case 'creed':
+      return 2;
+    case 'senate':
+    case 'commonwealth':
+      return 3;
+    default:
+      return 2;
+  }
+}
+
 export function govModifiers(civ: CivState): {
   corruption: number;
   production: number;
