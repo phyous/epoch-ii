@@ -306,6 +306,7 @@ export class Game {
       maxHp: 10,
       veteran,
       orders: 'none',
+      gotoPath: null,
       cargo: [],
       embarkedOn: null,
       fuel,
@@ -605,9 +606,10 @@ export class Game {
     return this.moveUnitAlongPath(unit, x, y);
   }
 
-  moveUnitAlongPath(unit: Unit, gx: number, gy: number): boolean {
+  /** Shared A* path for move / Goto (enemy tiles blocked except as findPath goal escape). */
+  findUnitPath(unit: Unit, gx: number, gy: number) {
     const ut = this.getUnitType(unit.typeId);
-    const path = findPath(
+    return findPath(
       this.map.tiles,
       this.map.width,
       this.map.height,
@@ -637,6 +639,13 @@ export class Game {
         return 1;
       }
     );
+  }
+
+  moveUnitAlongPath(unit: Unit, gx: number, gy: number): boolean {
+    const ut = this.getUnitType(unit.typeId);
+    // Manual pathing cancels Goto
+    this.clearGoto(unit);
+    const path = this.findUnitPath(unit, gx, gy);
     if (!path.length) {
       if (Math.max(Math.abs(gx - unit.x), Math.abs(gy - unit.y)) === 1) {
         const ok = this.moveUnit(unit, gx, gy);
@@ -656,6 +665,76 @@ export class Game {
     return moved;
   }
 
+  hasActiveGoto(unit: Unit): boolean {
+    return unit.orders === 'goto' && (unit.gotoPath?.length ?? 0) > 0;
+  }
+
+  clearGoto(unit: Unit): void {
+    if (unit.gotoPath) unit.gotoPath = null;
+    if (unit.orders === 'goto') unit.orders = 'none';
+  }
+
+  /**
+   * Civ-style Goto: path to tile, spend moves this turn, persist waypoints across turns.
+   */
+  setGoto(unit: Unit, gx: number, gy: number): boolean {
+    if (gx === unit.x && gy === unit.y) return false;
+    if (gx < 0 || gy < 0 || gx >= this.map.width || gy >= this.map.height) return false;
+    const enemy = this.unitsAt(gx, gy).find((u) => u.civId !== unit.civId);
+    const enemyCity = this.cityAt(gx, gy);
+    if (enemy || (enemyCity && enemyCity.civId !== unit.civId)) {
+      this.log('Cannot Goto enemy tile — left-click to attack.', 'info');
+      return false;
+    }
+    const path = this.findUnitPath(unit, gx, gy);
+    if (!path.length) {
+      this.log('No path to that tile.', 'info');
+      return false;
+    }
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
+    unit.orders = 'goto';
+    unit.gotoPath = path;
+    const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
+    this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
+    const moved = this.advanceGoto(unit);
+    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
+    return true;
+  }
+
+  /** Spend remaining moves along stored Goto path; clear on arrive / block. */
+  advanceGoto(unit: Unit): boolean {
+    if (unit.orders !== 'goto' || !unit.gotoPath?.length) {
+      this.clearGoto(unit);
+      return false;
+    }
+    const ut = this.getUnitType(unit.typeId);
+    let moved = false;
+    while (unit.movesLeft > 0 && unit.gotoPath.length) {
+      if (ut.domain === 'air' && unit.fuel <= 0) break;
+      const step = unit.gotoPath[0]!;
+      const occ = this.unitsAt(step.x, step.y).find((u) => u.civId !== unit.civId);
+      if (occ) {
+        this.clearGoto(unit);
+        this.log(`${ut.name} Goto interrupted.`, 'info');
+        break;
+      }
+      if (!this.moveUnit(unit, step.x, step.y, { keepGoto: true })) {
+        this.clearGoto(unit);
+        this.log(`${ut.name} Goto blocked.`, 'info');
+        break;
+      }
+      unit.gotoPath.shift();
+      moved = true;
+    }
+    if (unit.orders === 'goto' && (!unit.gotoPath || unit.gotoPath.length === 0)) {
+      unit.gotoPath = null;
+      unit.orders = 'none';
+      this.log(`${ut.name} arrived at destination.`, 'info');
+    }
+    return moved;
+  }
+
   nearLand(x: number, y: number): boolean {
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -666,7 +745,7 @@ export class Game {
     return false;
   }
 
-  moveUnit(unit: Unit, x: number, y: number): boolean {
+  moveUnit(unit: Unit, x: number, y: number, opts?: { keepGoto?: boolean }): boolean {
     if (unit.movesLeft <= 0) return false;
     if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
     if (unit.embarkedOn !== null) return false;
@@ -691,6 +770,8 @@ export class Game {
       unit.y = y;
       unit.movesLeft = 0;
       unit.fortified = false;
+      unit.fortifyTurns = 0;
+      this.clearGoto(unit);
       this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info');
       this.refreshVision();
       return true;
@@ -714,7 +795,10 @@ export class Game {
     unit.movesLeft = Math.max(0, unit.movesLeft - cost);
     unit.fortified = false;
     unit.fortifyTurns = 0;
-    unit.orders = 'none';
+    if (!opts?.keepGoto) {
+      this.clearGoto(unit);
+      unit.orders = 'none';
+    }
 
     // Move cargo with transport
     if ((ut.transport ?? 0) > 0) {
@@ -860,6 +944,8 @@ export class Game {
       return false;
     }
     if (unit.movesLeft <= 0) return false;
+    // Combat / attack cancels Goto
+    this.clearGoto(unit);
     if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > 1) {
       return this.moveUnitAlongPath(unit, x, y);
     }
@@ -871,6 +957,7 @@ export class Game {
       unit.x = x;
       unit.y = y;
       unit.movesLeft = 0;
+      this.clearGoto(unit);
       sfxCombat(ut.id);
       return true;
     }
@@ -893,6 +980,7 @@ export class Game {
       return db - da;
     });
     const defender = defenders[0]!;
+    this.clearGoto(defender);
     const tile = this.map.tiles[y]![x]!;
     const result = resolveCombat(
       unit,
@@ -1108,6 +1196,7 @@ export class Game {
       this.wakeUnit(unit);
       return;
     }
+    this.clearGoto(unit);
     unit.fortified = true;
     unit.orders = 'fortify';
     unit.movesLeft = 0;
@@ -1115,11 +1204,12 @@ export class Game {
     this.log(`${UNIT_TYPES.find((u) => u.id === unit.typeId)!.name} fortified.`, 'info');
   }
 
-  /** Clear fortify/sleep so the unit can take orders again. */
+  /** Clear fortify/sleep/Goto so the unit can take orders again. */
   wakeUnit(unit: Unit): void {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
     unit.fortified = false;
     unit.fortifyTurns = 0;
+    this.clearGoto(unit);
     unit.orders = 'none';
     // Restore movement so accidental fortify (or wake after end turn) is not a soft-lock
     if (unit.movesLeft <= 0) unit.movesLeft = this.unitMaxMoves(unit.civId, unit.typeId);
@@ -1500,6 +1590,13 @@ export class Game {
       }
     }
 
+    // Multi-turn Goto: spend fresh moves along remaining waypoints
+    for (const u of this.units.filter(
+      (x) => x.civId === this.config.playerCivId && x.orders === 'goto'
+    )) {
+      this.advanceGoto(u);
+    }
+
     this.turn++;
     this.year += this.year < 0 ? 20 : this.year < 1000 ? 10 : 5;
     this.refreshVision();
@@ -1512,6 +1609,7 @@ export class Game {
         u.civId === this.config.playerCivId &&
         u.movesLeft > 0 &&
         !u.fortified &&
+        !this.hasActiveGoto(u) &&
         u.embarkedOn === null
     );
     this.selectedUnitId = next?.id ?? null;
@@ -1917,6 +2015,7 @@ export class Game {
       if (u.veteran === undefined) u.veteran = 0;
       if (!u.cargo) u.cargo = [];
       if (u.embarkedOn === undefined) u.embarkedOn = null;
+      if (u.gotoPath === undefined) u.gotoPath = null;
       if (u.fuel === undefined) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
         u.fuel = ut?.fuel ?? 0;

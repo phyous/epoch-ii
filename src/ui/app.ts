@@ -142,6 +142,9 @@ export class App {
     lastY: number;
     moved: boolean;
   } = null;
+  /** Touch long-press → Goto (mirrors right-click). */
+  longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  longPressFired = false;
   /** Settler Improve submenu open */
   improveMenuOpen = false;
   coachDismissed = false;
@@ -421,7 +424,7 @@ export class App {
           </nav>
         </header>
         <div class="coach-strip" data-testid="coach-strip" hidden>
-          <span class="coach-text">Select · Move · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> end</span>
+          <span class="coach-text">Select · Move · RMB Goto · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> end</span>
           <button type="button" data-testid="btn-coach-dismiss" class="coach-dismiss" title="Dismiss">Got it</button>
         </div>
         <div class="game-main">
@@ -476,13 +479,7 @@ export class App {
     );
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      const u = g.selectedUnit();
-      if (u && u.civId === g.config.playerCivId) {
-        if (u.fortified) g.wakeUnit(u);
-        else g.fortifyUnit(u);
-        this.updateHUD();
-        this.focusPlayShell();
-      }
+      this.onMapContextMenu(e);
     });
     canvas.addEventListener('dblclick', (e) => this.onMapDblClick(e));
     const onResize = () => this.fitCanvas(canvas);
@@ -678,11 +675,79 @@ export class App {
   }
 
 
+  clearLongPress(): void {
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  /** Screen coords → map tile under cursor (or null if off-map). */
+  tileFromClient(clientX: number, clientY: number): { x: number; y: number } | null {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return null;
+    const canvas = r.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((clientX - rect.left) / rect.width) * canvas.width;
+    const sy = ((clientY - rect.top) / rect.height) * canvas.height;
+    const tile = r.screenToTile(
+      sx,
+      sy,
+      g.cameraX,
+      g.cameraY,
+      g.zoom,
+      canvas.width / 2,
+      canvas.height / 2 + 20
+    );
+    if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) return null;
+    return tile;
+  }
+
+  /** Right-click / Shift+right-click: Goto (or fortify). */
+  onMapContextMenu(e: MouseEvent): void {
+    const g = this.game;
+    if (!g || this.screen !== 'playing') return;
+    const u = g.selectedUnit();
+    if (!u || u.civId !== g.config.playerCivId) return;
+    // Optional: Shift+right-click still toggles fortify
+    if (e.shiftKey) {
+      if (u.fortified) g.wakeUnit(u);
+      else g.fortifyUnit(u);
+      this.updateHUD();
+      this.focusPlayShell();
+      return;
+    }
+    const tile = this.tileFromClient(e.clientX, e.clientY);
+    if (!tile) return;
+    g.setGoto(u, tile.x, tile.y);
+    this.updateHUD();
+    this.focusPlayShell();
+  }
+
   onMapPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     const canvas = this.renderer?.canvas;
     if (!canvas || this.screen !== 'playing') return;
     canvas.setPointerCapture(e.pointerId);
+    this.longPressFired = false;
+    this.clearLongPress();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    this.longPressTimer = setTimeout(() => {
+      this.longPressTimer = null;
+      if (this.mapDrag?.moved) return;
+      const g = this.game;
+      const u = g?.selectedUnit();
+      if (!g || !u || u.civId !== g.config.playerCivId) return;
+      const tile = this.tileFromClient(startX, startY);
+      if (!tile) return;
+      this.longPressFired = true;
+      if (this.mapDrag) this.mapDrag.moved = true; // suppress click
+      g.setGoto(u, tile.x, tile.y);
+      this.updateHUD();
+      this.focusPlayShell();
+    }, 480);
     this.mapDrag = {
       pointerId: e.pointerId,
       lastX: e.clientX,
@@ -700,6 +765,7 @@ export class App {
     const dy = e.clientY - drag.lastY;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
+    this.clearLongPress();
     drag.lastX = e.clientX;
     drag.lastY = e.clientY;
     const a = (TILE_W / 2) * g.zoom;
@@ -714,6 +780,7 @@ export class App {
     const drag = this.mapDrag;
     const canvas = this.renderer?.canvas;
     if (!drag || e.pointerId !== drag.pointerId) return;
+    this.clearLongPress();
     if (canvas) {
       try {
         canvas.releasePointerCapture(e.pointerId);
@@ -723,8 +790,10 @@ export class App {
       canvas.style.cursor = 'default';
     }
     const wasDrag = drag.moved;
+    const fired = this.longPressFired;
+    this.longPressFired = false;
     this.mapDrag = null;
-    if (!wasDrag) this.onMapClick(e);
+    if (!wasDrag && !fired) this.onMapClick(e);
   }
 
   onMapClick(e: MouseEvent): void {
@@ -915,7 +984,7 @@ export class App {
       this.updateHUD();
       this.focusPlayShell();
     }
-    if (k === 'u' && u && u.fortified) {
+    if (k === 'u' && u && (u.fortified || g.hasActiveGoto(u))) {
       g.wakeUnit(u);
       this.updateHUD();
       this.focusPlayShell();
@@ -985,6 +1054,7 @@ export class App {
         u.civId === g.config.playerCivId &&
         u.movesLeft > 0 &&
         !u.fortified &&
+        !g.hasActiveGoto(u) &&
         u.embarkedOn === null
     );
   }
@@ -1097,13 +1167,13 @@ export class App {
         up.innerHTML = `
           <h3 data-testid="unit-name">${ut.name}</h3>
           <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
-          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}</p>
+          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${u.cargo.length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
             ${ut.settler ? `<button data-testid="btn-found">Found City (B)</button>` : ''}
-            ${u.fortified
-              ? `<button data-testid="btn-wake">Wake (U)</button>`
+            ${u.fortified || g.hasActiveGoto(u)
+              ? `<button data-testid="btn-wake">${g.hasActiveGoto(u) && !u.fortified ? 'Cancel Goto (U)' : 'Wake (U)'}</button>`
               : `<button data-testid="btn-fortify">Fortify (F)</button>`}
             ${ut.spy ? `<button data-testid="btn-spy-menu" title="Open espionage operations">Espionage…</button>` : ''}
             ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
@@ -1296,7 +1366,7 @@ export class App {
                 <span>${this.sheetIcon('diplo')} Diplo</span>
                 <span>${this.sheetIcon('save')} Save</span>
               </div>
-              <p class="muted cheat-hint">B found · F fortify · Space skip · Tab next · Enter end · drag pan</p>
+              <p class="muted cheat-hint">RMB Goto · B found · F fortify · Space skip · Tab next · Enter end · drag pan</p>
             </div>`;
         }
       }

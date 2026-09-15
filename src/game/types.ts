@@ -122,6 +122,8 @@ export interface Unit {
   maxHp: number;
   veteran: VeteranLevel;
   orders: 'none' | 'fortify' | 'sentry' | 'goto' | 'sleep';
+  /** Remaining waypoints for Civ-style Goto (exclusive of current tile). */
+  gotoPath: { x: number; y: number }[] | null;
   /** Cargo unit ids aboard this transport */
   cargo: number[];
   /** Transport unit id if embarked */

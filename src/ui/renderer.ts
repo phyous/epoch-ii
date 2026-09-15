@@ -433,8 +433,84 @@ export class MapRenderer {
       this.lastStackBadges.push({ count: item.count, label: badge, x: bx, y: by });
     }
 
+    // FEAT-GOTO: path preview + destination marker (canvas only, original palette)
+    this.drawGotoOverlays(game, pid, cx, cy, zoom, tw, th, GOLD, GOLD_DIM, OUTLINE);
+
     void margin;
     void UNIT_TYPES;
+  }
+
+  /** Draw remaining Goto waypoints for player units (full path when selected). */
+  private drawGotoOverlays(
+    game: Game,
+    pid: number,
+    cx: number,
+    cy: number,
+    zoom: number,
+    tw: number,
+    th: number,
+    gold: string,
+    goldDim: string,
+    outline: string
+  ): void {
+    const { ctx } = this;
+    for (const unit of game.units) {
+      if (unit.civId !== pid || unit.orders !== 'goto' || !unit.gotoPath?.length) continue;
+      const path = unit.gotoPath;
+      const selected = unit.id === game.selectedUnitId;
+      const dest = path[path.length - 1]!;
+
+      if (selected) {
+        // Polyline from unit through waypoints
+        ctx.save();
+        ctx.strokeStyle = goldDim;
+        ctx.lineWidth = Math.max(1.5, 2 * zoom);
+        ctx.setLineDash([4 * zoom, 3 * zoom]);
+        ctx.beginPath();
+        const start = this.tileToScreen(unit.x, unit.y, game.cameraX, game.cameraY, zoom, cx, cy);
+        ctx.moveTo(start.x, start.y);
+        for (const wp of path) {
+          const s = this.tileToScreen(wp.x, wp.y, game.cameraX, game.cameraY, zoom, cx, cy);
+          ctx.lineTo(s.x, s.y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Waypoint dots
+        for (let i = 0; i < path.length - 1; i++) {
+          const wp = path[i]!;
+          const s = this.tileToScreen(wp.x, wp.y, game.cameraX, game.cameraY, zoom, cx, cy);
+          ctx.fillStyle = gold;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, Math.max(2, 2.5 * zoom), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Destination marker (all Goto units)
+      const ds = this.tileToScreen(dest.x, dest.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      ctx.save();
+      this.strokeIsoDiamond(ctx, ds.x, ds.y, tw * 0.85, th * 0.85, gold, selected ? 2.5 : 1.5, selected ? 0.95 : 0.55);
+      // X mark at destination
+      const arm = Math.max(4, 6 * zoom);
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = Math.max(2, 2.5 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(ds.x - arm, ds.y - arm * 0.5);
+      ctx.lineTo(ds.x + arm, ds.y + arm * 0.5);
+      ctx.moveTo(ds.x + arm, ds.y - arm * 0.5);
+      ctx.lineTo(ds.x - arm, ds.y + arm * 0.5);
+      ctx.stroke();
+      ctx.strokeStyle = gold;
+      ctx.lineWidth = Math.max(1, 1.25 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(ds.x - arm, ds.y - arm * 0.5);
+      ctx.lineTo(ds.x + arm, ds.y + arm * 0.5);
+      ctx.moveTo(ds.x + arm, ds.y - arm * 0.5);
+      ctx.lineTo(ds.x - arm, ds.y + arm * 0.5);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private strokeIsoDiamondPath(

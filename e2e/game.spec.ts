@@ -2891,4 +2891,127 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('btn-add-scientist')).toContainText(/Sci/);
   });
 
+
+  test('FEAT-GOTO: multi-turn path advances after endTurn', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+            orders: string;
+            gotoPath: { x: number; y: number }[] | null;
+            fortified: boolean;
+            embarkedOn: number | null;
+          }[];
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          selectedUnitId: number | null;
+          setGoto: (u: unknown, x: number, y: number) => boolean;
+          hasActiveGoto: (u: unknown) => boolean;
+          endTurn: () => void;
+          canUnitEnter: (u: unknown, x: number, y: number) => boolean;
+        };
+        __epochApp: {
+          playerMovableUnits: () => { id: number }[];
+          updateHUD: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      // Prefer warrior (1 move) so destination needs >1 turn
+      let unit =
+        g.units.find((u) => u.civId === p && u.typeId === 'warrior' && u.embarkedOn === null) ??
+        g.units.find((u) => u.civId === p && u.embarkedOn === null);
+      if (!unit) return { ok: false, reason: 'no unit' };
+
+      // Park other player units so they do not block End Turn idle checks
+      for (const u of g.units) {
+        if (u.civId === p && u.id !== unit!.id) {
+          u.movesLeft = 0;
+          u.fortified = true;
+        }
+      }
+
+      // Find a land tile several steps away (chebyshev >= 3)
+      let dest: { x: number; y: number } | null = null;
+      outer: for (let dist = 4; dist >= 3; dist--) {
+        for (let dy = -dist; dy <= dist; dy++) {
+          for (let dx = -dist; dx <= dist; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== dist) continue;
+            const tx = unit!.x + dx;
+            const ty = unit!.y + dy;
+            if (tx < 1 || ty < 1 || tx >= g.map.width - 1 || ty >= g.map.height - 1) continue;
+            const tile = g.map.tiles[ty]?.[tx];
+            if (!tile || tile.terrain === 'ocean') continue;
+            if (!g.canUnitEnter(unit, tx, ty)) continue;
+            const blocked = g.units.some(
+              (u) => u.x === tx && u.y === ty && u.civId !== p && u.embarkedOn === null
+            );
+            if (blocked) continue;
+            dest = { x: tx, y: ty };
+            break outer;
+          }
+        }
+      }
+      if (!dest) return { ok: false, reason: 'no dest' };
+
+      const start = { x: unit.x, y: unit.y };
+      g.selectedUnitId = unit.id;
+      unit.movesLeft = 1; // force single-move progress
+      const setOk = g.setGoto(unit, dest.x, dest.y);
+      if (!setOk) return { ok: false, reason: 'setGoto failed', start, dest };
+
+      const afterSet = {
+        x: unit.x,
+        y: unit.y,
+        orders: unit.orders,
+        pathLen: unit.gotoPath?.length ?? 0,
+        active: g.hasActiveGoto(unit),
+      };
+
+      // Still on goto with remaining path → not in needs-orders queue
+      const movableWhileGoto = w.__epochApp.playerMovableUnits().some((u) => u.id === unit!.id);
+
+      g.endTurn();
+      // Re-find unit (id stable)
+      unit = g.units.find((u) => u.id === unit!.id)!;
+      const afterTurn = {
+        x: unit.x,
+        y: unit.y,
+        orders: unit.orders,
+        pathLen: unit.gotoPath?.length ?? 0,
+        active: g.hasActiveGoto(unit),
+      };
+
+      const dist = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+        Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+      const closerOrArrived =
+        dist({ x: afterTurn.x, y: afterTurn.y }, dest) < dist(start, dest) ||
+        (afterTurn.x === dest.x && afterTurn.y === dest.y);
+
+      w.__epochApp.updateHUD();
+      return {
+        ok: closerOrArrived && afterSet.active && !movableWhileGoto,
+        setOk,
+        start,
+        dest,
+        afterSet,
+        afterTurn,
+        movableWhileGoto,
+        closerOrArrived,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+  });
+
+
 });
