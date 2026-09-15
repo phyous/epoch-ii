@@ -278,6 +278,9 @@ html, body {
   position: relative;
   background: #061018;
 }
+.game-shell:focus {
+  outline: none;
+}
 
 .hud-top {
   display: flex;
@@ -1415,6 +1418,33 @@ button.hud-audio {
   border-color: #5a6a78 !important;
   font-weight: 600;
   opacity: 0.85;
+}
+.end-turn-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 2.6rem;
+  transform: translateX(-50%);
+  z-index: 40;
+  pointer-events: auto;
+}
+.end-turn-toast.hidden {
+  display: none !important;
+}
+.end-turn-toast-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  background: linear-gradient(180deg, #1c2a18 0%, #101810 100%);
+  border: 2px solid #4a8a40;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px #000a;
+  color: #d8ecd0;
+  font-size: 0.88rem;
+}
+.end-turn-toast-inner .muted {
+  color: #8aa088;
+  font-size: 0.8rem;
 }
 .coach-strip {
   display: flex;

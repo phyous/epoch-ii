@@ -1,5 +1,59 @@
 import type { City, CivState, Unit, VictoryInfo } from './types';
-import { CIVS, BARBARIAN_CIV_ID } from './types';
+import { CIVS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
+import { FUTURE_TECH_SCORE } from './techBonuses';
+
+export interface EmpireStats {
+  score: number;
+  cities: number;
+  techs: number;
+  units: number;
+  population: number;
+  wonders: number;
+}
+
+const WONDER_IDS = new Set(BUILDINGS.filter((b) => b.wonder).map((b) => b.id));
+
+/** Live empire score: population, cities (territory), wonders, techs, future-tech prestige. */
+export function computeCivScore(civ: CivState, cities: City[]): number {
+  const mine = cities.filter((c) => c.civId === civ.id);
+  let population = 0;
+  let wonders = 0;
+  for (const city of mine) {
+    population += city.size;
+    for (const b of city.buildings) {
+      if (WONDER_IDS.has(b)) wonders += 1;
+    }
+  }
+  const techs = new Set(civ.techs).size;
+  const futureBonus = civ.techs.includes('future_tech') ? FUTURE_TECH_SCORE : 0;
+  return population * 10 + mine.length * 20 + wonders * 50 + techs * 5 + futureBonus;
+}
+
+export function computeEmpireStats(civ: CivState, cities: City[], units: Unit[]): EmpireStats {
+  const mine = cities.filter((c) => c.civId === civ.id);
+  let population = 0;
+  let wonders = 0;
+  for (const city of mine) {
+    population += city.size;
+    for (const b of city.buildings) {
+      if (WONDER_IDS.has(b)) wonders += 1;
+    }
+  }
+  const techs = new Set(civ.techs).size;
+  const myUnits = units.filter((u) => u.civId === civ.id);
+  return {
+    score: computeCivScore(civ, cities),
+    cities: mine.length,
+    techs,
+    units: myUnits.length,
+    population,
+    wonders,
+  };
+}
+
+export function countBarbarianCities(cities: City[]): number {
+  return cities.filter((c) => c.civId === BARBARIAN_CIV_ID).length;
+}
 
 export function checkVictory(
   civs: CivState[],
@@ -10,15 +64,21 @@ export function checkVictory(
   const playable = civs.filter((c) => !c.isBarbarian && c.id !== BARBARIAN_CIV_ID);
   const alive = playable.filter((c) => c.alive);
   const realCities = cities.filter((c) => c.civId !== BARBARIAN_CIV_ID);
-  const civsWithCities = new Set(realCities.map((c) => c.civId));
-  const remaining = [...civsWithCities].filter((id) => playable.find((c) => c.id === id)?.alive);
-  if (remaining.length === 1) {
-    const winner = remaining[0]!;
+  const barbCities = countBarbarianCities(cities);
+
+  // Conquest: sole surviving playable civ (must still be alive — settlers count via checkAlive).
+  // Barbarian-held cities do not block conquest; they are noted in the message.
+  if (alive.length === 1) {
+    const winner = alive[0]!.id;
     const def = CIVS[winner]!;
+    let message = `${def.name} has conquered the world under ${def.leader}!`;
+    if (barbCities > 0) {
+      message += ` (${barbCities} barbarian enclave${barbCities === 1 ? '' : 's'} remain.)`;
+    }
     return {
       type: 'conquest',
       winnerCivId: winner,
-      message: `${def.name} has conquered the world under ${def.leader}!`,
+      message,
     };
   }
 
@@ -33,13 +93,10 @@ export function checkVictory(
     }
   }
 
-  const playerCities = realCities.filter((c) => c.civId === playerCivId);
-  const playerSettlers = units.filter(
-    (u) => u.civId === playerCivId && u.typeId === 'settler'
-  );
-  if (playerCities.length === 0 && playerSettlers.length === 0) {
-    const survivors = remaining.filter((id) => id !== playerCivId);
-    const winner = survivors[0] ?? 1;
+  // Player wiped out while multiple rivals remain → defeat
+  const playerStillIn = alive.some((c) => c.id === playerCivId);
+  if (!playerStillIn) {
+    const winner = alive[0]?.id ?? playable.find((c) => c.id !== playerCivId)?.id ?? 1;
     const def = CIVS[winner]!;
     return {
       type: 'conquest',
@@ -48,7 +105,21 @@ export function checkVictory(
     };
   }
 
-  void alive;
+  // Also detect mid-turn wipe before checkAlive marks the player dead
+  const playerCities = realCities.filter((c) => c.civId === playerCivId);
+  const playerSettlers = units.filter(
+    (u) => u.civId === playerCivId && u.typeId === 'settler'
+  );
+  if (playerCities.length === 0 && playerSettlers.length === 0) {
+    const winner = alive.find((c) => c.id !== playerCivId)?.id ?? 1;
+    const def = CIVS[winner]!;
+    return {
+      type: 'conquest',
+      winnerCivId: winner,
+      message: `Your civilization has fallen. ${def.name} prevails.`,
+    };
+  }
+
   return null;
 }
 

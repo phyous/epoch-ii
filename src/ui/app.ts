@@ -2,6 +2,7 @@ import type { Game } from '../game/game';
 import { Game as GameClass } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel } from '../game/types';
 import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, cityRoofColumn } from '../game/types';
+import { computeEmpireStats, countBarbarianCities } from '../game/victory';
 import {
   unlockedUnits,
   unlockedBuildings,
@@ -146,7 +147,7 @@ export class App {
     } catch {
       this.coachDismissed = false;
     }
-    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('keydown', (e) => this.onKeyDown(e), true);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
   }
 
@@ -384,7 +385,7 @@ export class App {
   mountPlayUI(): void {
     const g = this.game!;
     this.root.innerHTML = `
-      <div class="play-root game-shell" data-testid="play-screen">
+      <div id="game" class="play-root game-shell" data-testid="play-screen" tabindex="0">
         <header class="hud-top" data-testid="hud">
           <div class="hud-civ" data-testid="hud-civ"></div>
           <div class="hud-stats">
@@ -479,15 +480,19 @@ export class App {
     // Layout may settle after paint
     requestAnimationFrame(() => this.fitCanvas(canvas));
 
-    this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', () => {
+    this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', (ev) => {
       unlockAudio();
       g.endTurn();
       this.afterTurn();
+      (ev.currentTarget as HTMLElement).blur();
+      this.focusPlayShell();
     });
-    this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', () => {
+    this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', (ev) => {
       unlockAudio();
       g.endTurn();
       this.afterTurn();
+      (ev.currentTarget as HTMLElement).blur();
+      this.focusPlayShell();
     });
     this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
       sfxUiClick();
@@ -550,7 +555,29 @@ export class App {
       this.root.querySelector('[data-testid="coach-strip"]')?.removeAttribute('hidden');
     }
 
+    const shell = this.root.querySelector('#game') as HTMLElement | null;
+    shell?.addEventListener('pointerdown', (ev) => {
+      if (this.isTypingTarget(ev.target)) return;
+      this.focusPlayShell();
+    });
+
     this.updateHUD();
+    requestAnimationFrame(() => this.focusPlayShell());
+  }
+
+  isTypingTarget(t: EventTarget | null): boolean {
+    if (!(t instanceof HTMLElement)) return false;
+    const tag = t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (t.isContentEditable) return true;
+    return false;
+  }
+
+  focusPlayShell(): void {
+    const shell =
+      (this.root.querySelector('#game') as HTMLElement | null) ??
+      (this.root.querySelector('[data-testid="play-screen"]') as HTMLElement | null);
+    shell?.focus({ preventScroll: true });
   }
 
   fitCanvas(canvas: HTMLCanvasElement): void {
@@ -733,6 +760,7 @@ export class App {
   }
 
   onKeyDown(e: KeyboardEvent): void {
+    if (this.isTypingTarget(e.target)) return;
     const k = e.key.toLowerCase();
     this.keys.add(k);
     const g = this.game;
@@ -740,6 +768,7 @@ export class App {
 
     if (k === 'enter' && this.screen === 'playing') {
       e.preventDefault();
+      e.stopPropagation();
       const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
       if (overlayOpen) return;
       const movable = this.playerMovableUnits();
@@ -752,10 +781,12 @@ export class App {
         g.cameraY = next.y;
         sfxUnitSelect();
         this.updateHUD();
+        this.focusPlayShell();
         return;
       }
       g.endTurn();
       this.afterTurn();
+      this.focusPlayShell();
       return;
     }
     if (k === 'escape') {
@@ -2249,10 +2280,20 @@ export class App {
     this.screen = win ? 'victory' : 'defeat';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
-    const pid = g.config.playerCivId;
-    const cities = g.cities.filter((c) => c.civId === pid).length;
-    const techs = g.civs[pid]?.techs.length ?? 0;
-    const units = g.units.filter((u) => u.civId === pid).length;
+    // Stats for the winner on victory; player's final empire on defeat
+    const statsCivId = win ? v.winnerCivId : g.config.playerCivId;
+    const civ = g.civs[statsCivId];
+    g.updateCivScores();
+    const stats = civ
+      ? computeEmpireStats(civ, g.cities, g.units)
+      : { score: 0, cities: 0, techs: 0, units: 0, population: 0, wonders: 0 };
+    const barbCities = countBarbarianCities(g.cities);
+    const barbNote =
+      v.type === 'conquest' && barbCities > 0
+        ? `<p class="muted" data-testid="barb-enclaves">Barbarian tribes still hold ${barbCities} cit${
+            barbCities === 1 ? 'y' : 'ies'
+          } (not rival civilizations).</p>`
+        : '';
     const goTitle = () => {
       cancelAnimationFrame(this.raf);
       this.game = null;
@@ -2271,11 +2312,12 @@ export class App {
         <h1>${win ? 'Victory!' : 'Defeat'}</h1>
         <p data-testid="victory-message">${v.message}</p>
         <p class="muted">Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year}</p>
+        ${barbNote}
         <div class="end-stats" data-testid="end-stats">
-          <div>${this.sheetIcon('gold')} Score ${g.civs[pid]?.score ?? 0}</div>
-          <div>Cities ${cities}</div>
-          <div>${this.sheetIcon('tech')} Techs ${techs}</div>
-          <div>Units ${units}</div>
+          <div data-testid="end-stat-score">${this.sheetIcon('gold')} Score ${stats.score}</div>
+          <div data-testid="end-stat-cities">Cities ${stats.cities}</div>
+          <div data-testid="end-stat-techs">${this.sheetIcon('tech')} Techs ${stats.techs}</div>
+          <div data-testid="end-stat-units">Units ${stats.units}</div>
         </div>
         <div class="title-menu horizontal-menu">
           <button data-testid="btn-play-again" class="menu-btn">Play Again</button>

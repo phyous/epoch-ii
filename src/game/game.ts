@@ -68,7 +68,7 @@ import {
   tickCeasefires,
   adjustAttitude,
 } from './diplomacy';
-import { checkVictory, isPlayerDefeat } from './victory';
+import { checkVictory, isPlayerDefeat, computeCivScore } from './victory';
 import { runAI } from './ai';
 import { saveGame, loadGame } from './save';
 import { startRevolution, tickAnarchy, freeUnitSupport, getGovernment, commonwealthWarUnrest, hurryGoldPerShield } from './government';
@@ -248,14 +248,16 @@ export class Game {
   /** Shuffle-pick player + N AI from the playable roster (exclude barbs). */
   private pickActiveCivs(playerId: number, opponents: number): number[] {
     const ai = Math.min(maxOpponents(), Math.max(1, opponents));
-    const pool = PLAYABLE_CIVS.map((c) => c.id).filter((id) => id !== playerId);
+    // PLAYABLE_CIVS excludes BARBARIAN_CIV_ID (19) — opponents never use the barb slot.
+    const pool = PLAYABLE_CIVS.map((c) => c.id).filter((id) => id !== playerId && id !== BARBARIAN_CIV_ID);
     for (let i = pool.length - 1; i > 0; i--) {
       const j = this.rng.intRange(0, i);
       const tmp = pool[i]!;
       pool[i] = pool[j]!;
       pool[j] = tmp;
     }
-    return [playerId, ...pool.slice(0, ai)];
+    const active = [playerId, ...pool.slice(0, ai)].filter((id) => id !== BARBARIAN_CIV_ID);
+    return active;
   }
 
   private deactivateInactive(active: number[]): void {
@@ -1049,14 +1051,23 @@ export class Game {
     }
   }
 
+  /** Refresh CivState.score from live empire totals (pop / cities / wonders / techs). */
+  updateCivScores(): void {
+    for (const civ of this.civs) {
+      if (civ.isBarbarian || civ.id === BARBARIAN_CIV_ID) {
+        civ.score = 0;
+        continue;
+      }
+      if (!civ.alive) continue;
+      civ.score = computeCivScore(civ, this.cities);
+    }
+  }
+
   evaluateVictory(): void {
     if (this.victory) return;
-    const v = checkVictory(
-      this.civs.filter((c) => !c.isBarbarian),
-      this.cities.filter((c) => c.civId !== BARBARIAN_CIV_ID),
-      this.units,
-      this.config.playerCivId
-    );
+    this.checkAlive();
+    this.updateCivScores();
+    const v = checkVictory(this.civs, this.cities, this.units, this.config.playerCivId);
     if (v) {
       this.victory = v;
       const defeat = isPlayerDefeat(v, this.config.playerCivId);
@@ -1426,7 +1437,6 @@ export class Game {
         const name = done.replace(/_/g, ' ');
         this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
         if (done === 'future_tech') {
-          civ.score = (civ.score || 0) + FUTURE_TECH_SCORE;
           this.log(`+${FUTURE_TECH_SCORE} prestige score.`, 'tech');
         }
         sfxTech();
@@ -1480,23 +1490,9 @@ export class Game {
     this.turn++;
     this.year += this.year < 0 ? 20 : this.year < 1000 ? 10 : 5;
     this.refreshVision();
-    this.checkAlive();
     void countGlobalPollution;
-
-    const v = checkVictory(
-      this.civs.filter((c) => !c.isBarbarian),
-      this.cities.filter((c) => c.civId !== BARBARIAN_CIV_ID),
-      this.units,
-      this.config.playerCivId
-    );
-    if (v) {
-      this.victory = v;
-      const defeat = isPlayerDefeat(v, this.config.playerCivId);
-      this.screen = defeat ? 'defeat' : 'victory';
-      this.log(v.message, 'victory');
-      if (defeat) stingerDefeat();
-      else stingerVictory();
-    }
+    this.updateCivScores();
+    this.evaluateVictory();
 
     const next = this.units.find(
       (u) =>

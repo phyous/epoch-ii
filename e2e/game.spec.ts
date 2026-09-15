@@ -296,6 +296,199 @@ test.describe('Epoch II', () => {
     await page.screenshot({ path: path.join(SHOTS, 'victory.png'), fullPage: true });
   });
 
+  test('victory end screen shows live score and accurate empire stats', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const expected = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { civId: number; size: number; buildings: string[] }[];
+          units: { civId: number }[];
+          civs: { id: number; techs: string[]; score: number; alive: boolean }[];
+          updateCivScores: () => void;
+          victory: { type: string; winnerCivId: number; message: string } | null;
+          screen: string;
+        };
+        __epochApp: { showEndScreen: () => void };
+      };
+      const g = w.__epochGame;
+      const pid = g.config.playerCivId;
+      // Force a conquest victory without wiping the player's empire
+      for (const c of g.civs) {
+        if (c.id !== pid && !('isBarbarian' in c && (c as { isBarbarian?: boolean }).isBarbarian)) {
+          c.alive = false;
+        }
+      }
+      g.civs[pid]!.alive = true;
+      g.updateCivScores();
+      const cities = g.cities.filter((c) => c.civId === pid);
+      const units = g.units.filter((u) => u.civId === pid);
+      const techs = new Set(g.civs[pid]!.techs).size;
+      const score = g.civs[pid]!.score;
+      g.victory = {
+        type: 'conquest',
+        winnerCivId: pid,
+        message: 'Test conquest victory',
+      };
+      g.screen = 'victory';
+      w.__epochApp.showEndScreen();
+      return {
+        score,
+        cities: cities.length,
+        units: units.length,
+        techs,
+      };
+    });
+
+    await expect(page.getByTestId('victory-screen')).toBeVisible();
+    await expect(page.getByTestId('end-stat-score')).toContainText(String(expected.score));
+    await expect(page.getByTestId('end-stat-cities')).toContainText(String(expected.cities));
+    await expect(page.getByTestId('end-stat-units')).toContainText(String(expected.units));
+    await expect(page.getByTestId('end-stat-techs')).toContainText(String(expected.techs));
+    expect(expected.score).toBeGreaterThan(0);
+    expect(expected.cities).toBeGreaterThanOrEqual(1);
+  });
+
+  test('conquest ignores barb cities; settlers block false victory', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            x: number;
+            y: number;
+            name: string;
+            size: number;
+            buildings: string[];
+          }[];
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+          }[];
+          civs: { id: number; alive: boolean; isBarbarian?: boolean }[];
+          victory: unknown;
+          evaluateVictory: () => void;
+          checkAlive: () => void;
+          spawnCity: (civId: number, x: number, y: number, size?: number) => unknown;
+          nextUnitId: number;
+        };
+      };
+      const g = w.__epochGame;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c) => c.id !== pid && c.alive && !c.isBarbarian)!;
+
+      // Rival keeps a settler but no cities — must NOT trigger conquest
+      g.cities = g.cities.filter((c) => c.civId === pid);
+      // Ensure rival has a settler far away
+      const settler = g.units.find((u) => u.civId === rival.id && u.typeId === 'settler');
+      if (!settler) {
+        g.units.push({
+          id: g.nextUnitId++,
+          civId: rival.id,
+          typeId: 'settler',
+          x: 1,
+          y: 1,
+        } as (typeof g.units)[0]);
+      }
+      rival.alive = true;
+      g.victory = null;
+      g.checkAlive();
+      g.evaluateVictory();
+      const blockedBySettler = g.victory == null;
+
+      // Now eliminate rival (no cities, no settlers) but leave a barbarian city
+      g.units = g.units.filter((u) => u.civId !== rival.id);
+      rival.alive = false;
+      // Spawn / assign a barb city from a free tile
+      const free = { x: 8, y: 4 };
+      g.cities.push({
+        id: 9001,
+        civId: BARBARIAN_CIV_ID,
+        x: free.x,
+        y: free.y,
+        name: 'Washington',
+        size: 2,
+        buildings: [],
+      } as (typeof g.cities)[0]);
+      g.victory = null;
+      g.checkAlive();
+      g.evaluateVictory();
+      const v = g.victory as { type: string; winnerCivId: number; message: string } | null;
+      return {
+        blockedBySettler,
+        victoryType: v?.type ?? null,
+        winner: v?.winnerCivId ?? null,
+        message: v?.message ?? '',
+        playerId: pid,
+      };
+    });
+
+    expect(result.blockedBySettler).toBe(true);
+    expect(result.victoryType).toBe('conquest');
+    expect(result.winner).toBe(result.playerId);
+    expect(result.message).toMatch(/barbarian enclave/i);
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __epochApp: { showEndScreen: () => void } };
+      w.__epochApp.showEndScreen();
+    });
+    await expect(page.getByTestId('victory-screen')).toBeVisible();
+    await expect(page.getByTestId('barb-enclaves')).toBeVisible();
+  });
+
+  test('new game opponents never use barbarian civ id 19', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('btn-new').click();
+    await page.getByTestId('sel-size').selectOption('tiny');
+    await page.getByTestId('sel-opponents').selectOption('2');
+    await page.getByTestId('sel-barbarians').selectOption('restless');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const ids = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number; opponents: number };
+          civs: { id: number; alive: boolean; isBarbarian?: boolean }[];
+          units: { civId: number }[];
+          cities: { civId: number }[];
+        };
+      };
+      const g = w.__epochGame;
+      const alivePlayable = g.civs
+        .filter((c) => c.alive && !c.isBarbarian && c.id !== BARBARIAN_CIV_ID)
+        .map((c) => c.id);
+      const unitCivs = [...new Set(g.units.map((u) => u.civId))];
+      return {
+        alivePlayable,
+        unitCivs,
+        barbId: BARBARIAN_CIV_ID,
+        player: g.config.playerCivId,
+        opponents: g.config.opponents,
+      };
+    });
+
+    expect(ids.alivePlayable).not.toContain(ids.barbId);
+    expect(ids.alivePlayable.length).toBe(ids.opponents + 1);
+    for (const id of ids.unitCivs) {
+      if (id === ids.barbId) continue; // barb units may exist later; none at start typically
+      expect(id).toBeLessThan(ids.barbId);
+    }
+    expect(ids.player).not.toBe(ids.barbId);
+  });
+
   test('fresh tiny map: end turn advances', async ({ page }) => {
     await page.goto('/');
     await page.getByTestId('btn-new').click();
@@ -1722,6 +1915,68 @@ test.describe('Epoch II', () => {
       return w.__epochGame.turn;
     });
     expect(after).toBeGreaterThan(before);
+  });
+
+  test('PLAY-ENTER Enter ends turn after shell focus when no moves', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const shell = page.locator('#game');
+    await shell.focus();
+
+    // Fortify until no movable units (real UI path; avoid F waking already-fortified selection)
+    for (let i = 0; i < 40; i++) {
+      const left = await page.evaluate(() => {
+        const w = window as unknown as {
+          __epochApp: {
+            playerMovableUnits: () => { id: number }[];
+            updateHUD: () => void;
+          };
+          __epochGame: { selectedUnitId: number | null };
+        };
+        return w.__epochApp.playerMovableUnits().length;
+      });
+      if (left === 0) break;
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          __epochApp: {
+            playerMovableUnits: () => { id: number }[];
+            updateHUD: () => void;
+          };
+          __epochGame: { selectedUnitId: number | null };
+        };
+        const next = w.__epochApp.playerMovableUnits()[0];
+        if (next) {
+          w.__epochGame.selectedUnitId = next.id;
+          w.__epochApp.updateHUD();
+        }
+      });
+      await page.getByTestId('btn-fortify').click();
+      await shell.focus();
+    }
+
+    await expect(page.getByTestId('end-turn-toast')).toBeVisible();
+    await expect(page.getByTestId('end-turn-toast')).not.toHaveClass(/hidden/);
+
+    // Chrome steals focus (e.g. Wake/orders), then return to shell
+    const wake = page.getByTestId('btn-wake');
+    if (await wake.count()) await wake.focus();
+    else await page.getByTestId('btn-mute-sfx').focus();
+    await shell.focus();
+
+    const before = await page.evaluate(() => {
+      const w = window as unknown as { __epochGame: { turn: number } };
+      return w.__epochGame.turn;
+    });
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => {
+          const w = window as unknown as { __epochGame: { turn: number } };
+          return w.__epochGame.turn;
+        });
+      })
+      .toBeGreaterThan(before);
   });
 
   test('PLAY-003 war log uses plural declare + the', async ({ page }) => {
