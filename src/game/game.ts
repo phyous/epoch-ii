@@ -1159,13 +1159,22 @@ export class Game {
 
   /** Stinger + era bed swap when war/peace involves the player. */
   notifyDiplomacyAudio(kind: 'war' | 'peace'): void {
-    if (kind === 'war') stingerWarDeclared();
-    const atWar = this.playerInWar();
-    if (this.screen === 'playing' || this.screen === 'city' || this.screen === 'diplomacy') {
-      playEraBed(atWar);
-    } else {
-      syncEraMusic(atWar);
-    }
+    // Defer audio so UI teardown (diplo confirm) isn't racing AudioContext / media element swaps.
+    const atWar = kind === 'war' ? true : this.playerInWar();
+    const screen = this.screen;
+    queueMicrotask(() => {
+      try {
+        if (kind === 'war') stingerWarDeclared();
+        const warNow = this.playerInWar() || atWar;
+        if (screen === 'playing' || screen === 'city' || screen === 'diplomacy') {
+          playEraBed(warNow);
+        } else {
+          syncEraMusic(warNow);
+        }
+      } catch (err) {
+        console.error('notifyDiplomacyAudio', err);
+      }
+    });
   }
 
   /** Refresh CivState.score from live empire totals (pop / cities / wonders / techs). */

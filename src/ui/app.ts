@@ -2846,11 +2846,57 @@ export class App {
     this.bindModalClose(overlay);
   }
 
+  /** In-game war confirm — no window.confirm (DIPLO-WAR-CRASH). On accept: declare war, return to map. */
+  confirmDiploWar(tid: number, name: string): void {
+    const g = this.game!;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    if (!overlay) return;
+    const host = document.createElement('div');
+    host.className = 'diplo-confirm-host';
+    host.setAttribute('data-testid', 'diplo-war-confirm');
+    host.innerHTML = `
+      <div class="diplo-confirm-card" role="dialog" aria-labelledby="diplo-war-title">
+        <h3 id="diplo-war-title">Declare War</h3>
+        <p>Declare war on the ${name}?</p>
+        <div class="btn-row diplo-confirm-actions">
+          <button type="button" class="menu-btn secondary" data-testid="diplo-war-cancel">Cancel</button>
+          <button type="button" class="menu-btn danger" data-testid="diplo-war-yes">Declare War</button>
+        </div>
+      </div>`;
+    overlay.appendChild(host);
+    const cleanup = () => host.remove();
+    host.querySelector('[data-testid="diplo-war-cancel"]')!.addEventListener('click', () => {
+      sfxUiCancel();
+      cleanup();
+    });
+    host.querySelector('[data-testid="diplo-war-yes"]')!.addEventListener('click', () => {
+      cleanup();
+      try {
+        sfxUiConfirm();
+        g.playerDiplo(tid, 'war');
+      } catch (err) {
+        console.error('DIPLO-WAR-CRASH guard', err);
+      }
+      // Expected UX: enter war and return to map (do not rebuild diplo mid-handler).
+      this.hideOverlay();
+      g.screen = 'playing';
+      this.screen = 'playing';
+      requestAnimationFrame(() => {
+        try {
+          this.updateHUD();
+        } catch (err) {
+          console.error(err);
+        }
+      });
+    });
+  }
+
   showDiplo(): void {
     const g = this.game!;
     const civ = g.playerCiv;
     if (this.screen !== 'diplomacy') sfxUiOpenModal();
     this.screen = 'diplomacy';
+    g.screen = 'diplomacy';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     const rows = PLAYABLE_CIVS.filter((c) => {
@@ -2939,11 +2985,8 @@ export class App {
       btn.addEventListener('click', () => {
         const tid = Number((btn as HTMLElement).dataset.war);
         const name = CIVS[tid]?.name ?? 'them';
-        if (!confirm(`Declare war on the ${name}?`)) return;
-        sfxUiConfirm();
-        g.playerDiplo(tid, 'war');
-        this.showDiplo();
-        this.updateHUD();
+        // DIPLO-WAR-CRASH: avoid window.confirm (can discard Chromium tabs); in-game oak confirm.
+        this.confirmDiploWar(tid, name);
       });
     });
     overlay.querySelectorAll('[data-peace]').forEach((btn) => {

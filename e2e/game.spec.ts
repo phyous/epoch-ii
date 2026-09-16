@@ -11,6 +11,51 @@ test.beforeAll(() => {
 });
 
 test.describe('Epoch II', () => {
+  test('DIPLO-WAR-CRASH: War confirm returns to map without page crash', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('42');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { id: number; alive: boolean; met: number[]; atWar: number[] }[];
+        };
+        __epochApp: { showDiplo: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const other = g.civs.find((c) => c.id !== p && c.alive && c.id !== 19)!;
+      g.civs[p]!.atWar = [];
+      other.atWar = [];
+      if (!g.civs[p]!.met.includes(other.id)) g.civs[p]!.met.push(other.id);
+      if (!other.met.includes(p)) other.met.push(p);
+      w.__epochApp.showDiplo();
+    });
+    await expect(page.getByTestId('diplo-modal')).toBeVisible();
+    await page.locator('[data-war]').first().click();
+    await expect(page.getByTestId('diplo-war-confirm')).toBeVisible();
+    await page.getByTestId('diplo-war-yes').click();
+    await expect(page.getByTestId('diplo-war-confirm')).toHaveCount(0);
+    await expect(page.getByTestId('overlay')).toHaveClass(/hidden/);
+    await expect(page.getByTestId('play-screen')).toBeVisible();
+    const atWar = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: { config: { playerCivId: number }; civs: { atWar: number[] }[] };
+      };
+      return w.__epochGame.civs[w.__epochGame.config.playerCivId]!.atWar.length > 0;
+    });
+    expect(atWar).toBe(true);
+  });
+
 
   test('BUG-LOADING-UX: branded splash shows spinner/progress before ready', async ({ page }) => {
     // Hold asset responses so the boot splash is observable (hard refresh otherwise flashes past).
