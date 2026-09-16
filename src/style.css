@@ -381,6 +381,7 @@ html, body {
 }
 .title-modal-body {
   padding: 1rem 1.15rem 1.15rem;
+  color: var(--chrome-ink);
 }
 .options-grid {
   display: grid;
@@ -393,14 +394,15 @@ html, body {
   align-items: center;
   gap: 0.75rem;
   font-size: 0.88rem;
-  color: var(--chrome-parchment);
+  /* BUG-OPTIONS-LABEL-CONTRAST: ink on parchment body — not parchment-on-parchment */
+  color: var(--chrome-ink);
   font-weight: 600;
 }
 .options-row input[type="range"] {
   width: min(160px, 40vw);
   accent-color: var(--chrome-brass);
 }
-.credits-body p { margin: 0 0 0.65rem; }
+.credits-body p { margin: 0 0 0.65rem; color: var(--chrome-ink); }
 .credits-list {
   margin: 0 0 0.85rem;
   padding-left: 1.15rem;
