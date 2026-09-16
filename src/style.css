@@ -3404,3 +3404,42 @@ button.war,
 }
 
 .bld-item[title] { cursor: help; }
+
+
+/* DIPLO-WAR-CRASH — in-game war confirm (replaces window.confirm) */
+.diplo-confirm-host {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 18, 0.55);
+  pointer-events: auto;
+}
+.diplo-confirm-card {
+  min-width: min(320px, 90vw);
+  max-width: min(420px, 94vw);
+  padding: 1rem 1.15rem 1.1rem;
+  background: var(--chrome-parchment-body);
+  color: var(--chrome-ink);
+  border: 12px solid transparent;
+  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
+  box-shadow: 0 12px 36px #000c;
+}
+.diplo-confirm-card h3 {
+  margin: 0 0 0.45rem;
+  color: var(--chrome-oak-lo);
+}
+.diplo-confirm-card p {
+  margin: 0 0 0.85rem;
+  color: var(--chrome-ink);
+}
+.diplo-confirm-actions {
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.diplo-confirm-actions .danger,
+button.danger {
+  border-color: var(--chrome-war) !important;
+}
