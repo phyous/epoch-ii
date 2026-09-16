@@ -1993,11 +1993,16 @@ export class Game {
       this.log(declareWar(a, b), 'diplomacy');
       this.notifyDiplomacyAudio('war');
     } else if (action === 'peace') {
-      this.log(makePeace(a, b), 'diplomacy');
-      this.notifyDiplomacyAudio('peace');
+      const wasWar = areAtWar(a, b);
+      const msg = makePeace(a, b);
+      this.log(msg, 'diplomacy');
+      if (wasWar) this.notifyDiplomacyAudio('peace');
+    } else if (action === 'alliance') this.log(formAlliance(a, b), 'diplomacy');
+    else if (action === 'ceasefire') {
+      const wasWar = areAtWar(a, b);
+      this.log(makeCeasefire(a, b), 'diplomacy');
+      if (wasWar) this.notifyDiplomacyAudio('peace');
     }
-    else if (action === 'alliance') this.log(formAlliance(a, b), 'diplomacy');
-    else if (action === 'ceasefire') this.log(makeCeasefire(a, b), 'diplomacy');
     else if (action === 'gift') this.log(giftGold(a, b, amount), 'diplomacy');
   }
 

@@ -403,8 +403,19 @@ function manageDiplomacy(game: Game, civ: CivState, aggression: number): void {
     }
     const myPower = game.units.filter((u) => u.civId === civ.id).length;
     const theirPower = game.units.filter((u) => u.civId === other.id).length;
-    const action = aiDiploDecision(civ, other, myPower, theirPower, aggression);
-    if (action === 'war') game.log(declareWar(civ, other), 'diplomacy');
+    const otherIsHuman = other.id === game.config.playerCivId;
+    const action = aiDiploDecision(
+      civ,
+      other,
+      myPower,
+      theirPower,
+      aggression,
+      otherIsHuman
+    );
+    if (action === 'war') {
+      game.log(declareWar(civ, other), 'diplomacy');
+      if (otherIsHuman) game.notifyDiplomacyAudio('war');
+    }
     if (action === 'peace') game.log(makePeace(civ, other), 'diplomacy');
     if (action === 'ceasefire') game.log(makeCeasefire(civ, other), 'diplomacy');
     if (action === 'alliance') game.log(formAlliance(civ, other), 'diplomacy');
