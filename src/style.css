@@ -535,7 +535,8 @@ html, body {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  image-rendering: pixelated;
+  /* Painted leader busts — smooth, not pixel-art sprites (S-01 / PORTRAIT-RENDER) */
+  image-rendering: auto;
   display: none;
   z-index: 2;
 }
