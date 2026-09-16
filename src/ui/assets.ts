@@ -34,6 +34,8 @@ export interface AssetPack {
   ready: boolean;
 }
 
+export type AssetProgress = (label: string, ratio?: number) => void;
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -48,7 +50,11 @@ async function loadJSON<T>(src: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-export async function loadAssets(): Promise<AssetPack> {
+export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack> {
+  const report = (label: string, done: number, total: number) => {
+    onProgress?.(label, total > 0 ? done / total : undefined);
+  };
+
   const terrains: Terrain[] = [
     'ocean',
     'grassland',
@@ -60,13 +66,54 @@ export async function loadAssets(): Promise<AssetPack> {
     'swamp',
     'river',
   ];
+
+  const extras: { label: string; run: () => Promise<unknown> }[] = [
+    { label: 'River atlas…', run: () => loadImage('./assets/terrain_river_sheet.png') },
+    { label: 'River atlas…', run: () => loadJSON<RiverSheetMeta>('./assets/terrain_river_sheet.json') },
+    { label: 'Unit sheets…', run: () => loadImage('./assets/units.png') },
+    { label: 'Unit sheets…', run: () => loadJSON<AssetPack['unitMeta']>('./assets/units.json') },
+    { label: 'City plates…', run: () => loadImage('./assets/cities.png') },
+    { label: 'City plates…', run: () => loadJSON<AssetPack['cityMeta']>('./assets/cities.json') },
+    { label: 'Fog of war…', run: () => loadImage('./assets/fog.png') },
+    { label: 'Unexplored…', run: () => loadImage('./assets/unexplored.png') },
+    { label: 'Improvements…', run: () => loadImage('./assets/improvements.png') },
+    { label: 'Icons…', run: () => loadImage('./assets/icons.png') },
+    { label: 'Icons…', run: () => loadJSON<AssetPack['iconMeta']>('./assets/icons.json') },
+    { label: 'Chrome…', run: () => loadImage('./assets/ui_panel.png') },
+    { label: 'Chrome…', run: () => loadImage('./assets/ui_button.png') },
+    { label: 'Chrome…', run: () => loadImage('./assets/ui_button_hover.png') },
+    { label: 'Wonders…', run: () => loadImage('./assets/wonders.png') },
+    { label: 'Title banner…', run: () => loadImage('./assets/title_banner.png') },
+  ];
+
+  const total = terrains.length + extras.length;
+  let done = 0;
+
+  report('Loading terrain…', done, total);
   const terrainImgs = await Promise.all(
-    terrains.map((t) => loadImage(`./assets/terrain_${t}.png`))
+    terrains.map(async (t) => {
+      const img = await loadImage(`./assets/terrain_${t}.png`);
+      done += 1;
+      report(`Loading terrain (${t})…`, done, total);
+      return img;
+    })
   );
   const terrain: Record<string, HTMLImageElement> = {};
   terrains.forEach((t, i) => {
     terrain[t] = terrainImgs[i]!;
   });
+
+  const results: unknown[] = [];
+  // Keep parallel loads but surface progress as each settles
+  await Promise.all(
+    extras.map(async (item, i) => {
+      const value = await item.run();
+      results[i] = value;
+      done += 1;
+      report(item.label, done, total);
+      return value;
+    })
+  );
 
   const [
     riverSheet,
@@ -85,24 +132,26 @@ export async function loadAssets(): Promise<AssetPack> {
     uiButtonHover,
     wonders,
     titleBanner,
-  ] = await Promise.all([
-    loadImage('./assets/terrain_river_sheet.png'),
-    loadJSON<RiverSheetMeta>('./assets/terrain_river_sheet.json'),
-    loadImage('./assets/units.png'),
-    loadJSON<AssetPack['unitMeta']>('./assets/units.json'),
-    loadImage('./assets/cities.png'),
-    loadJSON<AssetPack['cityMeta']>('./assets/cities.json'),
-    loadImage('./assets/fog.png'),
-    loadImage('./assets/unexplored.png'),
-    loadImage('./assets/improvements.png'),
-    loadImage('./assets/icons.png'),
-    loadJSON<AssetPack['iconMeta']>('./assets/icons.json'),
-    loadImage('./assets/ui_panel.png'),
-    loadImage('./assets/ui_button.png'),
-    loadImage('./assets/ui_button_hover.png'),
-    loadImage('./assets/wonders.png'),
-    loadImage('./assets/title_banner.png'),
-  ]);
+  ] = results as [
+    HTMLImageElement,
+    RiverSheetMeta,
+    HTMLImageElement,
+    AssetPack['unitMeta'],
+    HTMLImageElement,
+    AssetPack['cityMeta'],
+    HTMLImageElement,
+    HTMLImageElement,
+    HTMLImageElement,
+    HTMLImageElement,
+    AssetPack['iconMeta'],
+    HTMLImageElement,
+    HTMLImageElement,
+    HTMLImageElement,
+    HTMLImageElement,
+    HTMLImageElement,
+  ];
+
+  report('Ready…', total, total);
 
   return {
     terrain: terrain as Record<Terrain, HTMLImageElement>,

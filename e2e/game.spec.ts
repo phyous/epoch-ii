@@ -11,6 +11,26 @@ test.beforeAll(() => {
 });
 
 test.describe('Epoch II', () => {
+  test('BUG-LOADING-UX: branded splash shows spinner/progress before ready', async ({ page }) => {
+    // Hold asset responses so the boot splash is observable (hard refresh otherwise flashes past).
+    await page.route('**/assets/**', async (route) => {
+      await new Promise((r) => setTimeout(r, 450));
+      await route.continue();
+    });
+    const nav = page.goto('/', { waitUntil: 'domcontentloaded' });
+    const loading = page.getByTestId('loading');
+    await expect(loading).toBeVisible({ timeout: 15_000 });
+    await expect(loading.getByTestId('loading-spinner')).toBeVisible();
+    await expect(loading.getByTestId('loading-progress')).toBeVisible();
+    await expect(loading.getByTestId('loading-status')).toBeVisible();
+    await expect(loading.locator('.loading-banner')).toBeVisible();
+    await expect(loading.locator('.loading-panel')).toBeVisible();
+    await page.screenshot({ path: path.join(SHOTS, 'loading-splash.png'), fullPage: true });
+    await nav;
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('loading')).toHaveCount(0);
+  });
+
   test('BUG-OPTIONS-LABEL-CONTRAST: options labels use ink on parchment', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });

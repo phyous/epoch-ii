@@ -70,14 +70,181 @@ html, body {
 }
 
 .loading {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   height: 100%;
-  font-size: 1.4rem;
-  color: var(--border);
+  min-height: 600px;
+  padding: 1rem;
+  overflow: hidden;
+  color: var(--chrome-ink);
 }
-.loading.error { color: var(--chrome-war); }
+
+.loading-vista {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.loading-splash {
+  position: absolute;
+  inset: -2%;
+  background:
+    url('/assets/title_splash.png') center 42% / cover no-repeat,
+    radial-gradient(ellipse at 50% 28%, #1a3860 0%, transparent 55%),
+    linear-gradient(180deg, #061020 0%, #0c1830 45%, #152848 100%);
+  opacity: 0.72;
+  filter: saturate(0.92) contrast(1.05);
+  animation: loading-splash-drift 28s ease-in-out infinite alternate;
+}
+.loading-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 42%, transparent 18%, rgba(20, 16, 12, 0.55) 72%, rgba(8, 12, 24, 0.88) 100%);
+}
+@keyframes loading-splash-drift {
+  from { transform: translate3d(-0.8%, 0, 0) scale(1.02); }
+  to { transform: translate3d(0.8%, -0.4%, 0) scale(1.05); }
+}
+
+.loading-panel {
+  position: relative;
+  z-index: 1;
+  max-width: min(420px, 94vw);
+  width: 100%;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+}
+.loading-panel-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1.25rem 1.4rem 1.45rem;
+}
+.loading-banner {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 96px;
+  object-fit: contain;
+  object-position: center;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.45));
+}
+
+/* Indeterminate brass progress track */
+.loading-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 2px;
+  background:
+    linear-gradient(180deg, var(--chrome-oak-lo) 0%, var(--chrome-oak) 55%, var(--chrome-oak-hi) 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(20, 16, 12, 0.65),
+    0 0 0 1px var(--chrome-ink),
+    0 0 0 2px var(--chrome-brass);
+  overflow: hidden;
+}
+.loading-bar {
+  position: absolute;
+  inset: 1px auto 1px 0;
+  width: 38%;
+  border-radius: 1px;
+  background: linear-gradient(
+    90deg,
+    var(--chrome-oak) 0%,
+    var(--chrome-brass) 35%,
+    var(--chrome-brass-hi) 50%,
+    var(--chrome-gold) 65%,
+    var(--chrome-brass) 100%
+  );
+  box-shadow: 0 0 8px rgba(218, 176, 42, 0.45);
+  animation: loading-bar-indeterminate 1.35s ease-in-out infinite;
+}
+.loading-track--determinate .loading-bar {
+  animation: none;
+  width: 0%;
+  transition: width 0.22s ease-out;
+}
+@keyframes loading-bar-indeterminate {
+  0% { left: -40%; width: 36%; }
+  50% { left: 30%; width: 42%; }
+  100% { left: 100%; width: 36%; }
+}
+
+.loading-spinner {
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--chrome-oak-hi) 55%, transparent);
+  border-top-color: var(--chrome-brass-hi);
+  border-right-color: var(--chrome-brass);
+  animation: loading-spin 0.85s linear infinite;
+}
+@keyframes loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+.loading-status {
+  margin: 0;
+  text-align: center;
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+  color: var(--chrome-ink);
+  min-height: 1.35em;
+}
+.loading-error-title {
+  margin: 0;
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--chrome-war);
+  text-align: center;
+}
+.loading-status--error {
+  color: color-mix(in srgb, var(--chrome-war) 75%, var(--chrome-ink));
+  font-size: 0.85rem;
+  word-break: break-word;
+}
+.loading-retry {
+  margin: 0.15rem 0 0;
+  text-align: center;
+  font-size: 0.88rem;
+  line-height: 1.35;
+  color: var(--chrome-oak-lo);
+  max-width: 32ch;
+}
+.loading-panel--error {
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.65),
+    0 0 0 1px color-mix(in srgb, var(--chrome-war) 55%, transparent);
+}
+.loading--error .loading-spinner { display: none; }
+.loading--error .loading-track { display: none; }
+
+/* Legacy alias kept for any leftover .loading.error markup */
+.loading.error,
+.loading.loading--error {
+  color: var(--chrome-war);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-splash,
+  .loading-bar,
+  .loading-spinner {
+    animation: none !important;
+  }
+  .loading-bar {
+    left: 0;
+    width: 55%;
+  }
+  .loading-spinner {
+    border-top-color: var(--chrome-brass-hi);
+    opacity: 0.85;
+  }
+}
 
 /* ——— Title / setup screens ——— */
 .screen {
