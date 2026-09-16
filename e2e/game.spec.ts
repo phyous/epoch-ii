@@ -11,6 +11,13 @@ test.beforeAll(() => {
 });
 
 test.describe('Epoch II', () => {
+  test('UX-TITLE-CHROME-BAR: no thin Epoch II titlebar; banner remains', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('title-banner')).toBeVisible();
+    await expect(page.locator('.title-frame > .civ2-titlebar')).toHaveCount(0);
+  });
+
   test('BUG-OPTIONS-LABEL-CONTRAST: options labels use ink on parchment', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
