@@ -3845,4 +3845,88 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  test('DIPLO-AI-AUTO-PEACE: war with human persists through AI turns', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { id: number; alive: boolean; isBarbarian: boolean; atWar: number[]; met: number[]; attitudes: Record<number, number> }[];
+          turn: number;
+          endTurn: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemy = g.civs.find((c) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!enemy) return { ok: false as const, reason: 'no enemy' };
+      // Ensure contact + war
+      if (!g.civs[p]!.met.includes(enemy.id)) g.civs[p]!.met.push(enemy.id);
+      if (!enemy.met.includes(p)) enemy.met.push(p);
+      g.civs[p]!.atWar = [enemy.id];
+      enemy.atWar = [p];
+      g.civs[p]!.attitudes[enemy.id] = -50;
+      enemy.attitudes[p] = -50;
+      // Force many AI diplo rolls (weak AI vs strong human would previously auto-peace)
+      for (let i = 0; i < 12; i++) g.endTurn();
+      const stillWar =
+        g.civs[p]!.atWar.includes(enemy.id) && enemy.atWar.includes(p);
+      return { ok: true as const, stillWar, turn: g.turn, enemyId: enemy.id };
+    });
+    expect(setup.ok, JSON.stringify(setup)).toBeTruthy();
+    if (setup.ok) expect(setup.stillWar).toBe(true);
+  });
+
+  test('DIPLO-PEACE-SPAM: Peace while already peaceful is no-op', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const before = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { id: number; alive: boolean; isBarbarian: boolean; atWar: number[]; met: number[]; attitudes: Record<number, number> }[];
+          playerDiplo: (id: number, action: string) => void;
+          logEntries: { text: string }[];
+        };
+      }).__epochGame;
+      const p = g.config.playerCivId;
+      const enemy = g.civs.find((c) => c.id !== p && c.alive && !c.isBarbarian)!;
+      if (!g.civs[p]!.met.includes(enemy.id)) g.civs[p]!.met.push(enemy.id);
+      if (!enemy.met.includes(p)) enemy.met.push(p);
+      // Ensure peace (not at war)
+      g.civs[p]!.atWar = g.civs[p]!.atWar.filter((id) => id !== enemy.id);
+      enemy.atWar = enemy.atWar.filter((id) => id !== p);
+      g.civs[p]!.attitudes[enemy.id] = -20;
+      enemy.attitudes[p] = -20;
+      const attBefore = g.civs[p]!.attitudes[enemy.id]!;
+      const logLen = g.logEntries.length;
+      g.playerDiplo(enemy.id, 'peace');
+      g.playerDiplo(enemy.id, 'peace');
+      return {
+        attBefore,
+        attAfter: g.civs[p]!.attitudes[enemy.id]!,
+        enemyAtt: enemy.attitudes[p]!,
+        logLen,
+        logLenAfter: g.logEntries.length,
+        lastLogs: g.logEntries.slice(-3).map((e) => e.text),
+        enemyId: enemy.id,
+      };
+    });
+    expect(before.attAfter).toBe(before.attBefore);
+    expect(before.enemyAtt).toBe(-20);
+    // Messages may log "already at peace" but must not say "make peace" as a new agreement farm
+    const makePeaceLogs = before.lastLogs.filter((t) => /make peace/i.test(t));
+    expect(makePeaceLogs.length).toBe(0);
+
+    await page.getByTestId('btn-diplo').click();
+    await expect(page.getByTestId('diplo-modal')).toBeVisible();
+    await expect(page.getByTestId(`diplo-peace-${before.enemyId}`)).toBeDisabled();
+    await expect(page.getByTestId(`diplo-cease-${before.enemyId}`)).toBeDisabled();
+  });
+
+
 });

@@ -3004,9 +3004,9 @@ export class App {
               ${hasEmbassy ? ' · Embassy' : ''}
             </div>
             <div class="btn-row">
-              ${atWar ? '' : `<button data-war="${c.id}">War</button>`}
-              <button data-peace="${c.id}">Peace</button>
-              <button data-cease="${c.id}">Cease-fire</button>
+              ${atWar ? '' : `<button data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
+              <button data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled title="Already at peace"'}>Peace</button>
+              <button data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled title="Not at war"'}>Cease-fire</button>
               ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}
               <label class="gift-wrap">Gift
                 <select data-gift-amt="${c.id}">

@@ -63,16 +63,24 @@ export function declareWar(a: CivState, b: CivState): string {
 }
 
 export function makePeace(a: CivState, b: CivState): string {
+  const ca = CIVS[a.id]!;
+  const cb = CIVS[b.id]!;
+  // DIPLO-PEACE-SPAM: already peaceful → no attitude farm / duplicate log
+  if (!areAtWar(a, b)) {
+    return `${ca.name} and ${cb.name} are already at peace.`;
+  }
   a.atWar = a.atWar.filter((id) => id !== b.id);
   b.atWar = b.atWar.filter((id) => id !== a.id);
   adjustAttitude(a, b.id, 15);
   adjustAttitude(b, a.id, 15);
-  const ca = CIVS[a.id]!;
-  const cb = CIVS[b.id]!;
   return `${ca.name} and ${cb.name} make peace.`;
 }
 
 export function makeCeasefire(a: CivState, b: CivState, turns = 8): string {
+  // Already not at war: do not stack attitude or replace an active cease-fire casually
+  if (!areAtWar(a, b)) {
+    return `${CIVS[a.id]!.name} and ${CIVS[b.id]!.name} are not at war.`;
+  }
   a.atWar = a.atWar.filter((id) => id !== b.id);
   b.atWar = b.atWar.filter((id) => id !== a.id);
   a.ceasefires = a.ceasefires.filter((c) => c.id !== b.id);
@@ -159,7 +167,9 @@ export function aiDiploDecision(
   other: CivState,
   aiPower: number,
   otherPower: number,
-  aggression: number
+  aggression: number,
+  /** When true, never unilaterally end war — human must accept peace/cease-fire. */
+  otherIsHuman = false
 ): DiploAction | null {
   if (!ai.met.includes(other.id) || other.isBarbarian || ai.isBarbarian) return null;
   const atWar = areAtWar(ai, other);
@@ -176,6 +186,8 @@ export function aiDiploDecision(
       return 'alliance';
     }
   } else {
+    // DIPLO-AI-AUTO-PEACE: war with the human persists until they accept peace/cease-fire
+    if (otherIsHuman) return null;
     if ((aiPower < otherPower * 0.7 || att > -10) && Math.random() < 0.22) {
       return Math.random() < 0.5 ? 'peace' : 'ceasefire';
     }
