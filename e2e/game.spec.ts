@@ -777,6 +777,59 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('hud-civ')).toContainText(/Americans/i);
   });
 
+  test('combat feedback panel shows ATK→DEF readout', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const panel = page.getByTestId('combat-feedback');
+    await expect(panel).toBeHidden();
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+            hp: number;
+            maxHp: number;
+            veteran: number;
+          }[];
+          cities: { civId: number; x: number; y: number }[];
+          config: { playerCivId: number };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          tryAttack: (u: unknown, x: number, y: number) => boolean;
+          lastCombatFeedback: { seq: number; attack: number; defense: number } | null;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemyCity = g.cities.find((c) => c.civId !== p)!;
+      const e = enemyCity.civId;
+      const ax = 8;
+      const ay = 7;
+      g.units = g.units.filter((u) => !(u.x === ax && u.y === ay) && !(u.x === ax + 1 && u.y === ay));
+      const tankSpawn = g.spawnUnit(p, 'tank', ax, ay);
+      const foeSpawn = g.spawnUnit(e, 'warrior', ax + 1, ay);
+      const tank = g.units.find((u) => u.id === tankSpawn.id)!;
+      const foe = g.units.find((u) => u.id === foeSpawn.id)!;
+      tank.movesLeft = 3;
+      tank.hp = 10;
+      foe.hp = 10;
+      g.tryAttack(tank, foe.x, foe.y);
+      w.__epochApp.updateHUD();
+    });
+
+    await expect(panel).toBeVisible();
+    await expect(page.getByTestId('combat-feedback-match')).toHaveText(/→/);
+    await expect(page.getByTestId('combat-feedback-powers')).toHaveText(/ATK\s+[\d.]+\s*→\s*DEF\s+[\d.]+/);
+    await expect(page.getByTestId('combat-feedback-outcome')).not.toBeEmpty();
+  });
+
   test('veteran and HP combat', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });

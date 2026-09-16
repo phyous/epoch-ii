@@ -191,6 +191,8 @@ export class App {
   pediaSelectedId: string | null = null;
   spyMenuOpen = false;
   toastTimer: number | null = null;
+  combatFeedbackTimer: number | null = null;
+  shownCombatFeedbackSeq = 0;
 
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
@@ -594,6 +596,8 @@ export class App {
   }
 
   attachGame(game: Game): void {
+    this.shownCombatFeedbackSeq = 0;
+    if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.game = game;
     (window as unknown as { __epochGame: Game; __epochApp: App }).__epochGame = game;
     (window as unknown as { __epochApp: App }).__epochApp = this;
@@ -674,6 +678,15 @@ export class App {
           <span class="status-ticker" data-testid="log-panel"></span>
         </footer>
         <div class="ui-toast hidden" data-testid="ui-toast" role="status"></div>
+        <div class="combat-feedback hidden" data-testid="combat-feedback" role="status" aria-live="polite">
+          <div class="combat-feedback-inner">
+            <div class="combat-feedback-title">Combat</div>
+            <div class="combat-feedback-match" data-testid="combat-feedback-match"></div>
+            <div class="combat-feedback-powers" data-testid="combat-feedback-powers"></div>
+            <div class="combat-feedback-outcome" data-testid="combat-feedback-outcome"></div>
+            <div class="combat-feedback-dmg muted" data-testid="combat-feedback-dmg"></div>
+          </div>
+        </div>
         <div class="overlay hidden" data-testid="overlay"></div>
         <div class="end-turn-toast hidden" data-testid="end-turn-toast" role="status">
           <div class="end-turn-toast-inner">
@@ -1626,6 +1639,7 @@ export class App {
       this.showTech();
     });
     this.syncEndTurnToast();
+    this.syncCombatFeedback();
   }
 
   restoreAudioPrefs(): void {
@@ -1690,6 +1704,50 @@ export class App {
       toast.classList.add('hidden');
       this.toastTimer = null;
     }, 1800);
+  }
+
+  /** Brief Oak & Brass ATK→DEF combat panel when lastCombatFeedback is new. */
+  syncCombatFeedback(): void {
+    const panel = this.root.querySelector('[data-testid="combat-feedback"]') as HTMLElement | null;
+    if (!panel) return;
+    const g = this.game;
+    const fb = g?.lastCombatFeedback ?? null;
+    if (!fb || fb.seq === this.shownCombatFeedbackSeq) return;
+    this.shownCombatFeedbackSeq = fb.seq;
+
+    const match = panel.querySelector('[data-testid="combat-feedback-match"]');
+    const powers = panel.querySelector('[data-testid="combat-feedback-powers"]');
+    const outcome = panel.querySelector('[data-testid="combat-feedback-outcome"]');
+    const dmg = panel.querySelector('[data-testid="combat-feedback-dmg"]');
+    if (match) match.textContent = `${fb.attackerName} → ${fb.defenderName}`;
+    if (powers) powers.textContent = `ATK ${fb.attack} → DEF ${fb.defense}`;
+    if (outcome) {
+      outcome.textContent = fb.log;
+      outcome.classList.toggle('win', fb.attackerWins);
+      outcome.classList.toggle('lose', !fb.attackerWins);
+    }
+    if (dmg) {
+      const bits: string[] = [];
+      if (fb.damageToDefender > 0) bits.push(`Def −${fb.damageToDefender} HP`);
+      if (fb.damageToAttacker > 0) bits.push(`Atk −${fb.damageToAttacker} HP`);
+      if (fb.defenderDied) bits.push('Defender fallen');
+      if (fb.attackerDied) bits.push('Attacker fallen');
+      dmg.textContent = bits.join(' · ');
+    }
+
+    panel.classList.remove('hidden', 'combat-feedback-out');
+    void panel.offsetWidth;
+    panel.classList.add('combat-feedback-in');
+    if (this.combatFeedbackTimer !== null) window.clearTimeout(this.combatFeedbackTimer);
+    this.combatFeedbackTimer = window.setTimeout(() => {
+      panel.classList.remove('combat-feedback-in');
+      panel.classList.add('combat-feedback-out');
+      window.setTimeout(() => {
+        panel.classList.add('hidden');
+        panel.classList.remove('combat-feedback-out');
+      }, 280);
+      this.combatFeedbackTimer = null;
+    }, 2400);
   }
 
   /** Classic gold titlebar with ✕ close control */

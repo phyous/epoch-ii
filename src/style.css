@@ -680,7 +680,8 @@ html, body {
 .game-shell > .status-bar { grid-row: 4; grid-column: 1; }
 .game-shell > .overlay,
 .game-shell > .end-turn-toast,
-.game-shell > .ui-toast {
+.game-shell > .ui-toast,
+.game-shell > .combat-feedback {
   grid-row: 1 / -1;
   grid-column: 1;
 }
@@ -2762,6 +2763,88 @@ button.war,
     var(--bevel-section),
     0 5px 18px #000b;
 }
+
+/* ——— COMBAT-FEEDBACK (P0) — brief Oak & Brass ATK→DEF panel ——— */
+.combat-feedback {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  z-index: 35;
+  pointer-events: none;
+  max-width: min(360px, 92vw);
+}
+.combat-feedback.hidden { display: none !important; }
+.combat-feedback-inner {
+  min-width: 220px;
+  padding: 0;
+  background: var(--chrome-parchment-body);
+  color: var(--chrome-parchment);
+  box-shadow:
+    var(--bevel-outer),
+    0 8px 24px #000c;
+  border-radius: 1px;
+  overflow: hidden;
+  text-align: center;
+}
+.combat-feedback-title {
+  padding: 0.28rem 0.75rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chrome-parchment);
+  text-shadow: 1px 1px 0 var(--chrome-ink);
+  background: var(--titlebar);
+  border-bottom: 1px solid var(--chrome-ink);
+  box-shadow: inset 0 1px 0 rgba(220, 188, 96, 0.35);
+}
+.combat-feedback-match {
+  margin: 0.5rem 0.75rem 0.2rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--chrome-brass-hi);
+  text-shadow: 1px 1px 0 var(--chrome-ink);
+}
+.combat-feedback-powers {
+  margin: 0.15rem 0.75rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--chrome-parchment);
+  padding: 0.35rem 0.5rem;
+  background: color-mix(in srgb, var(--chrome-parchment) 10%, var(--chrome-steel));
+  box-shadow: var(--bevel-section);
+}
+.combat-feedback-outcome {
+  margin: 0.45rem 0.75rem 0.25rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--chrome-parchment);
+}
+.combat-feedback-outcome.win { color: var(--chrome-brass-hi); }
+.combat-feedback-outcome.lose { color: color-mix(in srgb, var(--chrome-war) 75%, var(--chrome-parchment)); }
+.combat-feedback-dmg {
+  margin: 0 0.75rem 0.55rem;
+  font-size: 0.72rem;
+  color: var(--chrome-oak-hi);
+}
+@keyframes combat-feedback-in {
+  from { opacity: 0; transform: translate(-50%, -46%) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes combat-feedback-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.combat-feedback.combat-feedback-in {
+  animation: combat-feedback-in 0.18s ease-out both;
+}
+.combat-feedback.combat-feedback-out {
+  animation: combat-feedback-out 0.28s ease-in both;
+}
+
 
 .end-turn-toast-inner {
   background: linear-gradient(180deg, #225824 0%, var(--chrome-go) 45%, #16381A 100%);
