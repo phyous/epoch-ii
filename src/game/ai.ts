@@ -3,7 +3,7 @@ import { UNIT_TYPES, BARBARIAN_CIV_ID } from './types';
 import type { Game } from './game';
 import { findPath } from './pathfinding';
 import { isLand, isCoastal, isOcean } from './map';
-import { unlockedUnits, unlockedBuildings, availableTechs } from './tech';
+import { unlockedUnits, unlockedBuildings, availableTechs, ensureResearching } from './tech';
 import {
   areAtWar,
   declareWar,
@@ -79,6 +79,9 @@ function manageResearch(game: Game, civ: CivState): void {
     }
     setScienceRate(civ, 6);
   }
+
+  // Belt-and-suspenders: if still unset after prefer-list, silent-pick for AI
+  ensureResearching(civ, { autoPick: true });
 
   // Clamp lux under unrest: divert trade to luxuries when cities are restless
   if (restless > 0) {

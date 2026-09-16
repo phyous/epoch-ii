@@ -3474,3 +3474,86 @@ button.war,
 button.danger {
   border-color: var(--chrome-war) !important;
 }
+
+/* —— Science Advisor picker (SP-03 / SP-06) —— */
+.science-picker-modal {
+  min-width: min(420px, 92vw);
+  max-width: min(520px, 94vw);
+}
+.science-picker-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  max-height: min(70vh, 560px);
+}
+.science-picker-lead {
+  margin: 0;
+  color: var(--chrome-ink, #14100C);
+  font-weight: 600;
+}
+.science-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  overflow-y: auto;
+  max-height: min(42vh, 360px);
+  padding: 0.15rem;
+}
+.science-pick-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  text-align: left;
+  width: 100%;
+  padding: 0.45rem 0.55rem;
+  background: color-mix(in srgb, var(--chrome-parchment-body) 88%, var(--chrome-oak-lo));
+  border: 1px solid var(--chrome-oak);
+  box-shadow: var(--bevel-section, inset 0 1px 0 rgba(255, 255, 255, 0.18));
+  color: var(--chrome-ink, #14100C);
+  cursor: pointer;
+}
+.science-pick-row:hover {
+  border-color: var(--chrome-brass);
+}
+.science-pick-row.selected {
+  /* Selected = blue --accent; gold only after Begin Research (HUD/tree) */
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 85%, transparent),
+    0 0 10px color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--chrome-parchment-body));
+}
+.science-pick-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: baseline;
+  width: 100%;
+  justify-content: space-between;
+}
+.science-pick-name {
+  font-weight: 700;
+}
+.science-pick-meta {
+  font-size: 0.78rem;
+  color: var(--chrome-oak-lo);
+}
+.science-pick-blurb {
+  font-size: 0.72rem;
+  color: color-mix(in srgb, var(--chrome-ink, #14100C) 72%, var(--chrome-oak-hi));
+}
+.science-picker-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.science-picker-actions [data-testid="science-begin"] {
+  margin-left: auto;
+}
+.hud-science-warn {
+  color: var(--chrome-brass-hi);
+  font-weight: 700;
+
+}

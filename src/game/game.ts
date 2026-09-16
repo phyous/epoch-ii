@@ -35,7 +35,7 @@ import {
 } from './map';
 import { findPath } from './pathfinding';
 import { resolveCombat, resolveBombard, type CombatResult, type CombatFeedbackData } from './combat';
-import { advanceResearch, unlockedUnits, unlockedBuildings } from './tech';
+import { advanceResearch, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings } from './tech';
 import {
   techOpenOcean,
   techExtraMoves,
@@ -130,6 +130,8 @@ export class Game {
     seq: number;
   }) | null = null;
   combatFeedbackSeq = 0;
+  /** Set when the player completes a tech this end-turn; UI opens Science picker. Not persisted. */
+  playerJustDiscovered: string | null = null;
   /** Pending trade route: caravan waiting for destination */
   pendingTradeUnitId: number | null = null;
   saveVersion = 2;
@@ -199,7 +201,8 @@ export class Game {
     civP.gold = 200;
     civE.gold = 100;
     civP.scienceRate = 7;
-    civP.researching = null;
+    // SP-07: scenario may pre-set research so Tiny Duel combat e2e is not gated by picker
+    civP.researching = availableTechs(civP)[0]?.id ?? null;
     civP.government = 'commonwealth';
 
     const px = 6, py = 7;
@@ -235,7 +238,7 @@ export class Game {
       scienceRate: 5,
       luxRate: 0,
       techs: [],
-      researching: 'alphabet',
+      researching: null,
       researchProgress: 0,
       met: [i],
       atWar: [],
@@ -1596,6 +1599,14 @@ export class Game {
           this.log(`+${FUTURE_TECH_SCORE} prestige score.`, 'tech');
         }
         sfxTech();
+        if (civ.id === this.config.playerCivId) {
+          // SP-07: Tiny Duel keeps a research target so combat e2e is never blocked by picker
+          if (this.config.scenario === 'tiny') {
+            ensureResearching(civ, { autoPick: true });
+          } else {
+            this.playerJustDiscovered = done;
+          }
+        }
       }
       for (const m of tickPollutionForCiv(this.cities, civ, this.map, this.rng)) {
         this.log(m, 'pollution');

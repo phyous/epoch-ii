@@ -11,6 +11,7 @@ import {
   unlockSummary,
   estimateResearchTurns,
   ensureResearching,
+  availableTechs,
   getTech,
   leadsTo,
   effectBlurb,
@@ -160,7 +161,7 @@ export class App {
   assets: AssetPack;
   game: Game | null = null;
   renderer: MapRenderer | null = null;
-  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' =
+  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' =
     'title';
   keys = new Set<string>();
   /** Tech tree scrollport offsets (R-01); applied as scrollLeft/scrollTop. */
@@ -199,6 +200,12 @@ export class App {
   toastTimer: number | null = null;
   combatFeedbackTimer: number | null = null;
   shownCombatFeedbackSeq = 0;
+  /** Blocking Science picker gate while researching is null and techs are available. */
+  sciencePickerGate = false;
+  sciencePickerSelected: string | null = null;
+  sciencePickerDiscovered: string | null = null;
+  /** Open picker after city modal closes (first city founded). */
+  pendingSciencePickerAfterCity = false;
 
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
@@ -747,6 +754,10 @@ export class App {
         this.afterOrdersUi(ev);
         return;
       }
+      if (this.maybeShowSciencePicker()) {
+        (ev.currentTarget as HTMLElement).blur();
+        return;
+      }
       g.endTurn();
       this.afterTurn();
       (ev.currentTarget as HTMLElement).blur();
@@ -754,6 +765,10 @@ export class App {
     });
     this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', (ev) => {
       unlockAudio();
+      if (this.maybeShowSciencePicker()) {
+        (ev.currentTarget as HTMLElement).blur();
+        return;
+      }
       g.endTurn();
       this.afterTurn();
       (ev.currentTarget as HTMLElement).blur();
@@ -761,6 +776,7 @@ export class App {
     });
     this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
       sfxUiClick();
+      if (this.maybeShowSciencePicker()) return;
       this.showTech();
     });
     this.root.querySelector('[data-testid="btn-diplo"]')!.addEventListener('click', () => {
@@ -1195,6 +1211,7 @@ export class App {
         this.focusPlayShell();
         return;
       }
+      if (this.maybeShowSciencePicker()) return;
       g.endTurn();
       this.afterTurn();
       this.focusPlayShell();
@@ -1205,6 +1222,14 @@ export class App {
         cancelAnimationFrame(this.raf);
         this.game = null;
         this.showTitle();
+        return;
+      }
+      // SP-03: Esc blocked while Science picker gate is active
+      if (this.sciencePickerGate && this.needsSciencePicker()) {
+        this.showToast('You must choose an advance.');
+        if (this.screen !== 'science-picker') {
+          this.showSciencePicker(this.sciencePickerDiscovered);
+        }
         return;
       }
       sfxUiCancel();
@@ -1233,8 +1258,11 @@ export class App {
 
     const u = g.selectedUnit();
     if (k === 'b' && u) {
-      g.foundCity(u);
+      const beforeCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
+      const ok = g.foundCity(u);
+      if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
       if (g.screen === 'city') this.showCity();
+      else if (ok) this.afterFoundCityUi();
       this.updateHUD();
       if (this.screen === 'playing') this.focusPlayShell();
     }
@@ -1282,8 +1310,15 @@ export class App {
     const g = this.game!;
     if (g.screen === 'victory' || g.screen === 'defeat') {
       this.showEndScreen();
+      this.updateHUD();
+      return;
     }
     this.updateHUD();
+    const discovered = g.playerJustDiscovered;
+    g.playerJustDiscovered = null;
+    if (discovered || this.needsSciencePicker()) {
+      this.maybeShowSciencePicker(discovered);
+    }
   }
 
   loop = (): void => {
@@ -1356,7 +1391,7 @@ export class App {
     const g = this.game;
     if (!g) return;
     const civ = g.playerCiv;
-    ensureResearching(civ);
+    ensureResearching(civ); // clear invalid only — never silent-pick for human
     const def = CIVS[g.config.playerCivId]!;
     const civEl = this.root.querySelector('[data-testid="hud-civ"]');
     if (civEl) {
@@ -1375,10 +1410,12 @@ export class App {
       }
       const tech = civ.researching
         ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
-        : '—';
+        : 'No research';
       const sciEl = this.root.querySelector('[data-testid="hud-science"]');
       if (sciEl) {
-        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span> ${tech} (${civ.researchProgress})`;
+        const warn = !civ.researching ? ' hud-science-warn' : '';
+        const prog = civ.researching ? ` (${civ.researchProgress})` : '';
+        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span> <span class="hud-science-label${warn}">${tech}</span>${prog}`;
       }
     }
     const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
@@ -1454,9 +1491,12 @@ export class App {
           <p class="muted">Gov: ${gov.name}</p>`;
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', (ev) => {
           this.afterOrdersUi(ev);
-          g.foundCity(u);
+          const beforeCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
+          const ok = g.foundCity(u);
+          if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
           if (g.screen === 'city') this.showCity();
           else {
+            if (ok) this.afterFoundCityUi();
             this.updateHUD();
             this.focusPlayShell();
           }
@@ -1642,6 +1682,7 @@ export class App {
     }
     this.root.querySelector('[data-testid="empire-rates"]')?.addEventListener('click', () => {
       sfxUiClick();
+      if (this.maybeShowSciencePicker()) return;
       this.showTech();
     });
     this.syncEndTurnToast();
@@ -2402,14 +2443,19 @@ export class App {
         this.updateHUD();
       });
     });
-    this.bindModalClose(overlay);
+    this.bindModalClose(overlay, () => {
+      this.hideOverlay();
+      if (this.game) this.game.screen = 'playing';
+      this.screen = 'playing';
+      this.afterFoundCityUi();
+    });
   }
 
   showTech(): void {
     const g = this.game!;
     const civ = g.playerCiv;
     normalizedRates(civ);
-    ensureResearching(civ);
+    ensureResearching(civ); // clear invalid only
     if (this.screen !== 'tech') sfxUiOpenModal();
     this.screen = 'tech';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -2804,6 +2850,15 @@ export class App {
       sfxUiConfirm();
       civ.researching = this.techSelectedId;
       civ.researchProgress = 0;
+      // SP-05: tree "Research this" satisfies the picker gate
+      if (this.sciencePickerGate) {
+        this.dismissSciencePickerGate();
+        this.hideOverlay();
+        g.screen = 'playing';
+        this.screen = 'playing';
+        this.updateHUD();
+        return;
+      }
       this.showTech();
       this.updateHUD();
     });
@@ -3203,6 +3258,7 @@ export class App {
 
   showAdvisors(): void {
     const g = this.game!;
+    if (this.maybeShowSciencePicker()) return;
     if (this.screen !== 'advisors') sfxUiOpenModal();
     this.screen = 'advisors';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -3254,6 +3310,7 @@ export class App {
         const panel = btn.getAttribute('data-panel');
         const cityRaw = btn.getAttribute('data-city-id');
         if (panel === 'tech') {
+          if (this.maybeShowSciencePicker()) return;
           this.showTech();
           return;
         }
@@ -3274,6 +3331,162 @@ export class App {
           this.showCity();
         }
       });
+    });
+  }
+
+  playerEmpireBeakers(): number {
+    const g = this.game;
+    if (!g) return 0;
+    const civ = g.playerCiv;
+    const capital = g.cities.find((c) => c.civId === civ.id && c.buildings.includes('palace'));
+    let beakers = 0;
+    for (const c of g.cities.filter((x) => x.civId === civ.id)) {
+      const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+      beakers += calcCityYield(c, g.map, civ, dist, g.cities).science;
+    }
+    return beakers;
+  }
+
+  needsSciencePicker(): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const civ = g.playerCiv;
+    ensureResearching(civ);
+    return civ.researching === null && availableTechs(civ).length > 0;
+  }
+
+  /** Open blocking Science picker when researching is null. Returns true if opened. */
+  maybeShowSciencePicker(discovered?: string | null): boolean {
+    if (!this.needsSciencePicker()) return false;
+    this.showSciencePicker(discovered ?? this.sciencePickerDiscovered);
+    return true;
+  }
+
+  afterFoundCityUi(): void {
+    if (!this.pendingSciencePickerAfterCity) return;
+    this.pendingSciencePickerAfterCity = false;
+    this.maybeShowSciencePicker();
+  }
+
+  dismissSciencePickerGate(): void {
+    this.sciencePickerGate = false;
+    this.sciencePickerSelected = null;
+    this.sciencePickerDiscovered = null;
+  }
+
+  beginResearchFromPicker(techId: string): void {
+    const g = this.game;
+    if (!g) return;
+    const civ = g.playerCiv;
+    const avail = availableTechs(civ);
+    if (!avail.some((t) => t.id === techId)) return;
+    sfxUiConfirm();
+    civ.researching = techId;
+    civ.researchProgress = 0;
+    this.dismissSciencePickerGate();
+    this.hideOverlay();
+    g.screen = 'playing';
+    this.screen = 'playing';
+    this.updateHUD();
+  }
+
+  showSciencePicker(discovered: string | null = null): void {
+    const g = this.game!;
+    const civ = g.playerCiv;
+    ensureResearching(civ);
+    const avail = availableTechs(civ);
+    if (!avail.length) {
+      this.dismissSciencePickerGate();
+      return;
+    }
+    this.sciencePickerGate = true;
+    if (discovered) this.sciencePickerDiscovered = discovered;
+    if (this.screen !== 'science-picker') sfxUiOpenModal();
+    this.screen = 'science-picker';
+    g.screen = 'playing';
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+
+    const beakers = this.playerEmpireBeakers();
+    if (
+      this.sciencePickerSelected &&
+      !avail.some((t) => t.id === this.sciencePickerSelected)
+    ) {
+      this.sciencePickerSelected = null;
+    }
+
+    const discName = this.sciencePickerDiscovered
+      ? TECHS.find((t) => t.id === this.sciencePickerDiscovered)?.name ??
+        this.sciencePickerDiscovered.replace(/_/g, ' ')
+      : null;
+    const lead = discName
+      ? `We have discovered ${discName}. What next?`
+      : 'Sire, what shall we research?';
+
+    const rows = avail
+      .map((tech) => {
+        const turns =
+          beakers > 0 ? estimateResearchTurns(civ, tech, beakers) : Infinity;
+        const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `~${turns} turns`;
+        const blurb = effectBlurb(tech);
+        const short =
+          blurb.length > 60 ? `${blurb.slice(0, 57).trimEnd()}…` : blurb;
+        const selected = tech.id === this.sciencePickerSelected ? ' selected' : '';
+        return `<button type="button" class="science-pick-row${selected}" data-testid="science-pick-${tech.id}" data-tech="${tech.id}">
+          <span class="science-pick-main">
+            <span class="science-pick-name">${escAttr(tech.name)}</span>
+            <span class="science-pick-meta">${tech.cost} · ${turnsLabel}</span>
+          </span>
+          <span class="science-pick-blurb">${escAttr(short)}</span>
+        </button>`;
+      })
+      .join('');
+
+    const canBegin = !!this.sciencePickerSelected;
+    overlay.innerHTML = `
+      <div class="modal science-picker-modal" data-testid="science-picker" role="dialog" aria-modal="true" aria-labelledby="science-picker-title">
+        <div class="civ2-titlebar">
+          <span class="title-text" id="science-picker-title">Science Advisor</span>
+          <button type="button" class="modal-x" data-testid="science-picker-x" aria-label="Close" title="Choose an advance">✕</button>
+        </div>
+        <div class="modal-body science-picker-body">
+          <p class="science-picker-lead" data-testid="science-picker-lead">${escAttr(lead)}</p>
+          <div class="science-pick-list" data-testid="science-pick-list">${rows}</div>
+          <div class="btn-row science-picker-actions">
+            <button type="button" class="advisor-deep-link" data-testid="science-open-tree">Open full tree…</button>
+            <button type="button" class="menu-btn-primary" data-testid="science-begin"${canBegin ? '' : ' disabled'}>Begin Research</button>
+          </div>
+        </div>
+      </div>`;
+
+    const blockDismiss = () => {
+      this.showToast('You must choose an advance.');
+    };
+    overlay.querySelector('[data-testid="science-picker-x"]')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      blockDismiss();
+    });
+    overlay.querySelectorAll('.science-pick-row').forEach((el) => {
+      el.addEventListener('click', () => {
+        sfxUiClick();
+        this.sciencePickerSelected = (el as HTMLElement).dataset.tech ?? null;
+        this.showSciencePicker(this.sciencePickerDiscovered);
+      });
+      el.addEventListener('dblclick', (ev) => {
+        ev.preventDefault();
+        const id = (el as HTMLElement).dataset.tech;
+        if (id) this.beginResearchFromPicker(id);
+      });
+    });
+    overlay.querySelector('[data-testid="science-begin"]')?.addEventListener('click', () => {
+      if (!this.sciencePickerSelected) return;
+      this.beginResearchFromPicker(this.sciencePickerSelected);
+    });
+    overlay.querySelector('[data-testid="science-open-tree"]')?.addEventListener('click', () => {
+      sfxUiClick();
+      // Keep gate active — Research this in tree confirms the pick
+      this.showTech();
     });
   }
 
