@@ -1834,19 +1834,20 @@ export class Game {
     return b?.cost ?? 40;
   }
 
-  completeProduction(city: City, opts?: { queueNext?: boolean }): void {
-    const queueNext = opts?.queueNext !== false;
+  /**
+   * Finish current city production (unit/building/wonder).
+   * CITY-PROD-AUTOQUEUE: always leaves production Idle — player chooses next;
+   * AI re-picks in manageCities each turn. Leftover shields are preserved
+   * (caller subtracts cost first on natural completes; rush zeros shields).
+   */
+  completeProduction(city: City, _opts?: { queueNext?: boolean }): void {
     const id = city.production!;
     const ut = UNIT_TYPES.find((x) => x.id === id);
     if (ut) {
       // Sea units only in coastal cities
       if (ut.domain === 'sea' && !isCoastal(this.map, city.x, city.y)) {
         this.log(`${city.name} cannot launch ships (not coastal).`, 'city');
-        if (queueNext) city.production = 'warrior';
-        else {
-          city.production = null;
-          city.shields = 0;
-        }
+        city.production = null;
         return;
       }
       if (ut.domain === 'air' && !city.buildings.includes('airport') && ut.id !== 'fighter') {
@@ -1880,15 +1881,7 @@ export class Game {
         }
       }
     }
-    if (!queueNext) {
-      // Rush-buy / explicit finish: leave Idle so UI does not look like a failed buy
-      city.production = null;
-      city.shields = 0;
-      return;
-    }
-    const civ = this.civs[city.civId]!;
-    const units = unlockedUnits(civ);
-    city.production = units.includes('warrior') ? 'warrior' : units[0] ?? null;
+    city.production = null;
   }
 
   setProduction(cityId: number, prod: string): void {
@@ -1959,8 +1952,9 @@ export class Game {
       ? this.units.filter((u) => u.civId === city.civId && u.typeId === prodId).length
       : 0;
     civ.gold -= info.cost;
-    // Finish without auto-queue (queueNext:false) so Warrior rush cannot look like 0/10 again
-    this.completeProduction(city, { queueNext: false });
+    // Finish now; clear shields (rush pays remaining in full — no overflow)
+    this.completeProduction(city);
+    city.shields = 0;
     if (isUnit) {
       const unitsAfter = this.units.filter(
         (u) => u.civId === city.civId && u.typeId === prodId
