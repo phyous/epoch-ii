@@ -2,15 +2,32 @@ import type { Unit, City, Tile } from './types';
 import { UNIT_TYPES, TERRAIN_YIELD, BUILDINGS } from './types';
 import type { RNG } from './rng';
 
+/** Structured ATK→DEF readout for the brief combat panel (UI). */
+export interface CombatFeedbackData {
+  attackerName: string;
+  defenderName: string;
+  /** Effective attack strength used in the roll (1 decimal). */
+  attack: number;
+  /** Effective defense strength used in the roll (1 decimal). */
+  defense: number;
+  damageToDefender: number;
+  damageToAttacker: number;
+}
+
 export interface CombatResult {
   attackerWins: boolean;
   attackerDied: boolean;
   defenderDied: boolean;
   log: string;
   veteranGained?: boolean;
+  feedback: CombatFeedbackData;
 }
 
 const VET_BONUS = [1, 1.25, 1.5, 1.75];
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
 
 export function resolveCombat(
   attacker: Unit,
@@ -63,10 +80,18 @@ export function resolveCombat(
 
   const atName = `${at.name}${attacker.veteran ? '*' : ''}`;
   const defName = `${dt.name}${defender.veteran ? '*' : ''}`;
+  const baseFb = {
+    attackerName: atName,
+    defenderName: defName,
+    attack: round1(attack),
+    defense: round1(defense),
+  };
 
   if (attackerWins) {
-    defender.hp -= Math.max(1, Math.ceil(defender.maxHp * 0.5));
-    attacker.hp -= Math.max(0, Math.floor(attacker.maxHp * 0.15));
+    const dmgDef = Math.max(1, Math.ceil(defender.maxHp * 0.5));
+    const dmgAtk = Math.max(0, Math.floor(attacker.maxHp * 0.15));
+    defender.hp -= dmgDef;
+    attacker.hp -= dmgAtk;
     let veteranGained = false;
     if (defender.hp <= 0) {
       if (attacker.veteran < 3 && rng.chance(0.55)) {
@@ -79,6 +104,7 @@ export function resolveCombat(
         defenderDied: true,
         log: `${atName} defeated ${defName}!${veteranGained ? ' (promoted)' : ''}`,
         veteranGained,
+        feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
       };
     }
     return {
@@ -86,10 +112,13 @@ export function resolveCombat(
       attackerDied: attacker.hp <= 0,
       defenderDied: false,
       log: `${atName} wounded ${defName}.`,
+      feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
     };
   } else {
-    attacker.hp -= Math.max(1, Math.ceil(attacker.maxHp * 0.5));
-    defender.hp -= Math.max(0, Math.floor(defender.maxHp * 0.1));
+    const dmgAtk = Math.max(1, Math.ceil(attacker.maxHp * 0.5));
+    const dmgDef = Math.max(0, Math.floor(defender.maxHp * 0.1));
+    attacker.hp -= dmgAtk;
+    defender.hp -= dmgDef;
     if (attacker.hp <= 0) {
       if (defender.veteran < 3 && rng.chance(0.4)) {
         defender.veteran = (defender.veteran + 1) as 0 | 1 | 2 | 3;
@@ -99,6 +128,7 @@ export function resolveCombat(
         attackerDied: true,
         defenderDied: defender.hp <= 0,
         log: `${defName} repelled ${atName}!`,
+        feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
       };
     }
     return {
@@ -106,6 +136,7 @@ export function resolveCombat(
       attackerDied: false,
       defenderDied: false,
       log: `${defName} held against ${atName}.`,
+      feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
     };
   }
 }
@@ -121,14 +152,22 @@ export function resolveBombard(
   const power = at.attack * (VET_BONUS[attacker.veteran] ?? 1);
   const resist = dt.defense * (VET_BONUS[defender.veteran] ?? 1);
   const hit = rng.next() < power / (power + resist);
+  const baseFb = {
+    attackerName: at.name,
+    defenderName: dt.name,
+    attack: round1(power),
+    defense: round1(resist),
+  };
   if (hit) {
-    defender.hp -= Math.max(2, Math.ceil(defender.maxHp * 0.35));
+    const dmgDef = Math.max(2, Math.ceil(defender.maxHp * 0.35));
+    defender.hp -= dmgDef;
     if (defender.hp <= 0) {
       return {
         attackerWins: true,
         attackerDied: false,
         defenderDied: true,
         log: `${at.name} bombed and destroyed ${dt.name}!`,
+        feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: 0 },
       };
     }
     return {
@@ -136,16 +175,19 @@ export function resolveBombard(
       attackerDied: false,
       defenderDied: false,
       log: `${at.name} bombed ${dt.name}.`,
+      feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: 0 },
     };
   }
   // AA chance vs fighters/bombers
   if (rng.chance(0.15)) {
-    attacker.hp -= Math.max(1, Math.ceil(attacker.maxHp * 0.25));
+    const dmgAtk = Math.max(1, Math.ceil(attacker.maxHp * 0.25));
+    attacker.hp -= dmgAtk;
     return {
       attackerWins: false,
       attackerDied: attacker.hp <= 0,
       defenderDied: false,
       log: `${dt.name} anti-air damaged ${at.name}.`,
+      feedback: { ...baseFb, damageToDefender: 0, damageToAttacker: dmgAtk },
     };
   }
   return {
@@ -153,6 +195,7 @@ export function resolveBombard(
     attackerDied: false,
     defenderDied: false,
     log: `${at.name} bombardment missed.`,
+    feedback: { ...baseFb, damageToDefender: 0, damageToAttacker: 0 },
   };
 }
 
