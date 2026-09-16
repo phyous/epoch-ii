@@ -3499,7 +3499,7 @@ button.danger {
   max-height: min(42vh, 360px);
   padding: 0.15rem;
 }
-.science-pick-row {
+button.science-pick-row {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -3507,22 +3507,41 @@ button.danger {
   text-align: left;
   width: 100%;
   padding: 0.45rem 0.55rem;
-  background: color-mix(in srgb, var(--chrome-parchment-body) 88%, var(--chrome-oak-lo));
+  /* Kill global oak button plate — hover used to stretch chrome_button_* over tall rows */
+  background: color-mix(in srgb, var(--chrome-parchment-body) 88%, var(--chrome-oak-lo)) !important;
+  background-image: none !important;
+  image-rendering: auto;
   border: 1px solid var(--chrome-oak);
+  border-radius: 1px;
   box-shadow: var(--bevel-section, inset 0 1px 0 rgba(255, 255, 255, 0.18));
-  color: var(--chrome-ink, #14100C);
+  color: var(--chrome-ink, #14100C) !important;
   cursor: pointer;
+  transform: none;
 }
-.science-pick-row:hover {
+button.science-pick-row:hover:not(:disabled) {
   border-color: var(--chrome-brass);
+  background: color-mix(in srgb, var(--chrome-parchment-body) 78%, var(--chrome-brass)) !important;
+  background-image: none !important;
+  box-shadow: var(--bevel-section, inset 0 1px 0 rgba(255, 255, 255, 0.18));
+  transform: none;
+  color: var(--chrome-ink, #14100C) !important;
 }
-.science-pick-row.selected {
+button.science-pick-row:active:not(:disabled) {
+  background-image: none !important;
+  transform: none;
+  box-shadow: var(--bevel-section, inset 0 1px 0 rgba(255, 255, 255, 0.18));
+}
+button.science-pick-row.selected,
+button.science-pick-row.selected:hover:not(:disabled) {
   /* Selected = blue --accent; gold only after Begin Research (HUD/tree) */
   border-color: var(--accent);
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--accent) 85%, transparent),
     0 0 10px color-mix(in srgb, var(--accent) 40%, transparent);
-  background: color-mix(in srgb, var(--accent) 18%, var(--chrome-parchment-body));
+  background: color-mix(in srgb, var(--accent) 18%, var(--chrome-parchment-body)) !important;
+  background-image: none !important;
+  color: var(--chrome-ink, #14100C) !important;
+  transform: none;
 }
 .science-pick-main {
   display: flex;
