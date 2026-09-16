@@ -1204,11 +1204,18 @@ export class Game {
     }
   }
 
-  foundCity(unit: Unit): boolean {
+  /** Settler may found only on empty land (no city of any civ). */
+  canFoundCity(unit: Unit): boolean {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
     if (!ut?.settler) return false;
     if (this.cityAt(unit.x, unit.y)) return false;
-    if (!isLand(this.map.tiles[unit.y]![unit.x]!)) return false;
+    const tile = this.map.tiles[unit.y]?.[unit.x];
+    if (!tile || !isLand(tile)) return false;
+    return true;
+  }
+
+  foundCity(unit: Unit): boolean {
+    if (!this.canFoundCity(unit)) return false;
     const city = this.spawnCity(unit.civId, unit.x, unit.y);
     this.removeUnit(unit);
     if (unit.civId === this.config.playerCivId) {

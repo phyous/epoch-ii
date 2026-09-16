@@ -1167,6 +1167,11 @@ button.hud-audio {
 .city-modal {
   max-width: min(920px, 96vw);
   width: min(920px, 96vw);
+  overflow-x: hidden;
+}
+.city-modal .modal-body {
+  overflow-x: hidden;
+  min-width: 0;
 }
 .modal-body {
   padding: 0.9rem 1.15rem 1.15rem;
@@ -1486,12 +1491,17 @@ button.hud-audio {
   flex-direction: column;
   gap: 0.55rem;
   font-size: 0.82rem;
+  overflow-x: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 .city-top {
   display: grid;
   grid-template-columns: 1fr auto auto;
   gap: 0.65rem;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 .resource-panel {
   background: #0a1424;
@@ -1547,7 +1557,8 @@ button.hud-audio {
   background: #0a1424;
   border: 1px solid rgba(180, 148, 64, 0.5);
   padding: 0.4rem;
-  min-width: 120px;
+  min-width: 0;
+  max-width: 100%;
 }
 .city-sprite {
   image-rendering: pixelated;
@@ -1566,6 +1577,8 @@ button.hud-audio {
   flex-direction: column;
   align-items: center;
   gap: 0.2rem;
+  min-width: 0;
+  max-width: 100%;
 }
 .city-work-hint {
   font-size: 0.65rem;
@@ -1581,6 +1594,8 @@ button.hud-audio {
   padding: 0.35rem;
   background: #0a1424;
   border: 1px solid rgba(180, 148, 64, 0.5);
+  overflow: hidden; /* contain worked-tile selection outline */
+  box-sizing: border-box;
 }
 .mini-cell {
   width: 16px;
@@ -1607,8 +1622,8 @@ button.hud-audio {
 }
 .mini-cell.worked {
   opacity: 1;
-  outline: 1px solid #e8c86a;
-  outline-offset: -1px;
+  /* inset shadow — outline can inflate scrollWidth / clip siblings */
+  box-shadow: inset 0 0 0 1px #e8c86a;
 }
 .mini-cell.worked::after {
   content: '';
@@ -1625,8 +1640,7 @@ button.hud-audio {
 }
 .mini-cell.is-city {
   opacity: 1;
-  outline: 2px solid #fff;
-  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px #fff;
   cursor: default;
 }
 .mini-cell.is-city::after {
@@ -1946,6 +1960,23 @@ button.hud-audio {
 .pedia-item.active, .pedia-item:hover {
   background: #1e2a40;
   border-color: #8a7020;
+  /* Beat .modal-body ink / .muted oak on dark selected bg */
+  color: var(--chrome-parchment) !important;
+}
+.pedia-item.active strong,
+.pedia-item:hover strong,
+.pedia-item.active .muted,
+.pedia-item:hover .muted {
+  color: var(--chrome-parchment) !important;
+  opacity: 1;
+}
+.pedia-detail,
+.pedia-detail .muted,
+.pedia-detail-lines {
+  color: var(--chrome-parchment);
+}
+.pedia-detail .muted {
+  opacity: 0.85;
 }
 .pedia-detail {
   overflow: auto;
