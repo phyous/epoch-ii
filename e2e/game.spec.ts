@@ -2130,7 +2130,7 @@ test.describe('Epoch II', () => {
         __epochApp: { playerMovableUnits: () => { id: number }[] };
         __epochGame: {
           selectedUnitId: number | null;
-          units: { id: number; movesLeft: number }[];
+          units: { id: number; movesLeft: number; orders?: string }[];
         };
       };
       const skipped = w.__epochGame.units.find((x) => x.id === skippedId);
@@ -2138,10 +2138,12 @@ test.describe('Epoch II', () => {
         movable: w.__epochApp.playerMovableUnits().length,
         selected: w.__epochGame.selectedUnitId,
         skippedMoves: skipped?.movesLeft ?? null,
+        skippedOrders: skipped?.orders ?? null,
       };
     }, beforeSpace.id);
     if (beforeSpace.moves > 0) {
       expect(afterSpace.skippedMoves).toBe(0);
+      expect(afterSpace.skippedOrders).toBe('sleep');
       expect(afterSpace.movable).toBeLessThan(beforeSpace.movable);
     }
 
@@ -2189,6 +2191,104 @@ test.describe('Epoch II', () => {
         })
       )
       .toBeGreaterThan(turnBefore);
+  });
+
+
+  test('BUG-SPACE-SKIP Space marks units ordered; Enter ends when all skipped', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    // Fresh Tiny Duel often has null selection — Space must still skip (not merely cycle).
+    const start = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => { id: number }[]; updateHUD: () => void; focusPlayShell: () => void };
+        __epochGame: {
+          turn: number;
+          selectedUnitId: number | null;
+          units: { id: number; civId: number; movesLeft: number; fortified: boolean; orders: string; embarkedOn: number | null }[];
+          config: { playerCivId: number };
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const u of g.units) {
+        if (u.civId === p && u.embarkedOn === null) {
+          u.fortified = false;
+          u.orders = 'none';
+          u.movesLeft = Math.max(u.movesLeft, 1);
+        }
+      }
+      g.selectedUnitId = null;
+      w.__epochApp.updateHUD();
+      w.__epochApp.focusPlayShell();
+      return { turn: g.turn, movable: w.__epochApp.playerMovableUnits().length };
+    });
+    expect(start.movable).toBeGreaterThan(0);
+    await expect(page.getByTestId('btn-endturn')).toHaveText('Unit Needs Orders');
+
+    for (let i = 0; i < 20; i++) {
+      const left = await page.evaluate(() => {
+        const w = window as unknown as { __epochApp: { playerMovableUnits: () => unknown[] } };
+        return w.__epochApp.playerMovableUnits().length;
+      });
+      if (left === 0) break;
+      await page.keyboard.press('Space');
+    }
+
+    const idle = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => unknown[] };
+        __epochGame: {
+          units: { civId: number; movesLeft: number; orders: string; fortified: boolean }[];
+          config: { playerCivId: number };
+        };
+      };
+      const p = w.__epochGame.config.playerCivId;
+      const mine = w.__epochGame.units.filter((u) => u.civId === p);
+      return {
+        movable: w.__epochApp.playerMovableUnits().length,
+        allSkippedOrFortified: mine.every(
+          (u) => u.fortified || u.orders === 'sleep' || u.movesLeft <= 0
+        ),
+        sleepCount: mine.filter((u) => u.orders === 'sleep').length,
+        btn: document.querySelector('[data-testid="btn-endturn"]')?.textContent ?? '',
+        toastHidden: document.querySelector('[data-testid="end-turn-toast"]')?.classList.contains('hidden') ?? true,
+      };
+    });
+    expect(idle.movable).toBe(0);
+    expect(idle.sleepCount).toBeGreaterThan(0);
+    expect(idle.allSkippedOrFortified).toBeTruthy();
+    expect(idle.toastHidden).toBeFalsy();
+    expect(idle.btn.replace(/\s+/g, ' ').trim()).toMatch(/End/);
+
+    const turnBefore = start.turn;
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const w = window as unknown as { __epochGame: { turn: number } };
+          return w.__epochGame.turn;
+        })
+      )
+      .toBeGreaterThan(turnBefore);
+
+    // Skip is per-turn: after end turn, sleep clears and units need orders again
+    const nextTurn = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochApp: { playerMovableUnits: () => unknown[] };
+        __epochGame: {
+          units: { civId: number; orders: string }[];
+          config: { playerCivId: number };
+        };
+      };
+      const p = w.__epochGame.config.playerCivId;
+      return {
+        movable: w.__epochApp.playerMovableUnits().length,
+        sleepLeft: w.__epochGame.units.filter((u) => u.civId === p && u.orders === 'sleep').length,
+      };
+    });
+    expect(nextTurn.sleepLeft).toBe(0);
+    expect(nextTurn.movable).toBeGreaterThan(0);
   });
 
   test('PLAY-ENTER-3 Enter with movable units cycles and does not end turn', async ({ page }) => {
@@ -2844,6 +2944,27 @@ test.describe('Epoch II', () => {
     expect(advisorText).toMatch(/science rate|grow cities/i);
     await page.keyboard.press('Escape');
 
+    // Orphan Library building must still not mention Libraries before Writing
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { techs: string[] }[];
+          cities: { civId: number; buildings: string[] }[];
+        };
+        __epochApp: { showAdvisors: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      if (!city.buildings.includes('library')) city.buildings.push('library');
+      w.__epochApp.showAdvisors();
+    });
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const orphanLibText = await page.getByTestId('advisor-science').innerText();
+    expect(orphanLibText).not.toMatch(/[Ll]ibrar/);
+    expect(orphanLibText).toMatch(/science rate|grow cities/i);
+    await page.keyboard.press('Escape');
+
     await page.evaluate(() => {
       const w = window as unknown as {
         __epochGame: { config: { playerCivId: number }; civs: { techs: string[] }[] };
@@ -2855,7 +2976,64 @@ test.describe('Epoch II', () => {
       w.__epochApp.showAdvisors();
     });
     await expect(page.getByTestId('advisors-modal')).toBeVisible();
-    await expect(page.getByTestId('advisor-science')).toContainText(/Consider Libraries/i);
+    await expect(page.getByTestId('advisor-science')).toContainText(/Libraries boosting research/i);
+  });
+
+  test('ADVISOR-LINKS: urgency color + deep links to Tech/Gov/City', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          units: { id: number; civId: number; typeId: string }[];
+          cities: { civId: number }[];
+          foundCity: (u: unknown) => boolean;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!settler) throw new Error('no settler');
+      if (!g.foundCity(settler)) throw new Error('foundCity failed');
+    });
+
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+
+    const science = page.getByTestId('advisor-science');
+    await expect(science).toHaveAttribute('data-urgency', /^(ok|warn|war)$/);
+    await expect(science.locator('.advisor-urgency-pip')).toBeVisible();
+    await expect(page.getByTestId('advisor-links-science')).toContainText(/Open Tech/i);
+    await expect(page.getByTestId('advisor-links-domestic')).toContainText(/Open Gov/i);
+    // Writing gate still holds on fresh game
+    await expect(science).not.toContainText(/[Ll]ibrar/);
+
+    await page.getByTestId('advisor-links-science').getByRole('button', { name: /Open Tech/i }).click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    await page.getByTestId('advisor-links-domestic').getByRole('button', { name: /Open Gov/i }).click();
+    await expect(page.getByTestId('gov-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const cityBtn = page.getByTestId('advisor-links-domestic').locator('button[data-panel="city"]').first();
+    await expect(cityBtn).toBeVisible();
+    await cityBtn.click();
+    await expect(page.getByTestId('city-modal')).toBeVisible();
   });
 
   test('UX-CITY-YIELD-LEGEND: city modal shows yield/specialist legend', async ({ page }) => {

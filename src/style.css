@@ -739,24 +739,55 @@ html, body {
 
 .hud-stats {
   display: flex;
-  gap: 0.45rem;
+  gap: 0.5rem; /* 8px rhythm */
   flex: 1;
   font-size: 0.85rem;
   color: var(--muted);
   flex-wrap: wrap;
   min-width: 0;
+  align-items: center;
 }
-.hud-stats span {
-  color: var(--text);
-  /* Resource inset wells */
-  background: rgba(20, 16, 12, 0.5);
-  border: 1px solid var(--chrome-brass);
+/*
+ * H-01 HUD-WELL — resource clusters as Oak & Brass inset wells.
+ * CSS solid ink pad + brass ring now; swap .hud-resource-well to
+ * chrome_resource_well.png (20×20) when Overseer delivers.
+ */
+.hud-stats .hud-stat-well {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem; /* 4px */
+  color: var(--chrome-parchment);
+  background: var(--chrome-ink);
+  border: none;
   border-radius: 1px;
-  padding: 0.12rem 0.42rem;
+  padding: 0.25rem 0.5rem; /* 4 / 8 */
   box-shadow:
-    inset 1px 1px 0 rgba(0, 0, 0, 0.45),
-    inset -1px -1px 0 rgba(220, 188, 96, 0.18),
-    0 0 0 1px var(--chrome-ink);
+    var(--bevel-section),
+    inset 0 2px 4px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(220, 188, 96, 0.12);
+}
+/* 20×20 icon nest — CSS stand-in for chrome_resource_well.png */
+.hud-resource-well {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  background: var(--chrome-ink);
+  border-radius: 1px;
+  box-shadow:
+    0 0 0 1px var(--chrome-brass),
+    inset 0 1px 2px rgba(0, 0, 0, 0.7),
+    inset 0 -1px 0 rgba(220, 188, 96, 0.22);
+  /* PNG hook (when asset lands):
+   * background: url(../assets/chrome_resource_well.png) center / 20px 20px no-repeat;
+   * box-shadow: none;
+   */
+}
+.hud-resource-well .sheet-icon {
+  display: block;
 }
 
 .hud-actions {
@@ -1024,9 +1055,9 @@ button.hud-audio {
 
 .diplo-row {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.65rem;
+  flex-wrap: nowrap;
   margin: 0.5rem 0;
   padding: 0.45rem 0.55rem;
   background: color-mix(in srgb, var(--chrome-parchment) 10%, var(--chrome-steel));
@@ -1034,7 +1065,83 @@ button.hud-audio {
   border-radius: 0;
   box-shadow: var(--bevel-section);
 }
+.diplo-row-main {
+  flex: 1;
+  min-width: 0;
+}
+.diplo-row-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
 .diplo-row button { font-size: 0.75rem; padding: 0.25rem 0.5rem; }
+
+/* D-01 DIPLO-PORTRAIT — 64–96px bust + oak/brass frame; reuses .civ-portrait-img */
+.diplo-bust {
+  flex-shrink: 0;
+  width: 80px;
+  height: 80px;
+  box-sizing: border-box;
+  padding: 4px;
+  background:
+    linear-gradient(160deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 45%, var(--chrome-oak-lo) 100%);
+  box-shadow:
+    var(--bevel-section),
+    0 0 0 1px var(--chrome-ink),
+    inset 0 0 0 1px rgba(220, 188, 96, 0.35);
+  position: relative;
+}
+.diplo-bust .civ-portrait-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  border: 2px solid var(--chrome-brass);
+  box-shadow:
+    inset 0 0 0 1px var(--chrome-ink),
+    0 0 0 1px var(--chrome-oak-lo);
+  /* Scale CSS fallback bust geometry from 112 → ~72 content box */
+  background:
+    linear-gradient(#e2ad7d 0 0) 26px 22px / 18px 26px no-repeat,
+    linear-gradient(#b77a55 0 0) 30px 46px / 10px 8px no-repeat,
+    linear-gradient(var(--civ-dark, #1e4a7a) 0 0) 10px 52px / 50px 22px no-repeat,
+    linear-gradient(#0a1220cc, #101b2dcc);
+}
+.diplo-bust .civ-portrait-inner::before {
+  left: 24px;
+  top: 32px;
+  width: 4px;
+  height: 3px;
+  box-shadow: 16px 0 #14100c, 8px 8px #9a573f;
+}
+.diplo-bust .civ-portrait-inner::after {
+  left: 14px;
+  top: 54px;
+  width: 40px;
+  height: 14px;
+  border-width: 2px;
+}
+.diplo-bust .leader-hair {
+  left: 20px;
+  top: 14px;
+  width: 30px;
+  height: 12px;
+  border-width: 2px;
+  box-shadow: -3px 6px #2b211a, 26px 6px #2b211a;
+}
+.diplo-bust .civ-portrait-img {
+  /* Painted busts — smooth (PORTRAIT-RENDER / S-01) */
+  image-rendering: auto;
+}
+.diplo-row-elim {
+  opacity: 0.72;
+}
+.diplo-unmet {
+  margin: 0.75rem 0;
+  font-size: 0.9rem;
+}
 
 .end-modal { text-align: center; min-width: min(420px, 90vw); }
 .end-modal h1 { font-size: 2.2rem; color: var(--border); margin: 0.4rem 0 0.8rem; }
@@ -1053,9 +1160,91 @@ button.hud-audio {
   border-radius: 0;
   padding: 10px 12px;
   box-shadow: var(--bevel-section);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
-.advisor-card h3 { margin: 0 0 6px; color: var(--chrome-brass-hi); font-size: 14px; }
-.advisor-card p { margin: 4px 0; font-size: 12px; line-height: 1.35; }
+.advisor-card h3 {
+  margin: 0 0 6px;
+  color: var(--chrome-brass-hi);
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.advisor-urgency-pip {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 0 0 1px var(--chrome-ink);
+  background: var(--chrome-go);
+}
+.advisor-urgency-war .advisor-urgency-pip { background: var(--chrome-war); }
+.advisor-urgency-warn .advisor-urgency-pip { background: var(--chrome-gold); }
+.advisor-urgency-ok .advisor-urgency-pip { background: var(--chrome-go); }
+.advisor-card.advisor-urgency-war {
+  box-shadow: var(--bevel-section), 0 0 0 2px var(--chrome-war);
+}
+.advisor-card.advisor-urgency-warn {
+  box-shadow: var(--bevel-section), 0 0 0 2px var(--chrome-brass-hi);
+}
+.advisor-card.advisor-urgency-ok {
+  box-shadow: var(--bevel-section), 0 0 0 2px color-mix(in srgb, var(--chrome-go) 80%, var(--chrome-ink));
+}
+.advisor-card p,
+.advisor-card .advisor-line,
+.advisor-card .advisor-tip {
+  margin: 4px 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--chrome-parchment);
+}
+.advisor-tip {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--chrome-brass) 55%, transparent);
+  text-underline-offset: 2px;
+  box-shadow: none;
+  transform: none;
+}
+.advisor-tip:hover {
+  color: var(--chrome-brass-hi);
+  text-decoration-color: var(--chrome-brass-hi);
+  transform: none;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.advisor-tip:active {
+  transform: none;
+  box-shadow: none;
+}
+.advisor-tone-war { color: var(--chrome-war) !important; }
+.advisor-tone-warn { color: var(--chrome-brass-hi) !important; }
+.advisor-tone-ok { color: color-mix(in srgb, var(--chrome-go) 75%, var(--chrome-parchment)) !important; }
+.advisor-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--chrome-brass) 35%, transparent);
+}
+.advisor-deep-link {
+  font-size: 0.72rem !important;
+  padding: 0.28rem 0.55rem !important;
+}
 
 /* ——— Civ II–inspired city dialog ——— */
 .city-body {
@@ -1647,7 +1836,8 @@ button.hud-audio {
   gap: 0.45rem;
   padding: 0.55rem 0.75rem 0.75rem;
   max-height: calc(92vh - 2.2rem);
-  overflow: hidden;
+  min-height: 0;
+  overflow: hidden; /* canvas wrap is the scrollport; body stays non-scrolling chrome */
 }
 .tech-toolbar {
   display: flex;
@@ -1719,9 +1909,11 @@ button.hud-audio {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 400px;
+  /* Prefer tall viewport but shrink inside modal so body overflow doesn't clip the lower edge (R-01). */
+  min-height: 240px;
   height: min(58vh, 560px);
-  overflow: hidden;
+  max-height: min(58vh, 560px);
+  overflow: auto; /* scrollport — last era / deep rows reachable without relying only on drag-pan */
   background:
     radial-gradient(ellipse at 30% 20%, #142038 0%, transparent 55%),
     #0a1220;
@@ -1735,8 +1927,6 @@ button.hud-audio {
 }
 .tech-canvas {
   position: relative;
-  transform-origin: 0 0;
-  will-change: transform;
 }
 .tech-edges {
   position: absolute;
@@ -1804,13 +1994,13 @@ button.hud-audio {
   outline-offset: 1px;
 }
 .tech-node.selected {
-  /* Accent ring — distinct from researching gold so selection ≠ current research */
+  /* Selected = blue --accent; Current/researching stays gold — never neon green (R-02). */
   z-index: 3;
-  border-color: #7ab8e8;
+  border-color: var(--accent);
   box-shadow:
     inset 0 0 0 1px #0006,
-    0 0 0 2px #4a90d9aa,
-    0 0 12px #4a90d955;
+    0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 35%, transparent);
   transform: translateY(-1px);
 }
 .tech-node.tech-researching.selected {
@@ -2097,11 +2287,7 @@ button.hud-audio {
 
 
 /* Art P1 — HUD / coach / settler improve */
-.hud-stats span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.28rem;
-}
+/* .hud-stats .hud-stat-well display/gap owned by H-01 block above */
 .end-turn {
   display: inline-flex;
   align-items: center;

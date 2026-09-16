@@ -6,10 +6,37 @@ import { countGlobalPollution } from './pollution';
 import { relationLabel } from './diplomacy';
 import { availableTechs } from './tech';
 
+/** Card / tip severity — war=danger, warn=attention, ok=all clear. */
+export type AdvisorUrgency = 'war' | 'warn' | 'ok';
+
+export type AdvisorPanel = 'city' | 'tech' | 'gov' | 'diplomacy';
+
+export interface AdvisorLink {
+  label: string;
+  panel: AdvisorPanel;
+  /** Required when panel === 'city' */
+  cityId?: number;
+}
+
+export interface AdvisorLine {
+  text: string;
+  /** Optional deep-link — tip renders clickable */
+  link?: AdvisorLink;
+  /** Line tint when elevated (defaults to none / inherit) */
+  tone?: AdvisorUrgency;
+}
+
 export interface AdvisorReport {
   id: 'domestic' | 'science' | 'military' | 'trade';
   title: string;
-  lines: string[];
+  urgency: AdvisorUrgency;
+  lines: AdvisorLine[];
+  /** Footer deep-link buttons (Open city / Tech / Gov / Diplo) */
+  links: AdvisorLink[];
+}
+
+function line(text: string, opts?: { link?: AdvisorLink; tone?: AdvisorUrgency }): AdvisorLine {
+  return { text, link: opts?.link, tone: opts?.tone };
 }
 
 export function buildAdvisorReports(game: Game): AdvisorReport[] {
@@ -18,63 +45,118 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   const cities = game.cities.filter((c) => c.civId === pid);
   const units = game.units.filter((u) => u.civId === pid);
   const gov = getGovernment(civ.government);
+  const capital = cities.find((c) => c.buildings.includes('palace')) ?? cities[0] ?? null;
 
   // Domestic
   let foodNet = 0;
   let shieldNet = 0;
-  let unhappyCities = 0;
+  const disorderCities = cities.filter((c) => isInDisorder(c));
   for (const city of cities) {
     const cap = cities.find((c) => c.buildings.includes('palace'));
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const y = calcCityYield(city, game.map, civ, dist, game.cities);
     foodNet += y.food;
     shieldNet += y.shields;
-    if (isInDisorder(city)) unhappyCities++;
   }
+  const unhappyCities = disorderCities.length;
+  const firstDisorder = disorderCities[0] ?? null;
+  const domesticUrgency: AdvisorUrgency = unhappyCities
+    ? 'war'
+    : foodNet < 0 || !!civ.anarchyTurns
+      ? 'warn'
+      : 'ok';
+  const govLink: AdvisorLink = { label: 'Open Gov', panel: 'gov' };
+  const domesticCityLink: AdvisorLink | null = firstDisorder
+    ? { label: `Open ${firstDisorder.name}`, panel: 'city', cityId: firstDisorder.id }
+    : capital
+      ? { label: `Open ${capital.name}`, panel: 'city', cityId: capital.id }
+      : null;
   const domestic: AdvisorReport = {
     id: 'domestic',
     title: 'Domestic Advisor',
+    urgency: domesticUrgency,
     lines: [
-      `Government: ${gov.name}${civ.anarchyTurns ? ` (anarchy ${civ.anarchyTurns})` : ''}`,
-      `Cities: ${cities.length} · Pop: ${cities.reduce((s, c) => s + c.size, 0)}`,
-      `Net food ${foodNet >= 0 ? '+' : ''}${foodNet} · Shields +${shieldNet}`,
+      line(`Government: ${gov.name}${civ.anarchyTurns ? ` (anarchy ${civ.anarchyTurns})` : ''}`, {
+        link: govLink,
+        tone: civ.anarchyTurns ? 'warn' : undefined,
+      }),
+      line(`Cities: ${cities.length} · Pop: ${cities.reduce((s, c) => s + c.size, 0)}`),
+      line(`Net food ${foodNet >= 0 ? '+' : ''}${foodNet} · Shields +${shieldNet}`, {
+        tone: foodNet < 0 ? 'warn' : undefined,
+        link: domesticCityLink ?? undefined,
+      }),
       unhappyCities
-        ? `${unhappyCities} cities in disorder — raise luxuries or build temples.`
-        : 'People are content.',
-      `Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid)}/turn.`,
-      `Pollution tiles: ${countGlobalPollution(game.map)}.`,
+        ? line(`${unhappyCities} cities in disorder — raise luxuries or build temples.`, {
+            tone: 'war',
+            link: firstDisorder
+              ? { label: `Open ${firstDisorder.name}`, panel: 'city', cityId: firstDisorder.id }
+              : govLink,
+          })
+        : line('People are content.', { tone: 'ok' }),
+      line(`Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid)}/turn.`),
+      line(`Pollution tiles: ${countGlobalPollution(game.map)}.`),
     ],
+    links: [govLink, ...(domesticCityLink ? [domesticCityLink] : [])],
   };
 
   const tech = civ.researching
     ? TECHS.find((t) => t.id === civ.researching)
     : null;
   const avail = availableTechs(civ);
-  // BALANCE-EARLY: only recommend Library when Writing is known / Library buildable
-  let libraryTip: string;
-  if (cities.some((c) => c.buildings.includes('library'))) {
-    libraryTip = 'Libraries boosting research.';
-  } else if (civ.techs.includes('writing')) {
-    libraryTip = 'Consider Libraries for beakers.';
+  // BALANCE-EARLY: never mention Library/Libraries until Writing is known
+  let libraryTip: AdvisorLine;
+  if (!civ.techs.includes('writing')) {
+    // Pre-Writing: growth/science-rate only (even if a Library building somehow exists)
+    libraryTip = line('Raise science rate or grow cities.', {
+      link: { label: 'Open Tech', panel: 'tech' },
+    });
+  } else if (cities.some((c) => c.buildings.includes('library'))) {
+    libraryTip = line('Libraries boosting research.', { tone: 'ok' });
   } else {
-    // Pre-Writing: growth/science-rate only — never say Library/Libraries
-    libraryTip = 'Raise science rate or grow cities.';
+    libraryTip = line('Consider Libraries for beakers.', {
+      tone: 'warn',
+      link: capital
+        ? { label: `Open ${capital.name}`, panel: 'city', cityId: capital.id }
+        : { label: 'Open Tech', panel: 'tech' },
+    });
   }
+  const techLink: AdvisorLink = { label: 'Open Tech', panel: 'tech' };
+  const scienceUrgency: AdvisorUrgency = !civ.researching
+    ? 'warn'
+    : !civ.techs.includes('writing')
+      ? 'ok'
+      : cities.length > 0 && !cities.some((c) => c.buildings.includes('library'))
+        ? 'warn'
+        : 'ok';
   const science: AdvisorReport = {
     id: 'science',
     title: 'Science Advisor',
+    urgency: scienceUrgency,
     lines: [
-      `Researching: ${tech?.name ?? 'Nothing'} (${civ.researchProgress}/${tech?.cost ?? 0})`,
-      `Rates: sci ${civ.scienceRate * 10}% / lux ${civ.luxRate * 10}% / tax ${(10 - civ.scienceRate - civ.luxRate) * 10}% · Techs: ${civ.techs.length}`,
-      `Available next: ${avail
-        .slice(0, 5)
-        .map((t) => t.name)
-        .join(', ') || '—'}`,
+      line(`Researching: ${tech?.name ?? 'Nothing'} (${civ.researchProgress}/${tech?.cost ?? 0})`, {
+        link: techLink,
+        tone: !civ.researching ? 'warn' : undefined,
+      }),
+      line(
+        `Rates: sci ${civ.scienceRate * 10}% / lux ${civ.luxRate * 10}% / tax ${(10 - civ.scienceRate - civ.luxRate) * 10}% · Techs: ${civ.techs.length}`,
+        { link: techLink }
+      ),
+      line(
+        `Available next: ${avail
+          .slice(0, 5)
+          .map((t) => t.name)
+          .join(', ') || '—'}`,
+        { link: techLink }
+      ),
       libraryTip,
       civ.techs.includes('space_flight')
-        ? 'Epoch Spire is available — path to science victory.'
-        : 'Space Flight unlocks the Epoch Spire.',
+        ? line('Epoch Spire is available — path to science victory.', {
+            tone: 'ok',
+            link: techLink,
+          })
+        : line('Space Flight unlocks the Epoch Spire.', { link: techLink }),
     ],
+    links: [techLink],
   };
 
   const militaryUnits = units.filter((u) => {
@@ -82,38 +164,94 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     return t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
   });
   const wars = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
+  const ungarrisoned = cities.filter(
+    (c) => !game.unitsAt(c.x, c.y).some((u) => u.civId === pid)
+  );
+  const firstUngarrisoned = ungarrisoned[0] ?? null;
+  const diploLink: AdvisorLink = { label: 'Open Diplo', panel: 'diplomacy' };
+  const militaryUrgency: AdvisorUrgency =
+    wars.length > 0 || ungarrisoned.length > 0
+      ? 'war'
+      : militaryUnits.length === 0
+        ? 'warn'
+        : 'ok';
+  const militaryCityLink: AdvisorLink | null = firstUngarrisoned
+    ? { label: `Open ${firstUngarrisoned.name}`, panel: 'city', cityId: firstUngarrisoned.id }
+    : capital
+      ? { label: `Open ${capital.name}`, panel: 'city', cityId: capital.id }
+      : null;
   const military: AdvisorReport = {
     id: 'military',
     title: 'Military Advisor',
+    urgency: militaryUrgency,
     lines: [
-      `Forces: ${militaryUnits.length} combat units · ${units.length} total`,
-      `At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || 'none'}`,
-      `Alliances: ${civ.alliances.map((id) => CIVS[id]!.name).join(', ') || 'none'}`,
-      cities.filter((c) => !game.unitsAt(c.x, c.y).some((u) => u.civId === pid)).length
-        ? 'Warning: some cities lack garrison!'
-        : 'Cities have garrisons.',
-      `Naval: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'sea').length} · Air: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air').length}`,
-      `Barbarians: ${BARBARIAN_LEVEL_LABELS[game.config.barbarians ?? 'restless']}`,
+      line(`Forces: ${militaryUnits.length} combat units · ${units.length} total`, {
+        tone: militaryUnits.length === 0 ? 'warn' : undefined,
+      }),
+      line(`At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {
+        tone: wars.length ? 'war' : 'ok',
+        link: wars.length ? diploLink : undefined,
+      }),
+      line(`Alliances: ${civ.alliances.map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {
+        link: diploLink,
+      }),
+      ungarrisoned.length
+        ? line('Warning: some cities lack garrison!', {
+            tone: 'war',
+            link: firstUngarrisoned
+              ? {
+                  label: `Open ${firstUngarrisoned.name}`,
+                  panel: 'city',
+                  cityId: firstUngarrisoned.id,
+                }
+              : undefined,
+          })
+        : line('Cities have garrisons.', { tone: 'ok' }),
+      line(
+        `Naval: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'sea').length} · Air: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air').length}`
+      ),
+      line(`Barbarians: ${BARBARIAN_LEVEL_LABELS[game.config.barbarians ?? 'restless']}`),
     ],
+    links: [diploLink, ...(militaryCityLink ? [militaryCityLink] : [])],
   };
 
   const routes = cities.reduce((n, c) => n + c.tradeRoutes.length, 0);
+  const tradeUrgency: AdvisorUrgency =
+    cities.length > 0 && routes === 0 ? 'warn' : 'ok';
+  const tradeCity = cities[0] ?? null;
+  const tradeCityLink: AdvisorLink | null = tradeCity
+    ? { label: `Open ${tradeCity.name}`, panel: 'city', cityId: tradeCity.id }
+    : null;
   const trade: AdvisorReport = {
     id: 'trade',
     title: 'Trade Advisor',
+    urgency: tradeUrgency,
     lines: [
-      `Active trade routes: ${routes}`,
-      `Markets: ${cities.filter((c) => c.buildings.includes('marketplace')).length} · Banks: ${cities.filter((c) => c.buildings.includes('bank')).length}`,
-      `Caravans: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.caravan).length}`,
-      ...cities.slice(0, 4).map((c) => {
-        const bonus = c.tradeRoutes.length;
-        return `${c.name}: ${bonus} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`;
+      line(`Active trade routes: ${routes}`, {
+        tone: routes === 0 && cities.length > 0 ? 'warn' : 'ok',
+        link: tradeCityLink ?? undefined,
       }),
-      `Relations: ${game.civs
-        .filter((c) => c.id !== pid && !c.isBarbarian && c.alive)
-        .map((c) => `${CIVS[c.id]!.name}=${relationLabel(civ, c.id)}`)
-        .join(', ')}`,
+      line(
+        `Markets: ${cities.filter((c) => c.buildings.includes('marketplace')).length} · Banks: ${cities.filter((c) => c.buildings.includes('bank')).length}`
+      ),
+      line(
+        `Caravans: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.caravan).length}`
+      ),
+      ...cities.slice(0, 4).map((c) =>
+        line(
+          `${c.name}: ${c.tradeRoutes.length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
+          { link: { label: `Open ${c.name}`, panel: 'city', cityId: c.id } }
+        )
+      ),
+      line(
+        `Relations: ${game.civs
+          .filter((c) => c.id !== pid && !c.isBarbarian && c.alive)
+          .map((c) => `${CIVS[c.id]!.name}=${relationLabel(civ, c.id)}`)
+          .join(', ')}`,
+        { link: diploLink }
+      ),
     ],
+    links: [diploLink, ...(tradeCityLink ? [tradeCityLink] : [])],
   };
 
   return [domestic, science, military, trade];

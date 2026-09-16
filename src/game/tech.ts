@@ -37,6 +37,8 @@ const NODE_W = 132;
 const NODE_H = 42;
 const PAD_X = 28;
 const PAD_Y = 24;
+/** Extra space below the lowest node so deep/tall columns aren't clipped (R-01 / TECH-CLIP). */
+const PAD_BOTTOM = 120;
 
 const depthCache = new Map<string, number>();
 
@@ -247,7 +249,7 @@ export function buildTechLayout(): TechLayout {
     nodes,
     edges,
     width: PAD_X * 2 + (maxDepth + 1) * COL_W,
-    height: Math.max(maxY + PAD_Y + 56, 360),
+    height: Math.max(maxY + PAD_BOTTOM, 360),
     colW: COL_W,
     rowH: ROW_H,
   };

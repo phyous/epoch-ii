@@ -25,7 +25,7 @@ import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedT
 import type { Tile } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
-import { buildAdvisorReports } from '../game/advisors';
+import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
 import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
 import { isCoastal } from '../game/map';
 import {
@@ -157,8 +157,9 @@ export class App {
   screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' =
     'title';
   keys = new Set<string>();
-  techTreePanX = 40;
-  techTreePanY = 20;
+  /** Tech tree scrollport offsets (R-01); applied as scrollLeft/scrollTop. */
+  techTreePanX = 0;
+  techTreePanY = 0;
   techHideDiscovered = false;
   techSelectedId: string | null = null;
   techFocusEdges = true;
@@ -632,10 +633,10 @@ export class App {
         <header class="hud-top" data-testid="hud">
           <div class="hud-civ" data-testid="hud-civ"></div>
           <div class="hud-stats">
-            <span data-testid="hud-year"></span>
-            <span data-testid="hud-gold"></span>
-            <span data-testid="hud-science"></span>
-            <span data-testid="hud-turn"></span>
+            <span class="hud-stat-well" data-testid="hud-year"></span>
+            <span class="hud-stat-well" data-testid="hud-gold"></span>
+            <span class="hud-stat-well" data-testid="hud-science"></span>
+            <span class="hud-stat-well" data-testid="hud-turn"></span>
           </div>
           <nav class="hud-actions" aria-label="Game menus">
             <button data-testid="btn-tech" title="Research — science rates and tech tree">${this.sheetIcon('tech')} Tech</button>
@@ -880,16 +881,28 @@ export class App {
     }
   }
 
-  /** Spend remaining moves on the selected unit, then advance to next needing orders. */
+  /** Skip (Space): mark active unit ordered for this turn, then advance to next needing orders. */
   skipSelectedUnitMoves(): void {
     const g = this.game;
     if (!g) return;
-    const u = g.selectedUnit();
-    if (u && u.civId === g.config.playerCivId && !u.fortified && u.movesLeft > 0) {
-      u.movesLeft = 0;
-      const name = UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? u.typeId;
-      g.log(`${name} skips remaining moves.`, 'info');
+    let u = g.selectedUnit();
+    const canSkip = (x: typeof u) =>
+      !!x &&
+      x.civId === g.config.playerCivId &&
+      !x.fortified &&
+      x.orders !== 'sleep' &&
+      x.orders !== 'sentry' &&
+      x.movesLeft > 0 &&
+      x.embarkedOn === null;
+    // Tiny Duel / fresh start often has null selection — adopt first needs-orders unit then skip.
+    if (!canSkip(u) && (u == null || u.civId !== g.config.playerCivId)) {
+      const first = this.playerMovableUnits()[0];
+      if (first) {
+        g.selectedUnitId = first.id;
+        u = first;
+      }
     }
+    if (canSkip(u)) g.skipUnit(u!);
     this.selectNextMovableUnit();
   }
 
@@ -1184,8 +1197,9 @@ export class App {
     }
     if (this.screen !== 'playing') return;
 
-    if (k === ' ' || k === 'spacebar') {
+    if (k === ' ' || k === 'spacebar' || e.code === 'Space') {
       e.preventDefault();
+      e.stopPropagation();
       this.skipSelectedUnitMoves();
       this.updateHUD();
       this.focusPlayShell();
@@ -1211,7 +1225,7 @@ export class App {
       this.updateHUD();
       this.focusPlayShell();
     }
-    if (k === 'u' && u && (u.fortified || g.hasActiveGoto(u))) {
+    if (k === 'u' && u && (u.fortified || u.orders === 'sleep' || g.hasActiveGoto(u))) {
       g.wakeUnit(u);
       this.updateHUD();
       this.focusPlayShell();
@@ -1281,6 +1295,8 @@ export class App {
         u.civId === g.config.playerCivId &&
         u.movesLeft > 0 &&
         !u.fortified &&
+        u.orders !== 'sleep' &&
+        u.orders !== 'sentry' &&
         !g.hasActiveGoto(u) &&
         u.embarkedOn === null
     );
@@ -1337,14 +1353,14 @@ export class App {
     {
       const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
       if (goldEl) {
-        goldEl.innerHTML = `${this.sheetIcon('gold', 'Gold')} ${civ.gold} · ${getGovernment(civ.government).name}`;
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> ${civ.gold} · ${getGovernment(civ.government).name}`;
       }
       const tech = civ.researching
         ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
         : '—';
       const sciEl = this.root.querySelector('[data-testid="hud-science"]');
       if (sciEl) {
-        sciEl.innerHTML = `${this.sheetIcon('science', 'Science')} ${tech} (${civ.researchProgress})`;
+        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span> ${tech} (${civ.researchProgress})`;
       }
     }
     const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
@@ -1394,14 +1410,14 @@ export class App {
         up.innerHTML = `
           <h3 data-testid="unit-name">${ut.name}</h3>
           <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
-          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
+          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${u.orders === 'sleep' ? ' · Skipped' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${u.cargo.length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
             ${ut.settler ? `<button data-testid="btn-found">Found City (B)</button>` : ''}
-            ${u.fortified || g.hasActiveGoto(u)
-              ? `<button data-testid="btn-wake">${g.hasActiveGoto(u) && !u.fortified ? 'Cancel Goto (U)' : 'Wake (U)'}</button>`
-              : `<button data-testid="btn-fortify">Fortify (F)</button>`}
+            ${u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep'
+              ? `<button data-testid="btn-wake">${g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' ? 'Cancel Goto (U)' : 'Wake (U)'}</button>`
+              : `<button data-testid="btn-fortify">Fortify (F)</button><button data-testid="btn-skip" title="Skip remaining moves this turn">Skip (Space)</button>`}
             ${ut.spy ? `<button data-testid="btn-spy-menu" title="Open espionage operations">Espionage…</button>` : ''}
             ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
             ${ut.transport && u.cargo.length ? `<button data-testid="btn-disembark">Disembark</button>` : ''}
@@ -1442,6 +1458,13 @@ export class App {
         up.querySelector('[data-testid="btn-fortify"]')?.addEventListener('click', (ev) => {
           this.afterOrdersUi(ev);
           g.fortifyUnit(u);
+          this.updateHUD();
+          this.focusPlayShell();
+        });
+        up.querySelector('[data-testid="btn-skip"]')?.addEventListener('click', (ev) => {
+          this.afterOrdersUi(ev);
+          g.skipUnit(u);
+          this.selectNextMovableUnit();
           this.updateHUD();
           this.focusPlayShell();
         });
@@ -2417,11 +2440,14 @@ export class App {
       })
       .join('');
 
+    const libraryHint = civ.techs.includes('writing')
+      ? 'Raise science rate or build Libraries'
+      : 'Raise science rate or grow cities';
     const zeroHint =
       beakers <= 0
         ? empireYield.trade <= 0
           ? '<span class="tech-zero-hint" data-testid="tech-zero-hint">Need trade from cities/tiles</span>'
-          : '<span class="tech-zero-hint" data-testid="tech-zero-hint">Raise science rate or build Libraries</span>'
+          : `<span class="tech-zero-hint" data-testid="tech-zero-hint">${libraryHint}</span>`
         : '';
 
     const detailHtml = selectedTech
@@ -2519,12 +2545,12 @@ export class App {
               <input type="checkbox" data-testid="tech-focus-edges" ${this.techFocusEdges ? 'checked' : ''} />
               Focus edges
             </label>
-            <span class="tech-hint muted">Drag / arrows pan · click for details · Esc closes</span>
+            <span class="tech-hint muted">Scroll / drag / arrows pan · click for details · Esc closes</span>
           </div>
           <div class="tech-main">
             <div class="tech-canvas-wrap" data-testid="tech-canvas" tabindex="0">
               <div class="tech-canvas" data-testid="tech-canvas-inner"
-                style="width:${layout.width}px;height:${layout.height}px;transform:translate(${this.techTreePanX}px,${this.techTreePanY}px)">
+                style="width:${layout.width}px;height:${layout.height}px">
                 <svg class="tech-edges" width="${layout.width}" height="${layout.height}" aria-hidden="true">${edgesSvg}</svg>
                 ${nodesHtml}
               </div>
@@ -2564,7 +2590,9 @@ export class App {
         const msg =
           yld.trade <= 0
             ? 'Need trade from cities/tiles'
-            : 'Raise science rate or build Libraries';
+            : civ.techs.includes('writing')
+              ? 'Raise science rate or build Libraries'
+              : 'Raise science rate or grow cities';
         if (!hint && rates) {
           hint = document.createElement('span');
           hint.className = 'tech-zero-hint';
@@ -2706,13 +2734,18 @@ export class App {
     });
 
     const wrap = overlay.querySelector('[data-testid="tech-canvas"]') as HTMLElement;
-    const inner = overlay.querySelector('[data-testid="tech-canvas-inner"]') as HTMLElement;
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
     const applyPan = () => {
-      inner.style.transform = `translate(${this.techTreePanX}px,${this.techTreePanY}px)`;
+      wrap.scrollLeft = this.techTreePanX;
+      wrap.scrollTop = this.techTreePanY;
     };
+    const syncPanFromScroll = () => {
+      this.techTreePanX = wrap.scrollLeft;
+      this.techTreePanY = wrap.scrollTop;
+    };
+    wrap.addEventListener('scroll', syncPanFromScroll, { passive: true });
     wrap.addEventListener('pointerdown', (ev) => {
       if ((ev.target as HTMLElement).closest('[data-tech]')) return;
       dragging = true;
@@ -2722,8 +2755,9 @@ export class App {
     });
     wrap.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
-      this.techTreePanX += ev.clientX - lastX;
-      this.techTreePanY += ev.clientY - lastY;
+      // Drag content with pointer (scrollport moves opposite the drag delta).
+      this.techTreePanX -= ev.clientX - lastX;
+      this.techTreePanY -= ev.clientY - lastY;
       lastX = ev.clientX;
       lastY = ev.clientY;
       applyPan();
@@ -2733,16 +2767,19 @@ export class App {
     });
     wrap.addEventListener('keydown', (ev) => {
       const step = 48;
-      if (ev.key === 'ArrowLeft') this.techTreePanX += step;
-      else if (ev.key === 'ArrowRight') this.techTreePanX -= step;
-      else if (ev.key === 'ArrowUp') this.techTreePanY += step;
-      else if (ev.key === 'ArrowDown') this.techTreePanY -= step;
+      if (ev.key === 'ArrowLeft') this.techTreePanX -= step;
+      else if (ev.key === 'ArrowRight') this.techTreePanX += step;
+      else if (ev.key === 'ArrowUp') this.techTreePanY -= step;
+      else if (ev.key === 'ArrowDown') this.techTreePanY += step;
       else return;
       ev.preventDefault();
       applyPan();
     });
 
-    queueMicrotask(() => wrap.focus());
+    queueMicrotask(() => {
+      applyPan();
+      wrap.focus();
+    });
     this.bindModalClose(overlay);
   }
 
@@ -2761,34 +2798,54 @@ export class App {
     })
       .map((c) => {
         const st = g.civs[c.id];
-        if (!st || !st.alive) return `<div class="diplo-row muted">${c.name}: Eliminated</div>`;
+        if (!st || !st.alive) {
+          return `<div class="diplo-row muted diplo-row-elim" data-testid="diplo-${c.id}">
+            <div class="diplo-bust" data-testid="diplo-bust-${c.id}" data-civ="${c.id}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
+              <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${c.leader}">
+                <img class="civ-portrait-img" alt="" decoding="async" />
+                <span class="leader-hair" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="diplo-row-main"><strong>${c.leader}</strong> (${c.name}): Eliminated</div>
+          </div>`;
+        }
         const rel = relationLabel(civ, c.id);
         const att = ensureAttitude(civ, c.id);
         const hasEmbassy = civ.embassies.includes(c.id);
         const atWar = civ.atWar.includes(c.id);
         return `<div class="diplo-row" data-testid="diplo-${c.id}">
-          <span class="civ-swatch" style="background:${c.color}"></span>
-          <strong>${c.leader}</strong> (${c.name}) — ${rel}
-          · ${attitudeLabel(att)}
-          ${hasEmbassy ? ' · Embassy' : ''}
-          <div class="btn-row">
-            ${atWar ? '' : `<button data-war="${c.id}">War</button>`}
-            <button data-peace="${c.id}">Peace</button>
-            <button data-cease="${c.id}">Cease-fire</button>
-            ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}
-            <label class="gift-wrap">Gift
-              <select data-gift-amt="${c.id}">
-                <option value="10">10</option>
-                <option value="50" selected>50</option>
-                <option value="100">100</option>
-                <option value="all">All</option>
-              </select>
-              <button data-gift="${c.id}">Send</button>
-            </label>
+          <div class="diplo-bust" data-testid="diplo-bust-${c.id}" data-civ="${c.id}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
+            <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${c.leader}">
+              <img class="civ-portrait-img" alt="" decoding="async" />
+              <span class="leader-hair" aria-hidden="true"></span>
+            </div>
+          </div>
+          <div class="diplo-row-main">
+            <div class="diplo-row-head">
+              <span class="civ-swatch" style="background:${c.color}"></span>
+              <strong>${c.leader}</strong> (${c.name}) — ${rel}
+              · ${attitudeLabel(att)}
+              ${hasEmbassy ? ' · Embassy' : ''}
+            </div>
+            <div class="btn-row">
+              ${atWar ? '' : `<button data-war="${c.id}">War</button>`}
+              <button data-peace="${c.id}">Peace</button>
+              <button data-cease="${c.id}">Cease-fire</button>
+              ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}
+              <label class="gift-wrap">Gift
+                <select data-gift-amt="${c.id}">
+                  <option value="10">10</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                  <option value="all">All</option>
+                </select>
+                <button data-gift="${c.id}">Send</button>
+              </label>
+            </div>
           </div>
         </div>`;
       })
-      .join('') || '<p class="muted">No civilizations contacted yet.</p>';
+      .join('') || '<p class="muted diplo-unmet">Not contacted.</p>';
     overlay.innerHTML = `
       <div class="modal diplo-modal" data-testid="diplo-modal">
         ${this.modalTitlebar('Diplomacy')}
@@ -2796,6 +2853,12 @@ export class App {
         ${rows}
         </div>
       </div>`;
+    overlay.querySelectorAll('.diplo-bust').forEach((el) => {
+      const bust = el as HTMLElement;
+      const civId = Number(bust.dataset.civ);
+      const leader = CIVS[civId]?.leader ?? 'Leader';
+      this.bindLeaderPortrait(bust, civId, leader);
+    });
     const bind = (sel: string, action: 'war' | 'peace' | 'alliance' | 'ceasefire' | 'gift') => {
       overlay.querySelectorAll(sel).forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -3027,6 +3090,23 @@ export class App {
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     const reports = buildAdvisorReports(g);
+    const renderLine = (l: AdvisorLine): string => {
+      const tone = l.tone ? ` advisor-tone-${l.tone}` : '';
+      if (l.link) {
+        const cityAttr =
+          l.link.panel === 'city' && l.link.cityId != null
+            ? ` data-city-id="${l.link.cityId}"`
+            : '';
+        return `<button type="button" class="advisor-tip${tone}" data-advisor-link data-panel="${l.link.panel}"${cityAttr} data-testid="advisor-tip">${escAttr(l.text)}</button>`;
+      }
+      return `<p class="advisor-line${tone}">${escAttr(l.text)}</p>`;
+    };
+    const renderLinkBtn = (link: AdvisorLink, idx: number): string => {
+      const cityAttr =
+        link.panel === 'city' && link.cityId != null ? ` data-city-id="${link.cityId}"` : '';
+      return `<button type="button" class="advisor-deep-link" data-advisor-link data-panel="${link.panel}"${cityAttr} data-testid="advisor-link-${link.panel}-${idx}">${escAttr(link.label)}</button>`;
+    };
+    const urgencyLabel = (u: string) => (u === 'war' ? 'Urgent' : u === 'warn' ? 'Attention' : 'Stable');
     overlay.innerHTML = `
       <div class="modal advisors-modal" data-testid="advisors-modal">
         ${this.modalTitlebar('Advisors')}
@@ -3034,9 +3114,12 @@ export class App {
         <div class="advisor-grid">
           ${reports
             .map(
-              (r) => `<div class="advisor-card" data-testid="advisor-${r.id}">
-                <h3>${r.title}</h3>
-                ${r.lines.map((l) => `<p>${l}</p>`).join('')}
+              (r) => `<div class="advisor-card advisor-urgency-${r.urgency}" data-urgency="${r.urgency}" data-testid="advisor-${r.id}">
+                <h3><span class="advisor-urgency-pip" data-testid="advisor-urgency-${r.id}" title="${urgencyLabel(r.urgency)}" aria-label="${urgencyLabel(r.urgency)}"></span>${escAttr(r.title)}</h3>
+                ${r.lines.map((l) => renderLine(l)).join('')}
+                <div class="advisor-links" data-testid="advisor-links-${r.id}">
+                  ${r.links.map((link, i) => renderLinkBtn(link, i)).join('')}
+                </div>
               </div>`
             )
             .join('')}
@@ -3044,6 +3127,36 @@ export class App {
         </div>
       </div>`;
     this.bindModalClose(overlay);
+    overlay.querySelectorAll('[data-advisor-link]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        sfxUiClick();
+        const btn = ev.currentTarget as HTMLElement;
+        const panel = btn.getAttribute('data-panel');
+        const cityRaw = btn.getAttribute('data-city-id');
+        if (panel === 'tech') {
+          this.showTech();
+          return;
+        }
+        if (panel === 'gov') {
+          this.showGov();
+          return;
+        }
+        if (panel === 'diplomacy') {
+          this.showDiplo();
+          return;
+        }
+        if (panel === 'city' && cityRaw != null) {
+          const cityId = Number(cityRaw);
+          if (!Number.isFinite(cityId)) return;
+          const city = g.cities.find((c) => c.id === cityId && c.civId === g.config.playerCivId);
+          if (!city) return;
+          g.selectedCityId = city.id;
+          this.showCity();
+        }
+      });
+    });
   }
 
   showEndScreen(): void {

@@ -34,7 +34,7 @@ import {
   type GameMap,
 } from './map';
 import { findPath } from './pathfinding';
-import { resolveCombat, resolveBombard } from './combat';
+import { resolveCombat, resolveBombard, type CombatResult, type CombatFeedbackData } from './combat';
 import { advanceResearch, unlockedUnits, unlockedBuildings } from './tech';
 import {
   techOpenOcean,
@@ -121,6 +121,15 @@ export class Game {
   cameraY = 0;
   zoom = 1;
   statusMessage = '';
+  /** Brief combat panel payload (player-involved fights only). Not persisted. */
+  lastCombatFeedback: (CombatFeedbackData & {
+    log: string;
+    attackerWins: boolean;
+    defenderDied: boolean;
+    attackerDied: boolean;
+    seq: number;
+  }) | null = null;
+  combatFeedbackSeq = 0;
   /** Pending trade route: caravan waiting for destination */
   pendingTradeUnitId: number | null = null;
   saveVersion = 2;
@@ -352,6 +361,22 @@ export class Game {
     this.logEntries.push({ turn: this.turn, text, kind });
     if (this.logEntries.length > 100) this.logEntries.shift();
     this.statusMessage = text;
+  }
+
+  /** Log combat + stage Oak & Brass combat-feedback panel when the player is involved. */
+  recordCombat(result: CombatResult, attackerCivId: number, defenderCivId: number): void {
+    this.log(result.log, 'combat');
+    const player = this.config.playerCivId;
+    if (attackerCivId !== player && defenderCivId !== player) return;
+    this.combatFeedbackSeq += 1;
+    this.lastCombatFeedback = {
+      ...result.feedback,
+      log: result.log,
+      attackerWins: result.attackerWins,
+      defenderDied: result.defenderDied,
+      attackerDied: result.attackerDied,
+      seq: this.combatFeedbackSeq,
+    };
   }
 
   get playerCiv(): CivState {
@@ -923,7 +948,7 @@ export class Game {
         ut.id === 'bomber'
           ? resolveBombard(unit, defender, this.rng)
           : resolveCombat(unit, defender, this.map.tiles[y]![x]!, city, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!city));
-      this.log(result.log, 'combat');
+      this.recordCombat(result, unit.civId, defender.civId);
       sfxCombat(ut.id);
       unit.fuel -= Math.max(1, dist);
       unit.movesLeft = 0;
@@ -991,7 +1016,7 @@ export class Game {
       techAttackBonus(this.civs[unit.civId]!, unit),
       techDefenseBonus(this.civs[defender.civId]!, defender, !!city)
     );
-    this.log(result.log, 'combat');
+    this.recordCombat(result, unit.civId, defender.civId);
     sfxCombat(ut.id);
     unit.movesLeft = 0;
 
@@ -1202,6 +1227,18 @@ export class Game {
     unit.movesLeft = 0;
     unit.fortifyTurns = Math.min(2, unit.fortifyTurns + 1);
     this.log(`${UNIT_TYPES.find((u) => u.id === unit.typeId)!.name} fortified.`, 'info');
+  }
+
+  /** Mark unit done for this turn (Space / Skip) — not fortified; cleared on next turn. */
+  skipUnit(unit: Unit): void {
+    if (unit.civId !== this.config.playerCivId) return;
+    if (unit.fortified) return;
+    if (unit.movesLeft <= 0 && unit.orders === 'sleep') return;
+    this.clearGoto(unit);
+    unit.orders = 'sleep';
+    unit.movesLeft = 0;
+    const name = UNIT_TYPES.find((u) => u.id === unit.typeId)?.name ?? unit.typeId;
+    this.log(`${name} skips remaining moves.`, 'info');
   }
 
   /** Clear fortify/sleep/Goto so the unit can take orders again. */
@@ -1576,6 +1613,8 @@ export class Game {
     // Reset player moves
     for (const u of this.units.filter((x) => x.civId === this.config.playerCivId)) {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
+      // Space/Skip is per-turn only — re-ask for orders next turn
+      if (u.orders === 'sleep') u.orders = 'none';
       u.movesLeft = this.unitMaxMoves(u.civId, u.typeId);
       if (ut.domain === 'air' && this.cityAt(u.x, u.y)?.civId === u.civId) {
         u.fuel = u.maxFuel;
@@ -1609,6 +1648,8 @@ export class Game {
         u.civId === this.config.playerCivId &&
         u.movesLeft > 0 &&
         !u.fortified &&
+        u.orders !== 'sleep' &&
+        u.orders !== 'sentry' &&
         !this.hasActiveGoto(u) &&
         u.embarkedOn === null
     );
@@ -2101,6 +2142,8 @@ export class Game {
       g.cameraY = 0;
     }
     g.statusMessage = 'Game loaded.';
+    g.lastCombatFeedback = null;
+    g.combatFeedbackSeq = 0;
     g.screen = data.victory
       ? data.victory.winnerCivId === data.config.playerCivId
         ? 'victory'
