@@ -240,7 +240,6 @@ export class App {
           <div class="title-vista-vignette"></div>
         </div>
         <div class="civ2-frame title-frame">
-          <div class="civ2-titlebar"><span class="title-text">Epoch II</span></div>
           <div class="title-frame-body">
             <div class="title-logo-stack">
               <img class="title-banner" data-testid="title-banner" src="./assets/title_banner.png" alt="" width="840" height="160" />
