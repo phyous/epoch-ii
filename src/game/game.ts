@@ -210,10 +210,11 @@ export class Game {
     this.spawnCity(p, px, py, 5);
     this.spawnCity(e, ex, ey, 3);
     const pc = this.cities.find((c) => c.civId === p)!;
-    pc.buildings.push('palace', 'barracks', 'walls', 'library', 'granary', 'port', 'airport', 'temple', 'colosseum');
+    // spawnCity already grants palace on first city — do not push palace again (TINY-DUEL-DUP-PALACE)
+    pc.buildings.push('barracks', 'walls', 'library', 'granary', 'port', 'airport', 'temple', 'colosseum');
     pc.production = 'tank';
     const ec = this.cities.find((c) => c.civId === e)!;
-    ec.buildings.push('palace', 'walls');
+    ec.buildings.push('walls');
     ec.production = 'warrior';
 
     this.spawnUnit(p, 'tank', ex - 1, ey);
