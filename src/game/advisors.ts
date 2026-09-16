@@ -164,9 +164,14 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     return t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
   });
   const wars = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
-  const ungarrisoned = cities.filter(
-    (c) => !game.unitsAt(c.x, c.y).some((u) => u.civId === pid)
-  );
+  const hasGarrison = (c: (typeof cities)[number]) =>
+    game.unitsAt(c.x, c.y).some((u) => {
+      if (u.civId !== pid) return false;
+      const t = UNIT_TYPES.find((x) => x.id === u.typeId);
+      // Any military presence counts — fortify optional
+      return !!t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
+    });
+  const ungarrisoned = cities.filter((c) => !hasGarrison(c));
   const firstUngarrisoned = ungarrisoned[0] ?? null;
   const diploLink: AdvisorLink = { label: 'Open Diplo', panel: 'diplomacy' };
   const militaryUrgency: AdvisorUrgency =
@@ -196,7 +201,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         link: diploLink,
       }),
       ungarrisoned.length
-        ? line('Warning: some cities lack garrison!', {
+        ? line('Warning: some cities have no military units present!', {
             tone: 'war',
             link: firstUngarrisoned
               ? {

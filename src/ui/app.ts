@@ -1401,6 +1401,7 @@ export class App {
         if (!ut.settler) this.improveMenuOpen = false;
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
         const cityHere = g.cityAt(u.x, u.y);
+        const canFound = ut.settler ? g.canFoundCity(u) : false;
         const viewCityBtn =
           cityHere && cityHere.civId === g.config.playerCivId
             ? `<button data-testid="btn-view-city" class="primary">Open City</button>`
@@ -1432,7 +1433,7 @@ export class App {
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${u.cargo.length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
-            ${ut.settler ? `<button data-testid="btn-found">Found City (B)</button>` : ''}
+            ${ut.settler ? `<button data-testid="btn-found" ${canFound ? '' : 'disabled'} title="${canFound ? 'Found a city here' : cityHere ? 'Tile already has a city' : 'Cannot found city on this tile'}">Found City (B)</button>` : ''}
             ${u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep'
               ? `<button data-testid="btn-wake">${g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' ? 'Cancel Goto (U)' : 'Wake (U)'}</button>`
               : `<button data-testid="btn-fortify">Fortify (F)</button><button data-testid="btn-skip" title="Skip remaining moves this turn">Skip (Space)</button>`}
@@ -2723,7 +2724,22 @@ export class App {
       }
     };
 
+    const stopRateKeyPan = (ev: KeyboardEvent) => {
+      // Keep arrow/Home/End on sliders from panning the tech canvas scrollport
+      if (
+        ev.key === 'ArrowLeft' ||
+        ev.key === 'ArrowRight' ||
+        ev.key === 'ArrowUp' ||
+        ev.key === 'ArrowDown' ||
+        ev.key === 'Home' ||
+        ev.key === 'End'
+      ) {
+        ev.stopPropagation();
+      }
+    };
+
     const sciRange = overlay.querySelector('[data-testid="sci-rate"]') as HTMLInputElement;
+    sciRange.addEventListener('keydown', stopRateKeyPan);
     sciRange.addEventListener('input', () => {
       setScienceRate(civ, Number(sciRange.value));
       syncRateLabels();
@@ -2731,20 +2747,16 @@ export class App {
       refreshCityHappiness();
       this.updateHUD();
     });
-    sciRange.addEventListener('change', () => {
-      this.showTech();
-    });
+    // Do not rebuild/refocus tech canvas on change — that steals focus and pans the tree
 
     const luxRange = overlay.querySelector('[data-testid="lux-rate"]') as HTMLInputElement;
+    luxRange.addEventListener('keydown', stopRateKeyPan);
     luxRange.addEventListener('input', () => {
       setLuxRate(civ, Number(luxRange.value));
       syncRateLabels();
       refreshRates();
       refreshCityHappiness();
       this.updateHUD();
-    });
-    luxRange.addEventListener('change', () => {
-      this.showTech();
     });
 
     overlay.querySelector('[data-testid="tech-dim"]')?.addEventListener('change', (ev) => {

@@ -3554,4 +3554,183 @@ test.describe('Epoch II', () => {
   });
 
 
+  test('PLAYTEST-NITS: Found City disabled on existing city tile', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; x: number; y: number }[];
+          units: { id: number; x: number; y: number; typeId: string; civId: number; movesLeft: number }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          canFoundCity: (u: unknown) => boolean;
+          foundCity: (u: unknown) => boolean;
+          cityAt: (x: number, y: number) => unknown;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p);
+      if (!city) return { ok: false, reason: 'no city' };
+      const settler = g.spawnUnit(p, 'settler', city.x, city.y);
+      settler.movesLeft = 1;
+      g.selectedUnitId = settler.id;
+      g.selectedCityId = null;
+      w.__epochApp.updateHUD();
+      return {
+        ok: true,
+        canFound: g.canFoundCity(settler),
+        found: g.foundCity(settler),
+        cityStill: !!g.cityAt(city.x, city.y),
+      };
+    });
+    expect(setup.ok, JSON.stringify(setup)).toBeTruthy();
+    expect(setup.canFound).toBe(false);
+    expect(setup.found).toBe(false);
+    await expect(page.getByTestId('btn-found')).toBeVisible();
+    await expect(page.getByTestId('btn-found')).toBeDisabled();
+  });
+
+  test('PLAYTEST-NITS: research slider arrows do not pan tech canvas', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    const canvas = page.getByTestId('tech-canvas');
+    await expect(canvas).toBeVisible();
+    const before = await canvas.evaluate((el) => ({ left: el.scrollLeft, top: el.scrollTop }));
+    const sci = page.getByTestId('sci-rate');
+    await sci.focus();
+    await sci.press('ArrowRight');
+    await sci.press('ArrowRight');
+    await sci.press('ArrowLeft');
+    const after = await canvas.evaluate((el) => ({ left: el.scrollLeft, top: el.scrollTop }));
+    expect(after.left).toBe(before.left);
+    expect(after.top).toBe(before.top);
+    // Slider still focused (not stolen by canvas rebuild)
+    await expect(sci).toBeFocused();
+  });
+
+  test('PLAYTEST-NITS: city modal has no horizontal overflow from worked tiles', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number }[];
+          selectedCityId: number | null;
+          screen: string;
+        };
+        __epochApp: { showCity: () => void; updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    const overflow = await page.evaluate(() => {
+      const body = document.querySelector('.city-body') as HTMLElement | null;
+      const modal = document.querySelector('[data-testid="city-modal"]') as HTMLElement | null;
+      if (!body || !modal) return { ok: false };
+      return {
+        ok: true,
+        bodyScroll: body.scrollWidth - body.clientWidth,
+        modalScroll: modal.scrollWidth - modal.clientWidth,
+      };
+    });
+    expect(overflow.ok).toBeTruthy();
+    expect(overflow.bodyScroll!, 'city-body horizontal overflow').toBeLessThanOrEqual(1);
+    expect(overflow.modalScroll!, 'city-modal horizontal overflow').toBeLessThanOrEqual(1);
+
+    // Toggle a worked tile if clickable cells exist
+    const cell = page.locator('.mini-cell.clickable').first();
+    if (await cell.count()) {
+      await cell.click();
+      const after = await page.evaluate(() => {
+        const body = document.querySelector('.city-body') as HTMLElement;
+        return body.scrollWidth - body.clientWidth;
+      });
+      expect(after, 'overflow after work toggle').toBeLessThanOrEqual(1);
+    }
+  });
+
+  test('PLAYTEST-NITS: unfortified warrior on city clears garrison warning', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; x: number; y: number }[];
+          units: { id: number; civId: number; x: number; y: number; typeId: string; fortified: boolean }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+        };
+        __epochApp: { showAdvisors: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      // Remove existing military from tile, leave one unfortified warrior
+      for (const u of [...g.units]) {
+        if (u.civId === p && u.x === city.x && u.y === city.y) {
+          const idx = g.units.indexOf(u);
+          if (idx >= 0) g.units.splice(idx, 1);
+        }
+      }
+      const warr = g.spawnUnit(p, 'warrior', city.x, city.y);
+      warr.fortified = false;
+      w.__epochApp.showAdvisors();
+    });
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const military = page.getByTestId('advisor-military');
+    await expect(military).toBeVisible();
+    await expect(military).not.toContainText(/no military units present/i);
+    await expect(military).not.toContainText(/lack garrison/i);
+    await expect(military).toContainText(/garrisons/i);
+  });
+
+  test('PLAYTEST-NITS: pedia selected item has light text on dark bg', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-pedia').click();
+    await expect(page.getByTestId('pedia-modal')).toBeVisible();
+    await page.getByTestId('pedia-cat-governments').click();
+    const item = page.getByTestId('pedia-item-autocracy');
+    await item.click();
+    await expect(item).toHaveClass(/active/);
+    const contrast = await item.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const strong = el.querySelector('strong');
+      const muted = el.querySelector('.muted');
+      const strongCs = strong ? getComputedStyle(strong) : null;
+      const mutedCs = muted ? getComputedStyle(muted) : null;
+      const parse = (c: string) => {
+        const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (!m) return 0;
+        const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
+        return (r * 299 + g * 587 + b * 114) / 1000;
+      };
+      return {
+        bg: parse(cs.backgroundColor),
+        item: parse(cs.color),
+        strong: strongCs ? parse(strongCs.color) : 0,
+        muted: mutedCs ? parse(mutedCs.color) : 0,
+      };
+    });
+    // Selected bg is dark (~30); text must be light parchment (~200+)
+    expect(contrast.bg).toBeLessThan(80);
+    expect(contrast.strong).toBeGreaterThan(160);
+    expect(contrast.muted).toBeGreaterThan(160);
+  });
+
+
 });
