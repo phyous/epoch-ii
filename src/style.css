@@ -158,7 +158,8 @@ html, body {
   position: relative;
   overflow: hidden;
 }
-.title-screen > *:not(.title-vista),
+/* Exclude overlay host so it stays position:absolute;inset:0 (relative would shrink-wrap). */
+.title-screen > *:not(.title-vista):not(.title-modal-host),
 .newgame-screen > *:not(.title-vista) {
   position: relative;
   z-index: 1;
@@ -185,34 +186,17 @@ html, body {
   width: 100%;
   margin-bottom: 0.35rem;
 }
-/* Banner img hidden until a dedicated ~840×160 wordmark plate lands (splash duplicate for now). */
-.title-banner { display: none; }
-.title-wordmark {
-  width: min(420px, 82vw);
-  height: 1.1rem;
-  margin-bottom: 0.35rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.title-wordmark-plate {
+/* Dedicated ~840×160 wordmark plate (art carries title; HTML .game-title stays quiet). */
+.title-banner {
   display: block;
-  width: 100%;
-  height: 4px;
-  border-radius: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--chrome-oak-lo) 8%,
-    var(--chrome-brass) 28%,
-    var(--chrome-brass-hi) 50%,
-    var(--chrome-brass) 72%,
-    var(--chrome-oak-lo) 92%,
-    transparent 100%
-  );
-  box-shadow:
-    0 1px 0 var(--chrome-ink),
-    0 0 12px rgba(218, 176, 42, 0.25);
+  width: min(840px, 92vw);
+  height: auto;
+  max-height: 160px;
+  margin: 0 auto 0.25rem;
+  object-fit: contain;
+  image-rendering: auto;
+  border: none;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.55));
 }
 .game-title {
   font-size: clamp(2.6rem, 8vw, 4.2rem);
@@ -225,6 +209,22 @@ html, body {
     3px 3px 0 var(--chrome-ink),
     -1px -1px 0 var(--chrome-oak-lo);
   font-weight: 800;
+}
+.game-title--quiet {
+  /* Art banner carries the wordmark; keep HTML for a11y/fallback but visually subdued. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+  font-size: 1px;
+  letter-spacing: normal;
+  text-shadow: none;
+  color: transparent;
 }
 .title-logo-rule {
   width: min(280px, 70%);
@@ -349,10 +349,13 @@ html, body {
 }
 
 /* Title Options / Credits overlays */
-.title-modal-host {
+.title-screen > .title-modal-host {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: 20;
+  pointer-events: none;
 }
 .title-modal-host[hidden] { display: none !important; }
 .title-modal-backdrop {
@@ -363,10 +366,14 @@ html, body {
   justify-content: center;
   padding: 1rem;
   background: rgba(8, 10, 18, 0.72);
+  pointer-events: auto;
 }
-.title-modal-frame {
+/* Beat .civ2-frame { width:100%; max-width:560px } which follows later in this file. */
+.civ2-frame.title-modal-frame {
+  min-width: min(320px, 94vw);
   max-width: min(420px, 94vw);
-  width: 100%;
+  width: min(360px, 94vw);
+  flex: 0 0 auto;
 }
 .title-modal-body {
   padding: 1rem 1.15rem 1.15rem;
@@ -2448,15 +2455,15 @@ button.hud-audio {
 
 .end-body { text-align: center; }
 .end-banner {
-  display: none; /* was title_banner duplicate */
   display: block;
   width: min(100%, 512px);
-  max-height: 150px;
+  height: auto;
+  max-height: 120px;
   margin: 0 auto 0.7rem;
-  object-fit: cover;
+  object-fit: contain;
   object-position: center;
   border: 2px solid #8a7238;
-  image-rendering: pixelated;
+  image-rendering: auto;
 }
 .end-stats {
   display: grid;
