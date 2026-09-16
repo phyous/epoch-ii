@@ -1530,6 +1530,72 @@ test.describe('Epoch II', () => {
     expect(afterUi.gold).toBeLessThan(400);
   });
 
+  test('CITY-PROD-AUTOQUEUE: natural finish leaves production Idle', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            shields: number;
+            buildings: string[];
+          }[];
+          units: { civId: number; typeId: string }[];
+          prodCost: (id: string) => number;
+          completeProduction: (city: unknown) => void;
+        };
+      }).__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      city.buildings = city.buildings.filter((b) => b !== 'barracks');
+      // Simulate natural finish of barracks with 3 overflow shields
+      city.production = 'barracks';
+      const cost = g.prodCost('barracks');
+      city.shields = cost + 3;
+      city.shields -= cost;
+      g.completeProduction(city);
+      return {
+        production: city.production,
+        shields: city.shields,
+        hasBarracks: city.buildings.includes('barracks'),
+      };
+    });
+    expect(result.hasBarracks).toBeTruthy();
+    expect(result.production).toBeNull();
+    expect(result.shields).toBe(3);
+
+    // Warrior natural finish also Idle (no auto-queue)
+    const war = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { civId: number; production: string | null; shields: number }[];
+          units: { civId: number; typeId: string }[];
+          prodCost: (id: string) => number;
+          completeProduction: (city: unknown) => void;
+        };
+      }).__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      const before = g.units.filter((u) => u.civId === p && u.typeId === 'warrior').length;
+      city.production = 'warrior';
+      const cost = g.prodCost('warrior');
+      city.shields = cost;
+      city.shields -= cost;
+      g.completeProduction(city);
+      const after = g.units.filter((u) => u.civId === p && u.typeId === 'warrior').length;
+      return { production: city.production, shields: city.shields, before, after };
+    });
+    expect(war.after).toBe(war.before + 1);
+    expect(war.production).toBeNull();
+    expect(war.shields).toBe(0);
+  });
+
   test('CITY-RUSHBUY-NO-COMPLETE: rush Warrior spawns unit and clears queue', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
