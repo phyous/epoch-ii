@@ -267,18 +267,25 @@ export function resetTechLayoutCache(): void {
   depthCache.clear();
 }
 
-/** Clear stale targets and auto-pick an available tech when none is set. */
-export function ensureResearching(civ: CivState): void {
+/**
+ * Clear stale research targets. With autoPick (AI), assign avail[0] when unset.
+ * Default autoPick:false — humans must choose via the Science picker.
+ */
+export function ensureResearching(civ: CivState, opts?: { autoPick?: boolean }): void {
   if (civ.researching && civ.techs.includes(civ.researching)) {
     civ.researching = null;
     civ.researchProgress = 0;
   }
-  if (!civ.researching) {
+  if (!civ.researching && opts?.autoPick) {
     const avail = availableTechs(civ);
     if (avail.length) civ.researching = avail[0]!.id;
   }
 }
 
+/**
+ * Apply beakers toward the current target. Idle (null researching) applies 0 progress.
+ * On complete: leave researching null (no silent next) — humans open the picker; AI uses ai.ts.
+ */
 export function advanceResearch(civ: CivState, beakers: number): string | null {
   ensureResearching(civ);
   if (!civ.researching) {
@@ -292,8 +299,6 @@ export function advanceResearch(civ: CivState, beakers: number): string | null {
     civ.researchProgress = 0;
     const done = tech.id;
     civ.researching = null;
-    const avail = availableTechs(civ);
-    if (avail.length) civ.researching = avail[0]!.id;
     return done;
   }
   return null;

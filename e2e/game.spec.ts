@@ -631,6 +631,7 @@ test.describe('Epoch II', () => {
         __epochApp: { updateHUD: () => void };
         __epochGame: {
           units: { civId: number; movesLeft: number }[];
+          civs: { researching: string | null }[];
           config: { playerCivId: number };
         };
       };
@@ -639,6 +640,8 @@ test.describe('Epoch II', () => {
       for (const u of g.units) {
         if (u.civId === p) u.movesLeft = 0;
       }
+      // SP-04: End Turn while null opens picker — set a target so this test covers turn advance
+      g.civs[p]!.researching = 'alphabet';
       w.__epochApp.updateHUD();
     });
     await expect(page.getByTestId('end-turn-toast')).toBeVisible();
@@ -3065,7 +3068,7 @@ test.describe('Epoch II', () => {
     });
     expect(start.gold).toBe(25);
     expect(start.scienceRate).toBe(5);
-    expect(start.researching).toBe('alphabet');
+    expect(start.researching).toBeNull(); // SP-01: no silent Alphabet
     expect(start.barracksCost).toBe(18);
     expect(start.warriorCost).toBe(10);
 
@@ -3087,6 +3090,12 @@ test.describe('Epoch II', () => {
     });
     expect(founded.hasPalace).toBeTruthy();
 
+    // SP-01/03: Research opens picker while null — pick Alphabet then open tree
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('science-picker')).toBeVisible();
+    await page.getByTestId('science-pick-alphabet').click();
+    await page.getByTestId('science-begin').click();
+    await expect(page.getByTestId('science-picker')).toHaveCount(0);
     await page.getByTestId('btn-tech').click();
     await expect(page.getByTestId('tech-modal')).toBeVisible();
     const techInfo = await page.evaluate(() => {
@@ -3134,12 +3143,18 @@ test.describe('Epoch II', () => {
 
     await page.evaluate(() => {
       const w = window as unknown as {
-        __epochGame: { config: { playerCivId: number }; civs: { techs: string[] }[] };
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { techs: string[]; researching: string | null; researchProgress: number }[];
+        };
         __epochApp: { showAdvisors: () => void };
       };
       const civ = w.__epochGame.civs[w.__epochGame.config.playerCivId]!;
       if (!civ.techs.includes('alphabet')) civ.techs.push('alphabet');
       if (!civ.techs.includes('writing')) civ.techs.push('writing');
+      // Clearing completed Alphabet leaves researching null → picker; keep a valid target for Advisors assert
+      civ.researching = 'map_making';
+      civ.researchProgress = 0;
       w.__epochApp.showAdvisors();
     });
     await expect(page.getByTestId('advisors-modal')).toBeVisible();
@@ -3180,6 +3195,7 @@ test.describe('Epoch II', () => {
           config: { playerCivId: number };
           units: { id: number; civId: number; typeId: string }[];
           cities: { civId: number }[];
+          civs: { researching: string | null }[];
           foundCity: (u: unknown) => boolean;
         };
       };
@@ -3188,6 +3204,8 @@ test.describe('Epoch II', () => {
       const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
       if (!settler) throw new Error('no settler');
       if (!g.foundCity(settler)) throw new Error('foundCity failed');
+      // SP-01 leaves researching null; set a target so Advisors UI (not picker) is tested here
+      g.civs[p]!.researching = 'alphabet';
     });
 
     await page.getByTestId('btn-advisors').click();
@@ -3730,6 +3748,100 @@ test.describe('Epoch II', () => {
     expect(contrast.bg).toBeLessThan(80);
     expect(contrast.strong).toBeGreaterThan(160);
     expect(contrast.muted).toBeGreaterThan(160);
+  });
+
+
+  test('SCIENCE-PICKER: null research → picker; Esc blocked; Begin sets HUD', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    const startResearch = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { config: { playerCivId: number }; civs: { researching: string | null }[] };
+      }).__epochGame;
+      return g.civs[g.config.playerCivId]!.researching;
+    });
+    expect(startResearch).toBeNull();
+    await expect(page.getByTestId('hud-science')).toContainText(/No research/i);
+
+    // Found first city (game API) then Advisors surfaces blocking picker (SP-04)
+    await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          units: { id: number; civId: number; typeId: string }[];
+          foundCity: (u: unknown) => boolean;
+        };
+      }).__epochGame;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!settler) throw new Error('no settler');
+      if (!g.foundCity(settler)) throw new Error('foundCity failed');
+    });
+
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('science-picker')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('science-picker-lead')).toContainText(/what shall we research/i);
+    await expect(page.getByTestId('science-pick-alphabet')).toBeVisible();
+    await expect(page.getByTestId('science-begin')).toBeDisabled();
+    await expect(page.getByTestId('science-open-tree')).toBeVisible();
+
+    // Esc must not dismiss
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('science-picker')).toBeVisible();
+    await expect(page.getByTestId('ui-toast')).toContainText(/must choose/i);
+
+    // Select (blue accent) then Begin Research — gold researching only after confirm
+    await page.getByTestId('science-pick-alphabet').click();
+    await expect(page.getByTestId('science-pick-alphabet')).toHaveClass(/selected/);
+    await expect(page.getByTestId('science-begin')).toBeEnabled();
+    await page.getByTestId('science-begin').click();
+    await expect(page.getByTestId('science-picker')).toHaveCount(0);
+
+    const after = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { config: { playerCivId: number }; civs: { researching: string | null }[] };
+      }).__epochGame;
+      return g.civs[g.config.playerCivId]!.researching;
+    });
+    expect(after).toBe('alphabet');
+    await expect(page.getByTestId('hud-science')).toContainText(/Alphabet/i);
+    await expect(page.getByTestId('hud-science')).not.toContainText(/No research/i);
+
+    // Tree bridge: Open full tree… + Research this also confirms
+    await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { config: { playerCivId: number }; civs: { researching: string | null; researchProgress: number }[] };
+      }).__epochGame;
+      g.civs[g.config.playerCivId]!.researching = null;
+      g.civs[g.config.playerCivId]!.researchProgress = 0;
+    });
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('science-picker')).toBeVisible();
+    await page.getByTestId('science-open-tree').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    // Pick an available node and Research this
+    await page.locator('.tech-node.tech-available').first().click();
+    const researchBtn = page.getByTestId('tech-research-btn');
+    await expect(researchBtn).toBeVisible();
+    await researchBtn.click();
+    await expect(page.getByTestId('tech-modal')).toHaveCount(0);
+    await expect(page.getByTestId('science-picker')).toHaveCount(0);
+    const bridged = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { config: { playerCivId: number }; civs: { researching: string | null }[] };
+      }).__epochGame;
+      return g.civs[g.config.playerCivId]!.researching;
+    });
+    expect(bridged).toBeTruthy();
   });
 
 
