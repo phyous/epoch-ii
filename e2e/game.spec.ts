@@ -1530,6 +1530,24 @@ test.describe('Epoch II', () => {
     expect(afterUi.gold).toBeLessThan(400);
   });
 
+  test('TINY-DUEL-DUP-PALACE: Rome and Thebes have a single palace', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    const counts = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { cities: { name: string; buildings: string[] }[] };
+      }).__epochGame;
+      return g.cities.map((c) => ({
+        name: c.name,
+        palace: c.buildings.filter((b) => b === 'palace').length,
+        buildings: [...c.buildings],
+      }));
+    });
+    for (const c of counts) {
+      expect(c.palace, JSON.stringify(c)).toBe(1);
+    }
+  });
+
   test('CITY-PROD-AUTOQUEUE: natural finish leaves production Idle', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
