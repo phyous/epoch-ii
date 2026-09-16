@@ -11,6 +11,19 @@ test.beforeAll(() => {
 });
 
 test.describe('Epoch II', () => {
+  test('BUG-OPTIONS-LABEL-CONTRAST: options labels use ink on parchment', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-options').click();
+    await expect(page.getByTestId('options-modal')).toBeVisible();
+    const label = page.locator('.options-row span').first();
+    await expect(label).toBeVisible();
+    await expect(label).toHaveText(/Music/i);
+    const color = await label.evaluate((el) => getComputedStyle(el).color);
+    // ink #14100C ≈ rgb(20, 16, 12) — not parchment-light
+    expect(color).toMatch(/rgb\(\s*20,\s*16,\s*12\s*\)/);
+  });
+
   test('TITLE-BANNER-ALIGN: wordmark stays inside title frame', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
