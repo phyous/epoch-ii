@@ -86,13 +86,19 @@ const MAP_SIZE_OPTIONS: { id: MapSize; label: string; hint: string }[] = [
 ];
 
 function wonderFrameSx(id: string): number {
-  const order = ['oracle', 'colossus', 'apollo'];
+  const order = [
+    'oracle',
+    'colossus',
+    'apollo',
+    'great_library',
+    'hanging_gardens',
+    'sun_temple',
+    'ironworks',
+  ];
   const i = order.indexOf(id);
   if (i >= 0) return i * 32;
-  // Extra wonders share frames until sheet expands
-  let h = 0;
-  for (let k = 0; k < id.length; k++) h = (h + id.charCodeAt(k) * (k + 1)) % 3;
-  return h * 32;
+  // Unknown id — pin to first frame (sheet is complete; no hash fallback)
+  return 0;
 }
 
 
@@ -237,7 +243,7 @@ export class App {
           <div class="civ2-titlebar"><span class="title-text">Epoch II</span></div>
           <div class="title-frame-body">
             <div class="title-logo-stack">
-              <img class="title-banner" src="./assets/title_banner.png" alt="" width="840" height="160" />
+              <img class="title-banner" data-testid="title-banner" src="./assets/title_banner.png" alt="" width="840" height="160" />
               <h1 class="game-title game-title--quiet">EPOCH II</h1>
               <div class="title-logo-rule" aria-hidden="true"></div>
             </div>

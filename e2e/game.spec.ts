@@ -11,6 +11,26 @@ test.beforeAll(() => {
 });
 
 test.describe('Epoch II', () => {
+  test('TITLE-BANNER-ALIGN: wordmark stays inside title frame', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    const banner = page.getByTestId('title-banner');
+    await expect(banner).toBeVisible();
+    const frame = page.locator('.title-frame');
+    const b = await banner.boundingBox();
+    const f = await frame.boundingBox();
+    expect(b).toBeTruthy();
+    expect(f).toBeTruthy();
+    // Banner must not spill past the parchment plate (the 840px overflow bug).
+    expect(b!.x).toBeGreaterThanOrEqual(f!.x - 2);
+    expect(b!.x + b!.width).toBeLessThanOrEqual(f!.x + f!.width + 2);
+    // Roughly centered within the frame
+    const bannerMid = b!.x + b!.width / 2;
+    const frameMid = f!.x + f!.width / 2;
+    expect(Math.abs(bannerMid - frameMid)).toBeLessThan(24);
+    await page.screenshot({ path: path.join(SHOTS, 'title-banner-align.png'), fullPage: true });
+  });
+
   test('title screen loads and new game starts', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
@@ -129,6 +149,14 @@ test.describe('Epoch II', () => {
 
     await page.getByTestId('btn-diplo').click();
     await expect(page.getByTestId('diplo-modal')).toBeVisible();
+    const bust = page.locator('.diplo-bust').first();
+    if (await bust.count()) {
+      await expect(bust).toBeVisible();
+      const bustBox = await bust.boundingBox();
+      expect(bustBox, 'diplo-bust non-zero box').toBeTruthy();
+      expect(bustBox!.width).toBeGreaterThanOrEqual(64);
+      expect(bustBox!.height).toBeGreaterThanOrEqual(64);
+    }
     await page.getByTestId('btn-modal-close').click();
   });
 
@@ -3032,6 +3060,22 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('advisor-science')).toContainText(/Libraries boosting research/i);
   });
 
+  test('DIPLO-PORTRAIT: contacted row shows >=64px oak bust', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-diplo').click();
+    await expect(page.getByTestId('diplo-modal')).toBeVisible();
+    const bust = page.locator('.diplo-bust').first();
+    await expect(bust).toBeVisible();
+    const box = await bust.boundingBox();
+    expect(box).toBeTruthy();
+    expect(box!.width).toBeGreaterThanOrEqual(64);
+    expect(box!.height).toBeGreaterThanOrEqual(64);
+    // Oak frame must remain even before/without art class
+    await expect(bust).toHaveCSS('min-width', '80px');
+    await expect(bust).toHaveCSS('min-height', '80px');
+  });
+
   test('ADVISOR-LINKS: urgency color + deep links to Tech/Gov/City', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
@@ -3065,9 +3109,43 @@ test.describe('Epoch II', () => {
 
     const science = page.getByTestId('advisor-science');
     await expect(science).toHaveAttribute('data-urgency', /^(ok|warn|war)$/);
-    await expect(science.locator('.advisor-urgency-pip')).toBeVisible();
+    const sciPip = science.locator('.advisor-urgency-pip');
+    await expect(sciPip).toBeVisible();
+    const pipBox = await sciPip.boundingBox();
+    expect(pipBox, 'advisor urgency pip has non-zero box').toBeTruthy();
+    expect(pipBox!.width).toBeGreaterThanOrEqual(10);
+    expect(pipBox!.height).toBeGreaterThanOrEqual(10);
+
+    const sciLink = page.getByTestId('advisor-links-science').getByRole('button', { name: /Open Tech/i });
+    await expect(sciLink).toBeVisible();
+    const sciLinkBox = await sciLink.boundingBox();
+    expect(sciLinkBox, 'Open Tech deep-link non-zero box').toBeTruthy();
+    expect(sciLinkBox!.width).toBeGreaterThanOrEqual(48);
+    expect(sciLinkBox!.height).toBeGreaterThanOrEqual(20);
+
+    // Bottom-row cards must not clip deep-links (Military / Trade)
+    for (const id of ['military', 'trade'] as const) {
+      const linkWrap = page.getByTestId(`advisor-links-${id}`);
+      const btn = linkWrap.locator('button.advisor-deep-link').first();
+      await expect(btn).toBeVisible();
+      const box = await btn.boundingBox();
+      expect(box, `${id} deep-link visible box`).toBeTruthy();
+      expect(box!.height).toBeGreaterThanOrEqual(20);
+    }
+
     await expect(page.getByTestId('advisor-links-science')).toContainText(/Open Tech/i);
     await expect(page.getByTestId('advisor-links-domestic')).toContainText(/Open Gov/i);
+    // Bottom-row deep-links must be fully inside the modal (not half-cut by chrome frame)
+    const modalBox = await page.getByTestId('advisors-modal').boundingBox();
+    expect(modalBox).toBeTruthy();
+    for (const id of ['advisor-links-military', 'advisor-links-trade'] as const) {
+      const link = page.getByTestId(id).locator('button').first();
+      await expect(link).toBeVisible();
+      const box = await link.boundingBox();
+      expect(box).toBeTruthy();
+      expect(box!.y + box!.height).toBeLessThanOrEqual(modalBox!.y + modalBox!.height - 4);
+    }
+
     // Writing gate still holds on fresh game
     await expect(science).not.toContainText(/[Ll]ibrar/);
 

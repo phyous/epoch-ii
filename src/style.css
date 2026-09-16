@@ -18,7 +18,8 @@
    * dark-ink pass lands solid #E4D09E panels + dark ink text. Do not raise % yet —
    * light HUD/modal text still needs the navy under-tint for contrast.
    */
-  --chrome-parchment-body: color-mix(in srgb, var(--chrome-parchment) 16%, var(--chrome-steel));
+  /* PARCHMENT-INK — solid parchment plate; ink text on modal bodies */
+  --chrome-parchment-body: #E4D09E;
   /* Multi-weight brass bevel recipes (box-shadow, not flat hairlines) */
   --bevel-outer:
     0 0 0 1px var(--chrome-ink),
@@ -167,10 +168,7 @@ html, body {
 
 .title-frame {
   max-width: min(520px, 94vw);
-  box-shadow:
-    var(--bevel-outer),
-    0 18px 48px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(220, 188, 96, 0.28);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
 }
 .title-frame-body {
   padding: 1.35rem 1.6rem 1.6rem;
@@ -184,16 +182,24 @@ html, body {
   flex-direction: column;
   align-items: center;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin-bottom: 0.35rem;
+  overflow: visible;
 }
-/* Dedicated ~840×160 wordmark plate (art carries title; HTML .game-title stays quiet). */
+/* Dedicated ~840×160 wordmark plate (art carries title; HTML .game-title stays quiet).
+   Must fit .title-frame (~520px): an 840px / 92vw width overflows the plate and
+   flex/auto-margin pins the spill to the right (Philip shot 2026-09-16). */
 .title-banner {
   display: block;
-  width: min(840px, 92vw);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
   height: auto;
-  max-height: 160px;
+  max-height: 120px;
   margin: 0 auto 0.25rem;
   object-fit: contain;
+  object-position: center;
   image-rendering: auto;
   border: none;
   filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.55));
@@ -271,31 +277,28 @@ html, body {
 .menu-btn, button {
   font: inherit;
   cursor: pointer;
-  /* Oak face + brass rim + ink outline */
-  background: linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 52%, var(--chrome-oak-lo) 100%);
-  color: var(--text);
+  /* CHROME-9SLICE — painted oak button plates */
+  background: url('/assets/chrome_button_idle.png') center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  color: var(--chrome-parchment);
   border: 1px solid var(--chrome-brass);
   padding: 0.55rem 1.1rem;
   border-radius: 1px;
   box-shadow:
-    var(--bevel-control-inset),
-    0 1px 0 var(--chrome-ink);
-  transition: background 0.12s, transform 0.08s, box-shadow 0.12s, border-color 0.12s;
+    0 0 0 1px var(--chrome-ink);
+  transition: background-image 0.12s, transform 0.08s, box-shadow 0.12s, border-color 0.12s;
 }
 .menu-btn:hover, button:hover:not(:disabled) {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--chrome-brass-hi) 28%, var(--chrome-oak-hi)) 0%, var(--chrome-oak) 55%, var(--chrome-oak-lo) 100%);
+  background-image: url('/assets/chrome_button_hover.png');
   border-color: var(--chrome-brass-hi);
   box-shadow:
-    inset 0 1px 0 rgba(220, 188, 96, 0.55),
-    inset 0 -1px 0 rgba(20, 16, 12, 0.45),
     0 0 0 1px var(--chrome-ink),
     0 0 0 2px rgba(220, 188, 96, 0.35);
   transform: translateY(-1px);
 }
 .menu-btn:active:not(:disabled), button:active:not(:disabled) {
-  background: linear-gradient(180deg, var(--chrome-oak-lo) 0%, var(--chrome-oak) 100%);
+  background-image: url('/assets/chrome_button_down.png');
   box-shadow:
-    inset 0 2px 4px rgba(20, 16, 12, 0.55),
     0 0 0 1px var(--chrome-ink);
   transform: translateY(0);
 }
@@ -307,13 +310,14 @@ html, body {
 .menu-btn.secondary {
   border-color: var(--chrome-oak-hi);
   color: var(--chrome-parchment);
-  background: linear-gradient(180deg, var(--chrome-oak) 0%, var(--chrome-oak-lo) 100%);
+  background: url('/assets/chrome_button_idle.png') center / 100% 100% no-repeat;
+  image-rendering: pixelated;
 }
 .menu-btn.active, button.active {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--chrome-gold) 18%, var(--chrome-oak)) 0%, var(--chrome-oak) 100%);
+  background: url('/assets/chrome_button_hover.png') center / 100% 100% no-repeat;
+  image-rendering: pixelated;
   border-color: var(--chrome-brass-hi);
   box-shadow:
-    inset 0 0 0 1px rgba(220, 188, 96, 0.2),
     0 0 0 1px var(--chrome-ink),
     0 0 0 2px var(--chrome-brass-hi);
 }
@@ -408,32 +412,30 @@ html, body {
 /* Classic framed windows — shared brass/oak/parchment shell */
 .civ2-frame {
   background: var(--chrome-parchment-body);
-  border: none;
-  box-shadow:
-    var(--bevel-outer),
-    0 12px 40px #000a,
-    inset 0 1px 0 rgba(220, 188, 96, 0.22);
+  color: var(--chrome-ink);
+  border: 12px solid transparent;
+  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
+  box-shadow: 0 12px 40px #000a;
   max-width: min(560px, 94vw);
   width: 100%;
 }
 .civ2-titlebar {
-  background: var(--titlebar);
+  background: url('/assets/chrome_titlebar.png') repeat-x;
+  background-size: auto 28px;
+  image-rendering: pixelated;
   color: var(--chrome-parchment);
   font-weight: 700;
   font-size: 0.95rem;
   letter-spacing: 0.06em;
   padding: 0.28rem 0.4rem 0.28rem 0.75rem;
   border-bottom: none;
-  box-shadow:
-    inset 0 1px 0 rgba(220, 188, 96, 0.45),
-    inset 0 -1px 0 var(--chrome-ink),
-    0 2px 0 var(--chrome-brass),
-    0 3px 0 var(--chrome-ink);
+  box-shadow: none;
   text-shadow: 1px 1px 0 var(--chrome-ink);
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 1.85rem;
+  min-height: 28px;
+  height: auto;
   position: relative;
 }
 .civ2-titlebar .title-text { flex: 0 1 auto; }
@@ -472,14 +474,14 @@ html, body {
 .newgame-frame {
   max-width: min(920px, 98vw);
   width: 100%;
-  box-shadow:
-    var(--bevel-outer),
-    0 16px 44px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(220, 188, 96, 0.25);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
 }
 .newgame-body {
   padding: 1.15rem 1.4rem 1.35rem;
+  color: var(--chrome-ink);
 }
+.newgame-body .muted { color: var(--chrome-oak); opacity: 1; }
+.newgame-body .civ-trait { color: var(--chrome-parchment); }
 .newgame-vista .title-layer-splash { display: none; }
 
 .civ-picker {
@@ -750,8 +752,7 @@ html, body {
 }
 /*
  * H-01 HUD-WELL — resource clusters as Oak & Brass inset wells.
- * CSS solid ink pad + brass ring now; swap .hud-resource-well to
- * chrome_resource_well.png (20×20) when Overseer delivers.
+ * Uses chrome_resource_well.png (20×20).
  */
 .hud-stats .hud-stat-well {
   display: inline-flex;
@@ -767,7 +768,7 @@ html, body {
     inset 0 2px 4px rgba(0, 0, 0, 0.55),
     inset 0 -1px 0 rgba(220, 188, 96, 0.12);
 }
-/* 20×20 icon nest — CSS stand-in for chrome_resource_well.png */
+/* 20×20 icon nest — chrome_resource_well.png */
 .hud-resource-well {
   display: inline-flex;
   align-items: center;
@@ -776,16 +777,10 @@ html, body {
   height: 20px;
   flex-shrink: 0;
   box-sizing: border-box;
-  background: var(--chrome-ink);
   border-radius: 1px;
-  box-shadow:
-    0 0 0 1px var(--chrome-brass),
-    inset 0 1px 2px rgba(0, 0, 0, 0.7),
-    inset 0 -1px 0 rgba(220, 188, 96, 0.22);
-  /* PNG hook (when asset lands):
-   * background: url(../assets/chrome_resource_well.png) center / 20px 20px no-repeat;
-   * box-shadow: none;
-   */
+  background: url('/assets/chrome_resource_well.png') center / 20px 20px no-repeat;
+  image-rendering: pixelated;
+  box-shadow: none;
 }
 .hud-resource-well .sheet-icon {
   display: block;
@@ -911,24 +906,20 @@ button.hud-audio {
   overflow: auto;
   padding: 0.55rem 0.65rem;
   font-size: 0.84rem;
-  /* Orders card — parchment inset */
-  background-color: var(--chrome-parchment-body);
-  background-image:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--chrome-parchment) 10%, transparent) 0%,
-      transparent 40%
-    );
-  border: none;
+  /* Orders card — parchment 9-slice + ink */
+  color: var(--chrome-ink);
+  background: var(--chrome-parchment-body);
+  border: 12px solid transparent;
+  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
   border-radius: 0;
   max-width: none;
   max-height: none;
   margin: 0.4rem;
-  box-shadow: var(--bevel-section);
+  box-shadow: none;
 }
 .unit-panel h3 {
   margin: 0 0 0.35rem;
-  color: var(--chrome-brass-hi);
+  color: var(--chrome-oak-lo);
   font-size: 1.05rem;
   border-bottom: none;
   padding-bottom: 0.25rem;
@@ -945,25 +936,23 @@ button.hud-audio {
   gap: 0.5rem;
   padding: 0.28rem 0.65rem;
   min-height: 1.6rem;
-  /* Status parchment strip */
-  background-color: var(--chrome-parchment-body);
-  background-image: linear-gradient(180deg, color-mix(in srgb, var(--chrome-parchment) 12%, var(--chrome-steel)) 0%, var(--chrome-steel) 100%);
-  border-top: none;
+  /* Status parchment strip — solid parchment + ink */
+  background: var(--chrome-parchment-body);
+  border-top: 1px solid var(--chrome-brass);
   box-shadow:
-    inset 0 1px 0 var(--chrome-brass-hi),
     0 -1px 0 var(--chrome-ink),
-    0 -2px 0 var(--chrome-brass),
-    0 -3px 0 var(--chrome-ink);
+    0 -2px 0 var(--chrome-brass);
   font-size: 0.78rem;
-  color: var(--muted);
+  color: var(--chrome-ink);
   z-index: 5;
   overflow: hidden;
 }
+.status-bar .muted { color: var(--chrome-oak); opacity: 1; }
 .status-ticker {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--text);
+  color: var(--chrome-ink);
   flex: 1;
   min-width: 0;
 }
@@ -992,7 +981,9 @@ button.hud-audio {
 /* Shared modal shell — Diplo/Gov/Tech/Pedia/Advisors (+ city/end) */
 .modal {
   background: var(--chrome-parchment-body);
-  border: none;
+  color: var(--chrome-ink);
+  border: 12px solid transparent;
+  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
   border-radius: 0;
   padding: 0;
   max-width: min(640px, 92vw);
@@ -1000,10 +991,7 @@ button.hud-audio {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow:
-    var(--bevel-outer),
-    0 16px 48px #000c,
-    inset 0 1px 0 rgba(220, 188, 96, 0.2);
+  box-shadow: 0 16px 48px #000c;
 }
 .city-modal {
   max-width: min(920px, 96vw);
@@ -1013,13 +1001,32 @@ button.hud-audio {
   padding: 0.9rem 1.15rem 1.15rem;
   overflow: auto;
   max-height: calc(85vh - 2rem);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--chrome-parchment) 14%, transparent) 0%,
-      transparent 28%
-    ),
-    var(--chrome-parchment-body);
+  color: var(--chrome-ink);
+  background: var(--chrome-parchment-body);
+}
+.modal-body .muted {
+  color: var(--chrome-oak);
+  opacity: 1;
+}
+/* Dark inset panels keep parchment text on steel */
+.modal-body .diplo-row,
+.modal-body .advisor-card,
+.modal-body .gov-pick,
+.modal-body .tech-detail,
+.modal-body .tech-canvas-wrap,
+.modal-body .pedia-list,
+.modal-body .pedia-detail,
+.modal-body .resource-panel,
+.modal-body .storage-box,
+.modal-body .city-col,
+.modal-body .citizen-block,
+.modal-body .city-view-panel,
+.modal-body .yield-ledger {
+  color: var(--chrome-parchment);
+}
+.modal-body .diplo-row .muted,
+.modal-body .advisor-card .muted {
+  color: var(--chrome-oak-hi);
 }
 /* Oak footer action plate when modal ends with button rows */
 .modal-body > .horizontal-menu,
@@ -1080,11 +1087,16 @@ button.hud-audio {
 }
 .diplo-row button { font-size: 0.75rem; padding: 0.25rem 0.5rem; }
 
-/* D-01 DIPLO-PORTRAIT — 64–96px bust + oak/brass frame; reuses .civ-portrait-img */
+/* D-01 DIPLO-PORTRAIT — 80px oak/brass bust; never collapse; reuses .civ-portrait-img */
 .diplo-bust {
   flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
   width: 80px;
   height: 80px;
+  min-width: 80px;
+  min-height: 80px;
   box-sizing: border-box;
   padding: 4px;
   background:
@@ -1094,10 +1106,14 @@ button.hud-audio {
     0 0 0 1px var(--chrome-ink),
     inset 0 0 0 1px rgba(220, 188, 96, 0.35);
   position: relative;
+  overflow: hidden;
 }
 .diplo-bust .civ-portrait-inner {
+  flex: 1 1 auto;
   width: 100%;
   height: 100%;
+  min-width: 64px;
+  min-height: 64px;
   border-radius: 2px;
   border: 2px solid var(--chrome-brass);
   box-shadow:
@@ -1109,6 +1125,11 @@ button.hud-audio {
     linear-gradient(#b77a55 0 0) 30px 46px / 10px 8px no-repeat,
     linear-gradient(var(--civ-dark, #1e4a7a) 0 0) 10px 52px / 50px 22px no-repeat,
     linear-gradient(#0a1220cc, #101b2dcc);
+}
+.diplo-bust.has-art .leader-hair,
+.diplo-bust.has-art .civ-portrait-inner::before,
+.diplo-bust.has-art .civ-portrait-inner::after {
+  display: none;
 }
 .diplo-bust .civ-portrait-inner::before {
   left: 24px;
@@ -1145,18 +1166,21 @@ button.hud-audio {
 }
 
 .end-modal { text-align: center; min-width: min(420px, 90vw); }
-.end-modal h1 { font-size: 2.2rem; color: var(--border); margin: 0.4rem 0 0.8rem; }
+.end-modal h1 { font-size: 2.2rem; color: var(--chrome-oak-lo); margin: 0.4rem 0 0.8rem; }
 
 .advisor-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  max-height: 55vh;
-  overflow: auto;
-  margin-bottom: 0.75rem;
+  /* Let modal-body scroll — do not clip bottom-row deep-links */
+  max-height: none;
+  overflow: visible;
+  margin-bottom: 0;
+  padding-bottom: 0.35rem;
 }
 .advisor-card {
   background: color-mix(in srgb, var(--chrome-parchment) 10%, var(--chrome-steel));
+  color: var(--chrome-parchment);
   border: none;
   border-radius: 0;
   padding: 10px 12px;
@@ -1164,6 +1188,7 @@ button.hud-audio {
   display: flex;
   flex-direction: column;
   gap: 0;
+  min-height: 0;
 }
 .advisor-card h3 {
   margin: 0 0 6px;
@@ -1174,18 +1199,30 @@ button.hud-audio {
   gap: 8px;
 }
 .advisor-urgency-pip {
-  width: 10px;
-  height: 10px;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
   flex-shrink: 0;
-  border-radius: 0;
+  border-radius: 1px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.25),
-    0 0 0 1px var(--chrome-ink);
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 0 0 1px var(--chrome-ink),
+    0 0 0 2px var(--chrome-brass);
   background: var(--chrome-go);
 }
-.advisor-urgency-war .advisor-urgency-pip { background: var(--chrome-war); }
-.advisor-urgency-warn .advisor-urgency-pip { background: var(--chrome-gold); }
-.advisor-urgency-ok .advisor-urgency-pip { background: var(--chrome-go); }
+.advisor-urgency-war .advisor-urgency-pip {
+  background: var(--chrome-war);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 0 0 1px var(--chrome-ink), 0 0 0 3px var(--chrome-war);
+}
+.advisor-urgency-warn .advisor-urgency-pip {
+  background: var(--chrome-gold);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 0 0 1px var(--chrome-ink), 0 0 0 3px var(--chrome-gold);
+}
+.advisor-urgency-ok .advisor-urgency-pip {
+  background: var(--chrome-go);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 0 0 1px var(--chrome-ink), 0 0 0 3px var(--chrome-go);
+}
 .advisor-card.advisor-urgency-war {
   box-shadow: var(--bevel-section), 0 0 0 2px var(--chrome-war);
 }
@@ -1207,25 +1244,29 @@ button.hud-audio {
   display: block;
   width: 100%;
   text-align: left;
-  background: transparent;
-  border: none;
+  background: transparent !important;
+  background-image: none !important;
+  border: none !important;
   border-radius: 0;
   padding: 2px 0;
   cursor: pointer;
   font: inherit;
+  color: inherit;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--chrome-brass) 55%, transparent);
   text-underline-offset: 2px;
-  box-shadow: none;
+  box-shadow: none !important;
   transform: none;
+  image-rendering: auto;
 }
 .advisor-tip:hover {
   color: var(--chrome-brass-hi);
   text-decoration-color: var(--chrome-brass-hi);
   transform: none;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
+  background: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
 }
 .advisor-tip:active {
   transform: none;
@@ -1238,13 +1279,33 @@ button.hud-audio {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--chrome-brass) 35%, transparent);
+  margin-top: auto;
+  padding-top: 10px;
+  padding-bottom: 4px;
+  flex-shrink: 0;
+  border-top: 1px solid color-mix(in srgb, var(--chrome-brass) 55%, transparent);
 }
 .advisor-deep-link {
-  font-size: 0.72rem !important;
-  padding: 0.28rem 0.55rem !important;
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  padding: 0.35rem 0.65rem !important;
+  min-height: 28px;
+  color: var(--chrome-parchment) !important;
+  border: 1px solid var(--chrome-brass) !important;
+  border-radius: 1px;
+  background: url('/assets/chrome_button_idle.png') center / 100% 100% no-repeat !important;
+  image-rendering: pixelated;
+  box-shadow:
+    0 0 0 1px var(--chrome-ink),
+    inset 0 1px 0 rgba(220, 188, 96, 0.35) !important;
+}
+.advisor-deep-link:hover:not(:disabled) {
+  background-image: url('/assets/chrome_button_hover.png') !important;
+  border-color: var(--chrome-brass-hi) !important;
+  color: var(--chrome-parchment) !important;
+}
+.advisor-deep-link:active:not(:disabled) {
+  background-image: url('/assets/chrome_button_down.png') !important;
 }
 
 /* ——— Civ II–inspired city dialog ——— */
@@ -2000,8 +2061,8 @@ button.hud-audio {
   border-color: var(--accent);
   box-shadow:
     inset 0 0 0 1px #0006,
-    0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent),
-    0 0 12px color-mix(in srgb, var(--accent) 35%, transparent);
+    0 0 0 3px color-mix(in srgb, var(--accent) 85%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
   transform: translateY(-1px);
 }
 .tech-node.tech-researching.selected {
@@ -2034,14 +2095,34 @@ button.hud-audio {
   color: #a8c89a;
 }
 .tech-node.tech-available {
+  /* Fill only — no outer ring so Selected blue never competes with Available green. */
   background: linear-gradient(180deg, #2a3a1c 0%, #1a2810 100%);
-  border-color: #8dba4a;
+  border-color: #6a8a3a;
   box-shadow:
-    inset 0 0 0 1px #0006,
-    0 0 8px #6a9a3044;
+    inset 0 0 0 1px #0006;
 }
 .tech-node.tech-available .tech-node-name {
   color: #d8f0a8;
+}
+/* Selected must win over Available (same specificity otherwise Available came later). */
+.tech-node.tech-available.selected {
+  z-index: 3;
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px #0006,
+    0 0 0 3px color-mix(in srgb, var(--accent) 85%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
+  transform: translateY(-1px);
+}
+.tech-node.tech-discovered.selected,
+.tech-node.tech-locked.selected {
+  z-index: 3;
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px #0006,
+    0 0 0 3px color-mix(in srgb, var(--accent) 85%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
+  opacity: 1;
 }
 .tech-node.tech-researching {
   background: linear-gradient(180deg, #3a3020 0%, #2a2010 100%);
@@ -2735,9 +2816,38 @@ button.hud-audio {
 .tech-modal,
 .pedia-modal,
 .advisors-modal {
-  /* Explicit shared shell hook — same bevel/material as .modal */
+  /* Parchment 9-slice shell — inherited from .modal */
   background: var(--chrome-parchment-body);
+  color: var(--chrome-ink);
+  /* Tall enough for 2×2 cards + deep-links; body flex-scrolls inside */
+  max-height: 92vh;
+  max-width: min(720px, 94vw);
+  width: min(720px, 94vw);
 }
+/* Modal max-height + titlebar used to clip modal-body bottom (overflow:hidden on .modal)
+   even when the body scrollbar sat at the end — flex fill + no body max-height fixes it. */
+.advisors-modal .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  padding-bottom: 1.75rem;
+}
+
+/* CHROME-9SLICE — steel panel plate for dark chrome shells */
+.chrome-panel {
+  border: 12px solid transparent;
+  border-image: url('/assets/chrome_panel_9slice.png') 12 fill / 12px / 0 round;
+  background: transparent;
+  box-shadow: none;
+}
+.chrome-parchment {
+  border: 12px solid transparent;
+  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
+  background: transparent;
+  color: var(--chrome-ink);
+}
+
 
 .hud-actions button.danger,
 button.war,
@@ -2779,10 +2889,10 @@ button.war,
   min-width: 220px;
   padding: 0;
   background: var(--chrome-parchment-body);
-  color: var(--chrome-parchment);
-  box-shadow:
-    var(--bevel-outer),
-    0 8px 24px #000c;
+  color: var(--chrome-ink);
+  border: 12px solid transparent;
+  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
+  box-shadow: 0 8px 24px #000c;
   border-radius: 1px;
   overflow: hidden;
   text-align: center;
