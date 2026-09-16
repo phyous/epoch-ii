@@ -2268,7 +2268,7 @@ export class App {
               <div class="box-nums">${city.food} / ${needed}</div>
             </div>
             <div class="storage-box prod-box">
-              <div class="box-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</div>
+              <div class="box-title" data-testid="city-prod-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</div>
               <div class="prog-track">
                 <div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>
               </div>
@@ -2397,6 +2397,12 @@ export class App {
     });
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', () => {
       const msg = g.hurryProduction(city.id);
+      // Belt-and-suspenders: never leave a phantom 0/N queue after rush
+      const c = g.cities.find((x) => x.id === city.id);
+      if (c && /complete|finished|idle/i.test(msg)) {
+        c.production = null;
+        c.shields = 0;
+      }
       g.statusMessage = msg;
       this.showCity();
       this.updateHUD();

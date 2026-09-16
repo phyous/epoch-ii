@@ -1834,14 +1834,19 @@ export class Game {
     return b?.cost ?? 40;
   }
 
-  completeProduction(city: City): void {
+  completeProduction(city: City, opts?: { queueNext?: boolean }): void {
+    const queueNext = opts?.queueNext !== false;
     const id = city.production!;
     const ut = UNIT_TYPES.find((x) => x.id === id);
     if (ut) {
       // Sea units only in coastal cities
       if (ut.domain === 'sea' && !isCoastal(this.map, city.x, city.y)) {
         this.log(`${city.name} cannot launch ships (not coastal).`, 'city');
-        city.production = 'warrior';
+        if (queueNext) city.production = 'warrior';
+        else {
+          city.production = null;
+          city.shields = 0;
+        }
         return;
       }
       if (ut.domain === 'air' && !city.buildings.includes('airport') && ut.id !== 'fighter') {
@@ -1874,6 +1879,12 @@ export class Game {
           }
         }
       }
+    }
+    if (!queueNext) {
+      // Rush-buy / explicit finish: leave Idle so UI does not look like a failed buy
+      city.production = null;
+      city.shields = 0;
+      return;
     }
     const civ = this.civs[city.civId]!;
     const units = unlockedUnits(civ);
@@ -1948,25 +1959,21 @@ export class Game {
       ? this.units.filter((u) => u.civId === city.civId && u.typeId === prodId).length
       : 0;
     civ.gold -= info.cost;
-    // Finish now (completeProduction does not check shields)
-    this.completeProduction(city);
-    // CITY-RUSHBUY-NO-COMPLETE: completeProduction auto-queues warrior at 0/N, which
-    // looks identical to a failed rush when buying a Warrior. Clear queue so the city
-    // shows Idle and the player picks the next item.
-    city.shields = 0;
-    city.production = null;
+    // Finish without auto-queue (queueNext:false) so Warrior rush cannot look like 0/10 again
+    this.completeProduction(city, { queueNext: false });
     if (isUnit) {
       const unitsAfter = this.units.filter(
         (u) => u.civId === city.civId && u.typeId === prodId
       ).length;
       if (unitsAfter <= unitsBefore) {
-        // Refund if spawn somehow failed
         civ.gold += info.cost;
         city.production = prodId;
+        city.shields = 0;
         return `Rush failed — ${prodName} could not be completed.`;
       }
     }
-    const msg = `${city.name} rushed ${prodName} for ${info.cost} gold — complete.`;
+    // Lead with Complete so status-ticker ellipsis cannot hide the outcome
+    const msg = `Complete: ${city.name} finished ${prodName} (${info.cost} gold). Production idle — choose next.`;
     this.log(msg, 'city');
     return msg;
   }
