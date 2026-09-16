@@ -1943,10 +1943,30 @@ export class Game {
       UNIT_TYPES.find((u) => u.id === prodId)?.name ??
       BUILDINGS.find((b) => b.id === prodId)?.name ??
       prodId;
+    const isUnit = UNIT_TYPES.some((u) => u.id === prodId);
+    const unitsBefore = isUnit
+      ? this.units.filter((u) => u.civId === city.civId && u.typeId === prodId).length
+      : 0;
     civ.gold -= info.cost;
-    city.shields = 0;
+    // Finish now (completeProduction does not check shields)
     this.completeProduction(city);
-    const msg = `${city.name} rushed ${prodName} for ${info.cost} gold.`;
+    // CITY-RUSHBUY-NO-COMPLETE: completeProduction auto-queues warrior at 0/N, which
+    // looks identical to a failed rush when buying a Warrior. Clear queue so the city
+    // shows Idle and the player picks the next item.
+    city.shields = 0;
+    city.production = null;
+    if (isUnit) {
+      const unitsAfter = this.units.filter(
+        (u) => u.civId === city.civId && u.typeId === prodId
+      ).length;
+      if (unitsAfter <= unitsBefore) {
+        // Refund if spawn somehow failed
+        civ.gold += info.cost;
+        city.production = prodId;
+        return `Rush failed — ${prodName} could not be completed.`;
+      }
+    }
+    const msg = `${city.name} rushed ${prodName} for ${info.cost} gold — complete.`;
     this.log(msg, 'city');
     return msg;
   }

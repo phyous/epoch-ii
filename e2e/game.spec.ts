@@ -1530,6 +1530,84 @@ test.describe('Epoch II', () => {
     expect(afterUi.gold).toBeLessThan(400);
   });
 
+  test('CITY-RUSHBUY-NO-COMPLETE: rush Warrior spawns unit and clears queue', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    // Found first city then rush Warrior via API + UI refresh
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { gold: number; anarchyTurns: number }[];
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            shields: number;
+            x: number;
+            y: number;
+          }[];
+          units: { civId: number; typeId: string; x: number; y: number }[];
+          foundCity: (u: unknown) => boolean;
+          hurryProduction: (id: number) => string;
+          hurryInfo: (c: unknown) => { ok: boolean; cost: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+        };
+        __epochApp: { showCity: () => void; updateHUD: () => void };
+      }).__epochGame;
+      const app = (window as unknown as { __epochApp: { showCity: () => void; updateHUD: () => void } }).__epochApp;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!settler) return { ok: false as const, reason: 'no settler' };
+      if (!g.foundCity(settler)) return { ok: false as const, reason: 'found failed' };
+      const city = g.cities.find((c) => c.civId === p)!;
+      g.civs[p]!.gold = 100;
+      g.civs[p]!.anarchyTurns = 0;
+      city.production = 'warrior';
+      city.shields = 0;
+      const before = g.units.filter((u) => u.civId === p && u.typeId === 'warrior').length;
+      const info = g.hurryInfo(city);
+      const msg = g.hurryProduction(city.id);
+      const after = g.units.filter((u) => u.civId === p && u.typeId === 'warrior').length;
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      app.showCity();
+      app.updateHUD();
+      return {
+        ok: true as const,
+        before,
+        after,
+        msg,
+        production: city.production,
+        shields: city.shields,
+        infoOk: info.ok,
+        gold: g.civs[p]!.gold,
+      };
+    });
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.infoOk).toBeTruthy();
+    expect(result.after).toBe(result.before + 1);
+    expect(result.production).toBeNull();
+    expect(result.shields).toBe(0);
+    expect(result.msg).toMatch(/complete/i);
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    await expect(page.getByTestId('city-modal')).toContainText(/Production — Idle/i);
+    await expect(page.getByTestId('unit-support')).toContainText(/Warrior/i);
+  });
+
   test('railroad and fortress settler improvements', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
