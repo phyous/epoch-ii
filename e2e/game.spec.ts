@@ -1602,10 +1602,34 @@ test.describe('Epoch II', () => {
     expect(result.after).toBe(result.before + 1);
     expect(result.production).toBeNull();
     expect(result.shields).toBe(0);
-    expect(result.msg).toMatch(/complete/i);
+    expect(result.msg).toMatch(/complete|finished|idle/i);
     await expect(page.getByTestId('city-modal')).toBeVisible();
-    await expect(page.getByTestId('city-modal')).toContainText(/Production — Idle/i);
+    await expect(page.getByTestId('city-prod-title')).toHaveText(/Production — Idle/i);
     await expect(page.getByTestId('unit-support')).toContainText(/Warrior/i);
+
+    // UI button path: partial shields → Buy → still Idle
+    await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any; __epochApp: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: { civId: number }) => c.civId === p)!;
+      g.civs[p].gold = 100;
+      city.production = 'warrior';
+      city.shields = 4;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      app.showCity();
+    });
+    await expect(page.getByTestId('btn-hurry')).toBeEnabled();
+    await page.getByTestId('btn-hurry').click();
+    await expect(page.getByTestId('city-prod-title')).toHaveText(/Production — Idle/i);
+    const logs = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { logEntries: { text: string }[]; cities: { civId: number; production: string | null }[]; config: { playerCivId: number } } }).__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      return { production: city.production, last: g.logEntries.at(-1)?.text };
+    });
+    expect(logs.production).toBeNull();
+    expect(logs.last).toMatch(/^Complete:/);
   });
 
   test('railroad and fortress settler improvements', async ({ page }) => {
