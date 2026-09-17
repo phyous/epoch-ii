@@ -747,6 +747,10 @@ export class App {
 
     this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', (ev) => {
       unlockAudio();
+      if (this.syncEndGameUi()) {
+        (ev.currentTarget as HTMLElement).blur();
+        return;
+      }
       // One primary End Turn: toast when idle. Header cycles when units need orders.
       if (this.playerMovableUnits().length > 0) {
         this.selectNextMovableUnit();
@@ -765,6 +769,10 @@ export class App {
     });
     this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', (ev) => {
       unlockAudio();
+      if (this.syncEndGameUi()) {
+        (ev.currentTarget as HTMLElement).blur();
+        return;
+      }
       if (this.maybeShowSciencePicker()) {
         (ev.currentTarget as HTMLElement).blur();
         return;
@@ -1203,6 +1211,10 @@ export class App {
       e.stopPropagation();
       const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
       if (overlayOpen) return;
+      if (this.syncEndGameUi()) {
+        this.focusPlayShell();
+        return;
+      }
       // Enter ends turn only when idle. With units needing orders: hint + cycle (like header).
       if (this.playerMovableUnits().length > 0) {
         this.selectNextMovableUnit();
@@ -1308,9 +1320,8 @@ export class App {
 
   afterTurn(): void {
     const g = this.game!;
-    if (g.screen === 'victory' || g.screen === 'defeat') {
-      this.showEndScreen();
-      this.updateHUD();
+    if (g.victory || g.screen === 'victory' || g.screen === 'defeat') {
+      this.syncEndGameUi();
       return;
     }
     this.updateHUD();
@@ -1387,7 +1398,21 @@ export class App {
     }
   }
 
+  /**
+   * POST-VICTORY-FREEZE: conquest can set g.victory mid-turn while App.screen
+   * stays on playing. Surface the end screen (and stop End Turn cycling).
+   */
+  syncEndGameUi(): boolean {
+    const g = this.game;
+    if (!g?.victory) return false;
+    if (this.screen === 'victory' || this.screen === 'defeat') return true;
+    this.screen = g.screen === 'defeat' ? 'defeat' : 'victory';
+    this.showEndScreen();
+    return true;
+  }
+
   updateHUD(): void {
+    if (this.syncEndGameUi()) return;
     const g = this.game;
     if (!g) return;
     const civ = g.playerCiv;
@@ -2631,7 +2656,7 @@ export class App {
 
     overlay.innerHTML = `
       <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
-        ${this.modalTitlebar('Research', `${civ.techs.length}/${TECHS.length}`)}
+        ${this.modalTitlebar('Research', `Known ${civ.techs.length}/${TECHS.length}`)}
         <div class="modal-body tech-body">
           <div class="tech-toolbar">
             <label class="tech-rate">Science
