@@ -371,18 +371,25 @@ export class Game {
 
   /** Log combat + stage Oak & Brass combat-feedback panel when the player is involved. */
   recordCombat(result: CombatResult, attackerCivId: number, defenderCivId: number): void {
-    this.log(result.log, 'combat');
     const player = this.config.playerCivId;
-    if (attackerCivId !== player && defenderCivId !== player) return;
-    this.combatFeedbackSeq += 1;
-    this.lastCombatFeedback = {
-      ...result.feedback,
-      log: result.log,
-      attackerWins: result.attackerWins,
-      defenderDied: result.defenderDied,
-      attackerDied: result.attackerDied,
-      seq: this.combatFeedbackSeq,
-    };
+    const playerInvolved = attackerCivId === player || defenderCivId === player;
+    if (playerInvolved) {
+      // COMBAT-STATUS-MISMATCH: status ticker + combat panel share the same resolution string
+      this.log(result.log, 'combat');
+      this.combatFeedbackSeq += 1;
+      this.lastCombatFeedback = {
+        ...result.feedback,
+        log: result.log,
+        attackerWins: result.attackerWins,
+        defenderDied: result.defenderDied,
+        attackerDied: result.attackerDied,
+        seq: this.combatFeedbackSeq,
+      };
+    } else {
+      // Keep history without stomping HUD / player combat-feedback readout
+      this.logEntries.push({ turn: this.turn, text: result.log, kind: 'combat' });
+      if (this.logEntries.length > 100) this.logEntries.shift();
+    }
   }
 
   get playerCiv(): CivState {
@@ -2198,9 +2205,11 @@ export class Game {
       g.cameraX = 0;
       g.cameraY = 0;
     }
-    g.statusMessage = 'Game loaded.';
+    // LOAD-STATUS-STALE: append load notice so status ticker / logEntries stay aligned
+    g.logEntries = Array.isArray(g.logEntries) ? g.logEntries : [];
     g.lastCombatFeedback = null;
     g.combatFeedbackSeq = 0;
+    g.log('Game loaded.', 'info');
     g.screen = data.victory
       ? data.victory.winnerCivId === data.config.playerCivId
         ? 'victory'
