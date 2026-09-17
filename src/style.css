@@ -616,6 +616,16 @@ html, body {
   color: color-mix(in srgb, var(--chrome-parchment) 70%, var(--chrome-oak-hi));
   font-size: 0.85rem;
 }
+/* RESEARCH-HEADER: keep Known N/M fully visible (no flex clip / washout) */
+.tech-tree-modal .civ2-titlebar .title-meta {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow: visible;
+  font-weight: 700;
+  color: var(--chrome-parchment);
+  text-shadow: 1px 1px 0 var(--chrome-ink);
+  letter-spacing: 0.04em;
+}
 .civ2-titlebar .modal-x {
   margin-left: 0.35rem;
   flex: 0 0 auto;
