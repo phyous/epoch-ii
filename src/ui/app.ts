@@ -1321,7 +1321,8 @@ export class App {
   afterTurn(): void {
     const g = this.game!;
     if (g.victory || g.screen === 'victory' || g.screen === 'defeat') {
-      this.syncEndGameUi();
+      // updateHUD syncs turn/year then surfaces end screen + hides toast
+      this.updateHUD();
       return;
     }
     this.updateHUD();
@@ -1412,9 +1413,22 @@ export class App {
   }
 
   updateHUD(): void {
-    if (this.syncEndGameUi()) return;
     const g = this.game;
     if (!g) return;
+    // Always refresh turn/year so victory modal and header cannot desync
+    // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
+    {
+      const y = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
+      const yearEl = this.root.querySelector('[data-testid="hud-year"]');
+      if (yearEl) yearEl.textContent = y;
+      const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
+      const turnEl = this.root.querySelector('[data-testid="hud-turn"]');
+      if (turnEl) turnEl.textContent = `Turn ${g.turn} · Barbs: ${barbLabel}`;
+    }
+    if (this.syncEndGameUi()) {
+      this.syncEndTurnToast();
+      return;
+    }
     const civ = g.playerCiv;
     ensureResearching(civ); // clear invalid only — never silent-pick for human
     const def = CIVS[g.config.playerCivId]!;
@@ -1426,8 +1440,6 @@ export class App {
       const el = this.root.querySelector(sel);
       if (el) el.textContent = t;
     };
-    const y = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
-    set('[data-testid="hud-year"]', y);
     {
       const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
       if (goldEl) {
@@ -1439,12 +1451,21 @@ export class App {
       const sciEl = this.root.querySelector('[data-testid="hud-science"]');
       if (sciEl) {
         const warn = !civ.researching ? ' hud-science-warn' : '';
-        const prog = civ.researching ? ` (${civ.researchProgress})` : '';
+        // HUD-RESEARCH-ETA: show turns ETA (matches tech modal / empire glance), not raw beakers
+        let prog = '';
+        if (civ.researching) {
+          const techDef = TECHS.find((t) => t.id === civ.researching);
+          if (techDef) {
+            const beakers = this.playerEmpireBeakers();
+            const turns =
+              beakers > 0 ? estimateResearchTurns(civ, techDef, beakers) : Infinity;
+            prog =
+              turns === Infinity ? ' (∞ turns)' : ` (~${turns} turns)`;
+          }
+        }
         sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span> <span class="hud-science-label${warn}">${tech}</span>${prog}`;
       }
     }
-    const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
-    set('[data-testid="hud-turn"]', `Turn ${g.turn} · Barbs: ${barbLabel}`);
     const latest = g.logEntries.length
       ? g.logEntries[g.logEntries.length - 1]!.text
       : g.statusMessage;
@@ -3576,6 +3597,8 @@ export class App {
     overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', goTitle);
     overlay.querySelector('[data-testid="btn-play-again"]')!.addEventListener('click', playAgain);
     this.bindModalClose(overlay, goTitle);
+    // VICTORY-ENDTURN-LAYER: toast must not sit above / under the victory modal
+    this.syncEndTurnToast();
   }
 
   hideOverlay(): void {

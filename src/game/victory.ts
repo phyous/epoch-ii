@@ -71,9 +71,12 @@ export function checkVictory(
   if (alive.length === 1) {
     const winner = alive[0]!.id;
     const def = CIVS[winner]!;
-    let message = `${def.name} has conquered the world under ${def.leader}!`;
+    // Civ demonyms are plural (Romans, Egyptians, …) → "have"; enclave verb agrees in number.
+    let message = `${def.name} have conquered the world under ${def.leader}!`;
     if (barbCities > 0) {
-      message += ` (${barbCities} barbarian enclave${barbCities === 1 ? '' : 's'} remain.)`;
+      const enclaves = barbCities === 1 ? 'enclave' : 'enclaves';
+      const remain = barbCities === 1 ? 'remains' : 'remain';
+      message += ` (${barbCities} barbarian ${enclaves} ${remain}.)`;
     }
     return {
       type: 'conquest',
