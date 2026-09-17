@@ -1530,6 +1530,58 @@ test.describe('Epoch II', () => {
     expect(afterUi.gold).toBeLessThan(400);
   });
 
+  test('POST-VICTORY-FREEZE: conquest mid-turn shows victory UI', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const mid = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const enemy = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!enemy) return { ok: false as const, reason: 'no enemy' };
+      // Eliminate enemy: seize all cities, remove settlers
+      for (const city of [...g.cities.filter((c: any) => c.civId === enemy.id)]) {
+        city.civId = p;
+      }
+      g.units = g.units.filter((u: any) => u.civId !== enemy.id);
+      enemy.alive = false;
+      g.evaluateVictory();
+      app.updateHUD();
+      return {
+        ok: true as const,
+        victory: !!g.victory,
+        gameScreen: g.screen,
+        appScreen: app.screen,
+      };
+    });
+    expect(mid.ok, JSON.stringify(mid)).toBeTruthy();
+    if (!mid.ok) return;
+    expect(mid.victory).toBeTruthy();
+    await expect(page.getByTestId('victory-screen')).toBeVisible({ timeout: 5_000 });
+  });
+
+  test('RESEARCH-HEADER-STALE: titlebar shows Known X/Y not beaker progress', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      civ.researching = 'polytheism';
+      civ.researchProgress = 0;
+      app.showTech();
+    });
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    const title = page.getByTestId('tech-modal').locator('.modal-titlebar, .titlebar, [data-testid="modal-titlebar"]').first();
+    // Prefer any titlebar text containing Known
+    const bar = page.locator('[data-testid="tech-modal"]');
+    await expect(bar).toContainText(/Known\s+\d+\/\d+/);
+    await expect(page.getByTestId('tech-current')).toContainText(/Polytheism/i);
+    await expect(page.getByTestId('tech-current')).toContainText(/0\/24/);
+  });
+
   test('TINY-DUEL-DUP-PALACE: Rome and Thebes have a single palace', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
