@@ -1,6 +1,6 @@
 import type { Game } from './game';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
-import { getGovernment } from './government';
+import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance } from './economy';
 import { countGlobalPollution } from './pollution';
 import { relationLabel } from './diplomacy';
@@ -44,7 +44,6 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   const civ = game.civs[pid]!;
   const cities = game.cities.filter((c) => c.civId === pid);
   const units = game.units.filter((u) => u.civId === pid);
-  const gov = getGovernment(civ.government);
   const capital = cities.find((c) => c.buildings.includes('palace')) ?? cities[0] ?? null;
 
   // Domestic
@@ -76,7 +75,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     title: 'Domestic Advisor',
     urgency: domesticUrgency,
     lines: [
-      line(`Government: ${gov.name}${civ.anarchyTurns ? ` (anarchy ${civ.anarchyTurns})` : ''}`, {
+      line(`Government: ${governmentLabel(civ)}${civ.anarchyTurns ? ` (${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'})` : ''}`, {
         link: govLink,
         tone: civ.anarchyTurns ? 'warn' : undefined,
       }),

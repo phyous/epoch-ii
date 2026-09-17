@@ -81,6 +81,12 @@ export function getGovernment(id: GovernmentId): GovernmentDef {
   return GOVERNMENTS.find((g) => g.id === id) ?? GOVERNMENTS[0]!;
 }
 
+/** Player-facing gov name — during anarchy never show interim/outgoing civics (e.g. Autocracy). */
+export function governmentLabel(civ: CivState): string {
+  if (civ.anarchyTurns > 0) return 'Anarchy';
+  return getGovernment(civ.government).name;
+}
+
 export function availableGovernments(civ: CivState): GovernmentDef[] {
   return GOVERNMENTS.filter(
     (g) => g.requires === null || civ.techs.includes(g.requires)
