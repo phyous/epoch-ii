@@ -2205,10 +2205,13 @@ export class Game {
       g.cameraX = 0;
       g.cameraY = 0;
     }
-    // LOAD-STATUS-STALE: append load notice so status ticker / logEntries stay aligned
-    g.logEntries = Array.isArray(g.logEntries) ? g.logEntries : [];
+    // LOAD-STATUS-STALE follow-up: restore history, then force ticker to a load notice.
+    // Do not leave statusMessage undefined/empty (falsy → updateHUD falls back to the
+    // last saved log line, e.g. "Barbarians spotted…").
+    g.logEntries = Array.isArray(g.logEntries) ? g.logEntries.slice() : [];
     g.lastCombatFeedback = null;
     g.combatFeedbackSeq = 0;
+    g.statusMessage = 'Game loaded.';
     g.log('Game loaded.', 'info');
     g.screen = data.victory
       ? data.victory.winnerCivId === data.config.playerCivId

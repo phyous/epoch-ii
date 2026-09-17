@@ -806,6 +806,9 @@ export class App {
     this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => {
       sfxUiConfirm();
       g.save();
+      // LOAD-STATUS-STALE follow-up: refresh ticker so prior lines (e.g. barb spot)
+      // do not remain visible after Save — statusMessage is already "Game saved."
+      this.updateHUD();
       this.showToast('Game saved');
     });
     this.root.querySelector('[data-testid="btn-load"]')?.addEventListener('click', () => {
@@ -818,6 +821,9 @@ export class App {
       sfxUiConfirm();
       cancelAnimationFrame(this.raf);
       this.attachGame(loaded);
+      // Belt-and-suspenders: attachGame→mountPlayUI already updateHUD's, but ensure
+      // ticker matches tryLoad's "Game loaded." even if a prior frame raced.
+      this.updateHUD();
       this.showToast('Game loaded');
     });
 
