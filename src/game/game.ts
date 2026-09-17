@@ -201,7 +201,9 @@ export class Game {
     civP.gold = 200;
     civE.gold = 100;
     civP.scienceRate = 7;
-    // SP-07: scenario may pre-set research so Tiny Duel combat e2e is not gated by picker
+    // SP-07 / TECH-AUTOPICK-SEAFARING: Tiny Duel intentionally seeds + auto-picks research
+    // so combat e2e is not blocked by the Science picker. Normal games use autoPick:false
+    // (humans choose via ensureResearching / Science Advisor).
     civP.researching = availableTechs(civP)[0]?.id ?? null;
     civP.government = 'commonwealth';
 
@@ -1601,7 +1603,8 @@ export class Game {
         }
         sfxTech();
         if (civ.id === this.config.playerCivId) {
-          // SP-07: Tiny Duel keeps a research target so combat e2e is never blocked by picker
+          // SP-07 / TECH-AUTOPICK-SEAFARING: Tiny Duel only — intentional autopick after discovery.
+          // Non-tiny: leave researching null so the Science picker gates the human player.
           if (this.config.scenario === 'tiny') {
             ensureResearching(civ, { autoPick: true });
           } else {

@@ -4166,4 +4166,142 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  test('HUD-RESEARCH-ETA: science HUD shows turns ETA not raw beakers', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const eta = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      civ.researching = 'seafaring';
+      civ.researchProgress = 0;
+      app.updateHUD();
+      const hud = document.querySelector('[data-testid="hud-science"]')?.textContent ?? '';
+      return hud;
+    });
+    expect(eta).toMatch(/Seafaring/i);
+    expect(eta).toMatch(/~\d+\s*turns|∞\s*turns/);
+    expect(eta).not.toMatch(/Seafaring\s*\(\s*0\s*\)/);
+  });
+
+  test('VICTORY-ENDTURN-LAYER: end-turn toast hidden under victory modal', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      // Force idle so toast would otherwise show
+      for (const u of g.units.filter((x: any) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.orders = 'sleep';
+      }
+      app.updateHUD();
+      // Then force mid-turn conquest victory
+      for (const c of g.civs) {
+        if (c.id !== p && !c.isBarbarian) c.alive = false;
+      }
+      g.civs[p].alive = true;
+      g.evaluateVictory();
+      app.updateHUD();
+    });
+
+    await expect(page.getByTestId('victory-screen')).toBeVisible({ timeout: 5_000 });
+    const toast = page.getByTestId('end-turn-toast');
+    await expect(toast).toHaveClass(/hidden/);
+  });
+
+  test('VICTORY-GRAMMAR: plural civs use have; enclave verb agrees', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const msg = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const BARBARIAN_CIV_ID = 19;
+      const p = g.config.playerCivId;
+      // Ensure a barb city exists for singular enclave clause
+      const barb = g.spawnCity(BARBARIAN_CIV_ID, 1, 1, 1);
+      barb.name = 'Barb Camp';
+      for (const c of g.civs) {
+        if (c.id !== p && !c.isBarbarian && c.id !== BARBARIAN_CIV_ID) c.alive = false;
+      }
+      g.civs[p].alive = true;
+      g.evaluateVictory();
+      app.showEndScreen();
+      return g.victory?.message ?? '';
+    });
+
+    expect(msg).toMatch(/have conquered/i);
+    expect(msg).not.toMatch(/\bhas conquered/i);
+    expect(msg).toMatch(/1 barbarian enclave remains/);
+    expect(msg).not.toMatch(/enclave remain\)/);
+  });
+
+  test('VICTORY-TURN-DESYNC: header turn/year matches victory modal', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const sync = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      // Simulate stale HUD then victory after turn++
+      g.turn = 204;
+      g.year = 1820;
+      app.updateHUD();
+      g.turn = 205;
+      g.year = 1825;
+      for (const c of g.civs) {
+        if (c.id !== p && !c.isBarbarian) c.alive = false;
+      }
+      g.civs[p].alive = true;
+      g.evaluateVictory();
+      app.updateHUD();
+      const hudTurn = document.querySelector('[data-testid="hud-turn"]')?.textContent ?? '';
+      const hudYear = document.querySelector('[data-testid="hud-year"]')?.textContent ?? '';
+      const modal = document.querySelector('[data-testid="victory-screen"]')?.textContent ?? '';
+      return { hudTurn, hudYear, modal, turn: g.turn, year: g.year };
+    });
+
+    expect(sync.hudTurn).toContain('Turn 205');
+    expect(sync.hudYear).toMatch(/1825/);
+    expect(sync.modal).toMatch(/Turns:\s*205/);
+    expect(sync.modal).toMatch(/Year:\s*1825/);
+  });
+
+  test('VICTORY-CITIES-COUNT: captured rival city counts on victory screen', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const enemy = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!enemy) return { ok: false as const, reason: 'no enemy' };
+      const before = g.cities.filter((c: any) => c.civId === p).length;
+      for (const city of [...g.cities.filter((c: any) => c.civId === enemy.id)]) {
+        city.civId = p;
+      }
+      g.units = g.units.filter((u: any) => u.civId !== enemy.id);
+      enemy.alive = false;
+      g.evaluateVictory();
+      app.showEndScreen();
+      const after = g.cities.filter((c: any) => c.civId === p).length;
+      const label = document.querySelector('[data-testid="end-stat-cities"]')?.textContent ?? '';
+      return { ok: true as const, before, after, label };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.after).toBeGreaterThanOrEqual(2);
+    expect(result.label).toContain(String(result.after));
+  });
+
+
 });
