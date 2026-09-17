@@ -4432,5 +4432,166 @@ test.describe('Epoch II', () => {
     expect(result.panelBefore.length).toBeGreaterThan(0);
   });
 
+  // LOAD-STATUS-STALE [P2]: after Load, status ticker must show "Game loaded" (not prior log line)
+  test('LOAD-STATUS-STALE: load clears stale status ticker', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          log: (t: string, k?: string) => void;
+          save: () => void;
+          statusMessage: string;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      g.log('Barbarians spotted near (15,21)!', 'info');
+      g.save(); // persists logEntries with the barbarian line (before "Game saved." append)
+      // Repro mid-game HUD: stale discovery still visible
+      g.statusMessage = 'Barbarians spotted near (15,21)!';
+      w.__epochApp.updateHUD();
+    });
+
+    await expect(page.getByTestId('log-panel')).toContainText(/Barbarians spotted near \(15,21\)!/);
+
+    await page.getByTestId('btn-load').click();
+    await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
+    await expect(page.getByTestId('log-panel')).toHaveText(/Game loaded/i);
+    await expect(page.getByTestId('log-panel')).not.toContainText(/Barbarians spotted/);
+
+    const after = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { statusMessage: string } }).__epochGame;
+      const ticker = document.querySelector('[data-testid="log-panel"]')?.textContent ?? '';
+      return { statusMessage: g.statusMessage, ticker };
+    });
+    expect(after.statusMessage).toMatch(/Game loaded/i);
+    expect(after.ticker).toMatch(/Game loaded/i);
+  });
+
+  // COMBAT-STATUS-MISMATCH [P2]: HUD status must match combat-feedback outcome (same actors/string)
+  test('COMBAT-STATUS-MISMATCH: HUD status matches combat feedback; AI combat does not stomp', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const panel = page.getByTestId('combat-feedback');
+    await expect(panel).toBeHidden();
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+            hp: number;
+            maxHp: number;
+            veteran: number;
+          }[];
+          cities: { civId: number; x: number; y: number }[];
+          civs: { id: number }[];
+          config: { playerCivId: number };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          tryAttack: (u: unknown, x: number, y: number) => boolean;
+          recordCombat: (
+            result: {
+              log: string;
+              feedback: {
+                attackerName: string;
+                defenderName: string;
+                attack: number;
+                defense: number;
+                damageToDefender: number;
+                damageToAttacker: number;
+              };
+              attackerWins: boolean;
+              defenderDied: boolean;
+              attackerDied: boolean;
+            },
+            atk: number,
+            def: number
+          ) => void;
+          lastCombatFeedback: { log: string; seq: number } | null;
+          statusMessage: string;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemyCity = g.cities.find((c) => c.civId !== p)!;
+      const e = enemyCity.civId;
+      const ax = 8;
+      const ay = 7;
+      g.units = g.units.filter((u) => !(u.x === ax && u.y === ay) && !(u.x === ax + 1 && u.y === ay));
+      const tankSpawn = g.spawnUnit(p, 'tank', ax, ay);
+      const foeSpawn = g.spawnUnit(e, 'warrior', ax + 1, ay);
+      const tank = g.units.find((u) => u.id === tankSpawn.id)!;
+      const foe = g.units.find((u) => u.id === foeSpawn.id)!;
+      tank.movesLeft = 3;
+      tank.hp = 10;
+      foe.hp = 10;
+      g.tryAttack(tank, foe.x, foe.y);
+      w.__epochApp.updateHUD();
+
+      const playerLog = g.lastCombatFeedback?.log ?? '';
+      const statusAfterPlayer = g.statusMessage;
+      const tickerAfterPlayer = document.querySelector('[data-testid="log-panel"]')?.textContent ?? '';
+      const outcomeEl = document.querySelector('[data-testid="combat-feedback-outcome"]')?.textContent ?? '';
+
+      // Distant AI-vs-AI combat must not overwrite player status / feedback
+      const a = g.civs.map((c) => c.id).find((id) => id !== p) ?? e;
+      const b = g.civs.map((c) => c.id).find((id) => id !== p && id !== a) ?? e;
+      g.recordCombat(
+        {
+          log: 'Archer wounded Settler.',
+          feedback: {
+            attackerName: 'Archer',
+            defenderName: 'Settler',
+            attack: 1,
+            defense: 1,
+            damageToDefender: 5,
+            damageToAttacker: 0,
+          },
+          attackerWins: true,
+          defenderDied: false,
+          attackerDied: false,
+        },
+        a,
+        b
+      );
+      w.__epochApp.updateHUD();
+
+      return {
+        playerLog,
+        statusAfterPlayer,
+        tickerAfterPlayer,
+        outcomeEl,
+        statusAfterAi: g.statusMessage,
+        tickerAfterAi: document.querySelector('[data-testid="log-panel"]')?.textContent ?? '',
+        feedbackStill: g.lastCombatFeedback?.log ?? '',
+        aiCivs: { a, b, p },
+      };
+    });
+
+    await expect(panel).toBeVisible();
+    expect(result.playerLog.length).toBeGreaterThan(0);
+    expect(result.aiCivs.a).not.toBe(result.aiCivs.p);
+    expect(result.aiCivs.b).not.toBe(result.aiCivs.p);
+    expect(result.statusAfterPlayer).toBe(result.playerLog);
+    expect(result.tickerAfterPlayer).toBe(result.playerLog);
+    expect(result.outcomeEl).toBe(result.playerLog);
+
+    expect(result.statusAfterAi).toBe(result.playerLog);
+    expect(result.tickerAfterAi).toBe(result.playerLog);
+    expect(result.feedbackStill).toBe(result.playerLog);
+    expect(result.tickerAfterAi).not.toMatch(/Archer wounded Settler/);
+  });
+
 
 });

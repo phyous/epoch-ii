@@ -1470,13 +1470,15 @@ export class App {
         sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span> <span class="hud-science-label${warn}">${tech}</span>${prog}`;
       }
     }
-    const latest = g.logEntries.length
-      ? g.logEntries[g.logEntries.length - 1]!.text
-      : g.statusMessage;
+    // Prefer statusMessage so load / player-combat notices are not overwritten by older logEntries
+    const latest =
+      g.statusMessage ||
+      (g.logEntries.length ? g.logEntries[g.logEntries.length - 1]!.text : '') ||
+      'Ready.';
     const ticker = this.root.querySelector('[data-testid="log-panel"]');
-    if (ticker) ticker.textContent = latest || g.statusMessage || 'Ready.';
+    if (ticker) ticker.textContent = latest;
     const statusBar = this.root.querySelector('[data-testid="status-bar"]');
-    if (statusBar && !ticker) statusBar.textContent = latest || g.statusMessage || 'Ready.';
+    if (statusBar && !ticker) statusBar.textContent = latest;
 
     // Unit / selection panel (docked side — never mid-map)
     const up = this.root.querySelector('[data-testid="unit-panel"]');
