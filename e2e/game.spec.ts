@@ -4303,5 +4303,134 @@ test.describe('Epoch II', () => {
     expect(result.label).toContain(String(result.after));
   });
 
+  test('SETTLER-NOT-CONSUMED: founding removes settler and clears ORDERS ghost', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          units: { id: number; civId: number; typeId: string }[];
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!settler) throw new Error('no settler');
+      g.selectedUnitId = settler.id;
+      g.selectedCityId = null;
+      w.__epochApp.updateHUD();
+    });
+
+    await expect(page.getByTestId('btn-found')).toBeVisible();
+    await expect(page.getByTestId('btn-found')).toBeEnabled();
+    await page.getByTestId('btn-found').click();
+
+    // City modal opens on first found; ORDERS must not keep a ghost Settler
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+    const mid = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          units: { civId: number; typeId: string }[];
+          cities: { civId: number }[];
+          selectedUnitId: number | null;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const panel = document.querySelector('[data-testid="unit-panel"]')?.textContent ?? '';
+      return {
+        settlers: g.units.filter((u) => u.civId === p && u.typeId === 'settler').length,
+        cities: g.cities.filter((c) => c.civId === p).length,
+        selectedUnitId: g.selectedUnitId,
+        panelHasSettler: /settler/i.test(panel),
+        panel,
+      };
+    });
+    expect(mid.settlers).toBe(0);
+    expect(mid.cities).toBe(1);
+    expect(mid.selectedUnitId).toBeNull();
+    expect(mid.panelHasSettler).toBe(false);
+  });
+
+  test('DEFEAT-SUMMARY-DESYNC: ORDERS cleared when defeat stats show 0/0', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { id: number; alive: boolean; isBarbarian: boolean }[];
+          cities: { civId: number }[];
+          units: { id: number; civId: number; typeId: string }[];
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          evaluateVictory: () => void;
+          victory: unknown;
+        };
+        __epochApp: { updateHUD: () => void; screen: string };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const winner = g.civs.find((c) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!winner) return { ok: false as const, reason: 'no rival' };
+
+      const unit = g.units.find((u) => u.civId === p);
+      if (unit) {
+        g.selectedUnitId = unit.id;
+        g.selectedCityId = null;
+        app.updateHUD();
+      }
+      const panelBefore = document.querySelector('[data-testid="unit-panel"]')?.textContent ?? '';
+
+      for (const city of g.cities) {
+        if (city.civId === p) city.civId = winner.id;
+      }
+      g.evaluateVictory();
+      app.updateHUD();
+
+      const panelAfter = document.querySelector('[data-testid="unit-panel"]')?.textContent ?? '';
+      return {
+        ok: true as const,
+        panelBefore,
+        panelAfter,
+        endgameOrders: document.querySelector('[data-testid="endgame-orders"]')?.textContent ?? '',
+        citiesStat: document.querySelector('[data-testid="end-stat-cities"]')?.textContent ?? '',
+        unitsStat: document.querySelector('[data-testid="end-stat-units"]')?.textContent ?? '',
+        playerUnits: g.units.filter((u) => u.civId === p).length,
+        selectedUnitId: g.selectedUnitId,
+        screen: app.screen,
+        hasVictory: !!g.victory,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.hasVictory).toBeTruthy();
+    expect(result.screen).toBe('defeat');
+    expect(result.playerUnits).toBe(0);
+    expect(result.selectedUnitId).toBeNull();
+    expect(result.citiesStat).toMatch(/Cities\s*0/);
+    expect(result.unitsStat).toMatch(/Units\s*0/);
+    expect(result.endgameOrders).toMatch(/Defeat/i);
+    expect(result.panelAfter).not.toMatch(/Fortify|Skip \(Space\)|Wake/i);
+    expect(result.panelBefore.length).toBeGreaterThan(0);
+  });
+
 
 });
