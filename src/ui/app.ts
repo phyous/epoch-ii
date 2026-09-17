@@ -1408,6 +1408,10 @@ export class App {
     if (!g?.victory) return false;
     if (this.screen === 'victory' || this.screen === 'defeat') return true;
     this.screen = g.screen === 'defeat' ? 'defeat' : 'victory';
+    // DEFEAT-SUMMARY-DESYNC: wipe selection so ORDERS cannot show a ghost unit
+    // after checkAlive removed the player's army (stats already read 0/0).
+    g.selectedUnitId = null;
+    g.selectedCityId = null;
     this.showEndScreen();
     return true;
   }
@@ -1540,10 +1544,12 @@ export class App {
           const beforeCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
           const ok = g.foundCity(u);
           if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
+          // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
+          // cannot linger as a ghost selection under the city / science modals.
+          this.updateHUD();
           if (g.screen === 'city') this.showCity();
-          else {
-            if (ok) this.afterFoundCityUi();
-            this.updateHUD();
+          else if (ok) {
+            this.afterFoundCityUi();
             this.focusPlayShell();
           }
         });
@@ -2499,6 +2505,7 @@ export class App {
       this.hideOverlay();
       if (this.game) this.game.screen = 'playing';
       this.screen = 'playing';
+      this.updateHUD();
       this.afterFoundCityUi();
     });
   }
@@ -3597,6 +3604,13 @@ export class App {
     overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', goTitle);
     overlay.querySelector('[data-testid="btn-play-again"]')!.addEventListener('click', playAgain);
     this.bindModalClose(overlay, goTitle);
+    // DEFEAT-SUMMARY-DESYNC: clear ghost ORDERS (updateHUD early-returns on endgame)
+    const up = this.root.querySelector('[data-testid="unit-panel"]');
+    if (up) {
+      up.innerHTML = win
+        ? `<h3 data-testid="endgame-orders">Victory</h3><p class="muted">The campaign is over.</p>`
+        : `<h3 data-testid="endgame-orders">Defeat</h3><p class="muted">Your civilization has fallen.</p>`;
+    }
     // VICTORY-ENDTURN-LAYER: toast must not sit above / under the victory modal
     this.syncEndTurnToast();
   }
