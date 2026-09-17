@@ -1576,8 +1576,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('tech-modal')).toBeVisible();
     const title = page.getByTestId('tech-modal').locator('.modal-titlebar, .titlebar, [data-testid="modal-titlebar"]').first();
     // Prefer any titlebar text containing Known
-    const bar = page.locator('[data-testid="tech-modal"]');
-    await expect(bar).toContainText(/Known\s+\d+\/\d+/);
+    await expect(page.getByTestId('tech-known-count')).toHaveText(/^Known \d+\/\d+$/);
     await expect(page.getByTestId('tech-current')).toContainText(/Polytheism/i);
     await expect(page.getByTestId('tech-current')).toContainText(/0\/24/);
   });

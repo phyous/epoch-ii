@@ -2656,7 +2656,7 @@ export class App {
 
     overlay.innerHTML = `
       <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
-        ${this.modalTitlebar('Research', `Known ${civ.techs.length}/${TECHS.length}`)}
+        ${this.modalTitlebar('Research', `<span data-testid="tech-known-count">Known ${civ.techs.length}/${TECHS.length}</span>`)}
         <div class="modal-body tech-body">
           <div class="tech-toolbar">
             <label class="tech-rate">Science
