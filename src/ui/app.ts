@@ -24,7 +24,7 @@ import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile } from '../game/types';
-import { GOVERNMENTS, availableGovernments, getGovernment, commonwealthWarUnrest } from '../game/government';
+import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
 import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
 import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
@@ -699,7 +699,6 @@ export class App {
             <div class="combat-feedback-dmg muted" data-testid="combat-feedback-dmg"></div>
           </div>
         </div>
-        <div class="overlay hidden" data-testid="overlay"></div>
         <div class="end-turn-toast hidden" data-testid="end-turn-toast" role="status">
           <div class="end-turn-toast-inner">
             <strong>End of Turn</strong>
@@ -707,6 +706,7 @@ export class App {
             <button type="button" data-testid="btn-endturn-toast" class="end-turn">End Turn (Enter)</button>
           </div>
         </div>
+        <div class="overlay hidden" data-testid="overlay"></div>
       </div>`;
 
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
@@ -1377,7 +1377,13 @@ export class App {
     const g = this.game;
     const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
     const headerBtn = this.root.querySelector('[data-testid="btn-endturn"]');
-    if (!toast || !g || this.screen !== 'playing') {
+    const endgame =
+      !!g?.victory ||
+      g?.screen === 'victory' ||
+      g?.screen === 'defeat' ||
+      this.screen === 'victory' ||
+      this.screen === 'defeat';
+    if (!toast || !g || this.screen !== 'playing' || endgame) {
       toast?.classList.add('hidden');
       headerBtn?.classList.remove('end-turn-secondary', 'end-turn-needs-orders');
       return;
@@ -1453,7 +1459,7 @@ export class App {
     {
       const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
       if (goldEl) {
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> ${civ.gold} · ${getGovernment(civ.government).name}`;
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> ${civ.gold} · ${governmentLabel(civ)}`;
       }
       const tech = civ.researching
         ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
@@ -1490,7 +1496,6 @@ export class App {
     const up = this.root.querySelector('[data-testid="unit-panel"]');
     if (up) {
       const u = g.selectedUnit();
-      const gov = getGovernment(civ.government);
       if (u && u.civId === g.config.playerCivId) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
         if (!ut.settler) this.improveMenuOpen = false;
@@ -1546,7 +1551,7 @@ export class App {
             <button data-spy-action="embassy">Establish Embassy</button>
           </div>` : ''}
           ${improveGrid}
-          <p class="muted">Gov: ${gov.name}</p>`;
+          <p class="muted" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', (ev) => {
           this.afterOrdersUi(ev);
           const beforeCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
@@ -1672,7 +1677,7 @@ export class App {
           up.innerHTML = `
             <h3 data-testid="unit-name">${selCity.name}</h3>
             <p>Size ${selCity.size} · ${selCity.production ?? 'Idle'}</p>
-            <p>${gov.name}${civ.anarchyTurns ? ` · Anarchy ${civ.anarchyTurns}` : ''}</p>
+            <p data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
             <div class="btn-row">
               <button data-testid="btn-view-city" class="primary">Open City</button>
             </div>
@@ -1713,7 +1718,7 @@ export class App {
           up.innerHTML = `
             <h3 data-testid="empire-glance">Empire</h3>
             <div class="empire-row">${this.sheetIcon('gold', 'Gold')} <strong>${civ.gold}</strong>
-              <span class="muted">${gov.name}</span></div>
+              <span class="muted" data-testid="empire-gov">${governmentLabel(civ)}</span></div>
             <div class="empire-row">${this.sheetIcon('science', 'Science')} ${tech?.name ?? 'No research'}
               <span class="muted">(${turnsTxt})</span></div>
             <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy}
@@ -3170,12 +3175,15 @@ export class App {
     overlay.classList.remove('hidden');
     const cur = getGovernment(civ.government);
     const avail = availableGovernments(civ);
-    const anarchyNote = civ.anarchyTurns
-      ? ` · Anarchy ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}`
+    const inAnarchy = civ.anarchyTurns > 0;
+    const curLabel = governmentLabel(civ);
+    const anarchyNote = inAnarchy
+      ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}`
       : '';
     const cards = GOVERNMENTS.map((gov) => {
       const unlocked = avail.some((a) => a.id === gov.id);
-      const isCurrent = civ.government === gov.id;
+      // GOV-ANARCHY-AUTOCRACY: do not badge interim autocracy (or any civics) as Current during anarchy
+      const isCurrent = !inAnarchy && civ.government === gov.id;
       const corr = govMeterLevel('corruption', gov.corruption);
       const prod = govMeterLevel('production', gov.production);
       const sci = govMeterLevel('science', gov.science);
@@ -3219,8 +3227,8 @@ export class App {
       <div class="modal gov-modal" data-testid="gov-modal">
         ${this.modalTitlebar('Government')}
         <div class="modal-body">
-        <p data-testid="gov-current">Current: <strong>${cur.name}</strong>${anarchyNote}</p>
-        <p class="gov-current-desc muted">${cur.desc}</p>
+        <p data-testid="gov-current">Current: <strong>${curLabel}</strong>${anarchyNote}</p>
+        <p class="gov-current-desc muted">${inAnarchy ? 'Civil disorder — no government until order is restored.' : cur.desc}</p>
         <p class="gov-hint muted">Revolution costs anarchy turns.</p>
         <div class="gov-grid" data-testid="gov-grid">
           ${cards}
@@ -3619,7 +3627,9 @@ export class App {
         ? `<h3 data-testid="endgame-orders">Victory</h3><p class="muted">The campaign is over.</p>`
         : `<h3 data-testid="endgame-orders">Defeat</h3><p class="muted">Your civilization has fallen.</p>`;
     }
-    // VICTORY-ENDTURN-LAYER: toast must not sit above / under the victory modal
+    // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: force-hide toast under victory/defeat
+    const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
+    toast?.classList.add('hidden');
     this.syncEndTurnToast();
   }
 

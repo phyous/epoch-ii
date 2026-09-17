@@ -1155,8 +1155,8 @@ button.hud-audio {
   align-items: center;
   justify-content: center;
   pointer-events: auto;
-  /* Above end-turn toast (40) so victory/defeat covers it */
-  z-index: 50;
+  /* Above end-turn toast (40) so victory/defeat covers it (VICTORY-EOT-OVERLAY) */
+  z-index: 100;
 }
 .overlay.hidden { display: none; }
 

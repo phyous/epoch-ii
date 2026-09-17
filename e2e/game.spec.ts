@@ -4622,4 +4622,122 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  test('GOV-ANARCHY-AUTOCRACY: HUD/unit/gov modal show Anarchy not Autocracy', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const labels = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const civ = g.playerCiv;
+      // Ensure republic unlocked so Senate is available; start from Autocracy to match QA repro
+      if (!civ.techs.includes('the_republic')) civ.techs.push('the_republic');
+      if (!civ.techs.includes('monarchy')) civ.techs.push('monarchy');
+      civ.government = 'autocracy';
+      civ.anarchyTurns = 0;
+      civ.pendingGovernment = null;
+      g.changeGovernment('senate');
+      // Select a player unit so ORDERS shows Gov line
+      const u = g.units.find((x: any) => x.civId === g.config.playerCivId);
+      if (u) {
+        g.selectedUnitId = u.id;
+        g.selectedCityId = null;
+      }
+      app.updateHUD();
+      app.showGov();
+      const hudGold = document.querySelector('[data-testid="hud-gold"]')?.textContent ?? '';
+      const unitGov = document.querySelector('[data-testid="unit-gov"]')?.textContent ?? '';
+      const govCurrent = document.querySelector('[data-testid="gov-current"]')?.textContent ?? '';
+      const autocracyCard = document.querySelector('[data-testid="gov-autocracy"]');
+      const hasCurrentPip = !!autocracyCard?.querySelector('.gov-current-pip');
+      return {
+        hudGold,
+        unitGov,
+        govCurrent,
+        hasCurrentPip,
+        anarchy: civ.anarchyTurns,
+        pending: civ.pendingGovernment,
+        rawGov: civ.government,
+      };
+    });
+
+    expect(labels.anarchy).toBeGreaterThan(0);
+    expect(labels.pending).toBe('senate');
+    expect(labels.hudGold).toMatch(/Anarchy/);
+    expect(labels.hudGold).not.toMatch(/Autocracy/);
+    expect(labels.unitGov).toMatch(/Gov:\s*Anarchy/);
+    expect(labels.unitGov).not.toMatch(/Autocracy/);
+    expect(labels.govCurrent).toMatch(/Current:\s*Anarchy/);
+    expect(labels.govCurrent).toMatch(/Senate/);
+    expect(labels.govCurrent).not.toMatch(/Current:\s*Autocracy/);
+    expect(labels.hasCurrentPip).toBe(false);
+  });
+
+  test('VICTORY-EOT-OVERLAY: endTurn victory hides toast and syncs HUD turn', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      // Idle all player units so end-turn toast would otherwise show after turn
+      for (const u of g.units.filter((x: any) => x.civId === p)) {
+        u.fortified = true;
+        u.orders = 'fortify';
+        u.movesLeft = 0;
+      }
+      // Wipe rivals so the upcoming endTurn evaluateVictory fires conquest
+      for (const c of g.civs) {
+        if (c.id !== p && !c.isBarbarian) {
+          c.alive = false;
+          g.units = g.units.filter((u: any) => u.civId !== c.id);
+          for (const city of g.cities.filter((x: any) => x.civId === c.id)) {
+            city.civId = p;
+          }
+        }
+      }
+      g.civs[p].alive = true;
+      g.victory = null;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      const turnBefore = g.turn;
+      app.updateHUD();
+      // Show toast as if idle mid-turn (pre-victory)
+      app.syncEndTurnToast?.();
+      g.endTurn();
+      app.afterTurn();
+      const toast = document.querySelector('[data-testid="end-turn-toast"]');
+      const hudTurn = document.querySelector('[data-testid="hud-turn"]')?.textContent ?? '';
+      const hudYear = document.querySelector('[data-testid="hud-year"]')?.textContent ?? '';
+      const modal = document.querySelector('[data-testid="victory-screen"]')?.textContent ?? '';
+      const overlay = document.querySelector('[data-testid="overlay"]');
+      const overlayZ = overlay ? getComputedStyle(overlay).zIndex : '';
+      const toastZ = toast ? getComputedStyle(toast).zIndex : '';
+      return {
+        turnBefore,
+        turnAfter: g.turn,
+        year: g.year,
+        victory: !!g.victory,
+        toastHidden: toast?.classList.contains('hidden') ?? true,
+        hudTurn,
+        hudYear,
+        modal,
+        overlayZ,
+        toastZ,
+      };
+    });
+
+    expect(result.victory).toBe(true);
+    expect(result.turnAfter).toBe(result.turnBefore + 1);
+    expect(result.toastHidden).toBe(true);
+    await expect(page.getByTestId('victory-screen')).toBeVisible();
+    await expect(page.getByTestId('end-turn-toast')).toHaveClass(/hidden/);
+    expect(result.hudTurn).toContain(`Turn ${result.turnAfter}`);
+    expect(result.modal).toMatch(new RegExp(`Turns:\\s*${result.turnAfter}`));
+    expect(Number(result.overlayZ)).toBeGreaterThan(Number(result.toastZ) || 0);
+  });
+
+
 });
