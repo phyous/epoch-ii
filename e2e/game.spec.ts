@@ -4432,42 +4432,70 @@ test.describe('Epoch II', () => {
     expect(result.panelBefore.length).toBeGreaterThan(0);
   });
 
-  // LOAD-STATUS-STALE [P2]: after Load, status ticker must show "Game loaded" (not prior log line)
+  // LOAD-STATUS-STALE [P2]: Save→Load must replace stale ticker (QA: barb spot must not stick)
   test('LOAD-STATUS-STALE: load clears stale status ticker', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
+    // QA repro: stale discovery on the ticker, then real Save / Load buttons
     await page.evaluate(() => {
       const w = window as unknown as {
         __epochGame: {
           log: (t: string, k?: string) => void;
-          save: () => void;
           statusMessage: string;
         };
         __epochApp: { updateHUD: () => void };
       };
       const g = w.__epochGame;
-      g.log('Barbarians spotted near (15,21)!', 'info');
-      g.save(); // persists logEntries with the barbarian line (before "Game saved." append)
-      // Repro mid-game HUD: stale discovery still visible
-      g.statusMessage = 'Barbarians spotted near (15,21)!';
+      g.log('Barbarians spotted near (3,13)!', 'combat');
       w.__epochApp.updateHUD();
     });
 
-    await expect(page.getByTestId('log-panel')).toContainText(/Barbarians spotted near \(15,21\)!/);
+    await expect(page.getByTestId('log-panel')).toHaveText(/Barbarians spotted near \(3,13\)!/);
 
+    // Save via HUD — ticker must refresh to "Game saved." (not leave barb line painted)
+    await page.getByTestId('btn-save').click();
+    await expect(page.getByTestId('ui-toast')).toHaveText(/Game saved/i);
+    await expect(page.getByTestId('log-panel')).toHaveText(/Game saved/i);
+    await expect(page.getByTestId('log-panel')).not.toContainText(/Barbarians spotted/);
+
+    const afterSave = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { statusMessage: string; logEntries: { text: string }[] } })
+        .__epochGame;
+      const raw = localStorage.getItem('epoch-ii-save');
+      const saved = raw ? (JSON.parse(raw) as { logEntries: { text: string }[] }) : null;
+      return {
+        statusMessage: g.statusMessage,
+        ticker: document.querySelector('[data-testid="log-panel"]')?.textContent ?? '',
+        // Persist path still stores the barb line as last entry (Game saved. is post-serialize)
+        saveLast: saved?.logEntries[saved.logEntries.length - 1]?.text ?? '',
+      };
+    });
+    expect(afterSave.statusMessage).toMatch(/Game saved/i);
+    expect(afterSave.ticker).toMatch(/Game saved/i);
+    expect(afterSave.saveLast).toMatch(/Barbarians spotted near \(3,13\)!/);
+
+    // Load via HUD — ticker must show Game loaded, never the restored barb line
     await page.getByTestId('btn-load').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
     await expect(page.getByTestId('log-panel')).toHaveText(/Game loaded/i);
     await expect(page.getByTestId('log-panel')).not.toContainText(/Barbarians spotted/);
 
-    const after = await page.evaluate(() => {
-      const g = (window as unknown as { __epochGame: { statusMessage: string } }).__epochGame;
-      const ticker = document.querySelector('[data-testid="log-panel"]')?.textContent ?? '';
-      return { statusMessage: g.statusMessage, ticker };
+    const afterLoad = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { statusMessage: string; logEntries: { text: string }[] } })
+        .__epochGame;
+      return {
+        statusMessage: g.statusMessage,
+        ticker: document.querySelector('[data-testid="log-panel"]')?.textContent ?? '',
+        lastLog: g.logEntries[g.logEntries.length - 1]?.text ?? '',
+        hasBarbInHistory: g.logEntries.some((e) => /Barbarians spotted/.test(e.text)),
+      };
     });
-    expect(after.statusMessage).toMatch(/Game loaded/i);
-    expect(after.ticker).toMatch(/Game loaded/i);
+    expect(afterLoad.statusMessage).toMatch(/Game loaded/i);
+    expect(afterLoad.ticker).toMatch(/Game loaded/i);
+    expect(afterLoad.lastLog).toMatch(/Game loaded/i);
+    // History may still contain the barb line; the ticker must not surface it
+    expect(afterLoad.hasBarbInHistory).toBe(true);
   });
 
   // COMBAT-STATUS-MISMATCH [P2]: HUD status must match combat-feedback outcome (same actors/string)
