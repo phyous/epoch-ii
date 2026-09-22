@@ -5503,6 +5503,169 @@ test.describe('Epoch II', () => {
     expect(cramped.hudH).toBeLessThanOrEqual(48);
   });
 
+  // SAVE-LOAD-ENDTURN-CRASH [P0]: Save→Load→End Turn must not throw on missing idle queue
+  test('SAVE-LOAD-ENDTURN-CRASH: load hydrates idle queue; End Turn advances', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          turn: number;
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; production: string | null; buildings: string[] }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+            embarkedOn: number | null;
+          }[];
+          playerProductionIdleQueue: { cityId: number; finishedId: string; finishedName: string }[];
+          save: () => void;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const c of g.cities.filter((x) => x.civId === p)) {
+        c.production = 'warrior';
+        if (!Array.isArray(c.buildings)) c.buildings = [];
+      }
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      const city = g.cities.find((c) => c.civId === p)!;
+      // Queue entry present in save (city already producing → drained on nextIdle)
+      g.playerProductionIdleQueue = [
+        { cityId: city.id, finishedId: 'warrior', finishedName: 'Warrior' },
+      ];
+      g.save();
+    });
+
+    // Legacy save without playerProductionIdleQueue (pre-PR #22 schema) must hydrate
+    await page.evaluate(() => {
+      const raw = localStorage.getItem('epoch-ii-save');
+      if (!raw) throw new Error('no save');
+      const data = JSON.parse(raw) as Record<string, unknown>;
+      delete data.playerProductionIdleQueue;
+      localStorage.setItem('epoch-ii-save', JSON.stringify(data));
+    });
+
+    await page.getByTestId('btn-load').click();
+    await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
+
+    const legacy = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          turn: number;
+          playerProductionIdleQueue: unknown[] | undefined;
+          config: { playerCivId: number };
+          cities: { civId: number; production: string | null }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+          }[];
+        };
+        __epochApp: {
+          nextIdleProductionTarget: () => unknown;
+          updateHUD: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      for (const c of g.cities.filter((x) => x.civId === p)) {
+        if (!c.production) c.production = 'warrior';
+      }
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      app.updateHUD();
+      let threw = false;
+      let target: unknown = 'err';
+      try {
+        target = app.nextIdleProductionTarget();
+      } catch {
+        threw = true;
+      }
+      return {
+        turn: g.turn,
+        queueIsArray: Array.isArray(g.playerProductionIdleQueue),
+        queueLen: g.playerProductionIdleQueue?.length ?? -1,
+        threw,
+        targetNull: target == null,
+      };
+    });
+    expect(legacy.queueIsArray).toBe(true);
+    expect(legacy.queueLen).toBe(0);
+    expect(legacy.threw).toBe(false);
+    expect(legacy.targetNull).toBe(true);
+
+    const turnBefore = legacy.turn;
+    const toastVisible = await page.getByTestId('end-turn-toast').evaluate((el) => !el.classList.contains('hidden'));
+    if (toastVisible) {
+      await page.getByTestId('btn-endturn-toast').click();
+    } else {
+      await page.getByTestId('btn-endturn').click();
+    }
+
+    const afterEnd = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { turn: number } }).__epochGame;
+      return { turn: g.turn };
+    });
+    expect(afterEnd.turn).toBeGreaterThan(turnBefore);
+  });
+
+  // Idle picker must still work after load when a city is Idle
+  test('SAVE-LOAD-ENDTURN-CRASH: idle city after load still opens production picker', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; production: string | null }[];
+          playerProductionIdleQueue: { cityId: number; finishedId: string; finishedName: string }[];
+          units: { civId: number; movesLeft: number; fortified: boolean; orders: string | null }[];
+          save: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      city.production = null;
+      g.playerProductionIdleQueue = [
+        { cityId: city.id, finishedId: 'barracks', finishedName: 'Barracks' },
+      ];
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      g.save();
+    });
+
+    await page.getByTestId('btn-load').click();
+    await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
+
+    const toastVisible = await page.getByTestId('end-turn-toast').evaluate((el) => !el.classList.contains('hidden'));
+    if (toastVisible) {
+      await page.getByTestId('btn-endturn-toast').click();
+    } else {
+      await page.getByTestId('btn-endturn').click();
+    }
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+    await expect(page.getByTestId('production-picker-lead')).toContainText(/Barracks|finished|build/i);
+  });
+
   test('SCIENCE-ADVISOR-AVAILABLE-CURRENT: Available next excludes researching', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });

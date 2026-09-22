@@ -3656,12 +3656,13 @@ export class App {
     const g = this.game;
     if (!g) return null;
     const pid = g.config.playerCivId;
-    // Prefer queued post-complete prompts
-    while (g.playerProductionIdleQueue.length) {
-      const next = g.playerProductionIdleQueue[0]!;
+    // Prefer queued post-complete prompts (?? []: legacy loads may omit the field)
+    const idleQueue = g.playerProductionIdleQueue ?? (g.playerProductionIdleQueue = []);
+    while (idleQueue.length) {
+      const next = idleQueue[0]!;
       const city = g.cities.find((c) => c.id === next.cityId && c.civId === pid);
       if (!city || city.production) {
-        g.playerProductionIdleQueue.shift();
+        idleQueue.shift();
         continue;
       }
       return { cityId: city.id, finishedName: next.finishedName };
