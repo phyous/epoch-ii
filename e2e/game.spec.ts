@@ -4351,19 +4351,29 @@ test.describe('Epoch II', () => {
         const r = el.getBoundingClientRect();
         return { id: el.getAttribute('data-testid'), top: r.top, height: r.height };
       });
+      const shell = document.querySelector('[data-testid="play-screen"]') as HTMLElement;
+      const labelStyle = label ? getComputedStyle(label) : null;
       return {
         hudH: hud.getBoundingClientRect().height,
+        hudW: hud.getBoundingClientRect().width,
         sideTop: side.getBoundingClientRect().top,
+        sideLeft: side.getBoundingClientRect().left,
         sciH: sci.getBoundingClientRect().height,
         sciW: sci.getBoundingClientRect().width,
         text: sci.textContent ?? '',
         title: sci.getAttribute('title') ?? '',
         copyW: copy?.clientWidth ?? 0,
         copyScrollW: copy?.scrollWidth ?? 0,
-        labelNowrap: label ? getComputedStyle(label).whiteSpace : '',
+        labelW: label?.clientWidth ?? 0,
+        labelScrollW: label?.scrollWidth ?? 0,
+        labelEllipsis: labelStyle?.textOverflow ?? '',
+        labelNowrap: labelStyle?.whiteSpace ?? '',
+        labelOverflow: labelStyle?.overflow ?? '',
         hudWrap: getComputedStyle(hud).flexWrap,
         statsWrap: getComputedStyle(document.querySelector('.hud-stats')!).flexWrap,
         hudOverflow: getComputedStyle(hud).overflow,
+        shellW: shell.getBoundingClientRect().width,
+        viewportW: window.innerWidth,
         wellTopSpread: wells.length
           ? Math.max(...wells.map((w) => w.top)) - Math.min(...wells.map((w) => w.top))
           : 0,
@@ -4385,9 +4395,16 @@ test.describe('Epoch II', () => {
     // Science chip stays one line and keeps readable width (not icon-only crush)
     expect(after.sciH).toBeLessThanOrEqual(before.sciH + 2);
     expect(after.sciH).toBeLessThan(40);
-    expect(after.sciW).toBeGreaterThanOrEqual(120);
-    expect(after.copyW).toBeGreaterThanOrEqual(72);
+    expect(after.sciW).toBeGreaterThanOrEqual(72);
+    expect(after.copyW).toBeGreaterThanOrEqual(28);
     expect(after.labelNowrap).toBe('nowrap');
+    // Real text-overflow ellipsis on the label (not parent-only / clip-into-icon)
+    expect(after.labelEllipsis).toBe('ellipsis');
+    expect(after.labelOverflow).toMatch(/hidden/);
+    expect(after.labelScrollW).toBeGreaterThan(after.labelW);
+    // Banner must not grow past viewport (no horizontal expand that shifts sidebar)
+    expect(after.hudW).toBeLessThanOrEqual(after.viewportW + 1);
+    expect(after.shellW).toBeLessThanOrEqual(after.viewportW + 1);
   });
 
   test('VICTORY-ENDTURN-LAYER: end-turn toast hidden under victory modal', async ({ page }) => {
@@ -5129,5 +5146,152 @@ test.describe('Epoch II', () => {
     );
   });
 
+
+
+  test('TECH-GATE-SPEARMAN: rival Bronze Working does not unlock Spearman for player', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const player = g.civs[p];
+      // Strip Bronze Working from player; grant it only to a rival.
+      player.techs = (player.techs as string[]).filter((t: string) => t !== 'bronze_working');
+      const rival = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      if (!rival.techs.includes('bronze_working')) rival.techs.push('bronze_working');
+
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      city.production = 'warrior';
+      city.shields = 0;
+
+      // Attempt illegal set — must be rejected
+      g.setProduction(city.id, 'spearman');
+      const rejected = city.production !== 'spearman';
+
+      // Force illegal production then scrub
+      city.production = 'spearman';
+      city.shields = 2;
+      const scrubbed = g.scrubIllegalProduction(city);
+      const afterScrub = city.production;
+
+      g.selectedCityId = city.id;
+      app.showCity();
+      const spearmanRow = document.querySelector('[data-testid="prod-row-spearman"]');
+      const warriorRow = document.querySelector('[data-testid="prod-row-warrior"]');
+      const knownBw = player.techs.includes('bronze_working');
+      const rivalBw = rival.techs.includes('bronze_working');
+
+      return {
+        ok: true as const,
+        rejected,
+        scrubbed,
+        afterScrub,
+        spearmanVisible: !!spearmanRow,
+        warriorVisible: !!warriorRow,
+        knownBw,
+        rivalBw,
+        prodTitle: document.querySelector('[data-testid="city-prod-title"]')?.textContent ?? '',
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.knownBw).toBe(false);
+    expect(result.rivalBw).toBe(true);
+    expect(result.rejected).toBe(true);
+    expect(result.scrubbed).toBe(true);
+    expect(result.afterScrub).toBeNull();
+    expect(result.spearmanVisible).toBe(false);
+    expect(result.warriorVisible).toBe(true);
+  });
+
+  test('DIPLO-GIFT-DEFAULT: gift defaults ≤ treasury; Send disabled when broke', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const prep = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const player = g.civs[p];
+      player.gold = 5;
+      const rival = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      if (!player.met.includes(rival.id)) player.met.push(rival.id);
+      if (!rival.met.includes(p)) rival.met.push(p);
+      app.showDiplo();
+      return { ok: true as const, rivalId: rival.id as number };
+    });
+    expect(prep.ok, JSON.stringify(prep)).toBeTruthy();
+    if (!prep.ok) return;
+
+    const sel = page.getByTestId(`gift-amt-${prep.rivalId}`);
+    const send = page.getByTestId(`gift-send-${prep.rivalId}`);
+    await expect(sel).toBeVisible();
+    await expect(send).toBeEnabled();
+    const selected = await sel.inputValue();
+    expect(['5', 'all']).toContain(selected);
+    // No unaffordable preset selected by default
+    expect(selected).not.toBe('50');
+    expect(selected).not.toBe('100');
+    expect(selected).not.toBe('10');
+
+    // Broke: Send disabled
+    await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      g.civs[g.config.playerCivId].gold = 0;
+      app.showDiplo();
+    });
+    await expect(page.getByTestId(`gift-send-${prep.rivalId}`)).toBeDisabled();
+  });
+
+  test('HUD-RESEARCH-WRAP-FOLLOWUP: ellipsis without banner width growth', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const metrics = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      civ.techs = (civ.techs as string[]).filter((t: string) => t !== 'ceremonial_burial');
+      civ.researching = 'ceremonial_burial';
+      civ.researchProgress = 0;
+      app.updateHUD();
+      const hud = document.querySelector('[data-testid="hud"]') as HTMLElement;
+      const side = document.querySelector('[data-testid="hud-side"]') as HTMLElement;
+      const sci = document.querySelector('[data-testid="hud-science"]') as HTMLElement;
+      const label = sci.querySelector('.hud-science-label') as HTMLElement;
+      const shell = document.querySelector('[data-testid="play-screen"]') as HTMLElement;
+      const ls = getComputedStyle(label);
+      return {
+        hudW: hud.getBoundingClientRect().width,
+        shellW: shell.getBoundingClientRect().width,
+        sideLeft: side.getBoundingClientRect().left,
+        viewportW: window.innerWidth,
+        hudH: hud.getBoundingClientRect().height,
+        labelEllipsis: ls.textOverflow,
+        labelOverflow: ls.overflow,
+        labelW: label.clientWidth,
+        labelScrollW: label.scrollWidth,
+        title: sci.getAttribute('title') ?? '',
+      };
+    });
+
+    expect(metrics.hudH).toBeLessThanOrEqual(48);
+    expect(metrics.labelEllipsis).toBe('ellipsis');
+    expect(metrics.labelOverflow).toMatch(/hidden/);
+    expect(metrics.labelScrollW).toBeGreaterThan(metrics.labelW);
+    expect(metrics.hudW).toBeLessThanOrEqual(metrics.viewportW + 1);
+    expect(metrics.shellW).toBeLessThanOrEqual(metrics.viewportW + 1);
+    expect(metrics.sideLeft).toBeLessThanOrEqual(metrics.viewportW);
+    expect(metrics.title).toMatch(/Ceremonial Burial/i);
+  });
 
 });

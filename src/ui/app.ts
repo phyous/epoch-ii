@@ -6,6 +6,7 @@ import { computeEmpireStats, countBarbarianCities } from '../game/victory';
 import {
   unlockedUnits,
   unlockedBuildings,
+  canProduce,
   getTechLayout,
   techNodeState,
   unlockSummary,
@@ -1985,8 +1986,12 @@ export class App {
     if (!city) return;
     if (this.screen !== 'city') sfxUiOpenModal();
     this.screen = 'city';
+    // TECH-GATE: production list must use the *owning* civ's techs (never rivals).
     const civ = g.civs[city.civId]!;
     const civDef = CIVS[city.civId]!;
+    if (city.civId === g.config.playerCivId) {
+      g.scrubIllegalProduction(city);
+    }
     const cap = g.cities.find(
       (c) => c.civId === city.civId && c.buildings.includes('palace')
     );
@@ -2483,7 +2488,12 @@ export class App {
     });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        g.setProduction(city.id, (btn as HTMLElement).dataset.prod!);
+        const prodId = (btn as HTMLElement).dataset.prod!;
+        if (!canProduce(civ, prodId)) {
+          this.showToast('Requires technology we have not discovered.');
+          return;
+        }
+        g.setProduction(city.id, prodId);
         // Choosing from city satisfies the idle production gate for this city
         if (this.productionPickerGate && this.productionPickerCityId === city.id) {
           this.dismissProductionPickerGate();
@@ -3117,15 +3127,33 @@ export class App {
               <button data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled title="Already at peace"'}>Peace</button>
               <button data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled title="Not at war"'}>Cease-fire</button>
               ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}
-              <label class="gift-wrap">Gift
-                <select data-gift-amt="${c.id}">
-                  <option value="10">10</option>
-                  <option value="50" selected>50</option>
-                  <option value="100">100</option>
-                  <option value="all">All</option>
+              ${(() => {
+                const treasury = Math.max(0, Math.floor(civ.gold));
+                // DIPLO-GIFT-DEFAULT: only offer amounts ≤ treasury; default ≤ available.
+                const defaultAmt = treasury > 0 ? Math.min(50, treasury) : 0;
+                const amounts = [10, 50, 100].filter((n) => n <= treasury);
+                if (treasury > 0 && !amounts.includes(defaultAmt)) amounts.unshift(defaultAmt);
+                if (treasury > 0 && !amounts.includes(treasury) && treasury !== defaultAmt) {
+                  amounts.push(treasury);
+                }
+                const opts = amounts
+                  .map(
+                    (n) =>
+                      `<option value="${n}"${n === defaultAmt ? ' selected' : ''}>${n}</option>`
+                  )
+                  .join('');
+                const allOpt = `<option value="all">All (${treasury})</option>`;
+                const canSend = treasury > 0;
+                const sendTitle = canSend
+                  ? `Send gift (treasury ${treasury})`
+                  : 'Treasury empty — cannot send gift';
+                return `<label class="gift-wrap">Gift
+                <select data-gift-amt="${c.id}" data-testid="gift-amt-${c.id}" ${canSend ? '' : 'disabled'}>
+                  ${canSend ? opts + allOpt : '<option value="0" selected>0</option>'}
                 </select>
-                <button data-gift="${c.id}">Send</button>
-              </label>
+                <button data-gift="${c.id}" data-testid="gift-send-${c.id}" ${canSend ? '' : 'disabled'} title="${sendTitle}">Send</button>
+              </label>`;
+              })()}
             </div>
           </div>
         </div>`;
@@ -3191,8 +3219,21 @@ export class App {
       btn.addEventListener('click', () => {
         const tid = Number((btn as HTMLElement).dataset.gift);
         const sel = overlay.querySelector(`[data-gift-amt="${tid}"]`) as HTMLSelectElement | null;
-        const raw = sel?.value ?? '50';
-        const amount = raw === 'all' ? Math.max(0, civ.gold) : Number(raw);
+        const treasury = Math.max(0, civ.gold | 0);
+        if (treasury <= 0) {
+          this.showToast('Treasury empty — cannot send gift.');
+          return;
+        }
+        const raw = sel?.value ?? 'all';
+        let amount = raw === 'all' ? treasury : Number(raw);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          this.showToast('Choose a gift amount.');
+          return;
+        }
+        if (amount > treasury) {
+          amount = treasury;
+          this.showToast(`Gift clamped to treasury (${treasury}).`);
+        }
         sfxUiConfirm();
         g.playerDiplo(tid, 'gift', amount);
         this.showDiplo();
@@ -3665,7 +3706,8 @@ export class App {
     });
     const allowed =
       units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
-    if (!allowed) return;
+    // TECH-GATE: owning player civ techs only
+    if (!allowed || !canProduce(g.playerCiv, prodId)) return;
     sfxUiConfirm();
     g.setProduction(city.id, prodId);
     this.dismissProductionPickerGate();

@@ -35,7 +35,7 @@ import {
 } from './map';
 import { findPath } from './pathfinding';
 import { resolveCombat, resolveBombard, type CombatResult, type CombatFeedbackData } from './combat';
-import { advanceResearch, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings } from './tech';
+import { advanceResearch, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce } from './tech';
 import {
   techOpenOcean,
   techExtraMoves,
@@ -1818,6 +1818,9 @@ export class Game {
     }
 
     if (city.production) {
+      if (this.scrubIllegalProduction(city)) {
+        return;
+      }
       let shields = disorder ? 0 : Math.max(0, yld.shields);
       if (!disorder) {
         const ut = UNIT_TYPES.find((u) => u.id === city.production);
@@ -1886,6 +1889,17 @@ export class Game {
       UNIT_TYPES.find((x) => x.id === id)?.name ??
       BUILDINGS.find((x) => x.id === id)?.name ??
       id;
+    // TECH-GATE: refuse to finish projects the owning civ has not unlocked.
+    const owner = this.civs[city.civId];
+    if (!owner || !canProduce(owner, id)) {
+      this.log(
+        `${city.name} cannot complete ${finishedName} — required technology unknown.`,
+        'city'
+      );
+      city.production = null;
+      this.notePlayerProductionIdle(city, id, finishedName);
+      return;
+    }
     const ut = UNIT_TYPES.find((x) => x.id === id);
     if (ut) {
       // Sea units only in coastal cities
@@ -1945,8 +1959,38 @@ export class Game {
   setProduction(cityId: number, prod: string): void {
     const city = this.cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) return;
+    // TECH-GATE: owning civ techs only — never unlock from rivals / world discovery.
+    const owner = this.civs[city.civId];
+    if (!owner || !canProduce(owner, prod)) {
+      this.log('That project requires technology we have not discovered.', 'info');
+      return;
+    }
     city.production = prod;
     this.clearPlayerProductionIdle(cityId);
+  }
+
+  /**
+   * Clear illegal production if the owning civ lost / never had the required tech.
+   * Returns true if production was cleared.
+   */
+  scrubIllegalProduction(city: City): boolean {
+    if (!city.production) return false;
+    const owner = this.civs[city.civId];
+    if (!owner || canProduce(owner, city.production)) return false;
+    const name =
+      UNIT_TYPES.find((u) => u.id === city.production)?.name ??
+      BUILDINGS.find((b) => b.id === city.production)?.name ??
+      city.production;
+    city.production = null;
+    // Keep shields as overflow toward the next legal project
+    if (city.civId === this.config.playerCivId) {
+      this.log(
+        `${city.name} cannot continue ${name} — required technology unknown. Production idle.`,
+        'city'
+      );
+      this.notePlayerProductionIdle(city, 'idle', name);
+    }
+    return true;
   }
 
   /** Remaining shields still needed for current production (0 if idle/done). */

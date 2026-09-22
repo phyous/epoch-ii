@@ -304,16 +304,27 @@ export function advanceResearch(civ: CivState, beakers: number): string | null {
   return null;
 }
 
+export function hasTech(civ: CivState, id: string): boolean {
+  return civ.techs.includes(id);
+}
+
 export function unlockedUnits(civ: CivState): string[] {
-  return UNIT_TYPES.filter((u) => !u.requires || civ.techs.includes(u.requires)).map((u) => u.id);
+  // TECH-GATE: always the given civ's techs only — never world/shared unlocks.
+  return UNIT_TYPES.filter((u) => !u.requires || hasTech(civ, u.requires)).map((u) => u.id);
 }
 
 export function unlockedBuildings(civ: CivState): string[] {
-  return BUILDINGS.filter((b) => !b.requires || civ.techs.includes(b.requires)).map((b) => b.id);
+  // TECH-GATE: buildings/wonders gated by owning civ techs only.
+  return BUILDINGS.filter((b) => !b.requires || hasTech(civ, b.requires)).map((b) => b.id);
 }
 
-export function hasTech(civ: CivState, id: string): boolean {
-  return civ.techs.includes(id);
+/** True if this civ may queue this unit/building/wonder id (own techs only). */
+export function canProduce(civ: CivState, prodId: string): boolean {
+  const unit = UNIT_TYPES.find((u) => u.id === prodId);
+  if (unit) return !unit.requires || hasTech(civ, unit.requires);
+  const bld = BUILDINGS.find((b) => b.id === prodId);
+  if (bld) return !bld.requires || hasTech(civ, bld.requires);
+  return false;
 }
 
 export const TECH_NODE_W = NODE_W;
