@@ -1967,16 +1967,33 @@ export class Game {
     this.notePlayerProductionIdle(city, id, finishedName);
   }
 
+  /**
+   * NEXTIDLE-PROD-LENGTH: always return a real array and assign it back.
+   * Guards mid-session undef (partial Object.assign, legacy paths, etc.).
+   */
+  ensurePlayerProductionIdleQueue(): {
+    cityId: number;
+    finishedId: string;
+    finishedName: string;
+  }[] {
+    if (!Array.isArray(this.playerProductionIdleQueue)) {
+      this.playerProductionIdleQueue = [];
+    }
+    return this.playerProductionIdleQueue;
+  }
+
   /** Queue a player city for the post-complete production picker (deduped by city). */
   notePlayerProductionIdle(city: City, finishedId: string, finishedName: string): void {
     if (city.civId !== this.config.playerCivId) return;
-    this.playerProductionIdleQueue = this.playerProductionIdleQueue.filter((q) => q.cityId !== city.id);
+    const q = this.ensurePlayerProductionIdleQueue();
+    this.playerProductionIdleQueue = q.filter((e) => e.cityId !== city.id);
     this.playerProductionIdleQueue.push({ cityId: city.id, finishedId, finishedName });
   }
 
   /** Drop idle-queue entries for a city (after the player chooses next production). */
   clearPlayerProductionIdle(cityId: number): void {
-    this.playerProductionIdleQueue = this.playerProductionIdleQueue.filter((q) => q.cityId !== cityId);
+    const q = this.ensurePlayerProductionIdleQueue();
+    this.playerProductionIdleQueue = q.filter((e) => e.cityId !== cityId);
   }
 
   setProduction(cityId: number, prod: string): void {
@@ -2208,8 +2225,8 @@ export class Game {
       cameraX: this.cameraX,
       cameraY: this.cameraY,
       zoom: this.zoom,
-      // CITY-PROD-IDLE / SAVE-LOAD-ENDTURN-CRASH: persist idle production queue
-      playerProductionIdleQueue: this.playerProductionIdleQueue ?? [],
+      // CITY-PROD-IDLE / SAVE-LOAD-ENDTURN-CRASH / NEXTIDLE-PROD-LENGTH: persist idle production queue
+      playerProductionIdleQueue: this.ensurePlayerProductionIdleQueue(),
     };
   }
 
@@ -2318,9 +2335,11 @@ export class Game {
     g.selectedCityId = null;
     g.pendingTradeUnitId = null;
     // Class-field defaults do not run on Object.create — hydrate ephemeral / optional arrays
+    // NEXTIDLE-PROD-LENGTH: ensure helper assigns a real array
     g.playerProductionIdleQueue = Array.isArray(g.playerProductionIdleQueue)
       ? g.playerProductionIdleQueue
       : [];
+    g.ensurePlayerProductionIdleQueue();
     g.playerJustDiscovered = null;
     // UX-LOAD-ZOOM: restore persisted zoom, or clamp to fresh-start default (Tiny = 1.45)
     const savedZoom = typeof data.zoom === 'number' && Number.isFinite(data.zoom) ? data.zoom : null;

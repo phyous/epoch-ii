@@ -5680,6 +5680,284 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('production-picker-lead')).toContainText(/Barracks|finished|build/i);
   });
 
+
+  // NEXTIDLE-PROD-LENGTH [P1]: mid-session undef queue must not throw on production paths
+  test('NEXTIDLE-PROD-LENGTH: undef queue mid-session; note/nextIdle/end-turn safe', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          turn: number;
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            name: string;
+            buildings: string[];
+          }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+            embarkedOn: number | null;
+          }[];
+          playerProductionIdleQueue: unknown;
+          ensurePlayerProductionIdleQueue: () => unknown[];
+          notePlayerProductionIdle: (
+            city: { id: number; civId: number; name: string },
+            finishedId: string,
+            finishedName: string
+          ) => void;
+          clearPlayerProductionIdle: (cityId: number) => void;
+          setProduction: (cityId: number, prod: string) => void;
+        };
+        __epochApp: {
+          nextIdleProductionTarget: () => unknown;
+          updateHUD: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      city.production = null;
+      if (!Array.isArray(city.buildings)) city.buildings = [];
+
+      // Non-load path: wipe queue mid-session (partial update / regression)
+      (g as { playerProductionIdleQueue: unknown }).playerProductionIdleQueue = undefined;
+
+      let noteThrew = false;
+      try {
+        g.notePlayerProductionIdle(city, 'granary', 'Granary');
+      } catch {
+        noteThrew = true;
+      }
+      const afterNote = {
+        isArray: Array.isArray(g.playerProductionIdleQueue),
+        len: Array.isArray(g.playerProductionIdleQueue)
+          ? (g.playerProductionIdleQueue as unknown[]).length
+          : -1,
+      };
+
+      // Wipe again before clear / nextIdle (city production UI paths)
+      (g as { playerProductionIdleQueue: unknown }).playerProductionIdleQueue = undefined;
+      let clearThrew = false;
+      try {
+        g.clearPlayerProductionIdle(city.id);
+      } catch {
+        clearThrew = true;
+      }
+
+      (g as { playerProductionIdleQueue: unknown }).playerProductionIdleQueue = undefined;
+      city.production = null;
+      let nextThrew = false;
+      let target: unknown = 'err';
+      try {
+        target = app.nextIdleProductionTarget();
+      } catch {
+        nextThrew = true;
+      }
+      app.updateHUD();
+
+      return {
+        noteThrew,
+        clearThrew,
+        nextThrew,
+        afterNote,
+        queueIsArray: Array.isArray(g.playerProductionIdleQueue),
+        targetCityId: (target as { cityId?: number } | null)?.cityId ?? null,
+        turn: g.turn,
+      };
+    });
+
+    expect(result.noteThrew).toBe(false);
+    expect(result.clearThrew).toBe(false);
+    expect(result.nextThrew).toBe(false);
+    expect(result.afterNote.isArray).toBe(true);
+    expect(result.afterNote.len).toBe(1);
+    expect(result.queueIsArray).toBe(true);
+    expect(result.targetCityId).not.toBeNull();
+
+    // Production idle + End Turn must not throw (non-load path)
+    const turnBefore = result.turn;
+    const toastVisible = await page
+      .getByTestId('end-turn-toast')
+      .evaluate((el) => !el.classList.contains('hidden'));
+    if (toastVisible) {
+      await page.getByTestId('btn-endturn-toast').click();
+    } else {
+      await page.getByTestId('btn-endturn').click();
+    }
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('prod-pick-warrior').click();
+    await expect(page.getByTestId('production-begin')).toBeEnabled();
+    await page.getByTestId('production-begin').click();
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
+
+    // City production path with wiped queue: setProduction/clear must not throw
+    const cityPath = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; production: string | null }[];
+          playerProductionIdleQueue: unknown;
+          setProduction: (cityId: number, prod: string) => void;
+          notePlayerProductionIdle: (
+            city: { id: number; civId: number },
+            a: string,
+            b: string
+          ) => void;
+        };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      (g as { playerProductionIdleQueue: unknown }).playerProductionIdleQueue = undefined;
+      let threw = false;
+      try {
+        g.notePlayerProductionIdle(city, 'warrior', 'Warrior');
+        g.setProduction(city.id, 'warrior');
+      } catch {
+        threw = true;
+      }
+      return {
+        threw,
+        queueIsArray: Array.isArray(g.playerProductionIdleQueue),
+        production: city.production,
+      };
+    });
+    expect(cityPath.threw).toBe(false);
+    expect(cityPath.queueIsArray).toBe(true);
+    expect(cityPath.production).toBe('warrior');
+    expect(turnBefore).toBeGreaterThanOrEqual(1);
+  });
+
+  // TECH-ETA-STALE [P2]: science slider must refresh tech-tree card ETAs to match Current/HUD
+  test('TECH-ETA-STALE: tree card ETA matches Current after sci rate change', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: { updateHUD: () => void } }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      civ.techs = (civ.techs as string[]).filter(
+        (t: string) =>
+          t !== 'bronze_working' &&
+          t !== 'ceremonial_burial' &&
+          t !== 'pottery' &&
+          t !== 'alphabet'
+      );
+      if (!(civ.techs as string[]).includes('alphabet')) {
+        // keep starting techs intact except bronze target
+      }
+      // Ensure alphabet known so bronze_working is available (alphabet is starting)
+      civ.researching = 'bronze_working';
+      civ.researchProgress = 0;
+      civ.scienceRate = 7;
+      civ.luxRate = 0;
+      // Boost trade so rate changes move beakers (roads + river on capital tiles)
+      const city = g.cities.find((c: { civId: number }) => c.civId === p)!;
+      city.size = Math.max(city.size, 3);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const t = g.map.tiles[city.y + dy]?.[city.x + dx];
+          if (t && t.terrain !== 'ocean') {
+            t.road = true;
+            t.river = true;
+          }
+        }
+      }
+      app.updateHUD();
+    });
+
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    await expect(page.getByTestId('tech-current')).toContainText(/Bronze Working/i);
+
+    const parseTurns = (s: string): number | null => {
+      const m = s.match(/~(\d+)\s*turns/);
+      return m ? Number(m[1]) : null;
+    };
+
+    // Drop science to 20% so ETA rises (stale card would keep the old lower ETA)
+    await page.getByTestId('sci-rate').evaluate((el) => {
+      const input = el as HTMLInputElement;
+      input.value = '2';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.getByTestId('sci-val')).toHaveText('20%');
+
+    const afterLow = await page.evaluate(() => {
+      const current = (
+        document.querySelector('[data-testid="tech-current"]') as HTMLElement
+      ).innerText;
+      const hud = (document.querySelector('[data-testid="hud-science"]') as HTMLElement)
+        .innerText;
+      const node = document.querySelector(
+        '.tech-node.tech-researching[data-tech="bronze_working"] .tech-node-meta'
+      ) as HTMLElement | null;
+      const beakers = (
+        document.querySelector('[data-testid="tech-beakers"]') as HTMLElement
+      ).innerText;
+      return {
+        current,
+        hud,
+        cardMeta: node?.textContent ?? '',
+        beakers,
+      };
+    });
+
+    const currentTurns = parseTurns(afterLow.current);
+    const cardTurns = parseTurns(afterLow.cardMeta);
+    const hudTurns = parseTurns(afterLow.hud);
+    expect(currentTurns, JSON.stringify(afterLow)).not.toBeNull();
+    expect(cardTurns, JSON.stringify(afterLow)).toBe(currentTurns);
+    expect(hudTurns, JSON.stringify(afterLow)).toBe(currentTurns);
+
+    // Raise science again — card must drop to match Current (not stay at low-rate ETA)
+    await page.getByTestId('sci-rate').evaluate((el) => {
+      const input = el as HTMLInputElement;
+      input.value = '8';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.getByTestId('sci-val')).toHaveText('80%');
+
+    const afterHigh = await page.evaluate(() => {
+      const current = (
+        document.querySelector('[data-testid="tech-current"]') as HTMLElement
+      ).innerText;
+      const hud = (document.querySelector('[data-testid="hud-science"]') as HTMLElement)
+        .innerText;
+      const node = document.querySelector(
+        '.tech-node.tech-researching[data-tech="bronze_working"] .tech-node-meta'
+      ) as HTMLElement | null;
+      return {
+        current,
+        hud,
+        cardMeta: node?.textContent ?? '',
+      };
+    });
+    const cur2 = parseTurns(afterHigh.current);
+    const card2 = parseTurns(afterHigh.cardMeta);
+    const hud2 = parseTurns(afterHigh.hud);
+    expect(cur2, JSON.stringify(afterHigh)).not.toBeNull();
+    expect(card2).toBe(cur2);
+    expect(hud2).toBe(cur2);
+    expect(cur2!).toBeLessThan(currentTurns!);
+  });
+
   test('SCIENCE-ADVISOR-AVAILABLE-CURRENT: Available next excludes researching', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
