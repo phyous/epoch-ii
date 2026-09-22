@@ -101,7 +101,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   const tech = civ.researching
     ? TECHS.find((t) => t.id === civ.researching)
     : null;
-  const avail = availableTechs(civ);
+  // SCIENCE-ADVISOR-AVAILABLE-CURRENT: "Available next" is alternatives, not current
+  const avail = availableTechs(civ).filter((t) => t.id !== civ.researching);
   // BALANCE-EARLY: never mention Library/Libraries until Writing is known
   let libraryTip: AdvisorLine;
   if (!civ.techs.includes('writing')) {
