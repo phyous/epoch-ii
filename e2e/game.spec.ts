@@ -6363,4 +6363,186 @@ test.describe('Epoch II', () => {
     expect(avail2).not.toMatch(/Ceremonial Burial/i);
   });
 
+  // NEXTIDLE-PROD-LENGTH follow-up2 [P1]: Begin Production chain must not pageerror
+  // when another idle city has undefined tradeRoutes/worked (QA FAIL after PR #32).
+  // Root cause: showProductionPicker → calcCityYield → tradeRouteBonus for-of on
+  // undefined tradeRoutes; try/catch then console.warn'd TypeError (QA marks FAIL).
+  test('NEXTIDLE follow-up2: Begin Production two-city chain; zero pageerrors', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const typeErrorWarns: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.stack || err.message);
+    });
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        (msg.type() === 'warning' || msg.type() === 'error') &&
+        /TypeError/i.test(text)
+      ) {
+        typeErrorWarns.push(text);
+      }
+    });
+
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          cities: {
+            id: number;
+            civId: number;
+            name: string;
+            production: string | null;
+            buildings: string[];
+            tradeRoutes: unknown;
+            worked: unknown;
+            x: number;
+            y: number;
+          }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+          }[];
+          civs: { techs: string[]; researching: string | null }[];
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: {
+            cityId: number;
+            finishedId: string;
+            finishedName: string;
+          }[];
+          spawnCity: (civId: number, x: number, y: number, size?: number) => {
+            id: number;
+            name: string;
+          };
+          cityAt: (x: number, y: number) => unknown;
+        };
+        __epochApp: {
+          sciencePickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          maybeShowProductionPicker: () => boolean;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const lands: { x: number; y: number }[] = [];
+      for (let y = 0; y < g.map.height; y++) {
+        for (let x = 0; x < g.map.width; x++) {
+          const t = g.map.tiles[y]![x]!;
+          if (t.terrain === 'ocean' || t.terrain === 'mountains') continue;
+          if (g.cityAt(x, y)) continue;
+          lands.push({ x, y });
+        }
+      }
+      const capital = g.cities.find((c) => c.civId === pid)!;
+      const spot =
+        lands.find((p) => Math.abs(p.x - capital.x) + Math.abs(p.y - capital.y) >= 2) ??
+        lands[0]!;
+      const city2 = g.spawnCity(pid, spot.x, spot.y, 1);
+      capital.name = 'Rome';
+      city2.name = 'Caesarea';
+      for (const u of g.units.filter((x) => x.civId === pid)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      const civ = g.civs[pid]!;
+      if (!civ.techs.includes('bronze_working')) civ.techs.push('bronze_working');
+      civ.researching = 'pottery';
+      g.playerJustDiscovered = null;
+      app.sciencePickerGate = false;
+      app.pendingSciencePickerAfterCity = false;
+
+      // Caesarea finished Barracks → needs picker; Rome stays idle for chain
+      capital.production = null;
+      city2.production = null;
+      if (!Array.isArray(city2.buildings)) city2.buildings = [];
+      if (!city2.buildings.includes('barracks')) city2.buildings.push('barracks');
+      g.playerProductionIdleQueue = [
+        { cityId: city2.id, finishedId: 'barracks', finishedName: 'Barracks' },
+      ];
+      return { capitalId: capital.id, city2Id: city2.id };
+    });
+
+    // Open picker for Caesarea (Barracks completed)
+    await page.evaluate(() => {
+      (window as unknown as { __epochApp: { maybeShowProductionPicker: () => boolean } })
+        .__epochApp.maybeShowProductionPicker();
+    });
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('production-picker-lead')).toContainText(/Barracks|Caesarea|idle|build/i);
+
+    // Corrupt next idle city (Rome) mid-session — the PR #32 miss
+    await page.evaluate(({ capitalId }) => {
+      const g = (window as unknown as { __epochGame: { cities: { id: number; tradeRoutes: unknown; worked: unknown; buildings: unknown }[] } }).__epochGame;
+      const rome = g.cities.find((c) => c.id === capitalId)!;
+      rome.tradeRoutes = undefined;
+      rome.worked = undefined;
+      // buildings already coerced in other tests; leave as-is or wipe too
+      (rome as { buildings: unknown }).buildings = undefined;
+    }, setup);
+
+    await page.getByTestId('prod-pick-warrior').click();
+    await expect(page.getByTestId('production-begin')).toBeEnabled();
+
+    // Listen across the Begin Production → updateHUD → maybeShow chain
+    pageErrors.length = 0;
+    typeErrorWarns.length = 0;
+    await page.getByTestId('production-begin').click();
+
+    // Caesarea producing; Rome soft-surfaces as next idle picker (hydrated, no throw)
+    await expect.poll(async () => {
+      return page.evaluate(() => {
+        const g = (window as unknown as {
+          __epochGame: {
+            config: { playerCivId: number };
+            statusMessage: string;
+            cities: { id: number; civId: number; name: string; production: string | null; tradeRoutes: unknown; worked: unknown; buildings: unknown }[];
+          };
+        }).__epochGame;
+        const pid = g.config.playerCivId;
+        const caesarea = g.cities.find((c) => c.name === 'Caesarea');
+        const rome = g.cities.find((c) => c.name === 'Rome');
+        return {
+          status: g.statusMessage,
+          caesareaProd: caesarea?.production ?? null,
+          romeProd: rome?.production ?? null,
+          romeTradeArr: Array.isArray(rome?.tradeRoutes),
+          romeWorkedArr: Array.isArray(rome?.worked),
+          romeBldArr: Array.isArray(rome?.buildings),
+          picker: !!document.querySelector('[data-testid="production-picker"]'),
+          lead: document.querySelector('[data-testid="production-picker-lead"]')?.textContent ?? '',
+        };
+      });
+    }).toMatchObject({
+      caesareaProd: 'warrior',
+      romeProd: null,
+      romeTradeArr: true,
+      romeWorkedArr: true,
+      romeBldArr: true,
+      picker: true,
+    });
+
+    const after = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { statusMessage: string };
+      }).__epochGame;
+      const lead =
+        document.querySelector('[data-testid="production-picker-lead"]')?.textContent ?? '';
+      return { status: g.statusMessage, lead };
+    });
+    expect(after.status).toMatch(/Caesarea producing Warrior/i);
+    expect(after.lead).toMatch(/Rome/i);
+
+    expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
+    expect(typeErrorWarns, `TypeError console:\n${typeErrorWarns.join('\n')}`).toEqual([]);
+  });
+
 });

@@ -6,6 +6,7 @@ export function canEstablishRoute(from: City, to: City): string | null {
   if (from.civId !== to.civId) {
     // foreign trade allowed for bonus but smaller
   }
+  if (!Array.isArray(from.tradeRoutes)) from.tradeRoutes = [];
   if (from.tradeRoutes.some((r) => r.toCityId === to.id)) {
     return 'Route already exists.';
   }
@@ -36,6 +37,7 @@ export function establishRoute(
 
 export function tradeRouteBonus(city: City, cities: City[]): number {
   let bonus = 0;
+  if (!Array.isArray(city.tradeRoutes)) city.tradeRoutes = [];
   for (const r of city.tradeRoutes) {
     const dest = cities.find((c) => c.id === r.toCityId);
     if (!dest) continue;
@@ -49,6 +51,7 @@ export function tradeRouteBonus(city: City, cities: City[]): number {
 export function pruneBrokenRoutes(cities: City[]): void {
   const ids = new Set(cities.map((c) => c.id));
   for (const c of cities) {
+    if (!Array.isArray(c.tradeRoutes)) c.tradeRoutes = [];
     c.tradeRoutes = c.tradeRoutes.filter((r) => ids.has(r.toCityId));
   }
 }

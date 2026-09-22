@@ -55,6 +55,7 @@ import {
   onCityGrowthAssign,
   onCityShrinkAssign,
   ensureWorkedTiles,
+  hydrateCity,
   normalizedRates,
   cityBuildingMaintenance,
   civBuildingMaintenance,
@@ -365,6 +366,7 @@ export class Game {
       worked: [],
       specialists: { entertainer: 0, taxman: 0, scientist: 0 },
     };
+    hydrateCity(city);
     this.cities.push(city);
     const tile = this.map.tiles[y]![x]!;
     if (tile.terrain === 'ocean') tile.terrain = 'grassland';
@@ -2289,12 +2291,9 @@ export class Game {
     }
     const cities = data.cities as City[];
     for (const c of cities) {
-      if (!c.tradeRoutes) c.tradeRoutes = [];
+      hydrateCity(c);
       if (c.pollutionLocal === undefined) c.pollutionLocal = 0;
-      if (!c.worked) c.worked = [];
       if (c.disorderTurns === undefined) c.disorderTurns = 0;
-      if (!c.specialists) c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
-      if (!Array.isArray(c.buildings)) c.buildings = [];
     }
     // SAVE-LOAD-ENDTURN-CRASH: hydrate idle queue omitted from legacy saves
     if (!Array.isArray(data.playerProductionIdleQueue)) {
@@ -2365,7 +2364,7 @@ export class Game {
     // Migrate / auto-fill worked tiles for saves that predate citizen assignment
     if (g.map && g.cities) {
       for (const c of g.cities) {
-        if (!Array.isArray(c.buildings)) c.buildings = [];
+        hydrateCity(c);
         ensureWorkedTiles(c, g.map);
       }
     }

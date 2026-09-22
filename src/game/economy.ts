@@ -49,15 +49,30 @@ export function ensureSpecialistsShape(city: City): void {
   city.specialists.scientist = Math.max(0, Math.floor(city.specialists.scientist || 0));
 }
 
+/**
+ * NEXTIDLE follow-up2: coerce city array fields so picker/yield/HUD never
+ * hit `.length` / for-of on undefined (tradeRoutes/worked/buildings).
+ */
+export function hydrateCity(city: City): City {
+  if (!Array.isArray(city.buildings)) city.buildings = [];
+  if (!Array.isArray(city.worked)) city.worked = [];
+  if (!Array.isArray(city.tradeRoutes)) city.tradeRoutes = [];
+  ensureSpecialistsShape(city);
+  return city;
+}
+
 /** Citizens neither working a radius tile nor assigned as specialists. */
 export function idleCitizens(city: City): number {
   ensureSpecialistsShape(city);
+  // Guard worked without requiring map (ensureWorkedTiles needs GameMap)
+  if (!Array.isArray(city.worked)) city.worked = [];
   return Math.max(0, city.size - city.worked.length - specialistCount(city));
 }
 
 /** Clamp specialists so worked + specialists ≤ size. */
 export function clampSpecialists(city: City): void {
   ensureSpecialistsShape(city);
+  if (!Array.isArray(city.worked)) city.worked = [];
   let overflow = specialistCount(city) + city.worked.length - city.size;
   if (overflow <= 0) return;
   for (const kind of ['scientist', 'taxman', 'entertainer'] as SpecialistKind[]) {
@@ -460,6 +475,8 @@ export function calcCityYield(
   capitalDist: number,
   allCities: City[] = []
 ): CityYield {
+  hydrateCity(city);
+  for (const c of allCities) hydrateCity(c);
   const tiles = workedTiles(city, map);
   let food = 0;
   let shields = 0;
