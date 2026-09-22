@@ -134,7 +134,7 @@ export class Game {
   playerJustDiscovered: string | null = null;
   /**
    * Player cities that just became Idle after production complete (natural or rush).
-   * UI opens a blocking production picker. Not persisted.
+   * UI opens a blocking production picker. Persisted so Save→Load keeps the prompt.
    */
   playerProductionIdleQueue: {
     cityId: number;
@@ -2208,6 +2208,8 @@ export class Game {
       cameraX: this.cameraX,
       cameraY: this.cameraY,
       zoom: this.zoom,
+      // CITY-PROD-IDLE / SAVE-LOAD-ENDTURN-CRASH: persist idle production queue
+      playerProductionIdleQueue: this.playerProductionIdleQueue ?? [],
     };
   }
 
@@ -2249,6 +2251,11 @@ export class Game {
       if (!c.worked) c.worked = [];
       if (c.disorderTurns === undefined) c.disorderTurns = 0;
       if (!c.specialists) c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      if (!Array.isArray(c.buildings)) c.buildings = [];
+    }
+    // SAVE-LOAD-ENDTURN-CRASH: hydrate idle queue omitted from legacy saves
+    if (!Array.isArray(data.playerProductionIdleQueue)) {
+      data.playerProductionIdleQueue = [];
     }
     const map = data.map as GameMap;
     if (map?.tiles) {
@@ -2290,6 +2297,11 @@ export class Game {
       cameraX?: number;
       cameraY?: number;
       zoom?: number;
+      playerProductionIdleQueue?: {
+        cityId: number;
+        finishedId: string;
+        finishedName: string;
+      }[];
     };
     const data = loadGame<SaveData>();
     if (!data || !data.config) return null;
@@ -2305,6 +2317,11 @@ export class Game {
     g.selectedUnitId = null;
     g.selectedCityId = null;
     g.pendingTradeUnitId = null;
+    // Class-field defaults do not run on Object.create — hydrate ephemeral / optional arrays
+    g.playerProductionIdleQueue = Array.isArray(g.playerProductionIdleQueue)
+      ? g.playerProductionIdleQueue
+      : [];
+    g.playerJustDiscovered = null;
     // UX-LOAD-ZOOM: restore persisted zoom, or clamp to fresh-start default (Tiny = 1.45)
     const savedZoom = typeof data.zoom === 'number' && Number.isFinite(data.zoom) ? data.zoom : null;
     g.zoom = Game.clampZoom(savedZoom ?? Game.defaultZoomFor(data.config));
