@@ -1968,31 +1968,55 @@ export class Game {
   }
 
   /**
-   * NEXTIDLE-PROD-LENGTH: always return a real array and assign it back.
-   * Guards mid-session undef (partial Object.assign, legacy paths, etc.).
+   * NEXTIDLE-PROD-LENGTH / follow-up: always return a real array and assign it back.
+   * Inline coerce — callers that may hit a shadowed ensure should prefer the same pattern.
    */
   ensurePlayerProductionIdleQueue(): {
     cityId: number;
     finishedId: string;
     finishedName: string;
   }[] {
-    if (!Array.isArray(this.playerProductionIdleQueue)) {
-      this.playerProductionIdleQueue = [];
+    let q = Array.isArray(this.playerProductionIdleQueue)
+      ? this.playerProductionIdleQueue
+      : [];
+    try {
+      this.playerProductionIdleQueue = q;
+    } catch {
+      /* non-writable / frozen */
     }
-    return this.playerProductionIdleQueue;
+    return Array.isArray(this.playerProductionIdleQueue)
+      ? this.playerProductionIdleQueue
+      : q;
   }
 
   /** Queue a player city for the post-complete production picker (deduped by city). */
   notePlayerProductionIdle(city: City, finishedId: string, finishedName: string): void {
     if (city.civId !== this.config.playerCivId) return;
-    const q = this.ensurePlayerProductionIdleQueue();
+    // Inline coerce — do not call ensure (own prop may shadow prototype with non-function)
+    let q = Array.isArray(this.playerProductionIdleQueue)
+      ? this.playerProductionIdleQueue
+      : [];
+    try {
+      this.playerProductionIdleQueue = q;
+    } catch {
+      /* ignore */
+    }
+    q = Array.isArray(this.playerProductionIdleQueue) ? this.playerProductionIdleQueue : q;
     this.playerProductionIdleQueue = q.filter((e) => e.cityId !== city.id);
     this.playerProductionIdleQueue.push({ cityId: city.id, finishedId, finishedName });
   }
 
   /** Drop idle-queue entries for a city (after the player chooses next production). */
   clearPlayerProductionIdle(cityId: number): void {
-    const q = this.ensurePlayerProductionIdleQueue();
+    let q = Array.isArray(this.playerProductionIdleQueue)
+      ? this.playerProductionIdleQueue
+      : [];
+    try {
+      this.playerProductionIdleQueue = q;
+    } catch {
+      /* ignore */
+    }
+    q = Array.isArray(this.playerProductionIdleQueue) ? this.playerProductionIdleQueue : q;
     this.playerProductionIdleQueue = q.filter((e) => e.cityId !== cityId);
   }
 
@@ -2226,7 +2250,9 @@ export class Game {
       cameraY: this.cameraY,
       zoom: this.zoom,
       // CITY-PROD-IDLE / SAVE-LOAD-ENDTURN-CRASH / NEXTIDLE-PROD-LENGTH: persist idle production queue
-      playerProductionIdleQueue: this.ensurePlayerProductionIdleQueue(),
+      playerProductionIdleQueue: Array.isArray(this.playerProductionIdleQueue)
+        ? this.playerProductionIdleQueue
+        : [],
     };
   }
 
@@ -2325,9 +2351,23 @@ export class Game {
     Game.migrateSave(data as unknown as Record<string, unknown>);
     const g = Object.create(Game.prototype) as Game;
     Object.assign(g, data);
+    // NEXTIDLE follow-up: strip own props that shadow Game.prototype methods
+    // (corrupt saves / bad merges can leave non-function own props that break dispatch)
+    {
+      const proto = Game.prototype as unknown as Record<string, unknown>;
+      const inst = g as unknown as Record<string, unknown>;
+      for (const key of Object.keys(inst)) {
+        if (typeof proto[key] === 'function' && typeof inst[key] !== 'function') {
+          delete inst[key];
+        }
+      }
+    }
     // Migrate / auto-fill worked tiles for saves that predate citizen assignment
     if (g.map && g.cities) {
-      for (const c of g.cities) ensureWorkedTiles(c, g.map);
+      for (const c of g.cities) {
+        if (!Array.isArray(c.buildings)) c.buildings = [];
+        ensureWorkedTiles(c, g.map);
+      }
     }
     g.saveVersion = 2;
     g.rng = new RNG(data.config.seed + data.turn);
@@ -2335,11 +2375,13 @@ export class Game {
     g.selectedCityId = null;
     g.pendingTradeUnitId = null;
     // Class-field defaults do not run on Object.create — hydrate ephemeral / optional arrays
-    // NEXTIDLE-PROD-LENGTH: ensure helper assigns a real array
+    // NEXTIDLE-PROD-LENGTH: ensure helper assigns a real array (after shadow strip)
     g.playerProductionIdleQueue = Array.isArray(g.playerProductionIdleQueue)
       ? g.playerProductionIdleQueue
       : [];
-    g.ensurePlayerProductionIdleQueue();
+    if (typeof g.ensurePlayerProductionIdleQueue === 'function') {
+      g.ensurePlayerProductionIdleQueue();
+    }
     g.playerJustDiscovered = null;
     // UX-LOAD-ZOOM: restore persisted zoom, or clamp to fresh-start default (Tiny = 1.45)
     const savedZoom = typeof data.zoom === 'number' && Number.isFinite(data.zoom) ? data.zoom : null;
