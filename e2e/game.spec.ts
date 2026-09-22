@@ -4303,6 +4303,70 @@ test.describe('Epoch II', () => {
     expect(eta).not.toMatch(/Seafaring\s*\(\s*0\s*\)/);
   });
 
+  test('HUD-RESEARCH-WRAP: long tech name stays single-row; side panel top stable', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const before = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      // Short name not already known in Tiny Duel seed list
+      civ.researching = 'seafaring';
+      civ.researchProgress = 0;
+      app.updateHUD();
+      const hud = document.querySelector('[data-testid="hud"]') as HTMLElement;
+      const side = document.querySelector('[data-testid="hud-side"]') as HTMLElement;
+      const sci = document.querySelector('[data-testid="hud-science"]') as HTMLElement;
+      return {
+        hudH: hud.getBoundingClientRect().height,
+        sideTop: side.getBoundingClientRect().top,
+        sciH: sci.getBoundingClientRect().height,
+      };
+    });
+
+    const after = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      // Longest unknown tech name (+ ETA) — Tiny Duel already knows Ceremonial Burial
+      civ.researching = 'genetic_engineering';
+      civ.researchProgress = 0;
+      app.updateHUD();
+      const hud = document.querySelector('[data-testid="hud"]') as HTMLElement;
+      const side = document.querySelector('[data-testid="hud-side"]') as HTMLElement;
+      const sci = document.querySelector('[data-testid="hud-science"]') as HTMLElement;
+      const copy = sci.querySelector('.hud-science-copy') as HTMLElement | null;
+      const label = sci.querySelector('.hud-science-label') as HTMLElement | null;
+      return {
+        hudH: hud.getBoundingClientRect().height,
+        sideTop: side.getBoundingClientRect().top,
+        sciH: sci.getBoundingClientRect().height,
+        text: sci.textContent ?? '',
+        title: sci.getAttribute('title') ?? '',
+        copyOverflow: copy ? copy.scrollWidth > copy.clientWidth + 1 : false,
+        labelNowrap: label ? getComputedStyle(label).whiteSpace : '',
+        hudWrap: getComputedStyle(hud).flexWrap,
+        statsWrap: getComputedStyle(document.querySelector('.hud-stats')!).flexWrap,
+      };
+    });
+
+    expect(after.text).toMatch(/Genetic Engineering/i);
+    expect(after.title).toMatch(/Genetic Engineering/i);
+    expect(after.title).toMatch(/turns/i);
+    expect(after.hudWrap).toBe('nowrap');
+    expect(after.statsWrap).toBe('nowrap');
+    // Single-row: HUD height must not grow when the research name lengthens
+    expect(Math.abs(after.hudH - before.hudH)).toBeLessThanOrEqual(2);
+    expect(Math.abs(after.sideTop - before.sideTop)).toBeLessThanOrEqual(2);
+    // Science chip itself stays roughly one line tall (~well padding + 20px icon)
+    expect(after.sciH).toBeLessThanOrEqual(before.sciH + 2);
+    expect(after.sciH).toBeLessThan(40);
+    expect(after.labelNowrap).toBe('nowrap');
+  });
+
   test('VICTORY-ENDTURN-LAYER: end-turn toast hidden under victory modal', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
