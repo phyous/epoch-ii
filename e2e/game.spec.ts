@@ -4303,7 +4303,9 @@ test.describe('Epoch II', () => {
     expect(eta).not.toMatch(/Seafaring\s*\(\s*0\s*\)/);
   });
 
-  test('HUD-RESEARCH-WRAP: long tech name stays single-row; side panel top stable', async ({ page }) => {
+  test('HUD-RESEARCH-WRAP: Ceremonial Burial keeps fixed single-row titlebar', async ({ page }) => {
+    // Follow-up to PR #23: pin titlebar height + keep science chip readable under long names.
+    await page.setViewportSize({ width: 1100, height: 800 });
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -4312,17 +4314,21 @@ test.describe('Epoch II', () => {
       const app = (window as unknown as { __epochApp: any }).__epochApp;
       const p = g.config.playerCivId;
       const civ = g.civs[p];
-      // Short name not already known in Tiny Duel seed list
       civ.researching = 'seafaring';
       civ.researchProgress = 0;
       app.updateHUD();
       const hud = document.querySelector('[data-testid="hud"]') as HTMLElement;
       const side = document.querySelector('[data-testid="hud-side"]') as HTMLElement;
       const sci = document.querySelector('[data-testid="hud-science"]') as HTMLElement;
+      const wells = [...document.querySelectorAll('.hud-stats .hud-stat-well')].map((el) =>
+        el.getBoundingClientRect().top
+      );
       return {
         hudH: hud.getBoundingClientRect().height,
         sideTop: side.getBoundingClientRect().top,
         sciH: sci.getBoundingClientRect().height,
+        wellTopSpread: wells.length ? Math.max(...wells) - Math.min(...wells) : 0,
+        hudOverflow: getComputedStyle(hud).overflow,
       };
     });
 
@@ -4331,8 +4337,9 @@ test.describe('Epoch II', () => {
       const app = (window as unknown as { __epochApp: any }).__epochApp;
       const p = g.config.playerCivId;
       const civ = g.civs[p];
-      // Longest unknown tech name (+ ETA) — Tiny Duel already knows Ceremonial Burial
-      civ.researching = 'genetic_engineering';
+      // Playtest repro: long early-game name (Tiny Duel may already know it — unlearn)
+      civ.techs = (civ.techs as string[]).filter((t) => t !== 'ceremonial_burial');
+      civ.researching = 'ceremonial_burial';
       civ.researchProgress = 0;
       app.updateHUD();
       const hud = document.querySelector('[data-testid="hud"]') as HTMLElement;
@@ -4340,30 +4347,46 @@ test.describe('Epoch II', () => {
       const sci = document.querySelector('[data-testid="hud-science"]') as HTMLElement;
       const copy = sci.querySelector('.hud-science-copy') as HTMLElement | null;
       const label = sci.querySelector('.hud-science-label') as HTMLElement | null;
+      const wells = [...document.querySelectorAll('.hud-stats .hud-stat-well')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { id: el.getAttribute('data-testid'), top: r.top, height: r.height };
+      });
       return {
         hudH: hud.getBoundingClientRect().height,
         sideTop: side.getBoundingClientRect().top,
         sciH: sci.getBoundingClientRect().height,
+        sciW: sci.getBoundingClientRect().width,
         text: sci.textContent ?? '',
         title: sci.getAttribute('title') ?? '',
-        copyOverflow: copy ? copy.scrollWidth > copy.clientWidth + 1 : false,
+        copyW: copy?.clientWidth ?? 0,
+        copyScrollW: copy?.scrollWidth ?? 0,
         labelNowrap: label ? getComputedStyle(label).whiteSpace : '',
         hudWrap: getComputedStyle(hud).flexWrap,
         statsWrap: getComputedStyle(document.querySelector('.hud-stats')!).flexWrap,
+        hudOverflow: getComputedStyle(hud).overflow,
+        wellTopSpread: wells.length
+          ? Math.max(...wells.map((w) => w.top)) - Math.min(...wells.map((w) => w.top))
+          : 0,
       };
     });
 
-    expect(after.text).toMatch(/Genetic Engineering/i);
-    expect(after.title).toMatch(/Genetic Engineering/i);
+    expect(after.text).toMatch(/Ceremonial Burial/i);
+    expect(after.title).toMatch(/Ceremonial Burial/i);
     expect(after.title).toMatch(/turns/i);
     expect(after.hudWrap).toBe('nowrap');
     expect(after.statsWrap).toBe('nowrap');
-    // Single-row: HUD height must not grow when the research name lengthens
+    expect(after.hudOverflow).toMatch(/hidden/);
+    // Fixed single-row banner: absolute ceiling + no growth vs short-name baseline
+    expect(after.hudH).toBeLessThanOrEqual(48);
     expect(Math.abs(after.hudH - before.hudH)).toBeLessThanOrEqual(2);
     expect(Math.abs(after.sideTop - before.sideTop)).toBeLessThanOrEqual(2);
-    // Science chip itself stays roughly one line tall (~well padding + 20px icon)
+    expect(after.wellTopSpread).toBeLessThanOrEqual(2);
+    expect(before.wellTopSpread).toBeLessThanOrEqual(2);
+    // Science chip stays one line and keeps readable width (not icon-only crush)
     expect(after.sciH).toBeLessThanOrEqual(before.sciH + 2);
     expect(after.sciH).toBeLessThan(40);
+    expect(after.sciW).toBeGreaterThanOrEqual(120);
+    expect(after.copyW).toBeGreaterThanOrEqual(72);
     expect(after.labelNowrap).toBe('nowrap');
   });
 
