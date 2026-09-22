@@ -848,11 +848,15 @@ html, body {
 /* ——— In-game Civ II shell ——— */
 .game-shell {
   display: grid;
-  /* hud | coach | map | status — overlays pinned so they never steal the 1fr row */
-  grid-template-rows: auto auto 1fr auto;
+  /* hud | coach | map | status — overlays pinned so they never steal the 1fr row.
+   * HUD-RESEARCH-WRAP follow-up: lock row 1 to single-line titlebar height so long
+   * research names cannot grow the banner or shove map/orders (PR #23 nowrap alone
+   * still left height:auto and crushed the science chip under a full action row). */
+  grid-template-rows: var(--hud-top-height, 2.625rem) auto 1fr auto;
   grid-template-columns: 1fr;
   width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
   position: relative;
   background: var(--chrome-ink);
@@ -876,7 +880,14 @@ html, body {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.32rem 0.6rem;
+  padding: 0.28rem 0.6rem;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  /* Fixed single-row banner — overflow clips; do not grow with research text */
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
   /* Wood coach rail + brass bottom bevel */
   background-color: var(--chrome-oak);
   background-image:
@@ -907,7 +918,11 @@ html, body {
   align-items: center;
   gap: 0.4rem;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.92rem;
   color: var(--chrome-parchment);
   text-shadow: 1px 1px 0 var(--chrome-ink);
@@ -926,12 +941,14 @@ html, body {
 .hud-stats {
   display: flex;
   gap: 0.5rem; /* 8px rhythm */
-  flex: 1;
+  flex: 1 1 auto;
   font-size: 0.85rem;
   color: var(--muted);
   flex-wrap: nowrap;
   min-width: 0;
+  overflow: hidden;
   align-items: center;
+  align-self: stretch;
 }
 /*
  * H-01 HUD-WELL — resource clusters as Oak & Brass inset wells.
@@ -947,20 +964,27 @@ html, body {
   border-radius: 1px;
   padding: 0.25rem 0.5rem; /* 4 / 8 */
   white-space: nowrap;
-  flex-shrink: 0;
+  /* Allow gold/turn to yield width so science keeps a readable ellipsis chip */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   box-shadow:
     var(--bevel-section),
     inset 0 2px 4px rgba(0, 0, 0, 0.55),
     inset 0 -1px 0 rgba(220, 188, 96, 0.12);
 }
+.hud-stats .hud-stat-well[data-testid="hud-year"] {
+  flex: 0 0 auto; /* short — never crush the year chip */
+}
 /* Long research names must not grow HUD height / shove map+orders */
 .hud-stats .hud-stat-well[data-testid="hud-science"] {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: min(16rem, 30vw);
+  flex: 1 1 9rem;
+  min-width: 9rem; /* keep label visible (PR #23 crushed copy to 0 under full actions) */
+  max-width: min(18rem, 32vw);
   overflow: hidden;
 }
 .hud-science-copy {
+  display: block;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -993,9 +1017,11 @@ html, body {
   display: flex;
   gap: 0.28rem;
   flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex: 0 0 auto;
   margin-left: auto;
   align-items: center;
+  max-width: 55%;
+  overflow: hidden;
 }
 .hud-actions button {
   padding: 0.26rem 0.58rem;
