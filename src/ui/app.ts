@@ -161,7 +161,7 @@ export class App {
   assets: AssetPack;
   game: Game | null = null;
   renderer: MapRenderer | null = null;
-  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' =
+  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' | 'production-picker' =
     'title';
   keys = new Set<string>();
   /** Tech tree scrollport offsets (R-01); applied as scrollLeft/scrollTop. */
@@ -206,6 +206,12 @@ export class App {
   sciencePickerDiscovered: string | null = null;
   /** Open picker after city modal closes (first city founded). */
   pendingSciencePickerAfterCity = false;
+  /** Blocking production picker when a player city is Idle after complete. */
+  productionPickerGate = false;
+  productionPickerCityId: number | null = null;
+  productionPickerFinishedName: string | null = null;
+  productionPickerSelected: string | null = null;
+  productionPickerTab: 'units' | 'buildings' | 'wonders' = 'units';
 
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
@@ -762,6 +768,10 @@ export class App {
         (ev.currentTarget as HTMLElement).blur();
         return;
       }
+      if (this.maybeShowProductionPicker()) {
+        (ev.currentTarget as HTMLElement).blur();
+        return;
+      }
       g.endTurn();
       this.afterTurn();
       (ev.currentTarget as HTMLElement).blur();
@@ -774,6 +784,10 @@ export class App {
         return;
       }
       if (this.maybeShowSciencePicker()) {
+        (ev.currentTarget as HTMLElement).blur();
+        return;
+      }
+      if (this.maybeShowProductionPicker()) {
         (ev.currentTarget as HTMLElement).blur();
         return;
       }
@@ -1230,6 +1244,7 @@ export class App {
         return;
       }
       if (this.maybeShowSciencePicker()) return;
+      if (this.maybeShowProductionPicker()) return;
       g.endTurn();
       this.afterTurn();
       this.focusPlayShell();
@@ -1247,6 +1262,14 @@ export class App {
         this.showToast('You must choose an advance.');
         if (this.screen !== 'science-picker') {
           this.showSciencePicker(this.sciencePickerDiscovered);
+        }
+        return;
+      }
+      // CITY-PROD-IDLE-NO-PROMPT: Esc blocked while production picker gate is active
+      if (this.productionPickerGate && this.needsProductionPicker()) {
+        this.showToast('You must choose production.');
+        if (this.screen !== 'production-picker') {
+          this.showProductionPicker();
         }
         return;
       }
@@ -1336,7 +1359,9 @@ export class App {
     g.playerJustDiscovered = null;
     if (discovered || this.needsSciencePicker()) {
       this.maybeShowSciencePicker(discovered);
+      return;
     }
+    this.maybeShowProductionPicker();
   }
 
   loop = (): void => {
@@ -2457,6 +2482,10 @@ export class App {
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
         g.setProduction(city.id, (btn as HTMLElement).dataset.prod!);
+        // Choosing from city satisfies the idle production gate for this city
+        if (this.productionPickerGate && this.productionPickerCityId === city.id) {
+          this.dismissProductionPickerGate();
+        }
         this.showCity();
       });
     });
@@ -2469,8 +2498,10 @@ export class App {
         c.shields = 0;
       }
       g.statusMessage = msg;
-      this.showCity();
       this.updateHUD();
+      // CITY-PROD-IDLE-NO-PROMPT: rush-complete leaves Idle — prompt next build
+      if (c && !c.production && this.maybeShowProductionPicker()) return;
+      this.showCity();
     });
     overlay.querySelectorAll('[data-dx][data-dy]').forEach((el) => {
       el.addEventListener('click', (ev) => {
@@ -2520,6 +2551,10 @@ export class App {
       this.screen = 'playing';
       this.updateHUD();
       this.afterFoundCityUi();
+      // If production gate still active (opened city from picker without choosing), re-prompt
+      if (this.productionPickerGate && this.needsProductionPicker()) {
+        this.showProductionPicker();
+      }
     });
   }
 
@@ -3334,6 +3369,7 @@ export class App {
   showAdvisors(): void {
     const g = this.game!;
     if (this.maybeShowSciencePicker()) return;
+    if (this.maybeShowProductionPicker()) return;
     if (this.screen !== 'advisors') sfxUiOpenModal();
     this.screen = 'advisors';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -3463,6 +3499,7 @@ export class App {
     g.screen = 'playing';
     this.screen = 'playing';
     this.updateHUD();
+    this.maybeShowProductionPicker();
   }
 
   showSciencePicker(discovered: string | null = null): void {
@@ -3562,6 +3599,241 @@ export class App {
       sfxUiClick();
       // Keep gate active — Research this in tree confirms the pick
       this.showTech();
+    });
+  }
+
+  /** Next player city that needs a production choice (queue first, then any Idle). */
+  nextIdleProductionTarget(): {
+    cityId: number;
+    finishedName: string | null;
+  } | null {
+    const g = this.game;
+    if (!g) return null;
+    const pid = g.config.playerCivId;
+    // Prefer queued post-complete prompts
+    while (g.playerProductionIdleQueue.length) {
+      const next = g.playerProductionIdleQueue[0]!;
+      const city = g.cities.find((c) => c.id === next.cityId && c.civId === pid);
+      if (!city || city.production) {
+        g.playerProductionIdleQueue.shift();
+        continue;
+      }
+      return { cityId: city.id, finishedName: next.finishedName };
+    }
+    // Soft surface: any idle player city (End Turn / Advisors / load)
+    const idle = g.cities.find((c) => c.civId === pid && !c.production);
+    if (!idle) return null;
+    return { cityId: idle.id, finishedName: null };
+  }
+
+  needsProductionPicker(): boolean {
+    return this.nextIdleProductionTarget() != null;
+  }
+
+  /** Open blocking production picker for an Idle player city. Returns true if opened. */
+  maybeShowProductionPicker(): boolean {
+    if (!this.needsProductionPicker()) return false;
+    this.showProductionPicker();
+    return true;
+  }
+
+  dismissProductionPickerGate(): void {
+    this.productionPickerGate = false;
+    this.productionPickerCityId = null;
+    this.productionPickerFinishedName = null;
+    this.productionPickerSelected = null;
+  }
+
+  beginProductionFromPicker(prodId: string): void {
+    const g = this.game;
+    if (!g || this.productionPickerCityId == null) return;
+    const city = g.cities.find(
+      (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
+    );
+    if (!city) return;
+    const units = unlockedUnits(g.playerCiv);
+    const buildings = unlockedBuildings(g.playerCiv).filter((b) => !city.buildings.includes(b));
+    const worldWonders = new Set(
+      g.cities.flatMap((c) => c.buildings.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder))
+    );
+    const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+    const wonderOnly = buildings.filter((id) => {
+      const b = BUILDINGS.find((x) => x.id === id);
+      return !!b?.wonder && !worldWonders.has(id);
+    });
+    const allowed =
+      units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
+    if (!allowed) return;
+    sfxUiConfirm();
+    g.setProduction(city.id, prodId);
+    this.dismissProductionPickerGate();
+    this.hideOverlay();
+    g.screen = 'playing';
+    this.screen = 'playing';
+    this.updateHUD();
+    // Chain: another idle city may still need orders
+    this.maybeShowProductionPicker();
+  }
+
+  showProductionPicker(): void {
+    const g = this.game!;
+    const target = this.nextIdleProductionTarget();
+    if (!target) {
+      this.dismissProductionPickerGate();
+      return;
+    }
+    const city = g.cities.find(
+      (c) => c.id === target.cityId && c.civId === g.config.playerCivId
+    );
+    if (!city || city.production) {
+      this.dismissProductionPickerGate();
+      return;
+    }
+
+    this.productionPickerGate = true;
+    this.productionPickerCityId = city.id;
+    this.productionPickerFinishedName = target.finishedName;
+    if (this.screen !== 'production-picker') sfxUiOpenModal();
+    this.screen = 'production-picker';
+    g.screen = 'playing';
+    g.selectedCityId = city.id;
+
+    const civ = g.playerCiv;
+    const units = unlockedUnits(civ);
+    const buildings = unlockedBuildings(civ).filter((b) => !city.buildings.includes(b));
+    const worldWonders = new Set(
+      g.cities.flatMap((c) =>
+        c.buildings.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder)
+      )
+    );
+    const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+    const wonderOnly = buildings.filter((id) => {
+      const b = BUILDINGS.find((x) => x.id === id);
+      return b?.wonder && !worldWonders.has(id);
+    });
+
+    // Validate selection still available
+    const allIds = [...units, ...bldOnly, ...wonderOnly];
+    if (this.productionPickerSelected && !allIds.includes(this.productionPickerSelected)) {
+      this.productionPickerSelected = null;
+    }
+
+    const capital = g.cities.find((c) => c.civId === civ.id && c.buildings.includes('palace'));
+    const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
+    const yld = calcCityYield(city, g.map, civ, dist, g.cities);
+    const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
+    const etaForCost = (cost: number): string => {
+      if (shieldPerTurn <= 0) return '∞';
+      const remain = Math.max(0, cost - city.shields);
+      return `~${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
+    };
+
+    const lead = this.productionPickerFinishedName
+      ? `${city.name} finished ${this.productionPickerFinishedName}. What shall we build next?`
+      : `Sire, ${city.name} is idle. What shall we produce?`;
+
+    const row = (id: string, name: string, cost: number, blurb: string) => {
+      const selected = id === this.productionPickerSelected ? ' selected' : '';
+      const short = blurb.length > 60 ? `${blurb.slice(0, 57).trimEnd()}…` : blurb;
+      return `<button type="button" class="science-pick-row${selected}" data-testid="prod-pick-${id}" data-prod="${id}">
+          <span class="science-pick-main">
+            <span class="science-pick-name">${escAttr(name)}</span>
+            <span class="science-pick-meta">${cost} · ${etaForCost(cost)}</span>
+          </span>
+          <span class="science-pick-blurb">${escAttr(short)}</span>
+        </button>`;
+    };
+
+    let rows = '';
+    const tab = this.productionPickerTab;
+    if (tab === 'units') {
+      rows =
+        units
+          .map((id) => {
+            const u = UNIT_TYPES.find((x) => x.id === id)!;
+            return row(id, u.name, u.cost, `Att ${u.attack} · Def ${u.defense} · Mov ${u.moves}`);
+          })
+          .join('') || '<span class="muted">No units available</span>';
+    } else if (tab === 'wonders') {
+      rows =
+        wonderOnly
+          .map((id) => {
+            const b = BUILDINGS.find((x) => x.id === id)!;
+            return row(id, b.name, b.cost, b.effect || '');
+          })
+          .join('') || '<span class="muted">No wonders available</span>';
+    } else {
+      rows =
+        bldOnly
+          .map((id) => {
+            const b = BUILDINGS.find((x) => x.id === id)!;
+            return row(id, b.name, b.cost, b.effect || '');
+          })
+          .join('') || '<span class="muted">No buildings available</span>';
+    }
+
+    const canBegin = !!this.productionPickerSelected;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    overlay.innerHTML = `
+      <div class="modal science-picker-modal production-picker-modal" data-testid="production-picker" role="dialog" aria-modal="true" aria-labelledby="production-picker-title">
+        <div class="civ2-titlebar">
+          <span class="title-text" id="production-picker-title">City Production</span>
+          <button type="button" class="modal-x" data-testid="production-picker-x" aria-label="Close" title="Choose production">✕</button>
+        </div>
+        <div class="modal-body science-picker-body">
+          <p class="science-picker-lead" data-testid="production-picker-lead">${escAttr(lead)}</p>
+          <div class="prod-tabs" data-testid="production-picker-tabs">
+            <button type="button" data-prod-pick-tab="units" class="${tab === 'units' ? 'active' : ''}">Units</button>
+            <button type="button" data-prod-pick-tab="buildings" class="${tab === 'buildings' ? 'active' : ''}">Buildings</button>
+            <button type="button" data-prod-pick-tab="wonders" class="${tab === 'wonders' ? 'active' : ''}">Wonders</button>
+          </div>
+          <div class="science-pick-list" data-testid="production-pick-list">${rows}</div>
+          <div class="btn-row science-picker-actions">
+            <button type="button" class="advisor-deep-link" data-testid="production-open-city">Open City…</button>
+            <button type="button" class="menu-btn-primary" data-testid="production-begin"${canBegin ? '' : ' disabled'}>Begin Production</button>
+          </div>
+        </div>
+      </div>`;
+
+    const blockDismiss = () => {
+      this.showToast('You must choose production.');
+    };
+    overlay.querySelector('[data-testid="production-picker-x"]')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      blockDismiss();
+    });
+    overlay.querySelectorAll('[data-prod-pick-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        sfxUiClick();
+        this.productionPickerTab = (el as HTMLElement).dataset.prodPickTab as
+          | 'units'
+          | 'buildings'
+          | 'wonders';
+        this.showProductionPicker();
+      });
+    });
+    overlay.querySelectorAll('[data-prod]').forEach((el) => {
+      el.addEventListener('click', () => {
+        sfxUiClick();
+        this.productionPickerSelected = (el as HTMLElement).dataset.prod ?? null;
+        this.showProductionPicker();
+      });
+      el.addEventListener('dblclick', (ev) => {
+        ev.preventDefault();
+        const id = (el as HTMLElement).dataset.prod;
+        if (id) this.beginProductionFromPicker(id);
+      });
+    });
+    overlay.querySelector('[data-testid="production-begin"]')?.addEventListener('click', () => {
+      if (!this.productionPickerSelected) return;
+      this.beginProductionFromPicker(this.productionPickerSelected);
+    });
+    overlay.querySelector('[data-testid="production-open-city"]')?.addEventListener('click', () => {
+      sfxUiClick();
+      // Keep gate active — choosing production in city (or closing idle) re-prompts
+      this.showCity();
     });
   }
 
