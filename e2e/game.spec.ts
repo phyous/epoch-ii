@@ -1508,7 +1508,9 @@ test.describe('Epoch II', () => {
     await expect(hurryBtn).toBeEnabled();
     await expect(hurryBtn).toContainText(/Buy for \d+ gold/);
     await hurryBtn.click();
-    await expect(page.getByTestId('city-modal')).toBeVisible();
+    // CITY-PROD-IDLE-NO-PROMPT: rush-complete opens production picker
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+    await expect(page.getByTestId('production-picker-lead')).toContainText(/finished|idle|build/i);
 
     const afterUi = await page.evaluate(() => {
       const w = window as unknown as {
@@ -1665,6 +1667,118 @@ test.describe('Epoch II', () => {
     expect(war.shields).toBe(0);
   });
 
+  test('CITY-PROD-IDLE-PROMPT: complete opens picker; Idle until player chooses', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            name: string;
+            production: string | null;
+            shields: number;
+            buildings: string[];
+          }[];
+          units: { civId: number; typeId: string }[];
+          prodCost: (id: string) => number;
+          completeProduction: (city: unknown) => void;
+          playerProductionIdleQueue: { cityId: number; finishedName: string }[];
+        };
+        __epochApp: { maybeShowProductionPicker: () => boolean; updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      city.buildings = city.buildings.filter((b) => b !== 'barracks');
+      city.production = 'barracks';
+      const cost = g.prodCost('barracks');
+      city.shields = cost;
+      city.shields -= cost;
+      g.completeProduction(city);
+      app.updateHUD();
+      const opened = app.maybeShowProductionPicker();
+      return {
+        opened,
+        production: city.production,
+        hasBarracks: city.buildings.includes('barracks'),
+        queueLen: g.playerProductionIdleQueue.length,
+        cityName: city.name,
+        finished: g.playerProductionIdleQueue[0]?.finishedName ?? null,
+      };
+    });
+    expect(setup.hasBarracks).toBeTruthy();
+    expect(setup.production).toBeNull();
+    expect(setup.opened).toBeTruthy();
+    expect(setup.queueLen).toBeGreaterThanOrEqual(1);
+
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+    await expect(page.getByTestId('production-picker-lead')).toContainText(/Barracks|finished|build/i);
+
+    // Esc must not dismiss (forced attention)
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+    await expect(page.getByTestId('ui-toast')).toContainText(/must choose production/i);
+
+    // Still Idle until confirmed
+    const mid = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { config: { playerCivId: number }; cities: { civId: number; production: string | null }[] };
+      }).__epochGame;
+      return g.cities.find((c) => c.civId === g.config.playerCivId)!.production;
+    });
+    expect(mid).toBeNull();
+
+    await page.getByTestId('prod-pick-warrior').click();
+    await expect(page.getByTestId('prod-pick-warrior')).toHaveClass(/selected/);
+    await expect(page.getByTestId('production-begin')).toBeEnabled();
+    await page.getByTestId('production-begin').click();
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
+
+    const after = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { civId: number; production: string | null }[];
+          playerProductionIdleQueue: unknown[];
+        };
+      }).__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      return { production: city.production, queueLen: g.playerProductionIdleQueue.length };
+    });
+    expect(after.production).toBe('warrior');
+    expect(after.queueLen).toBe(0);
+
+    // Soft surface: End Turn with Idle city opens picker again
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { civId: number; production: string | null }[];
+          units: { civId: number; movesLeft: number; fortified: boolean; orders: string | null; embarkedOn: number | null }[];
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      g.cities.find((c) => c.civId === p)!.production = null;
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'sleep';
+      }
+      w.__epochApp.updateHUD();
+    });
+    // Prefer header End Turn (toast can lag); both gate on production picker
+    await page.getByTestId('btn-endturn').click();
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByTestId('production-picker-lead')).toContainText(/idle|produce/i);
+  });
+
   test('CITY-RUSHBUY-NO-COMPLETE: rush Warrior spawns unit and clears queue', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
@@ -1757,7 +1871,9 @@ test.describe('Epoch II', () => {
     });
     await expect(page.getByTestId('btn-hurry')).toBeEnabled();
     await page.getByTestId('btn-hurry').click();
-    await expect(page.getByTestId('city-prod-title')).toHaveText(/Production — Idle/i);
+    // Rush-complete must prompt — not leave silent Idle in the city modal
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+    await expect(page.getByTestId('production-picker-lead')).toContainText(/Warrior|finished|idle/i);
     const logs = await page.evaluate(() => {
       const g = (window as unknown as { __epochGame: { logEntries: { text: string }[]; cities: { civId: number; production: string | null }[]; config: { playerCivId: number } } }).__epochGame;
       const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;

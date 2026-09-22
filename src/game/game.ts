@@ -132,6 +132,15 @@ export class Game {
   combatFeedbackSeq = 0;
   /** Set when the player completes a tech this end-turn; UI opens Science picker. Not persisted. */
   playerJustDiscovered: string | null = null;
+  /**
+   * Player cities that just became Idle after production complete (natural or rush).
+   * UI opens a blocking production picker. Not persisted.
+   */
+  playerProductionIdleQueue: {
+    cityId: number;
+    finishedId: string;
+    finishedName: string;
+  }[] = [];
   /** Pending trade route: caravan waiting for destination */
   pendingTradeUnitId: number | null = null;
   saveVersion = 2;
@@ -1869,15 +1878,21 @@ export class Game {
    * CITY-PROD-AUTOQUEUE: always leaves production Idle — player chooses next;
    * AI re-picks in manageCities each turn. Leftover shields are preserved
    * (caller subtracts cost first on natural completes; rush zeros shields).
+   * CITY-PROD-IDLE-NO-PROMPT: enqueue player cities for the production picker UI.
    */
   completeProduction(city: City, _opts?: { queueNext?: boolean }): void {
     const id = city.production!;
+    const finishedName =
+      UNIT_TYPES.find((x) => x.id === id)?.name ??
+      BUILDINGS.find((x) => x.id === id)?.name ??
+      id;
     const ut = UNIT_TYPES.find((x) => x.id === id);
     if (ut) {
       // Sea units only in coastal cities
       if (ut.domain === 'sea' && !isCoastal(this.map, city.x, city.y)) {
         this.log(`${city.name} cannot launch ships (not coastal).`, 'city');
         city.production = null;
+        this.notePlayerProductionIdle(city, id, finishedName);
         return;
       }
       if (ut.domain === 'air' && !city.buildings.includes('airport') && ut.id !== 'fighter') {
@@ -1912,12 +1927,26 @@ export class Game {
       }
     }
     city.production = null;
+    this.notePlayerProductionIdle(city, id, finishedName);
+  }
+
+  /** Queue a player city for the post-complete production picker (deduped by city). */
+  notePlayerProductionIdle(city: City, finishedId: string, finishedName: string): void {
+    if (city.civId !== this.config.playerCivId) return;
+    this.playerProductionIdleQueue = this.playerProductionIdleQueue.filter((q) => q.cityId !== city.id);
+    this.playerProductionIdleQueue.push({ cityId: city.id, finishedId, finishedName });
+  }
+
+  /** Drop idle-queue entries for a city (after the player chooses next production). */
+  clearPlayerProductionIdle(cityId: number): void {
+    this.playerProductionIdleQueue = this.playerProductionIdleQueue.filter((q) => q.cityId !== cityId);
   }
 
   setProduction(cityId: number, prod: string): void {
     const city = this.cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) return;
     city.production = prod;
+    this.clearPlayerProductionIdle(cityId);
   }
 
   /** Remaining shields still needed for current production (0 if idle/done). */

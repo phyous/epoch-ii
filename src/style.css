@@ -3587,3 +3587,19 @@ button.science-pick-row.selected:hover:not(:disabled) {
   font-weight: 700;
 
 }
+
+
+/* —— City production picker (CITY-PROD-IDLE-NO-PROMPT) —— */
+/* Reuses science-picker row chrome; tabs match city modal */
+.production-picker-modal .prod-tabs {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+.production-picker-modal .prod-tabs button {
+  flex: 1;
+  min-width: 4.5rem;
+}
+.science-picker-actions [data-testid="production-begin"] {
+  margin-left: auto;
+}
