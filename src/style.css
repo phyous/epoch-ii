@@ -987,9 +987,10 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  flex: 1 1 7rem;
-  /* 5rem keeps a readable chip; 9rem forced banner 1280→1344 past the viewport */
-  min-width: 5rem;
+  flex: 1 1 8rem;
+  /* Reserve icon + name stem + ETA. 5rem crushed the label to ".." only; 9rem
+   * grew the banner past the viewport before overflow-x locks in #25. */
+  min-width: 8rem;
   max-width: min(16rem, 28vw);
   overflow: hidden;
 }
@@ -1005,7 +1006,8 @@ html, body {
 }
 .hud-science-label {
   flex: 1 1 auto;
-  min-width: 0;
+  /* Keep a recognizable stem (e.g. "Ceremoni…") — never collapse to dots-only */
+  min-width: 4.5em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

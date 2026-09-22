@@ -4402,6 +4402,10 @@ test.describe('Epoch II', () => {
     expect(after.labelEllipsis).toBe('ellipsis');
     expect(after.labelOverflow).toMatch(/hidden/);
     expect(after.labelScrollW).toBeGreaterThan(after.labelW);
+    // Readable stem of the name — not dots-only / ETA-only collapse (HUD-RESEARCH-WRAP PARTIAL FAIL)
+    expect(after.labelW).toBeGreaterThanOrEqual(48);
+    expect(after.text).toMatch(/Ceremoni/i);
+    expect(after.text).toMatch(/~\d+\s*turns|∞\s*turns/);
     // Banner must not grow past viewport (no horizontal expand that shifts sidebar)
     expect(after.hudW).toBeLessThanOrEqual(after.viewportW + 1);
     expect(after.shellW).toBeLessThanOrEqual(after.viewportW + 1);
@@ -5288,10 +5292,41 @@ test.describe('Epoch II', () => {
     expect(metrics.labelEllipsis).toBe('ellipsis');
     expect(metrics.labelOverflow).toMatch(/hidden/);
     expect(metrics.labelScrollW).toBeGreaterThan(metrics.labelW);
+    // Keep a readable truncated name (not just "(~N turns)")
+    expect(metrics.labelW).toBeGreaterThanOrEqual(48);
     expect(metrics.hudW).toBeLessThanOrEqual(metrics.viewportW + 1);
     expect(metrics.shellW).toBeLessThanOrEqual(metrics.viewportW + 1);
     expect(metrics.sideLeft).toBeLessThanOrEqual(metrics.viewportW);
     expect(metrics.title).toMatch(/Ceremonial Burial/i);
+  });
+
+  test('SCIENCE-ADVISOR-AVAILABLE-CURRENT: Available next excludes researching', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const report = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: { showAdvisors: () => void } }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      // Early openers are all "available"; research one that stays in that set
+      civ.techs = (civ.techs as string[]).filter(
+        (t: string) => t !== 'ceremonial_burial' && t !== 'pottery' && t !== 'alphabet'
+      );
+      civ.researching = 'ceremonial_burial';
+      civ.researchProgress = 0;
+      app.showAdvisors();
+      const el = document.querySelector('[data-testid="advisor-science"]') as HTMLElement | null;
+      return el?.innerText ?? '';
+    });
+
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    expect(report).toMatch(/Researching:\s*Ceremonial Burial/i);
+    expect(report).toMatch(/Available next:/i);
+    // Current target must not reappear under Available next
+    const availLine = report.split('\n').find((l) => /Available next:/i.test(l)) ?? '';
+    expect(availLine).toMatch(/Available next:/i);
+    expect(availLine).not.toMatch(/Ceremonial Burial/i);
   });
 
 });
