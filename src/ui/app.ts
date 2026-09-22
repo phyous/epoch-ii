@@ -2855,6 +2855,55 @@ export class App {
           curEl.innerHTML = `Current: <strong>None</strong>`;
         }
       }
+      // TECH-ETA-STALE: keep tech-tree card ETAs in sync with HUD / Current on rate change
+      overlay.querySelectorAll('.tech-node').forEach((btn) => {
+        const el = btn as HTMLElement;
+        const techId = el.dataset.tech;
+        if (!techId) return;
+        const tech = getTech(techId);
+        if (!tech) return;
+        const state = el.dataset.state ?? techNodeState(civ, techId);
+        const turns =
+          state === 'available' || state === 'researching'
+            ? yld.science > 0
+              ? estimateResearchTurns(civ, tech, yld.science)
+              : Infinity
+            : null;
+        const turnsLabel =
+          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${turns} turns`;
+        const meta = el.querySelector('.tech-node-meta');
+        if (meta) meta.textContent = `${tech.cost}${turnsLabel}`;
+        const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
+        const unlock = unlockSummary(tech.id);
+        el.title = [
+          tech.name,
+          `Cost ${tech.cost}${turnsLabel}`,
+          prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
+          unlock.text,
+        ].join('\n');
+      });
+      // Detail pane cost line (selected tech)
+      const detailCost = overlay.querySelector('[data-testid="tech-detail-cost"]');
+      if (detailCost && this.techSelectedId) {
+        const sel = getTech(this.techSelectedId);
+        const selState = techNodeState(civ, this.techSelectedId);
+        if (sel) {
+          const canPick = selState === 'available' || selState === 'researching';
+          const turns =
+            canPick && yld.science > 0
+              ? estimateResearchTurns(civ, sel, yld.science)
+              : canPick
+                ? Infinity
+                : null;
+          const turnsTxt =
+            turns === null
+              ? ''
+              : !Number.isFinite(turns)
+                ? ' · ∞ turns at current rate'
+                : ` · ~${turns} turns`;
+          detailCost.innerHTML = `Cost ${sel.cost}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
+        }
+      }
     };
 
     const syncRateLabels = () => {
@@ -3663,8 +3712,8 @@ export class App {
     const g = this.game;
     if (!g) return null;
     const pid = g.config.playerCivId;
-    // Prefer queued post-complete prompts (?? []: legacy loads may omit the field)
-    const idleQueue = g.playerProductionIdleQueue ?? (g.playerProductionIdleQueue = []);
+    // NEXTIDLE-PROD-LENGTH: helper always returns a real array (assign-back)
+    const idleQueue = g.ensurePlayerProductionIdleQueue();
     while (idleQueue.length) {
       const next = idleQueue[0]!;
       const city = g.cities.find((c) => c.id === next.cityId && c.civId === pid);
