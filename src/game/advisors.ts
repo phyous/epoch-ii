@@ -1,4 +1,5 @@
 import type { Game } from './game';
+import type { City } from './types';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
 import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance } from './economy';
@@ -39,11 +40,18 @@ function line(text: string, opts?: { link?: AdvisorLink; tone?: AdvisorUrgency }
   return { text, link: opts?.link, tone: opts?.tone };
 }
 
+/** All cities owned by the player civ — shared by Domestic count/pop and Trade list. */
+export function ownedCities(game: Game): City[] {
+  const pid = game.config.playerCivId;
+  // Coerce ids so save/UI stringization cannot drop owned cities (ADVISOR-CITY-COUNT-DESYNC).
+  return game.cities.filter((c) => Number(c.civId) === Number(pid));
+}
+
 export function buildAdvisorReports(game: Game): AdvisorReport[] {
   const pid = game.config.playerCivId;
   const civ = game.civs[pid]!;
-  const cities = game.cities.filter((c) => c.civId === pid);
-  const units = game.units.filter((u) => u.civId === pid);
+  const cities = ownedCities(game);
+  const units = game.units.filter((u) => Number(u.civId) === Number(pid));
   const capital = cities.find((c) => c.buildings.includes('palace')) ?? cities[0] ?? null;
 
   // Domestic
@@ -244,7 +252,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       line(
         `Caravans: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.caravan).length}`
       ),
-      ...cities.slice(0, 4).map((c) =>
+      ...cities.map((c) =>
         line(
           `${c.name}: ${c.tradeRoutes.length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
           { link: { label: `Open ${c.name}`, panel: 'city', cityId: c.id } }
