@@ -172,7 +172,6 @@ export function inciteCost(city: City, target: CivState): number {
 }
 
 export function autoPickResearchTowardMilitary(civ: CivState): void {
-  const avail = availableTechs(civ);
   const military = [
     'bronze_working',
     'iron_working',
@@ -184,6 +183,15 @@ export function autoPickResearchTowardMilitary(civ: CivState): void {
     'flight',
     'combustion',
   ];
+  // availableTechs excludes civ.researching — keep an in-progress military target
+  if (
+    civ.researching &&
+    military.includes(civ.researching) &&
+    !civ.techs.includes(civ.researching)
+  ) {
+    return;
+  }
+  const avail = availableTechs(civ);
   const pick = avail.find((t) => military.includes(t.id)) ?? avail[0];
   if (pick) civ.researching = pick.id;
 }

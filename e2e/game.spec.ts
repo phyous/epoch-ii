@@ -4380,7 +4380,8 @@ test.describe('Epoch II', () => {
       };
     });
 
-    expect(after.text).toMatch(/Ceremonial Burial/i);
+    // Visible chip may be JS-truncated stem; full name stays on title tooltip
+    expect(after.text).toMatch(/Ceremon/i);
     expect(after.title).toMatch(/Ceremonial Burial/i);
     expect(after.title).toMatch(/turns/i);
     expect(after.hudWrap).toBe('nowrap');
@@ -4401,10 +4402,10 @@ test.describe('Epoch II', () => {
     // Real text-overflow ellipsis on the label (not parent-only / clip-into-icon)
     expect(after.labelEllipsis).toBe('ellipsis');
     expect(after.labelOverflow).toMatch(/hidden/);
-    expect(after.labelScrollW).toBeGreaterThan(after.labelW);
-    // Readable stem of the name — not dots-only / ETA-only collapse (HUD-RESEARCH-WRAP PARTIAL FAIL)
+    // CSS ellipsis and/or JS stem truncate — visible name must remain
+    // (JS truncate can make scrollWidth === clientWidth when stem fits)
     expect(after.labelW).toBeGreaterThanOrEqual(48);
-    expect(after.text).toMatch(/Ceremoni/i);
+    expect(after.text).toMatch(/Ceremon/i);
     expect(after.text).toMatch(/~\d+\s*turns|∞\s*turns/);
     // Banner must not grow past viewport (no horizontal expand that shifts sidebar)
     expect(after.hudW).toBeLessThanOrEqual(after.viewportW + 1);
@@ -5267,13 +5268,22 @@ test.describe('Epoch II', () => {
       civ.techs = (civ.techs as string[]).filter((t: string) => t !== 'ceremonial_burial');
       civ.researching = 'ceremonial_burial';
       civ.researchProgress = 0;
+      // Force full action row + "Unit Needs Orders" (science must not lose flex fight)
+      for (const u of g.units.filter((x: { civId: number }) => x.civId === p)) {
+        u.movesLeft = Math.max(1, u.movesLeft ?? 1);
+        u.orders = null;
+      }
       app.updateHUD();
       const hud = document.querySelector('[data-testid="hud"]') as HTMLElement;
       const side = document.querySelector('[data-testid="hud-side"]') as HTMLElement;
       const sci = document.querySelector('[data-testid="hud-science"]') as HTMLElement;
       const label = sci.querySelector('.hud-science-label') as HTMLElement;
       const shell = document.querySelector('[data-testid="play-screen"]') as HTMLElement;
+      const endBtn = document.querySelector('[data-testid="btn-endturn"]') as HTMLElement;
       const ls = getComputedStyle(label);
+      const sciFlex = getComputedStyle(sci).flexShrink;
+      const actions = document.querySelector('.hud-actions') as HTMLElement | null;
+      const actionsShrink = actions ? getComputedStyle(actions).flexShrink : '';
       return {
         hudW: hud.getBoundingClientRect().width,
         shellW: shell.getBoundingClientRect().width,
@@ -5284,6 +5294,12 @@ test.describe('Epoch II', () => {
         labelOverflow: ls.overflow,
         labelW: label.clientWidth,
         labelScrollW: label.scrollWidth,
+        labelText: (label.textContent ?? '').trim(),
+        sciText: (sci.textContent ?? '').trim(),
+        sciW: sci.getBoundingClientRect().width,
+        sciFlexShrink: sciFlex,
+        actionsFlexShrink: actionsShrink,
+        endBtnText: (endBtn?.textContent ?? '').trim(),
         title: sci.getAttribute('title') ?? '',
       };
     });
@@ -5291,42 +5307,104 @@ test.describe('Epoch II', () => {
     expect(metrics.hudH).toBeLessThanOrEqual(48);
     expect(metrics.labelEllipsis).toBe('ellipsis');
     expect(metrics.labelOverflow).toMatch(/hidden/);
-    expect(metrics.labelScrollW).toBeGreaterThan(metrics.labelW);
-    // Keep a readable truncated name (not just "(~N turns)")
+    // Non-shrinkable science vs yielding actions
+    expect(metrics.sciFlexShrink).toBe('0');
+    expect(Number(metrics.actionsFlexShrink)).toBeGreaterThanOrEqual(1);
+    expect(metrics.endBtnText).toMatch(/Unit Needs Orders/i);
+    // Visible stem — not ETA-only / dots-only collapse
+    expect(metrics.labelText).toMatch(/Ceremon/i);
+    expect(metrics.labelText.length).toBeGreaterThan(2);
+    expect(metrics.labelText).not.toMatch(/^[.…\s]+$/);
     expect(metrics.labelW).toBeGreaterThanOrEqual(48);
+    expect(metrics.sciW).toBeGreaterThanOrEqual(120);
+    expect(metrics.sciText).toMatch(/Ceremon/i);
     expect(metrics.hudW).toBeLessThanOrEqual(metrics.viewportW + 1);
     expect(metrics.shellW).toBeLessThanOrEqual(metrics.viewportW + 1);
     expect(metrics.sideLeft).toBeLessThanOrEqual(metrics.viewportW);
     expect(metrics.title).toMatch(/Ceremonial Burial/i);
   });
 
+  test('HUD-RESEARCH-WRAP-CRAMPED: visible stem under needs-orders at narrow viewport', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const cramped = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const civ = g.civs[p];
+      civ.techs = (civ.techs as string[]).filter((t: string) => t !== 'ceremonial_burial');
+      civ.researching = 'ceremonial_burial';
+      civ.researchProgress = 0;
+      for (const u of g.units.filter((x: { civId: number }) => x.civId === p)) {
+        u.movesLeft = Math.max(1, u.movesLeft ?? 1);
+        u.orders = null;
+      }
+      app.updateHUD();
+      const sci = document.querySelector('[data-testid="hud-science"]') as HTMLElement;
+      const label = sci.querySelector('.hud-science-label') as HTMLElement;
+      return {
+        labelText: (label.textContent ?? '').trim(),
+        labelW: label.clientWidth,
+        sciW: sci.clientWidth,
+        hudH: (document.querySelector('[data-testid="hud"]') as HTMLElement).getBoundingClientRect()
+          .height,
+      };
+    });
+
+    expect(cramped.labelText).toMatch(/Ceremon/i);
+    expect(cramped.labelText).not.toMatch(/^[.…\s]+$/);
+    expect(cramped.labelW).toBeGreaterThanOrEqual(48);
+    expect(cramped.sciW).toBeGreaterThanOrEqual(120);
+    expect(cramped.hudH).toBeLessThanOrEqual(48);
+  });
+
   test('SCIENCE-ADVISOR-AVAILABLE-CURRENT: Available next excludes researching', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
-    const report = await page.evaluate(() => {
+    // Mid-progress research (playtest repro: Bronze Working 8/11)
+    await page.evaluate(() => {
       const g = (window as unknown as { __epochGame: any }).__epochGame;
-      const app = (window as unknown as { __epochApp: { showAdvisors: () => void } }).__epochApp;
       const p = g.config.playerCivId;
       const civ = g.civs[p];
-      // Early openers are all "available"; research one that stays in that set
       civ.techs = (civ.techs as string[]).filter(
-        (t: string) => t !== 'ceremonial_burial' && t !== 'pottery' && t !== 'alphabet'
+        (t: string) =>
+          t !== 'bronze_working' &&
+          t !== 'ceremonial_burial' &&
+          t !== 'pottery' &&
+          t !== 'alphabet'
       );
+      civ.researching = 'bronze_working';
+      civ.researchProgress = 8;
+    });
+
+    // Open Advisors via real HUD click (not only evaluate+showAdvisors)
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+
+    const science = page.getByTestId('advisor-science');
+    await expect(science).toContainText(/Researching:\s*Bronze Working\s*\(8\/11\)/i);
+    const report = await science.innerText();
+    const availLine = report.split('\n').find((l) => /Available next:/i.test(l)) ?? '';
+    expect(availLine).toMatch(/Available next:/i);
+    expect(availLine).not.toMatch(/Bronze Working/i);
+    // Defense: ceremonial still excluded when researching that target via evaluate path
+    await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: { showAdvisors: () => void } }).__epochApp;
+      const civ = g.civs[g.config.playerCivId];
       civ.researching = 'ceremonial_burial';
       civ.researchProgress = 0;
       app.showAdvisors();
-      const el = document.querySelector('[data-testid="advisor-science"]') as HTMLElement | null;
-      return el?.innerText ?? '';
     });
-
-    await expect(page.getByTestId('advisors-modal')).toBeVisible();
-    expect(report).toMatch(/Researching:\s*Ceremonial Burial/i);
-    expect(report).toMatch(/Available next:/i);
-    // Current target must not reappear under Available next
-    const availLine = report.split('\n').find((l) => /Available next:/i.test(l)) ?? '';
-    expect(availLine).toMatch(/Available next:/i);
-    expect(availLine).not.toMatch(/Ceremonial Burial/i);
+    const report2 = await page.getByTestId('advisor-science').innerText();
+    const avail2 = report2.split('\n').find((l) => /Available next:/i.test(l)) ?? '';
+    expect(report2).toMatch(/Researching:\s*Ceremonial Burial/i);
+    expect(avail2).not.toMatch(/Ceremonial Burial/i);
   });
 
 });

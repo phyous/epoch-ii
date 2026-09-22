@@ -1487,9 +1487,12 @@ export class App {
       if (goldEl) {
         goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> ${civ.gold} · ${governmentLabel(civ)}`;
       }
-      const tech = civ.researching
+      const techFull = civ.researching
         ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
         : 'No research';
+      // Belt-and-suspenders: truncate stem so a crushed flex layout still shows a name
+      const techStem =
+        techFull.length > 14 ? `${techFull.slice(0, 12)}…` : techFull;
       const sciEl = this.root.querySelector('[data-testid="hud-science"]');
       if (sciEl) {
         const warn = !civ.researching ? ' hud-science-warn' : '';
@@ -1505,9 +1508,9 @@ export class App {
               turns === Infinity ? ' (∞ turns)' : ` (~${turns} turns)`;
           }
         }
-        const fullLabel = `${tech}${prog}`;
+        const fullLabel = `${techFull}${prog}`;
         sciEl.setAttribute('title', fullLabel);
-        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${tech}</span><span class="hud-science-eta">${prog}</span></span>`;
+        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta">${prog}</span></span>`;
       }
     }
     // Prefer statusMessage so load / player-combat notices are not overwritten by older logEntries

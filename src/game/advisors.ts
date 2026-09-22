@@ -4,7 +4,7 @@ import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance } from './economy';
 import { countGlobalPollution } from './pollution';
 import { relationLabel } from './diplomacy';
-import { availableTechs } from './tech';
+import { availableTechs, techNodeState } from './tech';
 
 /** Card / tip severity — war=danger, warn=attention, ok=all clear. */
 export type AdvisorUrgency = 'war' | 'warn' | 'ok';
@@ -102,7 +102,9 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     ? TECHS.find((t) => t.id === civ.researching)
     : null;
   // SCIENCE-ADVISOR-AVAILABLE-CURRENT: "Available next" is alternatives, not current
-  const avail = availableTechs(civ).filter((t) => t.id !== civ.researching);
+  const avail = availableTechs(civ).filter(
+    (t) => t.id !== civ.researching && techNodeState(civ, t.id) !== 'researching'
+  );
   // BALANCE-EARLY: never mention Library/Libraries until Writing is known
   let libraryTip: AdvisorLine;
   if (!civ.techs.includes('writing')) {

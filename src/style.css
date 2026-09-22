@@ -987,12 +987,18 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  flex: 1 1 8rem;
-  /* Reserve icon + name stem + ETA. 5rem crushed the label to ".." only; 9rem
-   * grew the banner past the viewport before overflow-x locks in #25. */
-  min-width: 8rem;
+  /* Non-shrinkable reserved chip — must not lose the flex fight to needs-orders */
+  flex: 0 0 auto;
+  min-width: 10rem;
   max-width: min(16rem, 28vw);
   overflow: hidden;
+}
+.hud-stats .hud-stat-well[data-testid="hud-gold"],
+.hud-stats .hud-stat-well[data-testid="hud-turn"] {
+  /* Yield width so science keeps its reserved stem */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 8.5rem;
 }
 .hud-science-copy {
   display: flex;
@@ -1006,8 +1012,7 @@ html, body {
 }
 .hud-science-label {
   flex: 1 1 auto;
-  /* Keep a recognizable stem (e.g. "Ceremoni…") — never collapse to dots-only */
-  min-width: 4.5em;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1036,19 +1041,30 @@ html, body {
 
 .hud-actions {
   display: flex;
-  gap: 0.28rem;
+  gap: 0.22rem;
   flex-wrap: nowrap;
-  flex: 0 0 auto;
+  /* Yield to science — never crush the research chip under needs-orders */
+  flex: 0 1 auto;
   margin-left: auto;
   align-items: center;
-  max-width: 55%;
+  max-width: 48%;
+  min-width: 0;
   overflow: hidden;
 }
 .hud-actions button {
-  padding: 0.26rem 0.58rem;
-  font-size: 0.78rem;
+  padding: 0.22rem 0.42rem;
+  font-size: 0.74rem;
   border-width: 1px;
   letter-spacing: 0.01em;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hud-actions .end-turn-needs-orders {
+  max-width: 9.5rem;
 }
 .end-turn {
   /* Brass plate + clothGreen go-fill (locked #2A803E) */
