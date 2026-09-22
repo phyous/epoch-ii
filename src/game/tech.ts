@@ -67,7 +67,9 @@ export function canResearch(civ: CivState, techId: string): boolean {
 }
 
 export function availableTechs(civ: CivState): TechDef[] {
-  return TECHS.filter((t) => canResearch(civ, t.id));
+  // Exclude in-progress target — "available" means choosable alternatives.
+  // Callers that need the current node use techNodeState / civ.researching.
+  return TECHS.filter((t) => canResearch(civ, t.id) && t.id !== civ.researching);
 }
 
 export function techCost(tech: TechDef): number {
