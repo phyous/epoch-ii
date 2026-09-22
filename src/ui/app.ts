@@ -2497,11 +2497,18 @@ export class App {
           return;
         }
         g.setProduction(city.id, prodId);
+        // PROD-IDLE-STATUS-STALE: replace sticky idle status when changing production
+        const chosenName =
+          UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+          BUILDINGS.find((b) => b.id === prodId)?.name ??
+          prodId;
+        g.statusMessage = `${city.name} producing ${chosenName}.`;
         // Choosing from city satisfies the idle production gate for this city
         if (this.productionPickerGate && this.productionPickerCityId === city.id) {
           this.dismissProductionPickerGate();
         }
         this.showCity();
+        this.updateHUD();
       });
     });
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', () => {
@@ -3714,6 +3721,12 @@ export class App {
     if (!allowed || !canProduce(g.playerCiv, prodId)) return;
     sfxUiConfirm();
     g.setProduction(city.id, prodId);
+    // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
+    const prodName =
+      UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+      BUILDINGS.find((b) => b.id === prodId)?.name ??
+      prodId;
+    g.statusMessage = `${city.name} producing ${prodName}.`;
     this.dismissProductionPickerGate();
     this.hideOverlay();
     g.screen = 'playing';

@@ -1743,15 +1743,29 @@ test.describe('Epoch II', () => {
       const g = (window as unknown as {
         __epochGame: {
           config: { playerCivId: number };
-          cities: { civId: number; production: string | null }[];
+          cities: { civId: number; production: string | null; name: string }[];
           playerProductionIdleQueue: unknown[];
+          statusMessage: string;
         };
       }).__epochGame;
       const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
-      return { production: city.production, queueLen: g.playerProductionIdleQueue.length };
+      const ticker = document.querySelector('[data-testid="log-panel"]')?.textContent ?? '';
+      return {
+        production: city.production,
+        queueLen: g.playerProductionIdleQueue.length,
+        statusMessage: g.statusMessage,
+        ticker,
+        cityName: city.name,
+      };
     });
     expect(after.production).toBe('warrior');
     expect(after.queueLen).toBe(0);
+    // PROD-IDLE-STATUS-STALE (play42): confirming picker must clear sticky idle status
+    expect(after.statusMessage).not.toMatch(/Production idle/i);
+    expect(after.ticker).not.toMatch(/Production idle/i);
+    expect(after.statusMessage).toMatch(new RegExp(`${after.cityName} producing Warrior`, 'i'));
+    await expect(page.getByTestId('log-panel')).not.toContainText(/Production idle/i);
+    await expect(page.getByTestId('log-panel')).toContainText(/producing Warrior/i);
 
     // Soft surface: End Turn with Idle city opens picker again
     await page.evaluate(() => {
