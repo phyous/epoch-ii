@@ -4966,6 +4966,147 @@ test.describe('Epoch II', () => {
 
 
 
+
+  // ADVISOR-CITY-COUNT-DESYNC [P1]: Domestic Cities/Pop + Trade list every owned city.
+  // Root cause companion: peacetime empty-city capture could steal ungarrisoned cities
+  // (still visible on map) so Advisors under-counted vs the map.
+  test('ADVISOR-CITY-COUNT-DESYNC: Domestic + Trade list every owned city', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('37');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { researching: string | null; researchProgress: number }[];
+          cities: { id: number; name: string; civId: number; size: number; production: string | null; x: number; y: number }[];
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          cityNameIdx: number[];
+          spawnCity: (civId: number, x: number, y: number, size?: number) => { name: string };
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown[];
+          screen: string;
+        };
+        __epochApp: {
+          pendingSciencePickerAfterCity: boolean;
+          sciencePickerGate: boolean;
+          productionPickerGate: boolean;
+          screen: string;
+          showAdvisors: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const lands: { x: number; y: number }[] = [];
+      for (let y = 0; y < g.map.height; y++) {
+        for (let x = 0; x < g.map.width; x++) {
+          const t = g.map.tiles[y]![x]!;
+          if (t.terrain !== 'ocean' && t.terrain !== 'mountains') lands.push({ x, y });
+        }
+      }
+      g.cities = [];
+      g.cityNameIdx = g.cityNameIdx.map(() => 0);
+      const names: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const spot = lands[i * 5]!;
+        const city = g.spawnCity(pid, spot.x, spot.y, i === 0 ? 2 : 1);
+        names.push(city.name);
+      }
+      for (const c of g.cities) {
+        if (c.civId === pid && !c.production) c.production = 'warrior';
+      }
+      // Unblock Advisors (science / production pickers)
+      g.civs[pid]!.researching = 'pottery';
+      g.civs[pid]!.researchProgress = 0;
+      g.playerJustDiscovered = null;
+      g.playerProductionIdleQueue = [];
+      app.pendingSciencePickerAfterCity = false;
+      app.sciencePickerGate = false;
+      app.productionPickerGate = false;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      app.showAdvisors();
+      return { names, count: g.cities.filter((c) => c.civId === pid).length };
+    });
+
+    expect(setup.count).toBe(3);
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const domestic = page.getByTestId('advisor-domestic');
+    await expect(domestic).toContainText(/Cities:\s*3/);
+    await expect(domestic).toContainText(/Pop:\s*4/);
+    const trade = page.getByTestId('advisor-trade');
+    for (const name of setup.names) {
+      await expect(trade).toContainText(name);
+    }
+  });
+
+  test('ADVISOR-CITY-COUNT-DESYNC: peacetime empty capture does not steal city', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no player city' };
+      const rival = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+
+      // Clear garrison; ensure PEACE (no atWar either way)
+      g.units = g.units.filter((u: any) => !(u.x === city.x && u.y === city.y && u.civId === p));
+      g.civs[p].atWar = (g.civs[p].atWar ?? []).filter((id: number) => id !== rival.id);
+      g.civs[rival.id].atWar = (g.civs[rival.id].atWar ?? []).filter((id: number) => id !== p);
+
+      let ax = city.x;
+      let ay = city.y;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const x = city.x + dx;
+        const y = city.y + dy;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean') continue;
+        if (g.cityAt(x, y)) continue;
+        ax = x;
+        ay = y;
+        break;
+      }
+
+      const attacker = g.spawnUnit(rival.id, 'warrior', ax, ay);
+      attacker.movesLeft = 3;
+      const beforeCiv = city.civId;
+      const attacked = g.tryAttack(attacker, city.x, city.y);
+      const after = g.cities.find((c: any) => c.id === city.id)!;
+      return {
+        ok: true as const,
+        attacked,
+        beforeCiv,
+        afterCiv: after.civId,
+        stillPlayer: after.civId === p,
+        atWarNow: g.civs[p].atWar.includes(rival.id) || g.civs[rival.id].atWar.includes(p),
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.attacked).toBe(false);
+    expect(result.stillPlayer).toBe(true);
+    expect(result.afterCiv).toBe(result.beforeCiv);
+    expect(result.atWarNow).toBe(false);
+  });
+
   // CITY-ENEMY-STACK-NO-CAPTURE [P1]: AI moveUnit onto empty foreign city must capture
   // (barbarians already used tryAttack; AI moveToward used peaceful moveUnit).
   test('CITY-ENEMY-STACK-NO-CAPTURE: move onto empty enemy city captures', async ({ page }) => {

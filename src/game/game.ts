@@ -880,12 +880,12 @@ export class Game {
     void oy;
 
     // CITY-ENEMY-STACK-NO-CAPTURE: land combat units entering an empty foreign
-    // city claim it (AI used to call moveUnit here instead of tryAttack).
+    // city claim it when at war (AI used to call moveUnit here instead of tryAttack).
     if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
       const entered = this.cityAt(x, y);
       if (entered && entered.civId !== unit.civId) {
         const garrison = this.unitsAt(x, y).filter((u) => u.civId === entered.civId);
-        if (!garrison.length) {
+        if (!garrison.length && this.authorizeCityCapture(entered, unit)) {
           this.captureCity(entered, unit);
           unit.movesLeft = 0;
         }
@@ -1014,6 +1014,8 @@ export class Game {
     const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
     const city = this.cityAt(x, y);
     if (!defenders.length && city && city.civId !== unit.civId) {
+      // ADVISOR-CITY-COUNT-DESYNC: do not peacetime-capture empty cities
+      if (!this.authorizeCityCapture(city, unit)) return false;
       this.captureCity(city, unit);
       unit.x = x;
       unit.y = y;
@@ -1156,6 +1158,27 @@ export class Game {
     if (!cap.buildings.includes('palace')) cap.buildings.push('palace');
     const name = CIVS[civId]?.name ?? 'Unknown';
     this.log(`${cap.name} is now the capital of ${name}.`, 'city');
+  }
+
+
+  /**
+   * Empty-city capture requires war (same gate as attacking units).
+   * Player may declare war by capturing; AI must already be at war.
+   * ADVISOR-CITY-COUNT-DESYNC: peacetime grabs of ungarrisoned cities dropped
+   * them from Advisors while the map still showed the settlement.
+   */
+  authorizeCityCapture(city: City, by: Unit): boolean {
+    if (city.civId === by.civId) return false;
+    const attacker = this.civs[by.civId]!;
+    const owner = this.civs[city.civId]!;
+    if (areAtWar(attacker, owner)) return true;
+    if (by.civId === this.config.playerCivId) {
+      declareWar(attacker, owner);
+      this.log(`War declared on ${CIVS[owner.id]!.name}!`, 'diplomacy');
+      this.notifyDiplomacyAudio('war');
+      return true;
+    }
+    return false;
   }
 
   captureCity(city: City, by: Unit): void {

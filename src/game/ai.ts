@@ -199,12 +199,12 @@ function manageUnits(game: Game, civId: number, aggression: number): void {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
 
     // CITY-ENEMY-STACK-NO-CAPTURE: units already stacked on an empty foreign
-    // city (legacy bug state) must claim it before wandering elsewhere.
+    // city (legacy bug state) must claim it before wandering elsewhere — but only at war.
     if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
       const here = game.cityAt(unit.x, unit.y);
       if (here && here.civId !== civId) {
         const garrison = game.unitsAt(unit.x, unit.y).filter((u) => u.civId === here.civId);
-        if (!garrison.length) {
+        if (!garrison.length && game.authorizeCityCapture(here, unit)) {
           game.captureCity(here, unit);
           unit.movesLeft = 0;
           continue;
@@ -377,10 +377,12 @@ function moveToward(game: Game, unit: Unit, gx: number, gy: number): void {
   const enemy = game.unitsAt(step.x, step.y).find((u) => u.civId !== unit.civId);
   const city = game.cityAt(step.x, step.y);
   if (enemy || (city && city.civId !== unit.civId)) {
-    // Defenders require war; empty foreign cities are captured via tryAttack
-    // (same as barbarians / player left-click) even before a formal declaration.
+    // Defenders and empty foreign cities both require war (tryAttack enforces).
     if (enemy && !areAtWar(game.civs[unit.civId]!, game.civs[enemy.civId]!)) {
       return;
+    }
+    if (city && city.civId !== unit.civId && !enemy) {
+      if (!areAtWar(game.civs[unit.civId]!, game.civs[city.civId]!)) return;
     }
     game.tryAttack(unit, step.x, step.y);
     return;
