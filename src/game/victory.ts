@@ -97,6 +97,7 @@ export function checkVictory(
   }
 
   // Player wiped out while multiple rivals remain → defeat
+  // DEFEAT-GRAMMAR: demonyms are plural (Greeks, Romans, …) → "prevail" not "prevails".
   const playerStillIn = alive.some((c) => c.id === playerCivId);
   if (!playerStillIn) {
     const winner = alive[0]?.id ?? playable.find((c) => c.id !== playerCivId)?.id ?? 1;
@@ -104,7 +105,7 @@ export function checkVictory(
     return {
       type: 'conquest',
       winnerCivId: winner,
-      message: `Your civilization has fallen. ${def.name} prevails.`,
+      message: `Your civilization has fallen. ${def.name} prevail.`,
     };
   }
 
@@ -119,7 +120,7 @@ export function checkVictory(
     return {
       type: 'conquest',
       winnerCivId: winner,
-      message: `Your civilization has fallen. ${def.name} prevails.`,
+      message: `Your civilization has fallen. ${def.name} prevail.`,
     };
   }
 

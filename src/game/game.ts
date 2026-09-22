@@ -869,6 +869,20 @@ export class Game {
 
     void ox;
     void oy;
+
+    // CITY-ENEMY-STACK-NO-CAPTURE: land combat units entering an empty foreign
+    // city claim it (AI used to call moveUnit here instead of tryAttack).
+    if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
+      const entered = this.cityAt(x, y);
+      if (entered && entered.civId !== unit.civId) {
+        const garrison = this.unitsAt(x, y).filter((u) => u.civId === entered.civId);
+        if (!garrison.length) {
+          this.captureCity(entered, unit);
+          unit.movesLeft = 0;
+        }
+      }
+    }
+
     this.refreshVision();
     this.checkContacts(unit);
     return true;
@@ -1544,6 +1558,11 @@ export class Game {
     if (cost <= 0) return;
     civ.gold -= cost;
     if (civ.gold < 0) civ.gold = 0;
+  }
+
+  /** Run non-player AI for one civ (endTurn uses this; e2e may call directly). */
+  runAiCiv(civId: number): void {
+    runAI(this, civId);
   }
 
   endTurn(): void {

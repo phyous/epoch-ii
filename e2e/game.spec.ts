@@ -4740,4 +4740,191 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  // CITY-ENEMY-STACK-NO-CAPTURE [P1]: AI moveUnit onto empty foreign city must capture
+  // (barbarians already used tryAttack; AI moveToward used peaceful moveUnit).
+  test('CITY-ENEMY-STACK-NO-CAPTURE: move onto empty enemy city captures', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no player city' };
+      const rival = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+
+      // Clear garrison on player city
+      g.units = g.units.filter((u: any) => !(u.x === city.x && u.y === city.y && u.civId === p));
+
+      // Adjacent land tile for attacker
+      let ax = city.x;
+      let ay = city.y;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
+        const x = city.x + dx;
+        const y = city.y + dy;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean') continue;
+        if (g.cityAt(x, y)) continue;
+        ax = x;
+        ay = y;
+        break;
+      }
+
+      const attacker = g.spawnUnit(rival.id, 'warrior', ax, ay);
+      attacker.movesLeft = 3;
+      // Ensure war so AI-style approach is realistic
+      if (!g.civs[rival.id].atWar.includes(p)) g.civs[rival.id].atWar.push(p);
+      if (!g.civs[p].atWar.includes(rival.id)) g.civs[p].atWar.push(rival.id);
+
+      const beforeCiv = city.civId;
+      const moved = g.moveUnit(attacker, city.x, city.y);
+      const after = g.cities.find((c: any) => c.id === city.id)!;
+      return {
+        ok: true as const,
+        moved,
+        beforeCiv,
+        afterCiv: after.civId,
+        rivalId: rival.id,
+        status: g.statusMessage ?? '',
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.moved).toBe(true);
+    expect(result.afterCiv).toBe(result.rivalId);
+    expect(result.afterCiv).not.toBe(result.beforeCiv);
+  });
+
+  test('CITY-ENEMY-STACK-NO-CAPTURE: AI reclaim stacked occupants', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no player city' };
+      const rival = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+
+      // Leave player a settler elsewhere so defeat does not fire mid-test
+      let sx = Math.min(g.map.width - 2, city.x + 3);
+      let sy = city.y;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const x = city.x + dx;
+          const y = city.y + dy;
+          if (x === city.x && y === city.y) continue;
+          const t = g.map.tiles[y]?.[x];
+          if (t && t.terrain !== 'ocean' && !g.cityAt(x, y)) {
+            sx = x;
+            sy = y;
+            dy = 99;
+            break;
+          }
+        }
+      }
+      g.units = g.units.filter((u: any) => u.civId !== p);
+      g.spawnUnit(p, 'settler', sx, sy);
+
+      // Simulate legacy bug: enemy stack already on city tile, ownership unchanged
+      g.units = g.units.filter((u: any) => !(u.x === city.x && u.y === city.y));
+      const stack = [];
+      for (let i = 0; i < 5; i++) {
+        const u = g.spawnUnit(rival.id, 'warrior', city.x, city.y);
+        u.movesLeft = 1;
+        stack.push(u.id);
+      }
+      if (!g.civs[rival.id].atWar.includes(p)) g.civs[rival.id].atWar.push(p);
+      if (!g.civs[p].atWar.includes(rival.id)) g.civs[p].atWar.push(rival.id);
+
+      const before = city.civId;
+      // Refresh moves then run AI for rival (same as endTurn AI phase)
+      for (const u of g.units.filter((x: any) => x.civId === rival.id)) {
+        u.movesLeft = g.unitMaxMoves(rival.id, u.typeId);
+      }
+      g.runAiCiv(rival.id);
+
+      const after = g.cities.find((c: any) => c.id === city.id)!;
+      return {
+        ok: true as const,
+        before,
+        afterCiv: after.civId,
+        rivalId: rival.id,
+        stackIds: stack,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.afterCiv).toBe(result.rivalId);
+    expect(result.afterCiv).not.toBe(result.before);
+  });
+
+  // DEFEAT-GRAMMAR [LOW]: plural demonym + prevail (not "Greeks prevails.")
+  // Note: "prevail" path requires multiple living rivals; sole survivor uses conquest copy.
+  test('DEFEAT-GRAMMAR: defeat message uses plural prevail', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: any;
+        __epochApp: { updateHUD: () => void; screen: string };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const rivals = g.civs.filter((c: any) => c.id !== p && !c.isBarbarian);
+      if (!rivals.length) return { ok: false as const, reason: 'no rivals' };
+      // Prefer Greeks as the named victor when available (playtest evidence)
+      const winner = rivals.find((c: any) => c.id === 3) ?? rivals.find((c: any) => c.alive) ?? rivals[0]!;
+      winner.alive = true;
+      // Tiny Duel only seeds one rival — revive another so conquest sole-survivor
+      // copy does not replace the multi-rival "prevail" defeat line.
+      const other = rivals.find((c: any) => c.id !== winner.id);
+      if (other) other.alive = true;
+      const aliveRivals = rivals.filter((c: any) => c.alive).length;
+      if (aliveRivals < 2) return { ok: false as const, reason: 'could not seed 2 rivals' };
+
+      // Wipe player but leave multiple rivals alive → "fallen … prevail" branch
+      for (const city of g.cities) {
+        if (city.civId === p) city.civId = winner.id;
+      }
+      g.units = g.units.filter((u: any) => u.civId !== p);
+      g.civs[p].alive = false;
+      g.victory = null;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      g.evaluateVictory();
+      app.updateHUD();
+
+      const msg =
+        document.querySelector('[data-testid="victory-message"]')?.textContent ??
+        g.victory?.message ??
+        '';
+      return {
+        ok: true as const,
+        msg,
+        screen: app.screen,
+        victoryType: g.victory?.type ?? null,
+        aliveCount: g.civs.filter((c: any) => c.alive && !c.isBarbarian).length,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.screen).toBe('defeat');
+    expect(result.msg).toMatch(/Your civilization has fallen\./);
+    expect(result.msg).toMatch(/\bprevail\./);
+    expect(result.msg).not.toMatch(/prevails/);
+    expect(result.msg).toMatch(
+      /\b(Romans|Egyptians|Chinese|Greeks|Americans|English|French|Germans|Indians|Japanese|Mongols|Persians|Russians|Spanish|Zulus|Vikings|Celts|Aztecs|Babylonians)\s+prevail\./
+    );
+  });
+
+
 });

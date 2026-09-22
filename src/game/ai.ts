@@ -198,6 +198,20 @@ function manageUnits(game: Game, civId: number, aggression: number): void {
     if (unit.movesLeft <= 0) continue;
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
 
+    // CITY-ENEMY-STACK-NO-CAPTURE: units already stacked on an empty foreign
+    // city (legacy bug state) must claim it before wandering elsewhere.
+    if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
+      const here = game.cityAt(unit.x, unit.y);
+      if (here && here.civId !== civId) {
+        const garrison = game.unitsAt(unit.x, unit.y).filter((u) => u.civId === here.civId);
+        if (!garrison.length) {
+          game.captureCity(here, unit);
+          unit.movesLeft = 0;
+          continue;
+        }
+      }
+    }
+
     if (ut.settler) {
       aiSettler(game, unit, cities);
       continue;
@@ -357,11 +371,18 @@ function moveToward(game: Game, unit: Unit, gx: number, gy: number): void {
   );
   if (!path.length) return;
   const step = path[0]!;
-  const enemy = game.unitAt(step.x, step.y);
-  if (enemy && enemy.civId !== unit.civId) {
-    if (areAtWar(game.civs[unit.civId]!, game.civs[enemy.civId]!)) {
-      game.tryAttack(unit, step.x, step.y);
+  // CITY-ENEMY-STACK-NO-CAPTURE: empty enemy cities must go through tryAttack
+  // (barbarians already do this). Peaceful moveUnit onto a foreign city left
+  // stacks occupying the tile without changing ownership.
+  const enemy = game.unitsAt(step.x, step.y).find((u) => u.civId !== unit.civId);
+  const city = game.cityAt(step.x, step.y);
+  if (enemy || (city && city.civId !== unit.civId)) {
+    // Defenders require war; empty foreign cities are captured via tryAttack
+    // (same as barbarians / player left-click) even before a formal declaration.
+    if (enemy && !areAtWar(game.civs[unit.civId]!, game.civs[enemy.civId]!)) {
+      return;
     }
+    game.tryAttack(unit, step.x, step.y);
     return;
   }
   game.moveUnit(unit, step.x, step.y);
