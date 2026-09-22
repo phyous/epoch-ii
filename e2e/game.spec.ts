@@ -5842,6 +5842,366 @@ test.describe('Epoch II', () => {
     expect(turnBefore).toBeGreaterThanOrEqual(1);
   });
 
+  // NEXTIDLE-PROD-LENGTH follow-up [P1]: shadowed ensure own-prop must not crash picker
+  test('NEXTIDLE follow-up: shadowed ensure own-prop; nextIdle/maybeShow safe', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            name: string;
+            buildings: string[] | undefined;
+          }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+          }[];
+          playerProductionIdleQueue: unknown;
+          ensurePlayerProductionIdleQueue: unknown;
+          notePlayerProductionIdle: (
+            city: { id: number; civId: number; name: string },
+            a: string,
+            b: string
+          ) => void;
+        };
+        __epochApp: {
+          nextIdleProductionTarget: () => unknown;
+          maybeShowProductionPicker: () => boolean;
+          showProductionPicker: () => void;
+          dismissProductionPickerGate: () => void;
+          hideOverlay?: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      city.production = null;
+      g.playerProductionIdleQueue = [
+        { cityId: city.id, finishedId: 'barracks', finishedName: 'Barracks' },
+      ];
+
+      // Shadow prototype method with non-function own property (load/merge hazard)
+      (g as { ensurePlayerProductionIdleQueue: unknown }).ensurePlayerProductionIdleQueue = null;
+
+      let nextThrew = false;
+      let target: unknown = null;
+      try {
+        target = app.nextIdleProductionTarget();
+      } catch {
+        nextThrew = true;
+      }
+
+      let maybeThrew = false;
+      let maybeOpened = false;
+      try {
+        maybeOpened = app.maybeShowProductionPicker();
+      } catch {
+        maybeThrew = true;
+      }
+
+      // Also try null → non-function object shadow
+      (g as { ensurePlayerProductionIdleQueue: unknown }).ensurePlayerProductionIdleQueue = 42;
+      g.playerProductionIdleQueue = undefined;
+      city.production = null;
+      let next2Threw = false;
+      try {
+        app.nextIdleProductionTarget();
+      } catch {
+        next2Threw = true;
+      }
+
+      return {
+        nextThrew,
+        maybeThrew,
+        maybeOpened,
+        next2Threw,
+        targetCityId: (target as { cityId?: number } | null)?.cityId ?? null,
+        ensureType: typeof (g as { ensurePlayerProductionIdleQueue: unknown })
+          .ensurePlayerProductionIdleQueue,
+      };
+    });
+
+    expect(result.nextThrew).toBe(false);
+    expect(result.maybeThrew).toBe(false);
+    expect(result.next2Threw).toBe(false);
+    expect(result.targetCityId).not.toBeNull();
+  });
+
+  // NEXTIDLE-PROD-LENGTH follow-up [P1]: wiped queue + buildings must not throw
+  test('NEXTIDLE follow-up: undef queue + undef buildings; maybeShow/nextIdle safe', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            name: string;
+            buildings: unknown;
+          }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+          }[];
+          playerProductionIdleQueue: unknown;
+        };
+        __epochApp: {
+          nextIdleProductionTarget: () => unknown;
+          maybeShowProductionPicker: () => boolean;
+          showProductionPicker: () => void;
+          dismissProductionPickerGate: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+
+      city.production = null;
+      (g as { playerProductionIdleQueue: unknown }).playerProductionIdleQueue = undefined;
+      (city as { buildings: unknown }).buildings = undefined;
+
+      let nextThrew = false;
+      let target: unknown = null;
+      try {
+        target = app.nextIdleProductionTarget();
+      } catch {
+        nextThrew = true;
+      }
+
+      let maybeThrew = false;
+      let opened = false;
+      try {
+        opened = app.maybeShowProductionPicker();
+      } catch {
+        maybeThrew = true;
+      }
+
+      let showThrew = false;
+      try {
+        // Force show path even if maybe returned false after repair
+        city.production = null;
+        (city as { buildings: unknown }).buildings = undefined;
+        g.playerProductionIdleQueue = [];
+        app.showProductionPicker();
+      } catch {
+        showThrew = true;
+      }
+
+      return {
+        nextThrew,
+        maybeThrew,
+        showThrew,
+        opened,
+        buildingsIsArray: Array.isArray(city.buildings),
+        queueIsArray: Array.isArray(g.playerProductionIdleQueue),
+        targetCityId: (target as { cityId?: number } | null)?.cityId ?? null,
+      };
+    });
+
+    expect(result.nextThrew).toBe(false);
+    expect(result.maybeThrew).toBe(false);
+    expect(result.showThrew).toBe(false);
+    expect(result.targetCityId).not.toBeNull();
+    expect(result.buildingsIsArray).toBe(true);
+  });
+
+  // NEXTIDLE-PROD-LENGTH follow-up [P1]: city UI Barracks→Warrior with wiped queue
+  test('NEXTIDLE follow-up: city barracks→warrior with wiped queue/buildings', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            name: string;
+            buildings: unknown;
+            shields: number;
+          }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+          }[];
+          playerProductionIdleQueue: unknown;
+          setProduction: (cityId: number, prod: string) => void;
+          civs: { techs: string[] }[];
+        };
+        __epochApp: {
+          showCity: () => void;
+          maybeShowProductionPicker: () => boolean;
+          nextIdleProductionTarget: () => unknown;
+          updateHUD: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      // Ensure barracks is unlocked (bronze_working) and city is producing it
+      const civ = g.civs[p]!;
+      if (!civ.techs.includes('bronze_working')) civ.techs.push('bronze_working');
+      city.production = 'barracks';
+      city.shields = 5;
+      city.buildings = Array.isArray(city.buildings) ? city.buildings : [];
+      g.selectedCityId = city.id;
+      return { cityId: city.id, name: city.name };
+    });
+
+    // Open city panel, wipe queue+buildings mid-session, click Warrior prod row
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: { selectedCityId: number | null; cities: { id: number; civId: number }[]; config: { playerCivId: number } };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      g.selectedCityId = city.id;
+      w.__epochApp.showCity();
+    });
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+
+    const clickPath = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            production: string | null;
+            buildings: unknown;
+            name: string;
+          }[];
+          playerProductionIdleQueue: unknown;
+          setProduction: (cityId: number, prod: string) => void;
+          selectedCityId: number | null;
+        };
+        __epochApp: {
+          showCity: () => void;
+          maybeShowProductionPicker: () => boolean;
+          nextIdleProductionTarget: () => unknown;
+          updateHUD: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+
+      // Wipe mid-session (the remaining FAIL surface after PR #31 ensure)
+      (g as { playerProductionIdleQueue: unknown }).playerProductionIdleQueue = undefined;
+      (city as { buildings: unknown }).buildings = undefined;
+      // Also shadow ensure
+      (g as { ensurePlayerProductionIdleQueue?: unknown }).ensurePlayerProductionIdleQueue = null;
+
+      let setThrew = false;
+      try {
+        g.setProduction(city.id, 'warrior');
+      } catch {
+        setThrew = true;
+      }
+
+      let nextThrew = false;
+      try {
+        app.nextIdleProductionTarget();
+      } catch {
+        nextThrew = true;
+      }
+
+      let cityUiThrew = false;
+      try {
+        (city as { buildings: unknown }).buildings = undefined;
+        g.playerProductionIdleQueue = undefined;
+        city.production = 'barracks';
+        app.showCity();
+      } catch {
+        cityUiThrew = true;
+      }
+
+      // Click-equivalent: change Barracks → Warrior via setProduction again after wipe
+      (g as { playerProductionIdleQueue: unknown }).playerProductionIdleQueue = undefined;
+      (city as { buildings: unknown }).buildings = undefined;
+      let warriorThrew = false;
+      let warriorErr = '';
+      let warriorStep = '';
+      try {
+        warriorStep = 'setProduction';
+        g.setProduction(city.id, 'warrior');
+        warriorStep = 'updateHUD';
+        app.updateHUD();
+        warriorStep = 'maybeShow';
+        app.maybeShowProductionPicker();
+        warriorStep = 'ok';
+      } catch (e) {
+        warriorThrew = true;
+        warriorErr = `${warriorStep}: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`;
+      }
+
+      return {
+        setThrew,
+        nextThrew,
+        cityUiThrew,
+        warriorThrew,
+        warriorErr,
+        production: city.production,
+        buildingsIsArray: Array.isArray(city.buildings),
+        queueIsArray: Array.isArray(g.playerProductionIdleQueue),
+        cityId: city.id,
+        setupName: city.name,
+      };
+    });
+
+    expect(clickPath.setThrew).toBe(false);
+    expect(clickPath.nextThrew).toBe(false);
+    expect(clickPath.cityUiThrew).toBe(false);
+    expect(clickPath.warriorThrew, `warriorErr=${(clickPath as { warriorErr?: string }).warriorErr}`).toBe(
+      false
+    );
+    expect(clickPath.production).toBe('warrior');
+    expect(setup.cityId).toBe(clickPath.cityId);
+  });
+
   // TECH-ETA-STALE [P2]: science slider must refresh tech-tree card ETAs to match Current/HUD
   test('TECH-ETA-STALE: tree card ETA matches Current after sci rate change', async ({ page }) => {
     await page.goto('/?scenario=tiny');
