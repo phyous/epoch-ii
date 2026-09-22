@@ -230,7 +230,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     links: [diploLink, ...(militaryCityLink ? [militaryCityLink] : [])],
   };
 
-  const routes = cities.reduce((n, c) => n + c.tradeRoutes.length, 0);
+  const routes = cities.reduce((n, c) => n + (Array.isArray(c.tradeRoutes) ? c.tradeRoutes.length : 0), 0);
   const tradeUrgency: AdvisorUrgency =
     cities.length > 0 && routes === 0 ? 'warn' : 'ok';
   const tradeCity = cities[0] ?? null;

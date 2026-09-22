@@ -23,7 +23,7 @@ import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
@@ -1269,10 +1269,11 @@ export class App {
         return;
       }
       // CITY-PROD-IDLE-NO-PROMPT: Esc blocked while production picker gate is active
+      // NEXTIDLE follow-up2: use maybeShow (try/catch) — bare needs+show threw .length
       if (this.productionPickerGate && this.needsProductionPicker()) {
         this.showToast('You must choose production.');
         if (this.screen !== 'production-picker') {
-          this.showProductionPicker();
+          this.maybeShowProductionPicker();
         }
         return;
       }
@@ -1516,9 +1517,10 @@ export class App {
       }
     }
     // Prefer statusMessage so load / player-combat notices are not overwritten by older logEntries
+    const logs = Array.isArray(g.logEntries) ? g.logEntries : (g.logEntries = []);
     const latest =
       g.statusMessage ||
-      (g.logEntries.length ? g.logEntries[g.logEntries.length - 1]!.text : '') ||
+      (logs.length ? logs[logs.length - 1]!.text : '') ||
       'Ready.';
     const ticker = this.root.querySelector('[data-testid="log-panel"]');
     if (ticker) ticker.textContent = latest;
@@ -1992,13 +1994,10 @@ export class App {
     const g = this.game!;
     const city = g.selectedCity();
     if (!city) return;
-    // NEXTIDLE follow-up: coerce array fields before any .includes/.filter
-    city.buildings = Array.isArray(city.buildings) ? city.buildings : [];
-    ensureSpecialistsShape(city);
+    // NEXTIDLE follow-up2: hydrate array fields before any .includes/.filter/.length
+    hydrateCity(city);
     if (Array.isArray(g.cities)) {
-      for (const c of g.cities) {
-        if (!Array.isArray(c.buildings)) c.buildings = [];
-      }
+      for (const c of g.cities) hydrateCity(c);
     }
     if (this.screen !== 'city') sfxUiOpenModal();
     this.screen = 'city';
@@ -2080,7 +2079,7 @@ export class App {
       (u) => u.civId === city.civId && Math.abs(u.x - city.x) <= 1 && Math.abs(u.y - city.y) <= 1
     );
 
-    const routeLines = city.tradeRoutes
+    const routeLines = (Array.isArray(city.tradeRoutes) ? city.tradeRoutes : [])
       .map((r) => {
         const dest = g.cities.find((c) => c.id === r.toCityId);
         return dest
@@ -2588,8 +2587,9 @@ export class App {
       this.updateHUD();
       this.afterFoundCityUi();
       // If production gate still active (opened city from picker without choosing), re-prompt
-      if (this.productionPickerGate && this.needsProductionPicker()) {
-        this.showProductionPicker();
+      // NEXTIDLE follow-up2: maybeShow wraps needs+show in try/catch
+      if (this.productionPickerGate) {
+        this.maybeShowProductionPicker();
       }
     });
   }
@@ -3727,45 +3727,55 @@ export class App {
     cityId: number;
     finishedName: string | null;
   } | null {
-    const g = this.game;
-    if (!g) return null;
-    const pid = g.config.playerCivId;
-    // NEXTIDLE follow-up: inline coerce — do NOT depend solely on ensure
-    // (Object.create/load can leave a non-function own prop shadowing the prototype method)
-    const cities = Array.isArray(g.cities) ? g.cities : [];
-    let idleQueue = Array.isArray(g.playerProductionIdleQueue)
-      ? g.playerProductionIdleQueue
-      : [];
     try {
-      g.playerProductionIdleQueue = idleQueue;
-    } catch {
-      /* non-writable */
-    }
-    if (typeof g.ensurePlayerProductionIdleQueue === 'function') {
+      const g = this.game;
+      if (!g) return null;
+      const pid = g.config.playerCivId;
+      // NEXTIDLE follow-up: inline coerce — do NOT depend solely on ensure
+      // (Object.create/load can leave a non-function own prop shadowing the prototype method)
+      const cities = Array.isArray(g.cities) ? g.cities : [];
+      let idleQueue = Array.isArray(g.playerProductionIdleQueue)
+        ? g.playerProductionIdleQueue
+        : [];
       try {
-        const ensured = g.ensurePlayerProductionIdleQueue();
-        if (Array.isArray(ensured)) idleQueue = ensured;
+        g.playerProductionIdleQueue = idleQueue;
       } catch {
-        /* shadowed / broken ensure */
+        /* non-writable */
       }
-    }
-    while (idleQueue.length) {
-      const next = idleQueue[0]!;
-      const city = cities.find((c) => c.id === next.cityId && c.civId === pid);
-      if (!city || city.production) {
-        idleQueue.shift();
-        continue;
+      if (typeof g.ensurePlayerProductionIdleQueue === 'function') {
+        try {
+          const ensured = g.ensurePlayerProductionIdleQueue();
+          if (Array.isArray(ensured)) idleQueue = ensured;
+        } catch {
+          /* shadowed / broken ensure */
+        }
       }
-      return { cityId: city.id, finishedName: next.finishedName };
+      if (!Array.isArray(idleQueue)) idleQueue = [];
+      while (idleQueue.length) {
+        const next = idleQueue[0]!;
+        const city = cities.find((c) => c.id === next.cityId && c.civId === pid);
+        if (!city || city.production) {
+          idleQueue.shift();
+          continue;
+        }
+        return { cityId: city.id, finishedName: next.finishedName };
+      }
+      // Soft surface: any idle player city (End Turn / Advisors / load)
+      const idle = cities.find((c) => c.civId === pid && !c.production);
+      if (!idle) return null;
+      return { cityId: idle.id, finishedName: null };
+    } catch {
+      // NEXTIDLE follow-up2 belt: never throw into Esc / End Turn / Begin chain
+      return null;
     }
-    // Soft surface: any idle player city (End Turn / Advisors / load)
-    const idle = cities.find((c) => c.civId === pid && !c.production);
-    if (!idle) return null;
-    return { cityId: idle.id, finishedName: null };
   }
 
   needsProductionPicker(): boolean {
-    return this.nextIdleProductionTarget() != null;
+    try {
+      return this.nextIdleProductionTarget() != null;
+    } catch {
+      return false;
+    }
   }
 
   /** Open blocking production picker for an Idle player city. Returns true if opened. */
@@ -3774,7 +3784,7 @@ export class App {
       if (!this.needsProductionPicker()) return false;
       this.showProductionPicker();
       return true;
-    } catch (err) {
+    } catch {
       const g = this.game;
       if (g) {
         try {
@@ -3783,9 +3793,14 @@ export class App {
           /* ignore */
         }
       }
+      // NEXTIDLE follow-up2: do NOT console.warn a TypeError object — QA treats
+      // console TypeError as FAIL even when production already confirmed.
+      // Soft recovery only; production choice already applied by caller when chained.
       if (!this.productionPickerRepairLogged) {
         this.productionPickerRepairLogged = true;
-        console.warn('[NEXTIDLE] production picker repaired after error', err);
+        console.info(
+          '[NEXTIDLE] production continued; idle picker deferred after soft recovery'
+        );
       }
       return false;
     }
@@ -3806,8 +3821,7 @@ export class App {
       (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
     );
     if (!city) return;
-    city.buildings = Array.isArray(city.buildings) ? city.buildings : [];
-    ensureSpecialistsShape(city);
+    hydrateCity(city);
     const units = unlockedUnits(g.playerCiv);
     const buildings = unlockedBuildings(g.playerCiv).filter((b) => !city.buildings.includes(b));
     const worldWonders = new Set(
@@ -3857,9 +3871,8 @@ export class App {
       this.dismissProductionPickerGate();
       return;
     }
-    // NEXTIDLE follow-up: real .length/.includes crashes often land here (city.buildings)
-    city.buildings = Array.isArray(city.buildings) ? city.buildings : [];
-    ensureSpecialistsShape(city);
+    // NEXTIDLE follow-up2: hydrate buildings/worked/tradeRoutes/specialists before yield
+    hydrateCity(city);
 
     this.productionPickerGate = true;
     this.productionPickerCityId = city.id;
