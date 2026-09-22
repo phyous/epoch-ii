@@ -1504,7 +1504,9 @@ export class App {
               turns === Infinity ? ' (∞ turns)' : ` (~${turns} turns)`;
           }
         }
-        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span> <span class="hud-science-label${warn}">${tech}</span>${prog}`;
+        const fullLabel = `${tech}${prog}`;
+        sciEl.setAttribute('title', fullLabel);
+        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${tech}</span><span class="hud-science-eta">${prog}</span></span>`;
       }
     }
     // Prefer statusMessage so load / player-combat notices are not overwritten by older logEntries
