@@ -47,6 +47,9 @@ export function declareWar(a: CivState, b: CivState): string {
   if (a.id === BARBARIAN_CIV_ID || b.id === BARBARIAN_CIV_ID) {
     // always hostile
   }
+  // DIPLO-WAR-UNKNOWN-CONTRADICTION: war implies contact — mark met so
+  // Trade/Diplomacy never show Unknown / Not contacted while At war.
+  meet(a, b);
   a.alliances = a.alliances.filter((id) => id !== b.id);
   b.alliances = b.alliances.filter((id) => id !== a.id);
   a.ceasefires = a.ceasefires.filter((c) => c.id !== b.id);

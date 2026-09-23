@@ -2335,7 +2335,7 @@ export class App {
                   </div>
                   <div class="ledger-bar-row">
                     <div class="ledger-bar" title="Eaten"><div class="ledger-bar-fill food-eaten" style="width:${foodEatenPct}%"></div></div>
-                    <span class="ledger-num muted">${foodConsumed} eaten (size×2)</span>
+                    <span class="ledger-num muted" data-testid="yield-food-eaten">${foodConsumed} eaten (size=${city.size})</span>
                   </div>
                   <div class="ledger-net">
                     Net <span class="ledger-net-val ${foodPerTurn >= 0 ? 'pos' : 'neg'}" data-testid="yield-food-net">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span> /turn

@@ -7805,4 +7805,154 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  test('CITY-SIZE-YIELD-MISMATCH: Size N and food eaten size=N agree', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { id: number; civId: number; size: number }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+        };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
+      city.size = 1;
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+    });
+
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('city-modal').locator('.title-meta')).toHaveText('Size 1');
+    const eaten = page.getByTestId('yield-food-eaten');
+    // Label must show size=1 (same as header), not ambiguous size×2 misread as size=2
+    await expect(eaten).toHaveText(/eaten \(size=1\)/);
+    await expect(eaten).not.toHaveText(/size=2/);
+    await expect(eaten).not.toHaveText(/size×2/);
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { id: number; size: number }[];
+          selectedCityId: number | null;
+        };
+        __epochApp: { showCity: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+      city.size = 3;
+      w.__epochApp.showCity();
+    });
+    await expect(page.getByTestId('city-modal').locator('.title-meta')).toHaveText('Size 3');
+    await expect(page.getByTestId('yield-food-eaten')).toHaveText(/eaten \(size=3\)/);
+    await expect(page.getByTestId('yield-food-eaten')).not.toHaveText(/size=1/);
+  });
+
+  test('DIPLO-WAR-UNKNOWN-CONTRADICTION: war marks met; Advisors/Diplo not Unknown', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const prep = await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __epochGame: {
+            civs: {
+              id: number;
+              alive: boolean;
+              isBarbarian?: boolean;
+              met: number[];
+              atWar: number[];
+            }[];
+            cities: { id: number; civId: number; x: number; y: number }[];
+            config: { playerCivId: number };
+            authorizeCityCapture: (
+              city: { id: number; civId: number; x: number; y: number },
+              by: { civId: number; typeId: string }
+            ) => boolean;
+          };
+        }
+      ).__epochGame;
+      const p = g.config.playerCivId;
+      const player = g.civs[p]!;
+      const rival = g.civs.find((c) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const enemyCity = g.cities.find((c) => c.civId === rival.id);
+      if (!enemyCity) return { ok: false as const, reason: 'no rival city' };
+
+      // Force unmet (repro Unknown / Not contacted while later At war)
+      player.met = (player.met || []).filter((id) => id !== rival.id);
+      rival.met = (rival.met || []).filter((id) => id !== p);
+      player.atWar = (player.atWar || []).filter((id) => id !== rival.id);
+      rival.atWar = (rival.atWar || []).filter((id) => id !== p);
+
+      const beforeMet = player.met.includes(rival.id);
+      // Player capture-authorize path calls declareWar without prior meet
+      const authorized = g.authorizeCityCapture(enemyCity, {
+        civId: p,
+        typeId: 'warrior',
+      });
+
+      return {
+        ok: true as const,
+        beforeMet,
+        authorized,
+        afterMet: player.met.includes(rival.id),
+        afterWar: player.atWar.includes(rival.id),
+        rivalMetBack: rival.met.includes(p),
+        rivalId: rival.id,
+        rivalName: (
+          window as unknown as { __epochCIVS?: { id: number; name: string }[] }
+        ).__epochCIVS?.find?.((c) => c.id === rival.id)?.name,
+      };
+    });
+    expect(prep.ok, JSON.stringify(prep)).toBeTruthy();
+    if (!prep.ok) return;
+    expect(prep.beforeMet).toBe(false);
+    expect(prep.authorized).toBe(true);
+    expect(prep.afterWar).toBe(true);
+    expect(prep.afterMet).toBe(true);
+    expect(prep.rivalMetBack).toBe(true);
+
+    // Resolve rival display name from Diplomacy / Advisors via CIVS in DOM after open
+    const rivalName = await page.evaluate((rivalId: number) => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      // CIVS not on window — read from advisor text after show; fall back to diplo row
+      const app = (window as unknown as { __epochApp: { showAdvisors: () => void } }).__epochApp;
+      app.showAdvisors();
+      const mil = document.querySelector('[data-testid="advisor-military"]')?.textContent ?? '';
+      const trade = document.querySelector('[data-testid="advisor-trade"]')?.textContent ?? '';
+      return { mil, trade, rivalId };
+    }, prep.rivalId);
+
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const milText = await page.getByTestId('advisor-military').innerText();
+    expect(milText).toMatch(/At war with:/);
+    expect(milText).not.toMatch(/At war with: none/);
+    const tradeText = await page.getByTestId('advisor-trade').innerText();
+    // Relations must show War, never Unknown for the wartime rival
+    expect(tradeText).toMatch(/=War/);
+    expect(tradeText).not.toMatch(/=Unknown/);
+
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const app = (window as unknown as { __epochApp: { showDiplo: () => void } }).__epochApp;
+      app.showDiplo();
+    });
+    await expect(page.getByTestId('diplo-modal')).toBeVisible();
+    const diploText = await page.getByTestId('diplo-modal').innerText();
+    expect(diploText).not.toMatch(/Not contacted/);
+    await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toBeVisible();
+    await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toContainText(/War/);
+  });
+
 });
