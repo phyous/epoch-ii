@@ -892,8 +892,10 @@ export class MapRenderer {
       ctx.stroke();
     }
     // Viewport rect (camera) — thicker gold so it reads on near-black fog
-    const viewW = Math.max(10, Math.min(game.map.width, 18));
-    const viewH = Math.max(8, Math.min(game.map.height, 14));
+    // Approximate the iso viewport footprint in map tiles at the current zoom.
+    const span = 0.6 * (this.viewW / (TILE_W * game.zoom) + this.viewH / (TILE_H * game.zoom));
+    const viewW = Math.max(3, Math.min(game.map.width, span));
+    const viewH = Math.max(3, Math.min(game.map.height, span));
     const vx = (game.cameraX - viewW / 2) * tw;
     const vy = (game.cameraY - viewH / 2) * th;
     const vw = viewW * tw;

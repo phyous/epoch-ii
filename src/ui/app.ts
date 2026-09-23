@@ -3385,7 +3385,7 @@ export class App {
               <div class="city-radius-mini" title="Click tiles to assign citizens" data-testid="city-radius">
                 ${miniCells}
               </div>
-              <div class="city-work-hint muted" data-testid="city-work-hint">Click tiles to work</div>
+              <div class="city-work-hint muted" data-testid="city-work-hint">Tap / click tiles to work</div>
             </div>
           </div>
 
