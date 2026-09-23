@@ -17,10 +17,6 @@ const DIRS = [
   [-1, -1],
 ];
 
-function key(x: number, y: number): string {
-  return `${x},${y}`;
-}
-
 export function findPath(
   tiles: Tile[][],
   width: number,
@@ -34,47 +30,53 @@ export function findPath(
   moveCostFn?: (t: Tile) => number
 ): PathNode[] {
   if (sx === gx && sy === gy) return [];
-  const open: { x: number; y: number; g: number; f: number }[] = [];
-  const came = new Map<string, string>();
-  const gScore = new Map<string, number>();
-  const startK = key(sx, sy);
-  gScore.set(startK, 0);
-  open.push({ x: sx, y: sy, g: 0, f: heuristic(sx, sy, gx, gy) });
+  if (gx < 0 || gy < 0 || gx >= width || gy >= height) return [];
+  // Binary-heap A* over numeric tile indices (perf: AI calls this hundreds of times per turn).
+  const n = width * height;
+  const gScore = new Float64Array(n).fill(Infinity);
+  const came = new Int32Array(n).fill(-1);
+  const closed = new Uint8Array(n);
+  // enterable cache: 0 unknown, 1 yes, 2 no
+  const enter = new Uint8Array(n);
+  const heap = new MinHeap();
+  const start = sy * width + sx;
+  const goal = gy * width + gx;
+  gScore[start] = 0;
+  heap.push(start, heuristic(sx, sy, gx, gy));
 
-  const closed = new Set<string>();
-
-  while (open.length) {
-    open.sort((a, b) => a.f - b.f);
-    const cur = open.shift()!;
-    const ck = key(cur.x, cur.y);
-    if (cur.x === gx && cur.y === gy) {
-      return reconstruct(came, ck, sx, sy);
-    }
-    if (closed.has(ck)) continue;
-    closed.add(ck);
+  while (heap.size) {
+    const cur = heap.pop();
+    if (cur === goal) return reconstruct(came, cur, start, width);
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    const cx = cur % width;
+    const cy = (cur - cx) / width;
+    const cg = gScore[cur]!;
 
     for (const [dx, dy] of DIRS) {
-      const nx = cur.x + dx;
-      const ny = cur.y + dy;
+      const nx = cx + dx;
+      const ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const ni = ny * width + nx;
+      if (closed[ni]) continue;
       const tile = tiles[ny]![nx]!;
-      if (!canEnter(tile) && !(nx === gx && ny === gy)) continue;
-      const nk = key(nx, ny);
-      if (closed.has(nk)) continue;
+      let ok = enter[ni];
+      if (ok === 0) {
+        ok = canEnter(tile) ? 1 : 2;
+        enter[ni] = ok;
+      }
+      const isGoal = ni === goal;
+      if (ok === 2 && !isGoal) continue;
       let moveCost = moveCostFn
         ? moveCostFn(tile)
         : TERRAIN_YIELD[tile.terrain as Terrain].moveCost;
-      if (moveCost >= 99) {
-        if (canEnter(tile)) moveCost = 1;
-        else if (!(nx === gx && ny === gy)) continue;
-        else moveCost = 1;
-      }
+      if (moveCost >= 99) moveCost = 1;
       const diag = dx !== 0 && dy !== 0 ? 1.4 : 1;
-      const tg = cur.g + moveCost * diag;
-      if (tg < (gScore.get(nk) ?? Infinity)) {
-        came.set(nk, ck);
-        gScore.set(nk, tg);
-        open.push({ x: nx, y: ny, g: tg, f: tg + heuristic(nx, ny, gx, gy) });
+      const tg = cg + moveCost * diag;
+      if (tg < gScore[ni]!) {
+        came[ni] = cur;
+        gScore[ni] = tg;
+        heap.push(ni, tg + heuristic(nx, ny, gx, gy));
       }
     }
   }
@@ -85,23 +87,76 @@ function heuristic(ax: number, ay: number, bx: number, by: number): number {
   return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 }
 
-function reconstruct(
-  came: Map<string, string>,
-  ck: string,
-  sx: number,
-  sy: number
-): PathNode[] {
+function reconstruct(came: Int32Array, cur: number, start: number, width: number): PathNode[] {
   const path: PathNode[] = [];
-  let cur = ck;
-  while (cur !== key(sx, sy)) {
-    const [x, y] = cur.split(',').map(Number) as [number, number];
-    path.push({ x, y });
-    const prev = came.get(cur);
-    if (!prev) break;
-    cur = prev;
+  while (cur !== start && cur >= 0) {
+    const x = cur % width;
+    path.push({ x, y: (cur - x) / width });
+    cur = came[cur]!;
   }
   path.reverse();
   return path;
+}
+
+/** Minimal binary min-heap keyed by priority (ties broken by insertion order). */
+export class MinHeap {
+  private ids: number[] = [];
+  private pri: number[] = [];
+  private seq: number[] = [];
+  private counter = 0;
+  get size(): number {
+    return this.ids.length;
+  }
+  push(id: number, p: number): void {
+    const ids = this.ids;
+    const pri = this.pri;
+    const seq = this.seq;
+    let i = ids.length;
+    ids.push(id);
+    pri.push(p);
+    seq.push(this.counter++);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (pri[parent]! < p || (pri[parent] === p && seq[parent]! < seq[i]!)) break;
+      this.swap(i, parent);
+      i = parent;
+    }
+  }
+  pop(): number {
+    const ids = this.ids;
+    const pri = this.pri;
+    const seq = this.seq;
+    const top = ids[0]!;
+    const lastId = ids.pop()!;
+    const lastP = pri.pop()!;
+    const lastS = seq.pop()!;
+    if (ids.length) {
+      ids[0] = lastId;
+      pri[0] = lastP;
+      seq[0] = lastS;
+      let i = 0;
+      const n = ids.length;
+      for (;;) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < n && (pri[l]! < pri[m]! || (pri[l] === pri[m] && seq[l]! < seq[m]!))) m = l;
+        if (r < n && (pri[r]! < pri[m]! || (pri[r] === pri[m] && seq[r]! < seq[m]!))) m = r;
+        if (m === i) break;
+        this.swap(i, m);
+        i = m;
+      }
+    }
+    return top;
+  }
+  private swap(a: number, b: number): void {
+    const ids = this.ids;
+    const pri = this.pri;
+    const seq = this.seq;
+    [ids[a], ids[b]] = [ids[b]!, ids[a]!];
+    [pri[a], pri[b]] = [pri[b]!, pri[a]!];
+    [seq[a], seq[b]] = [seq[b]!, seq[a]!];
+  }
 }
 
 export function neighbors(x: number, y: number, w: number, h: number): PathNode[] {
