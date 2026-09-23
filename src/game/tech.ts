@@ -103,7 +103,7 @@ export function availableTechs(civ: CivState): TechDef[] {
  * era a tech sits in no longer matters — the count of known techs does.
  * `mult` carries the difficulty lever (human seat) — see Game.researchCost.
  */
-export const RESEARCH_COST = { base: 8, perTech: 3.6, curve: 70 };
+export const RESEARCH_COST = { base: 10, perTech: 5, curve: 45 };
 
 export function researchCostFor(civ: CivState, _techId?: string, mult = 1): number {
   const n = civTechs(civ).length;
