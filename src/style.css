@@ -476,6 +476,19 @@ html, body {
   cursor: not-allowed;
   transform: none;
 }
+
+/* CITY-FOUND-ADJACENT: make blocked Found unmistakable vs Fortify/Skip */
+button[data-testid="btn-found"].btn-found-blocked,
+button[data-testid="btn-found"]:disabled {
+  opacity: 0.55;
+  filter: grayscale(0.85);
+  background-image: none !important;
+  background-color: #3a342c !important;
+  color: #9a9080 !important;
+  border-color: #2a241c !important;
+  box-shadow: none !important;
+  cursor: not-allowed;
+}
 .menu-btn.secondary {
   border-color: var(--chrome-oak-hi);
   color: var(--chrome-parchment);

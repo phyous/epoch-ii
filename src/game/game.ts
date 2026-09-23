@@ -1267,8 +1267,16 @@ export class Game {
 
   /** True if (x,y) is within Chebyshev distance < 2 of any city (ortho/diagonal adjacent or same tile). */
   tooCloseToCity(x: number, y: number): boolean {
-    for (const c of this.cities) {
-      if (Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) < 2) return true;
+    const cities = Array.isArray(this.cities) ? this.cities : [];
+    const tx = Number(x);
+    const ty = Number(y);
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) return true;
+    for (const c of cities) {
+      const cx = Number(c?.x);
+      const cy = Number(c?.y);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+      // Chebyshev: max(|dx|,|dy|) — MUST include diagonals (not Manhattan).
+      if (Math.max(Math.abs(cx - tx), Math.abs(cy - ty)) < 2) return true;
     }
     return false;
   }
@@ -1277,9 +1285,12 @@ export class Game {
   canFoundCity(unit: Unit): boolean {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
     if (!ut?.settler) return false;
-    if (this.cityAt(unit.x, unit.y)) return false;
-    if (this.tooCloseToCity(unit.x, unit.y)) return false;
-    const tile = this.map.tiles[unit.y]?.[unit.x];
+    const ux = Number(unit.x);
+    const uy = Number(unit.y);
+    if (!Number.isFinite(ux) || !Number.isFinite(uy)) return false;
+    if (this.cityAt(ux, uy)) return false;
+    if (this.tooCloseToCity(ux, uy)) return false;
+    const tile = this.map.tiles[uy]?.[ux];
     if (!tile || !isLand(tile)) return false;
     return true;
   }
@@ -1918,6 +1929,7 @@ export class Game {
    * CITY-PROD-IDLE-NO-PROMPT: enqueue player cities for the production picker UI.
    */
   completeProduction(city: City, _opts?: { queueNext?: boolean }): void {
+    hydrateCity(city);
     const id = city.production!;
     const finishedName =
       UNIT_TYPES.find((x) => x.id === id)?.name ??
@@ -2032,8 +2044,10 @@ export class Game {
   }
 
   setProduction(cityId: number, prod: string): void {
-    const city = this.cities.find((c) => c.id === cityId);
+    const cities = Array.isArray(this.cities) ? this.cities : [];
+    const city = cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) return;
+    hydrateCity(city);
     // TECH-GATE: owning civ techs only — never unlock from rivals / world discovery.
     const owner = this.civs[city.civId];
     if (!owner || !canProduce(owner, prod)) {

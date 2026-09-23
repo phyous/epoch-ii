@@ -59,11 +59,18 @@ export function techDepth(techId: string): number {
   return d;
 }
 
+function civTechs(civ: CivState): string[] {
+  if (!Array.isArray(civ.techs)) civ.techs = [];
+  return civ.techs;
+}
+
 export function canResearch(civ: CivState, techId: string): boolean {
-  if (civ.techs.includes(techId)) return false;
+  const techs = civTechs(civ);
+  if (techs.includes(techId)) return false;
   const tech = getTech(techId);
   if (!tech) return false;
-  return tech.requires.every((r) => civ.techs.includes(r));
+  const reqs = Array.isArray(tech.requires) ? tech.requires : [];
+  return reqs.every((r) => techs.includes(r));
 }
 
 export function availableTechs(civ: CivState): TechDef[] {
@@ -77,7 +84,7 @@ export function techCost(tech: TechDef): number {
 }
 
 export function techNodeState(civ: CivState, techId: string): TechNodeState {
-  if (civ.techs.includes(techId)) return 'discovered';
+  if (civTechs(civ).includes(techId)) return 'discovered';
   if (civ.researching === techId) return 'researching';
   if (canResearch(civ, techId)) return 'available';
   return 'locked';
@@ -274,6 +281,7 @@ export function resetTechLayoutCache(): void {
  * Default autoPick:false — humans must choose via the Science picker.
  */
 export function ensureResearching(civ: CivState, opts?: { autoPick?: boolean }): void {
+  civTechs(civ);
   if (civ.researching && civ.techs.includes(civ.researching)) {
     civ.researching = null;
     civ.researchProgress = 0;
@@ -297,7 +305,7 @@ export function advanceResearch(civ: CivState, beakers: number): string | null {
   if (!tech) return null;
   civ.researchProgress += beakers;
   if (civ.researchProgress >= tech.cost) {
-    civ.techs.push(tech.id);
+    civTechs(civ).push(tech.id);
     civ.researchProgress = 0;
     const done = tech.id;
     civ.researching = null;
@@ -307,7 +315,7 @@ export function advanceResearch(civ: CivState, beakers: number): string | null {
 }
 
 export function hasTech(civ: CivState, id: string): boolean {
-  return civ.techs.includes(id);
+  return civTechs(civ).includes(id);
 }
 
 export function unlockedUnits(civ: CivState): string[] {
