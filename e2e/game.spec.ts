@@ -8249,5 +8249,136 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('barb-enclaves')).toHaveCount(0);
   });
 
+  test('PLAY64-SEDENTARY: last-city disorder does not barb-wipe unmet rival (no phantom conquest)', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const rivalCity = g.cities.find((c: any) => c.civId === rival.id);
+      if (!rivalCity) return { ok: false as const, reason: 'no rival city' };
+
+      // Ensure this is the rival's sole foothold (no settlers, one city)
+      g.units = g.units.filter(
+        (u: any) => !(u.civId === rival.id && u.typeId === 'settler')
+      );
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === rivalCity.x && u.y === rivalCity.y) {
+          u.x = Math.max(0, rivalCity.x - 2);
+          u.y = Math.max(0, rivalCity.y - 2);
+        }
+      }
+      // Player has never met this rival
+      g.civs[pid].met = (g.civs[pid].met ?? []).filter((id: number) => id !== rival.id);
+      rival.met = (rival.met ?? []).filter((id: number) => id !== pid);
+      rivalCity.size = 3;
+      rivalCity.disorderTurns = 6;
+      rival.atWar = rival.atWar.filter((id: number) => id === BARBARIAN_CIV_ID);
+      g.victory = null;
+      g.processCity(rivalCity);
+      g.checkAlive();
+      g.evaluateVictory();
+
+      const barbCities = g.cities.filter((c: any) => c.civId === BARBARIAN_CIV_ID).length;
+      const cityOwner = g.cities.find((c: any) => c.id === rivalCity.id)?.civId;
+      return {
+        ok: true as const,
+        barbCities,
+        cityOwner,
+        rivalAlive: !!g.civs.find((c: any) => c.id === rival.id)?.alive,
+        victoryType: g.victory?.type ?? null,
+        winner: g.victory?.winnerCivId ?? null,
+        playerId: pid,
+        metRival: (g.civs[pid].met ?? []).includes(rival.id),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.barbCities).toBe(0);
+      expect(result.cityOwner).not.toBe(19);
+      expect(result.rivalAlive).toBe(true);
+      expect(result.victoryType).toBeNull();
+      expect(result.metRival).toBe(false);
+    }
+  });
+
+  test('PLAY64-SEDENTARY: non-last city may still flip to barb enclave', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const rivalCity = g.cities.find((c: any) => c.civId === rival.id);
+      if (!rivalCity) return { ok: false as const, reason: 'no rival city' };
+
+      // Second city so flip is non-eliminating
+      g.cities.push({
+        id: 9201,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, rivalCity.x + 3),
+        y: rivalCity.y,
+        name: 'Holdout',
+        size: 2,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 2,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === rivalCity.x && u.y === rivalCity.y) {
+          u.x = Math.max(0, rivalCity.x - 2);
+          u.y = Math.max(0, rivalCity.y - 2);
+        }
+      }
+      rivalCity.size = 3;
+      rivalCity.disorderTurns = 6;
+      rival.atWar = rival.atWar.filter((id: number) => id === BARBARIAN_CIV_ID);
+      g.victory = null;
+      g.processCity(rivalCity);
+      g.checkAlive();
+      g.evaluateVictory();
+
+      const flipped = g.cities.find((c: any) => c.id === rivalCity.id);
+      return {
+        ok: true as const,
+        flippedToBarb: flipped?.civId === BARBARIAN_CIV_ID,
+        rivalAlive: !!g.civs.find((c: any) => c.id === rival.id)?.alive,
+        rivalCities: g.cities.filter((c: any) => c.civId === rival.id).length,
+        victoryType: g.victory?.type ?? null,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flippedToBarb).toBe(true);
+      expect(result.rivalAlive).toBe(true);
+      expect(result.rivalCities).toBeGreaterThanOrEqual(1);
+      expect(result.victoryType).toBeNull();
+    }
+  });
+
 
 });

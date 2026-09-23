@@ -1858,11 +1858,21 @@ export class Game {
           (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
         );
         // BARBARIANS-OFF-ENCLAVE: never birth barb cities when Barbs: Off.
-        // Ungarrisoned disorder stays in disorder instead of forging a fake enclave
-        // that can wipe the only rival and trigger false conquest.
+        // PLAY64-PHANTOM-CONQUEST: even with Barbs on (e.g. Sedentary), do not
+        // convert a civ's last city/settler foothold into a barb enclave — that
+        // passively eliminates unmet rivals and triggers false conquest.
+        // Non-last cities may still flip to barbs; wartime enemy flips still OK.
         let target: number | null = enemies.length > 0 ? this.rng.pick(enemies) : null;
         if (target == null && (this.config.barbarians ?? 'restless') !== 'off') {
-          target = BARBARIAN_CIV_ID;
+          const hasOtherCity = this.cities.some(
+            (c) => c.civId === city.civId && c.id !== city.id
+          );
+          const hasSettler = this.units.some(
+            (u) => u.civId === city.civId && u.typeId === 'settler'
+          );
+          if (hasOtherCity || hasSettler) {
+            target = BARBARIAN_CIV_ID;
+          }
         }
         if (target == null) return;
         this.revoltCity(city, target);
@@ -1894,6 +1904,17 @@ export class Game {
   revoltCity(city: City, newCivId: number): void {
     const oldCiv = city.civId;
     if (newCivId === oldCiv) return;
+    // Safety net: never let a barb revolt wipe a playable civ's last foothold
+    // (false conquest without player contact). Callers should already skip this.
+    if (newCivId === BARBARIAN_CIV_ID && oldCiv !== BARBARIAN_CIV_ID) {
+      const hasOtherCity = this.cities.some(
+        (c) => c.civId === oldCiv && c.id !== city.id
+      );
+      const hasSettler = this.units.some(
+        (u) => u.civId === oldCiv && u.typeId === 'settler'
+      );
+      if (!hasOtherCity && !hasSettler) return;
+    }
     this.applyCaptureBuildingRules(city);
     city.civId = newCivId;
     city.production = 'warrior';
