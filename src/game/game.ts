@@ -2399,6 +2399,27 @@ export class Game {
     return { steps, ctx, luxuries: y.luxuries, warUnrest };
   }
 
+  /**
+   * Short human cause of a city's unhappiness, from the same inputs as the mood
+   * pipeline: e.g. "war weariness 1, 2 unhappy from units abroad, empire size −1".
+   */
+  disorderReason(city: City): string {
+    const civ = this.civs[city.civId];
+    if (!civ) return '';
+    const ctx = this.cityMoodContext(city);
+    const warCount = this.hasWonder(civ.id, 'liberty')
+      ? 0
+      : civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
+    const bits: string[] = [];
+    const war = commonwealthWarUnrest(civ, warCount);
+    if (war > 0) bits.push(`war weariness ${war}`);
+    if (ctx.militaryUnhappy > 0) bits.push(`${ctx.militaryUnhappy} unhappy from units abroad`);
+    if (ctx.empirePenalty > 0) bits.push(`empire size −${ctx.empirePenalty} content`);
+    const workers = Math.max(0, city.size - (city.specialists.entertainer + city.specialists.taxman + city.specialists.scientist));
+    if (workers > ctx.contentBase - ctx.empirePenalty) bits.push(`only ${Math.max(0, ctx.contentBase - ctx.empirePenalty)} content by default`);
+    return bits.join(', ');
+  }
+
   /** Disband one unit for lack of support, with a log line for the owner. */
   private disbandForSupport(u: Unit, city: City, why: 'shields' | 'food'): void {
     const name = this.getUnitType(u.typeId).name;
@@ -2661,7 +2682,8 @@ export class Game {
     if (disorder) {
       city.disorderTurns = (city.disorderTurns ?? 0) + 1;
       if (city.disorderTurns === 1) {
-        this.log(`${city.name} is in civil disorder!`, 'city', city);
+        const why = this.disorderReason(city);
+        this.log(`${city.name} is in civil disorder!${why ? ` (${why})` : ''}`, 'city', city);
       }
     } else {
       if ((city.disorderTurns ?? 0) > 0) {

@@ -1,0 +1,663 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/**
+ * UI wiring for the engine tracks: unit orders (upgrade, pillage, paradrop),
+ * space race panel, city build queue, autosave + Continue, combat odds preview,
+ * national borders, city work radius, advisors tabs, sentry wake, research goals.
+ */
+
+type W = Window & { __epochGame: any; __epochApp: any };
+
+async function tiny(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+    localStorage.setItem('epoch-ii-coach-dismissed', '1');
+  });
+  await page.goto('/?scenario=tiny');
+  await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+}
+
+async function noHorizontalOverflow(page: Page, label: string) {
+  const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth }));
+  expect(m.sw, `horizontal overflow at ${label}`).toBeLessThanOrEqual(m.iw);
+}
+
+/** Client coords of a map tile centre. */
+async function tileClient(page: Page, x: number, y: number) {
+  return page.evaluate(
+    ([tx, ty]) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const r = w.__epochApp.renderer;
+      const s = r.tileToScreen(tx, ty, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+      const rect = r.canvas.getBoundingClientRect();
+      return { x: rect.left + s.x, y: rect.top + s.y };
+    },
+    [x, y]
+  );
+}
+
+/** Tank next to a lone enemy warrior on open ground (no city); camera centred between them. */
+async function duelSetup(page: Page) {
+  return page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const app = w.__epochApp;
+    const p = g.config.playerCivId;
+    const e = g.cities.find((c: any) => c.civId !== p).civId;
+    const ax = 8;
+    const ay = 9;
+    g.units = g.units.filter((u: any) => !(Math.abs(u.x - ax) <= 2 && Math.abs(u.y - ay) <= 2));
+    const tank = g.spawnUnit(p, 'tank', ax, ay);
+    const foe = g.spawnUnit(e, 'warrior', ax + 1, ay);
+    tank.movesLeft = 3;
+    g.refreshVision();
+    g.selectedUnitId = tank.id;
+    g.cameraX = ax + 0.5;
+    g.cameraY = ay;
+    app.updateHUD();
+    app.renderer.render(g);
+    return { tankId: tank.id, foeId: foe.id, fx: foe.x, fy: foe.y };
+  });
+}
+
+test.describe('UI wiring (desktop)', () => {
+  test('upgrade: button shows target + cost, confirms, then upgrades for gold', async ({ page }) => {
+    await tiny(page);
+    const info = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      const u = g.spawnUnit(p, 'warrior', city.x, city.y);
+      g.playerCiv.gold = 500;
+      g.selectedUnitId = u.id;
+      w.__epochApp.updateHUD();
+      const up = g.upgradeInfo(u);
+      return { id: u.id, to: up.toName, cost: up.cost, ok: up.ok };
+    });
+    expect(info.ok).toBe(true);
+    const btn = page.getByTestId('btn-upgrade');
+    await expect(btn).toBeVisible();
+    await expect(btn).toContainText(info.to);
+    await expect(btn).toContainText(`${info.cost}g`);
+    await btn.click();
+    // First press arms the confirm with the cost; nothing spent yet.
+    await expect(page.getByTestId('btn-upgrade')).toContainText(/Confirm/);
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold)).toBe(500);
+    await page.getByTestId('btn-upgrade').click();
+    const after = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.units.find((x: any) => x.id === id);
+      return { type: u.typeId, gold: g.playerCiv.gold };
+    }, info.id);
+    expect(after.type).not.toBe('warrior');
+    expect(after.gold).toBe(500 - info.cost);
+    await expect(page.getByTestId('ui-toast')).toContainText(/Upgraded/);
+  });
+
+  test('upgrade: Shift+U hotkey when U is taken by Wake', async ({ page }) => {
+    await tiny(page);
+    const id = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      const u = g.spawnUnit(p, 'warrior', city.x, city.y);
+      g.playerCiv.gold = 500;
+      g.fortifyUnit(u);
+      g.selectedUnitId = u.id;
+      w.__epochApp.updateHUD();
+      return u.id;
+    });
+    await expect(page.getByTestId('btn-upgrade')).toContainText(/Shift\+U/);
+    await page.getByTestId('play-screen').focus();
+    await page.keyboard.press('Shift+U');
+    await page.keyboard.press('Shift+U');
+    const type = await page.evaluate((uid) => (window as unknown as W).__epochGame.units.find((x: any) => x.id === uid).typeId, id);
+    expect(type).not.toBe('warrior');
+  });
+
+  test('pillage: destroys the road and ends the turn; disabled button explains why', async ({ page }) => {
+    await tiny(page);
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const x = 7;
+      const y = 8;
+      g.units = g.units.filter((u: any) => !(u.x === x && u.y === y));
+      const t = g.map.tiles[y][x];
+      t.road = true;
+      t.improvement = null;
+      const u = g.spawnUnit(p, 'rifleman', x, y);
+      g.selectedUnitId = u.id;
+      w.__epochApp.updateHUD();
+      return { id: u.id, x, y, info: g.pillageInfo(u) };
+    });
+    expect(setup.info.ok).toBe(true);
+    const btn = page.getByTestId('btn-pillage');
+    await expect(btn).toBeVisible();
+    await expect(btn).toContainText(/Road/);
+    await btn.click();
+    const after = await page.evaluate(({ id, x, y }) => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.units.find((q: any) => q.id === id);
+      return { road: g.map.tiles[y][x].road, moves: u.movesLeft, log: g.logEntries.at(-1) };
+    }, setup);
+    expect(after.road).toBe(false);
+    expect(after.moves).toBe(0);
+    expect(after.log.text).toMatch(/pillaged the road/);
+    expect(after.log.x).toBe(setup.x);
+    // Nothing left: button stays but is disabled with a reason
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      const u = w.__epochGame.units.find((q: any) => q.id === id);
+      u.movesLeft = 1;
+      w.__epochApp.updateHUD();
+    }, setup.id);
+    const dis = page.getByTestId('btn-pillage');
+    await expect(dis).toHaveAttribute('aria-disabled', 'true');
+    // aria-disabled (not disabled): a tap still explains why
+    await dis.click({ force: true });
+    await expect(page.getByTestId('ui-toast')).toContainText(/Nothing to pillage/);
+  });
+
+  test('moves show in thirds after a road step', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      g.units = g.units.filter((u: any) => !(u.y === 10 && (u.x === 8 || u.x === 9)));
+      g.map.tiles[10][8].road = true;
+      g.map.tiles[10][9].road = true;
+      const u = g.spawnUnit(p, 'rifleman', 8, 10);
+      g.moveUnit(u, 9, 10);
+      g.selectedUnitId = u.id;
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('unit-moves')).toHaveText('⅔');
+    await expect(page.getByTestId('action-moves')).toHaveText('⅔');
+  });
+
+  test('combat odds: hover shows the engine win chance; click attacks and floats a result', async ({ page }) => {
+    await tiny(page);
+    const d = await duelSetup(page);
+    const expected = await page.evaluate(({ tankId, fx, fy }) => {
+      const g = (window as unknown as W).__epochGame;
+      const t = g.units.find((u: any) => u.id === tankId);
+      return Math.round(g.attackOdds(t, fx, fy).chance * 100);
+    }, d);
+    const pt = await tileClient(page, d.fx, d.fy);
+    await page.mouse.move(pt.x, pt.y + 6);
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as W).__epochApp.renderer.oddsPreview?.pct ?? null))
+      .toBe(expected);
+    const hpBefore = await page.evaluate((id) => (window as unknown as W).__epochGame.units.find((u: any) => u.id === id).hp, d.tankId);
+    await page.mouse.click(pt.x, pt.y + 6);
+    const after = await page.evaluate(({ foeId }) => {
+      const w = window as unknown as W;
+      return {
+        seq: w.__epochGame.combatFeedbackSeq,
+        foeAlive: w.__epochGame.units.some((u: any) => u.id === foeId),
+        floaters: w.__epochApp.renderer.floaters.length,
+      };
+    }, d);
+    expect(after.seq).toBeGreaterThan(0);
+    expect(after.floaters).toBeGreaterThan(0);
+    expect(hpBefore).toBeGreaterThan(0);
+  });
+
+  test('borders: rendered edges for both civs (renderer flag + pixel sample)', async ({ page }) => {
+    await tiny(page);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const rd = app.renderer;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      g.selectedUnitId = null;
+      g.cameraX = city.x;
+      g.cameraY = city.y;
+      // Player-owned tile whose east neighbour is unowned: sample the shared edge.
+      const owner = rd.tileOwners(g);
+      let edge: { x: number; y: number } | null = null;
+      for (let dx = 2; dx >= -2 && !edge; dx--) {
+        for (let dy = -2; dy <= 2; dy++) {
+          const x = city.x + dx;
+          const y = city.y + dy;
+          if (owner[y * g.map.width + x] === p && owner[y * g.map.width + x + 1] !== p && !g.unitsAt(x, y).length && !g.unitsAt(x + 1, y).length) {
+            edge = { x, y };
+            break;
+          }
+        }
+      }
+      const sample = () => {
+        rd.render(g);
+        const cx = rd.viewW / 2;
+        const cy = rd.viewH / 2 + 20;
+        const s = rd.tileToScreen(edge!.x, edge!.y, g.cameraX, g.cameraY, g.zoom, cx, cy);
+        // Midpoint of the right→bottom edge, pulled 12% toward the tile centre (where the line runs).
+        const tw = 64 * g.zoom;
+        const th = 32 * g.zoom;
+        const mx = s.x + tw / 4;
+        const my = s.y + th / 4;
+        const px = mx + (s.x - mx) * 0.12;
+        const py = my + (s.y - my) * 0.12;
+        const d = rd.ctx.getImageData(Math.round(px * rd.dpr), Math.round(py * rd.dpr), 1, 1).data;
+        return [d[0], d[1], d[2]];
+      };
+      rd.showBorders = true;
+      const on = sample();
+      const stats = { ...rd.lastBorderStats };
+      rd.showBorders = false;
+      const off = sample();
+      rd.showBorders = true;
+      rd.render(g);
+      return { stats, on, off, p, found: !!edge };
+    });
+    expect(r.found).toBe(true);
+    expect(r.stats.segments).toBeGreaterThan(8);
+    expect(r.stats.civs).toContain(r.p);
+    expect(r.stats.civs.length).toBeGreaterThanOrEqual(2);
+    // The border changes the pixels on the shared edge.
+    const diff = Math.abs(r.on[0] - r.off[0]) + Math.abs(r.on[1] - r.off[1]) + Math.abs(r.on[2] - r.off[2]);
+    expect(diff).toBeGreaterThan(30);
+  });
+
+  test('city plate shows production turns; stack badge readable at far zoom', async ({ page }) => {
+    await tiny(page);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const rd = w.__epochApp.renderer;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      g.cameraX = city.x;
+      g.cameraY = city.y;
+      g.spawnUnit(p, 'warrior', city.x, city.y);
+      g.spawnUnit(p, 'warrior', city.x, city.y);
+      g.zoom = 0.5;
+      rd.render(g);
+      const status = rd.lastCityStatus.find((s: any) => s.cityId === city.id);
+      const badge = rd.lastStackBadges[0];
+      return { status, badge };
+    });
+    expect(r.status.prod).toBeTruthy();
+    expect(r.status.prodTurns).toBeGreaterThan(0);
+    expect(r.badge.label).toMatch(/^×\d+$/);
+  });
+
+  test('space race: panel from the header, launch with confirm, HUD countdown', async ({ page }) => {
+    await tiny(page);
+    await page.getByTestId('btn-space').click();
+    await expect(page.getByTestId('space-modal')).toBeVisible();
+    await expect(page.getByTestId('btn-launch')).toBeDisabled();
+    await expect(page.getByTestId('ss-status')).toContainText(/Epoch Spire/);
+    await page.getByTestId('btn-modal-close').click();
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const cap = g.cities.find((c: any) => c.civId === p && c.buildings.includes('palace'));
+      cap.buildings.push('apollo');
+      g.playerCiv.space = { structure: 8, component: 2, module: 2, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 };
+      w.__epochApp.updateHUD();
+    });
+    await page.getByTestId('btn-space').click();
+    await expect(page.getByTestId('ss-success')).toHaveText(/\d+%/);
+    await expect(page.getByTestId('ss-part-module')).toContainText('2/6');
+    const launch = page.getByTestId('btn-launch');
+    await expect(launch).toBeEnabled();
+    await launch.click();
+    await expect(page.getByTestId('btn-launch')).toContainText(/Confirm/);
+    await page.getByTestId('btn-launch').click();
+    await expect(page.getByTestId('ss-eta')).toBeVisible();
+    await page.getByTestId('btn-modal-close').click();
+    const chip = page.getByTestId('hud-space');
+    await expect(chip).toBeVisible();
+    await expect(chip).toContainText(/\d+t/);
+    const launched = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.space.launchedTurn);
+    expect(launched).not.toBeNull();
+  });
+
+  test('city: build queue via + buttons; completion starts the next item (no picker)', async ({ page }) => {
+    await tiny(page);
+    const cityId = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.civId === g.config.playerCivId);
+      city.production = 'warrior';
+      city.queue = [];
+      w.__epochApp.openCityById(city.id);
+      return city.id;
+    });
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    await page.getByTestId('enqueue-rifleman').click();
+    await page.getByTestId('prod-tabs').getByRole('button', { name: 'Buildings' }).click();
+    const bld = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid^="enqueue-"]') as HTMLElement;
+      return el.dataset.enqueue;
+    });
+    await page.getByTestId(`enqueue-${bld}`).click();
+    await expect(page.getByTestId('queue-item')).toHaveCount(2);
+    const r = await page.evaluate((id) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.id === id);
+      const q = [...city.queue];
+      city.shields = g.prodCost('warrior');
+      city.shields -= g.prodCost('warrior');
+      g.completeProduction(city);
+      return { q, prod: city.production, rest: city.queue, idle: g.playerProductionIdleQueue.length };
+    }, cityId);
+    expect(r.q).toEqual(['rifleman', bld]);
+    expect(r.prod).toBe('rifleman');
+    expect(r.rest).toEqual([bld]);
+    expect(r.idle).toBe(0);
+    // Remove from queue in the UI
+    await page.evaluate(() => (window as unknown as W).__epochApp.showCity());
+    await expect(page.getByTestId('queue-item')).toHaveCount(1);
+    await page.locator('[data-queue-del="0"]').click();
+    await expect(page.getByTestId('queue-item')).toHaveCount(0);
+  });
+
+  test('city: iso work radius, mood breakdown, per-unit upkeep', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      for (let i = 0; i < 5; i++) g.spawnUnit(p, 'rifleman', city.x, city.y);
+      city.size = 9;
+      w.__epochApp.openCityById(city.id);
+    });
+    await expect(page.getByTestId('city-radius-canvas')).toBeVisible();
+    // 21 tile targets (20 workable + centre), each a diamond at least 42px tall on desktop
+    await expect(page.locator('.city-radius-iso .mini-cell')).toHaveCount(21);
+    const h = await page.locator('.city-radius-iso .mini-cell').first().boundingBox();
+    expect(h!.height).toBeGreaterThanOrEqual(40);
+    // The canvas really painted terrain (non-transparent pixels)
+    const painted = await page.evaluate(() => {
+      const c = document.querySelector('[data-testid="city-radius-canvas"]') as HTMLCanvasElement;
+      const d = c.getContext('2d')!.getImageData(c.width / 2, c.height / 2, 1, 1).data;
+      return d[3];
+    });
+    expect(painted).toBeGreaterThan(0);
+    await expect(page.getByTestId('mood-step-base')).toContainText(/Base/);
+    await expect(page.getByTestId('support-unit').first()).toBeVisible();
+    await expect(page.getByTestId('city-upkeep')).toBeVisible();
+    // Tapping a tile updates the detail line
+    const idle = page.locator('.city-radius-iso .mini-cell.idle').first();
+    await idle.hover();
+    await expect(page.getByTestId('city-tile-detail')).toContainText(/Grassland|Plains|Ocean|Hills|Forest/);
+  });
+
+  test('autosave every turn, Save/Load slots, title Continue loads the latest', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => localStorage.clear());
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      for (const u of g.units.filter((x: any) => x.civId === g.config.playerCivId)) u.movesLeft = 0;
+      w.__epochApp.doEndTurn();
+    });
+    const saved = await page.evaluate(() => {
+      const idx = JSON.parse(localStorage.getItem('epoch-ii-save-index') || '{}');
+      const auto = Object.values(idx).find((m: any) => m.kind === 'auto') as any;
+      return { auto, raw: auto ? localStorage.getItem(auto.key)?.slice(0, 4) : null };
+    });
+    expect(saved.auto.turn).toBe(201);
+    expect(saved.raw).toBe('LZ1:');
+    // Manual slot from the Save/Load screen
+    await page.getByTestId('btn-saves').click();
+    await expect(page.getByTestId('saves-modal')).toBeVisible();
+    await page.getByTestId('save-to-epoch-ii-slot-1').click();
+    await expect(page.getByTestId('save-row-epoch-ii-slot-1')).toContainText(/Turn 201/);
+    await expect(page.getByTestId('save-row-epoch-ii-auto-0')).toContainText(/Turn 201/);
+    await page.getByTestId('btn-modal-close').click();
+    // Reload → title Continue picks the newest save
+    await page.goto('/');
+    const cont = page.getByTestId('btn-continue');
+    await expect(cont).toBeEnabled();
+    await expect(cont).toContainText(/T201/);
+    await cont.click();
+    await expect(page.getByTestId('play-screen')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.turn)).toBe(201);
+  });
+
+  test('autosave: full storage is handled with a notice (no crash)', async ({ page }) => {
+    await tiny(page);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const orig = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k: string, v: string) {
+        if (k.startsWith('epoch-ii-auto') || k.startsWith('epoch-ii-slot')) {
+          throw new DOMException('full', 'QuotaExceededError');
+        }
+        return orig.call(this, k, v);
+      };
+      w.__epochApp.runAutosave();
+    });
+    await expect(page.getByTestId('ui-toast')).toContainText(/Autosave skipped/);
+    expect(errors).toEqual([]);
+  });
+
+  test('advisors: sortable city list, military summary, filtered log with jump', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      g.spawnCity(p, 5, 10, 2);
+      g.log('Test combat line at the front.', 'combat', { x: 10, y: 9 });
+      w.__epochApp.updateHUD();
+    });
+    await page.getByTestId('btn-advisors').click();
+    await page.getByTestId('advisor-tab-cities').click();
+    await expect(page.getByTestId('city-list-row')).toHaveCount(2);
+    await page.getByTestId('city-sort-name').click();
+    const first = await page.getByTestId('city-list-row').first().locator('.c-name strong').textContent();
+    const names = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      return g.cities.filter((c: any) => c.civId === g.config.playerCivId).map((c: any) => c.name).sort();
+    });
+    expect(first).toBe(names[0]);
+    await page.getByTestId('advisor-tab-military').click();
+    await expect(page.getByTestId('military-view')).toContainText(/Tank/);
+    await expect(page.getByTestId('mil-row-tank')).toBeVisible();
+    await page.getByTestId('advisor-tab-log').click();
+    await page.getByTestId('log-filter-combat').click();
+    const rows = page.getByTestId('log-row');
+    await expect(rows.first()).toContainText(/Test combat line/);
+    await rows.first().click();
+    await expect(page.getByTestId('advisors-modal')).toBeHidden();
+    const cam = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      return { x: g.cameraX, y: g.cameraY };
+    });
+    expect(cam).toEqual({ x: 10, y: 9 });
+  });
+
+  test('turn report jumps to the pinned event tile', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      w.__epochApp.showTurnReport([{ turn: g.turn, text: 'Your warriors were attacked by barbarians.', kind: 'combat', x: 4, y: 12 }], g.turn);
+    });
+    const item = page.locator('[data-report-idx="0"]');
+    await expect(item).toBeVisible();
+    await item.click();
+    const cam = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      return { x: g.cameraX, y: g.cameraY };
+    });
+    expect(cam).toEqual({ x: 4, y: 12 });
+  });
+
+  test('paradrop: target mode highlights valid tiles; tap drops', async ({ page }) => {
+    await tiny(page);
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      g.playerCiv.techs.push('combined_arms');
+      const city = g.cities.find((c: any) => c.civId === p);
+      const u = g.spawnUnit(p, 'paratroopers', city.x, city.y);
+      g.selectedUnitId = u.id;
+      g.cameraX = city.x;
+      g.cameraY = city.y;
+      w.__epochApp.updateHUD();
+      return { id: u.id, cx: city.x, cy: city.y };
+    });
+    await page.getByTestId('btn-paradrop').click();
+    const targets = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.paradropTargets?.length ?? 0);
+    expect(targets).toBeGreaterThan(5);
+    const dest = await page.evaluate(({ cx, cy }) => {
+      const t = (window as unknown as W).__epochApp.renderer.paradropTargets.find((q: any) => Math.abs(q.x - cx) + Math.abs(q.y - cy) === 2);
+      return t;
+    }, setup);
+    const pt = await tileClient(page, dest.x, dest.y);
+    await page.mouse.click(pt.x, pt.y + 4);
+    const u = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const q = g.units.find((x: any) => x.id === id);
+      return { x: q.x, y: q.y, mode: (window as unknown as W).__epochApp.targetMode };
+    }, setup.id);
+    expect({ x: u.x, y: u.y }).toEqual({ x: dest.x, y: dest.y });
+    expect(u.mode).toBeNull();
+  });
+
+  test('sentry wakes when an enemy comes within 2 tiles (logged)', async ({ page }) => {
+    await tiny(page);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      g.units = g.units.filter((u: any) => !(u.x >= 6 && u.x <= 10 && u.y >= 11 && u.y <= 14));
+      const s = g.spawnUnit(p, 'rifleman', 7, 12);
+      s.orders = 'sentry';
+      const far = g.spawnUnit(p, 'rifleman', 7, 14);
+      far.orders = 'sentry';
+      g.refreshVision();
+      const woken0 = g.wakeSentriesNearEnemies(p).length;
+      const e = g.cities.find((c: any) => c.civId !== p).civId;
+      g.spawnUnit(e, 'warrior', 9, 12);
+      g.refreshVision();
+      const woken = g.wakeSentriesNearEnemies(p).map((u: any) => u.id);
+      return { woken0, woken, s: s.id, far: far.id, orders: s.orders, log: g.logEntries.at(-1) };
+    });
+    expect(r.woken0).toBe(0);
+    expect(r.woken).toContain(r.s);
+    expect(r.orders).toBe('none');
+    expect(r.log.text).toMatch(/wakes/);
+    expect(r.log.x).toBe(7);
+  });
+
+  test('tech tree: set a multi-step goal; discovery continues along the path', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('epoch-ii-coach-dismissed', '1'));
+    await page.goto('/');
+    await page.getByTestId('btn-new').click();
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.__epochApp.hideOverlay();
+      w.__epochApp.techSelectedId = 'currency';
+      w.__epochApp.showTech();
+    });
+    await expect(page.getByTestId('tech-goal-btn')).toBeVisible();
+    await page.getByTestId('tech-goal-btn').click();
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const civ = g.playerCiv;
+      const first = civ.researching;
+      civ.researchProgress = 99999;
+      g.endTurn();
+      return { goal: civ.researchGoal, first, next: civ.researching, techs: civ.techs.slice() };
+    });
+    expect(r.goal).toBe('currency');
+    expect(r.first).toBe('bronze_working');
+    expect(r.techs).toContain('bronze_working');
+    expect(r.next).toBe('currency');
+  });
+});
+
+test.describe('UI wiring (phone 390x844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('touch combat preview: first tap shows odds, second tap attacks', async ({ page }) => {
+    await tiny(page);
+    const d = await duelSetup(page);
+    const pt = await tileClient(page, d.fx, d.fy);
+    await page.touchscreen.tap(pt.x, pt.y + 6);
+    await expect(page.getByTestId('attack-odds')).toHaveText(/\d+%/);
+    const seq0 = await page.evaluate(() => (window as unknown as W).__epochGame.combatFeedbackSeq);
+    expect(seq0).toBe(0);
+    await page.touchscreen.tap(pt.x, pt.y + 6);
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.combatFeedbackSeq)).toBeGreaterThan(0);
+  });
+
+  test('new screens fit the phone: no overflow, 44px targets, 42px work tiles', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      w.__epochApp.openCityById(g.cities.find((c: any) => c.civId === g.config.playerCivId).id);
+    });
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    const cell = await page.locator('.city-radius-iso .mini-cell').first().boundingBox();
+    expect(cell!.height).toBeGreaterThanOrEqual(42);
+    await noHorizontalOverflow(page, 'city');
+    const smallQueue = await page.evaluate(() =>
+      [...document.querySelectorAll('.prod-queue-add')]
+        .map((b) => b.getBoundingClientRect())
+        .filter((r) => r.width > 0 && (r.width < 44 || r.height < 44)).length
+    );
+    expect(smallQueue).toBe(0);
+    await page.getByTestId('btn-modal-close').click();
+    for (const [btn, modal] of [
+      ['btn-space', 'space-modal'],
+      ['btn-saves', 'saves-modal'],
+      ['btn-advisors', 'advisors-modal'],
+      ['btn-gov', 'gov-modal'],
+    ]) {
+      await page.getByTestId('btn-menu').click();
+      await page.getByTestId(btn).click();
+      await expect(page.getByTestId(modal)).toBeVisible();
+      const box = (await page.getByTestId(modal).boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(388);
+      await noHorizontalOverflow(page, modal);
+      if (btn === 'btn-advisors') {
+        for (const tab of ['cities', 'military', 'log']) {
+          await page.getByTestId(`advisor-tab-${tab}`).click();
+          await noHorizontalOverflow(page, `advisors ${tab}`);
+          const tb = (await page.getByTestId(`advisor-tab-${tab}`).boundingBox())!;
+          expect(tb.height).toBeGreaterThanOrEqual(44);
+        }
+      }
+      await page.getByTestId('btn-modal-close').click();
+      await expect(page.getByTestId(modal)).toBeHidden();
+    }
+  });
+
+  test('tech tree: zoom buttons scale the tree; tap shows details', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showTech());
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    const z0 = await page.getByTestId('tech-zoom-val').textContent();
+    await page.getByTestId('tech-zoom-out').click();
+    const z1 = await page.getByTestId('tech-zoom-val').textContent();
+    expect(parseInt(z1!)).toBeLessThan(parseInt(z0!));
+    await page.locator('.tech-node.tech-available').first().tap();
+    await expect(page.getByTestId('tech-detail-name')).toBeVisible();
+    await expect(page.getByTestId('tech-detail')).toBeInViewport();
+    await noHorizontalOverflow(page, 'tech');
+  });
+});

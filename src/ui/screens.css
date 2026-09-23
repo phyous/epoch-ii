@@ -623,11 +623,16 @@ button.turn-report-more {
   .ss-builder button { min-height: 44px; }
   .gov-grid { grid-template-columns: 1fr !important; }
   .gov-confirm { position: sticky; bottom: calc(-1rem - var(--safe-bottom)); z-index: 4; background: linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 55%, var(--chrome-oak-lo) 100%); padding: 0.5rem; }
-  .advisor-tab { min-height: 44px; font-size: 0.78rem !important; }
-  .log-chip { min-height: 44px; }
-  .log-row { min-height: 44px; }
-  .mil-deploy { min-height: 44px; }
-  .sort-btn { min-height: 44px; }
+  .modal-body .advisor-tab { min-height: 44px; font-size: 0.78rem !important; }
+  .modal-body .log-chip { min-height: 44px; }
+  .modal-body .log-row { min-height: 44px; }
+  .modal-body .mil-deploy { min-height: 44px; }
+  .modal-body .sort-btn { min-height: 44px; }
+  .modal-body .save-actions button { min-height: 44px; }
+  .modal-body .queue-list button { min-width: 44px; min-height: 44px; }
+  .modal-body .prod-queue-add { min-height: 44px; }
+  .modal-body .ss-builder button { min-height: 44px; }
+  .modal-body .tech-goal-clear { min-height: 44px; }
   .tech-canvas-shell { flex: 0 0 auto; }
   .tech-toolbar .tech-hint { display: none; }
   .tech-zoom-ctl button { width: 44px; height: 44px; }

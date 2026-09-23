@@ -1263,12 +1263,42 @@ export class MapRenderer {
   }
 
   /**
+   * Tile under a screen point by iso math only (labels and badges never steal taps).
+   * Fallback: when that tile is empty, a unit sprite drawn over the point (sprites
+   * stand taller than their tile) picks the unit's tile instead.
+   */
+  pickTile(sx: number, sy: number, game: Game): { x: number; y: number; unitId?: number } {
+    const cx = this.viewW / 2;
+    const cy = this.viewH / 2 + 20;
+    const t = this.screenToTile(sx, sy, game.cameraX, game.cameraY, game.zoom, cx, cy);
+    const inMap = t.x >= 0 && t.y >= 0 && t.x < game.map.width && t.y < game.map.height;
+    const occupied = inMap && (game.unitsAt(t.x, t.y).length > 0 || !!game.cityAt(t.x, t.y));
+    if (occupied) return t;
+    const saved = this.cityPlateRects;
+    this.cityPlateRects = new Map();
+    try {
+      const h = this.hitTestUnits(sx, sy, game);
+      if (h) return h;
+    } finally {
+      this.cityPlateRects = saved;
+    }
+    return t;
+  }
+
+  /** Unit sprite under the point (fan-out aware), or null. */
+  hitTestUnits(sx: number, sy: number, game: Game): { x: number; y: number; unitId: number } | null {
+    const r = this.hitTest(sx, sy, game, true);
+    return r.kind === 'unit' && r.unitId !== undefined ? { x: r.x, y: r.y, unitId: r.unitId } : null;
+  }
+
+  /**
    * Screen-space hit test. Name tags and city sprites beat unit/combat targets.
    */
   hitTest(
     sx: number,
     sy: number,
-    game: Game
+    game: Game,
+    unitsOnly = false
   ): {
     kind: 'city-label' | 'city-sprite' | 'unit' | 'tile';
     x: number;
@@ -1284,14 +1314,14 @@ export class MapRenderer {
     const pid = game.config.playerCivId;
 
     // 1) City name plates (topmost) — rects from the last render
-    for (const [cityId, r] of this.cityPlateRects) {
+    if (!unitsOnly) for (const [cityId, r] of this.cityPlateRects) {
       if (sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h) {
         const city = game.cities.find((c) => c.id === cityId);
         if (city) return { kind: 'city-label', x: city.x, y: city.y, cityId: city.id };
       }
     }
     for (const city of game.cities) {
-      if (this.cityPlateRects.size) break;
+      if (this.cityPlateRects.size || unitsOnly) break;
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       if (!(tile.visible[pid] || city.civId === pid)) continue;
@@ -1342,7 +1372,7 @@ export class MapRenderer {
     }
 
     // 3) City sprites
-    for (const city of game.cities) {
+    if (!unitsOnly) for (const city of game.cities) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);

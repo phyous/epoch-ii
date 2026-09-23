@@ -251,7 +251,16 @@ export class App {
   drawerOpen = false;
   /** Explicit Goto mode (button / G key): next map tap previews a route. */
   gotoMode = false;
-  gotoPreview: null | { unitId: number; x: number; y: number } = null;
+  gotoPreview: null | {
+    unitId: number;
+    /** Tapped tile (confirm = same tile again). */
+    x: number;
+    y: number;
+    /** Goto destination (beside the target for foreign cities / enemies). */
+    gx: number;
+    gy: number;
+    intent: { x: number; y: number } | null;
+  } = null;
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
   disbandArmTimer: number | null = null;
@@ -982,6 +991,19 @@ export class App {
         this.hideTileInfo();
         this.previewGotoTo(x!, y!);
       }
+      const pick = t.closest('[data-tile-unit]') as HTMLElement | null;
+      if (pick && this.game) {
+        const g2 = this.game;
+        const u = g2.units.find((o) => o.id === Number(pick.dataset.tileUnit));
+        this.hideTileInfo();
+        if (u) {
+          g2.selectedUnitId = u.id;
+          sfxUnitSelect();
+          this.updateHUD();
+          this.focusPlayShell();
+        }
+        return;
+      }
       const open = t.closest('[data-tile-city]') as HTMLElement | null;
       if (open) {
         const id = Number(open.dataset.tileCity);
@@ -1441,18 +1463,134 @@ export class App {
     this.requestRender();
   }
 
+  /** Tile under the pointer (iso math first; see MapRenderer.pickTile). */
+  pressTile(e: { clientX: number; clientY: number }): { x: number; y: number; unitId?: number } | null {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return null;
+    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
+    const t = r.pickTile(sx, sy, g);
+    if (t.x < 0 || t.y < 0 || t.x >= g.map.width || t.y >= g.map.height) return null;
+    return t;
+  }
+
   onMapTap(e: PointerEvent): void {
+    const g = this.game;
+    if (!g || this.screen !== 'playing') return;
+    const t = this.pressTile(e);
+    if (!t) return;
     if (this.targetMode) {
-      const t = this.tileFromClient(e.clientX, e.clientY);
-      if (t) this.handleTargetTap(t.x, t.y);
+      this.handleTargetTap(t.x, t.y);
       return;
     }
-    const touchLike = e.pointerType === 'touch' || e.pointerType === 'pen';
-    if (touchLike && this.handleAttackTap(e)) return;
-    if (this.handleGotoTap(e)) return;
+    const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    // Pending two-tap attack on another tile: a tap elsewhere cancels it.
+    if (this.pendingAttack && (this.pendingAttack.x !== t.x || this.pendingAttack.y !== t.y)) this.clearAttackPreview();
+    if (this.handleForeignTap(t.x, t.y, touch)) return;
+    if (this.handleGotoTap(e, t)) return;
     this.clearGotoPreview();
     this.clearAttackPreview();
-    this.onMapClick(e);
+    this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
+  }
+
+  /** Own city / own units / empty tile press (after foreign + goto handling). */
+  pressOwnTile(x: number, y: number, clientX: number, clientY: number): void {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const tile = g.map.tiles[y]?.[x];
+    if (!tile?.explored[pid] && !g.selectedUnit()) return;
+    const sel = g.selectedUnit();
+    const mine = sel && sel.civId === pid ? sel : null;
+    const city = g.cityAt(x, y);
+    if (city && city.civId === pid) {
+      // Adjacent selected unit with moves steps into its own city; otherwise the city opens.
+      if (mine && mine.movesLeft > 0 && Math.max(Math.abs(mine.x - x), Math.abs(mine.y - y)) === 1) {
+        g.tryMoveOrAttack(mine, x, y);
+        this.updateHUD();
+        this.maybeAutoAdvance();
+        return;
+      }
+      this.openCityById(city.id);
+      return;
+    }
+    const own = g.unitsAt(x, y).filter((u) => u.civId === pid);
+    if (own.length >= 2) {
+      this.showStackPicker(x, y, clientX, clientY);
+      return;
+    }
+    if (own.length === 1) {
+      g.selectTile(x, y, { unitId: own[0]!.id });
+      this.updateHUD();
+      return;
+    }
+    g.selectTile(x, y);
+    if (g.screen === 'city') this.showCity();
+    this.updateHUD();
+    this.maybeAutoAdvance();
+  }
+
+  /**
+   * Selected unit + tap on an enemy unit or a foreign city: attack / capture /
+   * envoy entry / caravan route. Touch previews odds first (second tap acts);
+   * mouse acts at once when already at war, else asks to confirm the war.
+   */
+  handleForeignTap(x: number, y: number, touch: boolean): boolean {
+    const g = this.game;
+    if (!g || this.gotoMode) return false;
+    const u = g.selectedUnit();
+    const pid = g.config.playerCivId;
+    if (!u || u.civId !== pid) return false;
+    const city = g.cityAt(x, y);
+    const foes = g.unitsAt(x, y).filter((o) => o.civId !== pid && g.map.tiles[y]?.[x]?.visible[pid]);
+    const foreignCity = city && city.civId !== pid ? city : null;
+    if (!foes.length && !foreignCity) {
+      // Caravans may also open routes to our own other cities.
+      const ut0 = g.getUnitType(u.typeId);
+      if (!(ut0.caravan && city && Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1 && city.id !== u.homeCityId)) return false;
+    }
+    const ut = g.getUnitType(u.typeId);
+    const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
+    const reach = ut.domain === 'air' ? Math.min(ut.moves, u.fuel) : 1;
+    if (dist > reach) return false; // far: Goto (touch) / path move (mouse)
+    if (u.movesLeft <= 0) {
+      this.showToast(`${ut.name} has no moves left this turn.`);
+      return true;
+    }
+    // Caravan: establish a route with the city (Civ II: enter the marketplace).
+    if (ut.caravan && city) {
+      g.finishTradeRoute(u, city);
+      this.showToast(g.statusMessage);
+      this.updateHUD();
+      this.maybeAutoAdvance();
+      return true;
+    }
+    // Envoy / agent: step into the foreign city and open the espionage menu.
+    if (ut.spy && foreignCity) {
+      g.tryMoveOrAttack(u, x, y);
+      this.spyMenuOpen = true;
+      this.updateHUD();
+      this.showToast(`${ut.name} entered ${foreignCity.name} — choose an operation.`);
+      return true;
+    }
+    const pv = this.attackPreviewAt(x, y);
+    if (!pv) return false;
+    if (pv.kind === 'blocked') {
+      this.clearAttackPreview();
+      this.showToast(pv.reason);
+      return true;
+    }
+    const pend = this.pendingAttack;
+    if (pend && pend.unitId === pv.unitId && pend.x === x && pend.y === y) {
+      this.confirmAttack();
+      return true;
+    }
+    if (!touch && pv.atWar) {
+      this.pendingAttack = { unitId: pv.unitId, x, y };
+      this.confirmAttack();
+      return true;
+    }
+    this.showAttackPreview(x, y, pv, true);
+    return true;
   }
 
   /** Hostile target the selected unit could strike at (x, y) this turn, with odds. */
@@ -1462,21 +1600,26 @@ export class App {
     pct: number;
     label: string;
     reason: string;
+    atWar: boolean;
   } {
     const g = this.game;
     if (!g) return null;
     const u = g.selectedUnit();
     if (!u || u.civId !== g.config.playerCivId || u.movesLeft <= 0) return null;
     const tile = g.map.tiles[y]?.[x];
-    if (!tile || !tile.visible[g.config.playerCivId]) return null;
+    if (!tile || !tile.explored[g.config.playerCivId]) return null;
     const ut = g.getUnitType(u.typeId);
     const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
     const reach = ut.domain === 'air' ? Math.min(ut.moves, u.fuel) : 1;
     if (dist < 1 || dist > reach) return null;
     const odds = g.attackOdds(u, x, y);
     if (!odds) return null;
+    const targetCiv = odds.defender?.civId ?? g.cityAt(x, y)?.civId ?? null;
+    const other = targetCiv != null ? g.civs[targetCiv] : undefined;
+    const atWar =
+      !other || !!other.isBarbarian || targetCiv === BARBARIAN_CIV_ID || g.playerCiv.atWar.includes(other.id);
     const defName = odds.defender ? g.getUnitType(odds.defender.typeId).name : '';
-    const label =
+    let label =
       odds.kind === 'fight'
         ? `vs ${defName}${odds.defender && odds.defender.veteran ? '*' : ''}`
         : odds.kind === 'capture'
@@ -1484,30 +1627,14 @@ export class App {
           : odds.kind === 'bombard'
             ? `Bombard ${defName}`
             : odds.reason;
-    return { unitId: u.id, kind: odds.kind, pct: Math.round(odds.chance * 100), label, reason: odds.reason };
+    if (!atWar && odds.kind !== 'blocked') label += ` — declares war on the ${CIVS[targetCiv!]?.name ?? 'rival'}!`;
+    return { unitId: u.id, kind: odds.kind, pct: Math.round(odds.chance * 100), label, reason: odds.reason, atWar };
   }
 
   /** Touch: first tap on a hostile tile shows odds; a second tap on it attacks. */
   handleAttackTap(e: PointerEvent): boolean {
-    const g = this.game;
-    const r = this.renderer;
-    if (!g || !r || this.screen !== 'playing' || this.gotoMode) return false;
-    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const hit = r.hitTest(sx, sy, g);
-    const pv = this.attackPreviewAt(hit.x, hit.y);
-    if (!pv) return false;
-    const pend = this.pendingAttack;
-    if (pend && pend.unitId === pv.unitId && pend.x === hit.x && pend.y === hit.y) {
-      this.confirmAttack();
-      return true;
-    }
-    if (pv.kind === 'blocked') {
-      this.clearAttackPreview();
-      this.showToast(pv.reason);
-      return true;
-    }
-    this.showAttackPreview(hit.x, hit.y, pv, true);
-    return true;
+    const t = this.pressTile(e);
+    return !!t && this.handleForeignTap(t.x, t.y, true);
   }
 
   /** Draw the odds badge (and, for touch, an Attack / Cancel chip). */
@@ -1519,13 +1646,13 @@ export class App {
   ): void {
     const r = this.renderer;
     if (!r) return;
-    r.oddsPreview = { x, y, pct: pv.pct, label: pv.label };
+    r.oddsPreview = { x, y, pct: pv.pct, label: pv.label.length > 34 ? `${pv.label.slice(0, 32)}…` : pv.label };
     this.requestRender();
     if (!arm) return;
     this.pendingAttack = { unitId: pv.unitId, x, y };
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
-      const verb = pv.kind === 'capture' ? 'Capture' : pv.kind === 'bombard' ? 'Bomb' : 'Attack';
+      const verb = !pv.atWar ? 'Declare war' : pv.kind === 'capture' ? 'Capture' : pv.kind === 'bombard' ? 'Bomb' : 'Attack';
       const odds = pv.kind === 'fight' ? `<strong data-testid="attack-odds">${pv.pct}%</strong> to win ${escAttr(pv.label)}` : escAttr(pv.label);
       hint.innerHTML = `
         <span class="goto-hint-text">${odds}</span>
@@ -1552,6 +1679,7 @@ export class App {
     if (!u) return;
     g.tryMoveOrAttack(u, pend.x, pend.y);
     this.updateHUD();
+    this.maybeAutoAdvance();
   }
 
   clearAttackPreview(): void {
@@ -1565,10 +1693,64 @@ export class App {
   }
 
   /**
+   * Civ II flow: once the selected unit has no moves left, move on to the next
+   * unit that needs orders (after a short beat so the result is visible).
+   */
+  maybeAutoAdvance(): void {
+    const g = this.game;
+    if (!g) return;
+    const u = g.selectedUnit();
+    if (!u || u.civId !== g.config.playerCivId || u.movesLeft > 0) return;
+    const id = u.id;
+    if (this.autoAdvanceTimer !== null) window.clearTimeout(this.autoAdvanceTimer);
+    this.autoAdvanceTimer = window.setTimeout(() => {
+      this.autoAdvanceTimer = null;
+      const g2 = this.game;
+      if (!g2 || this.screen !== 'playing' || this.targetMode || this.pendingAttack || this.gotoPreview) return;
+      if (g2.selectedUnitId !== id) return;
+      const cur = g2.selectedUnit();
+      if (cur && cur.movesLeft > 0) return;
+      if (this.selectNextMovableUnit()) this.updateHUD();
+    }, 450);
+  }
+
+  autoAdvanceTimer: number | null = null;
+
+  /** Goto that ends next to a foreign city / enemy: act when the unit arrives. */
+  gotoIntents = new Map<number, { x: number; y: number }>();
+
+  /** Units whose Goto reached the tile beside their target: prompt the action. */
+  checkGotoIntents(): void {
+    const g = this.game;
+    if (!g || this.screen !== 'playing') return;
+    for (const [id, t] of [...this.gotoIntents]) {
+      const u = g.units.find((o) => o.id === id);
+      if (!u) {
+        this.gotoIntents.delete(id);
+        continue;
+      }
+      if (g.hasActiveGoto(u)) continue;
+      const dist = Math.max(Math.abs(u.x - t.x), Math.abs(u.y - t.y));
+      if (dist > 1) {
+        this.gotoIntents.delete(id);
+        continue;
+      }
+      if (u.movesLeft <= 0) continue; // act next turn
+      this.gotoIntents.delete(id);
+      g.selectedUnitId = u.id;
+      g.cameraX = u.x;
+      g.cameraY = u.y;
+      this.updateHUD();
+      this.handleForeignTap(t.x, t.y, true);
+      return;
+    }
+  }
+
+  /**
    * Touch goto (and explicit Goto mode): first tap on a distant tile previews the
    * route, a second tap on the same tile confirms. Returns true when consumed.
    */
-  handleGotoTap(e: PointerEvent): boolean {
+  handleGotoTap(e: PointerEvent, t?: { x: number; y: number } | null): boolean {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r || this.screen !== 'playing') return false;
@@ -1579,9 +1761,8 @@ export class App {
       this.gotoMode = false;
       return false;
     }
-    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const hit = r.hitTest(sx, sy, g);
-    if (hit.x < 0 || hit.y < 0 || hit.x >= g.map.width || hit.y >= g.map.height) return false;
+    const hit = t ?? this.pressTile(e);
+    if (!hit) return false;
     const pv = this.gotoPreview;
     if (pv && pv.unitId === u.id && pv.x === hit.x && pv.y === hit.y) {
       this.confirmGotoPreview();
@@ -1592,10 +1773,9 @@ export class App {
     const cityHere = g.cityAt(hit.x, hit.y);
     if (!this.gotoMode) {
       // Selecting own stuff and adjacent moves/attacks keep the classic single-tap flow.
-      if (hit.kind !== 'tile' && (ownUnitHere || (cityHere && cityHere.civId === pid))) return false;
       if (ownUnitHere || (cityHere && cityHere.civId === pid)) return false;
       if (Math.max(Math.abs(hit.x - u.x), Math.abs(hit.y - u.y)) <= 1) return false;
-      if (u.movesLeft <= 0 && !this.gotoMode) return false;
+      if (u.movesLeft <= 0) return false;
     }
     return this.previewGotoTo(hit.x, hit.y);
   }
@@ -1611,20 +1791,44 @@ export class App {
       this.clearGotoPreview();
       return true;
     }
-    const pid = g.config.playerCivId;
     const tile = g.map.tiles[y]?.[x];
-    if (!tile?.explored[pid]) {
-      this.showToast('Unexplored — pick a known tile.');
-      return true;
-    }
+    if (!tile) return false;
+    // Foreign city / enemy unit: route to the best tile beside it, then act on arrival.
     const enemy = g.unitsAt(x, y).some((o) => o.civId !== u.civId);
     const enemyCity = g.cityAt(x, y);
+    let intent: { x: number; y: number } | null = null;
+    let gx = x;
+    let gy = y;
     if (enemy || (enemyCity && enemyCity.civId !== u.civId)) {
-      this.clearGotoPreview();
-      this.showToast('Move next to the enemy, then tap it to attack.');
-      return true;
+      if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) <= 1) {
+        this.clearGotoPreview();
+        this.gotoMode = false;
+        return this.handleForeignTap(x, y, true);
+      }
+      let best: { x: number; y: number; len: number } | null = null;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+        const ax = x + dx;
+        const ay = y + dy;
+        if (ax === u.x && ay === u.y) {
+          best = { x: ax, y: ay, len: 0 };
+          break;
+        }
+        if (!g.map.tiles[ay]?.[ax] || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
+        const c = g.cityAt(ax, ay);
+        if (c && c.civId !== u.civId) continue;
+        const p = g.findUnitPath(u, ax, ay);
+        if (p.length && (!best || p.length < best.len)) best = { x: ax, y: ay, len: p.length };
+      }
+      if (!best) {
+        this.clearGotoPreview();
+        this.showToast('No route to that target.');
+        return true;
+      }
+      intent = { x, y };
+      gx = best.x;
+      gy = best.y;
     }
-    const path = g.findUnitPath(u, x, y);
+    const path = g.findUnitPath(u, gx, gy);
     if (!path.length) {
       this.clearGotoPreview();
       this.showToast('No route to that tile.');
@@ -1643,13 +1847,14 @@ export class App {
       }
       left -= cost;
     }
-    this.gotoPreview = { unitId: u.id, x, y };
+    this.gotoPreview = { unitId: u.id, x, y, gx, gy, intent };
     r.previewPath = path;
     r.previewTurns = turns;
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
+      const tgt = intent ? ` · then ${enemyCity && enemyCity.civId !== u.civId ? (ut.spy ? 'enter' : 'attack') : 'attack'} ${escAttr(enemyCity && enemyCity.civId !== u.civId ? enemyCity.name : 'the enemy')}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
       hint.innerHTML = `
-        <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`} · tap again to go</span>
+        <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
         <button type="button" data-testid="btn-goto-confirm" class="goto-go">Go</button>
         <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel route">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
@@ -1676,8 +1881,15 @@ export class App {
     this.clearGotoPreview();
     this.gotoMode = false;
     if (!u) return;
-    g.setGoto(u, pv.x, pv.y);
+    if (pv.gx === u.x && pv.gy === u.y) {
+      if (pv.intent) this.handleForeignTap(pv.intent.x, pv.intent.y, true);
+      return;
+    }
+    g.setGoto(u, pv.gx, pv.gy);
+    if (pv.intent) this.gotoIntents.set(u.id, pv.intent);
     this.updateHUD();
+    if (pv.intent) this.checkGotoIntents();
+    else this.maybeAutoAdvance();
   }
 
   clearGotoPreview(): void {
@@ -1712,8 +1924,13 @@ export class App {
     this.renderActionBar();
   }
 
-  /** Long-press popup: terrain, yields, improvements, units, city. */
-  showTileInfo(x: number, y: number, clientX: number, clientY: number): void {
+  /** Stack picker: list the player's units on a tile and pick one (same popup as tile info). */
+  showStackPicker(x: number, y: number, clientX: number, clientY: number): void {
+    this.showTileInfo(x, y, clientX, clientY, true);
+  }
+
+  /** Long-press popup: terrain, yields, improvements, units (pickable), city. */
+  showTileInfo(x: number, y: number, clientX: number, clientY: number, stackFirst = false): void {
     const g = this.game;
     const r = this.renderer;
     const box = this.root.querySelector('[data-testid="tile-info"]') as HTMLElement | null;
@@ -1736,11 +1953,19 @@ export class App {
         .unitsAt(x, y)
         .filter((u) => u.embarkedOn === null && (u.civId === pid || tile.visible[pid]));
       const hut = (tile as { hut?: boolean }).hut;
-      const unitLines = units
-        .slice(0, 6)
+      const ownFirst = [...units].sort((a, b) => (a.civId === pid ? 0 : 1) - (b.civId === pid ? 0 : 1) || a.id - b.id);
+      const unitLines = ownFirst
+        .slice(0, 12)
         .map((u) => {
           const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
           const owner = CIVS[u.civId];
+          if (u.civId === pid) {
+            const st = u.fortified ? 'Fortified' : u.orders === 'sentry' ? 'Sentry' : u.orders === 'goto' ? 'Goto' : u.movesLeft > 0 ? `MV ${fmtMoves(u.movesLeft)}` : 'Done';
+            return `<li><button type="button" class="stack-pick${u.id === g.selectedUnitId ? ' current' : ''}" data-tile-unit="${u.id}" data-testid="stack-pick-unit">
+              <span class="stack-sprite" style="${this.unitSpriteStyle(u.typeId, 28)}"></span>
+              <span class="stack-name">${ut?.name ?? u.typeId}${u.veteran ? ' <span class="vet-star">★</span>' : ''}</span>
+              <span class="stack-meta">${u.hp}/${u.maxHp} HP · ${st}</span></button></li>`;
+          }
           return `<li><span class="civ-swatch" style="background:${owner?.color ?? '#888'}"></span> ${ut?.name ?? u.typeId} <span class="muted">${owner?.adjective ?? ''} · ${u.hp}/${u.maxHp} HP</span></li>`;
         })
         .join('');
@@ -1751,7 +1976,10 @@ export class App {
       const hostile =
         units.some((u) => u.civId !== pid) || (!!city && city.civId !== pid);
       const canGoto = !!sel && sel.civId === pid && !(x === sel.x && y === sel.y) && !hostile;
-      body = `
+      const stackHtml = unitLines ? `<ul class="tile-info-units${stackFirst ? ' stack-first' : ''}" data-testid="stack-picker">${unitLines}</ul>` : '';
+      if (stackFirst) {
+        body = `<div class="tile-info-title">Choose a unit <span class="muted">(${x}, ${y})</span></div>${stackHtml}${cityLine}`;
+      } else body = `
         <div class="tile-info-title">${capitalizeTerrain(tile.terrain)}${tile.river ? ' · River' : ''}${activeSpecial(tile) ? ` · ${activeSpecial(tile)!.name}` : ''} <span class="muted">(${x}, ${y})</span></div>
         <div class="tile-info-yields">
           <span><img class="pix-icon" src="./assets/city-ui/food.png" alt="Food" width="14" height="14" /> ${yl.food}</span>
@@ -1762,7 +1990,7 @@ export class App {
         ${hut ? `<div class="tile-info-adds">Tribal village — enter with a unit to explore it.</div>` : ''}
         ${!tile.visible[pid] ? `<div class="tile-info-adds muted">Fogged — last seen terrain.</div>` : ''}
         ${cityLine}
-        ${unitLines ? `<ul class="tile-info-units">${unitLines}</ul>` : ''}
+        ${stackHtml}
         ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
     }
     box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
@@ -1806,28 +2034,11 @@ export class App {
 
   onMapClick(e: MouseEvent): void {
     const g = this.game;
-    const r = this.renderer;
-    if (!g || !r || this.screen !== 'playing') return;
-    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const hit = r.hitTest(sx, sy, g);
-    if (hit.x < 0 || hit.y < 0 || hit.x >= g.map.width || hit.y >= g.map.height) return;
-
-    if (hit.kind === 'city-label' || hit.kind === 'city-sprite') {
-      // Never combat from name tag / city sprite
-      g.selectTile(hit.x, hit.y, { preferCity: true });
-      if (g.screen === 'city') this.showCity();
-      this.updateHUD();
-      return;
-    }
-    if (hit.kind === 'unit') {
-      g.selectTile(hit.x, hit.y, { unitId: hit.unitId });
-      if (g.screen === 'city') this.showCity();
-      this.updateHUD();
-      return;
-    }
-    g.selectTile(hit.x, hit.y);
-    if (g.screen === 'city') this.showCity();
-    this.updateHUD();
+    if (!g || !this.renderer || this.screen !== 'playing') return;
+    const t = this.pressTile(e);
+    if (!t) return;
+    if (this.handleForeignTap(t.x, t.y, false)) return;
+    this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
   }
 
   /** Double-click a player city tile always opens the city screen (even with garrison). */
