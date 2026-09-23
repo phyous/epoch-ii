@@ -1,480 +1,1678 @@
-import type { City, CivState, Unit } from './types';
-import { UNIT_TYPES, BARBARIAN_CIV_ID } from './types';
+/**
+ * Computer-player brain (Civ II–style): expansion with scored city sites,
+ * settler terrain work, garrisons that upgrade over time, stacked offensives,
+ * era-aware build orders, tax/lux management and goal-directed research.
+ *
+ * Determinism: all randomness goes through `game.rng`. Per-civ memory lives in a
+ * WeakMap keyed by the Game (not persisted — it is rebuilt from the board after load).
+ */
+import type { City, CivState, Tile, Unit } from './types';
+import { UNIT_TYPES, BUILDINGS, BARBARIAN_CIV_ID, TECHS } from './types';
 import type { Game } from './game';
 import { findPath } from './pathfinding';
 import { isLand, isCoastal, isOcean } from './map';
 import { unlockedUnits, unlockedBuildings, availableTechs, ensureResearching } from './tech';
+import { areAtWar, declareWar, makePeace, makeCeasefire, meet } from './diplomacy';
 import {
-  areAtWar,
-  declareWar,
-  makePeace,
-  makeCeasefire,
-  formAlliance,
-  aiDiploDecision,
-  meet,
-} from './diplomacy';
-import { startRevolution, availableGovernments } from './government';
-import { setLuxRate, setScienceRate } from './economy';
-import { autoPickResearchTowardMilitary } from './espionage';
+  startRevolution,
+  availableGovernments,
+  getGovernment,
+  freeUnitSupport,
+  commonwealthWarUnrest,
+} from './government';
+import {
+  setLuxRate,
+  setScienceRate,
+  calcCityYield,
+  updateHappiness,
+  isInDisorder,
+  tileWorkScore,
+  listWorkCandidates,
+  civBuildingMaintenance,
+  isWorkableOffset,
+  tileBaseYield,
+} from './economy';
+import { techTempleRelief, techHappyFlat } from './techBonuses';
+import { difficultyProfile, type DifficultyProfile } from './difficulty';
+import {
+  utype,
+  isMilitaryLand,
+  estimateAttackOdds,
+  landDistanceField,
+  landPath,
+  cheb,
+  topDefender,
+} from './aiNav';
 
-export function runAI(game: Game, civId: number): void {
-  if (civId === game.config.playerCivId) return;
+// ---------------------------------------------------------------------------
+// Memory & context
+// ---------------------------------------------------------------------------
+
+type ImproveKind = 'irrigation' | 'mine' | 'road' | 'clean';
+
+interface Army {
+  targetCityId: number;
+  stageCityId: number;
+  members: number[];
+  marching: boolean;
+  formedTurn: number;
+}
+
+interface CivMemory {
+  settlerTarget: Map<number, number>;
+  workerJob: Map<number, { idx: number; kind: ImproveKind }>;
+  explorerId: number | null;
+  army: Army | null;
+  lastGovChange: number;
+  warStart: Record<number, number>;
+  lastPeace: Record<number, number>;
+  /** Turn the last settler search came up empty (expansion room exhausted). */
+  noSitesTurn: number;
+  /** Nothing left to explore on reachable land. */
+  exploreDone: boolean;
+}
+
+const MEMORY = new WeakMap<Game, Map<number, CivMemory>>();
+
+function memFor(game: Game, civId: number): CivMemory {
+  let m = MEMORY.get(game);
+  if (!m) {
+    m = new Map();
+    MEMORY.set(game, m);
+  }
+  let c = m.get(civId);
+  if (!c) {
+    c = {
+      settlerTarget: new Map(),
+      workerJob: new Map(),
+      explorerId: null,
+      army: null,
+      lastGovChange: -100,
+      warStart: {},
+      lastPeace: {},
+      noSitesTurn: -1,
+      exploreDone: false,
+    };
+    m.set(civId, c);
+  }
+  return c;
+}
+
+interface Ctx {
+  game: Game;
+  civ: CivState;
+  civId: number;
+  mem: CivMemory;
+  diff: DifficultyProfile;
+  cities: City[];
+  /** Civ ids we fight (incl. barbarians). */
+  enemies: Set<number>;
+  /** Non-barbarian civs at war with us. */
+  warCivs: number[];
+  /** Enemy attack power near each city (by city id). */
+  threat: Map<number, number>;
+  unlockedUnits: Set<string>;
+  unlockedBuildings: Set<string>;
+  bestDefender: string;
+  bestAttacker: string;
+  /** Units already given a job this turn. */
+  busy: Set<number>;
+  /** Planned garrison count per city (units present or en route). */
+  garrisonPlan: Map<number, number>;
+}
+
+const alive = (game: Game, u: Unit) => game.units.includes(u);
+
+function isSettlerUnit(u: Unit): boolean {
+  return !!utype(u.typeId)?.settler;
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+/**
+ * Run one AI turn for `civId`. The human seat is skipped unless `opts.forceSeat`
+ * (headless sims / autoplay) asks the AI to drive it.
+ */
+export function runAI(game: Game, civId: number, opts?: { forceSeat?: boolean }): void {
+  if (civId === game.config.playerCivId && !opts?.forceSeat) return;
   const civ = game.civs[civId];
   if (!civ || !civ.alive || civ.isBarbarian) return;
 
-  const aggression =
-    game.config.difficulty === 'chieftain'
-      ? 0.3
-      : game.config.difficulty === 'warlord'
-        ? 0.5
-        : game.config.difficulty === 'prince'
-          ? 0.7
-          : 0.9;
-
-  manageGovernment(civ);
-  manageResearch(game, civ);
-  manageCities(game, civId);
-  manageUnits(game, civId, aggression);
-  manageDiplomacy(game, civ, aggression);
+  const ctx = buildCtx(game, civ);
+  manageGovernment(ctx);
+  manageResearch(ctx);
+  manageDiplomacy(ctx);
+  manageUnits(ctx);
+  // Cities may have been captured/founded during unit moves.
+  ctx.cities = game.cities.filter((c) => c.civId === civId);
+  manageCities(ctx);
+  manageMood(ctx);
+  manageRates(ctx);
 }
 
-function manageGovernment(civ: CivState): void {
-  if (civ.anarchyTurns > 0) return;
-  const avail = availableGovernments(civ);
-  // Prefer better govs when unlocked
-  const prefer = ['commonwealth', 'collective', 'senate', 'monarchy', 'creed', 'autocracy'];
-  for (const id of prefer) {
-    const g = avail.find((x) => x.id === id);
-    if (g && g.id !== civ.government && civ.techs.length > 8) {
-      if (Math.random() < 0.04) startRevolution(civ, g.id);
-      break;
-    }
-  }
-}
-
-function manageResearch(game: Game, civ: CivState): void {
-  const atWar = civ.atWar.some((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
-  const cities = game.cities.filter((c) => c.civId === civ.id);
-  const restless = cities.filter((c) => c.unhappy >= c.happy && c.size > 2).length;
-
-  if (atWar) {
-    autoPickResearchTowardMilitary(civ);
-    setScienceRate(civ, 5);
-  } else {
-    if (!civ.researching || civ.techs.includes(civ.researching)) {
-      const avail = availableTechs(civ);
-      const prefer = [
-        'bronze_working',
-        'map_making',
-        'warrior_code',
-        'iron_working',
-        'writing',
-        'alphabet',
-        'gunpowder',
-        'flight',
-        'industrialization',
-      ];
-      const pick = avail.find((t) => prefer.includes(t.id)) ?? avail[0];
-      civ.researching = pick?.id ?? null;
-    }
-    setScienceRate(civ, 6);
-  }
-
-  // Belt-and-suspenders: if still unset after prefer-list, silent-pick for AI
-  ensureResearching(civ, { autoPick: true });
-
-  // Clamp lux under unrest: divert trade to luxuries when cities are restless
-  if (restless > 0) {
-    const lux = Math.min(4, 2 + restless);
-    setLuxRate(civ, lux);
-  } else if (civ.luxRate > 2) {
-    setLuxRate(civ, 1);
-  } else if (civ.luxRate === undefined) {
-    setLuxRate(civ, 0);
-  }
-}
-
-function manageCities(game: Game, civId: number): void {
+function buildCtx(game: Game, civ: CivState): Ctx {
+  const civId = civ.id;
   const cities = game.cities.filter((c) => c.civId === civId);
-  const civ = game.civs[civId]!;
-  const units = unlockedUnits(civ);
-  const buildings = unlockedBuildings(civ);
-  const atWar = civ.atWar.some((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
-  const era =
-    civ.techs.includes('industrialization')
-      ? 'ind'
-      : civ.techs.includes('gunpowder')
-        ? 'gun'
-        : civ.techs.includes('map_making')
-          ? 'nav'
-          : 'anc';
-
-  for (const city of cities) {
-    // Always re-evaluate production for smarter AI
-    const myUnits = game.units.filter((u) => u.civId === civId);
-    const settlers = myUnits.filter((u) => u.typeId === 'settler').length;
-    const military = myUnits.filter((u) => {
-      const t = UNIT_TYPES.find((x) => x.id === u.typeId);
-      return t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
-    }).length;
-    const coastal = isCoastal(game.map, city.x, city.y);
-    const ships = myUnits.filter(
-      (u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'sea'
-    ).length;
-
-    if (
-      cities.length < (era === 'anc' ? 3 : 5) &&
-      settlers === 0 &&
-      units.includes('settler') &&
-      city.size >= 2 &&
-      !atWar
-    ) {
-      city.production = 'settler';
-    } else if (atWar && military < cities.length * 3) {
-      city.production = pickBestMilitary(units, coastal) ?? 'warrior';
-    } else if (coastal && era !== 'anc' && ships < Math.ceil(cities.length / 2)) {
-      const ship =
-        units.includes('battleship')
-          ? 'battleship'
-          : units.includes('frigate')
-            ? 'frigate'
-            : units.includes('caravel')
-              ? 'caravel'
-              : units.includes('trireme')
-                ? 'trireme'
-                : null;
-      city.production = ship ?? pickBestMilitary(units, coastal) ?? 'warrior';
-    } else if (military < cities.length * 2) {
-      city.production = pickBestMilitary(units, coastal) ?? 'warrior';
-    } else if (!city.buildings.includes('granary') && buildings.includes('granary')) {
-      city.production = 'granary';
-    } else if (!city.buildings.includes('barracks') && buildings.includes('barracks')) {
-      city.production = 'barracks';
-    } else if (!city.buildings.includes('temple') && buildings.includes('temple')) {
-      city.production = 'temple';
-    } else if (!city.buildings.includes('library') && buildings.includes('library')) {
-      city.production = 'library';
-    } else if (
-      coastal &&
-      !city.buildings.includes('port') &&
-      buildings.includes('port')
-    ) {
-      city.production = 'port';
-    } else if (!city.buildings.includes('factory') && buildings.includes('factory')) {
-      city.production = 'factory';
-    } else if (!city.buildings.includes('apollo') && buildings.includes('apollo')) {
-      city.production = 'apollo';
-    } else {
-      city.production = pickBestMilitary(units, coastal) ?? 'warrior';
-    }
+  const enemies = new Set<number>();
+  const warCivs: number[] = [];
+  for (const id of civ.atWar) {
+    const o = game.civs[id];
+    if (!o || !o.alive) continue;
+    enemies.add(id);
+    if (id !== BARBARIAN_CIV_ID) warCivs.push(id);
   }
-}
-
-function pickBestMilitary(unitIds: string[], coastal = true): string | null {
-  // INLAND-CITY-NAVAL-PRODUCTION: inland AI cities must not queue sea units.
-  const military = UNIT_TYPES.filter(
-    (u) =>
-      unitIds.includes(u.id) &&
-      (u.role === 'military' || u.role === 'naval' || u.role === 'air') &&
-      (coastal || u.domain !== 'sea')
+  enemies.add(BARBARIAN_CIV_ID);
+  const threat = new Map<number, number>();
+  const hostile = game.units.filter(
+    (u) => enemies.has(u.civId) && u.embarkedOn === null && utype(u.typeId).attack > 0
   );
-  if (!military.length) return null;
-  military.sort((a, b) => b.attack + b.defense - (a.attack + a.defense));
-  return military[0]!.id;
-}
-
-function manageUnits(game: Game, civId: number, aggression: number): void {
-  const units = game.units.filter(
-    (u) => u.civId === civId && u.movesLeft > 0 && u.embarkedOn === null
+  for (const c of cities) {
+    let t = 0;
+    for (const u of hostile) {
+      const d = cheb(u.x, u.y, c.x, c.y);
+      if (d <= 3) t += utype(u.typeId).attack;
+      else if (d <= 5) t += utype(u.typeId).attack * 0.4;
+    }
+    threat.set(c.id, t);
+  }
+  const uu = new Set(unlockedUnits(civ));
+  const land = UNIT_TYPES.filter(
+    (u) => uu.has(u.id) && u.domain === 'land' && u.role === 'military' && u.id !== 'marines'
   );
-  const cities = game.cities.filter((c) => c.civId === civId);
-  const enemies = game.civs.filter(
-    (c) =>
-      c.id !== civId &&
-      c.alive &&
-      !c.isBarbarian &&
-      (areAtWar(game.civs[civId]!, c) || aggression > 0.65)
-  );
-
-  for (const unit of units) {
-    if (unit.movesLeft <= 0) continue;
-    const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
-
-    // CITY-ENEMY-STACK-NO-CAPTURE: units already stacked on an empty foreign
-    // city (legacy bug state) must claim it before wandering elsewhere — but only at war.
-    if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
-      const here = game.cityAt(unit.x, unit.y);
-      if (here && here.civId !== civId) {
-        const garrison = game.unitsAt(unit.x, unit.y).filter((u) => u.civId === here.civId);
-        if (!garrison.length && game.authorizeCityCapture(here, unit)) {
-          game.captureCity(here, unit);
-          unit.movesLeft = 0;
-          continue;
-        }
-      }
-    }
-
-    if (ut.settler) {
-      aiSettler(game, unit, cities);
-      continue;
-    }
-
-    // Naval exploration / invasion
-    if (ut.domain === 'sea') {
-      aiNaval(game, unit, civId, enemies);
-      continue;
-    }
-
-    const target = findNearbyEnemy(game, unit, civId);
-    if (target) {
-      game.tryAttack(unit, target.x, target.y);
-      continue;
-    }
-
-    // Keep at least one military garrison in each undefended city (stops disorder→barb flips).
-    if (ut.domain === 'land' && ut.attack > 0 && !ut.settler && cities.length) {
-      const undefended = cities.filter(
-        (c) =>
-          !game
-            .unitsAt(c.x, c.y)
-            .some(
-              (u) =>
-                u.civId === civId &&
-                UNIT_TYPES.find((t) => t.id === u.typeId)?.role === 'military'
-            )
-      );
-      if (undefended.length) {
-        const home = undefended
-          .map((c) => ({ c, dist: Math.hypot(c.x - unit.x, c.y - unit.y) }))
-          .sort((a, b) => a.dist - b.dist)[0]!.c;
-        if (unit.x === home.x && unit.y === home.y) {
-          game.fortifyUnit(unit);
-        } else {
-          moveToward(game, unit, home.x, home.y);
-        }
-        continue;
-      }
-    }
-
-    // Target weakest enemy city
-    if (enemies.length && aggression > 0.35) {
-      const enemyCities = game.cities.filter((c) =>
-        enemies.some((e) => e.id === c.civId)
-      );
-      if (enemyCities.length) {
-        const ec = enemyCities
-          .map((c) => ({
-            c,
-            garrison: game.unitsAt(c.x, c.y).filter((u) => u.civId === c.civId).length,
-            dist: Math.hypot(c.x - unit.x, c.y - unit.y),
-          }))
-          .sort((a, b) => a.garrison - b.garrison || a.dist - b.dist)[0]!.c;
-        const civ = game.civs[civId]!;
-        const other = game.civs[ec.civId]!;
-        // Do not surprise-war unmet civs from across the map (early capital sweeps).
-        if (
-          !areAtWar(civ, other) &&
-          civ.met.includes(other.id) &&
-          game.rng.chance(aggression * 0.15)
-        ) {
-          game.log(declareWar(civ, other), 'diplomacy');
-        }
-        if (areAtWar(civ, other)) {
-          moveToward(game, unit, ec.x, ec.y);
-          continue;
-        }
-      }
-    }
-
-    if (cities.length && game.rng.chance(0.25)) {
-      const city = game.rng.pick(cities);
-      moveToward(game, unit, city.x, city.y);
-      continue;
-    }
-
-    const dx = game.rng.intRange(-2, 2);
-    const dy = game.rng.intRange(-2, 2);
-    moveToward(
-      game,
-      unit,
-      Math.max(0, Math.min(game.map.width - 1, unit.x + dx)),
-      Math.max(0, Math.min(game.map.height - 1, unit.y + dy))
-    );
-  }
-}
-
-function aiNaval(game: Game, unit: Unit, civId: number, enemies: CivState[]): void {
-  const enemy = game.unitsAt(unit.x, unit.y).find((u) => u.civId !== civId);
-  // Seek sea combat
-  for (const other of game.units) {
-    if (other.civId === civId) continue;
-    const ot = UNIT_TYPES.find((t) => t.id === other.typeId)!;
-    if (ot.domain !== 'sea' && ot.domain !== 'land') continue;
-    if (Math.hypot(other.x - unit.x, other.y - unit.y) <= 1.5) {
-      if (areAtWar(game.civs[civId]!, game.civs[other.civId]!)) {
-        game.tryAttack(unit, other.x, other.y);
-        return;
-      }
-    }
-  }
-  void enemy;
-  // Drop cargo on enemy coast
-  if (unit.cargo.length && enemies.length) {
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      const lx = unit.x + dx;
-      const ly = unit.y + dy;
-      const t = game.map.tiles[ly]?.[lx];
-      if (t && isLand(t)) {
-        game.disembark(unit, lx, ly);
-        return;
-      }
-    }
-  }
-  const targetCities = game.cities.filter((c) => enemies.some((e) => e.id === c.civId));
-  if (targetCities.length) {
-    const ec = targetCities.reduce((a, b) => {
-      const da = Math.hypot(a.x - unit.x, a.y - unit.y);
-      const db = Math.hypot(b.x - unit.x, b.y - unit.y);
-      return da < db ? a : b;
-    });
-    // Move toward coastal adjacent
-    moveTowardSea(game, unit, ec.x, ec.y);
-    return;
-  }
-  moveTowardSea(
+  const bestDef =
+    [...land].sort((a, b) => b.defense - a.defense || a.cost - b.cost)[0]?.id ?? 'warrior';
+  const bestAtk =
+    [...land].sort(
+      (a, b) => b.attack + b.moves * 0.5 - (a.attack + a.moves * 0.5) || a.cost - b.cost
+    )[0]?.id ?? 'warrior';
+  return {
     game,
-    unit,
-    Math.max(0, Math.min(game.map.width - 1, unit.x + game.rng.intRange(-3, 3))),
-    Math.max(0, Math.min(game.map.height - 1, unit.y + game.rng.intRange(-3, 3)))
-  );
+    civ,
+    civId,
+    mem: memFor(game, civId),
+    diff: difficultyProfile(game.config.difficulty),
+    cities,
+    enemies,
+    warCivs,
+    threat,
+    unlockedUnits: uu,
+    unlockedBuildings: new Set(unlockedBuildings(civ)),
+    bestDefender: bestDef,
+    bestAttacker: bestAtk,
+    busy: new Set(),
+    garrisonPlan: new Map(),
+  };
 }
 
-function aiSettler(game: Game, unit: Unit, cities: City[]): void {
-  // Prefer canFoundCity (Chebyshev < 2 spacing) over Euclidean hypot so AI
-  // cannot plant on a diagonal-adjacent tile either.
-  const tile = game.map.tiles[unit.y]![unit.x]!;
-  const minDist = cities.length === 0 ? 0 : 3;
-  const far = cities.every((c) => Math.hypot(c.x - unit.x, c.y - unit.y) >= minDist);
-  if (far && isLand(tile) && game.canFoundCity(unit)) {
-    game.foundCity(unit);
-    return;
-  }
-  if (cities.length) {
-    const nearest = cities.reduce((a, b) => {
-      const da = Math.hypot(a.x - unit.x, a.y - unit.y);
-      const db = Math.hypot(b.x - unit.x, b.y - unit.y);
-      return da < db ? a : b;
-    });
-    const tx = Math.max(
-      1,
-      Math.min(game.map.width - 2, unit.x + Math.sign(unit.x - nearest.x) * 2)
-    );
-    const ty = Math.max(
-      1,
-      Math.min(game.map.height - 2, unit.y + Math.sign(unit.y - nearest.y) * 2)
-    );
-    moveToward(game, unit, tx, ty);
-  }
+// ---------------------------------------------------------------------------
+// Government & research
+// ---------------------------------------------------------------------------
+
+function manageGovernment(ctx: Ctx): void {
+  const { civ, game, mem } = ctx;
+  if (civ.anarchyTurns > 0 || civ.pendingGovernment) return;
+  if (game.turn - mem.lastGovChange < 40) return;
+  const avail = new Set<string>(availableGovernments(civ).map((g) => g.id));
+  const warlike = ctx.warCivs.length > 0 || ctx.diff.aiAggression >= 0.9;
+  const prefer = warlike
+    ? ['collective', 'creed', 'monarchy']
+    : ['commonwealth', 'senate', 'monarchy'];
+  const pick = prefer.find((id) => avail.has(id));
+  if (!pick || pick === civ.government) return;
+  // Only switch when it is a real upgrade over the current regime.
+  const rank = (id: string) => (prefer.indexOf(id) === -1 ? 99 : prefer.indexOf(id));
+  if (rank(civ.government) <= rank(pick)) return;
+  if (!game.rng.chance(civ.government === 'autocracy' ? 0.3 : 0.08)) return;
+  startRevolution(civ, pick as CivState['government']);
+  mem.lastGovChange = game.turn;
 }
 
-function findNearbyEnemy(game: Game, unit: Unit, civId: number): Unit | null {
-  const civ = game.civs[civId]!;
-  for (const other of game.units) {
-    if (other.civId === civId || other.embarkedOn) continue;
-    if (!areAtWar(civ, game.civs[other.civId]!)) continue;
-    if (Math.hypot(other.x - unit.x, other.y - unit.y) <= 1.5) return other;
+const RESEARCH_GOALS = [
+  'bronze_working',
+  'alphabet',
+  'ceremonial_burial',
+  'pottery',
+  'warrior_code',
+  'writing',
+  'code_of_laws',
+  'monarchy',
+  'currency',
+  'masonry',
+  'horseback_riding',
+  'the_wheel',
+  'polytheism',
+  'literacy',
+  'mathematics',
+  'philosophy',
+  'construction',
+  'trade',
+  'the_republic',
+  'iron_working',
+  'monotheism',
+  'feudalism',
+  'astronomy',
+  'university',
+  'banking',
+  'invention',
+  'gunpowder',
+  'sanitation',
+  'theology',
+  'navigation',
+  'physics',
+  'economics',
+  'democracy',
+  'theory_of_gravity',
+  'railroad',
+  'industrialization',
+  'conscription',
+  'electricity',
+  'the_corporation',
+  'refining',
+  'steel',
+  'electronics',
+  'automobile',
+  'computers',
+  'space_flight',
+];
+
+const MILITARY_GOALS = ['bronze_working', 'warrior_code', 'iron_working', 'feudalism', 'gunpowder', 'conscription'];
+
+/** First not-yet-known prerequisite of `goal` that is researchable now. */
+function stepTowardTech(
+  civ: CivState,
+  goal: string,
+  avail: Set<string>,
+  seen = new Set<string>()
+): string | null {
+  if (civ.techs.includes(goal) || seen.has(goal)) return null;
+  seen.add(goal);
+  if (avail.has(goal)) return goal;
+  const def = TECHS.find((t) => t.id === goal);
+  if (!def) return null;
+  for (const r of def.requires) {
+    const s = stepTowardTech(civ, r, avail, seen);
+    if (s) return s;
   }
   return null;
 }
 
-function moveToward(game: Game, unit: Unit, gx: number, gy: number): void {
-  const path = findPath(
-    game.map.tiles,
-    game.map.width,
-    game.map.height,
-    unit.x,
-    unit.y,
-    gx,
-    gy,
-    (t) => isLand(t) || !!game.cityAt(t.x, t.y)
+function manageResearch(ctx: Ctx): void {
+  const { civ } = ctx;
+  ensureResearching(civ);
+  if (civ.researching && !civ.techs.includes(civ.researching)) return;
+  const avail = availableTechs(civ);
+  if (!avail.length) return;
+  const ids = new Set(avail.map((t) => t.id));
+  let pick: string | null = null;
+  // At war with poor defenders → rush the next military tech.
+  if (ctx.warCivs.length && utype(ctx.bestDefender).defense < 4) {
+    for (const g of MILITARY_GOALS) {
+      pick = stepTowardTech(civ, g, ids);
+      if (pick) break;
+    }
+  }
+  if (!pick) {
+    for (const g of RESEARCH_GOALS) {
+      pick = stepTowardTech(civ, g, ids);
+      if (pick) break;
+    }
+  }
+  if (!pick) {
+    const sorted = [...avail].sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id));
+    pick = sorted[0]!.id;
+  }
+  civ.researching = pick;
+}
+
+// ---------------------------------------------------------------------------
+// Diplomacy: occasional wars of opportunity, peace when it goes badly
+// ---------------------------------------------------------------------------
+
+function militaryPower(game: Game, civId: number): number {
+  let p = 0;
+  for (const u of game.units) {
+    if (u.civId !== civId) continue;
+    const t = utype(u.typeId);
+    if (t.role !== 'military' && t.role !== 'naval') continue;
+    p += ((t.attack + t.defense) / 2) * (u.hp / u.maxHp);
+  }
+  return p;
+}
+
+function manageDiplomacy(ctx: Ctx): void {
+  const { game, civ, mem, diff } = ctx;
+  const myUnits = game.units.filter((u) => u.civId === civ.id);
+  const myPower = militaryPower(game, civ.id);
+  for (const other of game.civs) {
+    if (other.id === civ.id || !other.alive || other.isBarbarian || !other.inGame) continue;
+    const theirCities = game.cities.filter((c) => c.civId === other.id);
+    // Contact: units within 2 tiles or cities within 5.
+    if (!civ.met.includes(other.id)) {
+      const theirUnits = game.units.filter((u) => u.civId === other.id);
+      const close =
+        myUnits.some((a) => theirUnits.some((b) => cheb(a.x, a.y, b.x, b.y) <= 2)) ||
+        ctx.cities.some((a) => theirCities.some((b) => cheb(a.x, a.y, b.x, b.y) <= 5));
+      if (close) game.log(meet(civ, other), 'diplomacy');
+      else continue;
+    }
+    const theirPower = militaryPower(game, other.id);
+    const otherIsHuman = other.id === game.config.playerCivId;
+    if (areAtWar(civ, other)) {
+      if (otherIsHuman) continue; // DIPLO-AI-AUTO-PEACE: the human must accept peace
+      const since = game.turn - (mem.warStart[other.id] ?? game.turn - 30);
+      if (since < 15) continue;
+      const losing = myPower < theirPower * 0.8;
+      if (losing ? game.rng.chance(0.15) : game.rng.chance(0.03)) {
+        const msg = game.rng.chance(0.5) ? makePeace(civ, other) : makeCeasefire(civ, other);
+        game.log(msg, 'diplomacy');
+        mem.lastPeace[other.id] = game.turn;
+        memFor(game, other.id).lastPeace[civ.id] = game.turn;
+      }
+      continue;
+    }
+    // Consider a war of opportunity.
+    if (game.turn < diff.aiFirstWarTurn) continue;
+    if (ctx.warCivs.length) continue;
+    if (civ.ceasefires.some((c) => c.id === other.id)) continue;
+    if (civ.alliances.includes(other.id)) continue;
+    if (game.turn - (mem.lastPeace[other.id] ?? -100) < 30) continue;
+    if (!theirCities.length) continue;
+    const neighbor = ctx.cities.some((a) =>
+      theirCities.some((b) => cheb(a.x, a.y, b.x, b.y) <= 10)
+    );
+    if (!neighbor) continue;
+    if (myPower < Math.max(4, theirPower * 1.5)) continue;
+    const crowded = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 20;
+    let p = 0.025 * diff.aiAggression * (crowded ? 2 : 1);
+    if (otherIsHuman) p *= 0.6;
+    if (!game.rng.chance(p)) continue;
+    game.log(declareWar(civ, other), 'diplomacy');
+    if (otherIsHuman) game.notifyDiplomacyAudio('war');
+    mem.warStart[other.id] = game.turn;
+    memFor(game, other.id).warStart[civ.id] = game.turn;
+    ctx.enemies.add(other.id);
+    ctx.warCivs.push(other.id);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Units
+// ---------------------------------------------------------------------------
+
+function garrisonNeed(ctx: Ctx, city: City): number {
+  const { game } = ctx;
+  let need = 1;
+  const threat = ctx.threat.get(city.id) ?? 0;
+  if (threat > 0) need++;
+  if (threat > 6) need++;
+  if (
+    ctx.warCivs.length &&
+    game.cities.some(
+      (c) => ctx.warCivs.includes(c.civId) && cheb(c.x, c.y, city.x, city.y) <= 8
+    )
+  ) {
+    need++;
+  }
+  if (city.buildings.includes('palace') && ctx.cities.length >= 4) need = Math.max(need, 2);
+  return Math.min(3, need);
+}
+
+function fortifyQuiet(unit: Unit): void {
+  if (!unit.fortified) {
+    unit.fortified = true;
+    unit.fortifyTurns = 0;
+  }
+  unit.orders = 'fortify';
+  unit.gotoPath = null;
+  unit.movesLeft = 0;
+}
+
+/** Run an engine action while keeping its chatter out of the player's log. */
+function quietly<T>(game: Game, fn: () => T): T {
+  const last = game.logEntries[game.logEntries.length - 1];
+  const status = game.statusMessage;
+  const r = fn();
+  while (game.logEntries.length && game.logEntries[game.logEntries.length - 1] !== last) {
+    game.logEntries.pop();
+  }
+  game.statusMessage = status;
+  return r;
+}
+
+/**
+ * Walk `unit` toward (gx,gy) using up to all its moves. Never enters a tile with
+ * foreign units or a foreign city (attack helpers handle those).
+ * Returns true if it moved at least once.
+ */
+function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): boolean {
+  const { game } = ctx;
+  if (cheb(unit.x, unit.y, gx, gy) <= stopAt) return false;
+  const path = landPath(game, unit, gx, gy);
+  if (!path.length) return false;
+  let moved = false;
+  for (const step of path) {
+    if (unit.movesLeft <= 0 || !alive(game, unit)) break;
+    if (cheb(unit.x, unit.y, gx, gy) <= stopAt) break;
+    if (game.unitsAt(step.x, step.y).some((u) => u.civId !== unit.civId)) break;
+    const c = game.cityAt(step.x, step.y);
+    if (c && c.civId !== unit.civId) break;
+    const bx = unit.x;
+    const by = unit.y;
+    if (!game.moveUnit(unit, step.x, step.y)) break;
+    if (unit.x === bx && unit.y === by) break;
+    moved = true;
+  }
+  return moved;
+}
+
+function manageUnits(ctx: Ctx): void {
+  const { game, civId, mem } = ctx;
+  const mine = game.units.filter((u) => u.civId === civId && u.embarkedOn === null);
+
+  // Forget dead units.
+  const ids = new Set(mine.map((u) => u.id));
+  for (const k of [...mem.settlerTarget.keys()]) if (!ids.has(k)) mem.settlerTarget.delete(k);
+  for (const k of [...mem.workerJob.keys()]) if (!ids.has(k)) mem.workerJob.delete(k);
+  if (mem.explorerId !== null && !ids.has(mem.explorerId)) mem.explorerId = null;
+
+  // CITY-ENEMY-STACK-NO-CAPTURE: units standing in an empty foreign city at war claim it.
+  for (const u of mine) {
+    const t = utype(u.typeId);
+    if (t.domain !== 'land' || t.attack <= 0 || t.spy || u.movesLeft <= 0) continue;
+    const here = game.cityAt(u.x, u.y);
+    if (here && here.civId !== civId) {
+      const garrison = game.unitsAt(u.x, u.y).filter((x) => x.civId === here.civId);
+      if (!garrison.length && game.authorizeCityCapture(here, u)) {
+        game.captureCity(here, u);
+        u.movesLeft = 0;
+      }
+    }
+  }
+
+  // Settlers: found cities or improve terrain.
+  for (const u of mine) {
+    if (isSettlerUnit(u) && u.movesLeft > 0 && alive(game, u)) {
+      ctx.busy.add(u.id);
+      aiSettler(ctx, u);
+    }
+  }
+  ctx.cities = game.cities.filter((c) => c.civId === civId);
+
+  // Sea / air / trade units: simple behaviors.
+  for (const u of mine) {
+    const t = utype(u.typeId);
+    if (!alive(game, u) || u.movesLeft <= 0) continue;
+    if (t.caravan) {
+      ctx.busy.add(u.id);
+      aiCaravan(ctx, u);
+    } else if (t.domain === 'sea') {
+      ctx.busy.add(u.id);
+      aiNaval(game, u, civId);
+    } else if (t.domain === 'air') {
+      ctx.busy.add(u.id);
+      const home = nearestCity(ctx.cities, u.x, u.y);
+      if (home && (u.x !== home.x || u.y !== home.y)) game.tryAirAction(u, home.x, home.y);
+    }
+  }
+
+  const military = mine.filter((u) => alive(game, u) && isMilitaryLand(u));
+  planGarrisons(ctx, military);
+  runArmy(ctx, military);
+  runExplorer(ctx, military);
+  runFreeUnits(ctx, military);
+}
+
+/** Caravans open the most lucrative route available from their nearest city. */
+function aiCaravan(ctx: Ctx, u: Unit): void {
+  const { game } = ctx;
+  const from = nearestCity(ctx.cities, u.x, u.y);
+  if (!from) return;
+  let best: City | null = null;
+  let bs = -Infinity;
+  for (const c of game.cities) {
+    if (c.id === from.id || c.civId === BARBARIAN_CIV_ID) continue;
+    if (c.civId !== ctx.civId && (ctx.enemies.has(c.civId) || !ctx.civ.met.includes(c.civId))) continue;
+    if (from.tradeRoutes.some((r) => r.toCityId === c.id)) continue;
+    const d = Math.hypot(from.x - c.x, from.y - c.y);
+    if (d < 3) continue;
+    const s = (2 + d * 0.15) * (c.civId !== ctx.civId ? 1.5 : 1);
+    if (s > bs) {
+      bs = s;
+      best = c;
+    }
+  }
+  if (best && from.tradeRoutes.length < 3) {
+    const dest = best;
+    quietly(game, () => game.finishTradeRoute(u, dest));
+  } else if (u.x !== from.x || u.y !== from.y) {
+    walkToward(ctx, u, from.x, from.y);
+  } else {
+    game.removeUnit(u); // nowhere to trade: disband
+  }
+}
+
+function nearestCity(cities: City[], x: number, y: number): City | null {
+  let best: City | null = null;
+  let bd = Infinity;
+  for (const c of cities) {
+    const d = cheb(c.x, c.y, x, y);
+    if (d < bd) {
+      bd = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** Choose garrisons, fortify them, and pull free units toward undefended cities. */
+function planGarrisons(ctx: Ctx, military: Unit[]): void {
+  const { game } = ctx;
+  const armyIds = new Set(ctx.mem.army?.members ?? []);
+  const defScore = (u: Unit) => utype(u.typeId).defense * 10 + u.hp + u.veteran;
+
+  const deficits: { city: City; missing: number }[] = [];
+  for (const city of ctx.cities) {
+    const need = garrisonNeed(ctx, city);
+    const here = military
+      .filter((u) => u.x === city.x && u.y === city.y && alive(game, u))
+      .sort((a, b) => defScore(b) - defScore(a) || a.id - b.id);
+    const keep = here
+      .filter((u) => !armyIds.has(u.id) || !ctx.mem.army?.marching)
+      .slice(0, need);
+    for (const u of keep) {
+      ctx.busy.add(u.id);
+      if (armyIds.has(u.id)) removeFromArmy(ctx, u.id);
+      if (ctx.mem.explorerId === u.id) ctx.mem.explorerId = null;
+      // A garrison may strike an adjacent weak attacker when a second defender remains.
+      if (u.movesLeft > 0 && here.length > 1) strikeAdjacent(ctx, u, 0.65);
+      if (alive(game, u) && u.x === city.x && u.y === city.y) fortifyQuiet(u);
+    }
+    // Obsolete extras: disband when clearly outclassed and surplus.
+    const bestDef = utype(ctx.bestDefender).defense;
+    const bestAtk = utype(ctx.bestAttacker).attack;
+    for (const u of here.slice(keep.length)) {
+      if (armyIds.has(u.id) || ctx.busy.has(u.id)) continue;
+      const t = utype(u.typeId);
+      if (keep.length >= need && t.defense * 2 <= bestDef && t.attack * 2 <= bestAtk) {
+        ctx.busy.add(u.id);
+        game.removeUnit(u);
+      }
+    }
+    ctx.garrisonPlan.set(city.id, keep.length);
+    if (keep.length < need) deficits.push({ city, missing: need - keep.length });
+  }
+  // Fill deficits: most threatened first, nearest free unit.
+  deficits.sort(
+    (a, b) =>
+      (ctx.threat.get(b.city.id) ?? 0) - (ctx.threat.get(a.city.id) ?? 0) || a.city.id - b.city.id
   );
-  if (!path.length) return;
-  const step = path[0]!;
-  // CITY-ENEMY-STACK-NO-CAPTURE: empty enemy cities must go through tryAttack
-  // (barbarians already do this). Peaceful moveUnit onto a foreign city left
-  // stacks occupying the tile without changing ownership.
-  const enemy = game.unitsAt(step.x, step.y).find((u) => u.civId !== unit.civId);
-  const city = game.cityAt(step.x, step.y);
-  if (enemy || (city && city.civId !== unit.civId)) {
-    // Defenders and empty foreign cities both require war (tryAttack enforces).
-    if (enemy && !areAtWar(game.civs[unit.civId]!, game.civs[enemy.civId]!)) {
-      return;
+  for (const d of deficits) {
+    for (let k = 0; k < d.missing; k++) {
+      let best: Unit | null = null;
+      let bs = Infinity;
+      for (const u of military) {
+        if (ctx.busy.has(u.id) || !alive(game, u)) continue;
+        if (armyIds.has(u.id) && ctx.mem.army?.marching) continue;
+        const dist = cheb(u.x, u.y, d.city.x, d.city.y);
+        if (dist > 12) continue;
+        const s = dist - utype(u.typeId).defense * 1.5;
+        if (s < bs) {
+          bs = s;
+          best = u;
+        }
+      }
+      if (!best) break;
+      ctx.busy.add(best.id);
+      if (armyIds.has(best.id)) removeFromArmy(ctx, best.id);
+      if (ctx.mem.explorerId === best.id) ctx.mem.explorerId = null;
+      ctx.garrisonPlan.set(d.city.id, (ctx.garrisonPlan.get(d.city.id) ?? 0) + 1);
+      best.fortified = false;
+      if (best.movesLeft > 0) walkToward(ctx, best, d.city.x, d.city.y);
+      if (alive(game, best) && best.x === d.city.x && best.y === d.city.y) fortifyQuiet(best);
     }
-    if (city && city.civId !== unit.civId && !enemy) {
-      if (!areAtWar(game.civs[unit.civId]!, game.civs[city.civId]!)) return;
+  }
+}
+
+/** Attack the best adjacent enemy if odds ≥ minOdds. Returns true if it attacked. */
+function strikeAdjacent(ctx: Ctx, u: Unit, minOdds: number): boolean {
+  const { game } = ctx;
+  if (u.movesLeft <= 0 || utype(u.typeId).attack <= 0) return false;
+  let best: { x: number; y: number; odds: number } | null = null;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const x = u.x + dx;
+      const y = u.y + dy;
+      const t = game.map.tiles[y]?.[x];
+      if (!t || !isLand(t)) continue;
+      const foes = game.unitsAt(x, y).filter((o) => o.civId !== u.civId);
+      if (!foes.length) continue;
+      if (!foes.every((o) => ctx.enemies.has(o.civId))) continue;
+      const odds = estimateAttackOdds(game, u, x, y);
+      if (!best || odds > best.odds) best = { x, y, odds };
     }
-    game.tryAttack(unit, step.x, step.y);
+  }
+  if (!best) return false;
+  // Full-health units are only wounded on a loss; wounded ones must be surer.
+  const need = u.hp > u.maxHp / 2 ? minOdds : Math.max(minOdds, 0.6);
+  if (best.odds < need) return false;
+  const def = topDefender(game, best.x, best.y, u.civId);
+  if (def && !areAtWar(ctx.civ, game.civs[def.civId]!)) return false;
+  game.tryAttack(u, best.x, best.y);
+  return true;
+}
+
+function removeFromArmy(ctx: Ctx, id: number): void {
+  const a = ctx.mem.army;
+  if (a) a.members = a.members.filter((m) => m !== id);
+}
+
+// --- Explorer --------------------------------------------------------------
+
+function runExplorer(ctx: Ctx, military: Unit[]): void {
+  const { game, mem, civId } = ctx;
+  if (game.turn > 120) {
+    mem.explorerId = null;
     return;
   }
-  game.moveUnit(unit, step.x, step.y);
+  let ex = military.find((u) => u.id === mem.explorerId && alive(game, u)) ?? null;
+  if (!ex && game.turn < 60 && !mem.exploreDone) {
+    ex =
+      military.find(
+        (u) =>
+          !ctx.busy.has(u.id) &&
+          alive(game, u) &&
+          !(ctx.mem.army?.members.includes(u.id) ?? false)
+      ) ?? null;
+    if (ex) mem.explorerId = ex.id;
+  }
+  if (!ex || ex.movesLeft <= 0 || ctx.busy.has(ex.id)) return;
+  ctx.busy.add(ex.id);
+  ex.fortified = false;
+  // Retreat when hurt.
+  if (ex.hp <= ex.maxHp / 2) {
+    const home = nearestCity(ctx.cities, ex.x, ex.y);
+    if (home) walkToward(ctx, ex, home.x, home.y);
+    return;
+  }
+  const { width, height, tiles } = game.map;
+  const dist = landDistanceField(game, civId, ex.x, ex.y, 40);
+  let best = -1;
+  let bs = Infinity;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const d = dist[i]!;
+      if (d === Infinity || d === 0) continue;
+      const t = tiles[y]![x]!;
+      let s = Infinity;
+      if (t.hut && t.explored[civId]) s = d - 6;
+      else if (!t.explored[civId]) s = d;
+      if (s < bs) {
+        bs = s;
+        best = i;
+      }
+    }
+  }
+  if (best < 0) {
+    mem.explorerId = null; // nothing left to see on this landmass
+    mem.exploreDone = true;
+    ctx.busy.delete(ex.id);
+    return;
+  }
+  walkToward(ctx, ex, best % width, Math.floor(best / width));
 }
 
-function moveTowardSea(game: Game, unit: Unit, gx: number, gy: number): void {
+// --- Army ------------------------------------------------------------------
+
+function cityDefenseValue(game: Game, city: City): number {
+  let v = 0;
+  for (const u of game.unitsAt(city.x, city.y)) {
+    if (u.civId !== city.civId) continue;
+    const t = utype(u.typeId);
+    v += t.defense * (u.hp / u.maxHp) * (u.fortified ? 1.5 : 1);
+  }
+  const walls = city.buildings.includes('walls') ? 2 : 1;
+  return v * 1.5 * walls;
+}
+
+function isAttacker(u: Unit): boolean {
+  const t = utype(u.typeId);
+  return t.attack >= 2 && t.attack >= t.defense;
+}
+
+function runArmy(ctx: Ctx, military: Unit[]): void {
+  const { game, mem } = ctx;
+  const byId = new Map(military.map((u) => [u.id, u]));
+  let army = mem.army;
+  if (army) {
+    army.members = army.members.filter((id) => {
+      const u = byId.get(id);
+      return !!u && alive(game, u);
+    });
+    const a = army;
+    const target = game.cities.find((c) => c.id === a.targetCityId);
+    const stage = ctx.cities.find((c) => c.id === a.stageCityId);
+    const stillHostile =
+      !!target &&
+      target.civId !== ctx.civId &&
+      (target.civId === BARBARIAN_CIV_ID || areAtWar(ctx.civ, game.civs[target.civId]!));
+    const attackers = a.members.filter((id) => isAttacker(byId.get(id)!)).length;
+    if (
+      !target ||
+      !stage ||
+      !stillHostile ||
+      game.turn - a.formedTurn > 45 ||
+      (a.marching && attackers === 0)
+    ) {
+      mem.army = null;
+      army = null;
+    }
+  }
+  if (!army) {
+    army = formArmy(ctx, military);
+    if (!army) return;
+    mem.army = army;
+  }
+  const target = game.cities.find((c) => c.id === army.targetCityId)!;
+  const stage = ctx.cities.find((c) => c.id === army.stageCityId)!;
+  // Recruit free attackers (cap 6).
+  for (const u of military) {
+    if (army.members.length >= 6) break;
+    if (ctx.busy.has(u.id) || army.members.includes(u.id) || !alive(game, u)) continue;
+    if (u.id === mem.explorerId || !isAttacker(u)) continue;
+    if (cheb(u.x, u.y, stage.x, stage.y) > 14) continue;
+    army.members.push(u.id);
+  }
+  const members = army.members
+    .map((id) => byId.get(id))
+    .filter((u): u is Unit => !!u && alive(game, u));
+  for (const u of members) ctx.busy.add(u.id);
+  const attackers = members.filter(isAttacker);
+  const garrisonCount = game
+    .unitsAt(target.x, target.y)
+    .filter((u) => u.civId === target.civId).length;
+  const needed = target.civId === BARBARIAN_CIV_ID && garrisonCount <= 1 ? 2 : 3;
+
+  if (!army.marching) {
+    let gathered = 0;
+    for (const u of members) {
+      u.fortified = false;
+      if (cheb(u.x, u.y, stage.x, stage.y) <= 1) gathered++;
+      else if (u.movesLeft > 0) walkToward(ctx, u, stage.x, stage.y);
+    }
+    const gatheredAttackers = attackers.filter(
+      (u) => alive(game, u) && cheb(u.x, u.y, stage.x, stage.y) <= 1
+    ).length;
+    if (gatheredAttackers >= needed && gathered >= needed) {
+      army.marching = true;
+    } else {
+      for (const u of members) {
+        if (alive(game, u) && u.x === stage.x && u.y === stage.y) fortifyQuiet(u);
+      }
+      return;
+    }
+  }
+
+  // March as a group: nobody gets more than one step ahead of the laggard.
+  const laggard = Math.max(...members.map((u) => cheb(u.x, u.y, target.x, target.y)));
+  const hold = Math.max(1, laggard - 1);
+  // Escorts move first so attackers can stack on them.
+  const order = [...members].sort(
+    (a, b) => Number(isAttacker(a)) - Number(isAttacker(b)) || a.id - b.id
+  );
+  for (const u of order) {
+    if (!alive(game, u) || u.movesLeft <= 0) continue;
+    u.fortified = false;
+    if (cheb(u.x, u.y, target.x, target.y) > hold) walkToward(ctx, u, target.x, target.y, hold);
+  }
+  // Assault: adjacent attackers strike when odds are decent and the stack has arrived.
+  const adjacent = attackers.filter(
+    (u) => alive(game, u) && cheb(u.x, u.y, target.x, target.y) === 1
+  );
+  if (adjacent.length >= Math.min(2, attackers.length)) {
+    adjacent.sort((a, b) => b.hp - a.hp || a.id - b.id);
+    for (const u of adjacent) {
+      if (!alive(game, u) || u.movesLeft <= 0) continue;
+      if (target.civId === ctx.civId) break; // captured
+      const odds = estimateAttackOdds(game, u, target.x, target.y);
+      const empty = !game.unitsAt(target.x, target.y).some((o) => o.civId !== ctx.civId);
+      if (empty || odds >= (u.hp > u.maxHp / 2 ? 0.33 : 0.55)) {
+        game.tryAttack(u, target.x, target.y);
+      }
+    }
+  }
+  // Others pick off adjacent field units; escorts dig in.
+  for (const u of members) {
+    if (!alive(game, u) || u.movesLeft <= 0) continue;
+    if (isAttacker(u)) strikeAdjacent(ctx, u, 0.5);
+    else if (cheb(u.x, u.y, target.x, target.y) <= hold) fortifyQuiet(u);
+  }
+  if (target.civId === ctx.civId) ctx.mem.army = null;
+}
+
+function formArmy(ctx: Ctx, military: Unit[]): Army | null {
+  const { game } = ctx;
+  if (!ctx.cities.length) return null;
+  const free = military.filter(
+    (u) => !ctx.busy.has(u.id) && alive(game, u) && u.id !== ctx.mem.explorerId
+  );
+  const freeAttackers = free.filter(isAttacker);
+  if (freeAttackers.length < 2) return null;
+  const targets = game.cities.filter(
+    (c) =>
+      c.civId !== ctx.civId && (ctx.warCivs.includes(c.civId) || c.civId === BARBARIAN_CIV_ID)
+  );
+  if (!targets.length) return null;
+  let best: { target: City; stage: City; score: number } | null = null;
+  for (const t of targets) {
+    const stage = nearestCity(ctx.cities, t.x, t.y)!;
+    const d = cheb(stage.x, stage.y, t.x, t.y);
+    if (d > 14) continue;
+    const score =
+      d * 2 + cityDefenseValue(game, t) * 2 - (t.buildings.includes('palace') ? 3 : 0);
+    if (!best || score < best.score) best = { target: t, stage, score };
+  }
+  if (!best) return null;
+  // Barbarian enclaves only when weakly held; real enemies whenever at war.
+  if (best.target.civId === BARBARIAN_CIV_ID && cityDefenseValue(game, best.target) > 9) {
+    return null;
+  }
+  // Reachability by land.
+  const dist = landDistanceField(game, ctx.civId, best.stage.x, best.stage.y, 30);
+  const w = game.map.width;
+  let reachable = false;
+  for (let dy = -1; dy <= 1 && !reachable; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = best.target.x + dx;
+      const y = best.target.y + dy;
+      if (x < 0 || y < 0 || x >= w || y >= game.map.height) continue;
+      if (dist[y * w + x]! < Infinity) {
+        reachable = true;
+        break;
+      }
+    }
+  }
+  if (!reachable) return null;
+  const members = freeAttackers.slice(0, 4).map((u) => u.id);
+  const escort = free
+    .filter((u) => !isAttacker(u))
+    .sort((a, b) => utype(b.typeId).defense - utype(a.typeId).defense)[0];
+  if (escort) members.push(escort.id);
+  return {
+    targetCityId: best.target.id,
+    stageCityId: best.stage.id,
+    members,
+    marching: false,
+    formedTurn: game.turn,
+  };
+}
+
+// --- Free units ------------------------------------------------------------
+
+function runFreeUnits(ctx: Ctx, military: Unit[]): void {
+  const { game } = ctx;
+  for (const u of military) {
+    if (ctx.busy.has(u.id) || !alive(game, u) || u.movesLeft <= 0) continue;
+    ctx.busy.add(u.id);
+    u.fortified = false;
+    if (strikeAdjacent(ctx, u, 0.45)) continue;
+    // Hunt hostile units near our cities.
+    let prey: Unit | null = null;
+    let pd = Infinity;
+    for (const o of game.units) {
+      if (!ctx.enemies.has(o.civId) || o.embarkedOn !== null) continue;
+      const d = cheb(o.x, o.y, u.x, u.y);
+      if (d > 6 || d >= pd) continue;
+      if (!ctx.cities.some((c) => cheb(c.x, c.y, o.x, o.y) <= 4)) continue;
+      if (game.cityAt(o.x, o.y)) continue;
+      if (estimateAttackOdds(game, u, o.x, o.y) < 0.5) continue;
+      pd = d;
+      prey = o;
+    }
+    if (prey) {
+      walkToward(ctx, u, prey.x, prey.y, 1);
+      if (alive(game, u)) strikeAdjacent(ctx, u, 0.45);
+      continue;
+    }
+    // Reserve: reinforce the most threatened / thinnest city.
+    let home: City | null = null;
+    let hs = -Infinity;
+    for (const c of ctx.cities) {
+      const s =
+        (ctx.threat.get(c.id) ?? 0) * 2 -
+        (ctx.garrisonPlan.get(c.id) ?? 0) * 3 -
+        cheb(c.x, c.y, u.x, u.y) * 0.5;
+      if (s > hs) {
+        hs = s;
+        home = c;
+      }
+    }
+    if (home) {
+      ctx.garrisonPlan.set(home.id, (ctx.garrisonPlan.get(home.id) ?? 0) + 1);
+      if (u.x !== home.x || u.y !== home.y) walkToward(ctx, u, home.x, home.y);
+      if (alive(game, u) && u.x === home.x && u.y === home.y) fortifyQuiet(u);
+    }
+  }
+}
+
+// --- Naval (minimal) ---------------------------------------------------------
+
+function aiNaval(game: Game, unit: Unit, civId: number): void {
+  const civ = game.civs[civId]!;
+  for (const other of game.units) {
+    if (other.civId === civId || other.embarkedOn !== null) continue;
+    if (cheb(other.x, other.y, unit.x, unit.y) > 1) continue;
+    if (!areAtWar(civ, game.civs[other.civId]!)) continue;
+    if (!isOcean(game.map.tiles[other.y]![other.x]!)) continue;
+    if (estimateAttackOdds(game, unit, other.x, other.y) >= 0.5) {
+      game.tryAttack(unit, other.x, other.y);
+      return;
+    }
+  }
+  const ports = game.cities.filter((c) => c.civId === civId && isCoastal(game.map, c.x, c.y));
+  const tx = Math.max(0, Math.min(game.map.width - 1, unit.x + game.rng.intRange(-3, 3)));
+  const ty = Math.max(0, Math.min(game.map.height - 1, unit.y + game.rng.intRange(-3, 3)));
   const path = findPath(
     game.map.tiles,
     game.map.width,
     game.map.height,
     unit.x,
     unit.y,
-    gx,
-    gy,
+    tx,
+    ty,
     (t) => {
-      if (isOcean(t)) return true;
-      const city = game.cityAt(t.x, t.y);
-      return !!city && isCoastal(game.map, city.x, city.y);
-    }
+      if (isOcean(t)) return !game.unitsAt(t.x, t.y).some((u) => u.civId !== civId);
+      return ports.some((c) => c.x === t.x && c.y === t.y);
+    },
+    () => 1
   );
-  if (!path.length) return;
-  const step = path[0]!;
-  game.moveUnit(unit, step.x, step.y);
+  const step = path[0];
+  if (!step) return;
+  const t = game.map.tiles[step.y]![step.x]!;
+  if (isOcean(t) || ports.some((c) => c.x === step.x && c.y === step.y)) {
+    game.moveUnit(unit, step.x, step.y);
+  }
 }
 
-function manageDiplomacy(game: Game, civ: CivState, aggression: number): void {
-  for (const other of game.civs) {
-    if (other.id === civ.id || !other.alive || other.isBarbarian) continue;
-    if (!civ.met.includes(other.id)) {
-      const myU = game.units.filter((u) => u.civId === civ.id);
-      const theirU = game.units.filter((u) => u.civId === other.id);
-      for (const a of myU) {
-        for (const b of theirU) {
-          if (Math.hypot(a.x - b.x, a.y - b.y) <= 2) {
-            game.log(meet(civ, other), 'diplomacy');
-          }
+// ---------------------------------------------------------------------------
+// Settlers: city sites and terrain improvement
+// ---------------------------------------------------------------------------
+
+const SITE_YIELD: Record<string, [number, number, number]> = {
+  ocean: [1, 0, 2],
+  grassland: [2, 0, 1],
+  plains: [1, 1, 1],
+  forest: [1, 2, 0],
+  hills: [1, 1, 0],
+  mountains: [0, 1, 0],
+  desert: [0, 1, 0],
+  swamp: [1, 0, 0],
+  river: [2, 0, 2],
+};
+
+function tileValue(t: Tile): number {
+  const y = SITE_YIELD[t.terrain] ?? [0, 0, 0];
+  let v = y[0] * 3 + y[1] * 1.2 + y[2] * 1.2;
+  if (t.river) v += 1.2;
+  if (t.terrain === 'grassland' || t.terrain === 'plains') v += 0.8; // irrigation upside
+  if (t.terrain === 'hills') v += 1.2; // mine upside
+  return v;
+}
+
+/** Score a prospective city site for civId, or -Infinity if not allowed. */
+export function siteScore(game: Game, civId: number, x: number, y: number): number {
+  const t = game.map.tiles[y]?.[x];
+  if (!t || !isLand(t)) return -Infinity;
+  if (t.terrain === 'mountains' || t.terrain === 'swamp' || t.terrain === 'forest') {
+    return -Infinity;
+  }
+  if (x === 0 || y === 0 || x === game.map.width - 1 || y === game.map.height - 1) {
+    return -Infinity;
+  }
+  let nearestOwn = Infinity;
+  let hasOwn = false;
+  for (const c of game.cities) {
+    const d = cheb(c.x, c.y, x, y);
+    if (c.civId === civId) {
+      hasOwn = true;
+      if (d < 3) return -Infinity;
+      nearestOwn = Math.min(nearestOwn, d);
+    } else if (d < 4) return -Infinity;
+  }
+  let score = 0;
+  let land = 0;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (!(dx === 0 && dy === 0) && !isWorkableOffset(dx, dy)) continue;
+      const n = game.map.tiles[y + dy]?.[x + dx];
+      if (!n) continue;
+      let v = tileValue(n);
+      if (isLand(n)) land++;
+      // Tiles shared with an existing city are worth less.
+      for (const c of game.cities) {
+        const ddx = Math.abs(c.x - n.x);
+        const ddy = Math.abs(c.y - n.y);
+        if (ddx <= 2 && ddy <= 2 && !(ddx === 2 && ddy === 2)) {
+          v *= c.civId === civId ? 0.5 : 0.2;
+          break;
+        }
+      }
+      score += v;
+    }
+  }
+  if (land < 8) score -= (8 - land) * 3;
+  if (t.river) score += 4;
+  if (isCoastal(game.map, x, y)) score += 3;
+  if (t.terrain === 'hills') score += 2;
+  if (t.terrain === 'grassland' || t.terrain === 'plains') score += 1.5;
+  if (hasOwn && nearestOwn > 5) score -= (nearestOwn - 5) * 4;
+  return score;
+}
+
+const MIN_SITE_SCORE = 30;
+
+function aiSettler(ctx: Ctx, unit: Unit): void {
+  const { game, mem, civId } = ctx;
+  const own = game.cities.filter((c) => c.civId === civId);
+  const w = game.map.width;
+  // First city: found right away (start positions are pre-screened).
+  if (!own.length && game.canFoundCity(unit)) {
+    game.foundCity(unit);
+    return;
+  }
+  // Hostile units adjacent → fall back to a city.
+  const danger = game.units.some(
+    (o) =>
+      ctx.enemies.has(o.civId) && utype(o.typeId).attack > 0 && cheb(o.x, o.y, unit.x, unit.y) <= 1
+  );
+  if (danger && !game.cityAt(unit.x, unit.y)) {
+    const home = nearestCity(own, unit.x, unit.y);
+    if (home) walkToward(ctx, unit, home.x, home.y);
+    return;
+  }
+
+  let target = mem.settlerTarget.get(unit.id);
+  if (target !== undefined) {
+    if (siteScore(game, civId, target % w, Math.floor(target / w)) < MIN_SITE_SCORE * 0.8) {
+      mem.settlerTarget.delete(unit.id);
+      target = undefined;
+    }
+  }
+  if (target === undefined && !mem.workerJob.has(unit.id)) {
+    target = pickSite(ctx, unit) ?? undefined;
+    if (target !== undefined) mem.settlerTarget.set(unit.id, target);
+  }
+  if (target !== undefined) {
+    const tx = target % w;
+    const ty = Math.floor(target / w);
+    if (unit.x !== tx || unit.y !== ty) {
+      if (!walkToward(ctx, unit, tx, ty)) {
+        mem.settlerTarget.delete(unit.id); // blocked: re-plan next turn
+        return;
+      }
+    }
+    if (unit.x === tx && unit.y === ty) {
+      mem.settlerTarget.delete(unit.id);
+      if (game.canFoundCity(unit)) game.foundCity(unit);
+    }
+    return;
+  }
+  aiWorker(ctx, unit, own);
+}
+
+function pickSite(ctx: Ctx, unit: Unit): number | null {
+  const { game, mem, civId } = ctx;
+  const w = game.map.width;
+  const dist = landDistanceField(game, civId, unit.x, unit.y, 14);
+  const reserved: { x: number; y: number }[] = [];
+  for (const [id, idx] of mem.settlerTarget) {
+    if (id !== unit.id) reserved.push({ x: idx % w, y: Math.floor(idx / w) });
+  }
+  const hostile = game.units.filter(
+    (o) => ctx.enemies.has(o.civId) && utype(o.typeId).attack > 0
+  );
+  let best = -1;
+  let bs = -Infinity;
+  for (let i = 0; i < dist.length; i++) {
+    const d = dist[i]!;
+    if (d === Infinity) continue;
+    const x = i % w;
+    const y = Math.floor(i / w);
+    if (reserved.some((r) => cheb(r.x, r.y, x, y) < 3)) continue;
+    const s = siteScore(game, civId, x, y);
+    if (s < MIN_SITE_SCORE) continue;
+    let v = s - d * 1.5;
+    if (hostile.some((o) => cheb(o.x, o.y, x, y) <= 2)) v -= 15;
+    if (v > bs) {
+      bs = v;
+      best = i;
+    }
+  }
+  if (best < 0) {
+    mem.noSitesTurn = game.turn;
+    return null;
+  }
+  return best;
+}
+
+function canIrrigate(game: Game, t: Tile): boolean {
+  if (!['grassland', 'plains', 'desert'].includes(t.terrain)) return false;
+  if (t.improvement) return false;
+  if (t.river) return true;
+  for (const [dx, dy] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const n = game.map.tiles[t.y + dy]?.[t.x + dx];
+    if (!n) continue;
+    if (isOcean(n) || n.river || n.improvement === 'irrigation' || n.improvement === 'farmland') {
+      return true;
+    }
+    if (game.cityAt(n.x, n.y)) return true;
+  }
+  return false;
+}
+
+function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
+  const { game, mem, civ } = ctx;
+  const w = game.map.width;
+  const hasPottery = civ.techs.includes('pottery');
+  const hasBronze = civ.techs.includes('bronze_working');
+  const hasWheel = civ.techs.includes('the_wheel');
+  const hasBridge = civ.techs.includes('bridge_building');
+
+  const jobValue = (t: Tile, kind: ImproveKind, worked: boolean): number => {
+    const city = game.cityAt(t.x, t.y);
+    switch (kind) {
+      case 'clean':
+        return t.pollution ? 6 : -1;
+      case 'irrigation':
+        return hasPottery && !city && canIrrigate(game, t) ? (worked ? 4 : 1.5) : -1;
+      case 'mine':
+        return hasBronze && !city && t.terrain === 'hills' && !t.improvement ? (worked ? 3.5 : 1) : -1;
+      case 'road':
+        if (!hasWheel || t.road || city || (t.river && !hasBridge)) return -1;
+        return worked && ['grassland', 'plains', 'desert'].includes(t.terrain) ? 2 : -1;
+    }
+  };
+
+  // Keep the current job if still valid.
+  let job = mem.workerJob.get(unit.id);
+  if (job) {
+    const t = game.map.tiles[Math.floor(job.idx / w)]![job.idx % w]!;
+    if (jobValue(t, job.kind, true) < 0) {
+      mem.workerJob.delete(unit.id);
+      job = undefined;
+    }
+  }
+  if (!job) {
+    const workedSet = new Set<number>();
+    const radius = new Set<number>();
+    for (const c of own) {
+      for (const o of c.worked) workedSet.add((c.y + o.dy) * w + (c.x + o.dx));
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (!isWorkableOffset(dx, dy)) continue;
+          const x = c.x + dx;
+          const y = c.y + dy;
+          if (x >= 0 && y >= 0 && x < w && y < game.map.height) radius.add(y * w + x);
         }
       }
     }
-    const myPower = game.units.filter((u) => u.civId === civ.id).length;
-    const theirPower = game.units.filter((u) => u.civId === other.id).length;
-    const otherIsHuman = other.id === game.config.playerCivId;
-    const action = aiDiploDecision(
-      civ,
-      other,
-      myPower,
-      theirPower,
-      aggression,
-      otherIsHuman
-    );
-    if (action === 'war') {
-      game.log(declareWar(civ, other), 'diplomacy');
-      if (otherIsHuman) game.notifyDiplomacyAudio('war');
+    const taken = new Set([...mem.workerJob.values()].map((j) => j.idx));
+    const dist = landDistanceField(game, ctx.civId, unit.x, unit.y, 12);
+    let best: { idx: number; kind: ImproveKind } | null = null;
+    let bs = 0;
+    for (const idx of radius) {
+      if (taken.has(idx)) continue;
+      const d = dist[idx]!;
+      if (d === Infinity) continue;
+      const t = game.map.tiles[Math.floor(idx / w)]![idx % w]!;
+      if (!isLand(t)) continue;
+      const worked = workedSet.has(idx);
+      for (const kind of ['clean', 'irrigation', 'mine', 'road'] as ImproveKind[]) {
+        const v = jobValue(t, kind, worked);
+        if (v <= 0) continue;
+        const s = v - d * 0.4;
+        if (s > bs) {
+          bs = s;
+          best = { idx, kind };
+        }
+      }
     }
-    if (action === 'peace') game.log(makePeace(civ, other), 'diplomacy');
-    if (action === 'ceasefire') game.log(makeCeasefire(civ, other), 'diplomacy');
-    if (action === 'alliance') game.log(formAlliance(civ, other), 'diplomacy');
+    if (!best) {
+      if (hasWheel && buildConnectorRoad(ctx, unit, own)) return;
+      const home = nearestCity(own, unit.x, unit.y);
+      if (home && (home.x !== unit.x || home.y !== unit.y)) walkToward(ctx, unit, home.x, home.y);
+      return;
+    }
+    job = best;
+    mem.workerJob.set(unit.id, job);
   }
+  const tx = job.idx % w;
+  const ty = Math.floor(job.idx / w);
+  if (unit.x !== tx || unit.y !== ty) walkToward(ctx, unit, tx, ty);
+  if (unit.x === tx && unit.y === ty && unit.movesLeft > 0) {
+    const kind = job.kind;
+    quietly(game, () => game.improveTile(unit, kind));
+    mem.workerJob.delete(unit.id);
+  }
+}
+
+/** Lay road on the first unroaded tile of the path to the nearest other city. */
+function buildConnectorRoad(ctx: Ctx, unit: Unit, own: City[]): boolean {
+  const { game } = ctx;
+  const bridge = ctx.civ.techs.includes('bridge_building');
+  const sorted = [...own].sort(
+    (a, b) => cheb(a.x, a.y, unit.x, unit.y) - cheb(b.x, b.y, unit.x, unit.y) || a.id - b.id
+  );
+  const from = sorted[0];
+  if (!from) return false;
+  for (const to of sorted.slice(1, 4)) {
+    if (cheb(to.x, to.y, from.x, from.y) > 8) continue;
+    const path = findPath(
+      game.map.tiles,
+      game.map.width,
+      game.map.height,
+      from.x,
+      from.y,
+      to.x,
+      to.y,
+      (t) => isLand(t),
+      () => 1
+    );
+    const spot = path.find((p) => {
+      const t = game.map.tiles[p.y]![p.x]!;
+      return !t.road && !game.cityAt(p.x, p.y) && (!t.river || bridge);
+    });
+    if (!spot) continue;
+    if (unit.x !== spot.x || unit.y !== spot.y) walkToward(ctx, unit, spot.x, spot.y);
+    if (unit.x === spot.x && unit.y === spot.y && unit.movesLeft > 0) {
+      quietly(game, () => game.improveTile(unit, 'road'));
+    }
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// City production
+// ---------------------------------------------------------------------------
+
+interface ProdInfo {
+  settlers: number;
+  settlersQueued: number;
+  settlerCap: number;
+  expansionOpen: boolean;
+  workers: number;
+  wantWorkers: number;
+  military: number;
+  attackers: number;
+  wantAttackers: number;
+  wonderInProgress: Set<string>;
+  /** Military units the treasury can carry. */
+  unitRoom: number;
+}
+
+function manageCities(ctx: Ctx): void {
+  const { game, civId, mem } = ctx;
+  const units = game.units.filter((u) => u.civId === civId);
+  const settlers = units.filter(isSettlerUnit);
+  const military = units.filter((u) => isMilitaryLand(u));
+  const expansionOpen = mem.noSitesTurn < 0 || game.turn - mem.noSitesTurn > 12;
+  const cityCount = ctx.cities.length;
+  const isUnitProd = (p: string | null) => !!p && UNIT_TYPES.some((u) => u.id === p && u.role === 'military');
+  const info: ProdInfo = {
+    settlers: settlers.length,
+    settlersQueued: 0,
+    settlerCap: Math.max(1, Math.ceil(cityCount / 2)),
+    expansionOpen,
+    workers: settlers.filter((u) => !mem.settlerTarget.has(u.id)).length,
+    wantWorkers: Math.max(1, Math.floor(cityCount / 2)),
+    military: military.length,
+    attackers: military.filter(isAttacker).length,
+    wantAttackers: ctx.warCivs.length
+      ? Math.max(4, Math.ceil(cityCount * 0.8))
+      : game.cities.some((c) => c.civId === BARBARIAN_CIV_ID)
+        ? 2
+        : 0,
+    wonderInProgress: new Set(),
+    unitRoom:
+      freeUnitSupport(ctx.civ, cityCount) +
+      Math.max(0, Math.floor((ctx.civ.gold - 40) / 25)) +
+      (ctx.warCivs.length ? cityCount : 0),
+  };
+  // Capital first: it drives early expansion.
+  const ordered = [...ctx.cities].sort(
+    (a, b) =>
+      Number(b.buildings.includes('palace')) - Number(a.buildings.includes('palace')) || a.id - b.id
+  );
+  for (const city of ordered) {
+    const choice = chooseProduction(ctx, city, info);
+    if (choice === 'settler') {
+      info.settlersQueued++;
+      if (!expansionOpen) info.workers++;
+    }
+    if (BUILDINGS.find((b) => b.id === choice)?.wonder) info.wonderInProgress.add(choice);
+    if (isUnitProd(choice) && isAttacker({ typeId: choice } as Unit)) info.attackers++;
+    if (isUnitProd(choice)) info.military++;
+    city.production = choice;
+  }
+}
+
+const WONDER_ORDER = [
+  'colossus',
+  'hanging_gardens',
+  'oracle',
+  'great_library',
+  'sun_temple',
+  'ironworks',
+  'apollo',
+];
+
+function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
+  const { game } = ctx;
+  const coastal = isCoastal(game.map, city.x, city.y);
+  const can = (id: string) =>
+    (ctx.unlockedBuildings.has(id) || ctx.unlockedUnits.has(id)) &&
+    !city.buildings.includes(id) &&
+    (!BUILDINGS.find((b) => b.id === id)?.requiresCoast || coastal);
+  const need = garrisonNeed(ctx, city);
+  const have = ctx.garrisonPlan.get(city.id) ?? 0;
+  const threat = ctx.threat.get(city.id) ?? 0;
+  const hasPalace = city.buildings.includes('palace');
+
+  // 1. Defense first.
+  if (have < need) {
+    if (threat > 0 && have === 0) tryHurry(ctx, city, ctx.bestDefender);
+    return ctx.bestDefender;
+  }
+  if (threat > 4 && city.size >= 3 && can('walls') && ctx.warCivs.length) return 'walls';
+
+  // 2. An early explorer from the capital.
+  if (
+    hasPalace &&
+    game.turn < 30 &&
+    !ctx.mem.exploreDone &&
+    info.military < ctx.cities.length + 1 &&
+    ctx.mem.explorerId === null
+  ) {
+    return 'warrior';
+  }
+
+  // 3. Expansion.
+  const yld = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
+  const minSize = hasPalace && ctx.cities.length < 3 ? 1 : 2;
+  const settlerSlots = info.settlerCap - info.settlers - info.settlersQueued;
+  if (
+    info.expansionOpen &&
+    ctx.unlockedUnits.has('settler') &&
+    city.size >= minSize &&
+    yld.food >= 0 &&
+    settlerSlots > 0 &&
+    !(ctx.warCivs.length && threat > 0)
+  ) {
+    return 'settler';
+  }
+
+  // 4. War production.
+  if (info.attackers < info.wantAttackers && yld.shields >= 2 && info.military < info.unitRoom + 2) {
+    return ctx.bestAttacker;
+  }
+
+  // 5. Happiness & growth infrastructure.
+  const unhappyRisk = city.size >= 3 && (city.unhappy >= city.happy || city.specialists.entertainer > 0);
+  if (can('temple') && (city.size >= 3 || unhappyRisk)) return 'temple';
+  if (can('granary') && city.size >= 2 && yld.food > 0) return 'granary';
+  if (!info.expansionOpen && info.workers < info.wantWorkers && city.size >= 3) return 'settler';
+  if (can('library') && city.size >= 3) return 'library';
+  if (can('marketplace') && city.size >= 4) return 'marketplace';
+  if (can('courthouse') && !hasPalace && capitalDist(ctx, city) > 7 && city.size >= 3) {
+    return 'courthouse';
+  }
+  if (can('aqueduct') && city.size >= 7) return 'aqueduct';
+  if (can('colosseum') && city.size >= 6 && unhappyRisk) return 'colosseum';
+
+  // 6. Garrison upgrade when the best defender clearly outclasses what's inside.
+  const inside = game.unitsAt(city.x, city.y).filter((u) => u.civId === ctx.civId && isMilitaryLand(u));
+  const bestInside = Math.max(0, ...inside.map((u) => utype(u.typeId).defense));
+  if (utype(ctx.bestDefender).defense >= bestInside * 1.6 && city.size >= 3) return ctx.bestDefender;
+  if (can('walls') && (threat > 0 || (ctx.warCivs.length && city.size >= 5))) return 'walls';
+
+  if (can('university') && city.size >= 6) return 'university';
+  if (can('bank') && city.size >= 6) return 'bank';
+  if (can('cathedral') && city.size >= 9 && unhappyRisk) return 'cathedral';
+  if (can('sewer') && city.size >= 11) return 'sewer';
+  if (can('factory') && city.size >= 7) return 'factory';
+  if (can('power_plant') && city.buildings.includes('factory')) return 'power_plant';
+
+  // 7. Wonders in productive cities.
+  if (yld.shields >= 4 || hasPalace) {
+    for (const w of WONDER_ORDER) {
+      if (!can(w)) continue;
+      if (w === 'colossus' && !coastal) continue;
+      if (game.cities.some((c) => c.buildings.includes(w))) continue;
+      if (info.wonderInProgress.has(w)) continue;
+      return w;
+    }
+  }
+  // 8. Fallback: extra workers, a reserve unit the treasury can carry, then
+  //    lesser improvements. Never an endless stream of unpaid units.
+  if (info.workers < info.wantWorkers + 1 && city.size >= 3) return 'settler';
+  if (info.military < Math.min(info.unitRoom, ctx.cities.length * 2)) {
+    return info.military < ctx.cities.length * 1.5 ? ctx.bestDefender : ctx.bestAttacker;
+  }
+  for (const b of ['temple', 'granary', 'library', 'marketplace', 'colosseum', 'courthouse', 'walls', 'aqueduct', 'university', 'bank', 'port']) {
+    if (can(b)) return b;
+  }
+  for (const w of WONDER_ORDER) {
+    if (can(w) && !game.cities.some((c) => c.buildings.includes(w)) && !info.wonderInProgress.has(w)) {
+      return w;
+    }
+  }
+  if (can('caravan')) return 'caravan';
+  // Shields carry over when production changes, so banking them in a Settler
+  // (free upkeep, doubles as a worker) beats an unpaid unit.
+  if (info.settlers + info.settlersQueued < ctx.cities.length * 1.5 + 1) return 'settler';
+  return ctx.bestDefender;
+}
+
+function capitalDist(ctx: Ctx, city: City): number {
+  const cap = ctx.cities.find((c) => c.buildings.includes('palace'));
+  return cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 5;
+}
+
+/** Buy an emergency defender with gold (Civ II AI does this constantly). */
+function tryHurry(ctx: Ctx, city: City, prod: string): void {
+  const { game, civ } = ctx;
+  city.production = prod;
+  const info = game.hurryInfo(city);
+  if (!info.ok) return;
+  civ.gold -= info.cost;
+  quietly(game, () => game.completeProduction(city));
+  city.shields = 0;
+  ctx.garrisonPlan.set(city.id, (ctx.garrisonPlan.get(city.id) ?? 0) + 1);
+  // Fortify the new defender immediately.
+  const fresh = game.units.filter((u) => u.civId === civ.id && u.x === city.x && u.y === city.y && u.typeId === prod);
+  const u = fresh[fresh.length - 1];
+  if (u) fortifyQuiet(u);
+}
+
+// ---------------------------------------------------------------------------
+// Happiness (entertainers) and tax rates
+// ---------------------------------------------------------------------------
+
+function moodArgs(ctx: Ctx) {
+  const { game, civ } = ctx;
+  const hasOracle = ctx.cities.some((c) => c.buildings.includes('oracle'));
+  const hasSun = ctx.cities.some((c) => c.buildings.includes('sun_temple'));
+  const gov = getGovernment(civ.government);
+  const warCount = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive).length;
+  return { hasOracle, hasSun, govHappy: gov.happiness, warUnrest: commonwealthWarUnrest(civ, warCount) };
+}
+
+function evalDisorder(ctx: Ctx, city: City, args: ReturnType<typeof moodArgs>): boolean {
+  const yld = calcCityYield(city, ctx.game.map, ctx.civ, capitalDist(ctx, city), ctx.game.cities);
+  updateHappiness(
+    city,
+    yld.luxuries,
+    args.hasOracle,
+    args.govHappy,
+    args.hasSun,
+    ctx.civ.government,
+    args.warUnrest,
+    args.hasSun ? 2 : techTempleRelief(ctx.civ),
+    techHappyFlat(ctx.civ)
+  );
+  return isInDisorder(city);
+}
+
+function assignTiles(ctx: Ctx, city: City, workers: number): void {
+  const { game, civ } = ctx;
+  const hasColossus = ctx.cities.some((c) => c.buildings.includes('colossus'));
+  const center = game.map.tiles[city.y]![city.x]!;
+  const cy = tileBaseYield(center, civ, { hasColossus });
+  const scored = listWorkCandidates(city, game.map).map((c) => {
+    const y = tileBaseYield(c.tile, civ, { hasColossus });
+    return { dx: c.dx, dy: c.dy, f: y.food, s: y.shields, t: y.trade };
+  });
+  const pick: typeof scored = [];
+  let food = cy.food + 1 - city.size * 2;
+  const pool = [...scored];
+  for (let i = 0; i < workers && pool.length; i++) {
+    // Food is worth more while the city is not growing.
+    const fw = food <= 0 ? 4.5 : food <= 2 ? 3.2 : 2.2;
+    let bi = 0;
+    let bs = -Infinity;
+    pool.forEach((c, j) => {
+      const v = c.f * fw + c.s * 2 + c.t * 1.6;
+      if (v > bs || (v === bs && (c.dx < pool[bi]!.dx || (c.dx === pool[bi]!.dx && c.dy < pool[bi]!.dy)))) {
+        bs = v;
+        bi = j;
+      }
+    });
+    const c = pool.splice(bi, 1)[0]!;
+    pick.push(c);
+    food += c.f;
+  }
+  city.worked = pick.map((c) => ({ dx: c.dx, dy: c.dy }));
+}
+
+function manageMood(ctx: Ctx): void {
+  const { game } = ctx;
+  const args = moodArgs(ctx);
+  const key = (o: { dx: number; dy: number }) => `${o.dx},${o.dy}`;
+  const bestFree = (city: City) => {
+    const worked = new Set(city.worked.map(key));
+    return listWorkCandidates(city, game.map)
+      .filter((c) => !worked.has(key(c)))
+      .sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
+  };
+  for (const city of ctx.cities) {
+    // Re-plan citizens for balanced food / shields / trade (the engine's default
+    // picker over-values forests, which starves growth and research).
+    const specialists =
+      city.specialists.entertainer + city.specialists.taxman + city.specialists.scientist;
+    assignTiles(ctx, city, Math.max(0, city.size - specialists));
+    let guard = 0;
+    while (evalDisorder(ctx, city, args) && city.worked.length > 0 && guard++ < 8) {
+      // Pull the least valuable worker off the fields to entertain.
+      let worst = 0;
+      let ws = Infinity;
+      city.worked.forEach((o, i) => {
+        const t = game.map.tiles[city.y + o.dy]?.[city.x + o.dx];
+        const s = t ? tileWorkScore(t) : -1;
+        if (s < ws) {
+          ws = s;
+          worst = i;
+        }
+      });
+      city.worked.splice(worst, 1);
+      city.specialists.entertainer += 1;
+    }
+    // Put entertainers back to work while order holds.
+    guard = 0;
+    while (city.specialists.entertainer > 0 && guard++ < 8) {
+      const cand = bestFree(city)[0];
+      if (!cand) break;
+      city.specialists.entertainer -= 1;
+      city.worked.push({ dx: cand.dx, dy: cand.dy });
+      if (evalDisorder(ctx, city, args)) {
+        city.worked.pop();
+        city.specialists.entertainer += 1;
+        evalDisorder(ctx, city, args);
+        break;
+      }
+    }
+  }
+}
+
+/** Disband the least useful military units (never a city's last defender). */
+function trimUnpaidUnits(ctx: Ctx, count: number): void {
+  const { game } = ctx;
+  const mine = game.units.filter((u) => u.civId === ctx.civId && isMilitaryLand(u));
+  const armyIds = new Set(ctx.mem.army?.members ?? []);
+  const score = (u: Unit) => {
+    const t = utype(u.typeId);
+    const inCity = ctx.cities.find((c) => c.x === u.x && c.y === u.y);
+    const soleDefender =
+      inCity && mine.filter((o) => o.x === inCity.x && o.y === inCity.y).length === 1;
+    return (soleDefender ? 1000 : 0) + (armyIds.has(u.id) ? 50 : 0) + t.attack + t.defense * 2 + u.hp / 10;
+  };
+  const ranked = [...mine].sort((a, b) => score(a) - score(b) || b.id - a.id);
+  for (const u of ranked.slice(0, count)) {
+    if (score(u) >= 1000) break;
+    game.removeUnit(u);
+  }
+}
+
+function manageRates(ctx: Ctx): void {
+  const { game, civ } = ctx;
+  if (!ctx.cities.length) return;
+  const maxRate = civ.government === 'autocracy' ? 6 : civ.government === 'monarchy' ? 7 : 8;
+  let military = 0;
+  for (const u of game.units) {
+    if (u.civId !== civ.id) continue;
+    const r = utype(u.typeId).role;
+    if (r === 'military' || r === 'naval' || r === 'air') military++;
+  }
+  const upkeep =
+    civBuildingMaintenance(game.cities, civ.id) +
+    Math.max(0, military - freeUnitSupport(civ, ctx.cities.length));
+  // Luxuries only when many cities lean on entertainers.
+  const strained = ctx.cities.filter(
+    (c) => c.size >= 4 && c.specialists.entertainer >= Math.ceil(c.size / 3)
+  ).length;
+  const lux = ctx.cities.length > 1 && strained * 3 >= ctx.cities.length ? Math.min(4, 1 + strained) : 0;
+  setLuxRate(civ, lux);
+  // Highest science rate that keeps a healthy treasury: net ≥ 0 when poor,
+  // or enough runway (gold + 20 turns of net) when rich. If even full tax runs a
+  // deficit, trim unpaid units instead of starving research.
+  const netAt = (sci: number): number => {
+    setScienceRate(civ, sci);
+    let gold = 0;
+    for (const c of ctx.cities) {
+      gold += calcCityYield(c, game.map, civ, capitalDist(ctx, c), game.cities).gold;
+    }
+    return gold - upkeep;
+  };
+  const top = Math.min(maxRate, 10 - lux);
+  const floorNet = netAt(0);
+  let chosen = 0;
+  for (let sci = top; sci > 0; sci--) {
+    const net = netAt(sci);
+    const reserve = 25 + ctx.cities.length * 3;
+    if (net >= 1 || civ.gold + net * 20 >= reserve || (floorNet < 0 && net >= floorNet - 1 && civ.gold > reserve)) {
+      chosen = sci;
+      break;
+    }
+  }
+  if (floorNet < 0 && civ.gold + floorNet * 3 < 0) trimUnpaidUnits(ctx, -floorNet);
+  setScienceRate(civ, chosen);
+  setLuxRate(civ, Math.min(lux, 10 - chosen));
 }
