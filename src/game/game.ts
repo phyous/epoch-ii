@@ -307,8 +307,10 @@ export class Game {
     for (let i = 0; i < civIds.length; i++) {
       const civId = civIds[i]!;
       const s = starts[i]!;
+      // EARLY-CAPITAL-SWEEP: stack warrior on the settler tile so founding leaves
+      // an immediate garrison. Adjacent spawn left capitals empty after T1 found.
       this.spawnUnit(civId, 'settler', s.x, s.y);
-      this.spawnUnit(civId, 'warrior', s.x, Math.max(0, s.y - 1));
+      this.spawnUnit(civId, 'warrior', s.x, s.y);
     }
   }
 
@@ -1258,7 +1260,9 @@ export class Game {
     if (this.victory) return;
     this.checkAlive();
     this.updateCivScores();
-    const v = checkVictory(this.civs, this.cities, this.units, this.config.playerCivId);
+    const v = checkVictory(this.civs, this.cities, this.units, this.config.playerCivId, {
+      barbarians: this.config.barbarians ?? 'restless',
+    });
     if (v) {
       this.victory = v;
       const defeat = isPlayerDefeat(v, this.config.playerCivId);
@@ -1853,7 +1857,14 @@ export class Game {
         const enemies = civ.atWar.filter(
           (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
         );
-        const target = enemies.length > 0 ? this.rng.pick(enemies) : BARBARIAN_CIV_ID;
+        // BARBARIANS-OFF-ENCLAVE: never birth barb cities when Barbs: Off.
+        // Ungarrisoned disorder stays in disorder instead of forging a fake enclave
+        // that can wipe the only rival and trigger false conquest.
+        let target: number | null = enemies.length > 0 ? this.rng.pick(enemies) : null;
+        if (target == null && (this.config.barbarians ?? 'restless') !== 'off') {
+          target = BARBARIAN_CIV_ID;
+        }
+        if (target == null) return;
         this.revoltCity(city, target);
         return;
       }

@@ -4169,7 +4169,9 @@ export class App {
     const stats = civ
       ? computeEmpireStats(civ, g.cities, g.units)
       : { score: 0, cities: 0, techs: 0, units: 0, population: 0, wonders: 0 };
-    const barbCities = countBarbarianCities(g.cities);
+    // BARBARIANS-OFF-ENCLAVE: never claim enclaves remain when Barbs: Off.
+    const barbCities =
+      (g.config.barbarians ?? 'restless') === 'off' ? 0 : countBarbarianCities(g.cities);
     const barbNote =
       v.type === 'conquest' && barbCities > 0
         ? `<p class="muted" data-testid="barb-enclaves">Barbarian tribes still hold ${barbCities} cit${
