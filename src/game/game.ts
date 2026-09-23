@@ -2097,6 +2097,32 @@ export class Game {
     return Math.max(1, Math.ceil(need / Math.max(1, rate)));
   }
 
+  /**
+   * Progress of the unit's terrain job for the UI, in turns for the whole crew on the
+   * tile: e.g. { label: 'Irrigating 3/5', done: 3, total: 5 }. Null when idle.
+   */
+  jobProgress(unit: Unit): { kind: TerrainJob; label: string; done: number; total: number } | null {
+    const kind = unit.activity;
+    const tile = this.map.tiles[unit.y]?.[unit.x];
+    if (!kind || !tile) return null;
+    const crew = this.units.filter((u) => u.civId === unit.civId && u.x === unit.x && u.y === unit.y && u.activity === kind);
+    const rate = Math.max(1, crew.reduce((a, u) => a + this.workRate(u), 0));
+    const points = crew.reduce((a, u) => a + (u.workTurns ?? 0), 0);
+    const done = Math.floor(points / rate);
+    const total = done + this.jobTurnsLeft(unit, kind);
+    const verb: Record<TerrainJob, string> = {
+      road: 'Building road',
+      rail: 'Laying rail',
+      irrigation: typeof TERRAFORM[tile.terrain]?.irrigate === 'string' ? 'Clearing' : 'Irrigating',
+      mine: typeof TERRAFORM[tile.terrain]?.mine === 'string' ? 'Converting' : 'Mining',
+      farmland: 'Farming',
+      fortress: 'Building fortress',
+      clean: 'Cleaning',
+      transform: 'Transforming',
+    };
+    return { kind, label: `${verb[kind]} ${done}/${total}`, done, total };
+  }
+
   /** Whether `unit` may start `kind` on its tile now (no side effects). */
   jobCheck(unit: Unit, kind: TerrainJob): { ok: boolean; reason: string } {
     const no = (reason: string) => ({ ok: false, reason });

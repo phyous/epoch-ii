@@ -1859,7 +1859,12 @@ test.describe('Epoch II', () => {
     // Prefer any titlebar text containing Known
     await expect(page.getByTestId('tech-known-count')).toHaveText(/^Known \d+\/\d+$/);
     await expect(page.getByTestId('tech-current')).toContainText(/Polytheism/i);
-    await expect(page.getByTestId('tech-current')).toContainText(/0\/24/);
+    // rules2: Civ II research cost grows with techs known (Game.researchCost), not the table cost.
+    const cost = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      return g.researchCost(g.civs[g.config.playerCivId], 'polytheism') as number;
+    });
+    await expect(page.getByTestId('tech-current')).toContainText(new RegExp(`0/${cost}\\b`));
   });
 
   test('TINY-DUEL-DUP-PALACE: Rome and Thebes have a single palace', async ({ page }) => {
@@ -3901,12 +3906,15 @@ test.describe('Epoch II', () => {
       );
       const alphabetText = nodes.find((t) => /Alphabet/i.test(t)) ?? '';
       const bpt = Number((beakers.match(/(\d+)\s*beakers/i) || [])[1] || 0);
-      return { alphabetText, beakers, bpt };
+      // rules2: Civ II cost from the known-tech count, not the static table value.
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const cost = g.researchCost(g.civs[g.config.playerCivId], 'alphabet') as number;
+      return { alphabetText, beakers, bpt, cost };
     });
     expect(techInfo.alphabetText).toMatch(/Alphabet/);
-    expect(techInfo.alphabetText).toMatch(/\b11\b/);
+    expect(techInfo.alphabetText).toMatch(new RegExp(`\\b${techInfo.cost}\\b`));
     expect(techInfo.bpt).toBeGreaterThanOrEqual(1);
-    expect(Math.ceil(11 / Math.max(1, techInfo.bpt))).toBeLessThanOrEqual(15);
+    expect(Math.ceil(techInfo.cost / Math.max(1, techInfo.bpt))).toBeLessThanOrEqual(15);
     await page.keyboard.press('Escape');
 
     await page.getByTestId('btn-advisors').click();

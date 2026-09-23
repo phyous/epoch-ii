@@ -1161,7 +1161,26 @@ export class App {
   /** Blur orders control and return focus so Enter / Space / Tab hotkeys work. */
   afterOrdersUi(ev?: Event): void {
     if (ev?.currentTarget instanceof HTMLElement) ev.currentTarget.blur();
+    this.handlePendingArrival();
     this.focusPlayShell();
+  }
+
+  /**
+   * Engine flagged an arrival that wants a choice (Envoy/Agent in a foreign city →
+   * spy menu; Caravan in a city → Help Wonder / Open Route buttons): select it.
+   */
+  handlePendingArrival(): void {
+    const g = this.game;
+    const pa = g?.pendingArrival;
+    if (!g || !pa) return;
+    g.pendingArrival = null;
+    const u = g.units.find((x) => x.id === pa.unitId && x.civId === g.config.playerCivId);
+    if (!u) return;
+    g.selectedUnitId = u.id;
+    g.cameraX = u.x;
+    g.cameraY = u.y;
+    if (pa.kind === 'spy') this.spyMenuOpen = true;
+    this.renderActionBar();
   }
 
   /** Cycle to the next player unit that still needs orders. */
@@ -2551,6 +2570,7 @@ export class App {
     const fresh = after.slice(idx + 1);
     this.runAutosave();
     this.afterTurn();
+    this.handlePendingArrival();
     if (!g.victory) this.showTurnReport(fresh, turnBefore);
   }
 
@@ -2788,40 +2808,36 @@ export class App {
           return;
         }
         this.disbandArmedId = null;
-        const name = ut?.name ?? 'Unit';
-        g.removeUnit(u);
+        // Civ II: disbanding inside a city adds half the unit's shields to production.
+        const dmsg = g.disbandUnit(u);
         g.selectedUnitId = null;
-        g.log(`${name} disbanded.`, 'info');
-        g.statusMessage = `${name} disbanded.`;
+        g.statusMessage = dmsg;
         this.selectNextMovableUnit();
         break;
       }
       case 'irrigate':
-        g.improveTile(u, 'irrigation');
-        break;
       case 'mine':
-        g.improveTile(u, 'mine');
-        break;
       case 'road':
-        g.improveTile(u, 'road');
-        break;
       case 'rail':
-        g.improveTile(u, 'rail');
-        break;
       case 'fortress':
-        g.improveTile(u, 'fortress');
-        break;
       case 'farmland':
-        g.improveTile(u, 'farmland');
-        break;
       case 'clean':
-        g.improveTile(u, 'clean');
+      case 'transform': {
+        // Multi-turn Civ II job: the unit is busy, move on to the next unit.
+        const kind = action === 'irrigate' ? 'irrigation' : action;
+        if (g.improveTile(u, kind as 'irrigation')) this.selectNextMovableUnit();
+        else this.showToast(g.statusMessage || 'Cannot work here.');
         break;
+      }
       case 'trade':
         g.beginTradeRoute(u);
+        if (!g.units.includes(u) || u.orders === 'goto') this.selectNextMovableUnit();
         break;
-      case 'transform':
-        g.improveTile(u, 'transform');
+      case 'helpwonder':
+        if (g.helpWonder(u)) {
+          sfxUiConfirm();
+          this.selectNextMovableUnit();
+        }
         break;
       case 'explore': {
         const fn = (g as unknown as { setExplore?: (x: typeof u) => unknown }).setExplore;
@@ -3095,7 +3111,7 @@ export class App {
       const ownCityHere = cityHere && cityHere.civId === pid ? cityHere : null;
       const ord = u.orders as string;
       const idle =
-        u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry' || ord === 'explore' || ord === 'auto';
+        u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry' || ord === 'explore' || ord === 'auto' || ord === 'work';
       const status = this.targetMode?.unitId === u.id
         ? this.targetMode.kind === 'paradrop'
           ? 'Pick drop zone'
@@ -3103,9 +3119,9 @@ export class App {
         : ord === 'explore'
           ? 'Exploring'
           : ord === 'auto'
-            ? 'Auto work'
+            ? `Auto work${g.jobProgress(u) ? ` · ${g.jobProgress(u)!.label}` : ''}`
             : ord === 'work'
-              ? `Working${(u as { workTurns?: number }).workTurns ? ` · ${(u as { workTurns?: number }).workTurns}t` : ''}`
+              ? g.jobProgress(u)?.label ?? 'Working'
         : u.fortified
           ? 'Fortified'
           : u.orders === 'sentry'
@@ -3246,20 +3262,25 @@ export class App {
         const tf = g.terraformOptions(u);
         const canRail = techs.includes('railroad');
         const canFarm = techs.includes('refrigeration');
-        const canIrrig = techs.includes('pottery');
-        const canMine = techs.includes('bronze_working');
+        // Civ II: irrigation and mines need no advance; show Civ II job turns.
+        const canIrrig = true;
+        const canMine = true;
+        const jt = (k: string) => {
+          const n = (tf.turns as Record<string, number | undefined>)[k];
+          return n ? ` · ${n} turn${n === 1 ? '' : 's'}` : '';
+        };
         const canFort = techs.includes('construction') || techs.includes('masonry');
-        const irrLabel = tf.irrigate?.startsWith('→') ? `Irrig ${tf.irrigate}` : 'Irrigate';
-        const mineLabel = tf.mine?.startsWith('→') ? `Mine ${tf.mine}` : 'Mine';
+        const irrLabel = tf.irrigate?.startsWith('→') ? `Irrig ${tf.irrigate.replace(/ · \d+t$/, '')}` : 'Irrigate';
+        const mineLabel = tf.mine?.startsWith('→') ? `Mine ${tf.mine.replace(/ · \d+t$/, '')}` : 'Mine';
         const autoWork = typeof (g as unknown as { setAutoWork?: unknown }).setAutoWork === 'function';
         const gridInner = `${autoWork ? btn('auto', 'Auto work', glyph('auto'), { key: 'K', cls: 'imp-icon-btn imp-auto', title: 'Automate: this unit improves terrain on its own' }) : ''}
-          ${btn('irrigate', irrLabel, '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig || !tf.irrigate, title: !canIrrig ? 'Irrigate — needs Pottery' : tf.irrigate ? `Irrigate (${tf.irrigate})` : 'Cannot irrigate this terrain' })}
-          ${btn('mine', mineLabel, '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine || !tf.mine, title: !canMine ? 'Mine — needs Bronze Working' : tf.mine ? `Mine (${tf.mine})` : 'Cannot mine this terrain' })}
-          ${btn('road', 'Road', '', { key: 'R', cls: 'imp-icon-btn', style: impStyle(192) })}
-          ${btn('rail', 'Rail', '', { key: 'L', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? 'Railroad' : 'Needs Railroad tech' })}
-          ${btn('fortress', 'Fort', '', { key: ut.engineer ? '' : 'O', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? 'Fortress' : 'Fortress — needs Masonry/Construction' })}
-          ${btn('farmland', 'Farm', '', { cls: 'imp-icon-btn', style: impStyle(320), disabled: !canFarm, title: canFarm ? 'Farmland' : 'Needs Refrigeration' })}
-          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? 'Clean pollution' : 'No pollution here' })}`;
+          ${btn('irrigate', irrLabel, '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig || !tf.irrigate, title: !canIrrig ? 'Irrigate — needs Pottery' : tf.irrigate ? `Irrigate (${tf.irrigate})${jt('irrigation')}` : 'Cannot irrigate this terrain' })}
+          ${btn('mine', mineLabel, '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine || !tf.mine, title: !canMine ? 'Mine — needs Bronze Working' : tf.mine ? `Mine (${tf.mine})${jt('mine')}` : 'Cannot mine this terrain' })}
+          ${btn('road', 'Road', '', { key: 'R', cls: 'imp-icon-btn', style: impStyle(192), title: `Road${jt('road')}` })}
+          ${btn('rail', 'Rail', '', { key: 'L', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? `Railroad${jt('rail')}` : 'Needs Railroad tech' })}
+          ${btn('fortress', 'Fort', '', { key: ut.engineer ? '' : 'O', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? `Fortress${jt('fortress')}` : 'Fortress — needs Masonry/Construction' })}
+          ${btn('farmland', 'Farm', '', { cls: 'imp-icon-btn', style: impStyle(320), disabled: !canFarm, title: canFarm ? `Farmland${jt('farmland')}` : 'Needs Refrigeration' })}
+          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? `Clean pollution${jt('clean')}` : 'No pollution here' })}`;
         if (compact) {
           B[B.length] = gridInner;
         } else {
@@ -3271,15 +3292,15 @@ export class App {
           P[P.length] = `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">${gridInner}</div>`;
         }
         if (ut.engineer) {
-          const fullMoves = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
-          const tName = tf.transform ?? '';
+          const fullMoves = u.movesLeft > 0;
+          const tName = (tf.transform ?? '').replace(/ · \d+t$/, '');
           const TB = compact ? B : P;
           TB[TB.length] = btn('transform', tf.transform ? `Transform` : 'Transform', glyph('transform'), {
             key: 'O',
             sub: tName ? `${capitalizeTerrain(tile?.terrain ?? '')} ${tName}` : undefined,
-            title: tf.transform ? `Transform ${capitalizeTerrain(tile?.terrain ?? '')} ${tName} (takes the whole turn)` : 'Transform terrain',
+            title: tf.transform ? `Transform ${capitalizeTerrain(tile?.terrain ?? '')} ${tName}${jt('transform')}` : 'Transform terrain',
             disabled: !tf.transform || !fullMoves,
-            reason: !tf.transform ? `${capitalizeTerrain(tile?.terrain ?? 'This terrain')} cannot be transformed.` : 'Transforming needs full moves.',
+            reason: !tf.transform ? `${capitalizeTerrain(tile?.terrain ?? 'This terrain')} cannot be transformed.` : 'No moves left this turn.',
           });
         }
       }
@@ -3299,7 +3320,24 @@ export class App {
           </div>`;
         }
       }
-      if (ut.caravan) P[P.length] = btn('trade', 'Trade Route', glyph('trade'), { title: 'Establish a trade route' });
+      if (ut.caravan) {
+        const co = g.caravanOptions(u);
+        if (co.wonder.ok) {
+          const wName = BUILDINGS.find((b) => b.id === co.wonder.wonderId)?.name ?? 'wonder';
+          P[P.length] = btn('helpwonder', 'Help Wonder', glyph('build'), {
+            testid: 'btn-help-wonder',
+            sub: `+${co.wonder.shields} shields`,
+            title: `Add ${co.wonder.shields} shields to ${wName} in ${co.city?.name ?? 'this city'}`,
+            cls: 'act-primary-soft',
+          });
+        }
+        P[P.length] = btn('trade', co.trade.ok ? 'Open Route' : 'Trade Route', glyph('trade'), {
+          sub: co.trade.ok ? `+${co.trade.bonus} gold` : undefined,
+          title: co.trade.ok
+            ? `Open a trade route to ${co.city?.name} (delivery bonus ${co.trade.bonus} gold)`
+            : 'Pick a destination city; the caravan travels there and opens the route',
+        });
+      }
       if (ut.transport && (Array.isArray(u.cargo) ? u.cargo : []).length) {
         P[P.length] = btn('unload', 'Unload', glyph('unload'), { testid: 'btn-disembark', title: 'Unload cargo onto adjacent land' });
       }
@@ -3649,7 +3687,7 @@ export class App {
           if (techDef) {
             const beakers = this.playerEmpireBeakers();
             const turns =
-              beakers > 0 ? estimateResearchTurns(civ, techDef, beakers) : Infinity;
+              beakers > 0 ? estimateResearchTurns(civ, techDef, beakers, g.researchCost(civ, techDef.id)) : Infinity;
             prog =
               turns === Infinity ? ' (∞ turns)' : ` (~${turns} turns)`;
           }
@@ -3660,7 +3698,7 @@ export class App {
         const pct = (() => {
           if (!civ.researching) return 0;
           const techDef = TECHS.find((t) => t.id === civ.researching);
-          const cost = techDef ? techDef.cost : 0;
+          const cost = techDef ? g.researchCost(civ, techDef.id) : 0;
           return cost > 0 ? Math.max(0, Math.min(100, Math.round(((civ.researchProgress ?? 0) / cost) * 100))) : 0;
         })();
         const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
@@ -3727,7 +3765,7 @@ export class App {
           }
           const tech = civ.researching ? TECHS.find((t) => t.id === civ.researching) : undefined;
           const turns =
-            tech && beakers > 0 ? estimateResearchTurns(civ, tech, beakers) : null;
+            tech && beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : null;
           const turnsTxt =
             turns === null ? '—' : turns === Infinity ? '∞' : `${turns} turns`;
           up.innerHTML = `
@@ -4075,8 +4113,11 @@ export class App {
     const shields = city.shields;
     const shieldPct = prodCost > 0 ? Math.min(100, Math.floor((shields / prodCost) * 100)) : 0;
     const perTurn = shieldPerTurn;
-    const turnsLeft =
-      prodId && perTurn > 0
+    // Coinage never completes: its shields become gold each turn.
+    const coinage = !!BUILDINGS.find((b) => b.id === prodId)?.coinage;
+    const turnsLeft = coinage
+      ? '—'
+      : prodId && perTurn > 0
         ? Math.max(1, Math.ceil((prodCost - shields) / perTurn))
         : prodId
           ? '∞'
@@ -4495,8 +4536,8 @@ export class App {
               </div>
               <div class="box-nums">
                 <img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="14" height="14" />
-                ${shields} / ${prodCost || '—'}
-                <span class="muted">· ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}</span>
+                ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}
+                ${coinage ? '' : `<span class="muted">· ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}</span>`}
               </div>
               <button type="button" class="hurry-btn" data-testid="btn-hurry"
                 ${hurry.ok ? '' : 'disabled'}
@@ -4863,7 +4904,7 @@ export class App {
     const goldFromTax = empireYield.gold;
     const current = civ.researching ? getTech(civ.researching) : undefined;
     const currentTurns =
-      current && beakers > 0 ? estimateResearchTurns(civ, current, beakers) : null;
+      current && beakers > 0 ? estimateResearchTurns(civ, current, beakers, g.researchCost(civ, current.id)) : null;
 
     if (!this.techSelectedId) {
       this.techSelectedId = civ.researching ?? layout.nodes[0]?.tech.id ?? null;
@@ -4893,14 +4934,14 @@ export class App {
         const turns =
           state === 'available' || state === 'researching'
             ? beakers > 0
-              ? estimateResearchTurns(civ, tech, beakers)
+              ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id))
               : Infinity
             : null;
         const turnsLabel =
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${turns} turns`;
         const tip = [
           tech.name,
-          `Cost ${tech.cost}${turnsLabel}`,
+          `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           unlock.text,
         ].join('\n');
@@ -4911,7 +4952,7 @@ export class App {
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
           <span class="tech-node-name">${isGoal ? '⚑ ' : ''}${tech.name}</span>
-          <span class="tech-node-meta">${tech.cost}${turnsLabel}</span>
+          <span class="tech-node-meta">${g.researchCost(civ, tech.id)}${turnsLabel}</span>
         </button>`;
       })
       .join('');
@@ -5009,7 +5050,7 @@ export class App {
           const canPick = selectedState === 'available' || selectedState === 'researching';
           const turns =
             canPick && beakers > 0
-              ? estimateResearchTurns(civ, selectedTech, beakers)
+              ? estimateResearchTurns(civ, selectedTech, beakers, g.researchCost(civ, selectedTech.id))
               : canPick
                 ? Infinity
                 : null;
@@ -5021,7 +5062,7 @@ export class App {
                 <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
                 <span class="tech-detail-era">${selectedTech.era}</span>
               </div>
-              <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${selectedTech.cost}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
+              <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
               <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
               <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
               <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
@@ -5036,7 +5077,8 @@ export class App {
                     : (() => {
                         const path = techPathTo(civ, selectedTech.id);
                         const beak = beakers > 0 ? beakers : 0;
-                        const cost = path.reduce((a, id) => a + (getTech(id)?.cost ?? 0), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
+                        // Civ II: each further advance costs more as the known-tech count grows.
+                        const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
                         const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
                         const isGoal = goalId === selectedTech.id;
                         return `<div class="tech-goal-box" data-testid="tech-goal-box">
@@ -5063,6 +5105,7 @@ export class App {
               <span data-testid="lux-val">${civ.luxRate * 10}%</span>
             </label>
             <span class="tech-rate tax-rate" data-testid="tax-rate">Tax <strong data-testid="tax-val">${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
+            <span class="tech-rate muted" data-testid="rate-cap" title="Civ II: each rate is capped by your government">Max ${g.maxRate(civ) * 10}%${civ.anarchyTurns > 0 ? ' · no science in Anarchy' : ''}</span>
             <p class="tech-rates" data-testid="tech-rates">
               <span data-testid="tech-beakers">${beakers} beakers/turn</span>
               <span class="sep">·</span>
@@ -5071,7 +5114,7 @@ export class App {
             </p>
             <p class="tech-current" data-testid="tech-current">
               Current: <strong>${current?.name ?? 'None'}</strong>
-              ${current ? `(${civ.researchProgress}/${current.cost}${currentTurns != null ? `, ~${currentTurns} turns` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
+              ${current ? `(${civ.researchProgress}/${g.researchCost(civ, current.id)}${currentTurns != null ? `, ~${currentTurns} turns` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
             </p>
             ${
               goalId
@@ -5160,9 +5203,9 @@ export class App {
       if (curEl) {
         if (cur) {
           const t =
-            yld.science > 0 ? estimateResearchTurns(civ, cur, yld.science) : Infinity;
+            yld.science > 0 ? estimateResearchTurns(civ, cur, yld.science, g.researchCost(civ, cur.id)) : Infinity;
           const tLabel = Number.isFinite(t) ? `, ~${t} turns` : ', ∞ turns';
-          curEl.innerHTML = `Current: <strong>${cur.name}</strong> (${civ.researchProgress}/${cur.cost}${tLabel})`;
+          curEl.innerHTML = `Current: <strong>${cur.name}</strong> (${civ.researchProgress}/${g.researchCost(civ, cur.id)}${tLabel})`;
         } else {
           curEl.innerHTML = `Current: <strong>None</strong>`;
         }
@@ -5178,18 +5221,18 @@ export class App {
         const turns =
           state === 'available' || state === 'researching'
             ? yld.science > 0
-              ? estimateResearchTurns(civ, tech, yld.science)
+              ? estimateResearchTurns(civ, tech, yld.science, g.researchCost(civ, tech.id))
               : Infinity
             : null;
         const turnsLabel =
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${turns} turns`;
         const meta = el.querySelector('.tech-node-meta');
-        if (meta) meta.textContent = `${tech.cost}${turnsLabel}`;
+        if (meta) meta.textContent = `${g.researchCost(civ, tech.id)}${turnsLabel}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
         const unlock = unlockSummary(tech.id);
         el.title = [
           tech.name,
-          `Cost ${tech.cost}${turnsLabel}`,
+          `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           unlock.text,
         ].join('\n');
@@ -5203,7 +5246,7 @@ export class App {
           const canPick = selState === 'available' || selState === 'researching';
           const turns =
             canPick && yld.science > 0
-              ? estimateResearchTurns(civ, sel, yld.science)
+              ? estimateResearchTurns(civ, sel, yld.science, g.researchCost(civ, sel.id))
               : canPick
                 ? Infinity
                 : null;
@@ -5213,7 +5256,7 @@ export class App {
               : !Number.isFinite(turns)
                 ? ' · ∞ turns at current rate'
                 : ` · ~${turns} turns`;
-          detailCost.innerHTML = `Cost ${sel.cost}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
+          detailCost.innerHTML = `Cost ${g.researchCost(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
         }
       }
     };
@@ -6166,7 +6209,7 @@ export class App {
     const rows = avail
       .map((tech) => {
         const turns =
-          beakers > 0 ? estimateResearchTurns(civ, tech, beakers) : Infinity;
+          beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : Infinity;
         const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `~${turns} turns`;
         const blurb = effectBlurb(tech);
         const short =
@@ -6175,7 +6218,7 @@ export class App {
         return `<button type="button" class="science-pick-row${selected}" data-testid="science-pick-${tech.id}" data-tech="${tech.id}">
           <span class="science-pick-main">
             <span class="science-pick-name">${escAttr(tech.name)}</span>
-            <span class="science-pick-meta">${tech.cost} · ${turnsLabel}</span>
+            <span class="science-pick-meta">${g.researchCost(civ, tech.id)} · ${turnsLabel}</span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
         </button>`;
@@ -6523,11 +6566,14 @@ export class App {
     const row = (id: string, name: string, cost: number, blurb: string) => {
       const selected = id === this.productionPickerSelected ? ' selected' : '';
       const blurbSafe = typeof blurb === 'string' ? blurb : '';
-      const short = blurbSafe.length > 60 ? `${blurbSafe.slice(0, 57).trimEnd()}…` : blurbSafe;
+      const sw = g.productionSwitchPreview(city, id);
+      const coin = !!BUILDINGS.find((b) => b.id === id)?.coinage;
+      const note = coin ? `+${shieldPerTurn} gold/turn` : sw.penalty ? `switching keeps ${sw.shields} shields (−50%) · ${blurbSafe}` : blurbSafe;
+      const short = note.length > 60 ? `${note.slice(0, 57).trimEnd()}…` : note;
       return `<button type="button" class="science-pick-row${selected}" data-testid="prod-pick-${id}" data-prod="${id}">
           <span class="science-pick-main">
             <span class="science-pick-name">${escAttr(name)}</span>
-            <span class="science-pick-meta">${cost} · ${etaForCost(cost)}</span>
+            <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost)}`}</span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
         </button>`;
