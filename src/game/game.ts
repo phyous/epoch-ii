@@ -1,5 +1,6 @@
 import type {
   City,
+  Tile,
   CivState,
   GameConfig,
   GameLogEntry,
@@ -199,6 +200,66 @@ export function productionRequiresCoast(prodId: string): boolean {
   const ut = UNIT_TYPES.find((u) => u.id === prodId);
   if (ut?.domain === 'sea') return true;
   return !!BUILDINGS.find((b) => b.id === prodId)?.requiresCoast;
+}
+
+/**
+ * Save format: per-civ fog flags are stored as bitmasks (`vb` / `eb`) and tile x/y
+ * are implied by position. The boolean arrays made up ~90% of a save (1.4 MB of
+ * JSON on a large map, ~150 ms to compress every autosave).
+ */
+function packTiles(tiles: Tile[][]): unknown[][] {
+  const bits = (a: boolean[]) => {
+    let m = 0;
+    for (let i = 0; i < a.length && i < 31; i++) if (a[i]) m |= 1 << i;
+    return m;
+  };
+  const wide = CIVS.length > 31;
+  return tiles.map((row) =>
+    row.map((t) => {
+      const { x: _x, y: _y, visible, explored, ...rest } = t;
+      void _x;
+      void _y;
+      // Default-valued flags (false / 0 / null) are omitted; unpackTiles restores them.
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rest)) if (v !== false && v !== 0 && v !== null && v !== undefined) out[k] = v;
+      if (wide) return { ...out, visible, explored };
+      out.vb = bits(visible);
+      out.eb = bits(explored);
+      return out;
+    })
+  );
+}
+
+/** Inverse of packTiles (in place); tiles already in the old array form pass through. */
+function unpackTiles(tiles: Tile[][]): void {
+  const n = CIVS.length;
+  const flags = (m: number) => Array.from({ length: n }, (_, i) => i < 31 && (m & (1 << i)) !== 0);
+  tiles.forEach((row, y) =>
+    row.forEach((t, x) => {
+      const p = t as Tile & { vb?: number; eb?: number };
+      if (p.x === undefined) p.x = x;
+      if (p.y === undefined) p.y = y;
+      if (p.vb !== undefined) {
+        p.visible = flags(p.vb);
+        delete p.vb;
+      }
+      if (p.eb !== undefined) {
+        p.explored = flags(p.eb);
+        delete p.eb;
+      }
+      if (!Array.isArray(p.visible)) p.visible = flags(0);
+      if (!Array.isArray(p.explored)) p.explored = flags(0);
+      // Omitted defaults (packTiles drops false / 0 / null flags).
+      if (p.river === undefined) p.river = false;
+      if (p.riverMask === undefined) p.riverMask = 0;
+      if (p.improvement === undefined) p.improvement = null;
+      if (p.road === undefined) p.road = false;
+      if (p.rail === undefined) p.rail = false;
+      if (p.pollution === undefined) p.pollution = false;
+      if (p.hut === undefined) p.hut = false;
+      if (p.special === undefined) p.special = null;
+    })
+  );
 }
 
 export class Game {
@@ -623,8 +684,28 @@ export class Game {
     return this.units.filter((u) => u.x === x && u.y === y && u.embarkedOn === null);
   }
 
+  /** Position index for cityAt (cities never move; rebuilt when the array changes). */
+  private cityIndex: { ref: City[]; len: number; map: Map<number, City> } | null = null;
+
   cityAt(x: number, y: number): City | undefined {
-    return this.cities.find((c) => c.x === x && c.y === y);
+    const cs = this.cities;
+    let ix = this.cityIndex;
+    if (!ix || ix.ref !== cs || ix.len !== cs.length) {
+      const map = new Map<number, City>();
+      for (const c of cs) {
+        const k = c.y * 65536 + c.x;
+        if (!map.has(k)) map.set(k, c);
+      }
+      ix = this.cityIndex = { ref: cs, len: cs.length, map };
+    }
+    const hit = ix.map.get(y * 65536 + x);
+    if (hit && hit.x === x && hit.y === y) return hit;
+    if (hit) {
+      // Stale entry (a city object was swapped in place): fall back and re-index.
+      this.cityIndex = null;
+      return cs.find((c) => c.x === x && c.y === y);
+    }
+    return undefined;
   }
 
   selectedUnit(): Unit | null {
@@ -686,6 +767,36 @@ export class Game {
     return out;
   }
 
+  /**
+   * Both tiles lie in an enemy zone of control (same rule as enemyZocTiles, without
+   * building the whole set: moveUnit asks this once per step).
+   */
+  private bothInEnemyZoc(civId: number, fx: number, fy: number, tx: number, ty: number): boolean {
+    const civ = this.civs[civId];
+    if (!civ) return false;
+    let from = false;
+    let to = false;
+    const war = new Map<number, boolean>();
+    for (const u of this.units) {
+      if (u.civId === civId || u.embarkedOn !== null) continue;
+      const nf = !from && Math.max(Math.abs(u.x - fx), Math.abs(u.y - fy)) === 1;
+      const nt = !to && Math.max(Math.abs(u.x - tx), Math.abs(u.y - ty)) === 1;
+      if (!nf && !nt) continue;
+      if (this.getUnitType(u.typeId).domain !== 'land') continue;
+      let atWar = war.get(u.civId);
+      if (atWar === undefined) {
+        const other = this.civs[u.civId];
+        atWar = !!other && areAtWar(civ, other);
+        war.set(u.civId, atWar);
+      }
+      if (!atWar) continue;
+      if (nf) from = true;
+      if (nt) to = true;
+      if (from && to) return true;
+    }
+    return false;
+  }
+
   /** Tile is adjacent to an enemy (at-war) land unit — i.e. inside its zone of control. */
   inEnemyZoc(civId: number, x: number, y: number): boolean {
     return this.enemyZocTiles(civId).has(`${x},${y}`);
@@ -700,8 +811,9 @@ export class Game {
   zocBlocks(unit: Unit, fx: number, fy: number, tx: number, ty: number, zoc?: Set<string>): boolean {
     const ut = this.getUnitType(unit.typeId);
     if (ut.domain !== 'land' || ut.ignoreZoc) return false;
-    const z = zoc ?? this.enemyZocTiles(unit.civId);
-    if (!z.has(`${fx},${fy}`) || !z.has(`${tx},${ty}`)) return false;
+    if (zoc) {
+      if (!zoc.has(`${fx},${fy}`) || !zoc.has(`${tx},${ty}`)) return false;
+    } else if (!this.bothInEnemyZoc(unit.civId, fx, fy, tx, ty)) return false;
     const city = this.cityAt(tx, ty);
     if (city && city.civId === unit.civId) return false;
     const friendly = this.units.some(
@@ -738,8 +850,14 @@ export class Game {
     return unit.movesLeft + 1e-6 >= this.unitMoveAllowance(unit);
   }
 
-  refreshVision(): void {
+  /**
+   * Recompute fog of war. A civ's vision depends only on its own units and cities, so
+   * a plain move passes its `civId` and skips every other civ (perf: this runs on
+   * every step; large maps spent ~20% of endTurn here).
+   */
+  refreshVision(onlyCivId?: number): void {
     for (const civ of this.civs) {
+      if (onlyCivId !== undefined && civ.id !== onlyCivId) continue;
       // Perf: dead / unseated roster slots have nothing to reveal (called on every move).
       if (civ.isBarbarian || (!civ.alive && civ.id !== this.config.playerCivId)) continue;
       clearVisibility(this.map, civ.id);
@@ -958,7 +1076,7 @@ export class Game {
       unit.y = y;
       unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
       unit.fortified = false;
-      this.refreshVision();
+      this.refreshVision(unit.civId);
       this.checkContacts(unit);
       this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy' };
       return true;
@@ -971,7 +1089,7 @@ export class Game {
       unit.x = x;
       unit.y = y;
       unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
-      this.refreshVision();
+      this.refreshVision(unit.civId);
       this.checkContacts(unit);
       this.noteArrival(unit);
       return true;
@@ -1307,7 +1425,7 @@ export class Game {
       unit.fortifyTurns = 0;
       this.clearGoto(unit);
       this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info');
-      this.refreshVision();
+      this.refreshVision(unit.civId);
       return true;
     }
 
@@ -1369,6 +1487,7 @@ export class Game {
 
     // CITY-ENEMY-STACK-NO-CAPTURE: land combat units entering an empty foreign
     // city claim it when at war (AI used to call moveUnit here instead of tryAttack).
+    let captured = false;
     if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
       const entered = this.cityAt(x, y);
       if (entered && entered.civId !== unit.civId) {
@@ -1376,6 +1495,7 @@ export class Game {
         if (!garrison.length && this.authorizeCityCapture(entered, unit)) {
           this.captureCity(entered, unit);
           unit.movesLeft = 0;
+          captured = true;
         }
       }
     }
@@ -1383,7 +1503,8 @@ export class Game {
     // Tribal villages pop for land units (see huts.ts).
     if (ut.domain === 'land' && tile.hut) enterHut(this, unit);
 
-    this.refreshVision();
+    // A capture changes the loser's vision too; a plain step only the mover's.
+    this.refreshVision(captured ? undefined : unit.civId);
     this.checkContacts(unit);
     return true;
   }
@@ -1443,7 +1564,7 @@ export class Game {
     if (u.orders === 'sentry' || u.orders === 'sleep') u.orders = 'none';
     const tile = this.map.tiles[y]![x]!;
     if (tile.hut) enterHut(this, u);
-    this.refreshVision();
+    this.refreshVision(u.civId);
     this.checkContacts(u);
     return true;
   }
@@ -1469,7 +1590,7 @@ export class Game {
     this.log(`${this.getUnitType(u.typeId).name} disembarked.`, 'info');
     const tile = this.map.tiles[landY]![landX]!;
     if (tile.hut && this.getUnitType(u.typeId).domain === 'land') enterHut(this, u);
-    this.refreshVision();
+    this.refreshVision(u.civId);
     this.checkContacts(u);
     return true;
   }
@@ -4110,7 +4231,7 @@ export class Game {
     unit.fortified = false;
     unit.fortifyTurns = 0;
     if (unit.civId === this.config.playerCivId) this.log('Paratroopers dropped behind the lines.', 'info');
-    this.refreshVision();
+    this.refreshVision(unit.civId);
     this.checkContacts(unit);
     return true;
   }
@@ -4692,7 +4813,7 @@ export class Game {
       map: {
         width: this.map.width,
         height: this.map.height,
-        tiles: this.map.tiles,
+        tiles: packTiles(this.map.tiles),
       },
       logEntries: this.logEntries.slice(-40),
       victory: this.victory,
@@ -4824,6 +4945,7 @@ export class Game {
     }
     const map = data.map as GameMap;
     if (map?.tiles) {
+      unpackTiles(map.tiles);
       for (const row of map.tiles) {
         for (const t of row) {
           if (t.pollution === undefined) t.pollution = false;

@@ -767,7 +767,8 @@ export function calcCityYield(
   hydrateCity(city);
   // Explicit undefined/null must not skip default — coerce before for-of / .length
   const cities = Array.isArray(allCities) ? allCities : [];
-  for (const c of cities) hydrateCity(c);
+  // Perf: only this city is read field-by-field below; other cities are touched via
+  // coerceCityArray / Array.isArray (hydrating every city on every call was O(n²)).
   const tiles = workedTiles(city, map);
   let food = 0;
   let shields = 0;

@@ -139,6 +139,8 @@ function memFor(game: Game, civId: number): CivMemory {
 interface Ctx {
   game: Game;
   civ: CivState;
+  /** Worker search area, built once per AI turn (perf): worked tiles and city radii. */
+  workArea?: { cities: number; worked: Set<number>; radius: number[] };
   civId: number;
   mem: CivMemory;
   diff: DifficultyProfile;
@@ -1600,27 +1602,34 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
     }
   }
   if (!job) {
-    const workedSet = new Set<number>();
-    const radius = new Set<number>();
-    for (const c of own) {
-      for (const o of c.worked) workedSet.add((c.y + o.dy) * w + (c.x + o.dx));
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          if (!isWorkableOffset(dx, dy)) continue;
-          const x = c.x + dx;
-          const y = c.y + dy;
-          if (x >= 0 && y >= 0 && x < w && y < game.map.height) radius.add(y * w + x);
+    if (!ctx.workArea || ctx.workArea.cities !== own.length) {
+      const worked = new Set<number>();
+      const rad = new Set<number>();
+      for (const c of own) {
+        for (const o of c.worked) worked.add((c.y + o.dy) * w + (c.x + o.dx));
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (!isWorkableOffset(dx, dy)) continue;
+            const x = c.x + dx;
+            const y = c.y + dy;
+            if (x >= 0 && y >= 0 && x < w && y < game.map.height) rad.add(y * w + x);
+          }
         }
       }
+      ctx.workArea = { cities: own.length, worked, radius: [...rad] };
     }
+    const workedSet = ctx.workArea.worked;
+    const radius = ctx.workArea.radius;
     const taken = new Set([...mem.workerJob.values()].map((j) => j.idx));
     let best: { idx: number; kind: ImproveKind } | null = null;
     let bs = 0;
     for (const idx of radius) {
-      if (taken.has(idx) || (mem.badJobs.get(idx) ?? -1) > game.turn) continue;
-      const t = game.map.tiles[Math.floor(idx / w)]![idx % w]!;
-      const d = cheb(unit.x, unit.y, t.x, t.y);
+      const tx0 = idx % w;
+      const ty0 = Math.floor(idx / w);
+      const d = cheb(unit.x, unit.y, tx0, ty0);
       if (d > 10) continue;
+      if (taken.has(idx) || (mem.badJobs.get(idx) ?? -1) > game.turn) continue;
+      const t = game.map.tiles[ty0]![tx0]!;
       if (!isLand(t)) continue;
       const worked = workedSet.has(idx);
       for (const kind of ['clean', 'irrigation', 'mine', 'road'] as ImproveKind[]) {

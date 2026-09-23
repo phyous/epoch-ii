@@ -257,5 +257,31 @@ section('6. Barbarian leader has its own sprite');
   check('explorer frame unchanged position (append-only)', meta.types.indexOf('explorer') < meta.types.indexOf('barbarian_leader'));
 }
 
+// ---------------------------------------------------------------------------
+section('7. Compact saves: fog bitmasks round-trip; old array saves still load');
+{
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 5, opponents: 3 });
+  for (let i = 0; i < 20; i++) {
+    runAI(g, 0, { forceSeat: true });
+    g.endTurn();
+  }
+  g.map.tiles[3]![4]!.improvement = 'mine';
+  g.map.tiles[3]![4]!.pollution = true;
+  const canon = (tiles: unknown[][]) =>
+    JSON.stringify(tiles.map((r) => r.map((t) => Object.fromEntries(Object.entries(t as object).sort(([a], [b]) => a.localeCompare(b))))));
+  const before = canon(g.map.tiles);
+  const packed = JSON.parse(JSON.stringify(g.serialize())) as any;
+  const sample = packed.map.tiles[3][4];
+  check('saved tiles use bitmasks, no per-civ arrays', typeof sample.eb === 'number' && !('explored' in sample) && !('x' in sample));
+  const size = JSON.stringify(packed).length;
+  Game.migrateSave(packed);
+  check('packed tiles round-trip exactly', canon(packed.map.tiles) === before);
+  // Legacy save (arrays, every field present) is untouched by the unpacker.
+  const legacy = JSON.parse(JSON.stringify({ ...(g.serialize() as object), map: { width: g.map.width, height: g.map.height, tiles: g.map.tiles } }));
+  Game.migrateSave(legacy);
+  check('legacy array saves still load', canon(legacy.map.tiles) === before);
+  check('save is compact', size < JSON.stringify(legacy).length / 2, `${size} vs ${JSON.stringify(legacy).length}`);
+}
+
 console.log(failed ? `\n${failed} gaps check(s) FAILED` : '\nAll gaps checks passed.');
 process.exit(failed ? 1 : 0);
