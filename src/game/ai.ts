@@ -12,7 +12,33 @@ import type { Game } from './game';
 import { findPath, landStepCost } from './pathfinding';
 import { isLand, isCoastal, isOcean } from './map';
 import { unlockedUnits, unlockedBuildings, availableTechs, ensureResearching } from './tech';
-import { areAtWar, declareWar, makePeace, makeCeasefire, meet } from './diplomacy';
+import {
+  areAtWar,
+  declareWar,
+  meet,
+  civPower,
+  effectiveAttitude,
+  ensureDiplo,
+  personalityOf,
+  queueDiploEvent,
+  recordWarDeclaration,
+  senateBlocksWar,
+  spaceTargetCity,
+  treatyState,
+  type Personality,
+} from './diplomacy';
+import { aiConsiderPeace, aiConsiderTreaty, aiContactHuman, aiDealWithAIs, warSpeech } from './aiDiplo';
+import {
+  runNaval,
+  navalProduction,
+  navalUrgentProduction,
+  isInvasionShipFor,
+  invasionAgainst,
+  sharesLandmass,
+  reachableBySea,
+  landId,
+  typeOddsVsCity,
+} from './aiNaval';
 import { startRevolution, availableGovernments, freeUnitsPerCity } from './government';
 import {
   setLuxRate,
@@ -127,6 +153,12 @@ interface Ctx {
   garrisonPlan: Map<number, number>;
   /** Units assigned to garrison duty this turn. */
   garrisonIds: Set<number>;
+  /** Units the navy holds for an invasion (never taken as garrison). */
+  reserved: Set<number>;
+  /** Leader personality. */
+  pers: Personality;
+  /** Production requests already placed this turn (naval). */
+  queued: Set<string>;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -176,6 +208,7 @@ function spendGold(ctx: Ctx): void {
     const threat = ctx.threat.get(city.id) ?? 0;
     const unit = UNIT_TYPES.find((u) => u.id === p);
     if (unit?.role === 'military' && have < need) return threat > 0 ? 100 : 60;
+    if (isInvasionShipFor(game, civ.id, city, p)) return 65;
     if (p === 'walls' && threat > 0) return 90;
     if (p === 'settler') return 70;
     if (p === 'temple' && city.specialists.entertainer > 0) return 50;
@@ -263,6 +296,9 @@ function buildCtx(game: Game, civ: CivState): Ctx {
     busy: new Set(),
     garrisonPlan: new Map(),
     garrisonIds: new Set(),
+    reserved: new Set(),
+    pers: personalityOf(civId),
+    queued: new Set(),
   };
 }
 
@@ -275,7 +311,9 @@ function manageGovernment(ctx: Ctx): void {
   if (civ.anarchyTurns > 0 || civ.pendingGovernment) return;
   if (game.turn - mem.lastGovChange < 40) return;
   const avail = new Set<string>(availableGovernments(civ).map((g) => g.id));
-  const warlike = ctx.warCivs.length > 0 || ctx.diff.aiAggression >= 0.9;
+  const mil = ctx.pers.militarism;
+  const warlike =
+    mil > 0 || (mil === 0 && (ctx.warCivs.length > 0 || ctx.diff.aiAggression >= 0.9));
   const prefer = warlike
     ? ['collective', 'creed', 'monarchy']
     : ['commonwealth', 'senate', 'monarchy'];
@@ -374,6 +412,20 @@ function manageResearch(ctx: Ctx): void {
       if (pick) break;
     }
   }
+  // Seafaring civs (unmet rivals, or rivals only across the water) need ships.
+  if (!pick && ctx.game.turn >= 20 && ctx.cities.some((c) => isCoastal(ctx.game.map, c.x, c.y))) {
+    const others = ctx.game.civs.filter(
+      (o) => o.id !== civ.id && o.alive && !o.isBarbarian && o.inGame !== false
+    );
+    const unmet = others.some((o) => !civ.met.includes(o.id));
+    const overseas = others.some((o) => !sharesLandmass(ctx.game, civ.id, o.id));
+    if (unmet || (overseas && (ctx.warCivs.length || ctx.pers.aggression > 0 || ctx.game.turn >= 90))) {
+      for (const g of unmet ? ['map_making', 'seafaring'] : ['map_making', 'seafaring', 'navigation']) {
+        pick = stepTowardTech(civ, g, ids);
+        if (pick) break;
+      }
+    }
+  }
   if (!pick) {
     for (const g of RESEARCH_GOALS) {
       pick = stepTowardTech(civ, g, ids);
@@ -391,21 +443,15 @@ function manageResearch(ctx: Ctx): void {
 // Diplomacy: occasional wars of opportunity, peace when it goes badly
 // ---------------------------------------------------------------------------
 
-function militaryPower(game: Game, civId: number): number {
-  let p = 0;
-  for (const u of game.units) {
-    if (u.civId !== civId) continue;
-    const t = utype(u.typeId);
-    if (t.role !== 'military' && t.role !== 'naval') continue;
-    p += ((t.attack + t.defense) / 2) * (u.hp / u.maxHp);
-  }
-  return p;
-}
-
 function manageDiplomacy(ctx: Ctx): void {
-  const { game, civ, mem, diff } = ctx;
+  const { game, civ, mem, diff, pers } = ctx;
+  const pid = game.config.playerCivId;
+  const d = ensureDiplo(game);
   const myUnits = game.units.filter((u) => u.civId === civ.id);
-  const myPower = militaryPower(game, civ.id);
+  const myPower = civPower(game, civ.id);
+  const campaignCiv = mem.army?.marching
+    ? game.cities.find((c) => c.id === mem.army!.targetCityId)?.civId ?? null
+    : null;
   for (const other of game.civs) {
     if (other.id === civ.id || !other.alive || other.isBarbarian || !other.inGame) continue;
     const theirCities = game.cities.filter((c) => c.civId === other.id);
@@ -418,48 +464,59 @@ function manageDiplomacy(ctx: Ctx): void {
       if (close) game.log(meet(civ, other), 'diplomacy');
       else continue;
     }
-    const theirPower = militaryPower(game, other.id);
-    const otherIsHuman = other.id === game.config.playerCivId;
+    const otherIsHuman = other.id === pid;
     if (areAtWar(civ, other)) {
-      if (otherIsHuman) continue; // DIPLO-AI-AUTO-PEACE: the human must accept peace
-      const since = game.turn - (mem.warStart[other.id] ?? game.turn - 30);
-      if (since < 20) continue;
-      const losing = myPower < theirPower * 0.8;
-      // Keep fighting while a campaign against them is under way (unless losing).
-      const campaign =
-        mem.army?.marching &&
-        game.cities.find((c) => c.id === mem.army!.targetCityId)?.civId === other.id;
-      if (campaign && !losing) continue;
-      if (losing ? game.rng.chance(0.15) : game.rng.chance(0.03)) {
-        const msg = game.rng.chance(0.5) ? makePeace(civ, other) : makeCeasefire(civ, other);
-        game.log(msg, 'diplomacy');
+      // DIPLO-AI-AUTO-PEACE: with the human this only queues an offer.
+      if (aiConsiderPeace(game, civ, other, campaignCiv === other.id)) {
         mem.lastPeace[other.id] = game.turn;
         memFor(game, other.id).lastPeace[civ.id] = game.turn;
+        ctx.warCivs = ctx.warCivs.filter((id) => id !== other.id);
+        ctx.enemies.delete(other.id);
       }
       continue;
     }
+    aiConsiderTreaty(game, civ, other);
     // Consider a war of opportunity.
     if (game.turn < diff.aiFirstWarTurn) continue;
-    if (ctx.warCivs.length) continue;
-    if (civ.ceasefires.some((c) => c.id === other.id)) continue;
-    if (civ.alliances.includes(other.id)) continue;
+    if (mem.warPlan) continue;
+    const st = treatyState(game, civ, other.id);
+    if (st === 'alliance' || st === 'ceasefire') continue;
+    if (senateBlocksWar(game, civ, other.id)) continue;
     if (game.turn - (mem.lastPeace[other.id] ?? -100) < 30) continue;
     if (!theirCities.length) continue;
+    const runaway = d.runaway === other.id;
+    // One war at a time, except piling onto a runaway leader.
+    if (ctx.warCivs.length && !runaway) continue;
     const neighbor = ctx.cities.some((a) =>
       theirCities.some((b) => cheb(a.x, a.y, b.x, b.y) <= 10)
     );
-    if (!neighbor) continue;
-    if (myPower < Math.max(4, theirPower * 1.5)) continue;
-    // Only start wars our attackers can actually win against their garrisons.
-    let theirDef = 1;
-    for (const u of game.units) {
-      if (u.civId === other.id && isMilitaryLand(u)) theirDef = Math.max(theirDef, utype(u.typeId).defense);
-    }
-    if (utype(ctx.bestAttacker).attack < theirDef * 1.5 && myPower < theirPower * 3) continue;
+    const overland = neighbor && sharesLandmass(game, civ.id, other.id);
+    const bySea = !overland && reachableBySea(game, civ.id, other.id) && game.turn >= diff.aiFirstWarTurn + 10;
+    if (!neighbor && !bySea && !runaway) continue;
+    const theirPower = civPower(game, other.id);
+    const need = Math.max(1, 1.5 - pers.aggression * 0.2 - (runaway ? 0.45 : 0));
+    if (myPower < Math.max(4, theirPower * need)) continue;
+    // Only start wars our attackers can actually win: best odds of our best
+    // attacker against their few nearest cities (coastal ones if overseas).
+    const near = theirCities
+      .filter((c) => overland || isCoastal(game.map, c.x, c.y))
+      .map((c) => ({ c, d: Math.min(...ctx.cities.map((m) => cheb(m.x, m.y, c.x, c.y))) }))
+      .sort((a, b) => a.d - b.d || a.c.id - b.c.id)
+      .slice(0, 3);
+    let odds = 0;
+    for (const { c } of near) odds = Math.max(odds, typeOddsVsCity(game, civ.id, ctx.bestAttacker, c));
+    if (odds < 0.3 && myPower < theirPower * 3) continue;
+    const att = effectiveAttitude(game, civ.id, other.id);
+    if (pers.aggression < 0 && att > -10 && !runaway) continue;
     const crowded = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 20;
     let p = 0.025 * diff.aiAggression * (crowded ? 2 : 1);
+    p *= 1 + pers.aggression * 0.6;
+    p *= att < -30 ? 2 : att < 0 ? 1.4 : att < 25 ? 1 : 0.35;
+    if (st === 'peace') p *= 0.35;
+    if (runaway) p *= 2.5;
+    if (!overland) p *= 0.6;
     if (otherIsHuman) p *= 0.6;
-    if (mem.warPlan) continue;
+    p *= 0.5 + Math.min(1, odds);
     if (!game.rng.chance(p)) continue;
     // Civ II AIs mass troops first and strike when ready.
     mem.warPlan = { civId: other.id, since: game.turn };
@@ -468,23 +525,54 @@ function manageDiplomacy(ctx: Ctx): void {
   const plan = mem.warPlan;
   if (plan) {
     const other = game.civs[plan.civId];
-    if (!other || !other.alive || areAtWar(civ, other) || game.turn - plan.since > 25) {
+    if (
+      !other ||
+      !other.alive ||
+      areAtWar(civ, other) ||
+      game.turn - plan.since > (invasionAgainst(game, civ.id, plan.civId) ? 70 : 35) ||
+      senateBlocksWar(game, civ, plan.civId) ||
+      civ.alliances.includes(plan.civId)
+    ) {
       mem.warPlan = null;
     } else {
       const strike = game.units.filter(
         (u) => u.civId === civ.id && isMilitaryLand(u) && isAttacker(u)
       ).length;
-      if (strike >= ctx.cities.length + 3) {
-        mem.warPlan = null;
-        game.log(declareWar(civ, other), 'diplomacy');
-        if (other.id === game.config.playerCivId) game.notifyDiplomacyAudio('war');
-        mem.warStart[other.id] = game.turn;
-        memFor(game, other.id).warStart[civ.id] = game.turn;
-        ctx.enemies.add(other.id);
-        ctx.warCivs.push(other.id);
+      const overland = sharesLandmass(game, civ.id, plan.civId);
+      if (overland && strike >= ctx.cities.length + 3) {
+        startWar(ctx, plan.civId);
       }
     }
   }
+  // Coalitions, tech trades, allies' wars.
+  const joined = aiDealWithAIs(game, civ, game.turn >= diff.aiFirstWarTurn && !ctx.warCivs.length);
+  if (joined !== null) {
+    mem.warStart[joined] = game.turn;
+    ctx.enemies.add(joined);
+    ctx.warCivs.push(joined);
+  }
+  if (civ.id !== pid) aiContactHuman(game, civ, diff.aiFirstWarTurn);
+}
+
+/** Declare a planned war (reputation hit if a treaty is broken). */
+function startWar(ctx: Ctx, targetId: number): boolean {
+  const { game, civ, mem } = ctx;
+  const other = game.civs[targetId];
+  if (!other || !other.alive || areAtWar(civ, other)) return false;
+  if (senateBlocksWar(game, civ, targetId)) return false;
+  const broke = treatyState(game, civ, targetId) !== 'none';
+  mem.warPlan = null;
+  recordWarDeclaration(game, civ.id, targetId, false);
+  game.log(declareWar(civ, other), 'diplomacy');
+  if (other.id === game.config.playerCivId) {
+    game.notifyDiplomacyAudio('war');
+    queueDiploEvent(game, { from: civ.id, kind: 'declare-war', text: warSpeech(game, civ, broke) });
+  }
+  mem.warStart[other.id] = game.turn;
+  memFor(game, other.id).warStart[civ.id] = game.turn;
+  ctx.enemies.add(other.id);
+  if (!ctx.warCivs.includes(other.id)) ctx.warCivs.push(other.id);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -539,6 +627,37 @@ function quietly<T>(game: Game, fn: () => T): T {
 function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): boolean {
   const { game } = ctx;
   if (cheb(unit.x, unit.y, gx, gy) <= stopAt) return false;
+  // Never search the whole map for a goal at sea or on another landmass.
+  const goal = game.map.tiles[gy]?.[gx];
+  if (!goal || !isLand(goal)) return false;
+  if (!sameLand(game, unit.x, unit.y, gx, gy, stopAt)) return false;
+  // An occupied goal can never be a path end: aim for the best free tile next to it.
+  if (stopAt >= 1 && game.unitsAt(gx, gy).some((o) => o.civId !== unit.civId)) {
+    let best: { x: number; y: number } | null = null;
+    let bd = Infinity;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = gx + dx;
+        const ny = gy + dy;
+        const t = game.map.tiles[ny]?.[nx];
+        if (!t || !isLand(t)) continue;
+        if (game.unitsAt(nx, ny).some((o) => o.civId !== unit.civId)) continue;
+        const c = game.cityAt(nx, ny);
+        if (c && c.civId !== unit.civId) continue;
+        const d = cheb(nx, ny, unit.x, unit.y);
+        if (d < bd) {
+          bd = d;
+          best = { x: nx, y: ny };
+        }
+      }
+    }
+    if (!best) return false;
+    if (best.x === unit.x && best.y === unit.y) return false;
+    gx = best.x;
+    gy = best.y;
+    stopAt = 0;
+  }
   const path = landPath(game, unit, gx, gy);
   if (!path.length) return false;
   let moved = false;
@@ -555,6 +674,23 @@ function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): b
     moved = true;
   }
   return moved;
+}
+
+/** Is (gx,gy) — or, with stopAt ≥ 1, a tile next to it — on the landmass at (x,y)? */
+function sameLand(game: Game, x: number, y: number, gx: number, gy: number, stopAt: number): boolean {
+  const here = landId(game, x, y);
+  if (here < 0) return true;
+  if (landId(game, gx, gy) === here) return true;
+  if (stopAt < 1) return false;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = gx + dx;
+      const ny = gy + dy;
+      if (nx < 0 || ny < 0 || nx >= game.map.width || ny >= game.map.height) continue;
+      if (landId(game, nx, ny) === here) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -617,16 +753,24 @@ function manageUnits(ctx: Ctx): void {
   }
   ctx.cities = game.cities.filter((c) => c.civId === civId);
 
-  // Sea / air / trade units: simple behaviors.
+  // Navy: exploration, escorts, bombardment and amphibious invasions.
+  runNaval(ctx, {
+    walk: (u, x, y, stopAt) => walkToward(ctx, u, x, y, stopAt ?? 0),
+    isAttacker,
+    fortify: fortifyQuiet,
+    warPlanCiv: mem.warPlan?.civId ?? null,
+    declareWar: (id) => startWar(ctx, id),
+    armyIds: new Set(mem.army?.members ?? []),
+    explorerId: mem.explorerId,
+  });
+
+  // Air / trade units: simple behaviors.
   for (const u of mine) {
     const t = utype(u.typeId);
-    if (!alive(game, u) || u.movesLeft <= 0) continue;
+    if (!alive(game, u) || u.movesLeft <= 0 || ctx.busy.has(u.id)) continue;
     if (t.caravan) {
       ctx.busy.add(u.id);
       aiCaravan(ctx, u);
-    } else if (t.domain === 'sea') {
-      ctx.busy.add(u.id);
-      aiNaval(game, u, civId);
     } else if (t.domain === 'air') {
       ctx.busy.add(u.id);
       const home = nearestCity(ctx.cities, u.x, u.y);
@@ -693,7 +837,7 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
   for (const city of ctx.cities) {
     const need = garrisonNeed(ctx, city);
     const here = military
-      .filter((u) => u.x === city.x && u.y === city.y && alive(game, u))
+      .filter((u) => u.x === city.x && u.y === city.y && alive(game, u) && !ctx.reserved.has(u.id))
       .sort((a, b) => defScore(b) - defScore(a) || a.id - b.id);
     const keep = here
       .filter((u) => !armyIds.has(u.id) || !ctx.mem.army?.marching)
@@ -731,7 +875,7 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
       let best: Unit | null = null;
       let bs = Infinity;
       for (const u of military) {
-        if (ctx.busy.has(u.id) || !alive(game, u)) continue;
+        if (ctx.busy.has(u.id) || !alive(game, u) || ctx.reserved.has(u.id)) continue;
         if (armyIds.has(u.id) && ctx.mem.army?.marching) continue;
         // Strike units only plug a hole when the city is empty.
         const have = ctx.garrisonPlan.get(d.city.id) ?? 0;
@@ -1050,26 +1194,33 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
     if (odds < (barb ? 0.35 : 0.3)) continue; // hopeless with what we field today
     const needed = attackersNeeded(odds, barb);
     if (freeAttackers.length < needed) continue;
-    const score = d * 2 - odds * 25 + needed * 3 - (t.buildings.includes('palace') ? 3 : 0) - t.size;
+    let score = d * 2 - odds * 25 + needed * 3 - (t.buildings.includes('palace') ? 3 : 0) - t.size;
+    // Endgame pressure: the runaway leader, above all its space capital.
+    if (t.civId === ensureDiplo(game).runaway) score -= 6;
+    // Barbarian-held towns are a side show while a real war is on.
+    if (barb && ctx.warCivs.length) score += 10;
+    if (spaceTargetCity(game, t.civId) === t.id) score -= 30;
     if (!best || score < best.score) best = { target: t, stage, score, needed };
   }
   if (!best) return null;
   // Reachability by land.
   const dist = landDistanceField(game, ctx.civId, best.stage.x, best.stage.y, 40);
   const w = game.map.width;
-  let reachable = false;
-  for (let dy = -1; dy <= 1 && !reachable; dy++) {
+  let cost = Infinity;
+  for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       const x = best.target.x + dx;
       const y = best.target.y + dy;
       if (x < 0 || y < 0 || x >= w || y >= game.map.height) continue;
-      if (dist[y * w + x]! < Infinity) {
-        reachable = true;
-        break;
-      }
+      cost = Math.min(cost, dist[y * w + x]!);
     }
   }
-  if (!reachable) return null;
+  // A long detour around a bay is a job for the navy, not a marching army.
+  const direct = cheb(best.stage.x, best.stage.y, best.target.x, best.target.y);
+  if (cost > Math.max(12, direct * 2.5 + 4)) {
+    ctx.mem.badTargets.set(best.target.id, game.turn + 15);
+    return null;
+  }
   const members = freeAttackers.slice(0, Math.max(4, best.needed + 2)).map((u) => u.id);
   const escort = free
     .filter((u) => !isAttacker(u))
@@ -1103,6 +1254,7 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
       if (!ctx.enemies.has(o.civId) || o.embarkedOn !== null) continue;
       const d = cheb(o.x, o.y, u.x, u.y);
       if (d > 6 || d >= pd) continue;
+      if (!isLand(game.map.tiles[o.y]![o.x]!)) continue; // ships: not our business
       if (!ctx.cities.some((c) => cheb(c.x, c.y, o.x, o.y) <= 4)) continue;
       if (game.cityAt(o.x, o.y)) continue;
       if (estimateAttackOdds(game, u, o.x, o.y) < 0.6) continue;
@@ -1114,10 +1266,12 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
       if (alive(game, u)) strikeAdjacent(ctx, u, 0.55);
       continue;
     }
-    // Reserve: reinforce the most threatened / thinnest city.
+    // Reserve: reinforce the most threatened / thinnest city on this landmass.
     let home: City | null = null;
     let hs = -Infinity;
+    const land = landId(game, u.x, u.y);
     for (const c of ctx.cities) {
+      if (landId(game, c.x, c.y) !== land) continue;
       const s =
         (ctx.threat.get(c.id) ?? 0) * 2 -
         (ctx.garrisonPlan.get(c.id) ?? 0) * 3 -
@@ -1127,38 +1281,18 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
         home = c;
       }
     }
+    // Hysteresis: a reserve already inside a city only moves for a clear gain
+    // (avoids units shuffling between cities — and path searches — every turn).
+    const here = game.cityAt(u.x, u.y);
+    if (home && here && here.civId === ctx.civId && home.id !== here.id) {
+      const stay = (ctx.threat.get(here.id) ?? 0) * 2 - (ctx.garrisonPlan.get(here.id) ?? 0) * 3;
+      if (hs < stay + 3) home = here;
+    }
     if (home) {
       ctx.garrisonPlan.set(home.id, (ctx.garrisonPlan.get(home.id) ?? 0) + 1);
       if (u.x !== home.x || u.y !== home.y) walkToward(ctx, u, home.x, home.y);
       if (alive(game, u) && u.x === home.x && u.y === home.y) fortifyQuiet(u);
     }
-  }
-}
-
-// --- Naval (minimal) ---------------------------------------------------------
-
-function aiNaval(game: Game, unit: Unit, civId: number): void {
-  const civ = game.civs[civId]!;
-  for (const other of game.units) {
-    if (other.civId === civId || other.embarkedOn !== null) continue;
-    if (cheb(other.x, other.y, unit.x, unit.y) > 1) continue;
-    if (!areAtWar(civ, game.civs[other.civId]!)) continue;
-    if (!isOcean(game.map.tiles[other.y]![other.x]!)) continue;
-    if (estimateAttackOdds(game, unit, other.x, other.y) >= 0.5) {
-      game.tryAttack(unit, other.x, other.y);
-      return;
-    }
-  }
-  const ports = game.cities.filter((c) => c.civId === civId && isCoastal(game.map, c.x, c.y));
-  const tx = Math.max(0, Math.min(game.map.width - 1, unit.x + game.rng.intRange(-3, 3)));
-  const ty = Math.max(0, Math.min(game.map.height - 1, unit.y + game.rng.intRange(-3, 3)));
-  const path = game.findUnitPath(unit, tx, ty);
-  const step = path[0];
-  if (!step) return;
-  if (game.unitsAt(step.x, step.y).some((u) => u.civId !== civId)) return;
-  const t = game.map.tiles[step.y]![step.x]!;
-  if (isOcean(t) || ports.some((c) => c.x === step.x && c.y === step.y)) {
-    game.moveUnit(unit, step.x, step.y);
   }
 }
 
@@ -1500,17 +1634,19 @@ function manageCities(ctx: Ctx): void {
   const info: ProdInfo = {
     settlers: settlers.length,
     settlersQueued: 0,
-    settlerCap: Math.max(2, cityCount),
+    settlerCap: Math.max(2, Math.round(cityCount * (1 + ctx.pers.expansion * 0.25))),
     expansionOpen,
     workers: settlers.filter((u) => !mem.settlerTarget.has(u.id)).length,
     wantWorkers: Math.max(1, Math.floor(cityCount / 2)),
     military: military.length,
     attackers: military.filter((u) => isAttacker(u) && !ctx.garrisonIds.has(u.id)).length,
     wantAttackers: ctx.warCivs.length || mem.warPlan
-      ? Math.max(5, Math.ceil(cityCount * 0.8))
+      ? Math.max(5, Math.ceil(cityCount * (0.8 + ctx.pers.militarism * 0.15)))
       : game.cities.some((c) => c.civId === BARBARIAN_CIV_ID)
         ? 2
-        : 0,
+        : ctx.pers.militarism > 0 && game.turn >= ctx.diff.aiFirstWarTurn - 20
+          ? Math.ceil(cityCount / 3)
+          : 0,
     wonderInProgress: new Set(),
     // Units beyond each city's free allowance cost a shield a turn.
     unitRoom: Math.max(cityCount, cityCount * freeUnitsPerCity(ctx.civ)) + (ctx.warCivs.length ? cityCount : 0),
@@ -1560,6 +1696,11 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     if (threat > 0) tryHurry(ctx, city, ctx.bestDefender);
     if ((ctx.garrisonPlan.get(city.id) ?? 0) < need) return ctx.bestDefender;
   }
+  // Transports for an invasion staged here.
+  {
+    const ship = navalUrgentProduction(ctx, city, ctx.queued);
+    if (ship) return ship;
+  }
   // Walls against raiders or enemy armies (×3 defense).
   if (threat >= 3 && can('walls') && (city.size >= 3 || hasPalace)) {
     tryHurry(ctx, city, 'walls');
@@ -1591,6 +1732,12 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     !(ctx.warCivs.length && threat > 0)
   ) {
     return 'settler';
+  }
+
+  // 4a. Ships: explorers, invasion transports/escorts, coastal defense.
+  if (coastal && yld.shields >= 2) {
+    const ship = navalProduction(ctx, city, ctx.queued);
+    if (ship) return ship;
   }
 
   // 4. War production.
@@ -1625,7 +1772,7 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   if (can('power_plant') && city.buildings.includes('factory')) return 'power_plant';
 
   // 7. Wonders (and, where the engine offers them, space parts) in productive cities.
-  if (yld.shields >= 4 || hasPalace) {
+  if (yld.shields >= 4 + ctx.pers.expansion || hasPalace) {
     const special = (
       game as unknown as { aiSpecialProduction?: (c: City) => string | null }
     ).aiSpecialProduction?.call(game, city);
@@ -1807,4 +1954,9 @@ function manageRates(ctx: Ctx): void {
   }
   setScienceRate(civ, chosen);
   setLuxRate(civ, Math.min(lux, 10 - chosen));
+}
+
+/** Debug / sim introspection: the AI's private memory for a civ. */
+export function aiDebugMemory(game: Game, civId: number): unknown {
+  return memFor(game, civId);
 }
