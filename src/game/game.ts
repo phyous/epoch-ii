@@ -1835,6 +1835,8 @@ export class Game {
   processCity(city: City): void {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian) return;
+    // INLAND-CITY-HAS-PORT-FACILITY: drop illegal completed coastal buildings
+    this.scrubIllegalBuildings(city);
     const cap = this.cities.find(
       (c) => c.civId === city.civId && c.buildings.includes('palace')
     );
@@ -2196,6 +2198,37 @@ export class Game {
   }
 
   /**
+   * Remove completed requiresCoast buildings (e.g. Port Facility) from non-coastal
+   * cities — legacy saves / built before the queue gate. Effects (maintenance,
+   * ship speed) stop once removed from city.buildings. Same isCoastal as labels.
+   * Returns removed building ids.
+   */
+  scrubIllegalBuildings(city: City): string[] {
+    hydrateCity(city);
+    if (!city.buildings.length) return [];
+    if (isCoastal(this.map, city.x, city.y)) return [];
+    const removed: string[] = [];
+    city.buildings = city.buildings.filter((id) => {
+      const b = BUILDINGS.find((x) => x.id === id);
+      if (b?.requiresCoast) {
+        removed.push(id);
+        return false;
+      }
+      return true;
+    });
+    if (removed.length > 0 && city.civId === this.config.playerCivId) {
+      for (const id of removed) {
+        const name = BUILDINGS.find((b) => b.id === id)?.name ?? id;
+        this.log(
+          `${city.name} lost ${name} — not coastal (Port Facility needs a coastal city).`,
+          'city'
+        );
+      }
+    }
+    return removed;
+  }
+
+  /**
    * Clear illegal production (missing tech, or coastal project in inland city).
    * Returns true if production was cleared.
    */
@@ -2548,6 +2581,8 @@ export class Game {
       for (const c of g.cities) {
         hydrateCity(c);
         ensureWorkedTiles(c, g.map);
+        // INLAND-CITY-HAS-PORT-FACILITY: scrub completed Port Facility inland
+        g.scrubIllegalBuildings(c);
       }
     }
     g.saveVersion = 2;

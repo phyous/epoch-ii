@@ -2047,6 +2047,7 @@ export class App {
     coerceArrayProp<string>(civ, 'techs');
     const civDef = CIVS[city.civId]!;
     if (city.civId === g.config.playerCivId) {
+      g.scrubIllegalBuildings(city);
       g.scrubIllegalProduction(city);
     }
     const cap = cities.find(

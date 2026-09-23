@@ -9561,4 +9561,127 @@ test.describe('Epoch II', () => {
     expect(result.pickerCoastalAccepted).toBe(true);
   });
 
+  test('INLAND-CITY-HAS-PORT-FACILITY: scrub completed Port Facility from inland; coastal keeps it', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const player = g.civs[p];
+      if (!player.techs.includes('map_making')) player.techs.push('map_making');
+
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      const neighbors = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ];
+      const clearWorkRadiusOcean = (c: { x: number; y: number }) => {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+            const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+            if (t && t.terrain === 'ocean') t.terrain = 'plains';
+          }
+        }
+      };
+      const forceCoastal = (c: { x: number; y: number }) => {
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = c.x + dx;
+          const ny = c.y + dy;
+          const t = g.map.tiles[ny]?.[nx];
+          if (!t) continue;
+          if (g.cities.some((o: any) => o.x === nx && o.y === ny)) continue;
+          t.terrain = 'ocean';
+          return true;
+        }
+        return false;
+      };
+      const isCoastalNow = (c: { x: number; y: number }) =>
+        neighbors.some(([dx, dy]) => g.map.tiles[c.y + dy]?.[c.x + dx]?.terrain === 'ocean');
+
+      // --- Pure inland: plant completed Port Facility (legacy / pre-gate), scrub removes it ---
+      clearWorkRadiusOcean(city);
+      if (isCoastalNow(city)) return { ok: false as const, reason: 'could not make inland' };
+      city.buildings = Array.from(new Set([...(city.buildings ?? []), 'walls', 'port']));
+      const beforeHasPort = city.buildings.includes('port');
+      const removed = g.scrubIllegalBuildings(city);
+      const afterHasPort = city.buildings.includes('port');
+      const keptWalls = city.buildings.includes('walls');
+
+      // showCity path also scrubs (UI refresh)
+      city.buildings = Array.from(new Set([...(city.buildings ?? []), 'port']));
+      g.selectedCityId = city.id;
+      app.showCity();
+      const afterShowHasPort = city.buildings.includes('port');
+      const portBldItem = document.querySelector('[data-testid="bld-item-port"]');
+      const coastLabel = document.querySelector('[data-testid="city-coast-label"]')?.textContent ?? '';
+
+      // processCity path
+      city.buildings = Array.from(new Set([...(city.buildings ?? []), 'port']));
+      g.processCity(city);
+      const afterProcessHasPort = city.buildings.includes('port');
+
+      // --- Coastal: keep Port Facility ---
+      clearWorkRadiusOcean(city);
+      if (!forceCoastal(city)) return { ok: false as const, reason: 'could not make coastal' };
+      if (!isCoastalNow(city)) return { ok: false as const, reason: 'coastal force failed' };
+      city.buildings = Array.from(new Set([...(city.buildings ?? []).filter((b: string) => b !== 'port'), 'port']));
+      const coastalRemoved = g.scrubIllegalBuildings(city);
+      const coastalKept = city.buildings.includes('port');
+      g.selectedCityId = city.id;
+      app.showCity();
+      const coastalBldItem = document.querySelector('[data-testid="bld-item-port"]');
+      const coastalLabel = document.querySelector('[data-testid="city-coast-label"]')?.textContent ?? '';
+
+      return {
+        ok: true as const,
+        beforeHasPort,
+        removed,
+        afterHasPort,
+        keptWalls,
+        afterShowHasPort,
+        portBldHidden: !portBldItem,
+        coastLabel,
+        afterProcessHasPort,
+        coastalRemoved,
+        coastalKept,
+        coastalBldShown: !!coastalBldItem,
+        coastalLabel,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.beforeHasPort).toBe(true);
+    expect(result.removed).toContain('port');
+    expect(result.afterHasPort).toBe(false);
+    expect(result.keptWalls).toBe(true);
+    expect(result.afterShowHasPort).toBe(false);
+    expect(result.portBldHidden).toBe(true);
+    expect(result.coastLabel).toMatch(/Inland/i);
+    expect(result.afterProcessHasPort).toBe(false);
+    expect(result.coastalRemoved).toEqual([]);
+    expect(result.coastalKept).toBe(true);
+    expect(result.coastalBldShown).toBe(true);
+    expect(result.coastalLabel).toMatch(/Coastal/i);
+  });
+
 });
