@@ -87,8 +87,11 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
   const pressure = warPressure(game, civ.id, other.id);
   if (other.id === pid) {
     if (since < 15 || !canContactPlayer(game, civ.id)) return false;
+    // Once turned down, do not beg every few turns.
+    if (!dealReady(game, `cf${civ.id}`, 16)) return false;
     if (pressure < 0 && !(since > 40 && game.rng.chance(0.15))) return false;
     if (!game.rng.chance(0.35)) return false;
+    markDeal(game, `cf${civ.id}`);
     if (hasSenate(other.government)) {
       executeProposal(game, civ.id, pid, { kind: 'ceasefire' });
       ensureDiplo(game).stats.senateForced++;
@@ -316,7 +319,7 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
     }
   }
   // Tech swap.
-  if (att >= 5 && dealReady(game, `ht${civ.id}`, 12) && game.rng.chance(0.12)) {
+  if (att >= 0 && dealReady(game, `ht${civ.id}`, 12) && game.rng.chance(0.2)) {
     markDeal(game, `ht${civ.id}`);
     // The AI gives `give` and wants `take`; it must itself find the deal fair.
     const wants = tradeableTechs(me, civ);

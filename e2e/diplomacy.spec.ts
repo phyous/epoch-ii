@@ -161,6 +161,9 @@ test.describe('Diplomacy desktop 1280x800', () => {
     const rival = await stageRival(page);
     await page.getByTestId('btn-diplo').click();
     await expect(page.getByTestId('diplo-modal')).toBeVisible();
+    await expect(page.getByTestId(`diplo-meet-${rival}`)).toBeVisible();
+    await expect(page.locator(`[data-testid="diplo-bust-${rival}"] .civ-portrait-img.is-loaded`)).toHaveCount(1);
+    await page.screenshot({ path: path.join(SHOTS, 'leaders-1280x800.png') });
     await page.getByTestId(`diplo-meet-${rival}`).click();
     const meet = page.getByTestId('diplo-meeting');
     await expect(meet).toBeVisible();
@@ -173,6 +176,7 @@ test.describe('Diplomacy desktop 1280x800', () => {
     // A tech swap gets a verdict line either way.
     await page.getByTestId('dm-swap').click();
     await expect(page.getByTestId('dm-speech')).not.toHaveText('');
+    await expect(page.locator('[data-testid="dm-portrait"] .civ-portrait-img.is-loaded')).toHaveCount(1);
     await page.screenshot({ path: path.join(SHOTS, 'meeting-reply-1280x800.png') });
     await page.getByTestId('dm-close').click();
     await expect(page.getByTestId('overlay')).toHaveClass(/hidden/);
@@ -199,7 +203,7 @@ test.describe('Diplomacy phone 390x844', () => {
     await page.screenshot({ path: path.join(SHOTS, 'meeting-390x844.png') });
     await page.getByTestId('dm-tribute').tap();
     await expect(page.getByTestId('dm-speech')).not.toHaveText('');
-    await page.getByTestId('dm-close').scrollIntoViewIfNeeded();
+    await expect(page.locator('[data-testid="dm-portrait"] .civ-portrait-img.is-loaded')).toHaveCount(1);
     await page.screenshot({ path: path.join(SHOTS, 'meeting-reply-390x844.png') });
     await page.getByTestId('dm-close').tap();
     await expect(page.getByTestId('overlay')).toHaveClass(/hidden/);

@@ -122,6 +122,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const ai = g.civs[civId];
   const c = CIVS[civId];
   if (!ai || !c || !ai.alive || civId === BARBARIAN_CIV_ID) return;
+  // Keep an already-loaded portrait across re-renders (no flash of the fallback bust).
+  const prevBust = overlay.querySelector('[data-testid="dm-portrait"]') as HTMLElement | null;
+  const keepBust = prevBust && prevBust.dataset.civ === String(civId) && prevBust.classList.contains('has-art') ? prevBust : null;
   meeting = { civId, speech: speech ?? greeting(g, civId), mood };
   host.screen = 'diplomacy';
   g.screen = 'diplomacy';
@@ -235,7 +238,8 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
         </div>
       </div>
     </div>`;
-  bindPortraits(host, overlay);
+  if (keepBust) overlay.querySelector('[data-testid="dm-portrait"]')?.replaceWith(keepBust);
+  else bindPortraits(host, overlay);
   const close = () => {
     meeting = null;
     host.hideOverlay();

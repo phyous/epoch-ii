@@ -7,7 +7,7 @@
  * after load). Randomness: none needed.
  */
 import type { City, CivState, Unit, UnitType } from './types';
-import { UNIT_TYPES, BARBARIAN_CIV_ID } from './types';
+import { UNIT_TYPES, BARBARIAN_CIV_ID, CIVS } from './types';
 import type { Game } from './game';
 import { isLand, isOcean, isCoastal } from './map';
 import { areAtWar, ensureDiplo, spaceTargetCity } from './diplomacy';
@@ -903,7 +903,14 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
             landId(game, u.x, u.y) === stageLand &&
             cheb(u.x, u.y, st.x, st.y) <= 16
         )
-        .sort((a, b) => cheb(a.x, a.y, st.x, st.y) - cheb(b.x, b.y, st.x, st.y) || a.id - b.id);
+        // Real strike units first (attack above defense), strongest first.
+        .sort((a, b) => {
+          const ta = utype(a.typeId);
+          const tb = utype(b.typeId);
+          const sa = (ta.attack > ta.defense ? 100 : 0) + ta.attack * 3 - cheb(a.x, a.y, st.x, st.y);
+          const sb = (tb.attack > tb.defense ? 100 : 0) + tb.attack * 3 - cheb(b.x, b.y, st.x, st.y);
+          return sb - sa || a.id - b.id;
+        });
       const hasDef = members.some((u) => !hooks.isAttacker(u));
       for (const u of cands) {
         if (members.length >= want) break;
@@ -943,6 +950,20 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
       attackersReady >= 2 &&
       (ready.length >= Math.min(want, dockedCap) || (waited > 14 && ready.length >= 2));
     if (!enough) return;
+    // Sail only with a force that can actually storm the town.
+    let bestOdds = 0;
+    for (const u of ready) if (hooks.isAttacker(u)) bestOdds = Math.max(bestOdds, estimateAttackOdds(game, u, target.x, target.y));
+    if (bestOdds < 0.3) {
+      if (waited > 12) abandon(host, mem, 25);
+      else if (members.length >= want) {
+        // Swap out the weakest member so a better strike unit can join.
+        const weakest = [...members].sort(
+          (a, b) => utype(a.typeId).attack - utype(b.typeId).attack || a.id - b.id
+        )[0];
+        if (weakest) inv.members = inv.members.filter((id) => id !== weakest.id);
+      }
+      return;
+    }
     // Load and sail.
     for (const u of ready) {
       const ship = docked.find((s) => s.cargo.length < capacityOf(s));
@@ -1029,6 +1050,17 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     }
     if (landed) {
       stats.invasionsLanded++;
+      const pid = game.config.playerCivId;
+      const me = game.civs[pid];
+      if (target.civId === pid || me?.met.includes(civId)) {
+        const adj = CIVS[civId]!.adjective;
+        game.log(
+          target.civId === pid
+            ? `A ${adj} landing party comes ashore near ${target.name}!`
+            : `${adj} troops land near ${target.name}.`,
+          'combat'
+        );
+      }
       inv.phase = 'assault';
       inv.phaseTurn = game.turn;
     }
@@ -1079,7 +1111,8 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     const o = estimateAttackOdds(game, u, target.x, target.y);
     const empty = !game.unitsAt(target.x, target.y).some((x) => x.civId !== civId);
     const stack = adjacent.filter((a) => alive(game, a) && a.movesLeft > 0).length;
-    if (empty || o >= 0.5 || (stack >= 2 && o >= 0.25) || (game.turn - inv.phaseTurn >= 2 && o >= 0.15)) {
+    // A stack left on the beach dies together: strike rather than wait.
+    if (empty || o >= 0.45 || (stack >= 2 && o >= 0.22) || (game.turn - inv.phaseTurn >= 1 && o >= 0.12)) {
       game.tryAttack(u, target.x, target.y);
     }
   }
