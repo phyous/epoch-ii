@@ -178,6 +178,8 @@ export interface BuildingType {
   obsoleteBy?: string;
   /** Spaceship part: completing it adds to the civ's ship instead of the city. */
   spacePart?: 'structure' | 'component' | 'module';
+  /** Coinage / Capitalization: shields become gold each turn; never completes or appears in the city. */
+  coinage?: boolean;
 }
 
 /** Special resource on a tile (2 per land terrain + ocean fish/whales). */
@@ -230,7 +232,11 @@ export interface Unit {
   hp: number;
   maxHp: number;
   veteran: VeteranLevel;
-  orders: 'none' | 'fortify' | 'sentry' | 'goto' | 'sleep';
+  /**
+   * Standing orders. 'work' = busy on a terrain job (see `activity`), 'explore' =
+   * auto-explore, 'auto' = automated settler/engineer work.
+   */
+  orders: 'none' | 'fortify' | 'sentry' | 'goto' | 'sleep' | 'work' | 'explore' | 'auto';
   /** Remaining waypoints for Civ-style Goto (exclusive of current tile). */
   gotoPath: { x: number; y: number }[] | null;
   /** Cargo unit ids aboard this transport */
@@ -242,7 +248,28 @@ export interface Unit {
   maxFuel: number;
   /** City that pays this unit's upkeep (null = free / homeless). */
   homeCityId?: number | null;
+  /** Terrain job in progress (Civ II multi-turn work). Optional for old saves. */
+  activity?: TerrainJob | null;
+  /** Work points this unit has put into `activity` (settlers 1/turn, engineers 2/turn). */
+  workTurns?: number;
+  /** Hostile unit ids already in view when an explore/goto/sentry order was last checked. */
+  knownFoes?: number[];
+  /** Caravan: what to do on reaching its Goto city (chosen before it set out). */
+  arrivalAction?: 'trade' | 'wonder' | null;
+  /** Barbarian leader (Civ II): captured alone for a ransom. Uses the Explorer sprite. */
+  barbLeader?: boolean;
 }
+
+/** Settler/Engineer terrain jobs. */
+export type TerrainJob =
+  | 'irrigation'
+  | 'mine'
+  | 'road'
+  | 'rail'
+  | 'fortress'
+  | 'farmland'
+  | 'clean'
+  | 'transform';
 
 export interface TradeRoute {
   fromCityId: number;
@@ -295,6 +322,17 @@ export interface City {
   specialists: CitySpecialists;
   /** Player build queue: started in order when current production completes (optional; old saves omit it). */
   queue?: string[];
+  /**
+   * Category the accumulated shields belong to ('unit' | 'improvement' | 'wonder');
+   * null = free to switch (fresh city / just completed). Civ II switch penalty.
+   */
+  shieldCat?: 'unit' | 'improvement' | 'wonder' | null;
+  /** Shields before a penalized category switch this turn (switching back restores them). */
+  preSwitchShields?: number | null;
+  /** Turn the city last bought production (once per turn). */
+  boughtTurn?: number;
+  /** Turn the city last completed an item (no buying that turn). */
+  completedTurn?: number;
 }
 
 export type TreatyKind = 'peace' | 'war' | 'alliance' | 'ceasefire';
@@ -389,9 +427,11 @@ export type Screen =
   | 'pedia';
 
 export interface VictoryInfo {
-  type: 'conquest' | 'science' | 'wonder';
+  type: 'conquest' | 'science' | 'wonder' | 'score';
   winnerCivId: number;
   message: string;
+  /** Final standings (score / time victory), best first. */
+  scores?: { civId: number; score: number }[];
 }
 
 /**
@@ -453,7 +493,7 @@ export function cityRoofColumn(civId: number, roofColumns = 4): number {
  * (10 = one "hit", 20 = two, …). A/D/Mv mirror the classic ladder with original names.
  */
 export const UNIT_TYPES: UnitType[] = [
-  { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 40, settler: true, role: 'civilian', popCost: 1 },
+  { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 30, settler: true, role: 'civilian', popCost: 1 },
   { id: 'engineers', name: 'Engineers', domain: 'land', attack: 0, defense: 2, moves: 2, hp: 20, firepower: 1, cost: 40, requires: 'explosives', settler: true, engineer: true, role: 'civilian', popCost: 1 },
   { id: 'explorer', name: 'Explorer', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 30, requires: 'seafaring', role: 'civilian', ignoreZoc: true, allTerrainAsRoad: true, obsoleteBy: 'partisan' },
   { id: 'warrior', name: 'Warrior', domain: 'land', attack: 1, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 10, role: 'military', obsoleteBy: 'spearman' },
@@ -533,6 +573,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'coastal_defense', name: 'Coastal Battery', cost: 60, maintenance: 1, requires: 'metallurgy', effect: 'Doubles defense vs ships', requiresCoast: true },
   { id: 'sam_battery', name: 'Flak Battery', cost: 70, maintenance: 2, requires: 'rocketry', effect: 'Doubles defense vs air' },
   { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption' },
+  { id: 'coinage', name: 'Coinage', cost: 0, maintenance: 0, coinage: true, effect: 'Converts the city\'s shields into gold every turn (never completes)' },
   { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, effect: 'Capital; +1 science; +2 free shields; reduces corruption' },
   // Regular improvements added for the full Civ II ladder
   { id: 'harbor', name: 'Harbor', cost: 60, maintenance: 1, requires: 'seafaring', effect: '+1 food on worked ocean tiles', requiresCoast: true },

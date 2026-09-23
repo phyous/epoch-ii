@@ -149,7 +149,7 @@ section('Buildings & wonders');
 {
   const css = fs.readFileSync(path.join(ROOT, 'src/style.css'), 'utf8');
   const wonderSheet = pngSize(path.join(ASSETS, 'wonders.png'));
-  const legacyGeneric = new Set(['aqueduct', 'sewer', 'clinic', 'atomics_lab', 'colosseum', 'recycling', 'airport', 'port', 'police', 'coastal_defense', 'sam_battery', 'courthouse']);
+  const legacyGeneric = new Set(['aqueduct', 'sewer', 'clinic', 'atomics_lab', 'colosseum', 'recycling', 'airport', 'port', 'police', 'coastal_defense', 'sam_battery', 'courthouse', 'coinage']);
   const wonders = BUILDINGS.filter((b) => b.wonder);
   check('wonder count 22–26', wonders.length >= 22 && wonders.length <= 26, `${wonders.length}`);
   for (const b of BUILDINGS) {
@@ -261,23 +261,40 @@ function board(): { g: Game; p: number; e: number } {
   check('explorer crosses mountains at road cost', Math.abs(ex.movesLeft - 2 / 3) < 1e-6, `${ex.movesLeft}`);
 
   // Irrigation water source; engineers transform; forest mine → swamp.
+  // rules2: terrain work is multi-turn (Civ II) — improveTile starts a job and
+  // processTerrainWork() (run in endTurn) finishes it after the table's turns.
+  const work = (n: number) => {
+    for (let i = 0; i < n; i++) g.processTerrainWork();
+  };
   const s1 = g.spawnUnit(p, 'settler', 10, 10);
   s1.movesLeft = 1;
   check('irrigation without water refused', !g.improveTile(s1, 'irrigation'));
   g.map.tiles[10]![11]!.river = true;
   s1.movesLeft = 1;
-  check('irrigation next to river ok', g.improveTile(s1, 'irrigation') && g.map.tiles[10]![10]!.improvement === 'irrigation');
+  const started = g.improveTile(s1, 'irrigation');
+  work(4);
+  const notYet = g.map.tiles[10]![10]!.improvement !== 'irrigation';
+  work(1);
+  check('irrigation next to river ok (5 turns)', started && notYet && g.map.tiles[10]![10]!.improvement === 'irrigation');
   const eng = g.spawnUnit(p, 'engineers', 12, 12);
   g.map.tiles[12]![12]!.terrain = 'swamp';
   check('settler cannot transform', !g.improveTile(s1, 'transform'));
-  check('engineers transform swamp → plains', g.improveTile(eng, 'transform') && g.map.tiles[12]![12]!.terrain === 'plains');
+  const tf = g.improveTile(eng, 'transform');
+  work(11);
+  const tfMid = g.map.tiles[12]![12]!.terrain === 'swamp';
+  work(1);
+  check('engineers transform swamp → plains (24 base turns at 2× = 12)', tf && tfMid && g.map.tiles[12]![12]!.terrain === 'plains');
   const eng2 = g.spawnUnit(p, 'engineers', 13, 12);
   g.map.tiles[12]![13]!.terrain = 'hills';
-  check('engineers keep a move after a job (2× speed)', g.improveTile(eng2, 'mine') && eng2.movesLeft > 0);
+  const mineOk = g.improveTile(eng2, 'mine');
+  work(5);
+  check('engineers mine hills in 5 turns (2× speed)', mineOk && g.map.tiles[12]![13]!.improvement === 'mine' && !eng2.activity);
   g.map.tiles[3]![3]!.terrain = 'forest';
   const s2 = g.spawnUnit(p, 'settler', 3, 3);
   s2.movesLeft = 1;
-  check('irrigating forest clears it to plains', g.improveTile(s2, 'irrigation') && g.map.tiles[3]![3]!.terrain === 'plains');
+  const clear = g.improveTile(s2, 'irrigation');
+  work(5);
+  check('irrigating forest clears it to plains', clear && g.map.tiles[3]![3]!.terrain === 'plains');
 }
 {
   // Upgrades.

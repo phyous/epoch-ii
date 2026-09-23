@@ -27,6 +27,7 @@ import {
   activeSpecial,
   type Terrain,
   type UnitType,
+  type TerrainJob,
 } from './types';
 import {
   civHasWonder,
@@ -67,7 +68,7 @@ import {
   type CombatResult,
   type CombatFeedbackData,
 } from './combat';
-import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech } from './tech';
+import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo } from './tech';
 import {
   techOpenOcean,
   techExtraMoves,
@@ -91,6 +92,9 @@ import {
   coerceArrayProp,
   asArray,
   normalizedRates,
+  clampRatesToGovernment,
+  setFoodRow,
+  FOOD_ROW,
   cityBuildingMaintenance,
   civBuildingMaintenance,
   canSellBuilding,
@@ -126,8 +130,8 @@ import {
   type DiploEvent,
   type Proposal,
 } from './diplomacy';
-import { checkVictory, isPlayerDefeat, computeCivScore } from './victory';
-import { runAI } from './ai';
+import { checkVictory, isPlayerDefeat, computeCivScore, scoreVictory } from './victory';
+import { runAI, autoWorkUnit } from './ai';
 import { saveGame, loadGame, writeSlot, nextAutoSlot, type SaveMetaInput, type WriteResult } from './save';
 import {
   startRevolution,
@@ -136,7 +140,7 @@ import {
   activeGovernment,
   freeUnitsPerCity,
   commonwealthWarUnrest,
-  hurryGoldPerShield,
+  maxRate as govMaxRate,
 } from './government';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
 import {
@@ -164,6 +168,23 @@ import {
   playEraBed,
 } from './sound';
 
+
+const JOB_LABEL: Record<TerrainJob, string> = {
+  road: 'a road',
+  rail: 'a railroad',
+  irrigation: 'irrigation',
+  mine: 'mining',
+  farmland: 'farmland',
+  fortress: 'a fortress',
+  clean: 'cleaning pollution',
+  transform: 'transforming terrain',
+};
+
+/** Civ II production categories for the switch penalty. */
+export function prodCategory(id: string): 'unit' | 'improvement' | 'wonder' {
+  if (UNIT_TYPES.some((u) => u.id === id)) return 'unit';
+  return BUILDINGS.find((b) => b.id === id)?.wonder ? 'wonder' : 'improvement';
+}
 
 /** Content citizens per city before empire-size penalties, by player difficulty (AI uses 4). */
 const CONTENT_BASE: Record<string, number> = {
@@ -270,6 +291,7 @@ export class Game {
    */
   installRules(): void {
     if (!this.map) return;
+    setFoodRow(FOOD_ROW[this.config.difficulty ?? 'prince'] ?? 12);
     registerCityRules(this.map, {
       support: (c) => this.citySupportCost(c),
       mood: (c) => this.cityMoodContext(c),
@@ -897,19 +919,40 @@ export class Game {
     return !!transport;
   }
 
+  /**
+   * Last UI/engine arrival that wants a follow-up choice: an Envoy/Agent that entered a
+   * foreign city (open the spy menu) or a Caravan/Freight in a city (trade route /
+   * help wonder). The UI reads and clears it. Not persisted.
+   */
+  pendingArrival: { unitId: number; cityId: number; kind: 'spy' | 'caravan' } | null = null;
+
   tryMoveOrAttack(unit: Unit, x: number, y: number): boolean {
     const ut = this.getUnitType(unit.typeId);
     const enemy = this.unitsAt(x, y).find((u) => u.civId !== unit.civId);
     const enemyCity = this.cityAt(x, y);
+    const adjacent = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) <= 1;
 
-    // Spy actions on foreign city
-    if (ut.spy && enemyCity && enemyCity.civId !== unit.civId) {
-      if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) <= 1) {
-        this.log('Use spy panel: investigate / steal / sabotage / incite / embassy.', 'spy');
-        unit.x = x;
-        unit.y = y;
-        return true;
-      }
+    // Spy actions on foreign city: step in, then the spy panel acts.
+    if (ut.spy && enemyCity && enemyCity.civId !== unit.civId && adjacent) {
+      this.clearGoto(unit);
+      this.log('Use spy panel: investigate / steal / sabotage / incite / embassy.', 'spy', enemyCity);
+      unit.x = x;
+      unit.y = y;
+      this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy' };
+      return true;
+    }
+
+    // Caravans walk into foreign cities to trade (garrisons do not stop merchants).
+    if (ut.caravan && enemyCity && enemyCity.civId !== unit.civId && adjacent) {
+      if (unit.movesLeft <= 0) return false;
+      this.clearGoto(unit);
+      unit.x = x;
+      unit.y = y;
+      unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
+      this.refreshVision();
+      this.checkContacts(unit);
+      this.noteArrival(unit);
+      return true;
     }
 
     // Air bombard from range
@@ -920,13 +963,54 @@ export class Game {
     if (enemy || (enemyCity && enemyCity.civId !== unit.civId)) {
       return this.tryAttack(unit, x, y);
     }
-    return this.moveUnitAlongPath(unit, x, y);
+    const ok = this.moveUnitAlongPath(unit, x, y);
+    if (ok && this.units.includes(unit)) this.noteArrival(unit);
+    return ok;
   }
 
-  /** Shared A* path for move / Goto (enemy tiles blocked except as findPath goal escape). */
-  findUnitPath(unit: Unit, gx: number, gy: number) {
+  /** Caravan/spy arrival bookkeeping: offer the follow-up (or do the pre-chosen one). */
+  noteArrival(unit: Unit): void {
+    const ut = this.getUnitType(unit.typeId);
+    const city = this.cityAt(unit.x, unit.y);
+    if (!city) return;
+    if (ut.spy && city.civId !== unit.civId) {
+      this.pendingArrival = { unitId: unit.id, cityId: city.id, kind: 'spy' };
+      return;
+    }
+    if (!ut.caravan) return;
+    const action = unit.arrivalAction ?? null;
+    unit.arrivalAction = null;
+    if (action === 'trade' && this.caravanOptions(unit).trade.ok) {
+      this.establishTradeRoute(unit);
+      return;
+    }
+    if (action === 'wonder' && this.caravanOptions(unit).wonder.ok) {
+      this.helpWonder(unit);
+      return;
+    }
+    const opts = this.caravanOptions(unit);
+    if (opts.trade.ok || opts.wonder.ok) {
+      this.pendingArrival = { unitId: unit.id, cityId: city.id, kind: 'caravan' };
+      if (unit.civId === this.config.playerCivId) {
+        const choices = [opts.trade.ok ? 'Establish trade route' : '', opts.wonder.ok ? 'Help build wonder' : '']
+          .filter(Boolean)
+          .join(' or ');
+        this.log(`${ut.name} arrived in ${city.name}: ${choices}?`, 'city', city);
+      }
+    }
+  }
+
+  /**
+   * Shared A* path for move / Goto. Tiles with foreign units or cities are blocked
+   * except as the goal. `optimistic` (Goto): unexplored tiles count as open land
+   * (cost 1) — the unit re-paths when they are revealed.
+   */
+  findUnitPath(unit: Unit, gx: number, gy: number, opts?: { optimistic?: boolean }) {
     const ut = this.getUnitType(unit.typeId);
     const zoc = this.enemyZocTiles(unit.civId);
+    const civ = unit.civId;
+    const optimistic = !!opts?.optimistic && !this.civs[civ]?.isBarbarian;
+    const unknown = (t: { explored: boolean[] }) => optimistic && !t.explored[civ];
     return findPath(
       this.map.tiles,
       this.map.width,
@@ -936,6 +1020,7 @@ export class Game {
       gx,
       gy,
       (t) => {
+        if (unknown(t)) return true;
         if (!this.canUnitEnter(unit, t.x, t.y)) return false;
         if (
           ut.domain === 'sea' &&
@@ -949,9 +1034,12 @@ export class Game {
           }
         }
         const occ = this.unitsAt(t.x, t.y).find((u) => u.civId !== unit.civId);
-        return !occ;
+        if (occ) return false;
+        const c = this.cityAt(t.x, t.y);
+        return !(c && c.civId !== unit.civId && !(ut.spy || ut.caravan) && !(t.x === gx && t.y === gy));
       },
       (t, from) => {
+        if (unknown(t)) return 1;
         if (ut.domain === 'sea' || ut.domain === 'air') return 1;
         // Rail is free in play; give it a tiny path cost so A* still prefers short routes.
         return Math.max(
@@ -983,6 +1071,7 @@ export class Game {
       const step = path.shift()!;
       if (!this.moveUnit(unit, step.x, step.y)) break;
       moved = true;
+      if (!this.units.includes(unit) || unit.embarkedOn !== null) break;
     }
     if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
     return moved;
@@ -999,30 +1088,66 @@ export class Game {
 
   /**
    * Civ-style Goto: path to tile, spend moves this turn, persist waypoints across turns.
+   * The goal may be a foreign/enemy city or unit (the last step attacks, captures,
+   * enters as a spy/caravan, or stops alongside when not at war) or an unexplored tile.
    */
   setGoto(unit: Unit, gx: number, gy: number): boolean {
     if (gx === unit.x && gy === unit.y) return false;
     if (gx < 0 || gy < 0 || gx >= this.map.width || gy >= this.map.height) return false;
-    const enemy = this.unitsAt(gx, gy).find((u) => u.civId !== unit.civId);
-    const enemyCity = this.cityAt(gx, gy);
-    if (enemy || (enemyCity && enemyCity.civId !== unit.civId)) {
-      this.log('Cannot Goto enemy tile — left-click to attack.', 'info');
-      return false;
+    const adjacent = Math.max(Math.abs(gx - unit.x), Math.abs(gy - unit.y)) === 1;
+    const foreignUnit = this.unitsAt(gx, gy).some((u) => u.civId !== unit.civId);
+    const foreignCity = this.cityAt(gx, gy);
+    const hostileGoal = foreignUnit || (!!foreignCity && foreignCity.civId !== unit.civId);
+    if (hostileGoal && adjacent) {
+      this.clearGoto(unit);
+      return this.gotoFinalStep(unit, gx, gy);
     }
-    const path = this.findUnitPath(unit, gx, gy);
+    const path = this.findUnitPath(unit, gx, gy, { optimistic: true });
     if (!path.length) {
       this.log('No path to that tile.', 'info');
       return false;
     }
     unit.fortified = false;
     unit.fortifyTurns = 0;
+    this.clearActivity(unit);
     unit.orders = 'goto';
     unit.gotoPath = path;
+    this.noteKnownFoes(unit);
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
     const moved = this.advanceGoto(unit);
     if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
     return true;
+  }
+
+  /**
+   * Final Goto step into a tile holding foreign units / a foreign city: spies and
+   * caravans enter, units at war attack or capture, others stop alongside.
+   */
+  gotoFinalStep(unit: Unit, x: number, y: number): boolean {
+    const ut = this.getUnitType(unit.typeId);
+    const city = this.cityAt(x, y);
+    const occ = this.unitsAt(x, y).find((u) => u.civId !== unit.civId);
+    const ownerId = occ?.civId ?? city?.civId;
+    if (ownerId === undefined || ownerId === unit.civId) return this.moveUnit(unit, x, y);
+    if ((ut.spy || ut.caravan) && city && !(occ && occ.civId !== city.civId)) {
+      return this.tryMoveOrAttack(unit, x, y);
+    }
+    const mine = this.civs[unit.civId]!;
+    const theirs = this.civs[ownerId];
+    const atWar = !!theirs && (theirs.isBarbarian || ownerId === BARBARIAN_CIV_ID || areAtWar(mine, theirs));
+    if (atWar && ut.attack > 0) return this.tryMoveOrAttack(unit, x, y);
+    if (unit.civId === this.config.playerCivId) {
+      const what = city ? city.name : `the ${CIVS[ownerId]?.adjective ?? 'foreign'} unit`;
+      this.log(
+        ut.attack > 0
+          ? `${ut.name} is next to ${what}. Attack it directly to declare war.`
+          : `${ut.name} arrived next to ${what}.`,
+        'info',
+        unit
+      );
+    }
+    return false;
   }
 
   /** Spend remaining moves along stored Goto path; clear on arrive / block. */
@@ -1032,39 +1157,71 @@ export class Game {
       return false;
     }
     const ut = this.getUnitType(unit.typeId);
+    const goal = unit.gotoPath[unit.gotoPath.length - 1]!;
     let moved = false;
-    while (unit.movesLeft > 0 && unit.gotoPath.length) {
+    let repaths = 0;
+    const repath = (avoid?: { x: number; y: number }): boolean => {
+      if (repaths++ >= 3 || unit.movesLeft <= 0) return false;
+      const retry = this.findUnitPath(unit, goal.x, goal.y, { optimistic: true });
+      if (!retry.length) return false;
+      if (avoid && retry[0]!.x === avoid.x && retry[0]!.y === avoid.y && retry.length > 1) return false;
+      unit.gotoPath = retry;
+      return true;
+    };
+    while (unit.movesLeft > 0 && unit.gotoPath?.length) {
       if (ut.domain === 'air' && unit.fuel <= 0) break;
       const step = unit.gotoPath[0]!;
+      const final = unit.gotoPath.length === 1;
       const occ = this.unitsAt(step.x, step.y).find((u) => u.civId !== unit.civId);
-      if (occ) {
+      const fcity = this.cityAt(step.x, step.y);
+      if (occ || (fcity && fcity.civId !== unit.civId)) {
+        if (final) {
+          this.clearGoto(unit);
+          if (this.gotoFinalStep(unit, step.x, step.y)) moved = true;
+          return moved;
+        }
+        if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto interrupted.`, 'info');
+        this.log(`${ut.name} Goto interrupted at (${unit.x},${unit.y}).`, 'info', unit);
         break;
       }
       if (!this.moveUnit(unit, step.x, step.y, { keepGoto: true })) {
-        // Zones of control shift as units move: re-path once toward the goal.
-        const path: { x: number; y: number }[] = unit.gotoPath;
-        const goal: { x: number; y: number } = path[path.length - 1]!;
-        const retry: { x: number; y: number }[] =
-          unit.movesLeft > 0 && this.zocBlocks(unit, unit.x, unit.y, step.x, step.y)
-            ? this.findUnitPath(unit, goal.x, goal.y)
-            : [];
-        if (retry.length && !(retry[0]!.x === step.x && retry[0]!.y === step.y)) {
-          unit.gotoPath = retry;
-          continue;
+        // Zones of control shift and fog lifts as units move: re-path toward the goal.
+        const blockedNow = !this.canAffordStep(unit, this.stepCost(unit, unit.x, unit.y, step.x, step.y));
+        if (blockedNow && !this.zocBlocks(unit, unit.x, unit.y, step.x, step.y) && this.canUnitEnter(unit, step.x, step.y)) {
+          break; // just out of moves for this terrain: continue next turn
         }
+        if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto blocked.`, 'info');
+        this.log(`${ut.name} Goto blocked at (${unit.x},${unit.y}).`, 'info', unit);
         break;
       }
-      unit.gotoPath.shift();
       moved = true;
+      // Boarding a ship, capturing a city or dying clears the order mid-path
+      // (P0: gotoPath is null here — never shift it).
+      if (!unit.gotoPath || !this.units.includes(unit)) break;
+      unit.gotoPath.shift();
+      // Newly revealed terrain on the planned route: re-path.
+      const revealedBad = unit.gotoPath.some(
+        (p) =>
+          this.map.tiles[p.y]![p.x]!.explored[unit.civId] &&
+          !this.canUnitEnter(unit, p.x, p.y) &&
+          !(p.x === goal.x && p.y === goal.y)
+      );
+      if (revealedBad) {
+        if (!repath()) {
+          this.clearGoto(unit);
+          this.log(`${ut.name} Goto blocked: no route to (${goal.x},${goal.y}).`, 'info', unit);
+          break;
+        }
+      }
+      if (unit.civId === this.config.playerCivId && unit.gotoPath?.length && this.checkOrderInterrupt(unit)) break;
     }
     if (unit.orders === 'goto' && (!unit.gotoPath || unit.gotoPath.length === 0)) {
       unit.gotoPath = null;
       unit.orders = 'none';
-      this.log(`${ut.name} arrived at destination.`, 'info');
+      this.log(`${ut.name} arrived at destination.`, 'info', unit);
+      if (this.units.includes(unit)) this.noteArrival(unit);
     }
     return moved;
   }
@@ -1132,6 +1289,10 @@ export class Game {
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - cost) * 3) / 3);
     unit.fortified = false;
     unit.fortifyTurns = 0;
+    if (unit.activity) {
+      unit.activity = null;
+      unit.workTurns = 0;
+    }
     if (!opts?.keepGoto) {
       this.clearGoto(unit);
       unit.orders = 'none';
@@ -1390,6 +1551,11 @@ export class Game {
     if (!defenders.length) return false;
     // Ships fight at sea or bombard the shore; land units cannot attack ships at sea.
     if (ut.domain === 'land' && isOcean(tile) && !city) return false;
+    // Civ II: a barbarian leader caught alone is captured for a ransom.
+    if (ut.domain === 'land' && !city && defenders.every((d) => d.barbLeader)) {
+      this.captureBarbarianLeader(unit, defenders, x, y);
+      return true;
+    }
 
     const defCiv = this.civs[defenders[0]!.civId]!;
     if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
@@ -1609,6 +1775,20 @@ export class Game {
     return r;
   }
 
+  /** Ransom for a lone barbarian leader (Civ II: 100 gold). */
+  static readonly BARBARIAN_RANSOM = 100;
+
+  captureBarbarianLeader(unit: Unit, leaders: Unit[], x: number, y: number): void {
+    const civ = this.civs[unit.civId]!;
+    for (const l of leaders) this.removeUnit(l);
+    const gold = Game.BARBARIAN_RANSOM * leaders.length;
+    civ.gold += gold;
+    unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
+    const msg = `Barbarian leader captured at (${x},${y})! Ransom paid: ${gold} gold.`;
+    if (unit.civId === this.config.playerCivId) this.log(msg, 'combat', { x, y });
+    else this.logQuiet(msg, 'combat', { x, y });
+  }
+
   /** Civ II: units supported by a city that changes hands are disbanded. */
   private disbandHomedUnits(city: City, oldCivId: number): void {
     const homed = this.units.filter((u) => u.homeCityId === city.id && u.civId === oldCivId);
@@ -1767,6 +1947,7 @@ export class Game {
       return;
     }
     this.clearGoto(unit);
+    this.clearActivity(unit);
     unit.fortified = true;
     unit.orders = 'fortify';
     unit.movesLeft = 0;
@@ -1780,6 +1961,7 @@ export class Game {
     if (unit.fortified) return;
     if (unit.movesLeft <= 0 && unit.orders === 'sleep') return;
     this.clearGoto(unit);
+    this.clearActivity(unit);
     unit.orders = 'sleep';
     unit.movesLeft = 0;
     const name = UNIT_TYPES.find((u) => u.id === unit.typeId)?.name ?? unit.typeId;
@@ -1834,196 +2016,273 @@ export class Game {
     unit.fortified = false;
     unit.fortifyTurns = 0;
     this.clearGoto(unit);
+    this.clearActivity(unit);
     unit.orders = 'none';
     // Restore movement so accidental fortify (or wake after end turn) is not a soft-lock
     if (unit.movesLeft <= 0) unit.movesLeft = this.unitMoveAllowance(unit);
     this.log(`${ut.name} awake.`, 'info');
   }
 
-  improveTile(
-    unit: Unit,
-    kind: 'irrigation' | 'mine' | 'road' | 'rail' | 'fortress' | 'farmland' | 'clean' | 'transform'
-  ): boolean {
-    const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
-    if (!ut?.settler) return false;
-    const civ = this.civs[unit.civId];
-    if (!civ) return false;
-    const tile = this.map.tiles[unit.y]![unit.x]!;
-
-    if (kind === 'clean') {
-      if (cleanPollution(unit, tile)) {
-        this.log('Pollution cleaned.', 'pollution');
-        return true;
-      }
+  /**
+   * Start a terrain job (Civ II): the unit is busy for several turns. Settlers put in
+   * 1 work point per turn, Engineers 2; several workers on one tile doing the same job
+   * pool their work. Returns false (with a log line for the player) when not allowed.
+   */
+  improveTile(unit: Unit, kind: TerrainJob): boolean {
+    const chk = this.jobCheck(unit, kind);
+    if (!chk.ok) {
+      if (chk.reason) this.log(chk.reason, 'info');
       return false;
     }
+    this.clearGoto(unit);
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
+    if (unit.activity !== kind) unit.workTurns = 0;
+    unit.activity = kind;
+    unit.orders = 'work';
+    unit.movesLeft = 0;
+    const turns = this.jobTurnsLeft(unit, kind);
+    const name = this.getUnitType(unit.typeId).name;
+    this.log(`${name} begins ${JOB_LABEL[kind]} (${turns} turn${turns === 1 ? '' : 's'}).`, 'info', unit);
+    return true;
+  }
 
-    if (tile.terrain === 'ocean') {
-      this.log('Cannot improve ocean.', 'info');
-      return false;
+  /** Base Civ II turns for a job on this tile (before worker speed). */
+  jobBaseTurns(tile: { terrain: Terrain }, kind: TerrainJob): number {
+    const t = tile.terrain;
+    const tf = TERRAFORM[t];
+    switch (kind) {
+      case 'road':
+        return t === 'mountains' ? 6 : ['hills', 'forest', 'swamp', 'jungle', 'glacier'].includes(t) ? 4 : 2;
+      case 'rail':
+        return 3;
+      case 'irrigation':
+        if (typeof tf?.irrigate === 'string') return t === 'forest' ? 5 : 15;
+        return 5;
+      case 'farmland':
+        return 5;
+      case 'mine':
+        if (typeof tf?.mine === 'string') return t === 'grassland' ? 10 : 15;
+        return t === 'desert' ? 5 : t === 'glacier' ? 15 : 10;
+      case 'transform':
+        return 24;
+      case 'clean':
+      case 'fortress':
+        return 3;
     }
+  }
 
-    if (kind === 'road') {
-      if (!civ.techs.includes('the_wheel')) {
-        this.log('The Wheel required to build roads.', 'info');
-        return false;
-      }
-      if (tile.road) {
-        this.log('Road already present.', 'info');
-        return false;
-      }
-      if (tile.river && !civ.techs.includes('bridge_building')) {
-        this.log('Bridge Building required for roads on rivers.', 'info');
-        return false;
-      }
-      tile.road = true;
-      this.log('Road built.', 'info');
-      this.spendWork(unit);
-      return true;
-    }
+  /** Work points per turn: Engineers work at 2× (Civ II). */
+  workRate(unit: Unit): number {
+    return this.getUnitType(unit.typeId).engineer ? 2 : 1;
+  }
 
-    if (kind === 'rail') {
-      if (!civ.techs.includes('railroad')) {
-        this.log('Railroad tech required.', 'info');
-        return false;
-      }
-      if (!tile.road) {
-        if (tile.river && !civ.techs.includes('bridge_building')) {
-          this.log('Need a road (Bridge Building for rivers) before rail.', 'info');
-          return false;
-        }
-        tile.road = true;
-      }
-      if (tile.rail) {
-        this.log('Railroad already present.', 'info');
-        return false;
-      }
-      tile.rail = true;
-      this.log('Railroad built.', 'info');
-      this.spendWork(unit);
-      return true;
-    }
+  /** Turns this unit alone needs for `kind` on its tile (ignores work already done). */
+  jobTurns(unit: Unit, kind: TerrainJob): number {
+    const tile = this.map.tiles[unit.y]?.[unit.x];
+    if (!tile) return 0;
+    return Math.ceil(this.jobBaseTurns(tile, kind) / this.workRate(unit));
+  }
 
-    if (kind === 'fortress') {
-      if (!civ.techs.includes('construction') && !civ.techs.includes('masonry')) {
-        this.log('Masonry or Construction required for fortress.', 'info');
-        return false;
-      }
-      if (tile.improvement === 'fortress') {
-        this.log('Fortress already present.', 'info');
-        return false;
-      }
-      tile.improvement = 'fortress';
-      this.log('Fortress built.', 'info');
-      this.spendWork(unit);
-      return true;
-    }
-
-    if (kind === 'farmland') {
-      if (!civ.techs.includes('refrigeration')) {
-        this.log('Refrigeration tech required for farmland.', 'info');
-        return false;
-      }
-      if (typeof TERRAFORM[tile.terrain]?.irrigate !== 'number') {
-        this.log('Cannot farm this terrain.', 'info');
-        return false;
-      }
-      if (tile.improvement === 'farmland') {
-        this.log('Farmland already present.', 'info');
-        return false;
-      }
-      tile.improvement = 'farmland';
-      this.log('Farmland built.', 'info');
-      this.spendWork(unit);
-      return true;
-    }
-
-    if (kind === 'irrigation') {
-      if (!civ.techs.includes('pottery')) {
-        this.log('Pottery required to irrigate.', 'info');
-        return false;
-      }
-      const res = TERRAFORM[tile.terrain]?.irrigate ?? null;
-      if (res === null) {
-        this.log(`Cannot irrigate ${TERRAIN_NAMES[tile.terrain]}.`, 'info');
-        return false;
-      }
-      if (typeof res === 'string') {
-        const from = TERRAIN_NAMES[tile.terrain];
-        this.convertTerrain(tile, res);
-        this.log(`${from} cleared to ${TERRAIN_NAMES[res]}.`, 'info');
-        this.spendWork(unit);
-        return true;
-      }
-      if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') {
-        this.log('Already irrigated.', 'info');
-        return false;
-      }
-      if (!this.hasWaterSource(tile.x, tile.y)) {
-        this.log('Irrigation needs an adjacent river, lake, ocean, city or irrigated tile.', 'info');
-        return false;
-      }
-      tile.improvement = 'irrigation';
-      this.log('Irrigation built.', 'info');
-      this.spendWork(unit);
-      return true;
-    }
-
-    if (kind === 'mine') {
-      if (!civ.techs.includes('bronze_working')) {
-        this.log('Bronze Working required to mine.', 'info');
-        return false;
-      }
-      const res = TERRAFORM[tile.terrain]?.mine ?? null;
-      if (res === null) {
-        this.log(`Cannot mine ${TERRAIN_NAMES[tile.terrain]}.`, 'info');
-        return false;
-      }
-      if (typeof res === 'string') {
-        const from = TERRAIN_NAMES[tile.terrain];
-        this.convertTerrain(tile, res);
-        this.log(`${from} ${res === 'forest' ? 'planted with' : 'turned to'} ${TERRAIN_NAMES[res]}.`, 'info');
-        this.spendWork(unit);
-        return true;
-      }
-      if (tile.improvement === 'mine') {
-        this.log('Mine already present.', 'info');
-        return false;
-      }
-      tile.improvement = 'mine';
-      this.log('Mine built.', 'info');
-      this.spendWork(unit);
-      return true;
-    }
-
-    if (kind === 'transform') {
-      if (!ut.engineer) {
-        this.log('Only Engineers can transform terrain.', 'info');
-        return false;
-      }
-      const to = TERRAFORM[tile.terrain]?.transform ?? null;
-      if (!to) {
-        this.log(`${TERRAIN_NAMES[tile.terrain]} cannot be transformed.`, 'info');
-        return false;
-      }
-      if (unit.movesLeft + 1e-6 < this.unitMoveAllowance(unit)) {
-        this.log('Transforming takes a full turn — start with full moves.', 'info');
-        return false;
-      }
-      const from = TERRAIN_NAMES[tile.terrain];
-      this.convertTerrain(tile, to);
-      unit.movesLeft = 0;
-      this.log(`Engineers transformed ${from} into ${TERRAIN_NAMES[to]}.`, 'info');
-      return true;
-    }
-
-    return false;
+  /** Turns left for the job on the unit's tile, pooling every worker already on it. */
+  jobTurnsLeft(unit: Unit, kind: TerrainJob = unit.activity as TerrainJob): number {
+    const tile = this.map.tiles[unit.y]?.[unit.x];
+    if (!tile || !kind) return 0;
+    const crew = this.units.filter(
+      (u) => u.civId === unit.civId && u.x === unit.x && u.y === unit.y && (u.activity === kind || u.id === unit.id)
+    );
+    const done = crew.reduce((a, u) => a + (u.activity === kind ? u.workTurns ?? 0 : 0), 0);
+    const rate = crew.reduce((a, u) => a + this.workRate(u), 0);
+    const need = this.jobBaseTurns(tile, kind) - done;
+    return Math.max(1, Math.ceil(need / Math.max(1, rate)));
   }
 
   /**
-   * Terraform work cost: Settlers spend the turn; Engineers (2× work speed)
-   * spend one move, so they can finish two jobs per turn.
+   * Progress of the unit's terrain job for the UI, in turns for the whole crew on the
+   * tile: e.g. { label: 'Irrigating 3/5', done: 3, total: 5 }. Null when idle.
    */
+  jobProgress(unit: Unit): { kind: TerrainJob; label: string; done: number; total: number } | null {
+    const kind = unit.activity;
+    const tile = this.map.tiles[unit.y]?.[unit.x];
+    if (!kind || !tile) return null;
+    const crew = this.units.filter((u) => u.civId === unit.civId && u.x === unit.x && u.y === unit.y && u.activity === kind);
+    const rate = Math.max(1, crew.reduce((a, u) => a + this.workRate(u), 0));
+    const points = crew.reduce((a, u) => a + (u.workTurns ?? 0), 0);
+    const done = Math.floor(points / rate);
+    const total = done + this.jobTurnsLeft(unit, kind);
+    const verb: Record<TerrainJob, string> = {
+      road: 'Building road',
+      rail: 'Laying rail',
+      irrigation: typeof TERRAFORM[tile.terrain]?.irrigate === 'string' ? 'Clearing' : 'Irrigating',
+      mine: typeof TERRAFORM[tile.terrain]?.mine === 'string' ? 'Converting' : 'Mining',
+      farmland: 'Farming',
+      fortress: 'Building fortress',
+      clean: 'Cleaning',
+      transform: 'Transforming',
+    };
+    return { kind, label: `${verb[kind]} ${done}/${total}`, done, total };
+  }
+
+  /** Whether `unit` may start `kind` on its tile now (no side effects). */
+  jobCheck(unit: Unit, kind: TerrainJob): { ok: boolean; reason: string } {
+    const no = (reason: string) => ({ ok: false, reason });
+    const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
+    if (!ut?.settler) return no('Only Settlers and Engineers can work terrain.');
+    const civ = this.civs[unit.civId];
+    if (!civ) return no('');
+    if (unit.embarkedOn !== null) return no('Disembark first.');
+    if (unit.movesLeft <= 0 && unit.activity !== kind) return no('No moves left.');
+    const tile = this.map.tiles[unit.y]![unit.x]!;
+    if (kind === 'clean') return tile.pollution ? { ok: true, reason: '' } : no('No pollution here.');
+    if (tile.terrain === 'ocean') return no('Cannot improve ocean.');
+    switch (kind) {
+      case 'road':
+        if (tile.road) return no('Road already present.');
+        if (this.cityAt(unit.x, unit.y)) return no('Cities already have roads.');
+        if (tile.river && !civ.techs.includes('bridge_building')) return no('Bridge Building required for roads on rivers.');
+        return { ok: true, reason: '' };
+      case 'rail':
+        if (!civ.techs.includes('railroad')) return no('Railroad tech required.');
+        if (tile.rail) return no('Railroad already present.');
+        if (!tile.road && !this.cityAt(unit.x, unit.y)) return no('Build a road first.');
+        return { ok: true, reason: '' };
+      case 'fortress':
+        if (!civ.techs.includes('construction') && !civ.techs.includes('masonry')) return no('Masonry or Construction required for fortress.');
+        if (tile.improvement === 'fortress') return no('Fortress already present.');
+        if (this.cityAt(unit.x, unit.y)) return no('Cannot build a fortress in a city.');
+        return { ok: true, reason: '' };
+      case 'farmland':
+        if (!civ.techs.includes('refrigeration')) return no('Refrigeration tech required for farmland.');
+        if (tile.improvement === 'farmland') return no('Farmland already present.');
+        if (tile.improvement !== 'irrigation' && !this.cityAt(unit.x, unit.y)) return no('Farmland needs irrigation first.');
+        return { ok: true, reason: '' };
+      case 'irrigation': {
+        const res = TERRAFORM[tile.terrain]?.irrigate ?? null;
+        if (res === null) return no(`Cannot irrigate ${TERRAIN_NAMES[tile.terrain]}.`);
+        if (typeof res === 'string') return { ok: true, reason: '' };
+        if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') return no('Already irrigated.');
+        if (!this.hasWaterSource(tile.x, tile.y)) return no('Irrigation needs an adjacent river, lake, ocean, city or irrigated tile.');
+        return { ok: true, reason: '' };
+      }
+      case 'mine': {
+        const res = TERRAFORM[tile.terrain]?.mine ?? null;
+        if (res === null) return no(`Cannot mine ${TERRAIN_NAMES[tile.terrain]}.`);
+        if (typeof res === 'string') return this.cityAt(unit.x, unit.y) ? no('Cannot change terrain under a city.') : { ok: true, reason: '' };
+        if (tile.improvement === 'mine') return no('Mine already present.');
+        return { ok: true, reason: '' };
+      }
+      case 'transform': {
+        if (!ut.engineer) return no('Only Engineers can transform terrain.');
+        const to = TERRAFORM[tile.terrain]?.transform ?? null;
+        if (!to) return no(`${TERRAIN_NAMES[tile.terrain]} cannot be transformed.`);
+        return { ok: true, reason: '' };
+      }
+    }
+    return no('');
+  }
+
+  /** Apply a finished job to a tile. Returns the log line, or null if it no longer applies. */
+  private applyJob(x: number, y: number, kind: TerrainJob): string | null {
+    const tile = this.map.tiles[y]![x]!;
+    switch (kind) {
+      case 'clean':
+        if (!tile.pollution) return null;
+        tile.pollution = false;
+        return 'Pollution cleaned';
+      case 'road':
+        if (tile.road) return null;
+        tile.road = true;
+        return 'Road built';
+      case 'rail':
+        if (tile.rail) return null;
+        tile.road = true;
+        tile.rail = true;
+        return 'Railroad built';
+      case 'fortress':
+        tile.improvement = 'fortress';
+        return 'Fortress built';
+      case 'farmland':
+        tile.improvement = 'farmland';
+        return 'Farmland built';
+      case 'irrigation': {
+        const res = TERRAFORM[tile.terrain]?.irrigate ?? null;
+        if (res === null) return null;
+        if (typeof res === 'string') {
+          const from = TERRAIN_NAMES[tile.terrain];
+          this.convertTerrain(tile, res);
+          return `${from} cleared to ${TERRAIN_NAMES[res]}`;
+        }
+        if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') return null;
+        tile.improvement = 'irrigation';
+        return 'Irrigation built';
+      }
+      case 'mine': {
+        const res = TERRAFORM[tile.terrain]?.mine ?? null;
+        if (res === null) return null;
+        if (typeof res === 'string') {
+          const from = TERRAIN_NAMES[tile.terrain];
+          this.convertTerrain(tile, res);
+          return `${from} ${res === 'forest' ? 'planted with' : 'turned to'} ${TERRAIN_NAMES[res]}`;
+        }
+        tile.improvement = 'mine';
+        return 'Mine built';
+      }
+      case 'transform': {
+        const to = TERRAFORM[tile.terrain]?.transform ?? null;
+        if (!to) return null;
+        const from = TERRAIN_NAMES[tile.terrain];
+        this.convertTerrain(tile, to);
+        return `${from} transformed into ${TERRAIN_NAMES[to]}`;
+      }
+    }
+  }
+
+  /**
+   * End-of-turn terrain work for every civ: each busy worker adds its rate, crews on
+   * the same tile+job pool their points, and finished jobs free the whole crew.
+   */
+  processTerrainWork(): void {
+    const crews = new Map<string, Unit[]>();
+    for (const u of this.units) {
+      if (!u.activity) continue;
+      if (u.embarkedOn !== null) {
+        u.activity = null;
+        u.workTurns = 0;
+        continue;
+      }
+      u.workTurns = (u.workTurns ?? 0) + this.workRate(u);
+      const k = `${u.civId}:${u.x},${u.y}:${u.activity}`;
+      const list = crews.get(k);
+      if (list) list.push(u);
+      else crews.set(k, [u]);
+    }
+    for (const crew of crews.values()) {
+      this.safely('terrain work', () => {
+        const lead = crew[0]!;
+        const kind = lead.activity!;
+        const tile = this.map.tiles[lead.y]![lead.x]!;
+        const done = crew.reduce((a, u) => a + (u.workTurns ?? 0), 0);
+        if (done < this.jobBaseTurns(tile, kind)) return;
+        const msg = this.applyJob(lead.x, lead.y, kind);
+        for (const u of crew) {
+          u.activity = null;
+          u.workTurns = 0;
+          if (u.orders === 'work') u.orders = 'none';
+        }
+        if (msg && lead.civId === this.config.playerCivId) this.log(`${msg} at (${lead.x},${lead.y}).`, 'info', { x: lead.x, y: lead.y });
+      });
+    }
+  }
+
+  /** Stop any terrain job (moving, fortifying, waking). */
+  clearActivity(unit: Unit): void {
+    if (!unit.activity && unit.orders !== 'work') return;
+    unit.activity = null;
+    unit.workTurns = 0;
+    if (unit.orders === 'work') unit.orders = 'none';
+  }
+
+  /** Legacy helper (pre multi-turn work): Settlers spend the turn, Engineers one move. */
   spendWork(unit: Unit): void {
     const ut = this.getUnitType(unit.typeId);
     unit.movesLeft = ut.engineer ? Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3) : 0;
@@ -2052,19 +2311,257 @@ export class Game {
     if (tile.improvement !== 'fortress') (tile as { improvement: string | null }).improvement = null;
   }
 
-  /** Terraform options on the unit's tile (for UI buttons / AI): what each order would do. */
-  terraformOptions(unit: Unit): { irrigate: string | null; mine: string | null; transform: string | null } {
+  /**
+   * Terraform options on the unit's tile (for UI buttons / AI): what each order would do,
+   * with the Civ II turn count for this unit (labels end in "· Nt"). `turns` lists every
+   * job this unit may start here now → turns for this unit alone.
+   */
+  terraformOptions(unit: Unit): {
+    irrigate: string | null;
+    mine: string | null;
+    transform: string | null;
+    turns: Partial<Record<TerrainJob, number>>;
+  } {
     const tile = this.map.tiles[unit.y]?.[unit.x];
     const ut = this.getUnitType(unit.typeId);
-    if (!tile || !ut?.settler) return { irrigate: null, mine: null, transform: null };
+    if (!tile || !ut?.settler) return { irrigate: null, mine: null, transform: null, turns: {} };
     const tf = TERRAFORM[tile.terrain];
-    const label = (v: number | Terrain | null, what: string) =>
-      v === null ? null : typeof v === 'number' ? `${what} +${v}` : `→ ${TERRAIN_NAMES[v]}`;
+    const turns: Partial<Record<TerrainJob, number>> = {};
+    for (const k of ['road', 'rail', 'irrigation', 'mine', 'farmland', 'fortress', 'clean', 'transform'] as TerrainJob[]) {
+      if (this.jobCheck({ ...unit, movesLeft: Math.max(1, unit.movesLeft) }, k).ok) turns[k] = this.jobTurns(unit, k);
+    }
+    const t = (k: TerrainJob) => (turns[k] ? ` · ${turns[k]}t` : '');
+    const label = (v: number | Terrain | null, what: string, k: TerrainJob) =>
+      v === null ? null : (typeof v === 'number' ? `${what} +${v}` : `→ ${TERRAIN_NAMES[v]}`) + t(k);
     return {
-      irrigate: label(tf.irrigate, 'food'),
-      mine: label(tf.mine, 'shields'),
-      transform: ut.engineer && tf.transform ? `→ ${TERRAIN_NAMES[tf.transform]}` : null,
+      irrigate: label(tf.irrigate, 'food', 'irrigation'),
+      mine: label(tf.mine, 'shields', 'mine'),
+      transform: ut.engineer && tf.transform ? `→ ${TERRAIN_NAMES[tf.transform]}${t('transform')}` : null,
+      turns,
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rates, research cost, research goal
+  // ---------------------------------------------------------------------------
+
+  /** Max science/tax/luxury rate in tenths for this civ's government (Civ II). */
+  maxRate(civ: CivState): number {
+    return govMaxRate(civ);
+  }
+
+  /** Max science rate in tenths (0 during Anarchy). */
+  maxScienceRate(civ: CivState): number {
+    return civ.anarchyTurns > 0 ? 0 : govMaxRate(civ);
+  }
+
+  /** Beakers the civ needs for `techId` now (Civ II: grows with techs known; difficulty for the human). */
+  researchCost(civ: CivState, techId?: string): number {
+    const humanMult: Record<string, number> = { chieftain: 0.8, warlord: 0.9, prince: 1, king: 1.1 };
+    const mult = civ.id === this.config.playerCivId ? humanMult[this.config.difficulty ?? 'prince'] ?? 1 : 1;
+    return researchCostFor(civ, techId, mult);
+  }
+
+  researchCostFn(civ: CivState): (techId: string) => number {
+    return (id) => this.researchCost(civ, id);
+  }
+
+  /**
+   * Set (or clear with null) the player's research goal. If nothing is being
+   * researched, starts the first prerequisite now. Returns a status line.
+   */
+  setResearchGoal(techId: string | null, civId = this.config.playerCivId): string {
+    const civ = this.civs[civId];
+    if (!civ) return '';
+    if (!techId) {
+      civ.researchGoal = null;
+      return 'Research goal cleared.';
+    }
+    const tech = getTech(techId);
+    if (!tech || civ.techs.includes(techId)) return 'Already known.';
+    civ.researchGoal = techId;
+    if (!civ.researching) advanceResearchGoal(civ);
+    const steps = techPathTo(civ, techId).length;
+    return `Research goal: ${tech.name} (${steps} advance${steps === 1 ? '' : 's'}).`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Standing orders: Explore / Auto-work, hostile interrupts
+  // ---------------------------------------------------------------------------
+
+  /** Remember which hostiles are in view now so only new arrivals interrupt the order. */
+  private noteKnownFoes(u: Unit): void {
+    u.knownFoes = this.enemiesNear(u.civId, u.x, u.y, 2).map((o) => o.id);
+  }
+
+  /**
+   * Hostile units newly within 2 tiles cancel Explore / Goto / Auto (sentries are
+   * handled by wakeSentriesNearEnemies). Returns interrupted units.
+   */
+  interruptOrdersNearEnemies(civId: number): Unit[] {
+    const hit: Unit[] = [];
+    for (const u of this.units) {
+      if (u.civId !== civId || u.embarkedOn !== null) continue;
+      if (u.orders !== 'explore' && u.orders !== 'goto' && u.orders !== 'auto') continue;
+      if (this.checkOrderInterrupt(u)) hit.push(u);
+    }
+    return hit;
+  }
+
+  /** True (and the order is cancelled, with a log line) if a new hostile came into view. */
+  private checkOrderInterrupt(u: Unit): boolean {
+    const foes = this.enemiesNear(u.civId, u.x, u.y, 2);
+    const known = new Set(u.knownFoes ?? []);
+    u.knownFoes = foes.map((o) => o.id);
+    const fresh = foes.find((o) => !known.has(o.id));
+    if (!fresh) return false;
+    const what = u.orders === 'explore' ? 'Exploring' : u.orders === 'auto' ? 'Auto-work' : 'Goto';
+    const name = this.getUnitType(u.typeId).name;
+    const foeName = `${CIVS[fresh.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(fresh.typeId).name}`;
+    this.clearGoto(u);
+    this.clearActivity(u);
+    u.orders = 'none';
+    const msg = `${what} ${name} at (${u.x},${u.y}) stopped: ${foeName} sighted at (${fresh.x},${fresh.y}).`;
+    if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u);
+    else this.logQuiet(msg, 'combat', u);
+    return true;
+  }
+
+  /** Execute Goto / Explore / Auto orders for a civ's units (player: each new turn). */
+  runStandingOrders(civId: number): void {
+    for (const u of this.units.filter((x) => x.civId === civId)) {
+      if (!this.units.includes(u)) continue;
+      if (u.orders === 'goto') this.safely('goto', () => this.advanceGoto(u));
+      else if (u.orders === 'explore') this.safely('explore', () => this.runExplore(u));
+      else if (u.orders === 'auto') this.safely('auto-work', () => this.runAutoWork(u));
+    }
+  }
+
+  /** Explore order (Civ II "X"): walk toward the nearest unexplored area or known hut. */
+  setExplore(u: Unit): boolean {
+    const ut = this.getUnitType(u.typeId);
+    if (ut.domain === 'air' || u.embarkedOn !== null) {
+      if (u.civId === this.config.playerCivId) this.log('That unit cannot explore.', 'info');
+      return false;
+    }
+    this.clearGoto(u);
+    this.clearActivity(u);
+    u.fortified = false;
+    u.fortifyTurns = 0;
+    u.orders = 'explore';
+    this.noteKnownFoes(u);
+    this.runExplore(u);
+    return u.orders === 'explore' || u.movesLeft <= 0 || !this.units.includes(u);
+  }
+
+  /** Tile to explore next: nearest reachable known tile bordering the unknown (huts first). */
+  exploreTarget(u: Unit): { x: number; y: number } | null {
+    const ut = this.getUnitType(u.typeId);
+    const civ = u.civId;
+    const { width: w, height: h, tiles } = this.map;
+    const seen = new Int32Array(w * h).fill(-1);
+    const q: number[] = [u.y * w + u.x];
+    seen[q[0]!] = 0;
+    let best: { x: number; y: number } | null = null;
+    let bs = Infinity;
+    const passable = (x: number, y: number): boolean => {
+      const t = tiles[y]![x]!;
+      if (!t.explored[civ]) return false;
+      const c = this.cityAt(x, y);
+      if (c && c.civId !== civ) return false;
+      if (this.unitsAt(x, y).some((o) => o.civId !== civ)) return false;
+      if (ut.domain === 'land') return isLand(t);
+      if (ut.domain === 'sea') {
+        if (!isOcean(t) && !(c && c.civId === civ)) return false;
+        if (ut.coastalOnly && !techOpenOcean(this.civs[civ]!) && !this.hasWonder(civ, 'lighthouse') && !this.nearLand(x, y)) return false;
+        return true;
+      }
+      return false;
+    };
+    for (let qi = 0; qi < q.length; qi++) {
+      const i = q[qi]!;
+      const x = i % w;
+      const y = (i / w) | 0;
+      const d = seen[i]!;
+      if (d > bs) break;
+      if (d > 0) {
+        const t = tiles[y]![x]!;
+        let frontier = false;
+        for (let dy = -1; dy <= 1 && !frontier; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const n = tiles[y + dy]?.[x + dx];
+            if (n && !n.explored[civ]) {
+              frontier = true;
+              break;
+            }
+          }
+        }
+        const s = t.hut && ut.domain === 'land' ? d - 3 : frontier ? d : Infinity;
+        if (s < bs) {
+          bs = s;
+          best = { x, y };
+        }
+      }
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const ni = ny * w + nx;
+          if (seen[ni]! >= 0 || !passable(nx, ny)) continue;
+          seen[ni] = d + 1;
+          q.push(ni);
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Spend this turn's moves exploring; ends the order when nothing is left. */
+  runExplore(u: Unit): void {
+    if (u.orders !== 'explore') return;
+    let guard = 0;
+    while (u.movesLeft > 0 && u.orders === 'explore' && this.units.includes(u) && guard++ < 16) {
+      const target = this.exploreTarget(u);
+      const path = target ? this.findUnitPath(u, target.x, target.y) : [];
+      if (!target || !path.length) {
+        u.orders = 'none';
+        const name = this.getUnitType(u.typeId).name;
+        const msg = `${name} at (${u.x},${u.y}) has nothing left to explore.`;
+        if (u.civId === this.config.playerCivId) this.log(msg, 'info', u);
+        return;
+      }
+      const step = path[0]!;
+      if (!this.moveUnit(u, step.x, step.y, { keepGoto: true })) {
+        // Terrain cost exceeds the moves left: resume next turn.
+        return;
+      }
+      if (this.units.includes(u) && u.orders === 'explore' && this.checkOrderInterrupt(u)) return;
+    }
+  }
+
+  /** Automated Settlers / Engineers (Civ II "K"): the AI worker logic runs the unit. */
+  setAutoWork(u: Unit): boolean {
+    if (!this.getUnitType(u.typeId).settler) {
+      if (u.civId === this.config.playerCivId) this.log('Only Settlers and Engineers can be automated.', 'info');
+      return false;
+    }
+    this.clearGoto(u);
+    u.fortified = false;
+    u.fortifyTurns = 0;
+    u.orders = 'auto';
+    this.noteKnownFoes(u);
+    this.runAutoWork(u);
+    return true;
+  }
+
+  runAutoWork(u: Unit): void {
+    if (u.orders !== 'auto' || u.activity || u.movesLeft <= 0) return;
+    autoWorkUnit(this, u);
+    // improveTile marks the unit 'work'; keep it automated for the next job.
+    const now = u.orders as Unit['orders'];
+    if (this.units.includes(u) && (now === 'work' || now === 'none')) u.orders = 'auto';
   }
 
   /** Civ owning a tile's work radius (nearest city within the 21-tile radius), if any. */
@@ -2221,33 +2718,159 @@ export class Game {
   beginTradeRoute(unit: Unit): void {
     const ut = this.getUnitType(unit.typeId);
     if (!ut.caravan) return;
-    this.pendingTradeUnitId = unit.id;
-    this.log('Select a destination city for the trade route.', 'info');
-  }
-
-  finishTradeRoute(caravan: Unit, dest: City): void {
-    const from = this.cities
-      .filter((c) => c.civId === caravan.civId)
-      .sort(
-        (a, b) =>
-          Math.hypot(a.x - caravan.x, a.y - caravan.y) -
-          Math.hypot(b.x - caravan.x, b.y - caravan.y)
-      )[0];
-    this.pendingTradeUnitId = null;
-    if (!from) {
-      this.log('No home city for route.', 'info');
+    // Already inside a city that can take a route: open it here.
+    if (this.cityAt(unit.x, unit.y) && this.caravanOptions(unit).trade.ok) {
+      this.establishTradeRoute(unit);
       return;
     }
-    const err = canEstablishRoute(from, dest);
+    this.pendingTradeUnitId = unit.id;
+    this.log('Select a destination city: the caravan travels there and opens the route.', 'info');
+  }
+
+  /** City paying for a caravan's route: its home city, else the nearest own city. */
+  private tradeHome(unit: Unit, dest: City | null): City | null {
+    const home = this.cities.find((c) => c.id === unit.homeCityId && c.civId === unit.civId);
+    if (home && home.id !== dest?.id) return home;
+    return (
+      this.cities
+        .filter((c) => c.civId === unit.civId && c.id !== dest?.id)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - unit.x, a.y - unit.y) - Math.hypot(b.x - unit.x, b.y - unit.y) || a.id - b.id
+        )[0] ?? null
+    );
+  }
+
+  /**
+   * What a Caravan/Freight can do in the city it stands in (Civ II arrival menu):
+   * open a trade route from its home city, and/or help build this city's wonder.
+   */
+  caravanOptions(unit: Unit): {
+    city: City | null;
+    trade: { ok: boolean; reason: string; fromCityId: number | null; bonus: number };
+    wonder: { ok: boolean; reason: string; wonderId: string | null; shields: number };
+  } {
+    const ut = this.getUnitType(unit.typeId);
+    const city = this.cityAt(unit.x, unit.y) ?? null;
+    const none = {
+      city,
+      trade: { ok: false, reason: 'Not a caravan.', fromCityId: null, bonus: 0 },
+      wonder: { ok: false, reason: 'Not a caravan.', wonderId: null, shields: 0 },
+    };
+    if (!ut.caravan) return none;
+    if (!city) {
+      return {
+        city,
+        trade: { ok: false, reason: 'Move into the destination city first.', fromCityId: null, bonus: 0 },
+        wonder: { ok: false, reason: 'Move into a city building a wonder.', wonderId: null, shields: 0 },
+      };
+    }
+    const from = this.tradeHome(unit, city);
+    const tradeErr = from ? canEstablishRoute(from, city) : 'No home city for the route.';
+    const own = city.civId === unit.civId;
+    const building = own && city.production && isWonderId(city.production) ? city.production : null;
+    return {
+      city,
+      trade: {
+        ok: !tradeErr,
+        reason: tradeErr ?? '',
+        fromCityId: from?.id ?? null,
+        bonus: from && !tradeErr ? this.tradeRouteBonusGold(from, city) : 0,
+      },
+      wonder: {
+        ok: !!building,
+        reason: building ? '' : own ? `${city.name} is not building a wonder.` : 'Wonders can only be helped in our own cities.',
+        wonderId: building,
+        shields: building ? ut.cost : 0,
+      },
+    };
+  }
+
+  /** One-time delivery bonus (gold and beakers) for a new trade route (Civ II). */
+  tradeRouteBonusGold(from: City, dest: City): number {
+    const civA = this.civs[from.civId]!;
+    const civB = this.civs[dest.civId]!;
+    const ta = calcCityYield(from, this.map, civA, this.capitalDistance(from), this.cities).trade;
+    const tb = calcCityYield(dest, this.map, civB, this.capitalDistance(dest), this.cities).trade;
+    const dist = Math.hypot(from.x - dest.x, from.y - dest.y);
+    let bonus = Math.floor(((dist + 10) * (ta + tb)) / 24);
+    if (from.civId !== dest.civId) bonus *= 2;
+    return Math.max(1, bonus);
+  }
+
+  /** Caravan in a city: open a route from its home city, pay the delivery bonus. */
+  establishTradeRoute(caravan: Unit): string {
+    const opts = this.caravanOptions(caravan);
+    const dest = opts.city;
+    if (!dest || !opts.trade.ok) {
+      const msg = opts.trade.reason || 'Cannot open a trade route here.';
+      if (caravan.civId === this.config.playerCivId) this.log(msg, 'info');
+      return msg;
+    }
+    const from = this.cities.find((c) => c.id === opts.trade.fromCityId)!;
+    const route = establishRoute(from, dest, this.turn, caravan);
+    if (!route) return 'Cannot open a trade route here.';
+    const civ = this.civs[caravan.civId]!;
+    const bonus = opts.trade.bonus;
+    civ.gold += bonus;
+    if (civ.researching) civ.researchProgress += bonus;
+    this.removeUnit(caravan);
+    if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
+    if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
+    const msg = `Trade route: ${from.name} → ${dest.name}. Delivery bonus: ${bonus} gold${civ.researching ? ` and ${bonus} beakers` : ''}.`;
+    if (caravan.civId === this.config.playerCivId) {
+      this.log(msg, 'city', from);
+      sfxCity();
+    } else this.logQuiet(msg, 'city', from);
+    return msg;
+  }
+
+  /**
+   * Help build a wonder (Civ II): a Caravan/Freight in an own city building a wonder
+   * adds its full shield cost to the wonder and is consumed.
+   */
+  helpWonder(unit: Unit): boolean {
+    const opts = this.caravanOptions(unit);
+    if (!opts.city || !opts.wonder.ok) {
+      if (unit.civId === this.config.playerCivId) this.log(opts.wonder.reason, 'info');
+      return false;
+    }
+    const city = opts.city;
+    this.reconcileProductionSwitch(city);
+    city.shields += opts.wonder.shields;
+    this.removeUnit(unit);
+    if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
+    if (this.pendingArrival?.unitId === unit.id) this.pendingArrival = null;
+    const name = BUILDINGS.find((b) => b.id === opts.wonder.wonderId)?.name ?? opts.wonder.wonderId;
+    const msg = `${this.getUnitType(unit.typeId).name} helps build ${name} in ${city.name} (+${opts.wonder.shields} shields).`;
+    if (unit.civId === this.config.playerCivId) this.log(msg, 'city', city);
+    else this.logQuiet(msg, 'city', city);
+    return true;
+  }
+
+  /**
+   * Trade-route destination picked on the map: a caravan already there opens it now;
+   * otherwise it sets out by Goto and opens the route on arrival.
+   */
+  finishTradeRoute(caravan: Unit, dest: City): void {
+    this.pendingTradeUnitId = null;
+    if (caravan.x === dest.x && caravan.y === dest.y) {
+      this.establishTradeRoute(caravan);
+      return;
+    }
+    const from = this.tradeHome(caravan, dest);
+    const err = from ? canEstablishRoute(from, dest) : 'No home city for route.';
     if (err) {
       this.log(err, 'info');
       return;
     }
-    const route = establishRoute(from, dest, this.turn, caravan);
-    if (route) {
-      this.log(`Trade route: ${from.name} → ${dest.name}.`, 'city', from);
-      this.removeUnit(caravan);
-      sfxCity();
+    caravan.arrivalAction = 'trade';
+    if (!this.setGoto(caravan, dest.x, dest.y)) {
+      caravan.arrivalAction = null;
+      return;
+    }
+    if (this.units.includes(caravan) && caravan.orders === 'goto') {
+      this.log(`Caravan heading to ${dest.name} to open a trade route.`, 'info', dest);
     }
   }
 
@@ -2514,6 +3137,19 @@ export class Game {
     if (civ.gold < 0) civ.gold = 0;
   }
 
+  /**
+   * Run one end-turn step; an exception is logged and skipped so a single bad unit,
+   * city or AI can never leave the turn half-applied (P0: a throw used to abort
+   * endTurn after cities/research ran, and the next press ran them twice).
+   */
+  safely(label: string, fn: () => void): void {
+    try {
+      fn();
+    } catch (err) {
+      console.error(`[endTurn] ${label} failed:`, err);
+    }
+  }
+
   /** Run non-player AI for one civ (endTurn uses this; e2e may call directly). */
   runAiCiv(civId: number): void {
     runAI(this, civId);
@@ -2526,138 +3162,206 @@ export class Game {
     sfxEndTurn();
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
+    const pid = this.config.playerCivId;
 
-    for (const u of this.units) {
-      if (u.fortified) u.fortifyTurns = Math.min(2, u.fortifyTurns + 1);
-    }
-    this.healUnits();
+    this.safely('heal', () => {
+      for (const u of this.units) {
+        if (u.fortified) u.fortifyTurns = Math.min(2, u.fortifyTurns + 1);
+      }
+      this.healUnits();
+    });
+    this.safely('terrain work', () => this.processTerrainWork());
 
     for (const city of [...this.cities]) {
-      this.processCity(city);
+      if (!this.cities.includes(city)) continue;
+      this.safely(`city ${city.name}`, () => this.processCity(city));
     }
-    pruneBrokenRoutes(this.cities);
+    this.safely('trade routes', () => pruneBrokenRoutes(this.cities));
 
     for (const civ of this.civs) {
       if (!civ.alive || civ.isBarbarian) continue;
-      const anarch = tickAnarchy(civ);
-      if (anarch) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
-      tickCeasefires(civ);
-
-      let beakers = 0;
-      let gold = 0;
-      for (const city of this.cities.filter((c) => c.civId === civ.id)) {
-        // Civil disorder: the city yields no taxes or science (Civ II).
-        if (isInDisorder(city)) continue;
-        const yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
-        beakers += Math.max(0, yld.science);
-        gold += Math.max(0, yld.gold);
-      }
-      civ.gold += gold;
-      this.applyBuildingMaintenance(civ);
-      this.checkGovernmentCollapse(civ);
-      if (civ.id !== this.config.playerCivId) {
-        beakers = Math.floor(beakers * difficultyProfile(this.config.difficulty).aiScience);
-      }
-      const done = advanceResearch(civ, beakers);
-      if (done) {
-        const name = done.replace(/_/g, ' ');
-        this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
-        if (done === 'future_tech') {
-          this.log(`+${FUTURE_TECH_SCORE} prestige score.`, 'tech');
-        }
-        sfxTech();
-        // Multi-step research goal: continue along the path without the picker.
-        const goalStep = advanceResearchGoal(civ);
-        if (goalStep && civ.id === this.config.playerCivId) {
-          const goalName = getTech(civ.researchGoal ?? goalStep)?.name ?? goalStep;
-          this.log(`Research continues toward ${goalName}: now studying ${getTech(goalStep)?.name ?? goalStep}.`, 'tech');
-        } else if (civ.id === this.config.playerCivId) {
-          // SP-07 / TECH-AUTOPICK-SEAFARING: Tiny Duel only — intentional autopick after discovery.
-          // Non-tiny: leave researching null so the Science picker gates the human player.
-          if (this.config.scenario === 'tiny') {
-            ensureResearching(civ, { autoPick: true });
-          } else {
-            this.playerJustDiscovered = done;
-          }
-        }
-      }
-      for (const m of tickPollutionForCiv(this.cities, civ, this.map, this.rng)) {
-        this.log(m, 'pollution');
-      }
-      this.applyWonderUpkeep(civ);
+      this.safely(`civ ${civ.id} economy`, () => this.processCivEconomy(civ));
     }
 
-    for (const m of tickGlobalWarming(this.map, this.rng)) {
-      this.log(m, 'pollution');
-    }
+    this.safely('global warming', () => {
+      for (const m of tickGlobalWarming(this.map, this.rng)) this.log(m, 'pollution');
+    });
 
-    const barbMsg = spawnBarbarians(this);
-    if (barbMsg) this.log(barbMsg, 'combat'); // "(x,y)" in the text pins the spot
+    this.safely('barbarian spawn', () => {
+      const barbMsg = spawnBarbarians(this);
+      if (barbMsg) this.log(barbMsg, 'combat'); // "(x,y)" in the text pins the spot
+    });
 
-    diplomacyTick(this);
+    this.safely('diplomacy', () => diplomacyTick(this));
 
     // AI
     for (const civ of this.civs) {
-      if (civ.id === this.config.playerCivId || !civ.alive || civ.isBarbarian) continue;
-      for (const u of this.units.filter((x) => x.civId === civ.id)) {
-        const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-        u.movesLeft = this.unitMoveAllowance(u);
-        if (ut.domain === 'air') {
-          const home = this.cityAt(u.x, u.y)?.civId === u.civId || !!this.carrierAt(u.civId, u.x, u.y);
-          u.fuel = home ? u.maxFuel : Math.min(u.maxFuel, u.fuel + 1);
-        }
-      }
-      runAI(this, civ.id);
+      if (civ.id === pid || !civ.alive || civ.isBarbarian) continue;
+      this.safely(`AI ${civ.id} moves reset`, () => {
+        for (const u of this.units.filter((x) => x.civId === civ.id)) this.resetUnitMoves(u, true);
+      });
+      this.safely(`AI ${civ.id}`, () => runAI(this, civ.id));
     }
 
     // Barbarians
-    for (const u of this.units.filter((x) => x.civId === BARBARIAN_CIV_ID)) {
-      u.movesLeft = this.unitMoveAllowance(u);
-    }
-    runBarbarians(this);
+    this.safely('barbarians', () => {
+      for (const u of this.units.filter((x) => x.civId === BARBARIAN_CIV_ID)) {
+        u.movesLeft = this.unitMoveAllowance(u);
+      }
+      runBarbarians(this);
+    });
 
     // Sentries / field fortifications wake when an enemy comes within 2 tiles.
-    this.wakeSentriesNearEnemies(this.config.playerCivId);
+    this.safely('sentries', () => this.wakeSentriesNearEnemies(pid));
 
     // Reset player moves
-    for (const u of this.units.filter((x) => x.civId === this.config.playerCivId)) {
-      const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-      // Space/Skip is per-turn only — re-ask for orders next turn
-      if (u.orders === 'sleep') u.orders = 'none';
-      u.movesLeft = this.unitMoveAllowance(u);
-      if (ut.domain === 'air' && (this.cityAt(u.x, u.y)?.civId === u.civId || this.carrierAt(u.civId, u.x, u.y))) {
-        u.fuel = u.maxFuel;
-      } else if (ut.domain === 'air') {
-        u.fuel = Math.max(0, u.fuel); // no free refill in field
-      }
+    for (const u of this.units.filter((x) => x.civId === pid)) {
+      this.safely('player moves reset', () => {
+        // Space/Skip is per-turn only — re-ask for orders next turn
+        if (u.orders === 'sleep') u.orders = 'none';
+        this.resetUnitMoves(u, false);
+      });
     }
 
-    // Multi-turn Goto: spend fresh moves along remaining waypoints
-    for (const u of this.units.filter(
-      (x) => x.civId === this.config.playerCivId && x.orders === 'goto'
-    )) {
-      this.advanceGoto(u);
-    }
+    // Standing orders: Goto, Explore, Auto-work (hostiles in view interrupt them first).
+    this.safely('order interrupts', () => this.interruptOrdersNearEnemies(pid));
+    this.runStandingOrders(pid);
 
     this.turn++;
-    this.year += this.year < 0 ? 20 : this.year < 1000 ? 10 : 5;
-    this.tickSpaceRace();
+    this.year = Game.nextYear(this.year);
+    this.safely('space race', () => this.tickSpaceRace());
     this.refreshVision();
     void countGlobalPollution;
     this.updateCivScores();
     this.evaluateVictory();
+    this.checkTimeLimit();
 
-    const next = this.units.find(
-      (u) =>
-        u.civId === this.config.playerCivId &&
-        u.movesLeft > 0 &&
-        !u.fortified &&
-        u.orders !== 'sleep' &&
-        u.orders !== 'sentry' &&
-        !this.hasActiveGoto(u) &&
-        u.embarkedOn === null
-    );
+    const next = this.units.find((u) => u.civId === pid && this.unitNeedsOrders(u));
     this.selectedUnitId = next?.id ?? null;
+  }
+
+  /** Does this player unit still want orders this turn (not busy, has moves)? */
+  unitNeedsOrders(u: Unit): boolean {
+    return (
+      u.movesLeft > 0 &&
+      !u.fortified &&
+      u.orders !== 'sleep' &&
+      u.orders !== 'sentry' &&
+      u.orders !== 'work' &&
+      u.orders !== 'explore' &&
+      u.orders !== 'auto' &&
+      !u.activity &&
+      !this.hasActiveGoto(u) &&
+      u.embarkedOn === null
+    );
+  }
+
+  /** Fresh moves for a new turn. Busy workers stay at 0 moves while their job runs. */
+  resetUnitMoves(u: Unit, ai: boolean): void {
+    const ut = this.getUnitType(u.typeId);
+    u.movesLeft = u.activity ? 0 : this.unitMoveAllowance(u);
+    if (ut.domain !== 'air') return;
+    const home = this.cityAt(u.x, u.y)?.civId === u.civId || !!this.carrierAt(u.civId, u.x, u.y);
+    if (home) u.fuel = u.maxFuel;
+    else u.fuel = ai ? Math.min(u.maxFuel, u.fuel + 1) : Math.max(0, u.fuel); // no free refill in field
+  }
+
+  /** Per-civ taxes, maintenance, research, pollution and wonder upkeep for one turn. */
+  processCivEconomy(civ: CivState): void {
+    const anarch = tickAnarchy(civ);
+    if (anarch) {
+      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
+      else this.logQuiet(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
+    }
+    // Government changed (or anarchy ended): keep rates inside the new cap.
+    clampRatesToGovernment(civ);
+    tickCeasefires(civ);
+
+    let beakers = 0;
+    let gold = 0;
+    for (const city of this.cities.filter((c) => c.civId === civ.id)) {
+      // Civil disorder: the city yields no taxes or science (Civ II).
+      if (isInDisorder(city)) continue;
+      const yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+      beakers += Math.max(0, yld.science);
+      gold += Math.max(0, yld.gold);
+    }
+    civ.gold += gold;
+    this.applyBuildingMaintenance(civ);
+    this.checkGovernmentCollapse(civ);
+    if (civ.id !== this.config.playerCivId) {
+      beakers = Math.floor(beakers * difficultyProfile(this.config.difficulty).aiScience);
+    }
+    // Goal set but nothing picked (e.g. goal chosen while idle): start its next step.
+    if (!civ.researching && civ.researchGoal) advanceResearchGoal(civ);
+    const done = advanceResearch(civ, beakers, this.researchCostFn(civ));
+    if (done) {
+      const name = getTech(done)?.name ?? done.replace(/_/g, ' ');
+      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
+      else this.logQuiet(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
+      if (done === 'future_tech' && civ.id === this.config.playerCivId) {
+        this.log(`+${FUTURE_TECH_SCORE} prestige score.`, 'tech');
+      }
+      if (civ.id === this.config.playerCivId) sfxTech();
+      // Multi-step research goal: continue along the path without the picker.
+      const goalStep = advanceResearchGoal(civ);
+      if (goalStep && civ.id === this.config.playerCivId) {
+        const goalName = getTech(civ.researchGoal ?? goalStep)?.name ?? goalStep;
+        this.log(`Research continues toward ${goalName}: now studying ${getTech(goalStep)?.name ?? goalStep}.`, 'tech');
+        this.playerJustDiscovered = null;
+      } else if (civ.id === this.config.playerCivId) {
+        // SP-07 / TECH-AUTOPICK-SEAFARING: Tiny Duel only — intentional autopick after discovery.
+        // Non-tiny: leave researching null so the Science picker gates the human player.
+        if (this.config.scenario === 'tiny') {
+          ensureResearching(civ, { autoPick: true });
+        } else {
+          this.playerJustDiscovered = done;
+        }
+      }
+    }
+    for (const m of tickPollutionForCiv(this.cities, civ, this.map, this.rng)) {
+      this.log(m, 'pollution');
+    }
+    this.applyWonderUpkeep(civ);
+  }
+
+  /** Calendar (Civ II): 50 → 25 → 20 → 10 → 5 → 2 → 1 years per turn; no year 0. */
+  static yearStep(year: number): number {
+    if (year < -1000) return 50;
+    if (year < 1) return 25;
+    if (year < 1000) return 20;
+    if (year < 1500) return 10;
+    if (year < 1750) return 5;
+    if (year < 1900) return 2;
+    return 1;
+  }
+
+  static nextYear(year: number): number {
+    const next = year + Game.yearStep(year);
+    for (const b of [-1000, 1, 1000, 1500, 1750, 1900]) {
+      if (year < b && next > b) return b;
+    }
+    return next === 0 ? 1 : next;
+  }
+
+  /** Last playable year: the game ends here with a score victory (Civ II 2020 AD). */
+  static readonly END_YEAR = 2020;
+  /** Hard turn cap in case the calendar is ever altered. */
+  static readonly MAX_TURNS = 500;
+
+  /** Time limit reached: highest score wins (Civ II retirement). */
+  checkTimeLimit(): void {
+    if (this.victory) return;
+    if (this.year < Game.END_YEAR && this.turn < Game.MAX_TURNS) return;
+    this.updateCivScores();
+    const v = scoreVictory(this.civs, this.cities, this.year);
+    if (!v) return;
+    this.victory = v;
+    const defeat = isPlayerDefeat(v, this.config.playerCivId);
+    this.screen = defeat ? 'defeat' : 'victory';
+    this.log(v.message, 'victory');
+    if (defeat) stingerDefeat();
+    else stingerVictory();
   }
 
   /**
@@ -2843,7 +3547,16 @@ export class Game {
           shields = Math.floor(shields * 1.5);
         }
       }
+      // Coinage: this turn's shields become gold; stored shields wait untouched.
+      if (BUILDINGS.find((b) => b.id === city.production)?.coinage) {
+        civ.gold += shields;
+        return;
+      }
+      // Civ II switch penalty (AI assigns production directly; settle it here).
+      this.reconcileProductionSwitch(city);
       city.shields += shields;
+      city.shieldCat = prodCategory(city.production);
+      city.preSwitchShields = null;
       const cost = this.prodCost(city.production);
       if (city.shields >= cost) {
         const pt = UNIT_TYPES.find((u) => u.id === city.production);
@@ -2855,8 +3568,12 @@ export class Game {
             this.log(`${city.name} must grow to size ${popCost + 1} before completing ${pt!.name}.`, 'city', city);
           }
         } else {
+          // Overflow carries into the next item (Civ II).
           city.shields -= cost;
           this.completeProduction(city);
+          // Freshly started item: free to choose, no buying until next turn.
+          city.shieldCat = null;
+          city.completedTurn = this.turn + 1;
         }
       }
     }
@@ -3524,6 +4241,7 @@ export class Game {
       return;
     }
     city.production = prod;
+    this.reconcileProductionSwitch(city);
     this.clearPlayerProductionIdle(cityId);
   }
 
@@ -3549,6 +4267,8 @@ export class Game {
       // Lost the wonder race / space gate: Civ II switch penalty — half the shields.
       city.production = null;
       city.shields = Math.floor(city.shields / 2);
+      city.shieldCat = null;
+      city.preSwitchShields = null;
       if (city.civId === this.config.playerCivId) {
         this.log(`${city.name}: ${worldBlock} Production idle (half the shields lost).`, 'city', city);
         if (!this.startQueuedProduction(city)) this.notePlayerProductionIdle(city, 'idle', name);
@@ -3585,6 +4305,20 @@ export class Game {
     return info.ok ? info.cost : null;
   }
 
+  /**
+   * Gold to buy the rest of current production (Civ II): 2r + r²/20 for r remaining
+   * shields, doubled when nothing has been accumulated yet; wonders cost double.
+   */
+  buyCost(city: City): number {
+    if (!city.production) return 0;
+    const r = this.remainingProduction(city);
+    if (r <= 0) return 0;
+    let cost = 2 * r + Math.floor((r * r) / 20);
+    if (city.shields <= 0) cost *= 2;
+    if (isWonderId(city.production)) cost *= 2;
+    return cost;
+  }
+
   hurryInfo(city: City): { ok: boolean; cost: number; reason: string } {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive) {
@@ -3593,19 +4327,21 @@ export class Game {
     if (!city.production) {
       return { ok: false, cost: 0, reason: 'Nothing in production.' };
     }
-    if (
-      productionRequiresCoast(city.production) &&
-      !isCoastal(this.map, city.x, city.y)
-    ) {
-      return {
-        ok: false,
-        cost: 0,
-        reason: 'Requires a coastal city.',
-      };
+    if (productionRequiresCoast(city.production) && !isCoastal(this.map, city.x, city.y)) {
+      return { ok: false, cost: 0, reason: 'Requires a coastal city.' };
+    }
+    if (BUILDINGS.find((b) => b.id === city.production)?.coinage) {
+      return { ok: false, cost: 0, reason: 'Coinage cannot be bought.' };
+    }
+    if (city.boughtTurn === this.turn) {
+      return { ok: false, cost: 0, reason: 'Already bought this turn — it completes at turn end.' };
     }
     const remaining = this.remainingProduction(city);
     if (remaining <= 0) {
       return { ok: false, cost: 0, reason: 'Production already complete.' };
+    }
+    if (city.completedTurn === this.turn) {
+      return { ok: false, cost: 0, reason: 'Just finished a project — buying resumes next turn.' };
     }
     if (civ.anarchyTurns > 0) {
       return { ok: false, cost: 0, reason: 'Cannot rush during anarchy.' };
@@ -3617,7 +4353,7 @@ export class Game {
     if (popCost > 0 && city.size <= popCost) {
       return { ok: false, cost: 0, reason: `City must reach size ${popCost + 1} first.` };
     }
-    const cost = remaining * hurryGoldPerShield(civ);
+    const cost = this.buyCost(city);
     if (civ.gold < cost) {
       return { ok: false, cost, reason: `Need ${cost} gold (have ${civ.gold}).` };
     }
@@ -3625,51 +4361,87 @@ export class Game {
   }
 
   /**
-   * Pay gold to finish city production immediately.
-   * Player cities only via UI; returns a status message.
+   * Buy current production for any city (AI + player): pays gold and fills the shield
+   * box; the item completes at the end of the turn (Civ II), once per city per turn.
    */
+  buyProduction(city: City): { ok: boolean; cost: number; reason: string } {
+    const info = this.hurryInfo(city);
+    if (!info.ok) return info;
+    const civ = this.civs[city.civId]!;
+    this.reconcileProductionSwitch(city);
+    civ.gold -= info.cost;
+    city.shields = this.prodCost(city.production!);
+    city.shieldCat = prodCategory(city.production!);
+    city.preSwitchShields = null;
+    city.boughtTurn = this.turn;
+    return info;
+  }
+
+  /** Player "Buy": returns a status message. */
   hurryProduction(cityId: number): string {
     const city = this.cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) {
       return 'Cannot hurry that city.';
     }
-    const civ = this.civs[city.civId]!;
-    const info = this.hurryInfo(city);
-    if (!info.ok) return info.reason;
-    const prodId = city.production!;
+    const prodId = city.production;
+    const r = this.buyProduction(city);
+    if (!r.ok) return r.reason;
     const prodName =
-      UNIT_TYPES.find((u) => u.id === prodId)?.name ??
-      BUILDINGS.find((b) => b.id === prodId)?.name ??
-      prodId;
-    const isUnit = UNIT_TYPES.some((u) => u.id === prodId);
-    const unitsBefore = isUnit
-      ? this.units.filter((u) => u.civId === city.civId && u.typeId === prodId).length
-      : 0;
-    civ.gold -= info.cost;
-    // Finish now; clear shields (rush pays remaining in full — no overflow)
-    this.completeProduction(city);
-    city.shields = 0;
-    if (isUnit) {
-      const unitsAfter = this.units.filter(
-        (u) => u.civId === city.civId && u.typeId === prodId
-      ).length;
-      if (unitsAfter <= unitsBefore) {
-        civ.gold += info.cost;
-        city.production = prodId;
-        city.shields = 0;
-        return `Rush failed — ${prodName} could not be completed.`;
-      }
-    }
-    // Lead with Complete so status-ticker ellipsis cannot hide the outcome
-    const nextName = city.production
-      ? UNIT_TYPES.find((u) => u.id === city.production)?.name ??
-        BUILDINGS.find((b) => b.id === city.production)?.name ??
-        city.production
-      : null;
-    const msg = nextName
-      ? `Complete: ${city.name} finished ${prodName} (${info.cost} gold). Next from queue: ${nextName}.`
-      : `Complete: ${city.name} finished ${prodName} (${info.cost} gold). Production idle — choose next.`;
+      UNIT_TYPES.find((u) => u.id === prodId)?.name ?? BUILDINGS.find((b) => b.id === prodId)?.name ?? prodId;
+    const msg = `Bought: ${prodName} in ${city.name}, ready at turn end (${r.cost} gold).`;
     this.log(msg, 'city', city);
+    return msg;
+  }
+
+  /**
+   * Civ II production switch: moving accumulated shields to another category
+   * (unit ↔ improvement ↔ wonder) loses half; within a category it is free, and
+   * switching back the same turn restores them. Call after changing `production`.
+   */
+  reconcileProductionSwitch(city: City): void {
+    if (!city.production || BUILDINGS.find((b) => b.id === city.production)?.coinage) return;
+    const cat = prodCategory(city.production);
+    const base = city.shieldCat ?? null;
+    if (base === null || city.shields <= 0 && city.preSwitchShields == null) {
+      city.shieldCat = cat;
+      return;
+    }
+    if (cat === base) {
+      if (city.preSwitchShields != null) {
+        city.shields = city.preSwitchShields;
+        city.preSwitchShields = null;
+      }
+      return;
+    }
+    if (city.preSwitchShields == null) city.preSwitchShields = city.shields;
+    city.shields = Math.floor(city.preSwitchShields / 2);
+  }
+
+  /** Shields the city would keep if it switched to `prodId` now (UI preview). */
+  productionSwitchPreview(city: City, prodId: string): { shields: number; penalty: boolean } {
+    const base = city.shieldCat ?? null;
+    const full = city.preSwitchShields ?? city.shields;
+    const coin = !!BUILDINGS.find((b) => b.id === prodId)?.coinage;
+    if (coin || base === null || full <= 0 || prodCategory(prodId) === base) return { shields: full, penalty: false };
+    return { shields: Math.floor(full / 2), penalty: true };
+  }
+
+  /**
+   * Disband a unit. Inside an own city it adds half its shield cost to production
+   * (Civ II). Returns the status line.
+   */
+  disbandUnit(unit: Unit): string {
+    const ut = this.getUnitType(unit.typeId);
+    const city = this.cityAt(unit.x, unit.y);
+    this.removeUnit(unit);
+    if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
+    let msg = `${ut.name} disbanded.`;
+    if (city && city.civId === unit.civId) {
+      const add = Math.floor(ut.cost / 2);
+      city.shields += add;
+      msg = `${ut.name} disbanded in ${city.name}: +${add} shields to production.`;
+    }
+    if (unit.civId === this.config.playerCivId) this.log(msg, 'info', city ?? { x: unit.x, y: unit.y });
     return msg;
   }
 
@@ -3837,6 +4609,10 @@ export class Game {
       if (!u.cargo) u.cargo = [];
       if (u.embarkedOn === undefined) u.embarkedOn = null;
       if (u.gotoPath === undefined) u.gotoPath = null;
+      // Multi-turn terrain work / standing orders (rules2): absent in older saves.
+      if (u.activity === undefined) u.activity = null;
+      if (u.workTurns === undefined) u.workTurns = 0;
+      if (u.orders === 'work' && !u.activity) u.orders = 'none';
       if (u.fuel === undefined) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
         u.fuel = ut?.fuel ?? 0;
@@ -3873,6 +4649,9 @@ export class Game {
       hydrateCity(c);
       if (c.pollutionLocal === undefined) c.pollutionLocal = 0;
       if (c.disorderTurns === undefined) c.disorderTurns = 0;
+      // Production switch penalty: shields in old saves belong to the current item.
+      if (c.shieldCat === undefined) c.shieldCat = c.production && c.shields > 0 ? prodCategory(c.production) : null;
+      if (c.preSwitchShields === undefined) c.preSwitchShields = null;
     }
     // SAVE-LOAD-ENDTURN-CRASH: hydrate idle queue omitted from legacy saves
     if (!Array.isArray(data.playerProductionIdleQueue)) {
@@ -3955,6 +4734,7 @@ export class Game {
     g.selectedUnitId = null;
     g.selectedCityId = null;
     g.pendingTradeUnitId = null;
+    g.pendingArrival = null;
     // Class-field defaults do not run on Object.create — hydrate ephemeral / optional arrays
     // NEXTIDLE-PROD-LENGTH: ensure helper assigns a real array (after shadow strip)
     g.playerProductionIdleQueue = Array.isArray(g.playerProductionIdleQueue)

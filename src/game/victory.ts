@@ -165,3 +165,25 @@ export function checkVictory(
 export function isPlayerDefeat(v: VictoryInfo, playerCivId: number): boolean {
   return v.winnerCivId !== playerCivId;
 }
+
+/**
+ * Time limit (Civ II retirement at 2020 AD): the living civ with the highest score
+ * wins. `scores` carries the final standings for the end screen; the message lists them.
+ */
+export function scoreVictory(civs: CivState[], cities: City[], year: number): VictoryInfo | null {
+  const alive = civs.filter((c) => c.alive && !c.isBarbarian && c.id !== BARBARIAN_CIV_ID && isInGameCiv(c));
+  if (!alive.length) return null;
+  const scores = alive
+    .map((c) => ({ civId: c.id, score: computeCivScore(c, cities) }))
+    .sort((a, b) => b.score - a.score || a.civId - b.civId);
+  const top = scores[0]!;
+  const def = CIVS[top.civId]!;
+  const when = year > 0 ? `${year} AD` : `${-year} BC`;
+  const table = scores.map((s) => `${CIVS[s.civId]!.name} ${s.score}`).join(', ');
+  return {
+    type: 'score',
+    winnerCivId: top.civId,
+    message: `Time has run out (${when}). The ${def.name} under ${def.leader} lead history with ${top.score} points! Final scores: ${table}.`,
+    scores,
+  };
+}

@@ -1115,14 +1115,20 @@ test.describe('Epoch II', () => {
     expect(afterLux.sum).toBeLessThanOrEqual(10);
     expect(afterLux.happy).toBeGreaterThan(happyAtZeroLux);
 
+    // rules2: Civ II caps each rate by government (Game.maxRate), so asking for
+    // 100% science lands on the cap; lux gives way first and tax takes the rest.
+    const cap = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: { maxRate: (c: unknown) => number; civs: unknown[]; config: { playerCivId: number } } }).__epochGame;
+      return g.maxRate(g.civs[g.config.playerCivId]);
+    });
     await page.getByTestId('sci-rate').evaluate((el) => {
       const input = el as HTMLInputElement;
       input.value = '10';
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await expect(page.getByTestId('sci-val')).toHaveText('100%');
+    await expect(page.getByTestId('sci-val')).toHaveText(`${cap * 10}%`);
     await expect(page.getByTestId('lux-val')).toHaveText('0%');
-    await expect(page.getByTestId('tax-val')).toHaveText('0%');
+    await expect(page.getByTestId('tax-val')).toHaveText(`${(10 - cap) * 10}%`);
 
     const clamped = await page.evaluate(() => {
       const w = window as unknown as {
@@ -1135,7 +1141,7 @@ test.describe('Epoch II', () => {
       const c = g.civs[g.config.playerCivId]!;
       return { scienceRate: c.scienceRate, luxRate: c.luxRate };
     });
-    expect(clamped.scienceRate).toBe(10);
+    expect(clamped.scienceRate).toBe(cap);
     expect(clamped.luxRate).toBe(0);
 
     await page.getByTestId('btn-modal-close').click();
@@ -1680,10 +1686,12 @@ test.describe('Epoch II', () => {
       const info = g.hurryInfo(city);
       const goldBefore = civ.gold;
       const msg = g.hurryProduction(city.id);
-      const built = city.buildings.includes('barracks');
+      // rules2 (Civ II): a purchase fills the shield box; the item completes at turn end.
+      const built = city.shields >= cost && !city.buildings.includes('barracks');
       const goldAfter = civ.gold;
 
-      // Disorder blocks rush
+      // Disorder blocks rush (clear the once-per-turn buy marker from the purchase above)
+      (city as unknown as { boughtTurn?: number }).boughtTurn = undefined;
       city.production = 'walls';
       city.shields = 0;
       city.happy = 0;
@@ -1711,14 +1719,14 @@ test.describe('Epoch II', () => {
         blockedReason: blocked.reason,
         anarchOk: anarch.ok,
         anarchReason: anarch.reason,
-        expectedCost: 10 * 2, // monarchy = 2g/shield
+        expectedCost: 2 * 10 + Math.floor((10 * 10) / 20), // Civ II: 2r + r²/20
       };
     });
 
     expect(api.info.ok).toBeTruthy();
     expect(api.built).toBeTruthy();
     expect(api.spent).toBe(api.expectedCost);
-    expect(api.msg).toMatch(/rushed|barracks/i);
+    expect(api.msg).toMatch(/bought|barracks/i);
     expect(api.blockedOk).toBeFalsy();
     expect(api.blockedReason).toMatch(/disorder/i);
     expect(api.anarchOk).toBeFalsy();
@@ -1777,9 +1785,11 @@ test.describe('Epoch II', () => {
     await expect(hurryBtn).toBeEnabled();
     await expect(hurryBtn).toContainText(/Buy for \d+ gold/);
     await hurryBtn.click();
-    // CITY-PROD-IDLE-NO-PROMPT: rush-complete opens production picker
-    await expect(page.getByTestId('production-picker')).toBeVisible();
-    await expect(page.getByTestId('production-picker-lead')).toContainText(/finished|idle|build/i);
+    // rules2 (Civ II): the bought Granary completes at turn end, not at once.
+    await page.evaluate(() => {
+      const w = window as unknown as { __epochGame: { endTurn: () => void } };
+      w.__epochGame.endTurn();
+    });
 
     const afterUi = await page.evaluate(() => {
       const w = window as unknown as {
@@ -1849,7 +1859,12 @@ test.describe('Epoch II', () => {
     // Prefer any titlebar text containing Known
     await expect(page.getByTestId('tech-known-count')).toHaveText(/^Known \d+\/\d+$/);
     await expect(page.getByTestId('tech-current')).toContainText(/Polytheism/i);
-    await expect(page.getByTestId('tech-current')).toContainText(/0\/24/);
+    // rules2: Civ II research cost grows with techs known (Game.researchCost), not the table cost.
+    const cost = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      return g.researchCost(g.civs[g.config.playerCivId], 'polytheism') as number;
+    });
+    await expect(page.getByTestId('tech-current')).toContainText(new RegExp(`0/${cost}\\b`));
   });
 
   test('TINY-DUEL-DUP-PALACE: Rome and Thebes have a single palace', async ({ page }) => {
@@ -2240,6 +2255,9 @@ test.describe('Epoch II', () => {
       const before = g.units.filter((u) => u.civId === p && u.typeId === 'warrior').length;
       const info = g.hurryInfo(city);
       const msg = g.hurryProduction(city.id);
+      // rules2 (Civ II): the bought Warrior appears at turn end.
+      const sameTurn = g.units.filter((u) => u.civId === p && u.typeId === 'warrior').length;
+      (g as unknown as { endTurn: () => void }).endTurn();
       const after = g.units.filter((u) => u.civId === p && u.typeId === 'warrior').length;
       g.selectedUnitId = null;
       g.selectedCityId = city.id;
@@ -2249,6 +2267,7 @@ test.describe('Epoch II', () => {
       return {
         ok: true as const,
         before,
+        sameTurn,
         after,
         msg,
         production: city.production,
@@ -2260,10 +2279,11 @@ test.describe('Epoch II', () => {
     expect(result.ok, JSON.stringify(result)).toBeTruthy();
     if (!result.ok) return;
     expect(result.infoOk).toBeTruthy();
+    expect(result.sameTurn).toBe(result.before);
     expect(result.after).toBe(result.before + 1);
     expect(result.production).toBeNull();
-    expect(result.shields).toBe(0);
-    expect(result.msg).toMatch(/complete|finished|idle/i);
+    expect(result.shields).toBeLessThan(10);
+    expect(result.msg).toMatch(/bought|turn end/i);
     await expect(page.getByTestId('city-modal')).toBeVisible();
     await expect(page.getByTestId('city-prod-title')).toHaveText(/Production — Idle/i);
     await expect(page.getByTestId('unit-support')).toContainText(/Warrior/i);
@@ -2277,22 +2297,24 @@ test.describe('Epoch II', () => {
       g.civs[p].gold = 100;
       city.production = 'warrior';
       city.shields = 4;
+      // rules2 (Civ II): no buying on the turn a new item starts after a completion;
+      // pretend a turn has passed since the Warrior above completed.
+      city.completedTurn = undefined;
       g.selectedCityId = city.id;
       g.screen = 'city';
       app.showCity();
     });
     await expect(page.getByTestId('btn-hurry')).toBeEnabled();
     await page.getByTestId('btn-hurry').click();
-    // Rush-complete must prompt — not leave silent Idle in the city modal
-    await expect(page.getByTestId('production-picker')).toBeVisible();
-    await expect(page.getByTestId('production-picker-lead')).toContainText(/Warrior|finished|idle/i);
+    // rules2 (Civ II): buying fills the shield box and the Warrior completes at turn end.
     const logs = await page.evaluate(() => {
-      const g = (window as unknown as { __epochGame: { logEntries: { text: string }[]; cities: { civId: number; production: string | null }[]; config: { playerCivId: number } } }).__epochGame;
+      const g = (window as unknown as { __epochGame: { logEntries: { text: string }[]; cities: { civId: number; production: string | null; shields: number }[]; config: { playerCivId: number } } }).__epochGame;
       const city = g.cities.find((c) => c.civId === g.config.playerCivId)!;
-      return { production: city.production, last: g.logEntries.at(-1)?.text };
+      return { production: city.production, shields: city.shields, last: g.logEntries.at(-1)?.text };
     });
-    expect(logs.production).toBeNull();
-    expect(logs.last).toMatch(/^Complete:/);
+    expect(logs.production).toBe('warrior');
+    expect(logs.shields).toBe(10);
+    expect(logs.last).toMatch(/^Bought:/);
   });
 
   test('railroad and fortress settler improvements', async ({ page }) => {
@@ -2319,6 +2341,7 @@ test.describe('Epoch II', () => {
           improveTile: (u: unknown, kind: string) => boolean;
           moveUnit: (u: unknown, x: number, y: number) => boolean;
           unitsAt: (x: number, y: number) => { id: number }[];
+          processTerrainWork: () => void;
         };
         __epochApp: { updateHUD: () => void; showPlay?: () => void };
       };
@@ -2326,6 +2349,11 @@ test.describe('Epoch II', () => {
       const p = g.config.playerCivId;
       const civ = g.civs[p]!;
       const city = g.cities.find((c) => c.civId === p)!;
+      // rules2: terrain work takes Civ II turns — improveTile starts the job and
+      // the end-turn work step (processTerrainWork) finishes it after N turns.
+      const work = (turns: number) => {
+        for (let i = 0; i < turns; i++) g.processTerrainWork();
+      };
 
       // Place settler on grassland near city
       const sx = city.x + 2;
@@ -2355,6 +2383,7 @@ test.describe('Epoch II', () => {
       u.movesLeft = 3;
       if (!civ.techs.includes('bridge_building')) civ.techs.push('bridge_building');
       const roadOk = g.improveTile(u, 'road');
+      work(2);
       const roadState = { road: riverTile.road, roadOk };
 
       // Rail without Railroad tech fails
@@ -2366,6 +2395,7 @@ test.describe('Epoch II', () => {
       if (!civ.techs.includes('railroad')) civ.techs.push('railroad');
       u.movesLeft = 3;
       const railOk = g.improveTile(u, 'rail');
+      work(3);
       const railState = { rail: riverTile.rail, railOk, railNoTech, railBefore };
 
       // Move cost: rail should be cheaper than walking
@@ -2399,6 +2429,7 @@ test.describe('Epoch II', () => {
       const su2 = g.units.find((x) => x.id === s2.id)!;
       su2.movesLeft = 2;
       const fortOk = g.improveTile(su2, 'fortress');
+      work(3);
       const fortState = { fortOk, improvement: ft.improvement };
 
       // Farmland needs refrigeration
@@ -2412,11 +2443,13 @@ test.describe('Epoch II', () => {
       let farmImp: string | null = null;
       if (gt) {
         gt.terrain = 'grassland';
-        gt.improvement = null;
+        // Civ II: farmland is built on already-irrigated land.
+        gt.improvement = 'irrigation';
         su2.x = gx;
         su2.y = gy;
         su2.movesLeft = 2;
         farmOk = g.improveTile(su2, 'farmland');
+        work(5);
         farmImp = gt.improvement;
       }
 
@@ -3378,7 +3411,7 @@ test.describe('Epoch II', () => {
   });
 
 
-  test('Art P1 coach dismiss and irrigation needs Pottery', async ({ page }) => {
+  test('Art P1 coach dismiss and irrigation is a 5-turn job (no Pottery gate)', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
     // Coach may already be dismissed from prior tests in same origin — force show
@@ -3408,6 +3441,7 @@ test.describe('Epoch II', () => {
           map: { tiles: { terrain: string; improvement: string | null }[][] };
           spawnUnit: (c: number, t: string, x: number, y: number) => { id: number };
           improveTile: (u: { id: number }, kind: string) => boolean;
+          processTerrainWork: () => void;
         };
       };
       const g = w.__epochGame;
@@ -3422,14 +3456,16 @@ test.describe('Epoch II', () => {
       const s = g.spawnUnit(p, 'settler', x, y);
       const u = g.units.find((z) => z.id === s.id)!;
       u.movesLeft = 2;
-      const blocked = g.improveTile(u, 'irrigation');
-      g.civs[p]!.techs.push('pottery');
-      u.movesLeft = 2;
+      // rules2 (Civ II): irrigation needs no Pottery, only a water source (the
+      // adjacent city), and takes 5 settler-turns instead of finishing at once.
       const ok = g.improveTile(u, 'irrigation');
-      return { blocked, ok, imp: tile.improvement };
+      for (let i = 0; i < 4; i++) g.processTerrainWork();
+      const midway = tile.improvement;
+      g.processTerrainWork();
+      return { ok, midway, imp: tile.improvement };
     });
-    expect(gated.blocked).toBe(false);
     expect(gated.ok).toBe(true);
+    expect(gated.midway).toBeNull();
     expect(gated.imp).toBe('irrigation');
   });
 
@@ -3870,12 +3906,15 @@ test.describe('Epoch II', () => {
       );
       const alphabetText = nodes.find((t) => /Alphabet/i.test(t)) ?? '';
       const bpt = Number((beakers.match(/(\d+)\s*beakers/i) || [])[1] || 0);
-      return { alphabetText, beakers, bpt };
+      // rules2: Civ II cost from the known-tech count, not the static table value.
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const cost = g.researchCost(g.civs[g.config.playerCivId], 'alphabet') as number;
+      return { alphabetText, beakers, bpt, cost };
     });
     expect(techInfo.alphabetText).toMatch(/Alphabet/);
-    expect(techInfo.alphabetText).toMatch(/\b11\b/);
+    expect(techInfo.alphabetText).toMatch(new RegExp(`\\b${techInfo.cost}\\b`));
     expect(techInfo.bpt).toBeGreaterThanOrEqual(1);
-    expect(Math.ceil(11 / Math.max(1, techInfo.bpt))).toBeLessThanOrEqual(15);
+    expect(Math.ceil(techInfo.cost / Math.max(1, techInfo.bpt))).toBeLessThanOrEqual(15);
     await page.keyboard.press('Escape');
 
     await page.getByTestId('btn-advisors').click();
