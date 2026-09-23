@@ -8381,4 +8381,328 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  // --- CONQUEST-VICTORY-RAGING-RIVAL-COLLAPSE + LAST-UNIT-KILL-ELIMINATES-CIV ---
+
+  test('PLAY-RAGING-RIVAL-COLLAPSE: unmet rivals wiped by barbs do not award conquest', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'raging';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const rivalCity = g.cities.find((c: any) => c.civId === rival.id);
+      if (!rivalCity) return { ok: false as const, reason: 'no rival city' };
+
+      // Player never contacted this seated rival
+      g.civs[pid].met = (g.civs[pid].met ?? []).filter((id: number) => id !== rival.id);
+      rival.met = (rival.met ?? []).filter((id: number) => id !== pid);
+      rival.inGame = true;
+      g.civs[pid].inGame = true;
+
+      // Strip settlers so city capture eliminates
+      g.units = g.units.filter(
+        (u: any) => !(u.civId === rival.id && u.typeId === 'settler')
+      );
+      // Evacuate garrison so barb can take the city via captureCity
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === rivalCity.x && u.y === rivalCity.y) {
+          u.x = Math.max(0, rivalCity.x - 2);
+          u.y = Math.max(0, rivalCity.y - 2);
+        }
+      }
+
+      const barb = g.spawnUnit(BARBARIAN_CIV_ID, 'warrior', rivalCity.x, rivalCity.y);
+      g.victory = null;
+      g.captureCity(rivalCity, barb);
+      g.checkAlive();
+      g.evaluateVictory();
+
+      return {
+        ok: true as const,
+        rivalAlive: !!g.civs.find((c: any) => c.id === rival.id)?.alive,
+        cityOwner: g.cities.find((c: any) => c.id === rivalCity.id)?.civId ?? null,
+        victoryType: g.victory?.type ?? null,
+        winner: g.victory?.winnerCivId ?? null,
+        playerId: pid,
+        metRival: (g.civs[pid].met ?? []).includes(rival.id),
+        barbCities: g.cities.filter((c: any) => c.civId === BARBARIAN_CIV_ID).length,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.rivalAlive).toBe(false);
+      expect(result.cityOwner).toBe(19);
+      expect(result.metRival).toBe(false);
+      expect(result.victoryType).toBeNull();
+      expect(result.barbCities).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test('PLAY-RAGING-RIVAL-COLLAPSE: met rival conquered by player still awards conquest', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const rivalCity = g.cities.find((c: any) => c.civId === rival.id);
+      if (!rivalCity) return { ok: false as const, reason: 'no rival city' };
+
+      // Tiny already meets the rival; keep contact + inGame
+      if (!(g.civs[pid].met ?? []).includes(rival.id)) {
+        g.civs[pid].met.push(rival.id);
+      }
+      rival.inGame = true;
+      g.civs[pid].inGame = true;
+
+      g.units = g.units.filter(
+        (u: any) => !(u.civId === rival.id && u.typeId === 'settler')
+      );
+      for (const u of [...g.units.filter((u: any) => u.civId === rival.id)]) {
+        // Clear tile for capture unit
+        if (u.x === rivalCity.x && u.y === rivalCity.y) {
+          g.units = g.units.filter((x: any) => x.id !== u.id);
+        }
+      }
+
+      const atk = g.spawnUnit(pid, 'tank', rivalCity.x, rivalCity.y);
+      g.victory = null;
+      g.captureCity(rivalCity, atk);
+      g.checkAlive();
+      g.evaluateVictory();
+
+      return {
+        ok: true as const,
+        victoryType: g.victory?.type ?? null,
+        winner: g.victory?.winnerCivId ?? null,
+        playerId: pid,
+        msg: g.victory?.message ?? '',
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.victoryType).toBe('conquest');
+      expect(result.winner).toBe(result.playerId);
+      expect(result.msg).toMatch(/conquered the world/i);
+    }
+  });
+
+  test('LAST-UNIT-KILL-ELIMINATES-CIV: field kill of last warrior leaves city + civ alive', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const rivalCity = g.cities.find((c: any) => c.civId === rival.id);
+      if (!rivalCity) return { ok: false as const, reason: 'no rival city' };
+
+      // Sole foothold: one city, no settlers
+      g.units = g.units.filter(
+        (u: any) => !(u.civId === rival.id && u.typeId === 'settler')
+      );
+      // Place last warrior on a land tile that is NOT the city
+      let fx = rivalCity.x;
+      let fy = rivalCity.y;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [-1, -1],
+      ]) {
+        const x = rivalCity.x + dx;
+        const y = rivalCity.y + dy;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean') continue;
+        if (g.cityAt(x, y)) continue;
+        fx = x;
+        fy = y;
+        break;
+      }
+      g.units = g.units.filter((u: any) => u.civId !== rival.id);
+      const foe = g.spawnUnit(rival.id, 'warrior', fx, fy);
+      // Player tank adjacent for attack
+      let ax = fx;
+      let ay = fy;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const x = fx + dx;
+        const y = fy + dy;
+        if (x === rivalCity.x && y === rivalCity.y) continue;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean') continue;
+        if (g.cityAt(x, y)) continue;
+        ax = x;
+        ay = y;
+        break;
+      }
+      g.units = g.units.filter((u: any) => !(u.x === ax && u.y === ay));
+      const tank = g.spawnUnit(pid, 'tank', ax, ay);
+      tank.hp = 10;
+      foe.hp = 1;
+      // Bias RNG toward attacker wins
+      const origNext = g.rng.next.bind(g.rng);
+      g.rng.next = () => 0.0;
+
+      g.victory = null;
+      let killed = false;
+      for (let i = 0; i < 8; i++) {
+        if (!g.units.some((u: any) => u.id === foe.id)) {
+          killed = true;
+          break;
+        }
+        tank.movesLeft = 3;
+        tank.hp = 10;
+        g.tryAttack(tank, foe.x, foe.y);
+      }
+      killed = !g.units.some((u: any) => u.id === foe.id);
+      g.rng.next = origNext;
+      g.checkAlive();
+      g.evaluateVictory();
+
+      const city = g.cities.find((c: any) => c.id === rivalCity.id);
+      const logs = (g.logEntries ?? [])
+        .map((e: any) => e.text ?? e)
+        .join('\n');
+      return {
+        ok: true as const,
+        killed,
+        fieldTile: fx !== rivalCity.x || fy !== rivalCity.y,
+        rivalAlive: !!g.civs.find((c: any) => c.id === rival.id)?.alive,
+        cityOwner: city?.civId ?? null,
+        rivalId: rival.id,
+        victoryType: g.victory?.type ?? null,
+        eliminatedLog: /eliminated/i.test(logs),
+        fallenLog: /has fallen/i.test(logs),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.fieldTile).toBe(true);
+      expect(result.killed).toBe(true);
+      expect(result.rivalAlive).toBe(true);
+      expect(result.cityOwner).toBe(result.rivalId);
+      expect(result.victoryType).toBeNull();
+      expect(result.eliminatedLog).toBe(false);
+      expect(result.fallenLog).toBe(false);
+    }
+  });
+
+  test('LAST-UNIT-KILL-ELIMINATES-CIV: killing last garrison does not auto-capture city', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const rivalCity = g.cities.find((c: any) => c.civId === rival.id);
+      if (!rivalCity) return { ok: false as const, reason: 'no rival city' };
+
+      g.units = g.units.filter(
+        (u: any) => !(u.civId === rival.id && u.typeId === 'settler')
+      );
+      // Only garrison on the city tile
+      g.units = g.units.filter((u: any) => u.civId !== rival.id);
+      const foe = g.spawnUnit(rival.id, 'warrior', rivalCity.x, rivalCity.y);
+
+      let ax = rivalCity.x;
+      let ay = rivalCity.y;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const x = rivalCity.x + dx;
+        const y = rivalCity.y + dy;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean') continue;
+        if (g.cityAt(x, y)) continue;
+        ax = x;
+        ay = y;
+        break;
+      }
+      g.units = g.units.filter((u: any) => !(u.x === ax && u.y === ay && u.civId === pid));
+      const tank = g.spawnUnit(pid, 'tank', ax, ay);
+      const origNext = g.rng.next.bind(g.rng);
+      g.rng.next = () => 0.0;
+
+      g.victory = null;
+      for (let i = 0; i < 8; i++) {
+        if (!g.units.some((u: any) => u.id === foe.id)) break;
+        tank.movesLeft = 3;
+        tank.hp = 10;
+        g.tryAttack(tank, rivalCity.x, rivalCity.y);
+      }
+      g.rng.next = origNext;
+      g.checkAlive();
+      g.evaluateVictory();
+
+      const cityAfterKill = g.cities.find((c: any) => c.id === rivalCity.id);
+      const killed = !g.units.some((u: any) => u.id === foe.id);
+      const stillRival = cityAfterKill?.civId === rival.id;
+      const rivalAlive = !!g.civs.find((c: any) => c.id === rival.id)?.alive;
+      const victoryAfterKill = g.victory?.type ?? null;
+
+      // Occupation follow-up: attack empty city — must capture
+      let occupied = false;
+      if (killed && stillRival && rivalAlive) {
+        g.victory = null;
+        tank.movesLeft = 3;
+        g.tryAttack(tank, rivalCity.x, rivalCity.y);
+        occupied = g.cities.find((c: any) => c.id === rivalCity.id)?.civId === pid;
+      }
+
+      return {
+        ok: true as const,
+        killed,
+        stillRivalAfterKill: stillRival,
+        rivalAliveAfterKill: rivalAlive,
+        victoryAfterKill,
+        occupied,
+        finalOwner: g.cities.find((c: any) => c.id === rivalCity.id)?.civId ?? null,
+        playerId: pid,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.killed).toBe(true);
+      expect(result.stillRivalAfterKill).toBe(true);
+      expect(result.rivalAliveAfterKill).toBe(true);
+      expect(result.victoryAfterKill).toBeNull();
+      expect(result.occupied).toBe(true);
+      expect(result.finalOwner).toBe(result.playerId);
+    }
+  });
+
+
 });
