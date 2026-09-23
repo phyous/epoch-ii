@@ -5228,6 +5228,13 @@ test.describe('Epoch II', () => {
       g.selectedCityId = null;
       w.__epochApp.updateHUD();
     });
+    // Civ II start: two Settlers (plus a Warrior) — founding consumes exactly one.
+    const settlersBefore = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: { config: { playerCivId: number }; units: { civId: number; typeId: string }[] };
+      }).__epochGame;
+      return g.units.filter((u) => u.civId === g.config.playerCivId && u.typeId === 'settler').length;
+    });
 
     await expect(page.getByTestId('btn-found')).toBeVisible();
     await expect(page.getByTestId('btn-found')).toBeEnabled();
@@ -5255,7 +5262,7 @@ test.describe('Epoch II', () => {
         panel,
       };
     });
-    expect(mid.settlers).toBe(0);
+    expect(mid.settlers).toBe(settlersBefore - 1);
     expect(mid.cities).toBe(1);
     expect(mid.selectedUnitId).toBeNull();
     expect(mid.panelHasSettler).toBe(false);

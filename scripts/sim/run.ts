@@ -12,7 +12,7 @@ const g = new Game({ mapSize: size, difficulty: 'prince', playerCivId: 0, seed, 
 const t0 = Date.now();
 for (let t = 0; t < turns && !g.victory; t++) {
   const p = g.civs[0]!;
-  if (p.alive) { if (!p.researching) { /* ai picks */ } const pc = g.config.playerCivId; (g.config as any).playerCivId = -1; runAI(g, 0); (g.config as any).playerCivId = pc; }
+  if (p.alive) { if (!p.researching) { /* ai picks */ } runAI(g, 0, { forceSeat: true }); }
   g.endTurn();
   if (g.turn % 25 === 0 || g.victory) {
     const rows = g.civs.filter((c) => c.inGame).map((c) => {
