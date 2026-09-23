@@ -537,7 +537,8 @@ export function senateBlocksWar(game: Game, a: CivState, bId: number): boolean {
 export function playerSneakAttack(game: Game, targetId: number): { ok: boolean; message: string } {
   const a = game.civs[game.config.playerCivId]!;
   const b = game.civs[targetId];
-  if (b && !b.isBarbarian && hasSenate(a.government)) {
+  // A sneak attack breaks a standing treaty; the Senate will not allow it.
+  if (b && !b.isBarbarian && senateBlocksWar(game, a, targetId)) {
     return {
       ok: false,
       message: `The ${senateName(a.government)} forbids a sneak attack on the ${CIVS[targetId]!.name}. Declare war through Diplomacy first.`,
@@ -738,6 +739,15 @@ export function diplomacyTick(game: Game): void {
     }
   }
   d.runaway = computeRunaway(game);
+  // Wars started outside declareWar (old saves, scenarios) start their clock now.
+  for (const a of game.civs) {
+    if (!a.alive || a.isBarbarian) continue;
+    for (const b of a.atWar) {
+      if (b === BARBARIAN_CIV_ID) continue;
+      const k = pairKey(a.id, b);
+      if (d.warSince[k] === undefined) d.warSince[k] = game.turn;
+    }
+  }
   // Drop stale treaties (dead civs or pairs now at war).
   for (const k of Object.keys(d.treaties)) {
     const [x, y] = k.split('-').map(Number);
@@ -832,7 +842,7 @@ function leaderOf(id: number): string {
 
 export function turnsAtWar(game: Game, a: number, b: number): number {
   const since = ensureDiplo(game).warSince[pairKey(a, b)];
-  return since === undefined ? 20 : game.turn - since;
+  return since === undefined ? 0 : game.turn - since;
 }
 
 /** War-weariness / pressure: > 0 means the evaluator wants out of the war. */

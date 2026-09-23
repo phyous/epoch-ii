@@ -93,6 +93,36 @@ export function seasAround(game: Game, x: number, y: number): Set<number> {
   return out;
 }
 
+/**
+ * Win chance of a fresh (non-veteran, full health) unit of `typeId` owned by
+ * `civId` attacking `city` right now — used to pick targets worth a war.
+ */
+export function typeOddsVsCity(game: Game, civId: number, typeId: string, city: City): number {
+  const t = utype(typeId);
+  if (!t) return 0;
+  const hp = t.hp ?? 10;
+  const probe = {
+    id: -1,
+    typeId,
+    civId,
+    x: city.x,
+    y: city.y,
+    movesLeft: 1,
+    fortified: false,
+    fortifyTurns: 0,
+    hp,
+    maxHp: hp,
+    veteran: 0,
+    orders: 'none',
+    gotoPath: null,
+    cargo: [],
+    embarkedOn: null,
+    fuel: 0,
+    maxFuel: 0,
+  } as Unit;
+  return estimateAttackOdds(game, probe, city.x, city.y);
+}
+
 // ---------------------------------------------------------------------------
 // Memory
 // ---------------------------------------------------------------------------
@@ -545,6 +575,10 @@ function maybePlanInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): v
   const run = ensureDiplo(game).runaway;
   let best: { t: City; stage: City; score: number } | null = null;
   let landChecks = 0;
+  const attackerType = UNIT_TYPES.filter(
+    (u) => u.domain === 'land' && u.role === 'military' && host.unlockedUnits.has(u.id) && u.attack >= u.defense
+  ).sort((a, b) => b.attack - a.attack || a.cost - b.cost)[0];
+  if (!attackerType) return;
   for (const t of game.cities) {
     if (!foes.has(t.civId) || t.civId === BARBARIAN_CIV_ID) continue;
     if ((mem.badTargets.get(t.id) ?? -1) > game.turn) continue;
@@ -593,10 +627,11 @@ function maybePlanInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): v
       }
     }
     if (!stage || sd > 40) continue;
-    let def = 0;
-    for (const u of game.unitsAt(t.x, t.y)) if (u.civId === t.civId) def += utype(u.typeId).defense * (u.hp / u.maxHp);
-    const walls = t.buildings.includes('walls') ? 1.6 : 1;
-    let score = sd + def * walls * 2.5 - t.size * 0.5;
+    // Only towns a small landing party can actually storm.
+    const odds = typeOddsVsCity(game, host.civId, attackerType.id, t);
+    if (odds < 0.3) continue;
+    const garrison = game.unitsAt(t.x, t.y).filter((u) => u.civId === t.civId).length;
+    let score = sd - odds * 25 + garrison * 3 - t.size * 0.5;
     if (t.civId === run) score -= 8;
     if (spaceTargetCity(game, t.civId) === t.id) score -= 30;
     if (!best || score < best.score) best = { t, stage, score };

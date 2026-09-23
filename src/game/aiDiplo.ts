@@ -23,6 +23,7 @@ import {
   recordWarDeclaration,
   reputationOf,
   senateBlocksWar,
+  techAskPrice,
   techName,
   techValue,
   tradeableTechs,
@@ -85,7 +86,7 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
   const since = turnsAtWar(game, civ.id, other.id);
   const pressure = warPressure(game, civ.id, other.id);
   if (other.id === pid) {
-    if (since < 10 || !canContactPlayer(game, civ.id)) return false;
+    if (since < 15 || !canContactPlayer(game, civ.id)) return false;
     if (pressure < 0 && !(since > 40 && game.rng.chance(0.15))) return false;
     if (!game.rng.chance(0.35)) return false;
     if (hasSenate(other.government)) {
@@ -181,7 +182,7 @@ export function aiDealWithAIs(game: Game, civ: CivState, canStartWar: boolean): 
     if (areAtWar(civ, o)) continue;
     const att = effectiveAttitude(game, civ.id, o.id);
     // Tech swap (occasional).
-    if (att >= 5 && dealReady(game, `t${key}`, 15) && game.rng.chance(0.04)) {
+    if (att >= -5 && dealReady(game, `t${key}`, 12) && game.rng.chance(0.06)) {
       markDeal(game, `t${key}`);
       const swap = pickSwap(game, civ, o);
       if (swap) {
@@ -189,6 +190,19 @@ export function aiDealWithAIs(game: Game, civ: CivState, canStartWar: boolean): 
         logIfKnown(game, msg, civ.id, o.id);
         dealt = true;
         continue;
+      }
+      // No fair swap: a rich civ may buy knowledge outright.
+      const want = tradeableTechs(o, civ)[0];
+      if (want) {
+        const ask = techAskPrice(game, o.id, civ.id, want);
+        if (civ.gold >= ask + 60 + game.turn / 3) {
+          const buy: Proposal = { kind: 'buy-tech', take: want, gold: ask };
+          if (evaluateProposal(game, civ.id, o.id, buy).accept) {
+            logIfKnown(game, executeProposal(game, civ.id, o.id, buy), civ.id, o.id);
+            dealt = true;
+            continue;
+          }
+        }
       }
     }
     // Alliance against a common enemy or the runaway leader.
@@ -268,8 +282,8 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
     myPw >= theirPw * 1.8 &&
     (pers.aggression >= 0 || att < -20) &&
     att < 25 &&
-    dealReady(game, `trib${civ.id}`, 20) &&
-    game.rng.chance(0.2 + pers.aggression * 0.1)
+    dealReady(game, `trib${civ.id}`, 30) &&
+    game.rng.chance(0.12 + pers.aggression * 0.08)
   ) {
     const gold = tributeAmount(game, civ.id, pid);
     if (gold >= 20) {

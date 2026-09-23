@@ -3478,7 +3478,6 @@ export class Game {
     const b = this.civs[targetId];
     if (!b || !a.met.includes(targetId) || b.isBarbarian) return;
     if (action === 'war') {
-      if (areAtWar(a, b)) return;
       const chk = playerDeclareWarCheck(this, targetId);
       if (!chk.ok) {
         this.statusMessage = chk.message;

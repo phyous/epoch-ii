@@ -37,6 +37,7 @@ import {
   sharesLandmass,
   reachableBySea,
   landId,
+  typeOddsVsCity,
 } from './aiNaval';
 import { startRevolution, availableGovernments, freeUnitsPerCity } from './government';
 import {
@@ -495,12 +496,16 @@ function manageDiplomacy(ctx: Ctx): void {
     const theirPower = civPower(game, other.id);
     const need = Math.max(1, 1.5 - pers.aggression * 0.2 - (runaway ? 0.45 : 0));
     if (myPower < Math.max(4, theirPower * need)) continue;
-    // Only start wars our attackers can actually win against their garrisons.
-    let theirDef = 1;
-    for (const u of game.units) {
-      if (u.civId === other.id && isMilitaryLand(u)) theirDef = Math.max(theirDef, utype(u.typeId).defense);
-    }
-    if (utype(ctx.bestAttacker).attack < theirDef * 1.5 && myPower < theirPower * 3) continue;
+    // Only start wars our attackers can actually win: best odds of our best
+    // attacker against their few nearest cities (coastal ones if overseas).
+    const near = theirCities
+      .filter((c) => overland || isCoastal(game.map, c.x, c.y))
+      .map((c) => ({ c, d: Math.min(...ctx.cities.map((m) => cheb(m.x, m.y, c.x, c.y))) }))
+      .sort((a, b) => a.d - b.d || a.c.id - b.c.id)
+      .slice(0, 3);
+    let odds = 0;
+    for (const { c } of near) odds = Math.max(odds, typeOddsVsCity(game, civ.id, ctx.bestAttacker, c));
+    if (odds < 0.3 && myPower < theirPower * 3) continue;
     const att = effectiveAttitude(game, civ.id, other.id);
     if (pers.aggression < 0 && att > -10 && !runaway) continue;
     const crowded = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 20;
@@ -511,6 +516,7 @@ function manageDiplomacy(ctx: Ctx): void {
     if (runaway) p *= 2.5;
     if (!overland) p *= 0.6;
     if (otherIsHuman) p *= 0.6;
+    p *= 0.5 + Math.min(1, odds);
     if (!game.rng.chance(p)) continue;
     // Civ II AIs mass troops first and strike when ready.
     mem.warPlan = { civId: other.id, since: game.turn };
