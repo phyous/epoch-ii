@@ -8098,4 +8098,156 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toContainText(/War/);
   });
 
+
+
+  // --- play61: early conquest defeat + false conquest / barb enclaves ---
+
+  test('PLAY61-START-GARRISON: warrior stacks on settler; found city keeps garrison', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('btn-new').click();
+    await page.getByTestId('sel-size').selectOption('small');
+    await page.getByTestId('sel-diff').selectOption('prince');
+    await page.getByTestId('sel-opponents').selectOption('3');
+    await page.getByTestId('sel-barbarians').selectOption('raging');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const pid = g.config.playerCivId;
+      const settler = g.units.find((u: any) => u.civId === pid && u.typeId === 'settler');
+      const warrior = g.units.find((u: any) => u.civId === pid && u.typeId === 'warrior');
+      const stacked = !!(settler && warrior && settler.x === warrior.x && settler.y === warrior.y);
+      if (!settler) return { ok: false as const, reason: 'no settler' };
+      g.foundCity(settler);
+      g.screen = 'playing';
+      const city = g.cities.find((c: any) => c.civId === pid);
+      const garrison = city
+        ? g.unitsAt(city.x, city.y).filter((u: any) => u.civId === pid).length
+        : 0;
+      if (warrior) g.fortifyUnit(warrior);
+      for (let i = 0; i < 6; i++) {
+        if (g.victory) break;
+        g.endTurn();
+      }
+      return {
+        ok: true as const,
+        stacked,
+        garrison,
+        playerCities: g.cities.filter((c: any) => c.civId === pid).length,
+        defeated: !!(g.victory && g.victory.winnerCivId !== pid),
+        turn: g.turn,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.stacked).toBe(true);
+      expect(result.garrison).toBeGreaterThanOrEqual(1);
+      expect(result.defeated).toBe(false);
+      expect(result.playerCities).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test('PLAY61-BARBS-OFF: disorder does not birth barb cities or false conquest', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'off';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const rivalCity = g.cities.find((c: any) => c.civId === rival.id);
+      if (!rivalCity) return { ok: false as const, reason: 'no rival city' };
+
+      // Evacuate garrison so the disorder flip path is eligible
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === rivalCity.x && u.y === rivalCity.y) {
+          u.x = Math.max(0, rivalCity.x - 2);
+          u.y = Math.max(0, rivalCity.y - 2);
+        }
+      }
+      // Size 3 with no lux → updateHappiness yields unhappy >= 1 → disorder
+      rivalCity.size = 3;
+      rivalCity.disorderTurns = 6;
+      rival.atWar = rival.atWar.filter((id: number) => id === BARBARIAN_CIV_ID);
+      g.victory = null;
+      g.processCity(rivalCity);
+      g.checkAlive();
+      g.evaluateVictory();
+
+      const barbCities = g.cities.filter((c: any) => c.civId === BARBARIAN_CIV_ID).length;
+      const cityOwner = g.cities.find((c: any) => c.id === rivalCity.id)?.civId;
+      const msg = g.victory?.message ?? '';
+      return {
+        ok: true as const,
+        barbCities,
+        cityOwner,
+        rivalAlive: !!g.civs.find((c: any) => c.id === rival.id)?.alive,
+        victoryType: g.victory?.type ?? null,
+        msg,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.barbCities).toBe(0);
+      expect(result.cityOwner).not.toBe(19);
+      expect(result.rivalAlive).toBe(true);
+      expect(result.msg).not.toMatch(/barbarian enclave/i);
+      expect(result.victoryType).toBeNull();
+    }
+  });
+
+  test('PLAY61-BARBS-OFF-UI: victory copy omits barb enclaves when Barbs Off', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      g.config.barbarians = 'off';
+      const pid = g.config.playerCivId;
+      for (const c of g.civs) {
+        if (c.id !== pid && !c.isBarbarian) c.alive = false;
+      }
+      g.civs[pid].alive = true;
+      g.cities.push({
+        id: 9101,
+        civId: BARBARIAN_CIV_ID,
+        x: 9,
+        y: 5,
+        name: 'Camp',
+        size: 1,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 1,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+      g.victory = null;
+      g.evaluateVictory();
+      app.showEndScreen();
+    });
+
+    await expect(page.getByTestId('victory-screen')).toBeVisible({ timeout: 5_000 });
+    const msg = await page.getByTestId('victory-message').innerText();
+    expect(msg).toMatch(/conquered the world/i);
+    expect(msg).not.toMatch(/barbarian enclave/i);
+    await expect(page.getByTestId('barb-enclaves')).toHaveCount(0);
+  });
+
+
 });

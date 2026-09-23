@@ -229,6 +229,31 @@ function manageUnits(game: Game, civId: number, aggression: number): void {
       continue;
     }
 
+    // Keep at least one military garrison in each undefended city (stops disorder→barb flips).
+    if (ut.domain === 'land' && ut.attack > 0 && !ut.settler && cities.length) {
+      const undefended = cities.filter(
+        (c) =>
+          !game
+            .unitsAt(c.x, c.y)
+            .some(
+              (u) =>
+                u.civId === civId &&
+                UNIT_TYPES.find((t) => t.id === u.typeId)?.role === 'military'
+            )
+      );
+      if (undefended.length) {
+        const home = undefended
+          .map((c) => ({ c, dist: Math.hypot(c.x - unit.x, c.y - unit.y) }))
+          .sort((a, b) => a.dist - b.dist)[0]!.c;
+        if (unit.x === home.x && unit.y === home.y) {
+          game.fortifyUnit(unit);
+        } else {
+          moveToward(game, unit, home.x, home.y);
+        }
+        continue;
+      }
+    }
+
     // Target weakest enemy city
     if (enemies.length && aggression > 0.35) {
       const enemyCities = game.cities.filter((c) =>
@@ -244,7 +269,12 @@ function manageUnits(game: Game, civId: number, aggression: number): void {
           .sort((a, b) => a.garrison - b.garrison || a.dist - b.dist)[0]!.c;
         const civ = game.civs[civId]!;
         const other = game.civs[ec.civId]!;
-        if (!areAtWar(civ, other) && game.rng.chance(aggression * 0.15)) {
+        // Do not surprise-war unmet civs from across the map (early capital sweeps).
+        if (
+          !areAtWar(civ, other) &&
+          civ.met.includes(other.id) &&
+          game.rng.chance(aggression * 0.15)
+        ) {
           game.log(declareWar(civ, other), 'diplomacy');
         }
         if (areAtWar(civ, other)) {

@@ -1,4 +1,4 @@
-import type { City, CivState, Unit, VictoryInfo } from './types';
+import type { City, CivState, Unit, VictoryInfo, BarbarianLevel } from './types';
 import { CIVS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
 import { FUTURE_TECH_SCORE } from './techBonuses';
 
@@ -59,15 +59,27 @@ export function checkVictory(
   civs: CivState[],
   cities: City[],
   units: Unit[],
-  playerCivId: number
+  playerCivId: number,
+  opts?: { barbarians?: BarbarianLevel }
 ): VictoryInfo | null {
   const playable = civs.filter((c) => !c.isBarbarian && c.id !== BARBARIAN_CIV_ID);
   const alive = playable.filter((c) => c.alive);
   const realCities = cities.filter((c) => c.civId !== BARBARIAN_CIV_ID);
-  const barbCities = countBarbarianCities(cities);
+  // BARBARIANS-OFF-ENCLAVE: never report enclaves when Barbs: Off (even if stale state).
+  const barbCities =
+    (opts?.barbarians ?? 'restless') === 'off' ? 0 : countBarbarianCities(cities);
+
+  const pickDefeatWinner = (): number => {
+    const rivals = alive.filter((c) => c.id !== playerCivId);
+    if (rivals.length) {
+      rivals.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.id - b.id);
+      return rivals[0]!.id;
+    }
+    return playable.find((c) => c.id !== playerCivId)?.id ?? 1;
+  };
 
   // Conquest: sole surviving playable civ (must still be alive — settlers count via checkAlive).
-  // Barbarian-held cities do not block conquest; they are noted in the message.
+  // Barbarian-held cities do not block conquest; they are noted in the message (Barbs on only).
   if (alive.length === 1) {
     const winner = alive[0]!.id;
     const def = CIVS[winner]!;
@@ -100,7 +112,7 @@ export function checkVictory(
   // DEFEAT-GRAMMAR: demonyms are plural (Greeks, Romans, …) → "prevail" not "prevails".
   const playerStillIn = alive.some((c) => c.id === playerCivId);
   if (!playerStillIn) {
-    const winner = alive[0]?.id ?? playable.find((c) => c.id !== playerCivId)?.id ?? 1;
+    const winner = pickDefeatWinner();
     const def = CIVS[winner]!;
     return {
       type: 'conquest',
@@ -115,7 +127,7 @@ export function checkVictory(
     (u) => u.civId === playerCivId && u.typeId === 'settler'
   );
   if (playerCities.length === 0 && playerSettlers.length === 0) {
-    const winner = alive.find((c) => c.id !== playerCivId)?.id ?? 1;
+    const winner = pickDefeatWinner();
     const def = CIVS[winner]!;
     return {
       type: 'conquest',
