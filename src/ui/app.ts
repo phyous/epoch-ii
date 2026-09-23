@@ -13,6 +13,9 @@ import {
   techNodeState,
   unlockSummary,
   estimateResearchTurns,
+  advanceResearchGoal,
+  techPathTo,
+  nextGoalStep,
   ensureResearching,
   availableTechs,
   getTech,
@@ -21,13 +24,30 @@ import {
   TECH_NODE_W,
   TECH_NODE_H,
 } from '../game/tech';
-import { hasSave } from '../game/save';
+import { hasSave, latestSave } from '../game/save';
+import {
+  showSpaceship,
+  showSaves,
+  spaceFlights,
+  renderLogTab,
+  bindLogTab,
+  renderCitiesTab,
+  bindCitiesTab,
+  renderMilitaryTab,
+  bindMilitaryTab,
+  logTarget,
+  citySupportRows,
+  govEffectRows,
+  fmtYear,
+  type LogFilter,
+  type CitySortKey,
+} from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, type DiploEventKind } from '../game/diplomacy';
 import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent } from './diplomacyUi';
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
+import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile, GameLogEntry } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
@@ -57,6 +77,7 @@ import {
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 2.5;
 type SpyActionId = 'investigate' | 'steal_tech' | 'sabotage' | 'incite' | 'embassy';
+type AdvisorTab = 'overview' | 'cities' | 'military' | 'log';
 
 /** Original one-line civ flavor (not Civ wiki text). */
 const CIV_TRAIT_BLURBS: Record<number, string> = {
@@ -114,6 +135,21 @@ function signedDelta(n: number): string {
   return '0';
 }
 
+/** Movement points in Civ thirds: 1.333 → "1 ⅓", 0.667 → "⅔". */
+export function fmtMoves(m: number): string {
+  const v = Math.max(0, Math.round((Number(m) || 0) * 3) / 3);
+  const whole = Math.floor(v + 1e-6);
+  const thirds = Math.round((v - whole) * 3);
+  const frac = thirds === 1 ? '⅓' : thirds === 2 ? '⅔' : '';
+  if (!whole) return frac || '0';
+  return frac ? `${whole} ${frac}` : String(whole);
+}
+
+/** Non-null game accessor for small helpers. */
+function g0(app: { game: import('../game/game').Game | null }): import('../game/game').Game {
+  return app.game!;
+}
+
 function capitalizeTerrain(t: string): string {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 }
@@ -150,6 +186,23 @@ function govMeterLevel(kind: 'corruption' | 'production' | 'science', value: num
   return 'Med';
 }
 
+/**
+ * Real, differing ratings from each government's rules (not the legacy multipliers,
+ * which are equal for most governments). `good` = favourable for the player.
+ */
+function govRatings(gov: import('../game/types').GovernmentDef): { label: string; level: 'Low' | 'Med' | 'High'; good: boolean; why: string }[] {
+  const corr: 'Low' | 'Med' | 'High' = gov.corruptionCap >= 0.6 ? 'High' : gov.corruptionCap <= 0.15 ? 'Low' : 'Med';
+  const trade: 'Low' | 'Med' | 'High' = gov.tradeBonus ? 'High' : gov.tilePenalty ? 'Low' : 'Med';
+  const order: 'Low' | 'Med' | 'High' = gov.noUnhappy || (gov.martialLawMax > 0 && gov.unhappyPerAggressor === 0) ? 'High' : gov.unhappyPerAggressor >= 2 ? 'Low' : gov.unhappyPerAggressor > 0 ? 'Low' : 'Med';
+  const growth: 'Low' | 'Med' | 'High' = gov.raptureGrow ? 'High' : gov.tilePenalty ? 'Low' : 'Med';
+  return [
+    { label: 'Corruption', level: corr, good: corr === 'Low', why: `up to ${Math.round(gov.corruptionCap * 100)}% of trade` },
+    { label: 'Trade', level: trade, good: trade === 'High', why: gov.tradeBonus ? '+1 trade on trade tiles' : gov.tilePenalty ? '−1 on yields above 2' : 'no tile bonus' },
+    { label: 'Order', level: order, good: order === 'High', why: gov.noUnhappy ? 'no unhappy citizens' : gov.martialLawMax ? 'martial law, no unrest from units abroad' : 'units abroad and war cause unrest' },
+    { label: 'Growth', level: growth, good: growth === 'High', why: gov.raptureGrow ? 'celebrating cities grow each turn' : gov.tilePenalty ? 'tile penalty slows growth' : 'normal' },
+  ];
+}
+
 function govPips(level: 'Low' | 'Med' | 'High'): string {
   const n = level === 'High' ? 3 : level === 'Med' ? 2 : 1;
   return `<span class="gov-pips" data-level="${level.toLowerCase()}" aria-label="${level}">${'●'.repeat(n)}<span class="gov-pips-empty">${'○'.repeat(3 - n)}</span></span>`;
@@ -160,8 +213,19 @@ export class App {
   assets: AssetPack;
   game: Game | null = null;
   renderer: MapRenderer | null = null;
-  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' | 'production-picker' =
+  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' | 'production-picker' | 'space' | 'saves' =
     'title';
+  /** Spaceship launch needs a confirming second press. */
+  launchArmed = false;
+  /** Save screen two-tap confirms ("save:key" / "del:key"). */
+  saveArmed: string | null = null;
+  advisorTab: AdvisorTab = 'overview';
+  logFilter: LogFilter = 'all';
+  citySort: { key: CitySortKey; dir: 'asc' | 'desc' } = { key: 'size', dir: 'desc' };
+  /** City screen: show the happiness breakdown panel. */
+  moodOpen = false;
+  /** City screen: last tapped/hovered radius tile (detail line). */
+  cityTileFocus: { cityId: number; dx: number; dy: number } | null = null;
   keys = new Set<string>();
   /** Tech tree scrollport offsets (R-01); applied as scrollLeft/scrollTop. */
   techTreePanX = 0;
@@ -170,6 +234,9 @@ export class App {
   techSelectedId: string | null = null;
   techFocusEdges = true;
   techHoverId: string | null = null;
+  /** Tech tree scale (pinch / buttons); null = auto (smaller on phones). */
+  techZoom: number | null = null;
+  techTreeCentered = false;
   newGameOpts = {
     mapSize: 'small' as MapSize,
     difficulty: 'warlord' as Difficulty,
@@ -202,7 +269,16 @@ export class App {
   drawerOpen = false;
   /** Explicit Goto mode (button / G key): next map tap previews a route. */
   gotoMode = false;
-  gotoPreview: null | { unitId: number; x: number; y: number } = null;
+  gotoPreview: null | {
+    unitId: number;
+    /** Tapped tile (confirm = same tile again). */
+    x: number;
+    y: number;
+    /** Goto destination (beside the target for foreign cities / enemies). */
+    gx: number;
+    gy: number;
+    intent: { x: number; y: number } | null;
+  } = null;
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
   disbandArmTimer: number | null = null;
@@ -213,6 +289,20 @@ export class App {
   longPressFired = false;
   /** Settler Improve submenu open */
   improveMenuOpen = false;
+  /** Map target mode for paradrop / air rebase (next tap picks the tile). */
+  targetMode: null | { kind: 'paradrop' | 'rebase'; unitId: number; targets: { x: number; y: number }[] } = null;
+  /** Touch combat preview: first tap shows odds, second tap on the same tile attacks. */
+  pendingAttack: null | { unitId: number; x: number; y: number } = null;
+  /** Upgrade needs a confirming second press (shows the gold cost). */
+  upgradeArmedId: number | null = null;
+  /** Phone action bar sub-sheet (Build ▸ / More ▸). */
+  actionSheet: 'build' | 'more' | null = null;
+  actionSheetUnit: number | null = null;
+
+  /** Phone / small-tablet layout (matches the compact CSS breakpoint). */
+  isCompact(): boolean {
+    return typeof matchMedia === 'function' && matchMedia('(max-width: 900px), (max-height: 500px)').matches;
+  }
   coachDismissed = false;
   cityProdTab: 'units' | 'buildings' | 'wonders' = 'units';
   pediaCategory: PediaCategory | 'all' = 'units';
@@ -285,7 +375,11 @@ export class App {
             <p class="subtitle">An original homage to classic turn-based empire building</p>
             <div class="title-menu">
               <button type="button" data-testid="btn-new" class="menu-btn menu-btn-primary">New Game</button>
-              <button type="button" data-testid="btn-continue" class="menu-btn" ${hasSave() ? '' : 'disabled'}>Continue</button>
+              <button type="button" data-testid="btn-continue" class="menu-btn" ${hasSave() ? '' : 'disabled'}>${(() => {
+                const m = hasSave() ? latestSave() : null;
+                return m ? `Continue <span class="menu-sub">${m.civName ? `${m.civName} · ` : ''}T${m.turn} · ${fmtYear(m.year)}</span>` : 'Continue';
+              })()}</button>
+              <button type="button" data-testid="btn-title-load" class="menu-btn secondary" ${hasSave() ? '' : 'disabled'}>Load Game</button>
               <button type="button" data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel</button>
               <div class="title-menu-row">
                 <button type="button" data-testid="btn-options" class="menu-btn secondary">Options</button>
@@ -307,8 +401,13 @@ export class App {
     this.root.querySelector('[data-testid="btn-continue"]')!.addEventListener('click', () => {
       unlockAudio();
       sfxUiConfirm();
-      const g = GameClass.tryLoad();
-      if (g) this.attachGame(g);
+      const m = latestSave();
+      this.loadFromSlot(m?.key);
+    });
+    this.root.querySelector('[data-testid="btn-title-load"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiOpenModal();
+      this.showSaves(true);
     });
     this.root.querySelector('[data-testid="btn-tiny"]')!.addEventListener('click', () => {
       unlockAudio();
@@ -685,6 +784,7 @@ export class App {
             <span class="hud-stat-well" data-testid="hud-gold"></span>
             <span class="hud-stat-well hud-science-btn" data-testid="hud-science" role="button" tabindex="0"></span>
             <span class="hud-stat-well" data-testid="hud-turn"></span>
+            <span class="hud-space hidden" data-testid="hud-space" role="button" tabindex="0"></span>
           </div>
           <div class="drawer-scrim" data-testid="drawer-scrim"></div>
           <nav class="hud-actions" id="hud-drawer" data-testid="hud-drawer" aria-label="Game menus">
@@ -696,10 +796,12 @@ export class App {
             ${navBtn('btn-diplo', 'diplo', 'Diplomacy', 'Diplomacy — treaties and gifts', '', 'Diplo')}
             ${navBtn('btn-gov', 'gov', 'Government', 'Government — change civic order', '', 'Gov')}
             ${navBtn('btn-advisors', 'advisors', 'Advisors', 'Advisors — empire reports', '', 'Advisors')}
+            ${navBtn('btn-space', 'space', 'Space Race', 'Space Race — spaceship parts, launch and rival ships', '', 'Space')}
             ${navBtn('btn-pedia', 'pedia', 'Civilopedia', 'Civilopedia — units, buildings, techs, governments', '', 'Pedia')}
             <span class="hud-nav-sep" aria-hidden="true"></span>
-            ${navBtn('btn-save', 'save', 'Save', 'Save Game', ' hud-nav-compact')}
-            ${navBtn('btn-load', 'load', 'Load', 'Load Game', ' hud-nav-compact')}
+            ${navBtn('btn-save', 'save', 'Quick Save', 'Quick save', ' hud-nav-compact')}
+            ${navBtn('btn-load', 'load', 'Quick Load', 'Quick load', ' hud-nav-compact')}
+            ${navBtn('btn-saves', 'saves', 'Save / Load…', 'Save / Load — slots and autosaves', ' hud-nav-compact')}
             ${navBtn('btn-options', 'options', 'Options', 'Options — sound, music, hints', ' hud-nav-compact')}
             <button type="button" data-testid="btn-mute-sfx" class="hud-audio" title="Toggle sound effects"></button>
             <button type="button" data-testid="btn-mute-music" class="hud-audio" title="Toggle music"></button>
@@ -733,6 +835,7 @@ export class App {
             <div class="side-label side-label-orders">Orders</div>
             <div class="panel unit-panel" data-testid="unit-panel"></div>
             <div class="action-bar" data-testid="action-bar">
+              <div class="action-sheet-host hidden" data-testid="action-sheet-host"></div>
               <div class="action-summary" data-testid="action-summary"></div>
               <div class="action-row">
                 <div class="action-scroll" data-testid="action-buttons" role="toolbar" aria-label="Unit orders"></div>
@@ -809,7 +912,16 @@ export class App {
     for (const ev of ['gesturestart', 'gesturechange']) {
       canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false } as AddEventListenerOptions);
     }
-    const onResize = () => this.fitCanvas(canvas);
+    let lastCompact = this.isCompact();
+    const onResize = () => {
+      this.fitCanvas(canvas);
+      const c = this.isCompact();
+      if (c !== lastCompact) {
+        lastCompact = c;
+        this.actionSheet = null;
+        this.renderActionBar();
+      }
+    };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', () => {
       this.closeDrawer();
@@ -893,6 +1005,12 @@ export class App {
     actionBar.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest('[data-action],[data-spy-action]') as HTMLElement | null;
       if (!btn || (btn as HTMLButtonElement).disabled) return;
+      if (btn.getAttribute('aria-disabled') === 'true') {
+        // Disabled-with-reason: explain instead of silently ignoring the tap.
+        this.showToast(btn.dataset.reason || 'Not available.');
+        this.afterOrdersUi(ev);
+        return;
+      }
       if (btn.dataset.spyAction) {
         this.runSpyAction(btn.dataset.spyAction as SpyActionId, btn, ev);
         return;
@@ -908,6 +1026,19 @@ export class App {
         const [x, y] = goto.dataset.tileGoto!.split(',').map(Number);
         this.hideTileInfo();
         this.previewGotoTo(x!, y!);
+      }
+      const pick = t.closest('[data-tile-unit]') as HTMLElement | null;
+      if (pick && this.game) {
+        const g2 = this.game;
+        const u = g2.units.find((o) => o.id === Number(pick.dataset.tileUnit));
+        this.hideTileInfo();
+        if (u) {
+          g2.selectedUnitId = u.id;
+          sfxUnitSelect();
+          this.updateHUD();
+          this.focusPlayShell();
+        }
+        return;
       }
       const open = t.closest('[data-tile-city]') as HTMLElement | null;
       if (open) {
@@ -937,6 +1068,22 @@ export class App {
       sfxUiClick();
       this.showPedia();
     });
+    this.root.querySelector('[data-testid="btn-space"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showSpaceship();
+    });
+    this.root.querySelector('[data-testid="btn-saves"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showSaves();
+    });
+    const hudSpace = this.root.querySelector('[data-testid="hud-space"]') as HTMLElement | null;
+    hudSpace?.addEventListener('click', () => {
+      sfxUiClick();
+      this.showSpaceship();
+    });
+    hudSpace?.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') this.showSpaceship();
+    });
     this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => {
       sfxUiConfirm();
       g.save();
@@ -947,18 +1094,8 @@ export class App {
     });
     this.root.querySelector('[data-testid="btn-load"]')?.addEventListener('click', () => {
       sfxUiClick();
-      const loaded = GameClass.tryLoad();
-      if (!loaded) {
-        this.showToast('No save found');
-        return;
-      }
-      sfxUiConfirm();
-      cancelAnimationFrame(this.raf);
-      this.attachGame(loaded);
-      // Belt-and-suspenders: attachGame→mountPlayUI already updateHUD's, but ensure
-      // ticker matches tryLoad's "Game loaded." even if a prior frame raced.
-      this.updateHUD();
-      this.showToast('Game loaded');
+      // attachGame→mountPlayUI updates the HUD; loadFromSlot re-syncs the ticker to "Game loaded."
+      this.loadFromSlot();
     });
 
     this.root.querySelector('[data-testid="btn-mute-sfx"]')?.addEventListener('click', () => {
@@ -1362,17 +1499,294 @@ export class App {
     this.requestRender();
   }
 
+  /** Tile under the pointer (iso math first; see MapRenderer.pickTile). */
+  pressTile(e: { clientX: number; clientY: number }): { x: number; y: number; unitId?: number } | null {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return null;
+    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
+    const t = r.pickTile(sx, sy, g);
+    if (t.x < 0 || t.y < 0 || t.x >= g.map.width || t.y >= g.map.height) return null;
+    return t;
+  }
+
   onMapTap(e: PointerEvent): void {
-    if (this.handleGotoTap(e)) return;
+    const g = this.game;
+    if (!g || this.screen !== 'playing') return;
+    const t = this.pressTile(e);
+    if (!t) return;
+    if (this.targetMode) {
+      this.handleTargetTap(t.x, t.y);
+      return;
+    }
+    const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    // Pending two-tap attack on another tile: a tap elsewhere cancels it.
+    if (this.pendingAttack && (this.pendingAttack.x !== t.x || this.pendingAttack.y !== t.y)) this.clearAttackPreview();
+    if (this.handleForeignTap(t.x, t.y, touch)) return;
+    if (this.handleGotoTap(e, t)) return;
     this.clearGotoPreview();
-    this.onMapClick(e);
+    this.clearAttackPreview();
+    this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
+  }
+
+  /** Own city / own units / empty tile press (after foreign + goto handling). */
+  pressOwnTile(x: number, y: number, clientX: number, clientY: number): void {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const tile = g.map.tiles[y]?.[x];
+    if (!tile?.explored[pid] && !g.selectedUnit()) return;
+    const sel = g.selectedUnit();
+    const mine = sel && sel.civId === pid ? sel : null;
+    const city = g.cityAt(x, y);
+    if (city && city.civId === pid) {
+      // Adjacent selected unit with moves steps into its own city; otherwise the city opens.
+      if (mine && mine.movesLeft > 0 && Math.max(Math.abs(mine.x - x), Math.abs(mine.y - y)) === 1) {
+        g.tryMoveOrAttack(mine, x, y);
+        this.updateHUD();
+        this.maybeAutoAdvance();
+        return;
+      }
+      this.openCityById(city.id);
+      return;
+    }
+    const own = g.unitsAt(x, y).filter((u) => u.civId === pid);
+    if (own.length >= 2) {
+      this.showStackPicker(x, y, clientX, clientY);
+      return;
+    }
+    if (own.length === 1) {
+      g.selectTile(x, y, { unitId: own[0]!.id });
+      this.updateHUD();
+      return;
+    }
+    g.selectTile(x, y);
+    if (g.screen === 'city') this.showCity();
+    this.updateHUD();
+    this.maybeAutoAdvance();
+  }
+
+  /**
+   * Selected unit + tap on an enemy unit or a foreign city: attack / capture /
+   * envoy entry / caravan route. Touch previews odds first (second tap acts);
+   * mouse acts at once when already at war, else asks to confirm the war.
+   */
+  handleForeignTap(x: number, y: number, touch: boolean): boolean {
+    const g = this.game;
+    if (!g || this.gotoMode) return false;
+    const u = g.selectedUnit();
+    const pid = g.config.playerCivId;
+    if (!u || u.civId !== pid) return false;
+    const city = g.cityAt(x, y);
+    const foes = g.unitsAt(x, y).filter((o) => o.civId !== pid && g.map.tiles[y]?.[x]?.visible[pid]);
+    const foreignCity = city && city.civId !== pid ? city : null;
+    if (!foes.length && !foreignCity) {
+      // Caravans may also open routes to our own other cities.
+      const ut0 = g.getUnitType(u.typeId);
+      if (!(ut0.caravan && city && Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1 && city.id !== u.homeCityId)) return false;
+    }
+    const ut = g.getUnitType(u.typeId);
+    const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
+    const reach = ut.domain === 'air' ? Math.min(ut.moves, u.fuel) : 1;
+    if (dist > reach) return false; // far: Goto (touch) / path move (mouse)
+    if (u.movesLeft <= 0) {
+      this.showToast(`${ut.name} has no moves left this turn.`);
+      return true;
+    }
+    // Caravan: establish a route with the city (Civ II: enter the marketplace).
+    if (ut.caravan && city) {
+      g.finishTradeRoute(u, city);
+      this.showToast(g.statusMessage);
+      this.updateHUD();
+      this.maybeAutoAdvance();
+      return true;
+    }
+    // Envoy / agent: step into the foreign city and open the espionage menu.
+    if (ut.spy && foreignCity) {
+      g.tryMoveOrAttack(u, x, y);
+      this.spyMenuOpen = true;
+      this.updateHUD();
+      this.showToast(`${ut.name} entered ${foreignCity.name} — choose an operation.`);
+      return true;
+    }
+    const pv = this.attackPreviewAt(x, y);
+    if (!pv) return false;
+    if (pv.kind === 'blocked') {
+      this.clearAttackPreview();
+      this.showToast(pv.reason);
+      return true;
+    }
+    const pend = this.pendingAttack;
+    if (pend && pend.unitId === pv.unitId && pend.x === x && pend.y === y) {
+      this.confirmAttack();
+      return true;
+    }
+    if (!touch && pv.atWar) {
+      this.pendingAttack = { unitId: pv.unitId, x, y };
+      this.confirmAttack();
+      return true;
+    }
+    this.showAttackPreview(x, y, pv, true);
+    return true;
+  }
+
+  /** Hostile target the selected unit could strike at (x, y) this turn, with odds. */
+  attackPreviewAt(x: number, y: number): null | {
+    unitId: number;
+    kind: 'fight' | 'capture' | 'bombard' | 'blocked';
+    pct: number;
+    label: string;
+    reason: string;
+    atWar: boolean;
+  } {
+    const g = this.game;
+    if (!g) return null;
+    const u = g.selectedUnit();
+    if (!u || u.civId !== g.config.playerCivId || u.movesLeft <= 0) return null;
+    const tile = g.map.tiles[y]?.[x];
+    if (!tile || !tile.explored[g.config.playerCivId]) return null;
+    const ut = g.getUnitType(u.typeId);
+    const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
+    const reach = ut.domain === 'air' ? Math.min(ut.moves, u.fuel) : 1;
+    if (dist < 1 || dist > reach) return null;
+    const odds = g.attackOdds(u, x, y);
+    if (!odds) return null;
+    const targetCiv = odds.defender?.civId ?? g.cityAt(x, y)?.civId ?? null;
+    const other = targetCiv != null ? g.civs[targetCiv] : undefined;
+    const atWar =
+      !other || !!other.isBarbarian || targetCiv === BARBARIAN_CIV_ID || g.playerCiv.atWar.includes(other.id);
+    const defName = odds.defender ? g.getUnitType(odds.defender.typeId).name : '';
+    let label =
+      odds.kind === 'fight'
+        ? `vs ${defName}${odds.defender && odds.defender.veteran ? '*' : ''}`
+        : odds.kind === 'capture'
+          ? odds.reason
+          : odds.kind === 'bombard'
+            ? `Bombard ${defName}`
+            : odds.reason;
+    if (!atWar && odds.kind !== 'blocked') label += ` — declares war on the ${CIVS[targetCiv!]?.name ?? 'rival'}!`;
+    return { unitId: u.id, kind: odds.kind, pct: Math.round(odds.chance * 100), label, reason: odds.reason, atWar };
+  }
+
+  /** Touch: first tap on a hostile tile shows odds; a second tap on it attacks. */
+  handleAttackTap(e: PointerEvent): boolean {
+    const t = this.pressTile(e);
+    return !!t && this.handleForeignTap(t.x, t.y, true);
+  }
+
+  /** Draw the odds badge (and, for touch, an Attack / Cancel chip). */
+  showAttackPreview(
+    x: number,
+    y: number,
+    pv: NonNullable<ReturnType<App['attackPreviewAt']>>,
+    arm: boolean
+  ): void {
+    const r = this.renderer;
+    if (!r) return;
+    r.oddsPreview = { x, y, pct: pv.pct, label: pv.label.length > 34 ? `${pv.label.slice(0, 32)}…` : pv.label };
+    this.requestRender();
+    if (!arm) return;
+    this.pendingAttack = { unitId: pv.unitId, x, y };
+    const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
+    if (hint) {
+      const verb = !pv.atWar ? 'Declare war' : pv.kind === 'capture' ? 'Capture' : pv.kind === 'bombard' ? 'Bomb' : 'Attack';
+      const odds = pv.kind === 'fight' ? `<strong data-testid="attack-odds">${pv.pct}%</strong> to win ${escAttr(pv.label)}` : escAttr(pv.label);
+      hint.innerHTML = `
+        <span class="goto-hint-text">${odds}</span>
+        <button type="button" data-testid="btn-attack-confirm" class="goto-go attack-go">${verb}</button>
+        <button type="button" data-testid="btn-attack-cancel" class="goto-cancel" aria-label="Cancel attack">${glyph('close')}</button>`;
+      hint.classList.remove('hidden');
+      hint.querySelector('[data-testid="btn-attack-confirm"]')!.addEventListener('click', (ev) => {
+        this.confirmAttack();
+        this.afterOrdersUi(ev);
+      });
+      hint.querySelector('[data-testid="btn-attack-cancel"]')!.addEventListener('click', (ev) => {
+        this.clearAttackPreview();
+        this.afterOrdersUi(ev);
+      });
+    }
+  }
+
+  confirmAttack(): void {
+    const g = this.game;
+    const pend = this.pendingAttack;
+    this.clearAttackPreview();
+    if (!g || !pend) return;
+    const u = g.units.find((o) => o.id === pend.unitId);
+    if (!u) return;
+    g.tryMoveOrAttack(u, pend.x, pend.y);
+    this.updateHUD();
+    this.maybeAutoAdvance();
+  }
+
+  clearAttackPreview(): void {
+    const had = !!this.pendingAttack;
+    this.pendingAttack = null;
+    if (this.renderer?.oddsPreview) {
+      this.renderer.oddsPreview = null;
+      this.requestRender();
+    }
+    if (had) this.root.querySelector('[data-testid="goto-hint"]')?.classList.add('hidden');
+  }
+
+  /**
+   * Civ II flow: once the selected unit has no moves left, move on to the next
+   * unit that needs orders (after a short beat so the result is visible).
+   */
+  maybeAutoAdvance(): void {
+    const g = this.game;
+    if (!g) return;
+    const u = g.selectedUnit();
+    if (!u || u.civId !== g.config.playerCivId || u.movesLeft > 0) return;
+    const id = u.id;
+    if (this.autoAdvanceTimer !== null) window.clearTimeout(this.autoAdvanceTimer);
+    this.autoAdvanceTimer = window.setTimeout(() => {
+      this.autoAdvanceTimer = null;
+      const g2 = this.game;
+      if (!g2 || this.screen !== 'playing' || this.targetMode || this.pendingAttack || this.gotoPreview) return;
+      if (g2.selectedUnitId !== id) return;
+      const cur = g2.selectedUnit();
+      if (cur && cur.movesLeft > 0) return;
+      if (this.selectNextMovableUnit()) this.updateHUD();
+    }, 450);
+  }
+
+  autoAdvanceTimer: number | null = null;
+
+  /** Goto that ends next to a foreign city / enemy: act when the unit arrives. */
+  gotoIntents = new Map<number, { x: number; y: number }>();
+
+  /** Units whose Goto reached the tile beside their target: prompt the action. */
+  checkGotoIntents(): void {
+    const g = this.game;
+    if (!g || this.screen !== 'playing') return;
+    for (const [id, t] of [...this.gotoIntents]) {
+      const u = g.units.find((o) => o.id === id);
+      if (!u) {
+        this.gotoIntents.delete(id);
+        continue;
+      }
+      if (g.hasActiveGoto(u)) continue;
+      const dist = Math.max(Math.abs(u.x - t.x), Math.abs(u.y - t.y));
+      if (dist > 1) {
+        this.gotoIntents.delete(id);
+        continue;
+      }
+      if (u.movesLeft <= 0) continue; // act next turn
+      this.gotoIntents.delete(id);
+      g.selectedUnitId = u.id;
+      g.cameraX = u.x;
+      g.cameraY = u.y;
+      this.updateHUD();
+      this.handleForeignTap(t.x, t.y, true);
+      return;
+    }
   }
 
   /**
    * Touch goto (and explicit Goto mode): first tap on a distant tile previews the
    * route, a second tap on the same tile confirms. Returns true when consumed.
    */
-  handleGotoTap(e: PointerEvent): boolean {
+  handleGotoTap(e: PointerEvent, t?: { x: number; y: number } | null): boolean {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r || this.screen !== 'playing') return false;
@@ -1383,9 +1797,8 @@ export class App {
       this.gotoMode = false;
       return false;
     }
-    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const hit = r.hitTest(sx, sy, g);
-    if (hit.x < 0 || hit.y < 0 || hit.x >= g.map.width || hit.y >= g.map.height) return false;
+    const hit = t ?? this.pressTile(e);
+    if (!hit) return false;
     const pv = this.gotoPreview;
     if (pv && pv.unitId === u.id && pv.x === hit.x && pv.y === hit.y) {
       this.confirmGotoPreview();
@@ -1396,10 +1809,9 @@ export class App {
     const cityHere = g.cityAt(hit.x, hit.y);
     if (!this.gotoMode) {
       // Selecting own stuff and adjacent moves/attacks keep the classic single-tap flow.
-      if (hit.kind !== 'tile' && (ownUnitHere || (cityHere && cityHere.civId === pid))) return false;
       if (ownUnitHere || (cityHere && cityHere.civId === pid)) return false;
       if (Math.max(Math.abs(hit.x - u.x), Math.abs(hit.y - u.y)) <= 1) return false;
-      if (u.movesLeft <= 0 && !this.gotoMode) return false;
+      if (u.movesLeft <= 0) return false;
     }
     return this.previewGotoTo(hit.x, hit.y);
   }
@@ -1415,20 +1827,44 @@ export class App {
       this.clearGotoPreview();
       return true;
     }
-    const pid = g.config.playerCivId;
     const tile = g.map.tiles[y]?.[x];
-    if (!tile?.explored[pid]) {
-      this.showToast('Unexplored — pick a known tile.');
-      return true;
-    }
+    if (!tile) return false;
+    // Foreign city / enemy unit: route to the best tile beside it, then act on arrival.
     const enemy = g.unitsAt(x, y).some((o) => o.civId !== u.civId);
     const enemyCity = g.cityAt(x, y);
+    let intent: { x: number; y: number } | null = null;
+    let gx = x;
+    let gy = y;
     if (enemy || (enemyCity && enemyCity.civId !== u.civId)) {
-      this.clearGotoPreview();
-      this.showToast('Move next to the enemy, then tap it to attack.');
-      return true;
+      if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) <= 1) {
+        this.clearGotoPreview();
+        this.gotoMode = false;
+        return this.handleForeignTap(x, y, true);
+      }
+      let best: { x: number; y: number; len: number } | null = null;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+        const ax = x + dx;
+        const ay = y + dy;
+        if (ax === u.x && ay === u.y) {
+          best = { x: ax, y: ay, len: 0 };
+          break;
+        }
+        if (!g.map.tiles[ay]?.[ax] || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
+        const c = g.cityAt(ax, ay);
+        if (c && c.civId !== u.civId) continue;
+        const p = g.findUnitPath(u, ax, ay);
+        if (p.length && (!best || p.length < best.len)) best = { x: ax, y: ay, len: p.length };
+      }
+      if (!best) {
+        this.clearGotoPreview();
+        this.showToast('No route to that target.');
+        return true;
+      }
+      intent = { x, y };
+      gx = best.x;
+      gy = best.y;
     }
-    const path = g.findUnitPath(u, x, y);
+    const path = g.findUnitPath(u, gx, gy);
     if (!path.length) {
       this.clearGotoPreview();
       this.showToast('No route to that tile.');
@@ -1447,13 +1883,14 @@ export class App {
       }
       left -= cost;
     }
-    this.gotoPreview = { unitId: u.id, x, y };
+    this.gotoPreview = { unitId: u.id, x, y, gx, gy, intent };
     r.previewPath = path;
     r.previewTurns = turns;
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
+      const tgt = intent ? ` · then ${enemyCity && enemyCity.civId !== u.civId ? (ut.spy ? 'enter' : 'attack') : 'attack'} ${escAttr(enemyCity && enemyCity.civId !== u.civId ? enemyCity.name : 'the enemy')}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
       hint.innerHTML = `
-        <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`} · tap again to go</span>
+        <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
         <button type="button" data-testid="btn-goto-confirm" class="goto-go">Go</button>
         <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel route">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
@@ -1480,8 +1917,15 @@ export class App {
     this.clearGotoPreview();
     this.gotoMode = false;
     if (!u) return;
-    g.setGoto(u, pv.x, pv.y);
+    if (pv.gx === u.x && pv.gy === u.y) {
+      if (pv.intent) this.handleForeignTap(pv.intent.x, pv.intent.y, true);
+      return;
+    }
+    g.setGoto(u, pv.gx, pv.gy);
+    if (pv.intent) this.gotoIntents.set(u.id, pv.intent);
     this.updateHUD();
+    if (pv.intent) this.checkGotoIntents();
+    else this.maybeAutoAdvance();
   }
 
   clearGotoPreview(): void {
@@ -1516,8 +1960,13 @@ export class App {
     this.renderActionBar();
   }
 
-  /** Long-press popup: terrain, yields, improvements, units, city. */
-  showTileInfo(x: number, y: number, clientX: number, clientY: number): void {
+  /** Stack picker: list the player's units on a tile and pick one (same popup as tile info). */
+  showStackPicker(x: number, y: number, clientX: number, clientY: number): void {
+    this.showTileInfo(x, y, clientX, clientY, true);
+  }
+
+  /** Long-press popup: terrain, yields, improvements, units (pickable), city. */
+  showTileInfo(x: number, y: number, clientX: number, clientY: number, stackFirst = false): void {
     const g = this.game;
     const r = this.renderer;
     const box = this.root.querySelector('[data-testid="tile-info"]') as HTMLElement | null;
@@ -1540,11 +1989,19 @@ export class App {
         .unitsAt(x, y)
         .filter((u) => u.embarkedOn === null && (u.civId === pid || tile.visible[pid]));
       const hut = (tile as { hut?: boolean }).hut;
-      const unitLines = units
-        .slice(0, 6)
+      const ownFirst = [...units].sort((a, b) => (a.civId === pid ? 0 : 1) - (b.civId === pid ? 0 : 1) || a.id - b.id);
+      const unitLines = ownFirst
+        .slice(0, 12)
         .map((u) => {
           const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
           const owner = CIVS[u.civId];
+          if (u.civId === pid) {
+            const st = u.fortified ? 'Fortified' : u.orders === 'sentry' ? 'Sentry' : u.orders === 'goto' ? 'Goto' : u.movesLeft > 0 ? `MV ${fmtMoves(u.movesLeft)}` : 'Done';
+            return `<li><button type="button" class="stack-pick${u.id === g.selectedUnitId ? ' current' : ''}" data-tile-unit="${u.id}" data-testid="stack-pick-unit">
+              <span class="stack-sprite" style="${this.unitSpriteStyle(u.typeId, 28)}"></span>
+              <span class="stack-name">${ut?.name ?? u.typeId}${u.veteran ? ' <span class="vet-star">★</span>' : ''}</span>
+              <span class="stack-meta">${u.hp}/${u.maxHp} HP · ${st}</span></button></li>`;
+          }
           return `<li><span class="civ-swatch" style="background:${owner?.color ?? '#888'}"></span> ${ut?.name ?? u.typeId} <span class="muted">${owner?.adjective ?? ''} · ${u.hp}/${u.maxHp} HP</span></li>`;
         })
         .join('');
@@ -1555,7 +2012,10 @@ export class App {
       const hostile =
         units.some((u) => u.civId !== pid) || (!!city && city.civId !== pid);
       const canGoto = !!sel && sel.civId === pid && !(x === sel.x && y === sel.y) && !hostile;
-      body = `
+      const stackHtml = unitLines ? `<ul class="tile-info-units${stackFirst ? ' stack-first' : ''}" data-testid="stack-picker">${unitLines}</ul>` : '';
+      if (stackFirst) {
+        body = `<div class="tile-info-title">Choose a unit <span class="muted">(${x}, ${y})</span></div>${stackHtml}${cityLine}`;
+      } else body = `
         <div class="tile-info-title">${capitalizeTerrain(tile.terrain)}${tile.river ? ' · River' : ''}${activeSpecial(tile) ? ` · ${activeSpecial(tile)!.name}` : ''} <span class="muted">(${x}, ${y})</span></div>
         <div class="tile-info-yields">
           <span><img class="pix-icon" src="./assets/city-ui/food.png" alt="Food" width="14" height="14" /> ${yl.food}</span>
@@ -1566,7 +2026,7 @@ export class App {
         ${hut ? `<div class="tile-info-adds">Tribal village — enter with a unit to explore it.</div>` : ''}
         ${!tile.visible[pid] ? `<div class="tile-info-adds muted">Fogged — last seen terrain.</div>` : ''}
         ${cityLine}
-        ${unitLines ? `<ul class="tile-info-units">${unitLines}</ul>` : ''}
+        ${stackHtml}
         ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
     }
     box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
@@ -1610,28 +2070,11 @@ export class App {
 
   onMapClick(e: MouseEvent): void {
     const g = this.game;
-    const r = this.renderer;
-    if (!g || !r || this.screen !== 'playing') return;
-    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const hit = r.hitTest(sx, sy, g);
-    if (hit.x < 0 || hit.y < 0 || hit.x >= g.map.width || hit.y >= g.map.height) return;
-
-    if (hit.kind === 'city-label' || hit.kind === 'city-sprite') {
-      // Never combat from name tag / city sprite
-      g.selectTile(hit.x, hit.y, { preferCity: true });
-      if (g.screen === 'city') this.showCity();
-      this.updateHUD();
-      return;
-    }
-    if (hit.kind === 'unit') {
-      g.selectTile(hit.x, hit.y, { unitId: hit.unitId });
-      if (g.screen === 'city') this.showCity();
-      this.updateHUD();
-      return;
-    }
-    g.selectTile(hit.x, hit.y);
-    if (g.screen === 'city') this.showCity();
-    this.updateHUD();
+    if (!g || !this.renderer || this.screen !== 'playing') return;
+    const t = this.pressTile(e);
+    if (!t) return;
+    if (this.handleForeignTap(t.x, t.y, false)) return;
+    this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
   }
 
   /** Double-click a player city tile always opens the city screen (even with garrison). */
@@ -1664,9 +2107,23 @@ export class App {
       canvas.style.cursor = 'default';
       return;
     }
-    if (this.gotoMode) {
+    if (this.gotoMode || this.targetMode) {
       canvas.style.cursor = 'crosshair';
       return;
+    }
+    // Combat odds on hover (desktop): badge over the hostile tile; click attacks.
+    if (!this.pendingAttack) {
+      const pv = this.attackPreviewAt(tile.x, tile.y);
+      const cur = r.oddsPreview;
+      if (pv && pv.kind !== 'blocked') {
+        if (!cur || cur.x !== tile.x || cur.y !== tile.y || cur.pct !== pv.pct) this.showAttackPreview(tile.x, tile.y, pv, false);
+        canvas.style.cursor = 'crosshair';
+        return;
+      }
+      if (cur) {
+        r.oddsPreview = null;
+        this.requestRender();
+      }
     }
     const hit = r.hitTest(sx, sy, g);
     canvas.style.cursor =
@@ -1719,6 +2176,7 @@ export class App {
   openDrawer(): void {
     this.drawerOpen = true;
     this.root.querySelector('#game')?.classList.add('drawer-open');
+    this.hideTurnReport();
     this.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'true');
     this.hideTileInfo();
   }
@@ -1794,6 +2252,14 @@ export class App {
           this.renderActionBar();
           return;
         }
+        if (this.targetMode) {
+          this.cancelTargetMode();
+          return;
+        }
+        if (this.pendingAttack || this.renderer?.oddsPreview) {
+          this.clearAttackPreview();
+          return;
+        }
         const info = this.root.querySelector('[data-testid="tile-info"]');
         if (info && !info.classList.contains('hidden')) {
           this.hideTileInfo();
@@ -1825,34 +2291,63 @@ export class App {
     }
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const keyActions: Record<string, string> = {
-      b: 'found',
-      f: 'fortify',
-      i: 'irrigate',
-      m: 'mine',
-      r: 'road',
-      l: 'rail',
-      o: 'fortress',
-      g: 'goto',
-    };
-    if (k === 'u') {
-      const u = g.selectedUnit();
-      if (u && (u.fortified || u.orders === 'sleep' || u.orders === 'sentry' || g.hasActiveGoto(u))) {
-        this.runUnitAction('wake');
-      }
-      return;
-    }
     if (k === 'c') {
       this.centerOnSelection();
       return;
     }
-    const act = keyActions[k];
-    if (act && !(k === 'm' && e.shiftKey)) {
-      if (g.selectedUnit()) this.runUnitAction(act);
+    const sel = g.selectedUnit();
+    const act = sel && sel.civId === g.config.playerCivId ? this.hotkeyAction(k, e.shiftKey, sel) : null;
+    if (act) {
+      e.preventDefault();
+      this.runUnitAction(act);
       return;
     }
     if (k === '=' || k === '+') this.zoomBy(0.1);
     if (k === '-' || k === '_') this.zoomBy(-0.1);
+  }
+
+  /**
+   * Unit hotkeys (context-aware). U wakes a sleeping/fortified unit and otherwise
+   * upgrades; Shift+U always upgrades. O is Transform for Engineers, Fortress for Settlers.
+   */
+  hotkeyAction(k: string, shift: boolean, u: import('../game/types').Unit): string | null {
+    const g = this.game!;
+    const ut = g.getUnitType(u.typeId);
+    const asleep = u.fortified || u.orders === 'sleep' || u.orders === 'sentry' || g.hasActiveGoto(u);
+    switch (k) {
+      case 'u':
+        if (shift) return g.upgradeInfo(u).to ? 'upgrade' : null;
+        if (asleep) return 'wake';
+        return g.upgradeInfo(u).to ? 'upgrade' : null;
+      case 'b':
+        return ut.domain === 'air' ? 'rebase' : 'found';
+      case 'f':
+        return 'fortify';
+      case 'i':
+        return 'irrigate';
+      case 'm':
+        return shift ? null : 'mine';
+      case 'r':
+        return 'road';
+      case 'l':
+        return 'rail';
+      case 'o':
+        return ut.engineer ? (shift ? 'fortress' : 'transform') : 'fortress';
+      case 'g':
+        return 'goto';
+      case 'p':
+        return 'pillage';
+      case 'h':
+        return 'rehome';
+      case 'j':
+        return ut.popCost ? 'join' : null;
+      case 'x':
+        return ut.paradropRange ? 'paradrop' : ut.settler || ut.domain === 'air' ? null : 'explore';
+      case 'k':
+        return ut.settler ? 'auto' : null;
+      default:
+        return null;
+    }
   }
 
   afterTurn(): void {
@@ -1863,15 +2358,99 @@ export class App {
       return;
     }
     this.updateHUD();
+    // A lost city is a blocking alert (never a toast that fades on its own).
+    const losses = (Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []).filter(
+      (m) => m && !this.shownLossAlerts.has(m)
+    );
+    if (losses.length) {
+      for (const m of losses) this.shownLossAlerts.add(m);
+      this.showCityLossAlert(losses, () => this.afterTurn());
+      return;
+    }
     // AI leaders who asked for an audience this turn speak first.
     if (this.showDiploEvents(() => this.afterTurn())) return;
     const discovered = g.playerJustDiscovered;
     g.playerJustDiscovered = null;
-    if (discovered || this.needsSciencePicker()) {
-      this.maybeShowSciencePicker(discovered);
-      return;
+    if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
+    if (this.maybeShowProductionPicker()) return;
+    this.checkGotoIntents();
+  }
+
+  /** Loss alerts already shown (the engine keeps them until the next End Turn). */
+  shownLossAlerts = new Set<string>();
+
+  /** Blocking "city lost" modal with a jump to the city. */
+  showCityLossAlert(messages: string[], onDone: () => void): void {
+    const g = this.game!;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    const city = g.cities.find((c) => messages.some((m) => m.startsWith(c.name)));
+    overlay.innerHTML = `
+      <div class="modal loss-modal" data-testid="city-loss-alert" role="alertdialog" aria-modal="true">
+        ${this.modalTitlebar('City lost', '', 'btn-loss-x')}
+        <div class="modal-body">
+          ${messages.map((m) => `<p class="loss-line">${escAttr(m)}</p>`).join('')}
+          <p class="muted">Units supported by a lost city are disbanded, and its wonders pass to the new owner.</p>
+          <div class="btn-row">
+            ${city ? `<button type="button" data-testid="btn-loss-show">Show on map</button>` : ''}
+            <button type="button" class="primary" data-testid="btn-loss-ok">Understood</button>
+          </div>
+        </div>
+      </div>`;
+    this.screen = 'playing';
+    const done = (show: boolean) => {
+      this.hideOverlay();
+      if (show && city) {
+        g.cameraX = city.x;
+        g.cameraY = city.y;
+        this.requestRender();
+      }
+      onDone();
+    };
+    overlay.querySelector('[data-testid="btn-loss-ok"]')!.addEventListener('click', () => done(false));
+    overlay.querySelector('[data-testid="btn-loss-x"]')!.addEventListener('click', () => done(false));
+    overlay.querySelector('[data-testid="btn-loss-show"]')?.addEventListener('click', () => done(true));
+  }
+
+  /** Empire income per turn: city gold minus building upkeep (engine formulas). */
+  netGold(): { income: number; upkeep: number; net: number } {
+    const g = this.game;
+    if (!g) return { income: 0, upkeep: 0, net: 0 };
+    const civ = g.playerCiv;
+    let income = 0;
+    for (const c of g.cities) {
+      if (c.civId !== civ.id || isInDisorder(c)) continue;
+      income += Math.max(0, calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities).gold);
     }
-    this.maybeShowProductionPicker();
+    const upkeep = civBuildingMaintenance(g.cities, civ.id);
+    return { income, upkeep, net: income - upkeep };
+  }
+
+  /** Warnings the player should see before the next turn goes wrong. */
+  foresightWarnings(): { text: string; x?: number; y?: number; cityId?: number }[] {
+    const g = this.game;
+    if (!g) return [];
+    const out: { text: string; x?: number; y?: number; cityId?: number }[] = [];
+    const civ = g.playerCiv;
+    const { net } = this.netGold();
+    if (net < 0) {
+      const turns = Math.floor(civ.gold / -net);
+      if (turns <= 5) out.push({ text: turns <= 0 ? `Treasury is empty (${net} gold/turn): buildings will be sold next turn!` : `Treasury will be empty in ${turns} turn${turns === 1 ? '' : 's'} (${net} gold/turn); buildings will then be sold.` });
+    }
+    for (const c of g.cities) {
+      if (c.civId !== civ.id) continue;
+      const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
+      if (y.shields < 0) out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): a unit will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
+      if (c.food + y.food + (c.celebrating ? 1 : 0) < 0) {
+        const hasSettler = g.supportedUnits(c).some((u) => g.getUnitType(u.typeId).settler);
+        out.push({ text: `${c.name} is starving: ${hasSettler ? 'a Settler will be disbanded' : 'it will shrink'} next turn.`, x: c.x, y: c.y, cityId: c.id });
+      }
+      if (isInDisorder(c)) {
+        const why = g.disorderReason(c);
+        out.push({ text: `${c.name} is in civil disorder${why ? `: ${why}` : ''}.`, x: c.x, y: c.y, cityId: c.id });
+      }
+    }
+    return out;
   }
 
   /**
@@ -1900,7 +2479,9 @@ export class App {
       }
       const now = performance.now();
       const since = now - this.lastRenderAt;
-      const pulse = !!sel && sel.civId === g.config.playerCivId && since > 80;
+      const pulse =
+        (!!sel && sel.civId === g.config.playerCivId && since > 80) ||
+        (this.renderer.floaters.length > 0 && since > 33);
       if (this.renderDirty || panning || pulse || since > 500) {
         this.renderDirty = false;
         this.lastRenderAt = now;
@@ -1959,11 +2540,16 @@ export class App {
     this.clearGotoPreview();
     this.gotoMode = false;
     this.hideTileInfo();
+    this.cancelTargetMode(false);
+    this.clearAttackPreview();
+    const seqBefore = g.combatFeedbackSeq;
     g.endTurn();
+    if (g.combatFeedbackSeq !== seqBefore) this.aiFeedbackSeq = g.combatFeedbackSeq;
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
     const fresh = after.slice(idx + 1);
+    this.runAutosave();
     this.afterTurn();
     if (!g.victory) this.showTurnReport(fresh, turnBefore);
   }
@@ -1976,7 +2562,7 @@ export class App {
     const pid = g.config.playerCivId;
     const myCities = g.cities.filter((c) => c.civId === pid);
     const allCities = g.cities;
-    const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found/i;
+    const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found|disband|sold|treasury|cannot support|cannot feed/i;
     const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
     const seen = new Set<string>();
     for (const e of entries) {
@@ -2006,14 +2592,26 @@ export class App {
         if (!aboutUs) continue;
       }
       seen.add(text);
-      const city = mentionsMine ?? allCities.find((c) => text.includes(c.name));
-      picks.push({ text, kind: e.kind, x: city?.x, y: city?.y, cityId: city?.id });
+      // Prefer the engine's pinned location; fall back to a city named in the text.
+      const at = logTarget(g, e);
+      const city = at ? undefined : mentionsMine ?? allCities.find((c) => text.includes(c.name));
+      picks.push(
+        at
+          ? { text, kind: e.kind, x: at.x, y: at.y, cityId: at.cityId }
+          : { text, kind: e.kind, x: city?.x, y: city?.y, cityId: city?.id }
+      );
     }
     for (const alert of Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []) {
       if (alert && !seen.has(alert)) {
         seen.add(alert);
-        picks.push({ text: alert, kind: 'combat' });
+        picks.unshift({ text: alert, kind: 'combat' });
       }
+    }
+    // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
+    for (const w of this.foresightWarnings().reverse()) {
+      if (seen.has(w.text)) continue;
+      seen.add(w.text);
+      picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
     if (!picks.length) {
       el.classList.add('hidden');
@@ -2037,7 +2635,7 @@ export class App {
           )
           .join('')}
       </ul>
-      ${more > 0 ? `<div class="turn-report-more muted">+${more} more in the Advisors log</div>` : ''}`;
+      ${more > 0 ? `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">+${more} more — open the log</button>` : `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">Open the full log</button>`}`;
     this.turnReportItems = shown;
     el.classList.remove('hidden');
     if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
@@ -2062,6 +2660,11 @@ export class App {
       this.focusPlayShell();
       return;
     }
+    if (t.closest('[data-testid="btn-turn-report-log"]')) {
+      this.hideTurnReport();
+      this.showAdvisors('log');
+      return;
+    }
     const item = t.closest('[data-report-idx]') as HTMLElement | null;
     if (!item) return;
     const p = this.turnReportItems[Number(item.dataset.reportIdx)];
@@ -2069,17 +2672,8 @@ export class App {
     if (!p || !g || p.x === undefined || p.y === undefined) return;
     const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
     if (overlayOpen) return;
-    g.cameraX = p.x;
-    g.cameraY = p.y;
-    this.requestRender();
-    const city = p.cityId !== undefined ? g.cities.find((c) => c.id === p.cityId) : undefined;
-    if (city && city.civId === g.config.playerCivId) {
-      this.hideTurnReport();
-      this.openCityById(city.id);
-      return;
-    }
     this.hideTurnReport();
-    this.focusPlayShell();
+    this.jumpTo(p.x, p.y, p.cityId);
   }
 
   /**
@@ -2093,13 +2687,25 @@ export class App {
     const mine = !!u && u.civId === g.config.playerCivId;
     const done = () => {
       this.updateHUD();
+      this.maybeAutoAdvance();
       if (ev) this.afterOrdersUi(ev);
       else if (this.screen === 'playing') this.focusPlayShell();
     };
+    if (action === 'sheet-build' || action === 'sheet-more') {
+      const want = action === 'sheet-build' ? 'build' : 'more';
+      this.actionSheet = this.actionSheet === want ? null : want;
+      this.renderActionBar();
+      if (ev) this.afterOrdersUi(ev);
+      return;
+    }
+    // Any real order closes the phone sub-sheet.
+    this.actionSheet = null;
     if (action !== 'goto' && action !== 'improve-toggle' && action !== 'spy-menu') {
       this.gotoMode = false;
       this.clearGotoPreview();
     }
+    if (action !== 'paradrop' && action !== 'rebase' && this.targetMode) this.cancelTargetMode(false);
+    if (action !== 'upgrade') this.upgradeArmedId = null;
     switch (action) {
       case 'next':
         this.selectNextMovableUnit();
@@ -2214,6 +2820,75 @@ export class App {
       case 'trade':
         g.beginTradeRoute(u);
         break;
+      case 'transform':
+        g.improveTile(u, 'transform');
+        break;
+      case 'explore': {
+        const fn = (g as unknown as { setExplore?: (x: typeof u) => unknown }).setExplore;
+        if (typeof fn === 'function') {
+          fn.call(g, u);
+          this.selectNextMovableUnit();
+        } else this.showToast('Explore is not available yet.');
+        break;
+      }
+      case 'auto': {
+        const fn = (g as unknown as { setAutoWork?: (x: typeof u) => unknown }).setAutoWork;
+        if (typeof fn === 'function') {
+          fn.call(g, u);
+          this.selectNextMovableUnit();
+        } else this.showToast('Automation is not available yet.');
+        break;
+      }
+      case 'pillage':
+        if (g.pillage(u)) sfxUiConfirm();
+        else this.showToast(g.pillageInfo(u).reason || 'Cannot pillage here.');
+        break;
+      case 'rehome':
+        if (g.rehomeUnit(u)) this.showToast(g.statusMessage);
+        break;
+      case 'join': {
+        const city = g.cityAt(u.x, u.y);
+        if (g.joinCity(u)) {
+          sfxUiConfirm();
+          this.selectNextMovableUnit();
+          if (city) this.showToast(`${city.name} grows to size ${city.size}.`);
+        } else {
+          this.showToast(g.statusMessage || 'Cannot join this city.');
+        }
+        break;
+      }
+      case 'upgrade': {
+        const info = g.upgradeInfo(u);
+        if (!info.ok) {
+          this.showToast(info.reason || 'No upgrade available.');
+          this.upgradeArmedId = null;
+          break;
+        }
+        if (this.upgradeArmedId !== u.id) {
+          // Two-step confirm: first press shows the cost.
+          this.upgradeArmedId = u.id;
+          this.showToast(`Upgrade to ${info.toName} for ${info.cost} gold? Press again to confirm.`);
+          this.renderActionBar();
+          if (ev) this.afterOrdersUi(ev);
+          return;
+        }
+        this.upgradeArmedId = null;
+        if (g.upgradeUnit(u)) {
+          sfxUiConfirm();
+          this.showToast(`Upgraded to ${info.toName} (−${info.cost} gold).`);
+        }
+        break;
+      }
+      case 'paradrop':
+        if (this.targetMode?.kind === 'paradrop' && this.targetMode.unitId === u.id) this.cancelTargetMode();
+        else this.beginTargetMode('paradrop', u);
+        if (ev) this.afterOrdersUi(ev);
+        return;
+      case 'rebase':
+        if (this.targetMode?.kind === 'rebase' && this.targetMode.unitId === u.id) this.cancelTargetMode();
+        else this.beginTargetMode('rebase', u);
+        if (ev) this.afterOrdersUi(ev);
+        return;
       case 'unload':
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]] as const) {
           if (g.disembark(u, u.x + dx, u.y + dy)) break;
@@ -2224,6 +2899,114 @@ export class App {
     }
     void btn;
     done();
+  }
+
+  /** Own cities / carriers an air unit can reach this turn (fuel + move range). */
+  rebaseTargets(u: import('../game/types').Unit): { x: number; y: number }[] {
+    const g = this.game;
+    if (!g || u.movesLeft <= 0 || u.fuel <= 0) return [];
+    const ut = g.getUnitType(u.typeId);
+    if (ut.domain !== 'air') return [];
+    const range = Math.min(ut.moves, u.fuel);
+    const out: { x: number; y: number }[] = [];
+    const seen = new Set<string>();
+    const add = (x: number, y: number) => {
+      const k = `${x},${y}`;
+      if (seen.has(k) || (x === u.x && y === u.y)) return;
+      if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) > range) return;
+      seen.add(k);
+      out.push({ x, y });
+    };
+    for (const c of g.cities) if (c.civId === u.civId) add(c.x, c.y);
+    for (const o of g.units) {
+      if (o.civId !== u.civId || o.id === u.id) continue;
+      if ((g.getUnitType(o.typeId).carriesAir ?? 0) > 0) add(o.x, o.y);
+    }
+    return out;
+  }
+
+  /** Valid paradrop tiles for a paratrooper (engine paradropInfo over its range). */
+  paradropTargets(u: import('../game/types').Unit): { x: number; y: number }[] {
+    const g = this.game;
+    if (!g) return [];
+    const r = g.getUnitType(u.typeId).paradropRange ?? 0;
+    const out: { x: number; y: number }[] = [];
+    for (let y = u.y - r; y <= u.y + r; y++) {
+      for (let x = u.x - r; x <= u.x + r; x++) {
+        if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) continue;
+        if (x === u.x && y === u.y) continue;
+        if (g.paradropInfo(u, x, y).ok) out.push({ x, y });
+      }
+    }
+    return out;
+  }
+
+  /** Enter paradrop / rebase targeting: highlight valid tiles; the next map tap picks one. */
+  beginTargetMode(kind: 'paradrop' | 'rebase', u: import('../game/types').Unit): void {
+    const targets = kind === 'paradrop' ? this.paradropTargets(u) : this.rebaseTargets(u);
+    if (!targets.length) {
+      this.showToast(kind === 'paradrop' ? (g0(this).paradropInfo(u, u.x, u.y).reason || 'No valid drop zone in range.') : 'No city or carrier in range.');
+      return;
+    }
+    this.gotoMode = false;
+    this.clearGotoPreview();
+    this.targetMode = { kind, unitId: u.id, targets };
+    if (this.renderer) this.renderer.paradropTargets = targets;
+    const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
+    if (hint) {
+      hint.innerHTML = `<span class="goto-hint-text">${kind === 'paradrop' ? `Paradrop: tap a green tile (${targets.length} in range)` : 'Rebase: tap a highlighted city or carrier'}</span>
+        <button type="button" data-testid="btn-target-cancel" class="goto-cancel" aria-label="Cancel">${glyph('close')}</button>`;
+      hint.classList.remove('hidden');
+      hint.querySelector('[data-testid="btn-target-cancel"]')!.addEventListener('click', (ev) => {
+        this.cancelTargetMode();
+        this.afterOrdersUi(ev);
+      });
+    }
+    this.renderActionBar();
+    this.requestRender();
+  }
+
+  cancelTargetMode(rerender = true): void {
+    if (!this.targetMode) return;
+    this.targetMode = null;
+    if (this.renderer) this.renderer.paradropTargets = null;
+    this.root.querySelector('[data-testid="goto-hint"]')?.classList.add('hidden');
+    if (rerender) this.renderActionBar();
+    this.requestRender();
+  }
+
+  /** Map tap while targeting. Returns true when consumed. */
+  handleTargetTap(x: number, y: number): boolean {
+    const g = this.game;
+    const tm = this.targetMode;
+    if (!g || !tm) return false;
+    const u = g.units.find((o) => o.id === tm.unitId);
+    if (!u) {
+      this.cancelTargetMode();
+      return true;
+    }
+    const ok = tm.targets.some((t) => t.x === x && t.y === y);
+    if (!ok) {
+      const why = tm.kind === 'paradrop' ? g.paradropInfo(u, x, y).reason : 'Pick a highlighted city or carrier.';
+      this.showToast(why || 'Not a valid target.');
+      return true;
+    }
+    if (tm.kind === 'paradrop') {
+      g.paradrop(u, x, y);
+    } else {
+      const city = g.cityAt(x, y);
+      if (city && city.civId === u.civId) g.tryAirAction(u, x, y);
+      else if (g.moveUnit(u, x, y)) {
+        u.movesLeft = 0;
+        g.log(`${g.getUnitType(u.typeId).name} landed on the carrier.`, 'info', { x, y });
+      }
+    }
+    sfxUiConfirm();
+    this.cancelTargetMode(false);
+    g.cameraX = x;
+    g.cameraY = y;
+    this.updateHUD();
+    return true;
   }
 
   runSpyAction(action: SpyActionId, btn: HTMLElement, ev: Event): void {
@@ -2265,39 +3048,79 @@ export class App {
       action: string,
       label: string,
       icon: string,
-      opts: { key?: string; testid?: string; title?: string; disabled?: boolean; cls?: string; style?: string } = {}
+      opts: {
+        key?: string;
+        testid?: string;
+        title?: string;
+        disabled?: boolean;
+        /** Why it is disabled: renders aria-disabled so a tap explains instead of doing nothing. */
+        reason?: string;
+        cls?: string;
+        style?: string;
+        sub?: string;
+      } = {}
     ) => {
       const tid = opts.testid ?? `btn-${action}`;
-      const title = escAttr(opts.title ?? label);
+      const soft = !!opts.disabled && !!opts.reason;
+      const title = escAttr(soft ? `${opts.title ?? label} — ${opts.reason}` : opts.title ?? label);
       const key = opts.key ? `<kbd class="act-key">${opts.key}</kbd>` : '';
-      return `<button type="button" class="act-btn${opts.cls ? ` ${opts.cls}` : ''}" data-action="${action}" data-testid="${tid}" title="${title}"${opts.key ? ` aria-keyshortcuts="${opts.key === 'Space' ? 'Space' : opts.key}"` : ''} ${opts.disabled ? 'disabled' : ''}>
-        <span class="act-ico"${opts.style ? ` style="${opts.style}"` : ''}>${icon}</span><span class="act-label">${label}</span>${key}</button>`;
+      const dis = soft
+        ? ` aria-disabled="true" data-reason="${escAttr(opts.reason!)}"`
+        : opts.disabled
+          ? ' disabled'
+          : '';
+      const sub = opts.sub ? `<span class="act-sub">${escAttr(opts.sub)}</span>` : '';
+      return `<button type="button" class="act-btn${opts.cls ? ` ${opts.cls}` : ''}${soft ? ' act-disabled' : ''}" data-action="${action}" data-testid="${tid}" title="${title}"${opts.key ? ` aria-keyshortcuts="${opts.key === 'Space' ? 'Space' : opts.key}"` : ''}${dis}>
+        <span class="act-ico"${opts.style ? ` style="${opts.style}"` : ''}>${icon}</span><span class="act-text"><span class="act-label">${label}</span>${sub}</span>${key}</button>`;
     };
     // improvements.png is 448×32 (seven 64×32 iso tiles) — scale a tile to a 40×20 icon
     const impStyle = (x: number) =>
       `background-image:url(./assets/improvements.png);background-position:${-x * 0.625}px 0;background-size:280px 20px;`;
     let html = '';
     let summaryHtml = '';
+    let sheetHtml = '';
+    const compact = this.isCompact();
     if (u && u.civId === pid) {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
       if (!ut.settler) this.improveMenuOpen = false;
+      if (this.actionSheetUnit !== u.id) {
+        this.actionSheet = null;
+        this.actionSheetUnit = u.id;
+      }
+      const P: string[] = [];
+      const S: string[] = [];
+      const B: string[] = [];
       if (!ut.spy) this.spyMenuOpen = false;
       const cityHere = g.cityAt(u.x, u.y);
-      const idle = u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry';
-      const status = u.fortified
-        ? 'Fortified'
-        : u.orders === 'sentry'
-          ? 'Sentry'
-          : u.orders === 'sleep'
-            ? 'Skipped'
-            : g.hasActiveGoto(u)
-              ? `Goto · ${u.gotoPath!.length} steps`
-              : u.movesLeft > 0
-                ? 'Awaiting orders'
-                : 'No moves left';
+      const ownCityHere = cityHere && cityHere.civId === pid ? cityHere : null;
+      const ord = u.orders as string;
+      const idle =
+        u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry' || ord === 'explore' || ord === 'auto';
+      const status = this.targetMode?.unitId === u.id
+        ? this.targetMode.kind === 'paradrop'
+          ? 'Pick drop zone'
+          : 'Pick airbase'
+        : ord === 'explore'
+          ? 'Exploring'
+          : ord === 'auto'
+            ? 'Auto work'
+            : ord === 'work'
+              ? `Working${(u as { workTurns?: number }).workTurns ? ` · ${(u as { workTurns?: number }).workTurns}t` : ''}`
+        : u.fortified
+          ? 'Fortified'
+          : u.orders === 'sentry'
+            ? 'Sentry'
+            : u.orders === 'sleep'
+              ? 'Skipped'
+              : g.hasActiveGoto(u)
+                ? `Goto · ${u.gotoPath!.length} steps`
+                : u.movesLeft > 0
+                  ? 'Awaiting orders'
+                  : 'No moves left';
+      const vet = u.veteran > 0 ? ` · ${VETERAN_LABELS[u.veteran]}` : '';
       summaryHtml = `<span class="act-sum-unit" style="${this.unitSpriteStyle(u.typeId, 36)}" aria-hidden="true"></span>
         <span class="act-sum-main"><strong data-testid="action-unit-name">${ut.name}</strong>
-        <span class="act-sum-stats">${ut.attack}/${ut.defense}/${ut.moves} · MV ${u.movesLeft.toFixed(u.movesLeft % 1 ? 1 : 0)} · HP ${u.hp}/${u.maxHp}</span></span>
+        <span class="act-sum-stats">${ut.attack}/${ut.defense}/${ut.moves} · MV <span data-testid="action-moves">${fmtMoves(u.movesLeft)}</span> · HP ${u.hp}/${u.maxHp}${vet}</span></span>
         ${status === 'Awaiting orders' ? '' : `<span class="act-sum-status">${status}</span>`}`;
 
       if (ut.settler) {
@@ -2311,60 +3134,163 @@ export class App {
             : tooClose
               ? 'Too close to another city (including diagonals)'
               : 'Cannot found city on this tile';
-        html += btn('found', foundLabel, glyph('found'), {
+        const FB = canFound ? P : S;
+        FB[FB.length] = btn('found', foundLabel, glyph('found'), {
           key: 'B',
           title: foundTitle,
           disabled: !canFound,
           cls: `act-primary-soft${canFound ? '' : ' btn-found-blocked'}`,
         });
       }
-      if (cityHere && cityHere.civId === pid) {
-        html += btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
+      if (ownCityHere) {
+        P[P.length] = btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
       }
       if (idle) {
         const cancelGoto = g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' && u.orders !== 'sentry';
-        html += btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
+        P[P.length] = btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
       } else {
-        html += btn('fortify', 'Fortify', glyph('fortify'), { key: 'F', disabled: ut.domain === 'air' });
-        html += btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
-        html += btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch until woken' });
+        const FT = ut.role === 'military' || ut.role === 'naval' ? P : S;
+        FT[FT.length] = btn('fortify', 'Fortify', glyph('fortify'), {
+          key: 'F',
+          disabled: ut.domain === 'air',
+          reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
+        });
+        P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
+        S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
       }
-      html += btn('goto', this.gotoMode ? 'Cancel' : 'Goto', glyph('goto'), {
+      P[P.length] = btn('goto', this.gotoMode ? 'Cancel' : 'Goto', glyph('goto'), {
         key: 'G',
         cls: this.gotoMode ? 'active' : '',
         title: 'Goto — pick a destination on the map',
       });
+
+      // ——— Unit-specific orders ———
+      // Join City (settlers in an own city)
+      if (ut.popCost && ownCityHere) {
+        const room = u.movesLeft > 0;
+        P[P.length] = btn('join', 'Join City', glyph('join'), {
+          key: 'J',
+          title: `Add ${ut.popCost} population to ${ownCityHere.name}`,
+          disabled: !room,
+          reason: room ? undefined : 'No moves left this turn.',
+          cls: 'act-primary-soft',
+        });
+      }
+      // Pillage (land military)
+      if (ut.domain === 'land' && ut.role === 'military' && ut.attack > 0) {
+        const pi = g.pillageInfo(u);
+        const what = pi.target ? { farmland: 'Farmland', irrigation: 'Irrigation', mine: 'Mine', fortress: 'Fortress', rail: 'Railroad', road: 'Road' }[pi.target] ?? pi.target : '';
+        const PB = pi.ok ? P : S;
+        PB[PB.length] = btn('pillage', 'Pillage', glyph('pillage'), {
+          key: 'P',
+          sub: pi.ok ? what : undefined,
+          title: pi.ok ? `Pillage the ${what.toLowerCase()} here (ends turn)` : 'Pillage',
+          disabled: !pi.ok,
+          reason: pi.reason || 'Nothing to pillage.',
+        });
+      }
+      // Upgrade (obsolete unit with a newer model available)
+      const up = g.upgradeInfo(u);
+      if (up.to) {
+        const armed = this.upgradeArmedId === u.id && up.ok;
+        const upKey = idle ? 'Shift+U' : 'U';
+        const UB = up.ok ? P : S;
+        UB[UB.length] = btn('upgrade', armed ? `Confirm ${up.cost}g?` : `Upgrade`, glyph('upgrade'), {
+          key: upKey,
+          sub: armed ? up.toName ?? '' : `${up.toName} · ${up.cost}g`,
+          title: `Upgrade to ${up.toName} for ${up.cost} gold`,
+          disabled: !up.ok,
+          reason: up.reason,
+          cls: armed ? 'armed' : '',
+        });
+      }
+      // Rehome (in an own city that is not this unit's home)
+      if (ownCityHere && u.homeCityId !== ownCityHere.id && !ut.settler) {
+        const home = g.cities.find((c) => c.id === u.homeCityId);
+        S[S.length] = btn('rehome', 'Rehome', glyph('home'), {
+          key: 'H',
+          sub: ownCityHere.name,
+          title: `Make ${ownCityHere.name} this unit's home city${home ? ` (now ${home.name})` : ' (now free)'}`,
+        });
+      }
+      // Paradrop (paratroopers in an own city)
+      if (ut.paradropRange) {
+        const inCity = !!ownCityHere;
+        const full = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
+        const active = this.targetMode?.kind === 'paradrop' && this.targetMode.unitId === u.id;
+        P[P.length] = btn('paradrop', active ? 'Cancel Drop' : 'Paradrop', glyph('paradrop'), {
+          key: 'X',
+          sub: `range ${ut.paradropRange}`,
+          title: 'Paradrop onto explored land within range',
+          disabled: !inCity || !full,
+          reason: !inCity ? 'Paradrop from one of your cities.' : 'Paradrop needs full moves.',
+          cls: active ? 'active' : '',
+        });
+      }
+      // Air rebase (fly to an own city / carrier in range)
+      if (ut.domain === 'air') {
+        const active = this.targetMode?.kind === 'rebase' && this.targetMode.unitId === u.id;
+        const targets = this.rebaseTargets(u);
+        P[P.length] = btn('rebase', active ? 'Cancel' : 'Rebase', glyph('rebase'), {
+          key: 'B',
+          sub: `fuel ${u.fuel}/${u.maxFuel}`,
+          title: 'Rebase to an own city or carrier in range',
+          disabled: !targets.length,
+          reason: u.movesLeft <= 0 ? 'No moves left this turn.' : 'No city or carrier in range.',
+          cls: active ? 'active' : '',
+        });
+      }
       if (ut.settler) {
         const techs = coerceArrayProp<string>(civ, 'techs');
         const tile = g.map.tiles[u.y]?.[u.x];
+        const tf = g.terraformOptions(u);
         const canRail = techs.includes('railroad');
         const canFarm = techs.includes('refrigeration');
         const canIrrig = techs.includes('pottery');
         const canMine = techs.includes('bronze_working');
         const canFort = techs.includes('construction') || techs.includes('masonry');
-        html += btn('improve-toggle', this.improveMenuOpen ? 'Build ▴' : 'Build ▾', glyph('build'), {
-          testid: 'btn-improve-toggle',
-          cls: 'act-improve-toggle',
-          title: 'Terrain improvements',
-        });
-        html += `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">
-          ${btn('irrigate', 'Irrigate', '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig, title: canIrrig ? 'Irrigate' : 'Irrigate — needs Pottery' })}
-          ${btn('mine', 'Mine', '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine, title: canMine ? 'Mine' : 'Mine — needs Bronze Working' })}
+        const irrLabel = tf.irrigate?.startsWith('→') ? `Irrig ${tf.irrigate}` : 'Irrigate';
+        const mineLabel = tf.mine?.startsWith('→') ? `Mine ${tf.mine}` : 'Mine';
+        const autoWork = typeof (g as unknown as { setAutoWork?: unknown }).setAutoWork === 'function';
+        const gridInner = `${autoWork ? btn('auto', 'Auto work', glyph('auto'), { key: 'K', cls: 'imp-icon-btn imp-auto', title: 'Automate: this unit improves terrain on its own' }) : ''}
+          ${btn('irrigate', irrLabel, '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig || !tf.irrigate, title: !canIrrig ? 'Irrigate — needs Pottery' : tf.irrigate ? `Irrigate (${tf.irrigate})` : 'Cannot irrigate this terrain' })}
+          ${btn('mine', mineLabel, '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine || !tf.mine, title: !canMine ? 'Mine — needs Bronze Working' : tf.mine ? `Mine (${tf.mine})` : 'Cannot mine this terrain' })}
           ${btn('road', 'Road', '', { key: 'R', cls: 'imp-icon-btn', style: impStyle(192) })}
           ${btn('rail', 'Rail', '', { key: 'L', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? 'Railroad' : 'Needs Railroad tech' })}
-          ${btn('fortress', 'Fort', '', { key: 'O', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? 'Fortress' : 'Fortress — needs Masonry/Construction' })}
+          ${btn('fortress', 'Fort', '', { key: ut.engineer ? '' : 'O', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? 'Fortress' : 'Fortress — needs Masonry/Construction' })}
           ${btn('farmland', 'Farm', '', { cls: 'imp-icon-btn', style: impStyle(320), disabled: !canFarm, title: canFarm ? 'Farmland' : 'Needs Refrigeration' })}
-          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? 'Clean pollution' : 'No pollution here' })}
-        </div>`;
+          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? 'Clean pollution' : 'No pollution here' })}`;
+        if (compact) {
+          B[B.length] = gridInner;
+        } else {
+          P[P.length] = btn('improve-toggle', this.improveMenuOpen ? 'Build ▴' : 'Build ▾', glyph('build'), {
+            testid: 'btn-improve-toggle',
+            cls: 'act-improve-toggle',
+            title: 'Terrain improvements',
+          });
+          P[P.length] = `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">${gridInner}</div>`;
+        }
+        if (ut.engineer) {
+          const fullMoves = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
+          const tName = tf.transform ?? '';
+          const TB = compact ? B : P;
+          TB[TB.length] = btn('transform', tf.transform ? `Transform` : 'Transform', glyph('transform'), {
+            key: 'O',
+            sub: tName ? `${capitalizeTerrain(tile?.terrain ?? '')} ${tName}` : undefined,
+            title: tf.transform ? `Transform ${capitalizeTerrain(tile?.terrain ?? '')} ${tName} (takes the whole turn)` : 'Transform terrain',
+            disabled: !tf.transform || !fullMoves,
+            reason: !tf.transform ? `${capitalizeTerrain(tile?.terrain ?? 'This terrain')} cannot be transformed.` : 'Transforming needs full moves.',
+          });
+        }
       }
       if (ut.spy) {
-        html += btn('spy-menu', this.spyMenuOpen ? 'Espionage ▴' : 'Espionage…', glyph('spy'), {
+        P[P.length] = btn('spy-menu', this.spyMenuOpen ? 'Espionage ▴' : 'Espionage…', glyph('spy'), {
           title: 'Open espionage operations',
         });
         if (this.spyMenuOpen) {
           const spy = (a: SpyActionId, label: string) =>
             `<button type="button" class="act-btn spy-act" data-spy-action="${a}"><span class="act-label">${label}</span></button>`;
-          html += `<div class="spy-menu" data-testid="spy-menu">
+          P[P.length] = `<div class="spy-menu" data-testid="spy-menu">
             ${spy('investigate', 'Investigate City')}
             ${spy('steal_tech', 'Steal Tech')}
             ${spy('sabotage', 'Sabotage')}
@@ -2373,14 +3299,40 @@ export class App {
           </div>`;
         }
       }
-      if (ut.caravan) html += btn('trade', 'Trade Route', glyph('trade'), { title: 'Establish a trade route' });
+      if (ut.caravan) P[P.length] = btn('trade', 'Trade Route', glyph('trade'), { title: 'Establish a trade route' });
       if (ut.transport && (Array.isArray(u.cargo) ? u.cargo : []).length) {
-        html += btn('unload', 'Unload', glyph('unload'), { testid: 'btn-disembark', title: 'Unload cargo onto adjacent land' });
+        P[P.length] = btn('unload', 'Unload', glyph('unload'), { testid: 'btn-disembark', title: 'Unload cargo onto adjacent land' });
       }
-      html += btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
+      // Explore (auto-explore) for land units that are not settlers
+      if (ut.domain !== 'air' && !ut.settler && typeof (g as unknown as { setExplore?: unknown }).setExplore === 'function') {
+        const EB = ut.role === 'civilian' ? P : S;
+        EB[EB.length] = btn('explore', 'Explore', glyph('explore'), { key: 'X', title: 'Explore automatically' });
+      }
+      S[S.length] = btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
         title: 'Disband this unit',
       });
+      if (!compact) {
+        html += P.join('') + S.join('');
+      } else {
+        html += P.join('');
+        if (B.length) {
+          html += btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
+            testid: 'btn-sheet-build',
+            cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
+            title: 'Terrain work',
+          });
+        }
+        if (S.length) {
+          html += btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
+            testid: 'btn-sheet-more',
+            cls: `act-sheet-toggle${this.actionSheet === 'more' ? ' active' : ''}`,
+            title: 'More orders',
+          });
+        }
+        if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
+        if (this.actionSheet === 'more' && S.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${S.join('')}</div></div>`;
+      }
     } else {
       const selCity = g.selectedCity();
       if (selCity && selCity.civId === pid) {
@@ -2402,6 +3354,11 @@ export class App {
     }
     wrap.innerHTML = html;
     if (summary) summary.innerHTML = summaryHtml;
+    const sheetHost = this.root.querySelector('[data-testid="action-sheet-host"]') as HTMLElement | null;
+    if (sheetHost) {
+      sheetHost.innerHTML = sheetHtml;
+      sheetHost.classList.toggle('hidden', !sheetHtml);
+    }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
   }
 
@@ -2522,6 +3479,9 @@ export class App {
         !u.fortified &&
         u.orders !== 'sleep' &&
         u.orders !== 'sentry' &&
+        (u.orders as string) !== 'explore' &&
+        (u.orders as string) !== 'auto' &&
+        (u.orders as string) !== 'work' &&
         !g.hasActiveGoto(u) &&
         u.embarkedOn === null
     );
@@ -2663,8 +3623,15 @@ export class App {
     {
       const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
       if (goldEl) {
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>`;
-        goldEl.setAttribute('title', `Treasury ${civ.gold} gold · ${governmentLabel(civ)}`);
+        const ng = this.netGold();
+        const runway = ng.net < 0 ? Math.floor(civ.gold / -ng.net) : Infinity;
+        const warn = runway <= 5;
+        goldEl.classList.toggle('hud-gold-warn', warn);
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${ng.net >= 0 ? '+' : '−'}${Math.abs(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>`;
+        goldEl.setAttribute(
+          'title',
+          `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${ng.net >= 0 ? '+' : ''}${ng.net}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
+        );
       }
       const techFull = civ.researching
         ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
@@ -2696,10 +3663,13 @@ export class App {
           const cost = techDef ? techDef.cost : 0;
           return cost > 0 ? Math.max(0, Math.min(100, Math.round(((civ.researchProgress ?? 0) / cost) * 100))) : 0;
         })();
+        const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
+        if (goalTech) sciEl.setAttribute('title', `${fullLabel} · Goal: ${goalTech.name}`);
         sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta">${prog}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
       }
     }
     this.syncStatusTicker(g);
+    this.syncSpaceChip(g);
 
     // Unit / selection panel (docked side — never mid-map). Orders live in the action bar.
     const up = this.root.querySelector('[data-testid="unit-panel"]');
@@ -2710,10 +3680,15 @@ export class App {
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
         up.innerHTML = `
           <h3 data-testid="unit-name">${ut.name}</h3>
-          <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
+          <p>ATK ${ut.attack} DEF ${ut.defense} MOV <span data-testid="unit-moves">${fmtMoves(u.movesLeft)}</span>/${g.unitMaxMoves(u.civId, u.typeId)}</p>
           <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${u.orders === 'sleep' ? ' · Skipped' : ''}${u.orders === 'sentry' ? ' · Sentry' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${(Array.isArray(u.cargo) ? u.cargo : (u.cargo = [])).length}/${ut.transport}</p>` : ''}
+          ${ut.carriesAir ? `<p>Air wing ${g.units.filter((o) => o.civId === u.civId && o.x === u.x && o.y === u.y && g.getUnitType(o.typeId).domain === 'air').length}/${ut.carriesAir}</p>` : ''}
+          ${(() => {
+            const home = g.cities.find((c) => c.id === u.homeCityId);
+            return `<p class="muted">Home: ${home ? home.name : 'none (free)'}</p>`;
+          })()}
           <p class="muted" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
       } else {
         const selCity = g.selectedCity();
@@ -2794,6 +3769,33 @@ export class App {
     this.syncCombatFeedback();
   }
 
+  /** HUD countdown while any spaceship is in flight (ours or a rival's). */
+  syncSpaceChip(g: Game): void {
+    const el = this.root.querySelector('[data-testid="hud-space"]') as HTMLElement | null;
+    if (!el) return;
+    const flights = spaceFlights(g);
+    if (!flights.length) {
+      // Not a stat well while hidden (keeps HUD row measurements honest).
+      el.classList.add('hidden');
+      el.classList.remove('hud-stat-well');
+      return;
+    }
+    el.classList.add('hud-stat-well');
+    const pid = g.config.playerCivId;
+    const first = flights[0]!;
+    const mine = flights.find((f) => f.civId === pid);
+    const lead = mine && mine.turns <= first.turns ? mine : first;
+    const def = CIVS[lead.civId]!;
+    const known = lead.civId === pid || g.playerCiv.met.includes(lead.civId);
+    const who = lead.civId === pid ? 'Our ship' : known ? def.name : 'Rival';
+    el.classList.remove('hidden');
+    el.classList.toggle('hud-space-rival', lead.civId !== pid);
+    el.innerHTML = `${glyph('space')}<span class="hud-space-who">${who}</span> <strong class="hud-space-eta">${lead.turns}t</strong>${flights.length > 1 ? `<span class="hud-space-more">+${flights.length - 1}</span>` : ''}`;
+    el.title = flights
+      .map((f) => `${f.civId === pid ? 'Our ship' : g.playerCiv.met.includes(f.civId) ? CIVS[f.civId]!.name : 'Unknown rival'}: arrives in ${f.turns} turns (${Math.round(f.success * 100)}%)`)
+      .join('\n');
+  }
+
   restoreAudioPrefs(): void {
     try {
       const raw = localStorage.getItem('epoch2-audio');
@@ -2866,6 +3868,27 @@ export class App {
     const fb = g?.lastCombatFeedback ?? null;
     if (!fb || fb.seq === this.shownCombatFeedbackSeq) return;
     this.shownCombatFeedbackSeq = fb.seq;
+    this.clearAttackPreview();
+    if (g?.lastCombatAt && this.renderer) {
+      const pid = g.config.playerCivId;
+      // Win/lose from the player's side (they may be the defender during the AI phase).
+      const playerAttacked = fb.seq !== this.aiFeedbackSeq;
+      const won = playerAttacked ? fb.attackerWins : !fb.attackerWins;
+      const hp = [
+        `${fb.attackerName} −${fb.damageToAttacker}`,
+        `${fb.defenderName} −${fb.damageToDefender}`,
+      ].join(' · ');
+      this.renderer.floaters.push({
+        x: g.lastCombatAt.x,
+        y: g.lastCombatAt.y,
+        text: won ? (fb.defenderDied || fb.attackerDied ? 'Victory!' : 'Won') : 'Defeat',
+        sub: `${hp} HP`,
+        color: won ? '#6CD07A' : '#F06A58',
+        born: performance.now(),
+      });
+      void pid;
+      this.requestRender();
+    }
 
     const match = panel.querySelector('[data-testid="combat-feedback-match"]');
     const powers = panel.querySelector('[data-testid="combat-feedback-powers"]');
@@ -2901,6 +3924,9 @@ export class App {
       this.combatFeedbackTimer = null;
     }, 2400);
   }
+
+  /** combatFeedbackSeq produced during the AI phase of the last End Turn (player was defending). */
+  aiFeedbackSeq = -1;
 
   /** Classic gold titlebar with ✕ close control */
   modalTitlebar(title: string, meta = '', testId = 'btn-modal-close'): string {
@@ -3016,31 +4042,8 @@ export class App {
     );
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);
-    // Refresh mood so disorder / WLTKD banners match current rates & war unrest
-    {
-      const hasOracle = cities.some(
-        (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('oracle')
-      );
-      const hasSun = cities.some(
-        (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('sun_temple')
-      );
-      const gov = getGovernment(civ.government);
-      const atWar = coerceArrayProp<number>(civ, 'atWar');
-      const warCount = atWar.filter(
-        (id) => id !== BARBARIAN_CIV_ID && g.civs[id]?.alive
-      ).length;
-      updateHappiness(
-        city,
-        yld.luxuries,
-        hasOracle,
-        gov.happiness,
-        hasSun,
-        civ.government,
-        commonwealthWarUnrest(civ, warCount),
-        hasSun ? 2 : techTempleRelief(civ),
-        techHappyFlat(civ)
-      );
-    }
+    // Refresh mood with the engine's full context (martial law, empire size, units abroad…)
+    g.refreshCityMood(city, yld);
     const disorder = isInDisorder(city);
     // Disorder freezes shields only — food net is unchanged (CITY-CIVIL-DISORDER-POP-LOSS)
     const foodPerTurn = yld.food + (city.celebrating ? 1 : 0);
@@ -3055,9 +4058,11 @@ export class App {
     const buildings = unlockedBuildings(civ).filter(
       (b) => !cityBuildings.includes(b) && !(productionRequiresCoast(b) && !coastalCity)
     );
+    // True consumption: citizens eat 2 each, plus Settlers' upkeep (never capped at production).
     const eaten = city.size * 2;
-    const grossFood = Math.max(0, yld.food + eaten);
-    const foodConsumed = Math.min(eaten, grossFood);
+    const settlerFood = yld.upkeepFood ?? 0;
+    const grossFood = Math.max(0, yld.food + eaten + settlerFood);
+    const foodConsumed = eaten + settlerFood;
     const needed = foodNeeded(city);
     const foodPct = needed > 0 ? Math.min(100, Math.floor((city.food / needed) * 100)) : 0;
 
@@ -3088,9 +4093,9 @@ export class App {
     const fh = this.assets.cityMeta.frameH;
     const citySpriteStyle = `width:${fw * 2}px;height:${fh * 2}px;background-image:url(./assets/cities.png);background-position:-${cityRoofColumn(city.civId, this.assets.cityMeta.civs) * fw * 2}px -${tier * fh * 2}px;background-size:${this.assets.cityMeta.civs * fw * 2}px ${this.assets.cityMeta.tiers * fh * 2}px;`;
 
-    const supported = g.units.filter(
-      (u) => u.civId === city.civId && Math.abs(u.x - city.x) <= 1 && Math.abs(u.y - city.y) <= 1
-    );
+    const supportRows = citySupportRows(g, city);
+    const upkeepShields = yld.upkeepShields ?? supportRows.reduce((a, r) => a + r.shield, 0);
+    const upkeepFood = yld.upkeepFood ?? supportRows.reduce((a, r) => a + r.food, 0);
 
     const routeLines = (Array.isArray(city.tradeRoutes) ? city.tradeRoutes : [])
       .map((r) => {
@@ -3109,26 +4114,29 @@ export class App {
     const hasColossus = g.cities.some(
       (c) => c.civId === civ.id && c.buildings.includes('colossus')
     );
+    const cityBuildingsNow = coerceCityArray(city, 'buildings');
     const yieldIcon = (kind: string) =>
       `<img class="pix-icon tip-yield-ico" src="./assets/city-ui/${kind}.png" alt="" width="12" height="12" />`;
     const fmtDeltaLine = (label: string, dFood: number, dShields: number, dTrade: number, positive: boolean) => {
       const cls = positive ? 'tip-delta tip-delta-pos' : 'tip-delta tip-delta-neg';
       return `<div class="${cls}">${label}: Food ${signedDelta(dFood)} · Shields ${signedDelta(dShields)} · Trade ${signedDelta(dTrade)}</div>`;
     };
+    // Isometric work radius (real terrain art on a canvas) with diamond hit targets on top.
+    const radiusTw =
+      window.innerWidth <= 900 || window.innerHeight <= 500
+        ? Math.max(72, Math.min(88, Math.floor((Math.min(window.innerWidth, 560) - 44) / 4)))
+        : 84;
+    const radiusTh = radiusTw / 2;
     let miniCells = '';
+    let focusTip = '';
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
-        if (Math.abs(dx) === 2 && Math.abs(dy) === 2) {
-          miniCells += `<span class="mini-cell void"></span>`;
-          continue;
-        }
+        if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
         const x = city.x + dx;
         const y = city.y + dy;
         const inMap = x >= 0 && y >= 0 && x < g.map.width && y < g.map.height;
-        if (!inMap) {
-          miniCells += `<span class="mini-cell void"></span>`;
-          continue;
-        }
+        if (!inMap) continue;
+        const cellStyle = `left:${(dx - dy) * (radiusTw / 2) + radiusTw * 2 - radiusTw / 2}px;top:${(dx + dy) * (radiusTh / 2) + radiusTh * 2 - radiusTh / 2}px;width:${radiusTw}px;height:${radiusTh}px`;
         const t = g.map.tiles[y]![x]!;
         const isCity = dx === 0 && dy === 0;
         const isWorked = workedSet.has(`${x},${y}`);
@@ -3140,7 +4148,12 @@ export class App {
         ]
           .filter(Boolean)
           .join(' ');
-        const absY = tileBaseYield(t, civ, { hasColossus });
+        const absY = tileBaseYield(t, civ, {
+          hasColossus,
+          celebrating: city.celebrating,
+          harbor: cityBuildingsNow.includes('harbor'),
+          offshore: cityBuildingsNow.includes('offshore_platform'),
+        });
         const adds = tileImprovementAdds(t, civ);
         const status = tileStatusLabel(t);
         const absLine = `${yieldIcon('food')}${absY.food} ${yieldIcon('shield')}${absY.shields} ${yieldIcon('trade')}${absY.trade}`;
@@ -3189,9 +4202,12 @@ export class App {
           isWorked || isCity
             ? `<span class="mini-yield-pips" aria-hidden="true">${absY.food > 0 ? yieldIcon('food') : ''}${absY.shields > 0 ? yieldIcon('shield') : ''}${absY.trade > 0 ? yieldIcon('trade') : ''}</span>`
             : '';
-        const tip = `<span class="tile-tip" role="tooltip" data-testid="tile-tip"><div class="tip-status">${escAttr(status)}</div><div class="tip-abs">${absLine}</div>${addsHtml}${deltaHtml}</span>`;
+        const tipInner = `<div class="tip-status">${escAttr(status)}</div><div class="tip-abs">${absLine}</div>${addsHtml}${deltaHtml}`;
+        const tip = `<span class="tile-tip" role="tooltip" data-testid="tile-tip">${tipInner}</span>`;
+        if (this.cityTileFocus?.cityId === city.id && this.cityTileFocus.dx === dx && this.cityTileFocus.dy === dy) focusTip = tipInner;
         const title = escAttr(titleBits);
-        miniCells += `<button type="button" class="${cls}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" data-action="${tipAction}" title="${title}" aria-label="${title}">${pips}${tip}</button>`;
+        void pips;
+        miniCells += `<button type="button" class="${cls}" style="${cellStyle}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" data-action="${tipAction}" title="${title}" aria-label="${title}">${tip}</button>`;
       }
     }
 
@@ -3303,6 +4319,72 @@ export class App {
         ? `<div class="ledger-sub muted" data-testid="yield-corruption">Trade lost to corruption −${yld.corruption}</div>`
         : '';
 
+    // Celebration indicator + happiness breakdown (why citizens are unhappy)
+    const govNow = civ.anarchyTurns > 0 ? null : getGovernment(civ.government);
+    const celebEffect = !govNow
+      ? '+1 food'
+      : govNow.raptureGrow
+        ? '+1 food · grows +1 each turn (rapture)'
+        : govNow.celebrationTrade
+          ? '+1 food · +1 trade on trade tiles'
+          : govNow.tilePenalty
+            ? '+1 food · no tile penalty'
+            : '+1 food';
+    const needHappy = Math.floor(city.size / 2) + 1 - city.happy;
+    const celebHtml = city.celebrating
+      ? `<div class="celeb-banner" data-testid="city-celebration">${glyph('star')}<span><strong>We Love the Leader Day!</strong> ${celebEffect}</span></div>`
+      : city.size >= 3
+        ? `<div class="celeb-hint muted" data-testid="city-celebration-hint">Celebration: ${needHappy > 0 ? `${needHappy} more happy` : 'enough happy'}${city.unhappy > 0 ? ` and ${city.unhappy} fewer unhappy` : ''} needed (${celebEffect}).</div>`
+        : '';
+    const mood = g.cityMoodBreakdown(city);
+    const face = (kind: 'happy' | 'content' | 'unhappy', n: number) =>
+      n > 0
+        ? `<span class="mood-face mood-${kind}"><img class="pix-icon" src="./assets/city-ui/${kind}.png" alt="${kind}" width="14" height="14" />${n}</span>`
+        : '';
+    const ctxBits: string[] = [];
+    ctxBits.push(`Content limit ${mood.ctx.contentBase}${mood.ctx.empirePenalty ? ` − ${mood.ctx.empirePenalty} (empire of ${cities.filter((c) => c.civId === civ.id).length} cities)` : ''}`);
+    if (mood.luxuries > 0) ctxBits.push(`${mood.luxuries} luxuries`);
+    if (mood.warUnrest > 0) ctxBits.push(`war weariness ${mood.warUnrest}`);
+    if (mood.ctx.militaryUnhappy > 0) ctxBits.push(`${mood.ctx.militaryUnhappy} unhappy from units abroad`);
+    if (mood.ctx.martialLaw > 0) ctxBits.push(`martial law −${mood.ctx.martialLaw}`);
+    const moodRows = mood.steps
+      .map(
+        (st) => `<li class="mood-step mood-step-${st.id}" data-testid="mood-step-${st.id}"><span class="mood-label">${escAttr(st.label)}</span><span class="mood-faces">${face('happy', st.happy)}${face('content', st.content)}${face('unhappy', st.unhappy)}</span></li>`
+      )
+      .join('');
+    const moodOpen = this.moodOpen || city.unhappy > 0 || isInDisorder(city);
+    const moodHtml = `<details class="mood-breakdown" data-testid="mood-breakdown"${moodOpen ? ' open' : ''}>
+        <summary>Why this mood? <span class="muted">${escAttr(ctxBits.join(' · '))}</span></summary>
+        <ol class="mood-steps">${moodRows}</ol>
+      </details>`;
+
+    // Build queue
+    const queue = Array.isArray(city.queue) ? city.queue : [];
+    const queueHtml = `<div class="queue-box" data-testid="city-queue">
+        <div class="queue-head">${glyph('queue')} Queue <span class="muted">${queue.length}/${GameClass.QUEUE_MAX}</span>${queue.length ? `<button type="button" class="queue-clear" data-queue-clear data-testid="btn-queue-clear">Clear</button>` : ''}</div>
+        ${
+          queue.length
+            ? `<ol class="queue-list">${queue
+                .map(
+                  (id, i) => `<li data-testid="queue-item">
+                    <span class="queue-name">${escAttr(UNIT_TYPES.find((u) => u.id === id)?.name ?? BUILDINGS.find((b) => b.id === id)?.name ?? id)}</span>
+                    <span class="muted queue-cost">${g.prodCost(id)}</span>
+                    <button type="button" data-queue-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>▲</button>
+                    <button type="button" data-queue-del="${i}" aria-label="Remove">✕</button>
+                  </li>`
+                )
+                .join('')}</ol>`
+            : `<div class="muted queue-empty">Tap <strong>+</strong> beside an item to queue it after ${escAttr(prodName)}.</div>`
+        }
+      </div>`;
+    const spaceLink = (() => {
+      const part = prodId ? BUILDINGS.find((b) => b.id === prodId)?.spacePart : undefined;
+      const st = g.spaceshipStatus(city.civId);
+      return part || (st.raceOpen && st.nextPart && g.cityCanProduce(city, st.nextPart))
+        ? `<button type="button" class="advisor-deep-link space-link" data-testid="btn-city-space">${glyph('space')} Spaceship…</button>`
+        : '';
+    })();
+
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     overlay.innerHTML = `
@@ -3321,7 +4403,7 @@ export class App {
                   </div>
                   <div class="ledger-bar-row">
                     <div class="ledger-bar" title="Eaten"><div class="ledger-bar-fill food-eaten" style="width:${foodEatenPct}%"></div></div>
-                    <span class="ledger-num muted" data-testid="yield-food-eaten">${foodConsumed} eaten (size=${city.size})</span>
+                    <span class="ledger-num muted${foodConsumed > grossFood ? ' ledger-deficit' : ''}" data-testid="yield-food-eaten">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span>
                   </div>
                   <div class="ledger-net">
                     Net <span class="ledger-net-val ${foodPerTurn >= 0 ? 'pos' : 'neg'}" data-testid="yield-food-net">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span> /turn
@@ -3377,17 +4459,25 @@ export class App {
               </div>
             </div>
             <div class="city-radius-wrap">
-              <div class="city-radius-mini" title="Click tiles to assign citizens" data-testid="city-radius">
+              <div class="city-radius-iso" title="Click tiles to assign citizens" data-testid="city-radius" style="width:${radiusTw * 4}px;height:${radiusTh * 4 + 6}px">
+                <canvas class="city-radius-canvas" data-testid="city-radius-canvas" aria-hidden="true"></canvas>
                 ${miniCells}
               </div>
-              <div class="city-work-hint muted" data-testid="city-work-hint">Tap / click tiles to work</div>
+              <div class="city-tile-detail" data-testid="city-tile-detail">${focusTip || '<span class="muted">Tap a tile to work or free it. Gold outline = worked · dashed = another city’s tile.</span>'}</div>
             </div>
           </div>
 
           <div class="citizen-block">
             ${this.cityYieldLegend()}
             ${this.citizenStrip(city.happy, city.content, city.unhappy)}
+            ${
+              isInDisorder(city)
+                ? `<div class="riot-banner" data-testid="city-riot-reason"><strong>Civil disorder:</strong> ${city.unhappy} unhappy vs ${city.happy} happy — ${escAttr(g.disorderReason(city) || 'too few content citizens')}. Raise luxuries, add entertainers or build a Temple.</div>`
+                : ''
+            }
+            ${celebHtml}
             ${specialistHtml}
+            ${moodHtml}
           </div>
 
           <div class="city-mid">
@@ -3413,6 +4503,8 @@ export class App {
                 title="${hurry.ok ? `Spend ${hurry.cost} gold to finish ${prodName}` : hurryLabel}">
                 ${hurry.ok ? `Buy for ${hurry.cost} gold` : hurryLabel}
               </button>
+              ${spaceLink}
+              ${queueHtml}
             </div>
           </div>
 
@@ -3441,19 +4533,22 @@ export class App {
                     cost: number,
                     iconHtml: string,
                     blurb: string,
-                    extraClass = ''
+                    extraClass = '',
+                    note = ''
                   ) => {
                     const active = city.production === id ? ' active' : '';
-                    const tip = escAttr(blurb ? `${name} — ${blurb}` : name);
-                    return `<button type="button" data-prod="${id}" class="prod-row${extraClass}${active}" title="${tip}" data-testid="prod-row-${id}">
+                    const tip = escAttr(blurb ? `${name} — ${blurb}${note ? ` — ${note}` : ''}` : name);
+                    const queued = (city.queue ?? []).includes(id);
+                    return `<div class="prod-item"><button type="button" data-prod="${id}" class="prod-row${extraClass}${active}" title="${tip}" data-testid="prod-row-${id}">
                       <span class="prod-icon">${iconHtml}</span>
                       <span class="prod-meta">
                         <span class="prod-name">${name}</span>
                         ${blurb ? `<span class="prod-sub muted">${escAttr(blurb)}</span>` : ''}
+                        ${note ? `<span class="prod-note">${escAttr(note)}</span>` : ''}
                       </span>
                       <span class="prod-cost cost">(${cost})</span>
                       <span class="prod-eta" data-testid="prod-eta-${id}">${etaForCost(cost)}</span>
-                    </button>`;
+                    </button><button type="button" class="prod-queue-add${queued ? ' queued' : ''}" data-enqueue="${id}" data-testid="enqueue-${id}" title="Add ${escAttr(name)} to the build queue" aria-label="Queue ${escAttr(name)}">+</button></div>`;
                   };
                   const unitBtns = units
                     .map((id) => {
@@ -3475,35 +4570,66 @@ export class App {
                       return prodRow(id, b.name, b.cost, icon, b.effect || '');
                     })
                     .join('');
+                  // Who else is racing for each wonder (own cities, and rivals we have an embassy with)
+                  const pid = g.config.playerCivId;
+                  const racers = (id: string) =>
+                    g.cities
+                      .filter(
+                        (c) =>
+                          c.id !== city.id &&
+                          c.production === id &&
+                          (c.civId === pid || g.playerCiv.embassies.includes(c.civId))
+                      )
+                      .map((c) => {
+                        const pct = Math.min(99, Math.floor((c.shields / Math.max(1, g.prodCost(id))) * 100));
+                        return c.civId === pid ? `also in ${c.name} (${pct}%)` : `${CIVS[c.civId]?.name ?? 'Rival'} building in ${c.name} (${pct}%)`;
+                      })
+                      .join('; ');
                   const wonderBtns = wonderOnly
                     .map((id) => {
                       const b = BUILDINGS.find((x) => x.id === id)!;
                       const icon = `<span class="bld-icon wonder-art prod-wonder-icon" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0"></span>`;
-                      return prodRow(id, b.name, b.cost, icon, b.effect || '', ' prod-wonder');
+                      const effect = (b.effect || '').replace(/^Wonder:\s*/, '');
+                      const r = racers(id);
+                      return prodRow(id, b.name, b.cost, icon, effect, ` prod-wonder${r ? ' contested' : ''}`, r ? `⚑ ${r}` : '');
                     })
                     .join('');
+                  const builtKnown = BUILDINGS.filter((b) => b.wonder && worldWonders.has(b.id))
+                    .map((b) => {
+                      const holder = g.cities.find((c) => c.buildings.includes(b.id));
+                      const known = holder && (holder.civId === pid || g.map.tiles[holder.y]?.[holder.x]?.explored[pid]);
+                      return `<li><strong>${b.name}</strong> <span class="muted">${known ? `${holder!.name} · ${CIVS[holder!.civId]?.name ?? ''}` : 'somewhere in the world'}</span></li>`;
+                    })
+                    .join('');
+                  const wondersBuilt = builtKnown
+                    ? `<div class="wonders-built" data-testid="wonders-built"><div class="section-title">Already built</div><ul>${builtKnown}</ul></div>`
+                    : '';
                   if (this.cityProdTab === 'units') return unitBtns || '<span class="muted">No units</span>';
-                  if (this.cityProdTab === 'wonders') return wonderBtns || '<span class="muted">No wonders available</span>';
+                  if (this.cityProdTab === 'wonders') return (wonderBtns || '<span class="muted">No wonders available</span>') + wondersBuilt;
                   return bldBtns || '<span class="muted">No buildings</span>';
                 })()}
               </div>
             </div>
             <div class="city-col narrow">
-              <div class="section-title">Supported Units</div>
+              <div class="section-title">Supported Units <span class="upkeep-total" data-testid="city-upkeep">${upkeepShields ? `−${upkeepShields}⛨` : 'free'}${upkeepFood ? ` · −${upkeepFood} food` : ''}</span></div>
               <ul class="unit-support-list" data-testid="unit-support">
                 ${
-                  supported.length
-                    ? supported
-                        .map((u) => {
+                  supportRows.length
+                    ? supportRows
+                        .map(({ unit: u, shield, food }) => {
                           const ut = UNIT_TYPES.find((x) => x.id === u.typeId);
                           const name = ut?.name ?? u.typeId;
-                          return `<li class="support-unit-row" title="${escAttr(name)}">
+                          const here = u.x === city.x && u.y === city.y;
+                          const where = here ? 'in city' : `${Math.max(Math.abs(u.x - city.x), Math.abs(u.y - city.y))} tiles away`;
+                          const cost = [shield ? `${shield}⛨` : '', food ? `${food} food` : ''].filter(Boolean).join(' · ') || 'free';
+                          return `<li class="support-unit-row" title="${escAttr(`${name} — ${where} — upkeep ${cost}`)}" data-testid="support-unit">
                             <span class="prod-unit-sprite support-unit-ico" style="${unitIconStyle(u.typeId)}"></span>
-                            <span>${name}</span>
+                            <span class="support-name">${name}${u.veteran ? '<span class="vet-star">★</span>' : ''}<span class="muted support-where">${where}</span></span>
+                            <span class="support-cost${shield || food ? ' paid' : ''}">${cost}</span>
                           </li>`;
                         })
                         .join('')
-                    : '<li class="muted">None nearby</li>'
+                    : '<li class="muted">No units supported</li>'
                 }
               </ul>
               <div class="section-title">Trade Routes</div>
@@ -3519,6 +4645,80 @@ export class App {
         this.cityProdTab = (btn as HTMLElement).dataset.prodTab as 'units' | 'buildings' | 'wonders';
         this.showCity();
       });
+    });
+    // Paint the isometric work radius with real terrain art
+    {
+      const canvas = overlay.querySelector('[data-testid="city-radius-canvas"]') as HTMLCanvasElement | null;
+      if (canvas && this.renderer) {
+        const otherWorked = new Set<string>();
+        for (const c of g.cities) {
+          if (c.id === city.id || c.civId !== city.civId) continue;
+          for (const t of workedTiles(c, g.map)) if (!(t.x === c.x && t.y === c.y)) otherWorked.add(`${t.x},${t.y}`);
+        }
+        const flags = {
+          hasColossus,
+          celebrating: city.celebrating,
+          harbor: cityBuildingsNow.includes('harbor'),
+          offshore: cityBuildingsNow.includes('offshore_platform'),
+        };
+        try {
+          const paint = () => this.renderer?.renderCityRadius(canvas, g, city, radiusTw, (t) => tileBaseYield(t, civ, flags), otherWorked);
+          paint();
+          // Yield icons may still be decoding on the very first open: repaint once they are.
+          void this.renderer.uiIconsReady().then(() => {
+            if (canvas.isConnected) paint();
+          });
+        } catch (err) {
+          console.warn('city radius render', err);
+        }
+      }
+      const detail = overlay.querySelector('[data-testid="city-tile-detail"]') as HTMLElement | null;
+      overlay.querySelectorAll('.city-radius-iso .mini-cell').forEach((el) => {
+        const show = () => {
+          const tip = el.querySelector('.tile-tip');
+          if (detail && tip) detail.innerHTML = tip.innerHTML;
+        };
+        el.addEventListener('pointerenter', show);
+        el.addEventListener('focus', show);
+      });
+    }
+    overlay.querySelectorAll('[data-enqueue]').forEach((b) =>
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = (b as HTMLElement).dataset.enqueue!;
+        const msg = g.enqueueProduction(city.id, id);
+        this.showToast(msg);
+        if (this.productionPickerGate && this.productionPickerCityId === city.id && city.production) {
+          this.dismissProductionPickerGate();
+        }
+        this.showCity();
+        this.updateHUD();
+      })
+    );
+    overlay.querySelectorAll('[data-queue-del]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const q = Array.isArray(city.queue) ? city.queue : [];
+        q.splice(Number((b as HTMLElement).dataset.queueDel), 1);
+        city.queue = q;
+        this.showCity();
+      })
+    );
+    overlay.querySelectorAll('[data-queue-up]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const q = Array.isArray(city.queue) ? city.queue : [];
+        const i = Number((b as HTMLElement).dataset.queueUp);
+        if (i > 0) [q[i - 1], q[i]] = [q[i]!, q[i - 1]!];
+        city.queue = q;
+        this.showCity();
+      })
+    );
+    overlay.querySelector('[data-queue-clear]')?.addEventListener('click', () => {
+      city.queue = [];
+      this.showCity();
+    });
+    overlay.querySelector('[data-testid="btn-city-space"]')?.addEventListener('click', () => this.showSpaceship());
+    overlay.querySelector('[data-testid="mood-breakdown"]')?.addEventListener('toggle', (ev) => {
+      this.moodOpen = (ev.currentTarget as HTMLDetailsElement).open;
     });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3565,7 +4765,7 @@ export class App {
       const msg = g.hurryProduction(city.id);
       // Belt-and-suspenders: never leave a phantom 0/N queue after rush
       const c = g.cities.find((x) => x.id === city.id);
-      if (c && /complete|finished|idle/i.test(msg)) {
+      if (c && /complete|finished|idle/i.test(msg) && !/Next from queue/.test(msg)) {
         c.production = null;
         c.shields = 0;
       }
@@ -3580,7 +4780,10 @@ export class App {
         ev.stopPropagation();
         const dx = Number((el as HTMLElement).dataset.dx);
         const dy = Number((el as HTMLElement).dataset.dy);
+        this.cityTileFocus = { cityId: city.id, dx, dy };
         const result = toggleWorkedTile(city, g.map, dx, dy);
+        // Civ II: a citizen taken off a tile becomes an entertainer, not an idle worker.
+        if (result.ok && result.kind === 'unwork' && idleCitizens(city) > 0) addSpecialist(city, 'entertainer');
         g.statusMessage = result.message;
         this.showCity();
         this.updateHUD();
@@ -3669,6 +4872,10 @@ export class App {
     const selectedId = this.techSelectedId;
     const selectedTech = selectedId ? getTech(selectedId) : undefined;
     const selectedState = selectedId ? techNodeState(civ, selectedId) : null;
+    const goalId = civ.researchGoal && !civ.techs.includes(civ.researchGoal) ? civ.researchGoal : null;
+    const goalPath = new Set(goalId ? techPathTo(civ, goalId) : []);
+    const compact = window.innerWidth <= 900 || window.innerHeight <= 500;
+    const tz = this.techZoom ?? (compact ? 0.8 : 1);
     const focusRelated = new Set<string>();
     if (selectedId && this.techFocusEdges) {
       focusRelated.add(selectedId);
@@ -3698,13 +4905,41 @@ export class App {
           unlock.text,
         ].join('\n');
         const selected = tech.id === selectedId ? ' selected' : '';
-        return `<button type="button" class="tech-node tech-${state}${selected}" data-tech="${tech.id}" data-state="${state}"
+        const onPath = goalPath.has(tech.id) ? ' on-path' : '';
+        const isGoal = tech.id === goalId ? ' is-goal' : '';
+        return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
-          <span class="tech-node-name">${tech.name}</span>
+          <span class="tech-node-name">${isGoal ? '⚑ ' : ''}${tech.name}</span>
           <span class="tech-node-meta">${tech.cost}${turnsLabel}</span>
         </button>`;
       })
+      .join('');
+
+    // Era grouping: tint column bands by each column's dominant era and label them.
+    const eraOrder = ['ancient', 'classical', 'medieval', 'industrial', 'modern'] as const;
+    const colEra = new Map<number, string>();
+    {
+      const byCol = new Map<number, Map<string, number>>();
+      for (const n of layout.nodes) {
+        const m = byCol.get(n.depth) ?? new Map<string, number>();
+        m.set(n.tech.era, (m.get(n.tech.era) ?? 0) + 1);
+        byCol.set(n.depth, m);
+      }
+      for (const [d, m] of byCol) colEra.set(d, [...m.entries()].sort((a, b) => b[1] - a[1] || eraOrder.indexOf(a[0] as never) - eraOrder.indexOf(b[0] as never))[0]![0]);
+    }
+    const bands: { era: string; from: number; to: number }[] = [];
+    for (const d of [...colEra.keys()].sort((a, b) => a - b)) {
+      const era = colEra.get(d)!;
+      const last = bands[bands.length - 1];
+      if (last && last.era === era && last.to === d - 1) last.to = d;
+      else bands.push({ era, from: d, to: d });
+    }
+    const bandsHtml = bands
+      .map(
+        (b) =>
+          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${b.era}</span></div>`
+      )
       .join('');
 
     const edgesSvg = layout.edges
@@ -3720,6 +4955,7 @@ export class App {
           (focusRelated.has(e.from) && focusRelated.has(e.to) && (e.from === selectedId || e.to === selectedId));
         const classes = ['tech-edge'];
         if (toState === 'locked') classes.push('locked');
+        if (goalPath.size && (goalPath.has(e.to) && (goalPath.has(e.from) || civ.techs.includes(e.from)))) classes.push('path');
         if (this.techFocusEdges && selectedId) {
           classes.push(inFocus ? 'focus' : 'faint');
         }
@@ -3797,7 +5033,17 @@ export class App {
                     }>${selectedState === 'researching' ? 'Currently researching' : 'Research this'}</button>`
                   : selectedState === 'discovered'
                     ? '<p class="muted tech-detail-done">Already discovered</p>'
-                    : '<p class="muted tech-detail-done">Prerequisites not met</p>'
+                    : (() => {
+                        const path = techPathTo(civ, selectedTech.id);
+                        const beak = beakers > 0 ? beakers : 0;
+                        const cost = path.reduce((a, id) => a + (getTech(id)?.cost ?? 0), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
+                        const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
+                        const isGoal = goalId === selectedTech.id;
+                        return `<div class="tech-goal-box" data-testid="tech-goal-box">
+                          <p class="tech-goal-path"><span class="lbl">Path (${path.length} advances · ${eta})</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(' → ')}</p>
+                          <button type="button" class="tech-research-btn tech-goal-btn" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Research this (set goal)'}</button>
+                        </div>`;
+                      })()
               }
             </div>`;
         })()
@@ -3827,6 +5073,11 @@ export class App {
               Current: <strong>${current?.name ?? 'None'}</strong>
               ${current ? `(${civ.researchProgress}/${current.cost}${currentTurns != null ? `, ~${currentTurns} turns` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
             </p>
+            ${
+              goalId
+                ? `<p class="tech-goal-line" data-testid="tech-goal-line">${glyph('goal')} Goal: <strong>${getTech(goalId)?.name ?? goalId}</strong> <span class="muted">(${goalPath.size} step${goalPath.size === 1 ? '' : 's'} left)</span> <button type="button" class="tech-goal-clear" data-testid="tech-goal-clear">Clear</button></p>`
+                : ''
+            }
             <label class="tech-filter">
               <input type="checkbox" data-testid="tech-dim" ${this.techHideDiscovered ? 'checked' : ''} />
               Hide discovered
@@ -3835,15 +5086,25 @@ export class App {
               <input type="checkbox" data-testid="tech-focus-edges" ${this.techFocusEdges ? 'checked' : ''} />
               Focus edges
             </label>
-            <span class="tech-hint muted">Scroll / drag / arrows pan · click for details · Esc closes</span>
+            <span class="tech-hint muted">Drag / pinch / arrows · tap an advance for details · Esc closes</span>
           </div>
           <div class="tech-main">
+            <div class="tech-canvas-shell">
             <div class="tech-canvas-wrap" data-testid="tech-canvas" tabindex="0">
+              <div class="tech-zoom-sizer" style="width:${Math.ceil(layout.width * tz)}px;height:${Math.ceil(layout.height * tz)}px">
               <div class="tech-canvas" data-testid="tech-canvas-inner"
-                style="width:${layout.width}px;height:${layout.height}px">
+                style="width:${layout.width}px;height:${layout.height}px;transform:scale(${tz})">
+                ${bandsHtml}
                 <svg class="tech-edges" width="${layout.width}" height="${layout.height}" aria-hidden="true">${edgesSvg}</svg>
                 ${nodesHtml}
               </div>
+              </div>
+            </div>
+            <div class="tech-zoom-ctl" data-testid="tech-zoom-ctl">
+              <button type="button" data-tech-zoom="-1" data-testid="tech-zoom-out" aria-label="Zoom out">${glyph('zoomout')}</button>
+              <span class="tech-zoom-val" data-testid="tech-zoom-val">${Math.round(tz * 100)}%</span>
+              <button type="button" data-tech-zoom="1" data-testid="tech-zoom-in" aria-label="Zoom in">${glyph('zoomin')}</button>
+            </div>
             </div>
             ${detailHtml}
           </div>
@@ -4092,7 +5353,93 @@ export class App {
       this.updateHUD();
     });
 
+    overlay.querySelector('[data-testid="tech-goal-btn"]')?.addEventListener('click', () => {
+      if (!this.techSelectedId) return;
+      sfxUiConfirm();
+      civ.researchGoal = this.techSelectedId;
+      const step = nextGoalStep(civ, civ.researchGoal);
+      // Start the first step now unless a different advance is already under way.
+      if (step && (!civ.researching || civ.researchProgress === 0)) {
+        civ.researching = step;
+        civ.researchProgress = 0;
+      }
+      this.showToast(`Research goal: ${getTech(civ.researchGoal)?.name}. Next: ${getTech(civ.researching ?? step ?? '')?.name ?? '—'}.`);
+      if (this.sciencePickerGate && civ.researching) {
+        this.dismissSciencePickerGate();
+        this.hideOverlay();
+        g.screen = 'playing';
+        this.screen = 'playing';
+        this.updateHUD();
+        return;
+      }
+      this.showTech();
+      this.updateHUD();
+    });
+    overlay.querySelector('[data-testid="tech-goal-clear"]')?.addEventListener('click', () => {
+      civ.researchGoal = null;
+      this.showTech();
+    });
+
     const wrap = overlay.querySelector('[data-testid="tech-canvas"]') as HTMLElement;
+    // Zoom (buttons + two-finger pinch) keeps the viewport centre fixed.
+    const setZoom = (next: number, cxp?: number, cyp?: number) => {
+      const z = Math.max(0.45, Math.min(1.6, Math.round(next * 100) / 100));
+      if (Math.abs(z - tz) < 0.01) return;
+      const vw = wrap.clientWidth;
+      const vh = wrap.clientHeight;
+      const px = cxp ?? vw / 2;
+      const py = cyp ?? vh / 2;
+      const worldX = (wrap.scrollLeft + px) / tz;
+      const worldY = (wrap.scrollTop + py) / tz;
+      this.techZoom = z;
+      this.techTreePanX = Math.max(0, worldX * z - px);
+      this.techTreePanY = Math.max(0, worldY * z - py);
+      this.showTech();
+    };
+    overlay.querySelectorAll('[data-tech-zoom]').forEach((b) =>
+      b.addEventListener('click', () => setZoom(tz + Number((b as HTMLElement).dataset.techZoom) * 0.15))
+    );
+    wrap.addEventListener(
+      'wheel',
+      (ev) => {
+        if (!ev.ctrlKey) return;
+        ev.preventDefault();
+        const r = wrap.getBoundingClientRect();
+        setZoom(tz * Math.exp(-ev.deltaY * 0.01), ev.clientX - r.left, ev.clientY - r.top);
+      },
+      { passive: false }
+    );
+    const touches = new Map<number, { x: number; y: number }>();
+    let pinchStart: { d: number; z: number } | null = null;
+    wrap.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'mouse') return;
+      touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (touches.size === 2) {
+        const [a, b] = [...touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+        pinchStart = { d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), z: tz };
+      }
+    });
+    wrap.addEventListener('pointermove', (ev) => {
+      if (!touches.has(ev.pointerId)) return;
+      touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pinchStart && touches.size === 2) {
+        const [a, b] = [...touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+        const d = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+        const target = pinchStart.z * (d / pinchStart.d);
+        if (Math.abs(target - tz) > 0.12) {
+          const r = wrap.getBoundingClientRect();
+          pinchStart = null;
+          touches.clear();
+          setZoom(target, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+        }
+      }
+    });
+    const endTouch = (ev: PointerEvent) => {
+      touches.delete(ev.pointerId);
+      if (touches.size < 2) pinchStart = null;
+    };
+    wrap.addEventListener('pointerup', endTouch);
+    wrap.addEventListener('pointercancel', endTouch);
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -4107,6 +5454,7 @@ export class App {
     wrap.addEventListener('scroll', syncPanFromScroll, { passive: true });
     wrap.addEventListener('pointerdown', (ev) => {
       if ((ev.target as HTMLElement).closest('[data-tech]')) return;
+      if (ev.pointerType !== 'mouse') return; // touch pans natively (and pinches)
       dragging = true;
       lastX = ev.clientX;
       lastY = ev.clientY;
@@ -4135,9 +5483,19 @@ export class App {
       applyPan();
     });
 
+    // First open: centre the view on the current research (or selection) instead of the far-left column.
+    if (!this.techTreeCentered) {
+      this.techTreeCentered = true;
+      const focusId = civ.researching ?? this.techSelectedId;
+      const node = focusId ? layout.nodes.find((n) => n.tech.id === focusId) : undefined;
+      if (node) {
+        this.techTreePanX = Math.max(0, (node.x + TECH_NODE_W / 2) * tz - (wrap.clientWidth || 600) / 2);
+        this.techTreePanY = Math.max(0, (node.y + TECH_NODE_H / 2) * tz - (wrap.clientHeight || 400) / 2);
+      }
+    }
     queueMicrotask(() => {
       applyPan();
-      wrap.focus();
+      wrap.focus({ preventScroll: true });
     });
     this.bindModalClose(overlay);
   }
@@ -4361,6 +5719,9 @@ export class App {
     this.bindModalClose(overlay);
   }
 
+  /** Government picked in the comparison, awaiting "Start revolution". */
+  govPick: GovernmentId | null = null;
+
   /** Face-to-face negotiation with one AI leader. */
   showDiploMeeting(civId: number): void {
     showDiploMeeting(this, civId);
@@ -4385,7 +5746,10 @@ export class App {
   showGov(): void {
     const g = this.game!;
     const civ = g.playerCiv;
-    if (this.screen !== 'gov') sfxUiOpenModal();
+    if (this.screen !== 'gov') {
+      sfxUiOpenModal();
+      this.govPick = null;
+    }
     this.screen = 'gov';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
@@ -4396,10 +5760,13 @@ export class App {
     const anarchyNote = inAnarchy
       ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}`
       : '';
+    const anarchyLen = g.hasWonder(civ.id, 'liberty') ? 1 : 3;
     const cards = GOVERNMENTS.map((gov) => {
       const unlocked = avail.some((a) => a.id === gov.id);
       // GOV-ANARCHY-AUTOCRACY: do not badge interim autocracy (or any civics) as Current during anarchy
       const isCurrent = !inAnarchy && civ.government === gov.id;
+      const isPending = inAnarchy && civ.pendingGovernment === gov.id;
+      const picked = this.govPick === gov.id;
       const corr = govMeterLevel('corruption', gov.corruption);
       const prod = govMeterLevel('production', gov.production);
       const sci = govMeterLevel('science', gov.science);
@@ -4411,53 +5778,81 @@ export class App {
       const titleBits = [
         `<strong class="gov-name">${gov.name}</strong>`,
         isCurrent ? '<span class="gov-current-pip" title="Current">Current</span>' : '',
-        !unlocked ? '<span class="gov-lock" aria-hidden="true">▣</span><span class="gov-lock-label">Locked</span>' : '',
+        isPending ? '<span class="gov-pending-pip" title="After anarchy">Next</span>' : '',
+        !unlocked ? `<span class="gov-lock" aria-hidden="true">▣</span><span class="gov-lock-label">${escAttr(reqTech?.name ?? 'Locked')}</span>` : '',
       ]
         .filter(Boolean)
         .join('');
-      return `<button type="button" data-gov="${gov.id}" data-testid="gov-${gov.id}" class="gov-pick ${stateClass}" title="${lockTitle}" ${unlocked ? '' : 'disabled'}>
+      const effects = govEffectRows(gov, civ)
+        .map(
+          (r) => `<div class="gov-eff${r.tone ? ` gov-eff-${r.tone}` : ''}"><dt>${r.label}</dt><dd>${escAttr(r.value)}</dd></div>`
+        )
+        .join('');
+      return `<div class="gov-card ${stateClass}${picked ? ' picked' : ''}">
+        <button type="button" data-gov="${gov.id}" data-testid="gov-${gov.id}" class="gov-pick ${stateClass}${picked ? ' picked' : ''}" title="${lockTitle}" ${unlocked && !isCurrent ? '' : 'aria-disabled="true"'}>
               <div class="gov-title-row">${titleBits}</div>
               <div class="gov-stats">
-                <div class="gov-stat" title="Corruption ${corr}">
-                  ${this.sheetIcon('unhappy', 'Corruption')}
-                  <span class="gov-stat-lab">Corr</span>
-                  ${govPips(corr)}
-                  <span class="gov-stat-val">${corr}</span>
-                </div>
-                <div class="gov-stat" title="Production ${prod}">
-                  ${this.sheetIcon('shield', 'Production')}
-                  <span class="gov-stat-lab">Prod</span>
-                  ${govPips(prod)}
-                  <span class="gov-stat-val">${prod}</span>
-                </div>
-                <div class="gov-stat" title="Science ${sci}">
-                  ${this.sheetIcon('tech', 'Science')}
-                  <span class="gov-stat-lab">Sci</span>
-                  ${govPips(sci)}
-                  <span class="gov-stat-val">${sci}</span>
-                </div>
+                ${govRatings(gov)
+                  .map(
+                    (r) => `<div class="gov-stat gov-stat-${r.good ? 'good' : r.level === 'Med' ? 'mid' : 'bad'}" title="${r.label}: ${r.level} — ${escAttr(r.why)}">
+                  <span class="gov-stat-lab">${r.label}</span>
+                  ${govPips(r.level)}
+                  <span class="gov-stat-val">${r.level}</span>
+                </div>`
+                  )
+                  .join('')}
               </div>
-            </button>`;
+            </button>
+        <dl class="gov-effects" data-testid="gov-effects-${gov.id}">${effects}</dl>
+        <p class="gov-desc">${escAttr(gov.desc)}</p>
+      </div>`;
     }).join('');
+    const pickGov = this.govPick ? getGovernment(this.govPick) : null;
+    const confirm = pickGov
+      ? `<div class="btn-row gov-confirm" data-testid="gov-confirm">
+          <span class="gov-confirm-text">Revolution → <strong>${pickGov.name}</strong>: ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy (no science, heavy corruption).</span>
+          <button type="button" data-testid="btn-gov-cancel">Cancel</button>
+          <button type="button" class="danger" data-testid="btn-revolution">Start revolution</button>
+        </div>`
+      : '';
     overlay.innerHTML = `
       <div class="modal gov-modal" data-testid="gov-modal">
         ${this.modalTitlebar('Government')}
         <div class="modal-body">
         <p data-testid="gov-current">Current: <strong>${curLabel}</strong>${anarchyNote}</p>
         <p class="gov-current-desc muted">${inAnarchy ? 'Civil disorder — no government until order is restored.' : cur.desc}</p>
-        <p class="gov-hint muted">Revolution costs anarchy turns.</p>
+        <p class="gov-hint muted" data-testid="gov-anarchy-len">A revolution means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy${anarchyLen === 1 ? ' (Hall of Free Assembly)' : ''}. Tap a government to compare, then confirm.</p>
         <div class="gov-grid" data-testid="gov-grid">
           ${cards}
         </div>
+        ${confirm}
         </div>
       </div>`;
     overlay.querySelectorAll('[data-gov]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if ((btn as HTMLButtonElement).disabled) return;
-        g.changeGovernment((btn as HTMLElement).dataset.gov as GovernmentId);
+        if ((btn as HTMLElement).getAttribute('aria-disabled') === 'true') {
+          const id = (btn as HTMLElement).dataset.gov as GovernmentId;
+          if (!inAnarchy && civ.government === id) this.showToast(`Already under ${getGovernment(id).name}.`);
+          else this.showToast(btn.getAttribute('title') ?? 'Not available yet.');
+          return;
+        }
+        sfxUiClick();
+        this.govPick = (btn as HTMLElement).dataset.gov as GovernmentId;
         this.showGov();
-        this.updateHUD();
+        overlay.querySelector('[data-testid="gov-confirm"]')?.scrollIntoView({ block: 'nearest' });
       });
+    });
+    overlay.querySelector('[data-testid="btn-gov-cancel"]')?.addEventListener('click', () => {
+      this.govPick = null;
+      this.showGov();
+    });
+    overlay.querySelector('[data-testid="btn-revolution"]')?.addEventListener('click', () => {
+      if (!this.govPick) return;
+      sfxUiConfirm();
+      g.changeGovernment(this.govPick);
+      this.govPick = null;
+      this.showGov();
+      this.updateHUD();
     });
     this.bindModalClose(overlay);
   }
@@ -4547,8 +5942,10 @@ export class App {
     this.bindModalClose(overlay);
   }
 
-  showAdvisors(): void {
+  showAdvisors(tab?: AdvisorTab): void {
     const g = this.game!;
+    if (tab) this.advisorTab = tab;
+    else if (this.screen !== 'advisors') this.advisorTab = 'overview';
     if (this.maybeShowSciencePicker()) return;
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: do not re-trap idle cities here —
     // player may have deferred production to fix civil disorder via Advisors.
@@ -4574,10 +5971,47 @@ export class App {
       return `<button type="button" class="advisor-deep-link" data-advisor-link data-panel="${link.panel}"${cityAttr} data-testid="advisor-link-${link.panel}-${idx}">${escAttr(link.label)}</button>`;
     };
     const urgencyLabel = (u: string) => (u === 'war' ? 'Urgent' : u === 'warn' ? 'Attention' : 'Stable');
+    const tabs: { id: AdvisorTab; label: string; icon: string }[] = [
+      { id: 'overview', label: 'Overview', icon: 'advisors' },
+      { id: 'cities', label: 'Cities', icon: 'cities' },
+      { id: 'military', label: 'Military', icon: 'military' },
+      { id: 'log', label: 'Log', icon: 'log' },
+    ];
+    const tabBar = `<div class="advisor-tabs" role="tablist" data-testid="advisor-tabs">${tabs
+      .map(
+        (t) =>
+          `<button type="button" role="tab" class="advisor-tab${this.advisorTab === t.id ? ' active' : ''}" aria-selected="${this.advisorTab === t.id}" data-advisor-tab="${t.id}" data-testid="advisor-tab-${t.id}">${glyph(t.icon)}<span>${t.label}</span></button>`
+      )
+      .join('')}</div>`;
+    if (this.advisorTab !== 'overview') {
+      const body =
+        this.advisorTab === 'cities'
+          ? renderCitiesTab(this)
+          : this.advisorTab === 'military'
+            ? renderMilitaryTab(this)
+            : renderLogTab(this);
+      overlay.innerHTML = `
+      <div class="modal advisors-modal advisors-wide" data-testid="advisors-modal">
+        ${this.modalTitlebar('Advisors')}
+        <div class="modal-body">${tabBar}${body}</div>
+      </div>`;
+      this.bindModalClose(overlay);
+      overlay.querySelectorAll('[data-advisor-tab]').forEach((b) =>
+        b.addEventListener('click', () => {
+          sfxUiClick();
+          this.showAdvisors((b as HTMLElement).dataset.advisorTab as AdvisorTab);
+        })
+      );
+      if (this.advisorTab === 'cities') bindCitiesTab(this, overlay);
+      else if (this.advisorTab === 'military') bindMilitaryTab(this, overlay);
+      else bindLogTab(this, overlay);
+      return;
+    }
     overlay.innerHTML = `
       <div class="modal advisors-modal" data-testid="advisors-modal">
         ${this.modalTitlebar('Advisors')}
         <div class="modal-body">
+        ${tabBar}
         <div class="advisor-grid">
           ${reports
             .map(
@@ -4594,6 +6028,12 @@ export class App {
         </div>
       </div>`;
     this.bindModalClose(overlay);
+    overlay.querySelectorAll('[data-advisor-tab]').forEach((b) =>
+      b.addEventListener('click', () => {
+        sfxUiClick();
+        this.showAdvisors((b as HTMLElement).dataset.advisorTab as AdvisorTab);
+      })
+    );
     overlay.querySelectorAll('[data-advisor-link]').forEach((el) => {
       el.addEventListener('click', (ev) => {
         ev.preventDefault();
@@ -4649,6 +6089,8 @@ export class App {
     if (!g) return false;
     const civ = g.playerCiv;
     ensureResearching(civ);
+    // A research goal keeps choosing the next prerequisite (huts / free techs too).
+    if (!civ.researching && civ.researchGoal) advanceResearchGoal(civ);
     return civ.researching === null && availableTechs(civ).length > 0;
   }
 
@@ -5289,5 +6731,75 @@ export class App {
       overlay.innerHTML = '';
     }
     this.syncEndTurnToast();
+  }
+
+  /** Close the current modal and return to the map. */
+  closeOverlayToMap(): void {
+    this.hideOverlay();
+    if (this.game) this.game.screen = 'playing';
+    this.screen = 'playing';
+    this.updateHUD();
+  }
+
+  /** Center the map on (x, y) (closing any modal); own cities open their screen. */
+  jumpTo(x: number, y: number, cityId?: number): void {
+    const g = this.game;
+    if (!g) return;
+    const city = cityId !== undefined ? g.cities.find((c) => c.id === cityId) : g.cityAt(x, y);
+    if (city && city.civId === g.config.playerCivId) {
+      this.hideOverlay();
+      this.openCityById(city.id);
+      return;
+    }
+    this.hideOverlay();
+    g.screen = 'playing';
+    this.screen = 'playing';
+    g.cameraX = Math.max(0, Math.min(g.map.width - 1, x));
+    g.cameraY = Math.max(0, Math.min(g.map.height - 1, y));
+    if (this.renderer) {
+      this.renderer.inspectX = x;
+      this.renderer.inspectY = y;
+      window.setTimeout(() => {
+        if (this.renderer && this.renderer.inspectX === x && this.renderer.inspectY === y) {
+          this.renderer.inspectX = -1;
+          this.renderer.inspectY = -1;
+          this.requestRender();
+        }
+      }, 1600);
+    }
+    this.updateHUD();
+    this.focusPlayShell();
+  }
+
+  /** Load a save slot (title Continue / Save-Load screen / HUD Load). */
+  loadFromSlot(key?: string): boolean {
+    const loaded = GameClass.tryLoad(key);
+    if (!loaded) {
+      this.showToast('No save found');
+      return false;
+    }
+    sfxUiConfirm();
+    cancelAnimationFrame(this.raf);
+    this.attachGame(loaded);
+    this.updateHUD();
+    this.showToast('Game loaded');
+    return true;
+  }
+
+  /** Write the rotating autosave after a turn; surface storage problems once. */
+  runAutosave(): void {
+    const g = this.game;
+    if (!g || g.victory) return;
+    const r = g.autosave();
+    if (!r.ok) this.showToast(`Autosave skipped — ${r.error ?? 'storage unavailable'}`);
+    else if (r.evicted?.length) this.showToast('Storage nearly full — an old autosave was removed.');
+  }
+
+  showSpaceship(): void {
+    showSpaceship(this);
+  }
+
+  showSaves(fromTitle = false): void {
+    showSaves(this, { fromTitle });
   }
 }

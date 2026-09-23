@@ -62,6 +62,7 @@ import {
   resolveCombat,
   resolveBombard,
   pickDefender,
+  attackWinChance,
   unitTypeHp,
   registerCombatRules,
   type CombatResult,
@@ -1469,6 +1470,47 @@ export class Game {
     }
     // Move / fly to tile
     return this.moveUnit(unit, x, y);
+  }
+
+  /**
+   * Combat preview for the UI: who would defend (x, y) against `unit` and the
+   * attacker's win chance (same defender pick and bonuses as tryAttack).
+   * null when there is nothing to fight there.
+   */
+  attackOdds(
+    unit: Unit,
+    x: number,
+    y: number
+  ): { kind: 'fight' | 'capture' | 'bombard' | 'blocked'; chance: number; defender: Unit | null; reason: string } | null {
+    const ut = this.getUnitType(unit.typeId);
+    const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
+    const city = this.cityAt(x, y);
+    const enemyCity = city && city.civId !== unit.civId ? city : undefined;
+    if (!defenders.length && !enemyCity) return null;
+    if (ut.attack <= 0) return { kind: 'blocked', chance: 0, defender: null, reason: `${ut.name} cannot attack.` };
+    if (!defenders.length) {
+      return ut.domain === 'land'
+        ? { kind: 'capture', chance: 1, defender: null, reason: `Capture ${enemyCity!.name}` }
+        : { kind: 'blocked', chance: 0, defender: null, reason: 'Only land units take cities.' };
+    }
+    const tile = this.map.tiles[y]![x]!;
+    if (ut.domain === 'land' && isOcean(tile) && !city) {
+      return { kind: 'blocked', chance: 0, defender: null, reason: 'Land units cannot attack ships at sea.' };
+    }
+    const defCity = city && city.civId === defenders[0]!.civId ? city : undefined;
+    const defender =
+      pickDefender(unit, defenders, tile, defCity, (d) => techDefenseBonus(this.civs[d.civId]!, d, !!defCity)) ??
+      defenders[0]!;
+    if (ut.bombard) return { kind: 'bombard', chance: 1, defender, reason: 'Bombard' };
+    const chance = attackWinChance(
+      unit,
+      defender,
+      tile,
+      defCity,
+      techAttackBonus(this.civs[unit.civId]!, unit),
+      techDefenseBonus(this.civs[defender.civId]!, defender, !!defCity)
+    );
+    return { kind: 'fight', chance, defender, reason: '' };
   }
 
   tryAttack(unit: Unit, x: number, y: number): boolean {
@@ -2998,6 +3040,27 @@ export class Game {
     return { steps, ctx, luxuries: y.luxuries, warUnrest };
   }
 
+  /**
+   * Short human cause of a city's unhappiness, from the same inputs as the mood
+   * pipeline: e.g. "war weariness 1, 2 unhappy from units abroad, empire size −1".
+   */
+  disorderReason(city: City): string {
+    const civ = this.civs[city.civId];
+    if (!civ) return '';
+    const ctx = this.cityMoodContext(city);
+    const warCount = this.hasWonder(civ.id, 'liberty')
+      ? 0
+      : civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
+    const bits: string[] = [];
+    const war = commonwealthWarUnrest(civ, warCount);
+    if (war > 0) bits.push(`war weariness ${war}`);
+    if (ctx.militaryUnhappy > 0) bits.push(`${ctx.militaryUnhappy} unhappy from units abroad`);
+    if (ctx.empirePenalty > 0) bits.push(`empire size −${ctx.empirePenalty} content`);
+    const workers = Math.max(0, city.size - (city.specialists.entertainer + city.specialists.taxman + city.specialists.scientist));
+    if (workers > ctx.contentBase - ctx.empirePenalty) bits.push(`only ${Math.max(0, ctx.contentBase - ctx.empirePenalty)} content by default`);
+    return bits.join(', ');
+  }
+
   /** Disband one unit for lack of support, with a log line for the owner. */
   private disbandForSupport(u: Unit, city: City, why: 'shields' | 'food'): void {
     const name = this.getUnitType(u.typeId).name;
@@ -3343,7 +3406,8 @@ export class Game {
     if (disorder) {
       city.disorderTurns = (city.disorderTurns ?? 0) + 1;
       if (city.disorderTurns === 1) {
-        this.log(`${city.name} is in civil disorder!`, 'city', city);
+        const why = this.disorderReason(city);
+        this.log(`${city.name} is in civil disorder!${why ? ` (${why})` : ''}`, 'city', city);
       }
     } else {
       if ((city.disorderTurns ?? 0) > 0) {
