@@ -1,4 +1,5 @@
 import './style.css';
+import './ui/responsive.css';
 import { loadAssets } from './ui/assets';
 import { App } from './ui/app';
 
