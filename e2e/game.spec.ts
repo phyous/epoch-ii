@@ -8402,7 +8402,8 @@ test.describe('Epoch II', () => {
     const diploText = await page.getByTestId('diplo-modal').innerText();
     expect(diploText).not.toMatch(/Not contacted/);
     await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toBeVisible();
-    await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toContainText(/War/);
+    // engine3: the list shows the treaty label ("At war"), same as the audience.
+    await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toContainText(/At war/);
   });
 
 
