@@ -188,6 +188,13 @@ test.describe('Epoch II', () => {
 
     expect(progress.ok || progress.victory).toBeTruthy();
 
+    // Dismiss controls tip if still up (its overlay intercepts End Turn).
+    const tip = page.getByRole('button', { name: 'Got it' });
+    if (await tip.count()) await tip.click();
+
+    // API end-turns can set g.victory without mounting victory-screen; skip HUD clicks.
+    if (progress.victory) return;
+
     // Exhaust moves so header secondary / toast is the End Turn CTA (not Unit Needs Orders)
     await page.evaluate(() => {
       const w = window as unknown as {
@@ -1356,6 +1363,142 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('city-modal')).toBeVisible();
     await expect(page.getByTestId('city-disorder')).toBeVisible();
     await expect(page.getByTestId('city-disorder')).toContainText(/Civil Disorder/i);
+  });
+
+  // CITY-CIVIL-DISORDER-POP-LOSS: disorder freezes production only — no pop loss without starvation
+  test('disorder clears without starvation → size unchanged; real starvation still shrinks', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            size: number;
+            shields: number;
+            food: number;
+            happy: number;
+            unhappy: number;
+            content: number;
+            celebrating: boolean;
+            disorderTurns: number;
+            buildings: string[];
+            production: string | null;
+            worked: { dx: number; dy: number }[];
+            specialists: { entertainer: number; taxman: number; scientist: number };
+          }[];
+          civs: {
+            id: number;
+            government: string;
+            luxRate: number;
+            scienceRate: number;
+            atWar: number[];
+          }[];
+          config: { playerCivId: number };
+          processCity: (city: unknown) => void;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      const civ = g.civs[p]!;
+
+      // --- Case A: enter disorder with food remaining; stay 3+ turns; clear → size stable ---
+      city.buildings = city.buildings.filter(
+        (b) => !['temple', 'colosseum', 'cathedral', 'oracle', 'hanging_gardens', 'granary'].includes(b)
+      );
+      civ.government = 'autocracy'; // match live QA (Commonwealth +2 happy masks size-3 unrest)
+      civ.luxRate = 0;
+      civ.scienceRate = 5;
+      civ.atWar = [];
+      // Size 3 → 1 unhappy under autocracy (happy 0) → disorder; food stored so no starve
+      city.size = 3;
+      city.food = 20;
+      city.shields = 0;
+      city.production = 'warrior';
+      city.disorderTurns = 0;
+      city.celebrating = false;
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.worked = [
+        { dx: 1, dy: 0 },
+        { dx: -1, dy: 0 },
+        { dx: 0, dy: 1 },
+      ];
+
+      const sizeBefore = city.size;
+      const shieldsBefore = city.shields;
+      const sizesDuringDisorder: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        g.processCity(city);
+        sizesDuringDisorder.push(city.size);
+      }
+      const afterProlonged = {
+        size: city.size,
+        food: city.food,
+        disorderTurns: city.disorderTurns,
+        shieldsDelta: city.shields - shieldsBefore,
+        sizesDuringDisorder: [...sizesDuringDisorder],
+      };
+
+      // Clear disorder (temple + lux) and process another turn — size must stay
+      if (!city.buildings.includes('temple')) city.buildings.push('temple');
+      if (!city.buildings.includes('colosseum')) city.buildings.push('colosseum');
+      civ.luxRate = 4;
+      city.disorderTurns = 0;
+      const sizeBeforeClear = city.size;
+      g.processCity(city);
+      const afterClear = {
+        size: city.size,
+        disorderTurns: city.disorderTurns,
+        sizeBeforeClear,
+      };
+
+      // --- Case B: true starvation still reduces population ---
+      // ensureWorkedTiles auto-fills empty worked, so start deeply negative in the bin
+      if (!city.buildings.includes('temple')) city.buildings.push('temple');
+      if (!city.buildings.includes('colosseum')) city.buildings.push('colosseum');
+      civ.government = 'autocracy';
+      civ.luxRate = 0;
+      city.size = 3;
+      city.food = -50; // survives one turn of surplus → still food < 0 → starve
+      city.disorderTurns = 0;
+      city.celebrating = false;
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      g.processCity(city);
+      const afterStarve = {
+        size: city.size,
+        food: city.food,
+        disorderTurns: city.disorderTurns,
+      };
+
+      return {
+        sizeBefore,
+        afterProlonged,
+        afterClear,
+        afterStarve,
+      };
+    });
+
+    // Prolonged disorder must NOT shrink (was every 3 turns — CITY-CIVIL-DISORDER-POP-LOSS)
+    expect(result.afterProlonged.disorderTurns).toBeGreaterThanOrEqual(3);
+    expect(result.afterProlonged.size).toBe(result.sizeBefore);
+    expect(result.afterProlonged.sizesDuringDisorder.every((s) => s === result.sizeBefore)).toBe(
+      true
+    );
+    expect(result.afterProlonged.food).toBeGreaterThanOrEqual(0);
+    // Production still frozen while disordered
+    expect(result.afterProlonged.shieldsDelta).toBe(0);
+
+    // After order restored, size unchanged
+    expect(result.afterClear.disorderTurns).toBe(0);
+    expect(result.afterClear.size).toBe(result.afterClear.sizeBeforeClear);
+
+    // Real starvation path still allows pop loss
+    expect(result.afterStarve.size).toBeLessThan(3);
   });
 
   test('rush buy finishes production for gold; blocked in disorder', async ({ page }) => {
