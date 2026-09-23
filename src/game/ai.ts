@@ -162,8 +162,9 @@ function manageCities(game: Game, civId: number): void {
       city.production = 'port';
     } else if (!city.buildings.includes('factory') && buildings.includes('factory')) {
       city.production = 'factory';
-    } else if (!city.buildings.includes('apollo') && buildings.includes('apollo')) {
-      city.production = 'apollo';
+    } else if (game.aiSpecialProduction(city)) {
+      // Content hook: wonders + space race (Epoch Spire, then spaceship parts).
+      city.production = game.aiSpecialProduction(city);
     } else {
       city.production = pickBestMilitary(units, coastal) ?? 'warrior';
     }
@@ -176,6 +177,8 @@ function pickBestMilitary(unitIds: string[], coastal = true): string | null {
     (u) =>
       unitIds.includes(u.id) &&
       (u.role === 'military' || u.role === 'naval' || u.role === 'air') &&
+      u.attack > 0 &&
+      !u.missile &&
       (coastal || u.domain !== 'sea')
   );
   if (!military.length) return null;

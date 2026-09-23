@@ -9,9 +9,10 @@ import {
   techSuperRecycling,
 } from './techBonuses';
 
-export function cityPollutionPoints(city: City, civ?: CivState): number {
+export function cityPollutionPoints(city: City, civ?: CivState, opts?: { verdant?: boolean }): number {
   let p = 0;
-  if (city.size >= 8) p += city.size - 7;
+  // Mass Transit removes population pollution (Civ II).
+  if (city.size >= 8 && !city.buildings.includes('mass_transit')) p += city.size - 7;
   if (city.buildings.includes('factory')) p += 2;
   if (city.buildings.includes('power_plant') && !(civ && techCleanPower(civ))) p += 3;
   if (city.buildings.includes('ironworks')) p += 1;
@@ -20,6 +21,7 @@ export function cityPollutionPoints(city: City, civ?: CivState): number {
     else p = Math.floor(p / 2);
   }
   if (civ) p = Math.floor(p * techPollutionFactor(civ));
+  if (opts?.verdant) p = Math.floor(p / 2);
   city.pollutionLocal = p;
   return p;
 }
@@ -28,9 +30,10 @@ export function placePollution(
   city: City,
   map: GameMap,
   rng: RNG,
-  civ?: CivState
+  civ?: CivState,
+  opts?: { verdant?: boolean }
 ): Tile | null {
-  const pts = cityPollutionPoints(city, civ);
+  const pts = cityPollutionPoints(city, civ, opts);
   if (pts < 3) return null;
   if (!rng.chance(Math.min(0.6, pts * 0.08))) return null;
 
@@ -124,8 +127,10 @@ export function tickPollutionForCiv(
   rng: RNG
 ): string[] {
   const msgs: string[] = [];
+  const verdantCity = cities.find((c) => c.buildings.includes('verdant'));
+  const verdant = !!verdantCity && verdantCity.civId === civ.id;
   for (const city of cities.filter((c) => c.civId === civ.id)) {
-    const tile = placePollution(city, map, rng, civ);
+    const tile = placePollution(city, map, rng, civ, { verdant });
     if (tile) {
       msgs.push(`Pollution near ${city.name}.`);
     }

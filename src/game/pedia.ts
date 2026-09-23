@@ -6,6 +6,7 @@ import {
   BUILDINGS,
   TECHS,
   TERRAIN_YIELD,
+  TERRAIN_NAMES,
   type Terrain,
   type UnitType,
   type BuildingType,
@@ -26,17 +27,6 @@ export interface PediaEntry {
   lines: string[];
 }
 
-const TERRAIN_NAMES: Record<Terrain, string> = {
-  ocean: 'Ocean',
-  grassland: 'Grassland',
-  plains: 'Plains',
-  forest: 'Forest',
-  hills: 'Hills',
-  mountains: 'Mountains',
-  desert: 'Desert',
-  swamp: 'Swamp',
-  river: 'River',
-};
 
 function unitEntry(u: UnitType): PediaEntry {
   const req = u.requires ? `Requires ${u.requires.replace(/_/g, ' ')}` : 'No tech requirement';
@@ -49,7 +39,7 @@ function unitEntry(u: UnitType): PediaEntry {
   if (u.caravan) extras.push('Establishes trade routes');
   if (u.popCost) extras.push(`Costs ${u.popCost} population; a size-${u.popCost} city cannot finish it`);
   if (u.antiMounted) extras.push('Defense ×2 against mounted units');
-  if (u.mounted) extras.push('Mounted (Spearmen defend ×2 against it)');
+  if (u.mounted) extras.push('Mounted (Pikemen defend ×2 against it)');
   if (u.ignoreZoc) extras.push('Ignores zones of control');
   if (u.amphibious) extras.push('May attack straight from a ship');
   if (u.attack <= 0) extras.push('Cannot attack');
@@ -180,7 +170,7 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
       'Each round the attacker wins with chance Attack ÷ (Attack + Defense). The loser of the round loses 10 HP per point of the winner\'s firepower. Fights continue until one unit dies; the winner keeps its wounds.',
       'Defense multipliers: hills ×1.5, mountains ×2, forest/swamp ×1.25, river ×1.25; fortified or inside a city ×1.5; fortress ×2.',
       'City Walls triple defense against land attacks; a Coastal Battery doubles it against ships; a Flak Battery doubles it against aircraft.',
-      'Veterans fight at +50%. Spearmen defend at ×2 against mounted units. Ships bombarding land fight at firepower 1 on both sides.',
+      'Veterans fight at +50%. Pikemen defend at ×2 against mounted units. Howitzers ignore City Walls; Shield Cruisers defend ×5 against aircraft. Ships bombarding land fight at firepower 1 on both sides.',
       'The strongest defender on a tile always answers the attack. If it loses outside a city or fortress, every unit on that tile is destroyed.',
       'Units with 0 attack cannot attack. An attack costs one move point.',
     ],

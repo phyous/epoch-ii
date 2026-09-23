@@ -1,5 +1,5 @@
 import type { Tile, Terrain, MapSize } from './types';
-import { MAP_DIMS, TERRAIN_YIELD } from './types';
+import { MAP_DIMS, TERRAIN_YIELD, SPECIALS } from './types';
 import type { RNG } from './rng';
 
 export interface GameMap {
@@ -108,6 +108,7 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
       } else {
         terrain = 'plains';
       }
+      if (terrain !== 'ocean') terrain = applyLatitude(terrain, x, y, h, m, moistSeed);
 
       tiles[y]![x] = {
         x,
@@ -128,7 +129,91 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
   const flowDir = carveRivers(tiles, elev, w, h, rng);
   computeRiverMasks({ width: w, height: h, tiles }, flowDir);
 
-  return { width: w, height: h, tiles };
+  const map = { width: w, height: h, tiles };
+  placeSpecials(map, rng);
+  return map;
+}
+
+/** Land tiles per special resource (Civ II ≈ 1 in 12). */
+export const LAND_TILES_PER_SPECIAL = 12;
+/** Near-shore ocean tiles per Fish/Whales. */
+export const COAST_TILES_PER_SPECIAL = 10;
+
+/**
+ * Latitude bands: glacier at the poles, tundra just inside, jungle near the equator.
+ * `lat` is 0 at the equator row and 1 at the top/bottom rows, with soft noise on edges.
+ */
+function applyLatitude(terrain: Terrain, x: number, y: number, h: number, m: number, seed: number): Terrain {
+  const half = Math.max(1, (h - 1) / 2);
+  const lat = Math.abs(y - half) / half + (fbm(x + 71, y + 13, 2, 0.18, seed + 5) - 0.5) * 0.2;
+  if (lat > 0.96) return 'glacier';
+  if (lat > 0.82) return terrain === 'mountains' || terrain === 'hills' ? terrain : 'tundra';
+  if (lat < 0.24) {
+    if (terrain === 'swamp') return 'jungle';
+    if (terrain === 'forest' && m > 0.64) return 'jungle';
+    if (terrain === 'grassland' && m > 0.54) return 'jungle';
+  }
+  return terrain;
+}
+
+/**
+ * Scatter special resources: ~1 per 12 land tiles (never adjacent to another
+ * special) plus Fish/Whales in shallow water within 2 tiles of land.
+ */
+export function placeSpecials(map: GameMap, rng: RNG): void {
+  const { width: w, height: h, tiles } = map;
+  const land: Tile[] = [];
+  const shore: Tile[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = tiles[y]![x]!;
+      t.special = null;
+      if (t.terrain !== 'ocean') land.push(t);
+      else if (nearLandWithin(map, x, y, 2)) shore.push(t);
+    }
+  }
+  const shuffle = (arr: Tile[]) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = rng.int(i + 1);
+      const tmp = arr[i]!;
+      arr[i] = arr[j]!;
+      arr[j] = tmp;
+    }
+  };
+  const blocked = (t: Tile) => {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (tiles[t.y + dy]?.[t.x + dx]?.special) return true;
+      }
+    }
+    return false;
+  };
+  const place = (pool: Tile[], target: number) => {
+    shuffle(pool);
+    let n = 0;
+    for (const t of pool) {
+      if (n >= target) break;
+      const opts = SPECIALS.filter((s) => s.terrains.includes(t.terrain));
+      if (!opts.length || blocked(t)) continue;
+      // Whales are rarer than fish.
+      const pick =
+        t.terrain === 'ocean' ? (rng.next() < 0.65 ? opts.find((o) => o.id === 'fish')! : opts.find((o) => o.id === 'whales')!) : rng.pick(opts);
+      t.special = pick.id;
+      n++;
+    }
+  };
+  place(land, Math.round(land.length / LAND_TILES_PER_SPECIAL));
+  place(shore, Math.round(shore.length / COAST_TILES_PER_SPECIAL));
+}
+
+function nearLandWithin(map: GameMap, x: number, y: number, r: number): boolean {
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const n = map.tiles[y + dy]?.[x + dx];
+      if (n && n.terrain !== 'ocean') return true;
+    }
+  }
+  return false;
 }
 
 function clamp01(v: number): number {
