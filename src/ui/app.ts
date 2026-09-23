@@ -207,7 +207,7 @@ export class App {
   sciencePickerDiscovered: string | null = null;
   /** Open picker after city modal closes (first city founded). */
   pendingSciencePickerAfterCity = false;
-  /** Blocking production picker when a player city is Idle after complete. */
+  /** Production picker open after Idle complete; Close/Esc may defer (leave Idle). */
   productionPickerGate = false;
   productionPickerCityId: number | null = null;
   /** Log-once flag for NEXTIDLE repair catch (never spam console). */
@@ -1267,13 +1267,11 @@ export class App {
         }
         return;
       }
-      // CITY-PROD-IDLE-NO-PROMPT: Esc blocked while production picker gate is active
-      // NEXTIDLE follow-up2: use maybeShow (try/catch) — bare needs+show threw .length
-      if (this.productionPickerGate && this.needsProductionPicker()) {
-        this.showToast('You must choose production.');
-        if (this.screen !== 'production-picker') {
-          this.maybeShowProductionPicker();
-        }
+      // PROD-MODAL-CLOSE-BLOCKED-DISORDER: Esc defers production (leave Idle) —
+      // critical when city is in civil disorder / production frozen so player can
+      // reach Advisors / city screen. Soft re-prompt remains on End Turn / Enter.
+      if (this.screen === 'production-picker' || this.productionPickerGate) {
+        this.deferProductionPicker();
         return;
       }
       sfxUiCancel();
@@ -3540,7 +3538,8 @@ export class App {
   showAdvisors(): void {
     const g = this.game!;
     if (this.maybeShowSciencePicker()) return;
-    if (this.maybeShowProductionPicker()) return;
+    // PROD-MODAL-CLOSE-BLOCKED-DISORDER: do not re-trap idle cities here —
+    // player may have deferred production to fix civil disorder via Advisors.
     if (this.screen !== 'advisors') sfxUiOpenModal();
     this.screen = 'advisors';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -3909,6 +3908,23 @@ export class App {
     this.productionPickerSelected = null;
   }
 
+  /**
+   * PROD-MODAL-CLOSE-BLOCKED-DISORDER: Close / Esc defer — dismiss modal without
+   * choosing production. City stays Idle; End Turn / Enter soft-surfaces again.
+   */
+  deferProductionPicker(): void {
+    sfxUiCancel();
+    this.dismissProductionPickerGate();
+    this.hideOverlay();
+    if (this.game) this.game.screen = 'playing';
+    this.screen = 'playing';
+    try {
+      this.updateHUD();
+    } catch {
+      /* belt */
+    }
+  }
+
   beginProductionFromPicker(prodId: string): void {
     const g = this.game;
     if (!g || this.productionPickerCityId == null) return;
@@ -4086,7 +4102,7 @@ export class App {
       <div class="modal science-picker-modal production-picker-modal" data-testid="production-picker" role="dialog" aria-modal="true" aria-labelledby="production-picker-title">
         <div class="civ2-titlebar">
           <span class="title-text" id="production-picker-title">City Production</span>
-          <button type="button" class="modal-x" data-testid="production-picker-x" aria-label="Close" title="Choose production">✕</button>
+          <button type="button" class="modal-x" data-testid="production-picker-x" aria-label="Close" title="Defer production (Esc)">✕</button>
         </div>
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="production-picker-lead">${escAttr(lead)}</p>
@@ -4103,13 +4119,11 @@ export class App {
         </div>
       </div>`;
 
-    const blockDismiss = () => {
-      this.showToast('You must choose production.');
-    };
+    // PROD-MODAL-CLOSE-BLOCKED-DISORDER: ✕ defers (does not force a pick)
     overlay.querySelector('[data-testid="production-picker-x"]')?.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      blockDismiss();
+      this.deferProductionPicker();
     });
     overlay.querySelectorAll('[data-prod-pick-tab]').forEach((el) => {
       el.addEventListener('click', () => {

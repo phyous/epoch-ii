@@ -1862,10 +1862,9 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('production-picker')).toBeVisible();
     await expect(page.getByTestId('production-picker-lead')).toContainText(/Barracks|finished|build/i);
 
-    // Esc must not dismiss (forced attention)
+    // PROD-MODAL-CLOSE-BLOCKED-DISORDER: Esc defers — modal gone, city stays Idle
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('production-picker')).toBeVisible();
-    await expect(page.getByTestId('ui-toast')).toContainText(/must choose production/i);
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
 
     // Still Idle until confirmed
     const mid = await page.evaluate(() => {
@@ -1875,6 +1874,14 @@ test.describe('Epoch II', () => {
       return g.cities.find((c) => c.civId === g.config.playerCivId)!.production;
     });
     expect(mid).toBeNull();
+
+    // Soft re-open so Begin Production path still covered
+    const reopened = await page.evaluate(() => {
+      const app = (window as unknown as { __epochApp: { maybeShowProductionPicker: () => boolean } }).__epochApp;
+      return app.maybeShowProductionPicker();
+    });
+    expect(reopened).toBeTruthy();
+    await expect(page.getByTestId('production-picker')).toBeVisible();
 
     await page.getByTestId('prod-pick-warrior').click();
     await expect(page.getByTestId('prod-pick-warrior')).toHaveClass(/selected/);
@@ -1934,6 +1941,128 @@ test.describe('Epoch II', () => {
     await page.getByTestId('btn-endturn').click();
     await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 5_000 });
     await expect(page.getByTestId('production-picker-lead')).toContainText(/idle|produce/i);
+  });
+
+  test('PROD-MODAL-CLOSE-BLOCKED-DISORDER: Close/Esc defers on frozen city; Advisors usable', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { gold: number; luxRate: number; scienceRate: number }[];
+          cities: {
+            id: number;
+            civId: number;
+            name: string;
+            size: number;
+            production: string | null;
+            shields: number;
+            buildings: string[];
+            happy: number;
+            content: number;
+            unhappy: number;
+            disorderTurns: number;
+            specialists: { entertainers: number; taxmen: number; scientists: number };
+          }[];
+          units: { civId: number; typeId: string }[];
+          prodCost: (id: string) => number;
+          completeProduction: (city: unknown) => void;
+          playerProductionIdleQueue: { cityId: number; finishedName: string }[];
+        };
+        __epochApp: { maybeShowProductionPicker: () => boolean; updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      // Force civil disorder (production frozen): strip happiness, raise size/unrest
+      city.buildings = city.buildings.filter((b) => b !== 'temple' && b !== 'colosseum' && b !== 'cathedral');
+      g.civs[p]!.luxRate = 0;
+      g.civs[p]!.scienceRate = 50;
+      g.civs[p]!.gold = 0;
+      city.size = 4;
+      city.happy = 0;
+      city.content = 1;
+      city.unhappy = 3;
+      city.disorderTurns = 2;
+      city.specialists = { entertainers: 0, taxmen: 0, scientists: 0 };
+      // Finish a unit so idle picker opens ("finished Archer…")
+      city.production = 'warrior';
+      const cost = g.prodCost('warrior');
+      city.shields = cost;
+      city.shields -= cost;
+      g.completeProduction(city);
+      app.updateHUD();
+      const opened = app.maybeShowProductionPicker();
+      return {
+        opened,
+        production: city.production,
+        cityName: city.name,
+        unhappy: city.unhappy,
+        happy: city.happy,
+        disorderTurns: city.disorderTurns,
+        queueLen: g.playerProductionIdleQueue.length,
+        finished: g.playerProductionIdleQueue[0]?.finishedName ?? null,
+      };
+    });
+    expect(setup.opened).toBeTruthy();
+    expect(setup.production).toBeNull();
+    expect(setup.unhappy).toBeGreaterThanOrEqual(setup.happy);
+    expect(setup.queueLen).toBeGreaterThanOrEqual(1);
+
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+    await expect(page.getByTestId('production-picker-lead')).toContainText(/finished|idle|build/i);
+
+    // Close (X) must dismiss without requiring a pick
+    await page.getByTestId('production-picker-x').click();
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
+
+    const afterClose = await page.evaluate(() => {
+      const g = (window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { civId: number; production: string | null }[];
+        };
+      }).__epochGame;
+      return g.cities.find((c) => c.civId === g.config.playerCivId)!.production;
+    });
+    expect(afterClose).toBeNull();
+
+    // HUD / Advisors reachable (was blocked behind modal)
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible({ timeout: 5_000 });
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('advisors-modal')).toHaveCount(0);
+
+    // Escape also defers when picker re-surfaces (e.g. End Turn soft prompt)
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          units: { civId: number; movesLeft: number; fortified: boolean; orders: string | null }[];
+        };
+        __epochApp: { updateHUD: () => void; maybeShowProductionPicker: () => boolean };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      for (const u of g.units.filter((x) => x.civId === p)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'sleep';
+      }
+      w.__epochApp.updateHUD();
+      w.__epochApp.maybeShowProductionPicker();
+    });
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
+    // Map HUD still usable
+    await expect(page.getByTestId('btn-endturn')).toBeVisible();
+    await expect(page.getByTestId('btn-advisors')).toBeEnabled();
   });
 
   test('CITY-RUSHBUY-NO-COMPLETE: rush Warrior spawns unit and clears queue', async ({ page }) => {
