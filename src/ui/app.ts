@@ -1988,17 +1988,22 @@ export class App {
       const text = String(e.text ?? '').trim();
       if (!text || seen.has(text)) continue;
       const mentionsMine = myCities.find((c) => text.includes(c.name));
+      const me = CIVS[pid];
+      const mentionsRival = CIVS.some(
+        (c, i) => i !== pid && !!c && (text.includes(c.name) || (!!c.adjective && text.includes(c.adjective)))
+      );
+      const mentionsMe = !!me && (text.includes(me.name) || text.includes(me.adjective));
+      const rivalCityOnly = !mentionsMine && allCities.some((c) => c.civId !== pid && text.includes(c.name));
       const keep =
-        e.kind === 'tech' ||
+        (e.kind === 'tech' && (mentionsMe || !mentionsRival)) ||
         e.kind === 'diplomacy' ||
         e.kind === 'victory' ||
         e.kind === 'combat' ||
-        (e.kind === 'city' && (!!mentionsMine || important.test(text))) ||
+        (e.kind === 'city' && (!!mentionsMine || (!rivalCityOnly && important.test(text) && !mentionsRival) || /captur|destroy/i.test(text))) ||
         ((e.kind === 'info' || e.kind === 'pollution' || e.kind === 'spy') && !!mentionsMine && important.test(text));
       if (!keep) continue;
       // AI-vs-AI combat far away is noise; keep combat only if it names us or our cities.
       if (e.kind === 'combat') {
-        const me = CIVS[pid];
         const aboutUs =
           !!mentionsMine ||
           (me && (text.includes(me.name) || text.includes(me.adjective))) ||
