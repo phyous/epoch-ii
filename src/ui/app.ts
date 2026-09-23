@@ -267,6 +267,15 @@ export class App {
   pointers = new Map<number, { x: number; y: number }>();
   pinch: null | { startDist: number; startZoom: number; lastMidX: number; lastMidY: number } = null;
   lastPointerType = 'mouse';
+  /** True once any map pointer event arrived (lastPointerType is then real). */
+  sawPointer = false;
+
+  /** Word hints for touch ("tap") or mouse ("click"). */
+  usesTouch(): boolean {
+    if (this.sawPointer) return this.lastPointerType !== 'mouse';
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    return coarse || (typeof window !== 'undefined' && 'ontouchstart' in window) || this.isCompact();
+  }
   /** Render scheduling: repaint only when dirty (plus a slow pulse for the selection ring). */
   renderDirty = true;
   lastRenderAt = 0;
@@ -1371,6 +1380,7 @@ export class App {
     const canvas = this.renderer?.canvas;
     if (!canvas || this.screen !== 'playing') return;
     this.lastPointerType = e.pointerType;
+    this.sawPointer = true;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -2363,7 +2373,7 @@ export class App {
       const n = Number(localStorage.getItem('epoch-ii-lp-hint') ?? '0');
       if (n < 3) {
         localStorage.setItem('epoch-ii-lp-hint', String(n + 1));
-        const mouse = this.lastPointerType ? this.lastPointerType === 'mouse' : !(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+        const mouse = !this.usesTouch();
         hint = `<div class="uh-hint" data-testid="uh-longpress-hint">Tip: ${mouse ? 'double-click a city to open it directly; right-click sends the selected unit.' : 'long-press any tile for its terrain, yields and every unit there.'}</div>`;
       }
     } catch {
@@ -3211,14 +3221,17 @@ export class App {
     this.clearAttackPreview();
     const seqBefore = g.combatFeedbackSeq;
     const snap = this.snapshotPlayer();
-    const battlesBefore = this.combatHistory.length;
     g.endTurn();
     if (g.combatFeedbackSeq !== seqBefore) this.aiFeedbackSeq = g.combatFeedbackSeq;
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
     const fresh = after.slice(idx + 1);
-    this.lastTurnDiff = { snap, battles: this.combatHistory.slice(battlesBefore) };
+    // Every fight since the last report: your own attacks this turn (after the fact)
+    // and everything the AI did to you during End Turn.
+    const since = this.reportBattleSeq;
+    this.lastTurnDiff = { snap, battles: this.combatHistory.filter((b) => b.seq > since) };
+    this.reportBattleSeq = this.battleSeq;
     this.runAutosave();
     this.afterTurn();
     this.handlePendingArrival();
@@ -3243,7 +3256,7 @@ export class App {
     const battleTiles = new Set<string>();
     const lead: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; card?: boolean }[] = [];
     if (diff) {
-      for (const b of this.describeTurnDiff(diff)) {
+      for (const b of this.describeTurnDiff(diff, entries)) {
         lead.push(b);
         if (b.x !== undefined) battleTiles.add(`${b.x},${b.y}`);
       }
@@ -3258,7 +3271,7 @@ export class App {
       const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
       const eAt = logTarget(g, e);
       // Combat already summarised as a battle card at this tile: skip the raw line.
-      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur|pillag/i.test(text)) continue;
+      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur/i.test(text)) continue;
       if (taggedMe) {
         seen.add(text);
         picks.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y, cityId: eAt?.cityId });
@@ -3345,7 +3358,10 @@ export class App {
   turnReportItems: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
 
   /** Every fight involving the player (captured from Game.recordCombat). */
+  battleSeq = 0;
+  reportBattleSeq = 0;
   combatHistory: {
+    seq: number;
     turn: number;
     attackerCivId: number;
     defenderCivId: number;
@@ -3381,6 +3397,7 @@ export class App {
         if ((a === pid || d === pid) && result?.feedback) {
           const fb = result.feedback;
           this.combatHistory.push({
+            seq: ++this.battleSeq,
             turn: game.turn,
             attackerCivId: a,
             defenderCivId: d,
@@ -3427,7 +3444,7 @@ export class App {
   }
 
   /** Battle cards, stack losses and pillage of our land since the snapshot. */
-  describeTurnDiff(diff: NonNullable<App['lastTurnDiff']>): { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] {
+  describeTurnDiff(diff: NonNullable<App['lastTurnDiff']>, entries: GameLogEntry[] = []): { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] {
     const g = this.game!;
     const pid = g.config.playerCivId;
     const out: { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] = [];
@@ -3489,9 +3506,12 @@ export class App {
       if (what) pil.push({ x, y, what });
     }
     for (const p of pil.slice(0, 3)) {
+      // Name the raider from the engine's log line when it has one ("Chinese Legion pillaged…").
+      const logged = entries.find((e) => /pillag/i.test(String(e.text)) && e.x === p.x && e.y === p.y);
+      const actor = logged ? /^(.*?)\s+pillaged/i.exec(String(logged.text))?.[1] : undefined;
       const by = g.units.find((o) => o.civId !== pid && o.x === p.x && o.y === p.y);
       out.push({
-        text: `${by ? `${civAdj(by.civId)} ${g.getUnitType(by.typeId).name}` : 'Raiders'} pillaged your ${p.what} at (${p.x}, ${p.y}).`,
+        text: `${actor ?? (by ? `${civAdj(by.civId)} ${g.getUnitType(by.typeId).name}` : 'Raiders')} pillaged your ${p.what} at (${p.x}, ${p.y}).`,
         kind: 'combat',
         x: p.x,
         y: p.y,
@@ -7750,7 +7770,7 @@ export class App {
     const text = el?.querySelector('.coach-mark-text') as HTMLElement | null;
     if (!el || !text) return;
     const def = TIPS.find((t) => t.id === want.id)!;
-    const touch = this.lastPointerType ? this.lastPointerType !== 'mouse' : this.isCompact();
+    const touch = this.usesTouch();
     text.textContent = touch ? def.touch : def.desk;
     el.dataset.tip = want.id;
     el.classList.remove('hidden');

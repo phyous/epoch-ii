@@ -77,7 +77,7 @@ function attitudeWhyHtml(g: Game, civId: number): string {
   const rows = parts
     .map((p) => `<li class="${p.value > 0 ? 'att-pos' : 'att-neg'}"><span class="att-val">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)}</span> ${esc(p.label)}</li>`)
     .join('');
-  return `<details class="att-why" data-testid="dm-attitude-why"><summary>Why?</summary><ul>${rows}</ul></details>`;
+  return `<details class="att-why" data-testid="dm-attitude-why"><summary>Why they feel this way</summary><ul>${rows}</ul></details>`;
 }
 
 export function portraitHtml(civId: number, cls: string, testId: string): string {
@@ -188,12 +188,13 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
             <div class="dm-traits">${traits.map((t, i) => `<span class="dm-trait ${traitCls(i)}">${t}</span>`).join('')}</div>
             <dl class="dm-facts">
               <div><dt>Treaty</dt><dd data-testid="dm-treaty">${treatyLabel(st)}</dd></div>
-              <div><dt>Attitude</dt><dd data-testid="dm-attitude">${attitudeLabel(att)} <span class="dm-num">(${att > 0 ? '+' : ''}${att})</span>${attitudeWhyHtml(g, civId)}</dd></div>
+              <div><dt>Attitude</dt><dd data-testid="dm-attitude">${attitudeLabel(att)} <span class="dm-num">(${att > 0 ? '+' : ''}${att})</span></dd></div>
               <div><dt>Military</dt><dd>${powerWord(g, civId)}</dd></div>
               <div><dt>Their word</dt><dd>${reputationLabel(theirRep)}</dd></div>
               <div><dt>Our word</dt><dd data-testid="dm-reputation">${reputationLabel(rep)}</dd></div>
               <div><dt>Treasury</dt><dd>${Math.floor(ai.gold)} gold</dd></div>
             </dl>
+            ${attitudeWhyHtml(g, civId)}
           </div>
         </section>
         <div class="dm-speech dm-mood-${meeting.mood}" data-testid="dm-speech" aria-live="polite">

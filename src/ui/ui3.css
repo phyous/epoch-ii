@@ -337,8 +337,10 @@
 
 /* ——— Wonder race notes in the production picker ——— */
 .prod-race { display: flex; flex-direction: column; gap: 0.05rem; margin-top: 0.15rem; font-size: 0.74rem; line-height: 1.25; text-align: left; }
-.prod-race-own { color: #ffd88a; }
-.prod-race-rival { color: #ffaa98; }
+.prod-race-own { color: #6a4200; font-weight: 700; }
+.prod-race-rival { color: #8c1c12; font-weight: 700; }
+.science-pick-row.selected .prod-race-own { color: #ffd88a; }
+.science-pick-row.selected .prod-race-rival { color: #ffb0a0; }
 
 /* ——— Production auto-choose toasts ——— */
 .prod-toasts {
@@ -364,6 +366,14 @@
 .prod-toast-more { font-size: 0.74rem; }
 .prod-toast-x { position: absolute; top: 0.3rem; right: 0.3rem; width: 36px; height: 36px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
 .prod-toast-x .glyph { width: 14px; height: 14px; }
+@media (max-width: 900px), (max-height: 500px) {
+  /* Leave the map's zoom column free. */
+  .prod-toasts {
+    left: calc(0.5rem + var(--safe-left));
+    transform: none;
+    width: min(440px, calc(100% - 4.6rem - var(--safe-left) - var(--safe-right)));
+  }
+}
 @media (max-width: 900px), (max-height: 500px) {
   .prod-toast-change { min-height: 40px; }
   .prod-toast-x { width: 40px; height: 40px; }
@@ -451,3 +461,9 @@
 .att-pos { color: #a8e090; }
 .att-neg { color: #f0a090; }
 .diplo-row-why { font-size: 0.74rem; margin: 0.1rem 0 0.25rem; }
+.dm-id .att-why { margin-top: 0.35rem; }
+.dm-id .att-why summary { color: #6a4200; font-weight: 700; }
+.dm-id .att-why li { overflow-wrap: anywhere; color: #2a1a08; }
+.dm-id .att-pos .att-val { color: #1e6a1e; }
+.dm-id .att-neg .att-val { color: #9a2418; }
+.dm-id .att-why li.att-pos, .dm-id .att-why li.att-neg { color: #2a1a08; }
