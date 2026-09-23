@@ -5,10 +5,11 @@
 import { Game } from '../../src/game/game';
 import { runAI } from '../../src/game/ai';
 import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../../src/game/types';
-import { aiAnswerEvent, ensureDiplo, pendingEvents, resolveDiploEvent } from '../../src/game/diplomacy';
+import { aiAnswerEvent, ensureDiplo, pendingEvents, resolveDiploEvent, personalityOf, traitLabels } from '../../src/game/diplomacy';
 
 const totals: Record<string, number> = {};
 const rows: string[] = [];
+const warRows: string[] = [];
 let earlyElims = 0;
 
 const from = Number(process.argv[2] ?? 1);
@@ -32,6 +33,22 @@ const eraOf = (techs: string[]) => {
 
 for (let seed = from; seed <= to; seed++) {
   const g = new Game({ mapSize: size, difficulty, playerCivId: 0, seed, opponents: 3, barbarians });
+  // PASSIVE=1: seat 0 plays like a peaceful builder (never starts wars), as a human often does.
+  if (process.env.PASSIVE) {
+    const d0 = ensureDiplo(g);
+    d0.personality = { ...(d0.personality ?? {}), 0: { aggression: -1, expansion: 0, militarism: -1 } };
+  }
+  const pers = g.civs
+    .filter((c) => c.inGame && c.id !== 0 && !c.isBarbarian)
+    .map((c) => `${name(c.id)}[${traitLabels(c.id).map((t) => t.slice(0, 4)).join('/')}]`)
+    .join(' ');
+  void personalityOf;
+  let aiAiCaptures = 0;
+  let aiAiWars = 0;
+  let seat0Wars = 0;
+  let neighbourWars = 0;
+  let neighbour = -1;
+  const atWarPairs = new Set<string>();
   let civCaptures = 0;
   let firstElim: number | null = null;
   const eventKinds: Record<string, number> = {};
@@ -49,6 +66,7 @@ for (let seed = from; seed <= to; seed++) {
     if (city.civId !== old) {
       captures++;
       if (by.civId !== BARBARIAN_CIV_ID && old !== BARBARIAN_CIV_ID) civCaptures++;
+      if (by.civId !== BARBARIAN_CIV_ID && old !== BARBARIAN_CIV_ID && by.civId !== 0 && old !== 0) aiAiCaptures++;
       if (by.civId === BARBARIAN_CIV_ID) {
         barbCaptures++;
         if (wasCapital && g.turn < 100) barbCapitalLossesBefore100++;
@@ -91,6 +109,38 @@ for (let seed = from; seed <= to; seed++) {
       runAI(g, 0, { forceSeat: true });
     }
     g.endTurn();
+    // Neighbour of seat 0: the AI whose nearest city is closest to seat 0's cities (fixed at T40).
+    if (g.turn === 40 || (neighbour < 0 && g.turn > 40)) {
+      let bd = Infinity;
+      const mine = g.cities.filter((c) => c.civId === 0);
+      for (const o of g.cities) {
+        if (o.civId === 0 || o.civId === BARBARIAN_CIV_ID) continue;
+        for (const m of mine) {
+          const dd = Math.max(Math.abs(o.x - m.x), Math.abs(o.y - m.y));
+          if (dd < bd) {
+            bd = dd;
+            neighbour = o.civId;
+          }
+        }
+      }
+    }
+    // New wars by pair (a war that ends and restarts counts again).
+    const nowPairs = new Set<string>();
+    for (const a of g.civs) {
+      if (!a.alive || a.isBarbarian) continue;
+      for (const b of a.atWar) {
+        if (b === BARBARIAN_CIV_ID || b <= a.id || !g.civs[b]?.alive) continue;
+        const k = `${a.id}-${b}`;
+        nowPairs.add(k);
+        if (!atWarPairs.has(k)) {
+          if (a.id === 0) seat0Wars++;
+          else aiAiWars++;
+          if (a.id === neighbour || b === neighbour) neighbourWars++;
+        }
+      }
+    }
+    atWarPairs.clear();
+    for (const k of nowPairs) atWarPairs.add(k);
     // The human seat answers AI contacts like an AI would.
     for (const ev of [...pendingEvents(g)]) {
       eventKinds[ev.kind] = (eventKinds[ev.kind] ?? 0) + 1;
@@ -150,6 +200,11 @@ for (let seed = from; seed <= to; seed++) {
   console.log(
     `  naval: ships ${st.shipsBuilt} invasions launched ${st.invasionsLaunched} landed ${st.invasionsLanded} captures ${st.invasionCaptures} bombard ${st.bombardments} | contacts ${st.contacts} [${ev}]`
   );
+  const towardSeat0 = (eventKinds['declare-war'] ?? 0) + (eventKinds['demand-tribute'] ?? 0);
+  console.log(
+    `  wars: AI-AI ${aiAiWars}, with seat 0 ${seat0Wars}, involving seat-0 neighbour (${neighbour >= 0 ? name(neighbour) : '-'}) ${neighbourWars} | AI-AI captures ${aiAiCaptures} | demands/declarations to seat 0 ${towardSeat0} | ${pers}`
+  );
+  warRows.push(`| ${seed} | ${pers} | ${st.wars} | ${aiAiWars} | ${seat0Wars} | ${neighbourWars} | ${civCaptures} | ${aiAiCaptures} | ${eventKinds['declare-war'] ?? 0}/${eventKinds['demand-tribute'] ?? 0} |`);
   if (firstElim !== null && firstElim < 120) earlyElims++;
   const rec: Record<string, number> = {
     games: 1,
@@ -184,4 +239,9 @@ if (rows.length > 1 || process.env.TABLE) {
       .map(([k, v]) => `${k} ${(v / n).toFixed(1)}`)
       .join(', ')} | eliminations before T120: ${earlyElims}`
   );
+}
+if (rows.length > 1 || process.env.TABLE) {
+  console.log('\n| seed | AI temperaments | wars | AI-AI wars | wars with seat 0 | wars involving seat-0 neighbour | civ captures | AI-AI captures | declarations/tribute demands to seat 0 |');
+  console.log('|---|---|---|---|---|---|---|---|---|');
+  for (const r of warRows) console.log(r);
 }

@@ -9,6 +9,7 @@
 import type { CivState, GovernmentId } from './types';
 import { CIVS, BARBARIAN_CIV_ID, TECHS, UNIT_TYPES } from './types';
 import type { Game } from './game';
+import { advanceResearchGoal } from './tech';
 
 export type DiploAction =
   | 'peace'
@@ -194,17 +195,20 @@ export function areAllied(a: CivState, b: CivState): boolean {
   return a.alliances.includes(b.id);
 }
 
+/**
+ * Treaty status label for lists. Mirrors treatyState/treatyLabel exactly so the
+ * diplomacy list and the leader audience always agree. (It used to fall back to
+ * "Peace" — or "Friendly"/"Hostile" from raw attitude — for pairs with no treaty,
+ * while the audience said "No treaty".) Attitude is shown separately.
+ */
 export function relationLabel(a: CivState, bId: number): string {
   if (!a.met.includes(bId)) return 'Unknown';
-  if (a.atWar.includes(bId)) return 'War';
+  if (a.atWar.includes(bId)) return 'At war';
   if (a.alliances.includes(bId)) return 'Alliance';
   if (a.ceasefires.some((c) => c.id === bId)) return 'Cease-fire';
   const g = activeGame;
   if (g && g.civs[a.id] === a && ensureDiplo(g).treaties[pairKey(a.id, bId)] === 'peace') return 'Peace treaty';
-  const att = a.attitudes[bId] ?? 0;
-  if (att >= 40) return 'Friendly';
-  if (att <= -30) return 'Hostile';
-  return 'Peace';
+  return 'No treaty';
 }
 
 export function attitudeLabel(n: number): string {
@@ -266,7 +270,37 @@ export const LEADER_TRAITS: Record<number, Personality> = {
 };
 
 export function personalityOf(civId: number): Personality {
-  return LEADER_TRAITS[civId] ?? P(0, 0, 0);
+  const rolled = (activeGame as DiploHost | null)?.diplo?.personality?.[civId];
+  return rolled ?? LEADER_TRAITS[civId] ?? P(0, 0, 0);
+}
+
+/**
+ * Per-game leader temperaments (seeded from game.rng): each AI starts from its civ's
+ * traits and each axis may drift one step. Every game gets at least one aggressive
+ * rival, so small maps with three "Measured" neighbours no longer go dormant.
+ * Stored in DiploState.personality (old saves keep the fixed LEADER_TRAITS).
+ */
+export function rollPersonalities(game: Game, aiIds: number[]): void {
+  const d = ensureDiplo(game);
+  const out: Record<number, Personality> = {};
+  const clamp = (n: number) => Math.max(-1, Math.min(1, n));
+  const drift = (v: number) => (game.rng.chance(0.3) ? clamp(v + (game.rng.chance(0.5) ? 1 : -1)) : v);
+  for (const id of aiIds) {
+    const b = LEADER_TRAITS[id] ?? P(0, 0, 0);
+    out[id] = P(drift(b.aggression), drift(b.expansion), drift(b.militarism));
+  }
+  if (aiIds.length && !aiIds.some((id) => out[id]!.aggression > 0)) {
+    // The most warlike candidate (ties broken by the seed) becomes aggressive.
+    const ranked = [...aiIds].sort(
+      (a, b) => out[b]!.aggression + out[b]!.militarism * 0.5 - (out[a]!.aggression + out[a]!.militarism * 0.5) || a - b
+    );
+    const top = ranked.filter(
+      (id) => out[id]!.aggression + out[id]!.militarism * 0.5 === out[ranked[0]!]!.aggression + out[ranked[0]!]!.militarism * 0.5
+    );
+    const pick = top[game.rng.int(top.length)]!;
+    out[pick] = { ...out[pick]!, aggression: 1 };
+  }
+  d.personality = out;
 }
 
 export function traitLabels(civId: number): string[] {
@@ -318,6 +352,8 @@ export interface DiploState {
   runaway: number | null;
   nextEventId: number;
   stats: DiploStats;
+  /** Per-game AI temperaments (rollPersonalities); absent in old saves. */
+  personality?: Record<number, Personality>;
 }
 
 export type DiploEventKind =
@@ -397,6 +433,7 @@ export function hydrateDiploState(raw: unknown): DiploState {
   if (typeof r.runaway === 'number') d.runaway = r.runaway;
   if (typeof r.nextEventId === 'number') d.nextEventId = r.nextEventId;
   if (r.stats && typeof r.stats === 'object') d.stats = { ...EMPTY_STATS(), ...r.stats };
+  if (r.personality && typeof r.personality === 'object') d.personality = { ...r.personality };
   return d;
 }
 
@@ -653,27 +690,36 @@ function cheb(ax: number, ay: number, bx: number, by: number): number {
   return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 }
 
+/** One labelled reason behind an AI's attitude (see attitudeBreakdown). */
+export interface AttitudePart {
+  /** Stable key for tests/UI styling: 'memory', 'temperament', 'borders', 'troops', … */
+  key: string;
+  label: string;
+  value: number;
+}
+
 /**
- * Attitude from the situation (not remembered): borders, troops near our cities,
- * common enemies, relative power, reputation, runaway leaders, standing treaties.
+ * Attitude components from the situation (not remembered): temperament, borders,
+ * troops near our cities, common enemies, relative power, reputation, runaway
+ * leaders, standing treaties. Zero-valued parts are omitted.
  */
-export function structuralAttitude(game: Game, aId: number, bId: number): number {
-  const cache = turnCache(game);
-  const key = `${aId}>${bId}`;
-  const hit = cache.structural.get(key);
-  if (hit !== undefined) return hit;
+export function structuralAttitudeParts(game: Game, aId: number, bId: number): AttitudePart[] {
   const a = game.civs[aId]!;
   const b = game.civs[bId]!;
   const pa = personalityOf(aId);
-  let s = -pa.aggression * 5;
+  const parts: AttitudePart[] = [];
+  const add = (key: string, label: string, value: number) => {
+    if (value) parts.push({ key, label, value });
+  };
+  add('temperament', pa.aggression > 0 ? 'Aggressive temperament' : 'Peaceful temperament', -pa.aggression * 5);
   const mine = game.cities.filter((c) => c.civId === aId);
   const theirs = game.cities.filter((c) => c.civId === bId);
   // Shared borders.
   let minD = Infinity;
   for (const x of mine) for (const y of theirs) minD = Math.min(minD, cheb(x.x, x.y, y.x, y.y));
   const borderW = 1 + Math.max(0, pa.expansion) * 0.5;
-  if (minD <= 5) s -= 12 * borderW;
-  else if (minD <= 8) s -= 6 * borderW;
+  if (minD <= 5) add('borders', 'Crowded borders', -12 * borderW);
+  else if (minD <= 8) add('borders', 'Close borders', -6 * borderW);
   // Military buildup near our cities.
   let near = 0;
   if (mine.length) {
@@ -684,30 +730,66 @@ export function structuralAttitude(game: Game, aId: number, bId: number): number
       if (mine.some((c) => cheb(c.x, c.y, u.x, u.y) <= 3)) near++;
     }
   }
-  s -= Math.min(25, near * 4);
+  add('troops', `Your troops near their cities (${near})`, -Math.min(25, near * 4));
   // Common enemy.
   const common = a.atWar.some(
     (e) => e !== BARBARIAN_CIV_ID && e !== bId && b.atWar.includes(e) && game.civs[e]?.alive
   );
-  if (common) s += 20;
+  if (common) add('common-enemy', 'Common enemy', 20);
   // Relative power.
   const pwA = civPower(game, aId);
   const pwB = civPower(game, bId);
-  if (pwB > pwA * 2) s += pa.aggression > 0 ? -8 : 6; // resentment vs appeasement
-  else if (pwA > pwB * 2 && pa.aggression > 0) s -= 8; // contempt for the weak
+  if (pwB > pwA * 2) {
+    add('power', pa.aggression > 0 ? 'Resents your power' : 'Respects your power', pa.aggression > 0 ? -8 : 6);
+  } else if (pwA > pwB * 2 && pa.aggression > 0) add('power', 'Contempt for your weakness', -8);
   // Reputation.
-  s += Math.round((reputationOf(game, bId) - 60) / 3);
+  add('reputation', `Your reputation (${reputationLabel(reputationOf(game, bId))})`, Math.round((reputationOf(game, bId) - 60) / 3));
   // Runaway leader.
   const run = ensureDiplo(game).runaway;
-  if (run === bId) s -= 20;
-  if (run !== null && run !== aId && run !== bId) s += 5;
+  if (run === bId) add('runaway', 'You lead the world', -20);
+  if (run !== null && run !== aId && run !== bId) add('runaway', 'Shared worry about the leader', 5);
   // Standing relations.
-  if (a.alliances.includes(bId)) s += 15;
-  else if (ensureDiplo(game).treaties[pairKey(aId, bId)] === 'peace') s += 5;
-  if (a.embassies.includes(bId)) s += 3;
-  s = Math.round(s);
+  if (a.alliances.includes(bId)) add('treaty', 'Alliance', 15);
+  else if (ensureDiplo(game).treaties[pairKey(aId, bId)] === 'peace') add('treaty', 'Peace treaty', 5);
+  if (a.embassies.includes(bId)) add('embassy', 'Embassy', 3);
+  return parts;
+}
+
+/**
+ * Attitude from the situation (not remembered): the sum of structuralAttitudeParts.
+ */
+export function structuralAttitude(game: Game, aId: number, bId: number): number {
+  const cache = turnCache(game);
+  const key = `${aId}>${bId}`;
+  const hit = cache.structural.get(key);
+  if (hit !== undefined) return hit;
+  const s = Math.round(structuralAttitudeParts(game, aId, bId).reduce((t, p) => t + p.value, 0));
   cache.structural.set(key, s);
   return s;
+}
+
+/**
+ * Why `aiId` feels the way it does about `otherId`: labelled components that add up
+ * to effectiveAttitude (the first part is the remembered history — wars, treaties,
+ * gifts, broken promises — which decays over time; a 'clamp' part appears if the
+ * total hit the ±100 bounds). For the audience/diplomacy UI.
+ */
+export function attitudeBreakdown(
+  game: Game,
+  aiId: number,
+  otherId: number
+): { total: number; label: string; parts: AttitudePart[] } {
+  const a = game.civs[aiId];
+  if (!a) return { total: 0, label: attitudeLabel(0), parts: [] };
+  const parts: AttitudePart[] = [];
+  const mem = Math.round(ensureAttitude(a, otherId));
+  if (mem) parts.push({ key: 'memory', label: mem > 0 ? 'Good memories of past dealings' : 'Bad memories of past dealings', value: mem });
+  const st = structuralAttitudeParts(game, aiId, otherId).map((p) => ({ ...p, value: Math.round(p.value) }));
+  parts.push(...st.filter((p) => p.value !== 0));
+  const total = effectiveAttitude(game, aiId, otherId);
+  const sum = parts.reduce((t, p) => t + p.value, 0);
+  if (sum !== total) parts.push({ key: 'clamp', label: 'Rounding / limits', value: total - sum });
+  return { total, label: attitudeLabel(total), parts };
 }
 
 /** What `a` thinks of `b` right now: remembered events + the situation. */
@@ -796,17 +878,23 @@ export function tradeableTechs(from: CivState, to: CivState): string[] {
 function grantTechRaw(civ: CivState, id: string): void {
   if (civ.techs.includes(id)) return;
   civ.techs.push(id);
-  // Beakers already spent carry into the next pick.
-  if (civ.researching === id) civ.researching = null;
+  // Beakers already spent carry into the next pick; with a research goal set, the
+  // next step of the goal is picked at once (no reset to "nothing").
+  if (civ.researching === id) {
+    civ.researching = null;
+    advanceResearchGoal(civ);
+  }
 }
 
 /** Give a tech to a civ, keeping research state and the player's picker consistent. */
 export function grantTech(game: Game, civ: CivState, id: string): void {
   const wasResearching = civ.researching === id;
   grantTechRaw(civ, id);
-  if (civ.id === game.config.playerCivId && wasResearching) {
+  if (civ.id === game.config.playerCivId && wasResearching && !civ.researching) {
     (game as Game & { playerJustDiscovered: string | null }).playerJustDiscovered = id;
   }
+  // A traded/stolen government tech raises the "Revolution?" prompt.
+  if (civ.id === game.config.playerCivId) (game as Game).checkGovernmentPrompt?.();
 }
 
 // ---------------------------------------------------------------------------

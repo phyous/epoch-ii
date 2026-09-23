@@ -907,7 +907,7 @@ export function hooverPowers(city: City, civ: CivState, map: GameMap, cities: Ci
  * (Chieftain 10 … King 13). Set per game by Game.installRules.
  */
 let foodRow = 12;
-export const FOOD_ROW: Record<string, number> = { chieftain: 10, warlord: 11, prince: 12, king: 13 };
+export const FOOD_ROW: Record<string, number> = { chieftain: 8, warlord: 9, prince: 10, king: 11 };
 
 export function setFoodRow(row: number): void {
   if (Number.isFinite(row) && row > 0) foodRow = row;

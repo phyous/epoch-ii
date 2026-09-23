@@ -109,15 +109,43 @@ export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40 };
  * Map-size research scale (Civ II makes advances dearer on bigger worlds): larger maps
  * hold more and bigger cities, so without this medium/large games outran the calendar.
  */
-export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.85, medium: 1.9, large: 2.4 };
+export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.9, medium: 1.9, large: 2.4 };
 
 export function mapResearchScale(mapSize: string | undefined): number {
   return MAP_RESEARCH_SCALE[mapSize ?? 'small'] ?? 1;
 }
 
+/**
+ * Era pacing on top of the count-based cost (knots: techs known → multiplier). Science
+ * snowballs through the Renaissance (libraries, universities, bigger cities), which ran
+ * the Industrial era ~150 years ahead of the calendar and brought factories and
+ * pollution by 1600–1700 AD. Dearer medieval/renaissance advances put Industrialization
+ * around 1780–1850 while Space Flight still lands in the late 1900s.
+ */
+export const RESEARCH_ERA_CURVE: [number, number][] = [
+  [0, 1],
+  [10, 1.15],
+  [20, 1.5],
+  [46, 1.5],
+  [56, 1.1],
+  [66, 1],
+  [200, 1],
+];
+
+export function researchEraMult(n: number): number {
+  const k = RESEARCH_ERA_CURVE;
+  if (n <= k[0]![0]) return k[0]![1];
+  for (let i = 1; i < k.length; i++) {
+    const [x1, y1] = k[i]!;
+    const [x0, y0] = k[i - 1]!;
+    if (n <= x1) return y0 + ((y1 - y0) * (n - x0)) / Math.max(1e-9, x1 - x0);
+  }
+  return k[k.length - 1]![1];
+}
+
 export function researchCostFor(civ: CivState, _techId?: string, mult = 1): number {
   const n = civTechs(civ).length;
-  const raw = (RESEARCH_COST.base + RESEARCH_COST.perTech * n) * (1 + n / RESEARCH_COST.curve);
+  const raw = (RESEARCH_COST.base + RESEARCH_COST.perTech * n) * (1 + n / RESEARCH_COST.curve) * researchEraMult(n);
   return Math.max(4, Math.round(raw * mult));
 }
 

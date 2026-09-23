@@ -11,7 +11,7 @@ import { UNIT_TYPES, BARBARIAN_CIV_ID, CIVS } from './types';
 import type { Game } from './game';
 import { isLand, isOcean, isCoastal } from './map';
 import { areAtWar, ensureDiplo, spaceTargetCity } from './diplomacy';
-import { utype, estimateAttackOdds, cheb, isMilitaryLand, landDistanceField } from './aiNav';
+import { utype, estimateAttackOdds, estimateStackOdds, cheb, isMilitaryLand, landDistanceField } from './aiNav';
 
 // ---------------------------------------------------------------------------
 // Geography: landmass / sea components (cached)
@@ -97,11 +97,11 @@ export function seasAround(game: Game, x: number, y: number): Set<number> {
  * Win chance of a fresh (non-veteran, full health) unit of `typeId` owned by
  * `civId` attacking `city` right now — used to pick targets worth a war.
  */
-export function typeOddsVsCity(game: Game, civId: number, typeId: string, city: City): number {
+function probeUnit(game: Game, civId: number, typeId: string, city: City): Unit | null {
   const t = utype(typeId);
-  if (!t) return 0;
+  if (!t) return null;
   const hp = t.hp ?? 10;
-  const probe = {
+  return {
     id: -1,
     typeId,
     civId,
@@ -120,7 +120,20 @@ export function typeOddsVsCity(game: Game, civId: number, typeId: string, city: 
     fuel: 0,
     maxFuel: 0,
   } as Unit;
-  return estimateAttackOdds(game, probe, city.x, city.y);
+}
+
+export function typeOddsVsCity(game: Game, civId: number, typeId: string, city: City): number {
+  const probe = probeUnit(game, civId, typeId, city);
+  return probe ? estimateAttackOdds(game, probe, city.x, city.y) : 0;
+}
+
+/**
+ * Chance that `n` fresh units of `typeId`, attacking in turn, kill the city's top
+ * defender (multi-round attrition) — the war/invasion planners' "can we crack it" test.
+ */
+export function typeStackOddsVsCity(game: Game, civId: number, typeId: string, city: City, n = 3): number {
+  const probe = probeUnit(game, civId, typeId, city);
+  return probe ? estimateStackOdds(game, probe, city.x, city.y, n) : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -628,8 +641,9 @@ function maybePlanInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): v
     }
     if (!stage || sd > 40) continue;
     // Only towns a small landing party can actually storm.
+    // Multi-round combat: three landing units must be able to wear the garrison down.
+    if (typeStackOddsVsCity(game, host.civId, attackerType.id, t, 3) < 0.6) continue;
     const odds = typeOddsVsCity(game, host.civId, attackerType.id, t);
-    if (odds < 0.3) continue;
     const garrison = game.unitsAt(t.x, t.y).filter((u) => u.civId === t.civId).length;
     let score = sd - odds * 25 + garrison * 3 - t.size * 0.5;
     if (t.civId === run) score -= 8;
@@ -952,8 +966,9 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     if (!enough) return;
     // Sail only with a force that can actually storm the town.
     let bestOdds = 0;
-    for (const u of ready) if (hooks.isAttacker(u)) bestOdds = Math.max(bestOdds, estimateAttackOdds(game, u, target.x, target.y));
-    if (bestOdds < 0.3) {
+    const strikers = Math.max(1, ready.filter((u) => hooks.isAttacker(u)).length);
+    for (const u of ready) if (hooks.isAttacker(u)) bestOdds = Math.max(bestOdds, estimateStackOdds(game, u, target.x, target.y, strikers));
+    if (bestOdds < 0.6) {
       if (waited > 12) abandon(host, mem, 25);
       else if (members.length >= want) {
         // Swap out the weakest member so a better strike unit can join.
@@ -1112,7 +1127,8 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     const empty = !game.unitsAt(target.x, target.y).some((x) => x.civId !== civId);
     const stack = adjacent.filter((a) => alive(game, a) && a.movesLeft > 0).length;
     // A stack left on the beach dies together: strike rather than wait.
-    if (empty || o >= 0.45 || (stack >= 2 && o >= 0.22) || (game.turn - inv.phaseTurn >= 1 && o >= 0.12)) {
+    // Multi-round combat: even a lost fight wears the garrison down for the next striker.
+    if (empty || o >= 0.45 || (stack >= 2 && o >= 0.1) || (game.turn - inv.phaseTurn >= 1 && o >= 0.04)) {
       game.tryAttack(u, target.x, target.y);
     }
   }

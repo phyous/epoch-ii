@@ -401,7 +401,8 @@ section('10. Calendar, time limit, food box');
   g.endTurn();
   check('game ends in 2020 AD with a score victory', g.victory?.type === 'score' && (g.victory.scores?.length ?? 0) >= 1, g.victory?.message);
   const c = { size: 1 } as City;
-  check('food box (size+1)×12 at Prince', foodNeeded(c) === 24, `${foodNeeded(c)}`);
+  // engine3: Civ II box is (size+1)×10 at Prince (a size-1 city at +2 grows in ~10 turns).
+  check('food box (size+1)×10 at Prince', foodNeeded(c) === 20, `${foodNeeded(c)}`);
 }
 
 // ---------------------------------------------------------------------------
