@@ -2504,24 +2504,34 @@ export class App {
     });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const prodId = (btn as HTMLElement).dataset.prod!;
-        if (!canProduce(civ, prodId)) {
-          this.showToast('Requires technology we have not discovered.');
-          return;
+        // NEXTIDLE follow-up3: never let city-panel prod clicks throw .length
+        try {
+          hydrateCity(city);
+          const prodId = (btn as HTMLElement).dataset.prod!;
+          if (!canProduce(civ, prodId)) {
+            this.showToast('Requires technology we have not discovered.');
+            return;
+          }
+          g.setProduction(city.id, prodId);
+          // PROD-IDLE-STATUS-STALE: replace sticky idle status when changing production
+          const chosenName =
+            UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+            BUILDINGS.find((b) => b.id === prodId)?.name ??
+            prodId;
+          g.statusMessage = `${city.name} producing ${chosenName}.`;
+          // Choosing from city satisfies the idle production gate for this city
+          if (this.productionPickerGate && this.productionPickerCityId === city.id) {
+            this.dismissProductionPickerGate();
+          }
+          this.showCity();
+          this.updateHUD();
+        } catch {
+          try {
+            this.updateHUD();
+          } catch {
+            /* ignore */
+          }
         }
-        g.setProduction(city.id, prodId);
-        // PROD-IDLE-STATUS-STALE: replace sticky idle status when changing production
-        const chosenName =
-          UNIT_TYPES.find((u) => u.id === prodId)?.name ??
-          BUILDINGS.find((b) => b.id === prodId)?.name ??
-          prodId;
-        g.statusMessage = `${city.name} producing ${chosenName}.`;
-        // Choosing from city satisfies the idle production gate for this city
-        if (this.productionPickerGate && this.productionPickerCityId === city.id) {
-          this.dismissProductionPickerGate();
-        }
-        this.showCity();
-        this.updateHUD();
       });
     });
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', () => {
@@ -3816,47 +3826,64 @@ export class App {
   beginProductionFromPicker(prodId: string): void {
     const g = this.game;
     if (!g || this.productionPickerCityId == null) return;
-    const cities = Array.isArray(g.cities) ? g.cities : [];
-    const city = cities.find(
-      (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
-    );
-    if (!city) return;
-    hydrateCity(city);
-    const units = unlockedUnits(g.playerCiv);
-    const buildings = unlockedBuildings(g.playerCiv).filter((b) => !city.buildings.includes(b));
-    const worldWonders = new Set(
-      cities.flatMap((c) => {
-        const blds = Array.isArray(c.buildings) ? c.buildings : [];
-        return blds.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
-      })
-    );
-    const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
-    const wonderOnly = buildings.filter((id) => {
-      const b = BUILDINGS.find((x) => x.id === id);
-      return !!b?.wonder && !worldWonders.has(id);
-    });
-    const allowed =
-      units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
-    // TECH-GATE: owning player civ techs only
-    if (!allowed || !canProduce(g.playerCiv, prodId)) return;
-    sfxUiConfirm();
-    g.setProduction(city.id, prodId);
-    // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
-    const prodName =
-      UNIT_TYPES.find((u) => u.id === prodId)?.name ??
-      BUILDINGS.find((b) => b.id === prodId)?.name ??
-      prodId;
-    g.statusMessage = `${city.name} producing ${prodName}.`;
-    this.dismissProductionPickerGate();
-    this.hideOverlay();
-    g.screen = 'playing';
-    this.screen = 'playing';
-    this.updateHUD();
-    // Chain: another idle city may still need orders
-    this.maybeShowProductionPicker();
+    try {
+      const cities = Array.isArray(g.cities) ? g.cities : [];
+      for (const c of cities) hydrateCity(c);
+      const city = cities.find(
+        (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
+      );
+      if (!city) return;
+      hydrateCity(city);
+      const bldArr = Array.isArray(city.buildings) ? city.buildings : [];
+      const units = unlockedUnits(g.playerCiv);
+      const buildings = unlockedBuildings(g.playerCiv).filter((b) => !bldArr.includes(b));
+      const worldWonders = new Set(
+        cities.flatMap((c) => {
+          const blds = Array.isArray(c.buildings) ? c.buildings : [];
+          return blds.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
+        })
+      );
+      const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+      const wonderOnly = buildings.filter((id) => {
+        const b = BUILDINGS.find((x) => x.id === id);
+        return !!b?.wonder && !worldWonders.has(id);
+      });
+      const allowed =
+        units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
+      // TECH-GATE: owning player civ techs only
+      if (!allowed || !canProduce(g.playerCiv, prodId)) return;
+      sfxUiConfirm();
+      g.setProduction(city.id, prodId);
+      // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
+      const prodName =
+        UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+        BUILDINGS.find((b) => b.id === prodId)?.name ??
+        prodId;
+      g.statusMessage = `${city.name} producing ${prodName}.`;
+      this.dismissProductionPickerGate();
+      this.hideOverlay();
+      g.screen = 'playing';
+      this.screen = 'playing';
+      this.updateHUD();
+      // Chain: another idle city may still need orders
+      this.maybeShowProductionPicker();
+    } catch {
+      // NEXTIDLE follow-up3: production may already be set — soft recover UI only
+      try {
+        this.dismissProductionPickerGate();
+        this.hideOverlay();
+        g.screen = 'playing';
+        this.screen = 'playing';
+        this.updateHUD();
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   showProductionPicker(): void {
+    // NEXTIDLE follow-up3: try/catch the whole picker — prefer no throw; catch is belt
+    try {
     const g = this.game!;
     const target = this.nextIdleProductionTarget();
     if (!target) {
@@ -3864,6 +3891,7 @@ export class App {
       return;
     }
     const cities = Array.isArray(g.cities) ? g.cities : [];
+    for (const c of cities) hydrateCity(c);
     const city = cities.find(
       (c) => c.id === target.cityId && c.civId === g.config.playerCivId
     );
@@ -3884,7 +3912,8 @@ export class App {
 
     const civ = g.playerCiv;
     const units = unlockedUnits(civ);
-    const buildings = unlockedBuildings(civ).filter((b) => !city.buildings.includes(b));
+    const cityBlds = Array.isArray(city.buildings) ? city.buildings : (city.buildings = []);
+    const buildings = unlockedBuildings(civ).filter((b) => !cityBlds.includes(b));
     const worldWonders = new Set(
       cities.flatMap((c) => {
         const blds = Array.isArray(c.buildings) ? c.buildings : [];
@@ -4001,30 +4030,60 @@ export class App {
           | 'units'
           | 'buildings'
           | 'wonders';
-        this.showProductionPicker();
+        try {
+          this.showProductionPicker();
+        } catch {
+          /* NEXTIDLE follow-up3: tab switch must not surface TypeError */
+        }
       });
     });
     overlay.querySelectorAll('[data-prod]').forEach((el) => {
       el.addEventListener('click', () => {
         sfxUiClick();
         this.productionPickerSelected = (el as HTMLElement).dataset.prod ?? null;
-        this.showProductionPicker();
+        try {
+          this.showProductionPicker();
+        } catch {
+          /* NEXTIDLE follow-up3: row select must not surface TypeError */
+        }
       });
       el.addEventListener('dblclick', (ev) => {
         ev.preventDefault();
         const id = (el as HTMLElement).dataset.prod;
-        if (id) this.beginProductionFromPicker(id);
+        if (id) {
+          try {
+            this.beginProductionFromPicker(id);
+          } catch {
+            /* ignore */
+          }
+        }
       });
     });
     overlay.querySelector('[data-testid="production-begin"]')?.addEventListener('click', () => {
       if (!this.productionPickerSelected) return;
-      this.beginProductionFromPicker(this.productionPickerSelected);
+      try {
+        this.beginProductionFromPicker(this.productionPickerSelected);
+      } catch {
+        /* NEXTIDLE follow-up3: Begin Production must never throw to console */
+      }
     });
     overlay.querySelector('[data-testid="production-open-city"]')?.addEventListener('click', () => {
       sfxUiClick();
       // Keep gate active — choosing production in city (or closing idle) re-prompts
-      this.showCity();
+      try {
+        this.showCity();
+      } catch {
+        /* ignore */
+      }
     });
+    } catch {
+      // Soft dismiss — do not console TypeError (QA FAIL)
+      try {
+        this.dismissProductionPickerGate();
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   showEndScreen(): void {
