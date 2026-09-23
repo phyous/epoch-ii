@@ -15,6 +15,7 @@ import type {
 import {
   CIVS,
   CITY_NAMES,
+  OVERFLOW_CITY_NAMES,
   UNIT_TYPES,
   BUILDINGS,
   BARBARIAN_CIV_ID,
@@ -584,13 +585,27 @@ export class Game {
     return u;
   }
 
+  /**
+   * Next city name for a civ, unique across the whole world: the civ's own list in
+   * order, then the shared overflow pool, then "New <own name>" (then numbered).
+   */
+  nextCityName(civId: number): string {
+    const used = new Set(this.cities.map((c) => c.name));
+    const own = CITY_NAMES[civId] ?? CITY_NAMES[0]!;
+    for (const n of own) if (!used.has(n)) return n;
+    for (const n of OVERFLOW_CITY_NAMES) if (!used.has(n)) return n;
+    for (const n of own) if (!used.has(`New ${n}`)) return `New ${n}`;
+    for (let k = 2; ; k++) {
+      for (const n of own) if (!used.has(`${n} ${k}`)) return `${n} ${k}`;
+    }
+  }
+
   spawnCity(civId: number, x: number, y: number, size = 1): City {
-    const names = CITY_NAMES[civId] ?? CITY_NAMES[0]!;
     const idx = this.cityNameIdx[civId] ?? 0;
     this.cityNameIdx[civId] = idx + 1;
     const city: City = {
       id: this.nextCityId++,
-      name: names[idx % names.length]!,
+      name: this.nextCityName(civId),
       civId,
       x,
       y,
@@ -2339,9 +2354,20 @@ export class Game {
       const sentry = u.orders === 'sentry';
       const fieldFort = u.fortified && !this.cityAt(u.x, u.y);
       if (!sentry && !fieldFort) continue;
+      // Wake only for new threats: a static enemy garrison next door does not wake the
+      // same sentry every turn (the foes seen at wake-up are remembered).
       const foes = this.enemiesNear(civId, u.x, u.y, 2);
       if (!foes.length) continue;
-      const foe = foes[0]!;
+      const known = new Set(u.knownFoes ?? []);
+      // …but a mobile threat stepping adjacent always wakes it (garrisons in their city do not).
+      const foe = foes.find(
+        (o) =>
+          this.isThreatTo(o, u) &&
+          (!known.has(o.id) || (Math.max(Math.abs(o.x - u.x), Math.abs(o.y - u.y)) <= 1 && !this.cityAt(o.x, o.y)))
+      );
+      for (const o of foes) known.add(o.id);
+      u.knownFoes = [...known].slice(-40);
+      if (!foe) continue;
       const name = this.getUnitType(u.typeId).name;
       const foeName = `${CIVS[foe.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(foe.typeId).name}`;
       u.orders = 'none';
@@ -2755,12 +2781,60 @@ export class Game {
     return hit;
   }
 
-  /** True (and the order is cancelled, with a log line) if a new hostile came into view. */
+  /**
+   * Could `foe` plausibly attack `u` where it stands? Non-combat units never threaten;
+   * land units cannot reach a ship at sea.
+   */
+  isThreatTo(foe: Unit, u: Unit): boolean {
+    const ft = this.getUnitType(foe.typeId);
+    if (ft.attack <= 0) return false;
+    const tile = this.map.tiles[u.y]?.[u.x];
+    if (!tile) return false;
+    const atSea = isOcean(tile) && !this.cityAt(u.x, u.y);
+    if (atSea && ft.domain === 'land') return false;
+    return true;
+  }
+
+  /**
+   * Goto keeps going past `foe` (Civ II feel): the foe is the Goto's own target (on the
+   * destination tile, e.g. the garrison of the city being attacked), it is no threat
+   * (civilians; land units vs ships), or we are a combat unit it would likely lose to.
+   */
+  gotoIgnoresFoe(u: Unit, foe: Unit): boolean {
+    const goal = u.gotoPath?.[u.gotoPath.length - 1];
+    if (goal && foe.x === goal.x && foe.y === goal.y) return true;
+    if (!this.isThreatTo(foe, u)) return true;
+    const ut = this.getUnitType(u.typeId);
+    if (ut.role === 'military' || ut.role === 'naval') {
+      const tile = this.map.tiles[u.y]![u.x]!;
+      const city = this.cityAt(u.x, u.y);
+      const own = city && city.civId === u.civId ? city : undefined;
+      const odds = attackWinChance(
+        foe,
+        u,
+        tile,
+        own,
+        techAttackBonus(this.civs[foe.civId]!, foe),
+        techDefenseBonus(this.civs[u.civId]!, u, !!own)
+      );
+      if (odds < 0.5) return true;
+    }
+    return false;
+  }
+
+  /**
+   * True (and the order is cancelled, with a log line) if a new threat came into view.
+   * Foes already seen since the order was given never interrupt it again, nor do
+   * foes the order may ignore (see gotoIgnoresFoe; Explore/Auto ignore non-threats).
+   */
   private checkOrderInterrupt(u: Unit): boolean {
     const foes = this.enemiesNear(u.civId, u.x, u.y, 2);
     const known = new Set(u.knownFoes ?? []);
-    u.knownFoes = foes.map((o) => o.id);
-    const fresh = foes.find((o) => !known.has(o.id));
+    const fresh = foes.find(
+      (o) => !known.has(o.id) && (u.orders === 'goto' ? !this.gotoIgnoresFoe(u, o) : this.isThreatTo(o, u))
+    );
+    for (const o of foes) known.add(o.id);
+    u.knownFoes = [...known].slice(-40);
     if (!fresh) return false;
     const what = u.orders === 'explore' ? 'Exploring' : u.orders === 'auto' ? 'Auto-work' : 'Goto';
     const name = this.getUnitType(u.typeId).name;
@@ -2769,8 +2843,8 @@ export class Game {
     this.clearActivity(u);
     u.orders = 'none';
     const msg = `${what} ${name} at (${u.x},${u.y}) stopped: ${foeName} sighted at (${fresh.x},${fresh.y}).`;
-    if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u);
-    else this.logQuiet(msg, 'combat', u);
+    if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, fresh.civId]);
+    else this.logQuiet(msg, 'combat', u, [u.civId, fresh.civId]);
     return true;
   }
 

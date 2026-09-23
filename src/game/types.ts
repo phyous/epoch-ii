@@ -849,45 +849,56 @@ export const TERRAFORM: Record<
 
 export const CITY_NAMES: string[][] = [
   // 0 Romans
-  ['Rome', 'Caesarea', 'Antium', 'Cumae', 'Neapolis', 'Pompeii', 'Pisae', 'Ravenna'],
+  ['Rome', 'Caesarea', 'Antium', 'Cumae', 'Neapolis', 'Pompeii', 'Pisae', 'Ravenna', 'Arretium', 'Mediolanum', 'Capua', 'Brundisium', 'Tarentum', 'Aquileia', 'Verona', 'Ostia', 'Syracuse', 'Genua', 'Florentia', 'Placentia', 'Ariminum', 'Londinium'],
   // 1 Egyptians
-  ['Thebes', 'Memphis', 'Heliopolis', 'Elephantine', 'Alexandria', 'Pi-Ramesses', 'Byblos', 'El-Amarna'],
+  ['Thebes', 'Memphis', 'Heliopolis', 'Elephantine', 'Alexandria', 'Pi-Ramesses', 'Byblos', 'El-Amarna', 'Giza', 'Abydos', 'Hermopolis', 'Tanis', 'Sais', 'Bubastis', 'Edfu', 'Kom Ombo', 'Dendera', 'Buto', 'Coptos', 'Avaris', 'Naukratis', 'Philae'],
   // 2 Chinese
-  ['Peking', 'Shanghai', 'Canton', 'Nanking', 'Tsingtao', 'Xian', 'Chengdu', 'Hangchow'],
+  ['Peking', 'Shanghai', 'Canton', 'Nanking', 'Tsingtao', 'Xian', 'Chengdu', 'Hangchow', 'Luoyang', 'Kaifeng', 'Suzhou', 'Wuchang', 'Tientsin', 'Foochow', 'Changsha', 'Kunming', 'Lanchow', 'Taiyuan', 'Yangchow', 'Ningpo', 'Anyang', 'Datong'],
   // 3 Greeks
-  ['Athens', 'Sparta', 'Corinth', 'Delphi', 'Eretria', 'Pharsalos', 'Argos', 'Mycenae'],
+  ['Athens', 'Sparta', 'Corinth', 'Delphi', 'Eretria', 'Pharsalos', 'Argos', 'Mycenae', 'Aegina', 'Olympia', 'Megara', 'Chalcis', 'Miletus', 'Ephesus', 'Rhodes', 'Knossos', 'Pella', 'Larissa', 'Mytilene', 'Halicarnassus', 'Byzantium', 'Delos'],
   // 4 Americans
-  ['Washington', 'New York', 'Boston', 'Philadelphia', 'Atlanta', 'Chicago', 'Seattle', 'San Francisco'],
+  ['Washington', 'New York', 'Boston', 'Philadelphia', 'Atlanta', 'Chicago', 'Seattle', 'San Francisco', 'Los Angeles', 'Baltimore', 'Charleston', 'New Orleans', 'St. Louis', 'Detroit', 'Denver', 'Richmond', 'Pittsburgh', 'Houston', 'Cleveland', 'Savannah', 'Portland', 'Santa Fe'],
   // 5 Aztecs
-  ['Tenochtitlan', 'Teotihuacan', 'Tlatelolco', 'Texcoco', 'Calixtlahuaca', 'Tzintzuntzan', 'Malinalco', 'Tula'],
+  ['Tenochtitlan', 'Teotihuacan', 'Tlatelolco', 'Texcoco', 'Calixtlahuaca', 'Tzintzuntzan', 'Malinalco', 'Tula', 'Tlacopan', 'Xochimilco', 'Cholula', 'Tlaxcala', 'Coyoacan', 'Azcapotzalco', 'Chalco', 'Cuauhnahuac', 'Culhuacan', 'Tepeyac', 'Iztapalapa', 'Huexotzinco', 'Oaxaca', 'Tamuin'],
   // 6 Babylonians
-  ['Babylon', 'Sumer', 'Uruk', 'Ninevah', 'Ashur', 'Ellipi', 'Akkad', 'Eridu'],
+  ['Babylon', 'Sumer', 'Uruk', 'Ninevah', 'Ashur', 'Ellipi', 'Akkad', 'Eridu', 'Kish', 'Nippur', 'Lagash', 'Ur', 'Larsa', 'Sippar', 'Borsippa', 'Isin', 'Mari', 'Umma', 'Kutha', 'Dilbat', 'Eshnunna', 'Nuzi'],
   // 7 English
-  ['London', 'York', 'Nottingham', 'Hastings', 'Canterbury', 'Coventry', 'Warwick', 'Newcastle'],
+  ['London', 'York', 'Nottingham', 'Hastings', 'Canterbury', 'Coventry', 'Warwick', 'Newcastle', 'Oxford', 'Cambridge', 'Bristol', 'Liverpool', 'Manchester', 'Leeds', 'Norwich', 'Exeter', 'Plymouth', 'Dover', 'Winchester', 'Lincoln', 'Durham', 'Salisbury'],
   // 8 French
-  ['Paris', 'Orleans', 'Lyons', 'Rheims', 'Tours', 'Chartres', 'Marseille', 'Besancon'],
+  ['Paris', 'Orleans', 'Lyons', 'Rheims', 'Tours', 'Chartres', 'Marseille', 'Besancon', 'Bordeaux', 'Toulouse', 'Rouen', 'Nantes', 'Dijon', 'Avignon', 'Grenoble', 'Nancy', 'Amiens', 'Limoges', 'Brest', 'Calais', 'Metz', 'Carcassonne'],
   // 9 Germans
-  ['Berlin', 'Leipzig', 'Hamburg', 'Cologne', 'Frankfurt', 'Munich', 'Heidelberg', 'Nuremberg'],
+  ['Berlin', 'Leipzig', 'Hamburg', 'Cologne', 'Frankfurt', 'Munich', 'Heidelberg', 'Nuremberg', 'Dresden', 'Bremen', 'Hanover', 'Stuttgart', 'Mainz', 'Aachen', 'Lubeck', 'Magdeburg', 'Augsburg', 'Worms', 'Trier', 'Regensburg', 'Konigsberg', 'Weimar'],
   // 10 Indians
-  ['Delhi', 'Bombay', 'Madras', 'Bangalore', 'Calcutta', 'Lahore', 'Karachi', 'Kolhapur'],
+  ['Delhi', 'Bombay', 'Madras', 'Bangalore', 'Calcutta', 'Lahore', 'Karachi', 'Kolhapur', 'Agra', 'Benares', 'Patna', 'Hyderabad', 'Jaipur', 'Ahmedabad', 'Lucknow', 'Mysore', 'Pune', 'Ujjain', 'Madurai', 'Vijayanagara', 'Taxila', 'Nalanda'],
   // 11 Japanese
-  ['Kyoto', 'Osaka', 'Tokyo', 'Satsuma', 'Kagoshima', 'Nara', 'Nagoya', 'Izumo'],
+  ['Kyoto', 'Osaka', 'Tokyo', 'Satsuma', 'Kagoshima', 'Nara', 'Nagoya', 'Izumo', 'Edo', 'Kamakura', 'Sendai', 'Hiroshima', 'Nagasaki', 'Kobe', 'Sakai', 'Kanazawa', 'Hakodate', 'Fukuoka', 'Niigata', 'Okayama', 'Kumamoto', 'Matsue'],
   // 12 Mongols
-  ['Samarkand', 'Bokhara', 'Nishapur', 'Karakorum', 'Kashgar', 'Tabriz', 'Aleppo', 'Kabul'],
+  ['Samarkand', 'Bokhara', 'Nishapur', 'Karakorum', 'Kashgar', 'Tabriz', 'Aleppo', 'Kabul', 'Otrar', 'Merv', 'Herat', 'Urgench', 'Almaliq', 'Khanbaliq', 'Sarai', 'Kharkhorin', 'Balkh', 'Ghazni', 'Termez', 'Khotan', 'Turfan', 'Beshbaliq'],
   // 13 Persians
-  ['Persepolis', 'Susa', 'Pasargadae', 'Ecbatana', 'Tarsus', 'Antioch', 'Gordium', 'Bactra'],
+  ['Persepolis', 'Susa', 'Pasargadae', 'Ecbatana', 'Tarsus', 'Antioch', 'Gordium', 'Bactra', 'Isfahan', 'Shiraz', 'Rayy', 'Hamadan', 'Ctesiphon', 'Sardis', 'Kerman', 'Yazd', 'Qazvin', 'Tus', 'Arbela', 'Gundeshapur', 'Nisa', 'Hormuz'],
   // 14 Russians
-  ['Moscow', 'St. Petersburg', 'Kiev', 'Minsk', 'Smolensk', 'Odessa', 'Sevastopol', 'Tblisi'],
+  ['Moscow', 'St. Petersburg', 'Kiev', 'Minsk', 'Smolensk', 'Odessa', 'Sevastopol', 'Tblisi', 'Novgorod', 'Vladimir', 'Kazan', 'Yaroslavl', 'Tver', 'Pskov', 'Ryazan', 'Rostov', 'Kursk', 'Astrakhan', 'Arkhangelsk', 'Omsk', 'Irkutsk', 'Volgograd'],
   // 15 Spanish
-  ['Madrid', 'Barcelona', 'Seville', 'Toledo', 'Santiago', 'Salamanca', 'Cordoba', 'Valencia'],
+  ['Madrid', 'Barcelona', 'Seville', 'Toledo', 'Santiago', 'Salamanca', 'Cordoba', 'Valencia', 'Granada', 'Zaragoza', 'Bilbao', 'Burgos', 'Leon', 'Cadiz', 'Malaga', 'Pamplona', 'Segovia', 'Murcia', 'Oviedo', 'Toro', 'Avila', 'Merida'],
   // 16 Zulus
-  ['Zimbabwe', 'Ulundi', 'Bapedi', 'Hlobane', 'Isandhlwana', 'Intombe', 'Mpondo', 'Ngome'],
+  ['Zimbabwe', 'Ulundi', 'Bapedi', 'Hlobane', 'Isandhlwana', 'Intombe', 'Mpondo', 'Ngome', 'Swazi', 'Tugela', 'Umtata', 'Umfolozi', 'Ibabanago', 'Isipezi', 'Amatikulu', 'Zunguin', 'Nongoma', 'Eshowe', 'Mahlabatini', 'Babanango', 'Nkandla', 'Kwadukuza'],
   // 17 Vikings
-  ['Trondheim', 'Oslo', 'Bergen', 'Reykjavik', 'Kaupang', 'Jelling', 'Birka', 'Uppsala'],
+  ['Trondheim', 'Oslo', 'Bergen', 'Reykjavik', 'Kaupang', 'Jelling', 'Birka', 'Uppsala', 'Hedeby', 'Roskilde', 'Ribe', 'Aarhus', 'Stavanger', 'Sigtuna', 'Lund', 'Visby', 'Tonsberg', 'Skara', 'Dyflin', 'Jorvik', 'Kirkwall', 'Brattahlid'],
   // 18 Celts
-  ['Cardiff', 'Dublin', 'Edinburgh', 'Cork', 'Limerick', 'Caernarfon', 'Armagh', 'Tintagel'],
+  ['Cardiff', 'Dublin', 'Edinburgh', 'Cork', 'Limerick', 'Caernarfon', 'Armagh', 'Tintagel', 'Galway', 'Kilkenny', 'Tara', 'Cashel', 'Perth', 'Aberdeen', 'Inverness', 'Swansea', 'Bangor', 'Derry', 'Sligo', 'Alesia', 'Bibracte', 'Gergovia'],
   // 19 Barbarians
   ['Camp', 'Horde', 'Outpost', 'Raider Den', 'Spoil', 'Wreckage', 'Plunder', 'Skullford'],
+];
+
+/**
+ * Shared overflow names (ancient and medieval towns not in any civ list), handed out in
+ * order once a civ exhausts its own list; after these, "New <own city>" names.
+ */
+export const OVERFLOW_CITY_NAMES: string[] = [
+  'Carthage', 'Troy', 'Jericho', 'Damascus', 'Tyre', 'Sidon', 'Petra', 'Palmyra', 'Nineveh', 'Hattusa',
+  'Ugarit', 'Mohenjo-daro', 'Harappa', 'Axum', 'Meroe', 'Timbuktu', 'Djenne', 'Gao', 'Kilwa', 'Great Zimbabwe',
+  'Angkor', 'Pagan', 'Ayutthaya', 'Malacca', 'Cuzco', 'Machu Picchu', 'Chan Chan', 'Tikal', 'Palenque', 'Chichen Itza',
+  'Uxmal', 'Copan', 'Cahokia', 'Mesa Verde', 'Samarra', 'Baghdad', 'Constantinople', 'Venice', 'Genoa', 'Trebizond',
 ];
 
 export const VETERAN_LABELS = ['Recruit', 'Veteran', 'Hardened', 'Elite'] as const;
