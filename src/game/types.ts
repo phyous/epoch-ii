@@ -84,6 +84,8 @@ export interface Tile {
   /** Railroad upgrade on a road (requires Railroad tech to build). */
   rail: boolean;
   pollution: boolean;
+  /** Tribal village ("goody hut"); popped by the first land unit to enter. */
+  hut: boolean;
   visible: boolean[];
   explored: boolean[];
 }
@@ -593,6 +595,20 @@ export const TECHS: TechDef[] = [
   { id: 'fusion_power', name: 'Fusion Power', cost: 258, requires: ['nuclear_power', 'superconductor'], unlocks: 'Future Technology', era: 'modern' },
   { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: '+50 score', era: 'modern' },
 ];
+
+/**
+ * Research pacing: later eras cost more beakers (Civ II-style rising costs).
+ * Tuned with scripts/sim/batch.ts so AI leaders reach the industrial era
+ * around turn 200 on a small map. Applied once to the table above.
+ */
+export const TECH_ERA_COST_SCALE: Record<TechDef['era'], number> = {
+  ancient: 1,
+  classical: 1.6,
+  medieval: 2.3,
+  industrial: 3.2,
+  modern: 4.2,
+};
+for (const t of TECHS) t.cost = Math.round(t.cost * TECH_ERA_COST_SCALE[t.era]);
 
 export const TERRAIN_YIELD: Record<
   Terrain,

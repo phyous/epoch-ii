@@ -1,0 +1,181 @@
+import type { Game } from './game';
+import type { Tile, Unit } from './types';
+import { BARBARIAN_CIV_ID, CIVS, UNIT_TYPES } from './types';
+import { isLand } from './map';
+import { availableTechs, unlockedUnits } from './tech';
+import { barbarianUnitPool, barbarianSpawnProfile, ensureBarbarianCiv } from './barbarians';
+import { difficultyProfile } from './difficulty';
+
+/**
+ * Tribal villages ("goody huts"). Stored on the tile as `tile.hut`.
+ * TODO(ui): render tile.hut (small village sprite on explored tiles) — use `tileHasHut`.
+ */
+export function tileHasHut(t: Tile | undefined | null): boolean {
+  return !!t && t.hut === true;
+}
+
+/** Roughly one hut per 25 land tiles, kept away from start positions and each other. */
+export function placeHuts(game: Game, starts: { x: number; y: number }[]): number {
+  const map = game.map;
+  const land: Tile[] = [];
+  for (let y = 1; y < map.height - 1; y++) {
+    for (let x = 1; x < map.width - 1; x++) {
+      const t = map.tiles[y]![x]!;
+      if (isLand(t)) land.push(t);
+    }
+  }
+  const target = Math.round(land.length / 25);
+  const placed: { x: number; y: number }[] = [];
+  const candidates = land.filter(
+    (t) =>
+      t.terrain !== 'mountains' &&
+      starts.every((s) => Math.max(Math.abs(s.x - t.x), Math.abs(s.y - t.y)) > 3)
+  );
+  // Fisher-Yates with the game RNG (deterministic per seed)
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = game.rng.int(i + 1);
+    const tmp = candidates[i]!;
+    candidates[i] = candidates[j]!;
+    candidates[j] = tmp;
+  }
+  for (const t of candidates) {
+    if (placed.length >= target) break;
+    if (placed.some((p) => Math.max(Math.abs(p.x - t.x), Math.abs(p.y - t.y)) < 3)) continue;
+    t.hut = true;
+    placed.push({ x: t.x, y: t.y });
+  }
+  return placed.length;
+}
+
+type HutOutcome = 'gold' | 'tech' | 'mercenaries' | 'settler' | 'barbarians';
+
+/**
+ * Resolve a land unit entering a hut tile. Returns the log line (also logged).
+ * Barbarians never pop huts.
+ */
+export function enterHut(game: Game, unit: Unit): string | null {
+  const tile = game.map.tiles[unit.y]?.[unit.x];
+  if (!tile || !tile.hut) return null;
+  if (unit.civId === BARBARIAN_CIV_ID) return null;
+  const civ = game.civs[unit.civId];
+  if (!civ || civ.isBarbarian) return null;
+  tile.hut = false;
+
+  // Never unleash raiders next to a capital, nor early on near anyone's cities.
+  const nearCapital = game.cities.some(
+    (c) =>
+      c.buildings.includes('palace') &&
+      Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 4
+  );
+  const nearCity = game.cities.some(
+    (c) => Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 3
+  );
+  const level = game.config.barbarians ?? 'restless';
+  const firstRaid =
+    barbarianSpawnProfile(level).minTurn + difficultyProfile(game.config.difficulty).barbarianDelay;
+  const barbsAllowed =
+    level !== 'off' &&
+    game.turn >= Math.max(20, firstRaid) &&
+    !nearCapital &&
+    !(nearCity && game.turn < 60);
+  const techs = availableTechs(civ).filter((t) => t.id !== 'future_tech');
+
+  const table: [HutOutcome, number][] = [
+    ['gold', 35],
+    ['tech', techs.length ? 20 : 0],
+    ['mercenaries', 20],
+    ['settler', 6],
+    ['barbarians', barbsAllowed ? 19 : 0],
+  ];
+  const total = table.reduce((a, [, w]) => a + w, 0);
+  let roll = game.rng.next() * total;
+  let outcome: HutOutcome = 'gold';
+  for (const [o, w] of table) {
+    if (roll < w) {
+      outcome = o;
+      break;
+    }
+    roll -= w;
+  }
+
+  const who =
+    unit.civId === game.config.playerCivId ? 'Your explorers' : `The ${CIVS[unit.civId]!.name}`;
+  let msg = '';
+  switch (outcome) {
+    case 'gold': {
+      const gold = game.rng.intRange(5, 20) * 5;
+      civ.gold += gold;
+      msg = `${who} found ${gold} gold in an abandoned village.`;
+      break;
+    }
+    case 'tech': {
+      techs.sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id));
+      const pool = techs.slice(0, Math.min(3, techs.length));
+      const tech = game.rng.pick(pool);
+      civ.techs.push(tech.id);
+      if (civ.researching === tech.id) {
+        civ.researching = null;
+        civ.researchProgress = 0;
+        if (unit.civId === game.config.playerCivId && game.config.scenario !== 'tiny') {
+          game.playerJustDiscovered = tech.id;
+        }
+      }
+      msg = `${who} learned ${tech.name} from village scrolls.`;
+      break;
+    }
+    case 'mercenaries': {
+      const typeId = mercenaryType(game, unit.civId);
+      const u = game.spawnUnit(unit.civId, typeId, unit.x, unit.y);
+      u.movesLeft = 0;
+      msg = `${who} were joined by mercenaries (${UNIT_TYPES.find((t) => t.id === typeId)!.name}).`;
+      break;
+    }
+    case 'settler': {
+      const u = game.spawnUnit(unit.civId, 'settler', unit.x, unit.y);
+      u.movesLeft = 0;
+      msg = `${who} met nomads who join as Settlers.`;
+      break;
+    }
+    case 'barbarians': {
+      ensureBarbarianCiv(game);
+      const count =
+        level === 'raging' ? 3 : level === 'sedentary' || game.turn < 60 ? 1 : 2;
+      const spots: { x: number; y: number }[] = [];
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const t = game.map.tiles[unit.y + dy]?.[unit.x + dx];
+          if (!t || !isLand(t) || game.cityAt(t.x, t.y)) continue;
+          if (game.unitsAt(t.x, t.y).some((o) => o.civId !== BARBARIAN_CIV_ID)) continue;
+          spots.push({ x: t.x, y: t.y });
+        }
+      }
+      if (!spots.length) {
+        civ.gold += 25;
+        msg = `${who} found 25 gold in a deserted village.`;
+        break;
+      }
+      const pool = barbarianUnitPool(game);
+      for (let i = 0; i < count; i++) {
+        const s = spots[i % spots.length]!;
+        game.spawnUnit(BARBARIAN_CIV_ID, game.rng.pick(pool), s.x, s.y).movesLeft = 0;
+      }
+      msg = `${who} stirred up a band of barbarians!`;
+      break;
+    }
+  }
+  game.log(msg, outcome === 'barbarians' ? 'combat' : 'info');
+  return msg;
+}
+
+function mercenaryType(game: Game, civId: number): string {
+  const civ = game.civs[civId]!;
+  const avail = new Set(unlockedUnits(civ));
+  const land = UNIT_TYPES.filter(
+    (u) => u.domain === 'land' && u.role === 'military' && avail.has(u.id) && u.id !== 'marines'
+  ).sort((a, b) => b.attack + b.defense - (a.attack + a.defense) || a.cost - b.cost);
+  const best = land[0];
+  // Early game: horsemen/archers even without the tech (classic mercenary feel)
+  if (!best || best.attack + best.defense < 5) return game.rng.chance(0.5) ? 'horseman' : 'archer';
+  return best.id;
+}

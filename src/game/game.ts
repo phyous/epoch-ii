@@ -109,6 +109,8 @@ import {
 } from './pollution';
 import { establishRoute, pruneBrokenRoutes, canEstablishRoute } from './trade';
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians } from './barbarians';
+import { placeHuts, enterHut } from './huts';
+import { difficultyProfile } from './difficulty';
 import {
   sfxEndTurn,
   sfxCombat,
@@ -235,7 +237,8 @@ export class Game {
     for (let y = 4; y < 12; y++) {
       for (let x = 4; x < 16; x++) {
         const t = this.map.tiles[y]![x]!;
-        if (t.terrain === 'ocean') t.terrain = 'grassland';
+        // Fixed grassland arena so the duel fixture does not drift with map-gen biomes.
+        t.terrain = 'grassland';
       }
     }
     // Ensure some ocean on edge for naval tests
@@ -369,14 +372,19 @@ export class Game {
 
   private placeStartsFor(civIds: number[]): void {
     const starts = findStartPositions(this.map, civIds.length, this.rng);
+    const diff = difficultyProfile(this.config.difficulty);
     for (let i = 0; i < civIds.length; i++) {
       const civId = civIds[i]!;
       const s = starts[i]!;
+      // Civ II start: two settlers + a warrior (extra settler by difficulty).
       // EARLY-CAPITAL-SWEEP: stack warrior on the settler tile so founding leaves
       // an immediate garrison. Adjacent spawn left capitals empty after T1 found.
-      this.spawnUnit(civId, 'settler', s.x, s.y);
+      const extra =
+        civId === this.config.playerCivId ? diff.humanExtraSettlers : diff.aiExtraSettlers;
+      for (let k = 0; k < 2 + extra; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
       this.spawnUnit(civId, 'warrior', s.x, s.y);
     }
+    placeHuts(this, starts);
   }
 
   spawnUnit(civId: number, typeId: string, x: number, y: number): Unit {
@@ -615,7 +623,8 @@ export class Game {
 
   refreshVision(): void {
     for (const civ of this.civs) {
-      if (civ.isBarbarian) continue;
+      // Perf: dead / unseated roster slots have nothing to reveal (called on every move).
+      if (civ.isBarbarian || (!civ.alive && civ.id !== this.config.playerCivId)) continue;
       clearVisibility(this.map, civ.id);
       for (const u of this.units.filter((x) => x.civId === civ.id && x.embarkedOn === null)) {
         const ut = this.getUnitType(u.typeId);
@@ -1073,6 +1082,9 @@ export class Game {
         }
       }
     }
+
+    // Tribal villages pop for land units (see huts.ts).
+    if (ut.domain === 'land' && tile.hut) enterHut(this, unit);
 
     this.refreshVision();
     this.checkContacts(unit);
@@ -2160,6 +2172,9 @@ export class Game {
       civ.gold += gold;
       this.applyBuildingMaintenance(civ);
       this.checkGovernmentCollapse(civ);
+      if (civ.id !== this.config.playerCivId) {
+        beakers = Math.floor(beakers * difficultyProfile(this.config.difficulty).aiScience);
+      }
       const done = advanceResearch(civ, beakers);
       if (done) {
         const name = done.replace(/_/g, ' ');
@@ -2408,6 +2423,9 @@ export class Game {
         return;
       }
       let shields = disorder ? 0 : Math.max(0, yld.shields);
+      if (city.civId !== this.config.playerCivId) {
+        shields = Math.floor(shields * difficultyProfile(this.config.difficulty).aiProduction);
+      }
       if (!disorder) {
         const ut = UNIT_TYPES.find((u) => u.id === city.production);
         if (ut?.domain === 'sea' && city.buildings.includes('port')) {
@@ -3003,6 +3021,7 @@ export class Game {
       for (const row of map.tiles) {
         for (const t of row) {
           if (t.pollution === undefined) t.pollution = false;
+          if (t.hut === undefined) t.hut = false;
           if (t.rail === undefined) t.rail = false;
           if (t.terrain === 'river') {
             t.terrain = 'grassland';
