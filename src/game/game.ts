@@ -4327,6 +4327,24 @@ export class Game {
     return cost;
   }
 
+  /**
+   * Emergency exception to "no buying the turn a project completes": a military unit
+   * may still be bought while hostile troops stand within 2 tiles of the city.
+   */
+  emergencyDefenderBuy(city: City): boolean {
+    const ut = city.production ? UNIT_TYPES.find((u) => u.id === city.production) : undefined;
+    if (!ut || ut.role !== 'military' || ut.domain !== 'land') return false;
+    const owner = this.civs[city.civId];
+    if (!owner) return false;
+    return this.units.some((u) => {
+      if (u.civId === city.civId || u.embarkedOn !== null) return false;
+      if (Math.max(Math.abs(u.x - city.x), Math.abs(u.y - city.y)) > 2) return false;
+      const t = this.getUnitType(u.typeId);
+      if (t.attack <= 0 || t.domain === 'air') return false;
+      return u.civId === BARBARIAN_CIV_ID || owner.atWar.includes(u.civId);
+    });
+  }
+
   hurryInfo(city: City): { ok: boolean; cost: number; reason: string } {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive) {
@@ -4348,7 +4366,7 @@ export class Game {
     if (remaining <= 0) {
       return { ok: false, cost: 0, reason: 'Production already complete.' };
     }
-    if (city.completedTurn === this.turn) {
+    if (city.completedTurn === this.turn && !this.emergencyDefenderBuy(city)) {
       return { ok: false, cost: 0, reason: 'Just finished a project — buying resumes next turn.' };
     }
     if (civ.anarchyTurns > 0) {
