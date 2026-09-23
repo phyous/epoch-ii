@@ -825,6 +825,7 @@ export class App {
             </div>
             <div class="goto-hint hidden" data-testid="goto-hint" role="status"></div>
             <div class="tile-info hidden" data-testid="tile-info" role="dialog" aria-label="Tile information"></div>
+            <div class="units-sheet hidden" data-testid="units-here" role="dialog" aria-label="Units here"></div>
           </div>
           <aside class="hud-side" id="hud-side" data-testid="hud-side">
             <div class="side-label side-label-map">World Map</div>
@@ -1052,6 +1053,25 @@ export class App {
         this.openCityById(id);
       }
     });
+    // Ghost-click guard: a sheet opened by a map tap must not also take that tap's
+    // trailing click. Only clicks whose press started on the sheet (or keyboard) count.
+    for (const id of ['units-here', 'tile-info']) {
+      const el = this.root.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+      el.addEventListener('pointerdown', () => {
+        el.dataset.armed = '1';
+      });
+      el.addEventListener(
+        'click',
+        (ev) => {
+          if (el.dataset.armed !== '1' && (ev as MouseEvent).detail !== 0) {
+            ev.stopImmediatePropagation();
+            ev.preventDefault();
+          }
+        },
+        true
+      );
+    }
+    this.root.querySelector('[data-testid="units-here"]')!.addEventListener('click', (ev) => this.onUnitsHereClick(ev));
     this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
       sfxUiClick();
       if (this.maybeShowSciencePicker()) return;
@@ -1329,6 +1349,7 @@ export class App {
     }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.hideTileInfo();
+    this.hideUnitsHere();
 
     if (this.pointers.size === 2) {
       // Second finger: switch to pinch; the pending tap/drag is cancelled.
@@ -1571,19 +1592,26 @@ export class App {
     const mine = sel && sel.civId === pid ? sel : null;
     const city = g.cityAt(x, y);
     if (city && city.civId === pid) {
-      // Adjacent selected unit with moves steps into its own city; otherwise the city opens.
+      // Adjacent selected unit with moves steps into its own city; otherwise the
+      // units-here sheet (city first) — or the city itself when nobody is home.
       if (mine && mine.movesLeft > 0 && Math.max(Math.abs(mine.x - x), Math.abs(mine.y - y)) === 1) {
         g.tryMoveOrAttack(mine, x, y);
         this.updateHUD();
         this.maybeAutoAdvance();
         return;
       }
+      if (this.unitsHereList(x, y).length) {
+        this.showUnitsHere(x, y);
+        return;
+      }
       this.openCityById(city.id);
       return;
     }
+    // Board by tap: a land unit next to its own transport at sea steps aboard.
+    if (mine && this.tryBoardByTap(mine, x, y)) return;
     const own = g.unitsAt(x, y).filter((u) => u.civId === pid);
     if (own.length >= 2) {
-      this.showStackPicker(x, y, clientX, clientY);
+      this.showUnitsHere(x, y);
       return;
     }
     if (own.length === 1) {
@@ -1999,8 +2027,23 @@ export class App {
       if (pv.intent) this.handleForeignTap(pv.intent.x, pv.intent.y, true);
       return;
     }
+    const stack = this.stackMove && this.stackMove.ids.includes(u.id) ? this.stackMove.ids : null;
+    this.stackMove = null;
     g.setGoto(u, pv.gx, pv.gy);
     if (pv.intent) this.gotoIntents.set(u.id, pv.intent);
+    if (stack) {
+      let n = 1;
+      for (const id of stack) {
+        if (id === u.id) continue;
+        const o = g.units.find((v) => v.id === id);
+        if (!o || o.civId !== g.config.playerCivId) continue;
+        if (g.setGoto(o, pv.gx, pv.gy)) {
+          n++;
+          if (pv.intent) this.gotoIntents.set(o.id, pv.intent);
+        }
+      }
+      this.showToast(`${n} unit${n === 1 ? '' : 's'} on the move.`);
+    }
     this.updateHUD();
     if (pv.intent) this.checkGotoIntents();
     else this.maybeAutoAdvance();
@@ -2008,6 +2051,7 @@ export class App {
 
   clearGotoPreview(): void {
     this.gotoPreview = null;
+    if (!this.gotoMode) this.stackMove = null;
     if (this.renderer) {
       this.renderer.previewPath = null;
       this.renderer.previewTurns = 0;
@@ -2036,6 +2080,352 @@ export class App {
       });
     }
     this.renderActionBar();
+  }
+
+  /** "Move all": the next confirmed Goto sends every unit in `ids`. */
+  stackMove: { ids: number[] } | null = null;
+  /** Tile the units-here sheet is showing (-1 when closed). */
+  unitsHereAt: { x: number; y: number } | null = null;
+  unitsHereShownAt = 0;
+
+  /** Own units on a tile (incl. cargo aboard own ships there), city garrison first. */
+  unitsHereList(x: number, y: number): import('../game/types').Unit[] {
+    const g = this.game;
+    if (!g) return [];
+    const pid = g.config.playerCivId;
+    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null);
+    const out: import('../game/types').Unit[] = [];
+    for (const u of top) {
+      out.push(u);
+      if (Array.isArray(u.cargo)) {
+        for (const id of u.cargo) {
+          const c = g.units.find((o) => o.id === id);
+          if (c) out.push(c);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Own transport with a free slot on (x, y). */
+  transportWithRoom(x: number, y: number): import('../game/types').Unit | undefined {
+    const g = this.game;
+    if (!g) return undefined;
+    const pid = g.config.playerCivId;
+    return g.units.find(
+      (u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null && (g.getUnitType(u.typeId).transport ?? 0) > (u.cargo?.length ?? 0)
+    );
+  }
+
+  /** A land unit taps an adjacent own transport at sea: board it. */
+  tryBoardByTap(u: import('../game/types').Unit, x: number, y: number): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const ut = g.getUnitType(u.typeId);
+    if (ut.domain !== 'land' || u.embarkedOn !== null) return false;
+    if (Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) !== 1) return false;
+    const tile = g.map.tiles[y]?.[x];
+    if (!tile || tile.terrain !== 'ocean' || g.cityAt(x, y)) return false;
+    const ship = this.transportWithRoom(x, y);
+    if (!ship) {
+      const full = g.units.some((o) => o.civId === u.civId && o.x === x && o.y === y && (g.getUnitType(o.typeId).transport ?? 0) > 0);
+      if (!full) return false;
+      this.showToast('That transport is full.');
+      return true;
+    }
+    if (u.movesLeft <= 0) {
+      this.showToast(`${ut.name} has no moves left this turn.`);
+      return true;
+    }
+    if (g.moveUnit(u, x, y) && u.embarkedOn === ship.id) {
+      sfxUiConfirm();
+      this.showToast(`${ut.name} boarded the ${g.getUnitType(ship.typeId).name}.`);
+      this.updateHUD();
+      this.maybeAutoAdvance();
+      return true;
+    }
+    return false;
+  }
+
+  /** Any ocean tile next to (x, y). */
+  isCoastal(x: number, y: number): boolean {
+    const g = this.game;
+    if (!g) return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && g.map.tiles[y + dy]?.[x + dx]?.terrain === 'ocean') return true;
+    return false;
+  }
+
+  /** Put a land unit aboard a transport on the same tile (port boarding). */
+  boardInPort(u: import('../game/types').Unit, ship: import('../game/types').Unit): boolean {
+    const g = this.game;
+    if (!g || u.embarkedOn !== null || u.x !== ship.x || u.y !== ship.y) return false;
+    if (g.getUnitType(u.typeId).domain !== 'land') return false;
+    const prev = g.selectedUnitId;
+    g.selectedUnitId = u.id;
+    const moves = u.movesLeft;
+    const ok = g.embarkSelectedOnto(ship.id);
+    g.selectedUnitId = prev;
+    if (ok) {
+      // Boarding in port is free (Civ II): keep the unit's moves, clear standing orders.
+      u.movesLeft = moves;
+      u.fortified = false;
+      u.fortifyTurns = 0;
+      if (u.orders !== 'goto') u.orders = 'sentry';
+      delete (u as { awaitShip?: boolean }).awaitShip;
+    }
+    return ok;
+  }
+
+  /** "Wait for ship": sentried units board the first own transport with room that reaches their tile. */
+  boardWaitingUnits(): void {
+    const g = this.game;
+    if (!g) return;
+    const pid = g.config.playerCivId;
+    for (const u of g.units) {
+      if (u.civId !== pid || u.embarkedOn !== null || !(u as { awaitShip?: boolean }).awaitShip) continue;
+      const ship = this.transportWithRoom(u.x, u.y);
+      if (!ship) continue;
+      if (this.boardInPort(u, ship)) {
+        g.log(`${g.getUnitType(u.typeId).name} boarded the ${g.getUnitType(ship.typeId).name}.`, 'info', ship);
+      }
+    }
+  }
+
+  /** Bottom sheet listing own units on a tile: select one, or stack orders. */
+  showUnitsHere(x: number, y: number): void {
+    const g = this.game;
+    const box = this.root.querySelector('[data-testid="units-here"]') as HTMLElement | null;
+    if (!g || !box) return;
+    const pid = g.config.playerCivId;
+    const units = this.unitsHereList(x, y);
+    const city = g.cityAt(x, y);
+    const ownCity = city && city.civId === pid ? city : null;
+    if (!units.length) {
+      this.hideUnitsHere();
+      if (ownCity) this.openCityById(ownCity.id);
+      return;
+    }
+    this.hideTileInfo();
+    this.unitsHereAt = { x, y };
+    this.unitsHereShownAt = performance.now();
+    const ship = this.transportWithRoom(x, y);
+    const top = units.filter((u) => u.embarkedOn === null);
+    const movers = top.filter((u) => g.getUnitType(u.typeId).domain !== 'air');
+    const sleepers = top.filter((u) => u.fortified || u.orders === 'sentry' || u.orders === 'sleep');
+    const fortifiable = top.filter((u) => {
+      const ut = g.getUnitType(u.typeId);
+      return !u.fortified && ut.domain === 'land' && ut.role === 'military';
+    });
+    const boardable = ship ? top.filter((u) => g.getUnitType(u.typeId).domain === 'land') : [];
+    const status = (u: import('../game/types').Unit): string => {
+      if (u.embarkedOn !== null) return 'Aboard';
+      if ((u as { awaitShip?: boolean }).awaitShip) return 'Waits for ship';
+      if (u.fortified) return 'Fortified';
+      if (u.orders === 'sentry') return 'Sentry';
+      if (u.orders === 'sleep') return 'Skipped';
+      if (g.hasActiveGoto(u)) return 'Goto';
+      const o = u.orders as string;
+      if (o === 'explore') return 'Exploring';
+      if (o === 'auto' || o === 'work') return 'Working';
+      return u.movesLeft > 0 ? `MV ${fmtMoves(u.movesLeft)}` : 'Done';
+    };
+    const rows = units
+      .slice(0, 24)
+      .map((u) => {
+        const ut = g.getUnitType(u.typeId);
+        const canBoard = !!ship && u.embarkedOn === null && ut.domain === 'land';
+        const cargoCount = Array.isArray(u.cargo) && u.cargo.length ? ` · ${u.cargo.length} aboard` : '';
+        return `<li class="uh-row${u.embarkedOn !== null ? ' uh-cargo' : ''}">
+          <button type="button" class="stack-pick uh-pick${u.id === g.selectedUnitId ? ' current' : ''}" data-tile-unit="${u.id}" data-testid="stack-pick-unit">
+            <span class="stack-sprite" style="${this.unitSpriteStyle(u.typeId, 28)}"></span>
+            <span class="stack-name">${escAttr(ut.name)}${u.veteran ? ' <span class="vet-star">★</span>' : ''}</span>
+            <span class="stack-meta">${u.hp}/${u.maxHp} HP · ${status(u)}${cargoCount}</span>
+          </button>
+          ${canBoard ? `<button type="button" class="uh-board" data-uh-board="${u.id}" data-testid="btn-uh-board" title="Board the ${escAttr(g.getUnitType(ship!.typeId).name)}">Board</button>` : ''}
+        </li>`;
+      })
+      .join('');
+    let hint = '';
+    try {
+      const n = Number(localStorage.getItem('epoch-ii-lp-hint') ?? '0');
+      if (n < 3) {
+        localStorage.setItem('epoch-ii-lp-hint', String(n + 1));
+        const mouse = this.lastPointerType ? this.lastPointerType === 'mouse' : !(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+        hint = `<div class="uh-hint" data-testid="uh-longpress-hint">Tip: ${mouse ? 'double-click a city to open it directly; right-click sends the selected unit.' : 'long-press any tile for its terrain, yields and every unit there.'}</div>`;
+      }
+    } catch {
+      /* storage blocked */
+    }
+    const where = ownCity ? escAttr(ownCity.name) : `(${x}, ${y})`;
+    delete box.dataset.armed;
+    box.innerHTML = `
+      <div class="uh-head">
+        <span class="uh-title">${glyph('city')} ${where} <span class="muted">· ${units.length} unit${units.length === 1 ? '' : 's'} here</span></span>
+        <button type="button" class="uh-x" data-uh="close" data-testid="btn-uh-close" aria-label="Close">${glyph('close')}</button>
+      </div>
+      <div class="uh-actions">
+        ${ownCity ? `<button type="button" class="primary" data-uh="city" data-testid="btn-uh-city">${glyph('city')}<span>Open ${escAttr(ownCity.name)}</span></button>` : ''}
+        <button type="button" data-uh="move-all" data-testid="btn-uh-move-all"${movers.length ? '' : ' disabled'}>${glyph('goto')}<span>Move all</span></button>
+        <button type="button" data-uh="wake-all" data-testid="btn-uh-wake-all"${sleepers.length ? '' : ' disabled'}>${glyph('wake')}<span>Wake all</span></button>
+        <button type="button" data-uh="fortify-all" data-testid="btn-uh-fortify-all"${fortifiable.length ? '' : ' disabled'}>${glyph('fortify')}<span>Fortify all</span></button>
+        ${boardable.length ? `<button type="button" data-uh="board-all" data-testid="btn-uh-board-all">${glyph('unload')}<span>Board all</span></button>` : ''}
+      </div>
+      <ul class="uh-list" data-testid="stack-picker">${rows}</ul>
+      ${hint}`;
+    box.classList.remove('hidden');
+    if (this.renderer) {
+      this.renderer.inspectX = x;
+      this.renderer.inspectY = y;
+      this.keepTileAboveSheet(x, y, box);
+    }
+    this.requestRender();
+  }
+
+  /** Pan so tile (x, y) stays visible above a bottom sheet (phones). */
+  keepTileAboveSheet(x: number, y: number, sheet: HTMLElement): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || !this.isCompact()) return;
+    const rect = r.canvas.getBoundingClientRect();
+    const sheetTop = sheet.getBoundingClientRect().top;
+    if (sheetTop <= rect.top) return;
+    const s = r.tileToScreen(x, y, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    const ky = rect.height > 0 ? rect.height / r.viewH : 1;
+    const tileY = rect.top + s.y * ky;
+    const sr = sheet.getBoundingClientRect();
+    const kx = rect.width > 0 ? rect.width / r.viewW : 1;
+    const tileX = rect.left + s.x * kx;
+    if (sr.left > rect.left + 80 && sr.top <= rect.top + 60) {
+      // Side sheet (landscape): keep the tile in the uncovered left part.
+      const wantX = rect.left + (sr.left - rect.left) * 0.5;
+      if (tileX > sr.left - 48) this.panByPixels(wantX - tileX, 0);
+      return;
+    }
+    const want = rect.top + Math.max(60, (sheetTop - rect.top) * 0.45);
+    if (tileY > sheetTop - 48 || tileY < rect.top + 40) this.panByPixels(0, want - tileY);
+  }
+
+  hideUnitsHere(): void {
+    const box = this.root.querySelector('[data-testid="units-here"]');
+    if (box && !box.classList.contains('hidden')) box.classList.add('hidden');
+    if (this.unitsHereAt && this.renderer) {
+      this.renderer.inspectX = -1;
+      this.renderer.inspectY = -1;
+      this.requestRender();
+    }
+    this.unitsHereAt = null;
+  }
+
+  onUnitsHereClick(ev: Event): void {
+    const g = this.game;
+    const at = this.unitsHereAt;
+    if (!g || !at) return;
+    const t = ev.target as HTMLElement;
+    const pid = g.config.playerCivId;
+    const board = t.closest('[data-uh-board]') as HTMLElement | null;
+    if (board) {
+      const u = g.units.find((o) => o.id === Number(board.dataset.uhBoard));
+      const ship = this.transportWithRoom(at.x, at.y);
+      if (u && ship && this.boardInPort(u, ship)) {
+        sfxUiConfirm();
+        this.showToast(`${g.getUnitType(u.typeId).name} boarded the ${g.getUnitType(ship.typeId).name}.`);
+      }
+      this.updateHUD();
+      this.showUnitsHere(at.x, at.y);
+      return;
+    }
+    const pick = t.closest('[data-tile-unit]') as HTMLElement | null;
+    if (pick) {
+      const u = g.units.find((o) => o.id === Number(pick.dataset.tileUnit));
+      this.hideUnitsHere();
+      if (u) {
+        g.selectedUnitId = u.id;
+        g.selectedCityId = null;
+        sfxUnitSelect();
+        this.updateHUD();
+        this.afterOrdersUi(ev);
+      }
+      return;
+    }
+    const act = (t.closest('[data-uh]') as HTMLElement | null)?.dataset.uh;
+    if (!act) return;
+    const top = this.unitsHereList(at.x, at.y).filter((u) => u.embarkedOn === null);
+    switch (act) {
+      case 'close':
+        this.hideUnitsHere();
+        this.focusPlayShell();
+        return;
+      case 'city': {
+        const c = g.cityAt(at.x, at.y);
+        this.hideUnitsHere();
+        if (c && c.civId === pid) this.openCityById(c.id);
+        return;
+      }
+      case 'move-all': {
+        const movers = top.filter((u) => g.getUnitType(u.typeId).domain !== 'air');
+        if (!movers.length) return;
+        // Lead with the slowest unit so the preview's ETA is the stack's ETA.
+        const lead = [...movers].sort((a, b) => g.getUnitType(a.typeId).moves - g.getUnitType(b.typeId).moves)[0]!;
+        this.hideUnitsHere();
+        g.selectedUnitId = lead.id;
+        this.updateHUD();
+        this.beginGotoMode();
+        this.stackMove = { ids: movers.map((u) => u.id) };
+        const hint = this.root.querySelector('[data-testid="goto-hint"] .goto-hint-text');
+        if (hint) hint.textContent = `Move all ${movers.length}: tap a destination`;
+        this.afterOrdersUi(ev);
+        return;
+      }
+      case 'wake-all': {
+        let n = 0;
+        for (const u of top) {
+          if (u.fortified || u.orders === 'sentry' || u.orders === 'sleep') {
+            g.wakeUnit(u);
+            delete (u as { awaitShip?: boolean }).awaitShip;
+            n++;
+          }
+        }
+        this.showToast(`${n} unit${n === 1 ? '' : 's'} awake.`);
+        break;
+      }
+      case 'fortify-all': {
+        let n = 0;
+        for (const u of top) {
+          const ut = g.getUnitType(u.typeId);
+          if (u.fortified || ut.domain !== 'land' || ut.role !== 'military') continue;
+          g.fortifyUnit(u);
+          n++;
+        }
+        this.showToast(`${n} unit${n === 1 ? '' : 's'} fortified.`);
+        break;
+      }
+      case 'board-all': {
+        let n = 0;
+        let ship = this.transportWithRoom(at.x, at.y);
+        for (const u of top) {
+          if (!ship) break;
+          if (g.getUnitType(u.typeId).domain !== 'land') continue;
+          if (this.boardInPort(u, ship)) n++;
+          ship = this.transportWithRoom(at.x, at.y);
+        }
+        const carrier = g.units.find((o) => o.x === at.x && o.y === at.y && o.civId === pid && (g.getUnitType(o.typeId).transport ?? 0) > 0);
+        this.showToast(`${n} unit${n === 1 ? '' : 's'} aboard.`);
+        if (carrier) {
+          // Hand control to the ship: the next tap on the sea sets sail.
+          this.hideUnitsHere();
+          g.selectedUnitId = carrier.id;
+          this.updateHUD();
+          this.afterOrdersUi(ev);
+          return;
+        }
+        break;
+      }
+      default:
+        return;
+    }
+    sfxUiConfirm();
+    this.updateHUD();
+    this.showUnitsHere(at.x, at.y);
   }
 
   /** Stack picker: list the player's units on a tile and pick one (same popup as tile info). */
@@ -2107,6 +2497,7 @@ export class App {
         ${stackHtml}
         ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
     }
+    delete box.dataset.armed;
     box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
     box.classList.remove('hidden');
     // Position near the finger, clamped inside the map stage.
@@ -2831,8 +3222,19 @@ export class App {
         g.fortifyUnit(u);
         break;
       case 'wake':
+        delete (u as { awaitShip?: boolean }).awaitShip;
         g.wakeUnit(u);
         break;
+      case 'await-ship': {
+        g.clearGoto(u);
+        u.fortified = false;
+        u.orders = 'sentry';
+        (u as { awaitShip?: boolean }).awaitShip = true;
+        g.log(`${ut?.name ?? 'Unit'} waits for a transport.`, 'info');
+        this.boardWaitingUnits();
+        this.selectNextMovableUnit();
+        break;
+      }
       case 'sentry':
         g.clearGoto(u);
         u.fortified = false;
@@ -2970,8 +3372,35 @@ export class App {
         const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : u;
         if (!ship) return;
         const cargoId = u.embarkedOn !== null ? u.id : undefined;
+        const port = g.cityAt(ship.x, ship.y);
+        if (port && port.civId === ship.civId) {
+          // In port: everyone (or this unit) simply steps onto the quay, keeping its moves.
+          const off = cargoId != null ? [u] : g.landCargo(ship);
+          for (const c of off) {
+            g.detachFromTransport(c);
+            c.x = ship.x;
+            c.y = ship.y;
+            if (c.orders === 'sentry' || c.orders === 'sleep') c.orders = 'none';
+          }
+          if (off.length) {
+            sfxUiConfirm();
+            this.showToast(off.length === 1 ? 'Unit unloaded in port.' : `${off.length} units unloaded in port.`);
+          }
+          if (cargoId != null) g.selectedUnitId = u.id;
+          done();
+          return;
+        }
         if (this.targetMode?.kind === 'unload' && this.targetMode.unitId === ship.id && this.targetMode.cargoId === cargoId) this.cancelTargetMode();
-        else this.beginTargetMode('unload', ship, cargoId);
+        else {
+          const spots = g.unloadTargets(ship);
+          if (spots.length === 1) {
+            // Only one beach: land at once (saves a tap).
+            this.cancelTargetMode(false);
+            this.unloadAt(ship, spots[0]!.x, spots[0]!.y, cargoId);
+            if (cargoId != null) g.selectedUnitId = cargoId;
+            this.updateHUD();
+          } else this.beginTargetMode('unload', ship, cargoId);
+        }
         if (ev) this.afterOrdersUi(ev);
         return;
       }
@@ -3295,6 +3724,12 @@ export class App {
         P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
         S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
       }
+      if (ownCityHere && ut.domain === 'land' && u.embarkedOn === null && !(u as { awaitShip?: boolean }).awaitShip && this.isCoastal(u.x, u.y)) {
+        S[S.length] = btn('await-ship', 'Wait for ship', glyph('sentry'), {
+          testid: 'btn-await-ship',
+          title: 'Sentry here and board the first transport with room that reaches this port',
+        });
+      }
       P[P.length] = btn('goto', this.gotoMode ? 'Cancel' : 'Goto', glyph('goto'), {
         key: 'G',
         cls: this.gotoMode ? 'active' : '',
@@ -3464,7 +3899,7 @@ export class App {
         const land = g.landCargo(u);
         if (land.length) {
           const active = this.targetMode?.kind === 'unload' && this.targetMode.unitId === u.id && this.targetMode.cargoId == null;
-          P[P.length] = btn('unload', active ? 'Cancel' : 'Unload', glyph('unload'), {
+          P[P.length] = btn('unload', active ? 'Cancel' : 'Unload all', glyph('unload'), {
             testid: 'btn-disembark',
             sub: `${land.length} aboard`,
             title: 'Unload all cargo — then tap the landing tile (or just tap land next to the ship)',
@@ -3593,19 +4028,19 @@ export class App {
     if (/aria-disabled="true"|\sdisabled[\s>]/.test(html.split('>')[0]!)) return 20;
     const R: Record<string, number> = {
       found: 0,
-      'view-city': 1,
       'spy-menu': 1,
-      helpwonder: 2,
-      unload: 2,
-      paradrop: 2,
-      rebase: 2,
+      helpwonder: 1,
+      unload: 1,
+      paradrop: 1,
+      rebase: 1,
+      skip: 2,
+      wake: 2,
       join: 3,
+      fortify: 3,
       trade: 3,
-      wake: 3,
-      fortify: 4,
       explore: 4,
+      'view-city': 4,
       pillage: 5,
-      skip: 5,
       upgrade: 6,
       'to-ship': 6,
       goto: 7,
@@ -3864,6 +4299,7 @@ export class App {
       this.syncEndTurnToast();
       return;
     }
+    this.boardWaitingUnits();
     const civ = g.playerCiv;
     ensureResearching(civ); // clear invalid only — never silent-pick for human
     const def = CIVS[g.config.playerCivId]!;

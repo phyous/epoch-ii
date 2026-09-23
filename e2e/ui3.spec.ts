@@ -153,3 +153,296 @@ for (const vp of PHONES) {
     });
   });
 }
+
+/** Carve a 4×3 bay with grassland around it, away from cities. Returns its top-left sea tile. */
+async function bay(page: Page) {
+  return page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const p = g.config.playerCivId;
+    const free = (x0: number, y0: number) => {
+      for (let y = y0 - 2; y <= y0 + 4; y++) {
+        for (let x = x0 - 3; x <= x0 + 5; x++) {
+          if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) return false;
+          if (g.cities.some((c: any) => Math.abs(c.x - x) <= 1 && Math.abs(c.y - y) <= 1)) return false;
+        }
+      }
+      return true;
+    };
+    let bx = -1;
+    let by = -1;
+    for (let y = 2; y < g.map.height - 5 && bx < 0; y++) {
+      for (let x = 4; x < g.map.width - 6; x++) {
+        if (free(x, y)) {
+          bx = x;
+          by = y;
+          break;
+        }
+      }
+    }
+    for (let y = by - 2; y <= by + 4; y++) {
+      for (let x = bx - 3; x <= bx + 5; x++) {
+        const t = g.map.tiles[y][x];
+        const sea = x >= bx && x <= bx + 3 && y >= by && y <= by + 2;
+        t.terrain = sea ? 'ocean' : 'grassland';
+        t.river = false;
+        t.hut = false;
+        t.special = null;
+        t.improvement = null;
+        t.explored[p] = true;
+      }
+    }
+    g.units = g.units.filter((u: any) => !(u.x >= bx - 3 && u.x <= bx + 5 && u.y >= by - 2 && u.y <= by + 4));
+    g.cameraX = bx + 1;
+    g.cameraY = by + 1;
+    g.refreshVision();
+    w.__epochApp.updateHUD();
+    return { bx, by };
+  });
+}
+
+test.describe('ui3 units here + naval (phone 390x844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('tapping own city with units opens the units-here sheet: city first, select, wake/fortify all', async ({ page }) => {
+    await tiny(page);
+    const d = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      g.units = g.units.filter((u: any) => !(u.x === city.x && u.y === city.y));
+      const a = g.spawnUnit(p, 'musketman', city.x, city.y);
+      const b = g.spawnUnit(p, 'musketman', city.x, city.y);
+      const c = g.spawnUnit(p, 'catapult', city.x, city.y);
+      g.fortifyUnit(a);
+      g.fortifyUnit(b);
+      g.selectedUnitId = null;
+      g.cameraX = city.x;
+      g.cameraY = city.y;
+      w.__epochApp.updateHUD();
+      w.__epochApp.renderer.render(g);
+      return { cx: city.x, cy: city.y, a: a.id, b: b.id, c: c.id, name: city.name };
+    });
+    const pt = await tileClient(page, d.cx, d.cy);
+    await page.touchscreen.tap(pt.x, pt.y + 6);
+    const sheet = page.getByTestId('units-here');
+    await expect(sheet).toBeVisible();
+    await expect(page.getByTestId('city-modal')).toHaveCount(0);
+    // City button is the first action; the sheet sits at the bottom, not under the finger.
+    const first = sheet.locator('.uh-actions button').first();
+    await expect(first).toHaveAttribute('data-testid', 'btn-uh-city');
+    const sb = (await sheet.boundingBox())!;
+    const pt2 = await tileClient(page, d.cx, d.cy);
+    expect(pt2.y + 16).toBeLessThan(sb.y);
+    await expect(page.getByTestId('uh-longpress-hint')).toBeVisible();
+    await expect(page.getByTestId('stack-pick-unit')).toHaveCount(3);
+    // Wake all: the two fortified musketeers wake.
+    await page.getByTestId('btn-uh-wake-all').tap();
+    const woke = await page.evaluate((d) => {
+      const g = (window as unknown as W).__epochGame;
+      return [d.a, d.b].map((id) => g.units.find((u: any) => u.id === id).fortified);
+    }, d);
+    expect(woke).toEqual([false, false]);
+    // Fortify all: musketeers + catapult (land military) fortify.
+    await page.getByTestId('btn-uh-fortify-all').tap();
+    const forts = await page.evaluate((d) => {
+      const g = (window as unknown as W).__epochGame;
+      return [d.a, d.b, d.c].map((id) => g.units.find((u: any) => u.id === id).fortified);
+    }, d);
+    expect(forts).toEqual([true, true, true]);
+    // Select one unit from the list.
+    await page.getByTestId('stack-pick-unit').filter({ hasText: 'Catapult' }).tap();
+    await expect(sheet).toBeHidden();
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.selectedUnitId)).toBe(d.c);
+    // Open the city from the sheet.
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.__epochGame.selectedUnitId = null;
+      w.__epochApp.updateHUD();
+    });
+    const pt3 = await tileClient(page, d.cx, d.cy);
+    await page.touchscreen.tap(pt3.x, pt3.y + 6);
+    await page.getByTestId('btn-uh-city').tap();
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+  });
+
+  test('Move all: one Goto sends the whole stack', async ({ page }) => {
+    await tiny(page);
+    const d = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      g.units = g.units.filter((u: any) => !(u.x === city.x && u.y === city.y));
+      const ids = [g.spawnUnit(p, 'warrior', city.x, city.y), g.spawnUnit(p, 'horseman', city.x, city.y), g.spawnUnit(p, 'archer', city.x, city.y)].map((u: any) => {
+        g.fortifyUnit(u);
+        return u.id;
+      });
+      // A reachable land tile ~3 tiles away.
+      let target: any = null;
+      for (const [dx, dy] of [[3, 0], [0, 3], [-3, 0], [0, -3], [3, 3], [-3, -3], [2, 0], [0, 2], [-2, 0], [0, -2]]) {
+        const x = city.x + dx;
+        const y = city.y + dy;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean' || g.cityAt(x, y) || g.unitsAt(x, y).length) continue;
+        t.explored[p] = true;
+        const u = g.units.find((o: any) => o.id === ids[0]);
+        if (g.findUnitPath(u, x, y).length) {
+          target = { x, y };
+          break;
+        }
+      }
+      g.selectedUnitId = null;
+      g.cameraX = city.x;
+      g.cameraY = city.y;
+      w.__epochApp.updateHUD();
+      w.__epochApp.renderer.render(g);
+      return { cx: city.x, cy: city.y, ids, target };
+    });
+    test.skip(!d.target, 'no reachable tile near the city for this seed');
+    const pt = await tileClient(page, d.cx, d.cy);
+    await page.touchscreen.tap(pt.x, pt.y + 6);
+    await page.getByTestId('btn-uh-move-all').tap();
+    await expect(page.getByTestId('goto-hint')).toContainText(/Move all 3/);
+    const tp = await tileClient(page, d.target.x, d.target.y);
+    await page.touchscreen.tap(tp.x, tp.y);
+    await expect(page.getByTestId('btn-goto-confirm')).toBeVisible();
+    await page.getByTestId('btn-goto-confirm').tap();
+    const st = await page.evaluate((d) => {
+      const g = (window as unknown as W).__epochGame;
+      return d.ids.map((id: number) => {
+        const u = g.units.find((o: any) => o.id === id);
+        return { moved: u.x !== d.cx || u.y !== d.cy, goto: u.orders === 'goto', fort: u.fortified };
+      });
+    }, d);
+    for (const s of st) {
+      expect(s.moved || s.goto).toBe(true);
+      expect(s.fort).toBe(false);
+    }
+  });
+
+  test('board by tap: a land unit taps its adjacent transport at sea and climbs aboard', async ({ page }) => {
+    await tiny(page);
+    const { bx, by } = await bay(page);
+    const d = await page.evaluate(({ bx, by }) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const ship = g.spawnUnit(p, 'transport_ship', bx, by + 1);
+      const a = g.spawnUnit(p, 'musketman', bx - 1, by + 1);
+      a.movesLeft = 1;
+      g.selectedUnitId = a.id;
+      w.__epochApp.updateHUD();
+      w.__epochApp.renderer.render(g);
+      return { ship: ship.id, a: a.id };
+    }, { bx, by });
+    const sp = await tileClient(page, bx, by + 1);
+    await page.touchscreen.tap(sp.x, sp.y + 4);
+    const a = await page.evaluate((d) => {
+      const g = (window as unknown as W).__epochGame;
+      return g.units.find((u: any) => u.id === d.a).embarkedOn;
+    }, d);
+    expect(a).toBe(d.ship);
+    await expect(page.getByTestId('ui-toast')).toContainText(/boarded/i);
+  });
+
+  test('port: Board all from the units-here sheet, sail, Unload all on a chosen beach — 3 units in ≤ 8 taps', async ({ page }) => {
+    await tiny(page);
+    const { bx, by } = await bay(page);
+    const d = await page.evaluate(({ bx, by }) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const s = g.spawnUnit(p, 'settler', bx - 1, by + 1);
+      g.foundCity(s);
+      const city = g.cityAt(bx - 1, by + 1);
+      const ship = g.spawnUnit(p, 'transport_ship', bx - 1, by + 1);
+      const ids = ['musketman', 'cannon', 'catapult'].map((t) => g.spawnUnit(p, t, bx - 1, by + 1).id);
+      g.selectedUnitId = null;
+      g.cameraX = bx + 1;
+      g.cameraY = by + 1;
+      g.screen = 'playing';
+      w.__epochApp.closeOverlayToMap();
+      w.__epochApp.updateHUD();
+      w.__epochApp.renderer.render(g);
+      return { ship: ship.id, ids, city: !!city };
+    }, { bx, by });
+    expect(d.city).toBe(true);
+    let taps = 0;
+    const tap = async (x: number, y: number) => {
+      taps++;
+      await page.touchscreen.tap(x, y);
+    };
+    const cp = await tileClient(page, bx - 1, by + 1);
+    await tap(cp.x, cp.y + 6);
+    await expect(page.getByTestId('units-here')).toBeVisible();
+    taps++;
+    await page.getByTestId('btn-uh-board-all').tap();
+    const aboard = await page.evaluate((d) => {
+      const g = (window as unknown as W).__epochGame;
+      return { n: g.units.find((u: any) => u.id === d.ship).cargo.length, sel: g.selectedUnitId };
+    }, d);
+    expect(aboard).toEqual({ n: 3, sel: d.ship });
+    // Sail to the far side of the bay: preview, confirm.
+    const dest = await tileClient(page, bx + 3, by + 1);
+    await tap(dest.x, dest.y);
+    await expect(page.getByTestId('btn-goto-confirm')).toBeVisible();
+    taps++;
+    await page.getByTestId('btn-goto-confirm').tap();
+    await expect
+      .poll(() => page.evaluate((id) => (window as unknown as W).__epochGame.units.find((u: any) => u.id === id).x, d.ship))
+      .toBe(bx + 3);
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      w.__epochGame.selectedUnitId = id;
+      w.__epochApp.updateHUD();
+    }, d.ship);
+    taps++;
+    await page.getByTestId('btn-disembark').tap();
+    const beach = await tileClient(page, bx + 4, by + 1);
+    await tap(beach.x, beach.y + 4);
+    const landed = await page.evaluate((d) => {
+      const g = (window as unknown as W).__epochGame;
+      return d.ids.map((id: number) => {
+        const u = g.units.find((o: any) => o.id === id);
+        return [u.x, u.y, u.embarkedOn];
+      });
+    }, d);
+    for (const l of landed) expect(l).toEqual([bx + 4, by + 1, null]);
+    expect(taps).toBeLessThanOrEqual(8);
+  });
+
+  test('Wait for ship: a sentried unit in port boards the transport that arrives', async ({ page }) => {
+    await tiny(page);
+    const { bx, by } = await bay(page);
+    const d = await page.evaluate(({ bx, by }) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const s = g.spawnUnit(p, 'settler', bx - 1, by + 1);
+      g.foundCity(s);
+      g.screen = 'playing';
+      w.__epochApp.closeOverlayToMap();
+      const a = g.spawnUnit(p, 'musketman', bx - 1, by + 1);
+      g.selectedUnitId = a.id;
+      w.__epochApp.updateHUD();
+      return { a: a.id };
+    }, { bx, by });
+    // Phone: the order lives in More.
+    await page.getByTestId('btn-sheet-more').tap();
+    await page.getByTestId('btn-await-ship').tap();
+    const ship = await page.evaluate(({ bx, by }) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const sh = g.spawnUnit(p, 'transport_ship', bx, by + 1);
+      g.selectedUnitId = sh.id;
+      g.moveUnit(sh, bx - 1, by + 1);
+      w.__epochApp.updateHUD();
+      return sh.id;
+    }, { bx, by });
+    const on = await page.evaluate((id) => (window as unknown as W).__epochGame.units.find((u: any) => u.id === id).embarkedOn, d.a);
+    expect(on).toBe(ship);
+  });
+});

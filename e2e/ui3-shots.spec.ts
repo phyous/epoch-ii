@@ -68,6 +68,30 @@ const SCENES: Scene[] = [
       });
     },
   },
+  {
+    name: 'units-here-port',
+    run: async (page) => {
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const app = w.__epochApp;
+        const p = g.config.playerCivId;
+        const city = g.cities.find((c: any) => c.civId === p);
+        g.units = g.units.filter((u: any) => !(u.x === city.x && u.y === city.y));
+        const a = g.spawnUnit(p, 'musketman', city.x, city.y);
+        g.fortifyUnit(a);
+        g.spawnUnit(p, 'cannon', city.x, city.y);
+        g.spawnUnit(p, 'catapult', city.x, city.y);
+        g.spawnUnit(p, 'transport_ship', city.x, city.y);
+        localStorage.removeItem('epoch-ii-lp-hint');
+        g.selectedUnitId = null;
+        g.cameraX = city.x;
+        g.cameraY = city.y;
+        app.updateHUD();
+        app.showUnitsHere(city.x, city.y);
+      });
+    },
+  },
 ];
 
 test.describe('ui3 screenshots', () => {

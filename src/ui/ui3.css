@@ -47,3 +47,82 @@
 @media (max-width: 900px), (max-height: 500px) {
   .act-sheet-grid .act-btn { grid-column: auto !important; }
 }
+
+/* ——— Units-here sheet (own city / own stack) ——— */
+.units-sheet {
+  position: absolute;
+  z-index: 12;
+  left: 12px;
+  bottom: 12px;
+  width: min(380px, calc(100% - 24px));
+  max-height: min(70%, 520px);
+  display: flex;
+  flex-direction: column;
+  padding: 0.55rem 0.65rem 0.6rem;
+  background: var(--chrome-parchment-body);
+  color: var(--chrome-ink);
+  border: 10px solid transparent;
+  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 10px / 0 round;
+  box-shadow: 0 8px 24px #000c;
+  font-size: 0.85rem;
+}
+.units-sheet.hidden { display: none; }
+.uh-head { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.4rem; }
+.uh-title { flex: 1 1 auto; min-width: 0; font-weight: 700; color: var(--chrome-oak-lo); display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uh-title .glyph { width: 16px; height: 16px; }
+.uh-title .muted { font-weight: 400; color: var(--chrome-oak); opacity: 1; }
+.uh-x { flex: 0 0 auto; width: 40px; height: 40px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
+.uh-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  gap: 0.25rem;
+  margin-bottom: 0.45rem;
+}
+.uh-actions button {
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  padding: 0.2rem 0.25rem !important;
+  font-size: 0.7rem !important;
+  line-height: 1.05;
+  text-align: center;
+  min-width: 0;
+}
+.uh-actions button .glyph { width: 18px; height: 18px; }
+.uh-actions button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.uh-actions button[data-uh="city"] span { white-space: normal; }
+.uh-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: grid; gap: 3px; min-height: 0; }
+.uh-row { display: flex; gap: 0.3rem; align-items: stretch; }
+.uh-row.uh-cargo { padding-left: 1.1rem; }
+.uh-row .stack-pick { flex: 1 1 auto; min-width: 0; width: auto; display: flex; align-items: center; gap: 0.4rem; min-height: 44px; padding: 0.2rem 0.4rem !important; text-align: left; }
+.uh-row .stack-pick.current { box-shadow: 0 0 0 2px var(--chrome-brass-hi) !important; }
+.uh-row .stack-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uh-board { flex: 0 0 auto; min-width: 64px; min-height: 44px; font-size: 0.75rem !important; }
+.uh-hint { margin-top: 0.4rem; font-size: 0.74rem; color: var(--chrome-oak); font-style: italic; }
+
+@media (max-width: 900px), (max-height: 500px) {
+  /* Bottom sheet over the map's lower edge (never under the finger that opened it). */
+  .units-sheet {
+    left: calc(0.25rem + var(--safe-left));
+    right: calc(0.25rem + var(--safe-right));
+    bottom: 0.25rem;
+    width: auto;
+    max-height: 62%;
+  }
+  .tile-info:not(.hidden) {
+    left: calc(0.25rem + var(--safe-left)) !important;
+    right: calc(0.25rem + var(--safe-right)) !important;
+    top: auto !important;
+    bottom: 0.25rem !important;
+    width: auto;
+    max-height: 62%;
+    overflow-y: auto;
+  }
+}
+@media (max-height: 500px) {
+  .units-sheet { left: auto; width: min(440px, 60vw); max-height: calc(100% - 0.5rem); }
+  .uh-actions { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
+}
