@@ -4,6 +4,7 @@ import type {
   CivState,
   GameConfig,
   GameLogEntry,
+  EnginePrompt,
   LogAt,
   Unit,
   VictoryInfo,
@@ -123,9 +124,11 @@ import {
   hydrateDiploState,
   hydrateDiploEvents,
   diplomacyTick,
+  attitudeBreakdown,
   playerSneakAttack,
   recordWarDeclaration,
   playerDeclareWarCheck,
+  grantTech,
   proposeDeal,
   type DiploState,
   type DiploEvent,
@@ -141,6 +144,7 @@ import {
   activeGovernment,
   freeUnitsPerCity,
   commonwealthWarUnrest,
+  availableGovernments,
   maxRate as govMaxRate,
 } from './government';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
@@ -311,6 +315,8 @@ export class Game {
     cityId: number;
     finishedId: string;
     finishedName: string;
+    /** Picker heading when the city did not simply finish something (e.g. lost a wonder race). */
+    lead?: string;
   }[] = [];
   /** Pending trade route: caravan waiting for destination */
   pendingTradeUnitId: number | null = null;
@@ -318,6 +324,11 @@ export class Game {
   diplo: DiploState = createDiploState();
   /** AI leaders waiting to talk to the human; the UI drains this after a turn. Persisted. */
   pendingDiplomacy: DiploEvent[] = [];
+  /** Engine questions for the player (e.g. "Revolution?"); see EnginePrompt. Persisted. */
+  pendingPrompts: EnginePrompt[] = [];
+  /** Governments the player has already been offered (so each unlock prompts once). Persisted. */
+  knownGovernments: GovernmentId[] | null = null;
+  nextPromptId = 1;
   saveVersion = 2;
 
   constructor(config: GameConfig) {
@@ -341,6 +352,7 @@ export class Game {
     }
     this.installRules();
     ensureDiplo(this);
+    this.knownGovernments = availableGovernments(this.playerCiv).map((g) => g.id);
     this.refreshVision();
     this.centerOnPlayer();
     this.log(`Year ${this.year}. ${CIVS[config.playerCivId]!.leader} rises.`, 'info');
@@ -610,16 +622,34 @@ export class Game {
    * so the turn report and log view can jump there; a "(x,y)" in the text is used
    * as a fallback.
    */
-  log(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit): void {
-    this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text) });
+  log(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
+    this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
     if (this.logEntries.length > 100) this.logEntries.shift();
     this.statusMessage = text;
   }
 
   /** History-only log line (AI-vs-AI events): does not touch the HUD ticker. */
-  logQuiet(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit): void {
-    this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text) });
+  logQuiet(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
+    this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
     if (this.logEntries.length > 100) this.logEntries.shift();
+  }
+
+  /** Log to the ticker when the player is among `civIds`, else history only. */
+  logFor(text: string, kind: GameLogEntry['kind'], at: LogAt | City | Unit, civIds: number[]): void {
+    if (civIds.includes(this.config.playerCivId)) this.log(text, kind, at, civIds);
+    else this.logQuiet(text, kind, at, civIds);
+  }
+
+  static logCivs(civIds?: number[]): { civIds?: number[] } {
+    if (!civIds) return {};
+    const ids = [...new Set(civIds.filter((c) => Number.isInteger(c) && c >= 0))];
+    return ids.length ? { civIds: ids } : {};
+  }
+
+  /** "Chinese Catapult" — nation adjective + unit name (+ '*' for veterans). */
+  unitLabel(u: Unit): string {
+    const adj = CIVS[u.civId]?.adjective ?? 'Unknown';
+    return `${adj} ${this.getUnitType(u.typeId).name}${u.veteran ? '*' : ''}`;
   }
 
   static logPos(at: unknown, text: string): { x?: number; y?: number; cityId?: number } {
@@ -643,14 +673,27 @@ export class Game {
     this.lastCombatFeedback = null;
   }
 
-  /** Log combat + stage Oak & Brass combat-feedback panel when the player is involved. */
-  recordCombat(result: CombatResult, attackerCivId: number, defenderCivId: number, at?: LogAt): void {
+  /**
+   * Log combat + stage Oak & Brass combat-feedback panel when the player is involved.
+   * The log line names both nations ("Chinese Catapult defeated Roman Spearman (3 units
+   * lost)") and is tagged with both civ ids and the tile, so the turn report can list
+   * every attack on the player. Pass the units (before removal) to name them.
+   */
+  recordCombat(
+    result: CombatResult,
+    attackerCivId: number,
+    defenderCivId: number,
+    at?: LogAt,
+    detail?: { attacker?: Unit; defender?: Unit; stackLost?: number }
+  ): void {
     const player = this.config.playerCivId;
     const playerInvolved = attackerCivId === player || defenderCivId === player;
     this.lastCombatAt = at ? { x: at.x, y: at.y } : null;
+    if (detail?.attacker && detail.defender) result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0);
+    const civIds = [attackerCivId, defenderCivId];
     if (playerInvolved) {
       // COMBAT-STATUS-MISMATCH: status ticker + combat panel share the same resolution string
-      this.log(result.log, 'combat', at);
+      this.log(result.log, 'combat', at, civIds);
       this.combatFeedbackSeq += 1;
       this.lastCombatFeedback = {
         ...result.feedback,
@@ -662,8 +705,23 @@ export class Game {
       };
     } else {
       // Keep history without stomping HUD / player combat-feedback readout
-      this.logQuiet(result.log, 'combat', at);
+      this.logQuiet(result.log, 'combat', at, civIds);
     }
+  }
+
+  /** Nation-named combat line (see recordCombat). */
+  combatLogText(result: CombatResult, attacker: Unit, defender: Unit, stackLost: number): string {
+    const a = this.unitLabel(attacker);
+    const d = this.unitLabel(defender);
+    const stack = stackLost > 0 ? ` (${stackLost + 1} units lost)` : '';
+    if (result.attackerWins && result.defenderDied) {
+      return `${a} defeated ${d}${stack}${result.veteranGained ? ' (promoted)' : ''}.`;
+    }
+    if (result.attackerWins) return `${a} ${result.log.includes('bombed') ? 'bombed' : 'damaged'} ${d}.`;
+    if (result.attackerDied) {
+      return `${d} repelled ${a}${/defender promoted/.test(result.log) ? ' (defender promoted)' : ''}.`;
+    }
+    return `${a} vs ${d}: ${result.log}`;
   }
 
   get playerCiv(): CivState {
@@ -1676,7 +1734,7 @@ export class Game {
         city.shields = Math.floor(city.shields * 0.5);
         unit.fuel -= Math.max(1, dist);
         unit.movesLeft = 0;
-        this.log(`${ut.name} bombed ${city.name}!`, 'combat', city);
+        this.logFor(`${this.unitLabel(unit)} bombed ${city.name}!`, 'combat', city, [unit.civId, city.civId]);
         sfxCombat(ut.id);
         return true;
       }
@@ -1697,18 +1755,19 @@ export class Game {
         ut.bombard
           ? resolveBombard(unit, defender, this.rng, airCity)
           : resolveCombat(unit, defender, airTile, airCity, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!airCity));
-      this.recordCombat(result, unit.civId, defender.civId, { x, y });
       sfxCombat(ut.id);
       unit.fuel -= Math.max(1, dist);
       unit.movesLeft = 0;
+      let stackLost = 0;
       if (result.defenderDied) {
         this.removeUnit(defender);
         if (!city && airTile.improvement !== 'fortress') {
           const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
           for (const u of rest) this.removeUnit(u);
-          if (rest.length) this.log(`${rest.length + 1} units destroyed in the stack.`, 'combat', { x, y });
+          stackLost = rest.length;
         }
       }
+      this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
       if (result.attackerDied || ut.missile) {
         // Cruise missiles are spent on impact.
         this.removeUnit(unit);
@@ -1835,28 +1894,25 @@ export class Game {
       techAttackBonus(this.civs[unit.civId]!, unit),
       techDefenseBonus(this.civs[defender.civId]!, defender, !!defCity)
     );
-    this.recordCombat(result, unit.civId, defender.civId, { x, y });
     sfxCombat(ut.id);
     // Civ II: an attack costs one full move point (multi-move units may strike again).
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
     unit.fortified = false;
     unit.fortifyTurns = 0;
 
+    let stackLost = 0;
     if (result.defenderDied) {
       this.removeUnit(defender);
       // Stack kill: outside a city or fortress, every unit on the tile dies with its defender.
       if (!city && tile.improvement !== 'fortress') {
         const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
-        if (rest.length) {
-          for (const u of rest) this.removeUnit(u);
-          const msg = `${rest.length + 1} units destroyed in the stack.`;
-          if (unit.civId === this.config.playerCivId || defender.civId === this.config.playerCivId) {
-            this.log(msg, 'combat', { x, y });
-          } else {
-            this.logQuiet(msg, 'combat', { x, y });
-          }
-        }
+        for (const u of rest) this.removeUnit(u);
+        stackLost = rest.length;
       }
+    }
+    // One nation-named line per fight, stack losses included ("… (6 units lost)").
+    this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
+    if (result.defenderDied) {
       if (!this.unitsAt(x, y).some((u) => u.civId === defender.civId)) {
         // LAST-UNIT-KILL-ELIMINATES-CIV: killing the last defender must NOT
         // auto-capture or eliminate a civ that still owns the city. City
@@ -2042,6 +2098,38 @@ export class Game {
     else this.logQuiet(msg, 'combat', { x, y });
   }
 
+  /**
+   * Civ II capture spoils, applied before the city changes hands: the city shrinks by
+   * one (never below 1), the captor plunders gold = owner's treasury × city size / the
+   * owner's total population, and steals one tech the victim knows and it does not.
+   * Returns a " Plundered N gold; learned X." suffix for the capture message.
+   */
+  captureSpoils(city: City, oldCivId: number, newCivId: number): string {
+    const victim = this.civs[oldCivId];
+    const captor = this.civs[newCivId];
+    if (!victim || !captor) return '';
+    const parts: string[] = [];
+    const totalPop = this.cities.filter((c) => c.civId === oldCivId).reduce((a, c) => a + c.size, 0);
+    const plunder = totalPop > 0 ? Math.floor((Math.max(0, victim.gold) * city.size) / totalPop) : 0;
+    if (plunder > 0) {
+      victim.gold -= plunder;
+      captor.gold += plunder;
+      parts.push(`plundered ${plunder} gold`);
+    }
+    if (city.size > 1) city.size -= 1;
+    if (!captor.isBarbarian && newCivId !== BARBARIAN_CIV_ID && !victim.isBarbarian) {
+      const known = new Set(captor.techs);
+      const options = victim.techs.filter((t) => !known.has(t) && TECHS.some((d) => d.id === t)).sort();
+      if (options.length) {
+        const tech = this.rng.pick(options);
+        grantTech(this, captor, tech);
+        parts.push(`seized the secret of ${TECHS.find((d) => d.id === tech)?.name ?? tech}`);
+        this.checkGovernmentPrompt();
+      }
+    }
+    return parts.length ? ` The ${CIVS[newCivId]?.name ?? 'captors'} ${parts.join(' and ')}.` : '';
+  }
+
   /** Civ II: units supported by a city that changes hands are disbanded. */
   private disbandHomedUnits(city: City, oldCivId: number): void {
     const homed = this.units.filter((u) => u.homeCityId === city.id && u.civId === oldCivId);
@@ -2055,6 +2143,7 @@ export class Game {
     const oldCiv = city.civId;
     const newCiv = by.civId;
     if (this.civs[oldCiv] && oldCiv !== BARBARIAN_CIV_ID) adjustAttitude(this.civs[oldCiv]!, newCiv, -15);
+    const spoils = this.captureSpoils(city, oldCiv, newCiv);
     this.disbandHomedUnits(city, oldCiv);
     this.applyCaptureBuildingRules(city);
     city.civId = newCiv;
@@ -2062,15 +2151,18 @@ export class Game {
     city.shields = 0;
     city.tradeRoutes = [];
     city.disorderTurns = 0;
+    const civIds = [newCiv, oldCiv];
     // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: player losses get sticky city-lost copy
     if (oldCiv === this.config.playerCivId) {
       this.notePlayerCityLoss(
-        `${city.name} has fallen to the ${CIVS[newCiv]!.name}!`,
+        `${city.name} has fallen to the ${CIVS[newCiv]!.name}!${spoils}`,
         'combat',
         city
       );
+      const last = this.logEntries[this.logEntries.length - 1];
+      if (last) Object.assign(last, Game.logCivs(civIds));
     } else {
-      this.log(`${city.name} captured by ${CIVS[newCiv]!.name}!`, 'combat', city);
+      this.logFor(`${city.name} captured by the ${CIVS[newCiv]!.name} from the ${CIVS[oldCiv]?.name ?? 'unknown'}!${spoils}`, 'combat', city, civIds);
     }
 
     // Reassign capitals: loser needs a new palace; winner must not lack one
@@ -2896,11 +2988,11 @@ export class Game {
     unit.fortified = false;
     unit.fortifyTurns = 0;
     unit.movesLeft = 0;
-    const name = this.getUnitType(unit.typeId).name;
     const owner = this.tileOwner(unit.x, unit.y);
-    const msg = `${name} pillaged the ${label[info.target!] ?? info.target}.`;
-    if (unit.civId === this.config.playerCivId || owner === this.config.playerCivId) this.log(msg, 'combat', unit);
-    else this.logQuiet(msg, 'combat', unit);
+    const whose = owner !== null && owner !== unit.civId ? ` ${CIVS[owner]?.adjective ?? 'foreign'}` : '';
+    const msg = `${this.unitLabel(unit)} pillaged the${whose} ${label[info.target!] ?? info.target}.`;
+    const civIds = owner !== null && owner !== unit.civId ? [unit.civId, owner] : [unit.civId];
+    this.logFor(msg, 'combat', unit, civIds);
     return true;
   }
 
@@ -2937,6 +3029,61 @@ export class Game {
     return true;
   }
 
+  /**
+   * Raise a "Revolution?" prompt when the player gains access to a new government
+   * (research, trade, huts, espionage, capture). Called after every tech source.
+   */
+  checkGovernmentPrompt(): void {
+    const civ = this.civs?.[this.config.playerCivId];
+    if (!civ || !civ.alive) return;
+    const avail = availableGovernments(civ).map((g) => g.id);
+    if (!Array.isArray(this.knownGovernments)) {
+      this.knownGovernments = avail;
+      return;
+    }
+    const known = this.knownGovernments;
+    const fresh = avail.filter((id) => !known.includes(id));
+    if (!fresh.length) return;
+    known.push(...fresh);
+    const choices = fresh.filter((id) => id !== civ.government && id !== civ.pendingGovernment);
+    if (!choices.length) return;
+    if (!Array.isArray(this.pendingPrompts)) this.pendingPrompts = [];
+    // Merge with an unanswered revolution prompt (two governments in one turn).
+    const prev = this.pendingPrompts.find((p) => p.kind === 'revolution');
+    const governments = [...new Set([...choices, ...(prev?.governments ?? [])])];
+    this.pendingPrompts = this.pendingPrompts.filter((p) => p !== prev);
+    const techId = getGovernment(choices[0]!).requires ?? null;
+    const techLabel = techId ? (TECHS.find((t) => t.id === techId)?.name ?? techId) : 'new ideas';
+    const names = governments.map((g) => getGovernment(g).name).join(' or ');
+    this.pendingPrompts.push({
+      id: this.nextPromptId++,
+      turn: this.turn,
+      kind: 'revolution',
+      title: 'Revolution?',
+      text: `Our scholars have mastered ${techLabel}. Shall we start a revolution for ${names}?`,
+      governments,
+      techId,
+    });
+  }
+
+  /**
+   * Answer an engine prompt. Revolution: accept starts the revolution for `choice`
+   * (default: the first offered government); decline just dismisses it.
+   */
+  resolvePrompt(id: number, accept: boolean, choice?: GovernmentId): string {
+    const p = (this.pendingPrompts ?? []).find((x) => x.id === id);
+    if (!p) return '';
+    this.pendingPrompts = this.pendingPrompts.filter((x) => x.id !== id);
+    if (!accept) return '';
+    if (p.kind === 'revolution') {
+      const next = choice && p.governments.includes(choice) ? choice : p.governments[0];
+      if (!next) return '';
+      this.changeGovernment(next);
+      return this.statusMessage;
+    }
+    return '';
+  }
+
   changeGovernment(next: GovernmentId): void {
     const civ = this.playerCiv;
     let msg = startRevolution(civ, next);
@@ -2958,6 +3105,7 @@ export class Game {
     const target = this.civs[city.civId]!;
     const cost = inciteCost(city, target);
     const result = performSpyAction(unit, city, action, actor, target, this.rng, cost);
+    if (actor.id === this.config.playerCivId) this.checkGovernmentPrompt();
     if (result.inciteToCivId != null) {
       // Full revolt path: sticky city-lost log, palace, elimination, victory check.
       this.revoltCity(city, result.inciteToCivId);
@@ -3490,6 +3638,7 @@ export class Game {
     this.updateCivScores();
     this.evaluateVictory();
     this.checkTimeLimit();
+    this.safely('prompts', () => this.checkGovernmentPrompt());
 
     const next = this.units.find((u) => u.civId === pid && this.unitNeedsOrders(u));
     this.selectedUnitId = next?.id ?? null;
@@ -4042,14 +4191,50 @@ export class Game {
       this.log('The Epoch Spire opens the space race: any civ with Space Flight may now build spaceship parts.', 'victory');
     }
     if (id === 'marco_polo' || id === 'apollo' || id === 'great_library') this.applyWonderUpkeep(civ);
-    // Rival cities racing for the same wonder must switch (Civ II: half the shields).
+    // Other cities racing for the same wonder must switch (see loseWonderRace).
     for (const other of this.cities) {
       if (other.id === city.id || other.production !== id) continue;
-      if (other.civId === this.config.playerCivId) {
-        this.log(`${other.name} lost the race for ${b.name} and must switch production.`, 'city', other);
-      }
-      this.scrubIllegalProduction(other);
+      this.loseWonderRace(other, city, id);
     }
+  }
+
+  /**
+   * `loser` was building wonder `id`, which `winner` just completed. Civ II: the
+   * shields stay; switching to another wonder is free (a rival won). If the winner is
+   * one of our own cities, the shields also move free to any improvement.
+   */
+  loseWonderRace(loser: City, winner: City, id: string): void {
+    const b = BUILDINGS.find((x) => x.id === id);
+    const name = b?.name ?? id;
+    const own = loser.civId === winner.civId;
+    loser.production = null;
+    loser.preSwitchShields = null;
+    loser.shieldCat = loser.shields > 0 ? 'wonder' : null;
+    loser.freeBuildingSwitch = own && loser.shields > 0 ? true : undefined;
+    if (loser.civId !== this.config.playerCivId) return;
+    const by = own ? 'your own city' : `the ${CIVS[winner.civId]?.name ?? 'rivals'}`;
+    const carry =
+      loser.shields <= 0
+        ? ''
+        : own
+          ? ` Its ${loser.shields} shields carry over free to another wonder or improvement.`
+          : ` Its ${loser.shields} shields carry over free to another wonder (half if switched to anything else).`;
+    const msg = `${name} completed by ${by} in ${winner.name}; ${loser.name} must choose new production.${carry}`;
+    this.log(msg, 'city', loser);
+    if (!this.startQueuedProduction(loser)) this.notePlayerProductionIdle(loser, 'idle', name, msg);
+  }
+
+  /**
+   * The civ's cities currently building wonder `wonderId` (optionally excluding one
+   * city) — the UI warns "also being built in Rome" before a duplicate is started.
+   */
+  wonderBuilders(civId: number, wonderId: string, exceptCityId?: number): City[] {
+    return this.cities.filter((c) => c.civId === civId && c.production === wonderId && c.id !== exceptCityId);
+  }
+
+  /** Why `aiCivId` feels the way it does about `otherCivId` (default: the player). */
+  attitudeBreakdown(aiCivId: number, otherCivId: number = this.config.playerCivId) {
+    return attitudeBreakdown(this, aiCivId, otherCivId);
   }
 
   /** Learn one advance for free (current research first, else the cheapest available). */
@@ -4381,16 +4566,17 @@ export class Game {
   }
 
   /** Queue a player city for the post-complete production picker (deduped by city). */
-  notePlayerProductionIdle(city: City, finishedId: string, finishedName: string): void {
+  notePlayerProductionIdle(city: City, finishedId: string, finishedName: string, lead?: string): void {
     if (city.civId !== this.config.playerCivId) return;
     // defineProperty coerce — do not call ensure (own prop may shadow prototype)
     const q = coerceArrayProp<{
       cityId: number;
       finishedId: string;
       finishedName: string;
+      lead?: string;
     }>(this, 'playerProductionIdleQueue');
     const next = q.filter((e) => e.cityId !== city.id);
-    next.push({ cityId: city.id, finishedId, finishedName });
+    next.push(lead ? { cityId: city.id, finishedId, finishedName, lead } : { cityId: city.id, finishedId, finishedName });
     try {
       this.playerProductionIdleQueue = next;
     } catch {
@@ -4519,7 +4705,13 @@ export class Game {
     const worldBlock = techOk && coastalOk ? this.worldProductionBlock(city, prodId) : null;
     if (techOk && coastalOk && !worldBlock) return false;
     if (worldBlock) {
-      // Lost the wonder race / space gate: Civ II switch penalty — half the shields.
+      const holder = BUILDINGS.find((b) => b.id === prodId)?.wonder ? wonderCity(this.cities, prodId) : undefined;
+      if (holder) {
+        // Lost the wonder race: shields stay (free to another wonder; see loseWonderRace).
+        this.loseWonderRace(city, holder, prodId);
+        return true;
+      }
+      // Space gate: Civ II switch penalty — half the shields.
       city.production = null;
       city.shields = Math.floor(city.shields / 2);
       city.shieldCat = null;
@@ -4616,9 +4808,7 @@ export class Game {
     if (city.completedTurn === this.turn && !this.emergencyDefenderBuy(city)) {
       return { ok: false, cost: 0, reason: 'Just finished a project — buying resumes next turn.' };
     }
-    if (civ.anarchyTurns > 0) {
-      return { ok: false, cost: 0, reason: 'Cannot rush during anarchy.' };
-    }
+    // Civ II allows buying during anarchy (only civil disorder blocks it).
     if (isInDisorder(city)) {
       return { ok: false, cost: 0, reason: 'Cannot rush during civil disorder.' };
     }
@@ -4674,6 +4864,13 @@ export class Game {
   reconcileProductionSwitch(city: City): void {
     if (!city.production || BUILDINGS.find((b) => b.id === city.production)?.coinage) return;
     const cat = prodCategory(city.production);
+    // Lost a wonder race to our own city: the shields move free to any building.
+    if (city.freeBuildingSwitch && city.shieldCat === 'wonder' && cat === 'improvement' && city.preSwitchShields == null) {
+      city.shieldCat = cat;
+      city.freeBuildingSwitch = undefined;
+      return;
+    }
+    if (cat !== 'unit') city.freeBuildingSwitch = undefined;
     const base = city.shieldCat ?? null;
     if (base === null || city.shields <= 0 && city.preSwitchShields == null) {
       city.shieldCat = cat;
@@ -4696,6 +4893,7 @@ export class Game {
     const full = city.preSwitchShields ?? city.shields;
     const coin = !!BUILDINGS.find((b) => b.id === prodId)?.coinage;
     if (coin || base === null || full <= 0 || prodCategory(prodId) === base) return { shields: full, penalty: false };
+    if (city.freeBuildingSwitch && base === 'wonder' && prodCategory(prodId) === 'improvement') return { shields: full, penalty: false };
     return { shields: Math.floor(full / 2), penalty: true };
   }
 
@@ -4826,6 +5024,9 @@ export class Game {
         : [],
       diplo: this.diplo,
       pendingDiplomacy: Array.isArray(this.pendingDiplomacy) ? this.pendingDiplomacy : [],
+      pendingPrompts: Array.isArray(this.pendingPrompts) ? this.pendingPrompts : [],
+      knownGovernments: this.knownGovernments,
+      nextPromptId: this.nextPromptId,
     };
   }
 
@@ -5035,6 +5236,13 @@ export class Game {
     g.diplo = hydrateDiploState((data as unknown as { diplo?: unknown }).diplo);
     g.pendingDiplomacy = hydrateDiploEvents((data as unknown as { pendingDiplomacy?: unknown }).pendingDiplomacy);
     ensureDiplo(g);
+    // Engine prompts postdate early saves: start empty and treat today's governments as seen.
+    if (!Array.isArray(g.pendingPrompts)) g.pendingPrompts = [];
+    if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
+    if (!Array.isArray(g.knownGovernments)) {
+      const pc = g.civs[g.config.playerCivId];
+      g.knownGovernments = pc ? availableGovernments(pc).map((x) => x.id) : [];
+    }
     // UX-LOAD-ZOOM: restore persisted zoom, or clamp to fresh-start default (Tiny = 1.45)
     const savedZoom = typeof data.zoom === 'number' && Number.isFinite(data.zoom) ? data.zoom : null;
     g.zoom = Game.clampZoom(savedZoom ?? Game.defaultZoomFor(data.config));

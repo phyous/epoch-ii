@@ -139,6 +139,7 @@ export function enterHut(game: Game, unit: Unit): string | null {
         }
       }
       msg = `${who} learned ${tech.name} from village scrolls.`;
+      if (unit.civId === game.config.playerCivId) game.checkGovernmentPrompt();
       break;
     }
     case 'mercenaries': {

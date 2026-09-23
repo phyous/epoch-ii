@@ -329,6 +329,11 @@ export interface City {
   shieldCat?: 'unit' | 'improvement' | 'wonder' | null;
   /** Shields before a penalized category switch this turn (switching back restores them). */
   preSwitchShields?: number | null;
+  /**
+   * Set when the city lost a wonder race to another city of the same civ: its wonder
+   * shields may move to an improvement without the switch penalty (once).
+   */
+  freeBuildingSwitch?: boolean;
   /** Turn the city last bought production (once per turn). */
   boughtTurn?: number;
   /** Turn the city last completed an item (no buying that turn). */
@@ -408,6 +413,32 @@ export interface GameLogEntry {
   y?: number;
   /** City the event concerns (optional). */
   cityId?: number;
+  /**
+   * Civs involved (combat: [attacker, defender]; capture: [captor, old owner];
+   * pillage: [pillager, tile owner]). The turn report shows every entry whose
+   * `civIds` includes the player. Optional (old saves / non-combat events omit it).
+   */
+  civIds?: number[];
+}
+
+/**
+ * A yes/no question the engine wants the UI to put to the player (Civ II pop-ups).
+ * The UI renders `game.pendingPrompts` and answers with `game.resolvePrompt(id, accept, choice?)`.
+ * Persisted with the save.
+ */
+export interface EnginePrompt {
+  id: number;
+  turn: number;
+  /** 'revolution': a newly learned tech unlocked one or more governments. */
+  kind: 'revolution';
+  /** Short heading, e.g. "Revolution?". */
+  title: string;
+  /** Body text, e.g. "Our scholars have mastered Monarchy. Start a revolution?" */
+  text: string;
+  /** Governments newly available (best first); `resolvePrompt(id, true, gov)` picks one. */
+  governments: GovernmentId[];
+  /** Tech that unlocked them (null if unknown). */
+  techId: string | null;
 }
 
 /** Where a log event happened: a tile, a city or a unit (anything with x/y). */
