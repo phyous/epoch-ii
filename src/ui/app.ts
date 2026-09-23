@@ -747,6 +747,7 @@ export class App {
     this.shownCombatFeedbackSeq = 0;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.game = game;
+    this.captureCombats(game);
     (window as unknown as { __epochGame: Game; __epochApp: App }).__epochGame = game;
     (window as unknown as { __epochApp: App }).__epochApp = this;
     const params = new URLSearchParams(location.search);
@@ -3078,12 +3079,15 @@ export class App {
     this.cancelTargetMode(false);
     this.clearAttackPreview();
     const seqBefore = g.combatFeedbackSeq;
+    const snap = this.snapshotPlayer();
+    const battlesBefore = this.combatHistory.length;
     g.endTurn();
     if (g.combatFeedbackSeq !== seqBefore) this.aiFeedbackSeq = g.combatFeedbackSeq;
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
     const fresh = after.slice(idx + 1);
+    this.lastTurnDiff = { snap, battles: this.combatHistory.slice(battlesBefore) };
     this.runAutosave();
     this.afterTurn();
     this.handlePendingArrival();
@@ -3098,12 +3102,37 @@ export class App {
     const pid = g.config.playerCivId;
     const myCities = g.cities.filter((c) => c.civId === pid);
     const allCities = g.cities;
+    const diff = this.lastTurnDiff;
+    this.lastTurnDiff = null;
+    // Tiles where the player had a unit or city before the turn ended (±1): events there concern us.
+    const nearMine = (x?: number, y?: number): boolean => {
+      if (x === undefined || y === undefined || !diff) return false;
+      return diff.snap.units.some((u) => Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1) || myCities.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) <= 1);
+    };
+    const battleTiles = new Set<string>();
+    const lead: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; card?: boolean }[] = [];
+    if (diff) {
+      for (const b of this.describeTurnDiff(diff)) {
+        lead.push(b);
+        if (b.x !== undefined) battleTiles.add(`${b.x},${b.y}`);
+      }
+    }
     const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found|disband|sold|treasury|cannot support|cannot feed/i;
     const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
     const seen = new Set<string>();
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
       if (!text || seen.has(text)) continue;
+      const civIds = (e as { civIds?: unknown }).civIds;
+      const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
+      const eAt = logTarget(g, e);
+      // Combat already summarised as a battle card at this tile: skip the raw line.
+      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur|pillag/i.test(text)) continue;
+      if (taggedMe) {
+        seen.add(text);
+        picks.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y, cityId: eAt?.cityId });
+        continue;
+      }
       const mentionsMine = myCities.find((c) => text.includes(c.name));
       const me = CIVS[pid];
       const mentionsRival = CIVS.some(
@@ -3124,7 +3153,8 @@ export class App {
         const aboutUs =
           !!mentionsMine ||
           (me && (text.includes(me.name) || text.includes(me.adjective))) ||
-          /\byour\b|\byou\b/i.test(text);
+          /\byour\b|\byou\b/i.test(text) ||
+          nearMine(eAt?.x, eAt?.y);
         if (!aboutUs) continue;
       }
       seen.add(text);
@@ -3149,11 +3179,13 @@ export class App {
       seen.add(w.text);
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
+    // Attacks on us, stack losses and pillage always lead (never trimmed away).
+    picks.unshift(...lead);
     if (!picks.length) {
       el.classList.add('hidden');
       return;
     }
-    const shown = picks.slice(0, 6);
+    const shown = picks.slice(0, Math.max(6, lead.length + 3));
     const more = picks.length - shown.length;
     const year = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
     el.innerHTML = `
@@ -3165,8 +3197,8 @@ export class App {
       <ul class="turn-report-list">
         ${shown
           .map(
-            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}" data-report-idx="${i}" ${p.x === undefined ? 'data-no-jump' : ''}>
-              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}>
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
           .join('')}
@@ -3180,6 +3212,164 @@ export class App {
   }
 
   turnReportItems: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
+
+  /** Every fight involving the player (captured from Game.recordCombat). */
+  combatHistory: {
+    turn: number;
+    attackerCivId: number;
+    defenderCivId: number;
+    at: { x: number; y: number } | null;
+    attackerName: string;
+    defenderName: string;
+    attack: number;
+    defense: number;
+    damageToAttacker: number;
+    damageToDefender: number;
+    attackerWins: boolean;
+    attackerDied: boolean;
+    defenderDied: boolean;
+  }[] = [];
+  lastTurnDiff: { snap: ReturnType<App['snapshotPlayer']>; battles: App['combatHistory'] } | null = null;
+
+  /** Record every player-involved fight (the engine keeps only the last one). */
+  captureCombats(game: Game): void {
+    const gAny = game as unknown as { recordCombat?: (...a: unknown[]) => unknown; __ui3Wrapped?: boolean };
+    if (typeof gAny.recordCombat !== 'function' || gAny.__ui3Wrapped) return;
+    const orig = gAny.recordCombat.bind(game);
+    gAny.__ui3Wrapped = true;
+    this.combatHistory = [];
+    gAny.recordCombat = (...args: unknown[]) => {
+      try {
+        const [result, a, d, at] = args as [
+          { attackerWins: boolean; attackerDied: boolean; defenderDied: boolean; feedback?: { attackerName: string; defenderName: string; attack: number; defense: number; damageToAttacker: number; damageToDefender: number } },
+          number,
+          number,
+          { x: number; y: number } | null | undefined,
+        ];
+        const pid = game.config.playerCivId;
+        if ((a === pid || d === pid) && result?.feedback) {
+          const fb = result.feedback;
+          this.combatHistory.push({
+            turn: game.turn,
+            attackerCivId: a,
+            defenderCivId: d,
+            at: at ? { x: at.x, y: at.y } : null,
+            attackerName: fb.attackerName,
+            defenderName: fb.defenderName,
+            attack: fb.attack,
+            defense: fb.defense,
+            damageToAttacker: fb.damageToAttacker,
+            damageToDefender: fb.damageToDefender,
+            attackerWins: result.attackerWins,
+            attackerDied: result.attackerDied,
+            defenderDied: result.defenderDied,
+          });
+          if (this.combatHistory.length > 80) this.combatHistory.splice(0, this.combatHistory.length - 80);
+        }
+      } catch {
+        /* never break combat for a report */
+      }
+      return orig(...args);
+    };
+  }
+
+  /** The player's units (and improved land) before End Turn, to explain what changed. */
+  snapshotPlayer(): {
+    units: { id: number; typeId: string; x: number; y: number; hp: number }[];
+    land: Map<string, { imp: string | null; road: boolean; rail: boolean }>;
+  } {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const units = g.units.filter((u) => u.civId === pid).map((u) => ({ id: u.id, typeId: u.typeId, x: u.x, y: u.y, hp: u.hp }));
+    const land = new Map<string, { imp: string | null; road: boolean; rail: boolean }>();
+    for (const c of g.cities) {
+      if (c.civId !== pid) continue;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+          if (!t || (!t.improvement && !t.road && !t.rail)) continue;
+          land.set(`${t.x},${t.y}`, { imp: t.improvement, road: t.road, rail: t.rail });
+        }
+      }
+    }
+    return { units, land };
+  }
+
+  /** Battle cards, stack losses and pillage of our land since the snapshot. */
+  describeTurnDiff(diff: NonNullable<App['lastTurnDiff']>): { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const out: { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] = [];
+    const civAdj = (id: number) => (id === BARBARIAN_CIV_ID || g.civs[id]?.isBarbarian ? 'Barbarian' : CIVS[id]?.adjective ?? 'Enemy');
+    const alive = new Set(g.units.map((u) => u.id));
+    const lost = diff.snap.units.filter((u) => !alive.has(u.id));
+    const lostAt = new Map<string, typeof lost>();
+    for (const u of lost) {
+      const k = `${u.x},${u.y}`;
+      lostAt.set(k, [...(lostAt.get(k) ?? []), u]);
+    }
+    const explained = new Set<string>();
+    for (const b of diff.battles) {
+      const weAttacked = b.attackerCivId === pid;
+      const foeAdj = civAdj(weAttacked ? b.defenderCivId : b.attackerCivId);
+      const weWon = weAttacked ? b.attackerWins : !b.attackerWins;
+      const k = b.at ? `${b.at.x},${b.at.y}` : '';
+      const stack = k ? lostAt.get(k) ?? [] : [];
+      let text: string;
+      if (weAttacked) {
+        text = `Your ${b.attackerName} attacked the ${foeAdj} ${b.defenderName}: ${weWon ? 'victory' : 'defeated'}.`;
+      } else {
+        const extra = !weWon && stack.length > 1 ? ` — ${stack.length} units lost in the stack` : '';
+        text = `${foeAdj} ${b.attackerName} attacked your ${b.defenderName}: ${weWon ? 'your unit held' : 'your unit was destroyed'}${extra}.`;
+        if (!weWon && k) explained.add(k);
+      }
+      const sub = `ATK ${b.attack} vs DEF ${b.defense} · ${b.attackerName} −${b.damageToAttacker} HP · ${b.defenderName} −${b.damageToDefender} HP`;
+      out.push({ text, kind: 'combat', x: b.at?.x, y: b.at?.y, sub, card: true });
+    }
+    for (const [k, us] of lostAt) {
+      if (explained.has(k)) continue;
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      const city = g.cityAt(x, y);
+      // Units in a city we still own, or that simply were disbanded/joined, are not battle losses.
+      if (city && city.civId === pid) continue;
+      const foes = g.units.some((o) => o.civId !== pid && Math.max(Math.abs(o.x - x), Math.abs(o.y - y)) <= 1);
+      if (!foes && !(city && city.civId !== pid)) continue;
+      const names = us.map((u) => g.getUnitType(u.typeId).name);
+      out.push({
+        text: us.length === 1 ? `Your ${names[0]} was lost at (${x}, ${y}).` : `${us.length} of your units were lost at (${x}, ${y}): ${names.slice(0, 3).join(', ')}${us.length > 3 ? '…' : ''}.`,
+        kind: 'combat',
+        x,
+        y,
+        card: true,
+      });
+    }
+    const pil: { x: number; y: number; what: string }[] = [];
+    for (const [k, before] of diff.snap.land) {
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      const t = g.map.tiles[y]?.[x];
+      if (!t) continue;
+      const what = before.imp && t.improvement !== before.imp && !(before.imp === 'irrigation' && t.improvement === 'farmland')
+        ? before.imp
+        : before.rail && !t.rail
+          ? 'railroad'
+          : before.road && !t.road
+            ? 'road'
+            : '';
+      if (what) pil.push({ x, y, what });
+    }
+    for (const p of pil.slice(0, 3)) {
+      const by = g.units.find((o) => o.civId !== pid && o.x === p.x && o.y === p.y);
+      out.push({
+        text: `${by ? `${civAdj(by.civId)} ${g.getUnitType(by.typeId).name}` : 'Raiders'} pillaged your ${p.what} at (${p.x}, ${p.y}).`,
+        kind: 'combat',
+        x: p.x,
+        y: p.y,
+        card: true,
+      });
+    }
+    if (pil.length > 3) out.push({ text: `${pil.length - 3} more of your tiles were pillaged.`, kind: 'combat' });
+    return out;
+  }
 
   hideTurnReport(): void {
     this.root.querySelector('[data-testid="turn-report"]')?.classList.add('hidden');
