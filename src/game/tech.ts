@@ -109,7 +109,7 @@ export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40 };
  * Map-size research scale (Civ II makes advances dearer on bigger worlds): larger maps
  * hold more and bigger cities, so without this medium/large games outran the calendar.
  */
-export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.85, medium: 1.9, large: 2.4 };
+export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.95, medium: 1.9, large: 2.4 };
 
 export function mapResearchScale(mapSize: string | undefined): number {
   return MAP_RESEARCH_SCALE[mapSize ?? 'small'] ?? 1;
@@ -120,16 +120,16 @@ export function mapResearchScale(mapSize: string | undefined): number {
  * snowballs through the Renaissance (libraries, universities, bigger cities), which ran
  * the Industrial era ~150 years ahead of the calendar and brought factories and
  * pollution by 1600–1700 AD. Dearer medieval/renaissance advances put Industrialization
- * around 1780–1850; slightly cheaper modern ones keep Space Flight in the late 1900s.
+ * around 1780–1850 while Space Flight still lands in the late 1900s.
  */
 export const RESEARCH_ERA_CURVE: [number, number][] = [
   [0, 1],
-  [10, 1.1],
-  [20, 1.35],
-  [42, 1.35],
-  [52, 1],
-  [62, 0.9],
-  [200, 0.9],
+  [10, 1.15],
+  [20, 1.5],
+  [46, 1.5],
+  [56, 1.1],
+  [66, 1],
+  [200, 1],
 ];
 
 export function researchEraMult(n: number): number {

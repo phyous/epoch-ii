@@ -132,8 +132,8 @@ export interface WarmingState {
 }
 
 /**
- * Global warming (Civ II): pollution beyond a safe level (≈4% of land tiles) builds up
- * pressure each turn (limit ≈ 3 × land tiles, so ~10% polluted land takes ~50 turns); when it passes the limit a warming event hits — a few percent of
+ * Global warming (Civ II): pollution beyond a safe level (≈3% of land tiles) builds up
+ * pressure each turn (limit ≈ 2.5 × land tiles, so ~10% polluted land takes ~35 turns); when it passes the limit a warming event hits — a few percent of
  * fertile land turns to desert / swamp and some low coast floods — and the gauge
  * resets. Rare, late-game, and a warning comes first. Returns log lines.
  */
@@ -150,7 +150,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState):
       if (t.pollution) total++;
     }
   }
-  const safe = Math.max(6, Math.floor(land * 0.04));
+  const safe = Math.max(6, Math.floor(land * 0.03));
   const excess = total - safe;
   if (excess <= 0) {
     st.pressure = Math.max(0, st.pressure - 1);
@@ -158,7 +158,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState):
   }
   const before = st.pressure;
   st.pressure += excess;
-  const limit = Math.max(400, land * 3);
+  const limit = Math.max(400, land * 2.5);
   if (before < limit * 0.6 && st.pressure >= limit * 0.6) {
     msgs.push(`Climate scientists warn of global warming: ${total} polluted tiles. Clean them up!`);
   }

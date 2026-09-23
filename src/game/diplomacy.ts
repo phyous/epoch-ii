@@ -9,6 +9,7 @@
 import type { CivState, GovernmentId } from './types';
 import { CIVS, BARBARIAN_CIV_ID, TECHS, UNIT_TYPES } from './types';
 import type { Game } from './game';
+import { advanceResearchGoal } from './tech';
 
 export type DiploAction =
   | 'peace'
@@ -877,15 +878,19 @@ export function tradeableTechs(from: CivState, to: CivState): string[] {
 function grantTechRaw(civ: CivState, id: string): void {
   if (civ.techs.includes(id)) return;
   civ.techs.push(id);
-  // Beakers already spent carry into the next pick.
-  if (civ.researching === id) civ.researching = null;
+  // Beakers already spent carry into the next pick; with a research goal set, the
+  // next step of the goal is picked at once (no reset to "nothing").
+  if (civ.researching === id) {
+    civ.researching = null;
+    advanceResearchGoal(civ);
+  }
 }
 
 /** Give a tech to a civ, keeping research state and the player's picker consistent. */
 export function grantTech(game: Game, civ: CivState, id: string): void {
   const wasResearching = civ.researching === id;
   grantTechRaw(civ, id);
-  if (civ.id === game.config.playerCivId && wasResearching) {
+  if (civ.id === game.config.playerCivId && wasResearching && !civ.researching) {
     (game as Game & { playerJustDiscovered: string | null }).playerJustDiscovered = id;
   }
   // A traded/stolen government tech raises the "Revolution?" prompt.

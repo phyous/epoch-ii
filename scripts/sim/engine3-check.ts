@@ -429,6 +429,17 @@ section('8. Capture spoils, revolution prompt, buying in anarchy, treaty labels,
   check('only once per government', g2.pendingPrompts.length === 1);
   g2.resolvePrompt(pr!.id, true);
   check('accepting starts the revolution', pc.anarchyTurns > 0 && pc.pendingGovernment === 'monarchy' && g2.pendingPrompts.length === 0);
+  // Acquiring the tech being researched keeps the research goal going.
+  {
+    const g4 = board().g;
+    const c4 = g4.civs[0]!;
+    c4.techs = c4.techs.filter((t) => !['writing', 'literacy', 'the_republic', 'code_of_laws'].includes(t));
+    for (const t of ['alphabet']) if (!c4.techs.includes(t)) c4.techs.push(t);
+    g4.setResearchGoal('literacy');
+    const was = c4.researching;
+    grantTech(g4, c4, was!);
+    check('traded-away research continues toward the goal', !!c4.researching && c4.researching !== was, `${was} -> ${c4.researching}`);
+  }
   // Buying during anarchy (Civ II allows it).
   const c2 = city(g2, 0, 4, 4, 3);
   c2.production = 'warrior';
@@ -475,7 +486,7 @@ section('9. Early growth: smaller food box, faster early cities');
   }
   check('a growing capital reaches size ≥ 4 by T50', c.size >= 4, `size ${c.size}`);
   // Era pacing: medieval/renaissance advances dearer, modern cheaper than the plain curve.
-  check('renaissance advances cost more', researchEraMult(30) > 1.25 && researchEraMult(70) < 1);
+  check('renaissance advances cost more', researchEraMult(30) > 1.25 && researchEraMult(70) <= 1);
   const civ = g.civs[p]!;
   check('research cost uses the era curve', researchCostFor(civ) > 0);
 }
