@@ -49,6 +49,8 @@ export interface Tile {
   /** Railroad upgrade on a road (requires Railroad tech to build). */
   rail: boolean;
   pollution: boolean;
+  /** Tribal village ("goody hut"); popped by the first land unit to enter. */
+  hut: boolean;
   visible: boolean[];
   explored: boolean[];
 }

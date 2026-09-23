@@ -119,6 +119,7 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
         road: false,
         rail: false,
         pollution: false,
+        hut: false,
         visible: Array(civCount).fill(false),
         explored: Array(civCount).fill(false),
       };
@@ -574,48 +575,126 @@ export function clearVisibility(map: GameMap, civId: number): void {
   }
 }
 
+/**
+ * Fair start positions: good 21-tile city radius, room to expand, at least 3 tiles
+ * from the map edge, on a sizeable landmass, and spread as far apart as possible.
+ * Greedy picks descend a min-distance ladder so every civ gets a comparable spot.
+ */
 export function findStartPositions(
   map: GameMap,
   count: number,
   rng: RNG
 ): { x: number; y: number }[] {
-  const candidates: { x: number; y: number; score: number }[] = [];
-  for (let y = 2; y < map.height - 2; y++) {
-    for (let x = 2; x < map.width - 2; x++) {
-      const t = map.tiles[y]![x]!;
-      if (!isLand(t)) continue;
-      if (t.terrain === 'mountains' || t.terrain === 'desert' || t.terrain === 'swamp')
-        continue;
-      let score = 0;
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const n = map.tiles[y + dy]?.[x + dx];
-          if (!n) continue;
-          if (n.terrain === 'grassland' || n.river) score += 3;
-          else if (n.terrain === 'plains' || n.terrain === 'forest') score += 2;
-          else if (n.terrain === 'hills') score += 1;
-          else if (n.terrain === 'ocean') score += 1;
-          if (n.river && n.terrain !== 'grassland') score += 1;
+  const { width: w, height: h } = map;
+  // Landmass sizes (8-connected)
+  const comp = new Int32Array(w * h).fill(-1);
+  const compSize: number[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (comp[y * w + x] !== -1 || !isLand(map.tiles[y]![x]!)) continue;
+      const id = compSize.length;
+      let size = 0;
+      const stack = [y * w + x];
+      comp[y * w + x] = id;
+      while (stack.length) {
+        const i = stack.pop()!;
+        size++;
+        const cx = i % w;
+        const cy = (i - cx) / w;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            const ni = ny * w + nx;
+            if (comp[ni] !== -1 || !isLand(map.tiles[ny]![nx]!)) continue;
+            comp[ni] = id;
+            stack.push(ni);
+          }
         }
       }
+      compSize.push(size);
+    }
+  }
+  const biggest = Math.max(0, ...compSize);
+  const minComp = Math.min(30, biggest);
+
+  const yieldOf = (t: Tile): number => {
+    const y = TERRAIN_YIELD[t.terrain];
+    let v = y.food * 3 + y.shields * 1.2 + y.trade * 1.2;
+    if (t.river) v += 1.5;
+    return v;
+  };
+
+  const candidates: { x: number; y: number; score: number }[] = [];
+  const margin = Math.min(3, Math.floor(Math.min(w, h) / 6));
+  for (let y = margin; y < h - margin; y++) {
+    for (let x = margin; x < w - margin; x++) {
+      const t = map.tiles[y]![x]!;
+      if (!isLand(t)) continue;
+      if (t.terrain !== 'grassland' && t.terrain !== 'plains' && t.terrain !== 'hills') continue;
+      if ((compSize[comp[y * w + x]!] ?? 0) < minComp) continue;
+      let score = 0;
+      let land = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+          const n = map.tiles[y + dy]?.[x + dx];
+          if (!n) continue;
+          score += yieldOf(n);
+          if (isLand(n)) land++;
+        }
+      }
+      if (land < 10) continue;
+      // Room to expand: land within radius 5
+      let room = 0;
+      for (let dy = -5; dy <= 5; dy++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          const n = map.tiles[y + dy]?.[x + dx];
+          if (n && isLand(n) && n.terrain !== 'mountains') room++;
+        }
+      }
+      score += Math.min(room, 70) * 0.4;
+      if (t.river) score += 4;
+      if (t.terrain === 'grassland' || t.terrain === 'plains' || t.terrain === 'hills') score += 2;
       candidates.push({ x, y, score });
     }
   }
-  candidates.sort((a, b) => b.score - a.score);
+  candidates.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
 
-  const starts: { x: number; y: number }[] = [];
-  const minDist = Math.max(4, Math.floor(Math.min(map.width, map.height) / (count + 1)));
-  for (const c of candidates) {
-    if (starts.every((s) => Math.hypot(s.x - c.x, s.y - c.y) >= minDist)) {
-      starts.push({ x: c.x, y: c.y });
+  const landTiles = compSize.reduce((a, b) => a + b, 0);
+  let minDist = Math.max(5, Math.floor(Math.sqrt(landTiles / Math.max(1, count)) * 1.3));
+  let starts: { x: number; y: number }[] = [];
+  for (; minDist >= 3; minDist--) {
+    // Consider only reasonably good spots so starts are comparable.
+    const top = candidates[0]?.score ?? 0;
+    for (const floor of [0.85, 0.75, 0.6, 0]) {
+      starts = [];
+      for (const c of candidates) {
+        if (c.score < top * floor) break;
+        if (starts.every((s) => Math.max(Math.abs(s.x - c.x), Math.abs(s.y - c.y)) >= minDist)) {
+          starts.push({ x: c.x, y: c.y });
+          if (starts.length >= count) break;
+        }
+      }
       if (starts.length >= count) break;
     }
+    if (starts.length >= count) break;
   }
-  while (starts.length < count) {
-    starts.push({
-      x: rng.intRange(2, map.width - 3),
-      y: rng.intRange(2, map.height - 3),
-    });
+  // Fallback (degenerate maps): any land tile away from the edge.
+  let guard = 0;
+  while (starts.length < count && guard++ < 5000) {
+    const x = rng.intRange(2, w - 3);
+    const y = rng.intRange(2, h - 3);
+    if (isLand(map.tiles[y]![x]!)) starts.push({ x, y });
+  }
+  while (starts.length < count) starts.push({ x: Math.floor(w / 2), y: Math.floor(h / 2) });
+  // Shuffle so seat order does not decide who gets the best spot.
+  for (let i = starts.length - 1; i > 0; i--) {
+    const j = rng.int(i + 1);
+    const tmp = starts[i]!;
+    starts[i] = starts[j]!;
+    starts[j] = tmp;
   }
   return starts;
 }

@@ -88,6 +88,8 @@ import {
 } from './pollution';
 import { establishRoute, pruneBrokenRoutes, canEstablishRoute } from './trade';
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians } from './barbarians';
+import { placeHuts, enterHut } from './huts';
+import { difficultyProfile } from './difficulty';
 import {
   sfxEndTurn,
   sfxCombat,
@@ -327,14 +329,19 @@ export class Game {
 
   private placeStartsFor(civIds: number[]): void {
     const starts = findStartPositions(this.map, civIds.length, this.rng);
+    const diff = difficultyProfile(this.config.difficulty);
     for (let i = 0; i < civIds.length; i++) {
       const civId = civIds[i]!;
       const s = starts[i]!;
+      // Civ II start: two settlers + a warrior (extra settler by difficulty).
       // EARLY-CAPITAL-SWEEP: stack warrior on the settler tile so founding leaves
       // an immediate garrison. Adjacent spawn left capitals empty after T1 found.
-      this.spawnUnit(civId, 'settler', s.x, s.y);
+      const extra =
+        civId === this.config.playerCivId ? diff.humanExtraSettlers : diff.aiExtraSettlers;
+      for (let k = 0; k < 2 + extra; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
       this.spawnUnit(civId, 'warrior', s.x, s.y);
     }
+    placeHuts(this, starts);
   }
 
   spawnUnit(civId: number, typeId: string, x: number, y: number): Unit {
@@ -930,6 +937,9 @@ export class Game {
         }
       }
     }
+
+    // Tribal villages pop for land units (see huts.ts).
+    if (ut.domain === 'land' && tile.hut) enterHut(this, unit);
 
     this.refreshVision();
     this.checkContacts(unit);
@@ -1677,6 +1687,30 @@ export class Game {
     if (civ.gold < 0) civ.gold = 0;
   }
 
+  /**
+   * Uniform healing for every civ (player, AI, barbarians), applied once per turn
+   * before moves reset. Units that moved this turn do not heal in the field.
+   * Field +1, fortified/fortress +2, own city +3, own city with Barracks = full.
+   */
+  healUnits(): void {
+    for (const u of this.units) {
+      if (u.hp >= u.maxHp || u.embarkedOn !== null) continue;
+      const ut = this.getUnitType(u.typeId);
+      if (ut.domain === 'air') continue;
+      const city = this.cityAt(u.x, u.y);
+      const inOwnCity = !!city && city.civId === u.civId;
+      const rested = u.fortified || u.movesLeft >= this.unitMaxMoves(u.civId, u.typeId);
+      let heal = 0;
+      if (inOwnCity) {
+        heal = city!.buildings.includes('barracks') ? u.maxHp : 3;
+      } else if (rested) {
+        const fortress = this.map.tiles[u.y]?.[u.x]?.improvement === 'fortress';
+        heal = u.fortified || fortress ? 2 : 1;
+      }
+      if (heal > 0) u.hp = Math.min(u.maxHp, u.hp + heal);
+    }
+  }
+
   /** Run non-player AI for one civ (endTurn uses this; e2e may call directly). */
   runAiCiv(civId: number): void {
     runAI(this, civId);
@@ -1688,6 +1722,7 @@ export class Game {
     this.playerCityLossAlerts = [];
     sfxEndTurn();
 
+    this.healUnits();
     for (const u of this.units) {
       if (u.fortified) u.fortifyTurns = Math.min(2, u.fortifyTurns + 1);
     }
@@ -1739,6 +1774,9 @@ export class Game {
       civ.gold += gold;
       this.applyBuildingMaintenance(civ);
       this.applyUnitSupport(civ);
+      if (civ.id !== this.config.playerCivId) {
+        beakers = Math.floor(beakers * difficultyProfile(this.config.difficulty).aiScience);
+      }
       const done = advanceResearch(civ, beakers);
       if (done) {
         const name = done.replace(/_/g, ' ');
@@ -1796,12 +1834,6 @@ export class Game {
         u.fuel = u.maxFuel;
       } else if (ut.domain === 'air') {
         u.fuel = Math.max(0, u.fuel); // no free refill in field
-      }
-      // Heal in city / fortified
-      if (u.hp < u.maxHp) {
-        const city = this.cityAt(u.x, u.y);
-        if (city && city.civId === u.civId) u.hp = Math.min(u.maxHp, u.hp + 2);
-        else if (u.fortified) u.hp = Math.min(u.maxHp, u.hp + 1);
       }
     }
 
@@ -1942,6 +1974,9 @@ export class Game {
         return;
       }
       let shields = disorder ? 0 : Math.max(0, yld.shields);
+      if (city.civId !== this.config.playerCivId) {
+        shields = Math.floor(shields * difficultyProfile(this.config.difficulty).aiProduction);
+      }
       if (!disorder) {
         const ut = UNIT_TYPES.find((u) => u.id === city.production);
         if (ut?.domain === 'sea' && city.buildings.includes('port')) {
@@ -2486,6 +2521,7 @@ export class Game {
       for (const row of map.tiles) {
         for (const t of row) {
           if (t.pollution === undefined) t.pollution = false;
+          if (t.hut === undefined) t.hut = false;
           if (t.rail === undefined) t.rail = false;
           if (t.terrain === 'river') {
             t.terrain = 'grassland';
