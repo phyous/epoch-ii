@@ -1,5 +1,6 @@
 import type {
   City,
+  Tile,
   CivState,
   GameConfig,
   GameLogEntry,
@@ -68,7 +69,7 @@ import {
   type CombatResult,
   type CombatFeedbackData,
 } from './combat';
-import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo } from './tech';
+import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale } from './tech';
 import {
   techOpenOcean,
   techExtraMoves,
@@ -199,6 +200,66 @@ export function productionRequiresCoast(prodId: string): boolean {
   const ut = UNIT_TYPES.find((u) => u.id === prodId);
   if (ut?.domain === 'sea') return true;
   return !!BUILDINGS.find((b) => b.id === prodId)?.requiresCoast;
+}
+
+/**
+ * Save format: per-civ fog flags are stored as bitmasks (`vb` / `eb`) and tile x/y
+ * are implied by position. The boolean arrays made up ~90% of a save (1.4 MB of
+ * JSON on a large map, ~150 ms to compress every autosave).
+ */
+function packTiles(tiles: Tile[][]): unknown[][] {
+  const bits = (a: boolean[]) => {
+    let m = 0;
+    for (let i = 0; i < a.length && i < 31; i++) if (a[i]) m |= 1 << i;
+    return m;
+  };
+  const wide = CIVS.length > 31;
+  return tiles.map((row) =>
+    row.map((t) => {
+      const { x: _x, y: _y, visible, explored, ...rest } = t;
+      void _x;
+      void _y;
+      // Default-valued flags (false / 0 / null) are omitted; unpackTiles restores them.
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rest)) if (v !== false && v !== 0 && v !== null && v !== undefined) out[k] = v;
+      if (wide) return { ...out, visible, explored };
+      out.vb = bits(visible);
+      out.eb = bits(explored);
+      return out;
+    })
+  );
+}
+
+/** Inverse of packTiles (in place); tiles already in the old array form pass through. */
+function unpackTiles(tiles: Tile[][]): void {
+  const n = CIVS.length;
+  const flags = (m: number) => Array.from({ length: n }, (_, i) => i < 31 && (m & (1 << i)) !== 0);
+  tiles.forEach((row, y) =>
+    row.forEach((t, x) => {
+      const p = t as Tile & { vb?: number; eb?: number };
+      if (p.x === undefined) p.x = x;
+      if (p.y === undefined) p.y = y;
+      if (p.vb !== undefined) {
+        p.visible = flags(p.vb);
+        delete p.vb;
+      }
+      if (p.eb !== undefined) {
+        p.explored = flags(p.eb);
+        delete p.eb;
+      }
+      if (!Array.isArray(p.visible)) p.visible = flags(0);
+      if (!Array.isArray(p.explored)) p.explored = flags(0);
+      // Omitted defaults (packTiles drops false / 0 / null flags).
+      if (p.river === undefined) p.river = false;
+      if (p.riverMask === undefined) p.riverMask = 0;
+      if (p.improvement === undefined) p.improvement = null;
+      if (p.road === undefined) p.road = false;
+      if (p.rail === undefined) p.rail = false;
+      if (p.pollution === undefined) p.pollution = false;
+      if (p.hut === undefined) p.hut = false;
+      if (p.special === undefined) p.special = null;
+    })
+  );
 }
 
 export class Game {
@@ -623,8 +684,28 @@ export class Game {
     return this.units.filter((u) => u.x === x && u.y === y && u.embarkedOn === null);
   }
 
+  /** Position index for cityAt (cities never move; rebuilt when the array changes). */
+  private cityIndex: { ref: City[]; len: number; map: Map<number, City> } | null = null;
+
   cityAt(x: number, y: number): City | undefined {
-    return this.cities.find((c) => c.x === x && c.y === y);
+    const cs = this.cities;
+    let ix = this.cityIndex;
+    if (!ix || ix.ref !== cs || ix.len !== cs.length) {
+      const map = new Map<number, City>();
+      for (const c of cs) {
+        const k = c.y * 65536 + c.x;
+        if (!map.has(k)) map.set(k, c);
+      }
+      ix = this.cityIndex = { ref: cs, len: cs.length, map };
+    }
+    const hit = ix.map.get(y * 65536 + x);
+    if (hit && hit.x === x && hit.y === y) return hit;
+    if (hit) {
+      // Stale entry (a city object was swapped in place): fall back and re-index.
+      this.cityIndex = null;
+      return cs.find((c) => c.x === x && c.y === y);
+    }
+    return undefined;
   }
 
   selectedUnit(): Unit | null {
@@ -686,6 +767,36 @@ export class Game {
     return out;
   }
 
+  /**
+   * Both tiles lie in an enemy zone of control (same rule as enemyZocTiles, without
+   * building the whole set: moveUnit asks this once per step).
+   */
+  private bothInEnemyZoc(civId: number, fx: number, fy: number, tx: number, ty: number): boolean {
+    const civ = this.civs[civId];
+    if (!civ) return false;
+    let from = false;
+    let to = false;
+    const war = new Map<number, boolean>();
+    for (const u of this.units) {
+      if (u.civId === civId || u.embarkedOn !== null) continue;
+      const nf = !from && Math.max(Math.abs(u.x - fx), Math.abs(u.y - fy)) === 1;
+      const nt = !to && Math.max(Math.abs(u.x - tx), Math.abs(u.y - ty)) === 1;
+      if (!nf && !nt) continue;
+      if (this.getUnitType(u.typeId).domain !== 'land') continue;
+      let atWar = war.get(u.civId);
+      if (atWar === undefined) {
+        const other = this.civs[u.civId];
+        atWar = !!other && areAtWar(civ, other);
+        war.set(u.civId, atWar);
+      }
+      if (!atWar) continue;
+      if (nf) from = true;
+      if (nt) to = true;
+      if (from && to) return true;
+    }
+    return false;
+  }
+
   /** Tile is adjacent to an enemy (at-war) land unit — i.e. inside its zone of control. */
   inEnemyZoc(civId: number, x: number, y: number): boolean {
     return this.enemyZocTiles(civId).has(`${x},${y}`);
@@ -700,8 +811,9 @@ export class Game {
   zocBlocks(unit: Unit, fx: number, fy: number, tx: number, ty: number, zoc?: Set<string>): boolean {
     const ut = this.getUnitType(unit.typeId);
     if (ut.domain !== 'land' || ut.ignoreZoc) return false;
-    const z = zoc ?? this.enemyZocTiles(unit.civId);
-    if (!z.has(`${fx},${fy}`) || !z.has(`${tx},${ty}`)) return false;
+    if (zoc) {
+      if (!zoc.has(`${fx},${fy}`) || !zoc.has(`${tx},${ty}`)) return false;
+    } else if (!this.bothInEnemyZoc(unit.civId, fx, fy, tx, ty)) return false;
     const city = this.cityAt(tx, ty);
     if (city && city.civId === unit.civId) return false;
     const friendly = this.units.some(
@@ -738,8 +850,14 @@ export class Game {
     return unit.movesLeft + 1e-6 >= this.unitMoveAllowance(unit);
   }
 
-  refreshVision(): void {
+  /**
+   * Recompute fog of war. A civ's vision depends only on its own units and cities, so
+   * a plain move passes its `civId` and skips every other civ (perf: this runs on
+   * every step; large maps spent ~20% of endTurn here).
+   */
+  refreshVision(onlyCivId?: number): void {
     for (const civ of this.civs) {
+      if (onlyCivId !== undefined && civ.id !== onlyCivId) continue;
       // Perf: dead / unseated roster slots have nothing to reveal (called on every move).
       if (civ.isBarbarian || (!civ.alive && civ.id !== this.config.playerCivId)) continue;
       clearVisibility(this.map, civ.id);
@@ -848,6 +966,22 @@ export class Game {
     const dirs = [
       [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
     ];
+    // Aboard a ship: landing tiles, plus beach assaults for Landing Corps.
+    if (unit.embarkedOn !== null && ut.domain === 'land') {
+      const ship = this.units.find((u) => u.id === unit.embarkedOn);
+      if (ship) move.push(...this.unloadTargets(ship));
+      if (ut.amphibious) {
+        for (const [dx, dy] of dirs) {
+          const nx = unit.x + dx;
+          const ny = unit.y + dy;
+          const t = this.map.tiles[ny]?.[nx];
+          if (!t || !isLand(t)) continue;
+          const ec = this.cityAt(nx, ny);
+          if (this.unitsAt(nx, ny).some((u) => u.civId !== unit.civId) || (ec && ec.civId !== unit.civId)) attack.push({ x: nx, y: ny });
+        }
+      }
+      return { move, attack };
+    }
 
     // Attack: adjacent hostiles (always, if we have moves)
     for (const [dx, dy] of dirs) {
@@ -933,11 +1067,17 @@ export class Game {
     const adjacent = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) <= 1;
 
     // Spy actions on foreign city: step in, then the spy panel acts.
+    // Stepping in costs a move like any other step (no free hops in and out).
     if (ut.spy && enemyCity && enemyCity.civId !== unit.civId && adjacent) {
+      if (unit.movesLeft <= 0) return false;
       this.clearGoto(unit);
       this.log('Use spy panel: investigate / steal / sabotage / incite / embassy.', 'spy', enemyCity);
       unit.x = x;
       unit.y = y;
+      unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
+      unit.fortified = false;
+      this.refreshVision(unit.civId);
+      this.checkContacts(unit);
       this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy' };
       return true;
     }
@@ -949,7 +1089,7 @@ export class Game {
       unit.x = x;
       unit.y = y;
       unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
-      this.refreshVision();
+      this.refreshVision(unit.civId);
       this.checkContacts(unit);
       this.noteArrival(unit);
       return true;
@@ -962,6 +1102,10 @@ export class Game {
 
     if (enemy || (enemyCity && enemyCity.civId !== unit.civId)) {
       return this.tryAttack(unit, x, y);
+    }
+    // Cargo picks its landing tile next to the ship.
+    if (unit.embarkedOn !== null && ut.domain === 'land') {
+      return adjacent ? this.disembarkUnit(unit, x, y) : false;
     }
     const ok = this.moveUnitAlongPath(unit, x, y);
     if (ok && this.units.includes(unit)) this.noteArrival(unit);
@@ -1239,8 +1383,13 @@ export class Game {
   moveUnit(unit: Unit, x: number, y: number, opts?: { keepGoto?: boolean }): boolean {
     if (unit.movesLeft <= 0) return false;
     if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
-    if (unit.embarkedOn !== null) return false;
     const ut = this.getUnitType(unit.typeId);
+    if (unit.embarkedOn !== null) {
+      // Cargo steps off onto adjacent land (the player picks the landing tile).
+      if (ut.domain === 'land') return this.disembarkUnit(unit, x, y);
+      // Aircraft launch from their carrier deck (checks below still apply).
+      if (ut.domain !== 'air') return false;
+    }
     if (!this.canUnitEnter(unit, x, y)) return false;
 
     const tile = this.map.tiles[y]![x]!;
@@ -1256,6 +1405,8 @@ export class Game {
     }
     const cost = adjacent ? this.stepCost(unit, unit.x, unit.y, x, y) : 1;
     if (!this.canAffordStep(unit, cost)) return false;
+    // Launch: leave the carrier deck.
+    if (unit.embarkedOn !== null) this.detachFromTransport(unit);
 
     // Embark land unit onto transport
     if (ut.domain === 'land' && isOcean(tile)) {
@@ -1274,7 +1425,7 @@ export class Game {
       unit.fortifyTurns = 0;
       this.clearGoto(unit);
       this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info');
-      this.refreshVision();
+      this.refreshVision(unit.civId);
       return true;
     }
 
@@ -1298,8 +1449,8 @@ export class Game {
       unit.orders = 'none';
     }
 
-    // Move cargo with transport
-    if ((ut.transport ?? 0) > 0) {
+    // Move cargo with the ship (land units on transports, aircraft on carriers).
+    if (unit.cargo.length) {
       for (const cid of unit.cargo) {
         const c = this.units.find((u) => u.id === cid);
         if (c) {
@@ -1311,14 +1462,14 @@ export class Game {
 
     if (ut.domain === 'air') {
       unit.fuel = Math.max(0, unit.fuel - 1);
-      if (unit.fuel <= 0) {
+      const deck = !this.cityAt(x, y) ? this.carrierAt(unit.civId, x, y, true) : undefined;
+      if (deck) {
+        // Carrier deck: land, refuel and ride along as cargo (Civ II mobile airbase).
+        this.landOnCarrier(unit, deck);
+      } else if (unit.fuel <= 0) {
         const city = this.cityAt(x, y);
         if (city && city.civId === unit.civId) {
           this.rebaseAir(unit, city);
-        } else if (this.carrierAt(unit.civId, x, y)) {
-          // Carrier deck: land and refuel (Civ II carriers act as mobile airbases).
-          unit.fuel = unit.maxFuel;
-          unit.movesLeft = 0;
         } else {
           this.log(`${ut.name} ran out of fuel and crashed!`, 'combat', { x, y });
           this.removeUnit(unit);
@@ -1336,6 +1487,7 @@ export class Game {
 
     // CITY-ENEMY-STACK-NO-CAPTURE: land combat units entering an empty foreign
     // city claim it when at war (AI used to call moveUnit here instead of tryAttack).
+    let captured = false;
     if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
       const entered = this.cityAt(x, y);
       if (entered && entered.civId !== unit.civId) {
@@ -1343,6 +1495,7 @@ export class Game {
         if (!garrison.length && this.authorizeCityCapture(entered, unit)) {
           this.captureCity(entered, unit);
           unit.movesLeft = 0;
+          captured = true;
         }
       }
     }
@@ -1350,27 +1503,107 @@ export class Game {
     // Tribal villages pop for land units (see huts.ts).
     if (ut.domain === 'land' && tile.hut) enterHut(this, unit);
 
-    this.refreshVision();
+    // A capture changes the loser's vision too; a plain step only the mover's.
+    this.refreshVision(captured ? undefined : unit.civId);
     this.checkContacts(unit);
     return true;
   }
 
-  /** Disembark all or one unit from transport onto adjacent land tile. */
-  disembark(transport: Unit, landX: number, landY: number): boolean {
-    const tile = this.map.tiles[landY]?.[landX];
-    if (!tile || !isLand(tile)) return false;
-    if (Math.max(Math.abs(landX - transport.x), Math.abs(landY - transport.y)) > 1) return false;
-    if (!transport.cargo.length) return false;
-    const cid = transport.cargo.shift()!;
-    const u = this.units.find((x) => x.id === cid);
+  /** Land cargo of a transport (aircraft on a carrier deck are not unloaded). */
+  landCargo(transport: Unit): Unit[] {
+    return transport.cargo
+      .map((id) => this.units.find((u) => u.id === id))
+      .filter((u): u is Unit => !!u && this.getUnitType(u.typeId).domain === 'land');
+  }
+
+  /** Aircraft parked on a carrier. */
+  airCargo(carrier: Unit): Unit[] {
+    return carrier.cargo
+      .map((id) => this.units.find((u) => u.id === id))
+      .filter((u): u is Unit => !!u && this.getUnitType(u.typeId).domain === 'air');
+  }
+
+  /** Why cargo cannot land on (x, y) from its ship ('' when it can). */
+  unloadBlock(transport: Unit, x: number, y: number): string {
+    const tile = this.map.tiles[y]?.[x];
+    if (!tile) return 'Off the map.';
+    if (Math.max(Math.abs(x - transport.x), Math.abs(y - transport.y)) > 1) return 'Pick a tile next to the ship.';
+    const city = this.cityAt(x, y);
+    if (!isLand(tile) && !city) return 'Units can only land on land.';
+    if (city && city.civId !== transport.civId) return 'Cannot land in a foreign city.';
+    if (this.unitsAt(x, y).some((u) => u.civId !== transport.civId)) return 'Enemy units hold that tile.';
+    return '';
+  }
+
+  /** Adjacent tiles where this transport's cargo may land. */
+  unloadTargets(transport: Unit): { x: number; y: number }[] {
+    const out: { x: number; y: number }[] = [];
+    if (!this.landCargo(transport).length) return out;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        if (!this.unloadBlock(transport, transport.x + dx, transport.y + dy)) out.push({ x: transport.x + dx, y: transport.y + dy });
+      }
+    }
+    return out;
+  }
+
+  /** One embarked land unit steps ashore onto adjacent (x, y); uses its moves. */
+  disembarkUnit(u: Unit, x: number, y: number): boolean {
+    if (u.embarkedOn === null || u.movesLeft <= 0) return false;
+    const transport = this.units.find((t) => t.id === u.embarkedOn);
+    if (!transport) return false;
+    if (this.unloadBlock(transport, x, y)) return false;
+    this.detachFromTransport(u);
+    u.x = x;
+    u.y = y;
+    u.movesLeft = 0;
+    u.fortified = false;
+    u.fortifyTurns = 0;
+    this.clearGoto(u);
+    if (u.orders === 'sentry' || u.orders === 'sleep') u.orders = 'none';
+    const tile = this.map.tiles[y]![x]!;
+    if (tile.hut) enterHut(this, u);
+    this.refreshVision(u.civId);
+    this.checkContacts(u);
+    return true;
+  }
+
+  /**
+   * Unload cargo from a transport onto adjacent land (x, y): one unit (`cargoId`) or,
+   * when omitted, the first land unit aboard (AI and legacy callers).
+   */
+  disembark(transport: Unit, landX: number, landY: number, cargoId?: number): boolean {
+    if (this.unloadBlock(transport, landX, landY)) return false;
+    const u =
+      cargoId != null
+        ? this.landCargo(transport).find((c) => c.id === cargoId)
+        : this.landCargo(transport)[0];
     if (!u) return false;
-    u.embarkedOn = null;
+    this.detachFromTransport(u);
     u.x = landX;
     u.y = landY;
     u.movesLeft = 0;
+    u.fortified = false;
+    u.fortifyTurns = 0;
+    if (u.orders === 'sentry' || u.orders === 'sleep') u.orders = 'none';
     this.log(`${this.getUnitType(u.typeId).name} disembarked.`, 'info');
-    this.refreshVision();
+    const tile = this.map.tiles[landY]![landX]!;
+    if (tile.hut && this.getUnitType(u.typeId).domain === 'land') enterHut(this, u);
+    this.refreshVision(u.civId);
+    this.checkContacts(u);
     return true;
+  }
+
+  /** Unload every land unit aboard onto (x, y). Returns how many landed. */
+  unloadAll(transport: Unit, x: number, y: number): number {
+    let n = 0;
+    for (const u of this.landCargo(transport)) {
+      if (!this.units.includes(u)) continue;
+      if (!this.disembark(transport, x, y, u.id)) break;
+      n++;
+    }
+    return n;
   }
 
   embarkSelectedOnto(transportId: number): boolean {
@@ -1389,14 +1622,31 @@ export class Game {
     return true;
   }
 
-  /** Own Carrier with free deck space on (x, y). */
-  carrierAt(civId: number, x: number, y: number): Unit | undefined {
-    return this.units.find(
-      (u) => u.civId === civId && u.x === x && u.y === y && (this.getUnitType(u.typeId).carriesAir ?? 0) > 0
-    );
+  /** Own Carrier on (x, y); with `needSpace`, only one with a free deck slot. */
+  carrierAt(civId: number, x: number, y: number, needSpace = false): Unit | undefined {
+    return this.units.find((u) => {
+      if (u.civId !== civId || u.x !== x || u.y !== y) return false;
+      const cap = this.getUnitType(u.typeId).carriesAir ?? 0;
+      if (cap <= 0) return false;
+      return !needSpace || this.airCargo(u).length < cap;
+    });
+  }
+
+  /** Aircraft lands on a carrier: rides along as cargo, refuels, ends its move. */
+  landOnCarrier(unit: Unit, carrier: Unit): void {
+    if (unit.embarkedOn !== null) this.detachFromTransport(unit);
+    if (!carrier.cargo.includes(unit.id)) carrier.cargo.push(unit.id);
+    unit.embarkedOn = carrier.id;
+    unit.x = carrier.x;
+    unit.y = carrier.y;
+    unit.fuel = unit.maxFuel;
+    unit.movesLeft = 0;
+    unit.fortified = false;
+    this.clearGoto(unit);
   }
 
   rebaseAir(unit: Unit, city: City): void {
+    if (unit.embarkedOn !== null) this.detachFromTransport(unit);
     unit.x = city.x;
     unit.y = city.y;
     unit.fuel = unit.maxFuel;
@@ -1488,6 +1738,9 @@ export class Game {
     const enemyCity = city && city.civId !== unit.civId ? city : undefined;
     if (!defenders.length && !enemyCity) return null;
     if (ut.attack <= 0) return { kind: 'blocked', chance: 0, defender: null, reason: `${ut.name} cannot attack.` };
+    if (unit.embarkedOn !== null && ut.domain === 'land' && !ut.amphibious) {
+      return { kind: 'blocked', chance: 0, defender: null, reason: 'Land units must disembark before attacking (Landing Corps excepted).' };
+    }
     if (!defenders.length) {
       return ut.domain === 'land'
         ? { kind: 'capture', chance: 1, defender: null, reason: `Capture ${enemyCity!.name}` }
@@ -1634,7 +1887,7 @@ export class Game {
   }
 
   /** Remove a unit from its transport's cargo list (it stays on the transport's tile). */
-  private detachFromTransport(unit: Unit): void {
+  detachFromTransport(unit: Unit): void {
     if (unit.embarkedOn === null) return;
     const t = this.units.find((u) => u.id === unit.embarkedOn);
     if (t) t.cargo = t.cargo.filter((id) => id !== unit.id);
@@ -2358,8 +2611,10 @@ export class Game {
   /** Beakers the civ needs for `techId` now (Civ II: grows with techs known; difficulty for the human). */
   researchCost(civ: CivState, techId?: string): number {
     const humanMult: Record<string, number> = { chieftain: 0.8, warlord: 0.9, prince: 1, king: 1.1 };
-    const mult = civ.id === this.config.playerCivId ? humanMult[this.config.difficulty ?? 'prince'] ?? 1 : 1;
-    return researchCostFor(civ, techId, mult);
+    const human = civ.id === this.config.playerCivId ? humanMult[this.config.difficulty ?? 'prince'] ?? 1 : 1;
+    // Tiny Duel starts deep in the tree: keep its late techs about as quick as before.
+    const scale = this.config.scenario === 'tiny' ? 0.5 : mapResearchScale(this.config.mapSize);
+    return researchCostFor(civ, techId, human * scale);
   }
 
   researchCostFn(civ: CivState): (techId: string) => number {
@@ -3934,7 +4189,7 @@ export class Game {
     unit.maxFuel = to.fuel ?? 0;
     unit.fuel = unit.maxFuel;
     unit.movesLeft = Math.min(unit.movesLeft, this.unitMaxMoves(unit.civId, to.id));
-    const cap = to.transport ?? 0;
+    const cap = (to.transport ?? 0) || (to.carriesAir ?? 0);
     while (unit.cargo.length > cap) {
       const cid = unit.cargo.pop()!;
       const c = this.units.find((u) => u.id === cid);
@@ -3976,7 +4231,7 @@ export class Game {
     unit.fortified = false;
     unit.fortifyTurns = 0;
     if (unit.civId === this.config.playerCivId) this.log('Paratroopers dropped behind the lines.', 'info');
-    this.refreshVision();
+    this.refreshVision(unit.civId);
     this.checkContacts(unit);
     return true;
   }
@@ -4081,7 +4336,7 @@ export class Game {
       if (civ.id === this.config.playerCivId || !civ.alive || civ.isBarbarian) continue;
       if (!civ.space || civ.space.launchedTurn != null || civ.space.lost) continue;
       const rival = flying.length ? Math.min(...flying) : null;
-      if (aiShouldLaunch(civ, rival, this.turn) && this.spaceshipStatus(civ.id).canLaunch) this.launchSpaceship(civ.id);
+      if (aiShouldLaunch(civ, rival, this.turn, this.year) && this.spaceshipStatus(civ.id).canLaunch) this.launchSpaceship(civ.id);
     }
   }
 
@@ -4319,6 +4574,24 @@ export class Game {
     return cost;
   }
 
+  /**
+   * Emergency exception to "no buying the turn a project completes": a military unit
+   * may still be bought while hostile troops stand within 2 tiles of the city.
+   */
+  emergencyDefenderBuy(city: City): boolean {
+    const ut = city.production ? UNIT_TYPES.find((u) => u.id === city.production) : undefined;
+    if (!ut || ut.role !== 'military' || ut.domain !== 'land') return false;
+    const owner = this.civs[city.civId];
+    if (!owner) return false;
+    return this.units.some((u) => {
+      if (u.civId === city.civId || u.embarkedOn !== null) return false;
+      if (Math.max(Math.abs(u.x - city.x), Math.abs(u.y - city.y)) > 2) return false;
+      const t = this.getUnitType(u.typeId);
+      if (t.attack <= 0 || t.domain === 'air') return false;
+      return u.civId === BARBARIAN_CIV_ID || owner.atWar.includes(u.civId);
+    });
+  }
+
   hurryInfo(city: City): { ok: boolean; cost: number; reason: string } {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive) {
@@ -4340,7 +4613,7 @@ export class Game {
     if (remaining <= 0) {
       return { ok: false, cost: 0, reason: 'Production already complete.' };
     }
-    if (city.completedTurn === this.turn) {
+    if (city.completedTurn === this.turn && !this.emergencyDefenderBuy(city)) {
       return { ok: false, cost: 0, reason: 'Just finished a project — buying resumes next turn.' };
     }
     if (civ.anarchyTurns > 0) {
@@ -4540,7 +4813,7 @@ export class Game {
       map: {
         width: this.map.width,
         height: this.map.height,
-        tiles: this.map.tiles,
+        tiles: packTiles(this.map.tiles),
       },
       logEntries: this.logEntries.slice(-40),
       victory: this.victory,
@@ -4643,6 +4916,19 @@ export class Game {
       );
       u.homeCityId = own[0]!.id;
     }
+    // Carriers: older saves parked aircraft beside the carrier; put them on deck as cargo.
+    for (const carrier of units) {
+      const cap = UNIT_TYPES.find((t) => t.id === carrier.typeId)?.carriesAir ?? 0;
+      if (!cap) continue;
+      for (const u of units) {
+        if (carrier.cargo.length >= cap) break;
+        if (u.embarkedOn !== null || u.civId !== carrier.civId || u.x !== carrier.x || u.y !== carrier.y) continue;
+        if (UNIT_TYPES.find((t) => t.id === u.typeId)?.domain !== 'air') continue;
+        if ((data.cities as City[] | undefined)?.some((c) => c.x === u.x && c.y === u.y)) continue;
+        carrier.cargo.push(u.id);
+        u.embarkedOn = carrier.id;
+      }
+    }
     const cities = data.cities as City[];
     for (const c of cities) {
       if (!Array.isArray(c.queue)) c.queue = [];
@@ -4659,6 +4945,7 @@ export class Game {
     }
     const map = data.map as GameMap;
     if (map?.tiles) {
+      unpackTiles(map.tiles);
       for (const row of map.tiles) {
         for (const t of row) {
           if (t.pollution === undefined) t.pollution = false;

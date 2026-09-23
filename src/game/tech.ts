@@ -103,7 +103,17 @@ export function availableTechs(civ: CivState): TechDef[] {
  * era a tech sits in no longer matters — the count of known techs does.
  * `mult` carries the difficulty lever (human seat) — see Game.researchCost.
  */
-export const RESEARCH_COST = { base: 10, perTech: 5, curve: 45 };
+export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40 };
+
+/**
+ * Map-size research scale (Civ II makes advances dearer on bigger worlds): larger maps
+ * hold more and bigger cities, so without this medium/large games outran the calendar.
+ */
+export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.85, medium: 1.9, large: 2.4 };
+
+export function mapResearchScale(mapSize: string | undefined): number {
+  return MAP_RESEARCH_SCALE[mapSize ?? 'small'] ?? 1;
+}
 
 export function researchCostFor(civ: CivState, _techId?: string, mult = 1): number {
   const n = civTechs(civ).length;

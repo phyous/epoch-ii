@@ -290,7 +290,8 @@ export class App {
   /** Settler Improve submenu open */
   improveMenuOpen = false;
   /** Map target mode for paradrop / air rebase (next tap picks the tile). */
-  targetMode: null | { kind: 'paradrop' | 'rebase'; unitId: number; targets: { x: number; y: number }[] } = null;
+  /** Map targeting: paradrop zone, airbase, or landing tile for cargo (`unitId` = the ship). */
+  targetMode: null | { kind: 'paradrop' | 'rebase' | 'unload'; unitId: number; targets: { x: number; y: number }[]; cargoId?: number } = null;
   /** Touch combat preview: first tap shows odds, second tap on the same tile attacks. */
   pendingAttack: null | { unitId: number; x: number; y: number } = null;
   /** Upgrade needs a confirming second press (shows the gold cost). */
@@ -1095,7 +1096,7 @@ export class App {
     this.root.querySelector('[data-testid="btn-load"]')?.addEventListener('click', () => {
       sfxUiClick();
       // attachGame→mountPlayUI updates the HUD; loadFromSlot re-syncs the ticker to "Game loaded."
-      this.loadFromSlot();
+      this.requestLoad();
     });
 
     this.root.querySelector('[data-testid="btn-mute-sfx"]')?.addEventListener('click', () => {
@@ -1541,6 +1542,14 @@ export class App {
     const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
     // Pending two-tap attack on another tile: a tap elsewhere cancels it.
     if (this.pendingAttack && (this.pendingAttack.x !== t.x || this.pendingAttack.y !== t.y)) this.clearAttackPreview();
+    // The selected ship's sprite covers the land tile behind it: a tap there that hits
+    // the ship itself still means "land the cargo here".
+    const sel = g.selectedUnit();
+    if (sel && sel.x === t.x && sel.y === t.y && sel.cargo?.length) {
+      const raw = this.tileFromClient(e.clientX, e.clientY);
+      if (raw && (raw.x !== t.x || raw.y !== t.y) && this.handleUnloadTap(raw.x, raw.y)) return;
+    }
+    if (this.handleUnloadTap(t.x, t.y)) return;
     if (this.handleForeignTap(t.x, t.y, touch)) return;
     if (this.handleGotoTap(e, t)) return;
     this.clearGotoPreview();
@@ -1582,6 +1591,52 @@ export class App {
     if (g.screen === 'city') this.showCity();
     this.updateHUD();
     this.maybeAutoAdvance();
+  }
+
+  /**
+   * Choose-tile unload (mouse and touch): with a loaded transport selected, a tap on
+   * an adjacent free land tile lands all its cargo there; with a unit aboard a ship
+   * selected, that one unit lands there. Returns true when consumed.
+   */
+  handleUnloadTap(x: number, y: number): boolean {
+    const g = this.game;
+    if (!g || this.gotoMode) return false;
+    const u = g.selectedUnit();
+    const pid = g.config.playerCivId;
+    if (!u || u.civId !== pid) return false;
+    if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) !== 1) return false;
+    const ut = g.getUnitType(u.typeId);
+    if (u.embarkedOn !== null && ut.domain === 'land') {
+      const ship = g.units.find((o) => o.id === u.embarkedOn);
+      if (!ship || g.unloadBlock(ship, x, y)) return false; // enemies: attack flow (Landing Corps)
+      if (u.movesLeft <= 0) {
+        this.showToast(`${ut.name} has no moves left this turn.`);
+        return true;
+      }
+      if (g.disembarkUnit(u, x, y)) {
+        g.log(`${ut.name} landed.`, 'info', { x, y });
+        sfxUiConfirm();
+        this.updateHUD();
+        this.maybeAutoAdvance();
+      }
+      return true;
+    }
+    if (!g.landCargo(u).length || g.cityAt(x, y)) return false; // own port: the ship sails in
+    if (g.unloadBlock(u, x, y)) return false;
+    this.unloadAt(u, x, y);
+    return true;
+  }
+
+  /** Land cargo from `ship` on (x, y): one unit or all of it. */
+  unloadAt(ship: import('../game/types').Unit, x: number, y: number, cargoId?: number): void {
+    const g = this.game;
+    if (!g) return;
+    const n = cargoId != null ? (g.disembark(ship, x, y, cargoId) ? 1 : 0) : g.unloadAll(ship, x, y);
+    if (n) {
+      sfxUiConfirm();
+      this.showToast(n === 1 ? 'Unit landed.' : `${n} units landed.`);
+    } else this.showToast(g.unloadBlock(ship, x, y) || 'Nothing to unload.');
+    this.updateHUD();
   }
 
   /**
@@ -1673,7 +1728,7 @@ export class App {
     const other = targetCiv != null ? g.civs[targetCiv] : undefined;
     const atWar =
       !other || !!other.isBarbarian || targetCiv === BARBARIAN_CIV_ID || g.playerCiv.atWar.includes(other.id);
-    const defName = odds.defender ? g.getUnitType(odds.defender.typeId).name : '';
+    const defName = odds.defender ? (odds.defender.barbLeader ? 'Barbarian Leader' : g.getUnitType(odds.defender.typeId).name) : '';
     let label =
       odds.kind === 'fight'
         ? `vs ${defName}${odds.defender && odds.defender.veteran ? '*' : ''}`
@@ -1812,7 +1867,7 @@ export class App {
     const touchLike = e.pointerType === 'touch' || e.pointerType === 'pen';
     if (!touchLike && !this.gotoMode) return false;
     const u = g.selectedUnit();
-    if (!u || u.civId !== g.config.playerCivId || u.embarkedOn !== null) {
+    if (!u || u.civId !== g.config.playerCivId || (u.embarkedOn !== null && g.getUnitType(u.typeId).domain !== 'air')) {
       this.gotoMode = false;
       return false;
     }
@@ -2021,7 +2076,7 @@ export class App {
               <span class="stack-name">${ut?.name ?? u.typeId}${u.veteran ? ' <span class="vet-star">★</span>' : ''}</span>
               <span class="stack-meta">${u.hp}/${u.maxHp} HP · ${st}</span></button></li>`;
           }
-          return `<li><span class="civ-swatch" style="background:${owner?.color ?? '#888'}"></span> ${ut?.name ?? u.typeId} <span class="muted">${owner?.adjective ?? ''} · ${u.hp}/${u.maxHp} HP</span></li>`;
+          return `<li><span class="civ-swatch" style="background:${owner?.color ?? '#888'}"></span> ${u.barbLeader ? 'Barbarian Leader' : ut?.name ?? u.typeId} <span class="muted">${owner?.adjective ?? ''} · ${u.hp}/${u.maxHp} HP</span></li>`;
         })
         .join('');
       const cityLine = city
@@ -2092,6 +2147,7 @@ export class App {
     if (!g || !this.renderer || this.screen !== 'playing') return;
     const t = this.pressTile(e);
     if (!t) return;
+    if (this.handleUnloadTap(t.x, t.y)) return;
     if (this.handleForeignTap(t.x, t.y, false)) return;
     this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
   }
@@ -2724,7 +2780,7 @@ export class App {
       this.gotoMode = false;
       this.clearGotoPreview();
     }
-    if (action !== 'paradrop' && action !== 'rebase' && this.targetMode) this.cancelTargetMode(false);
+    if (action !== 'paradrop' && action !== 'rebase' && action !== 'unload' && this.targetMode) this.cancelTargetMode(false);
     if (action !== 'upgrade') this.upgradeArmedId = null;
     switch (action) {
       case 'next':
@@ -2905,11 +2961,40 @@ export class App {
         else this.beginTargetMode('rebase', u);
         if (ev) this.afterOrdersUi(ev);
         return;
-      case 'unload':
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]] as const) {
-          if (g.disembark(u, u.x + dx, u.y + dy)) break;
-        }
-        break;
+      case 'unload': {
+        // Pick the landing tile: highlight free adjacent land, the next tap lands the cargo.
+        const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : u;
+        if (!ship) return;
+        const cargoId = u.embarkedOn !== null ? u.id : undefined;
+        if (this.targetMode?.kind === 'unload' && this.targetMode.unitId === ship.id && this.targetMode.cargoId === cargoId) this.cancelTargetMode();
+        else this.beginTargetMode('unload', ship, cargoId);
+        if (ev) this.afterOrdersUi(ev);
+        return;
+      }
+      case 'cargo-pick': {
+        const id = Number(btn?.dataset.cargo);
+        const c = g.units.find((o) => o.id === id && o.embarkedOn === u.id);
+        if (!c) return;
+        g.selectedUnitId = c.id;
+        const cut = g.getUnitType(c.typeId);
+        this.showToast(
+          cut.domain === 'air'
+            ? `${cut.name} on deck — tap a target in range, or Rebase.`
+            : cut.amphibious
+              ? `${cut.name} aboard — tap land next to the ship to land, or an enemy to storm the beach.`
+              : `${cut.name} aboard — tap land next to the ship to land it there.`
+        );
+        this.updateHUD();
+        if (ev) this.afterOrdersUi(ev);
+        return;
+      }
+      case 'to-ship': {
+        const ship = g.units.find((o) => o.id === u.embarkedOn);
+        if (ship) g.selectedUnitId = ship.id;
+        this.updateHUD();
+        if (ev) this.afterOrdersUi(ev);
+        return;
+      }
       default:
         return;
     }
@@ -2935,8 +3020,9 @@ export class App {
     };
     for (const c of g.cities) if (c.civId === u.civId) add(c.x, c.y);
     for (const o of g.units) {
-      if (o.civId !== u.civId || o.id === u.id) continue;
-      if ((g.getUnitType(o.typeId).carriesAir ?? 0) > 0) add(o.x, o.y);
+      if (o.civId !== u.civId || o.id === u.id || o.id === u.embarkedOn) continue;
+      const cap = g.getUnitType(o.typeId).carriesAir ?? 0;
+      if (cap > 0 && g.airCargo(o).length < cap) add(o.x, o.y);
     }
     return out;
   }
@@ -2958,19 +3044,31 @@ export class App {
   }
 
   /** Enter paradrop / rebase targeting: highlight valid tiles; the next map tap picks one. */
-  beginTargetMode(kind: 'paradrop' | 'rebase', u: import('../game/types').Unit): void {
-    const targets = kind === 'paradrop' ? this.paradropTargets(u) : this.rebaseTargets(u);
+  beginTargetMode(kind: 'paradrop' | 'rebase' | 'unload', u: import('../game/types').Unit, cargoId?: number): void {
+    const targets = kind === 'paradrop' ? this.paradropTargets(u) : kind === 'unload' ? g0(this).unloadTargets(u) : this.rebaseTargets(u);
     if (!targets.length) {
-      this.showToast(kind === 'paradrop' ? (g0(this).paradropInfo(u, u.x, u.y).reason || 'No valid drop zone in range.') : 'No city or carrier in range.');
+      this.showToast(
+        kind === 'paradrop'
+          ? g0(this).paradropInfo(u, u.x, u.y).reason || 'No valid drop zone in range.'
+          : kind === 'unload'
+            ? 'No free land next to the ship.'
+            : 'No city or carrier in range.'
+      );
       return;
     }
     this.gotoMode = false;
     this.clearGotoPreview();
-    this.targetMode = { kind, unitId: u.id, targets };
+    this.targetMode = { kind, unitId: u.id, targets, cargoId };
     if (this.renderer) this.renderer.paradropTargets = targets;
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
-      hint.innerHTML = `<span class="goto-hint-text">${kind === 'paradrop' ? `Paradrop: tap a green tile (${targets.length} in range)` : 'Rebase: tap a highlighted city or carrier'}</span>
+      const text =
+        kind === 'paradrop'
+          ? `Paradrop: tap a green tile (${targets.length} in range)`
+          : kind === 'unload'
+            ? `Unload: tap a green tile to land ${cargoId != null ? 'this unit' : 'all cargo'}`
+            : 'Rebase: tap a highlighted city or carrier';
+      hint.innerHTML = `<span class="goto-hint-text">${text}</span>
         <button type="button" data-testid="btn-target-cancel" class="goto-cancel" aria-label="Cancel">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
       hint.querySelector('[data-testid="btn-target-cancel"]')!.addEventListener('click', (ev) => {
@@ -3003,8 +3101,20 @@ export class App {
     }
     const ok = tm.targets.some((t) => t.x === x && t.y === y);
     if (!ok) {
-      const why = tm.kind === 'paradrop' ? g.paradropInfo(u, x, y).reason : 'Pick a highlighted city or carrier.';
+      const why =
+        tm.kind === 'paradrop'
+          ? g.paradropInfo(u, x, y).reason
+          : tm.kind === 'unload'
+            ? g.unloadBlock(u, x, y) || 'Pick a highlighted tile next to the ship.'
+            : 'Pick a highlighted city or carrier.';
       this.showToast(why || 'Not a valid target.');
+      return true;
+    }
+    if (tm.kind === 'unload') {
+      this.cancelTargetMode(false);
+      this.unloadAt(u, x, y, tm.cargoId);
+      if (tm.cargoId != null) g.selectedUnitId = tm.cargoId;
+      this.updateHUD();
       return true;
     }
     if (tm.kind === 'paradrop') {
@@ -3012,8 +3122,7 @@ export class App {
     } else {
       const city = g.cityAt(x, y);
       if (city && city.civId === u.civId) g.tryAirAction(u, x, y);
-      else if (g.moveUnit(u, x, y)) {
-        u.movesLeft = 0;
+      else if (g.moveUnit(u, x, y) && u.embarkedOn !== null) {
         g.log(`${g.getUnitType(u.typeId).name} landed on the carrier.`, 'info', { x, y });
       }
     }
@@ -3112,10 +3221,17 @@ export class App {
       const ord = u.orders as string;
       const idle =
         u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry' || ord === 'explore' || ord === 'auto' || ord === 'work';
+      const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : undefined;
       const status = this.targetMode?.unitId === u.id
         ? this.targetMode.kind === 'paradrop'
           ? 'Pick drop zone'
-          : 'Pick airbase'
+          : this.targetMode.kind === 'unload'
+            ? 'Pick landing tile'
+            : 'Pick airbase'
+        : ship && this.targetMode?.kind === 'unload' && this.targetMode.cargoId === u.id
+          ? 'Pick landing tile'
+        : ship
+          ? `Aboard ${g.getUnitType(ship.typeId).name}`
         : ord === 'explore'
           ? 'Exploring'
           : ord === 'auto'
@@ -3338,8 +3454,38 @@ export class App {
             : 'Pick a destination city; the caravan travels there and opens the route',
         });
       }
-      if (ut.transport && (Array.isArray(u.cargo) ? u.cargo : []).length) {
-        P[P.length] = btn('unload', 'Unload', glyph('unload'), { testid: 'btn-disembark', title: 'Unload cargo onto adjacent land' });
+      // Ships: cargo (land units / air wing) — tap one to command it; Unload picks a landing tile.
+      if (Array.isArray(u.cargo) && u.cargo.length) {
+        const land = g.landCargo(u);
+        if (land.length) {
+          const active = this.targetMode?.kind === 'unload' && this.targetMode.unitId === u.id && this.targetMode.cargoId == null;
+          P[P.length] = btn('unload', active ? 'Cancel' : 'Unload', glyph('unload'), {
+            testid: 'btn-disembark',
+            sub: `${land.length} aboard`,
+            title: 'Unload all cargo — then tap the landing tile (or just tap land next to the ship)',
+            cls: active ? 'active' : '',
+          });
+        }
+        const aboard = [...land, ...g.airCargo(u)].slice(0, 8);
+        for (const c of aboard) {
+          const cut = g.getUnitType(c.typeId);
+          P[P.length] = `<button type="button" class="act-btn act-cargo" data-action="cargo-pick" data-cargo="${c.id}" data-testid="btn-cargo-unit" title="${escAttr(`${cut.name} — ${cut.domain === 'air' ? 'launch' : 'command'} (${fmtMoves(c.movesLeft)} MV)`)}">
+            <span class="act-ico"><span class="act-cargo-sprite" style="${this.unitSpriteStyle(c.typeId, 26)}"></span></span><span class="act-text"><span class="act-label">${escAttr(cut.name)}</span><span class="act-sub">${cut.domain === 'air' ? `Launch · fuel ${c.fuel}` : c.movesLeft > 0 ? 'Land' : 'Done'}</span></span></button>`;
+        }
+      }
+      // A unit aboard a ship: land it on a chosen tile, or return to the ship.
+      if (ship) {
+        if (ut.domain === 'land') {
+          const active = this.targetMode?.kind === 'unload' && this.targetMode.cargoId === u.id;
+          P[P.length] = btn('unload', active ? 'Cancel' : 'Land', glyph('unload'), {
+            testid: 'btn-land-unit',
+            title: 'Land this unit — then tap the landing tile',
+            disabled: u.movesLeft <= 0,
+            reason: 'No moves left this turn.',
+            cls: active ? 'active' : '',
+          });
+        }
+        P[P.length] = btn('to-ship', 'Ship', glyph('next'), { testid: 'btn-to-ship', title: `Select the ${g.getUnitType(ship.typeId).name}` });
       }
       // Explore (auto-explore) for land units that are not settlers
       if (ut.domain !== 'air' && !ut.settler && typeof (g as unknown as { setExplore?: unknown }).setExplore === 'function') {
@@ -3722,7 +3868,11 @@ export class App {
           <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${u.orders === 'sleep' ? ' · Skipped' : ''}${u.orders === 'sentry' ? ' · Sentry' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${(Array.isArray(u.cargo) ? u.cargo : (u.cargo = [])).length}/${ut.transport}</p>` : ''}
-          ${ut.carriesAir ? `<p>Air wing ${g.units.filter((o) => o.civId === u.civId && o.x === u.x && o.y === u.y && g.getUnitType(o.typeId).domain === 'air').length}/${ut.carriesAir}</p>` : ''}
+          ${ut.carriesAir ? `<p data-testid="air-wing">Air wing ${g.airCargo(u).length}/${ut.carriesAir}</p>` : ''}
+          ${(() => {
+            const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : undefined;
+            return ship ? `<p class="muted" data-testid="unit-aboard">Aboard ${g.getUnitType(ship.typeId).name}</p>` : '';
+          })()}
           ${(() => {
             const home = g.cities.find((c) => c.id === u.homeCityId);
             return `<p class="muted">Home: ${home ? home.name : 'none (free)'}</p>`;
@@ -6815,6 +6965,57 @@ export class App {
     }
     this.updateHUD();
     this.focusPlayShell();
+  }
+
+  /**
+   * Load with a confirmation while a game is in progress (its unsaved turns would be
+   * lost). From the title screen, or after the game has ended, loads at once.
+   */
+  requestLoad(key?: string, onCancel?: () => void): void {
+    const g = this.game;
+    if (!g || g.victory) {
+      this.loadFromSlot(key);
+      return;
+    }
+    this.root.querySelector('[data-testid="load-confirm"]')?.remove();
+    const layer = document.createElement('div');
+    layer.className = 'confirm-layer';
+    layer.dataset.testid = 'load-confirm';
+    const year = g.year < 0 ? `${-g.year} BC` : `${g.year} AD`;
+    layer.innerHTML = `
+      <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="load-confirm-title">
+        <div class="civ2-titlebar"><span class="title-text" id="load-confirm-title">Load saved game?</span></div>
+        <div class="modal-body">
+          <p>The game in progress (turn ${g.turn}, ${year}) will be replaced. Anything since your last save is lost.</p>
+          <div class="btn-row">
+            <button type="button" data-testid="load-confirm-no">Keep playing</button>
+            <button type="button" class="primary" data-testid="load-confirm-yes">Load</button>
+          </div>
+        </div>
+      </div>`;
+    this.root.appendChild(layer);
+    const close = () => layer.remove();
+    layer.querySelector('[data-testid="load-confirm-yes"]')!.addEventListener('click', () => {
+      close();
+      this.saveArmed = null;
+      this.loadFromSlot(key);
+    });
+    const cancel = () => {
+      sfxUiCancel();
+      close();
+      onCancel?.();
+    };
+    layer.querySelector('[data-testid="load-confirm-no"]')!.addEventListener('click', cancel);
+    layer.addEventListener('click', (ev) => {
+      if (ev.target === layer) cancel();
+    });
+    layer.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        cancel();
+      }
+    });
+    (layer.querySelector('[data-testid="load-confirm-no"]') as HTMLButtonElement).focus();
   }
 
   /** Load a save slot (title Continue / Save-Load screen / HUD Load). */

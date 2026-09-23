@@ -327,7 +327,7 @@ export class MapRenderer {
       stack.forEach((unit, i) => {
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
-        const idx = unitFrameIndex(unit.typeId, assets.unitMeta);
+        const idx = unitFrameIndex(unit.barbLeader ? 'barbarian_leader' : unit.typeId, assets.unitMeta);
         const col = idx % assets.unitMeta.cols;
         const row = (idx / assets.unitMeta.cols) | 0;
         const fw = assets.unitMeta.frameW;
@@ -418,6 +418,27 @@ export class MapRenderer {
               ctx.closePath();
               ctx.fill();
             }
+          }
+          // Ships: cargo count (land units aboard / aircraft on deck) left of the bar.
+          const aboard = Array.isArray(unit.cargo) ? unit.cargo.length : 0;
+          if (aboard > 0 && (unit.civId === pid || game.map.tiles[unit.y]?.[unit.x]?.visible[pid])) {
+            const fs = Math.round(Math.max(9, Math.min(12, 9 * zoom)));
+            ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+            const label = `+${aboard}`;
+            const cw = Math.ceil(ctx.measureText(label).width) + 6;
+            const chh = fs + 3;
+            const cx0 = bx + barW + 3;
+            const cy0 = by + barH / 2 - chh / 2;
+            ctx.fillStyle = 'rgba(20, 16, 12, 0.92)';
+            ctx.fillRect(cx0, cy0, cw, chh);
+            ctx.strokeStyle = '#8EC8E8';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx0 + 0.5, cy0 + 0.5, cw - 1, chh - 1);
+            ctx.fillStyle = '#DDF2FF';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, cx0 + 3, cy0 + chh / 2 + 0.5);
+            ctx.textBaseline = 'alphabetic';
           }
         }
       });

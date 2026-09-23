@@ -96,9 +96,11 @@ export function nextSpacePart(civ: CivState): 'structure' | 'component' | 'modul
 }
 
 /** AI launch policy: good odds and a reasonable drive, or a rival is already flying. */
-export function aiShouldLaunch(civ: CivState, rivalArrival: number | null, turn: number): boolean {
+export function aiShouldLaunch(civ: CivState, rivalArrival: number | null, turn: number, year?: number): boolean {
   const r = spaceshipReport(civ.space);
   if (!r.canLaunch) return false;
+  // The 2020 retirement is near: fly now with decent odds rather than never arrive.
+  if (year != null && year + r.flightTurns >= 2008 && r.success >= 0.5) return true;
   if (rivalArrival != null && turn + r.flightTurns < rivalArrival && r.success >= 0.5) return true;
   if (r.success >= 0.99 && r.component >= 4) return true;
   return nextSpacePart(civ) === null && r.success >= 0.6;

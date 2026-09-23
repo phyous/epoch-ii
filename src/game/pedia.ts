@@ -36,7 +36,7 @@ function unitEntry(u: UnitType): PediaEntry {
   const req = u.requires ? `Requires ${u.requires.replace(/_/g, ' ')}` : 'No tech requirement';
   const extras: string[] = [];
   if (u.settler) extras.push('Can found cities and improve tiles');
-  if (u.transport) extras.push(`Transport capacity: ${u.transport}`);
+  if (u.transport) extras.push(`Transport capacity: ${u.transport} (tap land next to the ship to unload there)`);
   if (u.fuel) extras.push(`Fuel / range: ${u.fuel}`);
   if (u.coastalOnly) extras.push('Coastal waters only');
   if (u.spy) extras.push('Espionage actions');
@@ -50,7 +50,7 @@ function unitEntry(u: UnitType): PediaEntry {
   if (u.ignoreWalls) extras.push('Ignores City Walls');
   if (u.bombard) extras.push('Bombards: damages defenders or halves city production');
   if (u.missile) extras.push('One-shot: destroyed after it strikes');
-  if (u.carriesAir) extras.push(`Carrier deck: aircraft on its tile refuel (up to ${u.carriesAir})`);
+  if (u.carriesAir) extras.push(`Carrier deck: carries up to ${u.carriesAir} aircraft, which sail with it, refuel aboard and launch from it`);
   if (u.paradropRange) extras.push(`Paradrop from a city up to ${u.paradropRange} tiles (full moves)`);
   if (u.engineer) extras.push('Double work speed (one move per job); may Transform terrain');
   if (u.antiAir) extras.push(`Defense ×${u.antiAir} against aircraft`);
@@ -339,14 +339,19 @@ export function filterPediaEntries(
   query: string
 ): PediaEntry[] {
   const q = query.trim().toLowerCase();
-  return allPediaEntries().filter((e) => {
-    if (category !== 'all' && e.category !== category) return false;
-    if (!q) return true;
-    return (
-      e.name.toLowerCase().includes(q) ||
-      e.blurb.toLowerCase().includes(q) ||
-      e.lines.some((l) => l.toLowerCase().includes(q)) ||
-      e.id.toLowerCase().includes(q)
-    );
+  const inCat = allPediaEntries().filter((e) => category === 'all' || e.category === category);
+  if (!q) return inCat;
+  // Every word must appear somewhere in the entry: title, subtitle or body text
+  // ("carrier aircraft" finds the Carrier by its description). Title hits first.
+  const words = q.split(/\s+/).filter(Boolean);
+  const plain = (t: string) => t.replace(/<[^>]*>/g, ' ').toLowerCase();
+  const scored: { e: PediaEntry; rank: number; i: number }[] = [];
+  inCat.forEach((e, i) => {
+    const name = e.name.toLowerCase();
+    const hay = `${name} ${e.id.toLowerCase().replace(/_/g, ' ')} ${e.category} ${plain(e.blurb)} ${e.lines.map(plain).join(' ')}`;
+    if (!words.every((w) => hay.includes(w))) return;
+    const rank = name.startsWith(q) ? 0 : words.every((w) => name.includes(w)) ? 1 : 2;
+    scored.push({ e, rank, i });
   });
+  return scored.sort((a, b) => a.rank - b.rank || a.i - b.i).map((x) => x.e);
 }

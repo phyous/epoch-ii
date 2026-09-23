@@ -774,6 +774,29 @@ const UNIT_MAKERS = {
     rect(px, 16, 12, 17, 12, P.outline);
     rect(px, 5, 28, 11, 29, P.rockMid);
   },
+  // Appended (gaps pass): barbarian chieftain — horned helm, fur mantle, war axe
+  // and a tattered clan banner. Drawn for units flagged `barbLeader`.
+  barbarian_leader(px) {
+    figure(px, P.clothRed);
+    rect(px, 10, 8, 21, 11, P.hillMid); // fur mantle
+    for (let x = 10; x <= 21; x += 2) px.push([x, 12, P.hillDark]);
+    rect(px, 11, 2, 20, 4, P.metalDark); // helm
+    rect(px, 12, 1, 19, 2, P.metal);
+    line(px, 10, 3, 7, 0, P.snow); // horns
+    line(px, 21, 3, 24, 0, P.snow);
+    px.push([7, 1, P.parchment], [24, 1, P.parchment]);
+    rect(px, 13, 7, 18, 8, P.hillDark); // beard
+    rect(px, 14, 9, 17, 9, P.gold); // torc
+    // war axe (right hand)
+    line(px, 24, 6, 24, 26, P.wood);
+    rect(px, 25, 6, 28, 11, P.metal);
+    rect(px, 25, 7, 26, 10, P.metalDark);
+    // clan banner (left), notched
+    line(px, 4, 2, 4, 27, P.wood);
+    rect(px, 5, 3, 10, 9, P.clothRed);
+    px.push([7, 9, P.clothRed], [5, 10, P.clothRed], [9, 10, P.clothRed]);
+    disc(px, 7.5, 5.5, 1.5, P.gold);
+  },
 };
 
 /** New types appended to units.png (order is the sheet order after the originals). */
