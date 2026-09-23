@@ -42,7 +42,8 @@ import {
   type LogFilter,
   type CitySortKey,
 } from './screens';
-import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
+import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, type DiploEventKind } from '../game/diplomacy';
+import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent } from './diplomacyUi';
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
@@ -2319,6 +2320,8 @@ export class App {
       return;
     }
     this.updateHUD();
+    // AI leaders who asked for an audience this turn speak first.
+    if (this.showDiploEvents(() => this.afterTurn())) return;
     const discovered = g.playerJustDiscovered;
     g.playerJustDiscovered = null;
     if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
@@ -5291,6 +5294,7 @@ export class App {
       try {
         sfxUiConfirm();
         g.playerDiplo(tid, 'war');
+        if (!g.playerCiv.atWar.includes(tid) && g.statusMessage) this.showToast(g.statusMessage);
       } catch (err) {
         console.error('DIPLO-WAR-CRASH guard', err);
       }
@@ -5336,9 +5340,11 @@ export class App {
           </div>`;
         }
         const rel = relationLabel(civ, c.id);
-        const att = ensureAttitude(civ, c.id);
+        // What they think of us (memory + situation).
+        const att = effectiveAttitude(g, c.id, civ.id);
         const hasEmbassy = civ.embassies.includes(c.id);
         const atWar = civ.atWar.includes(c.id);
+        const traits = traitLabels(c.id).join(' · ');
         return `<div class="diplo-row" data-testid="diplo-${c.id}">
           <div class="diplo-bust" data-testid="diplo-bust-${c.id}" data-civ="${c.id}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
             <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${c.leader}">
@@ -5353,7 +5359,9 @@ export class App {
               · ${attitudeLabel(att)}
               ${hasEmbassy ? ' · Embassy' : ''}
             </div>
+            <div class="diplo-row-traits muted">${traits}</div>
             <div class="btn-row">
+              <button class="diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">Meet</button>
               ${atWar ? '' : `<button data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
               <button data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled title="Already at peace"'}>Peace</button>
               <button data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled title="Not at war"'}>Cease-fire</button>
@@ -5392,7 +5400,7 @@ export class App {
       .join('') || '<p class="muted diplo-unmet">Not contacted.</p>';
     overlay.innerHTML = `
       <div class="modal diplo-modal" data-testid="diplo-modal">
-        ${this.modalTitlebar('Diplomacy')}
+        ${this.modalTitlebar('Diplomacy', `Our reputation: ${reputationLabel(reputationOf(g, civ.id))}`)}
         <div class="modal-body">
         ${rows}
         </div>
@@ -5424,27 +5432,29 @@ export class App {
         this.confirmDiploWar(tid, name);
       });
     });
-    overlay.querySelectorAll('[data-peace]').forEach((btn) => {
+    // Treaty buttons are proposals: the leader may refuse (and says why).
+    const proposeFromRow = (tid: number, kind: 'peace' | 'ceasefire' | 'alliance') => {
+      const r = g.playerPropose(tid, { kind });
+      if (r.accepted) sfxUiConfirm();
+      else sfxUiCancel();
+      this.showDiplo();
+      this.updateHUD();
+      this.showToast(`${CIVS[tid]?.leader ?? 'They'}: “${r.reason}”`);
+    };
+    overlay.querySelectorAll('[data-meet]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        sfxUiConfirm();
-        g.playerDiplo(Number((btn as HTMLElement).dataset.peace), 'peace');
-        this.showDiplo();
-        this.updateHUD();
+        sfxUiOpenModal();
+        this.showDiploMeeting(Number((btn as HTMLElement).dataset.meet));
       });
+    });
+    overlay.querySelectorAll('[data-peace]').forEach((btn) => {
+      btn.addEventListener('click', () => proposeFromRow(Number((btn as HTMLElement).dataset.peace), 'peace'));
     });
     overlay.querySelectorAll('[data-cease]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        g.playerDiplo(Number((btn as HTMLElement).dataset.cease), 'ceasefire');
-        this.showDiplo();
-        this.updateHUD();
-      });
+      btn.addEventListener('click', () => proposeFromRow(Number((btn as HTMLElement).dataset.cease), 'ceasefire'));
     });
     overlay.querySelectorAll('[data-ally]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        g.playerDiplo(Number((btn as HTMLElement).dataset.ally), 'alliance');
-        this.showDiplo();
-        this.updateHUD();
-      });
+      btn.addEventListener('click', () => proposeFromRow(Number((btn as HTMLElement).dataset.ally), 'alliance'));
     });
     overlay.querySelectorAll('[data-gift]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -5477,6 +5487,27 @@ export class App {
 
   /** Government picked in the comparison, awaiting "Start revolution". */
   govPick: GovernmentId | null = null;
+
+  /** Face-to-face negotiation with one AI leader. */
+  showDiploMeeting(civId: number): void {
+    showDiploMeeting(this, civId);
+  }
+
+  /**
+   * Show queued AI contacts (tribute demands, offers…). Returns true if a modal
+   * opened; `onDone` runs after the last one is answered.
+   */
+  showDiploEvents(onDone?: () => void): boolean {
+    return showNextDiploEvent(this, onDone);
+  }
+
+  /** Debug / e2e: force an AI contact event and show it. */
+  debugDiploEvent(kind: DiploEventKind = 'demand-tribute', fromId?: number): boolean {
+    const g = this.game;
+    if (!g) return false;
+    debugQueueDiploEvent(g, kind, fromId);
+    return this.showDiploEvents();
+  }
 
   showGov(): void {
     const g = this.game!;

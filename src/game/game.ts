@@ -113,6 +113,18 @@ import {
   meet,
   tickCeasefires,
   adjustAttitude,
+  ensureDiplo,
+  createDiploState,
+  hydrateDiploState,
+  hydrateDiploEvents,
+  diplomacyTick,
+  playerSneakAttack,
+  recordWarDeclaration,
+  playerDeclareWarCheck,
+  proposeDeal,
+  type DiploState,
+  type DiploEvent,
+  type Proposal,
 } from './diplomacy';
 import { checkVictory, isPlayerDefeat, computeCivScore } from './victory';
 import { runAI } from './ai';
@@ -220,6 +232,10 @@ export class Game {
   }[] = [];
   /** Pending trade route: caravan waiting for destination */
   pendingTradeUnitId: number | null = null;
+  /** Reputation, treaties, contact timers (diplomacy.ts). Persisted. */
+  diplo: DiploState = createDiploState();
+  /** AI leaders waiting to talk to the human; the UI drains this after a turn. Persisted. */
+  pendingDiplomacy: DiploEvent[] = [];
   saveVersion = 2;
 
   constructor(config: GameConfig) {
@@ -242,6 +258,7 @@ export class Game {
       this.placeStartsFor(active);
     }
     this.installRules();
+    ensureDiplo(this);
     this.refreshVision();
     this.centerOnPlayer();
     this.log(`Year ${this.year}. ${CIVS[config.playerCivId]!.leader} rises.`, 'info');
@@ -1262,9 +1279,7 @@ export class Game {
       const defCiv = this.civs[defender.civId]!;
       if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
         if (unit.civId === this.config.playerCivId) {
-          declareWar(this.civs[unit.civId]!, defCiv);
-          this.log(`War declared on ${CIVS[defCiv.id]!.name}!`, 'diplomacy');
-          this.notifyDiplomacyAudio('war');
+          if (!this.playerAutoDeclareWar(defCiv.id)) return false;
         } else return false;
       }
       const result =
@@ -1379,9 +1394,7 @@ export class Game {
     const defCiv = this.civs[defenders[0]!.civId]!;
     if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
       if (unit.civId === this.config.playerCivId) {
-        declareWar(this.civs[unit.civId]!, defCiv);
-        this.log(`War declared on ${CIVS[defCiv.id]!.name}!`, 'diplomacy');
-        this.notifyDiplomacyAudio('war');
+        if (!this.playerAutoDeclareWar(defCiv.id)) return false;
       } else {
         return false;
       }
@@ -1558,12 +1571,42 @@ export class Game {
     const owner = this.civs[city.civId]!;
     if (areAtWar(attacker, owner)) return true;
     if (by.civId === this.config.playerCivId) {
-      declareWar(attacker, owner);
-      this.log(`War declared on ${CIVS[owner.id]!.name}!`, 'diplomacy');
-      this.notifyDiplomacyAudio('war');
-      return true;
+      return this.playerAutoDeclareWar(owner.id);
     }
     return false;
+  }
+
+  /**
+   * The player attacks a civ it is not at war with: an undeclared (sneak) attack.
+   * Costs reputation; a Senate/Assembly forbids it outright.
+   */
+  playerAutoDeclareWar(targetId: number): boolean {
+    const a = this.playerCiv;
+    const b = this.civs[targetId]!;
+    const chk = playerSneakAttack(this, targetId);
+    if (!chk.ok) {
+      this.statusMessage = chk.message;
+      this.log(chk.message, 'diplomacy');
+      return false;
+    }
+    declareWar(a, b);
+    this.log(`War declared on ${CIVS[b.id]!.name}!`, 'diplomacy');
+    this.notifyDiplomacyAudio('war');
+    return true;
+  }
+
+  /** Put a proposal to an AI leader (Diplomacy meeting). */
+  playerPropose(targetId: number, proposal: Proposal): { accepted: boolean; reason: string; message: string } {
+    const b = this.civs[targetId];
+    const a = this.playerCiv;
+    if (!b || !b.alive || b.isBarbarian || !a.met.includes(targetId)) {
+      return { accepted: false, reason: 'They will not receive our envoy.', message: '' };
+    }
+    const wasWar = areAtWar(a, b);
+    const r = proposeDeal(this, a.id, targetId, proposal);
+    if (r.accepted && r.message) this.log(r.message, 'diplomacy');
+    if (wasWar && !areAtWar(a, b)) this.notifyDiplomacyAudio('peace');
+    return r;
   }
 
   /** Civ II: units supported by a city that changes hands are disbanded. */
@@ -1578,6 +1621,7 @@ export class Game {
   captureCity(city: City, by: Unit): void {
     const oldCiv = city.civId;
     const newCiv = by.civId;
+    if (this.civs[oldCiv] && oldCiv !== BARBARIAN_CIV_ID) adjustAttitude(this.civs[oldCiv]!, newCiv, -15);
     this.disbandHomedUnits(city, oldCiv);
     this.applyCaptureBuildingRules(city);
     city.civId = newCiv;
@@ -2549,6 +2593,8 @@ export class Game {
 
     const barbMsg = spawnBarbarians(this);
     if (barbMsg) this.log(barbMsg, 'combat'); // "(x,y)" in the text pins the spot
+
+    diplomacyTick(this);
 
     // AI
     for (const civ of this.civs) {
@@ -3666,6 +3712,13 @@ export class Game {
     const b = this.civs[targetId];
     if (!b || !a.met.includes(targetId) || b.isBarbarian) return;
     if (action === 'war') {
+      const chk = playerDeclareWarCheck(this, targetId);
+      if (!chk.ok) {
+        this.statusMessage = chk.message;
+        this.log(chk.message, 'diplomacy');
+        return;
+      }
+      recordWarDeclaration(this, a.id, b.id, false);
       this.log(declareWar(a, b), 'diplomacy');
       this.notifyDiplomacyAudio('war');
     } else if (action === 'peace') {
@@ -3683,25 +3736,10 @@ export class Game {
   }
 
   offerTechTrade(targetId: number, give: string, take: string): void {
-    const a = this.playerCiv;
     const b = this.civs[targetId];
-    if (!b || !a.met.includes(targetId)) return;
-    // Simple accept if attitude ok or they benefit
-    const att = b.attitudes[a.id] ?? 0;
-    if (att < -40 && !a.embassies.includes(b.id)) {
-      this.log(`${CIVS[b.id]!.name} rejects the tech trade.`, 'diplomacy');
-      adjustAttitude(b, a.id, -5);
-      return;
-    }
-    if (!a.techs.includes(give) || !b.techs.includes(take)) {
-      this.log('Invalid tech trade.', 'diplomacy');
-      return;
-    }
-    if (!b.techs.includes(give)) b.techs.push(give);
-    if (!a.techs.includes(take)) a.techs.push(take);
-    adjustAttitude(a, b.id, 10);
-    adjustAttitude(b, a.id, 10);
-    this.log(`Tech trade with ${CIVS[b.id]!.name} completed.`, 'diplomacy');
+    if (!b || !this.playerCiv.met.includes(targetId)) return;
+    const r = this.playerPropose(targetId, { kind: 'tech-swap', give, take });
+    if (!r.accepted) this.log(`${CIVS[b.id]!.name} rejects the tech trade: ${r.reason}`, 'diplomacy');
   }
 
   /** Fresh-start zoom for a config (Tiny Duel uses closer camera). */
@@ -3741,6 +3779,8 @@ export class Game {
       playerProductionIdleQueue: Array.isArray(this.playerProductionIdleQueue)
         ? this.playerProductionIdleQueue
         : [],
+      diplo: this.diplo,
+      pendingDiplomacy: Array.isArray(this.pendingDiplomacy) ? this.pendingDiplomacy : [],
     };
   }
 
@@ -3924,6 +3964,10 @@ export class Game {
       g.ensurePlayerProductionIdleQueue();
     }
     g.playerJustDiscovered = null;
+    // Diplomacy state postdates early saves: fill defaults.
+    g.diplo = hydrateDiploState((data as unknown as { diplo?: unknown }).diplo);
+    g.pendingDiplomacy = hydrateDiploEvents((data as unknown as { pendingDiplomacy?: unknown }).pendingDiplomacy);
+    ensureDiplo(g);
     // UX-LOAD-ZOOM: restore persisted zoom, or clamp to fresh-start default (Tiny = 1.45)
     const savedZoom = typeof data.zoom === 'number' && Number.isFinite(data.zoom) ? data.zoom : null;
     g.zoom = Game.clampZoom(savedZoom ?? Game.defaultZoomFor(data.config));

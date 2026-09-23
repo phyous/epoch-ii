@@ -5,6 +5,11 @@
 import { Game } from '../../src/game/game';
 import { runAI } from '../../src/game/ai';
 import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../../src/game/types';
+import { aiAnswerEvent, ensureDiplo, pendingEvents, resolveDiploEvent } from '../../src/game/diplomacy';
+
+const totals: Record<string, number> = {};
+const rows: string[] = [];
+let earlyElims = 0;
 
 const from = Number(process.argv[2] ?? 1);
 const to = Number(process.argv[3] ?? from);
@@ -27,6 +32,9 @@ const eraOf = (techs: string[]) => {
 
 for (let seed = from; seed <= to; seed++) {
   const g = new Game({ mapSize: size, difficulty, playerCivId: 0, seed, opponents: 3, barbarians });
+  let civCaptures = 0;
+  let firstElim: number | null = null;
+  const eventKinds: Record<string, number> = {};
   const events: string[] = [];
   let captures = 0;
   let barbCaptures = 0;
@@ -40,12 +48,16 @@ for (let seed = from; seed <= to; seed++) {
     origCapture(city, by);
     if (city.civId !== old) {
       captures++;
+      if (by.civId !== BARBARIAN_CIV_ID && old !== BARBARIAN_CIV_ID) civCaptures++;
       if (by.civId === BARBARIAN_CIV_ID) {
         barbCaptures++;
         if (wasCapital && g.turn < 100) barbCapitalLossesBefore100++;
       }
       if (verbose) events.push(`T${g.turn} ${name(by.civId)} took ${city.name} from ${name(old)}${wasCapital ? ' (capital)' : ''}`);
-      if (wasAlive && !g.civs[old]!.alive) events.push(`T${g.turn} ${name(old)} ELIMINATED by ${name(by.civId)}`);
+      if (wasAlive && !g.civs[old]!.alive) {
+        events.push(`T${g.turn} ${name(old)} ELIMINATED by ${name(by.civId)}`);
+        if (firstElim === null) firstElim = g.turn;
+      }
     }
   };
   const origRevolt = g.revoltCity.bind(g);
@@ -79,6 +91,13 @@ for (let seed = from; seed <= to; seed++) {
       runAI(g, 0, { forceSeat: true });
     }
     g.endTurn();
+    // The human seat answers AI contacts like an AI would.
+    for (const ev of [...pendingEvents(g)]) {
+      eventKinds[ev.kind] = (eventKinds[ev.kind] ?? 0) + 1;
+      const ok = aiAnswerEvent(g, ev);
+      const msg = resolveDiploEvent(g, ev, ok);
+      if (process.env.DIPLO) console.log(`  T${g.turn} ${name(ev.from)} ${ev.kind}${ev.gold ? ' ' + ev.gold : ''} -> ${ok ? 'accept' : 'decline'} ${msg}`);
+    }
     const snap = () =>
       g.civs
         .filter((c) => c.inGame)
@@ -123,4 +142,46 @@ for (let seed = from; seed <= to; seed++) {
   console.log(`  start edge-dist ${edge}, huts ${hutsAtStart} (popped ${huts}), T150 ${improv}, buildings sold ${sold}`);
   console.log(`  techs@T200: ${techs200}`);
   for (const e of events) if (verbose || /ELIMINATED|revolted/.test(e)) console.log('  ' + e);
+  const st = ensureDiplo(g).stats;
+  const ev = Object.entries(eventKinds).map(([k, v]) => `${k}:${v}`).join(' ');
+  console.log(
+    `  diplo: wars ${st.wars} ceasefires ${st.ceasefires} peace ${st.peace} alliances ${st.alliances} techTrades ${st.techTrades} tribute paid/refused ${st.tributePaid}/${st.tributeRefused} broken ${st.treatiesBroken} senate ${st.senateForced}`
+  );
+  console.log(
+    `  naval: ships ${st.shipsBuilt} invasions launched ${st.invasionsLaunched} landed ${st.invasionsLanded} captures ${st.invasionCaptures} bombard ${st.bombardments} | contacts ${st.contacts} [${ev}]`
+  );
+  if (firstElim !== null && firstElim < 120) earlyElims++;
+  const rec: Record<string, number> = {
+    games: 1,
+    captures,
+    civCaptures,
+    wars: st.wars,
+    ceasefires: st.ceasefires,
+    peace: st.peace,
+    alliances: st.alliances,
+    techTrades: st.techTrades,
+    tribute: st.tributePaid + st.tributeRefused,
+    invLaunched: st.invasionsLaunched,
+    invLanded: st.invasionsLanded,
+    invCaptures: st.invasionCaptures,
+    bombard: st.bombardments,
+    contacts: st.contacts,
+    ms,
+  };
+  for (const [k, v] of Object.entries(rec)) totals[k] = (totals[k] ?? 0) + v;
+  rows.push(
+    `| ${seed} | ${size} | ${g.turn} | ${g.victory ? g.victory.type + ':' + name(g.victory.winnerCivId) : '-'} | ${captures} (${civCaptures}) | ${st.wars} | ${st.ceasefires}/${st.peace} | ${st.alliances} | ${st.tributePaid + st.tributeRefused} | ${st.techTrades} | ${st.invasionsLaunched}/${st.invasionsLanded}/${st.invasionCaptures} | ${st.bombardments} | ${firstElim ?? '-'} |`
+  );
+}
+if (rows.length > 1 || process.env.TABLE) {
+  console.log('\n| seed | size | end | victory | captures (civ) | wars | cease/peace | alliances | tribute | tech trades | invasions launch/land/capture | bombard | 1st elim |');
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const r of rows) console.log(r);
+  const n = totals.games ?? 1;
+  console.log(
+    `\navg/game: ${Object.entries(totals)
+      .filter(([k]) => k !== 'games')
+      .map(([k, v]) => `${k} ${(v / n).toFixed(1)}`)
+      .join(', ')} | eliminations before T120: ${earlyElims}`
+  );
 }
