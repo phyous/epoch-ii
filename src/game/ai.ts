@@ -382,6 +382,9 @@ const RESEARCH_GOALS = [
   'automobile',
   'computers',
   'space_flight',
+  // Space race parts: drives and habitat modules.
+  'plastics',
+  'superconductor',
 ];
 
 const MILITARY_GOALS = ['bronze_working', 'warrior_code', 'iron_working', 'feudalism', 'gunpowder', 'conscription'];
@@ -1811,6 +1814,16 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     const curB = cur ? BUILDINGS.find((b) => b.id === cur) : undefined;
     if (curB && !curB.coinage && city.shields > 0 && game.cityCanProduce(city, curB.id) && !city.buildings.includes(curB.id)) {
       if (!curB.wonder || !info.wonderInProgress.has(curB.id)) return curB.id;
+    }
+  }
+
+  // 1b. Space race: once the Spire stands (or we can raise it), productive cities
+  //     build ship parts ahead of routine improvements.
+  if (game.turn > 200) {
+    const special = (game as unknown as { aiSpecialProduction?: (c: City) => string | null }).aiSpecialProduction?.call(game, city);
+    if (special && (special === 'apollo' || special.startsWith('ss_')) && !info.wonderInProgress.has(special) && game.cityCanProduce(city, special)) {
+      const y0 = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
+      if (y0.shields >= 6 || hasPalace) return special;
     }
   }
 

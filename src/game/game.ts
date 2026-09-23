@@ -68,7 +68,7 @@ import {
   type CombatResult,
   type CombatFeedbackData,
 } from './combat';
-import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo } from './tech';
+import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale } from './tech';
 import {
   techOpenOcean,
   techExtraMoves,
@@ -2358,8 +2358,10 @@ export class Game {
   /** Beakers the civ needs for `techId` now (Civ II: grows with techs known; difficulty for the human). */
   researchCost(civ: CivState, techId?: string): number {
     const humanMult: Record<string, number> = { chieftain: 0.8, warlord: 0.9, prince: 1, king: 1.1 };
-    const mult = civ.id === this.config.playerCivId ? humanMult[this.config.difficulty ?? 'prince'] ?? 1 : 1;
-    return researchCostFor(civ, techId, mult);
+    const human = civ.id === this.config.playerCivId ? humanMult[this.config.difficulty ?? 'prince'] ?? 1 : 1;
+    // Tiny Duel starts deep in the tree: keep its late techs about as quick as before.
+    const scale = this.config.scenario === 'tiny' ? 0.5 : mapResearchScale(this.config.mapSize);
+    return researchCostFor(civ, techId, human * scale);
   }
 
   researchCostFn(civ: CivState): (techId: string) => number {
@@ -4081,7 +4083,7 @@ export class Game {
       if (civ.id === this.config.playerCivId || !civ.alive || civ.isBarbarian) continue;
       if (!civ.space || civ.space.launchedTurn != null || civ.space.lost) continue;
       const rival = flying.length ? Math.min(...flying) : null;
-      if (aiShouldLaunch(civ, rival, this.turn) && this.spaceshipStatus(civ.id).canLaunch) this.launchSpaceship(civ.id);
+      if (aiShouldLaunch(civ, rival, this.turn, this.year) && this.spaceshipStatus(civ.id).canLaunch) this.launchSpaceship(civ.id);
     }
   }
 

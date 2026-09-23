@@ -729,6 +729,34 @@ export function previewYieldIfToggle(
   };
 }
 
+/**
+ * Science bonus percent for a city (Civ II, additive): Library +50, University +50,
+ * Research Lab +50 (with a University), Copernicus +50 and Newton +100 in their city,
+ * SETI +50 empire-wide, Computers +25.
+ */
+export const SCIENCE_BONUS = {
+  library: 50,
+  university: 50,
+  research_lab: 50,
+  copernicus: 50,
+  newton: 100,
+  seti: 50,
+  computers: 25,
+};
+
+export function scienceBonusPct(city: City, civ: CivState, cities: City[]): number {
+  const b = coerceCityArray(city, 'buildings');
+  let pct = 0;
+  if (b.includes('library')) pct += SCIENCE_BONUS.library;
+  if (b.includes('university')) pct += SCIENCE_BONUS.university;
+  if (b.includes('research_lab') && b.includes('university')) pct += SCIENCE_BONUS.research_lab;
+  if (cityHasActiveWonder(city, civ, 'copernicus')) pct += SCIENCE_BONUS.copernicus;
+  if (cityHasActiveWonder(city, civ, 'newton')) pct += SCIENCE_BONUS.newton;
+  if (civHasWonder(civ, cities, 'seti')) pct += SCIENCE_BONUS.seti;
+  if (techScienceMult(civ) > 1) pct += SCIENCE_BONUS.computers;
+  return pct;
+}
+
 export function calcCityYield(
   city: City,
   map: GameMap,
@@ -803,12 +831,10 @@ export function calcCityYield(
   if (cityBuildings.includes('marketplace')) gold = Math.floor(gold * 1.5);
   if (cityBuildings.includes('bank')) gold = Math.floor(gold * 1.5);
   if (has('stock_exchange') && has('bank')) gold = Math.floor(gold * 1.5);
-  if (cityBuildings.includes('library')) science = Math.floor(science * 1.5);
-  if (cityBuildings.includes('university')) science = Math.floor(science * 1.5);
-  if (has('research_lab') && has('university')) science = Math.floor(science * 1.5);
-  if (wonderHere('copernicus')) science = Math.floor(science * 1.5);
-  if (wonderHere('newton')) science = Math.floor(science * 2);
-  if (civWonder('seti')) science = Math.floor(science * 1.5);
+  // Civ II: science bonuses add up (Library +50% and University +50% = +100%), they
+  // do not compound — compounding let late empires research ~15× base and finish
+  // the tree centuries early.
+  science = Math.floor(science * (1 + scienceBonusPct(city, civ, cities) / 100));
   if (hasArchive) science += 1;
   if (cityBuildings.includes('atomics_lab')) science += 2;
   science += techScienceFlat(civ);
@@ -816,7 +842,7 @@ export function calcCityYield(
   if (cityBuildings.includes('palace')) science += 1;
   gold += techGoldFlat(civ);
 
-  science = Math.floor(science * mods.science * techScienceMult(civ));
+  science = Math.floor(science * mods.science);
 
   ensureSpecialistsShape(city);
   // Specialists: taxmen +1 gold, scientists +1 science, entertainers 2 luxuries (Civ II).
