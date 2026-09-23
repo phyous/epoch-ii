@@ -29,7 +29,7 @@ import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, comm
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
 import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
 import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
-import { isCoastal } from '../game/map';
+import { hasOceanInWorkRadius, isCoastal } from '../game/map';
 import {
   unlockAudio,
   playTitleMusic,
@@ -2400,7 +2400,13 @@ export class App {
             <div class="city-view-panel">
               <div class="city-sprite" style="${citySpriteStyle}" title="${civDef.name} city"></div>
               <div class="city-view-meta">
-                <div>${isCoastal(g.map, city.x, city.y) ? 'Coastal port' : 'Inland'}</div>
+                <div data-testid="city-coast-label">${
+                  isCoastal(g.map, city.x, city.y)
+                    ? 'Coastal port'
+                    : hasOceanInWorkRadius(g.map, city.x, city.y)
+                      ? 'Inland (near water)'
+                      : 'Inland'
+                }</div>
                 <div class="muted">${civDef.name}</div>
                 ${city.celebrating ? '<div class="celeb" data-testid="city-wltkd">We Love the Leader Day!</div>' : ''}
                 ${isInDisorder(city) ? `<div class="disorder" data-testid="city-disorder">Civil Disorder${city.disorderTurns ? ` (${city.disorderTurns}t)` : ''} — production frozen</div>` : ''}

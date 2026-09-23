@@ -624,6 +624,16 @@ export function isOcean(t: Tile): boolean {
   return t.terrain === 'ocean';
 }
 
+/**
+ * Coastal port = land tile with ocean in one of the 8 neighbors (Chebyshev distance 1).
+ * Lakes are terrain "ocean", so a lake-adjacent city counts as coastal (matches map gen).
+ *
+ * IMPORTANT: the city screen work radius is Civ II–style 5×5 minus corners (distance ≤2).
+ * Ocean at distance 2 can appear in that grid while this returns false — that city is
+ * inland for naval production. Sea units may only leave a city onto an adjacent ocean
+ * tile (see Game.canUnitEnter), so widening this to the work radius would spawn ships
+ * that cannot reach the sea.
+ */
 export function isCoastal(map: GameMap, x: number, y: number): boolean {
   if (!isLand(map.tiles[y]![x]!)) return false;
   for (const [dx, dy] of [
@@ -638,6 +648,22 @@ export function isCoastal(map: GameMap, x: number, y: number): boolean {
   ]) {
     const n = map.tiles[y + dy]?.[x + dx];
     if (n && isOcean(n)) return true;
+  }
+  return false;
+}
+
+/**
+ * True if any workable city-radius tile (5×5 minus corners, excluding center) is ocean.
+ * Used for UI copy when players see water in the city grid but are not a port.
+ */
+export function hasOceanInWorkRadius(map: GameMap, x: number, y: number): boolean {
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+      const n = map.tiles[y + dy]?.[x + dx];
+      if (n && isOcean(n)) return true;
+    }
   }
   return false;
 }

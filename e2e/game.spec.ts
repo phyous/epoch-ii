@@ -9125,10 +9125,20 @@ test.describe('Epoch II', () => {
         [-1, 1],
         [-1, -1],
       ];
-      const forceInland = (c: { x: number; y: number }) => {
+      const clearAdjOcean = (c: { x: number; y: number }) => {
         for (const [dx, dy] of neighbors) {
           const t = g.map.tiles[c.y + dy]?.[c.x + dx];
           if (t && t.terrain === 'ocean') t.terrain = 'plains';
+        }
+      };
+      const clearWorkRadiusOcean = (c: { x: number; y: number }) => {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+            const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+            if (t && t.terrain === 'ocean') t.terrain = 'plains';
+          }
         }
       };
       const forceCoastal = (c: { x: number; y: number }) => {
@@ -9149,11 +9159,40 @@ test.describe('Epoch II', () => {
         }
         return false;
       };
+      /** Ocean only at Chebyshev distance 2 (visible in city work radius, not a port). */
+      const forceNearWaterOnly = (c: { x: number; y: number }) => {
+        clearWorkRadiusOcean(c);
+        for (const [dx, dy] of [
+          [2, 0],
+          [-2, 0],
+          [0, 2],
+          [0, -2],
+          [2, 1],
+          [2, -1],
+          [-2, 1],
+          [-2, -1],
+          [1, 2],
+          [-1, 2],
+          [1, -2],
+          [-1, -2],
+        ]) {
+          const nx = c.x + dx;
+          const ny = c.y + dy;
+          const t = g.map.tiles[ny]?.[nx];
+          if (!t) continue;
+          if (g.cities.some((o: any) => o.x === nx && o.y === ny)) continue;
+          t.terrain = 'ocean';
+          return true;
+        }
+        return false;
+      };
       const isCoastalNow = (c: { x: number; y: number }) =>
         neighbors.some(([dx, dy]) => g.map.tiles[c.y + dy]?.[c.x + dx]?.terrain === 'ocean');
+      const labelText = () =>
+        (document.querySelector('[data-testid="city-coast-label"]')?.textContent ?? '').trim();
 
-      // --- Inland: refuse Trireme ---
-      forceInland(city);
+      // --- Pure inland: refuse Trireme ---
+      clearWorkRadiusOcean(city);
       if (isCoastalNow(city)) return { ok: false as const, reason: 'could not make inland' };
       city.production = 'warrior';
       city.shields = 0;
@@ -9171,13 +9210,20 @@ test.describe('Epoch II', () => {
       app.showCity();
       const inlandTriremeRow = document.querySelector('[data-testid="prod-row-trireme"]');
       const inlandWarriorRow = document.querySelector('[data-testid="prod-row-warrior"]');
-      const inlandLabel =
-        document.querySelector('.city-modal')?.textContent?.includes('Inland') ||
-        !!Array.from(document.querySelectorAll('.city-modal *')).some((el) =>
-          (el.textContent ?? '').trim().startsWith('Inland')
-        );
+      const inlandLabel = labelText();
 
-      // --- Coastal: allow Trireme ---
+      // --- Near water (ocean at dist 2 only): still inland / no Trireme ---
+      if (!forceNearWaterOnly(city)) return { ok: false as const, reason: 'could not place dist-2 ocean' };
+      if (isCoastalNow(city)) return { ok: false as const, reason: 'near-water unexpectedly adjacent' };
+      city.production = 'warrior';
+      g.setProduction(city.id, 'trireme');
+      const nearWaterRejected = city.production !== 'trireme';
+      app.showCity();
+      const nearWaterLabel = labelText();
+      const nearWaterTriremeHidden = !document.querySelector('[data-testid="prod-row-trireme"]');
+
+      // --- Coastal (8-adjacent ocean): allow Trireme + Coastal port label ---
+      clearWorkRadiusOcean(city);
       if (!forceCoastal(city)) return { ok: false as const, reason: 'could not make coastal' };
       if (!isCoastalNow(city)) return { ok: false as const, reason: 'coastal force failed' };
       city.production = 'warrior';
@@ -9186,11 +9232,11 @@ test.describe('Epoch II', () => {
 
       app.showCity();
       const coastalTriremeRow = document.querySelector('[data-testid="prod-row-trireme"]');
-      const coastalLabel =
-        document.querySelector('.city-modal')?.textContent?.includes('Coastal') || false;
+      const coastalLabel = labelText();
 
       // Picker Begin path (inland again)
-      forceInland(city);
+      clearAdjOcean(city);
+      clearWorkRadiusOcean(city);
       city.production = null;
       app.productionPickerCityId = city.id;
       app.productionPickerGate = true;
@@ -9214,13 +9260,16 @@ test.describe('Epoch II', () => {
         shieldsKept,
         inlandTriremeHidden: !inlandTriremeRow,
         inlandWarriorShown: !!inlandWarriorRow,
+        inlandLabel,
+        nearWaterRejected,
+        nearWaterLabel,
+        nearWaterTriremeHidden,
         coastalAccepted,
         coastalTriremeShown: !!coastalTriremeRow,
+        coastalLabel,
         cityCanInland: g.cityCanProduce(city, 'trireme') === false || isCoastalNow(city),
         pickerInlandRejected,
         pickerCoastalAccepted,
-        inlandLabel,
-        coastalLabel,
       };
     });
 
@@ -9232,8 +9281,15 @@ test.describe('Epoch II', () => {
     expect(result.shieldsKept).toBe(5);
     expect(result.inlandTriremeHidden).toBe(true);
     expect(result.inlandWarriorShown).toBe(true);
+    expect(result.inlandLabel).toBe('Inland');
+    // Ocean in work radius at dist 2 is visible in the city grid but is not a port
+    // (ships can only leave onto adjacent ocean).
+    expect(result.nearWaterRejected).toBe(true);
+    expect(result.nearWaterTriremeHidden).toBe(true);
+    expect(result.nearWaterLabel).toBe('Inland (near water)');
     expect(result.coastalAccepted).toBe(true);
     expect(result.coastalTriremeShown).toBe(true);
+    expect(result.coastalLabel).toBe('Coastal port');
     expect(result.pickerInlandRejected).toBe(true);
     expect(result.pickerCoastalAccepted).toBe(true);
   });
