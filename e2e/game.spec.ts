@@ -1234,7 +1234,7 @@ test.describe('Epoch II', () => {
 
     expect(baseline.afterDisorder.disorderTurns).toBeGreaterThan(0);
     expect(baseline.afterDisorder.frozen).toBeTruthy();
-    expect(baseline.afterDisorder.unhappy).toBeGreaterThanOrEqual(baseline.afterDisorder.happy);
+    expect(baseline.afterDisorder.unhappy).toBeGreaterThan(baseline.afterDisorder.happy);
 
     // WLTKD: celebrating, producing shields, food moves with +1 celebration bonus path
     expect(baseline.afterWltkd.disorderTurns).toBe(0);
@@ -1397,6 +1397,7 @@ test.describe('Epoch II', () => {
             luxRate: number;
             scienceRate: number;
             atWar: number[];
+            techs: string[];
           }[];
           config: { playerCivId: number };
           processCity: (city: unknown) => void;
@@ -1415,6 +1416,8 @@ test.describe('Epoch II', () => {
       civ.luxRate = 0;
       civ.scienceRate = 5;
       civ.atWar = [];
+      // Tiny scenario techs include Radio (+1 happy); strip so size-3 unrest is unhappy > happy
+      civ.techs = (civ.techs ?? []).filter((t: string) => t !== 'radio' && t !== 'monotheism');
       // Size 3 → 1 unhappy under autocracy (happy 0) → disorder; food stored so no starve
       city.size = 3;
       city.food = 20;
@@ -1499,6 +1502,113 @@ test.describe('Epoch II', () => {
 
     // Real starvation path still allows pop loss
     expect(result.afterStarve.size).toBeLessThan(3);
+  });
+
+  // CIVIL-DISORDER-STUCK-EQUAL-HAPPINESS: clears when happy ≥ unhappy (e.g. entertainer), not only when happy > unhappy
+  test('disorder clears when happy equals unhappy after entertainer', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            size: number;
+            shields: number;
+            food: number;
+            happy: number;
+            unhappy: number;
+            content: number;
+            celebrating: boolean;
+            disorderTurns: number;
+            buildings: string[];
+            production: string | null;
+            worked: { dx: number; dy: number }[];
+            specialists: { entertainer: number; taxman: number; scientist: number };
+          }[];
+          civs: {
+            id: number;
+            government: string;
+            luxRate: number;
+            scienceRate: number;
+            atWar: number[];
+            techs: string[];
+          }[];
+          config: { playerCivId: number };
+          processCity: (city: unknown) => void;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      const civ = g.civs[p]!;
+
+      // Autocracy size 3, no happiness buildings → 0 happy / 1 content / 1 unhappy → disorder
+      city.buildings = city.buildings.filter(
+        (b) =>
+          !['temple', 'colosseum', 'cathedral', 'oracle', 'hanging_gardens', 'clinic', 'police'].includes(
+            b
+          )
+      );
+      civ.government = 'autocracy';
+      civ.luxRate = 0;
+      civ.scienceRate = 5;
+      civ.atWar = [];
+      // Strip Radio/Monotheism so size-3 starts with unhappy > happy (early-game QA)
+      civ.techs = (civ.techs ?? []).filter((t: string) => t !== 'radio' && t !== 'monotheism');
+      city.size = 3;
+      city.food = 10;
+      city.shields = 0;
+      city.production = 'settler';
+      city.disorderTurns = 0;
+      city.celebrating = false;
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.worked = [
+        { dx: 1, dy: 0 },
+        { dx: -1, dy: 0 },
+        { dx: 0, dy: 1 },
+      ];
+
+      g.processCity(city);
+      const inDisorder = {
+        disorderTurns: city.disorderTurns,
+        happy: city.happy,
+        unhappy: city.unhappy,
+        content: city.content,
+        shields: city.shields,
+      };
+
+      // Balance mood: free one citizen as entertainer → happy ≥ unhappy (1/1/1)
+      city.worked = [
+        { dx: 1, dy: 0 },
+        { dx: -1, dy: 0 },
+      ];
+      city.specialists = { entertainer: 1, taxman: 0, scientist: 0 };
+      const shieldsBeforeRecover = city.shields;
+      g.processCity(city);
+      const afterBalance = {
+        disorderTurns: city.disorderTurns,
+        happy: city.happy,
+        unhappy: city.unhappy,
+        content: city.content,
+        shields: city.shields,
+        shieldsDelta: city.shields - shieldsBeforeRecover,
+      };
+
+      return { inDisorder, afterBalance };
+    });
+
+    // Entered disorder with unhappy > happy
+    expect(result.inDisorder.disorderTurns).toBeGreaterThan(0);
+    expect(result.inDisorder.unhappy).toBeGreaterThan(result.inDisorder.happy);
+    expect(result.inDisorder.shields).toBe(0);
+
+    // Equal happiness clears disorder and unfreezes production
+    expect(result.afterBalance.happy).toBeGreaterThanOrEqual(result.afterBalance.unhappy);
+    expect(result.afterBalance.disorderTurns).toBe(0);
+    expect(result.afterBalance.shieldsDelta).toBeGreaterThan(0);
   });
 
   test('rush buy finishes production for gold; blocked in disorder', async ({ page }) => {
@@ -8299,8 +8409,8 @@ test.describe('Epoch II', () => {
           u.y = Math.max(0, rivalCity.y - 2);
         }
       }
-      // Size 3 with no lux → updateHappiness yields unhappy >= 1 → disorder
-      rivalCity.size = 3;
+      // Size 4 → unhappy > happy (Radio +1 happy still leaves unrest) → disorder flip path
+      rivalCity.size = 4;
       rivalCity.disorderTurns = 6;
       rival.atWar = rival.atWar.filter((id: number) => id === BARBARIAN_CIV_ID);
       g.victory = null;
@@ -8407,7 +8517,8 @@ test.describe('Epoch II', () => {
       // Player has never met this rival
       g.civs[pid].met = (g.civs[pid].met ?? []).filter((id: number) => id !== rival.id);
       rival.met = (rival.met ?? []).filter((id: number) => id !== pid);
-      rivalCity.size = 3;
+      // Size 4 → unhappy > happy so prolonged disorder (and last-city no-flip) is exercised
+      rivalCity.size = 4;
       rivalCity.disorderTurns = 6;
       rival.atWar = rival.atWar.filter((id: number) => id === BARBARIAN_CIV_ID);
       g.victory = null;
@@ -8482,7 +8593,8 @@ test.describe('Epoch II', () => {
           u.y = Math.max(0, rivalCity.y - 2);
         }
       }
-      rivalCity.size = 3;
+      // Size 4 → unhappy > happy so disorder persists and non-last city can barb-flip
+      rivalCity.size = 4;
       rivalCity.disorderTurns = 6;
       rival.atWar = rival.atWar.filter((id: number) => id === BARBARIAN_CIV_ID);
       g.victory = null;

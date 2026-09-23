@@ -739,9 +739,9 @@ export function setLuxRate(civ: CivState, value: number): void {
   if (civ.scienceRate + lux > 10) civ.scienceRate = 10 - lux;
 }
 
-/** Civil disorder when there is unrest and unhappy citizens dominate. */
+/** Civil disorder when unhappy citizens strictly outnumber happy (Civ-like: clears when happy ≥ unhappy). */
 export function isInDisorder(city: City): boolean {
-  return city.unhappy > 0 && city.unhappy >= city.happy;
+  return city.unhappy > city.happy;
 }
 
 /**
