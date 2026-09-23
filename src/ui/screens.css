@@ -869,6 +869,15 @@ button.turn-report-more {
   .hud-stats:has(.hud-space:not(.hidden)) .hud-stat-well[data-testid="hud-year"] { display: none; }
 }
 
+/* Ship cargo chips (units aboard / aircraft on deck): tap to command one. */
+.act-btn.act-cargo .act-cargo-sprite {
+  display: block;
+  margin: 0 auto;
+}
+.act-btn.act-cargo .act-sub {
+  color: #9fd4f0;
+}
+
 /* Load confirmation (game in progress). */
 .confirm-layer {
   position: fixed;

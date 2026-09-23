@@ -36,7 +36,7 @@ function unitEntry(u: UnitType): PediaEntry {
   const req = u.requires ? `Requires ${u.requires.replace(/_/g, ' ')}` : 'No tech requirement';
   const extras: string[] = [];
   if (u.settler) extras.push('Can found cities and improve tiles');
-  if (u.transport) extras.push(`Transport capacity: ${u.transport}`);
+  if (u.transport) extras.push(`Transport capacity: ${u.transport} (tap land next to the ship to unload there)`);
   if (u.fuel) extras.push(`Fuel / range: ${u.fuel}`);
   if (u.coastalOnly) extras.push('Coastal waters only');
   if (u.spy) extras.push('Espionage actions');
@@ -50,7 +50,7 @@ function unitEntry(u: UnitType): PediaEntry {
   if (u.ignoreWalls) extras.push('Ignores City Walls');
   if (u.bombard) extras.push('Bombards: damages defenders or halves city production');
   if (u.missile) extras.push('One-shot: destroyed after it strikes');
-  if (u.carriesAir) extras.push(`Carrier deck: aircraft on its tile refuel (up to ${u.carriesAir})`);
+  if (u.carriesAir) extras.push(`Carrier deck: carries up to ${u.carriesAir} aircraft, which sail with it, refuel aboard and launch from it`);
   if (u.paradropRange) extras.push(`Paradrop from a city up to ${u.paradropRange} tiles (full moves)`);
   if (u.engineer) extras.push('Double work speed (one move per job); may Transform terrain');
   if (u.antiAir) extras.push(`Defense ×${u.antiAir} against aircraft`);
