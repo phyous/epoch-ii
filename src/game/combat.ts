@@ -48,6 +48,23 @@ export const COASTAL_BONUS = 2;
 export const SAM_BONUS = 2;
 export const ANTI_MOUNTED_BONUS = 2;
 
+/**
+ * World-state hooks the pure combat math needs (wonders). Registered by the live
+ * Game in installRules(); absent in isolated tests (no wonder effects then).
+ */
+export interface CombatRules {
+  /** Defender's city counts as walled against this attacker (Rampart of Ages). */
+  virtualWalls?(city: City, attacker: Unit): boolean;
+  /** Extra defense multiplier and its note (Rampart ×2 vs barbarians). */
+  defenseMult?(attacker: Unit, defender: Unit): { mult: number; note: string } | null;
+}
+
+let combatRules: CombatRules | null = null;
+
+export function registerCombatRules(rules: CombatRules | null): void {
+  combatRules = rules;
+}
+
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
@@ -124,9 +141,14 @@ export function combatStrengths(
 
   if (city) {
     const b = city.buildings;
-    if (at.domain === 'land' && b.includes('walls')) {
-      defense *= WALLS_BONUS;
-      notes.push(`walls ×${WALLS_BONUS}`);
+    const walled = b.includes('walls') || !!combatRules?.virtualWalls?.(city, attacker);
+    if (at.domain === 'land' && walled) {
+      if (at.ignoreWalls) {
+        notes.push('walls ignored');
+      } else {
+        defense *= WALLS_BONUS;
+        notes.push(`walls ×${WALLS_BONUS}`);
+      }
     }
     if (at.domain === 'sea' && b.includes('coastal_defense')) {
       defense *= COASTAL_BONUS;
@@ -136,6 +158,16 @@ export function combatStrengths(
       defense *= SAM_BONUS;
       notes.push(`flak ×${SAM_BONUS}`);
     }
+  }
+
+  if (at.domain === 'air' && dt.antiAir) {
+    defense *= dt.antiAir;
+    notes.push(`anti-air ×${dt.antiAir}`);
+  }
+  const extra = combatRules?.defenseMult?.(attacker, defender);
+  if (extra && extra.mult !== 1) {
+    defense *= extra.mult;
+    notes.push(extra.note);
   }
 
   // Shore bombardment: ships firing on land targets fight at firepower 1 on both sides.
@@ -291,6 +323,7 @@ export function resolveBombard(
   const power = at.attack * (VET_BONUS[attacker.veteran] ?? 1);
   let resist = dt.defense * (VET_BONUS[defender.veteran] ?? 1);
   if (flak) resist *= SAM_BONUS;
+  if (dt.antiAir) resist *= dt.antiAir;
   const hit = rng.next() < power / (power + resist);
   const baseFb = {
     attackerName: at.name,

@@ -1,5 +1,5 @@
 import type { Game } from '../game/game';
-import { CIVS, UNIT_TYPES, cityRoofColumn } from '../game/types';
+import { CIVS, UNIT_TYPES, cityRoofColumn, activeSpecial, type Tile } from '../game/types';
 import type { AssetPack } from './assets';
 import { unitFrameIndex } from './assets';
 
@@ -206,6 +206,8 @@ export class MapRenderer {
       if (tile.pollution) {
         ctx.drawImage(assets.improvements, 384, 0, 64, 32, dx, dy, tw, th);
       }
+      // Special resource icon (content pack).
+      this.drawSpecial(ctx, tile, scr.x, scr.y, zoom);
       // Tribal village (engine may add `tile.hut`); guarded so either schema compiles.
       if ((tile as { hut?: boolean }).hut) {
         this.drawHut(ctx, scr.x, scr.y, zoom);
@@ -665,6 +667,19 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  /** Draw a tile's special-resource icon (left of centre so unit sprites stay readable). */
+  private drawSpecial(ctx: CanvasRenderingContext2D, tile: Tile, sx: number, sy: number, zoom: number): void {
+    const sp = activeSpecial(tile);
+    const img = this.assets.specials;
+    const meta = this.assets.specialMeta;
+    if (!sp || !img || !meta) return;
+    const idx = meta.icons.indexOf(sp.id);
+    if (idx < 0) return;
+    const s = meta.size;
+    const d = s * zoom * 1.15;
+    ctx.drawImage(img, idx * s, 0, s, s, sx - 20 * zoom - d / 2, sy - 2 * zoom - d / 2, d, d);
+  }
+
   private strokeIsoDiamondPath(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -856,6 +871,9 @@ export class MapRenderer {
           mountains: '#6a6878',
           desert: '#c8a45a',
           swamp: '#3a5c40',
+          tundra: '#8a8060',
+          glacier: '#dfe4ee',
+          jungle: '#2f7a2c',
           river: '#3a7ab0',
         };
         let fill = colors[t.terrain === 'river' ? 'grassland' : t.terrain] ?? '#444';

@@ -7,6 +7,9 @@ export type Terrain =
   | 'mountains'
   | 'desert'
   | 'swamp'
+  | 'tundra'
+  | 'glacier'
+  | 'jungle'
   | 'river';
 
 export type MapSize = 'tiny' | 'small' | 'medium' | 'large';
@@ -84,6 +87,8 @@ export interface Tile {
   /** Railroad upgrade on a road (requires Railroad tech to build). */
   rail: boolean;
   pollution: boolean;
+  /** Special resource id (see SPECIALS); absent/null on plain tiles. Optional for old saves. */
+  special?: string | null;
   /** Tribal village ("goody hut"); popped by the first land unit to enter. */
   hut: boolean;
   visible: boolean[];
@@ -138,6 +143,24 @@ export interface UnitType {
   popCost?: number;
   /** Once the owning civ can build this unit, this type leaves production lists. */
   obsoleteBy?: string;
+  /** Every land step costs as if on a road (Explorer, Alpine Troops, Partisans). */
+  allTerrainAsRoad?: boolean;
+  /** Attacks ignore City Walls (Howitzer). */
+  ignoreWalls?: boolean;
+  /** Air unit that bombards (damages without the usual duel). */
+  bombard?: boolean;
+  /** One-shot: destroyed after attacking (Cruise Missile). */
+  missile?: boolean;
+  /** Air units that may refuel/land on this ship (Carrier). */
+  carriesAir?: number;
+  /** May paradrop from an own city onto land within this range (Paratroopers). */
+  paradropRange?: number;
+  /** Terraforms at double speed and may Transform terrain (Engineers). */
+  engineer?: boolean;
+  /** Defense multiplier against air attacks (Shield Cruiser). */
+  antiAir?: number;
+  /** Loses HP each turn away from a city (Helicopter). */
+  hpDrain?: number;
 }
 
 export interface BuildingType {
@@ -151,6 +174,37 @@ export interface BuildingType {
   wonder?: boolean;
   /** Must be built in an isCoastal city (Port Facility, etc.). */
   requiresCoast?: boolean;
+  /** Wonder effect expires once the OWNER learns this tech (Civ II obsolescence). */
+  obsoleteBy?: string;
+  /** Spaceship part: completing it adds to the civ's ship instead of the city. */
+  spacePart?: 'structure' | 'component' | 'module';
+}
+
+/** Special resource on a tile (2 per land terrain + ocean fish/whales). */
+export interface SpecialDef {
+  id: string;
+  name: string;
+  terrains: Terrain[];
+  food: number;
+  shields: number;
+  trade: number;
+}
+
+/** Civ II–style spaceship under construction / in flight. */
+export interface SpaceshipState {
+  structure: number;
+  component: number;
+  module: number;
+  /** Turn launched (null = still on the pad). */
+  launchedTurn: number | null;
+  /** Turn it arrives (null until launched). */
+  arrivalTurn: number | null;
+  /** Success chance locked in at launch (0..1). */
+  successAtLaunch: number;
+  /** Ship lost (capital captured / failed arrival). */
+  lost?: boolean;
+  /** City id the ship launched from (its capture loses the ship). */
+  launchCityId?: number | null;
 }
 
 export interface TechDef {
@@ -275,6 +329,8 @@ export interface CivState {
    * Roster fillers left inactive at setup stay false so they do not affect conquest.
    */
   inGame?: boolean;
+  /** Spaceship parts / flight (space race). Optional for old saves. */
+  space?: SpaceshipState;
 }
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';
@@ -386,26 +442,53 @@ export function cityRoofColumn(civId: number, roofColumns = 4): number {
  */
 export const UNIT_TYPES: UnitType[] = [
   { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 40, settler: true, role: 'civilian', popCost: 1 },
+  { id: 'engineers', name: 'Engineers', domain: 'land', attack: 0, defense: 2, moves: 2, hp: 20, firepower: 1, cost: 40, requires: 'explosives', settler: true, engineer: true, role: 'civilian', popCost: 1 },
+  { id: 'explorer', name: 'Explorer', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 30, requires: 'seafaring', role: 'civilian', ignoreZoc: true, allTerrainAsRoad: true, obsoleteBy: 'partisan' },
   { id: 'warrior', name: 'Warrior', domain: 'land', attack: 1, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 10, role: 'military', obsoleteBy: 'spearman' },
   { id: 'archer', name: 'Archer', domain: 'land', attack: 3, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'warrior_code', role: 'military', obsoleteBy: 'musketman' },
-  { id: 'spearman', name: 'Spearman', domain: 'land', attack: 1, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'bronze_working', role: 'military', antiMounted: true, obsoleteBy: 'musketman' },
+  { id: 'spearman', name: 'Spearman', domain: 'land', attack: 1, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'bronze_working', role: 'military', obsoleteBy: 'pikeman' },
+  { id: 'pikeman', name: 'Pikeman', domain: 'land', attack: 1, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'feudalism', role: 'military', antiMounted: true, obsoleteBy: 'musketman' },
   { id: 'horseman', name: 'Horseman', domain: 'land', attack: 2, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 20, requires: 'horseback_riding', role: 'military', mounted: true, obsoleteBy: 'knight' },
   { id: 'chariot', name: 'Chariot', domain: 'land', attack: 3, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'the_wheel', role: 'military', mounted: true, obsoleteBy: 'knight' },
-  { id: 'swordsman', name: 'Swordsman', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'musketman' },
-  { id: 'knight', name: 'Knight', domain: 'land', attack: 4, defense: 2, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'chivalry', role: 'military', mounted: true, obsoleteBy: 'cavalry' },
+  { id: 'elephant', name: 'War Elephant', domain: 'land', attack: 4, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'polytheism', role: 'military', mounted: true, obsoleteBy: 'crusader' },
+  { id: 'swordsman', name: 'Swordsman', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'legion' },
+  { id: 'legion', name: 'Legion', domain: 'land', attack: 5, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'the_republic', role: 'military', obsoleteBy: 'musketman' },
+  { id: 'catapult', name: 'Catapult', domain: 'land', attack: 6, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'mathematics', role: 'military', obsoleteBy: 'cannon' },
+  { id: 'knight', name: 'Knight', domain: 'land', attack: 4, defense: 2, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'chivalry', role: 'military', mounted: true, obsoleteBy: 'dragoons' },
+  { id: 'crusader', name: 'Crusader', domain: 'land', attack: 5, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'monotheism', role: 'military', mounted: true, obsoleteBy: 'dragoons' },
   { id: 'musketman', name: 'Musketman', domain: 'land', attack: 3, defense: 3, moves: 1, hp: 20, firepower: 1, cost: 40, requires: 'gunpowder', role: 'military', obsoleteBy: 'rifleman' },
-  { id: 'cannon', name: 'Cannon', domain: 'land', attack: 8, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'metallurgy', role: 'military' },
-  { id: 'rifleman', name: 'Rifleman', domain: 'land', attack: 5, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'conscription', role: 'military' },
-  { id: 'cavalry', name: 'Cavalry', domain: 'land', attack: 8, defense: 3, moves: 2, hp: 20, firepower: 1, cost: 60, requires: 'leadership', role: 'military', mounted: true, obsoleteBy: 'tank' },
-  { id: 'tank', name: 'Tank', domain: 'land', attack: 10, defense: 5, moves: 3, hp: 30, firepower: 1, cost: 80, requires: 'automobile', role: 'military' },
+  { id: 'dragoons', name: 'Dragoons', domain: 'land', attack: 5, defense: 1, moves: 2, hp: 20, firepower: 1, cost: 50, requires: 'leadership', role: 'military', mounted: true, obsoleteBy: 'cavalry' },
+  { id: 'cannon', name: 'Cannon', domain: 'land', attack: 8, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'metallurgy', role: 'military', obsoleteBy: 'artillery' },
+  { id: 'rifleman', name: 'Rifleman', domain: 'land', attack: 5, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'conscription', role: 'military', obsoleteBy: 'mech_inf' },
+  { id: 'cavalry', name: 'Cavalry', domain: 'land', attack: 8, defense: 3, moves: 2, hp: 20, firepower: 1, cost: 60, requires: 'tactics', role: 'military', mounted: true, obsoleteBy: 'armor' },
+  { id: 'alpine', name: 'Alpine Troops', domain: 'land', attack: 5, defense: 5, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'tactics', role: 'military', allTerrainAsRoad: true },
+  { id: 'partisan', name: 'Partisan', domain: 'land', attack: 4, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'guerrilla_warfare', role: 'military', ignoreZoc: true, allTerrainAsRoad: true },
+  { id: 'artillery', name: 'Artillery', domain: 'land', attack: 10, defense: 1, moves: 1, hp: 20, firepower: 2, cost: 50, requires: 'machine_tools', role: 'military', obsoleteBy: 'howitzer' },
+  { id: 'tank', name: 'Tank', domain: 'land', attack: 10, defense: 5, moves: 3, hp: 30, firepower: 1, cost: 80, requires: 'automobile', role: 'military', obsoleteBy: 'armor' },
+  { id: 'armor', name: 'Armor', domain: 'land', attack: 12, defense: 6, moves: 3, hp: 30, firepower: 1, cost: 90, requires: 'mobile_warfare', role: 'military' },
+  { id: 'mech_inf', name: 'Mech. Infantry', domain: 'land', attack: 6, defense: 6, moves: 3, hp: 30, firepower: 1, cost: 50, requires: 'labor_union', role: 'military' },
+  { id: 'paratroopers', name: 'Paratroopers', domain: 'land', attack: 6, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 60, requires: 'combined_arms', role: 'military', paradropRange: 10 },
+  { id: 'howitzer', name: 'Howitzer', domain: 'land', attack: 12, defense: 2, moves: 2, hp: 30, firepower: 2, cost: 70, requires: 'robotics', role: 'military', ignoreWalls: true },
   // Naval
   { id: 'trireme', name: 'Trireme', domain: 'sea', attack: 1, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 40, requires: 'map_making', role: 'naval', transport: 2, coastalOnly: true, obsoleteBy: 'caravel' },
-  { id: 'caravel', name: 'Caravel', domain: 'sea', attack: 2, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 40, requires: 'navigation', role: 'naval', transport: 3, obsoleteBy: 'frigate' },
-  { id: 'frigate', name: 'Frigate', domain: 'sea', attack: 4, defense: 2, moves: 4, hp: 20, firepower: 1, cost: 50, requires: 'magnetism', role: 'naval', transport: 2 },
-  { id: 'battleship', name: 'Battleship', domain: 'sea', attack: 12, defense: 12, moves: 4, hp: 40, firepower: 2, cost: 140, requires: 'combustion', role: 'naval', transport: 0 },
+  { id: 'caravel', name: 'Caravel', domain: 'sea', attack: 2, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 40, requires: 'navigation', role: 'naval', transport: 3, obsoleteBy: 'galleon' },
+  { id: 'galleon', name: 'Galleon', domain: 'sea', attack: 0, defense: 2, moves: 4, hp: 20, firepower: 1, cost: 40, requires: 'magnetism', role: 'naval', transport: 4, obsoleteBy: 'transport_ship' },
+  { id: 'frigate', name: 'Frigate', domain: 'sea', attack: 4, defense: 2, moves: 4, hp: 20, firepower: 1, cost: 50, requires: 'magnetism', role: 'naval', transport: 2, obsoleteBy: 'ironclad' },
+  { id: 'ironclad', name: 'Ironclad', domain: 'sea', attack: 4, defense: 4, moves: 4, hp: 30, firepower: 1, cost: 60, requires: 'steam_engine', role: 'naval', obsoleteBy: 'destroyer' },
+  { id: 'destroyer', name: 'Destroyer', domain: 'sea', attack: 4, defense: 4, moves: 8, hp: 30, firepower: 1, cost: 60, requires: 'electricity', role: 'naval' },
+  { id: 'transport_ship', name: 'Transport', domain: 'sea', attack: 0, defense: 3, moves: 5, hp: 30, firepower: 1, cost: 50, requires: 'industrialization', role: 'naval', transport: 8 },
+  { id: 'cruiser', name: 'Cruiser', domain: 'sea', attack: 6, defense: 6, moves: 5, hp: 30, firepower: 2, cost: 80, requires: 'steel', role: 'naval', obsoleteBy: 'shield_cruiser' },
+  { id: 'submarine', name: 'Submarine', domain: 'sea', attack: 12, defense: 2, moves: 3, hp: 30, firepower: 2, cost: 60, requires: 'combustion', role: 'naval' },
+  { id: 'battleship', name: 'Battleship', domain: 'sea', attack: 12, defense: 12, moves: 4, hp: 40, firepower: 2, cost: 140, requires: 'automobile', role: 'naval', transport: 0 },
+  { id: 'shield_cruiser', name: 'Shield Cruiser', domain: 'sea', attack: 8, defense: 8, moves: 5, hp: 30, firepower: 2, cost: 100, requires: 'rocketry', role: 'naval', antiAir: 5 },
+  { id: 'carrier', name: 'Carrier', domain: 'sea', attack: 1, defense: 9, moves: 5, hp: 40, firepower: 2, cost: 160, requires: 'advanced_flight', role: 'naval', carriesAir: 8 },
   // Air
-  { id: 'fighter', name: 'Fighter', domain: 'air', attack: 4, defense: 3, moves: 6, hp: 20, firepower: 2, cost: 60, requires: 'flight', role: 'air', fuel: 6 },
-  { id: 'bomber', name: 'Bomber', domain: 'air', attack: 12, defense: 1, moves: 8, hp: 20, firepower: 2, cost: 120, requires: 'flight', role: 'air', fuel: 8 },
+  { id: 'fighter', name: 'Fighter', domain: 'air', attack: 4, defense: 3, moves: 6, hp: 20, firepower: 2, cost: 60, requires: 'flight', role: 'air', fuel: 6, obsoleteBy: 'stealth_fighter' },
+  { id: 'bomber', name: 'Bomber', domain: 'air', attack: 12, defense: 1, moves: 8, hp: 20, firepower: 2, cost: 120, requires: 'flight', role: 'air', fuel: 8, bombard: true, obsoleteBy: 'stealth_bomber' },
+  { id: 'helicopter', name: 'Helicopter', domain: 'air', attack: 10, defense: 3, moves: 6, hp: 20, firepower: 2, cost: 100, requires: 'combined_arms', role: 'air', fuel: 30, hpDrain: 2 },
+  { id: 'cruise_missile', name: 'Cruise Missile', domain: 'air', attack: 18, defense: 0, moves: 10, hp: 10, firepower: 3, cost: 60, requires: 'rocketry', role: 'air', fuel: 10, missile: true },
+  { id: 'stealth_fighter', name: 'Stealth Fighter', domain: 'air', attack: 8, defense: 4, moves: 8, hp: 20, firepower: 2, cost: 80, requires: 'stealth', role: 'air', fuel: 8 },
+  { id: 'stealth_bomber', name: 'Stealth Bomber', domain: 'air', attack: 18, defense: 5, moves: 10, hp: 20, firepower: 2, cost: 160, requires: 'stealth', role: 'air', fuel: 10, bombard: true },
   // Espionage & trade
   { id: 'envoy', name: 'Envoy', domain: 'land', attack: 0, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'writing', role: 'spy', spy: true, ignoreZoc: true, obsoleteBy: 'agent' },
   { id: 'agent', name: 'Agent', domain: 'land', attack: 0, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 60, requires: 'espionage', role: 'spy', spy: true, ignoreZoc: true },
@@ -439,160 +522,135 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'sam_battery', name: 'Flak Battery', cost: 70, maintenance: 2, requires: 'rocketry', effect: 'Doubles defense vs air' },
   { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption' },
   { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, effect: 'Capital; +1 science; +2 free shields; reduces corruption' },
-  {
-    id: 'oracle',
-    name: 'Oracle of Epochs',
-    cost: 200,
-    maintenance: 0,
-    requires: 'mysticism',
-    effect: 'Wonder: +2 happy all cities',
-    wonder: true,
-  },
-  {
-    id: 'colossus',
-    name: 'Colossus of Dawn',
-    cost: 200,
-    maintenance: 0,
-    requires: 'bronze_working',
-    effect: 'Wonder: +1 trade on coastal tiles',
-    wonder: true,
-  },
-  {
-    id: 'great_library',
-    name: 'Archive of Ages',
-    cost: 250,
-    maintenance: 0,
-    requires: 'literacy',
-    effect: 'Wonder: +1 science all cities',
-    wonder: true,
-  },
-  {
-    id: 'hanging_gardens',
-    name: 'Sky Gardens',
-    cost: 200,
-    maintenance: 0,
-    requires: 'pottery',
-    effect: 'Wonder: +1 happy in host city',
-    wonder: true,
-  },
-  {
-    id: 'sun_temple',
-    name: 'Sun Temple',
-    cost: 220,
-    maintenance: 0,
-    requires: 'theology',
-    effect: 'Wonder: temples give -2 unhappy',
-    wonder: true,
-  },
-  {
-    id: 'ironworks',
-    name: 'Ironworks',
-    cost: 280,
-    maintenance: 0,
-    requires: 'industrialization',
-    effect: 'Wonder: +50% shields in host city',
-    wonder: true,
-  },
-  {
-    id: 'apollo',
-    name: 'Epoch Spire',
-    cost: 400,
-    maintenance: 0,
-    requires: 'space_flight',
-    effect: 'Wonder: Science Victory',
-    wonder: true,
-  },
+  // Regular improvements added for the full Civ II ladder
+  { id: 'harbor', name: 'Harbor', cost: 60, maintenance: 1, requires: 'seafaring', effect: '+1 food on worked ocean tiles', requiresCoast: true },
+  { id: 'stock_exchange', name: 'Stock Exchange', cost: 120, maintenance: 3, requires: 'the_corporation', effect: '+50% gold (needs Bank)' },
+  { id: 'research_lab', name: 'Research Lab', cost: 120, maintenance: 3, requires: 'computers', effect: '+50% science (needs University)' },
+  { id: 'mass_transit', name: 'Mass Transit', cost: 120, maintenance: 2, requires: 'mass_production', effect: 'No pollution from population' },
+  { id: 'offshore_platform', name: 'Offshore Platform', cost: 120, maintenance: 3, requires: 'miniaturization', effect: '+1 shield on worked ocean tiles', requiresCoast: true },
+  { id: 'mfg_plant', name: 'Manufacturing Plant', cost: 220, maintenance: 4, requires: 'robotics', effect: '+25% shields (needs Factory)' },
+  // Spaceship parts (need the Epoch Spire built somewhere in the world)
+  { id: 'ss_structure', name: 'Space Truss', cost: 200, maintenance: 0, requires: 'space_flight', effect: 'Spaceship frame: 2 per drive component, 3 per habitat module', spacePart: 'structure' },
+  { id: 'ss_component', name: 'Drive Component', cost: 360, maintenance: 0, requires: 'plastics', effect: 'Spaceship drive: each pair cuts travel time', spacePart: 'component' },
+  { id: 'ss_module', name: 'Habitat Module', cost: 560, maintenance: 0, requires: 'superconductor', effect: 'Spaceship habitat / life support: raises success chance', spacePart: 'module' },
+  // ---- Wonders (one per world). Effects implemented in wonders.ts / economy / game. ----
+  { id: 'oracle', name: 'Oracle of Epochs', cost: 200, maintenance: 0, requires: 'mysticism', effect: 'Wonder: +2 happy in all your cities', wonder: true },
+  { id: 'colossus', name: 'Colossus of Dawn', cost: 200, maintenance: 0, requires: 'bronze_working', effect: 'Wonder: +1 trade on ocean tiles worked by your cities', wonder: true },
+  { id: 'great_library', name: 'Archive of Ages', cost: 250, maintenance: 0, requires: 'literacy', effect: 'Wonder: +1 science in all cities; learn any tech known by 2+ civs you have met', wonder: true },
+  { id: 'hanging_gardens', name: 'Sky Gardens', cost: 200, maintenance: 0, requires: 'pottery', effect: 'Wonder: +1 content in all your cities (+1 happy in host city)', wonder: true, obsoleteBy: 'railroad' },
+  { id: 'sun_temple', name: 'Sun Temple', cost: 220, maintenance: 0, requires: 'theology', effect: 'Wonder: temples calm 2 unhappy', wonder: true },
+  { id: 'ironworks', name: 'Ironworks', cost: 280, maintenance: 0, requires: 'industrialization', effect: 'Wonder: +50% shields in host city', wonder: true },
+  { id: 'apollo', name: 'Epoch Spire', cost: 800, maintenance: 0, requires: 'space_flight', effect: 'Wonder: opens the space race for every civ with Space Flight; you see every city', wonder: true },
+  { id: 'pyramids', name: 'Terraces of Toil', cost: 220, maintenance: 0, requires: 'masonry', effect: 'Wonder: +25% shields in host city', wonder: true },
+  { id: 'great_wall', name: 'Rampart of Ages', cost: 260, maintenance: 0, requires: 'construction', effect: 'Wonder: acts as Walls in all your cities; ×2 defense vs barbarians', wonder: true, obsoleteBy: 'metallurgy' },
+  { id: 'lighthouse', name: 'Beacon of the Straits', cost: 200, maintenance: 0, requires: 'map_making', effect: 'Wonder: Triremes sail open ocean; new ships veteran; +1 move for ships', wonder: true, obsoleteBy: 'magnetism' },
+  { id: 'marco_polo', name: 'Caravanserai of Envoys', cost: 240, maintenance: 0, requires: 'trade', effect: 'Wonder: embassy with every civilization', wonder: true, obsoleteBy: 'communism' },
+  { id: 'crossroads', name: 'Crossroads Bazaar', cost: 320, maintenance: 0, requires: 'banking', effect: 'Wonder: trade route revenue doubled in all your cities', wonder: true },
+  { id: 'copernicus', name: 'Star Vault', cost: 280, maintenance: 0, requires: 'astronomy', effect: 'Wonder: +50% science in host city', wonder: true },
+  { id: 'sun_tzu', name: 'Drillfield of the Strategist', cost: 280, maintenance: 0, requires: 'feudalism', effect: 'Wonder: new land units are veterans in all your cities', wonder: true, obsoleteBy: 'mobile_warfare' },
+  { id: 'michelangelo', name: 'Choir of Vaults', cost: 360, maintenance: 0, requires: 'monotheism', effect: 'Wonder: counts as a Cathedral in every city', wonder: true },
+  { id: 'leonardo', name: 'Tinker\'s Workshop', cost: 380, maintenance: 0, requires: 'invention', effect: 'Wonder: upgrades one obsolete unit each turn', wonder: true, obsoleteBy: 'automobile' },
+  { id: 'shakespeare', name: 'Grand Playhouse', cost: 300, maintenance: 0, requires: 'medicine', effect: 'Wonder: no unhappy citizens in host city', wonder: true },
+  { id: 'newton', name: 'Orrery of Laws', cost: 360, maintenance: 0, requires: 'theory_of_gravity', effect: 'Wonder: +100% science in host city', wonder: true },
+  { id: 'adam_smith', name: 'Counting House of Plenty', cost: 400, maintenance: 0, requires: 'economics', effect: 'Wonder: pays the upkeep of every 1-gold building', wonder: true },
+  { id: 'darwin', name: 'Voyage of Origins', cost: 420, maintenance: 0, requires: 'railroad', effect: 'Wonder: grants two free advances on completion', wonder: true },
+  { id: 'liberty', name: 'Hall of Free Assembly', cost: 400, maintenance: 0, requires: 'democracy', effect: 'Wonder: Senate/Commonwealth suffer no war weariness or unrest from units abroad; revolutions last 1 turn', wonder: true },
+  { id: 'suffrage', name: 'Suffrage Monument', cost: 450, maintenance: 0, requires: 'industrialization', effect: 'Wonder: counts as a Police Station in every city', wonder: true },
+  { id: 'hoover', name: 'Great Turbine Dam', cost: 520, maintenance: 0, requires: 'electronics', effect: 'Wonder: Power Plant effect in all your cities on its continent (no plant pollution)', wonder: true },
+  { id: 'cure', name: 'Panacea Institute', cost: 560, maintenance: 0, requires: 'genetic_engineering', effect: 'Wonder: +1 happy citizen in all your cities', wonder: true },
+  { id: 'seti', name: 'Listening Array', cost: 560, maintenance: 0, requires: 'computers', effect: 'Wonder: +50% science in all your cities', wonder: true },
+  { id: 'verdant', name: 'Verdant Accord', cost: 500, maintenance: 0, requires: 'environmentalism', effect: 'Wonder: halves pollution in your cities and scrubs one polluted tile per turn', wonder: true },
 ];
 
 export const TECHS: TechDef[] = [
   { id: 'alphabet', name: 'Alphabet', cost: 11, requires: [], unlocks: '+1 science all cities', era: 'ancient' },
-  { id: 'bronze_working', name: 'Bronze Working', cost: 11, requires: [], unlocks: 'Spearman / Colossus', era: 'ancient' },
+  { id: 'bronze_working', name: 'Bronze Working', cost: 11, requires: [], unlocks: 'Spearman / Colossus of Dawn', era: 'ancient' },
   { id: 'ceremonial_burial', name: 'Ceremonial Burial', cost: 11, requires: [], unlocks: 'Temple', era: 'ancient' },
   { id: 'horseback_riding', name: 'Horseback Riding', cost: 11, requires: [], unlocks: 'Horseman', era: 'ancient' },
-  { id: 'masonry', name: 'Masonry', cost: 11, requires: [], unlocks: 'Walls', era: 'ancient' },
+  { id: 'masonry', name: 'Masonry', cost: 11, requires: [], unlocks: 'Walls / Terraces of Toil', era: 'ancient' },
   { id: 'pottery', name: 'Pottery', cost: 11, requires: [], unlocks: 'Granary / Sky Gardens', era: 'ancient' },
   { id: 'warrior_code', name: 'Warrior Code', cost: 11, requires: [], unlocks: 'Archer', era: 'ancient' },
   { id: 'code_of_laws', name: 'Code of Laws', cost: 24, requires: ['alphabet'], unlocks: 'Courthouse', era: 'ancient' },
-  { id: 'map_making', name: 'Map Making', cost: 24, requires: ['alphabet'], unlocks: 'Trireme / Port', era: 'ancient' },
+  { id: 'map_making', name: 'Map Making', cost: 24, requires: ['alphabet'], unlocks: 'Trireme / Port / Beacon of the Straits', era: 'ancient' },
   { id: 'writing', name: 'Writing', cost: 24, requires: ['alphabet'], unlocks: 'Library / Envoy', era: 'ancient' },
   { id: 'mysticism', name: 'Mysticism', cost: 24, requires: ['ceremonial_burial'], unlocks: 'Oracle', era: 'ancient' },
   { id: 'currency', name: 'Currency', cost: 24, requires: ['bronze_working'], unlocks: 'Marketplace', era: 'ancient' },
   { id: 'the_wheel', name: 'The Wheel', cost: 24, requires: ['horseback_riding'], unlocks: 'Roads / Chariot', era: 'ancient' },
-  { id: 'polytheism', name: 'Polytheism', cost: 24, requires: ['ceremonial_burial', 'horseback_riding'], unlocks: 'Temples −2 unhappy', era: 'ancient' },
+  { id: 'polytheism', name: 'Polytheism', cost: 24, requires: ['ceremonial_burial', 'horseback_riding'], unlocks: 'War Elephant; temples −2 unhappy', era: 'ancient' },
   { id: 'iron_working', name: 'Iron Working', cost: 48, requires: ['bronze_working', 'warrior_code'], unlocks: 'Swordsman', era: 'classical' },
-  { id: 'mathematics', name: 'Mathematics', cost: 48, requires: ['alphabet', 'masonry'], unlocks: 'Astronomy / University tech', era: 'classical' },
-  { id: 'construction', name: 'Construction', cost: 54, requires: ['currency', 'masonry'], unlocks: 'Aqueduct / Colosseum', era: 'classical' },
+  { id: 'mathematics', name: 'Mathematics', cost: 48, requires: ['alphabet', 'masonry'], unlocks: 'Catapult', era: 'classical' },
+  { id: 'construction', name: 'Construction', cost: 54, requires: ['currency', 'masonry'], unlocks: 'Aqueduct / Colosseum / Rampart of Ages', era: 'classical' },
   { id: 'literacy', name: 'Literacy', cost: 54, requires: ['code_of_laws', 'writing'], unlocks: 'Archive of Ages', era: 'classical' },
   { id: 'monarchy', name: 'Monarchy', cost: 54, requires: ['ceremonial_burial', 'code_of_laws'], unlocks: 'Monarchy government', era: 'classical' },
-  { id: 'trade', name: 'Trade', cost: 54, requires: ['code_of_laws', 'currency'], unlocks: 'Caravan', era: 'classical' },
-  { id: 'seafaring', name: 'Seafaring', cost: 54, requires: ['map_making', 'pottery'], unlocks: 'Open ocean (Trireme)', era: 'classical' },
-  { id: 'astronomy', name: 'Astronomy', cost: 54, requires: ['mathematics', 'mysticism'], unlocks: 'Navigation / Theory of Gravity', era: 'classical' },
-  { id: 'the_republic', name: 'The Republic', cost: 60, requires: ['code_of_laws', 'literacy'], unlocks: 'Senate government', era: 'classical' },
+  { id: 'trade', name: 'Trade', cost: 54, requires: ['code_of_laws', 'currency'], unlocks: 'Caravan / Caravanserai of Envoys', era: 'classical' },
+  { id: 'seafaring', name: 'Seafaring', cost: 54, requires: ['map_making', 'pottery'], unlocks: 'Explorer / Harbor; Triremes sail open ocean', era: 'classical' },
+  { id: 'astronomy', name: 'Astronomy', cost: 54, requires: ['mathematics', 'mysticism'], unlocks: 'Star Vault', era: 'classical' },
+  { id: 'the_republic', name: 'The Republic', cost: 60, requires: ['code_of_laws', 'literacy'], unlocks: 'Senate government / Legion', era: 'classical' },
   { id: 'philosophy', name: 'Philosophy', cost: 60, requires: ['literacy', 'mysticism'], unlocks: '+1 science all cities', era: 'classical' },
-  { id: 'feudalism', name: 'Feudalism', cost: 88, requires: ['monarchy', 'warrior_code'], unlocks: 'Chivalry / Theology', era: 'medieval' },
+  { id: 'feudalism', name: 'Feudalism', cost: 88, requires: ['monarchy', 'warrior_code'], unlocks: 'Pikeman / Drillfield of the Strategist', era: 'medieval' },
   { id: 'bridge_building', name: 'Bridge Building', cost: 88, requires: ['construction', 'iron_working'], unlocks: 'Roads across rivers', era: 'medieval' },
   { id: 'engineering', name: 'Engineering', cost: 88, requires: ['construction', 'the_wheel'], unlocks: 'Invention / Sanitation', era: 'medieval' },
   { id: 'navigation', name: 'Navigation', cost: 88, requires: ['astronomy', 'seafaring'], unlocks: 'Caravel', era: 'medieval' },
-  { id: 'banking', name: 'Banking', cost: 94, requires: ['the_republic', 'trade'], unlocks: 'Bank', era: 'medieval' },
-  { id: 'medicine', name: 'Medicine', cost: 94, requires: ['philosophy', 'trade'], unlocks: 'Chemistry / Sanitation', era: 'medieval' },
+  { id: 'banking', name: 'Banking', cost: 94, requires: ['the_republic', 'trade'], unlocks: 'Bank / Crossroads Bazaar', era: 'medieval' },
+  { id: 'medicine', name: 'Medicine', cost: 94, requires: ['philosophy', 'trade'], unlocks: 'Grand Playhouse', era: 'medieval' },
   { id: 'university', name: 'University', cost: 94, requires: ['mathematics', 'philosophy'], unlocks: 'University building', era: 'medieval' },
-  { id: 'monotheism', name: 'Monotheism', cost: 94, requires: ['philosophy', 'polytheism'], unlocks: '+1 happy all cities', era: 'medieval' },
-  { id: 'invention', name: 'Invention', cost: 94, requires: ['engineering', 'literacy'], unlocks: '+1 shield all cities', era: 'medieval' },
+  { id: 'monotheism', name: 'Monotheism', cost: 94, requires: ['philosophy', 'polytheism'], unlocks: 'Crusader / Choir of Vaults; +1 happy all cities', era: 'medieval' },
+  { id: 'invention', name: 'Invention', cost: 94, requires: ['engineering', 'literacy'], unlocks: 'Tinker\'s Workshop; +1 shield all cities', era: 'medieval' },
   { id: 'chivalry', name: 'Chivalry', cost: 94, requires: ['feudalism', 'horseback_riding'], unlocks: 'Knight', era: 'medieval' },
   { id: 'physics', name: 'Physics', cost: 94, requires: ['literacy', 'navigation'], unlocks: 'Steam Engine / Magnetism', era: 'medieval' },
   { id: 'theology', name: 'Theology', cost: 100, requires: ['feudalism', 'monotheism'], unlocks: 'Cathedral / Sun Temple', era: 'medieval' },
-  { id: 'democracy', name: 'Democracy', cost: 130, requires: ['banking', 'invention'], unlocks: 'Commonwealth', era: 'industrial' },
-  { id: 'economics', name: 'Economics', cost: 130, requires: ['banking', 'university'], unlocks: '+1 gold all cities', era: 'industrial' },
+  { id: 'democracy', name: 'Democracy', cost: 130, requires: ['banking', 'invention'], unlocks: 'Commonwealth / Hall of Free Assembly', era: 'industrial' },
+  { id: 'economics', name: 'Economics', cost: 130, requires: ['banking', 'university'], unlocks: 'Counting House of Plenty; +1 gold all cities', era: 'industrial' },
   { id: 'sanitation', name: 'Sanitation', cost: 130, requires: ['engineering', 'medicine'], unlocks: 'Sewer System (grow past 12)', era: 'industrial' },
-  { id: 'steam_engine', name: 'Steam Engine', cost: 130, requires: ['invention', 'physics'], unlocks: '+1 shield all cities', era: 'industrial' },
-  { id: 'chemistry', name: 'Chemistry', cost: 130, requires: ['medicine', 'university'], unlocks: 'Explosives / Refining', era: 'industrial' },
-  { id: 'magnetism', name: 'Magnetism', cost: 130, requires: ['iron_working', 'physics'], unlocks: 'Frigate', era: 'industrial' },
-  { id: 'theory_of_gravity', name: 'Theory of Gravity', cost: 130, requires: ['astronomy', 'university'], unlocks: 'Flight / Atomic Theory', era: 'industrial' },
+  { id: 'steam_engine', name: 'Steam Engine', cost: 130, requires: ['invention', 'physics'], unlocks: 'Ironclad; +1 shield all cities', era: 'industrial' },
+  { id: 'chemistry', name: 'Chemistry', cost: 130, requires: ['medicine', 'university'], unlocks: 'Factories pollute less', era: 'industrial' },
+  { id: 'magnetism', name: 'Magnetism', cost: 130, requires: ['iron_working', 'physics'], unlocks: 'Frigate / Galleon', era: 'industrial' },
+  { id: 'theory_of_gravity', name: 'Theory of Gravity', cost: 130, requires: ['astronomy', 'university'], unlocks: 'Orrery of Laws', era: 'industrial' },
   { id: 'gunpowder', name: 'Gunpowder', cost: 130, requires: ['invention', 'iron_working'], unlocks: 'Musketman', era: 'industrial' },
-  { id: 'railroad', name: 'Railroad', cost: 136, requires: ['bridge_building', 'steam_engine'], unlocks: 'Build railroads (1/10 move on rail)', era: 'industrial' },
+  { id: 'railroad', name: 'Railroad', cost: 136, requires: ['bridge_building', 'steam_engine'], unlocks: 'Railroads / Voyage of Origins', era: 'industrial' },
   { id: 'atomic_theory', name: 'Atomic Theory', cost: 136, requires: ['physics', 'theory_of_gravity'], unlocks: '+1 science all cities', era: 'industrial' },
-  { id: 'explosives', name: 'Explosives', cost: 136, requires: ['chemistry', 'gunpowder'], unlocks: 'Mines +1 shield', era: 'industrial' },
-  { id: 'leadership', name: 'Leadership', cost: 136, requires: ['chivalry', 'gunpowder'], unlocks: 'Cavalry', era: 'industrial' },
+  { id: 'explosives', name: 'Explosives', cost: 136, requires: ['chemistry', 'gunpowder'], unlocks: 'Engineers (transform terrain); mines +1 shield', era: 'industrial' },
+  { id: 'leadership', name: 'Leadership', cost: 136, requires: ['chivalry', 'gunpowder'], unlocks: 'Dragoons', era: 'industrial' },
   { id: 'metallurgy', name: 'Metallurgy', cost: 136, requires: ['gunpowder', 'university'], unlocks: 'Cannon / Coastal Battery', era: 'industrial' },
-  { id: 'industrialization', name: 'Industrialization', cost: 142, requires: ['banking', 'railroad'], unlocks: 'Factory / Freight / Ironworks', era: 'industrial' },
+  { id: 'industrialization', name: 'Industrialization', cost: 142, requires: ['banking', 'railroad'], unlocks: 'Factory / Freight / Transport / Ironworks / Suffrage Monument', era: 'industrial' },
   { id: 'conscription', name: 'Conscription', cost: 142, requires: ['democracy', 'metallurgy'], unlocks: 'Rifleman', era: 'industrial' },
-  { id: 'electricity', name: 'Electricity', cost: 142, requires: ['magnetism', 'metallurgy'], unlocks: '+1 gold all cities', era: 'industrial' },
+  { id: 'electricity', name: 'Electricity', cost: 142, requires: ['magnetism', 'metallurgy'], unlocks: 'Destroyer; +1 gold all cities', era: 'industrial' },
   { id: 'communism', name: 'Communism', cost: 148, requires: ['industrialization', 'philosophy'], unlocks: 'Collective / Police Station', era: 'industrial' },
-  { id: 'the_corporation', name: 'The Corporation', cost: 148, requires: ['economics', 'industrialization'], unlocks: 'Electronics / Mass Production', era: 'industrial' },
-  { id: 'steel', name: 'Steel', cost: 148, requires: ['electricity', 'industrialization'], unlocks: 'Automobile / Machine Tools', era: 'industrial' },
+  { id: 'the_corporation', name: 'The Corporation', cost: 148, requires: ['economics', 'industrialization'], unlocks: 'Stock Exchange', era: 'industrial' },
+  { id: 'steel', name: 'Steel', cost: 148, requires: ['electricity', 'industrialization'], unlocks: 'Cruiser', era: 'industrial' },
   { id: 'refrigeration', name: 'Refrigeration', cost: 148, requires: ['electricity', 'sanitation'], unlocks: 'Farmland (+2 food on irrigated land)', era: 'industrial' },
-  { id: 'tactics', name: 'Tactics', cost: 148, requires: ['conscription', 'leadership'], unlocks: 'Land units +1 attack', era: 'industrial' },
+  { id: 'tactics', name: 'Tactics', cost: 148, requires: ['conscription', 'leadership'], unlocks: 'Cavalry / Alpine Troops; land units +1 attack', era: 'industrial' },
   { id: 'fundamentalism', name: 'Fundamentalism', cost: 148, requires: ['conscription', 'theology'], unlocks: 'Creed government', era: 'industrial' },
   { id: 'espionage', name: 'Espionage', cost: 154, requires: ['communism', 'democracy'], unlocks: 'Agent', era: 'industrial' },
-  { id: 'genetic_engineering', name: 'Genetic Engineering', cost: 204, requires: ['medicine', 'the_corporation'], unlocks: 'Gene Clinic', era: 'modern' },
-  { id: 'electronics', name: 'Electronics', cost: 204, requires: ['the_corporation', 'electricity'], unlocks: 'Power Plant', era: 'modern' },
-  { id: 'guerrilla_warfare', name: 'Guerrilla Warfare', cost: 204, requires: ['communism', 'tactics'], unlocks: '+1 defense in cities', era: 'modern' },
+  { id: 'genetic_engineering', name: 'Genetic Engineering', cost: 204, requires: ['medicine', 'the_corporation'], unlocks: 'Gene Clinic / Panacea Institute', era: 'modern' },
+  { id: 'electronics', name: 'Electronics', cost: 204, requires: ['the_corporation', 'electricity'], unlocks: 'Power Plant / Great Turbine Dam', era: 'modern' },
+  { id: 'guerrilla_warfare', name: 'Guerrilla Warfare', cost: 204, requires: ['communism', 'tactics'], unlocks: 'Partisan; +1 defense in cities', era: 'modern' },
   { id: 'refining', name: 'Refining', cost: 204, requires: ['chemistry', 'the_corporation'], unlocks: 'Combustion / Plastics', era: 'modern' },
-  { id: 'machine_tools', name: 'Machine Tools', cost: 204, requires: ['steel', 'tactics'], unlocks: 'Factories +25% shields', era: 'modern' },
+  { id: 'machine_tools', name: 'Machine Tools', cost: 204, requires: ['steel', 'tactics'], unlocks: 'Artillery; factories +25% shields', era: 'modern' },
   { id: 'amphibious_warfare', name: 'Amphibious Warfare', cost: 204, requires: ['navigation', 'tactics'], unlocks: 'Landing Corps', era: 'modern' },
-  { id: 'combustion', name: 'Combustion', cost: 210, requires: ['explosives', 'refining'], unlocks: 'Battleship', era: 'modern' },
-  { id: 'miniaturization', name: 'Miniaturization', cost: 210, requires: ['electronics', 'machine_tools'], unlocks: '+1 science all cities', era: 'modern' },
-  { id: 'automobile', name: 'Automobile', cost: 216, requires: ['combustion', 'steel'], unlocks: 'Tank', era: 'modern' },
+  { id: 'combustion', name: 'Combustion', cost: 210, requires: ['explosives', 'refining'], unlocks: 'Submarine', era: 'modern' },
+  { id: 'miniaturization', name: 'Miniaturization', cost: 210, requires: ['electronics', 'machine_tools'], unlocks: 'Offshore Platform; +1 science all cities', era: 'modern' },
+  { id: 'automobile', name: 'Automobile', cost: 216, requires: ['combustion', 'steel'], unlocks: 'Tank / Battleship', era: 'modern' },
   { id: 'flight', name: 'Flight', cost: 216, requires: ['combustion', 'theory_of_gravity'], unlocks: 'Fighter / Bomber / Airport', era: 'modern' },
-  { id: 'mass_production', name: 'Mass Production', cost: 222, requires: ['automobile', 'the_corporation'], unlocks: 'Computers / Recycling', era: 'modern' },
+  { id: 'mass_production', name: 'Mass Production', cost: 222, requires: ['automobile', 'the_corporation'], unlocks: 'Mass Transit', era: 'modern' },
   { id: 'radio', name: 'Radio', cost: 222, requires: ['electricity', 'flight'], unlocks: '+1 happy all cities', era: 'modern' },
-  { id: 'mobile_warfare', name: 'Mobile Warfare', cost: 222, requires: ['automobile', 'tactics'], unlocks: 'Tanks +1 move', era: 'modern' },
+  { id: 'mobile_warfare', name: 'Mobile Warfare', cost: 222, requires: ['automobile', 'tactics'], unlocks: 'Armor; Tanks +1 move', era: 'modern' },
   { id: 'recycling', name: 'Recycling', cost: 228, requires: ['democracy', 'mass_production'], unlocks: 'Recycling Center', era: 'modern' },
-  { id: 'computers', name: 'Computers', cost: 228, requires: ['mass_production', 'miniaturization'], unlocks: '+25% science', era: 'modern' },
+  { id: 'computers', name: 'Computers', cost: 228, requires: ['mass_production', 'miniaturization'], unlocks: 'Research Lab / Listening Array; +25% science', era: 'modern' },
   { id: 'nuclear_fission', name: 'Nuclear Fission', cost: 228, requires: ['atomic_theory', 'mass_production'], unlocks: 'Atomics Lab', era: 'modern' },
-  { id: 'labor_union', name: 'Labor Union', cost: 228, requires: ['guerrilla_warfare', 'mass_production'], unlocks: '+1 free unit support / city', era: 'modern' },
-  { id: 'advanced_flight', name: 'Advanced Flight', cost: 228, requires: ['machine_tools', 'radio'], unlocks: 'Fighters +1 attack', era: 'modern' },
-  { id: 'robotics', name: 'Robotics', cost: 234, requires: ['computers', 'mobile_warfare'], unlocks: '+1 shield all cities', era: 'modern' },
+  { id: 'labor_union', name: 'Labor Union', cost: 228, requires: ['guerrilla_warfare', 'mass_production'], unlocks: 'Mech. Infantry; +1 free unit support / city', era: 'modern' },
+  { id: 'advanced_flight', name: 'Advanced Flight', cost: 228, requires: ['machine_tools', 'radio'], unlocks: 'Carrier; fighters +1 attack', era: 'modern' },
+  { id: 'robotics', name: 'Robotics', cost: 234, requires: ['computers', 'mobile_warfare'], unlocks: 'Howitzer / Manufacturing Plant; +1 shield all cities', era: 'modern' },
   { id: 'nuclear_power', name: 'Nuclear Power', cost: 234, requires: ['electronics', 'nuclear_fission'], unlocks: 'Clean Power Plants', era: 'modern' },
-  { id: 'combined_arms', name: 'Combined Arms', cost: 234, requires: ['advanced_flight', 'mobile_warfare'], unlocks: 'Land units +1 attack', era: 'modern' },
-  { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Bombers +1 attack / Flak Battery', era: 'modern' },
+  { id: 'combined_arms', name: 'Combined Arms', cost: 234, requires: ['advanced_flight', 'mobile_warfare'], unlocks: 'Paratroopers / Helicopter; land units +1 attack', era: 'modern' },
+  { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Shield Cruiser / Cruise Missile / Flak Battery', era: 'modern' },
   { id: 'laser', name: 'Laser', cost: 240, requires: ['mass_production', 'nuclear_power'], unlocks: 'Military +1 defense', era: 'modern' },
-  { id: 'space_flight', name: 'Space Flight', cost: 240, requires: ['computers', 'rocketry'], unlocks: 'Epoch Spire', era: 'modern' },
-  { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: '−50% pollution', era: 'modern' },
-  { id: 'plastics', name: 'Plastics', cost: 246, requires: ['refining', 'space_flight'], unlocks: 'Recycling clears pollution', era: 'modern' },
-  { id: 'superconductor', name: 'Superconductor', cost: 252, requires: ['laser', 'plastics'], unlocks: 'Fusion Power / Stealth', era: 'modern' },
-  { id: 'stealth', name: 'Stealth', cost: 258, requires: ['robotics', 'superconductor'], unlocks: 'Air units +1 defense', era: 'modern' },
-  { id: 'fusion_power', name: 'Fusion Power', cost: 258, requires: ['nuclear_power', 'superconductor'], unlocks: 'Future Technology', era: 'modern' },
+  { id: 'space_flight', name: 'Space Flight', cost: 240, requires: ['computers', 'rocketry'], unlocks: 'Epoch Spire / Space Truss', era: 'modern' },
+  { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: 'Verdant Accord; −50% pollution', era: 'modern' },
+  { id: 'plastics', name: 'Plastics', cost: 246, requires: ['refining', 'space_flight'], unlocks: 'Drive Component; recycling clears pollution', era: 'modern' },
+  { id: 'superconductor', name: 'Superconductor', cost: 252, requires: ['laser', 'plastics'], unlocks: 'Habitat Module', era: 'modern' },
+  { id: 'stealth', name: 'Stealth', cost: 258, requires: ['robotics', 'superconductor'], unlocks: 'Stealth Fighter / Stealth Bomber; air units +1 defense', era: 'modern' },
+  { id: 'fusion_power', name: 'Fusion Power', cost: 258, requires: ['nuclear_power', 'superconductor'], unlocks: 'Spaceship flights 2 turns shorter, +10% success', era: 'modern' },
   { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: '+50 score', era: 'modern' },
 ];
 
@@ -622,7 +680,87 @@ export const TERRAIN_YIELD: Record<
   mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 2 },
   desert: { food: 0, shields: 1, trade: 0, moveCost: 1, defense: 1 },
   swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
+  tundra: { food: 1, shields: 0, trade: 0, moveCost: 1, defense: 1 },
+  glacier: { food: 0, shields: 0, trade: 0, moveCost: 2, defense: 1 },
+  jungle: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
   river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.25 },
+};
+
+/** Human-readable terrain names (pedia, tile info). */
+export const TERRAIN_NAMES: Record<Terrain, string> = {
+  ocean: 'Ocean',
+  grassland: 'Grassland',
+  plains: 'Plains',
+  forest: 'Forest',
+  hills: 'Hills',
+  mountains: 'Mountains',
+  desert: 'Desert',
+  swamp: 'Swamp',
+  tundra: 'Tundra',
+  glacier: 'Glacier',
+  jungle: 'Jungle',
+  river: 'River',
+};
+
+/**
+ * Special resources — two per land terrain plus Fish/Whales at sea (Civ II layout,
+ * original selection). Yields ADD to the terrain's base yield.
+ */
+export const SPECIALS: SpecialDef[] = [
+  { id: 'cattle', name: 'Cattle', terrains: ['grassland'], food: 1, shields: 1, trade: 0 },
+  { id: 'flax', name: 'Flax', terrains: ['grassland'], food: 0, shields: 1, trade: 2 },
+  { id: 'wheat', name: 'Wheat', terrains: ['plains'], food: 2, shields: 0, trade: 0 },
+  { id: 'bison', name: 'Bison', terrains: ['plains'], food: 0, shields: 2, trade: 0 },
+  { id: 'pheasant', name: 'Pheasant', terrains: ['forest'], food: 2, shields: 0, trade: 0 },
+  { id: 'silk', name: 'Silk', terrains: ['forest'], food: 0, shields: 0, trade: 3 },
+  { id: 'coal', name: 'Coal', terrains: ['hills'], food: 0, shields: 2, trade: 0 },
+  { id: 'wine', name: 'Wine', terrains: ['hills'], food: 0, shields: 0, trade: 4 },
+  { id: 'gold', name: 'Gold', terrains: ['mountains'], food: 0, shields: 0, trade: 6 },
+  { id: 'iron', name: 'Iron', terrains: ['mountains'], food: 0, shields: 3, trade: 0 },
+  { id: 'oasis', name: 'Oasis', terrains: ['desert'], food: 3, shields: 0, trade: 0 },
+  { id: 'oil', name: 'Oil', terrains: ['desert', 'glacier'], food: 0, shields: 3, trade: 0 },
+  { id: 'peat', name: 'Peat', terrains: ['swamp'], food: 0, shields: 4, trade: 0 },
+  { id: 'spice', name: 'Spice', terrains: ['swamp'], food: 2, shields: 0, trade: 4 },
+  { id: 'game', name: 'Game', terrains: ['tundra'], food: 2, shields: 0, trade: 0 },
+  { id: 'furs', name: 'Furs', terrains: ['tundra'], food: 1, shields: 0, trade: 3 },
+  { id: 'ivory', name: 'Ivory', terrains: ['glacier'], food: 1, shields: 1, trade: 4 },
+  { id: 'gems', name: 'Gems', terrains: ['jungle'], food: 0, shields: 0, trade: 4 },
+  { id: 'fruit', name: 'Fruit', terrains: ['jungle'], food: 3, shields: 0, trade: 0 },
+  { id: 'fish', name: 'Fish', terrains: ['ocean'], food: 2, shields: 0, trade: 0 },
+  { id: 'whales', name: 'Whales', terrains: ['ocean'], food: 1, shields: 1, trade: 1 },
+];
+
+export function getSpecial(id: string | null | undefined): SpecialDef | undefined {
+  return id ? SPECIALS.find((s) => s.id === id) : undefined;
+}
+
+/** Special on this tile that still matches its terrain (terraforming can orphan one). */
+export function activeSpecial(tile: { special?: string | null; terrain: Terrain }): SpecialDef | undefined {
+  const sp = getSpecial(tile.special);
+  return sp && sp.terrains.includes(tile.terrain) ? sp : undefined;
+}
+
+/**
+ * Civ II terraforming table. `irrigate`/`mine`: a number = yield bonus (food / shields),
+ * a Terrain = the tile converts to that terrain, null = not allowed.
+ * `transform` = Engineers-only Transform result.
+ */
+export const TERRAFORM: Record<
+  Terrain,
+  { irrigate: number | Terrain | null; mine: number | Terrain | null; transform: Terrain | null }
+> = {
+  ocean: { irrigate: null, mine: null, transform: null },
+  grassland: { irrigate: 1, mine: 'forest', transform: 'hills' },
+  plains: { irrigate: 1, mine: 'forest', transform: 'grassland' },
+  forest: { irrigate: 'plains', mine: 'swamp', transform: 'grassland' },
+  hills: { irrigate: 1, mine: 2, transform: 'plains' },
+  mountains: { irrigate: null, mine: 2, transform: 'hills' },
+  desert: { irrigate: 1, mine: 1, transform: 'plains' },
+  swamp: { irrigate: 'grassland', mine: 'forest', transform: 'plains' },
+  tundra: { irrigate: 1, mine: null, transform: 'desert' },
+  glacier: { irrigate: null, mine: 1, transform: 'tundra' },
+  jungle: { irrigate: 'grassland', mine: 'forest', transform: 'plains' },
+  river: { irrigate: 1, mine: 'forest', transform: 'hills' },
 };
 
 export const CITY_NAMES: string[][] = [

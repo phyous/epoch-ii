@@ -2,6 +2,7 @@
  * Epoch II — Original 16-bit isometric pixel art (homage style, NOT Civ II assets)
  */
 import { PNG } from 'pngjs';
+import { genContentArt } from './gen-content-art.mjs';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -707,4 +708,6 @@ function genMinimapFrame() {
 console.log('Epoch II asset generation...');
 genTerrains(); genUnits(); genCities(); genUI(); genFog();
 genImprovements(); genWonders(); genTitleBanner(); genMinimapFrame();
+// Content pack (new terrains, specials, appended unit/wonder frames).
+genContentArt();
 console.log('Done →', OUT);

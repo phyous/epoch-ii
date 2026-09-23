@@ -1,6 +1,7 @@
 import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialists } from './types';
 import type { GameMap } from './map';
-import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES } from './types';
+import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial } from './types';
+import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonderCity } from './wonders';
 import { govModifiers, activeGovernment, corruptionRate } from './government';
 import { tradeRouteBonus } from './trade';
 import { pollutionPenalty } from './pollution';
@@ -46,6 +47,16 @@ export interface HappinessContext {
   militaryUnhappy: number;
   /** Creed: no citizen is ever unhappy. */
   noUnhappy: boolean;
+  /** Wonder: counts as a Cathedral here (Choir of Vaults). */
+  virtualCathedral?: boolean;
+  /** Wonder: counts as a Police Station here (Suffrage Monument). */
+  virtualPolice?: boolean;
+  /** Extra unhappy→content from wonders (Sky Gardens). */
+  wonderCalm?: number;
+  /** Extra content→happy from wonders (Panacea Institute). */
+  wonderCheer?: number;
+  /** No unhappy citizens in this city (Grand Playhouse). */
+  allContent?: boolean;
 }
 
 /** Per-game rules hooks the pure yield/happiness helpers need (keyed by map object). */
@@ -285,6 +296,8 @@ export function isWorkableOffset(dx: number, dy: number): boolean {
 export function tileWorkScore(t: Tile): number {
   const yld = TERRAIN_YIELD[t.terrain];
   let score = yld.food * 3 + yld.shields * 2 + yld.trade;
+  const sp = activeSpecial(t);
+  if (sp) score += sp.food * 3 + sp.shields * 2 + sp.trade;
   if (t.river) score += 2;
   if (t.improvement === 'irrigation') score += 2;
   if (t.improvement === 'farmland') score += 4;
@@ -527,6 +540,22 @@ export interface TileYieldFlags {
   hasColossus?: boolean;
   /** City working the tile is celebrating (lifts tile penalty / grants rapture trade). */
   celebrating?: boolean;
+  /** Harbor: +1 food on ocean. */
+  harbor?: boolean;
+  /** Offshore Platform: +1 shield on ocean. */
+  offshore?: boolean;
+}
+
+/** Food added by irrigation on this terrain (0 if the terrain converts instead). */
+export function irrigationBonus(tile: Tile): number {
+  const v = TERRAFORM[tile.terrain]?.irrigate;
+  return typeof v === 'number' ? v : 0;
+}
+
+/** Shields added by a mine on this terrain, before Explosives. */
+export function mineBonus(tile: Tile): number {
+  const v = TERRAFORM[tile.terrain]?.mine;
+  return typeof v === 'number' ? v : 0;
 }
 
 /**
@@ -542,9 +571,19 @@ export function tileBaseYield(
   let f = y.food;
   let s = y.shields;
   let tr = y.trade;
-  if (tile.improvement === 'irrigation') f += 1;
+  const sp = activeSpecial(tile);
+  if (sp) {
+    f += sp.food;
+    s += sp.shields;
+    tr += sp.trade;
+  }
+  if (tile.improvement === 'irrigation') f += irrigationBonus(tile);
   if (tile.improvement === 'farmland') f += 2;
-  if (tile.improvement === 'mine') s += 2 + techMineBonus(civ);
+  if (tile.improvement === 'mine') s += mineBonus(tile) + techMineBonus(civ);
+  if (tile.terrain === 'ocean') {
+    if (flags.harbor) f += 1;
+    if (flags.offshore) s += 1;
+  }
   if (tile.road) tr += 1;
   if (tile.rail) tr += 1;
   if (tile.river && tile.terrain !== 'river') tr += 1;
@@ -572,10 +611,18 @@ export function tileBaseYield(
 /** Human-readable tile-improvement adds for tooltips (irrigation/mine/road/…). */
 export function tileImprovementAdds(tile: Tile, civ: CivState): string[] {
   const lines: string[] = [];
-  if (tile.improvement === 'irrigation') lines.push('Irrigation +1 food');
+  const sp = activeSpecial(tile);
+  if (sp) {
+    const bits: string[] = [];
+    if (sp.food) bits.push(`+${sp.food} food`);
+    if (sp.shields) bits.push(`+${sp.shields} shields`);
+    if (sp.trade) bits.push(`+${sp.trade} trade`);
+    lines.push(`${sp.name} ${bits.join(' ')}`);
+  }
+  if (tile.improvement === 'irrigation') lines.push(`Irrigation +${irrigationBonus(tile)} food`);
   if (tile.improvement === 'farmland') lines.push('Farmland +2 food');
   if (tile.improvement === 'mine') {
-    lines.push(`Mine +${2 + techMineBonus(civ)} shields`);
+    lines.push(`Mine +${mineBonus(tile) + techMineBonus(civ)} shields`);
   }
   if (tile.improvement === 'fortress') lines.push('Fortress');
   if (tile.road) lines.push('Road +1 trade');
@@ -612,7 +659,11 @@ export function previewYieldIfToggle(
   );
   const tile = tileAtOffset(city, map, dx, dy);
   const tileYield = tile
-    ? tileBaseYield(tile, civ, { hasColossus })
+    ? tileBaseYield(tile, civ, {
+        hasColossus,
+        harbor: city.buildings.includes('harbor'),
+        offshore: city.buildings.includes('offshore_platform'),
+      })
     : { food: 0, shields: 0, trade: 0 };
 
   const before = calcCityYield(city, map, civ, capitalDist, allCities);
@@ -694,10 +745,15 @@ export function calcCityYield(
     (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('great_library')
   );
   const hasIronworks = cityBuildings.includes('ironworks');
+  const has = (id: string) => cityBuildings.includes(id);
+  const wonderHere = (id: string) => cityHasActiveWonder(city, civ, id);
+  const civWonder = (id: string) => civHasWonder(civ, cities, id);
 
   const celebrating = !!city.celebrating;
+  const harbor = has('harbor');
+  const offshore = has('offshore_platform');
   for (const t of tiles) {
-    const y = tileBaseYield(t, civ, { hasColossus, celebrating });
+    const y = tileBaseYield(t, civ, { hasColossus, celebrating, harbor, offshore });
     food += y.food;
     shields += y.shields;
     trade += y.trade;
@@ -707,16 +763,19 @@ export function calcCityYield(
   // BALANCE-EARLY: capital (palace) free shields +2; other cities keep +1
   shields += cityBuildings.includes('palace') ? 2 : 1;
 
-  trade += tradeRouteBonus(city, cities.length ? cities : [city]);
+  const routes = tradeRouteBonus(city, cities.length ? cities : [city]);
+  trade += civWonder('crossroads') ? routes * 2 : routes;
 
   if (cityBuildings.includes('factory')) {
     shields = Math.floor(shields * 1.5);
     if (techFactoryBonus(civ)) shields = Math.floor(shields * 1.25);
+    if (has('mfg_plant')) shields = Math.floor(shields * 1.25);
   }
-  if (cityBuildings.includes('power_plant') && cityBuildings.includes('factory')) {
+  if (cityBuildings.includes('factory') && (has('power_plant') || hooverPowers(city, civ, map, cities))) {
     shields = Math.floor(shields * 1.5);
   }
   if (hasIronworks) shields = Math.floor(shields * 1.5);
+  if (wonderHere('pyramids')) shields = Math.floor(shields * 1.25);
 
   shields += techShieldFlat(civ);
   if (cityBuildings.includes('clinic')) food += 1;
@@ -734,8 +793,13 @@ export function calcCityYield(
 
   if (cityBuildings.includes('marketplace')) gold = Math.floor(gold * 1.5);
   if (cityBuildings.includes('bank')) gold = Math.floor(gold * 1.5);
+  if (has('stock_exchange') && has('bank')) gold = Math.floor(gold * 1.5);
   if (cityBuildings.includes('library')) science = Math.floor(science * 1.5);
   if (cityBuildings.includes('university')) science = Math.floor(science * 1.5);
+  if (has('research_lab') && has('university')) science = Math.floor(science * 1.5);
+  if (wonderHere('copernicus')) science = Math.floor(science * 1.5);
+  if (wonderHere('newton')) science = Math.floor(science * 2);
+  if (civWonder('seti')) science = Math.floor(science * 1.5);
   if (hasArchive) science += 1;
   if (cityBuildings.includes('atomics_lab')) science += 2;
   science += techScienceFlat(civ);
@@ -792,6 +856,13 @@ export function calcCityYield(
     upkeepFood,
     tithes,
   };
+}
+
+/** Great Turbine Dam: acts as a Power Plant in the owner's cities on its continent. */
+export function hooverPowers(city: City, civ: CivState, map: GameMap, cities: City[]): boolean {
+  const dam = activeWonderCity(civ, cities, 'hoover');
+  if (!dam) return false;
+  return continentId(map.tiles, dam.x, dam.y) === continentId(map.tiles, city.x, city.y);
 }
 
 /** Food box: grows with city size (Civ II: (size + 1) rows of 10; here size×10 + 20). */
@@ -914,18 +985,20 @@ export function updateHappiness(
   const b = city.buildings;
   if (b.includes('temple')) calm(templeRelief);
   if (b.includes('colosseum')) calm(2);
-  if (b.includes('cathedral')) calm(3);
+  if (b.includes('cathedral') || c.virtualCathedral) calm(3);
   if (b.includes('clinic')) calm(1);
-  if (b.includes('police') && govId === 'collective') calm(2);
+  if ((b.includes('police') || c.virtualPolice) && govId === 'collective') calm(2);
+  calm(c.wonderCalm ?? 0);
   // 4. Units
   calm(c.martialLaw);
   makeUnhappy(c.militaryUnhappy);
   // 5. Wonders / techs
   let bonus = (hasOracle ? 2 : 0) + Math.max(0, govHappy) + Math.max(0, techHappy);
   if (b.includes('hanging_gardens')) bonus += 1;
+  bonus += Math.max(0, c.wonderCheer ?? 0);
   cheer(bonus);
-  // 6. Creed
-  if (c.noUnhappy) calm(unhappy);
+  // 6. Creed / Grand Playhouse
+  if (c.noUnhappy || c.allContent) calm(unhappy);
 
   city.happy = happy;
   city.content = content;
@@ -951,21 +1024,28 @@ export function canGrow(city: City): boolean {
   return city.buildings.includes('sewer');
 }
 
-/** Per-turn gold upkeep for a city's improvements (palace/wonders are 0). */
-export function cityBuildingMaintenance(city: City): number {
+/**
+ * Per-turn gold upkeep for a city's improvements (palace/wonders are 0).
+ * `freeOneGold` = Counting House of Plenty: 1-gold buildings cost nothing.
+ */
+export function cityBuildingMaintenance(city: City, freeOneGold = false): number {
   let total = 0;
   for (const id of city.buildings) {
     const b = BUILDINGS.find((x) => x.id === id);
-    if (b) total += b.maintenance;
+    if (!b) continue;
+    if (freeOneGold && b.maintenance === 1) continue;
+    total += b.maintenance;
   }
   return total;
 }
 
 /** Empire total building maintenance for a civ. */
 export function civBuildingMaintenance(cities: City[], civId: number): number {
+  const smith = wonderCity(cities, 'adam_smith');
+  const free = !!smith && smith.civId === civId;
   return cities
     .filter((c) => c.civId === civId)
-    .reduce((sum, c) => sum + cityBuildingMaintenance(c), 0);
+    .reduce((sum, c) => sum + cityBuildingMaintenance(c, free), 0);
 }
 
 /** Gold refund when selling a building (half cost, floored). */
