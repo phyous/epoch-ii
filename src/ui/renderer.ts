@@ -1,7 +1,9 @@
 import type { Game } from '../game/game';
-import { CIVS, UNIT_TYPES, cityRoofColumn, activeSpecial, type Tile } from '../game/types';
+import { CIVS, UNIT_TYPES, BUILDINGS, cityRoofColumn, activeSpecial, type Tile, type City } from '../game/types';
 import type { AssetPack } from './assets';
 import { unitFrameIndex } from './assets';
+import { tileHasHut } from '../game/huts';
+import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow, tileBaseYield, workedTiles } from '../game/economy';
 
 export const TILE_W = 64;
 export const TILE_H = 32;
@@ -18,6 +20,24 @@ export function formatCitySizeLabel(name: string, size: number): string {
 
 export type StackBadgeInfo = { count: number; label: string; x: number; y: number };
 export type CityLabelInfo = { name: string; size: number; label: string; x: number; y: number };
+/** Own-city status line under the name plate (e2e / debug). */
+export type CityStatusInfo = {
+  cityId: number;
+  prod: string | null;
+  prodTurns: number | null;
+  /** Turns to grow; negative when starving (then foodNet is the deficit). */
+  growTurns: number | null;
+  foodNet?: number;
+};
+/** Floating combat result drawn over the map for a moment. */
+export type MapFloater = { x: number; y: number; text: string; color: string; born: number; sub?: string };
+
+/** Whole turns to finish `remain` at `rate` per turn (null when stalled). */
+function turnsFor(remain: number, rate: number): number | null {
+  if (remain <= 0) return 1;
+  if (rate <= 0) return null;
+  return Math.max(1, Math.ceil(remain / rate));
+}
 
 export class MapRenderer {
   canvas: HTMLCanvasElement;
@@ -41,12 +61,52 @@ export class MapRenderer {
   /** Long-press / info highlight tile. */
   inspectX = -1;
   inspectY = -1;
+  /** Draw national borders (Civ III-style tinted edges around city work radii). */
+  showBorders = true;
+  /** Border segments drawn last frame, per civ (e2e flag: borders really render). */
+  lastBorderStats: { segments: number; civs: number[] } = { segments: 0, civs: [] };
+  /** Own-city status lines drawn last frame (e2e / debug). */
+  lastCityStatus: CityStatusInfo[] = [];
+  /** Paratrooper drop mode: tiles the selected unit may drop on. */
+  paradropTargets: { x: number; y: number }[] | null = null;
+  /** Combat odds preview over a hostile tile (hover / first tap). */
+  oddsPreview: { x: number; y: number; pct: number; label: string } | null = null;
+  /** Floating combat results (rise + fade). */
+  floaters: MapFloater[] = [];
+  /** Screen rects of city plates from the last render (hit-testing). */
+  private cityPlateRects = new Map<number, { x: number; y: number; w: number; h: number; tx: number; ty: number }>();
+  private ownerCache: { sig: string; w: number; owner: Int16Array } | null = null;
+  private cityStatusCache = new Map<string, CityStatusInfo>();
+
+  /** City-screen yield icons (same art as the HTML ledger). */
+  private uiIcons: Record<string, HTMLImageElement> = {};
 
   constructor(canvas: HTMLCanvasElement, assets: AssetPack) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.assets = assets;
     this.ctx.imageSmoothingEnabled = false;
+    for (const k of ['food', 'shield', 'trade']) {
+      const img = new Image();
+      img.src = `./assets/city-ui/${k}.png`;
+      this.uiIcons[k] = img;
+    }
+  }
+
+  /** Draw a city-ui yield icon (falls back to the icons.png strip until loaded). */
+  private drawYieldIcon(ctx: CanvasRenderingContext2D, kind: 'food' | 'shield' | 'trade', x: number, y: number, size: number): void {
+    const img = this.uiIcons[kind];
+    if (img && img.complete && img.naturalWidth > 0) ctx.drawImage(img, x, y, size, size);
+    else this.drawIcon(ctx, kind, x, y, size);
+  }
+
+  /** Resolve once the yield icons are decoded (city radius paints once). */
+  uiIconsReady(): Promise<void> {
+    return Promise.all(
+      Object.values(this.uiIcons).map((img) =>
+        img.complete ? Promise.resolve() : new Promise<void>((r) => { img.onload = () => r(); img.onerror = () => r(); })
+      )
+    ).then(() => undefined);
   }
 
   /** Drawing width in CSS pixels. */
@@ -159,59 +219,7 @@ export class MapRenderer {
         continue;
       }
 
-      // Base biome (legacy 'river' terrain → grassland underlay)
-      const baseTerrain =
-        tile.terrain === 'river' ? 'grassland' : tile.terrain;
-      const img = assets.terrain[baseTerrain] ?? assets.terrain.grassland;
-      ctx.drawImage(img, dx, dy, tw, th);
-
-      // River overlay from neighbor bitmask
-      const riverMask =
-        tile.riverMask ||
-        (tile.river ? 4 : 0); /* fallback stub if mask missing */
-      if (tile.river && riverMask > 0 && assets.riverSheet) {
-        const fw = assets.riverMeta.frameW;
-        const fh = assets.riverMeta.frameH;
-        const col = riverMask % assets.riverMeta.cols;
-        const row = (riverMask / assets.riverMeta.cols) | 0;
-        ctx.drawImage(
-          assets.riverSheet,
-          col * fw,
-          row * fh,
-          fw,
-          fh,
-          dx,
-          dy,
-          tw,
-          th
-        );
-      }
-
-      // Improvements strip 448×32: irrig@0 mine@64 fortress@128 road@192 rail@256 farmland@320 pollution@384
-      if (tile.improvement === 'irrigation') {
-        ctx.drawImage(assets.improvements, 0, 0, 64, 32, dx, dy, tw, th);
-      } else if (tile.improvement === 'farmland') {
-        ctx.drawImage(assets.improvements, 320, 0, 64, 32, dx, dy, tw, th);
-      } else if (tile.improvement === 'mine') {
-        ctx.drawImage(assets.improvements, 64, 0, 64, 32, dx, dy, tw, th);
-      }
-      if (tile.rail) {
-        ctx.drawImage(assets.improvements, 256, 0, 64, 32, dx, dy, tw, th);
-      } else if (tile.road) {
-        ctx.drawImage(assets.improvements, 192, 0, 64, 32, dx, dy, tw, th);
-      }
-      if (tile.improvement === 'fortress') {
-        ctx.drawImage(assets.improvements, 128, 0, 64, 32, dx, dy, tw, th);
-      }
-      if (tile.pollution) {
-        ctx.drawImage(assets.improvements, 384, 0, 64, 32, dx, dy, tw, th);
-      }
-      // Special resource icon (content pack).
-      this.drawSpecial(ctx, tile, scr.x, scr.y, zoom);
-      // Tribal village (engine may add `tile.hut`); guarded so either schema compiles.
-      if ((tile as { hut?: boolean }).hut) {
-        this.drawHut(ctx, scr.x, scr.y, zoom);
-      }
+      this.drawTileArt(ctx, tile, scr.x, scr.y, tw, th, zoom);
 
       if (!tile.visible[pid]) {
         ctx.globalAlpha = 0.4;
@@ -228,8 +236,13 @@ export class MapRenderer {
       }
     }
 
+    // National borders over terrain, under cities and units
+    if (this.showBorders) this.drawBorders(game, order, cx, cy, zoom, tw, th);
+    else this.lastBorderStats = { segments: 0, civs: [] };
+
     // Move / attack destination tints (selected unit)
     this.drawMoveHints(game, cx, cy, zoom, tw, th);
+    this.drawParadropTargets(game, cx, cy, zoom, tw, th);
 
     // Cities (sprites under units so roofs peek through stacks)
     for (const city of game.cities) {
@@ -384,6 +397,28 @@ export class MapRenderer {
             pct > 0.5 ? '#2A803E' : pct > 0.25 ? '#DAB02A' : '#AC2A2A';
           ctx.fillStyle = fill;
           ctx.fillRect(bx, by, barW * Math.max(0, Math.min(1, pct)), barH);
+          // Veteran pips: one brass chevron per level, left of the bar.
+          if (unit.veteran > 0) {
+            const pw = Math.max(3, 3.5 * zoom);
+            for (let v = 0; v < unit.veteran; v++) {
+              const px = bx - 3 - (v + 1) * (pw + 1.5);
+              const py = by + barH / 2;
+              ctx.fillStyle = '#14100C';
+              ctx.beginPath();
+              ctx.moveTo(px - 1, py - pw - 1);
+              ctx.lineTo(px + pw + 1, py);
+              ctx.lineTo(px - 1, py + pw + 1);
+              ctx.closePath();
+              ctx.fill();
+              ctx.fillStyle = '#DCBC60';
+              ctx.beginPath();
+              ctx.moveTo(px, py - pw);
+              ctx.lineTo(px + pw, py);
+              ctx.lineTo(px, py + pw);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
         }
       });
 
@@ -402,51 +437,27 @@ export class MapRenderer {
     }
 
     // City name plates ON TOP (readable + hit-test target; never bury stack badge under these)
-    // UX-CITY-SIZE: `Name · sz N` — · sz in GOLD_DIM; size numeral + name in civ color
+    // Plate: [size] Name (civ colors); own cities add a status row: production + turns, growth turns.
     const cityLabelAnchor = new Map<string, { right: number; top: number }>();
     this.lastCityLabels = [];
+    this.lastCityStatus = [];
+    this.cityPlateRects.clear();
     for (const city of game.cities) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       if (!(tile.visible[pid] || city.civId === pid)) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      const civ = CIVS[city.civId]!;
-      ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
-      ctx.textBaseline = 'alphabetic';
-      const label = formatCitySizeLabel(city.name, city.size);
-      const namePart = city.name;
-      const midPart = ' · sz ';
-      const sizePart = String(city.size);
-      const twm = ctx.measureText(label).width;
-      const plateX = scr.x - twm / 2 - 4;
-      const plateY = scr.y + 6;
-      ctx.fillStyle = 'rgba(0,0,0,0.72)';
-      ctx.fillRect(plateX, plateY, twm + 8, 15);
-      ctx.strokeStyle = GOLD_DIM;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(plateX, plateY, twm + 8, 15);
-      // Segmented draw: name + size numeral civ color; ` · sz ` dim gold
-      let tx = scr.x - twm / 2;
-      const ty = scr.y + 17;
-      ctx.textAlign = 'left';
-      ctx.fillStyle = civ.color;
-      ctx.fillText(namePart, tx, ty);
-      tx += ctx.measureText(namePart).width;
-      ctx.fillStyle = GOLD_DIM;
-      ctx.fillText(midPart, tx, ty);
-      tx += ctx.measureText(midPart).width;
-      ctx.fillStyle = civ.color;
-      ctx.fillText(sizePart, tx, ty);
-      cityLabelAnchor.set(`${city.x},${city.y}`, {
-        right: plateX + twm + 8,
-        top: plateY,
-      });
+      if (scr.x < -200 || scr.x > w + 200 || scr.y < -80 || scr.y > h + 80) continue;
+      // Below the units' HP bars / veteran pips (bar sits at y + 7·zoom … 11·zoom).
+      const rect = this.drawCityPlate(ctx, game, city, scr.x, scr.y + Math.max(8, 12.5 * zoom), zoom, city.civId === pid);
+      this.cityPlateRects.set(city.id, rect);
+      cityLabelAnchor.set(`${city.x},${city.y}`, { right: rect.x + rect.w, top: rect.y });
       this.lastCityLabels.push({
         name: city.name,
         size: city.size,
-        label,
-        x: plateX,
-        y: plateY,
+        label: formatCitySizeLabel(city.name, city.size),
+        x: rect.x,
+        y: rect.y,
       });
     }
 
@@ -463,11 +474,13 @@ export class MapRenderer {
         ax = beside.right + 4;
         ay = beside.top;
       }
-      ctx.font = `bold ${Math.max(11, 12 * zoom)}px "Segoe UI", sans-serif`;
+      // Fixed readable size at every zoom (12–15px), never smaller than a tap label.
+      const fs = Math.round(Math.max(12, Math.min(15, 11 * zoom)));
+      ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
+      ctx.textBaseline = 'middle';
       const bw = Math.ceil(ctx.measureText(badge).width) + 10;
-      const bh = 16;
+      const bh = fs + 6;
       const bx = Math.max(2, Math.min(w - bw - 2, ax));
       const by = Math.max(2, Math.min(h - bh - 2, ay));
       ctx.fillStyle = 'rgba(20, 16, 12, 0.96)';
@@ -476,13 +489,16 @@ export class MapRenderer {
       ctx.lineWidth = 2;
       ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
       ctx.fillStyle = '#FFF0B8';
-      ctx.fillText(badge, bx + 5, by + 12);
+      ctx.fillText(badge, bx + 5, by + bh / 2 + 1);
+      ctx.textBaseline = 'alphabetic';
       this.lastStackBadges.push({ count: item.count, label: badge, x: bx, y: by });
     }
 
     // FEAT-GOTO: path preview + destination marker (canvas only, original palette)
     this.drawGotoOverlays(game, pid, cx, cy, zoom, tw, th, GOLD, GOLD_DIM, OUTLINE);
     this.drawPreviewPath(game, cx, cy, zoom, tw, th, OUTLINE);
+    this.drawOddsPreview(game, cx, cy, zoom, th);
+    this.drawFloaters(game, cx, cy, zoom, th);
 
     void margin;
     void UNIT_TYPES;
@@ -614,6 +630,503 @@ export class MapRenderer {
     ctx.fillStyle = '#FFF0B8';
     ctx.fillText(label, d.x, by + bh / 2 + 1);
     ctx.restore();
+  }
+
+
+  /** Terrain, river, improvements, pollution, special resource and hut for one tile. */
+  drawTileArt(
+    ctx: CanvasRenderingContext2D,
+    tile: Tile,
+    x: number,
+    y: number,
+    tw: number,
+    th: number,
+    zoom: number
+  ): void {
+    const { assets } = this;
+    const dx = x - tw / 2;
+    const dy = y - th / 2;
+    // Base biome (legacy 'river' terrain → grassland underlay)
+    const baseTerrain = tile.terrain === 'river' ? 'grassland' : tile.terrain;
+    const img = assets.terrain[baseTerrain] ?? assets.terrain.grassland;
+    ctx.drawImage(img, dx, dy, tw, th);
+    // River overlay from neighbor bitmask
+    const riverMask = tile.riverMask || (tile.river ? 4 : 0);
+    if (tile.river && riverMask > 0 && assets.riverSheet) {
+      const fw = assets.riverMeta.frameW;
+      const fh = assets.riverMeta.frameH;
+      const col = riverMask % assets.riverMeta.cols;
+      const row = (riverMask / assets.riverMeta.cols) | 0;
+      ctx.drawImage(assets.riverSheet, col * fw, row * fh, fw, fh, dx, dy, tw, th);
+    }
+    // Improvements strip 448×32: irrig@0 mine@64 fortress@128 road@192 rail@256 farmland@320 pollution@384
+    if (tile.improvement === 'irrigation') ctx.drawImage(assets.improvements, 0, 0, 64, 32, dx, dy, tw, th);
+    else if (tile.improvement === 'farmland') ctx.drawImage(assets.improvements, 320, 0, 64, 32, dx, dy, tw, th);
+    else if (tile.improvement === 'mine') ctx.drawImage(assets.improvements, 64, 0, 64, 32, dx, dy, tw, th);
+    if (tile.rail) ctx.drawImage(assets.improvements, 256, 0, 64, 32, dx, dy, tw, th);
+    else if (tile.road) ctx.drawImage(assets.improvements, 192, 0, 64, 32, dx, dy, tw, th);
+    if (tile.improvement === 'fortress') ctx.drawImage(assets.improvements, 128, 0, 64, 32, dx, dy, tw, th);
+    if (tile.pollution) ctx.drawImage(assets.improvements, 384, 0, 64, 32, dx, dy, tw, th);
+    // Special resource icon (content pack).
+    this.drawSpecial(ctx, tile, x, y, zoom);
+    // Tribal village
+    if (tileHasHut(tile)) this.drawHut(ctx, x, y, zoom);
+  }
+
+  /**
+   * Civ owning each tile: nearest city (by the player's knowledge: explored city
+   * tiles) whose 21-tile work radius covers it. Cached until cities change.
+   */
+  tileOwners(game: Game): Int16Array {
+    const pid = game.config.playerCivId;
+    const W = game.map.width;
+    const H = game.map.height;
+    const known = game.cities.filter((c) => game.map.tiles[c.y]?.[c.x]?.explored[pid]);
+    const sig = `${W}x${H}|${known.map((c) => `${c.id}:${c.civId}:${c.x},${c.y}`).join(';')}`;
+    if (this.ownerCache && this.ownerCache.sig === sig) return this.ownerCache.owner;
+    const owner = new Int16Array(W * H).fill(-1);
+    const best = new Float32Array(W * H).fill(Infinity);
+    const bestId = new Int32Array(W * H).fill(0x7fffffff);
+    for (const c of known) {
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (!(dx === 0 && dy === 0) && !isWorkableOffset(dx, dy)) continue;
+          const x = c.x + dx;
+          const y = c.y + dy;
+          if (x < 0 || y < 0 || x >= W || y >= H) continue;
+          const i = y * W + x;
+          const d = dx * dx + dy * dy;
+          if (d < best[i]! || (d === best[i]! && c.id < bestId[i]!)) {
+            best[i] = d;
+            bestId[i] = c.id;
+            owner[i] = c.civId;
+          }
+        }
+      }
+    }
+    this.ownerCache = { sig, w: W, owner };
+    return owner;
+  }
+
+  /** Civ III-style national borders: a tinted, inset edge line wherever ownership changes. */
+  private drawBorders(
+    game: Game,
+    order: { x: number; y: number }[],
+    cx: number,
+    cy: number,
+    zoom: number,
+    tw: number,
+    th: number
+  ): void {
+    const { ctx } = this;
+    const pid = game.config.playerCivId;
+    const W = game.map.width;
+    const H = game.map.height;
+    const owner = this.tileOwners(game);
+    const paths = new Map<number, Path2D>();
+    let segments = 0;
+    const inset = 0.12;
+    const ownerAt = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? -1 : owner[y * W + x]!);
+    for (const { x, y } of order) {
+      const o = owner[y * W + x]!;
+      if (o < 0) continue;
+      const tile = game.map.tiles[y]![x]!;
+      if (!tile.explored[pid]) continue;
+      const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+      const top = { x: scr.x, y: scr.y - th / 2 };
+      const right = { x: scr.x + tw / 2, y: scr.y };
+      const bottom = { x: scr.x, y: scr.y + th / 2 };
+      const left = { x: scr.x - tw / 2, y: scr.y };
+      const pull = (p: { x: number; y: number }) => ({ x: p.x + (scr.x - p.x) * inset, y: p.y + (scr.y - p.y) * inset });
+      const edges: [number, number, { x: number; y: number }, { x: number; y: number }][] = [
+        [x + 1, y, right, bottom],
+        [x, y + 1, bottom, left],
+        [x - 1, y, left, top],
+        [x, y - 1, top, right],
+      ];
+      let path: Path2D | undefined;
+      for (const [nx, ny, a, b] of edges) {
+        if (ownerAt(nx, ny) === o) continue;
+        if (!path) {
+          path = paths.get(o);
+          if (!path) {
+            path = new Path2D();
+            paths.set(o, path);
+          }
+        }
+        const pa = pull(a);
+        const pb = pull(b);
+        path.moveTo(pa.x, pa.y);
+        path.lineTo(pb.x, pb.y);
+        segments++;
+      }
+    }
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const [civId, path] of paths) {
+      const civ = CIVS[civId];
+      if (!civ) continue;
+      ctx.globalAlpha = 0.32;
+      ctx.strokeStyle = civ.color;
+      ctx.lineWidth = Math.max(3, 5 * zoom);
+      ctx.stroke(path);
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = '#14100C';
+      ctx.lineWidth = Math.max(1.5, 2.2 * zoom);
+      ctx.stroke(path);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = civ.color;
+      ctx.lineWidth = Math.max(1, 1.3 * zoom);
+      ctx.setLineDash(civId === pid ? [] : [6 * zoom, 3 * zoom]);
+      ctx.stroke(path);
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    this.lastBorderStats = { segments, civs: [...paths.keys()].sort((a, b) => a - b) };
+  }
+
+  /** Paratrooper drop mode: green-tinted valid drop tiles. */
+  private drawParadropTargets(game: Game, cx: number, cy: number, zoom: number, tw: number, th: number): void {
+    const targets = this.paradropTargets;
+    if (!targets?.length) return;
+    for (const t of targets) {
+      const scr = this.tileToScreen(t.x, t.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      this.fillIsoDiamond(this.ctx, scr.x, scr.y, tw, th, 'rgba(96, 200, 110, 0.28)');
+      this.strokeIsoDiamond(this.ctx, scr.x, scr.y, tw * 0.9, th * 0.9, '#8ee08a', 1.5, 0.9);
+    }
+  }
+
+  /** Production / growth summary for an own city (cached per turn + city state). */
+  cityStatus(game: Game, city: City): CityStatusInfo {
+    const key = `${game.turn}|${city.id}|${city.size}|${city.production}|${city.shields}|${city.food}|${city.worked?.length ?? 0}|${city.buildings.length}|${city.happy},${city.unhappy}`;
+    const hit = this.cityStatusCache.get(key);
+    if (hit) return hit;
+    if (this.cityStatusCache.size > 400) this.cityStatusCache.clear();
+    const civ = game.civs[city.civId];
+    let prodTurns: number | null = null;
+    let growTurns: number | null = null;
+    let foodNet = 0;
+    if (civ) {
+      try {
+        const yld = calcCityYield(city, game.map, civ, game.capitalDistance(city), game.cities);
+        const shields = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
+        if (city.production) prodTurns = turnsFor(game.prodCost(city.production) - city.shields, shields);
+        const food = yld.food + (city.celebrating ? 1 : 0);
+        foodNet = food;
+        if (food > 0 && canGrow(city)) growTurns = turnsFor(foodNeeded(city) - city.food, food);
+        else if (food < 0) growTurns = -Math.max(1, Math.ceil((city.food + 1) / -food));
+      } catch {
+        /* partial state */
+      }
+    }
+    const info: CityStatusInfo = { cityId: city.id, prod: city.production, prodTurns, growTurns, foodNet };
+    this.cityStatusCache.set(key, info);
+    return info;
+  }
+
+  private drawIcon(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, size: number): void {
+    const i = this.assets.iconMeta.icons.indexOf(name);
+    if (i < 0) return;
+    const s = this.assets.iconMeta.size;
+    ctx.drawImage(this.assets.icons, i * s, 0, s, s, x, y, size, size);
+  }
+
+  /** City plate: [size] Name, plus a status row (production + turns, growth) for own cities. */
+  private drawCityPlate(
+    ctx: CanvasRenderingContext2D,
+    game: Game,
+    city: City,
+    cx: number,
+    top: number,
+    zoom: number,
+    own: boolean
+  ): { x: number; y: number; w: number; h: number; tx: number; ty: number } {
+    const civ = CIVS[city.civId]!;
+    const fs = Math.round(Math.max(11, Math.min(15, 11 * zoom)));
+    const rowH = fs + 5;
+    ctx.save();
+    ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const sizeTxt = String(city.size);
+    const boxW = Math.max(rowH, Math.ceil(ctx.measureText(sizeTxt).width) + 8);
+    const nameW = Math.ceil(ctx.measureText(city.name).width);
+    let w = boxW + 6 + nameW + 6;
+    // Status row (own cities only)
+    const fs2 = Math.max(10, fs - 2);
+    const icon = fs2 + 1;
+    let status: CityStatusInfo | null = null;
+    let prodTxt = '';
+    let growTxt = '';
+    if (own) {
+      status = this.cityStatus(game, city);
+      this.lastCityStatus.push(status);
+      prodTxt = city.production ? (status.prodTurns == null ? '∞' : `${status.prodTurns}`) : 'Idle';
+      growTxt =
+        status.growTurns == null
+          ? '–'
+          : status.growTurns < 0
+            ? `${status.foodNet ?? -1}`.replace('-', '−')
+            : `${status.growTurns}`;
+      ctx.font = `bold ${fs2}px "Segoe UI", sans-serif`;
+      const sw = icon + 3 + ctx.measureText(prodTxt).width + 8 + icon + 3 + ctx.measureText(growTxt).width + 10;
+      w = Math.max(w, Math.ceil(sw));
+    }
+    const h = own ? rowH + fs2 + 6 : rowH;
+    const x = Math.round(cx - w / 2);
+    const y = Math.round(top);
+    // Plate
+    ctx.fillStyle = 'rgba(12, 10, 8, 0.84)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = own ? 'rgba(220, 188, 96, 0.8)' : 'rgba(220, 188, 96, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    // Size box in civ colour
+    ctx.fillStyle = civ.color;
+    ctx.fillRect(x + 1, y + 1, boxW, rowH - 2);
+    const lum = luminance(civ.color);
+    ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = lum > 0.5 ? '#14100C' : '#FFF6DC';
+    ctx.textAlign = 'center';
+    ctx.fillText(sizeTxt, x + 1 + boxW / 2, y + rowH / 2);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F4EAD0';
+    ctx.fillText(city.name, x + boxW + 6, y + rowH / 2);
+    if (own && status) {
+      const ry = y + rowH + (fs2 + 6) / 2;
+      let tx = x + 5;
+      ctx.font = `bold ${fs2}px "Segoe UI", sans-serif`;
+      // Production: unit sprite or shield icon
+      const ut = city.production ? UNIT_TYPES.find((u) => u.id === city.production) : undefined;
+      if (ut) {
+        const m = this.assets.unitMeta;
+        const idx = unitFrameIndex(ut.id, m);
+        ctx.drawImage(this.assets.units, (idx % m.cols) * m.frameW, ((idx / m.cols) | 0) * m.frameH, m.frameW, m.frameH, tx - 1, ry - icon / 2 - 1, icon + 2, icon + 2);
+      } else {
+        const b = city.production ? BUILDINGS.find((x2) => x2.id === city.production) : undefined;
+        if (b?.wonder) this.drawIcon(ctx, 'tech', tx, ry - icon / 2, icon);
+        else this.drawYieldIcon(ctx, 'shield', tx, ry - icon / 2, icon);
+      }
+      tx += icon + 3;
+      ctx.fillStyle = city.production ? (isInDisorder(city) ? '#F08070' : '#E8D8A8') : '#F0A060';
+      ctx.fillText(prodTxt, tx, ry);
+      tx += ctx.measureText(prodTxt).width + 8;
+      this.drawYieldIcon(ctx, 'food', tx, ry - icon / 2, icon);
+      tx += icon + 3;
+      ctx.fillStyle = status.growTurns != null && status.growTurns < 0 ? '#F08070' : '#A8E090';
+      ctx.fillText(growTxt, tx, ry);
+    }
+    if (city.celebrating || isInDisorder(city)) {
+      // Corner flag: gold star (celebrating) / red bar (disorder)
+      ctx.fillStyle = city.celebrating ? '#FFD84A' : '#E04A3A';
+      ctx.beginPath();
+      ctx.arc(x + w - 1, y + 1, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return { x, y, w, h, tx: x, ty: y };
+  }
+
+  /** "72%" win-odds badge over a hostile tile. */
+  private drawOddsPreview(game: Game, cx: number, cy: number, zoom: number, th: number): void {
+    const o = this.oddsPreview;
+    if (!o) return;
+    const { ctx } = this;
+    const scr = this.tileToScreen(o.x, o.y, game.cameraX, game.cameraY, zoom, cx, cy);
+    this.strokeIsoDiamond(ctx, scr.x, scr.y, TILE_W * zoom, th, '#F06A50', 2.5, 0.95);
+    const pct = `${o.pct}%`;
+    ctx.save();
+    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    const w1 = ctx.measureText(pct).width;
+    ctx.font = '600 11px "Segoe UI", sans-serif';
+    const w2 = ctx.measureText(o.label).width;
+    const bw = Math.ceil(Math.max(w1, w2)) + 14;
+    const bh = 34;
+    const bx = Math.round(scr.x - bw / 2);
+    const by = Math.round(scr.y - th / 2 - bh - 26 * zoom);
+    ctx.fillStyle = 'rgba(20, 16, 12, 0.94)';
+    ctx.fillRect(bx, by, bw, bh);
+    const col = o.pct >= 70 ? '#5CC06A' : o.pct >= 40 ? '#E8C040' : '#E85A48';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = col;
+    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    ctx.fillText(pct, scr.x, by + 12);
+    ctx.fillStyle = '#E4D09E';
+    ctx.font = '600 11px "Segoe UI", sans-serif';
+    ctx.fillText(o.label, scr.x, by + 26);
+    ctx.restore();
+  }
+
+  /** Rising, fading combat results. */
+  private drawFloaters(game: Game, cx: number, cy: number, zoom: number, th: number): void {
+    if (!this.floaters.length) return;
+    const now = performance.now();
+    const LIFE = 2200;
+    this.floaters = this.floaters.filter((f) => now - f.born < LIFE);
+    const { ctx } = this;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const f of this.floaters) {
+      const age = (now - f.born) / LIFE;
+      const scr = this.tileToScreen(f.x, f.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      const y = scr.y - th - 18 * zoom - age * 34;
+      ctx.globalAlpha = age < 0.7 ? 1 : Math.max(0, 1 - (age - 0.7) / 0.3);
+      ctx.font = 'bold 15px "Segoe UI", sans-serif';
+      const w1 = ctx.measureText(f.text).width;
+      ctx.font = '600 11px "Segoe UI", sans-serif';
+      const w2 = f.sub ? ctx.measureText(f.sub).width : 0;
+      const bw = Math.max(w1, w2) + 14;
+      const bh = f.sub ? 34 : 22;
+      ctx.fillStyle = 'rgba(20, 16, 12, 0.9)';
+      ctx.fillRect(scr.x - bw / 2, y - bh / 2, bw, bh);
+      ctx.strokeStyle = f.color;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(scr.x - bw / 2 + 0.5, y - bh / 2 + 0.5, bw - 1, bh - 1);
+      ctx.font = 'bold 15px "Segoe UI", sans-serif';
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, scr.x, f.sub ? y - 7 : y + 1);
+      if (f.sub) {
+        ctx.font = '600 11px "Segoe UI", sans-serif';
+        ctx.fillStyle = '#E4D09E';
+        ctx.fillText(f.sub, scr.x, y + 9);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * City screen work radius: the 21 tiles in real isometric art (terrain, rivers,
+   * specials, improvements), yields per tile, worked markers and the city sprite.
+   * `tw` is the on-screen tile width (height = tw/2). Canvas is 4·tw × 4·th CSS px.
+   */
+  renderCityRadius(
+    canvas: HTMLCanvasElement,
+    game: Game,
+    city: City,
+    tw: number,
+    yieldOf: (tile: Tile) => { food: number; shields: number; trade: number },
+    workedByOther: Set<string>
+  ): void {
+    const th = tw / 2;
+    const W = tw * 4;
+    const H = th * 4 + 6;
+    const dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = `${W}px`;
+    canvas.style.height = `${H}px`;
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, W, H);
+    const zoom = tw / TILE_W;
+    const pid = game.config.playerCivId;
+    const worked = new Set(workedTiles(city, game.map).map((t) => `${t.x},${t.y}`));
+    const cells: { dx: number; dy: number }[] = [];
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx === 0 && dy === 0) cells.push({ dx, dy });
+        else if (isWorkableOffset(dx, dy)) cells.push({ dx, dy });
+      }
+    }
+    cells.sort((a, b) => a.dx + a.dy - (b.dx + b.dy));
+    const at = (dx: number, dy: number) => ({ x: (dx - dy) * (tw / 2) + W / 2, y: (dx + dy) * (th / 2) + th * 2 });
+    for (const { dx, dy } of cells) {
+      const x = city.x + dx;
+      const y = city.y + dy;
+      const p = at(dx, dy);
+      const tile = game.map.tiles[y]?.[x];
+      if (!tile) continue;
+      if (!tile.explored[pid]) {
+        ctx.drawImage(this.assets.unexplored, p.x - tw / 2, p.y - th / 2, tw, th);
+        continue;
+      }
+      this.drawTileArt(ctx, tile, p.x, p.y, tw, th, zoom);
+      const key = `${x},${y}`;
+      const isCenter = dx === 0 && dy === 0;
+      const isWorked = isCenter || worked.has(key);
+      if (!isWorked) this.fillIsoDiamond(ctx, p.x, p.y, tw, th, 'rgba(8, 12, 22, 0.42)');
+      if (workedByOther.has(key) && !isWorked) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(228, 208, 158, 0.55)';
+        ctx.setLineDash([3, 3]);
+        this.strokeIsoDiamondPath(ctx, p.x, p.y, tw * 0.8, th * 0.8);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (isWorked && !isCenter) this.strokeIsoDiamond(ctx, p.x, p.y, tw - 4, th - 2, '#F2D66A', 2, 1);
+    }
+    // City sprite on the centre tile
+    {
+      const p = at(0, 0);
+      const fw = this.assets.cityMeta.frameW;
+      const fh = this.assets.cityMeta.frameH;
+      const tier = Math.min(3, Math.floor((city.size - 1) / 3));
+      const dw = fw * zoom * 1.05;
+      const dh = fh * zoom * 1.05;
+      ctx.drawImage(
+        this.assets.cities,
+        cityRoofColumn(city.civId, this.assets.cityMeta.civs) * fw,
+        tier * fh,
+        fw,
+        fh,
+        p.x - dw / 2,
+        p.y - dh * 0.72,
+        dw,
+        dh
+      );
+    }
+    // Yields per tile (icon + number chips), drawn last so nothing covers them
+    const icon = Math.max(12, Math.round(tw / 6.5));
+    const fs = Math.max(11, Math.round(tw / 7.2));
+    ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    for (const { dx, dy } of cells) {
+      const x = city.x + dx;
+      const y = city.y + dy;
+      const tile = game.map.tiles[y]?.[x];
+      if (!tile || !tile.explored[pid]) continue;
+      const yl = yieldOf(tile);
+      const parts: [string, number][] = [
+        ['food', yl.food],
+        ['shield', yl.shields],
+        ['trade', yl.trade],
+      ].filter(([, n]) => (n as number) > 0) as [string, number][];
+      if (!parts.length) continue;
+      const p = at(dx, dy);
+      const isCenter = dx === 0 && dy === 0;
+      const chipW = parts.reduce((a, [, n]) => a + icon + 1 + ctx.measureText(String(n)).width + 3, 2);
+      const cyy = isCenter ? p.y + th * 0.3 : p.y + th * 0.08;
+      const bx = p.x - chipW / 2;
+      ctx.fillStyle = 'rgba(12, 10, 8, 0.72)';
+      ctx.fillRect(bx, cyy - icon / 2 - 1, chipW, icon + 2);
+      let tx = bx + 2;
+      for (const [kind, n] of parts) {
+        this.drawYieldIcon(ctx, kind as 'food' | 'shield' | 'trade', tx, cyy - icon / 2, icon);
+        tx += icon + 1;
+        ctx.fillStyle = kind === 'food' ? '#B8F0A0' : kind === 'shield' ? '#F0D890' : '#F8F0C8';
+        ctx.fillText(String(n), tx, cyy + 1);
+        tx += ctx.measureText(String(n)).width + 3;
+      }
+    }
+  }
+
+  /** Map a point on the city-radius canvas (CSS px) to a radius offset, or null. */
+  static cityRadiusOffsetAt(px: number, py: number, tw: number): { dx: number; dy: number } | null {
+    const th = tw / 2;
+    const W = tw * 4;
+    const rx = (px - W / 2) / (tw / 2);
+    const ry = (py - th * 2) / (th / 2);
+    const dx = Math.round((rx + ry) / 2);
+    const dy = Math.round((ry - rx) / 2);
+    if (!(dx === 0 && dy === 0) && !isWorkableOffset(dx, dy)) return null;
+    return { dx, dy };
   }
 
   /** Small original tribal-village glyph: two hide tents + a fire, drawn procedurally. */
@@ -770,8 +1283,15 @@ export class MapRenderer {
     const zoom = game.zoom;
     const pid = game.config.playerCivId;
 
-    // 1) City name labels (topmost)
+    // 1) City name plates (topmost) — rects from the last render
+    for (const [cityId, r] of this.cityPlateRects) {
+      if (sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h) {
+        const city = game.cities.find((c) => c.id === cityId);
+        if (city) return { kind: 'city-label', x: city.x, y: city.y, cityId: city.id };
+      }
+    }
     for (const city of game.cities) {
+      if (this.cityPlateRects.size) break;
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       if (!(tile.visible[pid] || city.civId === pid)) continue;
@@ -925,4 +1445,15 @@ export class MapRenderer {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx, vy, vw, vh);
   }
+}
+
+/** Relative luminance (0..1) of a #rrggbb colour. */
+function luminance(hex: string): number {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return 0.5;
+  const c = [m[1], m[2], m[3]].map((v) => {
+    const n = parseInt(v!, 16) / 255;
+    return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
 }
