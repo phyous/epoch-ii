@@ -96,6 +96,8 @@ export interface BuildingType {
   requires?: string;
   effect: string;
   wonder?: boolean;
+  /** Must be built in an isCoastal city (Port Facility, etc.). */
+  requiresCoast?: boolean;
 }
 
 export interface TechDef {
@@ -621,7 +623,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'power_plant', name: 'Power Plant', cost: 100, maintenance: 2, requires: 'electronics', effect: '+50% factory shields; pollution' },
   { id: 'recycling', name: 'Recycling Center', cost: 80, maintenance: 1, requires: 'recycling', effect: 'Cuts city pollution' },
   { id: 'airport', name: 'Airport', cost: 120, maintenance: 2, requires: 'flight', effect: 'Build/rebase air units' },
-  { id: 'port', name: 'Port Facility', cost: 60, maintenance: 1, requires: 'map_making', effect: 'Coastal: build ships faster' },
+  { id: 'port', name: 'Port Facility', cost: 60, maintenance: 1, requires: 'map_making', effect: 'Coastal: build ships faster', requiresCoast: true },
   { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: '-2 unhappy under Collective' },
   { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption' },
   { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, effect: 'Capital; +1 science; +2 free shields; reduces corruption' },

@@ -103,6 +103,14 @@ import {
   playEraBed,
 } from './sound';
 
+
+/** Sea units and coastal buildings (Port Facility) need isCoastal — same gate as city label. */
+export function productionRequiresCoast(prodId: string): boolean {
+  const ut = UNIT_TYPES.find((u) => u.id === prodId);
+  if (ut?.domain === 'sea') return true;
+  return !!BUILDINGS.find((b) => b.id === prodId)?.requiresCoast;
+}
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -2029,15 +2037,22 @@ export class Game {
       this.notePlayerProductionIdle(city, id, finishedName);
       return;
     }
+    // INLAND-CITY-PORT-FACILITY / naval: refuse coastal projects inland (belt if scrub missed).
+    if (productionRequiresCoast(id) && !isCoastal(this.map, city.x, city.y)) {
+      const isBuilding = BUILDINGS.some((b) => b.id === id);
+      this.log(
+        isBuilding
+          ? `${city.name} cannot build ${finishedName} (not coastal).`
+          : `${city.name} cannot launch ships (not coastal).`,
+        'city'
+      );
+      city.production = null;
+      this.notePlayerProductionIdle(city, id, finishedName);
+      return;
+    }
     const ut = UNIT_TYPES.find((x) => x.id === id);
     if (ut) {
-      // Sea units only in coastal cities
-      if (ut.domain === 'sea' && !isCoastal(this.map, city.x, city.y)) {
-        this.log(`${city.name} cannot launch ships (not coastal).`, 'city');
-        city.production = null;
-        this.notePlayerProductionIdle(city, id, finishedName);
-        return;
-      }
+      // Sea units gated above via productionRequiresCoast
       if (ut.domain === 'air' && !city.buildings.includes('airport') && ut.id !== 'fighter') {
         // allow fighter without airport but prefer airport
       }
@@ -2143,13 +2158,13 @@ export class Game {
 
   /**
    * Whether this city may queue `prodId` now (owning civ techs + terrain gates).
-   * INLAND-CITY-NAVAL-PRODUCTION: sea units require isCoastal (same as "Inland" label).
+   * INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: sea units and
+   * coastal buildings (Port Facility) require isCoastal (same as "Inland" label).
    */
   cityCanProduce(city: City, prodId: string): boolean {
     const owner = this.civs[city.civId];
     if (!owner || !canProduce(owner, prodId)) return false;
-    const ut = UNIT_TYPES.find((u) => u.id === prodId);
-    if (ut?.domain === 'sea' && !isCoastal(this.map, city.x, city.y)) return false;
+    if (productionRequiresCoast(prodId) && !isCoastal(this.map, city.x, city.y)) return false;
     return true;
   }
 
@@ -2164,10 +2179,16 @@ export class Game {
       this.log('That project requires technology we have not discovered.', 'info');
       return;
     }
-    // INLAND-CITY-NAVAL-PRODUCTION: refuse naval queue in inland/non-coastal cities.
-    const ut = UNIT_TYPES.find((u) => u.id === prod);
-    if (ut?.domain === 'sea' && !isCoastal(this.map, city.x, city.y)) {
-      this.log('Naval units require a coastal city.', 'info');
+    // INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: refuse coastal
+    // projects (sea units, Port Facility) in inland/non-coastal cities.
+    if (productionRequiresCoast(prod) && !isCoastal(this.map, city.x, city.y)) {
+      const isBuilding = BUILDINGS.some((b) => b.id === prod);
+      this.log(
+        isBuilding
+          ? 'Port Facility requires a coastal city.'
+          : 'Naval units require a coastal city.',
+        'info'
+      );
       return;
     }
     city.production = prod;
@@ -2175,7 +2196,7 @@ export class Game {
   }
 
   /**
-   * Clear illegal production (missing tech, or sea unit in inland city).
+   * Clear illegal production (missing tech, or coastal project in inland city).
    * Returns true if production was cleared.
    */
   scrubIllegalProduction(city: City): boolean {
@@ -2186,16 +2207,20 @@ export class Game {
       UNIT_TYPES.find((u) => u.id === prodId)?.name ??
       BUILDINGS.find((b) => b.id === prodId)?.name ??
       prodId;
-    const ut = UNIT_TYPES.find((u) => u.id === prodId);
     const techOk = !!owner && canProduce(owner, prodId);
-    const coastalOk = !(ut?.domain === 'sea' && !isCoastal(this.map, city.x, city.y));
+    const coastalOk = !(
+      productionRequiresCoast(prodId) && !isCoastal(this.map, city.x, city.y)
+    );
     if (techOk && coastalOk) return false;
     city.production = null;
     // Keep shields as overflow toward the next legal project
     if (city.civId === this.config.playerCivId) {
+      const isBuilding = BUILDINGS.some((b) => b.id === prodId);
       const reason = !techOk
         ? 'required technology unknown'
-        : 'not coastal — ships need a port city';
+        : isBuilding
+          ? 'not coastal — Port Facility needs a coastal city'
+          : 'not coastal — ships need a port city';
       this.log(`${city.name} cannot continue ${name} — ${reason}. Production idle.`, 'city');
       this.notePlayerProductionIdle(city, 'idle', name);
     }
@@ -2224,6 +2249,16 @@ export class Game {
     }
     if (!city.production) {
       return { ok: false, cost: 0, reason: 'Nothing in production.' };
+    }
+    if (
+      productionRequiresCoast(city.production) &&
+      !isCoastal(this.map, city.x, city.y)
+    ) {
+      return {
+        ok: false,
+        cost: 0,
+        reason: 'Requires a coastal city.',
+      };
     }
     const remaining = this.remainingProduction(city);
     if (remaining <= 0) {

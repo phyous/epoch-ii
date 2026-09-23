@@ -1,5 +1,5 @@
 import type { Game } from '../game/game';
-import { Game as GameClass } from '../game/game';
+import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel } from '../game/types';
 import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, cityRoofColumn } from '../game/types';
 import { computeEmpireStats, countBarbarianCities } from '../game/victory';
@@ -2083,14 +2083,16 @@ export class App {
     // Disorder freezes shields only — food net is unchanged (CITY-CIVIL-DISORDER-POP-LOSS)
     const foodPerTurn = yld.food + (city.celebrating ? 1 : 0);
     const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
-    // INLAND-CITY-NAVAL-PRODUCTION: hide sea units in inland cities (match "Inland" label).
+    // INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: hide sea units and
+    // Port Facility in inland cities (match "Inland" label / isCoastal).
     const coastalCity = isCoastal(g.map, city.x, city.y);
     const units = unlockedUnits(civ).filter((id) => {
-      const u = UNIT_TYPES.find((x) => x.id === id);
-      return !(u?.domain === 'sea' && !coastalCity);
+      return !(productionRequiresCoast(id) && !coastalCity);
     });
     const cityBuildings = coerceCityArray(city, 'buildings');
-    const buildings = unlockedBuildings(civ).filter((b) => !cityBuildings.includes(b));
+    const buildings = unlockedBuildings(civ).filter(
+      (b) => !cityBuildings.includes(b) && !(productionRequiresCoast(b) && !coastalCity)
+    );
     const eaten = city.size * 2;
     const grossFood = Math.max(0, yld.food + eaten);
     const foodConsumed = Math.min(eaten, grossFood);
@@ -2566,9 +2568,13 @@ export class App {
             this.showToast('Requires technology we have not discovered.');
             return;
           }
-          const utClick = UNIT_TYPES.find((u) => u.id === prodId);
-          if (utClick?.domain === 'sea' && !isCoastal(g.map, city.x, city.y)) {
-            this.showToast('Naval units require a coastal city.');
+          if (productionRequiresCoast(prodId) && !isCoastal(g.map, city.x, city.y)) {
+            const isBuilding = BUILDINGS.some((b) => b.id === prodId);
+            this.showToast(
+              isBuilding
+                ? 'Port Facility requires a coastal city.'
+                : 'Naval units require a coastal city.'
+            );
             return;
           }
           g.setProduction(city.id, prodId);
@@ -3953,13 +3959,14 @@ export class App {
     hydrateCity(city);
     const bldArr = coerceCityArray(city, 'buildings');
     coerceArrayProp<string>(g.playerCiv, 'techs');
-    // INLAND-CITY-NAVAL-PRODUCTION: picker Begin refuses inland naval.
+    // INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: picker Begin refuses inland coastal projects.
     const coastalCity = isCoastal(g.map, city.x, city.y);
     const units = unlockedUnits(g.playerCiv).filter((id) => {
-      const u = UNIT_TYPES.find((x) => x.id === id);
-      return !(u?.domain === 'sea' && !coastalCity);
+      return !(productionRequiresCoast(id) && !coastalCity);
     });
-    const buildings = unlockedBuildings(g.playerCiv).filter((b) => !bldArr.includes(b));
+    const buildings = unlockedBuildings(g.playerCiv).filter(
+      (b) => !bldArr.includes(b) && !(productionRequiresCoast(b) && !coastalCity)
+    );
     const worldWonders = new Set(
       cities.flatMap((c) => {
         const blds = coerceCityArray(c, 'buildings');
@@ -4038,14 +4045,15 @@ export class App {
 
     const civ = g.playerCiv;
     coerceArrayProp<string>(civ, 'techs');
-    // INLAND-CITY-NAVAL-PRODUCTION: hide sea units when city is inland.
+    // INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: hide sea units and Port Facility when inland.
     const coastalCity = isCoastal(g.map, city.x, city.y);
     const units = unlockedUnits(civ).filter((id) => {
-      const u = UNIT_TYPES.find((x) => x.id === id);
-      return !(u?.domain === 'sea' && !coastalCity);
+      return !(productionRequiresCoast(id) && !coastalCity);
     });
     const cityBlds = coerceCityArray(city, 'buildings');
-    const buildings = unlockedBuildings(civ).filter((b) => !cityBlds.includes(b));
+    const buildings = unlockedBuildings(civ).filter(
+      (b) => !cityBlds.includes(b) && !(productionRequiresCoast(b) && !coastalCity)
+    );
     const worldWonders = new Set(
       cities.flatMap((c) => {
         const blds = coerceCityArray(c, 'buildings');

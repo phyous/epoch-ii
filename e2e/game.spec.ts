@@ -9406,4 +9406,159 @@ test.describe('Epoch II', () => {
     expect(result.pickerCoastalAccepted).toBe(true);
   });
 
+  test('INLAND-CITY-PORT-FACILITY: inland cannot queue Port Facility; coastal with Map Making can', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const player = g.civs[p];
+      if (!player.techs.includes('map_making')) player.techs.push('map_making');
+
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      // Ensure Port Facility is not already built
+      city.buildings = (city.buildings ?? []).filter((b: string) => b !== 'port');
+
+      const neighbors = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ];
+      const clearAdjOcean = (c: { x: number; y: number }) => {
+        for (const [dx, dy] of neighbors) {
+          const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+          if (t && t.terrain === 'ocean') t.terrain = 'plains';
+        }
+      };
+      const clearWorkRadiusOcean = (c: { x: number; y: number }) => {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+            const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+            if (t && t.terrain === 'ocean') t.terrain = 'plains';
+          }
+        }
+      };
+      const forceCoastal = (c: { x: number; y: number }) => {
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = c.x + dx;
+          const ny = c.y + dy;
+          const t = g.map.tiles[ny]?.[nx];
+          if (!t) continue;
+          if (g.cities.some((o: any) => o.x === nx && o.y === ny)) continue;
+          t.terrain = 'ocean';
+          return true;
+        }
+        return false;
+      };
+      const isCoastalNow = (c: { x: number; y: number }) =>
+        neighbors.some(([dx, dy]) => g.map.tiles[c.y + dy]?.[c.x + dx]?.terrain === 'ocean');
+
+      // --- Pure inland: refuse Port Facility ---
+      clearWorkRadiusOcean(city);
+      if (isCoastalNow(city)) return { ok: false as const, reason: 'could not make inland' };
+      city.production = 'warrior';
+      city.shields = 0;
+      g.setProduction(city.id, 'port');
+      const inlandRejected = city.production !== 'port';
+      const cityCanInland = g.cityCanProduce(city, 'port') === false;
+
+      // Force illegal queue then scrub (keeps shields)
+      city.production = 'port';
+      city.shields = 7;
+      const scrubbed = g.scrubIllegalProduction(city);
+      const afterScrub = city.production;
+      const shieldsKept = city.shields;
+
+      // City panel buildings tab: Port Facility hidden inland; units tab still shows Warrior
+      g.selectedCityId = city.id;
+      app.cityProdTab = 'buildings';
+      app.showCity();
+      const inlandPortRow = document.querySelector('[data-testid="prod-row-port"]');
+      app.cityProdTab = 'units';
+      app.showCity();
+      const inlandWarriorRow = document.querySelector('[data-testid="prod-row-warrior"]');
+
+      // --- Coastal: allow Port Facility ---
+      clearWorkRadiusOcean(city);
+      if (!forceCoastal(city)) return { ok: false as const, reason: 'could not make coastal' };
+      if (!isCoastalNow(city)) return { ok: false as const, reason: 'coastal force failed' };
+      city.production = 'warrior';
+      g.setProduction(city.id, 'port');
+      const coastalAccepted = city.production === 'port';
+      const cityCanCoastal = g.cityCanProduce(city, 'port') === true;
+
+      app.cityProdTab = 'buildings';
+      app.showCity();
+      const coastalPortRow = document.querySelector('[data-testid="prod-row-port"]');
+
+      // Picker Begin path (inland again)
+      clearAdjOcean(city);
+      clearWorkRadiusOcean(city);
+      city.production = null;
+      app.productionPickerCityId = city.id;
+      app.productionPickerGate = true;
+      app.productionPickerSelected = 'port';
+      app.productionPickerTab = 'buildings';
+      app.beginProductionFromPicker('port');
+      const pickerInlandRejected = city.production !== 'port';
+
+      forceCoastal(city);
+      city.production = null;
+      app.productionPickerCityId = city.id;
+      app.productionPickerGate = true;
+      app.productionPickerSelected = 'port';
+      app.productionPickerTab = 'buildings';
+      app.beginProductionFromPicker('port');
+      const pickerCoastalAccepted = city.production === 'port';
+
+      return {
+        ok: true as const,
+        inlandRejected,
+        cityCanInland,
+        scrubbed,
+        afterScrub,
+        shieldsKept,
+        inlandPortHidden: !inlandPortRow,
+        inlandWarriorShown: !!inlandWarriorRow,
+        coastalAccepted,
+        cityCanCoastal,
+        coastalPortShown: !!coastalPortRow,
+        pickerInlandRejected,
+        pickerCoastalAccepted,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.inlandRejected).toBe(true);
+    expect(result.cityCanInland).toBe(true);
+    expect(result.scrubbed).toBe(true);
+    expect(result.afterScrub).toBeNull();
+    expect(result.shieldsKept).toBe(7);
+    expect(result.inlandPortHidden).toBe(true);
+    expect(result.inlandWarriorShown).toBe(true);
+    expect(result.coastalAccepted).toBe(true);
+    expect(result.cityCanCoastal).toBe(true);
+    expect(result.coastalPortShown).toBe(true);
+    expect(result.pickerInlandRejected).toBe(true);
+    expect(result.pickerCoastalAccepted).toBe(true);
+  });
+
 });
