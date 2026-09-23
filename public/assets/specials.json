@@ -1,0 +1,26 @@
+{
+  "size": 16,
+  "icons": [
+    "cattle",
+    "flax",
+    "wheat",
+    "bison",
+    "pheasant",
+    "silk",
+    "coal",
+    "wine",
+    "gold",
+    "iron",
+    "oasis",
+    "oil",
+    "peat",
+    "spice",
+    "game",
+    "furs",
+    "ivory",
+    "gems",
+    "fruit",
+    "fish",
+    "whales"
+  ]
+}

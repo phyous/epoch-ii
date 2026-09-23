@@ -1778,6 +1778,9 @@ button.hud-audio {
 .mini-cell.terrain-desert { background: #c0a050; }
 .mini-cell.terrain-swamp { background: #3a5a40; }
 .mini-cell.terrain-river { background: #3a7aaa; }
+.mini-cell.terrain-tundra { background: #7a7058; }
+.mini-cell.terrain-glacier { background: #d8dde8; }
+.mini-cell.terrain-jungle { background: #2a7a2c; }
 
 .citizen-block {
   background: #0a1424;
@@ -1968,6 +1971,16 @@ button.hud-audio {
 .bld-icon[data-bld="factory"],
 .bld-icon[data-bld="power_plant"],
 .bld-icon[data-bld="ironworks"] { background: linear-gradient(135deg, #707888, #303848); }
+/* Content pack: improvements + spaceship parts */
+.bld-icon[data-bld="harbor"],
+.bld-icon[data-bld="offshore_platform"] { background: linear-gradient(135deg, #4a8ac0, #1a3a60); }
+.bld-icon[data-bld="stock_exchange"] { background: linear-gradient(135deg, #e0c040, #6a5010); }
+.bld-icon[data-bld="research_lab"] { background: linear-gradient(135deg, #60a0e0, #203a70); }
+.bld-icon[data-bld="mass_transit"],
+.bld-icon[data-bld="mfg_plant"] { background: linear-gradient(135deg, #8a90a0, #383e4c); }
+.bld-icon[data-bld="ss_structure"],
+.bld-icon[data-bld="ss_component"],
+.bld-icon[data-bld="ss_module"] { background: linear-gradient(135deg, #c8d0e0, #384060); }
 .bld-name { font-size: 0.78rem; }
 .bld-maint {
   margin-left: auto;

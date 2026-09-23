@@ -25,8 +25,16 @@ export const ROAD_COST = 1 / 3;
  * rail→rail free; road→road (a city counts as road) or river→river 1/3;
  * otherwise the destination terrain cost (hills/forest/swamp 2, mountains 3).
  */
-export function landStepCost(from: Tile, to: Tile, fromCity = false, toCity = false): number {
+export function landStepCost(
+  from: Tile,
+  to: Tile,
+  fromCity = false,
+  toCity = false,
+  /** Explorer / Alpine Troops / Partisans: every step costs as a road. */
+  allAsRoad = false
+): number {
   if (from.rail && to.rail) return 0;
+  if (allAsRoad && to.terrain !== 'ocean') return ROAD_COST;
   const fromRoad = from.road || fromCity;
   const toRoad = to.road || toCity;
   if (fromRoad && toRoad) return ROAD_COST;

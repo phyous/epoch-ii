@@ -1,0 +1,31 @@
+{
+  "size": 32,
+  "wonders": [
+    "oracle",
+    "colossus",
+    "apollo",
+    "great_library",
+    "hanging_gardens",
+    "sun_temple",
+    "ironworks",
+    "pyramids",
+    "great_wall",
+    "lighthouse",
+    "marco_polo",
+    "crossroads",
+    "copernicus",
+    "sun_tzu",
+    "michelangelo",
+    "leonardo",
+    "shakespeare",
+    "newton",
+    "adam_smith",
+    "darwin",
+    "liberty",
+    "suffrage",
+    "hoover",
+    "cure",
+    "seti",
+    "verdant"
+  ]
+}

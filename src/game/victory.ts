@@ -128,16 +128,8 @@ export function checkVictory(
     }
   }
 
-  for (const city of realCities) {
-    if (city.buildings.includes('apollo')) {
-      const def = CIVS[city.civId]!;
-      return {
-        type: 'science',
-        winnerCivId: city.civId,
-        message: `${def.name} completed the Epoch Spire — Science Victory!`,
-      };
-    }
-  }
+  // Science victory is decided by spaceship arrival (Game.tickSpaceRace), not here:
+  // the Epoch Spire only opens the space race.
 
   // Player wiped out while multiple rivals remain → defeat
   // DEFEAT-GRAMMAR: demonyms are plural (Greeks, Romans, …) → "prevail" not "prevails".

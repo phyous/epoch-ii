@@ -31,6 +31,9 @@ export interface AssetPack {
   uiButtonHover: HTMLImageElement;
   wonders: HTMLImageElement;
   titleBanner: HTMLImageElement;
+  /** Special-resource icons (content pack; optional so a missing file never blocks boot). */
+  specials?: HTMLImageElement;
+  specialMeta?: { size: number; icons: string[] };
   ready: boolean;
 }
 
@@ -64,6 +67,9 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     'mountains',
     'desert',
     'swamp',
+    'tundra',
+    'glacier',
+    'jungle',
     'river',
   ];
 
@@ -151,9 +157,22 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     HTMLImageElement,
   ];
 
+  let specials: HTMLImageElement | undefined;
+  let specialMeta: AssetPack['specialMeta'];
+  try {
+    [specials, specialMeta] = await Promise.all([
+      loadImage('./assets/specials.png'),
+      loadJSON<NonNullable<AssetPack['specialMeta']>>('./assets/specials.json'),
+    ]);
+  } catch {
+    specials = undefined;
+  }
+
   report('Ready…', total, total);
 
   return {
+    specials,
+    specialMeta,
     terrain: terrain as Record<Terrain, HTMLImageElement>,
     riverSheet,
     riverMeta,
@@ -175,7 +194,10 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
   };
 }
 
+/** Sheet frame for a unit type; unknown types use the neutral 'unknown' banner (never a settler). */
 export function unitFrameIndex(typeId: string, meta: AssetPack['unitMeta']): number {
   const i = meta.types.indexOf(typeId);
-  return i >= 0 ? i : 0;
+  if (i >= 0) return i;
+  const u = meta.types.indexOf('unknown');
+  return u >= 0 ? u : 0;
 }

@@ -12,6 +12,8 @@
     "assets": "node scripts/generate-assets.mjs",
     "assets:rich": "node scripts/pack-rich-art.mjs",
     "assets:river": "node scripts/gen-river-sheet.mjs",
+    "assets:content": "node scripts/gen-content-art.mjs",
+    "check:content": "npx tsx scripts/sim/content-check.ts",
     "check:map": "node scripts/check-map.mjs"
   },
   "devDependencies": {

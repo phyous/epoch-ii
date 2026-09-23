@@ -20,7 +20,29 @@ import {
   maxOpponents,
   VETERAN_LABELS,
   TERRAIN_YIELD,
+  TERRAFORM,
+  TERRAIN_NAMES,
+  TECHS,
+  activeSpecial,
+  type Terrain,
+  type UnitType,
 } from './types';
+import {
+  civHasWonder,
+  wonderCity,
+  wonderObsoleteFor,
+  isWonderId,
+  continentId,
+} from './wonders';
+import {
+  ensureSpace,
+  spaceshipReport,
+  nextSpacePart,
+  aiShouldLaunch,
+  SPACE_CAPS,
+  SPACE_PART_IDS,
+  type SpaceshipReport,
+} from './space';
 import { RNG } from './rng';
 import {
   createMap,
@@ -39,6 +61,7 @@ import {
   resolveBombard,
   pickDefender,
   unitTypeHp,
+  registerCombatRules,
   type CombatResult,
   type CombatFeedbackData,
 } from './combat';
@@ -229,6 +252,24 @@ export class Game {
       support: (c) => this.citySupportCost(c),
       mood: (c) => this.cityMoodContext(c),
     });
+    registerCombatRules({
+      virtualWalls: (city, attacker) => {
+        const owner = this.civs[city.civId];
+        return !!owner && attacker.civId !== city.civId && civHasWonder(owner, this.cities, 'great_wall');
+      },
+      defenseMult: (attacker, defender) => {
+        if (attacker.civId !== BARBARIAN_CIV_ID) return null;
+        const owner = this.civs[defender.civId];
+        if (!owner || !civHasWonder(owner, this.cities, 'great_wall')) return null;
+        return { mult: 2, note: 'rampart vs barbarians ×2' };
+      },
+    });
+  }
+
+  /** Civ owns this wonder and it is not obsolete for them. */
+  hasWonder(civId: number, id: string): boolean {
+    const civ = this.civs[civId];
+    return !!civ && civHasWonder(civ, this.cities, id);
   }
 
   private initTinyScenario(civCount: number): void {
@@ -305,7 +346,7 @@ export class Game {
     this.year = 1800;
     this.turn = 200;
     this.zoom = 1.45;
-    this.log('Tiny Duel scenario: crush the rival or finish the Epoch Spire!', 'info');
+    this.log('Tiny Duel scenario: crush the rival or win the space race!', 'info');
   }
 
   private blankCiv(i: number): CivState {
@@ -391,7 +432,12 @@ export class Game {
     const ut = UNIT_TYPES.find((u) => u.id === typeId)!;
     const city = this.cityAt(x, y);
     let veteran: VeteranLevel = 0;
-    if (city && city.civId === civId && city.buildings.includes('barracks') && ut.role === 'military' && ut.domain === 'land') {
+    const ownCity = !!city && city.civId === civId;
+    if (ownCity && ut.role === 'military' && ut.domain === 'land') {
+      // Barracks, or the Drillfield of the Strategist in every city.
+      if (city!.buildings.includes('barracks') || this.hasWonder(civId, 'sun_tzu')) veteran = 1;
+    }
+    if (ownCity && ut.domain === 'sea' && ut.attack > 0 && this.hasWonder(civId, 'lighthouse')) {
       veteran = 1;
     }
     const fuel = ut.fuel ?? 0;
@@ -402,7 +448,7 @@ export class Game {
       civId,
       x,
       y,
-      movesLeft: ut.moves + techExtraMoves(this.civs[civId]!, typeId),
+      movesLeft: this.unitMaxMoves(civId, typeId),
       fortified: false,
       fortifyTurns: 0,
       hp,
@@ -531,7 +577,9 @@ export class Game {
   unitMaxMoves(civId: number, typeId: string): number {
     const ut = this.getUnitType(typeId);
     const civ = this.civs[civId];
-    const extra = civ ? techExtraMoves(civ, typeId) : 0;
+    let extra = civ ? techExtraMoves(civ, typeId) : 0;
+    // Beacon of the Straits: +1 move for ships.
+    if (ut.domain === 'sea' && this.hasWonder(civId, 'lighthouse')) extra += 1;
     return ut.moves + extra;
   }
 
@@ -606,7 +654,8 @@ export class Game {
       this.map.tiles[fy]![fx]!,
       this.map.tiles[ty]![tx]!,
       !!this.cityAt(fx, fy),
-      !!this.cityAt(tx, ty)
+      !!this.cityAt(tx, ty),
+      !!ut.allTerrainAsRoad
     );
   }
 
@@ -845,7 +894,8 @@ export class Game {
         if (
           ut.domain === 'sea' &&
           ut.coastalOnly &&
-          !techOpenOcean(this.civs[unit.civId]!)
+          !techOpenOcean(this.civs[unit.civId]!) &&
+          !this.hasWonder(unit.civId, 'lighthouse')
         ) {
           // stay near coast unless Seafaring
           if (isOcean(t) && !this.nearLand(t.x, t.y) && !(t.x === gx && t.y === gy)) {
@@ -858,7 +908,10 @@ export class Game {
       (t, from) => {
         if (ut.domain === 'sea' || ut.domain === 'air') return 1;
         // Rail is free in play; give it a tiny path cost so A* still prefers short routes.
-        return Math.max(0.05, landStepCost(from, t, !!this.cityAt(from.x, from.y), !!this.cityAt(t.x, t.y)));
+        return Math.max(
+          0.05,
+          landStepCost(from, t, !!this.cityAt(from.x, from.y), !!this.cityAt(t.x, t.y), !!ut.allTerrainAsRoad)
+        );
       },
       // ZOC is judged against current unit positions; Goto re-checks each step.
       (from, to) => !this.zocBlocks(unit, from.x, from.y, to.x, to.y, zoc)
@@ -1055,6 +1108,10 @@ export class Game {
         const city = this.cityAt(x, y);
         if (city && city.civId === unit.civId) {
           this.rebaseAir(unit, city);
+        } else if (this.carrierAt(unit.civId, x, y)) {
+          // Carrier deck: land and refuel (Civ II carriers act as mobile airbases).
+          unit.fuel = unit.maxFuel;
+          unit.movesLeft = 0;
         } else {
           this.log(`${ut.name} ran out of fuel and crashed!`, 'combat');
           this.removeUnit(unit);
@@ -1125,6 +1182,13 @@ export class Game {
     return true;
   }
 
+  /** Own Carrier with free deck space on (x, y). */
+  carrierAt(civId: number, x: number, y: number): Unit | undefined {
+    return this.units.find(
+      (u) => u.civId === civId && u.x === x && u.y === y && (this.getUnitType(u.typeId).carriesAir ?? 0) > 0
+    );
+  }
+
   rebaseAir(unit: Unit, city: City): void {
     unit.x = city.x;
     unit.y = city.y;
@@ -1149,7 +1213,7 @@ export class Game {
       return true;
     }
     const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
-    if (ut.id === 'bomber' || defenders.length) {
+    if (ut.bombard || defenders.length) {
       if (!defenders.length && city && city.civId !== unit.civId) {
         // Bomb city production
         city.shields = Math.floor(city.shields * 0.5);
@@ -1175,7 +1239,7 @@ export class Game {
         } else return false;
       }
       const result =
-        ut.id === 'bomber'
+        ut.bombard
           ? resolveBombard(unit, defender, this.rng, airCity)
           : resolveCombat(unit, defender, airTile, airCity, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!airCity));
       this.recordCombat(result, unit.civId, defender.civId);
@@ -1190,7 +1254,11 @@ export class Game {
           if (rest.length) this.log(`${rest.length + 1} units destroyed in the stack.`, 'combat');
         }
       }
-      if (result.attackerDied) this.removeUnit(unit);
+      if (result.attackerDied || ut.missile) {
+        // Cruise missiles are spent on impact.
+        this.removeUnit(unit);
+        if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
+      }
       this.refreshVision();
       this.checkAlive();
       return true;
@@ -1617,7 +1685,7 @@ export class Game {
 
   improveTile(
     unit: Unit,
-    kind: 'irrigation' | 'mine' | 'road' | 'rail' | 'fortress' | 'farmland' | 'clean'
+    kind: 'irrigation' | 'mine' | 'road' | 'rail' | 'fortress' | 'farmland' | 'clean' | 'transform'
   ): boolean {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
     if (!ut?.settler) return false;
@@ -1653,7 +1721,7 @@ export class Game {
       }
       tile.road = true;
       this.log('Road built.', 'info');
-      unit.movesLeft = 0;
+      this.spendWork(unit);
       return true;
     }
 
@@ -1675,7 +1743,7 @@ export class Game {
       }
       tile.rail = true;
       this.log('Railroad built.', 'info');
-      unit.movesLeft = 0;
+      this.spendWork(unit);
       return true;
     }
 
@@ -1690,7 +1758,7 @@ export class Game {
       }
       tile.improvement = 'fortress';
       this.log('Fortress built.', 'info');
-      unit.movesLeft = 0;
+      this.spendWork(unit);
       return true;
     }
 
@@ -1699,11 +1767,7 @@ export class Game {
         this.log('Refrigeration tech required for farmland.', 'info');
         return false;
       }
-      if (
-        tile.terrain === 'mountains' ||
-        tile.terrain === 'hills' ||
-        tile.terrain === 'desert'
-      ) {
+      if (typeof TERRAFORM[tile.terrain]?.irrigate !== 'number') {
         this.log('Cannot farm this terrain.', 'info');
         return false;
       }
@@ -1713,7 +1777,7 @@ export class Game {
       }
       tile.improvement = 'farmland';
       this.log('Farmland built.', 'info');
-      unit.movesLeft = 0;
+      this.spendWork(unit);
       return true;
     }
 
@@ -1722,17 +1786,29 @@ export class Game {
         this.log('Pottery required to irrigate.', 'info');
         return false;
       }
-      if (tile.terrain === 'mountains') {
-        this.log('Cannot irrigate mountains.', 'info');
+      const res = TERRAFORM[tile.terrain]?.irrigate ?? null;
+      if (res === null) {
+        this.log(`Cannot irrigate ${TERRAIN_NAMES[tile.terrain]}.`, 'info');
         return false;
+      }
+      if (typeof res === 'string') {
+        const from = TERRAIN_NAMES[tile.terrain];
+        this.convertTerrain(tile, res);
+        this.log(`${from} cleared to ${TERRAIN_NAMES[res]}.`, 'info');
+        this.spendWork(unit);
+        return true;
       }
       if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') {
         this.log('Already irrigated.', 'info');
         return false;
       }
+      if (!this.hasWaterSource(tile.x, tile.y)) {
+        this.log('Irrigation needs an adjacent river, lake, ocean, city or irrigated tile.', 'info');
+        return false;
+      }
       tile.improvement = 'irrigation';
       this.log('Irrigation built.', 'info');
-      unit.movesLeft = 0;
+      this.spendWork(unit);
       return true;
     }
 
@@ -1741,13 +1817,17 @@ export class Game {
         this.log('Bronze Working required to mine.', 'info');
         return false;
       }
-      if (
-        tile.terrain !== 'hills' &&
-        tile.terrain !== 'mountains' &&
-        tile.terrain !== 'desert'
-      ) {
-        this.log('Mines need hills, mountains, or desert.', 'info');
+      const res = TERRAFORM[tile.terrain]?.mine ?? null;
+      if (res === null) {
+        this.log(`Cannot mine ${TERRAIN_NAMES[tile.terrain]}.`, 'info');
         return false;
+      }
+      if (typeof res === 'string') {
+        const from = TERRAIN_NAMES[tile.terrain];
+        this.convertTerrain(tile, res);
+        this.log(`${from} ${res === 'forest' ? 'planted with' : 'turned to'} ${TERRAIN_NAMES[res]}.`, 'info');
+        this.spendWork(unit);
+        return true;
       }
       if (tile.improvement === 'mine') {
         this.log('Mine already present.', 'info');
@@ -1755,11 +1835,79 @@ export class Game {
       }
       tile.improvement = 'mine';
       this.log('Mine built.', 'info');
+      this.spendWork(unit);
+      return true;
+    }
+
+    if (kind === 'transform') {
+      if (!ut.engineer) {
+        this.log('Only Engineers can transform terrain.', 'info');
+        return false;
+      }
+      const to = TERRAFORM[tile.terrain]?.transform ?? null;
+      if (!to) {
+        this.log(`${TERRAIN_NAMES[tile.terrain]} cannot be transformed.`, 'info');
+        return false;
+      }
+      if (unit.movesLeft + 1e-6 < this.unitMoveAllowance(unit)) {
+        this.log('Transforming takes a full turn — start with full moves.', 'info');
+        return false;
+      }
+      const from = TERRAIN_NAMES[tile.terrain];
+      this.convertTerrain(tile, to);
       unit.movesLeft = 0;
+      this.log(`Engineers transformed ${from} into ${TERRAIN_NAMES[to]}.`, 'info');
       return true;
     }
 
     return false;
+  }
+
+  /**
+   * Terraform work cost: Settlers spend the turn; Engineers (2× work speed)
+   * spend one move, so they can finish two jobs per turn.
+   */
+  spendWork(unit: Unit): void {
+    const ut = this.getUnitType(unit.typeId);
+    unit.movesLeft = ut.engineer ? Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3) : 0;
+  }
+
+  /** Civ II irrigation source: river here, or adjacent ocean/lake, river, irrigation or city. */
+  hasWaterSource(x: number, y: number): boolean {
+    const here = this.map.tiles[y]?.[x];
+    if (here?.river) return true;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const n = this.map.tiles[y + dy]?.[x + dx];
+        if (!n) continue;
+        if (n.terrain === 'ocean' || n.river) return true;
+        if (n.improvement === 'irrigation' || n.improvement === 'farmland') return true;
+        if (this.cityAt(n.x, n.y)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Change a tile's terrain (terraform): clears farm/mine; keeps roads, fortress, special id. */
+  convertTerrain(tile: { terrain: Terrain; improvement: string | null }, to: Terrain): void {
+    tile.terrain = to;
+    if (tile.improvement !== 'fortress') (tile as { improvement: string | null }).improvement = null;
+  }
+
+  /** Terraform options on the unit's tile (for UI buttons / AI): what each order would do. */
+  terraformOptions(unit: Unit): { irrigate: string | null; mine: string | null; transform: string | null } {
+    const tile = this.map.tiles[unit.y]?.[unit.x];
+    const ut = this.getUnitType(unit.typeId);
+    if (!tile || !ut?.settler) return { irrigate: null, mine: null, transform: null };
+    const tf = TERRAFORM[tile.terrain];
+    const label = (v: number | Terrain | null, what: string) =>
+      v === null ? null : typeof v === 'number' ? `${what} +${v}` : `→ ${TERRAIN_NAMES[v]}`;
+    return {
+      irrigate: label(tf.irrigate, 'food'),
+      mine: label(tf.mine, 'shields'),
+      transform: ut.engineer && tf.transform ? `→ ${TERRAIN_NAMES[tf.transform]}` : null,
+    };
   }
 
   /** Civ owning a tile's work radius (nearest city within the 21-tile radius), if any. */
@@ -1881,7 +2029,13 @@ export class Game {
   }
 
   changeGovernment(next: GovernmentId): void {
-    const msg = startRevolution(this.playerCiv, next);
+    const civ = this.playerCiv;
+    let msg = startRevolution(civ, next);
+    // Hall of Free Assembly: a single turn of anarchy.
+    if (civ.anarchyTurns > 1 && civ.pendingGovernment === next && this.hasWonder(civ.id, 'liberty')) {
+      civ.anarchyTurns = 1;
+      msg += ' (Hall of Free Assembly: 1 turn.)';
+    }
     this.log(msg, 'info');
   }
 
@@ -2042,17 +2196,31 @@ export class Game {
       ).length;
       martialLaw = Math.min(gov.martialLawMax, garrison) * gov.martialLawEach;
     }
+    const has = (id: string) => civHasWonder(civ, this.cities, id);
+    const virtualPolice = has('suffrage');
     let militaryUnhappy = 0;
-    if (gov.unhappyPerAggressor > 0) {
+    // Hall of Free Assembly: no unrest from units abroad under Senate/Commonwealth.
+    if (gov.unhappyPerAggressor > 0 && !has('liberty')) {
       const abroad = this.units.filter(
         (u) => u.homeCityId === city.id && u.civId === city.civId && this.isAggressivelyDeployed(u)
       ).length;
       militaryUnhappy = abroad * gov.unhappyPerAggressor;
-      if (city.buildings.includes('police')) {
+      if (city.buildings.includes('police') || virtualPolice) {
         militaryUnhappy = Math.max(0, militaryUnhappy - (civ.government === 'commonwealth' ? 2 : 1));
       }
     }
-    return { contentBase, empirePenalty, martialLaw, militaryUnhappy, noUnhappy: !!gov.noUnhappy };
+    return {
+      contentBase,
+      empirePenalty,
+      martialLaw,
+      militaryUnhappy,
+      noUnhappy: !!gov.noUnhappy,
+      virtualCathedral: has('michelangelo'),
+      virtualPolice,
+      wonderCalm: has('hanging_gardens') ? 1 : 0,
+      wonderCheer: has('cure') ? 1 : 0,
+      allContent: city.buildings.includes('shakespeare'),
+    };
   }
 
   /** Capital distance used for corruption (Infinity-safe). */
@@ -2068,7 +2236,9 @@ export class Game {
     const y = yld ?? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     const hasOracle = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('oracle'));
     const hasSun = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('sun_temple'));
-    const warCount = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
+    const warCount = this.hasWonder(civ.id, 'liberty')
+      ? 0
+      : civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
     updateHappiness(
       city,
       y.luxuries,
@@ -2143,6 +2313,8 @@ export class Game {
     // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
     this.playerCityLossAlerts = [];
     sfxEndTurn();
+    // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
+    this.installRules();
 
     for (const u of this.units) {
       if (u.fortified) u.fortifyTurns = Math.min(2, u.fortifyTurns + 1);
@@ -2196,6 +2368,7 @@ export class Game {
       for (const m of tickPollutionForCiv(this.cities, civ, this.map, this.rng)) {
         this.log(m, 'pollution');
       }
+      this.applyWonderUpkeep(civ);
     }
 
     for (const m of tickGlobalWarming(this.map, this.rng)) {
@@ -2211,7 +2384,10 @@ export class Game {
       for (const u of this.units.filter((x) => x.civId === civ.id)) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
         u.movesLeft = this.unitMoveAllowance(u);
-        if (ut.domain === 'air') u.fuel = Math.min(u.maxFuel, u.fuel + 1);
+        if (ut.domain === 'air') {
+          const home = this.cityAt(u.x, u.y)?.civId === u.civId || !!this.carrierAt(u.civId, u.x, u.y);
+          u.fuel = home ? u.maxFuel : Math.min(u.maxFuel, u.fuel + 1);
+        }
       }
       runAI(this, civ.id);
     }
@@ -2228,7 +2404,7 @@ export class Game {
       // Space/Skip is per-turn only — re-ask for orders next turn
       if (u.orders === 'sleep') u.orders = 'none';
       u.movesLeft = this.unitMoveAllowance(u);
-      if (ut.domain === 'air' && this.cityAt(u.x, u.y)?.civId === u.civId) {
+      if (ut.domain === 'air' && (this.cityAt(u.x, u.y)?.civId === u.civId || this.carrierAt(u.civId, u.x, u.y))) {
         u.fuel = u.maxFuel;
       } else if (ut.domain === 'air') {
         u.fuel = Math.max(0, u.fuel); // no free refill in field
@@ -2244,6 +2420,7 @@ export class Game {
 
     this.turn++;
     this.year += this.year < 0 ? 20 : this.year < 1000 ? 10 : 5;
+    this.tickSpaceRace();
     this.refreshVision();
     void countGlobalPollution;
     this.updateCivScores();
@@ -2287,6 +2464,17 @@ export class Game {
       }
       if (rate <= 0) continue;
       u.hp = Math.min(u.maxHp, u.hp + Math.max(1, Math.ceil(u.maxHp * rate)));
+    }
+    // Helicopters wear down away from a city (Civ II).
+    for (const u of [...this.units]) {
+      const drain = this.getUnitType(u.typeId).hpDrain ?? 0;
+      if (!drain || this.cityAt(u.x, u.y)?.civId === u.civId || this.carrierAt(u.civId, u.x, u.y)) continue;
+      u.hp -= drain;
+      if (u.hp <= 0) {
+        if (u.civId === this.config.playerCivId) this.log(`${this.getUnitType(u.typeId).name} was lost to wear.`, 'combat');
+        this.removeUnit(u);
+        if (this.selectedUnitId === u.id) this.selectedUnitId = null;
+      }
     }
   }
 
@@ -2568,31 +2756,366 @@ export class Game {
       sfxCity();
     } else {
       const b = BUILDINGS.find((x) => x.id === id);
-      if (b && !city.buildings.includes(id)) {
+      if (b?.spacePart) {
+        this.addSpacePart(city, b.spacePart, b.name);
+      } else if (b && !city.buildings.includes(id)) {
         // Wonders unique
         if (b.wonder && this.cities.some((c) => c.buildings.includes(id))) {
           this.log(`${b.name} already exists elsewhere.`, 'city');
         } else {
           city.buildings.push(id);
-          this.log(`${city.name} built ${b.name}.`, 'city');
-          if (b.wonder) stingerWonder();
-          else sfxCity();
-          if (id === 'apollo') {
-            this.victory = {
-              type: 'science',
-              winnerCivId: city.civId,
-              message: `${CIVS[city.civId]!.name} completed the Epoch Spire — Science Victory!`,
-            };
-            this.screen =
-              city.civId === this.config.playerCivId ? 'victory' : 'defeat';
-            if (city.civId === this.config.playerCivId) stingerVictory();
-            else stingerDefeat();
+          if (b.wonder) {
+            this.onWonderCompleted(city, id);
+            stingerWonder();
+          } else {
+            this.log(`${city.name} built ${b.name}.`, 'city');
+            sfxCity();
           }
         }
       }
     }
     city.production = null;
     this.notePlayerProductionIdle(city, id, finishedName);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Wonders
+  // ---------------------------------------------------------------------------
+
+  /** Broadcast a finished wonder, apply one-shot effects, and bump rival builders. */
+  onWonderCompleted(city: City, id: string): void {
+    const b = BUILDINGS.find((x) => x.id === id)!;
+    const civName = CIVS[city.civId]?.name ?? 'Someone';
+    this.log(`The ${civName} completed ${b.name} in ${city.name}.`, 'city');
+    const civ = this.civs[city.civId]!;
+    if (id === 'darwin') {
+      for (let i = 0; i < 2; i++) {
+        const got = this.grantFreeTech(civ);
+        if (got) this.log(`${b.name}: the ${civName} learned ${got}.`, 'tech');
+      }
+    }
+    if (id === 'apollo') {
+      this.log('The Epoch Spire opens the space race: any civ with Space Flight may now build spaceship parts.', 'victory');
+    }
+    if (id === 'marco_polo' || id === 'apollo' || id === 'great_library') this.applyWonderUpkeep(civ);
+    // Rival cities racing for the same wonder must switch (Civ II: half the shields).
+    for (const other of this.cities) {
+      if (other.id === city.id || other.production !== id) continue;
+      if (other.civId === this.config.playerCivId) {
+        this.log(`${other.name} lost the race for ${b.name} and must switch production.`, 'city');
+      }
+      this.scrubIllegalProduction(other);
+    }
+  }
+
+  /** Learn one advance for free (current research first, else the cheapest available). */
+  grantFreeTech(civ: CivState): string | null {
+    const avail = availableTechs(civ);
+    const cur = civ.researching && !civ.techs.includes(civ.researching) ? TECHS.find((t) => t.id === civ.researching) : undefined;
+    const pick = cur ?? [...avail].sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id))[0];
+    if (!pick) return null;
+    civ.techs.push(pick.id);
+    if (civ.researching === pick.id) {
+      civ.researching = null;
+      civ.researchProgress = 0;
+    }
+    if (civ.id === this.config.playerCivId && this.config.scenario !== 'tiny') this.playerJustDiscovered = pick.id;
+    return pick.name;
+  }
+
+  /**
+   * Standing per-turn wonder effects for one civ: embassies, Archive tech catch-up,
+   * Epoch Spire city sight, Verdant cleanup, Tinker's free upgrade.
+   */
+  applyWonderUpkeep(civ: CivState): void {
+    if (!civ.alive || civ.isBarbarian) return;
+    const has = (id: string) => civHasWonder(civ, this.cities, id);
+    const others = this.civs.filter((c) => c.id !== civ.id && c.alive && !c.isBarbarian && c.inGame !== false);
+    if (has('marco_polo')) {
+      for (const o of others) if (!civ.embassies.includes(o.id)) civ.embassies.push(o.id);
+    }
+    if (has('great_library')) {
+      const met = others.filter((o) => civ.met.includes(o.id));
+      const known = TECHS.find(
+        (t) => !civ.techs.includes(t.id) && met.filter((o) => o.techs.includes(t.id)).length >= 2
+      );
+      if (known) {
+        civ.techs.push(known.id);
+        if (civ.researching === known.id) {
+          civ.researching = null;
+          civ.researchProgress = 0;
+        }
+        const msg = `Archive of Ages: the ${CIVS[civ.id]!.name} learned ${known.name}.`;
+        if (civ.id === this.config.playerCivId) this.log(msg, 'tech');
+        else this.logEntries.push({ turn: this.turn, text: msg, kind: 'tech' });
+      }
+    }
+    if (has('apollo')) {
+      for (const c of this.cities) {
+        const t = this.map.tiles[c.y]?.[c.x];
+        if (t) t.explored[civ.id] = true;
+      }
+    }
+    if (has('verdant')) {
+      outer: for (const c of this.cities.filter((x) => x.civId === civ.id)) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const t = this.map.tiles[c.y + dy]?.[c.x + dx];
+            if (t?.pollution) {
+              t.pollution = false;
+              break outer;
+            }
+          }
+        }
+      }
+    }
+    if (has('leonardo')) {
+      const cand = this.units
+        .filter((u) => u.civId === civ.id && this.upgradeTarget(u))
+        .sort((a, b) => a.id - b.id)[0];
+      if (cand) {
+        const from = this.getUnitType(cand.typeId).name;
+        const to = this.upgradeTarget(cand)!;
+        this.applyUpgrade(cand, to);
+        const msg = `Tinker's Workshop upgraded ${from} to ${to.name}.`;
+        if (civ.id === this.config.playerCivId) this.log(msg, 'info');
+        else this.logEntries.push({ turn: this.turn, text: msg, kind: 'info' });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Unit upgrades (UI: add an "Upgrade" button calling upgradeInfo/upgradeUnit)
+  // ---------------------------------------------------------------------------
+
+  /** Newest unit this one can become: follows `obsoleteBy` while the civ can build the next link. */
+  upgradeTarget(unit: Unit): UnitType | null {
+    const civ = this.civs[unit.civId];
+    if (!civ) return null;
+    let cur = this.getUnitType(unit.typeId);
+    let best: UnitType | null = null;
+    const seen = new Set<string>();
+    while (cur?.obsoleteBy && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const next = UNIT_TYPES.find((u) => u.id === cur!.obsoleteBy);
+      if (!next || (next.requires && !civ.techs.includes(next.requires))) break;
+      best = next;
+      cur = next;
+    }
+    return best;
+  }
+
+  /** Gold cost to upgrade (Civ II style: 2× shield difference plus a quadratic premium). */
+  upgradeCost(unit: Unit, target: UnitType): number {
+    const diff = Math.max(0, target.cost - this.getUnitType(unit.typeId).cost);
+    return Math.max(10, 2 * diff + Math.floor((diff * diff) / 20));
+  }
+
+  /** Whether `unit` can be upgraded now (must stand in an own city) and what it costs. */
+  upgradeInfo(unit: Unit): { ok: boolean; to: string | null; toName: string | null; cost: number; reason: string } {
+    const target = this.upgradeTarget(unit);
+    if (!target) return { ok: false, to: null, toName: null, cost: 0, reason: 'No upgrade available.' };
+    const cost = this.upgradeCost(unit, target);
+    const city = this.cityAt(unit.x, unit.y);
+    const base = { to: target.id, toName: target.name, cost };
+    if (!city || city.civId !== unit.civId) return { ok: false, ...base, reason: 'Upgrade in one of your cities.' };
+    const civ = this.civs[unit.civId]!;
+    if (civ.gold < cost) return { ok: false, ...base, reason: `Need ${cost} gold (have ${civ.gold}).` };
+    return { ok: true, ...base, reason: '' };
+  }
+
+  /** Pay gold to upgrade an obsolete unit in an own city. Returns true on success. */
+  upgradeUnit(unit: Unit): boolean {
+    const info = this.upgradeInfo(unit);
+    if (!info.ok) {
+      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info');
+      return false;
+    }
+    const from = this.getUnitType(unit.typeId).name;
+    this.civs[unit.civId]!.gold -= info.cost;
+    this.applyUpgrade(unit, UNIT_TYPES.find((u) => u.id === info.to)!);
+    if (unit.civId === this.config.playerCivId) this.log(`${from} upgraded to ${info.toName} for ${info.cost} gold.`, 'info');
+    return true;
+  }
+
+  applyUpgrade(unit: Unit, to: UnitType): void {
+    unit.typeId = to.id;
+    unit.maxHp = unitTypeHp(to.id);
+    unit.hp = unit.maxHp;
+    unit.maxFuel = to.fuel ?? 0;
+    unit.fuel = unit.maxFuel;
+    unit.movesLeft = Math.min(unit.movesLeft, this.unitMaxMoves(unit.civId, to.id));
+    const cap = to.transport ?? 0;
+    while (unit.cargo.length > cap) {
+      const cid = unit.cargo.pop()!;
+      const c = this.units.find((u) => u.id === cid);
+      if (c) c.embarkedOn = null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Paratroopers
+  // ---------------------------------------------------------------------------
+
+  /** Can `unit` paradrop onto (x, y) this turn? */
+  paradropInfo(unit: Unit, x: number, y: number): { ok: boolean; reason: string } {
+    const ut = this.getUnitType(unit.typeId);
+    const range = ut.paradropRange ?? 0;
+    if (!range) return { ok: false, reason: 'Only Paratroopers can paradrop.' };
+    const from = this.cityAt(unit.x, unit.y);
+    if (!from || from.civId !== unit.civId) return { ok: false, reason: 'Paradrop from one of your cities.' };
+    if (unit.movesLeft + 1e-6 < this.unitMoveAllowance(unit)) return { ok: false, reason: 'Paradrop needs full moves.' };
+    if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > range) return { ok: false, reason: `Out of range (${range}).` };
+    const t = this.map.tiles[y]?.[x];
+    if (!t || !isLand(t) || !t.explored[unit.civId]) return { ok: false, reason: 'Drop zone must be explored land.' };
+    if (this.unitsAt(x, y).some((u) => u.civId !== unit.civId)) return { ok: false, reason: 'Drop zone occupied.' };
+    const c = this.cityAt(x, y);
+    if (c && c.civId !== unit.civId) return { ok: false, reason: 'Cannot drop into a foreign city.' };
+    return { ok: true, reason: '' };
+  }
+
+  paradrop(unit: Unit, x: number, y: number): boolean {
+    const info = this.paradropInfo(unit, x, y);
+    if (!info.ok) {
+      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info');
+      return false;
+    }
+    this.clearGoto(unit);
+    unit.x = x;
+    unit.y = y;
+    unit.movesLeft = 0;
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
+    if (unit.civId === this.config.playerCivId) this.log('Paratroopers dropped behind the lines.', 'info');
+    this.refreshVision();
+    this.checkContacts(unit);
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Space race (UI: spaceshipStatus for a panel; launchSpaceship for the button)
+  // ---------------------------------------------------------------------------
+
+  /** Parts, success odds and ETA for a civ's spaceship. */
+  spaceshipStatus(civId: number): SpaceshipReport & { turnsToArrival: number | null; raceOpen: boolean; nextPart: string | null } {
+    const civ = this.civs[civId];
+    const r = spaceshipReport(civ?.space);
+    // Fusion Power: faster, safer drives (not yet locked in at launch).
+    if (civ?.techs.includes('fusion_power') && !r.launched) {
+      r.flightTurns = Math.max(8, r.flightTurns - 2);
+      if (r.success > 0) r.success = Math.min(1, Math.round((r.success + 0.1) * 100) / 100);
+    }
+    const raceOpen = !!wonderCity(this.cities, 'apollo');
+    const next = civ && raceOpen ? nextSpacePart(civ) : null;
+    return {
+      ...r,
+      canLaunch: r.canLaunch && raceOpen,
+      reason: !raceOpen && !r.launched ? 'The Epoch Spire has not been built.' : r.reason,
+      turnsToArrival: r.arrivalTurn != null ? Math.max(0, r.arrivalTurn - this.turn) : null,
+      raceOpen,
+      nextPart: next ? SPACE_PART_IDS[next] : null,
+    };
+  }
+
+  addSpacePart(city: City, part: 'structure' | 'component' | 'module', name: string): void {
+    const civ = this.civs[city.civId]!;
+    const sp = ensureSpace(civ);
+    sp[part] = Math.min(SPACE_CAPS[part], sp[part] + 1);
+    const msg = `${city.name} built a ${name} (ship: ${sp.structure} truss / ${sp.component} drive / ${sp.module} habitat).`;
+    if (city.civId === this.config.playerCivId) this.log(msg, 'city');
+    else this.logEntries.push({ turn: this.turn, text: msg, kind: 'city' });
+    sfxCity();
+  }
+
+  /** Launch from the capital. Returns a status message. */
+  launchSpaceship(civId: number): string {
+    const civ = this.civs[civId];
+    if (!civ) return 'No civilization.';
+    const st = this.spaceshipStatus(civId);
+    if (!st.canLaunch) return st.reason || 'Cannot launch.';
+    const cap = this.cities.find((c) => c.civId === civId && c.buildings.includes('palace'));
+    if (!cap) return 'No capital to launch from.';
+    const sp = ensureSpace(civ);
+    sp.launchedTurn = this.turn;
+    sp.arrivalTurn = this.turn + st.flightTurns;
+    sp.successAtLaunch = st.success;
+    sp.launchCityId = cap.id;
+    const name = CIVS[civId]!.name;
+    const pct = Math.round(st.success * 100);
+    if (civId === this.config.playerCivId) {
+      this.log(`Our spaceship lifts off from ${cap.name}! Arrival in ${st.flightTurns} turns (${pct}% success).`, 'victory');
+    } else {
+      this.log(
+        `WARNING: the ${name} launched a spaceship from ${cap.name}! It arrives in ${st.flightTurns} turns (${pct}% success) — capture ${cap.name} to stop it.`,
+        'victory'
+      );
+    }
+    return 'Launched.';
+  }
+
+  /** Per-turn: lose ships whose launch city fell, resolve arrivals, let AI civs launch. */
+  tickSpaceRace(): void {
+    for (const civ of this.civs) {
+      const sp = civ.space;
+      if (!sp || sp.lost) continue;
+      if (sp.launchedTurn == null) continue;
+      const home = this.cities.find((c) => c.id === sp.launchCityId);
+      if (!home || home.civId !== civ.id) {
+        sp.lost = true;
+        this.log(`The ${CIVS[civ.id]!.name} spaceship was lost when its capital fell.`, 'victory');
+        continue;
+      }
+      if (sp.arrivalTurn != null && this.turn >= sp.arrivalTurn && !this.victory) {
+        if (this.rng.next() < sp.successAtLaunch) {
+          const name = CIVS[civ.id]!.name;
+          this.victory = {
+            type: 'science',
+            winnerCivId: civ.id,
+            message: `The ${name} colony ship reached the Far Star — Science Victory!`,
+          };
+          this.screen = civ.id === this.config.playerCivId ? 'victory' : 'defeat';
+          this.log(this.victory.message, 'victory');
+          if (civ.id === this.config.playerCivId) stingerVictory();
+          else stingerDefeat();
+          return;
+        }
+        sp.lost = true;
+        this.log(`The ${CIVS[civ.id]!.name} spaceship was lost in deep space.`, 'victory');
+      }
+    }
+    // AI launch decisions (engine-side so any AI build path can finish the race).
+    const flying = this.civs
+      .filter((c) => c.space?.launchedTurn != null && !c.space.lost)
+      .map((c) => c.space!.arrivalTurn!);
+    for (const civ of this.civs) {
+      if (civ.id === this.config.playerCivId || !civ.alive || civ.isBarbarian) continue;
+      if (!civ.space || civ.space.launchedTurn != null || civ.space.lost) continue;
+      const rival = flying.length ? Math.min(...flying) : null;
+      if (aiShouldLaunch(civ, rival, this.turn) && this.spaceshipStatus(civ.id).canLaunch) this.launchSpaceship(civ.id);
+    }
+  }
+
+  /**
+   * AI helper: best wonder or spaceship part for this city right now, or null.
+   * Space parts first once the race is open, then an affordable unclaimed wonder.
+   */
+  aiSpecialProduction(city: City): string | null {
+    const civ = this.civs[city.civId];
+    if (!civ) return null;
+    const part = nextSpacePart(civ);
+    if (part && wonderCity(this.cities, 'apollo') && this.cityCanProduce(city, SPACE_PART_IDS[part])) {
+      return SPACE_PART_IDS[part];
+    }
+    if (civ.techs.includes('space_flight') && this.cityCanProduce(city, 'apollo')) return 'apollo';
+    // Only one wonder project per civ at a time; biggest city builds it.
+    const busy = this.cities.some((c) => c.civId === civ.id && c.id !== city.id && c.production && isWonderId(c.production));
+    if (busy) return null;
+    const biggest = this.cities.filter((c) => c.civId === civ.id).sort((a, b) => b.size - a.size || a.id - b.id)[0];
+    if (biggest?.id !== city.id || city.size < 4) return null;
+    const options = BUILDINGS.filter(
+      (b) => b.wonder && b.id !== 'apollo' && this.cityCanProduce(city, b.id) && !wonderObsoleteFor(civ, b.id)
+    ).sort((a, b) => a.cost - b.cost);
+    return options[0]?.id ?? null;
   }
 
   /**
@@ -2672,7 +3195,31 @@ export class Game {
     const owner = this.civs[city.civId];
     if (!owner || !canProduce(owner, prodId)) return false;
     if (productionRequiresCoast(prodId) && !isCoastal(this.map, city.x, city.y)) return false;
-    return true;
+    return this.worldProductionBlock(city, prodId) === null;
+  }
+
+  /**
+   * World-state gates beyond tech/coast: a wonder already standing elsewhere, or a
+   * spaceship part before the Epoch Spire exists / after launch / at the part cap.
+   * Returns a reason, or null when allowed.
+   */
+  worldProductionBlock(city: City, prodId: string): string | null {
+    const b = BUILDINGS.find((x) => x.id === prodId);
+    if (!b) return null;
+    if (b.wonder) {
+      const holder = wonderCity(this.cities, prodId);
+      if (holder && holder.id !== city.id) return `${b.name} already stands in ${holder.name}.`;
+      return null;
+    }
+    if (b.spacePart) {
+      if (!wonderCity(this.cities, 'apollo')) return 'Spaceship parts need the Epoch Spire built somewhere in the world.';
+      const civ = this.civs[city.civId];
+      const sp = civ?.space;
+      if (sp?.launchedTurn != null || sp?.lost) return 'Our spaceship has already launched.';
+      if ((sp?.[b.spacePart] ?? 0) >= SPACE_CAPS[b.spacePart]) return `The spaceship holds no more ${b.name} parts.`;
+      if (!this.cities.some((c) => c.civId === city.civId && c.buildings.includes('palace'))) return 'Spaceships launch from the capital — we have none.';
+    }
+    return null;
   }
 
   setProduction(cityId: number, prod: string): void {
@@ -2698,6 +3245,11 @@ export class Game {
       );
       return;
     }
+    const block = this.worldProductionBlock(city, prod);
+    if (block) {
+      this.log(block, 'info');
+      return;
+    }
     city.production = prod;
     this.clearPlayerProductionIdle(cityId);
   }
@@ -2718,7 +3270,18 @@ export class Game {
     const coastalOk = !(
       productionRequiresCoast(prodId) && !isCoastal(this.map, city.x, city.y)
     );
-    if (techOk && coastalOk) return false;
+    const worldBlock = techOk && coastalOk ? this.worldProductionBlock(city, prodId) : null;
+    if (techOk && coastalOk && !worldBlock) return false;
+    if (worldBlock) {
+      // Lost the wonder race / space gate: Civ II switch penalty — half the shields.
+      city.production = null;
+      city.shields = Math.floor(city.shields / 2);
+      if (city.civId === this.config.playerCivId) {
+        this.log(`${city.name}: ${worldBlock} Production idle (half the shields lost).`, 'city');
+        this.notePlayerProductionIdle(city, 'idle', name);
+      }
+      return true;
+    }
     city.production = null;
     // Keep shields as overflow toward the next legal project
     if (city.civId === this.config.playerCivId) {
@@ -3028,6 +3591,8 @@ export class Game {
             t.river = true;
           }
           if (t.riverMask === undefined) t.riverMask = 0;
+          // Content update: special resources are optional (absent = none).
+          if (t.special === undefined) t.special = null;
           // Ensure visibility arrays long enough for full civ roster
           while (t.visible.length < CIVS.length) t.visible.push(false);
           while (t.explored.length < CIVS.length) t.explored.push(false);
