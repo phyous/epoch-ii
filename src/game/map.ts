@@ -84,29 +84,58 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
   // Optional small inland lakes: closed low pockets on land
   carveSmallLakes(landMask, elev, w, h, rng);
 
+  // Biomes by percentile over land tiles so every seed gets a playable mix
+  // (fixed thresholds produced hill- or forest-dominated continents).
+  const detailMoistSeed = (moistSeed ^ 0x5bd1e995) | 0;
+  const landElev: number[] = [];
+  const landMoist: number[] = [];
+  const moist2: number[][] = [];
+  for (let y = 0; y < h; y++) {
+    moist2[y] = [];
+    for (let x = 0; x < w; x++) {
+      const m = moist[y]![x]! * 0.55 + fbm(x + 5, y + 11, 3, 0.18, detailMoistSeed) * 0.45;
+      moist2[y]![x] = m;
+      if (landMask[y]![x]!) {
+        landElev.push(elev[y]![x]!);
+        landMoist.push(m);
+      }
+    }
+  }
+  const pct = (arr: number[], p: number): number => {
+    if (!arr.length) return 0;
+    const sorted = arr.slice().sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(sorted.length * p)))]!;
+  };
+  const mountainThr = pct(landElev, 0.95);
+  const hillThr = pct(landElev, 0.84);
+  const desertThr = pct(landMoist, 0.08);
+  const plainsThr = pct(landMoist, 0.36);
+  const grassThr = pct(landMoist, 0.72);
+  const swampThr = pct(landMoist, 0.95);
+
   const tiles: Tile[][] = [];
   for (let y = 0; y < h; y++) {
     tiles[y] = [];
     for (let x = 0; x < w; x++) {
       const e = elev[y]![x]!;
-      const m = moist[y]![x]!;
+      const m = moist2[y]![x]!;
       let terrain: Terrain;
       if (!landMask[y]![x]!) {
         terrain = 'ocean';
-      } else if (e > 0.78) {
+      } else if (e >= mountainThr) {
         terrain = 'mountains';
-      } else if (e > 0.62) {
+      } else if (e >= hillThr) {
         terrain = 'hills';
-      } else if (m < 0.28 && e < 0.52) {
+      } else if (m < desertThr) {
         terrain = 'desert';
-      } else if (m > 0.72 && e < 0.48) {
-        terrain = 'swamp';
-      } else if (m > 0.58) {
-        terrain = 'forest';
-      } else if (m > 0.4) {
-        terrain = 'grassland';
-      } else {
+      } else if (m < plainsThr) {
         terrain = 'plains';
+      } else if (m < grassThr) {
+        terrain = 'grassland';
+      } else if (m >= swampThr && e < hillThr * 0.8) {
+        terrain = 'swamp';
+      } else {
+        terrain = 'forest';
       }
 
       tiles[y]![x] = {

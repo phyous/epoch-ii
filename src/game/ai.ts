@@ -119,6 +119,8 @@ interface Ctx {
   busy: Set<number>;
   /** Planned garrison count per city (units present or en route). */
   garrisonPlan: Map<number, number>;
+  /** Units assigned to garrison duty this turn. */
+  garrisonIds: Set<number>;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -150,6 +152,57 @@ export function runAI(game: Game, civId: number, opts?: { forceSeat?: boolean })
   manageCities(ctx);
   manageMood(ctx);
   manageRates(ctx);
+  spendGold(ctx);
+}
+
+/**
+ * Civ II AIs buy what they need: rush settlers, emergency defenders and key
+ * improvements whenever the treasury is above a small reserve.
+ */
+function spendGold(ctx: Ctx): void {
+  const { game, civ } = ctx;
+  const reserve = 30 + ctx.cities.length * 6;
+  const priority = (city: City): number => {
+    const p = city.production;
+    if (!p) return -1;
+    const need = garrisonNeed(ctx, city);
+    const have = ctx.garrisonPlan.get(city.id) ?? 0;
+    const threat = ctx.threat.get(city.id) ?? 0;
+    const unit = UNIT_TYPES.find((u) => u.id === p);
+    if (unit?.role === 'military' && have < need) return threat > 0 ? 100 : 60;
+    if (p === 'walls' && threat > 0) return 90;
+    if (p === 'settler') return 70;
+    if (p === 'temple' && city.specialists.entertainer > 0) return 50;
+    if (p === 'granary' || p === 'temple' || p === 'library' || p === 'marketplace') return 30;
+    if (BUILDINGS.find((b) => b.id === p)?.wonder) return -1;
+    return unit ? 10 : 20;
+  };
+  const ranked = ctx.cities
+    .map((c) => ({ c, p: priority(c) }))
+    .filter((x) => x.p > 0)
+    .sort((a, b) => b.p - a.p || a.c.id - b.c.id);
+  let bought = 0;
+  for (const { c, p } of ranked) {
+    if (bought >= 3) break;
+    const info = game.hurryInfo(c);
+    if (!info.ok) continue;
+    // Emergency buys may dip into the reserve.
+    const floor = p >= 90 ? 0 : reserve;
+    if (civ.gold - info.cost < floor) continue;
+    // Do not pay a premium for nearly-finished work.
+    if (p < 90 && info.cost > game.prodCost(c.production!) * 2.5) continue;
+    const prod = c.production!;
+    civ.gold -= info.cost;
+    quietly(game, () => game.completeProduction(c));
+    c.shields = 0;
+    bought++;
+    const unit = UNIT_TYPES.find((u) => u.id === prod);
+    if (unit?.role === 'military') {
+      const fresh = game.units.filter((u) => u.civId === civ.id && u.x === c.x && u.y === c.y && u.typeId === prod);
+      const u = fresh[fresh.length - 1];
+      if (u) fortifyQuiet(u);
+    }
+  }
 }
 
 function buildCtx(game: Game, civ: CivState): Ctx {
@@ -203,6 +256,7 @@ function buildCtx(game: Game, civ: CivState): Ctx {
     bestAttacker: bestAtk,
     busy: new Set(),
     garrisonPlan: new Map(),
+    garrisonIds: new Set(),
   };
 }
 
@@ -583,6 +637,7 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
       .slice(0, need);
     for (const u of keep) {
       ctx.busy.add(u.id);
+      ctx.garrisonIds.add(u.id);
       if (armyIds.has(u.id)) removeFromArmy(ctx, u.id);
       if (ctx.mem.explorerId === u.id) ctx.mem.explorerId = null;
       // A garrison may strike an adjacent weak attacker when a second defender remains.
@@ -625,6 +680,7 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
       }
       if (!best) break;
       ctx.busy.add(best.id);
+      ctx.garrisonIds.add(best.id);
       if (armyIds.has(best.id)) removeFromArmy(ctx, best.id);
       if (ctx.mem.explorerId === best.id) ctx.mem.explorerId = null;
       ctx.garrisonPlan.set(d.city.id, (ctx.garrisonPlan.get(d.city.id) ?? 0) + 1);
@@ -816,6 +872,27 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
     }
   }
 
+  // Badly wounded members fall back to heal; regroup if the strike force thins out.
+  const healthy: Unit[] = [];
+  for (const u of members) {
+    if (u.hp <= u.maxHp * 0.4 && !game.cityAt(u.x, u.y)) {
+      const home = nearestCity(ctx.cities, u.x, u.y);
+      u.fortified = false;
+      if (home && u.movesLeft > 0) walkToward(ctx, u, home.x, home.y);
+    } else if (u.hp > u.maxHp * 0.4) {
+      healthy.push(u);
+    } else {
+      fortifyQuiet(u); // heal in the city
+    }
+  }
+  if (healthy.filter(isAttacker).length < Math.max(1, needed - 1)) {
+    army.marching = false;
+    return;
+  }
+  members.length = 0;
+  members.push(...healthy);
+  attackers.length = 0;
+  attackers.push(...healthy.filter(isAttacker));
   // March as a group: nobody gets more than one step ahead of the laggard.
   const laggard = Math.max(...members.map((u) => cheb(u.x, u.y, target.x, target.y)));
   const hold = Math.max(1, laggard - 1);
@@ -1026,9 +1103,7 @@ function tileValue(t: Tile): number {
 export function siteScore(game: Game, civId: number, x: number, y: number): number {
   const t = game.map.tiles[y]?.[x];
   if (!t || !isLand(t)) return -Infinity;
-  if (t.terrain === 'mountains' || t.terrain === 'swamp' || t.terrain === 'forest') {
-    return -Infinity;
-  }
+  if (t.terrain === 'mountains' || t.terrain === 'swamp') return -Infinity;
   if (x === 0 || y === 0 || x === game.map.width - 1 || y === game.map.height - 1) {
     return -Infinity;
   }
@@ -1068,11 +1143,12 @@ export function siteScore(game: Game, civId: number, x: number, y: number): numb
   if (isCoastal(game.map, x, y)) score += 3;
   if (t.terrain === 'hills') score += 2;
   if (t.terrain === 'grassland' || t.terrain === 'plains') score += 1.5;
+  if (t.terrain === 'forest' || t.terrain === 'desert') score -= 5;
   if (hasOwn && nearestOwn > 5) score -= (nearestOwn - 5) * 4;
   return score;
 }
 
-const MIN_SITE_SCORE = 30;
+const MIN_SITE_SCORE = 26;
 
 function aiSettler(ctx: Ctx, unit: Unit): void {
   const { game, mem, civId } = ctx;
@@ -1330,12 +1406,12 @@ function manageCities(ctx: Ctx): void {
   const info: ProdInfo = {
     settlers: settlers.length,
     settlersQueued: 0,
-    settlerCap: Math.max(1, Math.ceil(cityCount / 2)),
+    settlerCap: Math.max(2, cityCount),
     expansionOpen,
     workers: settlers.filter((u) => !mem.settlerTarget.has(u.id)).length,
     wantWorkers: Math.max(1, Math.floor(cityCount / 2)),
     military: military.length,
-    attackers: military.filter(isAttacker).length,
+    attackers: military.filter((u) => isAttacker(u) && !ctx.garrisonIds.has(u.id)).length,
     wantAttackers: ctx.warCivs.length
       ? Math.max(4, Math.ceil(cityCount * 0.8))
       : game.cities.some((c) => c.civId === BARBARIAN_CIV_ID)
@@ -1407,7 +1483,8 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
 
   // 3. Expansion.
   const yld = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
-  const minSize = hasPalace && ctx.cities.length < 3 ? 1 : 2;
+  // Settlers cost no population here, so any city with a food surplus may build one.
+  const minSize = 1;
   const settlerSlots = info.settlerCap - info.settlers - info.settlersQueued;
   if (
     info.expansionOpen &&
