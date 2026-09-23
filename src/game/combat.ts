@@ -8,7 +8,7 @@ import type { RNG } from './rng';
  * Strength: attack/defense factors are multiplied by veteran, terrain, fortification
  * and building modifiers (see `combatStrengths`). The fight is then a series of rounds:
  * each round the attacker wins with p = A / (A + D); the loser of the round loses
- * `firepower × 10` HP. The first unit to reach 0 HP dies, so every fight is to the death
+ * HP equal to the winner's firepower (units have 10/20/30/40 HP, so ~10+ rounds). The first unit to reach 0 HP dies, so every fight is to the death
  * and damaged winners keep their wounds.
  */
 
@@ -33,8 +33,12 @@ export interface CombatResult {
   feedback: CombatFeedbackData;
 }
 
-/** HP lost by the loser of one combat round, per point of firepower. */
-export const ROUND_DAMAGE = 10;
+/**
+ * HP lost by the loser of one combat round, per point of firepower (Civ II: a
+ * 10-HP unit survives ten firepower-1 hits, so fights last many rounds and
+ * winners usually come out wounded).
+ */
+export const ROUND_DAMAGE = 1;
 
 /** Veteran ladder: Recruit / Veteran (+50%) / Hardened / Elite. */
 export const VET_BONUS = [1, 1.5, 1.75, 2];
@@ -193,8 +197,72 @@ export function combatStrengths(
 }
 
 /**
- * Exact probability that the attacker wins given round odds and HP pools:
- * P(attacker lands `need` hits before taking `can` hits).
+ * Exact outcome distribution of one fight, by dynamic programming over HP states.
+ * Each round the attacker wins with `p`; the loser of the round loses the winner's
+ * `firepower × ROUND_DAMAGE` HP. The fight ends when either side reaches 0 HP.
+ *
+ * - `win`: P(attacker wins).
+ * - `defLeft[h]`: P(attacker loses AND the defender survives with h HP).
+ * - `atkLeft[h]`: P(attacker wins with h HP left).
+ */
+export interface FightDistribution {
+  win: number;
+  defLeft: Float64Array;
+  atkLeft: Float64Array;
+}
+
+export function fightDistribution(
+  p: number,
+  attackerHp: number,
+  defenderHp: number,
+  atkFp: number,
+  defFp: number
+): FightDistribution {
+  const aHp = Math.max(1, Math.round(attackerHp));
+  const dHp = Math.max(1, Math.round(defenderHp));
+  const hitDef = Math.max(1, atkFp * ROUND_DAMAGE);
+  const hitAtk = Math.max(1, defFp * ROUND_DAMAGE);
+  const need = Math.ceil(dHp / hitDef); // rounds the attacker must win
+  const can = Math.ceil(aHp / hitAtk); // rounds the attacker may lose (the can-th kills it)
+  const q = 1 - p;
+  const defLeft = new Float64Array(dHp + 1);
+  const atkLeft = new Float64Array(aHp + 1);
+  // row[j] = P(state: attacker has lost i rounds, defender has lost j rounds), both alive.
+  let row = new Float64Array(need);
+  row[0] = 1;
+  let win = 0;
+  for (let i = 0; i < can; i++) {
+    const next = new Float64Array(need);
+    // Sweep j upward: mass at (i, j) flows to (i, j+1) with p and (i+1, j) with q.
+    for (let j = 0; j < need; j++) {
+      const m = row[j]!;
+      if (m === 0) continue;
+      if (j + 1 >= need) {
+        const pm = m * p;
+        win += pm;
+        const h = Math.max(0, aHp - i * hitAtk);
+        atkLeft[h] = atkLeft[h]! + pm;
+      } else {
+        row[j + 1] = row[j + 1]! + m * p;
+      }
+      if (i + 1 >= can) {
+        const h = Math.max(0, dHp - j * hitDef);
+        defLeft[h] = defLeft[h]! + m * q;
+      } else {
+        next[j] = next[j]! + m * q;
+      }
+    }
+    row = next;
+  }
+  return { win: Math.min(1, Math.max(0, win)), defLeft, atkLeft };
+}
+
+/** Small memo for the win chance (AI loops query the same matchups many times a turn). */
+const winMemo = new Map<string, number>();
+
+/**
+ * Exact probability that the attacker wins given the strengths and HP pools
+ * (DP over HP states; see fightDistribution).
  */
 export function roundsWinChance(
   attack: number,
@@ -205,18 +273,53 @@ export function roundsWinChance(
   defFp: number
 ): number {
   const p = attack / (attack + defense);
-  const q = 1 - p;
-  const need = Math.max(1, Math.ceil(defenderHp / (atkFp * ROUND_DAMAGE)));
-  const can = Math.max(1, Math.ceil(attackerHp / (defFp * ROUND_DAMAGE)));
-  // Sum over k = rounds lost (0..can-1) before the final winning hit.
-  let total = 0;
-  let binom = 1; // C(need-1+k, k)
-  const pn = Math.pow(p, need);
-  for (let k = 0; k < can; k++) {
-    if (k > 0) binom = (binom * (need - 1 + k)) / k;
-    total += binom * pn * Math.pow(q, k);
+  const key = `${p}|${attackerHp}|${defenderHp}|${atkFp}|${defFp}`;
+  const hit = winMemo.get(key);
+  if (hit !== undefined) return hit;
+  const w = fightDistribution(p, attackerHp, defenderHp, atkFp, defFp).win;
+  if (winMemo.size > 20000) winMemo.clear();
+  winMemo.set(key, w);
+  return w;
+}
+
+/**
+ * Chance that `n` identical attackers (fresh copies of `attacker`), striking one after
+ * another, kill `defender` — each loss still wears the defender down (Civ II attrition).
+ * Ignores promotions and a second defender stepping in.
+ */
+export function stackKillChance(
+  attacker: Unit,
+  defender: Unit,
+  tile: Tile,
+  city: City | undefined,
+  n: number,
+  atkBonus = 0,
+  defBonus = 0
+): number {
+  const s = combatStrengths(attacker, defender, tile, city, atkBonus, defBonus);
+  const p = s.attack / (s.attack + s.defense);
+  // dist[h] = P(defender alive with h HP after k attacks)
+  let dist = new Float64Array(defender.maxHp + 1);
+  dist[Math.max(1, Math.min(defender.maxHp, defender.hp))] = 1;
+  let killed = 0;
+  for (let k = 0; k < n; k++) {
+    const next = new Float64Array(dist.length);
+    let any = false;
+    for (let h = 1; h < dist.length; h++) {
+      const m = dist[h]!;
+      if (m < 1e-9) continue;
+      any = true;
+      const f = fightDistribution(p, attacker.hp, h, s.attackerFirepower, s.defenderFirepower);
+      killed += m * f.win;
+      for (let r = 1; r < f.defLeft.length; r++) {
+        const v = f.defLeft[r]!;
+        if (v) next[r] = next[r]! + m * v;
+      }
+    }
+    if (!any) break;
+    dist = next;
   }
-  return Math.min(1, Math.max(0, total));
+  return Math.min(1, killed);
 }
 
 /** Win chance for a concrete attacker/defender pairing (odds tools, AI, tooltips). */
@@ -270,8 +373,8 @@ export function resolveCombat(
   const hitDef = s.attackerFirepower * ROUND_DAMAGE;
   const hitAtk = s.defenderFirepower * ROUND_DAMAGE;
 
-  // Safety cap on rounds (HP pools are ≤ 40, so this never binds in practice).
-  for (let i = 0; i < 200 && attacker.hp > 0 && defender.hp > 0; i++) {
+  // Safety cap on rounds (HP pools are ≤ 40 at firepower ≥ 1, so this never binds).
+  for (let i = 0; i < 400 && attacker.hp > 0 && defender.hp > 0; i++) {
     if (rng.next() < p) defender.hp -= hitDef;
     else attacker.hp -= hitAtk;
   }

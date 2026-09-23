@@ -3,7 +3,7 @@ import type { City } from './types';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
 import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from './economy';
-import { countGlobalPollution } from './pollution';
+import { countGlobalPollution, countCivPollution } from './pollution';
 import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
 
@@ -107,7 +107,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
           })
         : line('People are content.', { tone: 'ok' }),
       line(`Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid)}/turn.`),
-      line(`Pollution tiles: ${countGlobalPollution(game.map)}.`),
+      line(`Pollution tiles: ${countCivPollution(game.map, game.cities, pid)} near our cities (${countGlobalPollution(game.map)} worldwide).`),
     ],
     links: [govLink, ...(domesticCityLink ? [domesticCityLink] : [])],
   };

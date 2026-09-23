@@ -1729,8 +1729,8 @@ test.describe('Epoch II', () => {
     expect(api.msg).toMatch(/bought|barracks/i);
     expect(api.blockedOk).toBeFalsy();
     expect(api.blockedReason).toMatch(/disorder/i);
-    expect(api.anarchOk).toBeFalsy();
-    expect(api.anarchReason).toMatch(/anarchy/i);
+    // engine3: Civ II allows buying during anarchy (only civil disorder blocks it).
+    expect(api.anarchOk).toBeTruthy();
 
     // UI button path
     await page.evaluate(() => {
@@ -8389,7 +8389,8 @@ test.describe('Epoch II', () => {
     expect(milText).not.toMatch(/At war with: none/);
     const tradeText = await page.getByTestId('advisor-trade').innerText();
     // Relations must show War, never Unknown for the wartime rival
-    expect(tradeText).toMatch(/=War/);
+    // (engine3: relationLabel mirrors the audience's treaty label, "At war").
+    expect(tradeText).toMatch(/=At war/);
     expect(tradeText).not.toMatch(/=Unknown/);
 
     await page.keyboard.press('Escape');
@@ -8401,7 +8402,8 @@ test.describe('Epoch II', () => {
     const diploText = await page.getByTestId('diplo-modal').innerText();
     expect(diploText).not.toMatch(/Not contacted/);
     await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toBeVisible();
-    await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toContainText(/War/);
+    // engine3: the list shows the treaty label ("At war"), same as the audience.
+    await expect(page.getByTestId(`diplo-${prep.rivalId}`)).toContainText(/At war/);
   });
 
 

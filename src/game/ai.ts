@@ -37,7 +37,7 @@ import {
   sharesLandmass,
   reachableBySea,
   landId,
-  typeOddsVsCity,
+  typeStackOddsVsCity,
 } from './aiNaval';
 import { startRevolution, availableGovernments, freeUnitsPerCity } from './government';
 import {
@@ -52,10 +52,12 @@ import {
   tileBaseYield,
 } from './economy';
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
+import { cityPollution } from './pollution';
 import {
   utype,
   isMilitaryLand,
   estimateAttackOdds,
+  attackersNeededVs,
   landDistanceField,
   landPath,
   cheb,
@@ -507,7 +509,9 @@ function manageDiplomacy(ctx: Ctx): void {
     const bySea = !overland && reachableBySea(game, civ.id, other.id) && game.turn >= diff.aiFirstWarTurn + 10;
     if (!neighbor && !bySea && !runaway) continue;
     const theirPower = civPower(game, other.id);
-    const need = Math.max(1, 1.5 - pers.aggression * 0.2 - (runaway ? 0.45 : 0));
+    // Boxed in (no city sites left): Civ II AIs turn to conquest for land.
+    const boxedIn = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 60;
+    const need = Math.max(1, 1.5 - pers.aggression * 0.2 - (runaway ? 0.45 : 0) - (boxedIn ? 0.25 : 0));
     if (myPower < Math.max(4, theirPower * need)) continue;
     // Only start wars our attackers can actually win: best odds of our best
     // attacker against their few nearest cities (coastal ones if overseas).
@@ -516,13 +520,14 @@ function manageDiplomacy(ctx: Ctx): void {
       .map((c) => ({ c, d: Math.min(...ctx.cities.map((m) => cheb(m.x, m.y, c.x, c.y))) }))
       .sort((a, b) => a.d - b.d || a.c.id - b.c.id)
       .slice(0, 3);
+    // Multi-round combat: judge by whether a 3-unit strike wears their garrison down
+    // (a lone attacker rarely beats a fortified defender, but a stack does).
     let odds = 0;
-    for (const { c } of near) odds = Math.max(odds, typeOddsVsCity(game, civ.id, ctx.bestAttacker, c));
-    if (odds < 0.3 && myPower < theirPower * 3) continue;
+    for (const { c } of near) odds = Math.max(odds, typeStackOddsVsCity(game, civ.id, ctx.bestAttacker, c, 3));
+    if (odds < 0.55 && myPower < theirPower * 3) continue;
     const att = effectiveAttitude(game, civ.id, other.id);
-    if (pers.aggression < 0 && att > -10 && !runaway) continue;
-    const crowded = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 20;
-    let p = 0.025 * diff.aiAggression * (crowded ? 2 : 1);
+    if (pers.aggression < 0 && att > (boxedIn ? 10 : -10) && !runaway) continue;
+    let p = 0.025 * diff.aiAggression * (boxedIn ? 2 : 1);
     p *= 1 + pers.aggression * 0.6;
     p *= att < -30 ? 2 : att < 0 ? 1.4 : att < 25 ? 1 : 0.35;
     if (st === 'peace') p *= 0.35;
@@ -1101,12 +1106,17 @@ function bestOddsVs(game: Game, attackers: Unit[], city: City): number {
   return best;
 }
 
-/** Attackers needed to take a city given per-attack odds (stack attrition). */
-function attackersNeeded(odds: number, barb: boolean): number {
-  if (odds >= 0.6) return barb ? 1 : 2;
-  if (odds >= 0.45) return 3;
-  if (odds >= 0.3) return 5;
-  return 7;
+/**
+ * Attackers needed to take a city: the fewest of our best attacker that kill its top
+ * defender with ≥70% confidence (multi-round attrition), plus extra defenders; ≥ 2 vs
+ * civs so a lucky win can be followed up. 99 = hopeless with what we field today.
+ */
+function attackersNeeded(game: Game, attackers: Unit[], city: City): number {
+  const barb = city.civId === BARBARIAN_CIV_ID;
+  let best = 99;
+  for (const u of attackers) best = Math.min(best, attackersNeededVs(game, u, city.x, city.y));
+  if (best >= 99) return 99;
+  return Math.max(barb ? 1 : 2, best);
 }
 
 function runArmy(ctx: Ctx, military: Unit[]): void {
@@ -1162,8 +1172,7 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
     .filter((u): u is Unit => !!u && alive(game, u));
   for (const u of members) ctx.busy.add(u.id);
   let attackers = members.filter(isAttacker);
-  const odds = bestOddsVs(game, attackers, target);
-  const needed = attackersNeeded(odds, target.civId === BARBARIAN_CIV_ID);
+  const needed = Math.min(8, attackersNeeded(game, attackers, target));
 
   if (!army.marching) {
     for (const u of members) {
@@ -1239,8 +1248,9 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       const o = estimateAttackOdds(game, u, target.x, target.y);
       const empty = !game.unitsAt(target.x, target.y).some((x) => x.civId !== ctx.civId);
       const stack = adjacent.filter((a) => alive(game, a) && a.movesLeft > 0).length;
-      // A full stack accepts losses to wear the garrison down.
-      if (empty || o >= 0.55 || (stack >= needed && o >= 0.25)) {
+      // A full stack accepts losses to wear the garrison down (multi-round combat:
+      // a lost fight still costs the defender HP).
+      if (empty || o >= 0.55 || (stack >= needed && o >= 0.05)) {
         game.tryAttack(u, target.x, target.y);
         attacked = true;
       }
@@ -1277,8 +1287,8 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
     if (d > 14) continue;
     const odds = bestOddsVs(game, freeAttackers, t);
     const barb = t.civId === BARBARIAN_CIV_ID;
-    if (odds < (barb ? 0.35 : 0.3)) continue; // hopeless with what we field today
-    const needed = attackersNeeded(odds, barb);
+    const needed = attackersNeeded(game, freeAttackers, t);
+    if (needed > 7) continue; // hopeless with what we field today
     if (freeAttackers.length < needed) continue;
     let score = d * 2 - odds * 25 + needed * 3 - (t.buildings.includes('palace') ? 3 : 0) - t.size;
     // Endgame pressure: the runaway leader, above all its space capital.
@@ -1581,7 +1591,8 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
     const city = game.cityAt(t.x, t.y);
     switch (kind) {
       case 'clean':
-        return t.pollution ? 6 : -1;
+        // Pollution costs food and shields and feeds global warming: clean first.
+        return t.pollution ? 12 : -1;
       case 'irrigation':
         return hasPottery && !city && canIrrigate(game, t) ? (worked ? 4 : 1.5) : -1;
       case 'mine':
@@ -1627,7 +1638,7 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
       const tx0 = idx % w;
       const ty0 = Math.floor(idx / w);
       const d = cheb(unit.x, unit.y, tx0, ty0);
-      if (d > 10) continue;
+      if (d > (game.map.tiles[ty0]![tx0]!.pollution ? 16 : 10)) continue;
       if (taken.has(idx) || (mem.badJobs.get(idx) ?? -1) > game.turn) continue;
       const t = game.map.tiles[ty0]![tx0]!;
       if (!isLand(t)) continue;
@@ -1909,8 +1920,16 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   if (can('bank') && city.size >= 6) return 'bank';
   if (can('cathedral') && city.size >= 9 && unhappyRisk) return 'cathedral';
   if (can('sewer') && city.size >= 11) return 'sewer';
-  if (can('factory') && city.size >= 7) return 'factory';
-  if (can('power_plant') && city.buildings.includes('factory')) return 'power_plant';
+  // Polluting cities fix it first: Mass Transit for crowds, Recycling for industry.
+  if ((city.pollutionLocal ?? 0) >= 6) {
+    const breakdown = cityPollution(city, yld.shields, ctx.civ);
+    if (can('mass_transit') && breakdown.population >= breakdown.industry) return 'mass_transit';
+    if (can('recycling') && breakdown.industry > 0) return 'recycling';
+    if (can('mass_transit') && breakdown.population > 0) return 'mass_transit';
+  }
+  if (can('factory') && city.size >= 8) return 'factory';
+  // A Power Plant only pays in a big, productive factory town.
+  if (can('power_plant') && city.buildings.includes('factory') && city.size >= 10 && yld.shields >= 15) return 'power_plant';
 
   // 7. Wonders (and, where the engine offers them, space parts) in productive cities.
   if (yld.shields >= 4 + ctx.pers.expansion || hasPalace) {
@@ -1970,7 +1989,18 @@ function wantWorkerCount(ctx: Ctx): number {
   const expansionOpen = ctx.mem.noSitesTurn < 0 || ctx.game.turn - ctx.mem.noSitesTurn > 12;
   if (expansionOpen && n < 3) return 0;
   const base = Math.max(1, Math.ceil((n + 1) / 2));
-  return ctx.civ.techs.includes('explosives') ? base + Math.ceil(n / 4) : base;
+  // Extra crews while our land is polluted (Civ II AIs send Engineers to clean up).
+  let polluted = 0;
+  const { map } = ctx.game;
+  for (const c of ctx.cities) {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (map.tiles[c.y + dy]?.[c.x + dx]?.pollution) polluted++;
+      }
+    }
+  }
+  const cleanup = Math.min(n, Math.ceil(polluted / 2));
+  return (ctx.civ.techs.includes('explosives') ? base + Math.ceil(n / 4) : base) + cleanup;
 }
 
 /** Engineers when buildable, else a settler, queued as a terrain crew. */

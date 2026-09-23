@@ -331,6 +331,8 @@ export class App {
   productionPickerCityId: number | null = null;
   /** Log-once flag for NEXTIDLE repair catch (never spam console). */
   productionPickerFinishedName: string | null = null;
+  /** Engine-supplied picker heading (e.g. "X completed by the Chinese in Y; Z must choose…"). */
+  productionPickerLead: string | null = null;
   productionPickerSelected: string | null = null;
   productionPickerTab: 'units' | 'buildings' | 'wonders' = 'units';
 
@@ -7249,6 +7251,8 @@ export class App {
   nextIdleProductionTarget(): {
     cityId: number;
     finishedName: string | null;
+    /** Engine-supplied picker heading (e.g. a lost wonder race); overrides "finished X". */
+    lead?: string | null;
   } | null {
     try {
       const g = this.game;
@@ -7291,7 +7295,9 @@ export class App {
         if (dropped > 0) {
           this.writePlayerProductionIdleQueue(g, queue.slice());
         }
-        return { cityId: city.id, finishedName: next.finishedName };
+        // Engine3: entries flagged 'idle' did not finish anything (lost wonder race etc.).
+        const lead = (next as { lead?: string }).lead ?? null;
+        return { cityId: city.id, finishedName: next.finishedId === 'idle' ? null : next.finishedName, lead };
       }
       if (dropped > 0) {
         this.writePlayerProductionIdleQueue(g, []);
@@ -7369,6 +7375,7 @@ export class App {
     this.productionPickerGate = false;
     this.productionPickerCityId = null;
     this.productionPickerFinishedName = null;
+    this.productionPickerLead = null;
     this.productionPickerSelected = null;
   }
 
@@ -7480,6 +7487,7 @@ export class App {
     this.productionPickerGate = true;
     this.productionPickerCityId = city.id;
     this.productionPickerFinishedName = target.finishedName;
+    this.productionPickerLead = target.lead ?? null;
     if (this.screen !== 'production-picker') sfxUiOpenModal();
     this.screen = 'production-picker';
     g.screen = 'playing';
@@ -7526,7 +7534,9 @@ export class App {
       return `~${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
     };
 
-    const lead = this.productionPickerFinishedName
+    const lead = this.productionPickerLead
+      ? `${this.productionPickerLead} What shall we build next?`
+      : this.productionPickerFinishedName
       ? `${city.name} finished ${this.productionPickerFinishedName}. What shall we build next?`
       : `Sire, ${city.name} is idle. What shall we produce?`;
 
