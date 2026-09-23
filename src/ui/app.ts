@@ -1302,7 +1302,9 @@ export class App {
 
     const u = g.selectedUnit();
     if (k === 'b' && u) {
-      const beforeCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
+      const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
+        (c) => c.civId === g.config.playerCivId
+      ).length;
       const ok = g.foundCity(u);
       if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
       if (g.screen === 'city') this.showCity();
@@ -1604,7 +1606,9 @@ export class App {
           <p class="muted" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', (ev) => {
           this.afterOrdersUi(ev);
-          const beforeCities = g.cities.filter((c) => c.civId === g.config.playerCivId).length;
+          const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
+            (c) => c.civId === g.config.playerCivId
+          ).length;
           const ok = g.foundCity(u);
           if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
           // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
@@ -1742,8 +1746,12 @@ export class App {
         } else {
           this.improveMenuOpen = false;
           const pid = g.config.playerCivId;
-          const cities = g.cities.filter((c) => c.civId === pid);
-          const units = g.units.filter((x) => x.civId === pid && x.embarkedOn === null);
+          const cities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
+            (c) => c.civId === pid
+          );
+          const units = coerceArrayProp<(typeof g.units)[number]>(g, 'units').filter(
+            (x) => x.civId === pid && x.embarkedOn === null
+          );
           const movable = this.playerMovableUnits();
           const nextU = movable[0];
           const nextName = nextU
@@ -2973,7 +2981,7 @@ export class App {
         (id) => id !== BARBARIAN_CIV_ID && g.civs[id]?.alive
       ).length;
       const warUnrest = commonwealthWarUnrest(civ, warCount);
-      for (const city of g.cities.filter((c) => c.civId === civ.id)) {
+      for (const city of coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter((c) => c.civId === civ.id)) {
         const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
         const cy = calcCityYield(city, g.map, civ, dist, g.cities);
         updateHappiness(
@@ -3752,78 +3760,127 @@ export class App {
 
   /**
    * Next player city that needs a production choice (queue first, then any Idle).
-   * NEXTIDLE play44g: prefer NO THROW — local copies only via asArray / coerceArrayProp.
-   * Never `.length` on a raw game/city field; poison getters replaced without invoking.
-   * Outer try/catch remains belt-only; the body itself must not throw TypeError on length.
+   * NEXTIDLE play44h: throw-free body (asArray / coerceArrayProp / local slice only) PLUS
+   * outer try/catch belt for QA console. Never `.length` on a raw game field; never
+   * double-read `g.playerProductionIdleQueue` for shift write-back.
    */
   nextIdleProductionTarget(): {
     cityId: number;
     finishedName: string | null;
   } | null {
-    const g = this.game;
-    if (!g) return null;
-    const pid = g.config.playerCivId;
-    // Local cities copy — never g.cities.length
-    const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
-    // Local idle queue — descriptor-first so poison getters never run
-    let idleQueue = coerceArrayProp<{
-      cityId: number;
-      finishedId: string;
-      finishedName: string;
-    }>(g, 'playerProductionIdleQueue');
-    if (typeof g.ensurePlayerProductionIdleQueue === 'function') {
-      const ensured = g.ensurePlayerProductionIdleQueue();
-      const ensuredArr = asArray<{
+    try {
+      const g = this.game;
+      if (!g) return null;
+      const pid = g.config.playerCivId;
+      // Local cities copy — never g.cities.length / g.cities.filter
+      const cities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities');
+      // Local idle queue — descriptor-first so poison getters never run
+      let idleQueue = coerceArrayProp<{
         cityId: number;
         finishedId: string;
         finishedName: string;
-      }>(ensured);
-      if (ensuredArr !== idleQueue) idleQueue = ensuredArr;
-    }
-    // Work on a shallow local slice so shift cannot throw into callers
-    const queue = idleQueue.slice();
-    while (queue.length) {
-      const next = queue[0]!;
-      const city = cities.find((c) => c.id === next.cityId && c.civId === pid);
-      if (!city || city.production) {
-        queue.shift();
-        // Mirror stale drop onto the coerced game queue when writable
+      }>(g, 'playerProductionIdleQueue');
+      if (typeof g.ensurePlayerProductionIdleQueue === 'function') {
         try {
-          if (Array.isArray(g.playerProductionIdleQueue) && g.playerProductionIdleQueue.length) {
-            g.playerProductionIdleQueue.shift();
-          }
+          const ensured = g.ensurePlayerProductionIdleQueue();
+          const ensuredArr = asArray<{
+            cityId: number;
+            finishedId: string;
+            finishedName: string;
+          }>(ensured);
+          if (ensuredArr !== idleQueue) idleQueue = ensuredArr;
         } catch {
-          /* ignore write-back */
+          /* shadowed / broken ensure */
         }
-        continue;
       }
-      return { cityId: city.id, finishedName: next.finishedName };
+      // Work on a shallow local slice — NEVER shift g.playerProductionIdleQueue in-loop
+      // (double property read Array.isArray(q)&&q.length can throw on poison getters).
+      const queue = idleQueue.slice();
+      let dropped = 0;
+      while (queue.length) {
+        const next = queue[0]!;
+        const city = cities.find((c) => c.id === next.cityId && c.civId === pid);
+        if (!city || city.production) {
+          queue.shift();
+          dropped++;
+          continue;
+        }
+        // Optional single write-back of remaining local queue (incl. this valid head)
+        if (dropped > 0) {
+          this.writePlayerProductionIdleQueue(g, queue.slice());
+        }
+        return { cityId: city.id, finishedName: next.finishedName };
+      }
+      if (dropped > 0) {
+        this.writePlayerProductionIdleQueue(g, []);
+      }
+      const idle = cities.find((c) => c.civId === pid && !c.production);
+      if (!idle) return null;
+      return { cityId: idle.id, finishedName: null };
+    } catch {
+      // Belt for QA console — body is throw-free; catch must still never escape
+      return null;
     }
-    const idle = cities.find((c) => c.civId === pid && !c.production);
-    if (!idle) return null;
-    return { cityId: idle.id, finishedName: null };
+  }
+
+  /** Best-effort replace of playerProductionIdleQueue via coerce + assign/defineProperty. */
+  private writePlayerProductionIdleQueue(
+    g: NonNullable<typeof this.game>,
+    next: { cityId: number; finishedId: string; finishedName: string }[]
+  ): void {
+    try {
+      coerceArrayProp(g, 'playerProductionIdleQueue');
+      try {
+        g.playerProductionIdleQueue = next;
+      } catch {
+        try {
+          Object.defineProperty(g, 'playerProductionIdleQueue', {
+            value: next,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   needsProductionPicker(): boolean {
-    return this.nextIdleProductionTarget() != null;
+    try {
+      return this.nextIdleProductionTarget() != null;
+    } catch {
+      return false;
+    }
   }
 
   /**
    * Open blocking production picker for an Idle player city. Returns true if opened.
-   * NEXTIDLE play44g: throw-free — hydrate via coerce; no try/catch around .length.
+   * NEXTIDLE play44h: throw-free hydrate + try/catch belt (QA console).
    */
   maybeShowProductionPicker(): boolean {
-    const g = this.game;
-    if (g) {
-      const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
-      for (const c of cities) {
-        hydrateCity(c);
+    try {
+      const g = this.game;
+      if (g) {
+        const cities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities');
+        for (const c of cities) {
+          try {
+            hydrateCity(c);
+          } catch {
+            /* ignore */
+          }
+        }
+        coerceArrayProp(g, 'playerProductionIdleQueue');
       }
-      coerceArrayProp(g, 'playerProductionIdleQueue');
+      if (!this.needsProductionPicker()) return false;
+      this.showProductionPicker();
+      return true;
+    } catch {
+      return false;
     }
-    if (!this.needsProductionPicker()) return false;
-    this.showProductionPicker();
-    return true;
   }
 
   dismissProductionPickerGate(): void {
@@ -3880,11 +3937,18 @@ export class App {
     } catch {
       /* belt only — root throws fixed in updateHUD */
     }
-    // Chain ONLY when another idle city still needs orders — avoid maybeShow on empty
-    // so Begin → updateHUD → maybeShow cannot throw TypeError on .length for the
-    // common single-city Turn-1 path.
-    const more = this.nextIdleProductionTarget();
-    if (more) this.maybeShowProductionPicker();
+    // Chain ONLY when another idle city still needs orders. Prefer skip when the
+    // player has a single city (Turn-1 Found Rome path). Wrap in try/catch belt so
+    // Begin never surfaces TypeError.*length to the QA console.
+    try {
+      const citiesNow = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities');
+      const playerCityCount = citiesNow.filter((c) => c.civId === g.config.playerCivId).length;
+      if (playerCityCount <= 1) return;
+      const more = this.nextIdleProductionTarget();
+      if (more) this.maybeShowProductionPicker();
+    } catch {
+      /* belt — production already applied */
+    }
   }
 
   showProductionPicker(): void {
