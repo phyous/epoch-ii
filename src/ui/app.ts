@@ -47,6 +47,7 @@ import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent } from './di
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile, GameLogEntry } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
@@ -864,6 +865,8 @@ export class App {
         </footer>
         <div class="turn-report hidden" data-testid="turn-report" role="status" aria-live="polite"></div>
         <div class="ui-toast hidden" data-testid="ui-toast" role="status"></div>
+        <div class="prod-toasts hidden" data-testid="prod-toasts" role="status" aria-live="polite"></div>
+        <div class="coach-mark hidden" data-testid="coach-mark" role="note"><span class="coach-mark-text" data-testid="coach-mark-text"></span><button type="button" class="coach-mark-x" data-testid="coach-mark-x" aria-label="Dismiss tip">${glyph('close')}</button></div>
         <div class="combat-feedback hidden" data-testid="combat-feedback" role="status" aria-live="polite">
           <div class="combat-feedback-inner">
             <div class="combat-feedback-title">Combat</div>
@@ -1082,6 +1085,20 @@ export class App {
       );
     }
     this.root.querySelector('[data-testid="units-here"]')!.addEventListener('click', (ev) => this.onUnitsHereClick(ev));
+    this.root.querySelector('[data-testid="coach-mark-x"]')!.addEventListener('click', (ev) => {
+      if (this.tipShown) markTipSeen(this.tipShown.id);
+      this.hideTip();
+      this.afterOrdersUi(ev);
+    });
+    this.root.querySelector('[data-testid="prod-toasts"]')!.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest('[data-prod-change]') as HTMLElement | null;
+      if (b) {
+        this.hideProdToasts();
+        this.openCityById(Number(b.dataset.prodChange));
+        return;
+      }
+      if ((ev.target as HTMLElement).closest('[data-prod-toast-x]')) this.hideProdToasts();
+    });
     this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
       sfxUiClick();
       if (this.maybeShowSciencePicker()) return;
@@ -2937,6 +2954,7 @@ export class App {
     const discovered = g.playerJustDiscovered;
     g.playerJustDiscovered = null;
     if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
+    this.autoChooseProduction();
     if (this.maybeShowProductionPicker()) return;
     this.checkGotoIntents();
   }
@@ -3166,6 +3184,7 @@ export class App {
       btn?.blur();
       return;
     }
+    this.autoChooseProduction();
     if (this.maybeShowProductionPicker()) {
       btn?.blur();
       return;
@@ -4454,6 +4473,20 @@ export class App {
               <input data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${Math.round(getSfxVolume() * 100)}" /></label>
             <div class="options-row"><span>Controls tips</span>
               <button type="button" data-testid="opt-show-coach">Show again</button></div>
+            <div class="options-row options-row-wide"><span>Ask for production</span>
+              <span class="seg" role="radiogroup" aria-label="Ask for production" data-testid="opt-prod-ask">
+                ${(
+                  [
+                    ['always', 'Always'],
+                    ['smart', 'Only if no suggestion'],
+                    ['never', 'Never'],
+                  ] as const
+                )
+                  .map(([v, l]) => `<button type="button" role="radio" data-prod-ask="${v}" data-testid="opt-prod-ask-${v}" aria-checked="${this.prefs().prodAsk === v}" class="${this.prefs().prodAsk === v ? 'active' : ''}">${l}</button>`)
+                  .join('')}
+              </span></div>
+            <div class="options-row"><span>Tutorial tips</span>
+              <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
           </div>
           <div class="btn-row">
             <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
@@ -4512,6 +4545,26 @@ export class App {
       }
       this.root.querySelector('[data-testid="coach-strip"]')?.removeAttribute('hidden');
       close();
+    });
+    overlay.querySelectorAll('[data-prod-ask]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const v = (b as HTMLElement).dataset.prodAsk!;
+        this.setPref('prodAsk', v);
+        overlay.querySelectorAll('[data-prod-ask]').forEach((o) => {
+          const on = (o as HTMLElement).dataset.prodAsk === v;
+          o.classList.toggle('active', on);
+          o.setAttribute('aria-checked', String(on));
+        });
+        sfxUiClick();
+      })
+    );
+    const tipsBtn = overlay.querySelector('[data-testid="opt-tips"]') as HTMLButtonElement | null;
+    tipsBtn?.addEventListener('click', () => {
+      const on = !this.tipsEnabled();
+      this.setTipsEnabled(on);
+      tipsBtn.textContent = on ? 'On' : 'Off';
+      tipsBtn.setAttribute('aria-pressed', String(on));
+      sfxUiClick();
     });
     const quit = overlay.querySelector('[data-testid="opt-quit"]') as HTMLButtonElement;
     quit.addEventListener('click', () => {
@@ -4666,6 +4719,7 @@ export class App {
     }
     this.boardWaitingUnits();
     this.schedulePromptCheck();
+    this.syncTips();
     const civ = g.playerCiv;
     ensureResearching(civ); // clear invalid only — never silent-pick for human
     const def = CIVS[g.config.playerCivId]!;
@@ -5572,6 +5626,18 @@ export class App {
               </button>
               ${spaceLink}
               ${queueHtml}
+              <div class="auto-prod" data-testid="city-auto-prod" role="radiogroup" aria-label="When production completes">
+                <span class="auto-prod-lbl">When done:</span>
+                ${(
+                  [
+                    ['ask', 'Ask'],
+                    ['repeat', 'Repeat'],
+                    ['advisor', 'Advisor'],
+                  ] as const
+                )
+                  .map(([v, l]) => `<button type="button" role="radio" data-auto-prod="${v}" data-testid="auto-prod-${v}" aria-checked="${this.cityAutoProd(city) === v}" class="${this.cityAutoProd(city) === v ? 'active' : ''}" title="${v === 'ask' ? 'Follow the Options setting' : v === 'repeat' ? 'Build the same unit again (else the advisor picks)' : 'Let the advisor pick the next item'}">${l}</button>`)
+                  .join('')}
+              </div>
             </div>
           </div>
 
@@ -5828,6 +5894,19 @@ export class App {
         }
       });
     });
+    overlay.querySelectorAll('[data-auto-prod]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const v = (b as HTMLElement).dataset.autoProd!;
+        if (v === 'ask') delete (city as { autoProd?: string }).autoProd;
+        else (city as { autoProd?: string }).autoProd = v;
+        overlay.querySelectorAll('[data-auto-prod]').forEach((o) => {
+          const on = (o as HTMLElement).dataset.autoProd === v;
+          o.classList.toggle('active', on);
+          o.setAttribute('aria-checked', String(on));
+        });
+        sfxUiClick();
+      })
+    );
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', () => {
       const msg = g.hurryProduction(city.id);
       // Belt-and-suspenders: never leave a phantom 0/N queue after rush
@@ -7571,6 +7650,308 @@ export class App {
     }
   }
 
+  tipsEnabled(): boolean {
+    return tipsOn();
+  }
+
+  setTipsEnabled(on: boolean): void {
+    setTipsOn(on);
+    this.hideTip();
+    this.syncTips();
+  }
+
+  tipShown: { id: TipId; at: number; anchor: string } | null = null;
+  tipTimer: number | null = null;
+  tipQueued = false;
+
+  /** Schedule a coach-mark check after layout settles. */
+  syncTips(): void {
+    if (this.tipQueued) return;
+    this.tipQueued = true;
+    requestAnimationFrame(() => {
+      this.tipQueued = false;
+      try {
+        this.updateTip();
+      } catch {
+        /* tips are best-effort */
+      }
+    });
+  }
+
+  hideTip(): void {
+    this.root.querySelector('[data-testid="coach-mark"]')?.classList.add('hidden');
+    this.tipShown = null;
+    if (this.tipTimer !== null) {
+      window.clearTimeout(this.tipTimer);
+      this.tipTimer = null;
+    }
+  }
+
+  /** Which first-game tip applies right now (anchor: a test id, or 'map'). */
+  currentTip(): { id: TipId; anchor: string } | null {
+    const g = this.game;
+    if (!g || !tipsOn() || this.screen !== 'playing' || g.turn > 80) return null;
+    if (g.config.scenario) return null; // scripted / test scenarios
+    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return null;
+    const pid = g.config.playerCivId;
+    const civ = g.playerCiv;
+    const cities = g.cities.filter((c) => c.civId === pid);
+    const sel = g.selectedUnit();
+    const mine = sel && sel.civId === pid ? sel : null;
+    const selType = mine ? g.getUnitType(mine.typeId) : null;
+    const visible = (id: string) => {
+      const el = this.root.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+      return !!el && el.offsetParent !== null && el.getBoundingClientRect().width > 0;
+    };
+    const movable = this.playerMovableUnits().length;
+    const cands: [TipId, boolean, string][] = [
+      ['found', !!selType?.settler && !cities.length && visible('btn-found'), 'btn-found'],
+      ['research', cities.length > 0 && !civ.researching, 'hud-science'],
+      ['move', !!mine && !selType?.settler && mine.movesLeft > 0, 'map'],
+      ['explore', !!mine && g.turn >= 2 && !!selType && !selType.settler && selType.domain === 'land' && (visible('btn-explore') || visible('btn-sheet-more')), visible('btn-explore') ? 'btn-explore' : 'btn-sheet-more'],
+      [
+        'huts',
+        g.units.some((u) => {
+          if (u.civId !== pid) return false;
+          for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+            const t = g.map.tiles[u.y + dy]?.[u.x + dx] as (Tile & { hut?: boolean }) | undefined;
+            if (t?.hut && t.explored[pid]) return true;
+          }
+          return false;
+        }),
+        'map',
+      ],
+      ['city', cities.length > 0 && g.turn >= 3, 'map'],
+      ['endturn', cities.length > 0 && movable === 0, visible('btn-endturn-bar') ? 'btn-endturn-bar' : 'btn-endturn'],
+    ];
+    for (const [id, ok, anchor] of cands) if (ok && !tipSeen(id)) return { id, anchor };
+    return null;
+  }
+
+  updateTip(): void {
+    const want = this.currentTip();
+    const cur = this.tipShown;
+    if (cur && (!want || want.id !== cur.id)) {
+      // Condition passed (the player did the thing) — counts as learned once seen a moment.
+      if (performance.now() - cur.at > 1500) markTipSeen(cur.id);
+      this.hideTip();
+    }
+    if (!want) return;
+    const el = this.root.querySelector('[data-testid="coach-mark"]') as HTMLElement | null;
+    const text = el?.querySelector('.coach-mark-text') as HTMLElement | null;
+    if (!el || !text) return;
+    const def = TIPS.find((t) => t.id === want.id)!;
+    const touch = this.lastPointerType ? this.lastPointerType !== 'mouse' : this.isCompact();
+    text.textContent = touch ? def.touch : def.desk;
+    el.dataset.tip = want.id;
+    el.classList.remove('hidden');
+    // Place next to its anchor, never over it.
+    const bw = Math.min(300, innerWidth - 16);
+    el.style.width = `${bw}px`;
+    const bh = el.offsetHeight || 60;
+    let left = (innerWidth - bw) / 2;
+    let top = 0;
+    const stage = this.root.querySelector('.map-stage') as HTMLElement | null;
+    const sr = stage?.getBoundingClientRect();
+    const anchorEl = want.anchor === 'map' ? null : (this.root.querySelector(`[data-testid="${want.anchor}"]`) as HTMLElement | null);
+    if (anchorEl && anchorEl.getBoundingClientRect().width > 0) {
+      const r = anchorEl.getBoundingClientRect();
+      left = Math.max(8, Math.min(innerWidth - bw - 8, r.left + r.width / 2 - bw / 2));
+      top = r.top > innerHeight / 2 ? r.top - bh - 12 : r.bottom + 12;
+      el.dataset.side = r.top > innerHeight / 2 ? 'above' : 'below';
+      el.style.setProperty('--arrow-x', `${Math.max(12, Math.min(bw - 12, r.left + r.width / 2 - left))}px`);
+    } else {
+      top = (sr?.top ?? 60) + 64;
+      if (sr) left = Math.max(8, sr.left + (sr.width - bw) / 2);
+      el.dataset.side = 'none';
+    }
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(Math.max(4, top))}px`;
+    if (!cur || cur.id !== want.id) {
+      this.tipShown = { id: want.id, at: performance.now(), anchor: want.anchor };
+      if (this.tipTimer !== null) window.clearTimeout(this.tipTimer);
+      this.tipTimer = window.setTimeout(() => {
+        if (this.tipShown?.id === want.id) {
+          markTipSeen(want.id);
+          this.hideTip();
+          this.syncTips();
+        }
+      }, 15000);
+    }
+  }
+
+  /** Player preferences (Options). */
+  prefs(): { prodAsk: 'always' | 'smart' | 'never' } {
+    try {
+      const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as { prodAsk?: string };
+      const a = raw.prodAsk;
+      return { prodAsk: a === 'always' || a === 'never' ? a : 'smart' };
+    } catch {
+      return { prodAsk: 'smart' };
+    }
+  }
+
+  setPref(key: 'prodAsk', value: string): void {
+    try {
+      const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as Record<string, unknown>;
+      raw[key] = value;
+      localStorage.setItem('epoch-ii-prefs', JSON.stringify(raw));
+    } catch {
+      /* storage blocked */
+    }
+  }
+
+  /** Per-city "when done" behaviour, stored on the city (saved with the game). */
+  cityAutoProd(city: import('../game/types').City): 'ask' | 'repeat' | 'advisor' {
+    const v = (city as { autoProd?: string }).autoProd;
+    return v === 'repeat' || v === 'advisor' ? v : 'ask';
+  }
+
+  /**
+   * Advisor pick for an idle city: a defender if the city is empty, early settlers,
+   * then the civic building that helps most at this size. Null when nothing fits.
+   */
+  suggestProduction(city: import('../game/types').City): string | null {
+    const g = this.game!;
+    const civ = g.playerCiv;
+    const ok = (id: string) => {
+      try {
+        return canProduce(civ, id) && g.cityCanProduce(city, id) && !coerceCityArray(city, 'buildings').includes(id) && !g.worldProductionBlock(city, id);
+      } catch {
+        return false;
+      }
+    };
+    const pid = g.config.playerCivId;
+    const here = g.units.filter((u) => u.civId === pid && u.x === city.x && u.y === city.y);
+    const defenders = here.filter((u) => {
+      const ut = g.getUnitType(u.typeId);
+      return ut.domain === 'land' && ut.role === 'military';
+    }).length;
+    const bestDefender = () =>
+      unlockedUnits(civ)
+        .map((id) => UNIT_TYPES.find((t) => t.id === id)!)
+        .filter((t) => t && t.domain === 'land' && t.role === 'military' && ok(t.id))
+        .sort((a, b) => b.defense - a.defense || a.cost - b.cost)[0]?.id ?? null;
+    if (defenders === 0) {
+      const d = bestDefender();
+      if (d) return d;
+    }
+    const myCities = g.cities.filter((c) => c.civId === pid).length;
+    const settlerOut = g.units.some((u) => u.civId === pid && g.getUnitType(u.typeId).settler && !g.getUnitType(u.typeId).engineer && (u.orders as string) !== 'auto');
+    if (myCities < 6 && city.size >= 3 && g.turn < 200 && !settlerOut && ok('settler')) return 'settler';
+    const coastal = isCoastal(g.map, city.x, city.y);
+    const plan: [string, boolean][] = [
+      ['temple', city.size >= 3 || city.unhappy > city.happy],
+      ['library', city.size >= 2],
+      ['marketplace', city.size >= 4],
+      ['harbor', coastal && city.size >= 3],
+      ['granary', city.size >= 5],
+      ['aqueduct', city.size >= 7],
+      ['courthouse', city.size >= 5],
+      ['university', city.size >= 6],
+      ['colosseum', city.size >= 8 || city.unhappy > city.happy],
+      ['bank', city.size >= 7],
+      ['factory', city.size >= 8],
+      ['sewer', city.size >= 12],
+    ];
+    for (const [id, want] of plan) if (want && ok(id)) return id;
+    if (defenders < 2) {
+      const d = bestDefender();
+      if (d) return d;
+    }
+    return null;
+  }
+
+  /**
+   * Fewer taps per turn: idle cities pick their next item without a modal when the
+   * player asked for it (Options / per-city toggle), with a "City → Item (change)" toast.
+   */
+  autoChooseProduction(): number {
+    const g = this.game;
+    if (!g) return 0;
+    let mode: 'always' | 'smart' | 'never';
+    try {
+      mode = this.prefs().prodAsk;
+    } catch {
+      mode = 'smart';
+    }
+    const pid = g.config.playerCivId;
+    const queue = coerceArrayProp<{ cityId: number; finishedId: string; finishedName: string; lead?: string }>(g, 'playerProductionIdleQueue').slice();
+    const idle = g.cities.filter((c) => c.civId === pid && !c.production);
+    const done: { city: import('../game/types').City; name: string; lead?: string }[] = [];
+    for (const city of idle) {
+      const entry = queue.find((e) => e.cityId === city.id);
+      const flag = this.cityAutoProd(city);
+      let pick: string | null = null;
+      if (flag === 'repeat' && entry?.finishedId && UNIT_TYPES.some((u) => u.id === entry.finishedId)) {
+        try {
+          if (canProduce(g.playerCiv, entry.finishedId) && g.cityCanProduce(city, entry.finishedId)) pick = entry.finishedId;
+        } catch {
+          pick = null;
+        }
+      }
+      if (!pick && (flag !== 'ask' || mode !== 'always')) pick = this.suggestProduction(city);
+      if (!pick && mode === 'never') {
+        pick = canProduce(g.playerCiv, 'coinage') ? 'coinage' : null;
+      }
+      if (!pick) continue;
+      g.setProduction(city.id, pick);
+      if (city.production !== pick) continue;
+      const name = UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick;
+      g.statusMessage = `${city.name} producing ${name}.`;
+      done.push({ city, name, lead: entry?.lead });
+    }
+    if (done.length) this.showProdToasts(done);
+    return done.length;
+  }
+
+  prodToastTimer: number | null = null;
+
+  showProdToasts(items: { city: import('../game/types').City; name: string; lead?: string }[]): void {
+    const el = this.root.querySelector('[data-testid="prod-toasts"]') as HTMLElement | null;
+    if (!el) return;
+    const rows = items.slice(0, 4).map(
+      (it) => `<div class="prod-toast-row" data-testid="prod-toast">
+        <span class="prod-toast-text">${it.lead ? `<span class="prod-toast-lead">${escAttr(it.lead)}</span> ` : ''}<strong>${escAttr(it.city.name)}</strong> → ${escAttr(it.name)}</span>
+        <button type="button" class="prod-toast-change" data-prod-change="${it.city.id}" data-testid="prod-toast-change">Change</button>
+      </div>`
+    );
+    const more = items.length > 4 ? `<div class="prod-toast-more muted">+${items.length - 4} more cities chose their next build</div>` : '';
+    el.innerHTML = `${rows.join('')}${more}<button type="button" class="prod-toast-x" data-prod-toast-x aria-label="Dismiss">${glyph('close')}</button>`;
+    el.classList.remove('hidden');
+    if (this.prodToastTimer !== null) window.clearTimeout(this.prodToastTimer);
+    this.prodToastTimer = window.setTimeout(() => this.hideProdToasts(), 7000);
+  }
+
+  hideProdToasts(): void {
+    this.root.querySelector('[data-testid="prod-toasts"]')?.classList.add('hidden');
+    if (this.prodToastTimer !== null) {
+      window.clearTimeout(this.prodToastTimer);
+      this.prodToastTimer = null;
+    }
+  }
+
+  /** Who else is building wonder `id`: our other cities (with shields) and rivals we have an embassy with. */
+  wonderRaceNotes(city: import('../game/types').City, id: string): { own: string[]; rivals: string[] } {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const cost = Math.max(1, g.prodCost(id));
+    const builders = (civId: number): import('../game/types').City[] => {
+      const fn = (g as unknown as { wonderBuilders?: (c: number, w: string, ex?: number) => import('../game/types').City[] }).wonderBuilders;
+      if (typeof fn === 'function') return fn.call(g, civId, id, city.id) ?? [];
+      return g.cities.filter((c) => c.civId === civId && c.production === id && c.id !== city.id);
+    };
+    const own = builders(pid).map((c) => `${c.name} (${c.shields}/${cost} shields)`);
+    const rivals: string[] = [];
+    const known = new Set<number>(coerceArrayProp<number>(g.playerCiv, 'embassies'));
+    for (const civ of g.civs) {
+      if (!civ || civ.id === pid || !known.has(civ.id)) continue;
+      const cs = builders(civ.id);
+      if (cs.length) rivals.push(`${CIVS[civ.id]?.name ?? 'Rival'} (${cs.map((c) => `${c.name} ${Math.min(99, Math.floor((c.shields / cost) * 100))}%`).join(', ')})`);
+    }
+    return { own, rivals };
+  }
+
   showProductionPicker(): void {
     // NEXTIDLE follow-up3: try/catch the whole picker — prefer no throw; catch is belt
     try {
@@ -7651,6 +8032,10 @@ export class App {
     const row = (id: string, name: string, cost: number, blurb: string) => {
       const selected = id === this.productionPickerSelected ? ' selected' : '';
       const blurbSafe = typeof blurb === 'string' ? blurb : '';
+      const race = BUILDINGS.find((b) => b.id === id)?.wonder ? this.wonderRaceNotes(city, id) : null;
+      const raceHtml = race && (race.own.length || race.rivals.length)
+        ? `<span class="prod-race" data-testid="prod-race-${id}">${race.own.length ? `<span class="prod-race-own">⚑ Also being built in ${escAttr(race.own.join(', '))}</span>` : ''}${race.rivals.length ? `<span class="prod-race-rival">⚔ Rivals known to be building: ${escAttr(race.rivals.join('; '))}</span>` : ''}</span>`
+        : '';
       const sw = g.productionSwitchPreview(city, id);
       const coin = !!BUILDINGS.find((b) => b.id === id)?.coinage;
       const note = coin ? `+${shieldPerTurn} gold/turn` : sw.penalty ? `switching keeps ${sw.shields} shields (−50%) · ${blurbSafe}` : blurbSafe;
@@ -7661,6 +8046,7 @@ export class App {
             <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost)}`}</span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
+          ${raceHtml}
         </button>`;
     };
 

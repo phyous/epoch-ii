@@ -334,3 +334,96 @@
 @media (max-width: 900px), (max-height: 500px) {
   .overlay > .modal.prompt-modal { height: auto !important; margin: auto 0.5rem; }
 }
+
+/* ——— Wonder race notes in the production picker ——— */
+.prod-race { display: flex; flex-direction: column; gap: 0.05rem; margin-top: 0.15rem; font-size: 0.74rem; line-height: 1.25; text-align: left; }
+.prod-race-own { color: #ffd88a; }
+.prod-race-rival { color: #ffaa98; }
+
+/* ——— Production auto-choose toasts ——— */
+.prod-toasts {
+  position: absolute;
+  z-index: 66;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(var(--hud-top-height, 48px) + 0.5rem);
+  width: min(420px, calc(100% - 1rem));
+  padding: 0.4rem 2.6rem 0.4rem 0.6rem;
+  background: rgba(20, 16, 12, 0.94);
+  color: var(--chrome-parchment);
+  box-shadow: var(--bevel-section), 0 6px 18px #000a;
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.84rem;
+}
+.prod-toasts.hidden { display: none; }
+.prod-toast-row { display: flex; align-items: center; gap: 0.5rem; }
+.prod-toast-text { flex: 1 1 auto; min-width: 0; }
+.prod-toast-lead { display: block; color: #ffc898; font-size: 0.74rem; }
+.prod-toast-change { flex: 0 0 auto; min-height: 36px; padding: 0.15rem 0.6rem !important; font-size: 0.78rem !important; }
+.prod-toast-more { font-size: 0.74rem; }
+.prod-toast-x { position: absolute; top: 0.3rem; right: 0.3rem; width: 36px; height: 36px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
+.prod-toast-x .glyph { width: 14px; height: 14px; }
+@media (max-width: 900px), (max-height: 500px) {
+  .prod-toast-change { min-height: 40px; }
+  .prod-toast-x { width: 40px; height: 40px; }
+}
+
+/* ——— Options: segmented control ——— */
+.options-row-wide { flex-wrap: wrap; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+.seg button { min-height: 40px; font-size: 0.78rem !important; padding: 0.2rem 0.55rem !important; }
+.seg button.active { outline: 2px solid var(--chrome-brass-hi); outline-offset: -2px; font-weight: 700; }
+
+/* ——— Coach marks (first-game tips): never block taps ——— */
+.coach-mark {
+  position: fixed;
+  z-index: 64;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding: 0.5rem 0.4rem 0.5rem 0.7rem;
+  background: #f4e6bf;
+  color: #2a1a08;
+  border: 2px solid #b48a3a;
+  border-radius: 4px;
+  box-shadow: 0 6px 18px #0009;
+  font-size: 0.84rem;
+  line-height: 1.3;
+  animation: coach-in 0.2s ease-out both;
+}
+.coach-mark.hidden { display: none; }
+.coach-mark-text { flex: 1 1 auto; }
+.coach-mark-x {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  margin: -0.25rem -0.1rem -0.25rem 0;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.coach-mark-x .glyph { width: 12px; height: 12px; }
+.coach-mark::after {
+  content: '';
+  position: absolute;
+  left: var(--arrow-x, 50%);
+  width: 12px;
+  height: 12px;
+  background: #f4e6bf;
+  border: 2px solid #b48a3a;
+  transform: translateX(-50%) rotate(45deg);
+  display: none;
+}
+.coach-mark[data-side='above']::after { display: block; bottom: -8px; border-top: 0; border-left: 0; }
+.coach-mark[data-side='below']::after { display: block; top: -8px; border-bottom: 0; border-right: 0; }
+@keyframes coach-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .coach-mark { animation: none; } }
+.auto-prod { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; margin-top: 0.4rem; font-size: 0.78rem; }
+.auto-prod-lbl { margin-right: 0.2rem; }
+.auto-prod button { min-height: 36px; padding: 0.15rem 0.55rem !important; font-size: 0.76rem !important; }
+.auto-prod button.active { outline: 2px solid var(--chrome-brass-hi); outline-offset: -2px; font-weight: 700; }
+@media (max-width: 900px), (max-height: 500px) { .auto-prod button { min-height: 44px; } }

@@ -689,3 +689,162 @@ test.describe('ui3 prompts (desktop)', () => {
     expect(st).toEqual({ n: 0, gov: 'despotism' });
   });
 });
+
+test.describe('ui3 production (phone 390x844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('production auto-choose: toast "City → Item (Change)" instead of the modal; Options → Always brings the picker back', async ({ page }) => {
+    await tiny(page);
+    const d = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      city.production = 'warrior';
+      city.shields = 100;
+      g.completeProduction(city);
+      app.afterTurn();
+      return { id: city.id, name: city.name, prod: city.production };
+    });
+    expect(d.prod).toBeTruthy();
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
+    const toast = page.getByTestId('prod-toast').first();
+    await expect(toast).toBeVisible();
+    await expect(toast).toContainText(`${d.name} →`);
+    await page.getByTestId('prod-toast-change').first().tap();
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+    // Per-city Repeat: the finished unit is queued again.
+    await page.getByTestId('auto-prod-repeat').tap();
+    await page.getByTestId('btn-modal-close').tap();
+    const rep = await page.evaluate((id) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.id === id);
+      city.production = 'warrior';
+      city.shields = 100;
+      g.completeProduction(city);
+      w.__epochApp.afterTurn();
+      return { prod: city.production, flag: city.autoProd };
+    }, d.id);
+    expect(rep).toEqual({ prod: 'warrior', flag: 'repeat' });
+    // Options → Always (and the city back to Ask): the modal picker returns.
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      delete w.__epochGame.cities.find((c: any) => c.id === id).autoProd;
+      w.__epochApp.showGameOptions();
+    }, d.id);
+    await page.getByTestId('opt-prod-ask-always').tap();
+    await expect(page.getByTestId('opt-prod-ask-always')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('opt-done').tap();
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.id === id);
+      city.production = 'warrior';
+      city.shields = 100;
+      g.completeProduction(city);
+      w.__epochApp.afterTurn();
+    }, d.id);
+    await expect(page.getByTestId('production-picker')).toBeVisible();
+  });
+
+  test('wonder race: the picker names our other city (shields) and rivals known to be building it', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('epoch-ii-prefs', JSON.stringify({ prodAsk: 'always' })));
+    await tiny(page);
+    const d = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      const rival = g.cities.find((c: any) => c.civId !== p);
+      // A second city of ours.
+      let second: any = null;
+      for (let r = 3; r <= 6 && !second; r++) {
+        for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, -r]]) {
+          const x = city.x + dx;
+          const y = city.y + dy;
+          const t = g.map.tiles[y]?.[x];
+          if (!t || t.terrain === 'ocean' || g.cityAt(x, y)) continue;
+          const s = g.spawnUnit(p, 'settler', x, y);
+          if (g.foundCity(s)) {
+            second = g.cityAt(x, y);
+            break;
+          }
+          g.units = g.units.filter((u: any) => u.id !== s.id);
+        }
+      }
+      g.screen = 'playing';
+      app.closeOverlayToMap();
+      app.productionPickerTab = 'wonders';
+      city.production = null;
+      g.playerProductionIdleQueue = [{ cityId: city.id, finishedId: 'idle', finishedName: '' }];
+      app.showProductionPicker();
+      const first = document.querySelector('[data-testid="production-pick-list"] [data-prod]') as HTMLElement | null;
+      const wid = first?.dataset.prod ?? null;
+      if (wid && second) {
+        second.production = wid;
+        second.shields = 42;
+      }
+      if (wid) {
+        rival.production = wid;
+        if (!g.playerCiv.embassies.includes(rival.civId)) g.playerCiv.embassies.push(rival.civId);
+      }
+      app.showProductionPicker();
+      return { wid, second: second?.name ?? null, rivalCiv: rival.civId };
+    });
+    test.skip(!d.wid || !d.second, 'no wonder / second city for this seed');
+    const race = page.getByTestId(`prod-race-${d.wid}`);
+    await expect(race).toBeVisible();
+    await expect(race).toContainText(`Also being built in ${d.second} (42/`);
+    await expect(race).toContainText('Rivals known to be building:');
+  });
+});
+
+test.describe('ui3 tips (phone 390x844, new game)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('first-game tips: contextual coach mark beside Found City, never blocks the tap; Options turns tips off', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+      localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    });
+    await page.goto('/');
+    await page.getByTestId('btn-new').click();
+    await page.locator('details.advanced-seed > summary').click();
+    await page.getByTestId('input-seed').fill('42');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+    for (let i = 0; i < 8; i++) {
+      if (await page.getByTestId('btn-found').isVisible()) break;
+      await page.getByTestId('btn-endturn-bar').click();
+    }
+    const tip = page.getByTestId('coach-mark');
+    await expect(tip).toBeVisible();
+    await expect(tip).toHaveAttribute('data-tip', 'found');
+    const tb = (await tip.boundingBox())!;
+    const fb = (await page.getByTestId('btn-found').boundingBox())!;
+    const overlap = Math.min(tb.x + tb.width, fb.x + fb.width) - Math.max(tb.x, fb.x) > 0 && Math.min(tb.y + tb.height, fb.y + fb.height) - Math.max(tb.y, fb.y) > 0;
+    expect(overlap).toBe(false);
+    expect(await tip.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+    if (await page.getByTestId('btn-found').isEnabled()) {
+      await page.getByTestId('btn-found').tap();
+      await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.cities.some((c: any) => c.civId === (window as unknown as W).__epochGame.config.playerCivId))).toBe(true);
+    }
+    // Off in Options: no more tips.
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.__epochApp.hideOverlay();
+      w.__epochApp.screen = 'playing';
+      w.__epochApp.showGameOptions();
+    });
+    await page.getByTestId('opt-tips').tap();
+    await expect(page.getByTestId('opt-tips')).toHaveText('Off');
+    await page.getByTestId('opt-done').tap();
+    await page.evaluate(() => (window as unknown as W).__epochApp.updateHUD());
+    await page.waitForTimeout(100);
+    await expect(tip).toBeHidden();
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('epoch-ii-tips')!).off)).toBe(true);
+  });
+});
