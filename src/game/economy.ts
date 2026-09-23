@@ -50,8 +50,91 @@ export function ensureSpecialistsShape(city: City): void {
 }
 
 /**
- * NEXTIDLE follow-up5: return a real array even when assignment is a no-op
- * (non-writable field or poison setter). Callers must use the return value
+ * NEXTIDLE play44g: local array only — never `.length` on a raw game/city field.
+ * Prefer NO THROW: callers must use the return value for `.length` / for-of.
+ */
+export function asArray<T>(v: unknown): T[] {
+  return Array.isArray(v) ? (v as T[]) : [];
+}
+
+/**
+ * Coerce `obj[key]` to a real writable array WITHOUT invoking a custom getter
+ * that might throw (descriptor-first). Assignment / defineProperty failures
+ * never escape — callers always get a usable local `T[]`.
+ */
+export function coerceArrayProp<T>(obj: object, key: string): T[] {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    desc = undefined;
+  }
+  // Accessor: do NOT call get() — replace with a real array so later reads are safe.
+  if (desc && typeof desc.get === 'function') {
+    const empty: T[] = [];
+    try {
+      Object.defineProperty(obj, key, {
+        value: empty,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    } catch {
+      /* keep empty local */
+    }
+    try {
+      const d2 = Object.getOwnPropertyDescriptor(obj, key);
+      if (d2 && 'value' in d2 && Array.isArray(d2.value)) return d2.value as T[];
+    } catch {
+      /* ignore */
+    }
+    return empty;
+  }
+  let cur: unknown;
+  if (desc && 'value' in desc) {
+    cur = desc.value;
+  } else {
+    try {
+      cur = (obj as Record<string, unknown>)[key];
+    } catch {
+      cur = undefined;
+    }
+  }
+  if (Array.isArray(cur)) return cur as T[];
+  const empty: T[] = [];
+  try {
+    (obj as Record<string, unknown>)[key] = empty;
+  } catch {
+    /* non-writable / poison setter */
+  }
+  try {
+    const after = (obj as Record<string, unknown>)[key];
+    if (Array.isArray(after)) return after as T[];
+  } catch {
+    /* getter throw after failed assign */
+  }
+  try {
+    Object.defineProperty(obj, key, {
+      value: empty,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } catch {
+    /* ignore — caller still has empty */
+  }
+  try {
+    const d3 = Object.getOwnPropertyDescriptor(obj, key);
+    if (d3 && 'value' in d3 && Array.isArray(d3.value)) return d3.value as T[];
+  } catch {
+    /* ignore */
+  }
+  return empty;
+}
+
+/**
+ * NEXTIDLE follow-up5/play44g: return a real array even when assignment is a no-op
+ * (non-writable field or poison setter/getter). Callers must use the return value
  * for `.length` / for-of — never assume `city[key]` mutated successfully.
  * Exact length crash field: `worked` (idleCitizens / ensureWorkedTiles).
  */
@@ -59,28 +142,10 @@ export function coerceCityArray<K extends 'buildings' | 'worked' | 'tradeRoutes'
   city: City,
   key: K
 ): NonNullable<City[K]> {
-  const cur = city[key];
-  if (Array.isArray(cur)) return cur as NonNullable<City[K]>;
-  const empty = [] as NonNullable<City[K]>;
-  try {
-    city[key] = empty;
-  } catch {
-    /* non-writable */
-  }
-  if (Array.isArray(city[key])) return city[key] as NonNullable<City[K]>;
-  // Poison setter / non-writable getter: replace the property so later
-  // city[key].length / for-of see a real array (exact length field: worked).
-  try {
-    Object.defineProperty(city, key, {
-      value: empty,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-  } catch {
-    /* ignore — caller still has `empty` */
-  }
-  return (Array.isArray(city[key]) ? city[key] : empty) as NonNullable<City[K]>;
+  return coerceArrayProp<NonNullable<City[K]>[number]>(
+    city,
+    key
+  ) as NonNullable<City[K]>;
 }
 
 /**

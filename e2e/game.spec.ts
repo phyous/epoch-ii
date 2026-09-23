@@ -7379,5 +7379,274 @@ test.describe('Epoch II', () => {
     ).toEqual([]);
   });
 
+  // NEXTIDLE-PROD-LENGTH play44g [P1]: exact real New Game sequence.
+  // Found Rome → Buildings→Barracks → Units→Warrior → Begin Production.
+  // Prefer NO THROW (not catch-and-recover): assert zero console TypeError.*length
+  // and zero pageerror on the Begin → updateHUD → maybeShow chain.
+  test('NEXTIDLE play44g: real New Game Found Rome→Barracks→Warrior→Begin; zero length TypeErrors', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const lengthTypeErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.stack || err.message);
+    });
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (/TypeError/i.test(text) && /length/i.test(text)) {
+        lengthTypeErrors.push(`${msg.type()}: ${text}`);
+      }
+    });
+
+    // Real New Game (not tiny duel)
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('44');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    // Found Rome with the starting settler
+    const founded = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; name: string; production: string | null }[];
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+          }[];
+          foundCity: (u: { id: number }) => boolean;
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          civs: { researching: string | null; techs: string[] }[];
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown;
+          notePlayerProductionIdle: (
+            city: { id: number; civId: number },
+            finishedId: string,
+            finishedName: string
+          ) => void;
+        };
+        __epochApp: {
+          updateHUD: () => void;
+          showCity: () => void;
+          sciencePickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          productionPickerTab: string;
+          maybeShowProductionPicker: () => boolean;
+          screen: string;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === pid && u.typeId === 'settler');
+      if (!settler) return { ok: false as const, reason: 'no settler' };
+      g.selectedUnitId = settler.id;
+      const ok = g.foundCity(settler);
+      if (!ok) return { ok: false as const, reason: 'foundCity failed' };
+      const rome = g.cities.find((c) => c.civId === pid);
+      if (!rome) return { ok: false as const, reason: 'no city' };
+      rome.name = 'Rome';
+      // Turn-1 choose-production: clear default warrior so picker opens (Civ-like idle)
+      rome.production = null;
+      g.playerProductionIdleQueue = [];
+      g.notePlayerProductionIdle(rome, 'found', 'Settlement');
+      // Unblock science gate so production picker can surface
+      const civ = g.civs[pid]!;
+      if (!Array.isArray(civ.techs)) (civ as { techs: string[] }).techs = [];
+      if (!civ.techs.includes('bronze_working')) civ.techs.push('bronze_working');
+      civ.researching = civ.researching || 'pottery';
+      g.playerJustDiscovered = null;
+      app.sciencePickerGate = false;
+      app.pendingSciencePickerAfterCity = false;
+      app.productionPickerTab = 'units';
+      g.selectedCityId = rome.id;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      app.updateHUD();
+      const showed = app.maybeShowProductionPicker();
+      return { ok: true as const, showed, name: rome.name };
+    });
+    expect(founded.ok, JSON.stringify(founded)).toBeTruthy();
+    if (!founded.ok) return;
+    expect(founded.showed).toBe(true);
+
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
+
+    // Reset listeners — only Begin chain errors count
+    pageErrors.length = 0;
+    lengthTypeErrors.length = 0;
+
+    // Buildings → Barracks, then Units → Warrior → Begin Production
+    await page.locator('[data-prod-pick-tab="buildings"]').click();
+    await expect(page.getByTestId('prod-pick-barracks')).toBeVisible({ timeout: 5_000 });
+    await page.getByTestId('prod-pick-barracks').click();
+    await page.locator('[data-prod-pick-tab="units"]').click();
+    await page.getByTestId('prod-pick-warrior').click();
+    await expect(page.getByTestId('production-begin')).toBeEnabled();
+    await page.getByTestId('production-begin').click();
+
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => {
+          const g = (
+            window as unknown as {
+              __epochGame: {
+                statusMessage: string;
+                cities: { name: string; production: string | null }[];
+              };
+            }
+          ).__epochGame;
+          const rome = g.cities.find((c) => c.name === 'Rome');
+          return {
+            status: g.statusMessage,
+            prod: rome?.production ?? null,
+            picker: !!document.querySelector('[data-testid="production-picker"]'),
+          };
+        });
+      })
+      .toMatchObject({
+        prod: 'warrior',
+        picker: false,
+      });
+
+    const status = await page.evaluate(() => {
+      return (window as unknown as { __epochGame: { statusMessage: string } }).__epochGame
+        .statusMessage;
+    });
+    expect(status).toMatch(/Rome producing Warrior/i);
+    expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
+    expect(
+      lengthTypeErrors,
+      `TypeError length console:\n${lengthTypeErrors.join('\n')}`
+    ).toEqual([]);
+  });
+
+  // NEXTIDLE play44g: city-panel path on real New Game (Found→Buildings→Barracks→Units→Warrior)
+  test('NEXTIDLE play44g: real New Game city-panel Barracks→Warrior; zero length TypeErrors', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const lengthTypeErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.stack || err.message);
+    });
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (/TypeError/i.test(text) && /length/i.test(text)) {
+        lengthTypeErrors.push(`${msg.type()}: ${text}`);
+      }
+    });
+
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('44');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; name: string; production: string | null }[];
+          units: { id: number; civId: number; typeId: string }[];
+          foundCity: (u: { id: number }) => boolean;
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          civs: { researching: string | null; techs: string[] }[];
+          playerJustDiscovered: string | null;
+        };
+        __epochApp: {
+          updateHUD: () => void;
+          showCity: () => void;
+          sciencePickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          cityProdTab: string;
+          screen: string;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === pid && u.typeId === 'settler')!;
+      g.selectedUnitId = settler.id;
+      g.foundCity(settler);
+      const rome = g.cities.find((c) => c.civId === pid)!;
+      rome.name = 'Rome';
+      const civ = g.civs[pid]!;
+      if (!Array.isArray(civ.techs)) (civ as { techs: string[] }).techs = [];
+      if (!civ.techs.includes('bronze_working')) civ.techs.push('bronze_working');
+      civ.researching = civ.researching || 'pottery';
+      g.playerJustDiscovered = null;
+      app.sciencePickerGate = false;
+      app.pendingSciencePickerAfterCity = false;
+      g.selectedCityId = rome.id;
+      g.screen = 'city';
+      app.cityProdTab = 'buildings';
+      app.showCity();
+      app.updateHUD();
+    });
+
+    await expect(page.getByTestId('city-modal').or(page.locator('.city-modal'))).toBeVisible({
+      timeout: 10_000,
+    }).catch(async () => {
+      // city overlay uses overlay + city content
+      await expect(page.getByTestId('prod-row-barracks').or(page.locator('[data-prod="barracks"]'))).toBeVisible({
+        timeout: 10_000,
+      });
+    });
+
+    pageErrors.length = 0;
+    lengthTypeErrors.length = 0;
+
+    // Buildings → Barracks
+    const bldTab = page.locator('[data-prod-tab="buildings"]');
+    if (await bldTab.count()) await bldTab.click();
+    await page.getByTestId('prod-row-barracks').click();
+    // Units → Warrior
+    await page.locator('[data-prod-tab="units"]').click();
+    await page.getByTestId('prod-row-warrior').click();
+
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => {
+          const g = (
+            window as unknown as {
+              __epochGame: {
+                statusMessage: string;
+                cities: { name: string; production: string | null }[];
+              };
+            }
+          ).__epochGame;
+          const rome = g.cities.find((c) => c.name === 'Rome');
+          return { prod: rome?.production ?? null, status: g.statusMessage };
+        });
+      })
+      .toMatchObject({ prod: 'warrior' });
+
+    expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
+    expect(
+      lengthTypeErrors,
+      `TypeError length console:\n${lengthTypeErrors.join('\n')}`
+    ).toEqual([]);
+  });
+
 
 });

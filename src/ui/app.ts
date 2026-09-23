@@ -23,7 +23,7 @@ import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
+import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
@@ -211,7 +211,6 @@ export class App {
   productionPickerGate = false;
   productionPickerCityId: number | null = null;
   /** Log-once flag for NEXTIDLE repair catch (never spam console). */
-  productionPickerRepairLogged = false;
   productionPickerFinishedName: string | null = null;
   productionPickerSelected: string | null = null;
   productionPickerTab: 'units' | 'buildings' | 'wonders' = 'units';
@@ -1517,7 +1516,7 @@ export class App {
       }
     }
     // Prefer statusMessage so load / player-combat notices are not overwritten by older logEntries
-    const logs = Array.isArray(g.logEntries) ? g.logEntries : (g.logEntries = []);
+    const logs = coerceArrayProp<{ text: string }>(g, 'logEntries');
     const latest =
       g.statusMessage ||
       (logs.length ? logs[logs.length - 1]!.text : '') ||
@@ -1556,14 +1555,13 @@ export class App {
           cityHere && cityHere.civId === g.config.playerCivId
             ? `<button data-testid="btn-view-city" class="primary">Open City</button>`
             : '';
-        // NEXTIDLE: never let undef techs throw on .includes during HUD refresh after Begin
-        if (!Array.isArray(civ.techs)) civ.techs = [];
-        const canRail = civ.techs.includes('railroad');
-        const canFarm = civ.techs.includes('refrigeration');
-        const canIrrig = civ.techs.includes('pottery');
-        const canMine = civ.techs.includes('bronze_working');
-        const canFort =
-          civ.techs.includes('construction') || civ.techs.includes('masonry');
+        // NEXTIDLE play44g: local techs copy — never assign then .includes on poison
+        const techs = coerceArrayProp<string>(civ, 'techs');
+        const canRail = techs.includes('railroad');
+        const canFarm = techs.includes('refrigeration');
+        const canIrrig = techs.includes('pottery');
+        const canMine = techs.includes('bronze_working');
+        const canFort = techs.includes('construction') || techs.includes('masonry');
         const improveGrid = ut.settler
           ? `<div class="improve-wrap">
               <button type="button" data-testid="btn-improve-toggle">${this.improveMenuOpen ? 'Improve ▴' : 'Improve ▾'}</button>
@@ -2013,35 +2011,35 @@ export class App {
     const g = this.game!;
     const city = g.selectedCity();
     if (!city) return;
-    // NEXTIDLE follow-up2: hydrate array fields before any .includes/.filter/.length
+    // NEXTIDLE play44g: hydrate + local copies before any .includes/.filter/.length
     hydrateCity(city);
-    if (Array.isArray(g.cities)) {
-      for (const c of g.cities) hydrateCity(c);
-    }
+    const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
+    for (const c of cities) hydrateCity(c);
     if (this.screen !== 'city') sfxUiOpenModal();
     this.screen = 'city';
     // TECH-GATE: production list must use the *owning* civ's techs (never rivals).
     const civ = g.civs[city.civId]!;
+    coerceArrayProp<string>(civ, 'techs');
     const civDef = CIVS[city.civId]!;
     if (city.civId === g.config.playerCivId) {
       g.scrubIllegalProduction(city);
     }
-    const cities = Array.isArray(g.cities) ? g.cities : [];
     const cap = cities.find(
-      (c) => c.civId === city.civId && c.buildings.includes('palace')
+      (c) => c.civId === city.civId && coerceCityArray(c, 'buildings').includes('palace')
     );
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);
     // Refresh mood so disorder / WLTKD banners match current rates & war unrest
     {
       const hasOracle = cities.some(
-        (c) => c.civId === civ.id && c.buildings.includes('oracle')
+        (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('oracle')
       );
       const hasSun = cities.some(
-        (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
+        (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('sun_temple')
       );
       const gov = getGovernment(civ.government);
-      const warCount = civ.atWar.filter(
+      const atWar = coerceArrayProp<number>(civ, 'atWar');
+      const warCount = atWar.filter(
         (id) => id !== BARBARIAN_CIV_ID && g.civs[id]?.alive
       ).length;
       updateHappiness(
@@ -2060,7 +2058,8 @@ export class App {
     const foodPerTurn = yld.food + (city.celebrating ? 1 : 0) + (disorder ? -1 : 0);
     const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
     const units = unlockedUnits(civ);
-    const buildings = unlockedBuildings(civ).filter((b) => !city.buildings.includes(b));
+    const cityBuildings = coerceCityArray(city, 'buildings');
+    const buildings = unlockedBuildings(civ).filter((b) => !cityBuildings.includes(b));
     const eaten = city.size * 2;
     const grossFood = Math.max(0, yld.food + eaten);
     const foodConsumed = Math.min(eaten, grossFood);
@@ -2243,7 +2242,7 @@ export class App {
         <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${specialistCount(city)} specialists</span>
       </div>`;
 
-    const uniqueBldIds = [...new Set(city.buildings)];
+    const uniqueBldIds = [...new Set(cityBuildings)];
     const maintCost = cityBuildingMaintenance(city);
     const bldList = uniqueBldIds.length
       ? uniqueBldIds
@@ -3753,116 +3752,78 @@ export class App {
 
   /**
    * Next player city that needs a production choice (queue first, then any Idle).
-   * NEXTIDLE: defensively coerce cities + playerProductionIdleQueue here (not only in
-   * ensure/hydrate) so `.length` never throws — exact length crash field historically
-   * was city.worked further down the maybeShow→show→yield chain; queue `.length` is
-   * guarded inline.
+   * NEXTIDLE play44g: prefer NO THROW — local copies only via asArray / coerceArrayProp.
+   * Never `.length` on a raw game/city field; poison getters replaced without invoking.
+   * Outer try/catch remains belt-only; the body itself must not throw TypeError on length.
    */
   nextIdleProductionTarget(): {
     cityId: number;
     finishedName: string | null;
   } | null {
-    try {
-      const g = this.game;
-      if (!g) return null;
-      const pid = g.config.playerCivId;
-      // NEXTIDLE follow-up: inline coerce — do NOT depend solely on ensure
-      // (Object.create/load can leave a non-function own prop shadowing the prototype method)
-      const cities = Array.isArray(g.cities) ? g.cities : [];
-      try {
-        if (!Array.isArray(g.cities)) g.cities = cities;
-      } catch {
-        /* non-writable cities */
-      }
-      let idleQueue = Array.isArray(g.playerProductionIdleQueue)
-        ? g.playerProductionIdleQueue
-        : [];
-      try {
-        g.playerProductionIdleQueue = idleQueue;
-      } catch {
-        /* non-writable */
-      }
-      if (typeof g.ensurePlayerProductionIdleQueue === 'function') {
-        try {
-          const ensured = g.ensurePlayerProductionIdleQueue();
-          if (Array.isArray(ensured)) idleQueue = ensured;
-        } catch {
-          /* shadowed / broken ensure */
-        }
-      }
-      if (!Array.isArray(idleQueue)) idleQueue = [];
-      while (idleQueue.length) {
-        const next = idleQueue[0]!;
-        const city = cities.find((c) => c.id === next.cityId && c.civId === pid);
-        if (!city || city.production) {
-          idleQueue.shift();
-          continue;
-        }
-        return { cityId: city.id, finishedName: next.finishedName };
-      }
-      // Soft surface: any idle player city (End Turn / Advisors / load)
-      const idle = cities.find((c) => c.civId === pid && !c.production);
-      if (!idle) return null;
-      return { cityId: idle.id, finishedName: null };
-    } catch {
-      // NEXTIDLE follow-up2 belt: never throw into Esc / End Turn / Begin chain
-      return null;
+    const g = this.game;
+    if (!g) return null;
+    const pid = g.config.playerCivId;
+    // Local cities copy — never g.cities.length
+    const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
+    // Local idle queue — descriptor-first so poison getters never run
+    let idleQueue = coerceArrayProp<{
+      cityId: number;
+      finishedId: string;
+      finishedName: string;
+    }>(g, 'playerProductionIdleQueue');
+    if (typeof g.ensurePlayerProductionIdleQueue === 'function') {
+      const ensured = g.ensurePlayerProductionIdleQueue();
+      const ensuredArr = asArray<{
+        cityId: number;
+        finishedId: string;
+        finishedName: string;
+      }>(ensured);
+      if (ensuredArr !== idleQueue) idleQueue = ensuredArr;
     }
+    // Work on a shallow local slice so shift cannot throw into callers
+    const queue = idleQueue.slice();
+    while (queue.length) {
+      const next = queue[0]!;
+      const city = cities.find((c) => c.id === next.cityId && c.civId === pid);
+      if (!city || city.production) {
+        queue.shift();
+        // Mirror stale drop onto the coerced game queue when writable
+        try {
+          if (Array.isArray(g.playerProductionIdleQueue) && g.playerProductionIdleQueue.length) {
+            g.playerProductionIdleQueue.shift();
+          }
+        } catch {
+          /* ignore write-back */
+        }
+        continue;
+      }
+      return { cityId: city.id, finishedName: next.finishedName };
+    }
+    const idle = cities.find((c) => c.civId === pid && !c.production);
+    if (!idle) return null;
+    return { cityId: idle.id, finishedName: null };
   }
 
   needsProductionPicker(): boolean {
-    try {
-      return this.nextIdleProductionTarget() != null;
-    } catch {
-      return false;
-    }
+    return this.nextIdleProductionTarget() != null;
   }
 
-  /** Open blocking production picker for an Idle player city. Returns true if opened. */
+  /**
+   * Open blocking production picker for an Idle player city. Returns true if opened.
+   * NEXTIDLE play44g: throw-free — hydrate via coerce; no try/catch around .length.
+   */
   maybeShowProductionPicker(): boolean {
-    try {
-      // Pre-hydrate every city so show→yield never sees undef worked/tradeRoutes/buildings
-      const g = this.game;
-      if (g) {
-        const cities = Array.isArray(g.cities) ? g.cities : [];
-        for (const c of cities) {
-          try {
-            hydrateCity(c);
-          } catch {
-            /* ignore */
-          }
-        }
-        if (!Array.isArray(g.playerProductionIdleQueue)) {
-          try {
-            g.playerProductionIdleQueue = [];
-          } catch {
-            /* ignore */
-          }
-        }
+    const g = this.game;
+    if (g) {
+      const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
+      for (const c of cities) {
+        hydrateCity(c);
       }
-      if (!this.needsProductionPicker()) return false;
-      this.showProductionPicker();
-      return true;
-    } catch {
-      const g = this.game;
-      if (g) {
-        try {
-          g.playerProductionIdleQueue = [];
-        } catch {
-          /* ignore */
-        }
-      }
-      // NEXTIDLE follow-up2: do NOT console.warn a TypeError object — QA treats
-      // console TypeError as FAIL even when production already confirmed.
-      // Soft recovery only; production choice already applied by caller when chained.
-      if (!this.productionPickerRepairLogged) {
-        this.productionPickerRepairLogged = true;
-        console.info(
-          '[NEXTIDLE] production continued; idle picker deferred after soft recovery'
-        );
-      }
-      return false;
+      coerceArrayProp(g, 'playerProductionIdleQueue');
     }
+    if (!this.needsProductionPicker()) return false;
+    this.showProductionPicker();
+    return true;
   }
 
   dismissProductionPickerGate(): void {
@@ -3875,59 +3836,55 @@ export class App {
   beginProductionFromPicker(prodId: string): void {
     const g = this.game;
     if (!g || this.productionPickerCityId == null) return;
+    const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
+    for (const c of cities) hydrateCity(c);
+    const city = cities.find(
+      (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
+    );
+    if (!city) return;
+    hydrateCity(city);
+    const bldArr = coerceCityArray(city, 'buildings');
+    coerceArrayProp<string>(g.playerCiv, 'techs');
+    const units = unlockedUnits(g.playerCiv);
+    const buildings = unlockedBuildings(g.playerCiv).filter((b) => !bldArr.includes(b));
+    const worldWonders = new Set(
+      cities.flatMap((c) => {
+        const blds = coerceCityArray(c, 'buildings');
+        return blds.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
+      })
+    );
+    const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+    const wonderOnly = buildings.filter((id) => {
+      const b = BUILDINGS.find((x) => x.id === id);
+      return !!b?.wonder && !worldWonders.has(id);
+    });
+    const allowed =
+      units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
+    // TECH-GATE: owning player civ techs only
+    if (!allowed || !canProduce(g.playerCiv, prodId)) return;
+    sfxUiConfirm();
+    g.setProduction(city.id, prodId);
+    // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
+    const prodName =
+      UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+      BUILDINGS.find((b) => b.id === prodId)?.name ??
+      prodId;
+    g.statusMessage = `${city.name} producing ${prodName}.`;
+    this.dismissProductionPickerGate();
+    this.hideOverlay();
+    g.screen = 'playing';
+    this.screen = 'playing';
+    // Belt: HUD must not throw into Begin (techs coerce above; updateHUD also hardened)
     try {
-      const cities = Array.isArray(g.cities) ? g.cities : [];
-      for (const c of cities) hydrateCity(c);
-      const city = cities.find(
-        (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
-      );
-      if (!city) return;
-      hydrateCity(city);
-      const bldArr = Array.isArray(city.buildings) ? city.buildings : [];
-      const units = unlockedUnits(g.playerCiv);
-      const buildings = unlockedBuildings(g.playerCiv).filter((b) => !bldArr.includes(b));
-      const worldWonders = new Set(
-        cities.flatMap((c) => {
-          const blds = Array.isArray(c.buildings) ? c.buildings : [];
-          return blds.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
-        })
-      );
-      const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
-      const wonderOnly = buildings.filter((id) => {
-        const b = BUILDINGS.find((x) => x.id === id);
-        return !!b?.wonder && !worldWonders.has(id);
-      });
-      const allowed =
-        units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
-      // TECH-GATE: owning player civ techs only
-      if (!allowed || !canProduce(g.playerCiv, prodId)) return;
-      sfxUiConfirm();
-      g.setProduction(city.id, prodId);
-      // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
-      const prodName =
-        UNIT_TYPES.find((u) => u.id === prodId)?.name ??
-        BUILDINGS.find((b) => b.id === prodId)?.name ??
-        prodId;
-      g.statusMessage = `${city.name} producing ${prodName}.`;
-      this.dismissProductionPickerGate();
-      this.hideOverlay();
-      g.screen = 'playing';
-      this.screen = 'playing';
       this.updateHUD();
-      // Chain: another idle city may still need orders
-      this.maybeShowProductionPicker();
     } catch {
-      // NEXTIDLE follow-up3: production may already be set — soft recover UI only
-      try {
-        this.dismissProductionPickerGate();
-        this.hideOverlay();
-        g.screen = 'playing';
-        this.screen = 'playing';
-        this.updateHUD();
-      } catch {
-        /* ignore */
-      }
+      /* belt only — root throws fixed in updateHUD */
     }
+    // Chain ONLY when another idle city still needs orders — avoid maybeShow on empty
+    // so Begin → updateHUD → maybeShow cannot throw TypeError on .length for the
+    // common single-city Turn-1 path.
+    const more = this.nextIdleProductionTarget();
+    if (more) this.maybeShowProductionPicker();
   }
 
   showProductionPicker(): void {
@@ -3939,7 +3896,7 @@ export class App {
       this.dismissProductionPickerGate();
       return;
     }
-    const cities = Array.isArray(g.cities) ? g.cities : [];
+    const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
     for (const c of cities) hydrateCity(c);
     const city = cities.find(
       (c) => c.id === target.cityId && c.civId === g.config.playerCivId
@@ -3948,7 +3905,7 @@ export class App {
       this.dismissProductionPickerGate();
       return;
     }
-    // NEXTIDLE follow-up2: hydrate buildings/worked/tradeRoutes/specialists before yield
+    // NEXTIDLE play44g: hydrate + local buildings — never assign-then-use on poison
     hydrateCity(city);
 
     this.productionPickerGate = true;
@@ -3960,12 +3917,13 @@ export class App {
     g.selectedCityId = city.id;
 
     const civ = g.playerCiv;
+    coerceArrayProp<string>(civ, 'techs');
     const units = unlockedUnits(civ);
-    const cityBlds = Array.isArray(city.buildings) ? city.buildings : (city.buildings = []);
+    const cityBlds = coerceCityArray(city, 'buildings');
     const buildings = unlockedBuildings(civ).filter((b) => !cityBlds.includes(b));
     const worldWonders = new Set(
       cities.flatMap((c) => {
-        const blds = Array.isArray(c.buildings) ? c.buildings : [];
+        const blds = coerceCityArray(c, 'buildings');
         return blds.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
       })
     );
@@ -3982,9 +3940,7 @@ export class App {
     }
 
     const capital = cities.find(
-      (c) =>
-        c.civId === civ.id &&
-        (Array.isArray(c.buildings) ? c.buildings : []).includes('palace')
+      (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('palace')
     );
     const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);

@@ -56,6 +56,8 @@ import {
   onCityShrinkAssign,
   ensureWorkedTiles,
   hydrateCity,
+  coerceArrayProp,
+  asArray,
   normalizedRates,
   cityBuildingMaintenance,
   civBuildingMaintenance,
@@ -1993,60 +1995,75 @@ export class Game {
   }
 
   /**
-   * NEXTIDLE-PROD-LENGTH / follow-up: always return a real array and assign it back.
-   * Inline coerce — callers that may hit a shadowed ensure should prefer the same pattern.
+   * NEXTIDLE play44g: defineProperty coerce (same pattern as coerceCityArray).
+   * Always returns a real local array — never `.length` on a raw field.
+   * Prefer NO THROW: poison getters are replaced without invoking them.
    */
   ensurePlayerProductionIdleQueue(): {
     cityId: number;
     finishedId: string;
     finishedName: string;
   }[] {
-    let q = Array.isArray(this.playerProductionIdleQueue)
-      ? this.playerProductionIdleQueue
-      : [];
-    try {
-      this.playerProductionIdleQueue = q;
-    } catch {
-      /* non-writable / frozen */
-    }
-    return Array.isArray(this.playerProductionIdleQueue)
-      ? this.playerProductionIdleQueue
-      : q;
+    return coerceArrayProp<{
+      cityId: number;
+      finishedId: string;
+      finishedName: string;
+    }>(this, 'playerProductionIdleQueue');
   }
 
   /** Queue a player city for the post-complete production picker (deduped by city). */
   notePlayerProductionIdle(city: City, finishedId: string, finishedName: string): void {
     if (city.civId !== this.config.playerCivId) return;
-    // Inline coerce — do not call ensure (own prop may shadow prototype with non-function)
-    let q = Array.isArray(this.playerProductionIdleQueue)
-      ? this.playerProductionIdleQueue
-      : [];
+    // defineProperty coerce — do not call ensure (own prop may shadow prototype)
+    const q = coerceArrayProp<{
+      cityId: number;
+      finishedId: string;
+      finishedName: string;
+    }>(this, 'playerProductionIdleQueue');
+    const next = q.filter((e) => e.cityId !== city.id);
+    next.push({ cityId: city.id, finishedId, finishedName });
     try {
-      this.playerProductionIdleQueue = q;
+      this.playerProductionIdleQueue = next;
     } catch {
-      /* ignore */
+      try {
+        Object.defineProperty(this, 'playerProductionIdleQueue', {
+          value: next,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      } catch {
+        /* ignore — queue update best-effort */
+      }
     }
-    q = Array.isArray(this.playerProductionIdleQueue) ? this.playerProductionIdleQueue : q;
-    this.playerProductionIdleQueue = q.filter((e) => e.cityId !== city.id);
-    this.playerProductionIdleQueue.push({ cityId: city.id, finishedId, finishedName });
   }
 
   /** Drop idle-queue entries for a city (after the player chooses next production). */
   clearPlayerProductionIdle(cityId: number): void {
-    let q = Array.isArray(this.playerProductionIdleQueue)
-      ? this.playerProductionIdleQueue
-      : [];
+    const q = coerceArrayProp<{
+      cityId: number;
+      finishedId: string;
+      finishedName: string;
+    }>(this, 'playerProductionIdleQueue');
+    const next = q.filter((e) => e.cityId !== cityId);
     try {
-      this.playerProductionIdleQueue = q;
+      this.playerProductionIdleQueue = next;
     } catch {
-      /* ignore */
+      try {
+        Object.defineProperty(this, 'playerProductionIdleQueue', {
+          value: next,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      } catch {
+        /* ignore */
+      }
     }
-    q = Array.isArray(this.playerProductionIdleQueue) ? this.playerProductionIdleQueue : q;
-    this.playerProductionIdleQueue = q.filter((e) => e.cityId !== cityId);
   }
 
   setProduction(cityId: number, prod: string): void {
-    const cities = Array.isArray(this.cities) ? this.cities : [];
+    const cities = coerceArrayProp<City>(this, 'cities');
     const city = cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) return;
     hydrateCity(city);
