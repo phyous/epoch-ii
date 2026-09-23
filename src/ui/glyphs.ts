@@ -36,6 +36,21 @@ const PATHS: Record<string, string> = {
   options: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7v1"/>',
   report: '<path d="M5 3h10l4 4v14H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>',
+  join: '<path d="M4 20V11l5-4 5 4v9z"/><path d="M17 8v8M13 12h8"/>',
+  pillage: '<path d="M4 20l10-10"/><path d="M12 4l8 8-3 1-6-6z"/><path d="M5 11l3 3M9 20l-3-3"/>',
+  upgrade: '<path d="M12 21V8"/><path d="M6 13l6-6 6 6"/><path d="M6 4h12"/>',
+  home: '<path d="M3 11l9-7 9 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-6h4v6"/>',
+  paradrop: '<path d="M3 10a9 7 0 0118 0z"/><path d="M3 10l9 9 9-9M12 10v9"/>',
+  rebase: '<path d="M2 14l8-3V5a2 2 0 014 0v6l8 3v2l-8-2v4l3 2v1l-5-1-5 1v-1l3-2v-4l-8 2z"/>',
+  transform: '<path d="M4 18l5-9 4 6 3-4 4 7z"/><path d="M15 3l3 3-3 3"/><path d="M6 6h12"/>',
+  space: '<path d="M12 2c3 3 4 7 4 11l-4 3-4-3c0-4 1-8 4-11z"/><circle cx="12" cy="9" r="1.6"/><path d="M8 13l-3 4 4-1M16 13l3 4-4-1M11 19l1 3 1-3"/>',
+  saves: '<path d="M4 4h13l3 3v13H4z"/><path d="M8 4v5h7V4"/><path d="M8 14h8M8 17h5"/>',
+  log: '<path d="M6 3h12v18H6z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+  cities: '<path d="M2 20h20"/><path d="M4 20v-7l3-2 3 2v7"/><path d="M10 20V8l4-3 4 3v12"/><path d="M14 20v-3"/>',
+  military: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M8 11l4 3 4-3"/>',
+  goal: '<path d="M5 21V4"/><path d="M5 4h12l-3 4 3 4H5"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+  queue: '<path d="M4 6h16M4 12h16M4 18h10"/><path d="M17 16l3 2-3 2"/>',
 };
 
 export function glyph(name: string, cls = 'glyph'): string {
