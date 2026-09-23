@@ -4298,7 +4298,7 @@ export class Game {
     if (!r.ok) return r.reason;
     const prodName =
       UNIT_TYPES.find((u) => u.id === prodId)?.name ?? BUILDINGS.find((b) => b.id === prodId)?.name ?? prodId;
-    const msg = `Bought: ${city.name} will complete ${prodName} at turn end (${r.cost} gold).`;
+    const msg = `Bought: ${prodName} in ${city.name}, ready at turn end (${r.cost} gold).`;
     this.log(msg, 'city', city);
     return msg;
   }
