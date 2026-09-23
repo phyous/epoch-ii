@@ -36,6 +36,7 @@ import {
   invasionAgainst,
   sharesLandmass,
   reachableBySea,
+  landId,
 } from './aiNaval';
 import { startRevolution, availableGovernments, freeUnitsPerCity } from './government';
 import {
@@ -620,6 +621,37 @@ function quietly<T>(game: Game, fn: () => T): T {
 function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): boolean {
   const { game } = ctx;
   if (cheb(unit.x, unit.y, gx, gy) <= stopAt) return false;
+  // Never search the whole map for a goal at sea or on another landmass.
+  const goal = game.map.tiles[gy]?.[gx];
+  if (!goal || !isLand(goal)) return false;
+  if (!sameLand(game, unit.x, unit.y, gx, gy, stopAt)) return false;
+  // An occupied goal can never be a path end: aim for the best free tile next to it.
+  if (stopAt >= 1 && game.unitsAt(gx, gy).some((o) => o.civId !== unit.civId)) {
+    let best: { x: number; y: number } | null = null;
+    let bd = Infinity;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = gx + dx;
+        const ny = gy + dy;
+        const t = game.map.tiles[ny]?.[nx];
+        if (!t || !isLand(t)) continue;
+        if (game.unitsAt(nx, ny).some((o) => o.civId !== unit.civId)) continue;
+        const c = game.cityAt(nx, ny);
+        if (c && c.civId !== unit.civId) continue;
+        const d = cheb(nx, ny, unit.x, unit.y);
+        if (d < bd) {
+          bd = d;
+          best = { x: nx, y: ny };
+        }
+      }
+    }
+    if (!best) return false;
+    if (best.x === unit.x && best.y === unit.y) return false;
+    gx = best.x;
+    gy = best.y;
+    stopAt = 0;
+  }
   const path = landPath(game, unit, gx, gy);
   if (!path.length) return false;
   let moved = false;
@@ -636,6 +668,23 @@ function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): b
     moved = true;
   }
   return moved;
+}
+
+/** Is (gx,gy) — or, with stopAt ≥ 1, a tile next to it — on the landmass at (x,y)? */
+function sameLand(game: Game, x: number, y: number, gx: number, gy: number, stopAt: number): boolean {
+  const here = landId(game, x, y);
+  if (here < 0) return true;
+  if (landId(game, gx, gy) === here) return true;
+  if (stopAt < 1) return false;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = gx + dx;
+      const ny = gy + dy;
+      if (nx < 0 || ny < 0 || nx >= game.map.width || ny >= game.map.height) continue;
+      if (landId(game, nx, ny) === here) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -1199,6 +1248,7 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
       if (!ctx.enemies.has(o.civId) || o.embarkedOn !== null) continue;
       const d = cheb(o.x, o.y, u.x, u.y);
       if (d > 6 || d >= pd) continue;
+      if (!isLand(game.map.tiles[o.y]![o.x]!)) continue; // ships: not our business
       if (!ctx.cities.some((c) => cheb(c.x, c.y, o.x, o.y) <= 4)) continue;
       if (game.cityAt(o.x, o.y)) continue;
       if (estimateAttackOdds(game, u, o.x, o.y) < 0.6) continue;
@@ -1210,10 +1260,12 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
       if (alive(game, u)) strikeAdjacent(ctx, u, 0.55);
       continue;
     }
-    // Reserve: reinforce the most threatened / thinnest city.
+    // Reserve: reinforce the most threatened / thinnest city on this landmass.
     let home: City | null = null;
     let hs = -Infinity;
+    const land = landId(game, u.x, u.y);
     for (const c of ctx.cities) {
+      if (landId(game, c.x, c.y) !== land) continue;
       const s =
         (ctx.threat.get(c.id) ?? 0) * 2 -
         (ctx.garrisonPlan.get(c.id) ?? 0) * 3 -
@@ -1222,6 +1274,13 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
         hs = s;
         home = c;
       }
+    }
+    // Hysteresis: a reserve already inside a city only moves for a clear gain
+    // (avoids units shuffling between cities — and path searches — every turn).
+    const here = game.cityAt(u.x, u.y);
+    if (home && here && here.civId === ctx.civId && home.id !== here.id) {
+      const stay = (ctx.threat.get(here.id) ?? 0) * 2 - (ctx.garrisonPlan.get(here.id) ?? 0) * 3;
+      if (hs < stay + 3) home = here;
     }
     if (home) {
       ctx.garrisonPlan.set(home.id, (ctx.garrisonPlan.get(home.id) ?? 0) + 1);

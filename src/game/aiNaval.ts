@@ -122,6 +122,8 @@ interface NavalMem {
   lastPlanTurn: number;
   badTargets: Map<number, number>;
   seen: Set<number>;
+  /** (target city, staging city) → can a land army walk there (turn checked). */
+  walkable: Map<number, { turn: number; reach: boolean }>;
 }
 
 const MEM = new WeakMap<Game, Map<number, NavalMem>>();
@@ -141,6 +143,7 @@ function navalMem(game: Game, civId: number): NavalMem {
       lastPlanTurn: -100,
       badTargets: new Map(),
       seen: new Set(),
+      walkable: new Map(),
     };
     m.set(civId, c);
   }
@@ -552,19 +555,29 @@ function maybePlanInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): v
         (b, c) => (!b || cheb(c.x, c.y, t.x, t.y) < cheb(b.x, b.y, t.x, t.y) ? c : b),
         null
       );
-      if (!near || landChecks >= 4) continue;
-      landChecks++;
+      if (!near) continue;
       const direct = cheb(near.x, near.y, t.x, t.y);
-      const dist = landDistanceField(game, host.civId, near.x, near.y, Math.max(14, direct * 2.5 + 4));
-      const w = game.map.width;
-      let reach = false;
-      for (let dy = -1; dy <= 1 && !reach; dy++) {
-        for (let dx = -1; dx <= 1 && !reach; dx++) {
-          const x = t.x + dx;
-          const y = t.y + dy;
-          if (x < 0 || y < 0 || x >= w || y >= game.map.height) continue;
-          if (dist[y * w + x]! < Infinity) reach = true;
+      if (direct > 16) continue;
+      // Cached: can a land army walk there without a long detour?
+      const key = t.id * 1000 + near.id;
+      const cached = mem.walkable.get(key);
+      let reach: boolean;
+      if (cached && game.turn - cached.turn < 12) reach = cached.reach;
+      else {
+        if (landChecks >= 2) continue;
+        landChecks++;
+        const dist = landDistanceField(game, host.civId, near.x, near.y, Math.min(40, Math.max(14, direct * 2.5 + 4)));
+        const w = game.map.width;
+        reach = false;
+        for (let dy = -1; dy <= 1 && !reach; dy++) {
+          for (let dx = -1; dx <= 1 && !reach; dx++) {
+            const x = t.x + dx;
+            const y = t.y + dy;
+            if (x < 0 || y < 0 || x >= w || y >= game.map.height) continue;
+            if (dist[y * w + x]! < Infinity) reach = true;
+          }
         }
+        mem.walkable.set(key, { turn: game.turn, reach });
       }
       if (reach) continue;
     }

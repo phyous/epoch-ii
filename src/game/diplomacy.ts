@@ -866,7 +866,7 @@ export function techBidPrice(game: Game, buyerId: number, sellerId: number, tech
   const att = effectiveAttitude(game, buyerId, sellerId);
   const mood = 0.6 + Math.max(-40, Math.min(60, att)) / 300;
   const raw = Math.min(techValue(techId) * mood, buyer.gold * 0.6);
-  return Math.max(0, Math.floor(raw / 10) * 10);
+  return raw < 5 ? 0 : Math.max(5, Math.floor(raw / 5) * 5);
 }
 
 /** Tribute the demander asks for (also the amount AIs demand from the player). */
@@ -975,7 +975,9 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
     case 'tribute': {
       if (st === 'war') return { accept: false, reason: 'We are at war — take it if you can!' };
       if (to.gold < p.gold || p.gold <= 0) return { accept: false, reason: 'Our coffers are empty.' };
-      const fear = ratio - 1.6 + (pers.aggression < 0 ? 0.4 : 0) - pers.aggression * 0.3 - pers.militarism * 0.2 - (att < -30 ? 0.3 : 0);
+      // Pay only when clearly outmatched; proud / martial leaders need a bigger stick.
+      const fear =
+        ratio - 1.8 + (pers.aggression < 0 ? 0.25 : 0) - pers.aggression * 0.15 - pers.militarism * 0.15 - (att < -30 ? 0.3 : 0) + (senate ? 0.1 : 0);
       if (fear >= 0) return { accept: true, reason: `Take your gold, ${name}, and leave us in peace.` };
       return { accept: false, reason: `You will get nothing from us, ${name}!` };
     }
