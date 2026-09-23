@@ -1763,6 +1763,16 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     if (!city.buildings.includes('walls')) return 'walls';
   }
 
+  // Civ II switch penalty: finish a half-built improvement or wonder instead of
+  // flip-flopping (changing category would throw away half the shields).
+  {
+    const cur = city.production;
+    const curB = cur ? BUILDINGS.find((b) => b.id === cur) : undefined;
+    if (curB && !curB.coinage && city.shields > 0 && game.cityCanProduce(city, curB.id) && !city.buildings.includes(curB.id)) {
+      if (!curB.wonder || !info.wonderInProgress.has(curB.id)) return curB.id;
+    }
+  }
+
   // 2. An early explorer from the capital.
   if (
     hasPalace &&
