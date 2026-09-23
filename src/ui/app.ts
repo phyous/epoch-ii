@@ -50,7 +50,8 @@ import { glyph } from './glyphs';
 import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile, GameLogEntry } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
-import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
+import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
+import * as combatMod from '../game/combat';
 import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
 import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
 import { hasOceanInWorkRadius, isCoastal } from '../game/map';
@@ -1794,18 +1795,22 @@ export class App {
   ): void {
     const r = this.renderer;
     if (!r) return;
-    r.oddsPreview = { x, y, pct: pv.pct, label: pv.label.length > 34 ? `${pv.label.slice(0, 32)}…` : pv.label };
+    const badge = pv.label.replace(/ — declares war.*$/, '');
+    r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge };
     this.requestRender();
     if (!arm) return;
     this.pendingAttack = { unitId: pv.unitId, x, y };
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
       const verb = !pv.atWar ? 'Declare war' : pv.kind === 'capture' ? 'Capture' : pv.kind === 'bombard' ? 'Bomb' : 'Attack';
-      const odds = pv.kind === 'fight' ? `<strong data-testid="attack-odds">${pv.pct}%</strong> to win ${escAttr(pv.label)}` : escAttr(pv.label);
+      const card = this.oddsCardHtml(x, y, pv);
       hint.innerHTML = `
-        <span class="goto-hint-text">${odds}</span>
-        <button type="button" data-testid="btn-attack-confirm" class="goto-go attack-go">${verb}</button>
-        <button type="button" data-testid="btn-attack-cancel" class="goto-cancel" aria-label="Cancel attack">${glyph('close')}</button>`;
+        <div class="goto-hint-text odds-card" data-testid="odds-card">${card}</div>
+        <div class="odds-btns">
+          <button type="button" data-testid="btn-attack-confirm" class="goto-go attack-go">${verb}</button>
+          <button type="button" data-testid="btn-attack-cancel" class="goto-cancel" aria-label="Cancel attack">${glyph('close')}</button>
+        </div>`;
+      hint.classList.add('odds-mode');
       hint.classList.remove('hidden');
       hint.querySelector('[data-testid="btn-attack-confirm"]')!.addEventListener('click', (ev) => {
         this.confirmAttack();
@@ -1816,6 +1821,54 @@ export class App {
         this.afterOrdersUi(ev);
       });
     }
+  }
+
+  /**
+   * Two-line odds card: win chance and target, then both sides' strength, HP and
+   * firepower, with the modifiers that explain them (walls ×3, hills ×1.5…).
+   */
+  oddsCardHtml(x: number, y: number, pv: NonNullable<ReturnType<App['attackPreviewAt']>>): string {
+    const g = this.game!;
+    const u = g.units.find((o) => o.id === pv.unitId);
+    const odds = u ? g.attackOdds(u, x, y) : null;
+    const war = !pv.atWar ? `<div class="odds-war" data-testid="odds-war">Declares war on the ${escAttr(CIVS[(odds?.defender?.civId ?? g.cityAt(x, y)?.civId) ?? -1]?.name ?? 'rival')}!</div>` : '';
+    if (!u || !odds || pv.kind !== 'fight' || !odds.defender) {
+      return `<div class="odds-top"><span class="odds-label">${escAttr(pv.label.replace(/ — declares war.*$/, ''))}</span></div>${war}`;
+    }
+    const d = odds.defender;
+    const tile = g.map.tiles[y]![x]!;
+    const city = g.cityAt(x, y);
+    const defCity = city && city.civId === d.civId ? city : undefined;
+    type ModsFn = (a: typeof u, b: typeof d, t: typeof tile, c?: typeof city, ab?: number, db?: number) => {
+      attack: number; defense: number; attackerFirepower: number; defenderFirepower: number;
+      attackerHp: number; attackerMaxHp: number; defenderHp: number; defenderMaxHp: number;
+      attackerMods: { label: string; value: string }[]; defenderMods: { label: string; value: string }[]; hint: string;
+    };
+    const fn = (combatMod as unknown as { combatModifiers?: ModsFn }).combatModifiers;
+    const ut = g.getUnitType(u.typeId);
+    const dt = g.getUnitType(d.typeId);
+    const defName = d.barbLeader ? 'Barbarian Leader' : dt.name;
+    const owner = CIVS[d.civId]?.adjective ?? '';
+    let m: ReturnType<ModsFn> | null = null;
+    try {
+      m = fn ? fn(u, d, tile, defCity, techAttackBonus(g.civs[u.civId]!, u), techDefenseBonus(g.civs[d.civId]!, d, !!defCity)) : null;
+    } catch {
+      m = null;
+    }
+    const chip = (mm: { label: string; value: string }) => `<span class="odds-chip">${escAttr(mm.label)}${mm.value ? ` <b>${escAttr(mm.value)}</b>` : ''}</span>`;
+    const side = (cls: string, name: string, str: string, hp: number, maxHp: number, fp: number, mods: { label: string; value: string }[]) =>
+      `<div class="odds-side ${cls}"><span class="odds-name">${escAttr(name)}</span> <span class="odds-num">${str}</span> <span class="odds-hp">HP ${hp}/${maxHp}</span> <span class="odds-fp">FP ${fp}</span>${mods.length ? `<span class="odds-mods">${mods.map(chip).join('')}</span>` : ''}</div>`;
+    const atk = m ?? { attack: ut.attack, attackerHp: u.hp, attackerMaxHp: u.maxHp, attackerFirepower: ut.firepower ?? 1, attackerMods: [] };
+    const def = m ?? { defense: dt.defense, defenderHp: d.hp, defenderMaxHp: d.maxHp, defenderFirepower: dt.firepower ?? 1, defenderMods: [] };
+    const pctCls = pv.pct >= 65 ? 'good' : pv.pct >= 40 ? 'even' : 'bad';
+    return `
+      <div class="odds-top"><strong class="odds-pct ${pctCls}" data-testid="attack-odds">${pv.pct}%</strong><span class="odds-label"> to win vs ${escAttr(owner)} ${escAttr(defName)}${d.veteran ? ' ★' : ''}</span></div>
+      <div class="odds-sides" data-testid="odds-sides">
+        ${side('atk', ut.name, `ATK ${atk.attack}`, atk.attackerHp, atk.attackerMaxHp, atk.attackerFirepower, atk.attackerMods)}
+        ${side('def', defName, `DEF ${def.defense}`, def.defenderHp, def.defenderMaxHp, def.defenderFirepower, def.defenderMods)}
+      </div>
+      ${m?.hint ? `<div class="odds-hint" data-testid="odds-hint">${escAttr(m.hint)}</div>` : ''}
+      ${war}`;
   }
 
   confirmAttack(): void {
@@ -1837,7 +1890,11 @@ export class App {
       this.renderer.oddsPreview = null;
       this.requestRender();
     }
-    if (had) this.root.querySelector('[data-testid="goto-hint"]')?.classList.add('hidden');
+    if (had) {
+      const h = this.root.querySelector('[data-testid="goto-hint"]');
+      h?.classList.add('hidden');
+      h?.classList.remove('odds-mode');
+    }
   }
 
   /**
@@ -2001,6 +2058,7 @@ export class App {
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
       const tgt = intent ? ` · then ${enemyCity && enemyCity.civId !== u.civId ? (ut.spy ? 'enter' : 'attack') : 'attack'} ${escAttr(enemyCity && enemyCity.civId !== u.civId ? enemyCity.name : 'the enemy')}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
+      hint.classList.remove('odds-mode');
       hint.innerHTML = `
         <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
         <button type="button" data-testid="btn-goto-confirm" class="goto-go">Go</button>
@@ -2075,6 +2133,7 @@ export class App {
     this.clearGotoPreview();
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
+      hint.classList.remove('odds-mode');
       hint.innerHTML = `<span class="goto-hint-text">Goto: tap / click a destination</span>
         <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel goto">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
@@ -3507,6 +3566,7 @@ export class App {
           : kind === 'unload'
             ? `Unload: tap a green tile to land ${cargoId != null ? 'this unit' : 'all cargo'}`
             : 'Rebase: tap a highlighted city or carrier';
+      hint.classList.remove('odds-mode');
       hint.innerHTML = `<span class="goto-hint-text">${text}</span>
         <button type="button" data-testid="btn-target-cancel" class="goto-cancel" aria-label="Cancel">${glyph('close')}</button>`;
       hint.classList.remove('hidden');

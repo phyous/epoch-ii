@@ -514,3 +514,63 @@ for (const vp of [PHONES[1]!, PHONES[2]!]) {
     });
   });
 }
+
+for (const vp of [PHONES[0]!, PHONES[2]!]) {
+  test.describe(`ui3 odds card ${vp.name}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+    test('odds card: full sentence, both sides HP/FP, modifiers (walls, hills, fortified, veteran)', async ({ page }) => {
+      await tiny(page);
+      const d = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const app = w.__epochApp;
+        const p = g.config.playerCivId;
+        const foe = g.cities.find((c: any) => c.civId !== p);
+        foe.buildings.push('walls');
+        g.map.tiles[foe.y][foe.x].terrain = 'hills';
+        g.units = g.units.filter((u: any) => !(u.x === foe.x && u.y === foe.y));
+        const def = g.spawnUnit(foe.civId, 'archer', foe.x, foe.y);
+        def.veteran = 1;
+        def.fortified = true;
+        const ax = foe.x - 1;
+        const ay = foe.y;
+        g.units = g.units.filter((u: any) => !(u.x === ax && u.y === ay));
+        g.map.tiles[ay][ax].terrain = 'grassland';
+        const a = g.spawnUnit(p, 'cannon', ax, ay);
+        a.movesLeft = 1;
+        g.map.tiles[foe.y][foe.x].explored[p] = true;
+        g.map.tiles[foe.y][foe.x].visible[p] = true;
+        g.selectedUnitId = a.id;
+        g.cameraX = foe.x - 0.5;
+        g.cameraY = foe.y;
+        app.updateHUD();
+        app.renderer.render(g);
+        return { fx: foe.x, fy: foe.y };
+      });
+      const pt = await tileClient(page, d.fx, d.fy);
+      await page.touchscreen.tap(pt.x, pt.y + 4);
+      const card = page.getByTestId('odds-card');
+      await expect(card).toBeVisible();
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId('attack-odds')).toHaveText(/^\d+%$/);
+      await expect(card).toContainText(/to win vs .*Archer/);
+      await expect(card).toContainText('Walls ×3');
+      await expect(card).toContainText('Hills ×1.5');
+      await expect(card).toContainText(/Fortified ×1.5/);
+      await expect(card).toContainText(/Veteran ×1.5/);
+      await expect(card.locator('.odds-hp')).toHaveCount(2);
+      await expect(card.locator('.odds-fp')).toHaveCount(2);
+      await expect(page.getByTestId('odds-hint')).toContainText(/Walls/);
+      // Nothing is clipped: no ellipsis-truncated text anywhere in the card.
+      const clipped = await page.evaluate(() => {
+        const c = document.querySelector('[data-testid="odds-card"]') as HTMLElement;
+        return [c, ...c.querySelectorAll('*')].some((el) => (el as HTMLElement).scrollWidth > (el as HTMLElement).clientWidth + 1 && getComputedStyle(el).overflow !== 'visible');
+      });
+      expect(clipped).toBe(false);
+      // The Attack button is reachable and not covered by the card text.
+      await expect(page.getByTestId('btn-attack-confirm')).toBeInViewport({ ratio: 1 });
+      await noHorizontalOverflow(page, 'odds');
+    });
+  });
+}

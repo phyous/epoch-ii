@@ -115,6 +115,40 @@ const SCENES: Scene[] = [
       });
     },
   },
+  {
+    name: 'odds-card-walls',
+    run: async (page) => {
+      const pt = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const app = w.__epochApp;
+        const p = g.config.playerCivId;
+        const foe = g.cities.find((c: any) => c.civId !== p);
+        foe.buildings.push('walls');
+        g.map.tiles[foe.y][foe.x].terrain = 'hills';
+        g.units = g.units.filter((u: any) => !(u.x === foe.x && u.y === foe.y));
+        const d = g.spawnUnit(foe.civId, 'archer', foe.x, foe.y);
+        d.veteran = 1;
+        d.fortified = true;
+        const ax = foe.x - 1;
+        const ay = foe.y;
+        g.units = g.units.filter((u: any) => !(u.x === ax && u.y === ay));
+        g.map.tiles[ay][ax].terrain = 'grassland';
+        const a = g.spawnUnit(p, 'cannon', ax, ay);
+        a.movesLeft = 1;
+        g.map.tiles[foe.y][foe.x].explored[p] = true;
+        g.map.tiles[foe.y][foe.x].visible[p] = true;
+        g.selectedUnitId = a.id;
+        g.cameraX = foe.x - 0.5;
+        g.cameraY = foe.y;
+        app.updateHUD();
+        const pv = app.attackPreviewAt(foe.x, foe.y);
+        app.showAttackPreview(foe.x, foe.y, pv, true);
+        return true;
+      });
+      void pt;
+    },
+  },
 ];
 
 test.describe('ui3 screenshots', () => {

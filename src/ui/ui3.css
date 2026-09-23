@@ -256,3 +256,59 @@
   .tech-sheet-cta .tech-research-btn { width: 100%; }
   .overlay > .modal.tech-modal > .civ2-titlebar { min-height: 40px !important; }
 }
+
+/* ——— Odds card (attack preview): two lines + modifiers, never truncated ——— */
+.goto-hint.odds-mode {
+  align-items: stretch;
+  gap: 0.5rem;
+  width: min(560px, calc(100% - 1rem));
+  max-width: calc(100% - 1rem);
+  padding: 0.45rem 0.45rem 0.45rem 0.65rem;
+}
+.goto-hint.odds-mode .goto-hint-text.odds-card {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+.odds-top { display: flex; align-items: baseline; gap: 0.35rem; flex-wrap: wrap; }
+.odds-pct { font-size: 1.3rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.odds-pct.good { color: #8fe08a !important; }
+.odds-pct.even { color: #ffe08a !important; }
+.odds-pct.bad { color: #ff9a88 !important; }
+.odds-label { font-weight: 700; }
+.odds-sides { display: grid; gap: 0.15rem; }
+.odds-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.05rem 0.4rem; }
+.odds-side .odds-name { font-weight: 700; }
+.odds-side.atk .odds-num { color: #ffcf8a; font-weight: 700; }
+.odds-side.def .odds-num { color: #9fd4f0; font-weight: 700; }
+.odds-hp, .odds-fp { color: #cdbf9e; font-size: 0.74rem; font-variant-numeric: tabular-nums; }
+.odds-mods { display: inline-flex; flex-wrap: wrap; gap: 0.2rem; }
+.odds-chip {
+  font-size: 0.7rem;
+  padding: 0 0.3rem;
+  border: 1px solid rgba(180, 148, 64, 0.5);
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.odds-chip b { color: #ffe08a; }
+.odds-hint { font-size: 0.72rem; color: #f0c080; font-style: italic; }
+.odds-war { color: #ff9c8a; font-weight: 700; font-size: 0.78rem; }
+.odds-btns { display: flex; flex-direction: column; justify-content: center; gap: 0.3rem; flex: 0 0 auto; }
+.odds-btns .goto-cancel { align-self: stretch; width: auto !important; }
+@media (max-height: 500px) {
+  .goto-hint.odds-mode {
+    top: 0.4rem;
+    bottom: auto;
+    left: calc(0.4rem + var(--safe-left));
+    transform: none;
+    width: min(500px, calc(100% - 4.5rem));
+  }
+}

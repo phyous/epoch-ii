@@ -406,3 +406,98 @@ export function pickDefender(
 export function buildingName(id: string): string {
   return BUILDINGS.find((b) => b.id === id)?.name ?? id;
 }
+
+// ——— UI helper (additive): labelled modifiers for the odds card ———
+
+export interface CombatModifier {
+  /** Short label, e.g. "Walls", "Hills", "Veteran". */
+  label: string;
+  /** Multiplier (×) or flat bonus (+) applied to the strength. */
+  value: string;
+}
+
+export interface CombatModifiersResult {
+  attack: number;
+  defense: number;
+  baseAttack: number;
+  baseDefense: number;
+  attackerFirepower: number;
+  defenderFirepower: number;
+  attackerHp: number;
+  attackerMaxHp: number;
+  defenderHp: number;
+  defenderMaxHp: number;
+  attackerMods: CombatModifier[];
+  defenderMods: CombatModifier[];
+  /** Tactical advice when one modifier dominates (e.g. walls). */
+  hint: string;
+}
+
+/**
+ * Why an attack has the odds it has: the same strengths `combatStrengths` uses,
+ * split into labelled attacker/defender modifiers (walls ×3, hills ×1.5, fortified,
+ * veteran, vs mounted…) plus HP and firepower for both sides.
+ */
+export function combatModifiers(
+  attacker: Unit,
+  defender: Unit,
+  tile: Tile,
+  city?: City,
+  atkBonus = 0,
+  defBonus = 0
+): CombatModifiersResult {
+  const at = typeOf(attacker.typeId);
+  const dt = typeOf(defender.typeId);
+  const s = combatStrengths(attacker, defender, tile, city, atkBonus, defBonus);
+  const vetNames = ['Recruit', 'Veteran', 'Hardened', 'Elite'];
+  const attackerMods: CombatModifier[] = [];
+  const defenderMods: CombatModifier[] = [];
+  if (atkBonus) attackerMods.push({ label: 'Advances', value: `${atkBonus > 0 ? '+' : ''}${atkBonus}` });
+  if (attacker.veteran > 0) attackerMods.push({ label: vetNames[attacker.veteran] ?? 'Veteran', value: `×${VET_BONUS[attacker.veteran]}` });
+  if (defBonus) defenderMods.push({ label: 'Advances', value: `${defBonus > 0 ? '+' : ''}${defBonus}` });
+  if (defender.veteran > 0) defenderMods.push({ label: vetNames[defender.veteran] ?? 'Veteran', value: `×${VET_BONUS[defender.veteran]}` });
+  const terrainName = tile.terrain.charAt(0).toUpperCase() + tile.terrain.slice(1);
+  for (const n of s.notes) {
+    const m = /^(.*?)\s*×\s*([\d.]+)$/.exec(n);
+    if (n.startsWith('terrain ×')) {
+      const base = TERRAIN_YIELD[tile.terrain]?.defense ?? 1;
+      if (base !== 1) defenderMods.push({ label: terrainName, value: `×${round1(base)}` });
+      if (tile.river && tile.terrain !== 'river') defenderMods.push({ label: 'River', value: `×${RIVER_BONUS}` });
+    } else if (n === 'ship in port') {
+      attackerMods.push({ label: 'Ship in port', value: 'FP ×2' });
+    } else if (n.startsWith('shore bombardment')) {
+      attackerMods.push({ label: 'Shore bombardment', value: 'FP 1' });
+    } else if (n === 'walls ignored') {
+      attackerMods.push({ label: 'Ignores walls', value: '' });
+    } else if (m) {
+      const label = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1);
+      defenderMods.push({ label, value: `×${m[2]}` });
+    } else {
+      defenderMods.push({ label: n.charAt(0).toUpperCase() + n.slice(1), value: '' });
+    }
+  }
+  let hint = '';
+  if (s.notes.some((n) => n.startsWith('walls ×'))) {
+    const breakers = UNIT_TYPES.filter((u) => u.ignoreWalls).map((u) => u.name);
+    hint = `Walls triple the defense${breakers.length ? ` — ${breakers.join(' / ')} ignore${breakers.length === 1 ? 's' : ''} them` : ''}; high-attack siege units help.`;
+  } else if (s.notes.some((n) => n.startsWith('vs mounted'))) {
+    hint = `${dt.name} doubles its defense against mounted units — attack with foot or siege units.`;
+  } else if (s.notes.some((n) => n.startsWith('fortress'))) {
+    hint = 'A fortress doubles the defense; bombard it or starve it of support.';
+  }
+  return {
+    attack: round1(s.attack),
+    defense: round1(s.defense),
+    baseAttack: at.attack,
+    baseDefense: dt.defense,
+    attackerFirepower: s.attackerFirepower,
+    defenderFirepower: s.defenderFirepower,
+    attackerHp: attacker.hp,
+    attackerMaxHp: attacker.maxHp ?? unitTypeHp(attacker.typeId),
+    defenderHp: defender.hp,
+    defenderMaxHp: defender.maxHp ?? unitTypeHp(defender.typeId),
+    attackerMods,
+    defenderMods,
+    hint,
+  };
+}
