@@ -1,6 +1,16 @@
-import type { Unit, City, Tile } from './types';
+import type { Unit, City, Tile, UnitType } from './types';
 import { UNIT_TYPES, TERRAIN_YIELD, BUILDINGS } from './types';
 import type { RNG } from './rng';
+
+/**
+ * Civ II-style combat.
+ *
+ * Strength: attack/defense factors are multiplied by veteran, terrain, fortification
+ * and building modifiers (see `combatStrengths`). The fight is then a series of rounds:
+ * each round the attacker wins with p = A / (A + D); the loser of the round loses
+ * `firepower × 10` HP. The first unit to reach 0 HP dies, so every fight is to the death
+ * and damaged winners keep their wounds.
+ */
 
 /** Structured ATK→DEF readout for the brief combat panel (UI). */
 export interface CombatFeedbackData {
@@ -23,10 +33,191 @@ export interface CombatResult {
   feedback: CombatFeedbackData;
 }
 
-const VET_BONUS = [1, 1.25, 1.5, 1.75];
+/** HP lost by the loser of one combat round, per point of firepower. */
+export const ROUND_DAMAGE = 10;
+
+/** Veteran ladder: Recruit / Veteran (+50%) / Hardened / Elite. */
+export const VET_BONUS = [1, 1.5, 1.75, 2];
+
+/** Terrain / structure multipliers (Civ II values). */
+export const FORTIFY_BONUS = 1.5;
+export const FORTRESS_BONUS = 2;
+export const RIVER_BONUS = 1.25;
+export const WALLS_BONUS = 3;
+export const COASTAL_BONUS = 2;
+export const SAM_BONUS = 2;
+export const ANTI_MOUNTED_BONUS = 2;
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+function typeOf(id: string): UnitType {
+  return UNIT_TYPES.find((u) => u.id === id) ?? UNIT_TYPES[0]!;
+}
+
+/** Full-health HP for a unit type (defaults to 10). */
+export function unitTypeHp(typeId: string): number {
+  return typeOf(typeId).hp ?? 10;
+}
+
+export function unitFirepower(typeId: string): number {
+  return typeOf(typeId).firepower ?? 1;
+}
+
+/** Terrain defense multiplier for a land defender on this tile (incl. river overlay). */
+export function terrainDefense(tile: Tile): number {
+  let m = TERRAIN_YIELD[tile.terrain]?.defense ?? 1;
+  if (tile.river && tile.terrain !== 'river') m *= RIVER_BONUS;
+  return m;
+}
+
+export interface CombatStrengths {
+  attack: number;
+  defense: number;
+  attackerFirepower: number;
+  defenderFirepower: number;
+  /** Human-readable modifiers applied to the defense (for tooltips/odds tables). */
+  notes: string[];
+}
+
+/**
+ * Effective attack/defense strengths and firepower for one engagement.
+ * `city` must be the defender's own city on `tile` (if any).
+ */
+export function combatStrengths(
+  attacker: Unit,
+  defender: Unit,
+  tile: Tile,
+  city: City | undefined,
+  atkBonus = 0,
+  defBonus = 0
+): CombatStrengths {
+  const at = typeOf(attacker.typeId);
+  const dt = typeOf(defender.typeId);
+  const notes: string[] = [];
+
+  const attack = Math.max(0, at.attack + atkBonus) * (VET_BONUS[attacker.veteran] ?? 1);
+  let defense = Math.max(0, dt.defense + defBonus) * (VET_BONUS[defender.veteran] ?? 1);
+  let atkFp = at.firepower ?? 1;
+  let defFp = dt.firepower ?? 1;
+
+  if (dt.domain === 'land') {
+    const terr = terrainDefense(tile);
+    if (terr !== 1) {
+      defense *= terr;
+      notes.push(`terrain ×${round1(terr)}`);
+    }
+    const inFortress = tile.improvement === 'fortress' && !city;
+    if (inFortress && at.domain !== 'air') {
+      defense *= FORTRESS_BONUS;
+      notes.push(`fortress ×${FORTRESS_BONUS}`);
+    } else if (city || defender.fortified) {
+      defense *= FORTIFY_BONUS;
+      notes.push(`fortified ×${FORTIFY_BONUS}`);
+    }
+    if (dt.antiMounted && at.mounted) {
+      defense *= ANTI_MOUNTED_BONUS;
+      notes.push(`vs mounted ×${ANTI_MOUNTED_BONUS}`);
+    }
+  }
+
+  if (city) {
+    const b = city.buildings;
+    if (at.domain === 'land' && b.includes('walls')) {
+      defense *= WALLS_BONUS;
+      notes.push(`walls ×${WALLS_BONUS}`);
+    }
+    if (at.domain === 'sea' && b.includes('coastal_defense')) {
+      defense *= COASTAL_BONUS;
+      notes.push(`coastal battery ×${COASTAL_BONUS}`);
+    }
+    if (at.domain === 'air' && b.includes('sam_battery')) {
+      defense *= SAM_BONUS;
+      notes.push(`flak ×${SAM_BONUS}`);
+    }
+  }
+
+  // Shore bombardment: ships firing on land targets fight at firepower 1 on both sides.
+  if (at.domain === 'sea' && dt.domain === 'land') {
+    atkFp = 1;
+    defFp = 1;
+    notes.push('shore bombardment (FP 1)');
+  }
+  // Ships caught in port by land/air attack: defender firepower 1, attacker doubled.
+  if (dt.domain === 'sea' && city && at.domain !== 'sea') {
+    atkFp *= 2;
+    defFp = 1;
+    notes.push('ship in port');
+  }
+
+  return {
+    attack: Math.max(0.1, attack),
+    defense: Math.max(0.1, defense),
+    attackerFirepower: Math.max(1, atkFp),
+    defenderFirepower: Math.max(1, defFp),
+    notes,
+  };
+}
+
+/**
+ * Exact probability that the attacker wins given round odds and HP pools:
+ * P(attacker lands `need` hits before taking `can` hits).
+ */
+export function roundsWinChance(
+  attack: number,
+  defense: number,
+  attackerHp: number,
+  defenderHp: number,
+  atkFp: number,
+  defFp: number
+): number {
+  const p = attack / (attack + defense);
+  const q = 1 - p;
+  const need = Math.max(1, Math.ceil(defenderHp / (atkFp * ROUND_DAMAGE)));
+  const can = Math.max(1, Math.ceil(attackerHp / (defFp * ROUND_DAMAGE)));
+  // Sum over k = rounds lost (0..can-1) before the final winning hit.
+  let total = 0;
+  let binom = 1; // C(need-1+k, k)
+  const pn = Math.pow(p, need);
+  for (let k = 0; k < can; k++) {
+    if (k > 0) binom = (binom * (need - 1 + k)) / k;
+    total += binom * pn * Math.pow(q, k);
+  }
+  return Math.min(1, Math.max(0, total));
+}
+
+/** Win chance for a concrete attacker/defender pairing (odds tools, AI, tooltips). */
+export function attackWinChance(
+  attacker: Unit,
+  defender: Unit,
+  tile: Tile,
+  city: City | undefined,
+  atkBonus = 0,
+  defBonus = 0
+): number {
+  const s = combatStrengths(attacker, defender, tile, city, atkBonus, defBonus);
+  return roundsWinChance(
+    s.attack,
+    s.defense,
+    attacker.hp,
+    defender.hp,
+    s.attackerFirepower,
+    s.defenderFirepower
+  );
+}
+
+/** Promotion chance for the winner of a fight by current level (Civ II: 50% to veteran). */
+const PROMOTE_CHANCE = [0.5, 0.33, 0.2];
+
+function maybePromote(u: Unit, rng: RNG): boolean {
+  if (u.veteran >= 3) return false;
+  const ch = PROMOTE_CHANCE[u.veteran] ?? 0;
+  if (rng.chance(ch)) {
+    u.veteran = (u.veteran + 1) as 0 | 1 | 2 | 3;
+    return true;
+  }
+  return false;
 }
 
 export function resolveCombat(
@@ -38,119 +229,68 @@ export function resolveCombat(
   atkBonus = 0,
   defBonus = 0
 ): CombatResult {
-  const at = UNIT_TYPES.find((u) => u.id === attacker.typeId)!;
-  const dt = UNIT_TYPES.find((u) => u.id === defender.typeId)!;
+  const at = typeOf(attacker.typeId);
+  const dt = typeOf(defender.typeId);
+  const s = combatStrengths(attacker, defender, tile, city, atkBonus, defBonus);
+  const p = s.attack / (s.attack + s.defense);
+  const atkHp0 = attacker.hp;
+  const defHp0 = defender.hp;
+  const hitDef = s.attackerFirepower * ROUND_DAMAGE;
+  const hitAtk = s.defenderFirepower * ROUND_DAMAGE;
 
-  let attack =
-    (at.attack + atkBonus) *
-    (attacker.hp / attacker.maxHp) *
-    (VET_BONUS[attacker.veteran] ?? 1);
-  let defense =
-    (dt.defense + defBonus) *
-    (defender.hp / defender.maxHp) *
-    (VET_BONUS[defender.veteran] ?? 1);
-
-  // Domain modifiers
-  if (at.domain === 'air' && dt.domain !== 'air') {
-    attack *= 1.1;
+  // Safety cap on rounds (HP pools are ≤ 40, so this never binds in practice).
+  for (let i = 0; i < 200 && attacker.hp > 0 && defender.hp > 0; i++) {
+    if (rng.next() < p) defender.hp -= hitDef;
+    else attacker.hp -= hitAtk;
   }
-  if (at.domain === 'sea' && dt.domain === 'land' && !city) {
-    attack *= 0.75;
-  }
-
-  defense *= TERRAIN_YIELD[tile.terrain].defense;
-
-  if (defender.fortified) {
-    defense *= 1 + 0.25 * Math.min(defender.fortifyTurns, 2);
-  }
-
-  if (city) {
-    defense *= 1.5;
-    if (city.buildings.includes('walls')) defense *= 2;
-  }
-
-  if (tile.improvement === 'fortress') defense *= 1.5;
-
-  attack = Math.max(0.1, attack);
-  defense = Math.max(0.1, defense);
-
-  const total = attack + defense;
-  const chance = attack / total;
-  const attackerWins = rng.next() < chance;
+  attacker.hp = Math.max(0, attacker.hp);
+  defender.hp = Math.max(0, defender.hp);
 
   const atName = `${at.name}${attacker.veteran ? '*' : ''}`;
   const defName = `${dt.name}${defender.veteran ? '*' : ''}`;
-  const baseFb = {
+  const feedback: CombatFeedbackData = {
     attackerName: atName,
     defenderName: defName,
-    attack: round1(attack),
-    defense: round1(defense),
+    attack: round1(s.attack),
+    defense: round1(s.defense),
+    damageToDefender: defHp0 - defender.hp,
+    damageToAttacker: atkHp0 - attacker.hp,
   };
 
-  if (attackerWins) {
-    const dmgDef = Math.max(1, Math.ceil(defender.maxHp * 0.5));
-    const dmgAtk = Math.max(0, Math.floor(attacker.maxHp * 0.15));
-    defender.hp -= dmgDef;
-    attacker.hp -= dmgAtk;
-    let veteranGained = false;
-    if (defender.hp <= 0) {
-      if (attacker.veteran < 3 && rng.chance(0.55)) {
-        attacker.veteran = (attacker.veteran + 1) as 0 | 1 | 2 | 3;
-        veteranGained = true;
-      }
-      return {
-        attackerWins: true,
-        attackerDied: attacker.hp <= 0,
-        defenderDied: true,
-        log: `${atName} defeated ${defName}!${veteranGained ? ' (promoted)' : ''}`,
-        veteranGained,
-        feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
-      };
-    }
+  if (defender.hp <= 0) {
+    const veteranGained = maybePromote(attacker, rng);
     return {
       attackerWins: true,
-      attackerDied: attacker.hp <= 0,
-      defenderDied: false,
-      log: `${atName} wounded ${defName}.`,
-      feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
-    };
-  } else {
-    const dmgAtk = Math.max(1, Math.ceil(attacker.maxHp * 0.5));
-    const dmgDef = Math.max(0, Math.floor(defender.maxHp * 0.1));
-    attacker.hp -= dmgAtk;
-    defender.hp -= dmgDef;
-    if (attacker.hp <= 0) {
-      if (defender.veteran < 3 && rng.chance(0.4)) {
-        defender.veteran = (defender.veteran + 1) as 0 | 1 | 2 | 3;
-      }
-      return {
-        attackerWins: false,
-        attackerDied: true,
-        defenderDied: defender.hp <= 0,
-        log: `${defName} repelled ${atName}!`,
-        feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
-      };
-    }
-    return {
-      attackerWins: false,
       attackerDied: false,
-      defenderDied: false,
-      log: `${defName} held against ${atName}.`,
-      feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: dmgAtk },
+      defenderDied: true,
+      log: `${atName} defeated ${defName}!${veteranGained ? ' (promoted)' : ''}`,
+      veteranGained,
+      feedback,
     };
   }
+  const defPromoted = maybePromote(defender, rng);
+  return {
+    attackerWins: false,
+    attackerDied: true,
+    defenderDied: false,
+    log: `${defName} repelled ${atName}!${defPromoted ? ' (defender promoted)' : ''}`,
+    feedback,
+  };
 }
 
 /** Air bombardment vs tile — damages units without capturing. */
 export function resolveBombard(
   attacker: Unit,
   defender: Unit,
-  rng: RNG
+  rng: RNG,
+  city?: City
 ): CombatResult {
-  const at = UNIT_TYPES.find((u) => u.id === attacker.typeId)!;
-  const dt = UNIT_TYPES.find((u) => u.id === defender.typeId)!;
+  const at = typeOf(attacker.typeId);
+  const dt = typeOf(defender.typeId);
+  const flak = !!city?.buildings.includes('sam_battery');
   const power = at.attack * (VET_BONUS[attacker.veteran] ?? 1);
-  const resist = dt.defense * (VET_BONUS[defender.veteran] ?? 1);
+  let resist = dt.defense * (VET_BONUS[defender.veteran] ?? 1);
+  if (flak) resist *= SAM_BONUS;
   const hit = rng.next() < power / (power + resist);
   const baseFb = {
     attackerName: at.name,
@@ -178,8 +318,8 @@ export function resolveBombard(
       feedback: { ...baseFb, damageToDefender: dmgDef, damageToAttacker: 0 },
     };
   }
-  // AA chance vs fighters/bombers
-  if (rng.chance(0.15)) {
+  // Anti-air return fire (stronger with a Flak Battery)
+  if (rng.chance(flak ? 0.35 : 0.15)) {
     const dmgAtk = Math.max(1, Math.ceil(attacker.maxHp * 0.25));
     attacker.hp -= dmgAtk;
     return {
@@ -199,10 +339,35 @@ export function resolveBombard(
   };
 }
 
+/** Defense multiplier a city grants its land garrison vs land attack (fortified × walls). */
 export function cityDefenseBonus(city: City): number {
-  let b = 1.5;
-  if (city.buildings.includes('walls')) b *= 2;
+  let b = FORTIFY_BONUS;
+  if (city.buildings.includes('walls')) b *= WALLS_BONUS;
   return b;
+}
+
+/**
+ * Pick the defender Civ II would use: the unit with the best effective defense
+ * against this attacker, weighted by remaining HP and firepower.
+ */
+export function pickDefender(
+  attacker: Unit,
+  candidates: Unit[],
+  tile: Tile,
+  city: City | undefined,
+  defBonusOf: (u: Unit) => number = () => 0
+): Unit | undefined {
+  let best: Unit | undefined;
+  let bestScore = -Infinity;
+  for (const d of candidates) {
+    const s = combatStrengths(attacker, d, tile, city, 0, defBonusOf(d));
+    const score = s.defense * d.hp * s.defenderFirepower;
+    if (score > bestScore) {
+      bestScore = score;
+      best = d;
+    }
+  }
+  return best;
 }
 
 export function buildingName(id: string): string {

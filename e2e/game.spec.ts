@@ -1418,8 +1418,9 @@ test.describe('Epoch II', () => {
       civ.atWar = [];
       // Tiny scenario techs include Radio (+1 happy); strip so size-3 unrest is unhappy > happy
       civ.techs = (civ.techs ?? []).filter((t: string) => t !== 'radio' && t !== 'monotheism');
-      // Size 3 → 1 unhappy under autocracy (happy 0) → disorder; food stored so no starve
-      city.size = 3;
+      // Civ II baseline: Tiny Duel is Chieftain (6 content). Size 8 → 2 unhappy under
+      // autocracy (happy 0) → disorder; eight worked grassland tiles keep food positive.
+      city.size = 8;
       city.food = 20;
       city.shields = 0;
       city.production = 'warrior';
@@ -1430,6 +1431,11 @@ test.describe('Epoch II', () => {
         { dx: 1, dy: 0 },
         { dx: -1, dy: 0 },
         { dx: 0, dy: 1 },
+        { dx: 0, dy: -1 },
+        { dx: 1, dy: 1 },
+        { dx: -1, dy: -1 },
+        { dx: 1, dy: -1 },
+        { dx: -1, dy: 1 },
       ];
 
       const sizeBefore = city.size;
@@ -1545,7 +1551,7 @@ test.describe('Epoch II', () => {
       const city = g.cities.find((c) => c.civId === p)!;
       const civ = g.civs[p]!;
 
-      // Autocracy size 3, no happiness buildings → 0 happy / 1 content / 1 unhappy → disorder
+      // Autocracy size 8 (Chieftain: 6 content) → 0 happy / 6 content / 2 unhappy → disorder
       city.buildings = city.buildings.filter(
         (b) =>
           !['temple', 'colosseum', 'cathedral', 'oracle', 'hanging_gardens', 'clinic', 'police'].includes(
@@ -1558,7 +1564,7 @@ test.describe('Epoch II', () => {
       civ.atWar = [];
       // Strip Radio/Monotheism so size-3 starts with unhappy > happy (early-game QA)
       civ.techs = (civ.techs ?? []).filter((t: string) => t !== 'radio' && t !== 'monotheism');
-      city.size = 3;
+      city.size = 8;
       city.food = 10;
       city.shields = 0;
       city.production = 'settler';
@@ -1569,6 +1575,11 @@ test.describe('Epoch II', () => {
         { dx: 1, dy: 0 },
         { dx: -1, dy: 0 },
         { dx: 0, dy: 1 },
+        { dx: 0, dy: -1 },
+        { dx: 1, dy: 1 },
+        { dx: -1, dy: -1 },
+        { dx: 1, dy: -1 },
+        { dx: -1, dy: 1 },
       ];
 
       g.processCity(city);
@@ -1580,10 +1591,15 @@ test.describe('Epoch II', () => {
         shields: city.shields,
       };
 
-      // Balance mood: free one citizen as entertainer → happy ≥ unhappy (1/1/1)
+      // Balance mood: free one citizen as entertainer (2 luxuries) → happy ≥ unhappy (1/5/1)
       city.worked = [
         { dx: 1, dy: 0 },
         { dx: -1, dy: 0 },
+        { dx: 0, dy: 1 },
+        { dx: 0, dy: -1 },
+        { dx: 1, dy: 1 },
+        { dx: -1, dy: -1 },
+        { dx: 1, dy: -1 },
       ];
       city.specialists = { entertainer: 1, taxman: 0, scientist: 0 };
       const shieldsBeforeRecover = city.shields;
@@ -1993,8 +2009,8 @@ test.describe('Epoch II', () => {
     expect(reopened).toBeTruthy();
     await expect(page.getByTestId('production-picker')).toBeVisible();
 
-    await page.getByTestId('prod-pick-warrior').click();
-    await expect(page.getByTestId('prod-pick-warrior')).toHaveClass(/selected/);
+    await page.getByTestId('prod-pick-settler').click();
+    await expect(page.getByTestId('prod-pick-settler')).toHaveClass(/selected/);
     await expect(page.getByTestId('production-begin')).toBeEnabled();
     await page.getByTestId('production-begin').click();
     await expect(page.getByTestId('production-picker')).toHaveCount(0);
@@ -2018,14 +2034,14 @@ test.describe('Epoch II', () => {
         cityName: city.name,
       };
     });
-    expect(after.production).toBe('warrior');
+    expect(after.production).toBe('settler');
     expect(after.queueLen).toBe(0);
     // PROD-IDLE-STATUS-STALE (play42): confirming picker must clear sticky idle status
     expect(after.statusMessage).not.toMatch(/Production idle/i);
     expect(after.ticker).not.toMatch(/Production idle/i);
-    expect(after.statusMessage).toMatch(new RegExp(`${after.cityName} producing Warrior`, 'i'));
+    expect(after.statusMessage).toMatch(new RegExp(`${after.cityName} producing Settler`, 'i'));
     await expect(page.getByTestId('log-panel')).not.toContainText(/Production idle/i);
-    await expect(page.getByTestId('log-panel')).toContainText(/producing Warrior/i);
+    await expect(page.getByTestId('log-panel')).toContainText(/producing Settler/i);
 
     // Soft surface: End Turn with Idle city opens picker again
     await page.evaluate(() => {
@@ -6440,7 +6456,7 @@ test.describe('Epoch II', () => {
       await page.getByTestId('btn-endturn').click();
     }
     await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('prod-pick-warrior').click();
+    await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();
     await page.getByTestId('production-begin').click();
     await expect(page.getByTestId('production-picker')).toHaveCount(0);
@@ -7129,7 +7145,7 @@ test.describe('Epoch II', () => {
       (rome as { buildings: unknown }).buildings = undefined;
     }, setup);
 
-    await page.getByTestId('prod-pick-warrior').click();
+    await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();
 
     // Listen across the Begin Production → updateHUD → maybeShow chain
@@ -7162,7 +7178,7 @@ test.describe('Epoch II', () => {
         };
       });
     }).toMatchObject({
-      caesareaProd: 'warrior',
+      caesareaProd: 'settler',
       romeProd: null,
       romeTradeArr: true,
       romeWorkedArr: true,
@@ -7178,7 +7194,7 @@ test.describe('Epoch II', () => {
         document.querySelector('[data-testid="production-picker-lead"]')?.textContent ?? '';
       return { status: g.statusMessage, lead };
     });
-    expect(after.status).toMatch(/Caesarea producing Warrior/i);
+    expect(after.status).toMatch(/Caesarea producing Settler/i);
     expect(after.lead).toMatch(/Rome/i);
 
     expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
@@ -7273,7 +7289,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('prod-pick-barracks')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('prod-pick-barracks').click();
     await page.locator('[data-prod-pick-tab="units"]').click();
-    await page.getByTestId('prod-pick-warrior').click();
+    await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();
     await page.getByTestId('production-begin').click();
 
@@ -7295,7 +7311,7 @@ test.describe('Epoch II', () => {
         };
       });
     }).toMatchObject({
-      prod: 'warrior',
+      prod: 'settler',
       picker: false,
     });
 
@@ -7303,7 +7319,7 @@ test.describe('Epoch II', () => {
       const g = (window as unknown as { __epochGame: { statusMessage: string } }).__epochGame;
       return g.statusMessage;
     });
-    expect(after).toMatch(/Rome producing Warrior/i);
+    expect(after).toMatch(/Rome producing Settler/i);
     expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
     expect(
       lengthTypeErrors,
@@ -7391,7 +7407,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('prod-row-barracks')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('prod-row-barracks').click();
     await page.locator('[data-prod-tab="units"]').click();
-    await page.getByTestId('prod-row-warrior').click();
+    await page.getByTestId('prod-row-settler').click();
 
     await expect.poll(async () => {
       return page.evaluate(() => {
@@ -7411,7 +7427,7 @@ test.describe('Epoch II', () => {
         };
       });
     }).toMatchObject({
-      prod: 'warrior',
+      prod: 'settler',
       tradeArr: true,
     });
 
@@ -7554,7 +7570,7 @@ test.describe('Epoch II', () => {
     await page.locator('[data-prod-pick-tab="buildings"]').click();
     await page.getByTestId('prod-pick-barracks').click();
     await page.locator('[data-prod-pick-tab="units"]').click();
-    await page.getByTestId('prod-pick-warrior').click();
+    await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();
 
     pageErrors.length = 0;
@@ -7589,7 +7605,7 @@ test.describe('Epoch II', () => {
       }
       g.civs[g.config.playerCivId]!.techs = undefined;
       g.playerProductionIdleQueue = undefined;
-      app.beginProductionFromPicker(app.productionPickerSelected || 'warrior');
+      app.beginProductionFromPicker(app.productionPickerSelected || 'settler');
     });
 
     await expect.poll(async () => {
@@ -7611,7 +7627,7 @@ test.describe('Epoch II', () => {
         };
       });
     }).toMatchObject({
-      prod: 'warrior',
+      prod: 'settler',
       buildingsIsArray: true,
       picker: false,
     });
@@ -7726,7 +7742,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('prod-pick-barracks')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('prod-pick-barracks').click();
     await page.locator('[data-prod-pick-tab="units"]').click();
-    await page.getByTestId('prod-pick-warrior').click();
+    await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();
     await page.getByTestId('production-begin').click();
 
@@ -7750,7 +7766,7 @@ test.describe('Epoch II', () => {
         });
       })
       .toMatchObject({
-        prod: 'warrior',
+        prod: 'settler',
         picker: false,
       });
 
@@ -7875,7 +7891,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('prod-pick-barracks')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('prod-pick-barracks').click();
     await page.locator('[data-prod-pick-tab="units"]').click();
-    await page.getByTestId('prod-pick-warrior').click();
+    await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();
     await page.getByTestId('production-begin').click();
 
@@ -7899,7 +7915,7 @@ test.describe('Epoch II', () => {
         });
       })
       .toMatchObject({
-        prod: 'warrior',
+        prod: 'settler',
         picker: false,
       });
 
@@ -7907,7 +7923,7 @@ test.describe('Epoch II', () => {
       return (window as unknown as { __epochGame: { statusMessage: string } }).__epochGame
         .statusMessage;
     });
-    expect(status).toMatch(/Rome producing Warrior/i);
+    expect(status).toMatch(/Rome producing Settler/i);
     expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
     expect(
       lengthTypeErrors,
@@ -8004,7 +8020,7 @@ test.describe('Epoch II', () => {
     await page.getByTestId('prod-row-barracks').click();
     // Units → Warrior
     await page.locator('[data-prod-tab="units"]').click();
-    await page.getByTestId('prod-row-warrior').click();
+    await page.getByTestId('prod-row-settler').click();
 
     await expect
       .poll(async () => {
@@ -8021,7 +8037,7 @@ test.describe('Epoch II', () => {
           return { prod: rome?.production ?? null, status: g.statusMessage };
         });
       })
-      .toMatchObject({ prod: 'warrior' });
+      .toMatchObject({ prod: 'settler' });
 
     expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
     expect(
@@ -8145,7 +8161,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('prod-pick-barracks')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('prod-pick-barracks').click();
     await page.locator('[data-prod-pick-tab="units"]').click();
-    await page.getByTestId('prod-pick-warrior').click();
+    await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();
     await page.getByTestId('production-begin').click();
 
@@ -8169,7 +8185,7 @@ test.describe('Epoch II', () => {
         });
       })
       .toMatchObject({
-        prod: 'warrior',
+        prod: 'settler',
         picker: false,
       });
 
@@ -8177,7 +8193,7 @@ test.describe('Epoch II', () => {
       return (window as unknown as { __epochGame: { statusMessage: string } }).__epochGame
         .statusMessage;
     });
-    expect(status).toMatch(/Rome producing Warrior/i);
+    expect(status).toMatch(/Rome producing Settler/i);
     // Entire flow — Found through Begin — zero pageerror / TypeError length
     expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
     expect(
@@ -8593,8 +8609,8 @@ test.describe('Epoch II', () => {
           u.y = Math.max(0, rivalCity.y - 2);
         }
       }
-      // Size 4 → unhappy > happy so disorder persists and non-last city can barb-flip
-      rivalCity.size = 4;
+      // Size 6 → 2 unhappy over the 4-content baseline so disorder persists and non-last city can barb-flip
+      rivalCity.size = 6;
       rivalCity.disorderTurns = 6;
       rival.atWar = rival.atWar.filter((id: number) => id === BARBARIAN_CIV_ID);
       g.victory = null;
@@ -9223,6 +9239,8 @@ test.describe('Epoch II', () => {
       const p = g.config.playerCivId;
       const player = g.civs[p];
       if (!player.techs.includes('map_making')) player.techs.push('map_making');
+      // Navigation makes the Trireme obsolete (hidden from production lists)
+      player.techs = player.techs.filter((t: string) => t !== 'navigation');
 
       const city = g.cities.find((c: any) => c.civId === p);
       if (!city) return { ok: false as const, reason: 'no city' };
@@ -9321,7 +9339,7 @@ test.describe('Epoch II', () => {
       g.selectedCityId = city.id;
       app.showCity();
       const inlandTriremeRow = document.querySelector('[data-testid="prod-row-trireme"]');
-      const inlandWarriorRow = document.querySelector('[data-testid="prod-row-warrior"]');
+      const inlandWarriorRow = document.querySelector('[data-testid="prod-row-settler"]');
       const inlandLabel = labelText();
 
       // --- Near water (ocean at dist 2 only): still inland / no Trireme ---
@@ -9493,7 +9511,7 @@ test.describe('Epoch II', () => {
       const inlandPortRow = document.querySelector('[data-testid="prod-row-port"]');
       app.cityProdTab = 'units';
       app.showCity();
-      const inlandWarriorRow = document.querySelector('[data-testid="prod-row-warrior"]');
+      const inlandWarriorRow = document.querySelector('[data-testid="prod-row-settler"]');
 
       // --- Coastal: allow Port Facility ---
       clearWorkRadiusOcean(city);
