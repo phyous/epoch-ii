@@ -933,11 +933,17 @@ export class Game {
     const adjacent = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) <= 1;
 
     // Spy actions on foreign city: step in, then the spy panel acts.
+    // Stepping in costs a move like any other step (no free hops in and out).
     if (ut.spy && enemyCity && enemyCity.civId !== unit.civId && adjacent) {
+      if (unit.movesLeft <= 0) return false;
       this.clearGoto(unit);
       this.log('Use spy panel: investigate / steal / sabotage / incite / embassy.', 'spy', enemyCity);
       unit.x = x;
       unit.y = y;
+      unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
+      unit.fortified = false;
+      this.refreshVision();
+      this.checkContacts(unit);
       this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy' };
       return true;
     }
