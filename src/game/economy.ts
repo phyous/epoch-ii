@@ -875,8 +875,19 @@ export function hooverPowers(city: City, civ: CivState, map: GameMap, cities: Ci
 }
 
 /** Food box: grows with city size (Civ II: (size + 1) rows of 10; here size×10 + 20). */
+/**
+ * Civ II food box: (size + 1) × row, where the row grows with difficulty
+ * (Chieftain 10 … King 13). Set per game by Game.installRules.
+ */
+let foodRow = 12;
+export const FOOD_ROW: Record<string, number> = { chieftain: 10, warlord: 11, prince: 12, king: 13 };
+
+export function setFoodRow(row: number): void {
+  if (Number.isFinite(row) && row > 0) foodRow = row;
+}
+
 export function foodNeeded(city: City): number {
-  return city.size * 10 + 20;
+  return (city.size + 1) * foodRow;
 }
 
 /** Food kept in the box after growing (Granary keeps half the box). */

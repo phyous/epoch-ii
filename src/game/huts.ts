@@ -38,9 +38,27 @@ export function placeHuts(game: Game, starts: { x: number; y: number }[]): numbe
     candidates[i] = candidates[j]!;
     candidates[j] = tmp;
   }
+  // Every seat gets 1–2 villages within about 6 tiles of its start, so the human
+  // has something to find before the AI explorers sweep the map.
+  const cheb = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+    Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  for (const s of starts) {
+    const near = candidates.filter((t) => {
+      const d = cheb(s, t);
+      return d >= 4 && d <= 6 && starts.every((o) => o === s || cheb(o, t) > 6);
+    });
+    let got = 0;
+    for (const t of near) {
+      if (got >= 2) break;
+      if (placed.some((p) => cheb(p, t) < 3)) continue;
+      t.hut = true;
+      placed.push({ x: t.x, y: t.y });
+      got++;
+    }
+  }
   for (const t of candidates) {
     if (placed.length >= target) break;
-    if (placed.some((p) => Math.max(Math.abs(p.x - t.x), Math.abs(p.y - t.y)) < 3)) continue;
+    if (placed.some((p) => cheb(p, t) < 3)) continue;
     t.hut = true;
     placed.push({ x: t.x, y: t.y });
   }

@@ -256,6 +256,8 @@ export interface Unit {
   knownFoes?: number[];
   /** Caravan: what to do on reaching its Goto city (chosen before it set out). */
   arrivalAction?: 'trade' | 'wonder' | null;
+  /** Barbarian leader (Civ II): captured alone for a ransom. Uses the Explorer sprite. */
+  barbLeader?: boolean;
 }
 
 /** Settler/Engineer terrain jobs. */
@@ -491,7 +493,7 @@ export function cityRoofColumn(civId: number, roofColumns = 4): number {
  * (10 = one "hit", 20 = two, …). A/D/Mv mirror the classic ladder with original names.
  */
 export const UNIT_TYPES: UnitType[] = [
-  { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 40, settler: true, role: 'civilian', popCost: 1 },
+  { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 30, settler: true, role: 'civilian', popCost: 1 },
   { id: 'engineers', name: 'Engineers', domain: 'land', attack: 0, defense: 2, moves: 2, hp: 20, firepower: 1, cost: 40, requires: 'explosives', settler: true, engineer: true, role: 'civilian', popCost: 1 },
   { id: 'explorer', name: 'Explorer', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 30, requires: 'seafaring', role: 'civilian', ignoreZoc: true, allTerrainAsRoad: true, obsoleteBy: 'partisan' },
   { id: 'warrior', name: 'Warrior', domain: 'land', attack: 1, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 10, role: 'military', obsoleteBy: 'spearman' },

@@ -92,6 +92,8 @@ import {
   asArray,
   normalizedRates,
   clampRatesToGovernment,
+  setFoodRow,
+  FOOD_ROW,
   cityBuildingMaintenance,
   civBuildingMaintenance,
   canSellBuilding,
@@ -288,6 +290,7 @@ export class Game {
    */
   installRules(): void {
     if (!this.map) return;
+    setFoodRow(FOOD_ROW[this.config.difficulty ?? 'prince'] ?? 12);
     registerCityRules(this.map, {
       support: (c) => this.citySupportCost(c),
       mood: (c) => this.cityMoodContext(c),
@@ -1506,6 +1509,11 @@ export class Game {
     if (!defenders.length) return false;
     // Ships fight at sea or bombard the shore; land units cannot attack ships at sea.
     if (ut.domain === 'land' && isOcean(tile) && !city) return false;
+    // Civ II: a barbarian leader caught alone is captured for a ransom.
+    if (ut.domain === 'land' && !city && defenders.every((d) => d.barbLeader)) {
+      this.captureBarbarianLeader(unit, defenders, x, y);
+      return true;
+    }
 
     const defCiv = this.civs[defenders[0]!.civId]!;
     if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
@@ -1723,6 +1731,20 @@ export class Game {
     if (r.accepted && r.message) this.log(r.message, 'diplomacy');
     if (wasWar && !areAtWar(a, b)) this.notifyDiplomacyAudio('peace');
     return r;
+  }
+
+  /** Ransom for a lone barbarian leader (Civ II: 100 gold). */
+  static readonly BARBARIAN_RANSOM = 100;
+
+  captureBarbarianLeader(unit: Unit, leaders: Unit[], x: number, y: number): void {
+    const civ = this.civs[unit.civId]!;
+    for (const l of leaders) this.removeUnit(l);
+    const gold = Game.BARBARIAN_RANSOM * leaders.length;
+    civ.gold += gold;
+    unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
+    const msg = `Barbarian leader captured at (${x},${y})! Ransom paid: ${gold} gold.`;
+    if (unit.civId === this.config.playerCivId) this.log(msg, 'combat', { x, y });
+    else this.logQuiet(msg, 'combat', { x, y });
   }
 
   /** Civ II: units supported by a city that changes hands are disbanded. */

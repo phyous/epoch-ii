@@ -1017,6 +1017,7 @@ function runExplorer(ctx: Ctx, military: Unit[]): void {
   }
   const { width, height, tiles } = game.map;
   const dist = landDistanceField(game, civId, ex.x, ex.y, 40);
+  const hutReach = game.turn <= 10 ? 4 : game.turn <= 30 ? 8 : 14;
   let best = -1;
   let bs = Infinity;
   for (let y = 0; y < height; y++) {
@@ -1026,7 +1027,8 @@ function runExplorer(ctx: Ctx, military: Unit[]): void {
       if (d === Infinity || d === 0) continue;
       const t = tiles[y]![x]!;
       let s = Infinity;
-      if (t.hut && t.explored[civId]) s = d - 6;
+      // No cross-map hut beelines early: villages pull only from nearby at first.
+      if (t.hut && t.explored[civId] && d <= hutReach) s = d - 6;
       else if (!t.explored[civId]) s = d;
       if (s < bs) {
         bs = s;
