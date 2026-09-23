@@ -1549,7 +1549,7 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   const can = (id: string) =>
     (ctx.unlockedBuildings.has(id) || ctx.unlockedUnits.has(id)) &&
     !city.buildings.includes(id) &&
-    (!BUILDINGS.find((b) => b.id === id)?.requiresCoast || coastal);
+    game.cityCanProduce(city, id);
   const need = garrisonNeed(ctx, city);
   const have = ctx.garrisonPlan.get(city.id) ?? 0;
   const threat = ctx.threat.get(city.id) ?? 0;
@@ -1624,8 +1624,14 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   if (can('factory') && city.size >= 7) return 'factory';
   if (can('power_plant') && city.buildings.includes('factory')) return 'power_plant';
 
-  // 7. Wonders in productive cities.
+  // 7. Wonders (and, where the engine offers them, space parts) in productive cities.
   if (yld.shields >= 4 || hasPalace) {
+    const special = (
+      game as unknown as { aiSpecialProduction?: (c: City) => string | null }
+    ).aiSpecialProduction?.call(game, city);
+    if (special && !info.wonderInProgress.has(special) && game.cityCanProduce(city, special)) {
+      return special;
+    }
     for (const w of WONDER_ORDER) {
       if (!can(w)) continue;
       if (w === 'colossus' && !coastal) continue;
