@@ -1864,12 +1864,37 @@ export class App {
     const atk = m ?? { attack: ut.attack, attackerHp: u.hp, attackerMaxHp: u.maxHp, attackerFirepower: ut.firepower ?? 1, attackerMods: [] };
     const def = m ?? { defense: dt.defense, defenderHp: d.hp, defenderMaxHp: d.maxHp, defenderFirepower: dt.firepower ?? 1, defenderMods: [] };
     const pctCls = pv.pct >= 65 ? 'good' : pv.pct >= 40 ? 'even' : 'bad';
+    // Multi-round combat: expected HP left for the winner, and the whole stack's chance.
+    let outlook = '';
+    try {
+      const cm = combatMod as unknown as {
+        fightDistribution?: (p: number, ah: number, dh: number, af: number, df: number) => { win: number; atkLeft: Float64Array; defLeft: Float64Array };
+        stackKillChance?: (a: typeof u, b: typeof d, t: typeof tile, c: typeof city, n: number, ab?: number, db?: number) => number;
+      };
+      if (m && cm.fightDistribution) {
+        const f = cm.fightDistribution(m.attack / (m.attack + m.defense), u.hp, d.hp, m.attackerFirepower, m.defenderFirepower);
+        const exp = (arr: Float64Array, tot: number) => (tot > 1e-9 ? arr.reduce((a, v, h) => a + v * h, 0) / tot : 0);
+        const winHp = Math.round(exp(f.atkLeft, f.win));
+        const loseHp = Math.round(exp(f.defLeft, 1 - f.win));
+        outlook = `If you win: ~${winHp}/${u.maxHp} HP left · if you lose: ${defName} keeps ~${loseHp} HP`;
+      }
+      const mates = g.units.filter(
+        (o) => o.civId === u.civId && o.x === u.x && o.y === u.y && o.typeId === u.typeId && o.movesLeft > 0 && o.embarkedOn === null
+      ).length;
+      if (mates >= 2 && cm.stackKillChance) {
+        const k = cm.stackKillChance(u, d, tile, defCity, mates, techAttackBonus(g.civs[u.civId]!, u), techDefenseBonus(g.civs[d.civId]!, d, !!defCity));
+        outlook += `${outlook ? ' · ' : ''}all ${mates} ${ut.name}s: ${Math.round(k * 100)}% to kill it`;
+      }
+    } catch {
+      /* optional */
+    }
     return `
       <div class="odds-top"><strong class="odds-pct ${pctCls}" data-testid="attack-odds">${pv.pct}%</strong><span class="odds-label"> to win vs ${escAttr(owner)} ${escAttr(defName)}${d.veteran ? ' ★' : ''}</span></div>
       <div class="odds-sides" data-testid="odds-sides">
         ${side('atk', ut.name, `ATK ${atk.attack}`, atk.attackerHp, atk.attackerMaxHp, atk.attackerFirepower, atk.attackerMods)}
         ${side('def', defName, `DEF ${def.defense}`, def.defenderHp, def.defenderMaxHp, def.defenderFirepower, def.defenderMods)}
       </div>
+      ${outlook ? `<div class="odds-outlook" data-testid="odds-outlook">${escAttr(outlook)}</div>` : ''}
       ${m?.hint ? `<div class="odds-hint" data-testid="odds-hint">${escAttr(m.hint)}</div>` : ''}
       ${war}`;
   }

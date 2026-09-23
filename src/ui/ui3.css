@@ -312,3 +312,18 @@
     width: min(500px, calc(100% - 4.5rem));
   }
 }
+.odds-outlook { font-size: 0.72rem; color: #d8ccb0; }
+
+/* ——— Turn report: battle cards ——— */
+.turn-report-item.turn-report-battle {
+  border-left: 3px solid #d85a4a !important;
+  background: rgba(120, 30, 20, 0.28) !important;
+}
+.turn-report-battle .turn-report-text { font-weight: 700; }
+.turn-report-sub {
+  display: block;
+  margin-top: 0.1rem;
+  font-weight: 400;
+  font-size: 0.72rem;
+  color: #d8c8a8;
+}

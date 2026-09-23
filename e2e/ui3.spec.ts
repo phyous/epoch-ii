@@ -574,3 +574,76 @@ for (const vp of [PHONES[0]!, PHONES[2]!]) {
     });
   });
 }
+
+test.describe('ui3 turn report (phone 390x844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('turn report: AI attack on your stack, stack loss and pillage appear as battle cards with jump', async ({ page }) => {
+    await tiny(page);
+    const d = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId === p);
+      const foeCity = g.cities.find((c: any) => c.civId !== p);
+      const e = foeCity.civId;
+      if (!g.playerCiv.atWar.includes(e)) g.playerCiv.atWar.push(e);
+      if (!g.civs[e].atWar.includes(p)) g.civs[e].atWar.push(p);
+      // A 3-unit stack on open grassland two tiles from our city; an enemy Armor next to it.
+      const sx = city.x + 2;
+      const sy = city.y;
+      for (const [x, y] of [[sx, sy], [sx + 1, sy], [city.x + 1, city.y + 1]]) {
+        const t = g.map.tiles[y][x];
+        t.terrain = 'grassland';
+        t.river = false;
+        t.improvement = null;
+        g.units = g.units.filter((u: any) => !(u.x === x && u.y === y));
+      }
+      const stack = ['warrior', 'warrior', 'settler'].map((t) => g.spawnUnit(p, t, sx, sy).id);
+      const armor = g.spawnUnit(e, 'armor', sx + 1, sy);
+      // Our road next to the city, with a raider standing on it.
+      const rt = g.map.tiles[city.y + 1][city.x + 1];
+      rt.road = true;
+      rt.improvement = 'mine';
+      const raider = g.spawnUnit(e, 'warrior', city.x + 1, city.y + 1);
+      g.refreshVision();
+      const orig = g.endTurn.bind(g);
+      g.endTurn = () => {
+        const a = g.units.find((u: any) => u.id === armor.id);
+        if (a) {
+          a.movesLeft = 3;
+          g.tryMoveOrAttack(a, sx, sy);
+        }
+        const r = g.units.find((u: any) => u.id === raider.id);
+        if (r) {
+          r.movesLeft = 1;
+          g.pillage(r);
+        }
+        g.endTurn = orig;
+        return orig();
+      };
+      g.cameraX = city.x - 3;
+      g.cameraY = city.y - 3;
+      app.updateHUD();
+      return { sx, sy, stack };
+    });
+    await page.evaluate(() => (window as unknown as W).__epochApp.doEndTurn());
+    // Blocking pickers from the new turn may queue up; the report is independent of them.
+    const report = page.getByTestId('turn-report');
+    await expect(report).toBeVisible();
+    const battles = page.getByTestId('turn-report-battle');
+    await expect(battles.first()).toBeVisible();
+    await expect(report).toContainText(/attacked your/);
+    await expect(report).toContainText(/lost in the stack|units were lost/);
+    await expect(report).toContainText(/pillaged your mine/);
+    const alive = await page.evaluate((ids) => (window as unknown as W).__epochGame.units.filter((u: any) => ids.includes(u.id)).length, d.stack);
+    expect(alive).toBe(0);
+    // Tap the first battle card: the map jumps to the fight.
+    await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
+    await battles.first().tap();
+    const cam = await page.evaluate(() => ({ x: (window as unknown as W).__epochGame.cameraX, y: (window as unknown as W).__epochGame.cameraY }));
+    expect(Math.abs(cam.x - d.sx)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cam.y - d.sy)).toBeLessThanOrEqual(1);
+  });
+});
