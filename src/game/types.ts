@@ -293,6 +293,8 @@ export interface City {
   worked: WorkedOffset[];
   /** Citizens not working tiles: entertainers (+happy), taxmen (+gold), scientists (+beakers). */
   specialists: CitySpecialists;
+  /** Player build queue: started in order when current production completes (optional; old saves omit it). */
+  queue?: string[];
 }
 
 export type TreatyKind = 'peace' | 'war' | 'alliance' | 'ceasefire';
@@ -331,6 +333,8 @@ export interface CivState {
   inGame?: boolean;
   /** Spaceship parts / flight (space race). Optional for old saves. */
   space?: SpaceshipState;
+  /** Multi-step research goal: the engine picks the next prerequisite on completion. */
+  researchGoal?: string | null;
 }
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';
@@ -361,7 +365,15 @@ export interface GameLogEntry {
   turn: number;
   text: string;
   kind: 'info' | 'combat' | 'diplomacy' | 'tech' | 'city' | 'victory' | 'spy' | 'pollution';
+  /** Map tile the event happened on (optional; old saves / global events omit it). */
+  x?: number;
+  y?: number;
+  /** City the event concerns (optional). */
+  cityId?: number;
 }
+
+/** Where a log event happened: a tile, a city or a unit (anything with x/y). */
+export type LogAt = { x: number; y: number; cityId?: number } | null | undefined;
 
 export type Screen =
   | 'title'
