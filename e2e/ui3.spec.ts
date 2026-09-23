@@ -647,3 +647,45 @@ test.describe('ui3 turn report (phone 390x844)', () => {
     expect(Math.abs(cam.y - d.sy)).toBeLessThanOrEqual(1);
   });
 });
+
+test.describe('ui3 prompts (desktop)', () => {
+  test('revolution prompt: Yes opens the government screen preselected; Later dismisses', async ({ page }) => {
+    await tiny(page);
+    const ok = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      g.playerCiv.government = 'despotism';
+      g.playerCiv.anarchyTurns = 0;
+      if (!g.playerCiv.techs.includes('monarchy')) g.playerCiv.techs.push('monarchy');
+      g.pendingPrompts = [
+        { id: 901, turn: g.turn, kind: 'revolution', title: 'Revolution?', text: 'Our scholars have mastered Monarchy.', governments: ['monarchy'], techId: 'monarchy' },
+      ];
+      return w.__epochApp.maybeShowEnginePrompt();
+    });
+    expect(ok).toBe(true);
+    const pr = page.getByTestId('revolution-prompt');
+    await expect(pr).toBeVisible();
+    await expect(pr).toContainText(/Start a revolution to adopt Monarchy\?/);
+    await page.getByTestId('btn-prompt-yes').click();
+    await expect(page.getByTestId('gov-modal')).toBeVisible();
+    await expect(page.getByTestId('gov-confirm')).toContainText('Monarchy');
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.pendingPrompts.length)).toBe(0);
+    await page.getByTestId('btn-revolution').click();
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.anarchyTurns)).toBeGreaterThan(0);
+    await page.getByTestId('btn-modal-close').click();
+    // Later: prompt goes away, nothing changes.
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      g.playerCiv.anarchyTurns = 0;
+      g.playerCiv.government = 'despotism';
+      g.pendingPrompts = [{ id: 902, turn: g.turn, kind: 'revolution', title: 'Revolution?', text: '', governments: ['monarchy'], techId: 'monarchy' }];
+      w.__epochApp.updateHUD();
+    });
+    await expect(pr).toBeVisible();
+    await page.getByTestId('btn-prompt-later').click();
+    await expect(pr).toBeHidden();
+    const st = await page.evaluate(() => ({ n: (window as unknown as W).__epochGame.pendingPrompts.length, gov: (window as unknown as W).__epochGame.playerCiv.government }));
+    expect(st).toEqual({ n: 0, gov: 'despotism' });
+  });
+});

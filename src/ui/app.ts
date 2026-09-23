@@ -2932,11 +2932,93 @@ export class App {
     }
     // AI leaders who asked for an audience this turn speak first.
     if (this.showDiploEvents(() => this.afterTurn())) return;
+    // Engine prompts (Civ II pop-ups): "Start a revolution to adopt Monarchy?"
+    if (this.maybeShowEnginePrompt(() => this.afterTurn())) return;
     const discovered = g.playerJustDiscovered;
     g.playerJustDiscovered = null;
     if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
     if (this.maybeShowProductionPicker()) return;
     this.checkGotoIntents();
+  }
+
+  /**
+   * Render the first of `game.pendingPrompts` (engine3). Revolution: Yes opens the
+   * government screen with the new government preselected; Later dismisses it.
+   */
+  maybeShowEnginePrompt(onDone?: () => void): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const list = (g as unknown as { pendingPrompts?: { id: number; kind: string; title?: string; text?: string; governments?: GovernmentId[]; techId?: string | null }[] }).pendingPrompts;
+    if (!Array.isArray(list) || !list.length) return false;
+    const pr = list[0]!;
+    const resolve = (accept: boolean, choice?: GovernmentId) => {
+      const fn = (g as unknown as { resolvePrompt?: (id: number, a: boolean, c?: GovernmentId) => string }).resolvePrompt;
+      if (typeof fn === 'function') fn.call(g, pr.id, accept, choice);
+      else list.shift();
+    };
+    if (pr.kind !== 'revolution' || !Array.isArray(pr.governments) || !pr.governments.length) {
+      resolve(false);
+      return false;
+    }
+    const civ = g.playerCiv;
+    const govs = pr.governments.filter((id) => GOVERNMENTS.some((x) => x.id === id));
+    if (!govs.length || civ.anarchyTurns > 0 || govs.includes(civ.government as GovernmentId)) {
+      resolve(false);
+      return false;
+    }
+    const first = getGovernment(govs[0]!);
+    const tech = pr.techId ? TECHS.find((t) => t.id === pr.techId)?.name : null;
+    const anarchyLen = g.hasWonder(civ.id, 'liberty') ? 1 : 3;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    sfxUiOpenModal();
+    const names = govs.map((id) => getGovernment(id).name);
+    overlay.innerHTML = `
+      <div class="modal prompt-modal" data-testid="revolution-prompt" role="alertdialog" aria-modal="true">
+        ${this.modalTitlebar(escAttr(pr.title || 'Revolution?'), '', 'btn-prompt-x')}
+        <div class="modal-body">
+          <p class="prompt-lead">${tech ? `Our scholars have mastered <strong>${escAttr(tech)}</strong>. ` : ''}Start a revolution to adopt <strong>${escAttr(names.join(' or '))}</strong>?</p>
+          <p class="muted">${escAttr(first.desc)}</p>
+          <p class="muted">Currently: ${escAttr(governmentLabel(civ))}. A revolution means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy.</p>
+          <div class="btn-row">
+            <button type="button" data-testid="btn-prompt-later">Later</button>
+            <button type="button" class="primary" data-testid="btn-prompt-yes">Yes — choose government</button>
+          </div>
+        </div>
+      </div>`;
+    this.screen = 'playing';
+    const later = () => {
+      resolve(false);
+      this.hideOverlay();
+      this.updateHUD();
+      onDone?.();
+    };
+    overlay.querySelector('[data-testid="btn-prompt-later"]')!.addEventListener('click', later);
+    overlay.querySelector('[data-testid="btn-prompt-x"]')!.addEventListener('click', later);
+    overlay.querySelector('[data-testid="btn-prompt-yes"]')!.addEventListener('click', () => {
+      sfxUiConfirm();
+      // The government screen's own confirm starts the revolution.
+      resolve(false);
+      this.hideOverlay();
+      this.showGov();
+      this.govPick = govs[0]!;
+      this.showGov();
+      this.root.querySelector('[data-testid="gov-confirm"]')?.scrollIntoView({ block: 'nearest' });
+    });
+    return true;
+  }
+
+  promptCheckQueued = false;
+  /** Mid-turn prompts (tech from a hut / trade): show once the map is idle. */
+  schedulePromptCheck(): void {
+    const g = this.game as unknown as { pendingPrompts?: unknown[] } | null;
+    if (this.promptCheckQueued || !g || !Array.isArray(g.pendingPrompts) || !g.pendingPrompts.length) return;
+    this.promptCheckQueued = true;
+    window.setTimeout(() => {
+      this.promptCheckQueued = false;
+      const idle = this.screen === 'playing' && !!this.root.querySelector('[data-testid="overlay"].hidden');
+      if (idle) this.maybeShowEnginePrompt();
+    }, 0);
   }
 
   /** Loss alerts already shown (the engine keeps them until the next End Turn). */
@@ -4583,6 +4665,7 @@ export class App {
       return;
     }
     this.boardWaitingUnits();
+    this.schedulePromptCheck();
     const civ = g.playerCiv;
     ensureResearching(civ); // clear invalid only — never silent-pick for human
     const def = CIVS[g.config.playerCivId]!;

@@ -327,3 +327,10 @@
   font-size: 0.72rem;
   color: #d8c8a8;
 }
+
+/* ——— Engine prompts (revolution) ——— */
+.prompt-modal { width: min(480px, 94vw); }
+.prompt-modal .prompt-lead { font-size: 1rem; margin: 0 0 0.5rem; }
+@media (max-width: 900px), (max-height: 500px) {
+  .overlay > .modal.prompt-modal { height: auto !important; margin: auto 0.5rem; }
+}
