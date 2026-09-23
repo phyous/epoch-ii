@@ -2063,7 +2063,8 @@ export class App {
       );
     }
     const disorder = isInDisorder(city);
-    const foodPerTurn = yld.food + (city.celebrating ? 1 : 0) + (disorder ? -1 : 0);
+    // Disorder freezes shields only — food net is unchanged (CITY-CIVIL-DISORDER-POP-LOSS)
+    const foodPerTurn = yld.food + (city.celebrating ? 1 : 0);
     const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
     const units = unlockedUnits(civ);
     const cityBuildings = coerceCityArray(city, 'buildings');
@@ -2306,7 +2307,6 @@ export class App {
     const foodProducedPct = grossFood > 0 ? Math.min(100, Math.floor((grossFood / Math.max(grossFood, eaten, 1)) * 100)) : 0;
     const foodEatenPct = grossFood > 0 ? Math.min(100, Math.floor((foodConsumed / Math.max(grossFood, eaten, 1)) * 100)) : 0;
     const foodChips = [
-      disorder ? '<span class="yield-chip yield-chip-bad" data-testid="food-chip-disorder">frozen mood</span>' : '',
       city.celebrating ? '<span class="yield-chip yield-chip-good" data-testid="food-chip-wltkd">+1 celeb</span>' : '',
     ].filter(Boolean).join('');
     const shieldChips = disorder

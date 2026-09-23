@@ -1819,7 +1819,7 @@ export class Game {
 
     let foodGain = yld.food;
     if (city.celebrating) foodGain += 1; // WLTKD growth bonus
-    if (disorder) foodGain -= 1; // unrest food penalty
+    // CITY-CIVIL-DISORDER-POP-LOSS: disorder freezes production only — no food penalty / pop loss
 
     city.food += foodGain;
     const needed = foodNeeded(city);
@@ -1842,13 +1842,6 @@ export class Game {
       city.size -= 1;
       onCityShrinkAssign(city, this.map);
       this.log(`${city.name} starved to size ${city.size}.`, 'city');
-    }
-
-    // Prolonged disorder: population loss every 3 turns
-    if (disorder && city.disorderTurns > 0 && city.disorderTurns % 3 === 0 && city.size > 1) {
-      city.size -= 1;
-      onCityShrinkAssign(city, this.map);
-      this.log(`${city.name} lost citizens to prolonged disorder (size ${city.size}).`, 'city');
     }
 
     // Prolonged disorder flip risk: after 6+ turns with no garrison
