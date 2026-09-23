@@ -3000,6 +3000,11 @@ export class Game {
   spaceshipStatus(civId: number): SpaceshipReport & { turnsToArrival: number | null; raceOpen: boolean; nextPart: string | null } {
     const civ = this.civs[civId];
     const r = spaceshipReport(civ?.space);
+    // Fusion Power: faster, safer drives (not yet locked in at launch).
+    if (civ?.techs.includes('fusion_power') && !r.launched) {
+      r.flightTurns = Math.max(8, r.flightTurns - 2);
+      if (r.success > 0) r.success = Math.min(1, Math.round((r.success + 0.1) * 100) / 100);
+    }
     const raceOpen = !!wonderCity(this.cities, 'apollo');
     const next = civ && raceOpen ? nextSpacePart(civ) : null;
     return {

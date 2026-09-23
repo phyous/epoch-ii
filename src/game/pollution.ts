@@ -13,7 +13,8 @@ export function cityPollutionPoints(city: City, civ?: CivState, opts?: { verdant
   let p = 0;
   // Mass Transit removes population pollution (Civ II).
   if (city.size >= 8 && !city.buildings.includes('mass_transit')) p += city.size - 7;
-  if (city.buildings.includes('factory')) p += 2;
+  // Chemistry: cleaner industrial processes (factories 2 → 1 pollution).
+  if (city.buildings.includes('factory')) p += civ && civ.techs.includes('chemistry') ? 1 : 2;
   if (city.buildings.includes('power_plant') && !(civ && techCleanPower(civ))) p += 3;
   if (city.buildings.includes('ironworks')) p += 1;
   if (city.buildings.includes('recycling')) {
