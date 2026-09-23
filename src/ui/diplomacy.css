@@ -1,0 +1,310 @@
+/* Diplomacy meeting + AI envoy modals (Oak & Brass on parchment). */
+
+.diplo-row-traits {
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  margin: 0.1rem 0 0.25rem;
+}
+.diplo-row .diplo-meet-btn {
+  border-color: var(--chrome-brass-hi);
+  font-weight: 700;
+}
+
+.diplo-meet-modal,
+.diplo-event-modal {
+  background: var(--chrome-parchment-body);
+  color: var(--chrome-ink);
+}
+.diplo-meet-modal {
+  width: min(760px, 94vw);
+  max-width: min(760px, 94vw);
+  max-height: 94vh;
+}
+.diplo-meet-modal .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+/* Head: portrait + identity */
+.dm-head {
+  display: flex;
+  gap: 0.9rem;
+  align-items: stretch;
+}
+.diplo-bust.dm-portrait,
+.diplo-bust.de-portrait {
+  width: 132px;
+  height: 132px;
+  min-width: 132px;
+  min-height: 132px;
+  padding: 6px;
+}
+.diplo-bust.dm-portrait .civ-portrait-inner,
+.diplo-bust.de-portrait .civ-portrait-inner {
+  min-width: 0;
+  min-height: 0;
+}
+.dm-id {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.dm-name {
+  font-size: 1.05rem;
+  color: var(--chrome-oak-lo);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.dm-name strong {
+  font-size: 1.2rem;
+}
+.dm-traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.dm-trait {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.12rem 0.45rem;
+  border: 1px solid var(--chrome-oak);
+  background: color-mix(in srgb, var(--chrome-parchment) 70%, white);
+  color: var(--chrome-oak-lo);
+}
+.dm-trait.hot {
+  border-color: #8a2a1e;
+  color: #7a1e14;
+  background: #f1d6c8;
+}
+.dm-trait.cool {
+  border-color: #2e5a6a;
+  color: #1e4a5a;
+  background: #d6e6e8;
+}
+.dm-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem 0.7rem;
+  margin: 0;
+  font-size: 0.8rem;
+}
+.dm-facts div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dm-facts dt {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--chrome-oak);
+}
+.dm-facts dd {
+  margin: 0;
+  font-weight: 700;
+  color: var(--chrome-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dm-num {
+  font-weight: 400;
+  color: var(--chrome-oak);
+}
+
+/* The leader's words */
+.dm-speech {
+  position: relative;
+  padding: 0.6rem 0.8rem;
+  background: #fbf3dc;
+  border: 2px solid var(--chrome-oak);
+  box-shadow: inset 0 0 0 1px #fff8, 0 2px 0 var(--chrome-oak-lo);
+  font-style: italic;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  color: var(--chrome-ink);
+}
+.dm-speech .dm-speaker {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--chrome-oak-lo);
+  margin-right: 0.25rem;
+}
+.dm-speech.dm-mood-yes {
+  border-color: #3e6a2a;
+  background: #eef5dc;
+}
+.dm-speech.dm-mood-no {
+  border-color: #8a2a1e;
+  background: #f8e2d8;
+}
+
+/* Proposal cards */
+.dm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.dm-card {
+  padding: 0.55rem 0.65rem 0.65rem;
+  background: color-mix(in srgb, var(--chrome-parchment) 10%, var(--chrome-steel));
+  color: var(--chrome-parchment);
+  box-shadow: var(--bevel-section);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.dm-card h4 {
+  margin: 0;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--chrome-brass-hi);
+}
+.dm-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.dm-row .dm-btn {
+  flex: 1 1 auto;
+  font-size: 0.8rem;
+  padding: 0.35rem 0.55rem;
+  min-height: 34px;
+}
+.dm-btn.danger {
+  border-color: var(--chrome-war) !important;
+}
+.dm-field {
+  display: grid;
+  grid-template-columns: 5.2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: var(--chrome-oak-hi);
+}
+.dm-field select {
+  min-width: 0;
+  width: 100%;
+  font-size: 0.8rem;
+  min-height: 32px;
+}
+.dm-field.dm-inline {
+  grid-template-columns: auto minmax(4.5rem, 1fr);
+  flex: 1 1 8rem;
+}
+.dm-gift {
+  align-items: center;
+}
+.dm-empty {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--chrome-oak-hi);
+  font-style: italic;
+}
+.dm-footer {
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+/* AI envoy (event) modal */
+.diplo-event-modal {
+  width: min(520px, 94vw);
+  max-width: min(520px, 94vw);
+}
+.diplo-event-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  max-height: none;
+}
+.de-stage {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+.de-who {
+  display: flex;
+  flex-direction: column;
+  color: var(--chrome-oak-lo);
+}
+.de-who strong {
+  font-size: 1.35rem;
+}
+.de-detail {
+  margin: 0;
+  font-size: 0.88rem;
+}
+.de-actions {
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.de-actions .menu-btn {
+  min-width: 8rem;
+}
+.diplo-event-modal.de-hostile .de-portrait {
+  box-shadow:
+    var(--bevel-section),
+    0 0 0 1px var(--chrome-ink),
+    0 0 0 3px var(--chrome-war);
+}
+
+/* ——— Phones: full-screen sheet (layout from responsive.css), stacked content ——— */
+@media (max-width: 900px), (max-height: 500px) {
+  .dm-grid {
+    grid-template-columns: 1fr;
+  }
+  .dm-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dm-row .dm-btn,
+  .dm-field select {
+    min-height: 44px;
+  }
+  .diplo-bust.dm-portrait {
+    width: 96px;
+    height: 96px;
+    min-width: 96px;
+    min-height: 96px;
+  }
+  .de-stage {
+    flex-direction: column;
+    text-align: center;
+  }
+  .diplo-bust.de-portrait {
+    width: 160px;
+    height: 160px;
+    min-width: 160px;
+    min-height: 160px;
+  }
+  .de-who {
+    align-items: center;
+  }
+  .de-actions .menu-btn {
+    min-height: var(--tap, 44px);
+    flex: 1 1 8rem;
+  }
+  .overlay > .modal.diplo-event-modal > .modal-body {
+    justify-content: center;
+  }
+}
+@media (max-width: 420px) {
+  .dm-head {
+    gap: 0.6rem;
+  }
+  .dm-facts {
+    font-size: 0.74rem;
+  }
+}

@@ -49,7 +49,7 @@ npm run e2e          # Playwright proof (build + preview + tests)
 7. **Tech tree** — expanded toward classic breadth (Map Making, Flight, Espionage, Collectivism, …); research UI  
 8. **Wonders** — Oracle of Epochs, Colossus of Dawn, Archive of Ages, Sky Gardens, Sun Temple, Ironworks, **Epoch Spire** (science win)  
 9. **City improvements** — granary, temple, colosseum, cathedral, factory, power plant, airport, port, police, courthouse, recycling, …  
-10. **Diplomacy** — peace/war, alliance, cease-fire, gold gifts, tech exchange, attitude meter, embassies  
+10. **Diplomacy** — leader personalities (aggressive/peaceful, expansionist/perfectionist, militaristic/civilized), attitude that reacts to borders, troops, gifts, trades and common enemies, a global reputation hurt by broken treaties and sneak attacks, and a negotiation screen (cease-fire → peace → alliance, tech swaps, gold for tech, tribute, maps, embassies) where every answer comes with the leader's reason. AI leaders contact you (peace offers, tribute demands, tech swaps, alliances); a Senate/Assembly forbids sneak attacks and accepts AI cease-fires for you. AIs make war and peace among themselves and gang up on a runaway leader  
 11. **Espionage** — investigate, steal tech, sabotage, incite revolt, establish embassy; counterspy chance  
 12. **Combat** — terrain & city/walls bonuses; **HP** + **veterancy** (barracks → veteran on build; promotions from wins)  
 13. **Pollution** — late-game smokestacks; settler cleanup; lite global warming terrain flips  
@@ -88,7 +88,7 @@ A separate art pass may refine sprites later — gameplay does not block on art.
 
 - Balance is tuned for a polished core loop, not exhaustive Civ II parity  
 - Air fuel and coastal trireme rules are simplified  
-- Diplomacy AI accepts most gifts/alliances without deep negotiation UI  
+- Diplomacy has no multi-item bundles (one exchange per proposal) and no AI-to-AI tribute  
 - No music / speech beyond short WebAudio cues  
 - AI is competent but not human-level  
 - Some wonder/building edge cases are lite  

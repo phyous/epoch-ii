@@ -86,8 +86,13 @@ export function landDistanceField(
   dist[start] = 0;
   const heap = new MinHeap();
   heap.push(start, 0);
+  // Settled nodes: Float32 storage rounds costs, so without this a stale heap
+  // entry could re-relax neighbours forever (seen with 0.05-cost rail chains).
+  const closed = new Uint8Array(n);
   while (heap.size) {
     const cur = heap.pop();
+    if (closed[cur]) continue;
+    closed[cur] = 1;
     const cx = cur % width;
     const cy = (cur - cx) / width;
     const cd = dist[cur]!;
@@ -102,7 +107,7 @@ export function landDistanceField(
         const t = tiles[ny]![nx]!;
         if (!isLand(t)) continue;
         const nd = cd + Math.max(0.05, landStepCost(tiles[cy]![cx]!, t, !!cityIdx[cur], !!cityIdx[ni]));
-        if (nd > maxCost || nd >= dist[ni]!) continue;
+        if (closed[ni] || nd > maxCost || nd >= dist[ni]! - 1e-4) continue;
         dist[ni] = nd;
         heap.push(ni, nd);
       }
