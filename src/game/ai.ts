@@ -230,17 +230,8 @@ function spendGold(ctx: Ctx): void {
     if (civ.gold - info.cost < floor) continue;
     // Do not pay a premium for nearly-finished work.
     if (p < 90 && info.cost > game.prodCost(c.production!) * 2.5) continue;
-    const prod = c.production!;
-    civ.gold -= info.cost;
-    quietly(game, () => game.completeProduction(c));
-    c.shields = 0;
-    bought++;
-    const unit = UNIT_TYPES.find((u) => u.id === prod);
-    if (unit?.role === 'military') {
-      const fresh = game.units.filter((u) => u.civId === civ.id && u.x === c.x && u.y === c.y && u.typeId === prod);
-      const u = fresh[fresh.length - 1];
-      if (u) fortifyQuiet(u);
-    }
+    // Civ II: bought items complete at turn end.
+    if (game.buyProduction(c).ok) bought++;
   }
 }
 
@@ -300,6 +291,17 @@ function buildCtx(game: Game, civ: CivState): Ctx {
     pers: personalityOf(civId),
     queued: new Set(),
   };
+}
+
+/**
+ * One automated worker step (player "Auto" order, Civ II automated settlers):
+ * the AI worker logic picks and walks to a job, then starts it.
+ */
+export function autoWorkUnit(game: Game, unit: Unit): void {
+  const civ = game.civs[unit.civId];
+  if (!civ || !civ.alive) return;
+  const ctx = buildCtx(game, civ);
+  aiWorker(ctx, unit, ctx.cities);
 }
 
 // ---------------------------------------------------------------------------
@@ -785,11 +787,66 @@ function manageUnits(ctx: Ctx): void {
   runFreeUnits(ctx, military);
 }
 
-/** Caravans open the most lucrative route available from their nearest city. */
+/**
+ * Caravans help our wonder projects first (Civ II "Help build Wonder"), otherwise
+ * carry goods to the most lucrative trade partner and open the route on arrival.
+ */
 function aiCaravan(ctx: Ctx, u: Unit): void {
   const { game } = ctx;
-  const from = nearestCity(ctx.cities, u.x, u.y);
-  if (!from) return;
+  // 1) Arrived: act on the city we stand in.
+  const here = game.cityAt(u.x, u.y);
+  if (here) {
+    const opts = game.caravanOptions(u);
+    if (opts.wonder.ok) {
+      game.helpWonder(u);
+      return;
+    }
+    const target = pickCaravanTarget(ctx, u);
+    if (opts.trade.ok && target?.id === here.id) {
+      game.establishTradeRoute(u);
+      return;
+    }
+  }
+  const target = pickCaravanTarget(ctx, u);
+  if (!target) {
+    const from = nearestCity(ctx.cities, u.x, u.y);
+    if (from && (u.x !== from.x || u.y !== from.y)) walkToward(ctx, u, from.x, from.y);
+    else game.removeUnit(u); // nowhere to go: disband
+    return;
+  }
+  if (target.civId === ctx.civId) {
+    walkToward(ctx, u, target.x, target.y);
+  } else {
+    walkToward(ctx, u, target.x, target.y, 1);
+    if (alive(game, u) && u.movesLeft > 0 && cheb(u.x, u.y, target.x, target.y) === 1) {
+      quietly(game, () => game.tryMoveOrAttack(u, target.x, target.y));
+      if (alive(game, u) && game.caravanOptions(u).trade.ok) game.establishTradeRoute(u);
+    }
+  }
+  if (alive(game, u) && u.x === target.x && u.y === target.y) {
+    const opts = game.caravanOptions(u);
+    if (opts.wonder.ok) game.helpWonder(u);
+    else if (opts.trade.ok) game.establishTradeRoute(u);
+  }
+}
+
+/** Nearest own wonder project (within reach), else the best trade destination. */
+function pickCaravanTarget(ctx: Ctx, u: Unit): City | null {
+  const { game } = ctx;
+  let wonder: City | null = null;
+  let wd = Infinity;
+  for (const c of ctx.cities) {
+    if (!c.production || !BUILDINGS.find((b) => b.id === c.production)?.wonder) continue;
+    const d = cheb(c.x, c.y, u.x, u.y);
+    if (d <= 16 && d < wd) {
+      wd = d;
+      wonder = c;
+    }
+  }
+  if (wonder) return wonder;
+  const from =
+    ctx.cities.find((c) => c.id === u.homeCityId) ?? nearestCity(ctx.cities, u.x, u.y);
+  if (!from || from.tradeRoutes.length >= 3) return null;
   let best: City | null = null;
   let bs = -Infinity;
   for (const c of game.cities) {
@@ -798,20 +855,16 @@ function aiCaravan(ctx: Ctx, u: Unit): void {
     if (from.tradeRoutes.some((r) => r.toCityId === c.id)) continue;
     const d = Math.hypot(from.x - c.x, from.y - c.y);
     if (d < 3) continue;
-    const s = (2 + d * 0.15) * (c.civId !== ctx.civId ? 1.5 : 1);
+    // Worth more far away and abroad, but merchants avoid endless treks.
+    const trek = cheb(u.x, u.y, c.x, c.y);
+    if (trek > 20) continue;
+    const s = (2 + d * 0.15) * (c.civId !== ctx.civId ? 1.5 : 1) - trek * 0.08;
     if (s > bs) {
       bs = s;
       best = c;
     }
   }
-  if (best && from.tradeRoutes.length < 3) {
-    const dest = best;
-    quietly(game, () => game.finishTradeRoute(u, dest));
-  } else if (u.x !== from.x || u.y !== from.y) {
-    walkToward(ctx, u, from.x, from.y);
-  } else {
-    game.removeUnit(u); // nowhere to trade: disband
-  }
+  return best;
 }
 
 function nearestCity(cities: City[], x: number, y: number): City | null {
@@ -1481,9 +1534,10 @@ function canIrrigate(game: Game, t: Tile): boolean {
 function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
   const { game, mem, civ } = ctx;
   const w = game.map.width;
-  const hasPottery = civ.techs.includes('pottery');
-  const hasBronze = civ.techs.includes('bronze_working');
-  const hasWheel = civ.techs.includes('the_wheel');
+  // Civ II: roads, irrigation and mines need no advance.
+  const hasPottery = true;
+  const hasBronze = true;
+  const hasWheel = true;
   const hasBridge = civ.techs.includes('bridge_building');
 
   const jobValue = (t: Tile, kind: ImproveKind, worked: boolean): number => {
@@ -1787,6 +1841,15 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
       return w;
     }
   }
+  // 7b. Caravans carry shields to a wonder under way in another city (Civ II).
+  const caravanType = can('freight') ? 'freight' : can('caravan') ? 'caravan' : null;
+  const caravans = game.units.filter((u) => u.civId === ctx.civId && utype(u.typeId).caravan).length;
+  const wonderSite = ctx.cities.find(
+    (c) => c.id !== city.id && c.production && BUILDINGS.find((b) => b.id === c.production)?.wonder && cheb(c.x, c.y, city.x, city.y) <= 12
+  );
+  if (caravanType && wonderSite && yld.shields >= 3 && caravans < Math.max(2, Math.ceil(ctx.cities.length / 2))) {
+    return caravanType;
+  }
   // 8. Fallback: extra workers, a reserve unit the treasury can carry, then
   //    lesser improvements. Never an endless stream of unpaid units.
   if (info.workers < info.wantWorkers + 1 && city.size >= 3) return 'settler';
@@ -1801,10 +1864,11 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
       return w;
     }
   }
-  if (can('caravan')) return 'caravan';
-  // Shields carry over when production changes, so banking them in a Settler
-  // (free upkeep, doubles as a worker) beats an unpaid unit.
-  if (info.settlers + info.settlersQueued < ctx.cities.length * 1.5 + 1) return 'settler';
+  if (caravanType && caravans < Math.max(1, Math.floor(ctx.cities.length / 3))) return caravanType;
+  if (info.settlers + info.settlersQueued < Math.min(ctx.cities.length * 1.5 + 1, info.wantWorkers * 2 + 2)) return 'settler';
+  // Nothing useful left: turn shields into gold (Coinage) rather than an endless,
+  // upkeep-eating stream of units (late-game unit bloat).
+  if (game.cityCanProduce(city, 'coinage')) return 'coinage';
   return ctx.bestDefender;
 }
 
@@ -1817,17 +1881,11 @@ function capitalDist(ctx: Ctx, city: City): number {
 function tryHurry(ctx: Ctx, city: City, prod: string): void {
   const { game, civ } = ctx;
   city.production = prod;
-  const info = game.hurryInfo(city);
-  if (!info.ok) return;
-  civ.gold -= info.cost;
-  quietly(game, () => game.completeProduction(city));
-  city.shields = 0;
+  // Civ II: bought items complete at turn end (the defender appears before our next turn).
+  if (!game.buyProduction(city).ok) return;
+  void civ;
   if (!UNIT_TYPES.some((u) => u.id === prod)) return;
   ctx.garrisonPlan.set(city.id, (ctx.garrisonPlan.get(city.id) ?? 0) + 1);
-  // Fortify the new defender immediately.
-  const fresh = game.units.filter((u) => u.civId === civ.id && u.x === city.x && u.y === city.y && u.typeId === prod);
-  const u = fresh[fresh.length - 1];
-  if (u) fortifyQuiet(u);
 }
 
 // ---------------------------------------------------------------------------

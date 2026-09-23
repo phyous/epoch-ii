@@ -97,6 +97,21 @@ export function availableTechs(civ: CivState): TechDef[] {
   return TECHS.filter((t) => canResearch(civ, t.id) && t.id !== civ.researching);
 }
 
+/**
+ * Civ II–style research cost: every advance costs the same for a given civ, rising
+ * with the number of advances it already knows (linear with a gentle curve), so the
+ * era a tech sits in no longer matters — the count of known techs does.
+ * `mult` carries the difficulty lever (human seat) — see Game.researchCost.
+ */
+export const RESEARCH_COST = { base: 8, perTech: 3.6, curve: 70 };
+
+export function researchCostFor(civ: CivState, _techId?: string, mult = 1): number {
+  const n = civTechs(civ).length;
+  const raw = (RESEARCH_COST.base + RESEARCH_COST.perTech * n) * (1 + n / RESEARCH_COST.curve);
+  return Math.max(4, Math.round(raw * mult));
+}
+
+/** Static table cost (legacy display value; the engine uses researchCostFor). */
 export function techCost(tech: TechDef): number {
   return tech.cost;
 }
@@ -108,8 +123,9 @@ export function techNodeState(civ: CivState, techId: string): TechNodeState {
   return 'locked';
 }
 
-export function estimateResearchTurns(civ: CivState, tech: TechDef, beakersPerTurn: number): number {
-  const remaining = Math.max(0, tech.cost - (civ.researching === tech.id ? civ.researchProgress : 0));
+export function estimateResearchTurns(civ: CivState, tech: TechDef, beakersPerTurn: number, cost?: number): number {
+  const total = cost ?? researchCostFor(civ, tech.id);
+  const remaining = Math.max(0, total - (civ.researching === tech.id ? civ.researchProgress : 0));
   if (beakersPerTurn <= 0) return Infinity;
   return Math.ceil(remaining / beakersPerTurn);
 }
@@ -314,7 +330,11 @@ export function ensureResearching(civ: CivState, opts?: { autoPick?: boolean }):
  * Apply beakers toward the current target. Idle (null researching) applies 0 progress.
  * On complete: leave researching null (no silent next) — humans open the picker; AI uses ai.ts.
  */
-export function advanceResearch(civ: CivState, beakers: number): string | null {
+export function advanceResearch(
+  civ: CivState,
+  beakers: number,
+  costOf: (techId: string) => number = (id) => researchCostFor(civ, id)
+): string | null {
   ensureResearching(civ);
   if (!civ.researching) {
     return null;
@@ -322,9 +342,12 @@ export function advanceResearch(civ: CivState, beakers: number): string | null {
   const tech = getTech(civ.researching!);
   if (!tech) return null;
   civ.researchProgress += beakers;
-  if (civ.researchProgress >= tech.cost) {
+  const cost = costOf(tech.id);
+  if (civ.researchProgress >= cost) {
+    // Civ II keeps surplus beakers toward the next advance.
+    const surplus = Math.max(0, civ.researchProgress - cost);
     civTechs(civ).push(tech.id);
-    civ.researchProgress = 0;
+    civ.researchProgress = Math.min(surplus, Math.floor(cost / 2));
     const done = tech.id;
     civ.researching = null;
     return done;
@@ -423,6 +446,6 @@ export function advanceResearchGoal(civ: CivState): string | null {
     return null;
   }
   civ.researching = step;
-  civ.researchProgress = 0;
+  // Keep surplus beakers carried over from the advance just finished.
   return step;
 }

@@ -259,6 +259,24 @@ export function tickAnarchy(civ: CivState): string | null {
   return `Anarchy continues (${civ.anarchyTurns} turns left).`;
 }
 
+/**
+ * Max science / tax / luxury rate in tenths (Civ II): Anarchy 6 (science forced to 0),
+ * Autocracy 6, Monarchy 7, Collective 8, Senate 8, Commonwealth 9, Creed 8.
+ */
+export const MAX_RATE: Record<GovernmentId, number> = {
+  autocracy: 6,
+  monarchy: 7,
+  collective: 8,
+  senate: 8,
+  commonwealth: 9,
+  creed: 8,
+};
+
+export function maxRate(civ: CivState): number {
+  if (civ.anarchyTurns > 0) return 6;
+  return MAX_RATE[civ.government] ?? 6;
+}
+
 /** Units a single city supports without paying shields (per-city Civ II support). */
 export function freeUnitsPerCity(civ: CivState): number {
   return activeGovernment(civ).unitSupportPerCity + techFreeSupportBonus(civ, 1);

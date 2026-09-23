@@ -2,7 +2,7 @@ import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialist
 import type { GameMap } from './map';
 import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial } from './types';
 import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonderCity } from './wonders';
-import { govModifiers, activeGovernment, corruptionRate } from './government';
+import { govModifiers, activeGovernment, corruptionRate, maxRate } from './government';
 import { tradeRouteBonus } from './trade';
 import { pollutionPenalty } from './pollution';
 import {
@@ -885,33 +885,65 @@ export function foodKeptOnGrowth(city: City, needed: number): number {
 }
 
 /**
- * Normalize science/lux tenths so they sum to ≤ 10; tax is the remainder.
- * Mutates civ rates when they overflow.
+ * Keep rates inside the government cap (Civ II): science, tax and luxury may each be
+ * at most `maxRate(civ)` tenths. `prefer` is the field
+ * the player just set — the other one absorbs any overflow first.
  */
-export function normalizedRates(civ: CivState): { science: number; lux: number; tax: number } {
-  let science = Math.max(0, Math.min(10, Math.floor(civ.scienceRate ?? 0)));
-  let lux = Math.max(0, Math.min(10, Math.floor(civ.luxRate ?? 0)));
+export function clampRatesToGovernment(civ: CivState, prefer: 'science' | 'lux' = 'science'): void {
+  const m = maxRate(civ);
+  // Anarchy yields no science (normalizedRates), but the stored rate survives it.
+  const sciMax = m;
+  let science = Math.max(0, Math.min(sciMax, Math.floor(Number(civ.scienceRate) || 0)));
+  let lux = Math.max(0, Math.min(m, Math.floor(Number(civ.luxRate) || 0)));
   if (science + lux > 10) {
-    // Prefer keeping the last-touched field by caller; here clamp lux first if both stale.
-    lux = Math.max(0, 10 - science);
+    if (prefer === 'science') lux = 10 - science;
+    else science = 10 - lux;
+  }
+  let excessTax = 10 - science - lux - m;
+  if (excessTax > 0) {
+    const bump = (cur: number, cap: number) => {
+      const add = Math.min(excessTax, Math.max(0, cap - cur));
+      excessTax -= add;
+      return cur + add;
+    };
+    // Overflow goes to the field the player did not just set, then science, then lux.
+    if (prefer === 'science') {
+      lux = bump(lux, m);
+      science = bump(science, sciMax);
+    } else {
+      science = bump(science, sciMax);
+      lux = bump(lux, m);
+    }
   }
   civ.scienceRate = science;
   civ.luxRate = lux;
+}
+
+/**
+ * Normalize science/lux tenths so they sum to ≤ 10 and respect the government cap;
+ * tax is the remainder. Mutates civ rates when they overflow.
+ */
+export function normalizedRates(civ: CivState): { science: number; lux: number; tax: number } {
+  clampRatesToGovernment(civ, 'science');
+  const lux = civ.luxRate;
+  // Anarchy: 0% science (Civ II); the science share is collected as tax meanwhile.
+  if (civ.anarchyTurns > 0) return { science: 0, lux, tax: 10 - lux };
+  const science = civ.scienceRate;
   return { science, lux, tax: 10 - science - lux };
 }
 
-/** Set science tenths (0–10); lux shrinks if needed so science + lux ≤ 10. */
+/** Set science tenths (0–10, capped by government); lux absorbs the change first. */
 export function setScienceRate(civ: CivState, value: number): void {
-  const science = Math.max(0, Math.min(10, Math.floor(value)));
-  civ.scienceRate = science;
-  if (civ.luxRate + science > 10) civ.luxRate = 10 - science;
+  civ.scienceRate = Math.max(0, Math.min(10, Math.floor(value)));
+  if (civ.luxRate + civ.scienceRate > 10) civ.luxRate = 10 - civ.scienceRate;
+  clampRatesToGovernment(civ, 'science');
 }
 
-/** Set luxury tenths (0–10); science shrinks if needed so science + lux ≤ 10. */
+/** Set luxury tenths (0–10, capped by government); science absorbs the change first. */
 export function setLuxRate(civ: CivState, value: number): void {
-  const lux = Math.max(0, Math.min(10, Math.floor(value)));
-  civ.luxRate = lux;
-  if (civ.scienceRate + lux > 10) civ.scienceRate = 10 - lux;
+  civ.luxRate = Math.max(0, Math.min(10, Math.floor(value)));
+  if (civ.scienceRate + civ.luxRate > 10) civ.scienceRate = 10 - civ.luxRate;
+  clampRatesToGovernment(civ, 'lux');
 }
 
 /** Civil disorder when unhappy citizens strictly outnumber happy (Civ-like: clears when happy ≥ unhappy). */
@@ -1101,6 +1133,6 @@ export function canSellBuilding(buildingId: string): boolean {
   const b = BUILDINGS.find((x) => x.id === buildingId);
   if (!b) return false;
   if (b.wonder) return false;
-  if (b.id === 'palace') return false;
+  if (b.id === 'palace' || b.coinage) return false;
   return true;
 }
