@@ -427,3 +427,27 @@
 .auto-prod button { min-height: 36px; padding: 0.15rem 0.55rem !important; font-size: 0.76rem !important; }
 .auto-prod button.active { outline: 2px solid var(--chrome-brass-hi); outline-offset: -2px; font-weight: 700; }
 @media (max-width: 900px), (max-height: 500px) { .auto-prod button { min-height: 44px; } }
+
+/* ——— City list flags ——— */
+.city-flag {
+  display: inline-block;
+  margin-left: 0.25rem;
+  padding: 0 0.35rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.5;
+  border-radius: 2px;
+  vertical-align: 1px;
+}
+.flag-starving { background: #8a2a22; color: #ffe0d8; }
+.flag-stagnant { background: #6a5a20; color: #fff0c0; }
+.flag-idle { background: #4a4a52; color: #e8e8f0; }
+
+/* ——— Attitude reasons ——— */
+.att-why { margin-top: 0.2rem; font-size: 0.78rem; }
+.att-why summary { cursor: pointer; color: var(--chrome-brass-hi, #e8c86a); min-height: 28px; }
+.att-why ul { list-style: none; margin: 0.2rem 0 0; padding: 0; display: grid; gap: 0.1rem; }
+.att-val { display: inline-block; min-width: 2.2rem; font-variant-numeric: tabular-nums; font-weight: 700; }
+.att-pos { color: #a8e090; }
+.att-neg { color: #f0a090; }
+.diplo-row-why { font-size: 0.74rem; margin: 0.1rem 0 0.25rem; }

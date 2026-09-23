@@ -43,7 +43,7 @@ import {
   type CitySortKey,
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, type DiploEventKind } from '../game/diplomacy';
-import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent } from './diplomacyUi';
+import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts } from './diplomacyUi';
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
@@ -1306,7 +1306,10 @@ export class App {
     const stage = canvas.parentElement!;
     const w = Math.max(200, stage.clientWidth || 1280);
     const h = Math.max(160, stage.clientHeight || 720);
-    const dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+    // Phones: cap the backing store at 2× (a 3× store costs 2.25× the pixels for little gain).
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    const cap = this.isCompact() || coarse ? 2 : 2.5;
+    const dpr = Math.max(1, Math.min(cap, window.devicePixelRatio || 1));
     if (this.renderer) {
       if (this.renderer.resize(w, h, dpr)) this.requestRender();
     } else {
@@ -6793,6 +6796,12 @@ export class App {
               ${hasEmbassy ? ' · Embassy' : ''}
             </div>
             <div class="diplo-row-traits muted">${traits}</div>
+            ${(() => {
+              const parts = attitudeParts(g, c.id).slice(0, 3);
+              return parts.length
+                ? `<div class="diplo-row-why" data-testid="diplo-why-${c.id}">${parts.map((p) => `<span class="${p.value > 0 ? 'att-pos' : 'att-neg'}">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)} ${escAttr(p.label)}</span>`).join(' · ')}</div>`
+                : '';
+            })()}
             <div class="btn-row">
               <button class="diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">Meet</button>
               ${atWar ? '' : `<button data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}

@@ -848,3 +848,168 @@ test.describe('ui3 tips (phone 390x844, new game)', () => {
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('epoch-ii-tips')!).off)).toBe(true);
   });
 });
+
+test.describe('ui3 terrain cache (phone 390x844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('terrain cache: terrain work, pollution and fog repaint the cached chunk (pixel check vs direct draw)', async ({ page }) => {
+    await tiny(page);
+    const res = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const r = w.__epochApp.renderer;
+      const p = g.config.playerCivId;
+      // A plain grassland tile at the camera centre, with nobody on it.
+      const city = g.cities.find((c: any) => c.civId === p);
+      const x = city.x + 2;
+      const y = city.y + 2;
+      const t = g.map.tiles[y][x];
+      t.terrain = 'grassland';
+      t.river = false;
+      t.riverMask = 0;
+      t.special = null;
+      t.hut = false;
+      t.road = false;
+      t.rail = false;
+      t.improvement = null;
+      t.pollution = false;
+      t.explored[p] = true;
+      t.visible[p] = true;
+      g.units = g.units.filter((u: any) => !(Math.abs(u.x - x) <= 1 && Math.abs(u.y - y) <= 1));
+      g.selectedUnitId = null;
+      g.selectedCityId = null;
+      g.cameraX = x;
+      g.cameraY = y;
+      r.hoverX = -1;
+      r.inspectX = -1;
+      r.showBorders = false;
+      const sample = () => {
+        r.render(g);
+        const s = r.tileToScreen(x, y, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+        const d = r.dpr;
+        return Array.from(r.ctx.getImageData(Math.round((s.x - 14) * d), Math.round((s.y - 6) * d), Math.round(28 * d), Math.round(12 * d)).data) as number[];
+      };
+      const diff = (a: number[], b: number[]) => {
+        let tot = 0;
+        let n = 0;
+        for (let i = 0; i < a.length; i++) {
+          if (i % 4 === 3) continue;
+          tot += Math.abs(a[i]! - b[i]!);
+          n++;
+        }
+        return tot / n;
+      };
+      const direct = () => {
+        r.terrainCache = false;
+        const v = sample();
+        r.terrainCache = true;
+        return v;
+      };
+      // Warm the cache, then read it twice (steady, served from chunks).
+      r.terrainCache = true;
+      (r as any).zoomChangedAt = -1e9;
+      for (let i = 0; i < 30; i++) {
+        sample();
+        if (r.lastChunkStats.rebuilt === 0) break;
+      }
+      const base = sample();
+      const stats0 = { ...r.lastChunkStats };
+      const baseDirect = direct();
+      // Terrain work finishes: road + mine.
+      t.road = true;
+      t.improvement = 'mine';
+      const worked = sample();
+      const statsWork = { ...r.lastChunkStats };
+      const workedDirect = direct();
+      // Pollution appears.
+      t.pollution = true;
+      const polluted = sample();
+      const pollutedDirect = direct();
+      // Fog of war returns.
+      t.visible[p] = false;
+      const fogged = sample();
+      const foggedDirect = direct();
+      return {
+        stats0,
+        statsWork,
+        // mean |Δ| per channel (0–255)
+        changeWork: diff(base, worked),
+        changePollution: diff(worked, polluted),
+        changeFog: diff(polluted, fogged),
+        vsDirect: [diff(base, baseDirect), diff(worked, workedDirect), diff(polluted, pollutedDirect), diff(fogged, foggedDirect)],
+      };
+    });
+    // The steady frame came from the cache (no rebuild) …
+    expect(res.stats0.direct).toBe(false);
+    expect(res.stats0.rebuilt).toBe(0);
+    expect(res.stats0.cached).toBeGreaterThan(0);
+    // … a change rebuilt exactly the touched chunk …
+    expect(res.statsWork.rebuilt).toBeGreaterThanOrEqual(1);
+    // … and every change is visible, pixel-identical to a direct draw.
+    console.log('terrain cache pixel check', JSON.stringify({ changeWork: res.changeWork, changePollution: res.changePollution, changeFog: res.changeFog, vsDirect: res.vsDirect }));
+    expect(res.changeWork).toBeGreaterThan(4);
+    expect(res.changePollution).toBeGreaterThan(4);
+    expect(res.changeFog).toBeGreaterThan(4);
+    // Cached frames match a direct draw: only sub-pixel texel phase differs (the chunk is
+    // snapped to device pixels once, direct tiles each), far below any real change.
+    for (const d of res.vsDirect) expect(d).toBeLessThan(Math.min(res.changeWork, res.changePollution, res.changeFog) / 3);
+  });
+});
+
+test.describe('ui3 map labels (phone 390x844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('zoomed out: city plates never overlap (compact / size chip / hidden by priority)', async ({ page }) => {
+    await tiny(page);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const p = g.config.playerCivId;
+      // Pack cities 2 tiles apart around the map centre, several civs.
+      const civs = [...new Set(g.cities.map((c: any) => c.civId))] as number[];
+      let k = 0;
+      for (let y = 2; y < g.map.height - 2; y += 2) {
+        for (let x = 2; x < g.map.width - 2; x += 2) {
+          const t = g.map.tiles[y][x];
+          if (g.cityAt(x, y)) continue;
+          t.terrain = 'grassland';
+          const civ = civs[k++ % civs.length];
+          const c = { ...g.cities.find((cc: any) => cc.civId === civ) };
+          c.id = 5000 + k;
+          c.x = x;
+          c.y = y;
+          c.name = `Longcityname${k}`;
+          c.buildings = [];
+          c.size = 1 + (k % 9);
+          g.cities.push(c);
+        }
+      }
+      for (const row of g.map.tiles) for (const t of row) {
+        t.explored[p] = true;
+        t.visible[p] = true;
+      }
+      g.zoom = 0.5;
+      g.cameraX = g.map.width / 2;
+      g.cameraY = g.map.height / 2;
+      const rd = app.renderer;
+      rd.render(g);
+      const rects = [...rd.cityPlateRects.values()] as { x: number; y: number; w: number; h: number }[];
+      let overlaps = 0;
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i]!;
+          const b = rects[j]!;
+          if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) overlaps++;
+        }
+      }
+      const own = g.cities.find((c: any) => c.civId === p && c.id < 5000);
+      return { plates: rects.length, overlaps, stats: rd.lastLabelStats, ownShown: rd.lastCityLabels.some((l: any) => l.name === own.name) };
+    });
+    expect(r.plates).toBeGreaterThan(8);
+    expect(r.overlaps).toBe(0);
+    expect(r.stats.chip + r.stats.hidden).toBeGreaterThan(0);
+    expect(r.ownShown).toBe(true);
+    await page.screenshot({ path: 'test-results/ui3-labels-zoomed-out.png' });
+  });
+});
