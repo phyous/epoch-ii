@@ -1,0 +1,88 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/**
+ * Screenshots of every screen changed in UI round 3, at 390×844, 844×390 and 1280×800.
+ * Opt-in (they rewrite docs/screenshots/ui3/*): UI3_SHOTS=1 npx playwright test ui3-shots
+ */
+
+type W = Window & { __epochGame: any; __epochApp: any };
+const OUT = 'docs/screenshots/ui3';
+const ONLY = process.env.UI3_ONLY ?? '';
+
+const VPS = [
+  { name: '390x844', width: 390, height: 844, touch: true },
+  { name: '844x390', width: 844, height: 390, touch: true },
+  { name: '1280x800', width: 1280, height: 800, touch: false },
+];
+
+async function tiny(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+    localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+  });
+  await page.goto('/?scenario=tiny');
+  await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+}
+
+async function shot(page: Page, name: string, vp: string) {
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${OUT}/${name}-${vp}.png` });
+}
+
+type Scene = { name: string; run: (page: Page, vp: (typeof VPS)[number]) => Promise<void> };
+
+const SCENES: Scene[] = [
+  {
+    name: 'action-bar-settler-in-city',
+    run: async (page) => {
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const p = g.config.playerCivId;
+        const city = g.cities.find((c: any) => c.civId === p);
+        g.playerCiv.techs.push('pottery');
+        const s = g.spawnUnit(p, 'settler', city.x, city.y);
+        g.selectedUnitId = s.id;
+        g.cameraX = city.x;
+        g.cameraY = city.y;
+        w.__epochApp.updateHUD();
+      });
+    },
+  },
+  {
+    name: 'action-bar-more-open',
+    run: async (page) => {
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const p = g.config.playerCivId;
+        const city = g.cities.find((c: any) => c.civId === p);
+        const s = g.spawnUnit(p, 'engineers', city.x, city.y);
+        g.selectedUnitId = s.id;
+        g.cameraX = city.x;
+        g.cameraY = city.y;
+        w.__epochApp.actionSheet = 'more';
+        w.__epochApp.actionSheetUnit = s.id;
+        w.__epochApp.updateHUD();
+      });
+    },
+  },
+];
+
+test.describe('ui3 screenshots', () => {
+  test.skip(!process.env.UI3_SHOTS, 'set UI3_SHOTS=1 to regenerate docs/screenshots/ui3');
+  for (const vp of VPS) {
+    test.describe(vp.name, () => {
+      test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch, deviceScaleFactor: 1 });
+      for (const sc of SCENES) {
+        if (ONLY && !sc.name.includes(ONLY)) continue;
+        test(sc.name, async ({ page }) => {
+          await tiny(page);
+          await sc.run(page, vp);
+          await shot(page, sc.name, vp.name);
+        });
+      }
+    });
+  }
+});

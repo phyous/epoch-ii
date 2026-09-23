@@ -840,6 +840,7 @@ export class App {
               <div class="action-summary" data-testid="action-summary"></div>
               <div class="action-row">
                 <div class="action-scroll" data-testid="action-buttons" role="toolbar" aria-label="Unit orders"></div>
+                <div class="action-more-slot" data-testid="action-more-slot"></div>
                 <button type="button" class="action-primary end-turn" data-testid="btn-endturn-bar" title="End Turn">
                   ${glyph('endturn')}<span class="action-primary-label">End Turn</span>
                 </button>
@@ -914,11 +915,14 @@ export class App {
       canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false } as AddEventListenerOptions);
     }
     let lastCompact = this.isCompact();
+    let lastSlots = this.actionSlots();
     const onResize = () => {
       this.fitCanvas(canvas);
       const c = this.isCompact();
-      if (c !== lastCompact) {
+      const slots = this.actionSlots();
+      if (c !== lastCompact || slots !== lastSlots) {
         lastCompact = c;
+        lastSlots = slots;
         this.actionSheet = null;
         this.renderActionBar();
       }
@@ -3204,6 +3208,7 @@ export class App {
     let html = '';
     let summaryHtml = '';
     let sheetHtml = '';
+    let moreHtml = '';
     const compact = this.isCompact();
     if (u && u.civId === pid) {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
@@ -3499,23 +3504,40 @@ export class App {
       if (!compact) {
         html += P.join('') + S.join('');
       } else {
-        html += P.join('');
-        if (B.length) {
-          html += btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
-            testid: 'btn-sheet-build',
-            cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
-            title: 'Terrain work',
-          });
-        }
-        if (S.length) {
-          html += btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
-            testid: 'btn-sheet-more',
-            cls: `act-sheet-toggle${this.actionSheet === 'more' ? ' active' : ''}`,
-            title: 'More orders',
-          });
+        // Phone bar: a fixed number of primary slots, then More (own slot), then
+        // Next/End (own slot). Nothing scrolls or overlaps: overflow goes to More.
+        const slots = this.actionSlots();
+        const buildBtn = B.length
+          ? btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
+              testid: 'btn-sheet-build',
+              cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
+              title: 'Terrain work',
+            })
+          : '';
+        // Inline menus (spy ops) never sit in the bar: they open as a sheet.
+        const inline = P.filter((h) => h.startsWith('<div'));
+        const buttons = P.filter((h) => !h.startsWith('<div'));
+        const room = Math.max(1, slots - (buildBtn ? 1 : 0));
+        const ranked = buttons
+          .map((h, i) => ({ h, i, r: this.actionRank(h) }))
+          .sort((a, b) => a.r - b.r || a.i - b.i);
+        const keep = new Set(ranked.slice(0, room).map((o) => o.i));
+        const shown = buttons.filter((_, i) => keep.has(i));
+        const overflow = buttons.filter((_, i) => !keep.has(i));
+        if (buildBtn) shown.splice(Math.min(shown.length, 2), 0, buildBtn);
+        html += shown.join('');
+        const more = [...overflow, ...S];
+        moreHtml = btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
+          testid: 'btn-sheet-more',
+          cls: `act-sheet-toggle act-more-btn${this.actionSheet === 'more' ? ' active' : ''}`,
+          title: 'More orders',
+          sub: overflow.length ? `+${overflow.length}` : undefined,
+        });
+        if (inline.length && this.spyMenuOpen) {
+          sheetHtml = `<div class="act-sheet" data-testid="action-sheet-spy"><div class="act-sheet-title">Espionage</div><div class="act-sheet-grid">${inline.join('')}</div></div>`;
         }
         if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
-        if (this.actionSheet === 'more' && S.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${S.join('')}</div></div>`;
+        if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
       }
     } else {
       const selCity = g.selectedCity();
@@ -3537,6 +3559,12 @@ export class App {
       html += btn('next', 'Next Unit', glyph('next'), { key: 'Tab', disabled: !this.playerMovableUnits().length });
     }
     wrap.innerHTML = html;
+    wrap.style.setProperty('--act-slots', String(this.actionSlots()));
+    const moreSlot = this.root.querySelector('[data-testid="action-more-slot"]') as HTMLElement | null;
+    if (moreSlot) {
+      moreSlot.innerHTML = moreHtml;
+      moreSlot.classList.toggle('hidden', !moreHtml);
+    }
     if (summary) summary.innerHTML = summaryHtml;
     const sheetHost = this.root.querySelector('[data-testid="action-sheet-host"]') as HTMLElement | null;
     if (sheetHost) {
@@ -3544,6 +3572,52 @@ export class App {
       sheetHost.classList.toggle('hidden', !sheetHtml);
     }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
+  }
+
+  /**
+   * Phone bar: how many primary buttons fit beside More and Next/End.
+   * 3 on narrow portrait phones, 4 when there is room (landscape, tablets).
+   */
+  actionSlots(): number {
+    const w = typeof innerWidth === 'number' ? innerWidth : 390;
+    const h = typeof innerHeight === 'number' ? innerHeight : 844;
+    if (h <= 500) return 4; // landscape: the summary moves to the left column
+    if (w < 330) return 2;
+    return w < 480 ? 3 : 4;
+  }
+
+  /** Priority of a bar button (lower = keep in the bar; the rest go to More). */
+  actionRank(html: string): number {
+    const m = /data-action="([^"]+)"/.exec(html);
+    const a = m ? m[1]! : '';
+    if (/aria-disabled="true"|\sdisabled[\s>]/.test(html.split('>')[0]!)) return 20;
+    const R: Record<string, number> = {
+      found: 0,
+      'view-city': 1,
+      'spy-menu': 1,
+      helpwonder: 2,
+      unload: 2,
+      paradrop: 2,
+      rebase: 2,
+      join: 3,
+      trade: 3,
+      wake: 3,
+      fortify: 4,
+      explore: 4,
+      pillage: 5,
+      skip: 5,
+      upgrade: 6,
+      'to-ship': 6,
+      goto: 7,
+      transform: 7,
+      'cargo-pick': 9,
+    };
+    return R[a] ?? 8;
+  }
+
+  /** Every unit type id (tests / debug). */
+  allUnitTypeIds(): string[] {
+    return UNIT_TYPES.map((t) => t.id);
   }
 
   /** CSS background for a unit sprite scaled to `size` px. */

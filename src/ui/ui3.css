@@ -1,0 +1,49 @@
+/* ═══ UI round 3: phone-first fixes (action bar, units-here sheet, tech sheet, odds card…) ═══ */
+
+/* ——— Phone action bar: fixed primary slots · More slot · Next/End slot ——— */
+.action-more-slot { display: none; }
+@media (max-width: 900px), (max-height: 500px) {
+  .action-row {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: stretch;
+    gap: 0.3rem;
+  }
+  .action-scroll {
+    display: grid !important;
+    grid-template-columns: repeat(var(--act-slots, 3), minmax(0, 1fr));
+    gap: 0.3rem;
+    overflow: hidden !important;
+    padding: 2px;
+    mask-image: none;
+    touch-action: manipulation;
+  }
+  .action-scroll:empty { display: block !important; }
+  .action-scroll .act-btn {
+    grid-column: auto !important;
+    width: 100%;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+  .action-more-slot { display: flex; padding: 2px 0; }
+  .action-more-slot.hidden { display: flex; visibility: hidden; }
+  .action-more-slot .act-btn {
+    width: 58px;
+    min-width: 58px !important;
+    max-width: 58px;
+    padding: 0.2rem 0.15rem !important;
+  }
+  .action-more-slot .act-btn .act-label { font-size: 0.68rem; }
+  .action-more-slot .act-btn .act-sub { color: var(--chrome-brass-hi); font-size: 0.62rem; }
+  .action-primary {
+    min-width: 82px !important;
+    padding: 0.25rem 0.4rem !important;
+  }
+  .action-scroll .act-btn .act-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 340px) {
+  .action-primary { min-width: 70px !important; font-size: 0.72rem; }
+}
+@media (max-width: 900px), (max-height: 500px) {
+  .act-sheet-grid .act-btn { grid-column: auto !important; }
+}
