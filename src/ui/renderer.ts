@@ -327,7 +327,7 @@ export class MapRenderer {
       stack.forEach((unit, i) => {
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
-        const idx = unitFrameIndex(unit.typeId, assets.unitMeta);
+        const idx = unitFrameIndex(unit.barbLeader ? 'barbarian_leader' : unit.typeId, assets.unitMeta);
         const col = idx % assets.unitMeta.cols;
         const row = (idx / assets.unitMeta.cols) | 0;
         const fw = assets.unitMeta.frameW;

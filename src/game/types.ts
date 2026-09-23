@@ -256,7 +256,7 @@ export interface Unit {
   knownFoes?: number[];
   /** Caravan: what to do on reaching its Goto city (chosen before it set out). */
   arrivalAction?: 'trade' | 'wonder' | null;
-  /** Barbarian leader (Civ II): captured alone for a ransom. Uses the Explorer sprite. */
+  /** Barbarian leader (Civ II): captured alone for a ransom. Explorer stats, own sprite ('barbarian_leader'). */
   barbLeader?: boolean;
 }
 

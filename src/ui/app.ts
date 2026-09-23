@@ -1673,7 +1673,7 @@ export class App {
     const other = targetCiv != null ? g.civs[targetCiv] : undefined;
     const atWar =
       !other || !!other.isBarbarian || targetCiv === BARBARIAN_CIV_ID || g.playerCiv.atWar.includes(other.id);
-    const defName = odds.defender ? g.getUnitType(odds.defender.typeId).name : '';
+    const defName = odds.defender ? (odds.defender.barbLeader ? 'Barbarian Leader' : g.getUnitType(odds.defender.typeId).name) : '';
     let label =
       odds.kind === 'fight'
         ? `vs ${defName}${odds.defender && odds.defender.veteran ? '*' : ''}`
@@ -2021,7 +2021,7 @@ export class App {
               <span class="stack-name">${ut?.name ?? u.typeId}${u.veteran ? ' <span class="vet-star">★</span>' : ''}</span>
               <span class="stack-meta">${u.hp}/${u.maxHp} HP · ${st}</span></button></li>`;
           }
-          return `<li><span class="civ-swatch" style="background:${owner?.color ?? '#888'}"></span> ${ut?.name ?? u.typeId} <span class="muted">${owner?.adjective ?? ''} · ${u.hp}/${u.maxHp} HP</span></li>`;
+          return `<li><span class="civ-swatch" style="background:${owner?.color ?? '#888'}"></span> ${u.barbLeader ? 'Barbarian Leader' : ut?.name ?? u.typeId} <span class="muted">${owner?.adjective ?? ''} · ${u.hp}/${u.maxHp} HP</span></li>`;
         })
         .join('');
       const cityLine = city
