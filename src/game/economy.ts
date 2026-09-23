@@ -50,22 +50,47 @@ export function ensureSpecialistsShape(city: City): void {
 }
 
 /**
- * NEXTIDLE follow-up2: coerce city array fields so picker/yield/HUD never
+ * NEXTIDLE follow-up5: return a real array even when assignment is a no-op
+ * (non-writable field or poison setter). Callers must use the return value
+ * for `.length` / for-of — never assume `city[key]` mutated successfully.
+ * Exact length crash field: `worked` (idleCitizens / ensureWorkedTiles).
+ */
+export function coerceCityArray<K extends 'buildings' | 'worked' | 'tradeRoutes'>(
+  city: City,
+  key: K
+): NonNullable<City[K]> {
+  const cur = city[key];
+  if (Array.isArray(cur)) return cur as NonNullable<City[K]>;
+  const empty = [] as NonNullable<City[K]>;
+  try {
+    city[key] = empty;
+  } catch {
+    /* non-writable */
+  }
+  if (Array.isArray(city[key])) return city[key] as NonNullable<City[K]>;
+  // Poison setter / non-writable getter: replace the property so later
+  // city[key].length / for-of see a real array (exact length field: worked).
+  try {
+    Object.defineProperty(city, key, {
+      value: empty,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } catch {
+    /* ignore — caller still has `empty` */
+  }
+  return (Array.isArray(city[key]) ? city[key] : empty) as NonNullable<City[K]>;
+}
+
+/**
+ * NEXTIDLE follow-up2/5: coerce city array fields so picker/yield/HUD never
  * hit `.length` / for-of on undefined (tradeRoutes/worked/buildings).
  */
 export function hydrateCity(city: City): City {
-  // Prefer assignment; fall back silently if a field is non-writable (loaded saves).
-  const ensureArr = <K extends 'buildings' | 'worked' | 'tradeRoutes'>(key: K) => {
-    if (Array.isArray(city[key])) return;
-    try {
-      city[key] = [] as City[K];
-    } catch {
-      /* non-writable */
-    }
-  };
-  ensureArr('buildings');
-  ensureArr('worked');
-  ensureArr('tradeRoutes');
+  coerceCityArray(city, 'buildings');
+  coerceCityArray(city, 'worked');
+  coerceCityArray(city, 'tradeRoutes');
   try {
     ensureSpecialistsShape(city);
   } catch {
@@ -77,16 +102,16 @@ export function hydrateCity(city: City): City {
 /** Citizens neither working a radius tile nor assigned as specialists. */
 export function idleCitizens(city: City): number {
   ensureSpecialistsShape(city);
-  // Guard worked without requiring map (ensureWorkedTiles needs GameMap)
-  if (!Array.isArray(city.worked)) city.worked = [];
-  return Math.max(0, city.size - city.worked.length - specialistCount(city));
+  // NEXTIDLE: exact "reading 'length'" was city.worked — always use local coerce
+  const worked = coerceCityArray(city, 'worked');
+  return Math.max(0, city.size - worked.length - specialistCount(city));
 }
 
 /** Clamp specialists so worked + specialists ≤ size. */
 export function clampSpecialists(city: City): void {
   ensureSpecialistsShape(city);
-  if (!Array.isArray(city.worked)) city.worked = [];
-  let overflow = specialistCount(city) + city.worked.length - city.size;
+  const worked = coerceCityArray(city, 'worked');
+  let overflow = specialistCount(city) + worked.length - city.size;
   if (overflow <= 0) return;
   for (const kind of ['scientist', 'taxman', 'entertainer'] as SpecialistKind[]) {
     while (overflow > 0 && city.specialists[kind] > 0) {
@@ -204,13 +229,12 @@ export function autoAssignWorkedTiles(city: City, map: GameMap): void {
  * trim to citizen cap, and fill empties by auto-assign.
  */
 export function ensureWorkedTiles(city: City, map: GameMap): void {
-  if (!city.worked || !Array.isArray(city.worked)) {
-    city.worked = [];
-  }
+  // Local coerce — never for-of / .length on city.worked when hydrate write fails
+  let worked = coerceCityArray(city, 'worked');
   // Dedup + validate offsets still in radius / on map
   const seen = new Set<string>();
   const valid: WorkedOffset[] = [];
-  for (const o of city.worked) {
+  for (const o of worked) {
     if (!o || typeof o.dx !== 'number' || typeof o.dy !== 'number') continue;
     if (!isWorkableOffset(o.dx, o.dy)) continue;
     if (!tileAtOffset(city, map, o.dx, o.dy)) continue;
@@ -219,49 +243,92 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
     seen.add(k);
     valid.push({ dx: o.dx, dy: o.dy });
   }
-  city.worked = valid;
+  worked = valid;
+  try {
+    city.worked = worked;
+  } catch {
+    /* poison / non-writable */
+  }
+  if (!Array.isArray(city.worked)) {
+    try {
+      Object.defineProperty(city, 'worked', {
+        value: worked,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    } catch {
+      /* ignore — callers still use coerceCityArray */
+    }
+  }
 
-  if (city.worked.length === 0) {
+  worked = Array.isArray(city.worked) ? city.worked : worked;
+  if (worked.length === 0) {
     autoAssignWorkedTiles(city, map);
+    coerceCityArray(city, 'worked');
     return;
   }
 
   // Over citizen cap (e.g. after shrink): drop worst first
-  if (city.worked.length > city.size) {
-    trimWorstWorked(city, map, city.worked.length - city.size);
+  if (worked.length > city.size) {
+    trimWorstWorked(city, map, worked.length - city.size);
   }
   // Specialists share the citizen pool with worked tiles
   clampSpecialists(city);
 }
 
 function trimWorstWorked(city: City, map: GameMap, count: number): void {
-  if (count <= 0 || city.worked.length === 0) return;
-  const scored = city.worked.map((o) => {
+  const worked = coerceCityArray(city, 'worked');
+  if (count <= 0 || worked.length === 0) return;
+  const scored = worked.map((o) => {
     const t = tileAtOffset(city, map, o.dx, o.dy)!;
     return { o, score: tileWorkScore(t) };
   });
   scored.sort((a, b) => a.score - b.score || a.o.dx - b.o.dx || a.o.dy - b.o.dy);
   const drop = new Set(scored.slice(0, count).map((s) => offsetKey(s.o)));
-  city.worked = city.worked.filter((o) => !drop.has(offsetKey(o)));
+  const next = worked.filter((o) => !drop.has(offsetKey(o)));
+  try {
+    city.worked = next;
+  } catch {
+    try {
+      Object.defineProperty(city, 'worked', {
+        value: next,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /** On growth: auto-work the best available unworked tile. */
 export function onCityGrowthAssign(city: City, map: GameMap): void {
   ensureWorkedTiles(city, map);
-  if (city.worked.length >= city.size) return;
-  const workedKeys = new Set(city.worked.map(offsetKey));
+  const worked = coerceCityArray(city, 'worked');
+  if (worked.length >= city.size) return;
+  const workedKeys = new Set(worked.map(offsetKey));
   const candidates = listWorkCandidates(city, map)
     .filter((c) => !workedKeys.has(`${c.dx},${c.dy}`))
     .sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
   const next = candidates[0];
-  if (next) city.worked.push({ dx: next.dx, dy: next.dy });
+  if (next) {
+    worked.push({ dx: next.dx, dy: next.dy });
+    try {
+      city.worked = worked;
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /** On shrink: drop the worst worked tile. */
 export function onCityShrinkAssign(city: City, map: GameMap): void {
   ensureWorkedTiles(city, map);
-  if (city.worked.length > city.size) {
-    trimWorstWorked(city, map, city.worked.length - city.size);
+  const worked = coerceCityArray(city, 'worked');
+  if (worked.length > city.size) {
+    trimWorstWorked(city, map, worked.length - city.size);
   }
 }
 
@@ -499,13 +566,15 @@ export function calcCityYield(
   let shields = 0;
   let trade = 0;
   const mods = govModifiers(civ);
+  // Local buildings refs — poison hydrate must not leave .includes on undefined
+  const cityBuildings = coerceCityArray(city, 'buildings');
   const hasColossus = cities.some(
-    (c) => c.civId === civ.id && c.buildings.includes('colossus')
+    (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('colossus')
   );
   const hasArchive = cities.some(
-    (c) => c.civId === civ.id && c.buildings.includes('great_library')
+    (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('great_library')
   );
-  const hasIronworks = city.buildings.includes('ironworks');
+  const hasIronworks = cityBuildings.includes('ironworks');
 
   for (const t of tiles) {
     const y = tileBaseYield(t, civ, { hasColossus });
@@ -516,28 +585,28 @@ export function calcCityYield(
 
   food += 1;
   // BALANCE-EARLY: capital (palace) free shields +2; other cities keep +1
-  shields += city.buildings.includes('palace') ? 2 : 1;
+  shields += cityBuildings.includes('palace') ? 2 : 1;
 
   trade += tradeRouteBonus(city, cities.length ? cities : [city]);
 
-  if (city.buildings.includes('factory')) {
+  if (cityBuildings.includes('factory')) {
     shields = Math.floor(shields * 1.5);
     if (techFactoryBonus(civ)) shields = Math.floor(shields * 1.25);
   }
-  if (city.buildings.includes('power_plant') && city.buildings.includes('factory')) {
+  if (cityBuildings.includes('power_plant') && cityBuildings.includes('factory')) {
     shields = Math.floor(shields * 1.5);
   }
   if (hasIronworks) shields = Math.floor(shields * 1.5);
 
   shields += techShieldFlat(civ);
-  if (city.buildings.includes('clinic')) food += 1;
+  if (cityBuildings.includes('clinic')) food += 1;
   shields = Math.floor(shields * mods.production);
 
   let corruptionRate = Math.min(
     0.6,
-    capitalDist * 0.03 * (city.buildings.includes('palace') ? 0 : 1) * mods.corruption
+    capitalDist * 0.03 * (cityBuildings.includes('palace') ? 0 : 1) * mods.corruption
   );
-  if (city.buildings.includes('courthouse')) corruptionRate *= 0.5;
+  if (cityBuildings.includes('courthouse')) corruptionRate *= 0.5;
   const lost = Math.floor(trade * corruptionRate);
   trade -= lost;
 
@@ -546,15 +615,15 @@ export function calcCityYield(
   let luxuries = Math.floor(trade * (rates.lux / 10));
   let gold = Math.max(0, trade - science - luxuries);
 
-  if (city.buildings.includes('marketplace')) gold = Math.floor(gold * 1.5);
-  if (city.buildings.includes('bank')) gold = Math.floor(gold * 1.5);
-  if (city.buildings.includes('library')) science = Math.floor(science * 1.5);
-  if (city.buildings.includes('university')) science = Math.floor(science * 1.5);
+  if (cityBuildings.includes('marketplace')) gold = Math.floor(gold * 1.5);
+  if (cityBuildings.includes('bank')) gold = Math.floor(gold * 1.5);
+  if (cityBuildings.includes('library')) science = Math.floor(science * 1.5);
+  if (cityBuildings.includes('university')) science = Math.floor(science * 1.5);
   if (hasArchive) science += 1;
-  if (city.buildings.includes('atomics_lab')) science += 2;
+  if (cityBuildings.includes('atomics_lab')) science += 2;
   science += techScienceFlat(civ);
   // BALANCE-EARLY: palace grants +1 flat science from founding (no Alphabet chicken-egg)
-  if (city.buildings.includes('palace')) science += 1;
+  if (cityBuildings.includes('palace')) science += 1;
   gold += techGoldFlat(civ);
 
   science = Math.floor(science * mods.science * techScienceMult(civ));

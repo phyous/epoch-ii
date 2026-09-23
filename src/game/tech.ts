@@ -60,8 +60,26 @@ export function techDepth(techId: string): number {
 }
 
 function civTechs(civ: CivState): string[] {
-  if (!Array.isArray(civ.techs)) civ.techs = [];
-  return civ.techs;
+  // NEXTIDLE: return a real array even if assignment is a poison no-op
+  if (Array.isArray(civ.techs)) return civ.techs;
+  const empty: string[] = [];
+  try {
+    civ.techs = empty;
+  } catch {
+    /* non-writable */
+  }
+  if (Array.isArray(civ.techs)) return civ.techs;
+  try {
+    Object.defineProperty(civ, 'techs', {
+      value: empty,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } catch {
+    /* ignore */
+  }
+  return Array.isArray(civ.techs) ? civ.techs : empty;
 }
 
 export function canResearch(civ: CivState, techId: string): boolean {

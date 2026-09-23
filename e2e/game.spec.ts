@@ -7242,4 +7242,142 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  // NEXTIDLE-PROD-LENGTH follow-up5 [P1]: poison getters (hydrate write no-op) must not
+  // throw reading worked.length / for-of tradeRoutes during Barracks→Warrior→Begin.
+  // Exact undefined field: city.worked (also tradeRoutes/buildings/techs/idle queue).
+  test('NEXTIDLE follow-up5: poison worked getter; Barracks→Warrior→Begin; zero length TypeErrors', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const lengthTypeErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.stack || err.message);
+    });
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (/TypeError/i.test(text) && /length/i.test(text)) {
+        lengthTypeErrors.push(`${msg.type()}: ${text}`);
+      }
+    });
+
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            name: string;
+            production: string | null;
+            buildings: unknown;
+            tradeRoutes: unknown;
+            worked: unknown;
+            specialists: unknown;
+          }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+          }[];
+          civs: { techs: unknown; researching: string | null }[];
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown;
+        };
+        __epochApp: {
+          sciencePickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          productionPickerTab: string;
+          maybeShowProductionPicker: () => boolean;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const rome = g.cities.find((c) => c.civId === pid)!;
+      rome.name = 'Rome';
+      rome.production = null;
+      rome.buildings = ['palace'];
+      rome.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      const poison = (obj: object, key: string) => {
+        Object.defineProperty(obj, key, {
+          get() {
+            return undefined;
+          },
+          set() {
+            /* swallow — hydrate write becomes a no-op */
+          },
+          enumerable: true,
+          configurable: true,
+        });
+      };
+      poison(rome, 'worked');
+      poison(rome, 'tradeRoutes');
+      for (const u of g.units.filter((x) => x.civId === pid)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      const civ = g.civs[pid]!;
+      if (!Array.isArray(civ.techs)) civ.techs = [];
+      const techs = civ.techs as string[];
+      if (!techs.includes('bronze_working')) techs.push('bronze_working');
+      civ.researching = 'pottery';
+      g.playerJustDiscovered = null;
+      app.sciencePickerGate = false;
+      app.pendingSciencePickerAfterCity = false;
+      g.playerProductionIdleQueue = [];
+      app.productionPickerTab = 'units';
+      app.maybeShowProductionPicker();
+    });
+
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
+
+    pageErrors.length = 0;
+    lengthTypeErrors.length = 0;
+
+    await page.locator('[data-prod-pick-tab="buildings"]').click();
+    await expect(page.getByTestId('prod-pick-barracks')).toBeVisible({ timeout: 5_000 });
+    await page.getByTestId('prod-pick-barracks').click();
+    await page.locator('[data-prod-pick-tab="units"]').click();
+    await page.getByTestId('prod-pick-warrior').click();
+    await expect(page.getByTestId('production-begin')).toBeEnabled();
+    await page.getByTestId('production-begin').click();
+
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => {
+          const g = (
+            window as unknown as {
+              __epochGame: {
+                statusMessage: string;
+                cities: { name: string; production: string | null }[];
+              };
+            }
+          ).__epochGame;
+          const rome = g.cities.find((c) => c.name === 'Rome');
+          return {
+            status: g.statusMessage,
+            prod: rome?.production ?? null,
+            picker: !!document.querySelector('[data-testid="production-picker"]'),
+          };
+        });
+      })
+      .toMatchObject({
+        prod: 'warrior',
+        picker: false,
+      });
+
+    expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
+    expect(
+      lengthTypeErrors,
+      `TypeError length console:\n${lengthTypeErrors.join('\n')}`
+    ).toEqual([]);
+  });
+
+
 });
