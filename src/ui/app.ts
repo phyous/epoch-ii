@@ -2083,7 +2083,12 @@ export class App {
     // Disorder freezes shields only — food net is unchanged (CITY-CIVIL-DISORDER-POP-LOSS)
     const foodPerTurn = yld.food + (city.celebrating ? 1 : 0);
     const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
-    const units = unlockedUnits(civ);
+    // INLAND-CITY-NAVAL-PRODUCTION: hide sea units in inland cities (match "Inland" label).
+    const coastalCity = isCoastal(g.map, city.x, city.y);
+    const units = unlockedUnits(civ).filter((id) => {
+      const u = UNIT_TYPES.find((x) => x.id === id);
+      return !(u?.domain === 'sea' && !coastalCity);
+    });
     const cityBuildings = coerceCityArray(city, 'buildings');
     const buildings = unlockedBuildings(civ).filter((b) => !cityBuildings.includes(b));
     const eaten = city.size * 2;
@@ -2553,6 +2558,11 @@ export class App {
           const prodId = (btn as HTMLElement).dataset.prod!;
           if (!canProduce(civ, prodId)) {
             this.showToast('Requires technology we have not discovered.');
+            return;
+          }
+          const utClick = UNIT_TYPES.find((u) => u.id === prodId);
+          if (utClick?.domain === 'sea' && !isCoastal(g.map, city.x, city.y)) {
+            this.showToast('Naval units require a coastal city.');
             return;
           }
           g.setProduction(city.id, prodId);
@@ -3937,7 +3947,12 @@ export class App {
     hydrateCity(city);
     const bldArr = coerceCityArray(city, 'buildings');
     coerceArrayProp<string>(g.playerCiv, 'techs');
-    const units = unlockedUnits(g.playerCiv);
+    // INLAND-CITY-NAVAL-PRODUCTION: picker Begin refuses inland naval.
+    const coastalCity = isCoastal(g.map, city.x, city.y);
+    const units = unlockedUnits(g.playerCiv).filter((id) => {
+      const u = UNIT_TYPES.find((x) => x.id === id);
+      return !(u?.domain === 'sea' && !coastalCity);
+    });
     const buildings = unlockedBuildings(g.playerCiv).filter((b) => !bldArr.includes(b));
     const worldWonders = new Set(
       cities.flatMap((c) => {
@@ -3952,8 +3967,8 @@ export class App {
     });
     const allowed =
       units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
-    // TECH-GATE: owning player civ techs only
-    if (!allowed || !canProduce(g.playerCiv, prodId)) return;
+    // TECH-GATE + coastal gate: owning player civ techs only; sea needs coast
+    if (!allowed || !canProduce(g.playerCiv, prodId) || !g.cityCanProduce(city, prodId)) return;
     sfxUiConfirm();
     g.setProduction(city.id, prodId);
     // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
@@ -4017,7 +4032,12 @@ export class App {
 
     const civ = g.playerCiv;
     coerceArrayProp<string>(civ, 'techs');
-    const units = unlockedUnits(civ);
+    // INLAND-CITY-NAVAL-PRODUCTION: hide sea units when city is inland.
+    const coastalCity = isCoastal(g.map, city.x, city.y);
+    const units = unlockedUnits(civ).filter((id) => {
+      const u = UNIT_TYPES.find((x) => x.id === id);
+      return !(u?.domain === 'sea' && !coastalCity);
+    });
     const cityBlds = coerceCityArray(city, 'buildings');
     const buildings = unlockedBuildings(civ).filter((b) => !cityBlds.includes(b));
     const worldWonders = new Set(
