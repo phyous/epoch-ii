@@ -213,6 +213,11 @@ export interface CivState {
   alive: boolean;
   score: number;
   isBarbarian?: boolean;
+  /**
+   * True if this civ was seated into the game (player or picked AI opponent).
+   * Roster fillers left inactive at setup stay false so they do not affect conquest.
+   */
+  inGame?: boolean;
 }
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';

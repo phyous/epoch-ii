@@ -55,6 +55,31 @@ export function countBarbarianCities(cities: City[]): number {
   return cities.filter((c) => c.civId === BARBARIAN_CIV_ID).length;
 }
 
+
+/** Seated civs only — roster fillers never count toward conquest contact rules. */
+export function isInGameCiv(c: CivState): boolean {
+  if (c.isBarbarian || c.id === BARBARIAN_CIV_ID) return false;
+  if (c.inGame === true) return true;
+  if (c.inGame === false) return false;
+  // Legacy saves: alive civs (or any with researched techs / score) were seated.
+  return c.alive || (c.techs?.length ?? 0) > 0 || (c.score ?? 0) > 0;
+}
+
+/**
+ * CONQUEST-VICTORY-RAGING-RIVAL-COLLAPSE:
+ * Player conquest requires contact with every seated rival. Unmet rivals that
+ * collapse to barbarians (or anyone else) must not award "conquered the world".
+ */
+export function playerHasMetAllInGameRivals(
+  civs: CivState[],
+  playerCivId: number
+): boolean {
+  const player = civs.find((c) => c.id === playerCivId);
+  if (!player) return false;
+  const rivals = civs.filter((c) => c.id !== playerCivId && isInGameCiv(c));
+  return rivals.every((c) => player.met.includes(c.id));
+}
+
 export function checkVictory(
   civs: CivState[],
   cities: City[],
@@ -80,21 +105,27 @@ export function checkVictory(
 
   // Conquest: sole surviving playable civ (must still be alive — settlers count via checkAlive).
   // Barbarian-held cities do not block conquest; they are noted in the message (Barbs on only).
+  // CONQUEST-VICTORY-RAGING-RIVAL-COLLAPSE: player conquest also requires having met every
+  // seated rival. Unmet rivals collapsing into barb enclaves must not award conquest.
   if (alive.length === 1) {
     const winner = alive[0]!.id;
-    const def = CIVS[winner]!;
-    // Civ demonyms are plural (Romans, Egyptians, …) → "have"; enclave verb agrees in number.
-    let message = `${def.name} have conquered the world under ${def.leader}!`;
-    if (barbCities > 0) {
-      const enclaves = barbCities === 1 ? 'enclave' : 'enclaves';
-      const remain = barbCities === 1 ? 'remains' : 'remain';
-      message += ` (${barbCities} barbarian ${enclaves} ${remain}.)`;
+    if (winner === playerCivId && !playerHasMetAllInGameRivals(civs, playerCivId)) {
+      // Fall through — science / defeat checks may still apply; no phantom conquest.
+    } else {
+      const def = CIVS[winner]!;
+      // Civ demonyms are plural (Romans, Egyptians, …) → "have"; enclave verb agrees in number.
+      let message = `${def.name} have conquered the world under ${def.leader}!`;
+      if (barbCities > 0) {
+        const enclaves = barbCities === 1 ? 'enclave' : 'enclaves';
+        const remain = barbCities === 1 ? 'remains' : 'remain';
+        message += ` (${barbCities} barbarian ${enclaves} ${remain}.)`;
+      }
+      return {
+        type: 'conquest',
+        winnerCivId: winner,
+        message,
+      };
     }
-    return {
-      type: 'conquest',
-      winnerCivId: winner,
-      message,
-    };
   }
 
   for (const city of realCities) {

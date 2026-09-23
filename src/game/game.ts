@@ -193,6 +193,9 @@ export class Game {
     for (let i = 0; i < PLAYABLE_CIV_COUNT; i++) {
       if (i !== p && i !== e) {
         this.civs[i]!.alive = false;
+        this.civs[i]!.inGame = false;
+      } else {
+        this.civs[i]!.inGame = true;
       }
     }
     const civP = this.civs[p]!;
@@ -266,6 +269,7 @@ export class Game {
       anarchyTurns: 0,
       alive: true,
       score: 0,
+      inGame: false,
     };
   }
 
@@ -295,8 +299,12 @@ export class Game {
     const keep = new Set(active);
     for (const civ of this.civs) {
       if (civ.isBarbarian || civ.id === BARBARIAN_CIV_ID) continue;
-      if (keep.has(civ.id)) continue;
+      if (keep.has(civ.id)) {
+        civ.inGame = true;
+        continue;
+      }
       civ.alive = false;
+      civ.inGame = false;
       this.units = this.units.filter((u) => u.civId !== civ.id);
       this.cities = this.cities.filter((c) => c.civId !== civ.id);
     }
@@ -1069,11 +1077,17 @@ export class Game {
     if (result.defenderDied) {
       this.removeUnit(defender);
       if (!this.unitsAt(x, y).some((u) => u.civId === defender.civId)) {
+        // LAST-UNIT-KILL-ELIMINATES-CIV: killing the last defender must NOT
+        // auto-capture or eliminate a civ that still owns the city. City
+        // ownership changes only via attacking an already-empty city or
+        // moving onto an empty foreign city (occupation). Field kills advance
+        // onto the tile; city-tile kills leave occupation as a follow-up.
         if (city && city.civId === defender.civId) {
-          this.captureCity(city, unit);
+          // Leave attacker in place — player/AI must occupy separately.
+        } else {
+          unit.x = x;
+          unit.y = y;
         }
-        unit.x = x;
-        unit.y = y;
       }
     }
     if (result.attackerDied) {
@@ -1575,6 +1589,11 @@ export class Game {
     }
   }
 
+  /**
+   * LAST-UNIT-KILL-ELIMINATES-CIV: a civ with remaining cities is never
+   * eliminated when its last field unit dies. Only zero cities AND zero
+   * settlers means elimination (city ownership changes via capture/revolt).
+   */
   checkAlive(): void {
     for (const civ of this.civs) {
       if (!civ.alive || civ.isBarbarian) continue;
@@ -2342,6 +2361,10 @@ export class Game {
       if (!c.attitudes) c.attitudes = {};
       if (c.scienceRate === undefined) c.scienceRate = 5;
       if (c.luxRate === undefined) c.luxRate = 0;
+      // CONQUEST-CONTACT: legacy saves lack inGame — infer seated civs.
+      if (c.inGame === undefined && !c.isBarbarian) {
+        c.inGame = c.alive || (c.techs?.length ?? 0) > 0 || (c.score ?? 0) > 0;
+      }
       normalizedRates(c);
     }
     const units = data.units as Unit[];
