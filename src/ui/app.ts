@@ -1537,11 +1537,27 @@ export class App {
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
         const cityHere = g.cityAt(u.x, u.y);
         const canFound = ut.settler ? g.canFoundCity(u) : false;
-        const tooClose = ut.settler && !cityHere && g.tooCloseToCity(u.x, u.y);
+        const tooClose = !!(ut.settler && !cityHere && g.tooCloseToCity(u.x, u.y));
+        const foundLabel = canFound
+          ? 'Found City (B)'
+          : tooClose
+            ? 'Too Close'
+            : cityHere
+              ? 'Tile Occupied'
+              : 'Cannot Found';
+        const foundTitle = canFound
+          ? 'Found a city here'
+          : cityHere
+            ? 'Tile already has a city'
+            : tooClose
+              ? 'Too close to another city (including diagonals)'
+              : 'Cannot found city on this tile';
         const viewCityBtn =
           cityHere && cityHere.civId === g.config.playerCivId
             ? `<button data-testid="btn-view-city" class="primary">Open City</button>`
             : '';
+        // NEXTIDLE: never let undef techs throw on .includes during HUD refresh after Begin
+        if (!Array.isArray(civ.techs)) civ.techs = [];
         const canRail = civ.techs.includes('railroad');
         const canFarm = civ.techs.includes('refrigeration');
         const canIrrig = civ.techs.includes('pottery');
@@ -1569,7 +1585,7 @@ export class App {
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${(Array.isArray(u.cargo) ? u.cargo : (u.cargo = [])).length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
-            ${ut.settler ? `<button data-testid="btn-found" ${canFound ? '' : 'disabled'} title="${canFound ? 'Found a city here' : cityHere ? 'Tile already has a city' : tooClose ? 'Too close to another city' : 'Cannot found city on this tile'}">Found City (B)</button>` : ''}
+            ${ut.settler ? `<button data-testid="btn-found" class="${canFound ? '' : 'btn-found-blocked'}" ${canFound ? '' : 'disabled'} title="${foundTitle}">${foundLabel}</button>` : ''}
             ${u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep'
               ? `<button data-testid="btn-wake">${g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' ? 'Cancel Goto (U)' : 'Wake (U)'}</button>`
               : `<button data-testid="btn-fortify">Fortify (F)</button><button data-testid="btn-skip" title="Skip remaining moves this turn">Skip (Space)</button>`}
@@ -1738,13 +1754,13 @@ export class App {
           let beakers = 0;
           let happy = 0;
           let unhappy = 0;
-          for (const city of cities) {
-            if (!Array.isArray(city.buildings)) city.buildings = [];
-          }
-          const cap = cities.find((c) => c.buildings.includes('palace'));
+          for (const city of cities) hydrateCity(city);
+          const cap = cities.find((c) =>
+            (Array.isArray(c.buildings) ? c.buildings : []).includes('palace')
+          );
           for (const city of cities) {
             const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
-            const yld = calcCityYield(city, g.map, civ, dist, g.cities);
+            const yld = calcCityYield(city, g.map, civ, dist, Array.isArray(g.cities) ? g.cities : cities);
             beakers += yld.science;
             happy += city.happy;
             unhappy += city.unhappy;
@@ -1926,12 +1942,14 @@ export class App {
 
   /** Pixel icon from icons.png strip (16×16). */
   sheetIcon(name: string, title = ''): string {
-    const meta = this.assets.iconMeta;
-    const i = meta.icons.indexOf(name);
+    const meta = this.assets?.iconMeta;
+    const icons = Array.isArray(meta?.icons) ? meta!.icons : [];
+    const i = icons.indexOf(name);
     const idx = i >= 0 ? i : 0;
-    const s = meta.size;
+    const s = meta?.size ?? 16;
     const tip = title || name;
-    return `<span class="sheet-icon" title="${tip}" style="width:${s}px;height:${s}px;background-image:url(./assets/icons.png);background-position:-${idx * s}px 0;background-size:${meta.icons.length * s}px ${s}px"></span>`;
+    const strip = Math.max(1, icons.length) * s;
+    return `<span class="sheet-icon" title="${tip}" style="width:${s}px;height:${s}px;background-image:url(./assets/icons.png);background-position:-${idx * s}px 0;background-size:${strip}px ${s}px"></span>`;
   }
 
   iconRow(kind: string, count: number, surplusFrom = 0): string {

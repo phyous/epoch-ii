@@ -54,10 +54,23 @@ export function ensureSpecialistsShape(city: City): void {
  * hit `.length` / for-of on undefined (tradeRoutes/worked/buildings).
  */
 export function hydrateCity(city: City): City {
-  if (!Array.isArray(city.buildings)) city.buildings = [];
-  if (!Array.isArray(city.worked)) city.worked = [];
-  if (!Array.isArray(city.tradeRoutes)) city.tradeRoutes = [];
-  ensureSpecialistsShape(city);
+  // Prefer assignment; fall back silently if a field is non-writable (loaded saves).
+  const ensureArr = <K extends 'buildings' | 'worked' | 'tradeRoutes'>(key: K) => {
+    if (Array.isArray(city[key])) return;
+    try {
+      city[key] = [] as City[K];
+    } catch {
+      /* non-writable */
+    }
+  };
+  ensureArr('buildings');
+  ensureArr('worked');
+  ensureArr('tradeRoutes');
+  try {
+    ensureSpecialistsShape(city);
+  } catch {
+    /* ignore */
+  }
   return city;
 }
 
@@ -257,9 +270,11 @@ export function onCityShrinkAssign(city: City, map: GameMap): void {
  * Uses player assignment when present; auto-assigns if empty.
  */
 export function workedTiles(city: City, map: GameMap): Tile[] {
+  hydrateCity(city);
   ensureWorkedTiles(city, map);
   const tiles: Tile[] = [map.tiles[city.y]![city.x]!];
-  for (const o of city.worked) {
+  const worked = Array.isArray(city.worked) ? city.worked : [];
+  for (const o of worked) {
     const t = tileAtOffset(city, map, o.dx, o.dy);
     if (t) tiles.push(t);
   }
@@ -476,16 +491,18 @@ export function calcCityYield(
   allCities: City[] = []
 ): CityYield {
   hydrateCity(city);
-  for (const c of allCities) hydrateCity(c);
+  // Explicit undefined/null must not skip default — coerce before for-of / .length
+  const cities = Array.isArray(allCities) ? allCities : [];
+  for (const c of cities) hydrateCity(c);
   const tiles = workedTiles(city, map);
   let food = 0;
   let shields = 0;
   let trade = 0;
   const mods = govModifiers(civ);
-  const hasColossus = allCities.some(
+  const hasColossus = cities.some(
     (c) => c.civId === civ.id && c.buildings.includes('colossus')
   );
-  const hasArchive = allCities.some(
+  const hasArchive = cities.some(
     (c) => c.civId === civ.id && c.buildings.includes('great_library')
   );
   const hasIronworks = city.buildings.includes('ironworks');
@@ -501,7 +518,7 @@ export function calcCityYield(
   // BALANCE-EARLY: capital (palace) free shields +2; other cities keep +1
   shields += city.buildings.includes('palace') ? 2 : 1;
 
-  trade += tradeRouteBonus(city, allCities.length ? allCities : [city]);
+  trade += tradeRouteBonus(city, cities.length ? cities : [city]);
 
   if (city.buildings.includes('factory')) {
     shields = Math.floor(shields * 1.5);

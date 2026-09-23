@@ -323,10 +323,12 @@ function aiNaval(game: Game, unit: Unit, civId: number, enemies: CivState[]): vo
 }
 
 function aiSettler(game: Game, unit: Unit, cities: City[]): void {
+  // Prefer canFoundCity (Chebyshev < 2 spacing) over Euclidean hypot so AI
+  // cannot plant on a diagonal-adjacent tile either.
+  const tile = game.map.tiles[unit.y]![unit.x]!;
   const minDist = cities.length === 0 ? 0 : 3;
   const far = cities.every((c) => Math.hypot(c.x - unit.x, c.y - unit.y) >= minDist);
-  const tile = game.map.tiles[unit.y]![unit.x]!;
-  if (far && isLand(tile) && !game.cityAt(unit.x, unit.y)) {
+  if (far && isLand(tile) && game.canFoundCity(unit)) {
     game.foundCity(unit);
     return;
   }

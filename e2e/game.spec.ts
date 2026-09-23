@@ -4063,7 +4063,9 @@ test.describe('Epoch II', () => {
       w.__epochApp.updateHUD();
       const adjCan = g.canFoundCity(adjSettler);
       const adjFound = g.foundCity(adjSettler);
-      const adjTitle = (document.querySelector('[data-testid="btn-found"]') as HTMLButtonElement | null)?.title ?? '';
+      const adjBtn = document.querySelector('[data-testid="btn-found"]') as HTMLButtonElement | null;
+      const adjTitle = adjBtn?.title ?? '';
+      const adjText = adjBtn?.textContent?.trim() ?? '';
 
       // Remove leftover adj settler if found rejected (unit still exists)
       const leftover = (g as unknown as { units: { id: number }[] }).units?.find?.((u: { id: number }) => u.id === adjSettler.id);
@@ -4076,7 +4078,8 @@ test.describe('Epoch II', () => {
       w.__epochApp.updateHUD();
       const farCan = g.canFoundCity(farSettler);
       // Do not actually found — keep map clean; canFound is enough for allow case
-      const farTitle = (document.querySelector('[data-testid="btn-found"]') as HTMLButtonElement | null)?.title ?? '';
+      const farBtn = document.querySelector('[data-testid="btn-found"]') as HTMLButtonElement | null;
+      const farTitle = farBtn?.title ?? '';
 
       return {
         ok: true as const,
@@ -4085,6 +4088,7 @@ test.describe('Epoch II', () => {
         adjCan,
         adjFound,
         adjTitle,
+        adjText,
         farCan,
         farTitle,
         cityCount: g.cities.length,
@@ -4095,9 +4099,143 @@ test.describe('Epoch II', () => {
     if (!setup.ok) return;
     expect(setup.adjCan).toBe(false);
     expect(setup.adjFound).toBe(false);
-    expect(setup.adjTitle).toBe('Too close to another city');
+    expect(setup.adjTitle).toMatch(/Too close to another city/i);
+    expect(setup.adjText).toMatch(/Too Close/i);
     expect(setup.farCan).toBe(true);
     expect(setup.farTitle).toBe('Found a city here');
+    await expect(page.getByTestId('btn-found')).toBeEnabled();
+  });
+
+  // CITY-FOUND-ADJACENT re-verify: orth worked but DIAGONAL still enabled on QA screenshots.
+  // Explicitly assert each of the 4 diagonal neighbors disables Found (Chebyshev, not Manhattan).
+  test('CITY-FOUND-ADJACENT: all 4 diagonal neighbors disable Found; orth too; ≥2 enables', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { civId: number; x: number; y: number }[];
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => {
+            id: number;
+            x: number;
+            y: number;
+            movesLeft: number;
+          };
+          removeUnit: (u: { id: number }) => void;
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          canFoundCity: (u: unknown) => boolean;
+          tooCloseToCity: (x: number, y: number) => boolean;
+          cityAt: (x: number, y: number) => unknown;
+          units: { id: number; typeId: string; civId: number }[];
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      const isLand = (x: number, y: number) => {
+        const t = g.map.tiles[y]?.[x];
+        return !!t && t.terrain !== 'ocean';
+      };
+
+      const checkAt = (dx: number, dy: number) => {
+        const x = city.x + dx;
+        const y = city.y + dy;
+        if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) {
+          return { dx, dy, skip: true as const, reason: 'oob' };
+        }
+        if (!isLand(x, y) || g.cityAt(x, y)) {
+          return { dx, dy, skip: true as const, reason: 'not-free-land' };
+        }
+        // Clear prior player settlers so selection is unambiguous
+        for (const u of [...g.units]) {
+          if (u.civId === p && u.typeId === 'settler') g.removeUnit(u);
+        }
+        const s = g.spawnUnit(p, 'settler', x, y);
+        s.movesLeft = 1;
+        g.selectedUnitId = s.id;
+        g.selectedCityId = null;
+        w.__epochApp.updateHUD();
+        const btn = document.querySelector('[data-testid="btn-found"]') as HTMLButtonElement | null;
+        const manh = Math.abs(dx) + Math.abs(dy);
+        const cheb = Math.max(Math.abs(dx), Math.abs(dy));
+        const out = {
+          dx,
+          dy,
+          skip: false as const,
+          manh,
+          cheb,
+          tooClose: g.tooCloseToCity(x, y),
+          canFound: g.canFoundCity(s),
+          disabled: !!btn?.disabled,
+          title: btn?.title ?? '',
+          text: btn?.textContent?.trim() ?? '',
+        };
+        g.removeUnit(s);
+        return out;
+      };
+
+      const diagonals = [
+        checkAt(-1, -1),
+        checkAt(1, -1),
+        checkAt(-1, 1),
+        checkAt(1, 1),
+      ];
+      const orthog = [
+        checkAt(0, -1),
+        checkAt(0, 1),
+        checkAt(-1, 0),
+        checkAt(1, 0),
+      ];
+
+      // Distance-2 sample (Chebyshev ring)
+      let far: ReturnType<typeof checkAt> | null = null;
+      for (let dy = -2; dy <= 2 && !far; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== 2) continue;
+          const hit = checkAt(dx, dy);
+          if (!hit.skip && hit.canFound) {
+            far = hit;
+            break;
+          }
+        }
+      }
+
+      return { ok: true as const, diagonals, orthog, far };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+
+    const blocked = [...result.diagonals, ...result.orthog].filter((r) => !r.skip);
+    expect(blocked.length, 'need at least one land neighbor').toBeGreaterThan(0);
+    // CRITICAL: diagonals must be blocked (this is the Manhattan-vs-Chebyshev FAIL)
+    const diags = result.diagonals.filter((r) => !r.skip);
+    expect(diags.length, 'need at least one diagonal land tile').toBeGreaterThan(0);
+    for (const d of diags) {
+      expect(d.tooClose, `diag dx=${d.dx},dy=${d.dy} tooClose`).toBe(true);
+      expect(d.canFound, `diag dx=${d.dx},dy=${d.dy} canFound`).toBe(false);
+      expect(d.disabled, `diag dx=${d.dx},dy=${d.dy} btn disabled`).toBe(true);
+      expect(d.title, `diag title`).toMatch(/Too close/i);
+      expect(d.text, `diag label`).toMatch(/Too Close/i);
+    }
+    for (const o of result.orthog.filter((r) => !r.skip)) {
+      expect(o.canFound, `orth dx=${o.dx},dy=${o.dy}`).toBe(false);
+      expect(o.disabled).toBe(true);
+    }
+    expect(result.far, 'need a distance-2 land tile').toBeTruthy();
+    if (result.far && !result.far.skip) {
+      expect(result.far.canFound).toBe(true);
+      expect(result.far.disabled).toBe(false);
+    }
     await expect(page.getByTestId('btn-found')).toBeEnabled();
   });
 
@@ -6948,5 +7086,160 @@ test.describe('Epoch II', () => {
     expect(result.modal).toBe(true);
     expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
   });
+
+  // NEXTIDLE-PROD-LENGTH follow-up4 [P1]: wipe city/civ arrays DURING Begin chain;
+  // assert zero pageerror AND zero console TypeError length (hydrate, not try/catch).
+  test('NEXTIDLE follow-up4: wipe mid-Begin; zero length TypeErrors without relying on catch', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const lengthTypeErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.stack || err.message);
+    });
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (/TypeError/i.test(text) && /length/i.test(text)) {
+        lengthTypeErrors.push(`${msg.type()}: ${text}`);
+      }
+    });
+
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: {
+            id: number;
+            civId: number;
+            name: string;
+            production: string | null;
+            buildings: unknown;
+            tradeRoutes: unknown;
+            worked: unknown;
+            specialists: unknown;
+          }[];
+          units: {
+            civId: number;
+            movesLeft: number;
+            fortified: boolean;
+            orders: string | null;
+          }[];
+          civs: { techs: unknown; researching: string | null }[];
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown;
+        };
+        __epochApp: {
+          sciencePickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          productionPickerTab: string;
+          productionPickerCityId: number | null;
+          productionPickerSelected: string | null;
+          maybeShowProductionPicker: () => boolean;
+          beginProductionFromPicker: (id: string) => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const rome = g.cities.find((c) => c.civId === pid)!;
+      rome.name = 'Rome';
+      rome.production = null;
+      rome.buildings = ['palace'];
+      rome.tradeRoutes = [];
+      rome.worked = Array.isArray(rome.worked) ? rome.worked : [];
+      for (const u of g.units.filter((x) => x.civId === pid)) {
+        u.movesLeft = 0;
+        u.fortified = true;
+        u.orders = 'fortify';
+      }
+      const civ = g.civs[pid]!;
+      if (!Array.isArray(civ.techs)) civ.techs = [];
+      const techs = civ.techs as string[];
+      if (!techs.includes('bronze_working')) techs.push('bronze_working');
+      civ.researching = 'pottery';
+      g.playerJustDiscovered = null;
+      app.sciencePickerGate = false;
+      app.pendingSciencePickerAfterCity = false;
+      g.playerProductionIdleQueue = [];
+      app.productionPickerTab = 'units';
+      app.maybeShowProductionPicker();
+    });
+
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-prod-pick-tab="buildings"]').click();
+    await page.getByTestId('prod-pick-barracks').click();
+    await page.locator('[data-prod-pick-tab="units"]').click();
+    await page.getByTestId('prod-pick-warrior').click();
+    await expect(page.getByTestId('production-begin')).toBeEnabled();
+
+    pageErrors.length = 0;
+    lengthTypeErrors.length = 0;
+
+    // Mid-flight wipe immediately before Begin — hydrate must repair, not throw
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            buildings: unknown;
+            tradeRoutes: unknown;
+            worked: unknown;
+            specialists: unknown;
+          }[];
+          civs: { techs: unknown }[];
+          config: { playerCivId: number };
+          playerProductionIdleQueue: unknown;
+        };
+        __epochApp: {
+          productionPickerSelected: string | null;
+          beginProductionFromPicker: (id: string) => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      for (const c of g.cities) {
+        c.buildings = undefined;
+        c.tradeRoutes = undefined;
+        c.worked = undefined;
+        c.specialists = undefined;
+      }
+      g.civs[g.config.playerCivId]!.techs = undefined;
+      g.playerProductionIdleQueue = undefined;
+      app.beginProductionFromPicker(app.productionPickerSelected || 'warrior');
+    });
+
+    await expect.poll(async () => {
+      return page.evaluate(() => {
+        const g = (
+          window as unknown as {
+            __epochGame: {
+              statusMessage: string;
+              cities: { name: string; production: string | null; buildings: unknown }[];
+            };
+          }
+        ).__epochGame;
+        const rome = g.cities.find((c) => c.name === 'Rome');
+        return {
+          status: g.statusMessage,
+          prod: rome?.production ?? null,
+          buildingsIsArray: Array.isArray(rome?.buildings),
+          picker: !!document.querySelector('[data-testid="production-picker"]'),
+        };
+      });
+    }).toMatchObject({
+      prod: 'warrior',
+      buildingsIsArray: true,
+      picker: false,
+    });
+
+    expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
+    expect(
+      lengthTypeErrors,
+      `TypeError length console:\n${lengthTypeErrors.join('\n')}`
+    ).toEqual([]);
+  });
+
 
 });
