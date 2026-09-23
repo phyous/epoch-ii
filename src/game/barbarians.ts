@@ -4,41 +4,33 @@ import {
   PLAYABLE_CIVS,
   UNIT_TYPES,
   type BarbarianLevel,
-  type Difficulty,
+  type Unit,
 } from './types';
 import { isLand } from './map';
 import { areAtWar, declareWar } from './diplomacy';
+import { findPath } from './pathfinding';
+import { difficultyProfile } from './difficulty';
+import { estimateAttackOdds } from './aiNav';
 
-/** Spawn chance / strength by classic barbarian setting. */
+/** Spawn chance / strength by classic barbarian setting (small-map baseline). */
 export function barbarianSpawnProfile(level: BarbarianLevel): {
   chance: number;
   minTurn: number;
   minCount: number;
   maxCount: number;
   aggression: number;
+  /** Max live barbarian units on a small map (scaled by land area). */
+  cap: number;
 } {
   switch (level) {
     case 'off':
-      return { chance: 0, minTurn: 9999, minCount: 0, maxCount: 0, aggression: 0 };
+      return { chance: 0, minTurn: 9999, minCount: 0, maxCount: 0, aggression: 0, cap: 0 };
     case 'sedentary':
-      return { chance: 0.06, minTurn: 25, minCount: 1, maxCount: 1, aggression: 0.6 };
+      return { chance: 0.05, minTurn: 60, minCount: 1, maxCount: 2, aggression: 0.6, cap: 4 };
     case 'restless':
-      return { chance: 0.18, minTurn: 15, minCount: 1, maxCount: 3, aggression: 1 };
+      return { chance: 0.1, minTurn: 40, minCount: 1, maxCount: 3, aggression: 1, cap: 8 };
     case 'raging':
-      return { chance: 0.35, minTurn: 8, minCount: 2, maxCount: 5, aggression: 1.4 };
-  }
-}
-
-function difficultyBarbMult(d: Difficulty): number {
-  switch (d) {
-    case 'chieftain':
-      return 0.7;
-    case 'warlord':
-      return 1;
-    case 'prince':
-      return 1.25;
-    case 'king':
-      return 1.5;
+      return { chance: 0.22, minTurn: 25, minCount: 2, maxCount: 4, aggression: 1.4, cap: 18 };
   }
 }
 
@@ -98,43 +90,104 @@ export function ensureBarbarianCiv(game: Game): void {
   }
 }
 
+/**
+ * Barbarian unit ladder, gated by the tech of the most advanced civ so early
+ * raiders match the era (warriors/archers first, not horsemen on turn 34).
+ */
+const BARB_LADDER: { id: string; tech: string | null }[] = [
+  { id: 'warrior', tech: null },
+  { id: 'archer', tech: 'warrior_code' },
+  { id: 'horseman', tech: 'horseback_riding' },
+  { id: 'swordsman', tech: 'iron_working' },
+  { id: 'knight', tech: 'chivalry' },
+  { id: 'musketman', tech: 'gunpowder' },
+  { id: 'cannon', tech: 'metallurgy' },
+  { id: 'cavalry', tech: 'leadership' },
+  { id: 'rifleman', tech: 'conscription' },
+];
+
+export function barbarianUnitPool(game: Game): string[] {
+  let leader: string[] = [];
+  for (const c of game.civs) {
+    if (!c.alive || c.isBarbarian) continue;
+    if (c.techs.length > leader.length) leader = c.techs;
+  }
+  const known = new Set(leader);
+  const unlocked = BARB_LADDER.filter(
+    (r) =>
+      UNIT_TYPES.some((u) => u.id === r.id) &&
+      (r.tech === null ||
+        known.has(r.tech) ||
+        // archers show up once anyone has a few ancient techs
+        (r.id === 'archer' && leader.length >= 5))
+  ).map((r) => r.id);
+  // Horsemen only once the world has moved past the first few techs
+  const filtered = unlocked.filter((id) => id !== 'horseman' || leader.length >= 8);
+  return filtered.slice(-3);
+}
+
+function mapScale(game: Game): number {
+  let land = 0;
+  for (const row of game.map.tiles) for (const t of row) if (isLand(t)) land++;
+  return Math.max(0.5, land / 420);
+}
+
 export function spawnBarbarians(game: Game): string | null {
   ensureBarbarianCiv(game);
   const level: BarbarianLevel = game.config.barbarians ?? 'restless';
   const profile = barbarianSpawnProfile(level);
   if (profile.chance <= 0) return null;
-  if (game.turn < profile.minTurn) return null;
-  const chance = profile.chance * difficultyBarbMult(game.config.difficulty);
+  const diff = difficultyProfile(game.config.difficulty);
+  if (game.turn < profile.minTurn + diff.barbarianDelay) return null;
+  const scale = mapScale(game);
+  const live = game.units.filter((u) => u.civId === BARBARIAN_CIV_ID).length;
+  if (live >= Math.round(profile.cap * scale)) return null;
+  const chance = profile.chance * diff.barbarianChance * scale;
   if (!game.rng.chance(chance)) return null;
 
-  // Prefer unexplored / unsettled land
+  // Unsettled land away from cities and armies; unexplored-by-everyone preferred.
+  const seats = game.civs.filter((c) => c.alive && !c.isBarbarian).map((c) => c.id);
+  const others = game.units.filter((u) => u.civId !== BARBARIAN_CIV_ID);
+  const minCityDist = level === 'raging' ? 5 : 6;
   const candidates: { x: number; y: number }[] = [];
+  const weights: number[] = [];
   for (let y = 1; y < game.map.height - 1; y++) {
     for (let x = 1; x < game.map.width - 1; x++) {
       const t = game.map.tiles[y]![x]!;
-      if (!isLand(t)) continue;
-      if (game.cityAt(x, y)) continue;
-      const nearCity = game.cities.some((c) => Math.hypot(c.x - x, c.y - y) < 3);
-      if (nearCity) continue;
-      // unexplored by player preferred
-      const unexplored = !t.explored[game.config.playerCivId];
-      if (unexplored || game.rng.chance(0.2)) candidates.push({ x, y });
+      if (!isLand(t) || t.terrain === 'mountains') continue;
+      if (game.cities.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) < minCityDist))
+        continue;
+      if (others.some((u) => Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) < 4)) continue;
+      const unexplored = seats.every((id) => !t.explored[id]);
+      candidates.push({ x, y });
+      weights.push(unexplored ? 3 : 1);
     }
   }
   if (!candidates.length) return null;
-  const spot = game.rng.pick(candidates);
-  const count = game.rng.intRange(profile.minCount, profile.maxCount);
-  // Sedentary: weaker warriors only; raging: more archers/horsemen
-  let types = ['warrior', 'warrior', 'archer', 'horseman'];
-  if (level === 'sedentary') types = ['warrior', 'warrior', 'warrior'];
-  else if (level === 'raging') types = ['warrior', 'archer', 'archer', 'horseman', 'horseman'];
-  types = types.filter((id) => UNIT_TYPES.some((u) => u.id === id));
+  let roll = game.rng.next() * weights.reduce((a, b) => a + b, 0);
+  let spot = candidates[candidates.length - 1]!;
+  for (let i = 0; i < candidates.length; i++) {
+    if (roll < weights[i]!) {
+      spot = candidates[i]!;
+      break;
+    }
+    roll -= weights[i]!;
+  }
+  // Early raids are small; full-size bands after turn 100.
+  const maxCount = game.turn < 100 ? Math.max(profile.minCount, profile.maxCount - 1) : profile.maxCount;
+  const count = game.rng.intRange(profile.minCount, maxCount);
+  const pool = barbarianUnitPool(game);
   for (let i = 0; i < count; i++) {
-    const typeId = game.rng.pick(types);
+    const typeId = game.rng.pick(pool);
     const u = game.spawnUnit(BARBARIAN_CIV_ID, typeId, spot.x, spot.y);
     u.veteran = level === 'raging' && game.rng.chance(0.25) ? 1 : 0;
   }
   return `Barbarians spotted near (${spot.x},${spot.y})!`;
+}
+
+function isMilitary(u: Unit): boolean {
+  const t = UNIT_TYPES.find((x) => x.id === u.typeId);
+  return !!t && t.role === 'military';
 }
 
 export function runBarbarians(game: Game): void {
@@ -142,44 +195,103 @@ export function runBarbarians(game: Game): void {
   const level: BarbarianLevel = game.config.barbarians ?? 'restless';
   if (level === 'off') return;
   const profile = barbarianSpawnProfile(level);
+  const barbCiv = game.civs[BARBARIAN_CIV_ID]!;
+
+  // Barbarian-held cities slowly raise a garrison so they are not free real estate.
+  for (const city of game.cities) {
+    if (city.civId !== BARBARIAN_CIV_ID) continue;
+    const garrison = game.unitsAt(city.x, city.y).filter((u) => u.civId === BARBARIAN_CIV_ID);
+    if (garrison.length < 2 && game.rng.chance(level === 'raging' ? 0.15 : 0.07)) {
+      const pool = barbarianUnitPool(game);
+      game.spawnUnit(BARBARIAN_CIV_ID, pool[pool.length - 1]!, city.x, city.y).movesLeft = 0;
+    }
+  }
+
+  const minOdds = level === 'raging' ? 0.2 : level === 'restless' ? 0.3 : 0.4;
   const barbs = game.units.filter((u) => u.civId === BARBARIAN_CIV_ID && u.movesLeft > 0);
   for (const unit of barbs) {
-    // Seek nearest undefended or weak city / unit
-    let best: { x: number; y: number; score: number } | null = null;
-    for (const city of game.cities) {
-      if (city.civId === BARBARIAN_CIV_ID) continue;
-      const garrison = game.unitsAt(city.x, city.y).filter((u) => u.civId === city.civId);
-      const dist = Math.hypot(city.x - unit.x, city.y - unit.y);
-      const score =
-        ((garrison.length === 0 ? 100 : 40) - dist * 3 + city.size) * profile.aggression;
-      if (!best || score > best.score) best = { x: city.x, y: city.y, score };
+    if (!game.units.includes(unit)) continue;
+    // Hold one defender in each barbarian city.
+    const home = game.cityAt(unit.x, unit.y);
+    if (home && home.civId === BARBARIAN_CIV_ID) {
+      const mates = game.unitsAt(unit.x, unit.y).filter((u) => u.civId === BARBARIAN_CIV_ID);
+      if (mates[0] === unit) {
+        unit.fortified = true;
+        continue;
+      }
     }
-    for (const other of game.units) {
-      if (other.civId === BARBARIAN_CIV_ID) continue;
-      const dist = Math.hypot(other.x - unit.x, other.y - unit.y);
-      const engageRange = level === 'raging' ? 2.2 : 1.5;
-      if (dist <= engageRange) {
-        const civ = game.civs[unit.civId]!;
-        const oc = game.civs[other.civId]!;
-        if (!areAtWar(civ, oc)) declareWar(civ, oc);
-        game.tryAttack(unit, other.x, other.y);
+
+    let guard = 0;
+    while (unit.movesLeft > 0 && guard++ < 4 && game.units.includes(unit)) {
+      // 1) Attack an adjacent target when the odds are tolerable.
+      let bestAdj: { x: number; y: number; odds: number } | null = null;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const x = unit.x + dx;
+          const y = unit.y + dy;
+          const t = game.map.tiles[y]?.[x];
+          if (!t) continue;
+          const city = game.cityAt(x, y);
+          const foes = game.unitsAt(x, y).filter((u) => u.civId !== BARBARIAN_CIV_ID);
+          if (!foes.length && !(city && city.civId !== BARBARIAN_CIV_ID)) continue;
+          const odds = foes.length ? estimateAttackOdds(game, unit, x, y) : 1;
+          const bonus = city ? 0.1 : 0;
+          if (!bestAdj || odds + bonus > bestAdj.odds) bestAdj = { x, y, odds: odds + bonus };
+        }
+      }
+      if (bestAdj && bestAdj.odds >= minOdds) {
+        const target = game.unitsAt(bestAdj.x, bestAdj.y).find((u) => u.civId !== BARBARIAN_CIV_ID);
+        if (target) {
+          const oc = game.civs[target.civId]!;
+          if (!areAtWar(barbCiv, oc)) declareWar(barbCiv, oc);
+        }
+        game.tryAttack(unit, bestAdj.x, bestAdj.y);
         break;
       }
-    }
-    if (unit.movesLeft <= 0) continue;
-    if (best) {
-      // Step toward
-      const dx = Math.sign(best.x - unit.x);
-      const dy = Math.sign(best.y - unit.y);
-      const nx = unit.x + dx;
-      const ny = unit.y + (dx === 0 ? dy : game.rng.chance(0.5) ? dy : 0);
-      const enemy = game.unitsAt(nx, ny).find((u) => u.civId !== BARBARIAN_CIV_ID);
-      const city = game.cityAt(nx, ny);
-      if (enemy || (city && city.civId !== BARBARIAN_CIV_ID)) {
-        game.tryAttack(unit, nx, ny);
-      } else {
-        game.moveUnit(unit, nx, ny);
+
+      // 2) March on the most tempting nearby city (weak garrison, close).
+      let best: { x: number; y: number; score: number } | null = null;
+      for (const city of game.cities) {
+        if (city.civId === BARBARIAN_CIV_ID) continue;
+        const dist = Math.max(Math.abs(city.x - unit.x), Math.abs(city.y - unit.y));
+        if (dist > 14) continue;
+        const garrison = game.unitsAt(city.x, city.y).filter((u) => u.civId === city.civId && isMilitary(u)).length;
+        const score = ((garrison === 0 ? 60 : 30 - garrison * 6) - dist * 3 + city.size) * profile.aggression;
+        if (!best || score > best.score) best = { x: city.x, y: city.y, score };
       }
+      if (!best) {
+        // Nothing nearby: drift toward the closest settled area.
+        let nearest: { x: number; y: number; d: number } | null = null;
+        for (const city of game.cities) {
+          if (city.civId === BARBARIAN_CIV_ID) continue;
+          const d = Math.max(Math.abs(city.x - unit.x), Math.abs(city.y - unit.y));
+          if (!nearest || d < nearest.d) nearest = { x: city.x, y: city.y, d };
+        }
+        if (!nearest) break;
+        best = { x: nearest.x, y: nearest.y, score: 0 };
+      }
+      const path = findPath(
+        game.map.tiles,
+        game.map.width,
+        game.map.height,
+        unit.x,
+        unit.y,
+        best.x,
+        best.y,
+        (t) => isLand(t) && !game.unitsAt(t.x, t.y).some((u) => u.civId !== BARBARIAN_CIV_ID),
+        (t) => (t.road ? 0.33 : 1)
+      );
+      const step = path[0];
+      if (!step) break;
+      const foe = game.unitsAt(step.x, step.y).some((u) => u.civId !== BARBARIAN_CIV_ID);
+      const city = game.cityAt(step.x, step.y);
+      if (foe || (city && city.civId !== BARBARIAN_CIV_ID)) {
+        // Next step is the target itself; the adjacent-attack pass declined it.
+        if (!foe) game.tryAttack(unit, step.x, step.y);
+        break;
+      }
+      if (!game.moveUnit(unit, step.x, step.y)) break;
     }
   }
 }
