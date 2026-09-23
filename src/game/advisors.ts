@@ -2,7 +2,7 @@ import type { Game } from './game';
 import type { City } from './types';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
 import { getGovernment, governmentLabel } from './government';
-import { calcCityYield, isInDisorder, civBuildingMaintenance } from './economy';
+import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from './economy';
 import { countGlobalPollution } from './pollution';
 import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
@@ -50,16 +50,22 @@ export function ownedCities(game: Game): City[] {
 export function buildAdvisorReports(game: Game): AdvisorReport[] {
   const pid = game.config.playerCivId;
   const civ = game.civs[pid]!;
+  // NEXTIDLE follow-up3: hydrate before any .includes / .length on city arrays
+  if (Array.isArray(game.cities)) {
+    for (const c of game.cities) hydrateCity(c);
+  }
   const cities = ownedCities(game);
   const units = game.units.filter((u) => Number(u.civId) === Number(pid));
-  const capital = cities.find((c) => c.buildings.includes('palace')) ?? cities[0] ?? null;
+  const hasBld = (c: City, id: string) =>
+    (Array.isArray(c.buildings) ? c.buildings : []).includes(id);
+  const capital = cities.find((c) => hasBld(c, 'palace')) ?? cities[0] ?? null;
 
   // Domestic
   let foodNet = 0;
   let shieldNet = 0;
   const disorderCities = cities.filter((c) => isInDisorder(c));
   for (const city of cities) {
-    const cap = cities.find((c) => c.buildings.includes('palace'));
+    const cap = cities.find((c) => hasBld(c, 'palace'));
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const y = calcCityYield(city, game.map, civ, dist, game.cities);
     foodNet += y.food;
@@ -115,12 +121,12 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   );
   // BALANCE-EARLY: never mention Library/Libraries until Writing is known
   let libraryTip: AdvisorLine;
-  if (!civ.techs.includes('writing')) {
+  if (!(Array.isArray(civ.techs) ? civ.techs : []).includes('writing')) {
     // Pre-Writing: growth/science-rate only (even if a Library building somehow exists)
     libraryTip = line('Raise science rate or grow cities.', {
       link: { label: 'Open Tech', panel: 'tech' },
     });
-  } else if (cities.some((c) => c.buildings.includes('library'))) {
+  } else if (cities.some((c) => hasBld(c, 'library'))) {
     libraryTip = line('Libraries boosting research.', { tone: 'ok' });
   } else {
     libraryTip = line('Consider Libraries for beakers.', {
@@ -133,9 +139,9 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   const techLink: AdvisorLink = { label: 'Open Tech', panel: 'tech' };
   const scienceUrgency: AdvisorUrgency = !civ.researching
     ? 'warn'
-    : !civ.techs.includes('writing')
+    : !(Array.isArray(civ.techs) ? civ.techs : []).includes('writing')
       ? 'ok'
-      : cities.length > 0 && !cities.some((c) => c.buildings.includes('library'))
+      : cities.length > 0 && !cities.some((c) => hasBld(c, 'library'))
         ? 'warn'
         : 'ok';
   const science: AdvisorReport = {
@@ -148,7 +154,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         tone: !civ.researching ? 'warn' : undefined,
       }),
       line(
-        `Rates: sci ${civ.scienceRate * 10}% / lux ${civ.luxRate * 10}% / tax ${(10 - civ.scienceRate - civ.luxRate) * 10}% · Techs: ${civ.techs.length}`,
+        `Rates: sci ${civ.scienceRate * 10}% / lux ${civ.luxRate * 10}% / tax ${(10 - civ.scienceRate - civ.luxRate) * 10}% · Techs: ${(Array.isArray(civ.techs) ? civ.techs : []).length}`,
         { link: techLink }
       ),
       line(
@@ -159,7 +165,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         { link: techLink }
       ),
       libraryTip,
-      civ.techs.includes('space_flight')
+      (Array.isArray(civ.techs) ? civ.techs : []).includes('space_flight')
         ? line('Epoch Spire is available — path to science victory.', {
             tone: 'ok',
             link: techLink,
@@ -173,7 +179,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     const t = UNIT_TYPES.find((x) => x.id === u.typeId);
     return t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
   });
-  const wars = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
+  const wars = (Array.isArray(civ.atWar) ? civ.atWar : []).filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
   const hasGarrison = (c: (typeof cities)[number]) =>
     game.unitsAt(c.x, c.y).some((u) => {
       if (u.civId !== pid) return false;
@@ -207,7 +213,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         tone: wars.length ? 'war' : 'ok',
         link: wars.length ? diploLink : undefined,
       }),
-      line(`Alliances: ${civ.alliances.map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {
+      line(`Alliances: ${(Array.isArray(civ.alliances) ? civ.alliances : []).map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {
         link: diploLink,
       }),
       ungarrisoned.length
@@ -247,14 +253,14 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         link: tradeCityLink ?? undefined,
       }),
       line(
-        `Markets: ${cities.filter((c) => c.buildings.includes('marketplace')).length} · Banks: ${cities.filter((c) => c.buildings.includes('bank')).length}`
+        `Markets: ${cities.filter((c) => hasBld(c, 'marketplace')).length} · Banks: ${cities.filter((c) => hasBld(c, 'bank')).length}`
       ),
       line(
         `Caravans: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.caravan).length}`
       ),
       ...cities.map((c) =>
         line(
-          `${c.name}: ${c.tradeRoutes.length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
+          `${c.name}: ${(Array.isArray(c.tradeRoutes) ? c.tradeRoutes : []).length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
           { link: { label: `Open ${c.name}`, panel: 'city', cityId: c.id } }
         )
       ),
