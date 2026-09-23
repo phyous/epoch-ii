@@ -484,7 +484,13 @@ export function renderCitiesTab(app: App): string {
   const body = rows
     .map(
       (r) => `<tr class="city-row${r.disorder ? ' is-disorder' : ''}${r.city.celebrating ? ' is-celebrating' : ''}" data-city-open="${r.city.id}" data-testid="city-list-row" tabindex="0">
-        <td class="c-name" data-label="City"><strong>${esc(r.city.name)}</strong>${r.city.buildings.includes('palace') ? ' <span class="cap-tag" title="Capital">★</span>' : ''}${r.disorder ? ' <span class="riot-tag">Riot</span>' : r.city.celebrating ? ' <span class="celeb-tag">Celebrating</span>' : ''}</td>
+        <td class="c-name" data-label="City"><strong>${esc(r.city.name)}</strong>${r.city.buildings.includes('palace') ? ' <span class="cap-tag" title="Capital">★</span>' : ''}${r.disorder ? ' <span class="riot-tag" data-testid="city-flag-disorder">Riot</span>' : r.city.celebrating ? ' <span class="celeb-tag">Celebrating</span>' : ''}${
+          r.food < 0
+            ? ' <span class="city-flag flag-starving" data-testid="city-flag-starving" title="Eats more than it grows: the city will shrink">Starving</span>'
+            : r.food === 0 && canGrow(r.city)
+              ? ' <span class="city-flag flag-stagnant" data-testid="city-flag-stagnant" title="No food surplus: the city will not grow">Stagnant</span>'
+              : ''
+        }${!r.city.production ? ' <span class="city-flag flag-idle" data-testid="city-flag-idle">Idle</span>' : ''}</td>
         <td data-label="Size" class="num">${r.city.size}</td>
         <td data-label="Food" class="num ${r.food < 0 ? 'neg' : ''}">${icon('food')}${r.food > 0 ? '+' : ''}${r.food}</td>
         <td data-label="Shields" class="num">${icon('shield')}${r.shields}</td>

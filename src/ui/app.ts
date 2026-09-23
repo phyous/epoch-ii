@@ -43,14 +43,16 @@ import {
   type CitySortKey,
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, type DiploEventKind } from '../game/diplomacy';
-import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent } from './diplomacyUi';
+import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts } from './diplomacyUi';
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile, GameLogEntry } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
-import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
+import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
+import * as combatMod from '../game/combat';
 import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
 import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
 import { hasOceanInWorkRadius, isCoastal } from '../game/map';
@@ -236,6 +238,12 @@ export class App {
   techHoverId: string | null = null;
   /** Tech tree scale (pinch / buttons); null = auto (smaller on phones). */
   techZoom: number | null = null;
+  /** Phone tech sheet: expanded (true) or peeking at its header (false). */
+  techSheetOpen = false;
+  /** Phone tech toolbar: rates / filters unfolded. */
+  techSettingsOpen = false;
+  /** After a node tap: scroll it clear of the sheet. */
+  techRevealSelected = false;
   techTreeCentered = false;
   newGameOpts = {
     mapSize: 'small' as MapSize,
@@ -259,6 +267,15 @@ export class App {
   pointers = new Map<number, { x: number; y: number }>();
   pinch: null | { startDist: number; startZoom: number; lastMidX: number; lastMidY: number } = null;
   lastPointerType = 'mouse';
+  /** True once any map pointer event arrived (lastPointerType is then real). */
+  sawPointer = false;
+
+  /** Word hints for touch ("tap") or mouse ("click"). */
+  usesTouch(): boolean {
+    if (this.sawPointer) return this.lastPointerType !== 'mouse';
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    return coarse || (typeof window !== 'undefined' && 'ontouchstart' in window) || this.isCompact();
+  }
   /** Render scheduling: repaint only when dirty (plus a slow pulse for the selection ring). */
   renderDirty = true;
   lastRenderAt = 0;
@@ -742,6 +759,7 @@ export class App {
     this.shownCombatFeedbackSeq = 0;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.game = game;
+    this.captureCombats(game);
     (window as unknown as { __epochGame: Game; __epochApp: App }).__epochGame = game;
     (window as unknown as { __epochApp: App }).__epochApp = this;
     const params = new URLSearchParams(location.search);
@@ -827,6 +845,7 @@ export class App {
             </div>
             <div class="goto-hint hidden" data-testid="goto-hint" role="status"></div>
             <div class="tile-info hidden" data-testid="tile-info" role="dialog" aria-label="Tile information"></div>
+            <div class="units-sheet hidden" data-testid="units-here" role="dialog" aria-label="Units here"></div>
           </div>
           <aside class="hud-side" id="hud-side" data-testid="hud-side">
             <div class="side-label side-label-map">World Map</div>
@@ -842,6 +861,7 @@ export class App {
               <div class="action-summary" data-testid="action-summary"></div>
               <div class="action-row">
                 <div class="action-scroll" data-testid="action-buttons" role="toolbar" aria-label="Unit orders"></div>
+                <div class="action-more-slot" data-testid="action-more-slot"></div>
                 <button type="button" class="action-primary end-turn" data-testid="btn-endturn-bar" title="End Turn">
                   ${glyph('endturn')}<span class="action-primary-label">End Turn</span>
                 </button>
@@ -854,6 +874,8 @@ export class App {
         </footer>
         <div class="turn-report hidden" data-testid="turn-report" role="status" aria-live="polite"></div>
         <div class="ui-toast hidden" data-testid="ui-toast" role="status"></div>
+        <div class="prod-toasts hidden" data-testid="prod-toasts" role="status" aria-live="polite"></div>
+        <div class="coach-mark hidden" data-testid="coach-mark" role="note"><span class="coach-mark-text" data-testid="coach-mark-text"></span><button type="button" class="coach-mark-x" data-testid="coach-mark-x" aria-label="Dismiss tip">${glyph('close')}</button></div>
         <div class="combat-feedback hidden" data-testid="combat-feedback" role="status" aria-live="polite">
           <div class="combat-feedback-inner">
             <div class="combat-feedback-title">Combat</div>
@@ -916,11 +938,14 @@ export class App {
       canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false } as AddEventListenerOptions);
     }
     let lastCompact = this.isCompact();
+    let lastSlots = this.actionSlots();
     const onResize = () => {
       this.fitCanvas(canvas);
       const c = this.isCompact();
-      if (c !== lastCompact) {
+      const slots = this.actionSlots();
+      if (c !== lastCompact || slots !== lastSlots) {
         lastCompact = c;
+        lastSlots = slots;
         this.actionSheet = null;
         this.renderActionBar();
       }
@@ -1049,6 +1074,39 @@ export class App {
         this.hideTileInfo();
         this.openCityById(id);
       }
+    });
+    // Ghost-click guard: a sheet opened by a map tap must not also take that tap's
+    // trailing click. Only clicks whose press started on the sheet (or keyboard) count.
+    for (const id of ['units-here', 'tile-info']) {
+      const el = this.root.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+      el.addEventListener('pointerdown', () => {
+        el.dataset.armed = '1';
+      });
+      el.addEventListener(
+        'click',
+        (ev) => {
+          if (el.dataset.armed !== '1' && (ev as MouseEvent).detail !== 0) {
+            ev.stopImmediatePropagation();
+            ev.preventDefault();
+          }
+        },
+        true
+      );
+    }
+    this.root.querySelector('[data-testid="units-here"]')!.addEventListener('click', (ev) => this.onUnitsHereClick(ev));
+    this.root.querySelector('[data-testid="coach-mark-x"]')!.addEventListener('click', (ev) => {
+      if (this.tipShown) markTipSeen(this.tipShown.id);
+      this.hideTip();
+      this.afterOrdersUi(ev);
+    });
+    this.root.querySelector('[data-testid="prod-toasts"]')!.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest('[data-prod-change]') as HTMLElement | null;
+      if (b) {
+        this.hideProdToasts();
+        this.openCityById(Number(b.dataset.prodChange));
+        return;
+      }
+      if ((ev.target as HTMLElement).closest('[data-prod-toast-x]')) this.hideProdToasts();
     });
     this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
       sfxUiClick();
@@ -1257,7 +1315,10 @@ export class App {
     const stage = canvas.parentElement!;
     const w = Math.max(200, stage.clientWidth || 1280);
     const h = Math.max(160, stage.clientHeight || 720);
-    const dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+    // Phones: cap the backing store at 2× (a 3× store costs 2.25× the pixels for little gain).
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    const cap = this.isCompact() || coarse ? 2 : 2.5;
+    const dpr = Math.max(1, Math.min(cap, window.devicePixelRatio || 1));
     if (this.renderer) {
       if (this.renderer.resize(w, h, dpr)) this.requestRender();
     } else {
@@ -1319,6 +1380,7 @@ export class App {
     const canvas = this.renderer?.canvas;
     if (!canvas || this.screen !== 'playing') return;
     this.lastPointerType = e.pointerType;
+    this.sawPointer = true;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -1327,6 +1389,7 @@ export class App {
     }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.hideTileInfo();
+    this.hideUnitsHere();
 
     if (this.pointers.size === 2) {
       // Second finger: switch to pinch; the pending tap/drag is cancelled.
@@ -1569,19 +1632,26 @@ export class App {
     const mine = sel && sel.civId === pid ? sel : null;
     const city = g.cityAt(x, y);
     if (city && city.civId === pid) {
-      // Adjacent selected unit with moves steps into its own city; otherwise the city opens.
+      // Adjacent selected unit with moves steps into its own city; otherwise the
+      // units-here sheet (city first) — or the city itself when nobody is home.
       if (mine && mine.movesLeft > 0 && Math.max(Math.abs(mine.x - x), Math.abs(mine.y - y)) === 1) {
         g.tryMoveOrAttack(mine, x, y);
         this.updateHUD();
         this.maybeAutoAdvance();
         return;
       }
+      if (this.unitsHereList(x, y).length) {
+        this.showUnitsHere(x, y);
+        return;
+      }
       this.openCityById(city.id);
       return;
     }
+    // Board by tap: a land unit next to its own transport at sea steps aboard.
+    if (mine && this.tryBoardByTap(mine, x, y)) return;
     const own = g.unitsAt(x, y).filter((u) => u.civId === pid);
     if (own.length >= 2) {
-      this.showStackPicker(x, y, clientX, clientY);
+      this.showUnitsHere(x, y);
       return;
     }
     if (own.length === 1) {
@@ -1758,18 +1828,22 @@ export class App {
   ): void {
     const r = this.renderer;
     if (!r) return;
-    r.oddsPreview = { x, y, pct: pv.pct, label: pv.label.length > 34 ? `${pv.label.slice(0, 32)}…` : pv.label };
+    const badge = pv.label.replace(/ — declares war.*$/, '');
+    r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge };
     this.requestRender();
     if (!arm) return;
     this.pendingAttack = { unitId: pv.unitId, x, y };
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
       const verb = !pv.atWar ? 'Declare war' : pv.kind === 'capture' ? 'Capture' : pv.kind === 'bombard' ? 'Bomb' : 'Attack';
-      const odds = pv.kind === 'fight' ? `<strong data-testid="attack-odds">${pv.pct}%</strong> to win ${escAttr(pv.label)}` : escAttr(pv.label);
+      const card = this.oddsCardHtml(x, y, pv);
       hint.innerHTML = `
-        <span class="goto-hint-text">${odds}</span>
-        <button type="button" data-testid="btn-attack-confirm" class="goto-go attack-go">${verb}</button>
-        <button type="button" data-testid="btn-attack-cancel" class="goto-cancel" aria-label="Cancel attack">${glyph('close')}</button>`;
+        <div class="goto-hint-text odds-card" data-testid="odds-card">${card}</div>
+        <div class="odds-btns">
+          <button type="button" data-testid="btn-attack-confirm" class="goto-go attack-go">${verb}</button>
+          <button type="button" data-testid="btn-attack-cancel" class="goto-cancel" aria-label="Cancel attack">${glyph('close')}</button>
+        </div>`;
+      hint.classList.add('odds-mode');
       hint.classList.remove('hidden');
       hint.querySelector('[data-testid="btn-attack-confirm"]')!.addEventListener('click', (ev) => {
         this.confirmAttack();
@@ -1780,6 +1854,79 @@ export class App {
         this.afterOrdersUi(ev);
       });
     }
+  }
+
+  /**
+   * Two-line odds card: win chance and target, then both sides' strength, HP and
+   * firepower, with the modifiers that explain them (walls ×3, hills ×1.5…).
+   */
+  oddsCardHtml(x: number, y: number, pv: NonNullable<ReturnType<App['attackPreviewAt']>>): string {
+    const g = this.game!;
+    const u = g.units.find((o) => o.id === pv.unitId);
+    const odds = u ? g.attackOdds(u, x, y) : null;
+    const war = !pv.atWar ? `<div class="odds-war" data-testid="odds-war">Declares war on the ${escAttr(CIVS[(odds?.defender?.civId ?? g.cityAt(x, y)?.civId) ?? -1]?.name ?? 'rival')}!</div>` : '';
+    if (!u || !odds || pv.kind !== 'fight' || !odds.defender) {
+      return `<div class="odds-top"><span class="odds-label">${escAttr(pv.label.replace(/ — declares war.*$/, ''))}</span></div>${war}`;
+    }
+    const d = odds.defender;
+    const tile = g.map.tiles[y]![x]!;
+    const city = g.cityAt(x, y);
+    const defCity = city && city.civId === d.civId ? city : undefined;
+    type ModsFn = (a: typeof u, b: typeof d, t: typeof tile, c?: typeof city, ab?: number, db?: number) => {
+      attack: number; defense: number; attackerFirepower: number; defenderFirepower: number;
+      attackerHp: number; attackerMaxHp: number; defenderHp: number; defenderMaxHp: number;
+      attackerMods: { label: string; value: string }[]; defenderMods: { label: string; value: string }[]; hint: string;
+    };
+    const fn = (combatMod as unknown as { combatModifiers?: ModsFn }).combatModifiers;
+    const ut = g.getUnitType(u.typeId);
+    const dt = g.getUnitType(d.typeId);
+    const defName = d.barbLeader ? 'Barbarian Leader' : dt.name;
+    const owner = CIVS[d.civId]?.adjective ?? '';
+    let m: ReturnType<ModsFn> | null = null;
+    try {
+      m = fn ? fn(u, d, tile, defCity, techAttackBonus(g.civs[u.civId]!, u), techDefenseBonus(g.civs[d.civId]!, d, !!defCity)) : null;
+    } catch {
+      m = null;
+    }
+    const chip = (mm: { label: string; value: string }) => `<span class="odds-chip">${escAttr(mm.label)}${mm.value ? ` <b>${escAttr(mm.value)}</b>` : ''}</span>`;
+    const side = (cls: string, name: string, str: string, hp: number, maxHp: number, fp: number, mods: { label: string; value: string }[]) =>
+      `<div class="odds-side ${cls}"><span class="odds-name">${escAttr(name)}</span> <span class="odds-num">${str}</span> <span class="odds-hp">HP ${hp}/${maxHp}</span> <span class="odds-fp">FP ${fp}</span>${mods.length ? `<span class="odds-mods">${mods.map(chip).join('')}</span>` : ''}</div>`;
+    const atk = m ?? { attack: ut.attack, attackerHp: u.hp, attackerMaxHp: u.maxHp, attackerFirepower: ut.firepower ?? 1, attackerMods: [] };
+    const def = m ?? { defense: dt.defense, defenderHp: d.hp, defenderMaxHp: d.maxHp, defenderFirepower: dt.firepower ?? 1, defenderMods: [] };
+    const pctCls = pv.pct >= 65 ? 'good' : pv.pct >= 40 ? 'even' : 'bad';
+    // Multi-round combat: expected HP left for the winner, and the whole stack's chance.
+    let outlook = '';
+    try {
+      const cm = combatMod as unknown as {
+        fightDistribution?: (p: number, ah: number, dh: number, af: number, df: number) => { win: number; atkLeft: Float64Array; defLeft: Float64Array };
+        stackKillChance?: (a: typeof u, b: typeof d, t: typeof tile, c: typeof city, n: number, ab?: number, db?: number) => number;
+      };
+      if (m && cm.fightDistribution) {
+        const f = cm.fightDistribution(m.attack / (m.attack + m.defense), u.hp, d.hp, m.attackerFirepower, m.defenderFirepower);
+        const exp = (arr: Float64Array, tot: number) => (tot > 1e-9 ? arr.reduce((a, v, h) => a + v * h, 0) / tot : 0);
+        const winHp = Math.round(exp(f.atkLeft, f.win));
+        const loseHp = Math.round(exp(f.defLeft, 1 - f.win));
+        outlook = `If you win: ~${winHp}/${u.maxHp} HP left · if you lose: ${defName} keeps ~${loseHp} HP`;
+      }
+      const mates = g.units.filter(
+        (o) => o.civId === u.civId && o.x === u.x && o.y === u.y && o.typeId === u.typeId && o.movesLeft > 0 && o.embarkedOn === null
+      ).length;
+      if (mates >= 2 && cm.stackKillChance) {
+        const k = cm.stackKillChance(u, d, tile, defCity, mates, techAttackBonus(g.civs[u.civId]!, u), techDefenseBonus(g.civs[d.civId]!, d, !!defCity));
+        outlook += `${outlook ? ' · ' : ''}all ${mates} ${ut.name}s: ${Math.round(k * 100)}% to kill it`;
+      }
+    } catch {
+      /* optional */
+    }
+    return `
+      <div class="odds-top"><strong class="odds-pct ${pctCls}" data-testid="attack-odds">${pv.pct}%</strong><span class="odds-label"> to win vs ${escAttr(owner)} ${escAttr(defName)}${d.veteran ? ' ★' : ''}</span></div>
+      <div class="odds-sides" data-testid="odds-sides">
+        ${side('atk', ut.name, `ATK ${atk.attack}`, atk.attackerHp, atk.attackerMaxHp, atk.attackerFirepower, atk.attackerMods)}
+        ${side('def', defName, `DEF ${def.defense}`, def.defenderHp, def.defenderMaxHp, def.defenderFirepower, def.defenderMods)}
+      </div>
+      ${outlook ? `<div class="odds-outlook" data-testid="odds-outlook">${escAttr(outlook)}</div>` : ''}
+      ${m?.hint ? `<div class="odds-hint" data-testid="odds-hint">${escAttr(m.hint)}</div>` : ''}
+      ${war}`;
   }
 
   confirmAttack(): void {
@@ -1801,7 +1948,11 @@ export class App {
       this.renderer.oddsPreview = null;
       this.requestRender();
     }
-    if (had) this.root.querySelector('[data-testid="goto-hint"]')?.classList.add('hidden');
+    if (had) {
+      const h = this.root.querySelector('[data-testid="goto-hint"]');
+      h?.classList.add('hidden');
+      h?.classList.remove('odds-mode');
+    }
   }
 
   /**
@@ -1965,6 +2116,7 @@ export class App {
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
       const tgt = intent ? ` · then ${enemyCity && enemyCity.civId !== u.civId ? (ut.spy ? 'enter' : 'attack') : 'attack'} ${escAttr(enemyCity && enemyCity.civId !== u.civId ? enemyCity.name : 'the enemy')}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
+      hint.classList.remove('odds-mode');
       hint.innerHTML = `
         <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
         <button type="button" data-testid="btn-goto-confirm" class="goto-go">Go</button>
@@ -1997,8 +2149,23 @@ export class App {
       if (pv.intent) this.handleForeignTap(pv.intent.x, pv.intent.y, true);
       return;
     }
+    const stack = this.stackMove && this.stackMove.ids.includes(u.id) ? this.stackMove.ids : null;
+    this.stackMove = null;
     g.setGoto(u, pv.gx, pv.gy);
     if (pv.intent) this.gotoIntents.set(u.id, pv.intent);
+    if (stack) {
+      let n = 1;
+      for (const id of stack) {
+        if (id === u.id) continue;
+        const o = g.units.find((v) => v.id === id);
+        if (!o || o.civId !== g.config.playerCivId) continue;
+        if (g.setGoto(o, pv.gx, pv.gy)) {
+          n++;
+          if (pv.intent) this.gotoIntents.set(o.id, pv.intent);
+        }
+      }
+      this.showToast(`${n} unit${n === 1 ? '' : 's'} on the move.`);
+    }
     this.updateHUD();
     if (pv.intent) this.checkGotoIntents();
     else this.maybeAutoAdvance();
@@ -2006,6 +2173,7 @@ export class App {
 
   clearGotoPreview(): void {
     this.gotoPreview = null;
+    if (!this.gotoMode) this.stackMove = null;
     if (this.renderer) {
       this.renderer.previewPath = null;
       this.renderer.previewTurns = 0;
@@ -2023,6 +2191,7 @@ export class App {
     this.clearGotoPreview();
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
+      hint.classList.remove('odds-mode');
       hint.innerHTML = `<span class="goto-hint-text">Goto: tap / click a destination</span>
         <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel goto">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
@@ -2034,6 +2203,352 @@ export class App {
       });
     }
     this.renderActionBar();
+  }
+
+  /** "Move all": the next confirmed Goto sends every unit in `ids`. */
+  stackMove: { ids: number[] } | null = null;
+  /** Tile the units-here sheet is showing (-1 when closed). */
+  unitsHereAt: { x: number; y: number } | null = null;
+  unitsHereShownAt = 0;
+
+  /** Own units on a tile (incl. cargo aboard own ships there), city garrison first. */
+  unitsHereList(x: number, y: number): import('../game/types').Unit[] {
+    const g = this.game;
+    if (!g) return [];
+    const pid = g.config.playerCivId;
+    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null);
+    const out: import('../game/types').Unit[] = [];
+    for (const u of top) {
+      out.push(u);
+      if (Array.isArray(u.cargo)) {
+        for (const id of u.cargo) {
+          const c = g.units.find((o) => o.id === id);
+          if (c) out.push(c);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Own transport with a free slot on (x, y). */
+  transportWithRoom(x: number, y: number): import('../game/types').Unit | undefined {
+    const g = this.game;
+    if (!g) return undefined;
+    const pid = g.config.playerCivId;
+    return g.units.find(
+      (u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null && (g.getUnitType(u.typeId).transport ?? 0) > (u.cargo?.length ?? 0)
+    );
+  }
+
+  /** A land unit taps an adjacent own transport at sea: board it. */
+  tryBoardByTap(u: import('../game/types').Unit, x: number, y: number): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const ut = g.getUnitType(u.typeId);
+    if (ut.domain !== 'land' || u.embarkedOn !== null) return false;
+    if (Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) !== 1) return false;
+    const tile = g.map.tiles[y]?.[x];
+    if (!tile || tile.terrain !== 'ocean' || g.cityAt(x, y)) return false;
+    const ship = this.transportWithRoom(x, y);
+    if (!ship) {
+      const full = g.units.some((o) => o.civId === u.civId && o.x === x && o.y === y && (g.getUnitType(o.typeId).transport ?? 0) > 0);
+      if (!full) return false;
+      this.showToast('That transport is full.');
+      return true;
+    }
+    if (u.movesLeft <= 0) {
+      this.showToast(`${ut.name} has no moves left this turn.`);
+      return true;
+    }
+    if (g.moveUnit(u, x, y) && u.embarkedOn === ship.id) {
+      sfxUiConfirm();
+      this.showToast(`${ut.name} boarded the ${g.getUnitType(ship.typeId).name}.`);
+      this.updateHUD();
+      this.maybeAutoAdvance();
+      return true;
+    }
+    return false;
+  }
+
+  /** Any ocean tile next to (x, y). */
+  isCoastal(x: number, y: number): boolean {
+    const g = this.game;
+    if (!g) return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && g.map.tiles[y + dy]?.[x + dx]?.terrain === 'ocean') return true;
+    return false;
+  }
+
+  /** Put a land unit aboard a transport on the same tile (port boarding). */
+  boardInPort(u: import('../game/types').Unit, ship: import('../game/types').Unit): boolean {
+    const g = this.game;
+    if (!g || u.embarkedOn !== null || u.x !== ship.x || u.y !== ship.y) return false;
+    if (g.getUnitType(u.typeId).domain !== 'land') return false;
+    const prev = g.selectedUnitId;
+    g.selectedUnitId = u.id;
+    const moves = u.movesLeft;
+    const ok = g.embarkSelectedOnto(ship.id);
+    g.selectedUnitId = prev;
+    if (ok) {
+      // Boarding in port is free (Civ II): keep the unit's moves, clear standing orders.
+      u.movesLeft = moves;
+      u.fortified = false;
+      u.fortifyTurns = 0;
+      if (u.orders !== 'goto') u.orders = 'sentry';
+      delete (u as { awaitShip?: boolean }).awaitShip;
+    }
+    return ok;
+  }
+
+  /** "Wait for ship": sentried units board the first own transport with room that reaches their tile. */
+  boardWaitingUnits(): void {
+    const g = this.game;
+    if (!g) return;
+    const pid = g.config.playerCivId;
+    for (const u of g.units) {
+      if (u.civId !== pid || u.embarkedOn !== null || !(u as { awaitShip?: boolean }).awaitShip) continue;
+      const ship = this.transportWithRoom(u.x, u.y);
+      if (!ship) continue;
+      if (this.boardInPort(u, ship)) {
+        g.log(`${g.getUnitType(u.typeId).name} boarded the ${g.getUnitType(ship.typeId).name}.`, 'info', ship);
+      }
+    }
+  }
+
+  /** Bottom sheet listing own units on a tile: select one, or stack orders. */
+  showUnitsHere(x: number, y: number): void {
+    const g = this.game;
+    const box = this.root.querySelector('[data-testid="units-here"]') as HTMLElement | null;
+    if (!g || !box) return;
+    const pid = g.config.playerCivId;
+    const units = this.unitsHereList(x, y);
+    const city = g.cityAt(x, y);
+    const ownCity = city && city.civId === pid ? city : null;
+    if (!units.length) {
+      this.hideUnitsHere();
+      if (ownCity) this.openCityById(ownCity.id);
+      return;
+    }
+    this.hideTileInfo();
+    this.unitsHereAt = { x, y };
+    this.unitsHereShownAt = performance.now();
+    const ship = this.transportWithRoom(x, y);
+    const top = units.filter((u) => u.embarkedOn === null);
+    const movers = top.filter((u) => g.getUnitType(u.typeId).domain !== 'air');
+    const sleepers = top.filter((u) => u.fortified || u.orders === 'sentry' || u.orders === 'sleep');
+    const fortifiable = top.filter((u) => {
+      const ut = g.getUnitType(u.typeId);
+      return !u.fortified && ut.domain === 'land' && ut.role === 'military';
+    });
+    const boardable = ship ? top.filter((u) => g.getUnitType(u.typeId).domain === 'land') : [];
+    const status = (u: import('../game/types').Unit): string => {
+      if (u.embarkedOn !== null) return 'Aboard';
+      if ((u as { awaitShip?: boolean }).awaitShip) return 'Waits for ship';
+      if (u.fortified) return 'Fortified';
+      if (u.orders === 'sentry') return 'Sentry';
+      if (u.orders === 'sleep') return 'Skipped';
+      if (g.hasActiveGoto(u)) return 'Goto';
+      const o = u.orders as string;
+      if (o === 'explore') return 'Exploring';
+      if (o === 'auto' || o === 'work') return 'Working';
+      return u.movesLeft > 0 ? `MV ${fmtMoves(u.movesLeft)}` : 'Done';
+    };
+    const rows = units
+      .slice(0, 24)
+      .map((u) => {
+        const ut = g.getUnitType(u.typeId);
+        const canBoard = !!ship && u.embarkedOn === null && ut.domain === 'land';
+        const cargoCount = Array.isArray(u.cargo) && u.cargo.length ? ` · ${u.cargo.length} aboard` : '';
+        return `<li class="uh-row${u.embarkedOn !== null ? ' uh-cargo' : ''}">
+          <button type="button" class="stack-pick uh-pick${u.id === g.selectedUnitId ? ' current' : ''}" data-tile-unit="${u.id}" data-testid="stack-pick-unit">
+            <span class="stack-sprite" style="${this.unitSpriteStyle(u.typeId, 28)}"></span>
+            <span class="stack-name">${escAttr(ut.name)}${u.veteran ? ' <span class="vet-star">★</span>' : ''}</span>
+            <span class="stack-meta">${u.hp}/${u.maxHp} HP · ${status(u)}${cargoCount}</span>
+          </button>
+          ${canBoard ? `<button type="button" class="uh-board" data-uh-board="${u.id}" data-testid="btn-uh-board" title="Board the ${escAttr(g.getUnitType(ship!.typeId).name)}">Board</button>` : ''}
+        </li>`;
+      })
+      .join('');
+    let hint = '';
+    try {
+      const n = Number(localStorage.getItem('epoch-ii-lp-hint') ?? '0');
+      if (n < 3) {
+        localStorage.setItem('epoch-ii-lp-hint', String(n + 1));
+        const mouse = !this.usesTouch();
+        hint = `<div class="uh-hint" data-testid="uh-longpress-hint">Tip: ${mouse ? 'double-click a city to open it directly; right-click sends the selected unit.' : 'long-press any tile for its terrain, yields and every unit there.'}</div>`;
+      }
+    } catch {
+      /* storage blocked */
+    }
+    const where = ownCity ? escAttr(ownCity.name) : `(${x}, ${y})`;
+    delete box.dataset.armed;
+    box.innerHTML = `
+      <div class="uh-head">
+        <span class="uh-title">${glyph('city')} ${where} <span class="muted">· ${units.length} unit${units.length === 1 ? '' : 's'} here</span></span>
+        <button type="button" class="uh-x" data-uh="close" data-testid="btn-uh-close" aria-label="Close">${glyph('close')}</button>
+      </div>
+      <div class="uh-actions">
+        ${ownCity ? `<button type="button" class="primary" data-uh="city" data-testid="btn-uh-city">${glyph('city')}<span>Open ${escAttr(ownCity.name)}</span></button>` : ''}
+        <button type="button" data-uh="move-all" data-testid="btn-uh-move-all"${movers.length ? '' : ' disabled'}>${glyph('goto')}<span>Move all</span></button>
+        <button type="button" data-uh="wake-all" data-testid="btn-uh-wake-all"${sleepers.length ? '' : ' disabled'}>${glyph('wake')}<span>Wake all</span></button>
+        <button type="button" data-uh="fortify-all" data-testid="btn-uh-fortify-all"${fortifiable.length ? '' : ' disabled'}>${glyph('fortify')}<span>Fortify all</span></button>
+        ${boardable.length ? `<button type="button" data-uh="board-all" data-testid="btn-uh-board-all">${glyph('unload')}<span>Board all</span></button>` : ''}
+      </div>
+      <ul class="uh-list" data-testid="stack-picker">${rows}</ul>
+      ${hint}`;
+    box.classList.remove('hidden');
+    if (this.renderer) {
+      this.renderer.inspectX = x;
+      this.renderer.inspectY = y;
+      this.keepTileAboveSheet(x, y, box);
+    }
+    this.requestRender();
+  }
+
+  /** Pan so tile (x, y) stays visible above a bottom sheet (phones). */
+  keepTileAboveSheet(x: number, y: number, sheet: HTMLElement): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || !this.isCompact()) return;
+    const rect = r.canvas.getBoundingClientRect();
+    const sheetTop = sheet.getBoundingClientRect().top;
+    if (sheetTop <= rect.top) return;
+    const s = r.tileToScreen(x, y, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    const ky = rect.height > 0 ? rect.height / r.viewH : 1;
+    const tileY = rect.top + s.y * ky;
+    const sr = sheet.getBoundingClientRect();
+    const kx = rect.width > 0 ? rect.width / r.viewW : 1;
+    const tileX = rect.left + s.x * kx;
+    if (sr.left > rect.left + 80 && sr.top <= rect.top + 60) {
+      // Side sheet (landscape): keep the tile in the uncovered left part.
+      const wantX = rect.left + (sr.left - rect.left) * 0.5;
+      if (tileX > sr.left - 48) this.panByPixels(wantX - tileX, 0);
+      return;
+    }
+    const want = rect.top + Math.max(60, (sheetTop - rect.top) * 0.45);
+    if (tileY > sheetTop - 48 || tileY < rect.top + 40) this.panByPixels(0, want - tileY);
+  }
+
+  hideUnitsHere(): void {
+    const box = this.root.querySelector('[data-testid="units-here"]');
+    if (box && !box.classList.contains('hidden')) box.classList.add('hidden');
+    if (this.unitsHereAt && this.renderer) {
+      this.renderer.inspectX = -1;
+      this.renderer.inspectY = -1;
+      this.requestRender();
+    }
+    this.unitsHereAt = null;
+  }
+
+  onUnitsHereClick(ev: Event): void {
+    const g = this.game;
+    const at = this.unitsHereAt;
+    if (!g || !at) return;
+    const t = ev.target as HTMLElement;
+    const pid = g.config.playerCivId;
+    const board = t.closest('[data-uh-board]') as HTMLElement | null;
+    if (board) {
+      const u = g.units.find((o) => o.id === Number(board.dataset.uhBoard));
+      const ship = this.transportWithRoom(at.x, at.y);
+      if (u && ship && this.boardInPort(u, ship)) {
+        sfxUiConfirm();
+        this.showToast(`${g.getUnitType(u.typeId).name} boarded the ${g.getUnitType(ship.typeId).name}.`);
+      }
+      this.updateHUD();
+      this.showUnitsHere(at.x, at.y);
+      return;
+    }
+    const pick = t.closest('[data-tile-unit]') as HTMLElement | null;
+    if (pick) {
+      const u = g.units.find((o) => o.id === Number(pick.dataset.tileUnit));
+      this.hideUnitsHere();
+      if (u) {
+        g.selectedUnitId = u.id;
+        g.selectedCityId = null;
+        sfxUnitSelect();
+        this.updateHUD();
+        this.afterOrdersUi(ev);
+      }
+      return;
+    }
+    const act = (t.closest('[data-uh]') as HTMLElement | null)?.dataset.uh;
+    if (!act) return;
+    const top = this.unitsHereList(at.x, at.y).filter((u) => u.embarkedOn === null);
+    switch (act) {
+      case 'close':
+        this.hideUnitsHere();
+        this.focusPlayShell();
+        return;
+      case 'city': {
+        const c = g.cityAt(at.x, at.y);
+        this.hideUnitsHere();
+        if (c && c.civId === pid) this.openCityById(c.id);
+        return;
+      }
+      case 'move-all': {
+        const movers = top.filter((u) => g.getUnitType(u.typeId).domain !== 'air');
+        if (!movers.length) return;
+        // Lead with the slowest unit so the preview's ETA is the stack's ETA.
+        const lead = [...movers].sort((a, b) => g.getUnitType(a.typeId).moves - g.getUnitType(b.typeId).moves)[0]!;
+        this.hideUnitsHere();
+        g.selectedUnitId = lead.id;
+        this.updateHUD();
+        this.beginGotoMode();
+        this.stackMove = { ids: movers.map((u) => u.id) };
+        const hint = this.root.querySelector('[data-testid="goto-hint"] .goto-hint-text');
+        if (hint) hint.textContent = `Move all ${movers.length}: tap a destination`;
+        this.afterOrdersUi(ev);
+        return;
+      }
+      case 'wake-all': {
+        let n = 0;
+        for (const u of top) {
+          if (u.fortified || u.orders === 'sentry' || u.orders === 'sleep') {
+            g.wakeUnit(u);
+            delete (u as { awaitShip?: boolean }).awaitShip;
+            n++;
+          }
+        }
+        this.showToast(`${n} unit${n === 1 ? '' : 's'} awake.`);
+        break;
+      }
+      case 'fortify-all': {
+        let n = 0;
+        for (const u of top) {
+          const ut = g.getUnitType(u.typeId);
+          if (u.fortified || ut.domain !== 'land' || ut.role !== 'military') continue;
+          g.fortifyUnit(u);
+          n++;
+        }
+        this.showToast(`${n} unit${n === 1 ? '' : 's'} fortified.`);
+        break;
+      }
+      case 'board-all': {
+        let n = 0;
+        let ship = this.transportWithRoom(at.x, at.y);
+        for (const u of top) {
+          if (!ship) break;
+          if (g.getUnitType(u.typeId).domain !== 'land') continue;
+          if (this.boardInPort(u, ship)) n++;
+          ship = this.transportWithRoom(at.x, at.y);
+        }
+        const carrier = g.units.find((o) => o.x === at.x && o.y === at.y && o.civId === pid && (g.getUnitType(o.typeId).transport ?? 0) > 0);
+        this.showToast(`${n} unit${n === 1 ? '' : 's'} aboard.`);
+        if (carrier) {
+          // Hand control to the ship: the next tap on the sea sets sail.
+          this.hideUnitsHere();
+          g.selectedUnitId = carrier.id;
+          this.updateHUD();
+          this.afterOrdersUi(ev);
+          return;
+        }
+        break;
+      }
+      default:
+        return;
+    }
+    sfxUiConfirm();
+    this.updateHUD();
+    this.showUnitsHere(at.x, at.y);
   }
 
   /** Stack picker: list the player's units on a tile and pick one (same popup as tile info). */
@@ -2105,6 +2620,7 @@ export class App {
         ${stackHtml}
         ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
     }
+    delete box.dataset.armed;
     box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
     box.classList.remove('hidden');
     // Position near the finger, clamped inside the map stage.
@@ -2446,11 +2962,94 @@ export class App {
     }
     // AI leaders who asked for an audience this turn speak first.
     if (this.showDiploEvents(() => this.afterTurn())) return;
+    // Engine prompts (Civ II pop-ups): "Start a revolution to adopt Monarchy?"
+    if (this.maybeShowEnginePrompt(() => this.afterTurn())) return;
     const discovered = g.playerJustDiscovered;
     g.playerJustDiscovered = null;
     if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
+    this.autoChooseProduction();
     if (this.maybeShowProductionPicker()) return;
     this.checkGotoIntents();
+  }
+
+  /**
+   * Render the first of `game.pendingPrompts` (engine3). Revolution: Yes opens the
+   * government screen with the new government preselected; Later dismisses it.
+   */
+  maybeShowEnginePrompt(onDone?: () => void): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const list = (g as unknown as { pendingPrompts?: { id: number; kind: string; title?: string; text?: string; governments?: GovernmentId[]; techId?: string | null }[] }).pendingPrompts;
+    if (!Array.isArray(list) || !list.length) return false;
+    const pr = list[0]!;
+    const resolve = (accept: boolean, choice?: GovernmentId) => {
+      const fn = (g as unknown as { resolvePrompt?: (id: number, a: boolean, c?: GovernmentId) => string }).resolvePrompt;
+      if (typeof fn === 'function') fn.call(g, pr.id, accept, choice);
+      else list.shift();
+    };
+    if (pr.kind !== 'revolution' || !Array.isArray(pr.governments) || !pr.governments.length) {
+      resolve(false);
+      return false;
+    }
+    const civ = g.playerCiv;
+    const govs = pr.governments.filter((id) => GOVERNMENTS.some((x) => x.id === id));
+    if (!govs.length || civ.anarchyTurns > 0 || govs.includes(civ.government as GovernmentId)) {
+      resolve(false);
+      return false;
+    }
+    const first = getGovernment(govs[0]!);
+    const tech = pr.techId ? TECHS.find((t) => t.id === pr.techId)?.name : null;
+    const anarchyLen = g.hasWonder(civ.id, 'liberty') ? 1 : 3;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    sfxUiOpenModal();
+    const names = govs.map((id) => getGovernment(id).name);
+    overlay.innerHTML = `
+      <div class="modal prompt-modal" data-testid="revolution-prompt" role="alertdialog" aria-modal="true">
+        ${this.modalTitlebar(escAttr(pr.title || 'Revolution?'), '', 'btn-prompt-x')}
+        <div class="modal-body">
+          <p class="prompt-lead">${tech ? `Our scholars have mastered <strong>${escAttr(tech)}</strong>. ` : ''}Start a revolution to adopt <strong>${escAttr(names.join(' or '))}</strong>?</p>
+          <p class="muted">${escAttr(first.desc)}</p>
+          <p class="muted">Currently: ${escAttr(governmentLabel(civ))}. A revolution means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy.</p>
+          <div class="btn-row">
+            <button type="button" data-testid="btn-prompt-later">Later</button>
+            <button type="button" class="primary" data-testid="btn-prompt-yes">Yes — choose government</button>
+          </div>
+        </div>
+      </div>`;
+    this.screen = 'playing';
+    const later = () => {
+      resolve(false);
+      this.hideOverlay();
+      this.updateHUD();
+      onDone?.();
+    };
+    overlay.querySelector('[data-testid="btn-prompt-later"]')!.addEventListener('click', later);
+    overlay.querySelector('[data-testid="btn-prompt-x"]')!.addEventListener('click', later);
+    overlay.querySelector('[data-testid="btn-prompt-yes"]')!.addEventListener('click', () => {
+      sfxUiConfirm();
+      // The government screen's own confirm starts the revolution.
+      resolve(false);
+      this.hideOverlay();
+      this.showGov();
+      this.govPick = govs[0]!;
+      this.showGov();
+      this.root.querySelector('[data-testid="gov-confirm"]')?.scrollIntoView({ block: 'nearest' });
+    });
+    return true;
+  }
+
+  promptCheckQueued = false;
+  /** Mid-turn prompts (tech from a hut / trade): show once the map is idle. */
+  schedulePromptCheck(): void {
+    const g = this.game as unknown as { pendingPrompts?: unknown[] } | null;
+    if (this.promptCheckQueued || !g || !Array.isArray(g.pendingPrompts) || !g.pendingPrompts.length) return;
+    this.promptCheckQueued = true;
+    window.setTimeout(() => {
+      this.promptCheckQueued = false;
+      const idle = this.screen === 'playing' && !!this.root.querySelector('[data-testid="overlay"].hidden');
+      if (idle) this.maybeShowEnginePrompt();
+    }, 0);
   }
 
   /** Loss alerts already shown (the engine keeps them until the next End Turn). */
@@ -2598,6 +3197,7 @@ export class App {
       btn?.blur();
       return;
     }
+    this.autoChooseProduction();
     if (this.maybeShowProductionPicker()) {
       btn?.blur();
       return;
@@ -2620,12 +3220,18 @@ export class App {
     this.cancelTargetMode(false);
     this.clearAttackPreview();
     const seqBefore = g.combatFeedbackSeq;
+    const snap = this.snapshotPlayer();
     g.endTurn();
     if (g.combatFeedbackSeq !== seqBefore) this.aiFeedbackSeq = g.combatFeedbackSeq;
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
     const fresh = after.slice(idx + 1);
+    // Every fight since the last report: your own attacks this turn (after the fact)
+    // and everything the AI did to you during End Turn.
+    const since = this.reportBattleSeq;
+    this.lastTurnDiff = { snap, battles: this.combatHistory.filter((b) => b.seq > since) };
+    this.reportBattleSeq = this.battleSeq;
     this.runAutosave();
     this.afterTurn();
     this.handlePendingArrival();
@@ -2640,12 +3246,37 @@ export class App {
     const pid = g.config.playerCivId;
     const myCities = g.cities.filter((c) => c.civId === pid);
     const allCities = g.cities;
+    const diff = this.lastTurnDiff;
+    this.lastTurnDiff = null;
+    // Tiles where the player had a unit or city before the turn ended (±1): events there concern us.
+    const nearMine = (x?: number, y?: number): boolean => {
+      if (x === undefined || y === undefined || !diff) return false;
+      return diff.snap.units.some((u) => Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1) || myCities.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) <= 1);
+    };
+    const battleTiles = new Set<string>();
+    const lead: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; card?: boolean }[] = [];
+    if (diff) {
+      for (const b of this.describeTurnDiff(diff, entries)) {
+        lead.push(b);
+        if (b.x !== undefined) battleTiles.add(`${b.x},${b.y}`);
+      }
+    }
     const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found|disband|sold|treasury|cannot support|cannot feed/i;
     const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
     const seen = new Set<string>();
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
       if (!text || seen.has(text)) continue;
+      const civIds = (e as { civIds?: unknown }).civIds;
+      const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
+      const eAt = logTarget(g, e);
+      // Combat already summarised as a battle card at this tile: skip the raw line.
+      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur/i.test(text)) continue;
+      if (taggedMe) {
+        seen.add(text);
+        picks.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y, cityId: eAt?.cityId });
+        continue;
+      }
       const mentionsMine = myCities.find((c) => text.includes(c.name));
       const me = CIVS[pid];
       const mentionsRival = CIVS.some(
@@ -2666,7 +3297,8 @@ export class App {
         const aboutUs =
           !!mentionsMine ||
           (me && (text.includes(me.name) || text.includes(me.adjective))) ||
-          /\byour\b|\byou\b/i.test(text);
+          /\byour\b|\byou\b/i.test(text) ||
+          nearMine(eAt?.x, eAt?.y);
         if (!aboutUs) continue;
       }
       seen.add(text);
@@ -2691,11 +3323,13 @@ export class App {
       seen.add(w.text);
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
+    // Attacks on us, stack losses and pillage always lead (never trimmed away).
+    picks.unshift(...lead);
     if (!picks.length) {
       el.classList.add('hidden');
       return;
     }
-    const shown = picks.slice(0, 6);
+    const shown = picks.slice(0, Math.max(6, lead.length + 3));
     const more = picks.length - shown.length;
     const year = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
     el.innerHTML = `
@@ -2707,8 +3341,8 @@ export class App {
       <ul class="turn-report-list">
         ${shown
           .map(
-            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}" data-report-idx="${i}" ${p.x === undefined ? 'data-no-jump' : ''}>
-              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}>
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
           .join('')}
@@ -2722,6 +3356,171 @@ export class App {
   }
 
   turnReportItems: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
+
+  /** Every fight involving the player (captured from Game.recordCombat). */
+  battleSeq = 0;
+  reportBattleSeq = 0;
+  combatHistory: {
+    seq: number;
+    turn: number;
+    attackerCivId: number;
+    defenderCivId: number;
+    at: { x: number; y: number } | null;
+    attackerName: string;
+    defenderName: string;
+    attack: number;
+    defense: number;
+    damageToAttacker: number;
+    damageToDefender: number;
+    attackerWins: boolean;
+    attackerDied: boolean;
+    defenderDied: boolean;
+  }[] = [];
+  lastTurnDiff: { snap: ReturnType<App['snapshotPlayer']>; battles: App['combatHistory'] } | null = null;
+
+  /** Record every player-involved fight (the engine keeps only the last one). */
+  captureCombats(game: Game): void {
+    const gAny = game as unknown as { recordCombat?: (...a: unknown[]) => unknown; __ui3Wrapped?: boolean };
+    if (typeof gAny.recordCombat !== 'function' || gAny.__ui3Wrapped) return;
+    const orig = gAny.recordCombat.bind(game);
+    gAny.__ui3Wrapped = true;
+    this.combatHistory = [];
+    gAny.recordCombat = (...args: unknown[]) => {
+      try {
+        const [result, a, d, at] = args as [
+          { attackerWins: boolean; attackerDied: boolean; defenderDied: boolean; feedback?: { attackerName: string; defenderName: string; attack: number; defense: number; damageToAttacker: number; damageToDefender: number } },
+          number,
+          number,
+          { x: number; y: number } | null | undefined,
+        ];
+        const pid = game.config.playerCivId;
+        if ((a === pid || d === pid) && result?.feedback) {
+          const fb = result.feedback;
+          this.combatHistory.push({
+            seq: ++this.battleSeq,
+            turn: game.turn,
+            attackerCivId: a,
+            defenderCivId: d,
+            at: at ? { x: at.x, y: at.y } : null,
+            attackerName: fb.attackerName,
+            defenderName: fb.defenderName,
+            attack: fb.attack,
+            defense: fb.defense,
+            damageToAttacker: fb.damageToAttacker,
+            damageToDefender: fb.damageToDefender,
+            attackerWins: result.attackerWins,
+            attackerDied: result.attackerDied,
+            defenderDied: result.defenderDied,
+          });
+          if (this.combatHistory.length > 80) this.combatHistory.splice(0, this.combatHistory.length - 80);
+        }
+      } catch {
+        /* never break combat for a report */
+      }
+      return orig(...args);
+    };
+  }
+
+  /** The player's units (and improved land) before End Turn, to explain what changed. */
+  snapshotPlayer(): {
+    units: { id: number; typeId: string; x: number; y: number; hp: number }[];
+    land: Map<string, { imp: string | null; road: boolean; rail: boolean }>;
+  } {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const units = g.units.filter((u) => u.civId === pid).map((u) => ({ id: u.id, typeId: u.typeId, x: u.x, y: u.y, hp: u.hp }));
+    const land = new Map<string, { imp: string | null; road: boolean; rail: boolean }>();
+    for (const c of g.cities) {
+      if (c.civId !== pid) continue;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+          if (!t || (!t.improvement && !t.road && !t.rail)) continue;
+          land.set(`${t.x},${t.y}`, { imp: t.improvement, road: t.road, rail: t.rail });
+        }
+      }
+    }
+    return { units, land };
+  }
+
+  /** Battle cards, stack losses and pillage of our land since the snapshot. */
+  describeTurnDiff(diff: NonNullable<App['lastTurnDiff']>, entries: GameLogEntry[] = []): { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const out: { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] = [];
+    const civAdj = (id: number) => (id === BARBARIAN_CIV_ID || g.civs[id]?.isBarbarian ? 'Barbarian' : CIVS[id]?.adjective ?? 'Enemy');
+    const alive = new Set(g.units.map((u) => u.id));
+    const lost = diff.snap.units.filter((u) => !alive.has(u.id));
+    const lostAt = new Map<string, typeof lost>();
+    for (const u of lost) {
+      const k = `${u.x},${u.y}`;
+      lostAt.set(k, [...(lostAt.get(k) ?? []), u]);
+    }
+    const explained = new Set<string>();
+    for (const b of diff.battles) {
+      const weAttacked = b.attackerCivId === pid;
+      const foeAdj = civAdj(weAttacked ? b.defenderCivId : b.attackerCivId);
+      const weWon = weAttacked ? b.attackerWins : !b.attackerWins;
+      const k = b.at ? `${b.at.x},${b.at.y}` : '';
+      const stack = k ? lostAt.get(k) ?? [] : [];
+      let text: string;
+      if (weAttacked) {
+        text = `Your ${b.attackerName} attacked the ${foeAdj} ${b.defenderName}: ${weWon ? 'victory' : 'defeated'}.`;
+      } else {
+        const extra = !weWon && stack.length > 1 ? ` — ${stack.length} units lost in the stack` : '';
+        text = `${foeAdj} ${b.attackerName} attacked your ${b.defenderName}: ${weWon ? 'your unit held' : 'your unit was destroyed'}${extra}.`;
+        if (!weWon && k) explained.add(k);
+      }
+      const sub = `ATK ${b.attack} vs DEF ${b.defense} · ${b.attackerName} −${b.damageToAttacker} HP · ${b.defenderName} −${b.damageToDefender} HP`;
+      out.push({ text, kind: 'combat', x: b.at?.x, y: b.at?.y, sub, card: true });
+    }
+    for (const [k, us] of lostAt) {
+      if (explained.has(k)) continue;
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      const city = g.cityAt(x, y);
+      // Units in a city we still own, or that simply were disbanded/joined, are not battle losses.
+      if (city && city.civId === pid) continue;
+      const foes = g.units.some((o) => o.civId !== pid && Math.max(Math.abs(o.x - x), Math.abs(o.y - y)) <= 1);
+      if (!foes && !(city && city.civId !== pid)) continue;
+      const names = us.map((u) => g.getUnitType(u.typeId).name);
+      out.push({
+        text: us.length === 1 ? `Your ${names[0]} was lost at (${x}, ${y}).` : `${us.length} of your units were lost at (${x}, ${y}): ${names.slice(0, 3).join(', ')}${us.length > 3 ? '…' : ''}.`,
+        kind: 'combat',
+        x,
+        y,
+        card: true,
+      });
+    }
+    const pil: { x: number; y: number; what: string }[] = [];
+    for (const [k, before] of diff.snap.land) {
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      const t = g.map.tiles[y]?.[x];
+      if (!t) continue;
+      const what = before.imp && t.improvement !== before.imp && !(before.imp === 'irrigation' && t.improvement === 'farmland')
+        ? before.imp
+        : before.rail && !t.rail
+          ? 'railroad'
+          : before.road && !t.road
+            ? 'road'
+            : '';
+      if (what) pil.push({ x, y, what });
+    }
+    for (const p of pil.slice(0, 3)) {
+      // Name the raider from the engine's log line when it has one ("Chinese Legion pillaged…").
+      const logged = entries.find((e) => /pillag/i.test(String(e.text)) && e.x === p.x && e.y === p.y);
+      const actor = logged ? /^(.*?)\s+pillaged/i.exec(String(logged.text))?.[1] : undefined;
+      const by = g.units.find((o) => o.civId !== pid && o.x === p.x && o.y === p.y);
+      out.push({
+        text: `${actor ?? (by ? `${civAdj(by.civId)} ${g.getUnitType(by.typeId).name}` : 'Raiders')} pillaged your ${p.what} at (${p.x}, ${p.y}).`,
+        kind: 'combat',
+        x: p.x,
+        y: p.y,
+        card: true,
+      });
+    }
+    if (pil.length > 3) out.push({ text: `${pil.length - 3} more of your tiles were pillaged.`, kind: 'combat' });
+    return out;
+  }
 
   hideTurnReport(): void {
     this.root.querySelector('[data-testid="turn-report"]')?.classList.add('hidden');
@@ -2829,8 +3628,19 @@ export class App {
         g.fortifyUnit(u);
         break;
       case 'wake':
+        delete (u as { awaitShip?: boolean }).awaitShip;
         g.wakeUnit(u);
         break;
+      case 'await-ship': {
+        g.clearGoto(u);
+        u.fortified = false;
+        u.orders = 'sentry';
+        (u as { awaitShip?: boolean }).awaitShip = true;
+        g.log(`${ut?.name ?? 'Unit'} waits for a transport.`, 'info');
+        this.boardWaitingUnits();
+        this.selectNextMovableUnit();
+        break;
+      }
       case 'sentry':
         g.clearGoto(u);
         u.fortified = false;
@@ -2968,8 +3778,35 @@ export class App {
         const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : u;
         if (!ship) return;
         const cargoId = u.embarkedOn !== null ? u.id : undefined;
+        const port = g.cityAt(ship.x, ship.y);
+        if (port && port.civId === ship.civId) {
+          // In port: everyone (or this unit) simply steps onto the quay, keeping its moves.
+          const off = cargoId != null ? [u] : g.landCargo(ship);
+          for (const c of off) {
+            g.detachFromTransport(c);
+            c.x = ship.x;
+            c.y = ship.y;
+            if (c.orders === 'sentry' || c.orders === 'sleep') c.orders = 'none';
+          }
+          if (off.length) {
+            sfxUiConfirm();
+            this.showToast(off.length === 1 ? 'Unit unloaded in port.' : `${off.length} units unloaded in port.`);
+          }
+          if (cargoId != null) g.selectedUnitId = u.id;
+          done();
+          return;
+        }
         if (this.targetMode?.kind === 'unload' && this.targetMode.unitId === ship.id && this.targetMode.cargoId === cargoId) this.cancelTargetMode();
-        else this.beginTargetMode('unload', ship, cargoId);
+        else {
+          const spots = g.unloadTargets(ship);
+          if (spots.length === 1) {
+            // Only one beach: land at once (saves a tap).
+            this.cancelTargetMode(false);
+            this.unloadAt(ship, spots[0]!.x, spots[0]!.y, cargoId);
+            if (cargoId != null) g.selectedUnitId = cargoId;
+            this.updateHUD();
+          } else this.beginTargetMode('unload', ship, cargoId);
+        }
         if (ev) this.afterOrdersUi(ev);
         return;
       }
@@ -3070,6 +3907,7 @@ export class App {
           : kind === 'unload'
             ? `Unload: tap a green tile to land ${cargoId != null ? 'this unit' : 'all cargo'}`
             : 'Rebase: tap a highlighted city or carrier';
+      hint.classList.remove('odds-mode');
       hint.innerHTML = `<span class="goto-hint-text">${text}</span>
         <button type="button" data-testid="btn-target-cancel" class="goto-cancel" aria-label="Cancel">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
@@ -3206,6 +4044,7 @@ export class App {
     let html = '';
     let summaryHtml = '';
     let sheetHtml = '';
+    let moreHtml = '';
     const compact = this.isCompact();
     if (u && u.civId === pid) {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
@@ -3291,6 +4130,12 @@ export class App {
         });
         P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
         S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
+      }
+      if (ownCityHere && ut.domain === 'land' && u.embarkedOn === null && !(u as { awaitShip?: boolean }).awaitShip && this.isCoastal(u.x, u.y)) {
+        S[S.length] = btn('await-ship', 'Wait for ship', glyph('sentry'), {
+          testid: 'btn-await-ship',
+          title: 'Sentry here and board the first transport with room that reaches this port',
+        });
       }
       P[P.length] = btn('goto', this.gotoMode ? 'Cancel' : 'Goto', glyph('goto'), {
         key: 'G',
@@ -3461,7 +4306,7 @@ export class App {
         const land = g.landCargo(u);
         if (land.length) {
           const active = this.targetMode?.kind === 'unload' && this.targetMode.unitId === u.id && this.targetMode.cargoId == null;
-          P[P.length] = btn('unload', active ? 'Cancel' : 'Unload', glyph('unload'), {
+          P[P.length] = btn('unload', active ? 'Cancel' : 'Unload all', glyph('unload'), {
             testid: 'btn-disembark',
             sub: `${land.length} aboard`,
             title: 'Unload all cargo — then tap the landing tile (or just tap land next to the ship)',
@@ -3501,23 +4346,40 @@ export class App {
       if (!compact) {
         html += P.join('') + S.join('');
       } else {
-        html += P.join('');
-        if (B.length) {
-          html += btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
-            testid: 'btn-sheet-build',
-            cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
-            title: 'Terrain work',
-          });
-        }
-        if (S.length) {
-          html += btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
-            testid: 'btn-sheet-more',
-            cls: `act-sheet-toggle${this.actionSheet === 'more' ? ' active' : ''}`,
-            title: 'More orders',
-          });
+        // Phone bar: a fixed number of primary slots, then More (own slot), then
+        // Next/End (own slot). Nothing scrolls or overlaps: overflow goes to More.
+        const slots = this.actionSlots();
+        const buildBtn = B.length
+          ? btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
+              testid: 'btn-sheet-build',
+              cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
+              title: 'Terrain work',
+            })
+          : '';
+        // Inline menus (spy ops) never sit in the bar: they open as a sheet.
+        const inline = P.filter((h) => h.startsWith('<div'));
+        const buttons = P.filter((h) => !h.startsWith('<div'));
+        const room = Math.max(1, slots - (buildBtn ? 1 : 0));
+        const ranked = buttons
+          .map((h, i) => ({ h, i, r: this.actionRank(h) }))
+          .sort((a, b) => a.r - b.r || a.i - b.i);
+        const keep = new Set(ranked.slice(0, room).map((o) => o.i));
+        const shown = buttons.filter((_, i) => keep.has(i));
+        const overflow = buttons.filter((_, i) => !keep.has(i));
+        if (buildBtn) shown.splice(Math.min(shown.length, 2), 0, buildBtn);
+        html += shown.join('');
+        const more = [...overflow, ...S];
+        moreHtml = btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
+          testid: 'btn-sheet-more',
+          cls: `act-sheet-toggle act-more-btn${this.actionSheet === 'more' ? ' active' : ''}`,
+          title: 'More orders',
+          sub: overflow.length ? `+${overflow.length}` : undefined,
+        });
+        if (inline.length && this.spyMenuOpen) {
+          sheetHtml = `<div class="act-sheet" data-testid="action-sheet-spy"><div class="act-sheet-title">Espionage</div><div class="act-sheet-grid">${inline.join('')}</div></div>`;
         }
         if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
-        if (this.actionSheet === 'more' && S.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${S.join('')}</div></div>`;
+        if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
       }
     } else {
       const selCity = g.selectedCity();
@@ -3539,6 +4401,12 @@ export class App {
       html += btn('next', 'Next Unit', glyph('next'), { key: 'Tab', disabled: !this.playerMovableUnits().length });
     }
     wrap.innerHTML = html;
+    wrap.style.setProperty('--act-slots', String(this.actionSlots()));
+    const moreSlot = this.root.querySelector('[data-testid="action-more-slot"]') as HTMLElement | null;
+    if (moreSlot) {
+      moreSlot.innerHTML = moreHtml;
+      moreSlot.classList.toggle('hidden', !moreHtml);
+    }
     if (summary) summary.innerHTML = summaryHtml;
     const sheetHost = this.root.querySelector('[data-testid="action-sheet-host"]') as HTMLElement | null;
     if (sheetHost) {
@@ -3546,6 +4414,52 @@ export class App {
       sheetHost.classList.toggle('hidden', !sheetHtml);
     }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
+  }
+
+  /**
+   * Phone bar: how many primary buttons fit beside More and Next/End.
+   * 3 on narrow portrait phones, 4 when there is room (landscape, tablets).
+   */
+  actionSlots(): number {
+    const w = typeof innerWidth === 'number' ? innerWidth : 390;
+    const h = typeof innerHeight === 'number' ? innerHeight : 844;
+    if (h <= 500) return 4; // landscape: the summary moves to the left column
+    if (w < 330) return 2;
+    return w < 480 ? 3 : 4;
+  }
+
+  /** Priority of a bar button (lower = keep in the bar; the rest go to More). */
+  actionRank(html: string): number {
+    const m = /data-action="([^"]+)"/.exec(html);
+    const a = m ? m[1]! : '';
+    if (/aria-disabled="true"|\sdisabled[\s>]/.test(html.split('>')[0]!)) return 20;
+    const R: Record<string, number> = {
+      found: 0,
+      'spy-menu': 1,
+      helpwonder: 1,
+      unload: 1,
+      paradrop: 1,
+      rebase: 1,
+      skip: 2,
+      wake: 2,
+      join: 3,
+      fortify: 3,
+      trade: 3,
+      explore: 4,
+      'view-city': 4,
+      pillage: 5,
+      upgrade: 6,
+      'to-ship': 6,
+      goto: 7,
+      transform: 7,
+      'cargo-pick': 9,
+    };
+    return R[a] ?? 8;
+  }
+
+  /** Every unit type id (tests / debug). */
+  allUnitTypeIds(): string[] {
+    return UNIT_TYPES.map((t) => t.id);
   }
 
   /** CSS background for a unit sprite scaled to `size` px. */
@@ -3582,6 +4496,20 @@ export class App {
               <input data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${Math.round(getSfxVolume() * 100)}" /></label>
             <div class="options-row"><span>Controls tips</span>
               <button type="button" data-testid="opt-show-coach">Show again</button></div>
+            <div class="options-row options-row-wide"><span>Ask for production</span>
+              <span class="seg" role="radiogroup" aria-label="Ask for production" data-testid="opt-prod-ask">
+                ${(
+                  [
+                    ['always', 'Always'],
+                    ['smart', 'Only if no suggestion'],
+                    ['never', 'Never'],
+                  ] as const
+                )
+                  .map(([v, l]) => `<button type="button" role="radio" data-prod-ask="${v}" data-testid="opt-prod-ask-${v}" aria-checked="${this.prefs().prodAsk === v}" class="${this.prefs().prodAsk === v ? 'active' : ''}">${l}</button>`)
+                  .join('')}
+              </span></div>
+            <div class="options-row"><span>Tutorial tips</span>
+              <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
           </div>
           <div class="btn-row">
             <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
@@ -3640,6 +4568,26 @@ export class App {
       }
       this.root.querySelector('[data-testid="coach-strip"]')?.removeAttribute('hidden');
       close();
+    });
+    overlay.querySelectorAll('[data-prod-ask]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const v = (b as HTMLElement).dataset.prodAsk!;
+        this.setPref('prodAsk', v);
+        overlay.querySelectorAll('[data-prod-ask]').forEach((o) => {
+          const on = (o as HTMLElement).dataset.prodAsk === v;
+          o.classList.toggle('active', on);
+          o.setAttribute('aria-checked', String(on));
+        });
+        sfxUiClick();
+      })
+    );
+    const tipsBtn = overlay.querySelector('[data-testid="opt-tips"]') as HTMLButtonElement | null;
+    tipsBtn?.addEventListener('click', () => {
+      const on = !this.tipsEnabled();
+      this.setTipsEnabled(on);
+      tipsBtn.textContent = on ? 'On' : 'Off';
+      tipsBtn.setAttribute('aria-pressed', String(on));
+      sfxUiClick();
     });
     const quit = overlay.querySelector('[data-testid="opt-quit"]') as HTMLButtonElement;
     quit.addEventListener('click', () => {
@@ -3792,6 +4740,9 @@ export class App {
       this.syncEndTurnToast();
       return;
     }
+    this.boardWaitingUnits();
+    this.schedulePromptCheck();
+    this.syncTips();
     const civ = g.playerCiv;
     ensureResearching(civ); // clear invalid only — never silent-pick for human
     const def = CIVS[g.config.playerCivId]!;
@@ -4698,6 +5649,18 @@ export class App {
               </button>
               ${spaceLink}
               ${queueHtml}
+              <div class="auto-prod" data-testid="city-auto-prod" role="radiogroup" aria-label="When production completes">
+                <span class="auto-prod-lbl">When done:</span>
+                ${(
+                  [
+                    ['ask', 'Ask'],
+                    ['repeat', 'Repeat'],
+                    ['advisor', 'Advisor'],
+                  ] as const
+                )
+                  .map(([v, l]) => `<button type="button" role="radio" data-auto-prod="${v}" data-testid="auto-prod-${v}" aria-checked="${this.cityAutoProd(city) === v}" class="${this.cityAutoProd(city) === v ? 'active' : ''}" title="${v === 'ask' ? 'Follow the Options setting' : v === 'repeat' ? 'Build the same unit again (else the advisor picks)' : 'Let the advisor pick the next item'}">${l}</button>`)
+                  .join('')}
+              </div>
             </div>
           </div>
 
@@ -4954,6 +5917,19 @@ export class App {
         }
       });
     });
+    overlay.querySelectorAll('[data-auto-prod]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const v = (b as HTMLElement).dataset.autoProd!;
+        if (v === 'ask') delete (city as { autoProd?: string }).autoProd;
+        else (city as { autoProd?: string }).autoProd = v;
+        overlay.querySelectorAll('[data-auto-prod]').forEach((o) => {
+          const on = (o as HTMLElement).dataset.autoProd === v;
+          o.classList.toggle('active', on);
+          o.setAttribute('aria-checked', String(on));
+        });
+        sfxUiClick();
+      })
+    );
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', () => {
       const msg = g.hurryProduction(city.id);
       // Belt-and-suspenders: never leave a phantom 0/N queue after rush
@@ -5208,37 +6184,48 @@ export class App {
                 : null;
           const turnsTxt =
             turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ~${turns} turns`;
+          // Primary action lives in the sheet header so it is always visible (phones peek).
+          let cta = '';
+          let goalBox = '';
+          if (canPick) {
+            cta = `<button type="button" class="tech-research-btn" data-testid="tech-research-btn"${
+              selectedState === 'researching' ? ' disabled' : ''
+            }>${selectedState === 'researching' ? 'Researching' : 'Research this'}</button>`;
+          } else if (selectedState === 'discovered') {
+            cta = '';
+          } else {
+            const path = techPathTo(civ, selectedTech.id);
+            const beak = beakers > 0 ? beakers : 0;
+            // Civ II: each further advance costs more as the known-tech count grows.
+            const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
+            const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
+            const isGoal = goalId === selectedTech.id;
+            cta = `<button type="button" class="tech-research-btn tech-goal-btn" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set goal'}</button>`;
+            goalBox = `<div class="tech-goal-box" data-testid="tech-goal-box">
+              <p class="tech-goal-path"><span class="lbl">Path (${path.length} advances · ${eta})</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(' → ')}</p>
+            </div>`;
+          }
+          const open = this.techSheetOpen;
           return `
-            <div class="tech-detail" data-testid="tech-detail">
-              <div class="tech-detail-head">
-                <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
-                <span class="tech-detail-era">${selectedTech.era}</span>
+            <div class="tech-detail${open ? ' sheet-open' : ''}" data-testid="tech-detail">
+              <div class="tech-sheet-head">
+                <button type="button" class="tech-sheet-grip" data-testid="tech-sheet-toggle" aria-expanded="${open}" aria-label="${open ? 'Collapse details' : 'Expand details'}"><span aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+                <div class="tech-sheet-title">
+                  <div class="tech-detail-head">
+                    <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
+                    <span class="tech-detail-era">${selectedTech.era}</span>
+                  </div>
+                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
+                </div>
+                <div class="tech-sheet-cta">${cta}</div>
               </div>
-              <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
-              <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
-              <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
-              <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
-              <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${unlock.text}</span>`}</div></div>
-              ${
-                canPick
-                  ? `<button type="button" class="tech-research-btn" data-testid="tech-research-btn"${
-                      selectedState === 'researching' ? ' disabled' : ''
-                    }>${selectedState === 'researching' ? 'Currently researching' : 'Research this'}</button>`
-                  : selectedState === 'discovered'
-                    ? '<p class="muted tech-detail-done">Already discovered</p>'
-                    : (() => {
-                        const path = techPathTo(civ, selectedTech.id);
-                        const beak = beakers > 0 ? beakers : 0;
-                        // Civ II: each further advance costs more as the known-tech count grows.
-                        const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
-                        const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
-                        const isGoal = goalId === selectedTech.id;
-                        return `<div class="tech-goal-box" data-testid="tech-goal-box">
-                          <p class="tech-goal-path"><span class="lbl">Path (${path.length} advances · ${eta})</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(' → ')}</p>
-                          <button type="button" class="tech-research-btn tech-goal-btn" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Research this (set goal)'}</button>
-                        </div>`;
-                      })()
-              }
+              <div class="tech-sheet-body">
+                ${goalBox}
+                <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
+                <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
+                <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
+                <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${unlock.text}</span>`}</div></div>
+              </div>
             </div>`;
         })()
       : '<div class="tech-detail empty" data-testid="tech-detail"><p class="muted">Select an advance</p></div>';
@@ -5247,6 +6234,12 @@ export class App {
       <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
         ${this.modalTitlebar('Research', `<span data-testid="tech-known-count">Known ${civ.techs.length}/${TECHS.length}</span>`)}
         <div class="modal-body tech-body">
+          <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen ? '' : ' open'}>
+          <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
+            <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ~${currentTurns}t` : ''}</span>
+            <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ⚑ ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
+            <span class="tech-settings-more" aria-hidden="true">Rates ▾</span>
+          </summary>
           <div class="tech-toolbar">
             <label class="tech-rate">Science
               <input data-testid="sci-rate" type="range" min="0" max="10" value="${civ.scienceRate}" />
@@ -5283,6 +6276,7 @@ export class App {
             </label>
             <span class="tech-hint muted">Drag / pinch / arrows · tap an advance for details · Esc closes</span>
           </div>
+          </details>
           <div class="tech-main">
             <div class="tech-canvas-shell">
             <div class="tech-canvas-wrap" data-testid="tech-canvas" tabindex="0">
@@ -5490,6 +6484,19 @@ export class App {
       this.updateHUD();
     });
 
+    overlay.querySelector('[data-testid="tech-sheet-toggle"]')?.addEventListener('click', () => {
+      this.techSheetOpen = !this.techSheetOpen;
+      const d = overlay.querySelector('[data-testid="tech-detail"]');
+      d?.classList.toggle('sheet-open', this.techSheetOpen);
+      const t = overlay.querySelector('[data-testid="tech-sheet-toggle"]');
+      if (t) {
+        t.setAttribute('aria-expanded', String(this.techSheetOpen));
+        t.innerHTML = `<span aria-hidden="true">${this.techSheetOpen ? '▾' : '▴'}</span>`;
+      }
+    });
+    overlay.querySelector('[data-testid="tech-settings"]')?.addEventListener('toggle', (ev) => {
+      if (compact) this.techSettingsOpen = (ev.currentTarget as HTMLDetailsElement).open;
+    });
     overlay.querySelector('[data-testid="tech-dim"]')?.addEventListener('change', (ev) => {
       this.techHideDiscovered = (ev.target as HTMLInputElement).checked;
       this.showTech();
@@ -5504,6 +6511,7 @@ export class App {
       const el = btn as HTMLElement;
       el.addEventListener('click', () => {
         this.techSelectedId = el.dataset.tech!;
+        this.techRevealSelected = true;
         this.showTech();
       });
       el.addEventListener('pointerenter', () => {
@@ -5690,6 +6698,25 @@ export class App {
     }
     queueMicrotask(() => {
       applyPan();
+      // Keep a tapped advance clear of the peeking bottom sheet (phones).
+      if (this.techRevealSelected) {
+        this.techRevealSelected = false;
+        const node = overlay.querySelector('.tech-node.selected') as HTMLElement | null;
+        const sheet = overlay.querySelector('[data-testid="tech-detail"]') as HTMLElement | null;
+        if (node && sheet) {
+          const nr = node.getBoundingClientRect();
+          const sr = sheet.getBoundingClientRect();
+          const wr = wrap.getBoundingClientRect();
+          const covered = sr.top < nr.bottom && sr.bottom > nr.top && sr.left < nr.right && sr.right > nr.left;
+          if (covered && sr.top > wr.top + 40) {
+            wrap.scrollTop += nr.bottom - sr.top + 16;
+            syncPanFromScroll();
+          } else if (covered && sr.left > wr.left + 40) {
+            wrap.scrollLeft += nr.right - sr.left + 16;
+            syncPanFromScroll();
+          }
+        }
+      }
       wrap.focus({ preventScroll: true });
     });
     this.bindModalClose(overlay);
@@ -5789,6 +6816,12 @@ export class App {
               ${hasEmbassy ? ' · Embassy' : ''}
             </div>
             <div class="diplo-row-traits muted">${traits}</div>
+            ${(() => {
+              const parts = attitudeParts(g, c.id).slice(0, 3);
+              return parts.length
+                ? `<div class="diplo-row-why" data-testid="diplo-why-${c.id}">${parts.map((p) => `<span class="${p.value > 0 ? 'att-pos' : 'att-neg'}">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)} ${escAttr(p.label)}</span>`).join(' · ')}</div>`
+                : '';
+            })()}
             <div class="btn-row">
               <button class="diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">Meet</button>
               ${atWar ? '' : `<button data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
@@ -6646,6 +7679,308 @@ export class App {
     }
   }
 
+  tipsEnabled(): boolean {
+    return tipsOn();
+  }
+
+  setTipsEnabled(on: boolean): void {
+    setTipsOn(on);
+    this.hideTip();
+    this.syncTips();
+  }
+
+  tipShown: { id: TipId; at: number; anchor: string } | null = null;
+  tipTimer: number | null = null;
+  tipQueued = false;
+
+  /** Schedule a coach-mark check after layout settles. */
+  syncTips(): void {
+    if (this.tipQueued) return;
+    this.tipQueued = true;
+    requestAnimationFrame(() => {
+      this.tipQueued = false;
+      try {
+        this.updateTip();
+      } catch {
+        /* tips are best-effort */
+      }
+    });
+  }
+
+  hideTip(): void {
+    this.root.querySelector('[data-testid="coach-mark"]')?.classList.add('hidden');
+    this.tipShown = null;
+    if (this.tipTimer !== null) {
+      window.clearTimeout(this.tipTimer);
+      this.tipTimer = null;
+    }
+  }
+
+  /** Which first-game tip applies right now (anchor: a test id, or 'map'). */
+  currentTip(): { id: TipId; anchor: string } | null {
+    const g = this.game;
+    if (!g || !tipsOn() || this.screen !== 'playing' || g.turn > 80) return null;
+    if (g.config.scenario) return null; // scripted / test scenarios
+    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return null;
+    const pid = g.config.playerCivId;
+    const civ = g.playerCiv;
+    const cities = g.cities.filter((c) => c.civId === pid);
+    const sel = g.selectedUnit();
+    const mine = sel && sel.civId === pid ? sel : null;
+    const selType = mine ? g.getUnitType(mine.typeId) : null;
+    const visible = (id: string) => {
+      const el = this.root.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+      return !!el && el.offsetParent !== null && el.getBoundingClientRect().width > 0;
+    };
+    const movable = this.playerMovableUnits().length;
+    const cands: [TipId, boolean, string][] = [
+      ['found', !!selType?.settler && !cities.length && visible('btn-found'), 'btn-found'],
+      ['research', cities.length > 0 && !civ.researching, 'hud-science'],
+      ['move', !!mine && !selType?.settler && mine.movesLeft > 0, 'map'],
+      ['explore', !!mine && g.turn >= 2 && !!selType && !selType.settler && selType.domain === 'land' && (visible('btn-explore') || visible('btn-sheet-more')), visible('btn-explore') ? 'btn-explore' : 'btn-sheet-more'],
+      [
+        'huts',
+        g.units.some((u) => {
+          if (u.civId !== pid) return false;
+          for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+            const t = g.map.tiles[u.y + dy]?.[u.x + dx] as (Tile & { hut?: boolean }) | undefined;
+            if (t?.hut && t.explored[pid]) return true;
+          }
+          return false;
+        }),
+        'map',
+      ],
+      ['city', cities.length > 0 && g.turn >= 3, 'map'],
+      ['endturn', cities.length > 0 && movable === 0, visible('btn-endturn-bar') ? 'btn-endturn-bar' : 'btn-endturn'],
+    ];
+    for (const [id, ok, anchor] of cands) if (ok && !tipSeen(id)) return { id, anchor };
+    return null;
+  }
+
+  updateTip(): void {
+    const want = this.currentTip();
+    const cur = this.tipShown;
+    if (cur && (!want || want.id !== cur.id)) {
+      // Condition passed (the player did the thing) — counts as learned once seen a moment.
+      if (performance.now() - cur.at > 1500) markTipSeen(cur.id);
+      this.hideTip();
+    }
+    if (!want) return;
+    const el = this.root.querySelector('[data-testid="coach-mark"]') as HTMLElement | null;
+    const text = el?.querySelector('.coach-mark-text') as HTMLElement | null;
+    if (!el || !text) return;
+    const def = TIPS.find((t) => t.id === want.id)!;
+    const touch = this.usesTouch();
+    text.textContent = touch ? def.touch : def.desk;
+    el.dataset.tip = want.id;
+    el.classList.remove('hidden');
+    // Place next to its anchor, never over it.
+    const bw = Math.min(300, innerWidth - 16);
+    el.style.width = `${bw}px`;
+    const bh = el.offsetHeight || 60;
+    let left = (innerWidth - bw) / 2;
+    let top = 0;
+    const stage = this.root.querySelector('.map-stage') as HTMLElement | null;
+    const sr = stage?.getBoundingClientRect();
+    const anchorEl = want.anchor === 'map' ? null : (this.root.querySelector(`[data-testid="${want.anchor}"]`) as HTMLElement | null);
+    if (anchorEl && anchorEl.getBoundingClientRect().width > 0) {
+      const r = anchorEl.getBoundingClientRect();
+      left = Math.max(8, Math.min(innerWidth - bw - 8, r.left + r.width / 2 - bw / 2));
+      top = r.top > innerHeight / 2 ? r.top - bh - 12 : r.bottom + 12;
+      el.dataset.side = r.top > innerHeight / 2 ? 'above' : 'below';
+      el.style.setProperty('--arrow-x', `${Math.max(12, Math.min(bw - 12, r.left + r.width / 2 - left))}px`);
+    } else {
+      top = (sr?.top ?? 60) + 64;
+      if (sr) left = Math.max(8, sr.left + (sr.width - bw) / 2);
+      el.dataset.side = 'none';
+    }
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(Math.max(4, top))}px`;
+    if (!cur || cur.id !== want.id) {
+      this.tipShown = { id: want.id, at: performance.now(), anchor: want.anchor };
+      if (this.tipTimer !== null) window.clearTimeout(this.tipTimer);
+      this.tipTimer = window.setTimeout(() => {
+        if (this.tipShown?.id === want.id) {
+          markTipSeen(want.id);
+          this.hideTip();
+          this.syncTips();
+        }
+      }, 15000);
+    }
+  }
+
+  /** Player preferences (Options). */
+  prefs(): { prodAsk: 'always' | 'smart' | 'never' } {
+    try {
+      const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as { prodAsk?: string };
+      const a = raw.prodAsk;
+      return { prodAsk: a === 'always' || a === 'never' ? a : 'smart' };
+    } catch {
+      return { prodAsk: 'smart' };
+    }
+  }
+
+  setPref(key: 'prodAsk', value: string): void {
+    try {
+      const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as Record<string, unknown>;
+      raw[key] = value;
+      localStorage.setItem('epoch-ii-prefs', JSON.stringify(raw));
+    } catch {
+      /* storage blocked */
+    }
+  }
+
+  /** Per-city "when done" behaviour, stored on the city (saved with the game). */
+  cityAutoProd(city: import('../game/types').City): 'ask' | 'repeat' | 'advisor' {
+    const v = (city as { autoProd?: string }).autoProd;
+    return v === 'repeat' || v === 'advisor' ? v : 'ask';
+  }
+
+  /**
+   * Advisor pick for an idle city: a defender if the city is empty, early settlers,
+   * then the civic building that helps most at this size. Null when nothing fits.
+   */
+  suggestProduction(city: import('../game/types').City): string | null {
+    const g = this.game!;
+    const civ = g.playerCiv;
+    const ok = (id: string) => {
+      try {
+        return canProduce(civ, id) && g.cityCanProduce(city, id) && !coerceCityArray(city, 'buildings').includes(id) && !g.worldProductionBlock(city, id);
+      } catch {
+        return false;
+      }
+    };
+    const pid = g.config.playerCivId;
+    const here = g.units.filter((u) => u.civId === pid && u.x === city.x && u.y === city.y);
+    const defenders = here.filter((u) => {
+      const ut = g.getUnitType(u.typeId);
+      return ut.domain === 'land' && ut.role === 'military';
+    }).length;
+    const bestDefender = () =>
+      unlockedUnits(civ)
+        .map((id) => UNIT_TYPES.find((t) => t.id === id)!)
+        .filter((t) => t && t.domain === 'land' && t.role === 'military' && ok(t.id))
+        .sort((a, b) => b.defense - a.defense || a.cost - b.cost)[0]?.id ?? null;
+    if (defenders === 0) {
+      const d = bestDefender();
+      if (d) return d;
+    }
+    const myCities = g.cities.filter((c) => c.civId === pid).length;
+    const settlerOut = g.units.some((u) => u.civId === pid && g.getUnitType(u.typeId).settler && !g.getUnitType(u.typeId).engineer && (u.orders as string) !== 'auto');
+    if (myCities < 6 && city.size >= 3 && g.turn < 200 && !settlerOut && ok('settler')) return 'settler';
+    const coastal = isCoastal(g.map, city.x, city.y);
+    const plan: [string, boolean][] = [
+      ['temple', city.size >= 3 || city.unhappy > city.happy],
+      ['library', city.size >= 2],
+      ['marketplace', city.size >= 4],
+      ['harbor', coastal && city.size >= 3],
+      ['granary', city.size >= 5],
+      ['aqueduct', city.size >= 7],
+      ['courthouse', city.size >= 5],
+      ['university', city.size >= 6],
+      ['colosseum', city.size >= 8 || city.unhappy > city.happy],
+      ['bank', city.size >= 7],
+      ['factory', city.size >= 8],
+      ['sewer', city.size >= 12],
+    ];
+    for (const [id, want] of plan) if (want && ok(id)) return id;
+    if (defenders < 2) {
+      const d = bestDefender();
+      if (d) return d;
+    }
+    return null;
+  }
+
+  /**
+   * Fewer taps per turn: idle cities pick their next item without a modal when the
+   * player asked for it (Options / per-city toggle), with a "City → Item (change)" toast.
+   */
+  autoChooseProduction(): number {
+    const g = this.game;
+    if (!g) return 0;
+    let mode: 'always' | 'smart' | 'never';
+    try {
+      mode = this.prefs().prodAsk;
+    } catch {
+      mode = 'smart';
+    }
+    const pid = g.config.playerCivId;
+    const queue = coerceArrayProp<{ cityId: number; finishedId: string; finishedName: string; lead?: string }>(g, 'playerProductionIdleQueue').slice();
+    const idle = g.cities.filter((c) => c.civId === pid && !c.production);
+    const done: { city: import('../game/types').City; name: string; lead?: string }[] = [];
+    for (const city of idle) {
+      const entry = queue.find((e) => e.cityId === city.id);
+      const flag = this.cityAutoProd(city);
+      let pick: string | null = null;
+      if (flag === 'repeat' && entry?.finishedId && UNIT_TYPES.some((u) => u.id === entry.finishedId)) {
+        try {
+          if (canProduce(g.playerCiv, entry.finishedId) && g.cityCanProduce(city, entry.finishedId)) pick = entry.finishedId;
+        } catch {
+          pick = null;
+        }
+      }
+      if (!pick && (flag !== 'ask' || mode !== 'always')) pick = this.suggestProduction(city);
+      if (!pick && mode === 'never') {
+        pick = canProduce(g.playerCiv, 'coinage') ? 'coinage' : null;
+      }
+      if (!pick) continue;
+      g.setProduction(city.id, pick);
+      if (city.production !== pick) continue;
+      const name = UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick;
+      g.statusMessage = `${city.name} producing ${name}.`;
+      done.push({ city, name, lead: entry?.lead });
+    }
+    if (done.length) this.showProdToasts(done);
+    return done.length;
+  }
+
+  prodToastTimer: number | null = null;
+
+  showProdToasts(items: { city: import('../game/types').City; name: string; lead?: string }[]): void {
+    const el = this.root.querySelector('[data-testid="prod-toasts"]') as HTMLElement | null;
+    if (!el) return;
+    const rows = items.slice(0, 4).map(
+      (it) => `<div class="prod-toast-row" data-testid="prod-toast">
+        <span class="prod-toast-text">${it.lead ? `<span class="prod-toast-lead">${escAttr(it.lead)}</span> ` : ''}<strong>${escAttr(it.city.name)}</strong> → ${escAttr(it.name)}</span>
+        <button type="button" class="prod-toast-change" data-prod-change="${it.city.id}" data-testid="prod-toast-change">Change</button>
+      </div>`
+    );
+    const more = items.length > 4 ? `<div class="prod-toast-more muted">+${items.length - 4} more cities chose their next build</div>` : '';
+    el.innerHTML = `${rows.join('')}${more}<button type="button" class="prod-toast-x" data-prod-toast-x aria-label="Dismiss">${glyph('close')}</button>`;
+    el.classList.remove('hidden');
+    if (this.prodToastTimer !== null) window.clearTimeout(this.prodToastTimer);
+    this.prodToastTimer = window.setTimeout(() => this.hideProdToasts(), 7000);
+  }
+
+  hideProdToasts(): void {
+    this.root.querySelector('[data-testid="prod-toasts"]')?.classList.add('hidden');
+    if (this.prodToastTimer !== null) {
+      window.clearTimeout(this.prodToastTimer);
+      this.prodToastTimer = null;
+    }
+  }
+
+  /** Who else is building wonder `id`: our other cities (with shields) and rivals we have an embassy with. */
+  wonderRaceNotes(city: import('../game/types').City, id: string): { own: string[]; rivals: string[] } {
+    const g = this.game!;
+    const pid = g.config.playerCivId;
+    const cost = Math.max(1, g.prodCost(id));
+    const builders = (civId: number): import('../game/types').City[] => {
+      const fn = (g as unknown as { wonderBuilders?: (c: number, w: string, ex?: number) => import('../game/types').City[] }).wonderBuilders;
+      if (typeof fn === 'function') return fn.call(g, civId, id, city.id) ?? [];
+      return g.cities.filter((c) => c.civId === civId && c.production === id && c.id !== city.id);
+    };
+    const own = builders(pid).map((c) => `${c.name} (${c.shields}/${cost} shields)`);
+    const rivals: string[] = [];
+    const known = new Set<number>(coerceArrayProp<number>(g.playerCiv, 'embassies'));
+    for (const civ of g.civs) {
+      if (!civ || civ.id === pid || !known.has(civ.id)) continue;
+      const cs = builders(civ.id);
+      if (cs.length) rivals.push(`${CIVS[civ.id]?.name ?? 'Rival'} (${cs.map((c) => `${c.name} ${Math.min(99, Math.floor((c.shields / cost) * 100))}%`).join(', ')})`);
+    }
+    return { own, rivals };
+  }
+
   showProductionPicker(): void {
     // NEXTIDLE follow-up3: try/catch the whole picker — prefer no throw; catch is belt
     try {
@@ -6726,6 +8061,10 @@ export class App {
     const row = (id: string, name: string, cost: number, blurb: string) => {
       const selected = id === this.productionPickerSelected ? ' selected' : '';
       const blurbSafe = typeof blurb === 'string' ? blurb : '';
+      const race = BUILDINGS.find((b) => b.id === id)?.wonder ? this.wonderRaceNotes(city, id) : null;
+      const raceHtml = race && (race.own.length || race.rivals.length)
+        ? `<span class="prod-race" data-testid="prod-race-${id}">${race.own.length ? `<span class="prod-race-own">⚑ Also being built in ${escAttr(race.own.join(', '))}</span>` : ''}${race.rivals.length ? `<span class="prod-race-rival">⚔ Rivals known to be building: ${escAttr(race.rivals.join('; '))}</span>` : ''}</span>`
+        : '';
       const sw = g.productionSwitchPreview(city, id);
       const coin = !!BUILDINGS.find((b) => b.id === id)?.coinage;
       const note = coin ? `+${shieldPerTurn} gold/turn` : sw.penalty ? `switching keeps ${sw.shields} shields (−50%) · ${blurbSafe}` : blurbSafe;
@@ -6736,6 +8075,7 @@ export class App {
             <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost)}`}</span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
+          ${raceHtml}
         </button>`;
     };
 

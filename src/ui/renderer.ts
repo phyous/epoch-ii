@@ -65,6 +65,8 @@ export class MapRenderer {
   showBorders = true;
   /** Border segments drawn last frame, per civ (e2e flag: borders really render). */
   lastBorderStats: { segments: number; civs: number[] } = { segments: 0, civs: [] };
+  /** City plates drawn full / as size chips / hidden by collision last frame. */
+  lastLabelStats = { full: 0, chip: 0, hidden: 0 };
   /** Own-city status lines drawn last frame (e2e / debug). */
   lastCityStatus: CityStatusInfo[] = [];
   /** Paratrooper drop mode: tiles the selected unit may drop on. */
@@ -76,6 +78,21 @@ export class MapRenderer {
   /** Screen rects of city plates from the last render (hit-testing). */
   private cityPlateRects = new Map<number, { x: number; y: number; w: number; h: number; tx: number; ty: number }>();
   private ownerCache: { sig: string; w: number; owner: Int16Array } | null = null;
+  /**
+   * Static terrain layer (terrain, rivers, specials, huts, improvements, roads, pollution,
+   * fog) cached in offscreen chunks. Each chunk keeps a signature of its tiles; a chunk is
+   * redrawn only when a tile in it changed (terrain work, pillage, pollution, fog) or the
+   * zoom / pixel ratio changed. Units, cities and overlays are drawn on top every frame.
+   */
+  terrainCache = true;
+  private chunks = new Map<string, { canvas: HTMLCanvasElement; sig: number; used: number }>();
+  private chunkPool: HTMLCanvasElement[] = [];
+  private chunkScale = '';
+  private zoomChangedAt = 0;
+  private lastZoom = -1;
+  private strIds = new Map<string, number>();
+  /** Chunk stats from the last frame (e2e / perf). */
+  lastChunkStats = { drawn: 0, rebuilt: 0, cached: 0, direct: false };
   private cityStatusCache = new Map<string, CityStatusInfo>();
 
   /** City-screen yield icons (same art as the HTML ledger). */
@@ -207,33 +224,24 @@ export class MapRenderer {
     }
     order.sort((a, b) => a.x + a.y - (b.x + b.y));
 
-    for (const { x, y } of order) {
-      const tile = game.map.tiles[y]![x]!;
-      const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
-      const dx = scr.x - tw / 2;
-      const dy = scr.y - th / 2;
-      if (dx > w || dy > h || dx + tw < 0 || dy + th * 3 < 0) continue;
-
-      if (!tile.explored[pid]) {
-        ctx.drawImage(assets.unexplored, dx, dy, tw, th);
-        continue;
+    if (!this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h)) {
+      for (const { x, y } of order) {
+        const tile = game.map.tiles[y]![x]!;
+        const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+        const dx = scr.x - tw / 2;
+        const dy = scr.y - th / 2;
+        if (dx > w || dy > h || dx + tw < 0 || dy + th * 3 < 0) continue;
+        this.drawStaticTile(ctx, tile, pid, scr.x, scr.y, tw, th, zoom);
       }
-
-      this.drawTileArt(ctx, tile, scr.x, scr.y, tw, th, zoom);
-
-      if (!tile.visible[pid]) {
-        ctx.globalAlpha = 0.4;
-        ctx.drawImage(assets.fog, dx, dy, tw, th);
-        ctx.globalAlpha = 1;
-      }
-
-      // Hover: soft GOLD_DIM iso outline (occupancy cue; not a fake ×N)
-      if (x === this.hoverX && y === this.hoverY) {
-        this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, '#DCBC60', 1.5, 0.55);
-      }
-      if (x === this.inspectX && y === this.inspectY) {
-        this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, '#E4D09E', 2.5, 0.95);
-      }
+    }
+    // Hover: soft GOLD_DIM iso outline (occupancy cue; not a fake ×N); long-press inspect.
+    for (const [hx, hy, col, lw, a] of [
+      [this.hoverX, this.hoverY, '#DCBC60', 1.5, 0.55],
+      [this.inspectX, this.inspectY, '#E4D09E', 2.5, 0.95],
+    ] as const) {
+      if (hx < 0 || hy < 0) continue;
+      const scr = this.tileToScreen(hx, hy, game.cameraX, game.cameraY, zoom, cx, cy);
+      this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, col, lw, a);
     }
 
     // National borders over terrain, under cities and units
@@ -463,14 +471,50 @@ export class MapRenderer {
     this.lastCityLabels = [];
     this.lastCityStatus = [];
     this.cityPlateRects.clear();
-    for (const city of game.cities) {
-      const tile = game.map.tiles[city.y]![city.x]!;
-      if (!tile.explored[pid]) continue;
-      if (!(tile.visible[pid] || city.civId === pid)) continue;
+    // Zoomed out: compact plates (no status row, short foreign names) and collision
+    // avoidance — higher-priority plates (selected, own, bigger) win; a plate that would
+    // overlap one already placed shrinks to its size chip, or is dropped.
+    const compactLabels = zoom < 0.8;
+    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    const hits = (r: { x: number; y: number; w: number; h: number }) =>
+      placed.some((p) => r.x < p.x + p.w + 2 && r.x + r.w + 2 > p.x && r.y < p.y + p.h + 1 && r.y + r.h + 1 > p.y);
+    const labelCities = game.cities
+      .filter((city) => {
+        const tile = game.map.tiles[city.y]![city.x]!;
+        return tile.explored[pid] && (tile.visible[pid] || city.civId === pid);
+      })
+      .sort(
+        (a, b) =>
+          Number(b.id === game.selectedCityId) - Number(a.id === game.selectedCityId) ||
+          Number(b.civId === pid) - Number(a.civId === pid) ||
+          b.size - a.size ||
+          a.id - b.id
+      );
+    this.lastLabelStats = { full: 0, chip: 0, hidden: 0 };
+    for (const city of labelCities) {
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
       if (scr.x < -200 || scr.x > w + 200 || scr.y < -80 || scr.y > h + 80) continue;
       // Below the units' HP bars / veteran pips (bar sits at y + 7·zoom … 11·zoom).
-      const rect = this.drawCityPlate(ctx, game, city, scr.x, scr.y + Math.max(8, 12.5 * zoom), zoom, city.civId === pid);
+      const top = scr.y + Math.max(8, 12.5 * zoom);
+      const own = city.civId === pid;
+      let mode: 'full' | 'compact' | 'chip' = compactLabels && !own ? 'compact' : 'full';
+      let probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
+      if (hits(probe) && mode === 'full') {
+        mode = 'compact';
+        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
+      }
+      if (hits(probe)) {
+        mode = 'chip';
+        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
+        if (hits(probe)) {
+          this.lastLabelStats.hidden++;
+          continue;
+        }
+      }
+      if (mode === 'chip') this.lastLabelStats.chip++;
+      else this.lastLabelStats.full++;
+      const rect = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode);
+      placed.push(rect);
       this.cityPlateRects.set(city.id, rect);
       cityLabelAnchor.set(`${city.x},${city.y}`, { right: rect.x + rect.w, top: rect.y });
       this.lastCityLabels.push({
@@ -653,6 +697,217 @@ export class MapRenderer {
     ctx.restore();
   }
 
+
+  /** One tile of the static layer: unexplored cover, or terrain art plus fog. */
+  private drawStaticTile(ctx: CanvasRenderingContext2D, tile: Tile, pid: number, x: number, y: number, tw: number, th: number, zoom: number): void {
+    const dx = x - tw / 2;
+    const dy = y - th / 2;
+    if (!tile.explored[pid]) {
+      ctx.drawImage(this.assets.unexplored, dx, dy, tw, th);
+      return;
+    }
+    this.drawTileArt(ctx, tile, x, y, tw, th, zoom);
+    if (!tile.visible[pid]) {
+      ctx.globalAlpha = 0.4;
+      ctx.drawImage(this.assets.fog, dx, dy, tw, th);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private sid(v: string | null | undefined): number {
+    if (!v) return 0;
+    let id = this.strIds.get(v);
+    if (id === undefined) {
+      id = this.strIds.size + 1;
+      this.strIds.set(v, id);
+    }
+    return id;
+  }
+
+  /** Signature of everything the static layer draws for tiles in [x0,x1)×[y0,y1). */
+  private chunkSig(game: Game, pid: number, x0: number, y0: number, x1: number, y1: number): number {
+    let h = 2166136261 | 0;
+    const rows = game.map.tiles;
+    for (let y = y0; y < y1; y++) {
+      const row = rows[y]!;
+      for (let x = x0; x < x1; x++) {
+        const t = row[x]!;
+        const hut = (t as { hut?: boolean }).hut ? 1 : 0;
+        const flags =
+          (t.explored[pid] ? 1 : 0) |
+          (t.visible[pid] ? 2 : 0) |
+          (t.river ? 4 : 0) |
+          (t.road ? 8 : 0) |
+          (t.rail ? 16 : 0) |
+          (t.pollution ? 32 : 0) |
+          (hut ? 64 : 0);
+        h = Math.imul(h ^ this.sid(t.terrain), 16777619);
+        h = Math.imul(h ^ (flags | ((t.riverMask | 0) << 8) | (this.sid(t.improvement) << 16)), 16777619);
+        h = Math.imul(h ^ this.sid(t.special ?? null), 16777619);
+      }
+    }
+    return h;
+  }
+
+  /**
+   * Draw the static layer from cached chunks. Returns false when the cache should not be
+   * used this frame (disabled, or mid-pinch: zoom still changing) — the caller then draws
+   * tiles directly, which is cheaper than rebuilding every chunk at every zoom step.
+   */
+  private drawTerrainChunks(
+    game: Game,
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+    cx: number,
+    cy: number,
+    zoom: number,
+    tw: number,
+    th: number,
+    w: number,
+    h: number
+  ): boolean {
+    const now = performance.now();
+    if (zoom !== this.lastZoom) {
+      this.lastZoom = zoom;
+      this.zoomChangedAt = now;
+    }
+    this.lastChunkStats = { drawn: 0, rebuilt: 0, cached: 0, direct: true };
+    if (!this.terrainCache || typeof document === 'undefined') return false;
+    if (now - this.zoomChangedAt < 180 && this.chunks.size) {
+      // Pinch in progress: direct draw; rebuild at the settled zoom.
+      return false;
+    }
+    const dpr = this.dpr;
+    // Chunks ≈1024 device px wide: fewer at low zoom, smaller at high zoom.
+    const CH = Math.max(2, Math.min(16, Math.floor(1024 / Math.max(1, tw * dpr))));
+    const scaleKey = `${zoom}|${dpr}|${CH}`;
+    if (scaleKey !== this.chunkScale) {
+      this.clearTerrainCache();
+      this.chunkScale = scaleKey;
+    }
+    const pid = game.config.playerCivId;
+    const pad = Math.ceil(th * 0.75);
+    const cw = CH * tw;
+    const chh = CH * th + pad * 2;
+    const offX = (CH * tw) / 2;
+    const offY = th / 2 + pad;
+    const { ctx } = this;
+    const list: { kx: number; ky: number }[] = [];
+    for (let ky = Math.floor(minY / CH); ky <= Math.floor(maxY / CH); ky++) {
+      for (let kx = Math.floor(minX / CH); kx <= Math.floor(maxX / CH); kx++) list.push({ kx, ky });
+    }
+    list.sort((a, b) => a.kx + a.ky - (b.kx + b.ky));
+    let rebuilt = 0;
+    let cached = 0;
+    // At most a couple of chunk builds per frame (panning into new ground); the rest of
+    // the new ground is drawn directly this frame and cached on later frames.
+    const BUDGET = 2;
+    const build = (key: string, x0: number, y0: number, x1: number, y1: number, sig: number) => {
+      const old = this.chunks.get(key);
+      const canvas = old?.canvas ?? this.chunkPool.pop() ?? document.createElement('canvas');
+      const pw = Math.ceil(cw * dpr);
+      const ph = Math.ceil(chh * dpr);
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+      const c2 = canvas.getContext('2d')!;
+      c2.setTransform(1, 0, 0, 1, 0, 0);
+      c2.clearRect(0, 0, pw, ph);
+      c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c2.imageSmoothingEnabled = false;
+      for (let d = 0; d <= x1 - x0 + (y1 - y0) - 2; d++) {
+        for (let y = y0; y < y1; y++) {
+          const x = x0 + d - (y - y0);
+          if (x < x0 || x >= x1) continue;
+          const lx = (x - x0 - (y - y0)) * (tw / 2) + offX;
+          const ly = (x - x0 + (y - y0)) * (th / 2) + offY;
+          this.drawStaticTile(c2, game.map.tiles[y]![x]!, pid, lx, ly, tw, th, zoom);
+        }
+      }
+      const ch = { canvas, sig, used: now };
+      this.chunks.set(key, ch);
+      return ch;
+    };
+    for (const { kx, ky } of list) {
+      const x0 = kx * CH;
+      const y0 = ky * CH;
+      const x1 = Math.min(game.map.width, x0 + CH);
+      const y1 = Math.min(game.map.height, y0 + CH);
+      if (x0 >= x1 || y0 >= y1) continue;
+      const s0 = this.tileToScreen(x0, y0, game.cameraX, game.cameraY, zoom, cx, cy);
+      const px = Math.round((s0.x - offX) * dpr) / dpr;
+      const py = Math.round((s0.y - offY) * dpr) / dpr;
+      if (px > w || py > h || px + cw < 0 || py + chh < 0) continue;
+      const key = `${kx},${ky}`;
+      const sig = this.chunkSig(game, pid, x0, y0, x1, y1);
+      let ch = this.chunks.get(key);
+      if (!ch || ch.sig !== sig) {
+        if (rebuilt >= BUDGET) {
+          // Over budget: draw this chunk's tiles straight onto the map this frame.
+          for (let d = 0; d <= x1 - x0 + (y1 - y0) - 2; d++) {
+            for (let y = y0; y < y1; y++) {
+              const x = x0 + d - (y - y0);
+              if (x < x0 || x >= x1) continue;
+              const sc = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+              this.drawStaticTile(ctx, game.map.tiles[y]![x]!, pid, sc.x, sc.y, tw, th, zoom);
+            }
+          }
+          continue;
+        }
+        ch = build(key, x0, y0, x1, y1, sig);
+        rebuilt++;
+      } else cached++;
+      ch.used = now;
+      ctx.drawImage(ch.canvas, px, py, ch.canvas.width / dpr, ch.canvas.height / dpr);
+    }
+    // Quiet frame: prewarm one missing chunk in the ring around the view.
+    if (rebuilt === 0) {
+      const kx0 = Math.floor(minX / CH) - 1;
+      const kx1 = Math.floor(maxX / CH) + 1;
+      const ky0 = Math.floor(minY / CH) - 1;
+      const ky1 = Math.floor(maxY / CH) + 1;
+      warm: for (let ky = ky0; ky <= ky1; ky++) {
+        for (let kx = kx0; kx <= kx1; kx++) {
+          const x0 = kx * CH;
+          const y0 = ky * CH;
+          if (x0 < 0 || y0 < 0 || x0 >= game.map.width || y0 >= game.map.height) continue;
+          const key = `${kx},${ky}`;
+          if (this.chunks.has(key)) continue;
+          const x1 = Math.min(game.map.width, x0 + CH);
+          const y1 = Math.min(game.map.height, y0 + CH);
+          build(key, x0, y0, x1, y1, this.chunkSig(game, pid, x0, y0, x1, y1)).used = now - 1;
+          break warm;
+        }
+      }
+    }
+    // Keep memory bounded: drop the least recently drawn chunks.
+    const MAX = 48;
+    if (this.chunks.size > MAX) {
+      const old = [...this.chunks.entries()].sort((a, b) => a[1].used - b[1].used);
+      for (let i = 0; i < old.length - MAX; i++) {
+        if (this.chunkPool.length < 8) this.chunkPool.push(old[i]![1].canvas);
+        else {
+          old[i]![1].canvas.width = 0;
+          old[i]![1].canvas.height = 0;
+        }
+        this.chunks.delete(old[i]![0]);
+      }
+    }
+    this.lastChunkStats = { drawn: rebuilt + cached, rebuilt, cached, direct: false };
+    return true;
+  }
+
+  /** Drop every cached terrain chunk (asset reload, new game). */
+  clearTerrainCache(): void {
+    for (const c of this.chunks.values()) {
+      c.canvas.width = 0;
+      c.canvas.height = 0;
+    }
+    this.chunks.clear();
+  }
 
   /** Terrain, river, improvements, pollution, special resource and hut for one tile. */
   drawTileArt(
@@ -860,7 +1115,9 @@ export class MapRenderer {
     cx: number,
     top: number,
     zoom: number,
-    own: boolean
+    own: boolean,
+    mode: 'full' | 'compact' | 'chip' = 'full',
+    measureOnly = false
   ): { x: number; y: number; w: number; h: number; tx: number; ty: number } {
     const civ = CIVS[city.civId]!;
     const fs = Math.round(Math.max(11, Math.min(15, 11 * zoom)));
@@ -871,17 +1128,20 @@ export class MapRenderer {
     ctx.textAlign = 'left';
     const sizeTxt = String(city.size);
     const boxW = Math.max(rowH, Math.ceil(ctx.measureText(sizeTxt).width) + 8);
-    const nameW = Math.ceil(ctx.measureText(city.name).width);
-    let w = boxW + 6 + nameW + 6;
-    // Status row (own cities only)
+    // Compact (zoomed out): foreign names shortened; chip: size box only.
+    const name =
+      mode === 'chip' ? '' : mode === 'compact' && !own && city.name.length > 7 ? `${city.name.slice(0, 6)}…` : city.name;
+    const nameW = name ? Math.ceil(ctx.measureText(name).width) : 0;
+    let w = mode === 'chip' ? boxW + 2 : boxW + 6 + nameW + 6;
+    // Status row (own cities only, full plates)
     const fs2 = Math.max(10, fs - 2);
     const icon = fs2 + 1;
     let status: CityStatusInfo | null = null;
     let prodTxt = '';
     let growTxt = '';
-    if (own) {
+    if (own && mode === 'full') {
       status = this.cityStatus(game, city);
-      this.lastCityStatus.push(status);
+      if (!measureOnly) this.lastCityStatus.push(status);
       prodTxt = city.production ? (status.prodTurns == null ? '∞' : `${status.prodTurns}`) : 'Idle';
       growTxt =
         status.growTurns == null
@@ -893,9 +1153,13 @@ export class MapRenderer {
       const sw = icon + 3 + ctx.measureText(prodTxt).width + 8 + icon + 3 + ctx.measureText(growTxt).width + 10;
       w = Math.max(w, Math.ceil(sw));
     }
-    const h = own ? rowH + fs2 + 6 : rowH;
+    const h = own && mode === 'full' ? rowH + fs2 + 6 : rowH;
     const x = Math.round(cx - w / 2);
     const y = Math.round(top);
+    if (measureOnly) {
+      ctx.restore();
+      return { x, y, w, h, tx: x, ty: y };
+    }
     // Plate
     ctx.fillStyle = 'rgba(12, 10, 8, 0.84)';
     ctx.fillRect(x, y, w, h);
@@ -912,7 +1176,7 @@ export class MapRenderer {
     ctx.fillText(sizeTxt, x + 1 + boxW / 2, y + rowH / 2);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#F4EAD0';
-    ctx.fillText(city.name, x + boxW + 6, y + rowH / 2);
+    if (name) ctx.fillText(name, x + boxW + 6, y + rowH / 2);
     if (own && status) {
       const ry = y + rowH + (fs2 + 6) / 2;
       let tx = x + 5;

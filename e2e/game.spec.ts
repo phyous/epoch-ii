@@ -1952,6 +1952,8 @@ test.describe('Epoch II', () => {
   });
 
   test('CITY-PROD-IDLE-PROMPT: complete opens picker; Idle until player chooses', async ({ page }) => {
+    // These exercise the modal picker itself: ask every time (Options → Always).
+    await page.addInitScript(() => localStorage.setItem('epoch-ii-prefs', JSON.stringify({ prodAsk: 'always' })));
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -6345,6 +6347,8 @@ test.describe('Epoch II', () => {
 
   // Idle picker must still work after load when a city is Idle
   test('SAVE-LOAD-ENDTURN-CRASH: idle city after load still opens production picker', async ({ page }) => {
+    // These exercise the modal picker itself: ask every time (Options → Always).
+    await page.addInitScript(() => localStorage.setItem('epoch-ii-prefs', JSON.stringify({ prodAsk: 'always' })));
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -6392,6 +6396,8 @@ test.describe('Epoch II', () => {
   test('NEXTIDLE-PROD-LENGTH: undef queue mid-session; note/nextIdle/end-turn safe', async ({
     page,
   }) => {
+    // These exercise the modal picker itself: ask every time (Options → Always).
+    await page.addInitScript(() => localStorage.setItem('epoch-ii-prefs', JSON.stringify({ prodAsk: 'always' })));
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 

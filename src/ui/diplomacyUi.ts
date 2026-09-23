@@ -59,6 +59,27 @@ function overlayOf(host: DiploUiHost): HTMLElement | null {
   return host.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
 }
 
+/** Labelled reasons behind an AI's attitude (engine `attitudeBreakdown`), when available. */
+export function attitudeParts(g: Game, civId: number): { label: string; value: number }[] {
+  const fn = (g as unknown as { attitudeBreakdown?: (a: number, b?: number) => { parts?: { label: string; value: number }[] } }).attitudeBreakdown;
+  if (typeof fn !== 'function') return [];
+  try {
+    const parts = fn.call(g, civId)?.parts ?? [];
+    return parts.filter((p) => p && p.value).sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+  } catch {
+    return [];
+  }
+}
+
+function attitudeWhyHtml(g: Game, civId: number): string {
+  const parts = attitudeParts(g, civId);
+  if (!parts.length) return '';
+  const rows = parts
+    .map((p) => `<li class="${p.value > 0 ? 'att-pos' : 'att-neg'}"><span class="att-val">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)}</span> ${esc(p.label)}</li>`)
+    .join('');
+  return `<details class="att-why" data-testid="dm-attitude-why"><summary>Why they feel this way</summary><ul>${rows}</ul></details>`;
+}
+
 export function portraitHtml(civId: number, cls: string, testId: string): string {
   const c = CIVS[civId]!;
   return `<div class="diplo-bust ${cls}" data-testid="${testId}" data-civ="${civId}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
@@ -173,6 +194,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
               <div><dt>Our word</dt><dd data-testid="dm-reputation">${reputationLabel(rep)}</dd></div>
               <div><dt>Treasury</dt><dd>${Math.floor(ai.gold)} gold</dd></div>
             </dl>
+            ${attitudeWhyHtml(g, civId)}
           </div>
         </section>
         <div class="dm-speech dm-mood-${meeting.mood}" data-testid="dm-speech" aria-live="polite">

@@ -1,6 +1,7 @@
 import './style.css';
 import './ui/responsive.css';
 import './ui/screens.css';
+import './ui/ui3.css';
 import { loadAssets } from './ui/assets';
 import { App } from './ui/app';
 
