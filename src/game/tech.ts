@@ -338,7 +338,23 @@ export function hasTech(civ: CivState, id: string): boolean {
 
 export function unlockedUnits(civ: CivState): string[] {
   // TECH-GATE: always the given civ's techs only — never world/shared unlocks.
-  return UNIT_TYPES.filter((u) => !u.requires || hasTech(civ, u.requires)).map((u) => u.id);
+  // Obsolete units (their `obsoleteBy` replacement is buildable) drop off the list;
+  // canProduce still accepts them so in-progress builds finish.
+  const available = (id: string | undefined): boolean => {
+    const u = id ? UNIT_TYPES.find((x) => x.id === id) : undefined;
+    return !!u && (!u.requires || hasTech(civ, u.requires));
+  };
+  return UNIT_TYPES.filter(
+    (u) => (!u.requires || hasTech(civ, u.requires)) && !(u.obsoleteBy && available(u.obsoleteBy))
+  ).map((u) => u.id);
+}
+
+/** True when this unit type has been superseded for the civ (its obsoleteBy is buildable). */
+export function isUnitObsolete(civ: CivState, typeId: string): boolean {
+  const u = UNIT_TYPES.find((x) => x.id === typeId);
+  if (!u?.obsoleteBy) return false;
+  const next = UNIT_TYPES.find((x) => x.id === u.obsoleteBy);
+  return !!next && (!next.requires || hasTech(civ, next.requires));
 }
 
 export function unlockedBuildings(civ: CivState): string[] {

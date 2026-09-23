@@ -17,6 +17,24 @@ const DIRS = [
   [-1, -1],
 ];
 
+/** Road / river move cost in movement points (Civ II: 1/3). */
+export const ROAD_COST = 1 / 3;
+
+/**
+ * Land step cost between adjacent tiles (Civ II):
+ * rail→rail free; road→road (a city counts as road) or river→river 1/3;
+ * otherwise the destination terrain cost (hills/forest/swamp 2, mountains 3).
+ */
+export function landStepCost(from: Tile, to: Tile, fromCity = false, toCity = false): number {
+  if (from.rail && to.rail) return 0;
+  const fromRoad = from.road || fromCity;
+  const toRoad = to.road || toCity;
+  if (fromRoad && toRoad) return ROAD_COST;
+  if (from.river && to.river && from.terrain !== 'ocean' && to.terrain !== 'ocean') return ROAD_COST;
+  const mc = TERRAIN_YIELD[to.terrain as Terrain]?.moveCost ?? 1;
+  return mc >= 99 ? 1 : mc;
+}
+
 export function findPath(
   tiles: Tile[][],
   width: number,
@@ -26,8 +44,10 @@ export function findPath(
   gx: number,
   gy: number,
   canEnter: (t: Tile) => boolean,
-  /** If provided, overrides terrain moveCost (e.g. ships on ocean = 1). */
-  moveCostFn?: (t: Tile) => number
+  /** If provided, overrides terrain moveCost (e.g. ships on ocean = 1). `from` is the previous tile. */
+  moveCostFn?: (t: Tile, from: Tile) => number,
+  /** Optional transition gate (e.g. zones of control), checked on every step. */
+  canStep?: (from: Tile, to: Tile) => boolean
 ): PathNode[] {
   if (sx === gx && sy === gy) return [];
   if (gx < 0 || gy < 0 || gx >= width || gy >= height) return [];
@@ -67,12 +87,15 @@ export function findPath(
       }
       const isGoal = ni === goal;
       if (ok === 2 && !isGoal) continue;
+      const fromTile = tiles[cy]![cx]!;
+      if (canStep && !canStep(fromTile, tile)) continue;
       let moveCost = moveCostFn
-        ? moveCostFn(tile)
+        ? moveCostFn(tile, fromTile)
         : TERRAIN_YIELD[tile.terrain as Terrain].moveCost;
       if (moveCost >= 99) moveCost = 1;
-      const diag = dx !== 0 && dy !== 0 ? 1.4 : 1;
-      const tg = cg + moveCost * diag;
+      // Civ II: diagonal steps cost the same; tiny tie-breaker keeps paths straight.
+      const diag = dx !== 0 && dy !== 0 ? 1.001 : 1;
+      const tg = cg + moveCost * diag + 0.001;
       if (tg < gScore[ni]!) {
         came[ni] = cur;
         gScore[ni] = tg;

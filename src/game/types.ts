@@ -23,14 +23,49 @@ export type GovernmentId =
 export interface GovernmentDef {
   id: GovernmentId;
   name: string;
+  /** Relative corruption level (UI meter). Actual rates: corruptionBase/corruptionPerTile. */
   corruption: number;
   production: number;
   science: number;
+  /** Civ-wide free units (legacy; per-city support below is what the engine uses). */
   unitSupportFree: number;
+  /** Units each city supports for free before paying 1 shield each. */
   unitSupportPerCity: number;
+  /** Legacy flat happy bonus (0 for all Civ II-style governments). */
   happiness: number;
   requires: string | null;
   desc: string;
+  /** Flat share of trade lost to corruption in non-capital cities. */
+  corruptionBase: number;
+  /** Extra share lost per tile of distance to the capital. */
+  corruptionPerTile: number;
+  /** Max corruption share. */
+  corruptionCap: number;
+  /** −1 on any tile yield above 2 unless the city celebrates (Despotism-style). */
+  tilePenalty: boolean;
+  /** +1 trade on tiles already producing trade (Republic-style). */
+  tradeBonus: boolean;
+  /** Food each Settler eats from its home city. */
+  settlerFood: number;
+  /** Military units in a city that each calm 1 unhappy citizen (martial law). */
+  martialLawMax: number;
+  /** Unhappy citizens each calmed per martial-law unit. */
+  martialLawEach: number;
+  /** Unhappy citizens caused by each aggressive unit deployed abroad. */
+  unhappyPerAggressor: number;
+  /** Cities before empire size begins adding unhappiness; then 1 per `empireStep` more. */
+  empireBase: number;
+  empireStep: number;
+  /** No citizen is ever unhappy (Creed). */
+  noUnhappy?: boolean;
+  /** Content-making buildings also pay tithes in gold. */
+  tithes?: boolean;
+  /** Celebration gains the +1 trade bonus (autocracy/monarchy/collective style rapture). */
+  celebrationTrade: boolean;
+  /** Celebrating cities with a food surplus grow +1 per turn (rapture growth). */
+  raptureGrow: boolean;
+  /** Civil disorder lasting 2+ turns collapses the government into anarchy. */
+  collapsesOnDisorder?: boolean;
 }
 
 export interface Tile {
@@ -87,6 +122,22 @@ export interface UnitType {
   spy?: boolean;
   /** Trade / caravan */
   caravan?: boolean;
+  /** Full-health hit points (Civ II scale: 10 per "hit"). Defaults to 10. */
+  hp?: number;
+  /** Damage dealt per won combat round = firepower × 10. Defaults to 1. */
+  firepower?: number;
+  /** Horse-borne unit (Spearman-type defenders get ×2 against these). */
+  mounted?: boolean;
+  /** Defends at ×2 against mounted attackers. */
+  antiMounted?: boolean;
+  /** Ignores enemy zones of control (envoys, caravans). */
+  ignoreZoc?: boolean;
+  /** May attack directly from a transport (Landing Corps). */
+  amphibious?: boolean;
+  /** City size consumed when this unit is completed (settlers). */
+  popCost?: number;
+  /** Once the owning civ can build this unit, this type leaves production lists. */
+  obsoleteBy?: string;
 }
 
 export interface BuildingType {
@@ -135,6 +186,8 @@ export interface Unit {
   /** Air fuel remaining */
   fuel: number;
   maxFuel: number;
+  /** City that pays this unit's upkeep (null = free / homeless). */
+  homeCityId?: number | null;
 }
 
 export interface TradeRoute {
@@ -326,293 +379,48 @@ export function cityRoofColumn(civId: number, roofColumns = 4): number {
   return ((civId % roofColumns) + roofColumns) % roofColumns;
 }
 
+/**
+ * Unit roster. Combat follows Civ II-style rounds: each round the loser loses
+ * `firepower × 10` HP (see combat.ts). `hp` is the full-health pool on that scale
+ * (10 = one "hit", 20 = two, …). A/D/Mv mirror the classic ladder with original names.
+ */
 export const UNIT_TYPES: UnitType[] = [
-  {
-    id: 'settler',
-    name: 'Settler',
-    domain: 'land',
-    attack: 0,
-    defense: 1,
-    moves: 1,
-    cost: 40,
-    settler: true,
-    role: 'civilian',
-  },
-  {
-    id: 'warrior',
-    name: 'Warrior',
-    domain: 'land',
-    attack: 1,
-    defense: 1,
-    moves: 1,
-    cost: 10,
-    role: 'military',
-  },
-  {
-    id: 'archer',
-    name: 'Archer',
-    domain: 'land',
-    attack: 3,
-    defense: 2,
-    moves: 1,
-    cost: 20,
-    requires: 'warrior_code',
-    role: 'military',
-  },
-  {
-    id: 'spearman',
-    name: 'Spearman',
-    domain: 'land',
-    attack: 2,
-    defense: 3,
-    moves: 1,
-    cost: 20,
-    requires: 'bronze_working',
-    role: 'military',
-  },
-  {
-    id: 'horseman',
-    name: 'Horseman',
-    domain: 'land',
-    attack: 3,
-    defense: 1,
-    moves: 2,
-    cost: 30,
-    requires: 'horseback_riding',
-    role: 'military',
-  },
-  {
-    id: 'chariot',
-    name: 'Chariot',
-    domain: 'land',
-    attack: 2,
-    defense: 1,
-    moves: 2,
-    cost: 25,
-    requires: 'the_wheel',
-    role: 'military',
-  },
-  {
-    id: 'swordsman',
-    name: 'Swordsman',
-    domain: 'land',
-    attack: 4,
-    defense: 2,
-    moves: 1,
-    cost: 30,
-    requires: 'iron_working',
-    role: 'military',
-  },
-  {
-    id: 'knight',
-    name: 'Knight',
-    domain: 'land',
-    attack: 5,
-    defense: 3,
-    moves: 2,
-    cost: 50,
-    requires: 'chivalry',
-    role: 'military',
-  },
-  {
-    id: 'musketman',
-    name: 'Musketman',
-    domain: 'land',
-    attack: 6,
-    defense: 4,
-    moves: 1,
-    cost: 60,
-    requires: 'gunpowder',
-    role: 'military',
-  },
-  {
-    id: 'cannon',
-    name: 'Cannon',
-    domain: 'land',
-    attack: 8,
-    defense: 1,
-    moves: 1,
-    cost: 70,
-    requires: 'metallurgy',
-    role: 'military',
-  },
-  {
-    id: 'rifleman',
-    name: 'Rifleman',
-    domain: 'land',
-    attack: 8,
-    defense: 6,
-    moves: 1,
-    cost: 80,
-    requires: 'conscription',
-    role: 'military',
-  },
-  {
-    id: 'cavalry',
-    name: 'Cavalry',
-    domain: 'land',
-    attack: 9,
-    defense: 3,
-    moves: 3,
-    cost: 80,
-    requires: 'leadership',
-    role: 'military',
-  },
-  {
-    id: 'tank',
-    name: 'Tank',
-    domain: 'land',
-    attack: 14,
-    defense: 8,
-    moves: 3,
-    cost: 120,
-    requires: 'automobile',
-    role: 'military',
-  },
+  { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 40, settler: true, role: 'civilian', popCost: 1 },
+  { id: 'warrior', name: 'Warrior', domain: 'land', attack: 1, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 10, role: 'military', obsoleteBy: 'spearman' },
+  { id: 'archer', name: 'Archer', domain: 'land', attack: 3, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'warrior_code', role: 'military', obsoleteBy: 'musketman' },
+  { id: 'spearman', name: 'Spearman', domain: 'land', attack: 1, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'bronze_working', role: 'military', antiMounted: true, obsoleteBy: 'musketman' },
+  { id: 'horseman', name: 'Horseman', domain: 'land', attack: 2, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 20, requires: 'horseback_riding', role: 'military', mounted: true, obsoleteBy: 'knight' },
+  { id: 'chariot', name: 'Chariot', domain: 'land', attack: 3, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'the_wheel', role: 'military', mounted: true, obsoleteBy: 'knight' },
+  { id: 'swordsman', name: 'Swordsman', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'musketman' },
+  { id: 'knight', name: 'Knight', domain: 'land', attack: 4, defense: 2, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'chivalry', role: 'military', mounted: true, obsoleteBy: 'cavalry' },
+  { id: 'musketman', name: 'Musketman', domain: 'land', attack: 3, defense: 3, moves: 1, hp: 20, firepower: 1, cost: 40, requires: 'gunpowder', role: 'military', obsoleteBy: 'rifleman' },
+  { id: 'cannon', name: 'Cannon', domain: 'land', attack: 8, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'metallurgy', role: 'military' },
+  { id: 'rifleman', name: 'Rifleman', domain: 'land', attack: 5, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'conscription', role: 'military' },
+  { id: 'cavalry', name: 'Cavalry', domain: 'land', attack: 8, defense: 3, moves: 2, hp: 20, firepower: 1, cost: 60, requires: 'leadership', role: 'military', mounted: true, obsoleteBy: 'tank' },
+  { id: 'tank', name: 'Tank', domain: 'land', attack: 10, defense: 5, moves: 3, hp: 30, firepower: 1, cost: 80, requires: 'automobile', role: 'military' },
   // Naval
-  {
-    id: 'trireme',
-    name: 'Trireme',
-    domain: 'sea',
-    attack: 1,
-    defense: 1,
-    moves: 3,
-    cost: 40,
-    requires: 'map_making',
-    role: 'naval',
-    transport: 2,
-    coastalOnly: true,
-  },
-  {
-    id: 'caravel',
-    name: 'Caravel',
-    domain: 'sea',
-    attack: 2,
-    defense: 2,
-    moves: 4,
-    cost: 50,
-    requires: 'navigation',
-    role: 'naval',
-    transport: 3,
-  },
-  {
-    id: 'frigate',
-    name: 'Frigate',
-    domain: 'sea',
-    attack: 4,
-    defense: 3,
-    moves: 4,
-    cost: 70,
-    requires: 'magnetism',
-    role: 'naval',
-    transport: 2,
-  },
-  {
-    id: 'battleship',
-    name: 'Battleship',
-    domain: 'sea',
-    attack: 12,
-    defense: 10,
-    moves: 4,
-    cost: 140,
-    requires: 'combustion',
-    role: 'naval',
-    transport: 0,
-  },
+  { id: 'trireme', name: 'Trireme', domain: 'sea', attack: 1, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 40, requires: 'map_making', role: 'naval', transport: 2, coastalOnly: true, obsoleteBy: 'caravel' },
+  { id: 'caravel', name: 'Caravel', domain: 'sea', attack: 2, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 40, requires: 'navigation', role: 'naval', transport: 3, obsoleteBy: 'frigate' },
+  { id: 'frigate', name: 'Frigate', domain: 'sea', attack: 4, defense: 2, moves: 4, hp: 20, firepower: 1, cost: 50, requires: 'magnetism', role: 'naval', transport: 2 },
+  { id: 'battleship', name: 'Battleship', domain: 'sea', attack: 12, defense: 12, moves: 4, hp: 40, firepower: 2, cost: 140, requires: 'combustion', role: 'naval', transport: 0 },
   // Air
-  {
-    id: 'fighter',
-    name: 'Fighter',
-    domain: 'air',
-    attack: 6,
-    defense: 4,
-    moves: 6,
-    cost: 90,
-    requires: 'flight',
-    role: 'air',
-    fuel: 6,
-  },
-  {
-    id: 'bomber',
-    name: 'Bomber',
-    domain: 'air',
-    attack: 10,
-    defense: 2,
-    moves: 8,
-    cost: 120,
-    requires: 'flight',
-    role: 'air',
-    fuel: 8,
-  },
+  { id: 'fighter', name: 'Fighter', domain: 'air', attack: 4, defense: 3, moves: 6, hp: 20, firepower: 2, cost: 60, requires: 'flight', role: 'air', fuel: 6 },
+  { id: 'bomber', name: 'Bomber', domain: 'air', attack: 12, defense: 1, moves: 8, hp: 20, firepower: 2, cost: 120, requires: 'flight', role: 'air', fuel: 8 },
   // Espionage & trade
-  {
-    id: 'envoy',
-    name: 'Envoy',
-    domain: 'land',
-    attack: 0,
-    defense: 1,
-    moves: 2,
-    cost: 30,
-    requires: 'writing',
-    role: 'spy',
-    spy: true,
-  },
-  {
-    id: 'agent',
-    name: 'Agent',
-    domain: 'land',
-    attack: 0,
-    defense: 1,
-    moves: 3,
-    cost: 60,
-    requires: 'espionage',
-    role: 'spy',
-    spy: true,
-  },
-  {
-    id: 'marines',
-    name: 'Landing Corps',
-    domain: 'land',
-    attack: 6,
-    defense: 3,
-    moves: 1,
-    cost: 70,
-    requires: 'amphibious_warfare',
-    role: 'military',
-  },
-  {
-    id: 'caravan',
-    name: 'Caravan',
-    domain: 'land',
-    attack: 0,
-    defense: 1,
-    moves: 1,
-    cost: 40,
-    requires: 'trade',
-    role: 'trade',
-    caravan: true,
-  },
-  {
-    id: 'freight',
-    name: 'Freight',
-    domain: 'land',
-    attack: 0,
-    defense: 1,
-    moves: 2,
-    cost: 50,
-    requires: 'industrialization',
-    role: 'trade',
-    caravan: true,
-  },
+  { id: 'envoy', name: 'Envoy', domain: 'land', attack: 0, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'writing', role: 'spy', spy: true, ignoreZoc: true, obsoleteBy: 'agent' },
+  { id: 'agent', name: 'Agent', domain: 'land', attack: 0, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 60, requires: 'espionage', role: 'spy', spy: true, ignoreZoc: true },
+  { id: 'marines', name: 'Landing Corps', domain: 'land', attack: 8, defense: 5, moves: 1, hp: 20, firepower: 1, cost: 60, requires: 'amphibious_warfare', role: 'military', amphibious: true },
+  { id: 'caravan', name: 'Caravan', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'trade', role: 'trade', caravan: true, ignoreZoc: true, obsoleteBy: 'freight' },
+  { id: 'freight', name: 'Freight', domain: 'land', attack: 0, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 50, requires: 'industrialization', role: 'trade', caravan: true, ignoreZoc: true },
 ];
 
 export const BUILDINGS: BuildingType[] = [
-  { id: 'granary', name: 'Granary', cost: 40, maintenance: 1, requires: 'pottery', effect: 'Halves growth food needed' },
-  { id: 'barracks', name: 'Barracks', cost: 18, maintenance: 1, effect: 'New units start veteran' },
+  { id: 'granary', name: 'Granary', cost: 40, maintenance: 1, requires: 'pottery', effect: 'Keeps 50% of stored food when the city grows' },
+  { id: 'barracks', name: 'Barracks', cost: 18, maintenance: 1, effect: 'New units start veteran (land units); units here fully heal each turn' },
   { id: 'library', name: 'Library', cost: 50, maintenance: 1, requires: 'writing', effect: '+50% science' },
   { id: 'marketplace', name: 'Marketplace', cost: 50, maintenance: 1, requires: 'currency', effect: '+50% gold' },
   { id: 'temple', name: 'Temple', cost: 30, maintenance: 1, requires: 'ceremonial_burial', effect: '-1 unhappy' },
-  { id: 'walls', name: 'Walls', cost: 40, maintenance: 1, requires: 'masonry', effect: '+100% city defense' },
+  { id: 'walls', name: 'Walls', cost: 40, maintenance: 1, requires: 'masonry', effect: 'Triples defense vs land attacks; no stack loss' },
   { id: 'aqueduct', name: 'Aqueduct', cost: 80, maintenance: 2, requires: 'construction', effect: 'City may grow past 8' },
   { id: 'sewer', name: 'Sewer System', cost: 100, maintenance: 2, requires: 'sanitation', effect: 'City may grow past 12' },
   { id: 'clinic', name: 'Gene Clinic', cost: 120, maintenance: 2, requires: 'genetic_engineering', effect: '+1 food; −1 unhappy' },
@@ -626,7 +434,9 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'recycling', name: 'Recycling Center', cost: 80, maintenance: 1, requires: 'recycling', effect: 'Cuts city pollution' },
   { id: 'airport', name: 'Airport', cost: 120, maintenance: 2, requires: 'flight', effect: 'Build/rebase air units' },
   { id: 'port', name: 'Port Facility', cost: 60, maintenance: 1, requires: 'map_making', effect: 'Coastal: build ships faster', requiresCoast: true },
-  { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: '-2 unhappy under Collective' },
+  { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: 'Unit unrest −1 (Senate) / −2 (Commonwealth); −2 unhappy under Collective' },
+  { id: 'coastal_defense', name: 'Coastal Battery', cost: 60, maintenance: 1, requires: 'metallurgy', effect: 'Doubles defense vs ships', requiresCoast: true },
+  { id: 'sam_battery', name: 'Flak Battery', cost: 70, maintenance: 2, requires: 'rocketry', effect: 'Doubles defense vs air' },
   { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption' },
   { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, effect: 'Capital; +1 science; +2 free shields; reduces corruption' },
   {
@@ -743,7 +553,7 @@ export const TECHS: TechDef[] = [
   { id: 'atomic_theory', name: 'Atomic Theory', cost: 136, requires: ['physics', 'theory_of_gravity'], unlocks: '+1 science all cities', era: 'industrial' },
   { id: 'explosives', name: 'Explosives', cost: 136, requires: ['chemistry', 'gunpowder'], unlocks: 'Mines +1 shield', era: 'industrial' },
   { id: 'leadership', name: 'Leadership', cost: 136, requires: ['chivalry', 'gunpowder'], unlocks: 'Cavalry', era: 'industrial' },
-  { id: 'metallurgy', name: 'Metallurgy', cost: 136, requires: ['gunpowder', 'university'], unlocks: 'Cannon', era: 'industrial' },
+  { id: 'metallurgy', name: 'Metallurgy', cost: 136, requires: ['gunpowder', 'university'], unlocks: 'Cannon / Coastal Battery', era: 'industrial' },
   { id: 'industrialization', name: 'Industrialization', cost: 142, requires: ['banking', 'railroad'], unlocks: 'Factory / Freight / Ironworks', era: 'industrial' },
   { id: 'conscription', name: 'Conscription', cost: 142, requires: ['democracy', 'metallurgy'], unlocks: 'Rifleman', era: 'industrial' },
   { id: 'electricity', name: 'Electricity', cost: 142, requires: ['magnetism', 'metallurgy'], unlocks: '+1 gold all cities', era: 'industrial' },
@@ -775,7 +585,7 @@ export const TECHS: TechDef[] = [
   { id: 'robotics', name: 'Robotics', cost: 234, requires: ['computers', 'mobile_warfare'], unlocks: '+1 shield all cities', era: 'modern' },
   { id: 'nuclear_power', name: 'Nuclear Power', cost: 234, requires: ['electronics', 'nuclear_fission'], unlocks: 'Clean Power Plants', era: 'modern' },
   { id: 'combined_arms', name: 'Combined Arms', cost: 234, requires: ['advanced_flight', 'mobile_warfare'], unlocks: 'Land units +1 attack', era: 'modern' },
-  { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Bombers +1 attack', era: 'modern' },
+  { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Bombers +1 attack / Flak Battery', era: 'modern' },
   { id: 'laser', name: 'Laser', cost: 240, requires: ['mass_production', 'nuclear_power'], unlocks: 'Military +1 defense', era: 'modern' },
   { id: 'space_flight', name: 'Space Flight', cost: 240, requires: ['computers', 'rocketry'], unlocks: 'Epoch Spire', era: 'modern' },
   { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: '−50% pollution', era: 'modern' },
@@ -807,12 +617,12 @@ export const TERRAIN_YIELD: Record<
   ocean: { food: 1, shields: 0, trade: 2, moveCost: 99, defense: 1 },
   grassland: { food: 2, shields: 0, trade: 1, moveCost: 1, defense: 1 },
   plains: { food: 1, shields: 1, trade: 1, moveCost: 1, defense: 1 },
-  forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.5 },
-  hills: { food: 1, shields: 1, trade: 0, moveCost: 2, defense: 2 },
-  mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 3 },
+  forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.25 },
+  hills: { food: 1, shields: 1, trade: 0, moveCost: 2, defense: 1.5 },
+  mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 2 },
   desert: { food: 0, shields: 1, trade: 0, moveCost: 1, defense: 1 },
-  swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
-  river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.5 },
+  swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
+  river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.25 },
 };
 
 export const CITY_NAMES: string[][] = [

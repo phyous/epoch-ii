@@ -13,18 +13,11 @@ import { findPath } from './pathfinding';
 import { isLand, isCoastal, isOcean } from './map';
 import { unlockedUnits, unlockedBuildings, availableTechs, ensureResearching } from './tech';
 import { areAtWar, declareWar, makePeace, makeCeasefire, meet } from './diplomacy';
-import {
-  startRevolution,
-  availableGovernments,
-  getGovernment,
-  freeUnitSupport,
-  commonwealthWarUnrest,
-} from './government';
+import { startRevolution, availableGovernments, freeUnitsPerCity } from './government';
 import {
   setLuxRate,
   setScienceRate,
   calcCityYield,
-  updateHappiness,
   isInDisorder,
   tileWorkScore,
   listWorkCandidates,
@@ -32,7 +25,6 @@ import {
   isWorkableOffset,
   tileBaseYield,
 } from './economy';
-import { techTempleRelief, techHappyFlat } from './techBonuses';
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
 import {
   utype,
@@ -624,7 +616,7 @@ function nearestCity(cities: City[], x: number, y: number): City | null {
 function planGarrisons(ctx: Ctx, military: Unit[]): void {
   const { game } = ctx;
   const armyIds = new Set(ctx.mem.army?.members ?? []);
-  const defScore = (u: Unit) => utype(u.typeId).defense * 10 + u.hp + u.veteran;
+  const defScore = (u: Unit) => utype(u.typeId).defense * 10 + (u.hp / u.maxHp) * 5 + u.veteran;
 
   const deficits: { city: City; missing: number }[] = [];
   for (const city of ctx.cities) {
@@ -641,7 +633,7 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
       if (armyIds.has(u.id)) removeFromArmy(ctx, u.id);
       if (ctx.mem.explorerId === u.id) ctx.mem.explorerId = null;
       // A garrison may strike an adjacent weak attacker when a second defender remains.
-      if (u.movesLeft > 0 && here.length > 1) strikeAdjacent(ctx, u, 0.65);
+      if (u.movesLeft > 0 && here.length > 1) strikeAdjacent(ctx, u, 0.7);
       if (alive(game, u) && u.x === city.x && u.y === city.y) fortifyQuiet(u);
     }
     // Obsolete extras: disband when clearly outclassed and surplus.
@@ -711,10 +703,9 @@ function strikeAdjacent(ctx: Ctx, u: Unit, minOdds: number): boolean {
     }
   }
   if (!best) return false;
-  // Full-health units are only wounded on a loss; wounded ones must be surer.
-  const need = u.hp > u.maxHp / 2 ? minOdds : Math.max(minOdds, 0.6);
-  if (best.odds < need) return false;
-  const def = topDefender(game, best.x, best.y, u.civId);
+  // Exact Civ II odds: the loser dies, so only take fights we expect to win.
+  if (best.odds < minOdds) return false;
+  const def = topDefender(game, u, best.x, best.y);
   if (def && !areAtWar(ctx.civ, game.civs[def.civId]!)) return false;
   game.tryAttack(u, best.x, best.y);
   return true;
@@ -916,7 +907,9 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       if (target.civId === ctx.civId) break; // captured
       const odds = estimateAttackOdds(game, u, target.x, target.y);
       const empty = !game.unitsAt(target.x, target.y).some((o) => o.civId !== ctx.civId);
-      if (empty || odds >= (u.hp > u.maxHp / 2 ? 0.33 : 0.55)) {
+      // A full stack accepts some losses to wear the garrison down.
+      const stackReady = adjacent.filter((a) => alive(game, a)).length >= 3;
+      if (empty || odds >= (stackReady ? 0.3 : 0.55)) {
         game.tryAttack(u, target.x, target.y);
       }
     }
@@ -924,7 +917,7 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   // Others pick off adjacent field units; escorts dig in.
   for (const u of members) {
     if (!alive(game, u) || u.movesLeft <= 0) continue;
-    if (isAttacker(u)) strikeAdjacent(ctx, u, 0.5);
+    if (isAttacker(u)) strikeAdjacent(ctx, u, 0.55);
     else if (cheb(u.x, u.y, target.x, target.y) <= hold) fortifyQuiet(u);
   }
   if (target.civId === ctx.civId) ctx.mem.army = null;
@@ -995,7 +988,7 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
     if (ctx.busy.has(u.id) || !alive(game, u) || u.movesLeft <= 0) continue;
     ctx.busy.add(u.id);
     u.fortified = false;
-    if (strikeAdjacent(ctx, u, 0.45)) continue;
+    if (strikeAdjacent(ctx, u, 0.55)) continue;
     // Hunt hostile units near our cities.
     let prey: Unit | null = null;
     let pd = Infinity;
@@ -1005,13 +998,13 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
       if (d > 6 || d >= pd) continue;
       if (!ctx.cities.some((c) => cheb(c.x, c.y, o.x, o.y) <= 4)) continue;
       if (game.cityAt(o.x, o.y)) continue;
-      if (estimateAttackOdds(game, u, o.x, o.y) < 0.5) continue;
+      if (estimateAttackOdds(game, u, o.x, o.y) < 0.6) continue;
       pd = d;
       prey = o;
     }
     if (prey) {
       walkToward(ctx, u, prey.x, prey.y, 1);
-      if (alive(game, u)) strikeAdjacent(ctx, u, 0.45);
+      if (alive(game, u)) strikeAdjacent(ctx, u, 0.55);
       continue;
     }
     // Reserve: reinforce the most threatened / thinnest city.
@@ -1052,22 +1045,10 @@ function aiNaval(game: Game, unit: Unit, civId: number): void {
   const ports = game.cities.filter((c) => c.civId === civId && isCoastal(game.map, c.x, c.y));
   const tx = Math.max(0, Math.min(game.map.width - 1, unit.x + game.rng.intRange(-3, 3)));
   const ty = Math.max(0, Math.min(game.map.height - 1, unit.y + game.rng.intRange(-3, 3)));
-  const path = findPath(
-    game.map.tiles,
-    game.map.width,
-    game.map.height,
-    unit.x,
-    unit.y,
-    tx,
-    ty,
-    (t) => {
-      if (isOcean(t)) return !game.unitsAt(t.x, t.y).some((u) => u.civId !== civId);
-      return ports.some((c) => c.x === t.x && c.y === t.y);
-    },
-    () => 1
-  );
+  const path = game.findUnitPath(unit, tx, ty);
   const step = path[0];
   if (!step) return;
+  if (game.unitsAt(step.x, step.y).some((u) => u.civId !== civId)) return;
   const t = game.map.tiles[step.y]![step.x]!;
   if (isOcean(t) || ports.some((c) => c.x === step.x && c.y === step.y)) {
     game.moveUnit(unit, step.x, step.y);
@@ -1418,10 +1399,8 @@ function manageCities(ctx: Ctx): void {
         ? 2
         : 0,
     wonderInProgress: new Set(),
-    unitRoom:
-      freeUnitSupport(ctx.civ, cityCount) +
-      Math.max(0, Math.floor((ctx.civ.gold - 40) / 25)) +
-      (ctx.warCivs.length ? cityCount : 0),
+    // Units beyond each city's free allowance cost a shield a turn.
+    unitRoom: Math.max(cityCount, cityCount * freeUnitsPerCity(ctx.civ)) + (ctx.warCivs.length ? cityCount : 0),
   };
   // Capital first: it drives early expansion.
   const ordered = [...ctx.cities].sort(
@@ -1483,8 +1462,8 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
 
   // 3. Expansion.
   const yld = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
-  // Settlers cost no population here, so any city with a food surplus may build one.
-  const minSize = 1;
+  // Settlers cost one population and need a size-2 city.
+  const minSize = 2;
   const settlerSlots = info.settlerCap - info.settlers - info.settlersQueued;
   if (
     info.expansionOpen &&
@@ -1584,28 +1563,8 @@ function tryHurry(ctx: Ctx, city: City, prod: string): void {
 // Happiness (entertainers) and tax rates
 // ---------------------------------------------------------------------------
 
-function moodArgs(ctx: Ctx) {
-  const { game, civ } = ctx;
-  const hasOracle = ctx.cities.some((c) => c.buildings.includes('oracle'));
-  const hasSun = ctx.cities.some((c) => c.buildings.includes('sun_temple'));
-  const gov = getGovernment(civ.government);
-  const warCount = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive).length;
-  return { hasOracle, hasSun, govHappy: gov.happiness, warUnrest: commonwealthWarUnrest(civ, warCount) };
-}
-
-function evalDisorder(ctx: Ctx, city: City, args: ReturnType<typeof moodArgs>): boolean {
-  const yld = calcCityYield(city, ctx.game.map, ctx.civ, capitalDist(ctx, city), ctx.game.cities);
-  updateHappiness(
-    city,
-    yld.luxuries,
-    args.hasOracle,
-    args.govHappy,
-    args.hasSun,
-    ctx.civ.government,
-    args.warUnrest,
-    args.hasSun ? 2 : techTempleRelief(ctx.civ),
-    techHappyFlat(ctx.civ)
-  );
+function evalDisorder(ctx: Ctx, city: City): boolean {
+  ctx.game.refreshCityMood(city);
   return isInDisorder(city);
 }
 
@@ -1642,7 +1601,6 @@ function assignTiles(ctx: Ctx, city: City, workers: number): void {
 
 function manageMood(ctx: Ctx): void {
   const { game } = ctx;
-  const args = moodArgs(ctx);
   const key = (o: { dx: number; dy: number }) => `${o.dx},${o.dy}`;
   const bestFree = (city: City) => {
     const worked = new Set(city.worked.map(key));
@@ -1657,7 +1615,7 @@ function manageMood(ctx: Ctx): void {
       city.specialists.entertainer + city.specialists.taxman + city.specialists.scientist;
     assignTiles(ctx, city, Math.max(0, city.size - specialists));
     let guard = 0;
-    while (evalDisorder(ctx, city, args) && city.worked.length > 0 && guard++ < 8) {
+    while (evalDisorder(ctx, city) && city.worked.length > 0 && guard++ < 8) {
       // Pull the least valuable worker off the fields to entertain.
       let worst = 0;
       let ws = Infinity;
@@ -1679,32 +1637,13 @@ function manageMood(ctx: Ctx): void {
       if (!cand) break;
       city.specialists.entertainer -= 1;
       city.worked.push({ dx: cand.dx, dy: cand.dy });
-      if (evalDisorder(ctx, city, args)) {
+      if (evalDisorder(ctx, city)) {
         city.worked.pop();
         city.specialists.entertainer += 1;
-        evalDisorder(ctx, city, args);
+        evalDisorder(ctx, city);
         break;
       }
     }
-  }
-}
-
-/** Disband the least useful military units (never a city's last defender). */
-function trimUnpaidUnits(ctx: Ctx, count: number): void {
-  const { game } = ctx;
-  const mine = game.units.filter((u) => u.civId === ctx.civId && isMilitaryLand(u));
-  const armyIds = new Set(ctx.mem.army?.members ?? []);
-  const score = (u: Unit) => {
-    const t = utype(u.typeId);
-    const inCity = ctx.cities.find((c) => c.x === u.x && c.y === u.y);
-    const soleDefender =
-      inCity && mine.filter((o) => o.x === inCity.x && o.y === inCity.y).length === 1;
-    return (soleDefender ? 1000 : 0) + (armyIds.has(u.id) ? 50 : 0) + t.attack + t.defense * 2 + u.hp / 10;
-  };
-  const ranked = [...mine].sort((a, b) => score(a) - score(b) || b.id - a.id);
-  for (const u of ranked.slice(0, count)) {
-    if (score(u) >= 1000) break;
-    game.removeUnit(u);
   }
 }
 
@@ -1712,15 +1651,8 @@ function manageRates(ctx: Ctx): void {
   const { game, civ } = ctx;
   if (!ctx.cities.length) return;
   const maxRate = civ.government === 'autocracy' ? 6 : civ.government === 'monarchy' ? 7 : 8;
-  let military = 0;
-  for (const u of game.units) {
-    if (u.civId !== civ.id) continue;
-    const r = utype(u.typeId).role;
-    if (r === 'military' || r === 'naval' || r === 'air') military++;
-  }
-  const upkeep =
-    civBuildingMaintenance(game.cities, civ.id) +
-    Math.max(0, military - freeUnitSupport(civ, ctx.cities.length));
+  // Units are paid in shields by their home cities; gold only covers buildings.
+  const upkeep = civBuildingMaintenance(game.cities, civ.id);
   // Luxuries only when many cities lean on entertainers.
   const strained = ctx.cities.filter(
     (c) => c.size >= 4 && c.specialists.entertainer >= Math.ceil(c.size / 3)
@@ -1749,7 +1681,6 @@ function manageRates(ctx: Ctx): void {
       break;
     }
   }
-  if (floorNet < 0 && civ.gold + floorNet * 3 < 0) trimUnpaidUnits(ctx, -floorNet);
   setScienceRate(civ, chosen);
   setLuxRate(civ, Math.min(lux, 10 - chosen));
 }

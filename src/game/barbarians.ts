@@ -8,7 +8,6 @@ import {
 } from './types';
 import { isLand } from './map';
 import { areAtWar, declareWar } from './diplomacy';
-import { findPath } from './pathfinding';
 import { difficultyProfile } from './difficulty';
 import { estimateAttackOdds } from './aiNav';
 
@@ -271,17 +270,7 @@ export function runBarbarians(game: Game): void {
         if (!nearest) break;
         best = { x: nearest.x, y: nearest.y, score: 0 };
       }
-      const path = findPath(
-        game.map.tiles,
-        game.map.width,
-        game.map.height,
-        unit.x,
-        unit.y,
-        best.x,
-        best.y,
-        (t) => isLand(t) && !game.unitsAt(t.x, t.y).some((u) => u.civId !== BARBARIAN_CIV_ID),
-        (t) => (t.road ? 0.33 : 1)
-      );
+      const path = game.findUnitPath(unit, best.x, best.y);
       const step = path[0];
       if (!step) break;
       const foe = game.unitsAt(step.x, step.y).some((u) => u.civId !== BARBARIAN_CIV_ID);

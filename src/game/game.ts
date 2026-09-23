@@ -33,8 +33,15 @@ import {
   computeRiverMasks,
   type GameMap,
 } from './map';
-import { findPath } from './pathfinding';
-import { resolveCombat, resolveBombard, type CombatResult, type CombatFeedbackData } from './combat';
+import { findPath, landStepCost } from './pathfinding';
+import {
+  resolveCombat,
+  resolveBombard,
+  pickDefender,
+  unitTypeHp,
+  type CombatResult,
+  type CombatFeedbackData,
+} from './combat';
 import { advanceResearch, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce } from './tech';
 import {
   techOpenOcean,
@@ -63,6 +70,12 @@ import {
   civBuildingMaintenance,
   canSellBuilding,
   sellBuildingRefund,
+  foodKeptOnGrowth,
+  isWorkableOffset,
+  registerCityRules,
+  defaultHappinessContext,
+  type CityYield,
+  type HappinessContext,
 } from './economy';
 import {
   areAtWar,
@@ -78,7 +91,15 @@ import {
 import { checkVictory, isPlayerDefeat, computeCivScore } from './victory';
 import { runAI } from './ai';
 import { saveGame, loadGame } from './save';
-import { startRevolution, tickAnarchy, freeUnitSupport, getGovernment, commonwealthWarUnrest, hurryGoldPerShield } from './government';
+import {
+  startRevolution,
+  tickAnarchy,
+  getGovernment,
+  activeGovernment,
+  freeUnitsPerCity,
+  commonwealthWarUnrest,
+  hurryGoldPerShield,
+} from './government';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
 import {
   tickPollutionForCiv,
@@ -105,6 +126,14 @@ import {
   playEraBed,
 } from './sound';
 
+
+/** Content citizens per city before empire-size penalties, by player difficulty (AI uses 4). */
+const CONTENT_BASE: Record<string, number> = {
+  chieftain: 6,
+  warlord: 5,
+  prince: 4,
+  king: 4,
+};
 
 /** Sea units and coastal buildings (Port Facility) need isCoastal — same gate as city label. */
 export function productionRequiresCoast(prodId: string): boolean {
@@ -184,9 +213,22 @@ export class Game {
       this.deactivateInactive(active);
       this.placeStartsFor(active);
     }
+    this.installRules();
     this.refreshVision();
     this.centerOnPlayer();
     this.log(`Year ${this.year}. ${CIVS[config.playerCivId]!.leader} rises.`, 'info');
+  }
+
+  /**
+   * Hook unit support + mood context into economy helpers so every
+   * calcCityYield / updateHappiness caller (engine and UI) sees the same rules.
+   */
+  installRules(): void {
+    if (!this.map) return;
+    registerCityRules(this.map, {
+      support: (c) => this.citySupportCost(c),
+      mood: (c) => this.cityMoodContext(c),
+    });
   }
 
   private initTinyScenario(civCount: number): void {
@@ -348,10 +390,11 @@ export class Game {
     const ut = UNIT_TYPES.find((u) => u.id === typeId)!;
     const city = this.cityAt(x, y);
     let veteran: VeteranLevel = 0;
-    if (city && city.civId === civId && city.buildings.includes('barracks') && ut.role === 'military') {
+    if (city && city.civId === civId && city.buildings.includes('barracks') && ut.role === 'military' && ut.domain === 'land') {
       veteran = 1;
     }
     const fuel = ut.fuel ?? 0;
+    const hp = unitTypeHp(typeId);
     const u: Unit = {
       id: this.nextUnitId++,
       typeId,
@@ -361,8 +404,8 @@ export class Game {
       movesLeft: ut.moves + techExtraMoves(this.civs[civId]!, typeId),
       fortified: false,
       fortifyTurns: 0,
-      hp: 10,
-      maxHp: 10,
+      hp,
+      maxHp: hp,
       veteran,
       orders: 'none',
       gotoPath: null,
@@ -370,6 +413,8 @@ export class Game {
       embarkedOn: null,
       fuel,
       maxFuel: fuel,
+      // Units built in a city are supported by it; start/barbarian units are homeless (free).
+      homeCityId: city && city.civId === civId ? city.id : null,
     };
     this.units.push(u);
     return u;
@@ -487,6 +532,92 @@ export class Game {
     const civ = this.civs[civId];
     const extra = civ ? techExtraMoves(civ, typeId) : 0;
     return ut.moves + extra;
+  }
+
+  /**
+   * Moves this unit gets at turn start. Civ II: damaged land and sea units move
+   * in proportion to remaining HP (land ≥ 1, sea ≥ 2 or full if smaller).
+   */
+  unitMoveAllowance(unit: Unit): number {
+    const full = this.unitMaxMoves(unit.civId, unit.typeId);
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.domain === 'air' || unit.maxHp <= 0 || unit.hp >= unit.maxHp) return full;
+    const scaled = Math.floor((full * unit.hp) / unit.maxHp);
+    const floor = ut.domain === 'sea' ? Math.min(full, 2) : 1;
+    return Math.max(floor, Math.min(full, scaled));
+  }
+
+  /**
+   * Keys ("x,y") of every tile inside an enemy zone of control for `civId`:
+   * tiles adjacent to a land unit of a civ at war with it.
+   */
+  enemyZocTiles(civId: number): Set<string> {
+    const out = new Set<string>();
+    const civ = this.civs[civId];
+    if (!civ) return out;
+    for (const u of this.units) {
+      if (u.civId === civId || u.embarkedOn !== null) continue;
+      if (this.getUnitType(u.typeId).domain !== 'land') continue;
+      const other = this.civs[u.civId];
+      if (!other || !areAtWar(civ, other)) continue;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx || dy) out.add(`${u.x + dx},${u.y + dy}`);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Tile is adjacent to an enemy (at-war) land unit — i.e. inside its zone of control. */
+  inEnemyZoc(civId: number, x: number, y: number): boolean {
+    return this.enemyZocTiles(civId).has(`${x},${y}`);
+  }
+
+  /**
+   * Civ II zone of control: a land unit may not step from one enemy-ZOC tile
+   * directly to another, unless entering its own city or a tile holding its own units.
+   * Envoys/caravans (ignoreZoc) and non-land units are exempt.
+   * Pass a precomputed `zoc` set (enemyZocTiles) when checking many steps.
+   */
+  zocBlocks(unit: Unit, fx: number, fy: number, tx: number, ty: number, zoc?: Set<string>): boolean {
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.domain !== 'land' || ut.ignoreZoc) return false;
+    const z = zoc ?? this.enemyZocTiles(unit.civId);
+    if (!z.has(`${fx},${fy}`) || !z.has(`${tx},${ty}`)) return false;
+    const city = this.cityAt(tx, ty);
+    if (city && city.civId === unit.civId) return false;
+    const friendly = this.units.some(
+      (u) => u.x === tx && u.y === ty && u.civId === unit.civId && u.id !== unit.id && u.embarkedOn === null
+    );
+    return !friendly;
+  }
+
+  /**
+   * Movement-point cost of one step. Land: terrain cost (hills/forest/swamp 2,
+   * mountains 3); road→road (cities count as roads) and river→river 1/3; rail→rail free.
+   * Sea / air always 1.
+   */
+  stepCost(unit: Unit, fx: number, fy: number, tx: number, ty: number): number {
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.domain !== 'land') return 1;
+    return landStepCost(
+      this.map.tiles[fy]![fx]!,
+      this.map.tiles[ty]![tx]!,
+      !!this.cityAt(fx, fy),
+      !!this.cityAt(tx, ty)
+    );
+  }
+
+  /**
+   * Partial-move rule (deterministic take on Civ II): a step is allowed if the unit
+   * can pay for it, has at least one whole move point left, or still has full moves.
+   */
+  canAffordStep(unit: Unit, cost: number): boolean {
+    if (unit.movesLeft <= 0) return false;
+    if (unit.movesLeft + 1e-6 >= cost) return true;
+    if (unit.movesLeft + 1e-6 >= 1) return true;
+    return unit.movesLeft + 1e-6 >= this.unitMoveAllowance(unit);
   }
 
   refreshVision(): void {
@@ -611,6 +742,9 @@ export class Game {
       }
     }
 
+    // Reachable tiles this turn: same step cost, partial-move rule and ZOC as moveUnit.
+    const full = this.unitMoveAllowance(unit);
+    const zoc = this.enemyZocTiles(unit.civId);
     const seen = new Map<string, number>();
     const q: { x: number; y: number; left: number }[] = [{ x: unit.x, y: unit.y, left: budget }];
     seen.set(`${unit.x},${unit.y}`, budget);
@@ -620,29 +754,22 @@ export class Game {
         const nx = cur.x + dx;
         const ny = cur.y + dy;
         if (nx < 0 || ny < 0 || nx >= this.map.width || ny >= this.map.height) continue;
-        const tile = this.map.tiles[ny]![nx]!;
         const enemy = this.unitsAt(nx, ny).find((u) => u.civId !== unit.civId && !u.embarkedOn);
         const ec = this.cityAt(nx, ny);
         if (enemy || (ec && ec.civId !== unit.civId)) continue;
         if (!this.canUnitEnter(unit, nx, ny)) continue;
-        let cost = 1;
-        if (ut.domain === 'land') {
-          if (tile.rail) cost = 0.1;
-          else if (tile.road) cost = 0.33;
-          else {
-            const mc = TERRAIN_YIELD[tile.terrain].moveCost;
-            cost = mc >= 99 ? 1 : Math.min(3, mc || 1);
-          }
-        }
-        const diag = dx !== 0 && dy !== 0 ? 1.15 : 1;
-        const left = cur.left - cost * diag;
-        if (left < -0.05) continue;
+        if (this.zocBlocks(unit, cur.x, cur.y, nx, ny, zoc)) continue;
+        const cost = this.stepCost(unit, cur.x, cur.y, nx, ny);
+        const canPay = cur.left + 1e-6 >= cost || cur.left + 1e-6 >= 1 || cur.left + 1e-6 >= full;
+        if (!canPay) continue;
+        const left = Math.max(0, cur.left - cost);
         const k = `${nx},${ny}`;
         const prev = seen.get(k);
         if (prev !== undefined && prev >= left) continue;
+        if (prev === undefined) move.push({ x: nx, y: ny });
         seen.set(k, left);
-        move.push({ x: nx, y: ny });
-        if (left > 0.05) q.push({ x: nx, y: ny, left });
+        if (left > 1e-6 && ut.domain !== 'sea' && isOcean(this.map.tiles[ny]![nx]!)) continue; // boarding ends move
+        if (left > 1e-6) q.push({ x: nx, y: ny, left });
       }
     }
     return { move, attack };
@@ -702,6 +829,7 @@ export class Game {
   /** Shared A* path for move / Goto (enemy tiles blocked except as findPath goal escape). */
   findUnitPath(unit: Unit, gx: number, gy: number) {
     const ut = this.getUnitType(unit.typeId);
+    const zoc = this.enemyZocTiles(unit.civId);
     return findPath(
       this.map.tiles,
       this.map.width,
@@ -725,12 +853,13 @@ export class Game {
         const occ = this.unitsAt(t.x, t.y).find((u) => u.civId !== unit.civId);
         return !occ;
       },
-      (t) => {
+      (t, from) => {
         if (ut.domain === 'sea' || ut.domain === 'air') return 1;
-        if (t.rail) return 0.1;
-        if (t.road) return 0.33;
-        return 1;
-      }
+        // Rail is free in play; give it a tiny path cost so A* still prefers short routes.
+        return Math.max(0.05, landStepCost(from, t, !!this.cityAt(from.x, from.y), !!this.cityAt(t.x, t.y)));
+      },
+      // ZOC is judged against current unit positions; Goto re-checks each step.
+      (from, to) => !this.zocBlocks(unit, from.x, from.y, to.x, to.y, zoc)
     );
   }
 
@@ -813,6 +942,17 @@ export class Game {
         break;
       }
       if (!this.moveUnit(unit, step.x, step.y, { keepGoto: true })) {
+        // Zones of control shift as units move: re-path once toward the goal.
+        const path: { x: number; y: number }[] = unit.gotoPath;
+        const goal: { x: number; y: number } = path[path.length - 1]!;
+        const retry: { x: number; y: number }[] =
+          unit.movesLeft > 0 && this.zocBlocks(unit, unit.x, unit.y, step.x, step.y)
+            ? this.findUnitPath(unit, goal.x, goal.y)
+            : [];
+        if (retry.length && !(retry[0]!.x === step.x && retry[0]!.y === step.y)) {
+          unit.gotoPath = retry;
+          continue;
+        }
         this.clearGoto(unit);
         this.log(`${ut.name} Goto blocked.`, 'info');
         break;
@@ -848,6 +988,16 @@ export class Game {
     const tile = this.map.tiles[y]![x]!;
     const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId);
     if (blocker) return false;
+    // Non-adjacent hops (air rebase/fly) cost 1 and skip land rules.
+    const adjacent = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) === 1;
+    if (adjacent && this.zocBlocks(unit, unit.x, unit.y, x, y)) {
+      if (unit.civId === this.config.playerCivId) {
+        this.statusMessage = 'Blocked by an enemy zone of control.';
+      }
+      return false;
+    }
+    const cost = adjacent ? this.stepCost(unit, unit.x, unit.y, x, y) : 1;
+    if (!this.canAffordStep(unit, cost)) return false;
 
     // Embark land unit onto transport
     if (ut.domain === 'land' && isOcean(tile)) {
@@ -873,19 +1023,12 @@ export class Game {
     // Disembark from transport onto land — handled when moving cargo... cargo can't move while embarked.
     // Sea unit into coastal city OK.
 
-    const cost =
-      ut.domain === 'land'
-        ? tile.rail
-          ? 0.1
-          : tile.road
-            ? 0.33
-            : 1
-        : 1;
     const ox = unit.x;
     const oy = unit.y;
     unit.x = x;
     unit.y = y;
-    unit.movesLeft = Math.max(0, unit.movesLeft - cost);
+    // Snap to thirds so road moves (1/3) never leave float dust.
+    unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - cost) * 3) / 3);
     unit.fortified = false;
     unit.fortifyTurns = 0;
     if (!opts?.keepGoto) {
@@ -1015,12 +1158,12 @@ export class Game {
         return true;
       }
       if (!defenders.length) return false;
-      defenders.sort((a, b) => {
-        const da = this.getUnitType(a.typeId).defense;
-        const db = this.getUnitType(b.typeId).defense;
-        return db - da;
-      });
-      const defender = defenders[0]!;
+      const airTile = this.map.tiles[y]![x]!;
+      const airCity = city && city.civId === defenders[0]!.civId ? city : undefined;
+      const defender =
+        pickDefender(unit, defenders, airTile, airCity, (d) =>
+          techDefenseBonus(this.civs[d.civId]!, d, !!airCity)
+        ) ?? defenders[0]!;
       const defCiv = this.civs[defender.civId]!;
       if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
         if (unit.civId === this.config.playerCivId) {
@@ -1031,13 +1174,20 @@ export class Game {
       }
       const result =
         ut.id === 'bomber'
-          ? resolveBombard(unit, defender, this.rng)
-          : resolveCombat(unit, defender, this.map.tiles[y]![x]!, city, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!city));
+          ? resolveBombard(unit, defender, this.rng, airCity)
+          : resolveCombat(unit, defender, airTile, airCity, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!airCity));
       this.recordCombat(result, unit.civId, defender.civId);
       sfxCombat(ut.id);
       unit.fuel -= Math.max(1, dist);
       unit.movesLeft = 0;
-      if (result.defenderDied) this.removeUnit(defender);
+      if (result.defenderDied) {
+        this.removeUnit(defender);
+        if (!city && airTile.improvement !== 'fortress') {
+          const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
+          for (const u of rest) this.removeUnit(u);
+          if (rest.length) this.log(`${rest.length + 1} units destroyed in the stack.`, 'combat');
+        }
+      }
       if (result.attackerDied) this.removeUnit(unit);
       this.refreshVision();
       this.checkAlive();
@@ -1049,11 +1199,16 @@ export class Game {
 
   tryAttack(unit: Unit, x: number, y: number): boolean {
     const ut = this.getUnitType(unit.typeId);
-    if (ut.attack <= 0 && !ut.spy) {
+    if (ut.attack <= 0) {
       this.log('This unit cannot attack.', 'info');
       return false;
     }
     if (unit.movesLeft <= 0) return false;
+    // Civ II: land units cannot attack from a boat (Landing Corps excepted).
+    if (unit.embarkedOn !== null && !ut.amphibious) {
+      if (unit.civId === this.config.playerCivId) this.log('Land units must disembark before attacking.', 'info');
+      return false;
+    }
     // Combat / attack cancels Goto
     this.clearGoto(unit);
     if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > 1) {
@@ -1062,9 +1217,13 @@ export class Game {
 
     const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
     const city = this.cityAt(x, y);
+    const tile = this.map.tiles[y]![x]!;
     if (!defenders.length && city && city.civId !== unit.civId) {
+      // Only land units can take cities (ships/air cannot occupy).
+      if (ut.domain !== 'land') return false;
       // ADVISOR-CITY-COUNT-DESYNC: do not peacetime-capture empty cities
       if (!this.authorizeCityCapture(city, unit)) return false;
+      if (unit.embarkedOn !== null) this.detachFromTransport(unit);
       this.captureCity(city, unit);
       unit.x = x;
       unit.y = y;
@@ -1074,6 +1233,8 @@ export class Game {
       return true;
     }
     if (!defenders.length) return false;
+    // Ships fight at sea or bombard the shore; land units cannot attack ships at sea.
+    if (ut.domain === 'land' && isOcean(tile) && !city) return false;
 
     const defCiv = this.civs[defenders[0]!.civId]!;
     if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
@@ -1086,40 +1247,61 @@ export class Game {
       }
     }
 
-    defenders.sort((a, b) => {
-      const da = this.getUnitType(a.typeId).defense;
-      const db = this.getUnitType(b.typeId).defense;
-      return db - da;
-    });
-    const defender = defenders[0]!;
+    const defCity = city?.civId === defCiv.id ? city : undefined;
+    const defenderCivOf = (d: Unit) => this.civs[d.civId]!;
+    const defender =
+      pickDefender(unit, defenders, tile, defCity, (d) =>
+        techDefenseBonus(defenderCivOf(d), d, !!defCity)
+      ) ?? defenders[0]!;
     this.clearGoto(defender);
-    const tile = this.map.tiles[y]![x]!;
     const result = resolveCombat(
       unit,
       defender,
       tile,
-      city?.civId === defender.civId ? city : undefined,
+      defCity,
       this.rng,
       techAttackBonus(this.civs[unit.civId]!, unit),
-      techDefenseBonus(this.civs[defender.civId]!, defender, !!city)
+      techDefenseBonus(this.civs[defender.civId]!, defender, !!defCity)
     );
     this.recordCombat(result, unit.civId, defender.civId);
     sfxCombat(ut.id);
-    unit.movesLeft = 0;
+    // Civ II: an attack costs one full move point (multi-move units may strike again).
+    unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
 
     if (result.defenderDied) {
       this.removeUnit(defender);
+      // Stack kill: outside a city or fortress, every unit on the tile dies with its defender.
+      if (!city && tile.improvement !== 'fortress') {
+        const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
+        if (rest.length) {
+          for (const u of rest) this.removeUnit(u);
+          const msg = `${rest.length + 1} units destroyed in the stack.`;
+          if (unit.civId === this.config.playerCivId || defender.civId === this.config.playerCivId) {
+            this.log(msg, 'combat');
+          } else {
+            this.logEntries.push({ turn: this.turn, text: msg, kind: 'combat' });
+          }
+        }
+      }
       if (!this.unitsAt(x, y).some((u) => u.civId === defender.civId)) {
         // LAST-UNIT-KILL-ELIMINATES-CIV: killing the last defender must NOT
         // auto-capture or eliminate a civ that still owns the city. City
         // ownership changes only via attacking an already-empty city or
         // moving onto an empty foreign city (occupation). Field kills advance
-        // onto the tile; city-tile kills leave occupation as a follow-up.
-        if (city && city.civId === defender.civId) {
-          // Leave attacker in place — player/AI must occupy separately.
-        } else {
+        // onto the tile (land units with moves to spare); city-tile kills leave
+        // occupation as a follow-up.
+        const canAdvance =
+          ut.domain === 'land' &&
+          unit.embarkedOn === null &&
+          !(city && city.civId === defender.civId) &&
+          !isOcean(tile) &&
+          unit.movesLeft > 0;
+        if (canAdvance) {
           unit.x = x;
           unit.y = y;
+          unit.movesLeft = 0;
         }
       }
     }
@@ -1130,6 +1312,14 @@ export class Game {
     this.refreshVision();
     this.checkAlive();
     return true;
+  }
+
+  /** Remove a unit from its transport's cargo list (it stays on the transport's tile). */
+  private detachFromTransport(unit: Unit): void {
+    if (unit.embarkedOn === null) return;
+    const t = this.units.find((u) => u.id === unit.embarkedOn);
+    if (t) t.cargo = t.cargo.filter((id) => id !== unit.id);
+    unit.embarkedOn = null;
   }
 
   removeUnit(unit: Unit): void {
@@ -1236,9 +1426,19 @@ export class Game {
     return false;
   }
 
+  /** Civ II: units supported by a city that changes hands are disbanded. */
+  private disbandHomedUnits(city: City, oldCivId: number): void {
+    const homed = this.units.filter((u) => u.homeCityId === city.id && u.civId === oldCivId);
+    for (const u of homed) this.removeUnit(u);
+    if (homed.length && oldCivId === this.config.playerCivId) {
+      this.log(`${homed.length} unit${homed.length > 1 ? 's' : ''} supported by ${city.name} disbanded.`, 'combat');
+    }
+  }
+
   captureCity(city: City, by: Unit): void {
     const oldCiv = city.civId;
     const newCiv = by.civId;
+    this.disbandHomedUnits(city, oldCiv);
     this.applyCaptureBuildingRules(city);
     city.civId = newCiv;
     city.production = 'warrior';
@@ -1409,7 +1609,7 @@ export class Game {
     this.clearGoto(unit);
     unit.orders = 'none';
     // Restore movement so accidental fortify (or wake after end turn) is not a soft-lock
-    if (unit.movesLeft <= 0) unit.movesLeft = this.unitMaxMoves(unit.civId, unit.typeId);
+    if (unit.movesLeft <= 0) unit.movesLeft = this.unitMoveAllowance(unit);
     this.log(`${ut.name} awake.`, 'info');
   }
 
@@ -1560,6 +1760,124 @@ export class Game {
     return false;
   }
 
+  /** Civ owning a tile's work radius (nearest city within the 21-tile radius), if any. */
+  tileOwner(x: number, y: number): number | null {
+    let best: City | null = null;
+    let bestD = Infinity;
+    for (const c of this.cities) {
+      const dx = x - c.x;
+      const dy = y - c.y;
+      if (!(dx === 0 && dy === 0) && !isWorkableOffset(dx, dy)) continue;
+      const d = dx * dx + dy * dy;
+      if (d < bestD || (d === bestD && best && c.id < best.id)) {
+        best = c;
+        bestD = d;
+      }
+    }
+    return best ? best.civId : null;
+  }
+
+  /** What `pillage` would destroy on this unit's tile, or a reason it cannot. */
+  pillageInfo(unit: Unit): { ok: boolean; target: string | null; reason: string } {
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.domain !== 'land' || ut.attack <= 0 || ut.role !== 'military') {
+      return { ok: false, target: null, reason: 'Only land military units can pillage.' };
+    }
+    if (unit.embarkedOn !== null) return { ok: false, target: null, reason: 'Disembark first.' };
+    if (unit.movesLeft <= 0) return { ok: false, target: null, reason: 'No moves left.' };
+    if (this.cityAt(unit.x, unit.y)) return { ok: false, target: null, reason: 'Cannot pillage a city tile.' };
+    const owner = this.tileOwner(unit.x, unit.y);
+    if (owner !== null && owner !== unit.civId) {
+      const mine = this.civs[unit.civId]!;
+      const theirs = this.civs[owner]!;
+      if (!areAtWar(mine, theirs)) {
+        return { ok: false, target: null, reason: 'Pillaging foreign land requires war.' };
+      }
+    }
+    const t = this.map.tiles[unit.y]![unit.x]!;
+    // Civ II order: improvements first (farmland → irrigation), then rail, then road.
+    const target =
+      t.improvement === 'farmland'
+        ? 'farmland'
+        : t.improvement
+          ? t.improvement
+          : t.rail
+            ? 'rail'
+            : t.road
+              ? 'road'
+              : null;
+    if (!target) return { ok: false, target: null, reason: 'Nothing to pillage here.' };
+    return { ok: true, target, reason: '' };
+  }
+
+  /**
+   * Pillage (P): destroy one improvement on the unit's tile (Civ II).
+   * Farmland drops to irrigation; rail drops to road. Ends the unit's turn.
+   */
+  pillage(unit: Unit): boolean {
+    const info = this.pillageInfo(unit);
+    if (!info.ok) {
+      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info');
+      return false;
+    }
+    const t = this.map.tiles[unit.y]![unit.x]!;
+    const label: Record<string, string> = {
+      farmland: 'farmland',
+      irrigation: 'irrigation',
+      mine: 'mine',
+      fortress: 'fortress',
+      rail: 'railroad',
+      road: 'road',
+    };
+    if (info.target === 'farmland') t.improvement = 'irrigation';
+    else if (info.target === 'rail') t.rail = false;
+    else if (info.target === 'road') t.road = false;
+    else t.improvement = null;
+    this.clearGoto(unit);
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
+    unit.movesLeft = 0;
+    const name = this.getUnitType(unit.typeId).name;
+    const owner = this.tileOwner(unit.x, unit.y);
+    const msg = `${name} pillaged the ${label[info.target!] ?? info.target}.`;
+    if (unit.civId === this.config.playerCivId || owner === this.config.playerCivId) this.log(msg, 'combat');
+    else this.logEntries.push({ turn: this.turn, text: msg, kind: 'combat' });
+    return true;
+  }
+
+  /** Make the city the unit stands in its new home (Civ II "Home city"). */
+  rehomeUnit(unit: Unit): boolean {
+    const city = this.cityAt(unit.x, unit.y);
+    if (!city || city.civId !== unit.civId) {
+      if (unit.civId === this.config.playerCivId) this.log('Move into one of your cities to rehome.', 'info');
+      return false;
+    }
+    if (unit.homeCityId === city.id) return false;
+    unit.homeCityId = city.id;
+    if (unit.civId === this.config.playerCivId) {
+      this.log(`${this.getUnitType(unit.typeId).name} now supported by ${city.name}.`, 'info');
+    }
+    return true;
+  }
+
+  /** Settlers may join an own city, adding their population back (Civ II "Join City"). */
+  joinCity(unit: Unit): boolean {
+    const ut = this.getUnitType(unit.typeId);
+    const city = this.cityAt(unit.x, unit.y);
+    const pop = ut.popCost ?? 0;
+    if (!pop || !city || city.civId !== unit.civId) return false;
+    if (!canGrow({ ...city, size: city.size + pop - 1 })) {
+      if (unit.civId === this.config.playerCivId) this.log(`${city.name} needs an Aqueduct/Sewer to grow.`, 'info');
+      return false;
+    }
+    city.size += pop;
+    onCityGrowthAssign(city, this.map);
+    this.removeUnit(unit);
+    if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
+    this.log(`${ut.name} joined ${city.name} (size ${city.size}).`, 'city');
+    return true;
+  }
+
   changeGovernment(next: GovernmentId): void {
     const msg = startRevolution(this.playerCiv, next);
     this.log(msg, 'info');
@@ -1655,60 +1973,162 @@ export class Game {
     }
   }
 
-  applyUnitSupport(civ: CivState): void {
-    const cities = this.cities.filter((c) => c.civId === civ.id);
-    const free = freeUnitSupport(civ, cities.length);
-    const military = this.units.filter((u) => {
-      if (u.civId !== civ.id) return false;
-      const t = this.getUnitType(u.typeId);
-      return t.role === 'military' || t.role === 'naval' || t.role === 'air';
-    });
-    const unsupported = Math.max(0, military.length - free);
-    const cost = unsupported * 1;
-    civ.gold -= cost;
-    if (civ.gold < 0) {
-      // Disband extras
-      let need = -civ.gold;
-      civ.gold = 0;
-      for (const u of [...military].reverse()) {
-        if (need <= 0) break;
-        this.removeUnit(u);
-        need -= 1;
-        this.log(`${CIVS[civ.id]!.name} disbanded a unit (no support).`, 'info');
-      }
-    }
+  /**
+   * Units a city pays for, cheapest-to-lose first (furthest from home first).
+   * Homeless units (start units, barbarians) are free.
+   */
+  supportedUnits(city: City): Unit[] {
+    return this.units
+      .filter((u) => u.homeCityId === city.id && u.civId === city.civId)
+      .sort(
+        (a, b) =>
+          Math.max(Math.abs(b.x - city.x), Math.abs(b.y - city.y)) -
+            Math.max(Math.abs(a.x - city.x), Math.abs(a.y - city.y)) || b.id - a.id
+      );
   }
 
-  /** Deduct per-turn building maintenance; treasury floors at 0. */
+  /**
+   * Civ II unit support for one city: each unit beyond the government's free
+   * allowance costs 1 shield; Settlers also eat food (2 under Senate/Commonwealth).
+   */
+  citySupportCost(city: City): { shields: number; food: number } {
+    const civ = this.civs[city.civId];
+    if (!civ || civ.isBarbarian) return { shields: 0, food: 0 };
+    const gov = activeGovernment(civ);
+    const units = this.units.filter((u) => u.homeCityId === city.id && u.civId === city.civId);
+    const free = freeUnitsPerCity(civ);
+    let food = 0;
+    for (const u of units) {
+      if (this.getUnitType(u.typeId).settler) food += gov.settlerFood;
+    }
+    return { shields: Math.max(0, units.length - free), food };
+  }
+
+  /** Aggressive = attack-capable military unit outside own city/fortress and > 3 tiles from any own city. */
+  isAggressivelyDeployed(u: Unit): boolean {
+    const ut = this.getUnitType(u.typeId);
+    if (ut.attack <= 0 || (ut.role !== 'military' && ut.role !== 'naval' && ut.role !== 'air')) return false;
+    const here = this.cityAt(u.x, u.y);
+    if (here && here.civId === u.civId) return false;
+    const near = this.cities.some(
+      (c) => c.civId === u.civId && Math.max(Math.abs(c.x - u.x), Math.abs(c.y - u.y)) <= 3
+    );
+    if (near) return false;
+    return true;
+  }
+
+  /** Content limit, empire-size penalty, martial law and unit unrest for a city. */
+  cityMoodContext(city: City): HappinessContext {
+    const civ = this.civs[city.civId];
+    if (!civ) return defaultHappinessContext();
+    const gov = activeGovernment(civ);
+    const isPlayer = city.civId === this.config.playerCivId;
+    const contentBase = isPlayer ? CONTENT_BASE[this.config.difficulty] ?? 4 : 4;
+    const cityCount = this.cities.filter((c) => c.civId === civ.id).length;
+    const empirePenalty =
+      cityCount > gov.empireBase ? 1 + Math.floor((cityCount - gov.empireBase - 1) / gov.empireStep) : 0;
+    let martialLaw = 0;
+    if (gov.martialLawMax > 0) {
+      const garrison = this.units.filter(
+        (u) =>
+          u.x === city.x &&
+          u.y === city.y &&
+          u.civId === city.civId &&
+          u.embarkedOn === null &&
+          this.getUnitType(u.typeId).role === 'military' &&
+          this.getUnitType(u.typeId).attack > 0
+      ).length;
+      martialLaw = Math.min(gov.martialLawMax, garrison) * gov.martialLawEach;
+    }
+    let militaryUnhappy = 0;
+    if (gov.unhappyPerAggressor > 0) {
+      const abroad = this.units.filter(
+        (u) => u.homeCityId === city.id && u.civId === city.civId && this.isAggressivelyDeployed(u)
+      ).length;
+      militaryUnhappy = abroad * gov.unhappyPerAggressor;
+      if (city.buildings.includes('police')) {
+        militaryUnhappy = Math.max(0, militaryUnhappy - (civ.government === 'commonwealth' ? 2 : 1));
+      }
+    }
+    return { contentBase, empirePenalty, martialLaw, militaryUnhappy, noUnhappy: !!gov.noUnhappy };
+  }
+
+  /** Capital distance used for corruption (Infinity-safe). */
+  capitalDistance(city: City): number {
+    const cap = this.cities.find((c) => c.civId === city.civId && c.buildings.includes('palace'));
+    return cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 12;
+  }
+
+  /** Recompute one city's happy/content/unhappy + celebration with full engine context. */
+  refreshCityMood(city: City, yld?: CityYield): void {
+    const civ = this.civs[city.civId];
+    if (!civ) return;
+    const y = yld ?? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    const hasOracle = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('oracle'));
+    const hasSun = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('sun_temple'));
+    const warCount = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
+    updateHappiness(
+      city,
+      y.luxuries,
+      hasOracle,
+      getGovernment(civ.government).happiness,
+      hasSun,
+      civ.anarchyTurns > 0 ? 'anarchy' : civ.government,
+      commonwealthWarUnrest(civ, warCount),
+      hasSun ? 2 : techTempleRelief(civ),
+      techHappyFlat(civ),
+      this.cityMoodContext(city)
+    );
+  }
+
+  /** Disband one unit for lack of support, with a log line for the owner. */
+  private disbandForSupport(u: Unit, city: City, why: 'shields' | 'food'): void {
+    const name = this.getUnitType(u.typeId).name;
+    this.removeUnit(u);
+    if (this.selectedUnitId === u.id) this.selectedUnitId = null;
+    const msg =
+      why === 'shields'
+        ? `${city.name} cannot support ${name} — unit disbanded.`
+        : `${city.name} cannot feed ${name} — unit disbanded.`;
+    if (city.civId === this.config.playerCivId) this.log(msg, 'city');
+    else this.logEntries.push({ turn: this.turn, text: msg, kind: 'city' });
+  }
+
+  /** Legacy hook: support is now paid in shields per city (processCity). */
+  applyUnitSupport(_civ: CivState): void {
+    /* no-op: see citySupportCost / processCity */
+  }
+
+  /**
+   * Deduct per-turn building maintenance. If the treasury would go negative,
+   * sell improvements (Civ II style) until it is solvent, then floor at 0.
+   */
   applyBuildingMaintenance(civ: CivState): void {
     const cost = civBuildingMaintenance(this.cities, civ.id);
     if (cost <= 0) return;
     civ.gold -= cost;
-    if (civ.gold < 0) civ.gold = 0;
-  }
-
-  /**
-   * Uniform healing for every civ (player, AI, barbarians), applied once per turn
-   * before moves reset. Units that moved this turn do not heal in the field.
-   * Field +1, fortified/fortress +2, own city +3, own city with Barracks = full.
-   */
-  healUnits(): void {
-    for (const u of this.units) {
-      if (u.hp >= u.maxHp || u.embarkedOn !== null) continue;
-      const ut = this.getUnitType(u.typeId);
-      if (ut.domain === 'air') continue;
-      const city = this.cityAt(u.x, u.y);
-      const inOwnCity = !!city && city.civId === u.civId;
-      const rested = u.fortified || u.movesLeft >= this.unitMaxMoves(u.civId, u.typeId);
-      let heal = 0;
-      if (inOwnCity) {
-        heal = city!.buildings.includes('barracks') ? u.maxHp : 3;
-      } else if (rested) {
-        const fortress = this.map.tiles[u.y]?.[u.x]?.improvement === 'fortress';
-        heal = u.fortified || fortress ? 2 : 1;
+    let guard = 0;
+    while (civ.gold < 0 && guard++ < 20) {
+      const sellable: { city: City; id: string }[] = [];
+      for (const c of this.cities) {
+        if (c.civId !== civ.id) continue;
+        for (const id of c.buildings) {
+          if (canSellBuilding(id) && (BUILDINGS.find((b) => b.id === id)?.maintenance ?? 0) > 0) {
+            sellable.push({ city: c, id });
+          }
+        }
       }
-      if (heal > 0) u.hp = Math.min(u.maxHp, u.hp + heal);
+      if (!sellable.length) break;
+      const pick = sellable[this.rng.int(sellable.length)]!;
+      pick.city.buildings = pick.city.buildings.filter((b) => b !== pick.id);
+      const refund = sellBuildingRefund(pick.id);
+      civ.gold += refund;
+      const name = BUILDINGS.find((b) => b.id === pick.id)?.name ?? pick.id;
+      const msg = `Treasury empty! ${pick.city.name} sold its ${name} for ${refund} gold.`;
+      if (civ.id === this.config.playerCivId) this.log(msg, 'city');
+      else this.logEntries.push({ turn: this.turn, text: msg, kind: 'city' });
     }
+    if (civ.gold < 0) civ.gold = 0;
   }
 
   /** Run non-player AI for one civ (endTurn uses this; e2e may call directly). */
@@ -1722,10 +2142,10 @@ export class Game {
     this.playerCityLossAlerts = [];
     sfxEndTurn();
 
-    this.healUnits();
     for (const u of this.units) {
       if (u.fortified) u.fortifyTurns = Math.min(2, u.fortifyTurns + 1);
     }
+    this.healUnits();
 
     for (const city of [...this.cities]) {
       this.processCity(city);
@@ -1740,40 +2160,16 @@ export class Game {
 
       let beakers = 0;
       let gold = 0;
-      const hasOracle = this.cities.some(
-        (c) => c.civId === civ.id && c.buildings.includes('oracle')
-      );
-      const hasSun = this.cities.some(
-        (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
-      );
-      const gov = getGovernment(civ.government);
-      const warCount = civ.atWar.filter(
-        (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
-      ).length;
-      const warUnrest = commonwealthWarUnrest(civ, warCount);
       for (const city of this.cities.filter((c) => c.civId === civ.id)) {
-        const cap = this.cities.find(
-          (c) => c.civId === civ.id && c.buildings.includes('palace')
-        );
-        const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 5;
-        const yld = calcCityYield(city, this.map, civ, dist, this.cities);
-        beakers += yld.science;
-        gold += yld.gold;
-        updateHappiness(
-          city,
-          yld.luxuries,
-          hasOracle,
-          gov.happiness,
-          hasSun,
-          civ.government,
-          warUnrest,
-          hasSun ? 2 : techTempleRelief(civ),
-          techHappyFlat(civ)
-        );
+        // Civil disorder: the city yields no taxes or science (Civ II).
+        if (isInDisorder(city)) continue;
+        const yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+        beakers += Math.max(0, yld.science);
+        gold += Math.max(0, yld.gold);
       }
       civ.gold += gold;
       this.applyBuildingMaintenance(civ);
-      this.applyUnitSupport(civ);
+      this.checkGovernmentCollapse(civ);
       if (civ.id !== this.config.playerCivId) {
         beakers = Math.floor(beakers * difficultyProfile(this.config.difficulty).aiScience);
       }
@@ -1812,7 +2208,7 @@ export class Game {
       if (civ.id === this.config.playerCivId || !civ.alive || civ.isBarbarian) continue;
       for (const u of this.units.filter((x) => x.civId === civ.id)) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-        u.movesLeft = this.unitMaxMoves(civ.id, u.typeId);
+        u.movesLeft = this.unitMoveAllowance(u);
         if (ut.domain === 'air') u.fuel = Math.min(u.maxFuel, u.fuel + 1);
       }
       runAI(this, civ.id);
@@ -1820,7 +2216,7 @@ export class Game {
 
     // Barbarians
     for (const u of this.units.filter((x) => x.civId === BARBARIAN_CIV_ID)) {
-      u.movesLeft = this.unitMaxMoves(BARBARIAN_CIV_ID, u.typeId);
+      u.movesLeft = this.unitMoveAllowance(u);
     }
     runBarbarians(this);
 
@@ -1829,7 +2225,7 @@ export class Game {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
       // Space/Skip is per-turn only — re-ask for orders next turn
       if (u.orders === 'sleep') u.orders = 'none';
-      u.movesLeft = this.unitMaxMoves(u.civId, u.typeId);
+      u.movesLeft = this.unitMoveAllowance(u);
       if (ut.domain === 'air' && this.cityAt(u.x, u.y)?.civId === u.civId) {
         u.fuel = u.maxFuel;
       } else if (ut.domain === 'air') {
@@ -1864,38 +2260,58 @@ export class Game {
     this.selectedUnitId = next?.id ?? null;
   }
 
+  /**
+   * Civ II healing, all civs, at the start of end-turn. Units that rested (did not
+   * move) recover 10% in the field, 25% in a fortress; units in an own city recover
+   * a third, or fully with Barracks (land) / Port Facility (sea) / Airport (air).
+   */
+  healUnits(): void {
+    for (const u of this.units) {
+      if (u.hp >= u.maxHp || u.embarkedOn !== null) continue;
+      const ut = this.getUnitType(u.typeId);
+      const city = this.cityAt(u.x, u.y);
+      const ownCity = city && city.civId === u.civId ? city : undefined;
+      let rate = 0;
+      if (ownCity) {
+        const full =
+          (ut.domain === 'land' && ownCity.buildings.includes('barracks')) ||
+          (ut.domain === 'sea' && ownCity.buildings.includes('port')) ||
+          (ut.domain === 'air' && ownCity.buildings.includes('airport'));
+        rate = full ? 1 : 1 / 3;
+      } else if (ut.domain !== 'air') {
+        const rested =
+          u.fortified || u.orders === 'sentry' || u.movesLeft + 1e-6 >= this.unitMoveAllowance(u);
+        if (rested) rate = this.map.tiles[u.y]?.[u.x]?.improvement === 'fortress' ? 0.25 : 0.1;
+      }
+      if (rate <= 0) continue;
+      u.hp = Math.min(u.maxHp, u.hp + Math.max(1, Math.ceil(u.maxHp * rate)));
+    }
+  }
+
+  /** Commonwealth falls into anarchy after 2+ turns of civil disorder in any city (Civ II). */
+  checkGovernmentCollapse(civ: CivState): void {
+    if (civ.anarchyTurns > 0) return;
+    const gov = getGovernment(civ.government);
+    if (!gov.collapsesOnDisorder) return;
+    const rioting = this.cities.find((c) => c.civId === civ.id && (c.disorderTurns ?? 0) >= 2);
+    if (!rioting) return;
+    const was = civ.government;
+    civ.anarchyTurns = 2;
+    civ.pendingGovernment = was;
+    civ.government = 'autocracy';
+    const msg = `Riots in ${rioting.name} topple the ${gov.name}! ${CIVS[civ.id]!.name} falls into anarchy.`;
+    if (civ.id === this.config.playerCivId) this.log(msg, 'city');
+    else this.logEntries.push({ turn: this.turn, text: msg, kind: 'info' });
+  }
+
   processCity(city: City): void {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian) return;
-    const cap = this.cities.find(
-      (c) => c.civId === city.civId && c.buildings.includes('palace')
-    );
-    const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
-    const yld = calcCityYield(city, this.map, civ, dist, this.cities);
+    const gov = activeGovernment(civ);
+    let yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
 
-    // Mood before yields so disorder / WLTKD affect this turn
-    const hasOracle = this.cities.some(
-      (c) => c.civId === civ.id && c.buildings.includes('oracle')
-    );
-    const hasSun = this.cities.some(
-      (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
-    );
-    const gov = getGovernment(civ.government);
-    const warCount = civ.atWar.filter(
-      (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
-    ).length;
-    const warUnrest = commonwealthWarUnrest(civ, warCount);
-    updateHappiness(
-      city,
-      yld.luxuries,
-      hasOracle,
-      gov.happiness,
-      hasSun,
-      civ.government,
-      warUnrest,
-      hasSun ? 2 : techTempleRelief(civ),
-      techHappyFlat(civ)
-    );
+    // Mood before yields so disorder / celebration affect this turn
+    this.refreshCityMood(city, yld);
 
     const disorder = isInDisorder(city);
     if (disorder) {
@@ -1910,16 +2326,45 @@ export class Game {
       city.disorderTurns = 0;
     }
 
+    // Unit support: shield shortfall disbands units (furthest from home first).
+    if (yld.shields < 0) {
+      let deficit = -yld.shields;
+      for (const u of this.supportedUnits(city)) {
+        if (deficit <= 0) break;
+        this.disbandForSupport(u, city, 'shields');
+        deficit -= 1;
+      }
+      yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    }
+
     let foodGain = yld.food;
-    if (city.celebrating) foodGain += 1; // WLTKD growth bonus
+    if (city.celebrating) foodGain += 1; // celebration bonus (kept for UI parity)
     // CITY-CIVIL-DISORDER-POP-LOSS: disorder freezes production only — no food penalty / pop loss
+
+    // Starvation: first disband a food-eating Settler, then shrink.
+    if (city.food + foodGain < 0) {
+      const settler = this.supportedUnits(city).find((u) => this.getUnitType(u.typeId).settler);
+      if (settler) {
+        this.disbandForSupport(settler, city, 'food');
+        foodGain += gov.settlerFood;
+      }
+    }
 
     city.food += foodGain;
     const needed = foodNeeded(city);
-    if (city.food >= needed) {
+    const rapture =
+      gov.raptureGrow && city.celebrating && !disorder && foodGain >= 1 && city.size >= 3 && canGrow(city);
+    if (rapture) {
+      // Rapture growth: celebrating Senate/Commonwealth cities grow each turn.
+      city.food = Math.min(city.food, needed);
+      city.size += 1;
+      onCityGrowthAssign(city, this.map);
+      this.log(`${city.name} celebrates and grows to size ${city.size} (rapture).`, 'city');
+    } else if (city.food >= needed) {
       if (canGrow(city)) {
-        city.food -= needed;
+        city.food = city.food - needed + foodKeptOnGrowth(city, needed);
         city.size += 1;
+        city.food = Math.min(city.food, foodNeeded(city) - 1);
         onCityGrowthAssign(city, this.map);
         this.log(
           city.celebrating
@@ -1930,11 +2375,13 @@ export class Game {
       } else {
         city.food = needed - 1;
       }
-    } else if (city.food < 0 && city.size > 1) {
+    } else if (city.food < 0) {
       city.food = 0;
-      city.size -= 1;
-      onCityShrinkAssign(city, this.map);
-      this.log(`${city.name} starved to size ${city.size}.`, 'city');
+      if (city.size > 1) {
+        city.size -= 1;
+        onCityShrinkAssign(city, this.map);
+        this.log(`${city.name} starved to size ${city.size}.`, 'city');
+      }
     }
 
     // Prolonged disorder flip risk: after 6+ turns with no garrison
@@ -1986,8 +2433,18 @@ export class Game {
       city.shields += shields;
       const cost = this.prodCost(city.production);
       if (city.shields >= cost) {
-        city.shields -= cost;
-        this.completeProduction(city);
+        const pt = UNIT_TYPES.find((u) => u.id === city.production);
+        const popCost = pt?.popCost ?? 0;
+        if (popCost > 0 && city.size <= popCost) {
+          // Civ II: a size-1 city cannot finish Settlers — hold the shields until it grows.
+          city.shields = cost;
+          if (city.civId === this.config.playerCivId && city.disorderTurns === 0) {
+            this.log(`${city.name} must grow to size ${popCost + 1} before completing ${pt!.name}.`, 'city');
+          }
+        } else {
+          city.shields -= cost;
+          this.completeProduction(city);
+        }
       }
     }
   }
@@ -2007,6 +2464,7 @@ export class Game {
       );
       if (!hasOtherCity && !hasSettler) return;
     }
+    this.disbandHomedUnits(city, oldCiv);
     this.applyCaptureBuildingRules(city);
     city.civId = newCivId;
     city.production = 'warrior';
@@ -2090,6 +2548,18 @@ export class Game {
       // Sea units gated above via productionRequiresCoast
       if (ut.domain === 'air' && !city.buildings.includes('airport') && ut.id !== 'fighter') {
         // allow fighter without airport but prefer airport
+      }
+      const popCost = ut.popCost ?? 0;
+      if (popCost > 0) {
+        if (city.size <= popCost) {
+          // Rush-bought / forced completion in a size-1 city: keep the project waiting.
+          city.shields = this.prodCost(id);
+          this.log(`${city.name} must grow before completing ${ut.name}.`, 'city');
+          return;
+        }
+        city.size -= popCost;
+        city.food = Math.min(city.food, foodNeeded(city) - 1);
+        onCityShrinkAssign(city, this.map);
       }
       this.spawnUnit(city.civId, id, city.x, city.y);
       this.log(`${city.name} built ${ut.name}.`, 'city');
@@ -2305,6 +2775,10 @@ export class Game {
     if (isInDisorder(city)) {
       return { ok: false, cost: 0, reason: 'Cannot rush during civil disorder.' };
     }
+    const popCost = UNIT_TYPES.find((u) => u.id === city.production)?.popCost ?? 0;
+    if (popCost > 0 && city.size <= popCost) {
+      return { ok: false, cost: 0, reason: `City must reach size ${popCost + 1} first.` };
+    }
     const cost = remaining * hurryGoldPerShield(civ);
     if (civ.gold < cost) {
       return { ok: false, cost, reason: `Need ${cost} gold (have ${civ.gold}).` };
@@ -2505,6 +2979,30 @@ export class Game {
         u.fuel = ut?.fuel ?? 0;
         u.maxFuel = ut?.fuel ?? 0;
       }
+      // Combat rework: per-type HP pools. Rescale legacy 10-HP units proportionally.
+      const hpMax = unitTypeHp(u.typeId);
+      if (u.maxHp !== hpMax) {
+        const frac = u.maxHp > 0 ? Math.max(0, Math.min(1, u.hp / u.maxHp)) : 1;
+        u.maxHp = hpMax;
+        u.hp = Math.max(1, Math.round(hpMax * frac));
+      }
+    }
+    // Unit support: legacy units get the nearest own city as home (null = free).
+    const legacyCities = (data.cities as City[]) ?? [];
+    for (const u of units) {
+      if (u.homeCityId !== undefined) continue;
+      const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
+      const own = legacyCities.filter((c) => c.civId === u.civId);
+      if (!ut || ut.role === 'spy' || ut.role === 'trade' || !own.length) {
+        u.homeCityId = null;
+        continue;
+      }
+      own.sort(
+        (a, b) =>
+          Math.max(Math.abs(a.x - u.x), Math.abs(a.y - u.y)) - Math.max(Math.abs(b.x - u.x), Math.abs(b.y - u.y)) ||
+          a.id - b.id
+      );
+      u.homeCityId = own[0]!.id;
     }
     const cities = data.cities as City[];
     for (const c of cities) {
@@ -2630,6 +3128,8 @@ export class Game {
         : 'defeat'
       : 'playing';
     ensureBarbarianCiv(g);
+    g.installRules();
+    for (const c of g.cities) g.refreshCityMood(c);
     if (!hasCam) g.centerOnPlayer();
     else {
       g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));

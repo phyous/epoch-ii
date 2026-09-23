@@ -172,7 +172,9 @@ export function aiDiploDecision(
   otherPower: number,
   aggression: number,
   /** When true, never unilaterally end war — human must accept peace/cease-fire. */
-  otherIsHuman = false
+  otherIsHuman = false,
+  /** Random source in [0,1); pass `() => game.rng.next()` for deterministic play. */
+  rand: () => number = Math.random
 ): DiploAction | null {
   if (!ai.met.includes(other.id) || other.isBarbarian || ai.isBarbarian) return null;
   const atWar = areAtWar(ai, other);
@@ -181,18 +183,18 @@ export function aiDiploDecision(
     if (
       aiPower > otherPower * 1.4 &&
       att < 10 &&
-      Math.random() < aggression * 0.12
+      rand() < aggression * 0.12
     ) {
       return 'war';
     }
-    if (att > 40 && !areAllied(ai, other) && Math.random() < 0.08) {
+    if (att > 40 && !areAllied(ai, other) && rand() < 0.08) {
       return 'alliance';
     }
   } else {
     // DIPLO-AI-AUTO-PEACE: war with the human persists until they accept peace/cease-fire
     if (otherIsHuman) return null;
-    if ((aiPower < otherPower * 0.7 || att > -10) && Math.random() < 0.22) {
-      return Math.random() < 0.5 ? 'peace' : 'ceasefire';
+    if ((aiPower < otherPower * 0.7 || att > -10) && rand() < 0.22) {
+      return rand() < 0.5 ? 'peace' : 'ceasefire';
     }
   }
   return null;
