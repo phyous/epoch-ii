@@ -7,6 +7,10 @@ import {
   TECHS,
   TERRAIN_YIELD,
   TERRAIN_NAMES,
+  TERRAFORM,
+  SPECIALS,
+  TECHS as ALL_TECHS,
+  type SpecialDef,
   type Terrain,
   type UnitType,
   type BuildingType,
@@ -15,7 +19,7 @@ import {
 } from './types';
 import { GOVERNMENTS } from './government';
 
-export type PediaCategory = 'units' | 'buildings' | 'techs' | 'governments' | 'terrain' | 'rules';
+export type PediaCategory = 'units' | 'buildings' | 'wonders' | 'techs' | 'governments' | 'terrain' | 'resources' | 'rules';
 
 export interface PediaEntry {
   id: string;
@@ -42,6 +46,15 @@ function unitEntry(u: UnitType): PediaEntry {
   if (u.mounted) extras.push('Mounted (Pikemen defend ×2 against it)');
   if (u.ignoreZoc) extras.push('Ignores zones of control');
   if (u.amphibious) extras.push('May attack straight from a ship');
+  if (u.allTerrainAsRoad) extras.push('Treats all land as road (1/3 move per tile)');
+  if (u.ignoreWalls) extras.push('Ignores City Walls');
+  if (u.bombard) extras.push('Bombards: damages defenders or halves city production');
+  if (u.missile) extras.push('One-shot: destroyed after it strikes');
+  if (u.carriesAir) extras.push(`Carrier deck: aircraft on its tile refuel (up to ${u.carriesAir})`);
+  if (u.paradropRange) extras.push(`Paradrop from a city up to ${u.paradropRange} tiles (full moves)`);
+  if (u.engineer) extras.push('Double work speed (one move per job); may Transform terrain');
+  if (u.antiAir) extras.push(`Defense ×${u.antiAir} against aircraft`);
+  if (u.hpDrain) extras.push(`Loses ${u.hpDrain} HP each turn away from a city or carrier`);
   if (u.attack <= 0) extras.push('Cannot attack');
   if (u.obsoleteBy) {
     const next = UNIT_TYPES.find((x) => x.id === u.obsoleteBy);
@@ -65,12 +78,21 @@ function unitEntry(u: UnitType): PediaEntry {
   };
 }
 
+function techName(id: string): string {
+  return ALL_TECHS.find((t) => t.id === id)?.name ?? id.replace(/_/g, ' ');
+}
+
 function buildingEntry(b: BuildingType): PediaEntry {
-  const req = b.requires ? `Requires ${b.requires.replace(/_/g, ' ')}` : 'No tech requirement';
-  const kind = b.wonder ? 'Wonder' : 'Improvement';
+  const req = b.requires ? `Requires ${techName(b.requires)}` : 'No tech requirement';
+  const kind = b.wonder ? 'Wonder' : b.spacePart ? 'Spaceship part' : 'Improvement';
+  const extra: string[] = [];
+  if (b.wonder) extra.push('Only one civilization may build it; rivals racing for it lose half their shields when switching.');
+  if (b.obsoleteBy) extra.push(`Effect ends once its owner learns ${techName(b.obsoleteBy)}.`);
+  if (b.spacePart) extra.push('Needs the Epoch Spire standing somewhere in the world. Adds to your spaceship (launch from the capital).');
+  if (b.requiresCoast) extra.push('Coastal cities only.');
   return {
     id: b.id,
-    category: 'buildings',
+    category: b.wonder ? 'wonders' : 'buildings',
     name: b.name,
     blurb: `${kind} · ${b.cost} shields · maint ${b.maintenance}`,
     lines: [
@@ -82,6 +104,7 @@ function buildingEntry(b: BuildingType): PediaEntry {
         ? 'Cannot be sold'
         : `Sell refund: ${Math.floor(b.cost / 2)} gold`,
       req,
+      ...extra,
     ],
   };
 }
@@ -144,8 +167,36 @@ function govEntry(g: GovernmentDef): PediaEntry {
   };
 }
 
+function specialEntry(sp: SpecialDef): PediaEntry {
+  const bits: string[] = [];
+  if (sp.food) bits.push(`+${sp.food} food`);
+  if (sp.shields) bits.push(`+${sp.shields} shields`);
+  if (sp.trade) bits.push(`+${sp.trade} trade`);
+  const where = sp.terrains.map((t) => TERRAIN_NAMES[t]).join(' / ');
+  return {
+    id: `res_${sp.id}`,
+    category: 'resources',
+    name: sp.name,
+    blurb: `${where} · ${bits.join(' · ')}`,
+    lines: [
+      `Found on: ${where}`,
+      `Bonus over the base terrain: ${bits.join(', ')}`,
+      'Special resources appear on about one land tile in twelve, plus Fish and Whales in shallow seas.',
+      'Terraforming the tile into another terrain hides the resource; restoring the terrain brings it back.',
+    ],
+  };
+}
+
+function terraformLine(terrain: Terrain): string {
+  const tf = TERRAFORM[terrain];
+  const part = (v: number | Terrain | null, what: string) =>
+    v === null ? 'no' : typeof v === 'number' ? `+${v} ${what}` : `becomes ${TERRAIN_NAMES[v]}`;
+  return `Irrigate: ${part(tf.irrigate, 'food')} · Mine: ${part(tf.mine, 'shields')} · Transform (Engineers): ${tf.transform ? TERRAIN_NAMES[tf.transform] : 'no'}`;
+}
+
 function terrainEntry(terrain: Terrain): PediaEntry {
   const y = TERRAIN_YIELD[terrain];
+  const specials = SPECIALS.filter((s) => s.terrains.includes(terrain)).map((s) => s.name);
   return {
     id: terrain,
     category: 'terrain',
@@ -156,6 +207,10 @@ function terrainEntry(terrain: Terrain): PediaEntry {
       `Move cost: ${y.moveCost === 99 ? 'impassable (land units)' : String(y.moveCost)} (roads and rivers 1/3, rail free)`,
       `Defense multiplier: ×${y.defense}${terrain === 'ocean' ? '' : ' (rivers ×1.25 more)'}`,
       terrain === 'river' ? 'River is an overlay on land biomes in play.' : '',
+      terrain === 'glacier' || terrain === 'tundra' ? 'Found near the poles.' : '',
+      terrain === 'jungle' ? 'Found near the equator.' : '',
+      specials.length ? `Special resources: ${specials.join(', ')}` : '',
+      terrain === 'ocean' ? '' : terraformLine(terrain),
     ].filter(Boolean),
   };
 }
@@ -214,6 +269,40 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
   },
 ];
 
+RULES.push(
+  {
+    id: 'rules_terraform',
+    name: 'Terraforming',
+    blurb: 'Irrigate, mine, road, transform',
+    lines: [
+      'Settlers and Engineers improve the tile they stand on. Irrigation adds food and needs water next to it: a river, lake or ocean, an irrigated tile or a city.',
+      'On some terrain the orders change the land instead: irrigating forest clears it to plains, irrigating swamp or jungle drains it to grassland, mining grassland or plains plants forest.',
+      'Engineers work twice as fast (each job costs one move instead of the whole turn) and can Transform terrain in one full turn — e.g. swamp → plains, forest → grassland, glacier → tundra.',
+      'Mines add shields on hills, mountains, desert and glacier; Explosives adds +1 more.',
+    ],
+  },
+  {
+    id: 'rules_upgrades',
+    name: 'Unit Upgrades',
+    blurb: 'Replace obsolete units for gold',
+    lines: [
+      'A unit is obsolete once its successor can be built. In one of your cities it can be upgraded to the newest unit in its line for gold: twice the shield difference plus a premium.',
+      'Tinker\'s Workshop upgrades one obsolete unit for free every turn.',
+    ],
+  },
+  {
+    id: 'rules_space',
+    name: 'Space Race',
+    blurb: 'Epoch Spire, spaceship parts, launch',
+    lines: [
+      'Once any civilization completes the Epoch Spire, every civilization with Space Flight may build spaceship parts: Space Truss (frame), Drive Component (Plastics) and Habitat Module (Superconductor).',
+      'Each component needs one truss and each module two. Success odds fall if the frame is too small; one module gives 50% life support, two 80%, three or more 100%.',
+      'Flight time is 14 turns minus one per drive component (at least 4). The ship launches from the capital; if that city falls before arrival the ship is lost.',
+      'A ship that arrives safely wins the game for its civilization.',
+    ],
+  }
+);
+
 function rulesEntries(): PediaEntry[] {
   return RULES.map((r) => ({ ...r, category: 'rules' as const }));
 }
@@ -228,6 +317,7 @@ export function allPediaEntries(): PediaEntry[] {
     ...TECHS.map(techEntry),
     ...GOVERNMENTS.map(govEntry),
     ...(Object.keys(TERRAIN_YIELD) as Terrain[]).map(terrainEntry),
+    ...SPECIALS.map(specialEntry),
     ...rulesEntries(),
   ];
   return _cache;
@@ -236,9 +326,11 @@ export function allPediaEntries(): PediaEntry[] {
 export const PEDIA_CATEGORIES: { id: PediaCategory; label: string }[] = [
   { id: 'units', label: 'Units' },
   { id: 'buildings', label: 'Buildings' },
+  { id: 'wonders', label: 'Wonders' },
   { id: 'techs', label: 'Techs' },
   { id: 'governments', label: 'Governments' },
   { id: 'terrain', label: 'Terrain' },
+  { id: 'resources', label: 'Resources' },
   { id: 'rules', label: 'Rules' },
 ];
 
