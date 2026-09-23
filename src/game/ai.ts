@@ -99,6 +99,10 @@ interface CivMemory {
   warPlan: { civId: number; since: number } | null;
   /** Worker targets found unreachable (tile index → retry turn). */
   badJobs: Map<number, number>;
+  /** Settlers/engineers kept for terrain work (never sent to found cities). */
+  workerIds: Set<number>;
+  /** Cities building a settler/engineer as a terrain crew (city id → turn chosen). */
+  crewCities: Map<number, number>;
 }
 
 const MEMORY = new WeakMap<Game, Map<number, CivMemory>>();
@@ -124,6 +128,8 @@ function memFor(game: Game, civId: number): CivMemory {
       badTargets: new Map(),
       warPlan: null,
       badJobs: new Map(),
+      workerIds: new Set(),
+      crewCities: new Map(),
     };
     m.set(civId, c);
   }
@@ -730,6 +736,26 @@ function manageUnits(ctx: Ctx): void {
   const ids = new Set(mine.map((u) => u.id));
   for (const k of [...mem.settlerTarget.keys()]) if (!ids.has(k)) mem.settlerTarget.delete(k);
   for (const k of [...mem.workerJob.keys()]) if (!ids.has(k)) mem.workerJob.delete(k);
+  for (const k of [...mem.workerIds]) if (!ids.has(k)) mem.workerIds.delete(k);
+  // Terrain crews: keep about one settler per two cities (plus Engineers later) on
+  // terrain work. Engineers always work; spare settlers fill the rest of the quota.
+  {
+    const want = wantWorkerCount(ctx);
+    const expansionOpen = mem.noSitesTurn < 0 || game.turn - mem.noSitesTurn > 12;
+    for (const u of mine) {
+      if (utype(u.typeId).engineer) mem.workerIds.add(u.id);
+    }
+    for (const u of mine) {
+      if (mem.workerIds.size >= want) break;
+      if (!isSettlerUnit(u) || mem.workerIds.has(u.id) || mem.settlerTarget.has(u.id)) continue;
+      // While land remains, only settlers built as crews stay home to work.
+      const here = game.cityAt(u.x, u.y);
+      if (expansionOpen && !(here && mem.crewCities.has(here.id))) continue;
+      if (here) mem.crewCities.delete(here.id);
+      mem.workerIds.add(u.id);
+    }
+    for (const [cid, t] of [...mem.crewCities]) if (game.turn - t > 40) mem.crewCities.delete(cid);
+  }
   if (mem.explorerId !== null && !ids.has(mem.explorerId)) mem.explorerId = null;
 
   // CITY-ENEMY-STACK-NO-CAPTURE: units standing in an empty foreign city at war claim it.
@@ -1447,6 +1473,10 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
     return;
   }
 
+  if (mem.workerIds.has(unit.id)) {
+    aiWorker(ctx, unit, own);
+    return;
+  }
   let target = mem.settlerTarget.get(unit.id);
   if (target !== undefined) {
     if (siteScore(game, civId, target % w, Math.floor(target / w)) < MIN_SITE_SCORE * 0.8) {
@@ -1587,13 +1617,14 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
       if (taken.has(idx) || (mem.badJobs.get(idx) ?? -1) > game.turn) continue;
       const t = game.map.tiles[Math.floor(idx / w)]![idx % w]!;
       const d = cheb(unit.x, unit.y, t.x, t.y);
-      if (d > 12) continue;
+      if (d > 10) continue;
       if (!isLand(t)) continue;
       const worked = workedSet.has(idx);
       for (const kind of ['clean', 'irrigation', 'mine', 'road'] as ImproveKind[]) {
         const v = jobValue(t, kind, worked);
         if (v <= 0) continue;
-        const s = v - d * 0.4;
+        // Walking is dead time for a crew: strongly prefer nearby worked tiles.
+        const s = v - d * 0.6;
         if (s > bs) {
           bs = s;
           best = { idx, kind };
@@ -1621,6 +1652,8 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
     const kind = job.kind;
     quietly(game, () => game.improveTile(unit, kind));
     mem.workerJob.delete(unit.id);
+    // The engine refused (terrain rule we did not model): do not retry it every turn.
+    if (!unit.activity && unit.movesLeft > 0) mem.badJobs.set(job.idx, game.turn + 30);
   }
 }
 
@@ -1671,6 +1704,8 @@ interface ProdInfo {
   expansionOpen: boolean;
   workers: number;
   wantWorkers: number;
+  /** Settlers queued as terrain workers this turn. */
+  workersQueued: number;
   military: number;
   attackers: number;
   wantAttackers: number;
@@ -1688,12 +1723,16 @@ function manageCities(ctx: Ctx): void {
   const cityCount = ctx.cities.length;
   const isUnitProd = (p: string | null) => !!p && UNIT_TYPES.some((u) => u.id === p && u.role === 'military');
   const info: ProdInfo = {
-    settlers: settlers.length,
+    // Expansion settlers only: dedicated terrain crews do not use up the cap.
+    settlers: settlers.filter((u) => !mem.workerIds.has(u.id)).length,
     settlersQueued: 0,
     settlerCap: Math.max(2, Math.round(cityCount * (1 + ctx.pers.expansion * 0.25))),
     expansionOpen,
-    workers: settlers.filter((u) => !mem.settlerTarget.has(u.id)).length,
-    wantWorkers: Math.max(1, Math.floor(cityCount / 2)),
+    workers: expansionOpen
+      ? settlers.filter((u) => mem.workerIds.has(u.id)).length
+      : settlers.length,
+    wantWorkers: wantWorkerCount(ctx),
+    workersQueued: 0,
     military: military.length,
     attackers: military.filter((u) => isAttacker(u) && !ctx.garrisonIds.has(u.id)).length,
     wantAttackers: ctx.warCivs.length || mem.warPlan
@@ -1713,8 +1752,10 @@ function manageCities(ctx: Ctx): void {
       Number(b.buildings.includes('palace')) - Number(a.buildings.includes('palace')) || a.id - b.id
   );
   for (const city of ordered) {
+    const queuedBefore = info.workersQueued;
     const choice = chooseProduction(ctx, city, info);
-    if (choice === 'settler') {
+    if ((choice === 'settler' || choice === 'engineers') && info.workersQueued === queuedBefore) {
+      // An expansion settler (terrain crews are counted by workerChoice).
       info.settlersQueued++;
       if (!expansionOpen) info.workers++;
     }
@@ -1786,6 +1827,12 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
 
   // 3. Expansion.
   const yld = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
+  // 3a. Established cities raise terrain crews even while the land grab goes on
+  //     (the capital keeps pumping out settlers).
+  if (!hasPalace && info.workers + info.workersQueued < info.wantWorkers && city.size >= 3 && yld.food >= 1 && threat === 0) {
+    const crew = workerChoice(ctx, city, info);
+    if (crew) return crew;
+  }
   // Settlers cost one population and need a size-2 city.
   const minSize = 2;
   const settlerSlots = info.settlerCap - info.settlers - info.settlersQueued;
@@ -1798,6 +1845,13 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     !(ctx.warCivs.length && threat > 0)
   ) {
     return 'settler';
+  }
+
+  // 3b. Terrain crews: about one settler per two cities (Engineers once known), so
+  //     worked tiles get irrigated, mined and roaded even while expansion goes on.
+  if (info.workers + info.workersQueued < info.wantWorkers && city.size >= 3 && yld.food >= 1 && threat === 0) {
+    const crew = workerChoice(ctx, city, info);
+    if (crew) return crew;
   }
 
   // 4a. Ships: explorers, invasion transports/escorts, coastal defense.
@@ -1815,7 +1869,6 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   const unhappyRisk = city.size >= 3 && (city.unhappy >= city.happy || city.specialists.entertainer > 0);
   if (can('temple') && (city.size >= 3 || unhappyRisk)) return 'temple';
   if (can('granary') && city.size >= 2 && yld.food > 0) return 'granary';
-  if (!info.expansionOpen && info.workers < info.wantWorkers && city.size >= 3) return 'settler';
   if (can('library') && city.size >= 3) return 'library';
   if (can('marketplace') && city.size >= 4) return 'marketplace';
   if (can('courthouse') && !hasPalace && capitalDist(ctx, city) > 7 && city.size >= 3) {
@@ -1864,7 +1917,10 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   }
   // 8. Fallback: extra workers, a reserve unit the treasury can carry, then
   //    lesser improvements. Never an endless stream of unpaid units.
-  if (info.workers < info.wantWorkers + 1 && city.size >= 3) return 'settler';
+  if (info.workers + info.workersQueued < info.wantWorkers + 1 && city.size >= 3) {
+    const crew = workerChoice(ctx, city, info);
+    if (crew) return crew;
+  }
   if (info.military < Math.min(info.unitRoom, ctx.cities.length * 2)) {
     return info.military < ctx.cities.length * 1.5 ? ctx.bestDefender : ctx.bestAttacker;
   }
@@ -1882,6 +1938,31 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   // upkeep-eating stream of units (late-game unit bloat).
   if (game.cityCanProduce(city, 'coinage')) return 'coinage';
   return ctx.bestDefender;
+}
+
+/** Terrain crews wanted: ~1 per 2 cities, plus more once Engineers (Explosives) arrive. */
+function wantWorkerCount(ctx: Ctx): number {
+  const n = ctx.cities.length;
+  if (!n) return 0;
+  // Early land grab: the first few settlers found cities.
+  const expansionOpen = ctx.mem.noSitesTurn < 0 || ctx.game.turn - ctx.mem.noSitesTurn > 12;
+  if (expansionOpen && n < 3) return 0;
+  const base = Math.max(1, Math.ceil((n + 1) / 2));
+  return ctx.civ.techs.includes('explosives') ? base + Math.ceil(n / 4) : base;
+}
+
+/** Engineers when buildable, else a settler, queued as a terrain crew. */
+function workerChoice(ctx: Ctx, city: City, info: ProdInfo): string | null {
+  const id = ctx.unlockedUnits.has('engineers') && ctx.game.cityCanProduce(city, 'engineers')
+    ? 'engineers'
+    : ctx.unlockedUnits.has('settler') && ctx.game.cityCanProduce(city, 'settler')
+      ? 'settler'
+      : null;
+  if (id) {
+    info.workersQueued++;
+    if (!ctx.mem.crewCities.has(city.id)) ctx.mem.crewCities.set(city.id, ctx.game.turn);
+  }
+  return id;
 }
 
 function capitalDist(ctx: Ctx, city: City): number {
