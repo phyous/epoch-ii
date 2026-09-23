@@ -9099,4 +9099,143 @@ test.describe('Epoch II', () => {
     expect(result.lostWithLog).toBe(true);
   });
 
+  test('INLAND-CITY-NAVAL-PRODUCTION: inland cannot start Trireme; coastal with Map Making can', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const player = g.civs[p];
+      if (!player.techs.includes('map_making')) player.techs.push('map_making');
+
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      const neighbors = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ];
+      const forceInland = (c: { x: number; y: number }) => {
+        for (const [dx, dy] of neighbors) {
+          const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+          if (t && t.terrain === 'ocean') t.terrain = 'plains';
+        }
+      };
+      const forceCoastal = (c: { x: number; y: number }) => {
+        // Prefer an orthogonal neighbor so we do not overwrite another city tile.
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = c.x + dx;
+          const ny = c.y + dy;
+          const t = g.map.tiles[ny]?.[nx];
+          if (!t) continue;
+          if (g.cities.some((o: any) => o.x === nx && o.y === ny)) continue;
+          t.terrain = 'ocean';
+          return true;
+        }
+        return false;
+      };
+      const isCoastalNow = (c: { x: number; y: number }) =>
+        neighbors.some(([dx, dy]) => g.map.tiles[c.y + dy]?.[c.x + dx]?.terrain === 'ocean');
+
+      // --- Inland: refuse Trireme ---
+      forceInland(city);
+      if (isCoastalNow(city)) return { ok: false as const, reason: 'could not make inland' };
+      city.production = 'warrior';
+      city.shields = 0;
+      g.setProduction(city.id, 'trireme');
+      const inlandRejected = city.production !== 'trireme';
+
+      // Force illegal queue then scrub
+      city.production = 'trireme';
+      city.shields = 5;
+      const scrubbed = g.scrubIllegalProduction(city);
+      const afterScrub = city.production;
+      const shieldsKept = city.shields;
+
+      g.selectedCityId = city.id;
+      app.showCity();
+      const inlandTriremeRow = document.querySelector('[data-testid="prod-row-trireme"]');
+      const inlandWarriorRow = document.querySelector('[data-testid="prod-row-warrior"]');
+      const inlandLabel =
+        document.querySelector('.city-modal')?.textContent?.includes('Inland') ||
+        !!Array.from(document.querySelectorAll('.city-modal *')).some((el) =>
+          (el.textContent ?? '').trim().startsWith('Inland')
+        );
+
+      // --- Coastal: allow Trireme ---
+      if (!forceCoastal(city)) return { ok: false as const, reason: 'could not make coastal' };
+      if (!isCoastalNow(city)) return { ok: false as const, reason: 'coastal force failed' };
+      city.production = 'warrior';
+      g.setProduction(city.id, 'trireme');
+      const coastalAccepted = city.production === 'trireme';
+
+      app.showCity();
+      const coastalTriremeRow = document.querySelector('[data-testid="prod-row-trireme"]');
+      const coastalLabel =
+        document.querySelector('.city-modal')?.textContent?.includes('Coastal') || false;
+
+      // Picker Begin path (inland again)
+      forceInland(city);
+      city.production = null;
+      app.productionPickerCityId = city.id;
+      app.productionPickerGate = true;
+      app.productionPickerSelected = 'trireme';
+      app.beginProductionFromPicker('trireme');
+      const pickerInlandRejected = city.production !== 'trireme';
+
+      forceCoastal(city);
+      city.production = null;
+      app.productionPickerCityId = city.id;
+      app.productionPickerGate = true;
+      app.productionPickerSelected = 'trireme';
+      app.beginProductionFromPicker('trireme');
+      const pickerCoastalAccepted = city.production === 'trireme';
+
+      return {
+        ok: true as const,
+        inlandRejected,
+        scrubbed,
+        afterScrub,
+        shieldsKept,
+        inlandTriremeHidden: !inlandTriremeRow,
+        inlandWarriorShown: !!inlandWarriorRow,
+        coastalAccepted,
+        coastalTriremeShown: !!coastalTriremeRow,
+        cityCanInland: g.cityCanProduce(city, 'trireme') === false || isCoastalNow(city),
+        pickerInlandRejected,
+        pickerCoastalAccepted,
+        inlandLabel,
+        coastalLabel,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.inlandRejected).toBe(true);
+    expect(result.scrubbed).toBe(true);
+    expect(result.afterScrub).toBeNull();
+    expect(result.shieldsKept).toBe(5);
+    expect(result.inlandTriremeHidden).toBe(true);
+    expect(result.inlandWarriorShown).toBe(true);
+    expect(result.coastalAccepted).toBe(true);
+    expect(result.coastalTriremeShown).toBe(true);
+    expect(result.pickerInlandRejected).toBe(true);
+    expect(result.pickerCoastalAccepted).toBe(true);
+  });
+
 });

@@ -131,7 +131,7 @@ function manageCities(game: Game, civId: number): void {
     ) {
       city.production = 'settler';
     } else if (atWar && military < cities.length * 3) {
-      city.production = pickBestMilitary(units) ?? 'warrior';
+      city.production = pickBestMilitary(units, coastal) ?? 'warrior';
     } else if (coastal && era !== 'anc' && ships < Math.ceil(cities.length / 2)) {
       const ship =
         units.includes('battleship')
@@ -143,9 +143,9 @@ function manageCities(game: Game, civId: number): void {
               : units.includes('trireme')
                 ? 'trireme'
                 : null;
-      city.production = ship ?? pickBestMilitary(units) ?? 'warrior';
+      city.production = ship ?? pickBestMilitary(units, coastal) ?? 'warrior';
     } else if (military < cities.length * 2) {
-      city.production = pickBestMilitary(units) ?? 'warrior';
+      city.production = pickBestMilitary(units, coastal) ?? 'warrior';
     } else if (!city.buildings.includes('granary') && buildings.includes('granary')) {
       city.production = 'granary';
     } else if (!city.buildings.includes('barracks') && buildings.includes('barracks')) {
@@ -165,16 +165,18 @@ function manageCities(game: Game, civId: number): void {
     } else if (!city.buildings.includes('apollo') && buildings.includes('apollo')) {
       city.production = 'apollo';
     } else {
-      city.production = pickBestMilitary(units) ?? 'warrior';
+      city.production = pickBestMilitary(units, coastal) ?? 'warrior';
     }
   }
 }
 
-function pickBestMilitary(unitIds: string[]): string | null {
+function pickBestMilitary(unitIds: string[], coastal = true): string | null {
+  // INLAND-CITY-NAVAL-PRODUCTION: inland AI cities must not queue sea units.
   const military = UNIT_TYPES.filter(
     (u) =>
       unitIds.includes(u.id) &&
-      (u.role === 'military' || u.role === 'naval' || u.role === 'air')
+      (u.role === 'military' || u.role === 'naval' || u.role === 'air') &&
+      (coastal || u.domain !== 'sea')
   );
   if (!military.length) return null;
   military.sort((a, b) => b.attack + b.defense - (a.attack + a.defense));
