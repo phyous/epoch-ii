@@ -205,6 +205,58 @@ const shots = {
     await page.screenshot({ path: `${out}/tech-tree-${vp.name}.png` });
     await page.evaluate(() => window.__epochApp.closeOverlayToMap());
   },
+  async sheets(page, vp) {
+    if (!vp.mobile) return;
+    await page.evaluate(() => {
+      const g = window.__epochGame;
+      const app = window.__epochApp;
+      const p = g.config.playerCivId;
+      g.playerCiv.techs.push('pottery');
+      const s = g.spawnUnit(p, 'settler', 8, 11);
+      g.refreshVision();
+      g.selectedUnitId = s.id;
+      g.cameraX = 8; g.cameraY = 11;
+      app.actionSheet = 'build';
+      app.actionSheetUnit = s.id;
+      app.updateHUD();
+    });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${out}/action-build-sheet-${vp.name}.png` });
+    await page.evaluate(() => { window.__epochApp.actionSheet = 'more'; window.__epochApp.renderActionBar(); });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: `${out}/action-more-sheet-${vp.name}.png` });
+    await page.evaluate(() => { window.__epochApp.actionSheet = null; window.__epochApp.renderActionBar(); });
+  },
+  async stack(page, vp) {
+    await page.evaluate(() => {
+      const g = window.__epochGame;
+      const app = window.__epochApp;
+      const p = g.config.playerCivId;
+      g.spawnUnit(p, 'rifleman', 7, 11);
+      g.spawnUnit(p, 'tank', 7, 11).veteran = 1;
+      g.refreshVision();
+      g.cameraX = 7; g.cameraY = 11;
+      app.updateHUD();
+      app.renderer.render(g);
+      const r = app.renderer;
+      const s = r.tileToScreen(7, 11, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+      const rect = r.canvas.getBoundingClientRect();
+      app.showStackPicker(7, 11, rect.left + s.x, rect.top + s.y);
+    });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${out}/stack-picker-${vp.name}.png` });
+    await page.evaluate(() => window.__epochApp.hideTileInfo());
+  },
+  async loss(page, vp) {
+    await page.evaluate(() => {
+      const g = window.__epochGame;
+      g.playerCityLossAlerts = ['Caesarea has fallen to the Egyptians!'];
+      window.__epochApp.afterTurn();
+    });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${out}/city-loss-alert-${vp.name}.png` });
+    await page.evaluate(() => { window.__epochGame.playerCityLossAlerts = []; window.__epochApp.closeOverlayToMap(); });
+  },
   async turnreport(page, vp) {
     await page.evaluate(() => {
       const g = window.__epochGame;
