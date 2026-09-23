@@ -326,7 +326,8 @@ function board(): { g: Game; p: number; e: number } {
   g.completeProduction(a);
   check('wonder built', a.buildings.includes('pyramids'));
   check('wonder broadcast logged', g.logEntries.some((l) => /completed Terraces of Toil in/.test(l.text)));
-  check('rival builder switched with half shields', b.production === null && b.shields === 50, `${b.production} ${b.shields}`);
+  // engine3: Civ II keeps the loser's shields (free to another wonder, half to anything else).
+  check('rival builder must switch, shields kept for another wonder', b.production === null && b.shields === 100 && b.shieldCat === 'wonder', `${b.production} ${b.shields}`);
   check('rival cannot queue a built wonder', !g.cityCanProduce(b, 'pyramids'));
   // Rampart of Ages: virtual walls (tiny scenario starts with Metallurgy — drop it first).
   civP.techs = civP.techs.filter((t) => t !== 'metallurgy');

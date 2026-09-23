@@ -269,7 +269,37 @@ export const LEADER_TRAITS: Record<number, Personality> = {
 };
 
 export function personalityOf(civId: number): Personality {
-  return LEADER_TRAITS[civId] ?? P(0, 0, 0);
+  const rolled = (activeGame as DiploHost | null)?.diplo?.personality?.[civId];
+  return rolled ?? LEADER_TRAITS[civId] ?? P(0, 0, 0);
+}
+
+/**
+ * Per-game leader temperaments (seeded from game.rng): each AI starts from its civ's
+ * traits and each axis may drift one step. Every game gets at least one aggressive
+ * rival, so small maps with three "Measured" neighbours no longer go dormant.
+ * Stored in DiploState.personality (old saves keep the fixed LEADER_TRAITS).
+ */
+export function rollPersonalities(game: Game, aiIds: number[]): void {
+  const d = ensureDiplo(game);
+  const out: Record<number, Personality> = {};
+  const clamp = (n: number) => Math.max(-1, Math.min(1, n));
+  const drift = (v: number) => (game.rng.chance(0.3) ? clamp(v + (game.rng.chance(0.5) ? 1 : -1)) : v);
+  for (const id of aiIds) {
+    const b = LEADER_TRAITS[id] ?? P(0, 0, 0);
+    out[id] = P(drift(b.aggression), drift(b.expansion), drift(b.militarism));
+  }
+  if (aiIds.length && !aiIds.some((id) => out[id]!.aggression > 0)) {
+    // The most warlike candidate (ties broken by the seed) becomes aggressive.
+    const ranked = [...aiIds].sort(
+      (a, b) => out[b]!.aggression + out[b]!.militarism * 0.5 - (out[a]!.aggression + out[a]!.militarism * 0.5) || a - b
+    );
+    const top = ranked.filter(
+      (id) => out[id]!.aggression + out[id]!.militarism * 0.5 === out[ranked[0]!]!.aggression + out[ranked[0]!]!.militarism * 0.5
+    );
+    const pick = top[game.rng.int(top.length)]!;
+    out[pick] = { ...out[pick]!, aggression: 1 };
+  }
+  d.personality = out;
 }
 
 export function traitLabels(civId: number): string[] {
@@ -321,6 +351,8 @@ export interface DiploState {
   runaway: number | null;
   nextEventId: number;
   stats: DiploStats;
+  /** Per-game AI temperaments (rollPersonalities); absent in old saves. */
+  personality?: Record<number, Personality>;
 }
 
 export type DiploEventKind =
@@ -400,6 +432,7 @@ export function hydrateDiploState(raw: unknown): DiploState {
   if (typeof r.runaway === 'number') d.runaway = r.runaway;
   if (typeof r.nextEventId === 'number') d.nextEventId = r.nextEventId;
   if (r.stats && typeof r.stats === 'object') d.stats = { ...EMPTY_STATS(), ...r.stats };
+  if (r.personality && typeof r.personality === 'object') d.personality = { ...r.personality };
   return d;
 }
 

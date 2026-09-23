@@ -106,6 +106,7 @@ import {
   isWorkableOffset,
   registerCityRules,
   defaultHappinessContext,
+  hooverPowers,
   type CityYield,
   type HappinessContext,
   type HappinessStep,
@@ -126,6 +127,7 @@ import {
   hydrateDiploEvents,
   diplomacyTick,
   attitudeBreakdown,
+  rollPersonalities,
   playerSneakAttack,
   recordWarDeclaration,
   playerDeclareWarCheck,
@@ -154,6 +156,7 @@ import {
   tickGlobalWarming,
   cleanPollution,
   countGlobalPollution,
+  type WarmingState,
 } from './pollution';
 import { establishRoute, pruneBrokenRoutes, canEstablishRoute } from './trade';
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians } from './barbarians';
@@ -325,6 +328,10 @@ export class Game {
   diplo: DiploState = createDiploState();
   /** AI leaders waiting to talk to the human; the UI drains this after a turn. Persisted. */
   pendingDiplomacy: DiploEvent[] = [];
+  /** Global-warming gauge (pollution pressure and events so far). Persisted. */
+  warming: WarmingState = { pressure: 0, events: 0 };
+  /** Shield output per city id this turn (pollution). Not persisted. */
+  cityShieldsThisTurn = new Map<number, number>();
   /** Engine questions for the player (e.g. "Revolution?"); see EnginePrompt. Persisted. */
   pendingPrompts: EnginePrompt[] = [];
   /** Governments the player has already been offered (so each unlock prompts once). Persisted. */
@@ -353,6 +360,12 @@ export class Game {
     }
     this.installRules();
     ensureDiplo(this);
+    if (config.scenario !== 'tiny') {
+      rollPersonalities(
+        this,
+        this.civs.filter((c) => c.inGame && !c.isBarbarian && c.id !== this.config.playerCivId).map((c) => c.id)
+      );
+    }
     this.knownGovernments = availableGovernments(this.playerCiv).map((g) => g.id);
     this.refreshVision();
     this.centerOnPlayer();
@@ -3661,7 +3674,8 @@ export class Game {
     }
 
     this.safely('global warming', () => {
-      for (const m of tickGlobalWarming(this.map, this.rng)) this.log(m, 'pollution');
+      if (!this.warming || typeof this.warming.pressure !== 'number') this.warming = { pressure: 0, events: 0 };
+      for (const m of tickGlobalWarming(this.map, this.rng, this.warming)) this.log(m, 'pollution');
     });
 
     this.safely('barbarian spawn', () => {
@@ -3797,7 +3811,14 @@ export class Game {
         }
       }
     }
-    for (const m of tickPollutionForCiv(this.cities, civ, this.map, this.rng)) {
+    for (const m of tickPollutionForCiv(
+      this.cities,
+      civ,
+      this.map,
+      this.rng,
+      (c) => this.cityShieldsThisTurn.get(c.id) ?? 0,
+      (c) => c.buildings.includes('factory') && hooverPowers(c, civ, this.map, this.cities)
+    )) {
       this.log(m, 'pollution');
     }
     this.applyWonderUpkeep(civ);
@@ -3902,6 +3923,8 @@ export class Game {
     if (!civ || !civ.alive || civ.isBarbarian) return;
     const gov = activeGovernment(civ);
     let yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    // Industrial pollution reads this turn's shield output (processCivEconomy runs after).
+    this.cityShieldsThisTurn.set(city.id, yld.shields);
 
     // Mood before yields so disorder / celebration affect this turn
     this.refreshCityMood(city, yld);
@@ -5099,6 +5122,7 @@ export class Game {
       diplo: this.diplo,
       pendingDiplomacy: Array.isArray(this.pendingDiplomacy) ? this.pendingDiplomacy : [],
       pendingPrompts: Array.isArray(this.pendingPrompts) ? this.pendingPrompts : [],
+      warming: this.warming,
       knownGovernments: this.knownGovernments,
       nextPromptId: this.nextPromptId,
     };
@@ -5312,6 +5336,8 @@ export class Game {
     ensureDiplo(g);
     // Engine prompts postdate early saves: start empty and treat today's governments as seen.
     if (!Array.isArray(g.pendingPrompts)) g.pendingPrompts = [];
+    if (!g.warming || typeof g.warming.pressure !== 'number') g.warming = { pressure: 0, events: 0 };
+    g.cityShieldsThisTurn = new Map();
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     if (!Array.isArray(g.knownGovernments)) {
       const pc = g.civs[g.config.playerCivId];

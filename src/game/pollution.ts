@@ -9,20 +9,63 @@ import {
   techSuperRecycling,
 } from './techBonuses';
 
-export function cityPollutionPoints(city: City, civ?: CivState, opts?: { verdant?: boolean }): number {
-  let p = 0;
-  // Mass Transit removes population pollution (Civ II).
-  if (city.size >= 8 && !city.buildings.includes('mass_transit')) p += city.size - 7;
-  // Chemistry: cleaner industrial processes (factories 2 → 1 pollution).
-  if (city.buildings.includes('factory')) p += civ && civ.techs.includes('chemistry') ? 1 : 2;
-  if (city.buildings.includes('power_plant') && !(civ && techCleanPower(civ))) p += 3;
-  if (city.buildings.includes('ironworks')) p += 1;
-  if (city.buildings.includes('recycling')) {
-    if (civ && techSuperRecycling(civ)) p = 0;
-    else p = Math.floor(p / 2);
+/** Shields a city may produce before industry pollutes (Civ II: 20). */
+export const POLLUTION_SHIELD_THRESHOLD = 20;
+
+/** Advances that make each citizen pollute more (Civ II industrial population pollution). */
+const POP_POLLUTION_TECHS = ['industrialization', 'automobile', 'mass_production', 'plastics'];
+
+export interface PollutionBreakdown {
+  /** From shield production above POLLUTION_SHIELD_THRESHOLD (after cleaners). */
+  industry: number;
+  /** From population once industrial (0 with Mass Transit). */
+  population: number;
+  /** Chance in percent that a tile near the city is polluted this turn. */
+  total: number;
+}
+
+/**
+ * Civ II pollution: industrial pollution = shields over 20, population pollution
+ * = size × industrial advances / 4 (none before Industrialization; Mass Transit
+ * removes it). Chemistry trims industrial pollution by a quarter; Recycling Center cuts industrial pollution by two thirds (all of it
+ * with Plastics), clean power (Nuclear Power, Great Turbine Dam) halves a Power
+ * Plant city's, Environmentalism and the Verdant Accord halve the total. The total
+ * is the per-turn % chance of polluting a nearby tile.
+ * `shields` is the city's shield production this turn (see Game.processCity).
+ */
+export function cityPollution(
+  city: City,
+  shields: number,
+  civ?: CivState,
+  opts?: { verdant?: boolean; cleanPower?: boolean }
+): PollutionBreakdown {
+  const has = (b: string) => city.buildings.includes(b);
+  let industry = Math.max(0, Math.floor(shields) - POLLUTION_SHIELD_THRESHOLD);
+  // Chemistry: cleaner industrial processes (a quarter less).
+  if (industry > 0 && civ?.techs.includes('chemistry')) industry = Math.floor(industry * 0.75);
+  // Clean power: a Power Plant under Nuclear Power, or the Great Turbine Dam's grid.
+  if (industry > 0 && ((has('power_plant') && civ && techCleanPower(civ)) || (opts?.cleanPower && !has('power_plant')))) {
+    industry = Math.floor(industry / 2);
   }
-  if (civ) p = Math.floor(p * techPollutionFactor(civ));
-  if (opts?.verdant) p = Math.floor(p / 2);
+  if (has('recycling')) industry = civ && techSuperRecycling(civ) ? 0 : Math.floor(industry / 3);
+  let population = 0;
+  if (civ && !has('mass_transit')) {
+    const level = POP_POLLUTION_TECHS.filter((t) => civ.techs.includes(t)).length;
+    population = Math.floor((city.size * level) / 4);
+  }
+  let total = industry + population;
+  if (civ) total = Math.floor(total * techPollutionFactor(civ));
+  if (opts?.verdant) total = Math.floor(total / 2);
+  return { industry, population, total: Math.min(100, total) };
+}
+
+/** Pollution chance (%) for the city; also stored on `city.pollutionLocal`. */
+export function cityPollutionPoints(
+  city: City,
+  civ?: CivState,
+  opts?: { verdant?: boolean; shields?: number; cleanPower?: boolean }
+): number {
+  const p = cityPollution(city, opts?.shields ?? 0, civ, opts).total;
   city.pollutionLocal = p;
   return p;
 }
@@ -32,11 +75,11 @@ export function placePollution(
   map: GameMap,
   rng: RNG,
   civ?: CivState,
-  opts?: { verdant?: boolean }
+  opts?: { verdant?: boolean; shields?: number; cleanPower?: boolean }
 ): Tile | null {
   const pts = cityPollutionPoints(city, civ, opts);
-  if (pts < 3) return null;
-  if (!rng.chance(Math.min(0.6, pts * 0.08))) return null;
+  if (pts <= 0) return null;
+  if (!rng.chance(pts / 100)) return null;
 
   const candidates: Tile[] = [];
   for (let dy = -2; dy <= 2; dy++) {
@@ -55,6 +98,23 @@ export function placePollution(
   return tile;
 }
 
+/** Polluted tiles inside the work radius (5×5) of a civ's cities — "your" pollution. */
+export function countCivPollution(map: GameMap, cities: City[], civId: number): number {
+  const seen = new Set<number>();
+  for (const c of cities) {
+    if (c.civId !== civId) continue;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const x = c.x + dx;
+        const y = c.y + dy;
+        if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;
+        if (map.tiles[y]![x]!.pollution) seen.add(y * map.width + x);
+      }
+    }
+  }
+  return seen.size;
+}
+
 export function countGlobalPollution(map: GameMap): number {
   let n = 0;
   for (let y = 0; y < map.height; y++) {
@@ -65,26 +125,59 @@ export function countGlobalPollution(map: GameMap): number {
   return n;
 }
 
-/** Lite global warming: polluted tiles may flip terrain. */
-export function tickGlobalWarming(map: GameMap, rng: RNG): string[] {
-  const msgs: string[] = [];
-  const total = countGlobalPollution(map);
-  const threshold = Math.max(6, Math.floor((map.width * map.height) / 80));
-  if (total < threshold) return msgs;
+/** Persistent global-warming accumulator (Civ II's "sun" gauge). */
+export interface WarmingState {
+  pressure: number;
+  events: number;
+}
 
-  const flips = Math.min(3, Math.floor(total / threshold));
-  for (let i = 0; i < flips; i++) {
-    if (!rng.chance(0.4)) continue;
+/**
+ * Global warming (Civ II): pollution beyond a safe level (≈4% of land tiles) builds up
+ * pressure each turn (limit ≈ 3 × land tiles, so ~10% polluted land takes ~50 turns); when it passes the limit a warming event hits — a few percent of
+ * fertile land turns to desert / swamp and some low coast floods — and the gauge
+ * resets. Rare, late-game, and a warning comes first. Returns log lines.
+ */
+export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState): string[] {
+  const msgs: string[] = [];
+  const st = state ?? { pressure: 0, events: 0 };
+  let land = 0;
+  let total = 0;
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      const t = map.tiles[y]![x]!;
+      if (!isLand(t)) continue;
+      land++;
+      if (t.pollution) total++;
+    }
+  }
+  const safe = Math.max(6, Math.floor(land * 0.04));
+  const excess = total - safe;
+  if (excess <= 0) {
+    st.pressure = Math.max(0, st.pressure - 1);
+    return msgs;
+  }
+  const before = st.pressure;
+  st.pressure += excess;
+  const limit = Math.max(400, land * 3);
+  if (before < limit * 0.6 && st.pressure >= limit * 0.6) {
+    msgs.push(`Climate scientists warn of global warming: ${total} polluted tiles. Clean them up!`);
+  }
+  if (st.pressure < limit) return msgs;
+  st.pressure = 0;
+  st.events++;
+  const flips = Math.max(2, Math.round(land * 0.03));
+  let desert = 0;
+  let flooded = 0;
+  for (let i = 0; i < flips * 4 && desert + flooded < flips; i++) {
     const x = rng.int(map.width);
     const y = rng.int(map.height);
     const t = map.tiles[y]![x]!;
     if (!isLand(t)) continue;
     if (t.terrain === 'grassland' || t.terrain === 'plains' || t.terrain === 'forest') {
-      t.terrain = 'desert';
+      t.terrain = rng.chance(0.7) ? 'desert' : 'swamp';
       t.improvement = null;
-      msgs.push('Climate stress: fertile land turned to desert.');
+      desert++;
     } else if (t.terrain === 'swamp' || t.terrain === 'desert') {
-      // rising seas near coasts
       let nearOcean = false;
       for (const [dx, dy] of [
         [1, 0],
@@ -99,11 +192,13 @@ export function tickGlobalWarming(map: GameMap, rng: RNG): string[] {
         t.terrain = 'ocean';
         t.pollution = false;
         t.road = false;
+        t.rail = false;
         t.improvement = null;
-        msgs.push('Climate stress: coastal land claimed by the sea.');
+        flooded++;
       }
     }
   }
+  msgs.push(`Global warming! ${desert} fertile tiles turned to desert or swamp and ${flooded} coastal tiles flooded.`);
   return msgs;
 }
 
@@ -125,13 +220,15 @@ export function tickPollutionForCiv(
   cities: City[],
   civ: CivState,
   map: GameMap,
-  rng: RNG
+  rng: RNG,
+  shieldsOf: (c: City) => number = () => 0,
+  cleanPowerOf: (c: City) => boolean = () => false
 ): string[] {
   const msgs: string[] = [];
   const verdantCity = cities.find((c) => c.buildings.includes('verdant'));
   const verdant = !!verdantCity && verdantCity.civId === civ.id;
   for (const city of cities.filter((c) => c.civId === civ.id)) {
-    const tile = placePollution(city, map, rng, civ, { verdant });
+    const tile = placePollution(city, map, rng, civ, { verdant, shields: shieldsOf(city), cleanPower: cleanPowerOf(city) });
     if (tile) {
       msgs.push(`Pollution near ${city.name}.`);
     }

@@ -8,13 +8,21 @@ import { runAI } from '../../src/game/ai';
 import { CIVS, BARBARIAN_CIV_ID, BUILDINGS, UNIT_TYPES } from '../../src/game/types';
 import { aiAnswerEvent, pendingEvents, resolveDiploEvent } from '../../src/game/diplomacy';
 
-import { RESEARCH_COST, MAP_RESEARCH_SCALE } from '../../src/game/tech';
+import { RESEARCH_COST, MAP_RESEARCH_SCALE, RESEARCH_ERA_CURVE } from '../../src/game/tech';
 import { SCIENCE_BONUS } from '../../src/game/economy';
 // Tuning knobs (optional): RC_BASE / RC_PER / RC_CURVE override RESEARCH_COST,
 // RC_SCALE the current map size's research scale, SCI_<building> a science bonus %.
 if (process.env.RC_BASE) RESEARCH_COST.base = Number(process.env.RC_BASE);
 if (process.env.RC_PER) RESEARCH_COST.perTech = Number(process.env.RC_PER);
 if (process.env.RC_CURVE) RESEARCH_COST.curve = Number(process.env.RC_CURVE);
+// RC_ERA="0:1,10:1.1,20:1.35,42:1.35,52:1,62:0.9,200:0.9" overrides the era curve knots.
+if (process.env.RC_ERA) {
+  RESEARCH_ERA_CURVE.length = 0;
+  for (const kv of process.env.RC_ERA.split(',')) {
+    const [a, b] = kv.split(':').map(Number);
+    RESEARCH_ERA_CURVE.push([a!, b!]);
+  }
+}
 if (process.env.RC_SCALE) MAP_RESEARCH_SCALE[process.argv[5] ?? 'small'] = Number(process.env.RC_SCALE);
 for (const k of Object.keys(SCIENCE_BONUS) as (keyof typeof SCIENCE_BONUS)[]) {
   const v = process.env[`SCI_${k.toUpperCase()}`];
