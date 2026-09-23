@@ -196,7 +196,11 @@ function genTerrains() {
   drawTerrainTile('glacier', (x, y) => {
     const L = lightBias(x, y);
     const ridge = Math.sin(x * 0.19 + y * 0.35) * 0.6 + Math.sin(x * 0.05 - y * 0.6) * 0.4;
-    let c = L > 0.45 ? dither2(P.rockLite, P.snow, L + ridge * 0.3, x, y) : dither2(P.rockLite, P.snow, 0.35 + ridge * 0.2, x, y);
+    // Mostly clean snow; soft blue-grey shading only in hollows and on the lee side.
+    let c = P.snow;
+    const shade = (1 - L) * 0.6 - ridge * 0.25;
+    if (shade > 0.42) c = dither2(P.snow, P.rockLite, (shade - 0.42) * 3, x, y);
+    if (shade > 0.62) c = P.rockLite;
     // crevasses
     const crack = Math.abs(((x * 0.5 - y) + 40) % 17 - 8.5);
     if (crack < 0.6 && hash(x >> 2, y, 36) > 0.35) c = P.oceanLite;
@@ -217,13 +221,17 @@ function genTerrains() {
       const r2 = dx * dx + dy * dy * 2.2;
       if (r2 < 26) {
         const e = 1 - Math.sqrt(r2) / 5.1;
-        if (e > 0.62) return L > 0.4 || dx < 0 ? P.grassHi : P.treeLite;
-        if (e > 0.3) return dither2(P.treeLite, P.grassLite, L, x, y);
-        return P.treeMid;
+        if (e > 0.66) return L > 0.45 && dx < 0 ? P.grassLite : P.treeLite;
+        if (e > 0.32) return dither2(P.treeMid, P.treeLite, L * 0.8, x, y);
+        return P.treeDark;
       }
     }
-    // hanging vines / palm fronds between crowns
-    if (((x * 7 + y * 3) % 11) === 0) c = P.treeMid;
+    // palm fronds: little starbursts poking through the canopy gaps
+    for (const [fx, fy] of [[24, 4], [40, 5], [10, 18], [56, 14], [34, 26], [18, 24], [46, 24]]) {
+      const ddx = x - fx, ddy = y - fy;
+      if ((Math.abs(ddx) === Math.abs(ddy * 2) || ddy === 0) && Math.abs(ddx) <= 3 && Math.abs(ddy) <= 1) return P.grassMid;
+    }
+    if (((x * 7 + y * 3) % 11) === 0) c = P.swampDark;
     if (hash(x, y, 41) > 0.95) c = P.swampWater;
     return c;
   });
