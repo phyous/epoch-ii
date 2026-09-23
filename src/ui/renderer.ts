@@ -29,12 +29,45 @@ export class MapRenderer {
   lastStackBadges: StackBadgeInfo[] = [];
   /** Last rendered city size plates (e2e / debug). */
   lastCityLabels: CityLabelInfo[] = [];
+  /**
+   * Backing-store scale (devicePixelRatio, capped). All drawing and hit-testing is
+   * done in CSS pixels; the context transform maps them onto the crisp backing store.
+   */
+  dpr = 1;
+  /** Touch goto preview: path (excluding start) awaiting a confirming second tap. */
+  previewPath: { x: number; y: number }[] | null = null;
+  /** Estimated turns for previewPath (label on the destination). */
+  previewTurns = 0;
+  /** Long-press / info highlight tile. */
+  inspectX = -1;
+  inspectY = -1;
 
   constructor(canvas: HTMLCanvasElement, assets: AssetPack) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.assets = assets;
     this.ctx.imageSmoothingEnabled = false;
+  }
+
+  /** Drawing width in CSS pixels. */
+  get viewW(): number {
+    return this.canvas.width / this.dpr;
+  }
+
+  /** Drawing height in CSS pixels. */
+  get viewH(): number {
+    return this.canvas.height / this.dpr;
+  }
+
+  /** Resize backing store to CSS size × dpr (no-op when unchanged). Returns true if resized. */
+  resize(cssW: number, cssH: number, dpr: number): boolean {
+    const w = Math.max(1, Math.round(cssW * dpr));
+    const h = Math.max(1, Math.round(cssH * dpr));
+    if (this.canvas.width === w && this.canvas.height === h && this.dpr === dpr) return false;
+    this.dpr = dpr;
+    this.canvas.width = w;
+    this.canvas.height = h;
+    return true;
   }
 
   /** Convert tile to screen (iso) */
@@ -76,9 +109,11 @@ export class MapRenderer {
   }
 
   render(game: Game): void {
-    const { ctx, canvas, assets } = this;
-    const w = canvas.width;
-    const h = canvas.height;
+    const { ctx, assets } = this;
+    const w = this.viewW;
+    const h = this.viewH;
+    // Draw in CSS pixels; transform scales onto the (dpr-sized) backing store.
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
     // Sky / void — match shell --bg
@@ -98,10 +133,12 @@ export class MapRenderer {
 
     // Visible range
     const margin = 3;
-    const minX = Math.max(0, Math.floor(game.cameraX - 20));
-    const maxX = Math.min(game.map.width - 1, Math.ceil(game.cameraX + 20));
-    const minY = Math.max(0, Math.floor(game.cameraY - 20));
-    const maxY = Math.min(game.map.height - 1, Math.ceil(game.cameraY + 20));
+    // Radius (in tiles) needed to cover the viewport diagonal at this zoom
+    const span = Math.max(8, Math.ceil(((w / tw + h / th) / 2) * 1.15) + 3);
+    const minX = Math.max(0, Math.floor(game.cameraX - span));
+    const maxX = Math.min(game.map.width - 1, Math.ceil(game.cameraX + span));
+    const minY = Math.max(0, Math.floor(game.cameraY - span));
+    const maxY = Math.min(game.map.height - 1, Math.ceil(game.cameraY + span));
 
     // Draw back-to-front (x+y ascending)
     const order: { x: number; y: number }[] = [];
@@ -115,6 +152,7 @@ export class MapRenderer {
       const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
       const dx = scr.x - tw / 2;
       const dy = scr.y - th / 2;
+      if (dx > w || dy > h || dx + tw < 0 || dy + th * 3 < 0) continue;
 
       if (!tile.explored[pid]) {
         ctx.drawImage(assets.unexplored, dx, dy, tw, th);
@@ -168,6 +206,10 @@ export class MapRenderer {
       if (tile.pollution) {
         ctx.drawImage(assets.improvements, 384, 0, 64, 32, dx, dy, tw, th);
       }
+      // Tribal village (engine may add `tile.hut`); guarded so either schema compiles.
+      if ((tile as { hut?: boolean }).hut) {
+        this.drawHut(ctx, scr.x, scr.y, zoom);
+      }
 
       if (!tile.visible[pid]) {
         ctx.globalAlpha = 0.4;
@@ -178,6 +220,9 @@ export class MapRenderer {
       // Hover: soft GOLD_DIM iso outline (occupancy cue; not a fake ×N)
       if (x === this.hoverX && y === this.hoverY) {
         this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, '#DCBC60', 1.5, 0.55);
+      }
+      if (x === this.inspectX && y === this.inspectY) {
+        this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, '#E4D09E', 2.5, 0.95);
       }
     }
 
@@ -421,8 +466,8 @@ export class MapRenderer {
       ctx.textBaseline = 'alphabetic';
       const bw = Math.ceil(ctx.measureText(badge).width) + 10;
       const bh = 16;
-      const bx = Math.max(2, Math.min(ctx.canvas.width - bw - 2, ax));
-      const by = Math.max(2, Math.min(ctx.canvas.height - bh - 2, ay));
+      const bx = Math.max(2, Math.min(w - bw - 2, ax));
+      const by = Math.max(2, Math.min(h - bh - 2, ay));
       ctx.fillStyle = 'rgba(20, 16, 12, 0.96)';
       ctx.fillRect(bx, by, bw, bh);
       ctx.strokeStyle = GOLD;
@@ -435,6 +480,7 @@ export class MapRenderer {
 
     // FEAT-GOTO: path preview + destination marker (canvas only, original palette)
     this.drawGotoOverlays(game, pid, cx, cy, zoom, tw, th, GOLD, GOLD_DIM, OUTLINE);
+    this.drawPreviewPath(game, cx, cy, zoom, tw, th, OUTLINE);
 
     void margin;
     void UNIT_TYPES;
@@ -511,6 +557,112 @@ export class MapRenderer {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  /** Touch goto preview (first tap): dashed parchment trail + turn count at destination. */
+  private drawPreviewPath(
+    game: Game,
+    cx: number,
+    cy: number,
+    zoom: number,
+    tw: number,
+    th: number,
+    outline: string
+  ): void {
+    const path = this.previewPath;
+    const unit = game.selectedUnit();
+    if (!path?.length || !unit) return;
+    const { ctx } = this;
+    const pts = [
+      this.tileToScreen(unit.x, unit.y, game.cameraX, game.cameraY, zoom, cx, cy),
+      ...path.map((p) => this.tileToScreen(p.x, p.y, game.cameraX, game.cameraY, zoom, cx, cy)),
+    ];
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(4, 5 * zoom);
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+    ctx.strokeStyle = '#E4D09E';
+    ctx.lineWidth = Math.max(2, 2.5 * zoom);
+    ctx.setLineDash([6 * zoom, 4 * zoom]);
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const d = pts[pts.length - 1]!;
+    this.fillIsoDiamond(ctx, d.x, d.y, tw, th, 'rgba(228, 208, 158, 0.28)');
+    this.strokeIsoDiamond(ctx, d.x, d.y, tw, th, '#E4D09E', 2.5, 1);
+    // Turn badge
+    const label = this.previewTurns > 1 ? `${this.previewTurns} turns` : '1 turn';
+    ctx.font = `bold ${Math.max(11, 12 * zoom)}px "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const bw = ctx.measureText(label).width + 12;
+    const bh = 18;
+    const bx = d.x - bw / 2;
+    const by = d.y - th / 2 - bh - 4;
+    ctx.fillStyle = 'rgba(20, 16, 12, 0.92)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = '#DCBC60';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    ctx.fillStyle = '#FFF0B8';
+    ctx.fillText(label, d.x, by + bh / 2 + 1);
+    ctx.restore();
+  }
+
+  /** Small original tribal-village glyph: two hide tents + a fire, drawn procedurally. */
+  private drawHut(ctx: CanvasRenderingContext2D, x: number, y: number, zoom: number): void {
+    const s = zoom;
+    const tent = (tx: number, ty: number, w: number, h: number, hide: string, shade: string) => {
+      ctx.fillStyle = hide;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - h);
+      ctx.lineTo(tx + w / 2, ty);
+      ctx.lineTo(tx - w / 2, ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = shade;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - h);
+      ctx.lineTo(tx + w / 2, ty);
+      ctx.lineTo(tx, ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#14100C';
+      ctx.lineWidth = Math.max(1, s);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - h);
+      ctx.lineTo(tx + w / 2, ty);
+      ctx.lineTo(tx - w / 2, ty);
+      ctx.closePath();
+      ctx.stroke();
+      // door + poles
+      ctx.fillStyle = '#14100C';
+      ctx.fillRect(tx - 1.5 * s, ty - h * 0.4, 3 * s, h * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(tx - 2 * s, ty - h - 3 * s);
+      ctx.lineTo(tx + 1 * s, ty - h + 1 * s);
+      ctx.moveTo(tx + 2 * s, ty - h - 3 * s);
+      ctx.lineTo(tx - 1 * s, ty - h + 1 * s);
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.fillStyle = 'rgba(20, 16, 12, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 2 * s, 16 * s, 5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    tent(x - 7 * s, y + 1 * s, 14 * s, 14 * s, '#C8A45A', '#8A7658');
+    tent(x + 7 * s, y + 3 * s, 12 * s, 11 * s, '#E4D09E', '#B49440');
+    // campfire
+    ctx.fillStyle = '#AC2A2A';
+    ctx.fillRect(x - 1 * s, y + 5 * s, 3 * s, 2 * s);
+    ctx.fillStyle = '#DAB02A';
+    ctx.fillRect(x - 0.5 * s, y + 3.5 * s, 2 * s, 2 * s);
+    ctx.restore();
   }
 
   private strokeIsoDiamondPath(
@@ -596,8 +748,8 @@ export class MapRenderer {
     cityId?: number;
     unitId?: number;
   } {
-    const w = this.canvas.width;
-    const h = this.canvas.height;
+    const w = this.viewW;
+    const h = this.viewH;
     const cx = w / 2;
     const cy = h / 2 + 20;
     const zoom = game.zoom;

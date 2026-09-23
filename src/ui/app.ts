@@ -23,8 +23,9 @@ import { hasSave } from '../game/save';
 import { relationLabel, attitudeLabel, ensureAttitude } from '../game/diplomacy';
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
+import { glyph } from './glyphs';
 import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
-import type { Tile } from '../game/types';
+import type { Tile, GameLogEntry } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
 import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
@@ -49,6 +50,10 @@ import {
   setSfxVolume,
 } from '../game/sound';
 
+
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 2.5;
+type SpyActionId = 'investigate' | 'steal_tech' | 'sabotage' | 'incite' | 'embassy';
 
 /** Original one-line civ flavor (not Civ wiki text). */
 const CIV_TRAIT_BLURBS: Record<number, string> = {
@@ -185,8 +190,31 @@ export class App {
     pointerId: number;
     lastX: number;
     lastY: number;
+    startX: number;
+    startY: number;
     moved: boolean;
+    touch: boolean;
   } = null;
+  /** Active pointers on the map (pinch needs two). */
+  pointers = new Map<number, { x: number; y: number }>();
+  pinch: null | { startDist: number; startZoom: number; lastMidX: number; lastMidY: number } = null;
+  lastPointerType = 'mouse';
+  /** Render scheduling: repaint only when dirty (plus a slow pulse for the selection ring). */
+  renderDirty = true;
+  lastRenderAt = 0;
+  renderSig = '';
+  lastMiniAt = -Infinity;
+  miniDirty = true;
+  minimapOpen = false;
+  drawerOpen = false;
+  /** Explicit Goto mode (button / G key): next map tap previews a route. */
+  gotoMode = false;
+  gotoPreview: null | { unitId: number; x: number; y: number } = null;
+  /** Disband needs a second tap within a short window. */
+  disbandArmedId: number | null = null;
+  disbandArmTimer: number | null = null;
+  /** Turn report entries shown after End Turn. */
+  turnReportTimer: number | null = null;
   /** Touch long-press → Goto (mirrors right-click). */
   longPressTimer: ReturnType<typeof setTimeout> | null = null;
   longPressFired = false;
@@ -652,51 +680,80 @@ export class App {
 
   mountPlayUI(): void {
     const g = this.game!;
+    const navBtn = (id: string, g: string, label: string, title: string, extra = '', short = label) =>
+      `<button type="button" data-testid="${id}" class="hud-nav-btn${extra}" title="${title}" aria-label="${label}"><span class="hud-btn-ico">${glyph(g)}</span><span class="hud-btn-label">${label}</span><span class="hud-btn-short" aria-hidden="true">${short}</span></button>`;
     this.root.innerHTML = `
       <div id="game" class="play-root game-shell" data-testid="play-screen" tabindex="0">
         <header class="hud-top" data-testid="hud">
+          <button type="button" class="hud-menu-btn" data-testid="btn-menu" aria-label="Open menu" aria-expanded="false" aria-controls="hud-drawer" title="Menu">${glyph('menu')}</button>
           <div class="hud-civ" data-testid="hud-civ"></div>
           <div class="hud-stats">
             <span class="hud-stat-well" data-testid="hud-year"></span>
             <span class="hud-stat-well" data-testid="hud-gold"></span>
-            <span class="hud-stat-well" data-testid="hud-science"></span>
+            <span class="hud-stat-well hud-science-btn" data-testid="hud-science" role="button" tabindex="0"></span>
             <span class="hud-stat-well" data-testid="hud-turn"></span>
           </div>
-          <nav class="hud-actions" aria-label="Game menus">
-            <button data-testid="btn-tech" title="Research — science rates and tech tree">${this.sheetIcon('tech')} Tech</button>
-            <button data-testid="btn-diplo" title="Diplomacy — treaties and gifts">${this.sheetIcon('diplo')} Diplo</button>
-            <button data-testid="btn-gov" title="Government — change civic order">${this.sheetIcon('fortify')} Gov</button>
-            <button data-testid="btn-advisors" title="Advisors — empire reports">${this.sheetIcon('happy')} Advisors</button>
-            <button data-testid="btn-pedia" title="Civilopedia — units, buildings, techs, governments">${this.sheetIcon('tech')} Pedia</button>
-            <button data-testid="btn-save" title="Save Game">${this.sheetIcon('save')} Save</button>
-            <button data-testid="btn-load" title="Load Game">${this.sheetIcon('load')} Load</button>
+          <div class="drawer-scrim" data-testid="drawer-scrim"></div>
+          <nav class="hud-actions" id="hud-drawer" data-testid="hud-drawer" aria-label="Game menus">
+            <div class="drawer-head">
+              <span class="drawer-title">Epoch II</span>
+              <button type="button" class="drawer-close" data-testid="btn-drawer-close" aria-label="Close menu">${glyph('close')}</button>
+            </div>
+            ${navBtn('btn-tech', 'tech', 'Science', 'Science — research, rates and tech tree', '', 'Science')}
+            ${navBtn('btn-diplo', 'diplo', 'Diplomacy', 'Diplomacy — treaties and gifts', '', 'Diplo')}
+            ${navBtn('btn-gov', 'gov', 'Government', 'Government — change civic order', '', 'Gov')}
+            ${navBtn('btn-advisors', 'advisors', 'Advisors', 'Advisors — empire reports', '', 'Advisors')}
+            ${navBtn('btn-pedia', 'pedia', 'Civilopedia', 'Civilopedia — units, buildings, techs, governments', '', 'Pedia')}
+            <span class="hud-nav-sep" aria-hidden="true"></span>
+            ${navBtn('btn-save', 'save', 'Save', 'Save Game', ' hud-nav-compact')}
+            ${navBtn('btn-load', 'load', 'Load', 'Load Game', ' hud-nav-compact')}
+            ${navBtn('btn-options', 'options', 'Options', 'Options — sound, music, hints', ' hud-nav-compact')}
             <button type="button" data-testid="btn-mute-sfx" class="hud-audio" title="Toggle sound effects"></button>
             <button type="button" data-testid="btn-mute-music" class="hud-audio" title="Toggle music"></button>
             <button data-testid="btn-endturn" class="end-turn" title="End Turn (Enter)">End Turn</button>
           </nav>
         </header>
         <div class="coach-strip" data-testid="coach-strip" hidden>
-          <span class="coach-text">Select · Move · RMB Goto · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> end</span>
+          <span class="coach-text coach-text-desk">Select · Move · RMB Goto · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> end</span>
+          <span class="coach-text coach-text-touch">Tap a unit, then tap next to it to move · tap far away to preview a route, tap again to go · pinch to zoom · long-press for tile info</span>
           <button type="button" data-testid="btn-coach-dismiss" class="coach-dismiss" title="Dismiss">Got it</button>
         </div>
         <div class="game-main">
           <div class="map-stage">
             <canvas id="map-canvas" data-testid="map-canvas" width="1280" height="720"></canvas>
+            <div class="map-controls" data-testid="map-controls">
+              <button type="button" data-testid="btn-zoom-in" title="Zoom in (+)" aria-label="Zoom in">${glyph('zoomin')}</button>
+              <button type="button" data-testid="btn-zoom-out" title="Zoom out (−)" aria-label="Zoom out">${glyph('zoomout')}</button>
+              <button type="button" data-testid="btn-center" title="Center on selection (C)" aria-label="Center on selection">${glyph('center')}</button>
+              <button type="button" data-testid="btn-minimap-toggle" class="map-ctl-minimap" title="Toggle world map" aria-label="Toggle world map" aria-pressed="false">${glyph('map')}</button>
+            </div>
+            <div class="goto-hint hidden" data-testid="goto-hint" role="status"></div>
+            <div class="tile-info hidden" data-testid="tile-info" role="dialog" aria-label="Tile information"></div>
           </div>
           <aside class="hud-side" id="hud-side" data-testid="hud-side">
-            <div class="side-label">World Map</div>
+            <div class="side-label side-label-map">World Map</div>
             <div class="minimap-wrap">
               <div class="minimap-frame" data-testid="minimap-frame">
                 <canvas id="minimap" data-testid="minimap" width="240" height="160"></canvas>
               </div>
             </div>
-            <div class="side-label">Orders</div>
+            <div class="side-label side-label-orders">Orders</div>
             <div class="panel unit-panel" data-testid="unit-panel"></div>
+            <div class="action-bar" data-testid="action-bar">
+              <div class="action-summary" data-testid="action-summary"></div>
+              <div class="action-row">
+                <div class="action-scroll" data-testid="action-buttons" role="toolbar" aria-label="Unit orders"></div>
+                <button type="button" class="action-primary end-turn" data-testid="btn-endturn-bar" title="End Turn">
+                  ${glyph('endturn')}<span class="action-primary-label">End Turn</span>
+                </button>
+              </div>
+            </div>
           </aside>
         </div>
         <footer class="status-bar" data-testid="status-bar">
           <span class="status-ticker" data-testid="log-panel"></span>
         </footer>
+        <div class="turn-report hidden" data-testid="turn-report" role="status" aria-live="polite"></div>
         <div class="ui-toast hidden" data-testid="ui-toast" role="status"></div>
         <div class="combat-feedback hidden" data-testid="combat-feedback" role="status" aria-live="polite">
           <div class="combat-feedback-inner">
@@ -718,17 +775,27 @@ export class App {
       </div>`;
 
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
-    this.fitCanvas(canvas);
     this.renderer = new MapRenderer(canvas, this.assets);
+    this.fitCanvas(canvas);
     this.restoreAudioPrefs();
     this.refreshAudioButtons();
+    this.pointers.clear();
+    this.pinch = null;
+    this.clearGotoPreview();
 
     canvas.addEventListener('pointerdown', (e) => this.onMapPointerDown(e));
     canvas.addEventListener('pointermove', (e) => this.onMapPointerMove(e));
     canvas.addEventListener('pointerup', (e) => this.onMapPointerUp(e));
-    canvas.addEventListener('pointercancel', (e) => this.onMapPointerUp(e));
+    canvas.addEventListener('pointercancel', (e) => this.onMapPointerCancel(e));
     canvas.addEventListener('mousemove', (e) => {
       if (!this.mapDrag) this.onMapHover(e);
+    });
+    canvas.addEventListener('mouseleave', () => {
+      if (this.renderer) {
+        this.renderer.hoverX = -1;
+        this.renderer.hoverY = -1;
+        this.requestRender();
+      }
     });
     canvas.addEventListener(
       'wheel',
@@ -740,11 +807,22 @@ export class App {
     );
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      // Touch long-press also raises contextmenu on some browsers — handled by pointer logic.
+      if (this.lastPointerType === 'touch') return;
       this.onMapContextMenu(e);
     });
     canvas.addEventListener('dblclick', (e) => this.onMapDblClick(e));
+    // Safari: block native pinch-zoom of the page while gesturing on the map.
+    for (const ev of ['gesturestart', 'gesturechange']) {
+      canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false } as AddEventListenerOptions);
+    }
     const onResize = () => this.fitCanvas(canvas);
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', () => {
+      this.closeDrawer();
+      onResize();
+      window.setTimeout(onResize, 250);
+    });
     const stage = canvas.parentElement;
     if (stage && typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => onResize());
@@ -754,49 +832,96 @@ export class App {
     requestAnimationFrame(() => this.fitCanvas(canvas));
 
     this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', (ev) => {
-      unlockAudio();
-      if (this.syncEndGameUi()) {
-        (ev.currentTarget as HTMLElement).blur();
-        return;
-      }
-      // One primary End Turn: toast when idle. Header cycles when units need orders.
-      if (this.playerMovableUnits().length > 0) {
-        this.selectNextMovableUnit();
-        this.updateHUD();
-        this.afterOrdersUi(ev);
-        return;
-      }
-      if (this.maybeShowSciencePicker()) {
-        (ev.currentTarget as HTMLElement).blur();
-        return;
-      }
-      if (this.maybeShowProductionPicker()) {
-        (ev.currentTarget as HTMLElement).blur();
-        return;
-      }
-      g.endTurn();
-      this.afterTurn();
-      (ev.currentTarget as HTMLElement).blur();
-      this.focusPlayShell();
+      this.onEndTurnPressed(ev, 'header');
+    });
+    this.root.querySelector('[data-testid="btn-endturn-bar"]')!.addEventListener('click', (ev) => {
+      this.onEndTurnPressed(ev, 'bar');
     });
     this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', (ev) => {
-      unlockAudio();
-      if (this.syncEndGameUi()) {
-        (ev.currentTarget as HTMLElement).blur();
+      this.onEndTurnPressed(ev, 'toast');
+    });
+
+    // Drawer (phones / small tablets): the HUD nav doubles as a slide-in menu.
+    this.root.querySelector('[data-testid="btn-menu"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.toggleDrawer();
+    });
+    this.root.querySelector('[data-testid="btn-drawer-close"]')!.addEventListener('click', () => this.closeDrawer());
+    this.root.querySelector('[data-testid="drawer-scrim"]')!.addEventListener('click', () => this.closeDrawer());
+    // Any drawer entry closes the drawer after firing.
+    this.root.querySelector('[data-testid="hud-drawer"]')!.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest('button');
+      if (!btn) return;
+      const id = btn.getAttribute('data-testid') ?? '';
+      if (id === 'btn-drawer-close' || id === 'btn-mute-sfx' || id === 'btn-mute-music') return;
+      this.closeDrawer();
+    });
+    this.root.querySelector('[data-testid="btn-options"]')!.addEventListener('click', () => {
+      sfxUiClick();
+      this.showGameOptions();
+    });
+
+    // Map overlay controls
+    this.root.querySelector('[data-testid="btn-zoom-in"]')!.addEventListener('click', (ev) => {
+      this.zoomBy(0.25);
+      this.afterOrdersUi(ev);
+    });
+    this.root.querySelector('[data-testid="btn-zoom-out"]')!.addEventListener('click', (ev) => {
+      this.zoomBy(-0.25);
+      this.afterOrdersUi(ev);
+    });
+    this.root.querySelector('[data-testid="btn-center"]')!.addEventListener('click', (ev) => {
+      this.centerOnSelection();
+      this.afterOrdersUi(ev);
+    });
+    this.root.querySelector('[data-testid="btn-minimap-toggle"]')!.addEventListener('click', (ev) => {
+      this.setMinimapOpen(!this.minimapOpen);
+      this.afterOrdersUi(ev);
+    });
+    const mini = this.root.querySelector('#minimap') as HTMLCanvasElement | null;
+    mini?.addEventListener('click', (e) => this.onMinimapClick(e, mini));
+    const sci = this.root.querySelector('[data-testid="hud-science"]') as HTMLElement | null;
+    const openSci = () => {
+      sfxUiClick();
+      if (this.maybeShowSciencePicker()) return;
+      this.showTech();
+    };
+    sci?.addEventListener('click', openSci);
+    sci?.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter' || (e as KeyboardEvent).key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        openSci();
+      }
+    });
+
+    // Unit orders: one delegated handler for the action bar (desktop panel + phone bar)
+    const actionBar = this.root.querySelector('[data-testid="action-bar"]') as HTMLElement;
+    actionBar.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest('[data-action],[data-spy-action]') as HTMLElement | null;
+      if (!btn || (btn as HTMLButtonElement).disabled) return;
+      if (btn.dataset.spyAction) {
+        this.runSpyAction(btn.dataset.spyAction as SpyActionId, btn, ev);
         return;
       }
-      if (this.maybeShowSciencePicker()) {
-        (ev.currentTarget as HTMLElement).blur();
-        return;
+      this.runUnitAction(btn.dataset.action!, ev, btn);
+    });
+    this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('click', (ev) => this.onTurnReportClick(ev));
+    this.root.querySelector('[data-testid="tile-info"]')!.addEventListener('click', (ev) => {
+      const t = ev.target as HTMLElement;
+      if (t.closest('[data-tile-close]')) this.hideTileInfo();
+      const goto = t.closest('[data-tile-goto]') as HTMLElement | null;
+      if (goto) {
+        const [x, y] = goto.dataset.tileGoto!.split(',').map(Number);
+        this.hideTileInfo();
+        this.previewGotoTo(x!, y!);
       }
-      if (this.maybeShowProductionPicker()) {
-        (ev.currentTarget as HTMLElement).blur();
-        return;
+      const open = t.closest('[data-tile-city]') as HTMLElement | null;
+      if (open) {
+        const id = Number(open.dataset.tileCity);
+        this.hideTileInfo();
+        this.openCityById(id);
       }
-      g.endTurn();
-      this.afterTurn();
-      (ev.currentTarget as HTMLElement).blur();
-      this.focusPlayShell();
     });
     this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
       sfxUiClick();
@@ -970,14 +1095,24 @@ export class App {
     this.selectNextMovableUnit();
   }
 
-  fitCanvas(canvas: HTMLCanvasElement): void {
-    const stage = canvas.parentElement!;
-    const w = Math.max(320, stage.clientWidth || 1280);
-    const h = Math.max(240, stage.clientHeight || 720);
-    canvas.width = w;
-    canvas.height = h;
+  /** Mark the map dirty so the next animation frame repaints it. */
+  requestRender(): void {
+    this.renderDirty = true;
   }
 
+  /** Size the canvas backing store to CSS size × devicePixelRatio (capped for perf). */
+  fitCanvas(canvas: HTMLCanvasElement): void {
+    const stage = canvas.parentElement!;
+    const w = Math.max(200, stage.clientWidth || 1280);
+    const h = Math.max(160, stage.clientHeight || 720);
+    const dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+    if (this.renderer) {
+      if (this.renderer.resize(w, h, dpr)) this.requestRender();
+    } else {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+  }
 
   clearLongPress(): void {
     if (this.longPressTimer !== null) {
@@ -986,24 +1121,22 @@ export class App {
     }
   }
 
+  /** Client coords → canvas drawing coords (CSS pixels). */
+  canvasPoint(clientX: number, clientY: number): { sx: number; sy: number } {
+    const r = this.renderer!;
+    const rect = r.canvas.getBoundingClientRect();
+    const kx = rect.width > 0 ? r.viewW / rect.width : 1;
+    const ky = rect.height > 0 ? r.viewH / rect.height : 1;
+    return { sx: (clientX - rect.left) * kx, sy: (clientY - rect.top) * ky };
+  }
+
   /** Screen coords → map tile under cursor (or null if off-map). */
   tileFromClient(clientX: number, clientY: number): { x: number; y: number } | null {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r) return null;
-    const canvas = r.canvas;
-    const rect = canvas.getBoundingClientRect();
-    const sx = ((clientX - rect.left) / rect.width) * canvas.width;
-    const sy = ((clientY - rect.top) / rect.height) * canvas.height;
-    const tile = r.screenToTile(
-      sx,
-      sy,
-      g.cameraX,
-      g.cameraY,
-      g.zoom,
-      canvas.width / 2,
-      canvas.height / 2 + 20
-    );
+    const { sx, sy } = this.canvasPoint(clientX, clientY);
+    const tile = r.screenToTile(sx, sy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
     if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) return null;
     return tile;
   }
@@ -1024,90 +1157,469 @@ export class App {
     }
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
+    this.clearGotoPreview();
     g.setGoto(u, tile.x, tile.y);
     this.updateHUD();
     this.focusPlayShell();
   }
 
   onMapPointerDown(e: PointerEvent): void {
-    if (e.button !== 0) return;
     const canvas = this.renderer?.canvas;
     if (!canvas || this.screen !== 'playing') return;
-    canvas.setPointerCapture(e.pointerId);
+    this.lastPointerType = e.pointerType;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic events */
+    }
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.hideTileInfo();
+
+    if (this.pointers.size === 2) {
+      // Second finger: switch to pinch; the pending tap/drag is cancelled.
+      this.clearLongPress();
+      if (this.mapDrag) this.mapDrag.moved = true;
+      this.beginPinch();
+      return;
+    }
+    if (this.pointers.size > 2) return;
+
     this.longPressFired = false;
     this.clearLongPress();
     const startX = e.clientX;
     const startY = e.clientY;
     this.longPressTimer = setTimeout(() => {
       this.longPressTimer = null;
-      if (this.mapDrag?.moved) return;
-      const g = this.game;
-      const u = g?.selectedUnit();
-      if (!g || !u || u.civId !== g.config.playerCivId) return;
+      if (!this.mapDrag || this.mapDrag.moved || this.pinch) return;
       const tile = this.tileFromClient(startX, startY);
       if (!tile) return;
       this.longPressFired = true;
-      if (this.mapDrag) this.mapDrag.moved = true; // suppress click
-      g.setGoto(u, tile.x, tile.y);
-      this.updateHUD();
-      this.focusPlayShell();
-    }, 480);
+      this.mapDrag.moved = true; // suppress click
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        /* unsupported */
+      }
+      this.showTileInfo(tile.x, tile.y, startX, startY);
+    }, 500);
     this.mapDrag = {
       pointerId: e.pointerId,
       lastX: e.clientX,
       lastY: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
       moved: false,
+      touch: e.pointerType !== 'mouse',
     };
-    canvas.style.cursor = 'grabbing';
+    if (e.pointerType === 'mouse') canvas.style.cursor = 'grabbing';
   }
 
   onMapPointerMove(e: PointerEvent): void {
     const g = this.game;
+    if (!g) return;
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pinch) {
+      this.updatePinch();
+      return;
+    }
     const drag = this.mapDrag;
-    if (!g || !drag || e.pointerId !== drag.pointerId) return;
-    const dx = e.clientX - drag.lastX;
-    const dy = e.clientY - drag.lastY;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    // Taps survive small jitter: 10px for fingers, 4px for mice.
+    const threshold = drag.touch ? 10 : 4;
+    if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < threshold) return;
     drag.moved = true;
     this.clearLongPress();
+    const dx = e.clientX - drag.lastX;
+    const dy = e.clientY - drag.lastY;
     drag.lastX = e.clientX;
     drag.lastY = e.clientY;
+    this.panByPixels(dx, dy);
+  }
+
+  /** Pan camera so the map follows a pointer delta (CSS px). */
+  panByPixels(dx: number, dy: number): void {
+    const g = this.game;
+    if (!g) return;
     const a = (TILE_W / 2) * g.zoom;
     const b = (TILE_H / 2) * g.zoom;
     const dCamX = -(dx / a + dy / b) / 2;
     const dCamY = (dx / a - dy / b) / 2;
     g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX + dCamX));
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY + dCamY));
+    this.requestRender();
   }
 
   onMapPointerUp(e: PointerEvent): void {
-    const drag = this.mapDrag;
     const canvas = this.renderer?.canvas;
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    this.clearLongPress();
+    const wasTracked = this.pointers.delete(e.pointerId);
     if (canvas) {
       try {
         canvas.releasePointerCapture(e.pointerId);
       } catch {
         /* already released */
       }
-      canvas.style.cursor = 'default';
     }
+    if (this.pinch) {
+      // Lifting one finger ends the pinch; never treat the release as a tap.
+      if (this.pointers.size < 2) {
+        this.pinch = null;
+        this.mapDrag = null;
+        this.clearLongPress();
+        this.pointers.clear();
+      }
+      return;
+    }
+    const drag = this.mapDrag;
+    if (!drag || e.pointerId !== drag.pointerId) {
+      if (!wasTracked) return;
+      return;
+    }
+    this.clearLongPress();
+    if (canvas) canvas.style.cursor = 'default';
     const wasDrag = drag.moved;
     const fired = this.longPressFired;
     this.longPressFired = false;
     this.mapDrag = null;
-    if (!wasDrag && !fired) this.onMapClick(e);
+    if (!wasDrag && !fired) this.onMapTap(e);
+  }
+
+  onMapPointerCancel(e: PointerEvent): void {
+    this.pointers.delete(e.pointerId);
+    this.clearLongPress();
+    if (this.pointers.size < 2) this.pinch = null;
+    if (this.mapDrag?.pointerId === e.pointerId) this.mapDrag = null;
+  }
+
+  beginPinch(): void {
+    const g = this.game;
+    const pts = [...this.pointers.values()];
+    if (!g || pts.length < 2) return;
+    const [p1, p2] = pts as [{ x: number; y: number }, { x: number; y: number }];
+    const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+    this.pinch = {
+      startDist: Math.max(10, Math.hypot(p1.x - p2.x, p1.y - p2.y)),
+      startZoom: g.zoom,
+      lastMidX: mid.x,
+      lastMidY: mid.y,
+    };
+  }
+
+  updatePinch(): void {
+    const g = this.game;
+    const pinch = this.pinch;
+    const pts = [...this.pointers.values()];
+    if (!g || !pinch || pts.length < 2) return;
+    const [p1, p2] = pts as [{ x: number; y: number }, { x: number; y: number }];
+    const dist = Math.max(10, Math.hypot(p1.x - p2.x, p1.y - p2.y));
+    const midX = (p1.x + p2.x) / 2;
+    const midY = (p1.y + p2.y) / 2;
+    // Two-finger pan with the midpoint, then zoom around it.
+    this.panByPixels(midX - pinch.lastMidX, midY - pinch.lastMidY);
+    pinch.lastMidX = midX;
+    pinch.lastMidY = midY;
+    const target = pinch.startZoom * (dist / pinch.startDist);
+    const { sx, sy } = this.canvasPoint(midX, midY);
+    this.zoomAround(target, sx, sy);
+  }
+
+  /** Set zoom keeping the world point under (sx, sy) fixed. */
+  zoomAround(nextZoom: number, sx: number, sy: number): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return;
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, nextZoom));
+    if (Math.abs(next - g.zoom) < 1e-4) return;
+    const cx = r.viewW / 2;
+    const cy = r.viewH / 2 + 20;
+    const worldAt = (zoom: number) => {
+      const isoX = (sx - cx) / zoom / (TILE_W / 2);
+      const isoY = (sy - cy) / zoom / (TILE_H / 2);
+      return { x: (isoX + isoY) / 2, y: (isoY - isoX) / 2 };
+    };
+    const before = worldAt(g.zoom);
+    const after = worldAt(next);
+    g.zoom = next;
+    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX + before.x - after.x));
+    g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY + before.y - after.y));
+    this.requestRender();
+  }
+
+  /** Zoom step around the map centre (buttons / keys). */
+  zoomBy(delta: number): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return;
+    const next = Math.round((g.zoom + delta) * 100) / 100;
+    this.zoomAround(next, r.viewW / 2, r.viewH / 2 + 20);
+  }
+
+  centerOnSelection(): void {
+    const g = this.game;
+    if (!g) return;
+    const u = g.selectedUnit();
+    const c = g.selectedCity();
+    const t = u ?? c;
+    if (t) {
+      g.cameraX = t.x;
+      g.cameraY = t.y;
+    } else {
+      g.centerOnPlayer();
+    }
+    this.requestRender();
+  }
+
+  onMapTap(e: PointerEvent): void {
+    if (this.handleGotoTap(e)) return;
+    this.clearGotoPreview();
+    this.onMapClick(e);
+  }
+
+  /**
+   * Touch goto (and explicit Goto mode): first tap on a distant tile previews the
+   * route, a second tap on the same tile confirms. Returns true when consumed.
+   */
+  handleGotoTap(e: PointerEvent): boolean {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || this.screen !== 'playing') return false;
+    const touchLike = e.pointerType === 'touch' || e.pointerType === 'pen';
+    if (!touchLike && !this.gotoMode) return false;
+    const u = g.selectedUnit();
+    if (!u || u.civId !== g.config.playerCivId || u.embarkedOn !== null) {
+      this.gotoMode = false;
+      return false;
+    }
+    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
+    const hit = r.hitTest(sx, sy, g);
+    if (hit.x < 0 || hit.y < 0 || hit.x >= g.map.width || hit.y >= g.map.height) return false;
+    const pv = this.gotoPreview;
+    if (pv && pv.unitId === u.id && pv.x === hit.x && pv.y === hit.y) {
+      this.confirmGotoPreview();
+      return true;
+    }
+    const pid = g.config.playerCivId;
+    const ownUnitHere = g.unitsAt(hit.x, hit.y).some((x) => x.civId === pid && x.embarkedOn === null);
+    const cityHere = g.cityAt(hit.x, hit.y);
+    if (!this.gotoMode) {
+      // Selecting own stuff and adjacent moves/attacks keep the classic single-tap flow.
+      if (hit.kind !== 'tile' && (ownUnitHere || (cityHere && cityHere.civId === pid))) return false;
+      if (ownUnitHere || (cityHere && cityHere.civId === pid)) return false;
+      if (Math.max(Math.abs(hit.x - u.x), Math.abs(hit.y - u.y)) <= 1) return false;
+      if (u.movesLeft <= 0 && !this.gotoMode) return false;
+    }
+    return this.previewGotoTo(hit.x, hit.y);
+  }
+
+  /** Show a goto route preview for the selected unit (awaits confirm). */
+  previewGotoTo(x: number, y: number): boolean {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return false;
+    const u = g.selectedUnit();
+    if (!u || u.civId !== g.config.playerCivId) return false;
+    if (x === u.x && y === u.y) {
+      this.clearGotoPreview();
+      return true;
+    }
+    const pid = g.config.playerCivId;
+    const tile = g.map.tiles[y]?.[x];
+    if (!tile?.explored[pid]) {
+      this.showToast('Unexplored — pick a known tile.');
+      return true;
+    }
+    const enemy = g.unitsAt(x, y).some((o) => o.civId !== u.civId);
+    const enemyCity = g.cityAt(x, y);
+    if (enemy || (enemyCity && enemyCity.civId !== u.civId)) {
+      this.clearGotoPreview();
+      this.showToast('Move next to the enemy, then tap it to attack.');
+      return true;
+    }
+    const path = g.findUnitPath(u, x, y);
+    if (!path.length) {
+      this.clearGotoPreview();
+      this.showToast('No route to that tile.');
+      return true;
+    }
+    const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
+    const maxMoves = Math.max(1, g.unitMaxMoves(u.civId, u.typeId) || ut.moves);
+    let left = u.movesLeft;
+    let turns = 1;
+    for (const step of path) {
+      const t = g.map.tiles[step.y]?.[step.x];
+      const cost = ut.domain !== 'land' ? 1 : t?.rail ? 0.1 : t?.road ? 1 / 3 : 1;
+      if (left <= 0) {
+        turns++;
+        left = maxMoves;
+      }
+      left -= cost;
+    }
+    this.gotoPreview = { unitId: u.id, x, y };
+    r.previewPath = path;
+    r.previewTurns = turns;
+    const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
+    if (hint) {
+      hint.innerHTML = `
+        <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`} · tap again to go</span>
+        <button type="button" data-testid="btn-goto-confirm" class="goto-go">Go</button>
+        <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel route">${glyph('close')}</button>`;
+      hint.classList.remove('hidden');
+      hint.querySelector('[data-testid="btn-goto-confirm"]')!.addEventListener('click', (ev) => {
+        this.confirmGotoPreview();
+        this.afterOrdersUi(ev);
+      });
+      hint.querySelector('[data-testid="btn-goto-cancel"]')!.addEventListener('click', (ev) => {
+        this.clearGotoPreview();
+        this.gotoMode = false;
+        this.renderActionBar();
+        this.afterOrdersUi(ev);
+      });
+    }
+    this.requestRender();
+    return true;
+  }
+
+  confirmGotoPreview(): void {
+    const g = this.game;
+    const pv = this.gotoPreview;
+    if (!g || !pv) return;
+    const u = g.units.find((x) => x.id === pv.unitId);
+    this.clearGotoPreview();
+    this.gotoMode = false;
+    if (!u) return;
+    g.setGoto(u, pv.x, pv.y);
+    this.updateHUD();
+  }
+
+  clearGotoPreview(): void {
+    this.gotoPreview = null;
+    if (this.renderer) {
+      this.renderer.previewPath = null;
+      this.renderer.previewTurns = 0;
+    }
+    this.root.querySelector('[data-testid="goto-hint"]')?.classList.add('hidden');
+    this.requestRender();
+  }
+
+  /** Enter explicit Goto mode (button / G): next map tap previews a route. */
+  beginGotoMode(): void {
+    const g = this.game;
+    const u = g?.selectedUnit();
+    if (!g || !u || u.civId !== g.config.playerCivId) return;
+    this.gotoMode = true;
+    this.clearGotoPreview();
+    const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
+    if (hint) {
+      hint.innerHTML = `<span class="goto-hint-text">Goto: tap / click a destination</span>
+        <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel goto">${glyph('close')}</button>`;
+      hint.classList.remove('hidden');
+      hint.querySelector('[data-testid="btn-goto-cancel"]')!.addEventListener('click', (ev) => {
+        this.gotoMode = false;
+        this.clearGotoPreview();
+        this.renderActionBar();
+        this.afterOrdersUi(ev);
+      });
+    }
+    this.renderActionBar();
+  }
+
+  /** Long-press popup: terrain, yields, improvements, units, city. */
+  showTileInfo(x: number, y: number, clientX: number, clientY: number): void {
+    const g = this.game;
+    const r = this.renderer;
+    const box = this.root.querySelector('[data-testid="tile-info"]') as HTMLElement | null;
+    if (!g || !r || !box) return;
+    const pid = g.config.playerCivId;
+    const tile = g.map.tiles[y]?.[x];
+    if (!tile) return;
+    r.inspectX = x;
+    r.inspectY = y;
+    this.requestRender();
+    let body: string;
+    if (!tile.explored[pid]) {
+      body = `<div class="tile-info-title">Unexplored</div><p class="muted">No scout has charted this land.</p>`;
+    } else {
+      const civ = g.playerCiv;
+      const yl = tileBaseYield(tile, civ);
+      const adds = tileImprovementAdds(tile, civ);
+      const city = g.cityAt(x, y);
+      const units = g
+        .unitsAt(x, y)
+        .filter((u) => u.embarkedOn === null && (u.civId === pid || tile.visible[pid]));
+      const hut = (tile as { hut?: boolean }).hut;
+      const unitLines = units
+        .slice(0, 6)
+        .map((u) => {
+          const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
+          const owner = CIVS[u.civId];
+          return `<li><span class="civ-swatch" style="background:${owner?.color ?? '#888'}"></span> ${ut?.name ?? u.typeId} <span class="muted">${owner?.adjective ?? ''} · ${u.hp}/${u.maxHp} HP</span></li>`;
+        })
+        .join('');
+      const cityLine = city
+        ? `<div class="tile-info-city"><span class="civ-swatch" style="background:${CIVS[city.civId]?.color ?? '#888'}"></span> <strong>${city.name}</strong> <span class="muted">size ${city.size} · ${CIVS[city.civId]?.name ?? ''}</span>${city.civId === pid ? ` <button type="button" data-tile-city="${city.id}">Open</button>` : ''}</div>`
+        : '';
+      const sel = g.selectedUnit();
+      const hostile =
+        units.some((u) => u.civId !== pid) || (!!city && city.civId !== pid);
+      const canGoto = !!sel && sel.civId === pid && !(x === sel.x && y === sel.y) && !hostile;
+      body = `
+        <div class="tile-info-title">${capitalizeTerrain(tile.terrain)}${tile.river ? ' · River' : ''} <span class="muted">(${x}, ${y})</span></div>
+        <div class="tile-info-yields">
+          <span><img class="pix-icon" src="./assets/city-ui/food.png" alt="Food" width="14" height="14" /> ${yl.food}</span>
+          <span><img class="pix-icon" src="./assets/city-ui/shield.png" alt="Shields" width="14" height="14" /> ${yl.shields}</span>
+          <span><img class="pix-icon" src="./assets/city-ui/trade.png" alt="Trade" width="14" height="14" /> ${yl.trade}</span>
+        </div>
+        ${adds.length ? `<div class="tile-info-adds muted">${adds.join(' · ')}</div>` : ''}
+        ${hut ? `<div class="tile-info-adds">Tribal village — enter with a unit to explore it.</div>` : ''}
+        ${!tile.visible[pid] ? `<div class="tile-info-adds muted">Fogged — last seen terrain.</div>` : ''}
+        ${cityLine}
+        ${unitLines ? `<ul class="tile-info-units">${unitLines}</ul>` : ''}
+        ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
+    }
+    box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
+    box.classList.remove('hidden');
+    // Position near the finger, clamped inside the map stage.
+    const stage = r.canvas.parentElement!.getBoundingClientRect();
+    const bw = box.offsetWidth || 240;
+    const bh = box.offsetHeight || 140;
+    let left = clientX - stage.left - bw / 2;
+    let top = clientY - stage.top - bh - 28;
+    if (top < 8) top = clientY - stage.top + 28;
+    left = Math.max(8, Math.min(stage.width - bw - 8, left));
+    top = Math.max(8, Math.min(stage.height - bh - 8, top));
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+  }
+
+  hideTileInfo(): void {
+    const box = this.root.querySelector('[data-testid="tile-info"]');
+    if (box && !box.classList.contains('hidden')) box.classList.add('hidden');
+    if (this.renderer && this.renderer.inspectX !== -1) {
+      this.renderer.inspectX = -1;
+      this.renderer.inspectY = -1;
+      this.requestRender();
+    }
+  }
+
+  openCityById(id: number): void {
+    const g = this.game;
+    if (!g) return;
+    const city = g.cities.find((c) => c.id === id);
+    if (!city || city.civId !== g.config.playerCivId) return;
+    g.selectedCityId = city.id;
+    g.selectedUnitId = null;
+    g.cameraX = city.x;
+    g.cameraY = city.y;
+    g.screen = 'city';
+    this.showCity();
+    this.updateHUD();
   }
 
   onMapClick(e: MouseEvent): void {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r || this.screen !== 'playing') return;
-    const canvas = r.canvas;
-    const rect = canvas.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
     const hit = r.hitTest(sx, sy, g);
     if (hit.x < 0 || hit.y < 0 || hit.x >= g.map.width || hit.y >= g.map.height) return;
 
@@ -1134,20 +1646,8 @@ export class App {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r || this.screen !== 'playing') return;
-    const canvas = r.canvas;
-    const rect = canvas.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    const tile = r.screenToTile(
-      sx,
-      sy,
-      g.cameraX,
-      g.cameraY,
-      g.zoom,
-      canvas.width / 2,
-      canvas.height / 2 + 20
-    );
-    if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) return;
+    const tile = this.tileFromClient(e.clientX, e.clientY);
+    if (!tile) return;
     const city = g.cityAt(tile.x, tile.y);
     if (!city || city.civId !== g.config.playerCivId) return;
     g.selectedCityId = city.id;
@@ -1162,22 +1662,17 @@ export class App {
     const r = this.renderer;
     if (!g || !r) return;
     const canvas = r.canvas;
-    const rect = canvas.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    const tile = r.screenToTile(
-      sx,
-      sy,
-      g.cameraX,
-      g.cameraY,
-      g.zoom,
-      canvas.width / 2,
-      canvas.height / 2 + 20
-    );
+    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
+    const tile = r.screenToTile(sx, sy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    if (tile.x !== r.hoverX || tile.y !== r.hoverY) this.requestRender();
     r.hoverX = tile.x;
     r.hoverY = tile.y;
     if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) {
       canvas.style.cursor = 'default';
+      return;
+    }
+    if (this.gotoMode) {
+      canvas.style.cursor = 'crosshair';
       return;
     }
     const hit = r.hitTest(sx, sy, g);
@@ -1192,33 +1687,54 @@ export class App {
     const r = this.renderer;
     if (!g || !r) return;
     if (this.screen !== 'playing' && this.screen !== 'city') return;
-    const canvas = r.canvas;
-    const rect = canvas.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-    const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2 + 20;
-    // Fractional world point under cursor (same limits as +/- keys)
-    const worldAt = (zoom: number, camX: number, camY: number) => {
-      const rx = (sx - cx) / zoom;
-      const ry = (sy - cy) / zoom;
-      const isoX = rx / (TILE_W / 2);
-      const isoY = ry / (TILE_H / 2);
-      return {
-        x: (isoX + isoY) / 2 + camX,
-        y: (isoY - isoX) / 2 + camY,
-      };
-    };
+    const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
+    // Trackpad pinch arrives as ctrl+wheel with small deltas — scale smoothly.
+    if (e.ctrlKey) {
+      this.zoomAround(g.zoom * Math.exp(-e.deltaY * 0.01), sx, sy);
+      return;
+    }
     const step = e.deltaY > 0 ? -0.1 : 0.1;
-    const next = Math.min(2.5, Math.max(0.5, Math.round((g.zoom + step) * 10) / 10));
-    if (next === g.zoom) return;
-    const before = worldAt(g.zoom, g.cameraX, g.cameraY);
-    g.zoom = next;
-    const after = worldAt(g.zoom, g.cameraX, g.cameraY);
-    g.cameraX += before.x - after.x;
-    g.cameraY += before.y - after.y;
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
-    g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
+    this.zoomAround(Math.round((g.zoom + step) * 10) / 10, sx, sy);
+  }
+
+  /** Click on the world minimap recentres the camera there. */
+  onMinimapClick(e: MouseEvent, mini: HTMLCanvasElement): void {
+    const g = this.game;
+    if (!g) return;
+    const rect = mini.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    g.cameraX = Math.max(0, Math.min(g.map.width - 1, ((e.clientX - rect.left) / rect.width) * g.map.width));
+    g.cameraY = Math.max(0, Math.min(g.map.height - 1, ((e.clientY - rect.top) / rect.height) * g.map.height));
+    this.requestRender();
+  }
+
+  setMinimapOpen(open: boolean): void {
+    this.minimapOpen = open;
+    const shell = this.root.querySelector('#game');
+    shell?.classList.toggle('minimap-open', open);
+    this.root.querySelector('[data-testid="btn-minimap-toggle"]')?.setAttribute('aria-pressed', open ? 'true' : 'false');
+    this.lastMiniAt = -Infinity;
+    this.miniDirty = true;
+    this.requestRender();
+  }
+
+  toggleDrawer(): void {
+    if (this.drawerOpen) this.closeDrawer();
+    else this.openDrawer();
+  }
+
+  openDrawer(): void {
+    this.drawerOpen = true;
+    this.root.querySelector('#game')?.classList.add('drawer-open');
+    this.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'true');
+    this.hideTileInfo();
+  }
+
+  closeDrawer(): void {
+    if (!this.drawerOpen) return;
+    this.drawerOpen = false;
+    this.root.querySelector('#game')?.classList.remove('drawer-open');
+    this.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'false');
   }
 
   onKeyDown(e: KeyboardEvent): void {
@@ -1247,8 +1763,7 @@ export class App {
       }
       if (this.maybeShowSciencePicker()) return;
       if (this.maybeShowProductionPicker()) return;
-      g.endTurn();
-      this.afterTurn();
+      this.doEndTurn();
       this.focusPlayShell();
       return;
     }
@@ -1274,6 +1789,24 @@ export class App {
         this.deferProductionPicker();
         return;
       }
+      const overlayOpenEsc = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
+      if (!overlayOpenEsc && this.screen === 'playing') {
+        if (this.drawerOpen) {
+          this.closeDrawer();
+          return;
+        }
+        if (this.gotoMode || this.gotoPreview) {
+          this.gotoMode = false;
+          this.clearGotoPreview();
+          this.renderActionBar();
+          return;
+        }
+        const info = this.root.querySelector('[data-testid="tile-info"]');
+        if (info && !info.classList.contains('hidden')) {
+          this.hideTileInfo();
+          return;
+        }
+      }
       sfxUiCancel();
       this.hideOverlay();
       g.screen = 'playing';
@@ -1298,56 +1831,35 @@ export class App {
       return;
     }
 
-    const u = g.selectedUnit();
-    if (k === 'b' && u) {
-      const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
-        (c) => c.civId === g.config.playerCivId
-      ).length;
-      const ok = g.foundCity(u);
-      if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
-      if (g.screen === 'city') this.showCity();
-      else if (ok) this.afterFoundCityUi();
-      this.updateHUD();
-      if (this.screen === 'playing') this.focusPlayShell();
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const keyActions: Record<string, string> = {
+      b: 'found',
+      f: 'fortify',
+      i: 'irrigate',
+      m: 'mine',
+      r: 'road',
+      l: 'rail',
+      o: 'fortress',
+      g: 'goto',
+    };
+    if (k === 'u') {
+      const u = g.selectedUnit();
+      if (u && (u.fortified || u.orders === 'sleep' || u.orders === 'sentry' || g.hasActiveGoto(u))) {
+        this.runUnitAction('wake');
+      }
+      return;
     }
-    if (k === 'f' && u) {
-      g.fortifyUnit(u);
-      this.updateHUD();
-      this.focusPlayShell();
+    if (k === 'c') {
+      this.centerOnSelection();
+      return;
     }
-    if (k === 'u' && u && (u.fortified || u.orders === 'sleep' || g.hasActiveGoto(u))) {
-      g.wakeUnit(u);
-      this.updateHUD();
-      this.focusPlayShell();
+    const act = keyActions[k];
+    if (act && !(k === 'm' && e.shiftKey)) {
+      if (g.selectedUnit()) this.runUnitAction(act);
+      return;
     }
-    if (k === 'i' && u) {
-      g.improveTile(u, 'irrigation');
-      this.updateHUD();
-      this.focusPlayShell();
-    }
-    if (k === 'm' && u && e.shiftKey === false && !e.ctrlKey) {
-      // mine
-      g.improveTile(u, 'mine');
-      this.updateHUD();
-      this.focusPlayShell();
-    }
-    if (k === 'r' && u) {
-      g.improveTile(u, 'road');
-      this.updateHUD();
-      this.focusPlayShell();
-    }
-    if (k === 'l' && u) {
-      g.improveTile(u, 'rail');
-      this.updateHUD();
-      this.focusPlayShell();
-    }
-    if (k === 'o' && u) {
-      g.improveTile(u, 'fortress');
-      this.updateHUD();
-      this.focusPlayShell();
-    }
-    if (k === '=' || k === '+') g.zoom = Math.min(2.5, g.zoom + 0.1);
-    if (k === '-' || k === '_') g.zoom = Math.max(0.5, g.zoom - 0.1);
+    if (k === '=' || k === '+') this.zoomBy(0.1);
+    if (k === '-' || k === '_') this.zoomBy(-0.1);
   }
 
   afterTurn(): void {
@@ -1367,24 +1879,638 @@ export class App {
     this.maybeShowProductionPicker();
   }
 
+  /**
+   * Frame pump. Repaints only when something changed (input, HUD refresh, camera or
+   * state signature), plus a ~12fps pulse while a unit is selected and a slow safety
+   * refresh — never a full-speed redraw loop burning battery.
+   */
   loop = (): void => {
     const g = this.game;
-    if (g && this.renderer && (this.screen === 'playing' || this.screen === 'city')) {
+    if (g && this.renderer && (this.screen === 'playing' || this.screen === 'city') && !document.hidden) {
       // pan
       const speed = 0.25 / g.zoom;
-      if (this.keys.has('w') || this.keys.has('arrowup')) g.cameraY -= speed;
-      if (this.keys.has('s') || this.keys.has('arrowdown')) g.cameraY += speed;
-      if (this.keys.has('a') || this.keys.has('arrowleft')) g.cameraX -= speed;
-      if (this.keys.has('d') || this.keys.has('arrowright')) g.cameraX += speed;
+      let panning = false;
+      if (this.keys.has('w') || this.keys.has('arrowup')) { g.cameraY -= speed; panning = true; }
+      if (this.keys.has('s') || this.keys.has('arrowdown')) { g.cameraY += speed; panning = true; }
+      if (this.keys.has('a') || this.keys.has('arrowleft')) { g.cameraX -= speed; panning = true; }
+      if (this.keys.has('d') || this.keys.has('arrowright')) { g.cameraX += speed; panning = true; }
       g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
       g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
 
-      this.renderer.render(g);
-      const mini = this.root.querySelector('#minimap') as HTMLCanvasElement | null;
-      if (mini) this.renderer.renderMinimap(g, mini);
+      const sel = g.selectedUnit();
+      const sig = `${g.cameraX.toFixed(3)},${g.cameraY.toFixed(3)},${g.zoom},${g.selectedUnitId},${g.selectedCityId},${g.turn},${g.units.length},${g.cities.length},${sel ? `${sel.x},${sel.y},${sel.movesLeft}` : ''}`;
+      if (sig !== this.renderSig) {
+        this.renderSig = sig;
+        this.renderDirty = true;
+      }
+      const now = performance.now();
+      const since = now - this.lastRenderAt;
+      const pulse = !!sel && sel.civId === g.config.playerCivId && since > 80;
+      if (this.renderDirty || panning || pulse || since > 500) {
+        this.renderDirty = false;
+        this.lastRenderAt = now;
+        this.renderer.render(g);
+        this.miniDirty = true;
+      }
+      // Minimap is a full-map redraw: throttle to 5fps and skip while hidden.
+      if (this.miniDirty && now - this.lastMiniAt > 200) {
+        const mini = this.root.querySelector('#minimap') as HTMLCanvasElement | null;
+        if (mini && mini.offsetParent !== null) {
+          this.miniDirty = false;
+          this.lastMiniAt = now;
+          this.renderer.renderMinimap(g, mini);
+        }
+      }
     }
     this.raf = requestAnimationFrame(this.loop);
   };
+
+  /** Shared End Turn / Next Unit press (header, phone bar, idle toast). */
+  onEndTurnPressed(ev: Event, source: 'header' | 'bar' | 'toast'): void {
+    unlockAudio();
+    const btn = ev.currentTarget as HTMLElement | null;
+    if (this.syncEndGameUi()) {
+      btn?.blur();
+      return;
+    }
+    // One primary End Turn: header/bar cycle units while any still need orders.
+    if (source !== 'toast' && this.playerMovableUnits().length > 0) {
+      this.clearGotoPreview();
+      this.selectNextMovableUnit();
+      this.updateHUD();
+      this.afterOrdersUi(ev);
+      return;
+    }
+    if (this.maybeShowSciencePicker()) {
+      btn?.blur();
+      return;
+    }
+    if (this.maybeShowProductionPicker()) {
+      btn?.blur();
+      return;
+    }
+    this.doEndTurn();
+    btn?.blur();
+    this.focusPlayShell();
+  }
+
+  /** End the turn and surface a compact report of what happened. */
+  doEndTurn(): void {
+    const g = this.game;
+    if (!g) return;
+    const logs = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+    const lastBefore = logs.length ? logs[logs.length - 1] : undefined;
+    const turnBefore = g.turn;
+    this.clearGotoPreview();
+    this.gotoMode = false;
+    this.hideTileInfo();
+    g.endTurn();
+    const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+    let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
+    if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
+    const fresh = after.slice(idx + 1);
+    this.afterTurn();
+    if (!g.victory) this.showTurnReport(fresh, turnBefore);
+  }
+
+  /** Pick report-worthy lines from this turn's log and show a tappable summary. */
+  showTurnReport(entries: GameLogEntry[], turn: number): void {
+    const g = this.game;
+    const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
+    if (!g || !el) return;
+    const pid = g.config.playerCivId;
+    const myCities = g.cities.filter((c) => c.civId === pid);
+    const allCities = g.cities;
+    const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found/i;
+    const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
+    const seen = new Set<string>();
+    for (const e of entries) {
+      const text = String(e.text ?? '').trim();
+      if (!text || seen.has(text)) continue;
+      const mentionsMine = myCities.find((c) => text.includes(c.name));
+      const keep =
+        e.kind === 'tech' ||
+        e.kind === 'diplomacy' ||
+        e.kind === 'victory' ||
+        e.kind === 'combat' ||
+        (e.kind === 'city' && (!!mentionsMine || important.test(text))) ||
+        ((e.kind === 'info' || e.kind === 'pollution' || e.kind === 'spy') && !!mentionsMine && important.test(text));
+      if (!keep) continue;
+      // AI-vs-AI combat far away is noise; keep combat only if it names us or our cities.
+      if (e.kind === 'combat') {
+        const me = CIVS[pid];
+        const aboutUs =
+          !!mentionsMine ||
+          (me && (text.includes(me.name) || text.includes(me.adjective))) ||
+          /\byour\b|\byou\b/i.test(text);
+        if (!aboutUs) continue;
+      }
+      seen.add(text);
+      const city = mentionsMine ?? allCities.find((c) => text.includes(c.name));
+      picks.push({ text, kind: e.kind, x: city?.x, y: city?.y, cityId: city?.id });
+    }
+    for (const alert of Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []) {
+      if (alert && !seen.has(alert)) {
+        seen.add(alert);
+        picks.push({ text: alert, kind: 'combat' });
+      }
+    }
+    if (!picks.length) {
+      el.classList.add('hidden');
+      return;
+    }
+    const shown = picks.slice(0, 6);
+    const more = picks.length - shown.length;
+    const year = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
+    el.innerHTML = `
+      <div class="turn-report-head">
+        <span class="turn-report-title">${glyph('report')} Turn ${turn} report</span>
+        <span class="turn-report-year muted">${year}</span>
+        <button type="button" class="turn-report-x" data-testid="btn-turn-report-close" aria-label="Dismiss report">${glyph('close')}</button>
+      </div>
+      <ul class="turn-report-list">
+        ${shown
+          .map(
+            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}" data-report-idx="${i}" ${p.x === undefined ? 'data-no-jump' : ''}>
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+            </button></li>`
+          )
+          .join('')}
+      </ul>
+      ${more > 0 ? `<div class="turn-report-more muted">+${more} more in the Advisors log</div>` : ''}`;
+    this.turnReportItems = shown;
+    el.classList.remove('hidden');
+    if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
+    // Auto-fade after a while so it never parks over the map forever.
+    this.turnReportTimer = window.setTimeout(() => this.hideTurnReport(), 14000);
+  }
+
+  turnReportItems: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
+
+  hideTurnReport(): void {
+    this.root.querySelector('[data-testid="turn-report"]')?.classList.add('hidden');
+    if (this.turnReportTimer !== null) {
+      window.clearTimeout(this.turnReportTimer);
+      this.turnReportTimer = null;
+    }
+  }
+
+  onTurnReportClick(ev: Event): void {
+    const t = ev.target as HTMLElement;
+    if (t.closest('[data-testid="btn-turn-report-close"]')) {
+      this.hideTurnReport();
+      this.focusPlayShell();
+      return;
+    }
+    const item = t.closest('[data-report-idx]') as HTMLElement | null;
+    if (!item) return;
+    const p = this.turnReportItems[Number(item.dataset.reportIdx)];
+    const g = this.game;
+    if (!p || !g || p.x === undefined || p.y === undefined) return;
+    const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
+    if (overlayOpen) return;
+    g.cameraX = p.x;
+    g.cameraY = p.y;
+    this.requestRender();
+    const city = p.cityId !== undefined ? g.cities.find((c) => c.id === p.cityId) : undefined;
+    if (city && city.civId === g.config.playerCivId) {
+      this.hideTurnReport();
+      this.openCityById(city.id);
+      return;
+    }
+    this.hideTurnReport();
+    this.focusPlayShell();
+  }
+
+  /**
+   * Single entry point for unit orders — keyboard, sidebar panel and phone action bar.
+   * `btn` is the pressed control (for two-tap confirmations).
+   */
+  runUnitAction(action: string, ev?: Event, btn?: HTMLElement): void {
+    const g = this.game;
+    if (!g || this.screen !== 'playing') return;
+    const u = g.selectedUnit();
+    const mine = !!u && u.civId === g.config.playerCivId;
+    const done = () => {
+      this.updateHUD();
+      if (ev) this.afterOrdersUi(ev);
+      else if (this.screen === 'playing') this.focusPlayShell();
+    };
+    if (action !== 'goto' && action !== 'improve-toggle' && action !== 'spy-menu') {
+      this.gotoMode = false;
+      this.clearGotoPreview();
+    }
+    switch (action) {
+      case 'next':
+        this.selectNextMovableUnit();
+        done();
+        return;
+      case 'view-city': {
+        const c = (u && g.cityAt(u.x, u.y)) || g.selectedCity();
+        if (c && c.civId === g.config.playerCivId) this.openCityById(c.id);
+        return;
+      }
+      case 'improve-toggle':
+        this.improveMenuOpen = !this.improveMenuOpen;
+        this.updateHUD();
+        return;
+      case 'spy-menu':
+        this.spyMenuOpen = !this.spyMenuOpen;
+        this.updateHUD();
+        return;
+    }
+    if (!u || !mine) return;
+    const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
+    switch (action) {
+      case 'found': {
+        if (!ut?.settler) return;
+        const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
+          (c) => c.civId === g.config.playerCivId
+        ).length;
+        const ok = g.foundCity(u);
+        if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
+        if (ok) sfxUiConfirm();
+        // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
+        // cannot linger as a ghost selection under the city / science modals.
+        this.updateHUD();
+        if (g.screen === 'city') this.showCity();
+        else if (ok) {
+          this.afterFoundCityUi();
+          if (this.screen === 'playing') this.focusPlayShell();
+        }
+        if (ev?.currentTarget instanceof HTMLElement) ev.currentTarget.blur();
+        return;
+      }
+      case 'fortify':
+        g.fortifyUnit(u);
+        break;
+      case 'wake':
+        g.wakeUnit(u);
+        break;
+      case 'sentry':
+        g.clearGoto(u);
+        u.fortified = false;
+        u.orders = 'sentry';
+        g.log(`${ut?.name ?? 'Unit'} on sentry duty.`, 'info');
+        this.selectNextMovableUnit();
+        break;
+      case 'skip':
+        g.skipUnit(u);
+        this.selectNextMovableUnit();
+        break;
+      case 'goto':
+        if (this.gotoMode) {
+          this.gotoMode = false;
+          this.clearGotoPreview();
+          this.renderActionBar();
+        } else {
+          this.beginGotoMode();
+        }
+        if (ev) this.afterOrdersUi(ev);
+        return;
+      case 'disband': {
+        if (this.disbandArmedId !== u.id) {
+          // Two-tap confirm (no native dialogs on touch)
+          this.disbandArmedId = u.id;
+          if (this.disbandArmTimer !== null) window.clearTimeout(this.disbandArmTimer);
+          this.disbandArmTimer = window.setTimeout(() => {
+            this.disbandArmedId = null;
+            this.renderActionBar();
+          }, 3500);
+          this.renderActionBar();
+          this.showToast(`Tap Disband again to dismiss ${ut?.name ?? 'the unit'}.`);
+          return;
+        }
+        this.disbandArmedId = null;
+        const name = ut?.name ?? 'Unit';
+        g.removeUnit(u);
+        g.selectedUnitId = null;
+        g.log(`${name} disbanded.`, 'info');
+        g.statusMessage = `${name} disbanded.`;
+        this.selectNextMovableUnit();
+        break;
+      }
+      case 'irrigate':
+        g.improveTile(u, 'irrigation');
+        break;
+      case 'mine':
+        g.improveTile(u, 'mine');
+        break;
+      case 'road':
+        g.improveTile(u, 'road');
+        break;
+      case 'rail':
+        g.improveTile(u, 'rail');
+        break;
+      case 'fortress':
+        g.improveTile(u, 'fortress');
+        break;
+      case 'farmland':
+        g.improveTile(u, 'farmland');
+        break;
+      case 'clean':
+        g.improveTile(u, 'clean');
+        break;
+      case 'trade':
+        g.beginTradeRoute(u);
+        break;
+      case 'unload':
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]] as const) {
+          if (g.disembark(u, u.x + dx, u.y + dy)) break;
+        }
+        break;
+      default:
+        return;
+    }
+    void btn;
+    done();
+  }
+
+  runSpyAction(action: SpyActionId, btn: HTMLElement, ev: Event): void {
+    const g = this.game;
+    const u = g?.selectedUnit();
+    if (!g || !u) return;
+    if (['steal_tech', 'sabotage', 'incite'].includes(action) && btn.dataset.armed !== '1') {
+      // Hostile ops: second tap confirms (touch-friendly replacement for confirm()).
+      btn.dataset.armed = '1';
+      btn.classList.add('armed');
+      const label = btn.querySelector('.act-label');
+      if (label) label.textContent = 'Confirm?';
+      window.setTimeout(() => {
+        if (!btn.isConnected) return;
+        btn.dataset.armed = '';
+        btn.classList.remove('armed');
+        this.renderActionBar();
+      }, 3500);
+      return;
+    }
+    this.afterOrdersUi(ev);
+    sfxUiConfirm();
+    g.doSpy(u, action);
+    this.spyMenuOpen = false;
+    this.updateHUD();
+    this.focusPlayShell();
+  }
+
+  /** Build the context action bar (sidebar panel on desktop, bottom bar on phones). */
+  renderActionBar(): void {
+    const g = this.game;
+    const wrap = this.root.querySelector('[data-testid="action-buttons"]') as HTMLElement | null;
+    const summary = this.root.querySelector('[data-testid="action-summary"]') as HTMLElement | null;
+    if (!g || !wrap) return;
+    const civ = g.playerCiv;
+    const pid = g.config.playerCivId;
+    const u = g.selectedUnit();
+    const btn = (
+      action: string,
+      label: string,
+      icon: string,
+      opts: { key?: string; testid?: string; title?: string; disabled?: boolean; cls?: string; style?: string } = {}
+    ) => {
+      const tid = opts.testid ?? `btn-${action}`;
+      const title = escAttr(opts.title ?? label);
+      const key = opts.key ? `<kbd class="act-key">${opts.key}</kbd>` : '';
+      return `<button type="button" class="act-btn${opts.cls ? ` ${opts.cls}` : ''}" data-action="${action}" data-testid="${tid}" title="${title}"${opts.key ? ` aria-keyshortcuts="${opts.key === 'Space' ? 'Space' : opts.key}"` : ''} ${opts.disabled ? 'disabled' : ''}>
+        <span class="act-ico"${opts.style ? ` style="${opts.style}"` : ''}>${icon}</span><span class="act-label">${label}</span>${key}</button>`;
+    };
+    // improvements.png is 448×32 (seven 64×32 iso tiles) — scale a tile to a 40×20 icon
+    const impStyle = (x: number) =>
+      `background-image:url(./assets/improvements.png);background-position:${-x * 0.625}px 0;background-size:280px 20px;`;
+    let html = '';
+    let summaryHtml = '';
+    if (u && u.civId === pid) {
+      const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
+      if (!ut.settler) this.improveMenuOpen = false;
+      if (!ut.spy) this.spyMenuOpen = false;
+      const cityHere = g.cityAt(u.x, u.y);
+      const idle = u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry';
+      const status = u.fortified
+        ? 'Fortified'
+        : u.orders === 'sentry'
+          ? 'Sentry'
+          : u.orders === 'sleep'
+            ? 'Skipped'
+            : g.hasActiveGoto(u)
+              ? `Goto · ${u.gotoPath!.length} steps`
+              : u.movesLeft > 0
+                ? 'Awaiting orders'
+                : 'No moves left';
+      summaryHtml = `<span class="act-sum-unit" style="${this.unitSpriteStyle(u.typeId, 36)}" aria-hidden="true"></span>
+        <span class="act-sum-main"><strong data-testid="action-unit-name">${ut.name}</strong>
+        <span class="act-sum-stats">${ut.attack}/${ut.defense}/${ut.moves} · MV ${u.movesLeft.toFixed(u.movesLeft % 1 ? 1 : 0)} · HP ${u.hp}/${u.maxHp}</span></span>
+        ${status === 'Awaiting orders' ? '' : `<span class="act-sum-status">${status}</span>`}`;
+
+      if (ut.settler) {
+        const canFound = g.canFoundCity(u);
+        const tooClose = !cityHere && g.tooCloseToCity(u.x, u.y);
+        const foundLabel = canFound ? 'Found City' : tooClose ? 'Too Close' : cityHere ? 'Tile Occupied' : 'Cannot Found';
+        const foundTitle = canFound
+          ? 'Found a city here'
+          : cityHere
+            ? 'Tile already has a city'
+            : tooClose
+              ? 'Too close to another city (including diagonals)'
+              : 'Cannot found city on this tile';
+        html += btn('found', foundLabel, glyph('found'), {
+          key: 'B',
+          title: foundTitle,
+          disabled: !canFound,
+          cls: `act-primary-soft${canFound ? '' : ' btn-found-blocked'}`,
+        });
+      }
+      if (cityHere && cityHere.civId === pid) {
+        html += btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
+      }
+      if (idle) {
+        const cancelGoto = g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' && u.orders !== 'sentry';
+        html += btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
+      } else {
+        html += btn('fortify', 'Fortify', glyph('fortify'), { key: 'F', disabled: ut.domain === 'air' });
+        html += btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
+        html += btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch until woken' });
+      }
+      html += btn('goto', this.gotoMode ? 'Cancel' : 'Goto', glyph('goto'), {
+        key: 'G',
+        cls: this.gotoMode ? 'active' : '',
+        title: 'Goto — pick a destination on the map',
+      });
+      if (ut.settler) {
+        const techs = coerceArrayProp<string>(civ, 'techs');
+        const tile = g.map.tiles[u.y]?.[u.x];
+        const canRail = techs.includes('railroad');
+        const canFarm = techs.includes('refrigeration');
+        const canIrrig = techs.includes('pottery');
+        const canMine = techs.includes('bronze_working');
+        const canFort = techs.includes('construction') || techs.includes('masonry');
+        html += btn('improve-toggle', this.improveMenuOpen ? 'Build ▴' : 'Build ▾', glyph('build'), {
+          testid: 'btn-improve-toggle',
+          cls: 'act-improve-toggle',
+          title: 'Terrain improvements',
+        });
+        html += `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">
+          ${btn('irrigate', 'Irrigate', '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig, title: canIrrig ? 'Irrigate' : 'Irrigate — needs Pottery' })}
+          ${btn('mine', 'Mine', '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine, title: canMine ? 'Mine' : 'Mine — needs Bronze Working' })}
+          ${btn('road', 'Road', '', { key: 'R', cls: 'imp-icon-btn', style: impStyle(192) })}
+          ${btn('rail', 'Rail', '', { key: 'L', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? 'Railroad' : 'Needs Railroad tech' })}
+          ${btn('fortress', 'Fort', '', { key: 'O', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? 'Fortress' : 'Fortress — needs Masonry/Construction' })}
+          ${btn('farmland', 'Farm', '', { cls: 'imp-icon-btn', style: impStyle(320), disabled: !canFarm, title: canFarm ? 'Farmland' : 'Needs Refrigeration' })}
+          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? 'Clean pollution' : 'No pollution here' })}
+        </div>`;
+      }
+      if (ut.spy) {
+        html += btn('spy-menu', this.spyMenuOpen ? 'Espionage ▴' : 'Espionage…', glyph('spy'), {
+          title: 'Open espionage operations',
+        });
+        if (this.spyMenuOpen) {
+          const spy = (a: SpyActionId, label: string) =>
+            `<button type="button" class="act-btn spy-act" data-spy-action="${a}"><span class="act-label">${label}</span></button>`;
+          html += `<div class="spy-menu" data-testid="spy-menu">
+            ${spy('investigate', 'Investigate City')}
+            ${spy('steal_tech', 'Steal Tech')}
+            ${spy('sabotage', 'Sabotage')}
+            ${spy('incite', 'Incite Revolt')}
+            ${spy('embassy', 'Establish Embassy')}
+          </div>`;
+        }
+      }
+      if (ut.caravan) html += btn('trade', 'Trade Route', glyph('trade'), { title: 'Establish a trade route' });
+      if (ut.transport && (Array.isArray(u.cargo) ? u.cargo : []).length) {
+        html += btn('unload', 'Unload', glyph('unload'), { testid: 'btn-disembark', title: 'Unload cargo onto adjacent land' });
+      }
+      html += btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
+        cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
+        title: 'Disband this unit',
+      });
+    } else {
+      const selCity = g.selectedCity();
+      if (selCity && selCity.civId === pid) {
+        summaryHtml = `<span class="act-sum-main"><strong>${selCity.name}</strong><span class="act-sum-stats">Size ${selCity.size} · ${
+          selCity.production
+            ? UNIT_TYPES.find((t) => t.id === selCity.production)?.name ??
+              BUILDINGS.find((b) => b.id === selCity.production)?.name ??
+              selCity.production
+            : 'Idle'
+        }</span></span>`;
+        html += btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
+      } else {
+        const n = this.playerMovableUnits().length;
+        summaryHtml = `<span class="act-sum-main"><strong>${n ? `${n} unit${n === 1 ? '' : 's'} need orders` : 'All units have orders'}</strong><span class="act-sum-stats">${
+          n ? 'Tap Next to select one' : 'End the turn when ready'
+        }</span></span>`;
+      }
+      html += btn('next', 'Next Unit', glyph('next'), { key: 'Tab', disabled: !this.playerMovableUnits().length });
+    }
+    wrap.innerHTML = html;
+    if (summary) summary.innerHTML = summaryHtml;
+    this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
+  }
+
+  /** CSS background for a unit sprite scaled to `size` px. */
+  unitSpriteStyle(typeId: string, size = 32): string {
+    const m = this.assets.unitMeta;
+    const idx = unitFrameIndex(typeId, m);
+    const col = idx % m.cols;
+    const row = Math.floor(idx / m.cols);
+    const k = size / m.frameW;
+    const rows = Math.max(1, Math.ceil(m.types.length / m.cols));
+    return `width:${size}px;height:${Math.round(m.frameH * k)}px;background-image:url(./assets/units.png);background-position:-${col * m.frameW * k}px -${row * m.frameH * k}px;background-size:${m.cols * m.frameW * k}px ${rows * m.frameH * k}px;image-rendering:pixelated`;
+  }
+
+  /** In-game options sheet (sound, music, hints, quit). */
+  showGameOptions(): void {
+    const g = this.game;
+    if (!g) return;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    const musicMuted = isMusicMuted();
+    const sfxMuted = isSfxMuted();
+    overlay.classList.remove('hidden');
+    overlay.innerHTML = `
+      <div class="modal options-modal" data-testid="game-options-modal" role="dialog" aria-modal="true">
+        ${this.modalTitlebar('Options')}
+        <div class="modal-body">
+          <div class="options-grid">
+            <div class="options-row"><span>Music</span>
+              <button type="button" data-testid="opt-mute-music" aria-pressed="${musicMuted}">${musicMuted ? 'Muted' : 'On'}</button></div>
+            <label class="options-row"><span>Music volume</span>
+              <input data-testid="opt-music-vol" type="range" min="0" max="100" value="${Math.round(getMusicVolume() * 100)}" /></label>
+            <div class="options-row"><span>Sound effects</span>
+              <button type="button" data-testid="opt-mute-sfx" aria-pressed="${sfxMuted}">${sfxMuted ? 'Muted' : 'On'}</button></div>
+            <label class="options-row"><span>SFX volume</span>
+              <input data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${Math.round(getSfxVolume() * 100)}" /></label>
+            <div class="options-row"><span>Controls tips</span>
+              <button type="button" data-testid="opt-show-coach">Show again</button></div>
+          </div>
+          <div class="btn-row">
+            <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
+            <button type="button" data-testid="opt-done" class="primary">Done</button>
+          </div>
+        </div>
+      </div>`;
+    this.screen = 'playing';
+    const close = () => {
+      this.persistAudioPrefs();
+      this.refreshAudioButtons();
+      this.hideOverlay();
+      this.screen = 'playing';
+      this.updateHUD();
+    };
+    this.bindModalClose(overlay, close);
+    overlay.querySelector('[data-testid="opt-done"]')!.addEventListener('click', () => {
+      sfxUiConfirm();
+      close();
+    });
+    const musBtn = overlay.querySelector('[data-testid="opt-mute-music"]') as HTMLButtonElement;
+    const sfxBtn = overlay.querySelector('[data-testid="opt-mute-sfx"]') as HTMLButtonElement;
+    musBtn.addEventListener('click', () => {
+      unlockAudio();
+      setMusicMuted(!isMusicMuted());
+      const m = isMusicMuted();
+      musBtn.textContent = m ? 'Muted' : 'On';
+      musBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+      this.persistAudioPrefs();
+      this.refreshAudioButtons();
+    });
+    sfxBtn.addEventListener('click', () => {
+      unlockAudio();
+      setSfxMuted(!isSfxMuted());
+      const m = isSfxMuted();
+      sfxBtn.textContent = m ? 'Muted' : 'On';
+      sfxBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+      this.persistAudioPrefs();
+      this.refreshAudioButtons();
+      sfxUiClick();
+    });
+    (overlay.querySelector('[data-testid="opt-music-vol"]') as HTMLInputElement).addEventListener('input', (ev) => {
+      setMusicVolume(Number((ev.target as HTMLInputElement).value) / 100);
+      this.persistAudioPrefs();
+    });
+    (overlay.querySelector('[data-testid="opt-sfx-vol"]') as HTMLInputElement).addEventListener('input', (ev) => {
+      setSfxVolume(Number((ev.target as HTMLInputElement).value) / 100);
+      this.persistAudioPrefs();
+    });
+    overlay.querySelector('[data-testid="opt-show-coach"]')!.addEventListener('click', () => {
+      this.coachDismissed = false;
+      try {
+        localStorage.removeItem('epoch-ii-coach-dismissed');
+      } catch {
+        /* ignore */
+      }
+      this.root.querySelector('[data-testid="coach-strip"]')?.removeAttribute('hidden');
+      close();
+    });
+    const quit = overlay.querySelector('[data-testid="opt-quit"]') as HTMLButtonElement;
+    quit.addEventListener('click', () => {
+      if (quit.dataset.armed !== '1') {
+        quit.dataset.armed = '1';
+        quit.textContent = 'Tap again to quit (unsaved progress lost)';
+        return;
+      }
+      cancelAnimationFrame(this.raf);
+      this.hideOverlay();
+      this.game = null;
+      this.showTitle();
+    });
+  }
 
   playerMovableUnits() {
     const g = this.game;
@@ -1405,6 +2531,7 @@ export class App {
     const g = this.game;
     const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
     const headerBtn = this.root.querySelector('[data-testid="btn-endturn"]');
+    const barBtn = this.root.querySelector('[data-testid="btn-endturn-bar"]') as HTMLButtonElement | null;
     const endgame =
       !!g?.victory ||
       g?.screen === 'victory' ||
@@ -1414,6 +2541,7 @@ export class App {
     if (!toast || !g || this.screen !== 'playing' || endgame) {
       toast?.classList.add('hidden');
       headerBtn?.classList.remove('end-turn-secondary', 'end-turn-needs-orders');
+      barBtn?.classList.remove('end-turn-ready', 'end-turn-needs-orders');
       return;
     }
     const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
@@ -1421,6 +2549,7 @@ export class App {
     const needsOrders = movable.length > 0;
     const show = !needsOrders && !overlayOpen && !g.victory;
     toast.classList.toggle('hidden', !show);
+    this.root.querySelector('#game')?.classList.toggle('turn-idle', !needsOrders);
     // One primary CTA: toast when idle; header is Unit Needs Orders (cycle) or compact secondary End
     headerBtn?.classList.toggle('end-turn-secondary', show);
     headerBtn?.classList.toggle('end-turn-needs-orders', needsOrders);
@@ -1436,6 +2565,18 @@ export class App {
         headerBtn.innerHTML = `${this.sheetIcon('endturn', 'End Turn')} End Turn`;
         (headerBtn as HTMLButtonElement).title = 'End Turn (Enter)';
       }
+    }
+    if (barBtn) {
+      // Phone primary: cycles units while any need orders, then pulses as End Turn.
+      barBtn.classList.toggle('end-turn-needs-orders', needsOrders);
+      barBtn.classList.toggle('end-turn-ready', !needsOrders);
+      barBtn.innerHTML = needsOrders
+        ? `${glyph('next')}<span class="action-primary-label">Next Unit</span><span class="action-primary-count">${movable.length}</span>`
+        : `${glyph('endturn')}<span class="action-primary-label">End Turn</span>`;
+      barBtn.title = needsOrders
+        ? `${movable.length} unit${movable.length === 1 ? '' : 's'} need orders — select next`
+        : 'End Turn';
+      barBtn.setAttribute('aria-label', needsOrders ? `Next unit (${movable.length} need orders)` : 'End Turn');
     }
   }
 
@@ -1491,8 +2632,12 @@ export class App {
       if (yearEl) yearEl.textContent = y;
       const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
       const turnEl = this.root.querySelector('[data-testid="hud-turn"]');
-      if (turnEl) turnEl.textContent = `Turn ${g.turn} · Barbs: ${barbLabel}`;
+      if (turnEl) {
+        turnEl.innerHTML = `<span class="hud-turn-lbl">Turn </span><span class="hud-turn-num">${g.turn}</span><span class="hud-turn-barbs"> · Barbs: ${barbLabel}</span>`;
+        turnEl.setAttribute('title', `Turn ${g.turn} · Barbarians: ${barbLabel}`);
+      }
     }
+    this.requestRender();
     // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: always refresh the status ticker,
     // including when endgame UI takes over — otherwise city-lost / capture lines
     // written during the AI phase stay buried under a stale combat notice.
@@ -1507,6 +2652,9 @@ export class App {
     const civEl = this.root.querySelector('[data-testid="hud-civ"]');
     if (civEl) {
       civEl.innerHTML = `<span class="civ-swatch" style="background:${def.color}"></span> ${def.name} — ${def.leader}`;
+      civEl.setAttribute('title', `${def.name} — ${def.leader}`);
+      const dt = this.root.querySelector('.drawer-title');
+      if (dt) dt.innerHTML = `<span class="civ-swatch" style="background:${def.color}"></span> ${def.name} <span class="drawer-leader">— ${def.leader}</span>`;
     }
     const set = (sel: string, t: string) => {
       const el = this.root.querySelector(sel);
@@ -1515,7 +2663,8 @@ export class App {
     {
       const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
       if (goldEl) {
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> ${civ.gold} · ${governmentLabel(civ)}`;
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>`;
+        goldEl.setAttribute('title', `Treasury ${civ.gold} gold · ${governmentLabel(civ)}`);
       }
       const techFull = civ.researching
         ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
@@ -1539,209 +2688,33 @@ export class App {
           }
         }
         const fullLabel = `${techFull}${prog}`;
+        const etaShort = prog ? prog.replace(/[()\s~]|turns/g, '') + 't' : '';
         sciEl.setAttribute('title', fullLabel);
-        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta">${prog}</span></span>`;
+        const pct = (() => {
+          if (!civ.researching) return 0;
+          const techDef = TECHS.find((t) => t.id === civ.researching);
+          const cost = techDef ? techDef.cost : 0;
+          return cost > 0 ? Math.max(0, Math.min(100, Math.round(((civ.researchProgress ?? 0) / cost) * 100))) : 0;
+        })();
+        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta">${prog}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
       }
     }
     this.syncStatusTicker(g);
 
-    // Unit / selection panel (docked side — never mid-map)
+    // Unit / selection panel (docked side — never mid-map). Orders live in the action bar.
     const up = this.root.querySelector('[data-testid="unit-panel"]');
     if (up) {
       const u = g.selectedUnit();
       if (u && u.civId === g.config.playerCivId) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-        if (!ut.settler) this.improveMenuOpen = false;
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
-        const cityHere = g.cityAt(u.x, u.y);
-        const canFound = ut.settler ? g.canFoundCity(u) : false;
-        const tooClose = !!(ut.settler && !cityHere && g.tooCloseToCity(u.x, u.y));
-        const foundLabel = canFound
-          ? 'Found City (B)'
-          : tooClose
-            ? 'Too Close'
-            : cityHere
-              ? 'Tile Occupied'
-              : 'Cannot Found';
-        const foundTitle = canFound
-          ? 'Found a city here'
-          : cityHere
-            ? 'Tile already has a city'
-            : tooClose
-              ? 'Too close to another city (including diagonals)'
-              : 'Cannot found city on this tile';
-        const viewCityBtn =
-          cityHere && cityHere.civId === g.config.playerCivId
-            ? `<button data-testid="btn-view-city" class="primary">Open City</button>`
-            : '';
-        // NEXTIDLE play44g: local techs copy — never assign then .includes on poison
-        const techs = coerceArrayProp<string>(civ, 'techs');
-        const canRail = techs.includes('railroad');
-        const canFarm = techs.includes('refrigeration');
-        const canIrrig = techs.includes('pottery');
-        const canMine = techs.includes('bronze_working');
-        const canFort = techs.includes('construction') || techs.includes('masonry');
-        const improveGrid = ut.settler
-          ? `<div class="improve-wrap">
-              <button type="button" data-testid="btn-improve-toggle">${this.improveMenuOpen ? 'Improve ▴' : 'Improve ▾'}</button>
-              <div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">
-                <button type="button" class="imp-icon-btn" data-testid="btn-irrigate" title="Irrigate (I)${canIrrig ? '' : ' — needs Pottery'}" ${canIrrig ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:0 0"><span class="imp-label">Irrigate</span></button>
-                <button type="button" class="imp-icon-btn" data-testid="btn-mine" title="Mine (M)${canMine ? '' : ' — needs Bronze Working'}" ${canMine ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-64px 0"><span class="imp-label">Mine</span></button>
-                <button type="button" class="imp-icon-btn" data-testid="btn-road" title="Road (R)" style="background-image:url(./assets/improvements.png);background-position:-192px 0"><span class="imp-label">Road</span></button>
-                <button type="button" class="imp-icon-btn" data-testid="btn-rail" title="${canRail ? 'Railroad (L)' : 'Needs Railroad tech'}" ${canRail ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-256px 0"><span class="imp-label">Rail</span></button>
-                <button type="button" class="imp-icon-btn" data-testid="btn-fortress" title="Fortress (O)${canFort ? '' : ' — needs Masonry/Construction'}" ${canFort ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-128px 0"><span class="imp-label">Fort</span></button>
-                <button type="button" class="imp-icon-btn" data-testid="btn-farmland" title="${canFarm ? 'Farmland' : 'Needs Refrigeration'}" ${canFarm ? '' : 'disabled'} style="background-image:url(./assets/improvements.png);background-position:-320px 0"><span class="imp-label">Farm</span></button>
-                <button type="button" class="imp-icon-btn" data-testid="btn-clean" title="Clean pollution" style="background-image:url(./assets/improvements.png);background-position:-384px 0"><span class="imp-label">Clean</span></button>
-              </div>
-            </div>`
-          : '';
         up.innerHTML = `
           <h3 data-testid="unit-name">${ut.name}</h3>
           <p>ATK ${ut.attack} DEF ${ut.defense} MOV ${u.movesLeft.toFixed(1)}/${ut.moves}</p>
-          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${u.orders === 'sleep' ? ' · Skipped' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
+          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${u.orders === 'sleep' ? ' · Skipped' : ''}${u.orders === 'sentry' ? ' · Sentry' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${(Array.isArray(u.cargo) ? u.cargo : (u.cargo = [])).length}/${ut.transport}</p>` : ''}
-          <div class="btn-row">
-            ${ut.settler ? `<button data-testid="btn-found" class="${canFound ? '' : 'btn-found-blocked'}" ${canFound ? '' : 'disabled'} title="${foundTitle}">${foundLabel}</button>` : ''}
-            ${u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep'
-              ? `<button data-testid="btn-wake">${g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' ? 'Cancel Goto (U)' : 'Wake (U)'}</button>`
-              : `<button data-testid="btn-fortify">Fortify (F)</button><button data-testid="btn-skip" title="Skip remaining moves this turn">Skip (Space)</button>`}
-            ${ut.spy ? `<button data-testid="btn-spy-menu" title="Open espionage operations">Espionage…</button>` : ''}
-            ${ut.caravan ? `<button data-testid="btn-trade">Establish Route</button>` : ''}
-            ${ut.transport && (Array.isArray(u.cargo) ? u.cargo : []).length ? `<button data-testid="btn-disembark">Disembark</button>` : ''}
-            ${viewCityBtn}
-          </div>
-          ${ut.spy && this.spyMenuOpen ? `<div class="spy-menu" data-testid="spy-menu">
-            <strong>Espionage</strong>
-            <button data-spy-action="investigate">Investigate City</button>
-            <button data-spy-action="steal_tech">Steal Tech</button>
-            <button data-spy-action="sabotage">Sabotage</button>
-            <button data-spy-action="incite">Incite Revolt</button>
-            <button data-spy-action="embassy">Establish Embassy</button>
-          </div>` : ''}
-          ${improveGrid}
           <p class="muted" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
-        up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
-            (c) => c.civId === g.config.playerCivId
-          ).length;
-          const ok = g.foundCity(u);
-          if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
-          // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
-          // cannot linger as a ghost selection under the city / science modals.
-          this.updateHUD();
-          if (g.screen === 'city') this.showCity();
-          else if (ok) {
-            this.afterFoundCityUi();
-            this.focusPlayShell();
-          }
-        });
-        up.querySelector('[data-testid="btn-improve-toggle"]')?.addEventListener('click', () => {
-          this.improveMenuOpen = !this.improveMenuOpen;
-          this.updateHUD();
-        });
-        up.querySelector('[data-testid="btn-view-city"]')?.addEventListener('click', () => {
-          const cHere = g.cityAt(u.x, u.y);
-          if (!cHere || cHere.civId !== g.config.playerCivId) return;
-          g.selectedCityId = cHere.id;
-          g.selectedUnitId = null;
-          g.screen = 'city';
-          this.showCity();
-          this.updateHUD();
-        });
-        up.querySelector('[data-testid="btn-fortify"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.fortifyUnit(u);
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-skip"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.skipUnit(u);
-          this.selectNextMovableUnit();
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-wake"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.wakeUnit(u);
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-irrigate"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.improveTile(u, 'irrigation');
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-road"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.improveTile(u, 'road');
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-mine"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.improveTile(u, 'mine');
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-rail"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.improveTile(u, 'rail');
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-fortress"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.improveTile(u, 'fortress');
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-farmland"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.improveTile(u, 'farmland');
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-clean"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.improveTile(u, 'clean');
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-spy-menu"]')?.addEventListener('click', () => {
-          this.spyMenuOpen = !this.spyMenuOpen;
-          this.updateHUD();
-        });
-        up.querySelectorAll('[data-spy-action]').forEach((btn) => {
-          btn.addEventListener('click', (ev) => {
-            const action = (btn as HTMLElement).dataset.spyAction as 'investigate' | 'steal_tech' | 'sabotage' | 'incite' | 'embassy';
-            if (['steal_tech', 'sabotage', 'incite'].includes(action) &&
-                !confirm(`Proceed with hostile operation: ${(btn as HTMLElement).textContent?.trim()}?`)) return;
-            this.afterOrdersUi(ev);
-            sfxUiConfirm();
-            g.doSpy(u, action);
-            this.spyMenuOpen = false;
-            this.updateHUD();
-            this.focusPlayShell();
-          });
-        });
-        up.querySelector('[data-testid="btn-trade"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          g.beginTradeRoute(u);
-          this.updateHUD();
-          this.focusPlayShell();
-        });
-        up.querySelector('[data-testid="btn-disembark"]')?.addEventListener('click', (ev) => {
-          this.afterOrdersUi(ev);
-          for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-            if (g.disembark(u, u.x + dx, u.y + dy)) break;
-          }
-          this.updateHUD();
-          this.focusPlayShell();
-        });
       } else {
         const selCity = g.selectedCity();
         if (selCity && selCity.civId === g.config.playerCivId) {
@@ -1749,19 +2722,8 @@ export class App {
             <h3 data-testid="unit-name">${selCity.name}</h3>
             <p>Size ${selCity.size} · ${selCity.production ?? 'Idle'}</p>
             <p data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
-            <div class="btn-row">
-              <button data-testid="btn-view-city" class="primary">Open City</button>
-            </div>
-            <p class="muted">Double-click the city tile, or click Open City.</p>`;
-          up.querySelector('[data-testid="btn-view-city"]')?.addEventListener('click', () => {
-            g.selectedCityId = selCity.id;
-            g.selectedUnitId = null;
-            g.screen = 'city';
-            this.showCity();
-            this.updateHUD();
-          });
+            <p class="muted">Double-click the city tile, or use Open City below.</p>`;
         } else {
-          this.improveMenuOpen = false;
           const pid = g.config.playerCivId;
           const cities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
             (c) => c.civId === pid
@@ -1808,21 +2770,21 @@ export class App {
               <span>Tax <strong>${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
             </button>
             <div class="empire-row">${this.sheetIcon('move', 'Next unit')} Next: <strong>${nextName}</strong></div>
-            <div class="cheat-sheet" data-testid="control-cheatsheet">
-              <div class="cheat-title">Controls</div>
-              <div class="cheat-grid">
-                <span>${this.sheetIcon('move')} Select / move</span>
-                <span>${this.sheetIcon('fortify')} F fortify</span>
-                <span>${this.sheetIcon('endturn')} Space skip · Tab cycle · Enter end</span>
-                <span>${this.sheetIcon('tech')} Tech</span>
-                <span>${this.sheetIcon('diplo')} Diplo</span>
-                <span>${this.sheetIcon('save')} Save</span>
-              </div>
-              <p class="muted cheat-hint">RMB Goto · B found · F fortify · Space skip · Tab next · Enter end · drag pan</p>
-            </div>`;
+            <details class="cheat-sheet" data-testid="control-cheatsheet">
+              <summary class="cheat-title">Keyboard shortcuts</summary>
+              <dl class="cheat-keys">
+                <dt><kbd>Click</kbd></dt><dd>Select / move</dd>
+                <dt><kbd>RMB</kbd> <kbd>G</kbd></dt><dd>Goto</dd>
+                <dt><kbd>Tab</kbd></dt><dd>Next unit</dd>
+                <dt><kbd>Space</kbd></dt><dd>Skip</dd>
+                <dt><kbd>Enter</kbd></dt><dd>End turn</dd>
+                <dt><kbd>WASD</kbd></dt><dd>Pan · wheel zoom</dd>
+              </dl>
+            </details>`;
         }
       }
     }
+    this.renderActionBar();
     this.root.querySelector('[data-testid="empire-rates"]')?.addEventListener('click', () => {
       sfxUiClick();
       if (this.maybeShowSciencePicker()) return;
