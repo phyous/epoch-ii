@@ -59,6 +59,15 @@ export interface HappinessContext {
   allContent?: boolean;
 }
 
+/** One row of the happiness breakdown (mood after the step). */
+export interface HappinessStep {
+  id: 'base' | 'empire' | 'war' | 'lux' | 'buildings' | 'wonders' | 'martial' | 'military' | 'creed';
+  label: string;
+  happy: number;
+  content: number;
+  unhappy: number;
+}
+
 /** Per-game rules hooks the pure yield/happiness helpers need (keyed by map object). */
 export interface CityRulesProvider {
   support(city: City): { shields: number; food: number };
@@ -936,7 +945,9 @@ export function updateHappiness(
   /** Polytheism temples −2; defaults to sun-temple / base. */
   templeReliefOverride?: number,
   techHappy = 0,
-  ctx?: HappinessContext
+  ctx?: HappinessContext,
+  /** Optional: receives a snapshot after each pipeline step that changed the mood (UI breakdown). */
+  trace?: HappinessStep[]
 ): void {
   ensureSpecialistsShape(city);
   const c = ctx ?? moodCache.get(city) ?? defaultHappinessContext(govId);
@@ -946,6 +957,27 @@ export function updateHappiness(
   let content = Math.min(workers, Math.max(0, c.contentBase - c.empirePenalty));
   let unhappy = workers - content;
   let happy = 0;
+  let last = '';
+  const step = (id: HappinessStep['id'], label: string, force = false) => {
+    if (!trace) return;
+    const sig = `${happy},${content},${unhappy}`;
+    if (!force && sig === last) return;
+    last = sig;
+    trace.push({ id, label, happy, content, unhappy });
+  };
+  if (trace) {
+    const specs = specialistCount(city);
+    const before = Math.min(workers, Math.max(0, c.contentBase));
+    trace.push({
+      id: 'base',
+      label: `Base: ${before} of ${workers} working citizens content${specs ? ` (+${specs} specialist${specs > 1 ? 's' : ''})` : ''}`,
+      happy: 0,
+      content: before,
+      unhappy: workers - before,
+    });
+    last = `0,${before},${workers - before}`;
+    step('empire', `Empire size: −${c.empirePenalty} content`);
+  }
 
   const makeUnhappy = (n: number) => {
     for (let i = 0; i < n; i++) {
@@ -977,28 +1009,37 @@ export function updateHappiness(
 
   // 1. War weariness
   makeUnhappy(Math.max(0, extraUnhappy));
+  step('war', `War weariness: ${extraUnhappy} content → unhappy`);
   // 2. Luxuries
   cheer(Math.floor(Math.max(0, luxuries) / 2));
+  step('lux', `Luxuries: ${Math.max(0, luxuries)} lux (2 per step up)`);
   // 3. Buildings
   const templeRelief =
     templeReliefOverride !== undefined ? templeReliefOverride : hasSunTemple ? 2 : 1;
   const b = city.buildings;
-  if (b.includes('temple')) calm(templeRelief);
-  if (b.includes('colosseum')) calm(2);
-  if (b.includes('cathedral') || c.virtualCathedral) calm(3);
-  if (b.includes('clinic')) calm(1);
-  if ((b.includes('police') || c.virtualPolice) && govId === 'collective') calm(2);
+  const bNames: string[] = [];
+  if (b.includes('temple')) { calm(templeRelief); bNames.push(`Temple −${templeRelief}`); }
+  if (b.includes('colosseum')) { calm(2); bNames.push('Colosseum −2'); }
+  if (b.includes('cathedral') || c.virtualCathedral) { calm(3); bNames.push(`${b.includes('cathedral') ? 'Cathedral' : 'Choir of Vaults'} −3`); }
+  if (b.includes('clinic')) { calm(1); bNames.push('Gene Clinic −1'); }
+  if ((b.includes('police') || c.virtualPolice) && govId === 'collective') { calm(2); bNames.push('Police −2'); }
+  step('buildings', `Buildings: ${bNames.join(', ') || '—'}`);
   calm(c.wonderCalm ?? 0);
+  step('wonders', 'Sky Gardens: +1 content');
   // 4. Units
   calm(c.martialLaw);
+  step('martial', `Martial law: −${c.martialLaw} unhappy`);
   makeUnhappy(c.militaryUnhappy);
+  step('military', `Units abroad: ${c.militaryUnhappy} content → unhappy`);
   // 5. Wonders / techs
   let bonus = (hasOracle ? 2 : 0) + Math.max(0, govHappy) + Math.max(0, techHappy);
   if (b.includes('hanging_gardens')) bonus += 1;
   bonus += Math.max(0, c.wonderCheer ?? 0);
   cheer(bonus);
+  step('wonders', `Wonders & advances: +${bonus} happy`);
   // 6. Creed / Grand Playhouse
   if (c.noUnhappy || c.allContent) calm(unhappy);
+  step('creed', c.noUnhappy ? 'Creed: no unhappy citizens' : 'Grand Playhouse: no unhappy citizens');
 
   city.happy = happy;
   city.content = content;

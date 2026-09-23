@@ -373,3 +373,56 @@ export function canProduce(civ: CivState, prodId: string): boolean {
 
 export const TECH_NODE_W = NODE_W;
 export const TECH_NODE_H = NODE_H;
+
+/**
+ * Unknown advances needed to reach `goalId` (prerequisites first, goal last).
+ * Empty when the goal is already known or unknown id.
+ */
+export function techPathTo(civ: CivState, goalId: string): string[] {
+  const known = new Set(civTechs(civ));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    if (known.has(id) || seen.has(id)) return;
+    seen.add(id);
+    const t = getTech(id);
+    if (!t) return;
+    // Cheaper prerequisites first so the path reads naturally.
+    const reqs = [...t.requires].sort((a, b) => (getTech(a)?.cost ?? 0) - (getTech(b)?.cost ?? 0));
+    for (const r of reqs) visit(r);
+    out.push(id);
+  };
+  visit(goalId);
+  return out;
+}
+
+/** Next researchable step toward the civ's goal (null when none / goal reached). */
+export function nextGoalStep(civ: CivState, goalId: string | null | undefined): string | null {
+  if (!goalId) return null;
+  for (const id of techPathTo(civ, goalId)) {
+    if (canResearch(civ, id)) return id;
+  }
+  return null;
+}
+
+/**
+ * After a discovery: if a research goal is set, start its next prerequisite.
+ * Clears the goal once reached. Returns the tech now being researched (or null).
+ */
+export function advanceResearchGoal(civ: CivState): string | null {
+  const goal = civ.researchGoal;
+  if (!goal) return null;
+  if (civTechs(civ).includes(goal)) {
+    civ.researchGoal = null;
+    return null;
+  }
+  if (civ.researching) return civ.researching;
+  const step = nextGoalStep(civ, goal);
+  if (!step) {
+    civ.researchGoal = null;
+    return null;
+  }
+  civ.researching = step;
+  civ.researchProgress = 0;
+  return step;
+}
