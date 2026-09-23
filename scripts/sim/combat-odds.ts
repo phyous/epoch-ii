@@ -1,7 +1,10 @@
-// Combat odds table for classic matchups: exact win % (closed form) plus a
-// Monte-Carlo check through the real resolveCombat.
+// Combat odds table for classic matchups: exact win % (DP over HP states) plus a
+// Monte-Carlo check through the real resolveCombat. "old" is the pre-engine3 one-round
+// rule (10 HP lost per round = one coin flip for 10-HP units); "x2"/"x3" are the chances
+// that 2 or 3 such attackers in a row kill the defender (attrition); "hp" is the
+// attacker's average HP left when it wins (winners come out wounded).
 //   npx tsx scripts/sim/combat-odds.ts [trials]
-import { attackWinChance, combatStrengths, resolveCombat, unitTypeHp } from '../../src/game/combat';
+import { attackWinChance, combatStrengths, fightDistribution, resolveCombat, stackKillChance, unitTypeHp } from '../../src/game/combat';
 import { RNG } from '../../src/game/rng';
 import type { City, Terrain, Tile, Unit } from '../../src/game/types';
 
@@ -70,25 +73,43 @@ const cases: Case[] = [
 
 const rng = new RNG(12345);
 const pad = (s: string, n: number) => (s.length >= n ? s : s + ' '.repeat(n - s.length));
-console.log(pad('Matchup', 44), pad('A', 6), pad('D', 6), pad('exact', 7), pad('sim', 7), 'defense modifiers');
-console.log('-'.repeat(110));
+console.log(pad('Matchup', 44), pad('A', 6), pad('D', 6), pad('old', 6), pad('exact', 7), pad('sim', 6), pad('x2', 6), pad('x3', 6), pad('hp', 8), 'defense modifiers');
+console.log('-'.repeat(130));
+const md: string[] = ['| Matchup | A | D | before (1 round) | after (exact) | 2 attackers | 3 attackers | winner HP left |', '|---|---|---|---|---|---|---|---|'];
 for (const c of cases) {
   const a0 = c.atk();
   const d0 = c.def();
   const s = combatStrengths(a0, d0, c.tile, c.city);
   const exact = attackWinChance(a0, d0, c.tile, c.city);
   let wins = 0;
+  let hpLeft = 0;
   for (let i = 0; i < trials; i++) {
     const a = c.atk();
     const d = c.def();
-    if (resolveCombat(a, d, c.tile, c.city, rng).attackerWins) wins++;
+    if (resolveCombat(a, d, c.tile, c.city, rng).attackerWins) {
+      wins++;
+      hpLeft += a.hp;
+    }
   }
+  // Old rule: 10 HP per round ⇒ same as HP/10 hits at damage 1.
+  const p = s.attack / (s.attack + s.defense);
+  const old = fightDistribution(p, Math.ceil(a0.hp / 10), Math.ceil(d0.hp / 10), s.attackerFirepower, s.defenderFirepower).win;
+  const x2 = stackKillChance(a0, d0, c.tile, c.city, 2);
+  const x3 = stackKillChance(a0, d0, c.tile, c.city, 3);
+  const hp = wins ? `${(hpLeft / wins).toFixed(1)}/${a0.maxHp}` : '-';
+  const pc = (v: number) => `${(v * 100).toFixed(0)}%`;
+  md.push(`| ${c.label} | ${s.attack.toFixed(1)} | ${s.defense.toFixed(1)} | ${pc(old)} | ${pc(exact)} | ${pc(x2)} | ${pc(x3)} | ${hp} |`);
   console.log(
     pad(c.label, 44),
     pad(s.attack.toFixed(1), 6),
     pad(s.defense.toFixed(1), 6),
-    pad(`${(exact * 100).toFixed(0)}%`, 7),
-    pad(`${((wins / trials) * 100).toFixed(0)}%`, 7),
+    pad(pc(old), 6),
+    pad(pc(exact), 7),
+    pad(pc(wins / trials), 6),
+    pad(pc(x2), 6),
+    pad(pc(x3), 6),
+    pad(hp, 8),
     s.notes.join(', ')
   );
 }
+if (process.env.MD) console.log('\n' + md.join('\n'));

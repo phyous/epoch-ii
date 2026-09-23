@@ -127,9 +127,9 @@ export interface UnitType {
   spy?: boolean;
   /** Trade / caravan */
   caravan?: boolean;
-  /** Full-health hit points (Civ II scale: 10 per "hit"). Defaults to 10. */
+  /** Full-health hit points (Civ II scale: 10 / 20 / 30 / 40). Defaults to 10. */
   hp?: number;
-  /** Damage dealt per won combat round = firepower × 10. Defaults to 1. */
+  /** Damage dealt per won combat round (HP). Defaults to 1. */
   firepower?: number;
   /** Horse-borne unit (Spearman-type defenders get ×2 against these). */
   mounted?: boolean;
@@ -489,8 +489,8 @@ export function cityRoofColumn(civId: number, roofColumns = 4): number {
 
 /**
  * Unit roster. Combat follows Civ II-style rounds: each round the loser loses
- * `firepower × 10` HP (see combat.ts). `hp` is the full-health pool on that scale
- * (10 = one "hit", 20 = two, …). A/D/Mv mirror the classic ladder with original names.
+ * HP equal to the winner's firepower (see combat.ts). `hp` is the full-health pool
+ * (10 / 20 / 30 / 40 as in Civ II), so a firepower-1 fight lasts 10+ rounds. A/D/Mv mirror the classic ladder with original names.
  */
 export const UNIT_TYPES: UnitType[] = [
   { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 30, settler: true, role: 'civilian', popCost: 1 },

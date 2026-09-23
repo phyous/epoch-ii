@@ -33,6 +33,7 @@ const yr = (y: number) => (y < 0 ? `${-y}BC` : `${y}AD`);
 const wonderIds = new Set(BUILDINGS.filter((b) => b.wonder).map((b) => b.id));
 const rows: string[] = [];
 const eraRows: string[] = [];
+const pollRows: string[] = [];
 /** Era milestones: first year any civ knows the tech. */
 const MILESTONES = [
   ['monarchy', 'Monarchy'],
@@ -57,7 +58,13 @@ for (let seed = from; seed <= to; seed++) {
     else if (/helps build/.test(text)) c.helped++;
     else if (/^Trade route:/.test(text)) c.routes++;
     else if (/village|nomads|mercenaries|stirred up/.test(text)) c.hutsPopped++;
+    else if (/^Climate stress/.test(text)) warming++;
   };
+  let warming = 0;
+  const landTiles = g.map.tiles.flat().filter((t) => t.terrain !== 'ocean').length;
+  const pollAt: Record<number, string> = {};
+  const firstBuilt: Record<string, number> = {};
+  const sizeAt: Record<number, string> = {};
   const origLog = g.log.bind(g);
   g.log = (text, kind, at) => {
     tally(text);
@@ -98,6 +105,21 @@ for (let seed = from; seed <= to; seed++) {
     if (!techs1500 && g.year >= 1500) techs1500 = g.civs.filter((x) => x.inGame && x.alive).map((x) => x.techs.length).join('/');
     for (const ev of [...pendingEvents(g)]) resolveDiploEvent(g, ev, aiAnswerEvent(g, ev));
     if ([100, 150, 200, 250, 300].includes(g.turn)) yearAt[g.turn] = g.year;
+    for (const b of ['factory', 'power_plant']) {
+      if (firstBuilt[b] == null && g.cities.some((x) => x.civId !== 0 && x.buildings.includes(b))) firstBuilt[b] = g.year;
+    }
+    for (const y of [1700, 1750, 1800, 1900, 2000]) {
+      if (pollAt[y] == null && g.year >= y) {
+        const n = g.map.tiles.flat().filter((t) => t.pollution).length;
+        pollAt[y] = `${((n / landTiles) * 100).toFixed(1)}%`;
+      }
+    }
+    if (g.turn === 50 || g.turn === 100) {
+      const cs = g.cities.filter((x) => x.civId !== BARBARIAN_CIV_ID);
+      const mine = cs.filter((x) => x.civId === 0);
+      const avg = (a: typeof cs) => (a.length ? (a.reduce((s2, x) => s2 + x.size, 0) / a.length).toFixed(1) : '-');
+      sizeAt[g.turn] = `${avg(cs)} (seat0 ${avg(mine)}, n${mine.length}, max ${Math.max(0, ...mine.map((x) => x.size))})`;
+    }
     if (g.turn === 150) {
       pop150 = g.civs
         .filter((x) => x.inGame && x.alive)
@@ -139,6 +161,9 @@ for (let seed = from; seed <= to; seed++) {
   const maxMs = Math.round(Math.max(0, ...turnMs.filter((x) => x != null)));
   console.log(`  eras: ${MILESTONES.map(([id, label]) => `${label} ${firstYear[id] != null ? yr(firstYear[id]!) : '-'}`).join(' | ')} | launch ${launchYear != null ? yr(launchYear) : '-'} | techs@1500AD ${techs1500}`);
   console.log(`  endTurn ms (avg of 5): T100 ${avgMs(100)} T200 ${avgMs(200)} T300 ${avgMs(300)} | max ${maxMs}`);
+  console.log(`  city size: T50 ${sizeAt[50] ?? '-'} | T100 ${sizeAt[100] ?? '-'}`);
+  console.log(`  pollution (land %): ${Object.entries(pollAt).map(([k, v]) => `${k} ${v}`).join(' ')} | factory ${firstBuilt.factory != null ? yr(firstBuilt.factory) : '-'} power plant ${firstBuilt.power_plant != null ? yr(firstBuilt.power_plant) : '-'} | warming events ${warming}`);
+  pollRows.push(`| ${seed} | ${size} | ${sizeAt[50] ?? '-'} | ${sizeAt[100] ?? '-'} | ${firstBuilt.factory != null ? yr(firstBuilt.factory) : '-'} | ${firstBuilt.power_plant != null ? yr(firstBuilt.power_plant) : '-'} | ${[1750, 1800, 1900, 2000].map((y) => pollAt[y] ?? '-').join(' | ')} | ${warming} |`);
   eraRows.push(`| ${seed} | ${size} | ${MILESTONES.map(([id]) => (firstYear[id] != null ? yr(firstYear[id]!) : '-')).join(' | ')} | ${launchYear != null ? yr(launchYear) : '-'} | ${vic} ${yr(g.year)} | ${techs1500} |`);
   rows.push(`| ${seed} | ${size} | T${g.turn} ${yr(g.year)} | ${vic} | ${c.civCaptures}/${c.barbCaptures} | ${c.land}/${c.uprising}/${c.sea}/${c.ransom} | ${wonders} | ${units300} |`);
 }
@@ -148,3 +173,6 @@ for (const r of rows) console.log(r);
 console.log(`\n| seed | size | ${MILESTONES.map(([, l]) => l).join(' | ')} | launch | end | techs@1500AD |`);
 console.log(`|${'---|'.repeat(MILESTONES.length + 5)}`);
 for (const r of eraRows) console.log(r);
+console.log('\n| seed | size | avg city size T50 (seat 0) | T100 | 1st AI factory | 1st AI power plant | polluted 1750 | 1800 | 1900 | 2000 | warming events |');
+console.log('|---|---|---|---|---|---|---|---|---|---|---|');
+for (const r of pollRows) console.log(r);

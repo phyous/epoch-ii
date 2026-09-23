@@ -5,7 +5,7 @@
 import type { Game } from './game';
 import type { Unit, UnitType } from './types';
 import { UNIT_TYPES } from './types';
-import { attackWinChance, pickDefender } from './combat';
+import { attackWinChance, pickDefender, stackKillChance } from './combat';
 import { isLand } from './map';
 import { MinHeap, landStepCost, type PathNode } from './pathfinding';
 import { techAttackBonus, techDefenseBonus } from './techBonuses';
@@ -50,6 +50,47 @@ export function estimateAttackOdds(game: Game, attacker: Unit, x: number, y: num
     techAttackBonus(game.civs[attacker.civId]!, attacker),
     techDefenseBonus(game.civs[d.civId]!, d, !!defCity)
   );
+}
+
+/**
+ * Chance that `n` attackers like `attacker` (at its current HP), striking in turn,
+ * kill the current top defender of (x,y). Multi-round combat: every lost fight still
+ * wears the defender down, so a stack cracks garrisons no single unit could. 1 if empty.
+ */
+export function estimateStackOdds(game: Game, attacker: Unit, x: number, y: number, n: number): number {
+  const d = topDefender(game, attacker, x, y);
+  if (!d) return 1;
+  const tile = game.map.tiles[y]![x]!;
+  const city = game.cityAt(x, y);
+  const defCity = city && city.civId === d.civId ? city : undefined;
+  return stackKillChance(
+    attacker,
+    d,
+    tile,
+    defCity,
+    n,
+    techAttackBonus(game.civs[attacker.civId]!, attacker),
+    techDefenseBonus(game.civs[d.civId]!, d, !!defCity)
+  );
+}
+
+/**
+ * Attackers like `attacker` needed to take the city/tile at (x,y): enough to kill the top
+ * defender with ≥70% confidence (attrition included), plus one per extra defender (≤ 2).
+ * Returns 99 when even 8 attackers are unlikely to break the first defender.
+ */
+export function attackersNeededVs(game: Game, attacker: Unit, x: number, y: number): number {
+  const defs = game.unitsAt(x, y).filter((u) => u.civId !== attacker.civId);
+  if (!defs.length) return 1;
+  let n1 = 99;
+  for (let n = 1; n <= 8; n++) {
+    if (estimateStackOdds(game, attacker, x, y, n) >= 0.7) {
+      n1 = n;
+      break;
+    }
+  }
+  if (n1 === 99) return 99;
+  return Math.min(8, n1 + Math.min(2, defs.length - 1));
 }
 
 /** Chebyshev distance. */
