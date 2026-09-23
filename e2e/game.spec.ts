@@ -3981,6 +3981,126 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('btn-found')).toBeDisabled();
   });
 
+
+  test('CITY-FOUND-ADJACENT: reject founding within Chebyshev < 2; allow at distance 2', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; x: number; y: number }[];
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => {
+            id: number;
+            x: number;
+            y: number;
+            movesLeft: number;
+          };
+          removeUnit: (u: { id: number }) => void;
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          canFoundCity: (u: unknown) => boolean;
+          foundCity: (u: unknown) => boolean;
+          tooCloseToCity: (x: number, y: number) => boolean;
+          cityAt: (x: number, y: number) => unknown;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      const isLand = (x: number, y: number) => {
+        const t = g.map.tiles[y]?.[x];
+        return !!t && t.terrain !== 'ocean';
+      };
+      const freeLand = (x: number, y: number) =>
+        x >= 0 &&
+        y >= 0 &&
+        x < g.map.width &&
+        y < g.map.height &&
+        isLand(x, y) &&
+        !g.cityAt(x, y);
+
+      // Adjacent (Chebyshev 1): any of 8 neighbors
+      let adj: { x: number; y: number } | null = null;
+      for (let dy = -1; dy <= 1 && !adj; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const x = city.x + dx;
+          const y = city.y + dy;
+          if (freeLand(x, y)) {
+            adj = { x, y };
+            break;
+          }
+        }
+      }
+      if (!adj) return { ok: false as const, reason: 'no adjacent land' };
+
+      // Distance exactly 2 (ring): max(|dx|,|dy|) === 2
+      let far: { x: number; y: number } | null = null;
+      for (let dy = -2; dy <= 2 && !far; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== 2) continue;
+          const x = city.x + dx;
+          const y = city.y + dy;
+          // Must also be >= 2 from EVERY city (enemy capital etc.)
+          if (!freeLand(x, y)) continue;
+          if (g.tooCloseToCity(x, y)) continue;
+          far = { x, y };
+          break;
+        }
+      }
+      if (!far) return { ok: false as const, reason: 'no distance-2 land' };
+
+      const adjSettler = g.spawnUnit(p, 'settler', adj.x, adj.y);
+      adjSettler.movesLeft = 1;
+      g.selectedUnitId = adjSettler.id;
+      g.selectedCityId = null;
+      w.__epochApp.updateHUD();
+      const adjCan = g.canFoundCity(adjSettler);
+      const adjFound = g.foundCity(adjSettler);
+      const adjTitle = (document.querySelector('[data-testid="btn-found"]') as HTMLButtonElement | null)?.title ?? '';
+
+      // Remove leftover adj settler if found rejected (unit still exists)
+      const leftover = (g as unknown as { units: { id: number }[] }).units?.find?.((u: { id: number }) => u.id === adjSettler.id);
+      if (leftover) g.removeUnit(adjSettler);
+
+      const farSettler = g.spawnUnit(p, 'settler', far.x, far.y);
+      farSettler.movesLeft = 1;
+      g.selectedUnitId = farSettler.id;
+      g.selectedCityId = null;
+      w.__epochApp.updateHUD();
+      const farCan = g.canFoundCity(farSettler);
+      // Do not actually found — keep map clean; canFound is enough for allow case
+      const farTitle = (document.querySelector('[data-testid="btn-found"]') as HTMLButtonElement | null)?.title ?? '';
+
+      return {
+        ok: true as const,
+        adj,
+        far,
+        adjCan,
+        adjFound,
+        adjTitle,
+        farCan,
+        farTitle,
+        cityCount: g.cities.length,
+      };
+    });
+
+    expect(setup.ok, JSON.stringify(setup)).toBeTruthy();
+    if (!setup.ok) return;
+    expect(setup.adjCan).toBe(false);
+    expect(setup.adjFound).toBe(false);
+    expect(setup.adjTitle).toBe('Too close to another city');
+    expect(setup.farCan).toBe(true);
+    expect(setup.farTitle).toBe('Found a city here');
+    await expect(page.getByTestId('btn-found')).toBeEnabled();
+  });
+
   test('PLAYTEST-NITS: research slider arrows do not pan tech canvas', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });

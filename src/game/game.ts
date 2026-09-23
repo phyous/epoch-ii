@@ -1265,11 +1265,20 @@ export class Game {
     }
   }
 
-  /** Settler may found only on empty land (no city of any civ). */
+  /** True if (x,y) is within Chebyshev distance < 2 of any city (ortho/diagonal adjacent or same tile). */
+  tooCloseToCity(x: number, y: number): boolean {
+    for (const c of this.cities) {
+      if (Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) < 2) return true;
+    }
+    return false;
+  }
+
+  /** Settler may found only on empty land with Civ-like spacing (no city within Chebyshev < 2). */
   canFoundCity(unit: Unit): boolean {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId);
     if (!ut?.settler) return false;
     if (this.cityAt(unit.x, unit.y)) return false;
+    if (this.tooCloseToCity(unit.x, unit.y)) return false;
     const tile = this.map.tiles[unit.y]?.[unit.x];
     if (!tile || !isLand(tile)) return false;
     return true;
