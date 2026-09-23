@@ -3,7 +3,8 @@ import type { Tile, Unit } from './types';
 import { BARBARIAN_CIV_ID, CIVS, UNIT_TYPES } from './types';
 import { isLand } from './map';
 import { availableTechs, unlockedUnits } from './tech';
-import { barbarianUnitPool, ensureBarbarianCiv } from './barbarians';
+import { barbarianUnitPool, barbarianSpawnProfile, ensureBarbarianCiv } from './barbarians';
+import { difficultyProfile } from './difficulty';
 
 /**
  * Tribal villages ("goody huts"). Stored on the tile as `tile.hut`.
@@ -60,13 +61,23 @@ export function enterHut(game: Game, unit: Unit): string | null {
   if (!civ || civ.isBarbarian) return null;
   tile.hut = false;
 
+  // Never unleash raiders next to a capital, nor early on near anyone's cities.
   const nearCapital = game.cities.some(
     (c) =>
       c.buildings.includes('palace') &&
-      Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 3
+      Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 4
   );
+  const nearCity = game.cities.some(
+    (c) => Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 3
+  );
+  const level = game.config.barbarians ?? 'restless';
+  const firstRaid =
+    barbarianSpawnProfile(level).minTurn + difficultyProfile(game.config.difficulty).barbarianDelay;
   const barbsAllowed =
-    (game.config.barbarians ?? 'restless') !== 'off' && game.turn >= 20 && !nearCapital;
+    level !== 'off' &&
+    game.turn >= Math.max(20, firstRaid) &&
+    !nearCapital &&
+    !(nearCity && game.turn < 60);
   const techs = availableTechs(civ).filter((t) => t.id !== 'future_tech');
 
   const table: [HutOutcome, number][] = [
@@ -127,8 +138,8 @@ export function enterHut(game: Game, unit: Unit): string | null {
     }
     case 'barbarians': {
       ensureBarbarianCiv(game);
-      const level = game.config.barbarians ?? 'restless';
-      const count = level === 'raging' ? 3 : level === 'sedentary' ? 1 : 2;
+      const count =
+        level === 'raging' ? 3 : level === 'sedentary' || game.turn < 60 ? 1 : 2;
       const spots: { x: number; y: number }[] = [];
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {

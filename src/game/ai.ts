@@ -9,7 +9,7 @@
 import type { City, CivState, Tile, Unit } from './types';
 import { UNIT_TYPES, BUILDINGS, BARBARIAN_CIV_ID, TECHS } from './types';
 import type { Game } from './game';
-import { findPath } from './pathfinding';
+import { findPath, landStepCost } from './pathfinding';
 import { isLand, isCoastal, isOcean } from './map';
 import { unlockedUnits, unlockedBuildings, availableTechs, ensureResearching } from './tech';
 import { areAtWar, declareWar, makePeace, makeCeasefire, meet } from './diplomacy';
@@ -48,6 +48,11 @@ interface Army {
   members: number[];
   marching: boolean;
   formedTurn: number;
+  /** Consecutive turns next to the target without a worthwhile attack. */
+  stuck: number;
+  /** Closest any member has come to the target, and turns since it improved. */
+  bestDist: number;
+  idle: number;
 }
 
 interface CivMemory {
@@ -62,6 +67,12 @@ interface CivMemory {
   noSitesTurn: number;
   /** Nothing left to explore on reachable land. */
   exploreDone: boolean;
+  /** Cities an army failed to reach/take recently (city id → retry turn). */
+  badTargets: Map<number, number>;
+  /** Planned war: build up an army first, then declare. */
+  warPlan: { civId: number; since: number } | null;
+  /** Worker targets found unreachable (tile index → retry turn). */
+  badJobs: Map<number, number>;
 }
 
 const MEMORY = new WeakMap<Game, Map<number, CivMemory>>();
@@ -84,6 +95,9 @@ function memFor(game: Game, civId: number): CivMemory {
       lastPeace: {},
       noSitesTurn: -1,
       exploreDone: false,
+      badTargets: new Map(),
+      warPlan: null,
+      badJobs: new Map(),
     };
     m.set(civId, c);
   }
@@ -279,6 +293,7 @@ const RESEARCH_GOALS = [
   'bronze_working',
   'alphabet',
   'ceremonial_burial',
+  'masonry',
   'pottery',
   'warrior_code',
   'writing',
@@ -408,8 +423,13 @@ function manageDiplomacy(ctx: Ctx): void {
     if (areAtWar(civ, other)) {
       if (otherIsHuman) continue; // DIPLO-AI-AUTO-PEACE: the human must accept peace
       const since = game.turn - (mem.warStart[other.id] ?? game.turn - 30);
-      if (since < 15) continue;
+      if (since < 20) continue;
       const losing = myPower < theirPower * 0.8;
+      // Keep fighting while a campaign against them is under way (unless losing).
+      const campaign =
+        mem.army?.marching &&
+        game.cities.find((c) => c.id === mem.army!.targetCityId)?.civId === other.id;
+      if (campaign && !losing) continue;
       if (losing ? game.rng.chance(0.15) : game.rng.chance(0.03)) {
         const msg = game.rng.chance(0.5) ? makePeace(civ, other) : makeCeasefire(civ, other);
         game.log(msg, 'diplomacy');
@@ -430,16 +450,40 @@ function manageDiplomacy(ctx: Ctx): void {
     );
     if (!neighbor) continue;
     if (myPower < Math.max(4, theirPower * 1.5)) continue;
+    // Only start wars our attackers can actually win against their garrisons.
+    let theirDef = 1;
+    for (const u of game.units) {
+      if (u.civId === other.id && isMilitaryLand(u)) theirDef = Math.max(theirDef, utype(u.typeId).defense);
+    }
+    if (utype(ctx.bestAttacker).attack < theirDef * 1.5 && myPower < theirPower * 3) continue;
     const crowded = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 20;
     let p = 0.025 * diff.aiAggression * (crowded ? 2 : 1);
     if (otherIsHuman) p *= 0.6;
+    if (mem.warPlan) continue;
     if (!game.rng.chance(p)) continue;
-    game.log(declareWar(civ, other), 'diplomacy');
-    if (otherIsHuman) game.notifyDiplomacyAudio('war');
-    mem.warStart[other.id] = game.turn;
-    memFor(game, other.id).warStart[civ.id] = game.turn;
-    ctx.enemies.add(other.id);
-    ctx.warCivs.push(other.id);
+    // Civ II AIs mass troops first and strike when ready.
+    mem.warPlan = { civId: other.id, since: game.turn };
+  }
+  // Execute a planned war once enough strike units stand ready (or give up).
+  const plan = mem.warPlan;
+  if (plan) {
+    const other = game.civs[plan.civId];
+    if (!other || !other.alive || areAtWar(civ, other) || game.turn - plan.since > 25) {
+      mem.warPlan = null;
+    } else {
+      const strike = game.units.filter(
+        (u) => u.civId === civ.id && isMilitaryLand(u) && isAttacker(u)
+      ).length;
+      if (strike >= ctx.cities.length + 3) {
+        mem.warPlan = null;
+        game.log(declareWar(civ, other), 'diplomacy');
+        if (other.id === game.config.playerCivId) game.notifyDiplomacyAudio('war');
+        mem.warStart[other.id] = game.turn;
+        memFor(game, other.id).warStart[civ.id] = game.turn;
+        ctx.enemies.add(other.id);
+        ctx.warCivs.push(other.id);
+      }
+    }
   }
 }
 
@@ -511,6 +555,33 @@ function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): b
     moved = true;
   }
   return moved;
+}
+
+/**
+ * Like walkToward, but when zones of control leave no legal route it steps along
+ * the plain land route and clears the blocking enemy with an attack if the odds allow.
+ */
+function forceAdvance(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt: number): void {
+  const { game } = ctx;
+  if (walkToward(ctx, unit, gx, gy, stopAt)) return;
+  if (unit.movesLeft <= 0 || !alive(game, unit)) return;
+  const blocked = new Set<number>();
+  const w = game.map.width;
+  for (const u of game.units) if (u.civId !== unit.civId) blocked.add(u.y * w + u.x);
+  const path = findPath(
+    game.map.tiles,
+    w,
+    game.map.height,
+    unit.x,
+    unit.y,
+    gx,
+    gy,
+    (t) => isLand(t) && !blocked.has(t.y * w + t.x),
+    (t, from) => Math.max(0.05, landStepCost(from, t))
+  );
+  const step = path[0];
+  if (step && cheb(step.x, step.y, gx, gy) >= stopAt && game.moveUnit(unit, step.x, step.y)) return;
+  strikeAdjacent(ctx, unit, 0.45);
 }
 
 function manageUnits(ctx: Ctx): void {
@@ -633,7 +704,7 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
       if (armyIds.has(u.id)) removeFromArmy(ctx, u.id);
       if (ctx.mem.explorerId === u.id) ctx.mem.explorerId = null;
       // A garrison may strike an adjacent weak attacker when a second defender remains.
-      if (u.movesLeft > 0 && here.length > 1) strikeAdjacent(ctx, u, 0.7);
+      if (u.movesLeft > 0 && here.length > need) strikeAdjacent(ctx, u, 0.75);
       if (alive(game, u) && u.x === city.x && u.y === city.y) fortifyQuiet(u);
     }
     // Obsolete extras: disband when clearly outclassed and surplus.
@@ -662,6 +733,9 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
       for (const u of military) {
         if (ctx.busy.has(u.id) || !alive(game, u)) continue;
         if (armyIds.has(u.id) && ctx.mem.army?.marching) continue;
+        // Strike units only plug a hole when the city is empty.
+        const have = ctx.garrisonPlan.get(d.city.id) ?? 0;
+        if (have > 0 && isAttacker(u) && utype(u.typeId).attack > utype(u.typeId).defense) continue;
         const dist = cheb(u.x, u.y, d.city.x, d.city.y);
         if (dist > 12) continue;
         const s = dist - utype(u.typeId).defense * 1.5;
@@ -790,6 +864,21 @@ function isAttacker(u: Unit): boolean {
   return t.attack >= 2 && t.attack >= t.defense;
 }
 
+/** Best single-attack odds any of `attackers` has against the city's current defender. */
+function bestOddsVs(game: Game, attackers: Unit[], city: City): number {
+  let best = 0;
+  for (const u of attackers) best = Math.max(best, estimateAttackOdds(game, u, city.x, city.y));
+  return best;
+}
+
+/** Attackers needed to take a city given per-attack odds (stack attrition). */
+function attackersNeeded(odds: number, barb: boolean): number {
+  if (odds >= 0.6) return barb ? 1 : 2;
+  if (odds >= 0.45) return 3;
+  if (odds >= 0.3) return 5;
+  return 7;
+}
+
 function runArmy(ctx: Ctx, military: Unit[]): void {
   const { game, mem } = ctx;
   const byId = new Map(military.map((u) => [u.id, u]));
@@ -811,9 +900,12 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       !target ||
       !stage ||
       !stillHostile ||
-      game.turn - a.formedTurn > 45 ||
+      game.turn - a.formedTurn > 50 ||
+      a.stuck >= 3 ||
+      a.idle >= 5 ||
       (a.marching && attackers === 0)
     ) {
+      if (target && (a.stuck >= 3 || a.idle >= 5)) mem.badTargets.set(target.id, game.turn + 25);
       mem.army = null;
       army = null;
     }
@@ -825,35 +917,33 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   }
   const target = game.cities.find((c) => c.id === army.targetCityId)!;
   const stage = ctx.cities.find((c) => c.id === army.stageCityId)!;
-  // Recruit free attackers (cap 6).
-  for (const u of military) {
-    if (army.members.length >= 6) break;
-    if (ctx.busy.has(u.id) || army.members.includes(u.id) || !alive(game, u)) continue;
-    if (u.id === mem.explorerId || !isAttacker(u)) continue;
-    if (cheb(u.x, u.y, stage.x, stage.y) > 14) continue;
-    army.members.push(u.id);
+  // Recruit free attackers near the staging city (cap 6) while gathering.
+  if (!army.marching) {
+    for (const u of military) {
+      if (army.members.length >= 8) break;
+      if (ctx.busy.has(u.id) || army.members.includes(u.id) || !alive(game, u)) continue;
+      if (u.id === mem.explorerId || !isAttacker(u)) continue;
+      if (cheb(u.x, u.y, stage.x, stage.y) > 12) continue;
+      army.members.push(u.id);
+    }
   }
   const members = army.members
     .map((id) => byId.get(id))
     .filter((u): u is Unit => !!u && alive(game, u));
   for (const u of members) ctx.busy.add(u.id);
-  const attackers = members.filter(isAttacker);
-  const garrisonCount = game
-    .unitsAt(target.x, target.y)
-    .filter((u) => u.civId === target.civId).length;
-  const needed = target.civId === BARBARIAN_CIV_ID && garrisonCount <= 1 ? 2 : 3;
+  let attackers = members.filter(isAttacker);
+  const odds = bestOddsVs(game, attackers, target);
+  const needed = attackersNeeded(odds, target.civId === BARBARIAN_CIV_ID);
 
   if (!army.marching) {
-    let gathered = 0;
     for (const u of members) {
       u.fortified = false;
-      if (cheb(u.x, u.y, stage.x, stage.y) <= 1) gathered++;
-      else if (u.movesLeft > 0) walkToward(ctx, u, stage.x, stage.y);
+      if (cheb(u.x, u.y, stage.x, stage.y) > 1 && u.movesLeft > 0) walkToward(ctx, u, stage.x, stage.y);
     }
-    const gatheredAttackers = attackers.filter(
-      (u) => alive(game, u) && cheb(u.x, u.y, stage.x, stage.y) <= 1
+    const gathered = attackers.filter(
+      (u) => alive(game, u) && cheb(u.x, u.y, stage.x, stage.y) <= 1 && u.hp >= u.maxHp * 0.7
     ).length;
-    if (gatheredAttackers >= needed && gathered >= needed) {
+    if (gathered >= needed) {
       army.marching = true;
     } else {
       for (const u of members) {
@@ -866,56 +956,69 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   // Badly wounded members fall back to heal; regroup if the strike force thins out.
   const healthy: Unit[] = [];
   for (const u of members) {
-    if (u.hp <= u.maxHp * 0.4 && !game.cityAt(u.x, u.y)) {
+    if (!alive(game, u)) continue;
+    if (u.hp <= u.maxHp * 0.4) {
       const home = nearestCity(ctx.cities, u.x, u.y);
       u.fortified = false;
-      if (home && u.movesLeft > 0) walkToward(ctx, u, home.x, home.y);
-    } else if (u.hp > u.maxHp * 0.4) {
-      healthy.push(u);
+      if (home && (home.x !== u.x || home.y !== u.y) && u.movesLeft > 0) walkToward(ctx, u, home.x, home.y);
+      else fortifyQuiet(u);
     } else {
-      fortifyQuiet(u); // heal in the city
+      healthy.push(u);
     }
   }
-  if (healthy.filter(isAttacker).length < Math.max(1, needed - 1)) {
+  attackers = healthy.filter(isAttacker);
+  if (attackers.length < Math.max(1, needed - 1)) {
     army.marching = false;
     return;
   }
-  members.length = 0;
-  members.push(...healthy);
-  attackers.length = 0;
-  attackers.push(...healthy.filter(isAttacker));
-  // March as a group: nobody gets more than one step ahead of the laggard.
-  const laggard = Math.max(...members.map((u) => cheb(u.x, u.y, target.x, target.y)));
+  // March as a group: the front waits for the main body (members within 5 tiles
+  // of the lead); stragglers hurry to the lead.
+  const lead = [...healthy].sort(
+    (a, b) => cheb(a.x, a.y, target.x, target.y) - cheb(b.x, b.y, target.x, target.y) || a.id - b.id
+  )[0]!;
+  const body = healthy.filter((u) => cheb(u.x, u.y, lead.x, lead.y) <= 5);
+  const laggard = Math.max(...body.map((u) => cheb(u.x, u.y, target.x, target.y)));
   const hold = Math.max(1, laggard - 1);
-  // Escorts move first so attackers can stack on them.
-  const order = [...members].sort(
+  const order = [...healthy].sort(
     (a, b) => Number(isAttacker(a)) - Number(isAttacker(b)) || a.id - b.id
   );
   for (const u of order) {
     if (!alive(game, u) || u.movesLeft <= 0) continue;
     u.fortified = false;
-    if (cheb(u.x, u.y, target.x, target.y) > hold) walkToward(ctx, u, target.x, target.y, hold);
+    if (!body.includes(u)) walkToward(ctx, u, lead.x, lead.y, 1);
+    else if (cheb(u.x, u.y, target.x, target.y) > hold) forceAdvance(ctx, u, target.x, target.y, hold);
   }
-  // Assault: adjacent attackers strike when odds are decent and the stack has arrived.
+  // Progress check (ZOC, terrain or blockers can pin an army short of its goal).
+  const nearest = Math.min(...healthy.map((u) => cheb(u.x, u.y, target.x, target.y)));
+  if (nearest < army.bestDist) {
+    army.bestDist = nearest;
+    army.idle = 0;
+  } else if (nearest > 1) {
+    army.idle++;
+  }
+  // Assault: adjacent attackers strike when odds are decent or the stack is in place.
   const adjacent = attackers.filter(
     (u) => alive(game, u) && cheb(u.x, u.y, target.x, target.y) === 1
   );
-  if (adjacent.length >= Math.min(2, attackers.length)) {
-    adjacent.sort((a, b) => b.hp - a.hp || a.id - b.id);
+  let attacked = false;
+  if (adjacent.length) {
+    adjacent.sort((a, b) => b.hp / b.maxHp - a.hp / a.maxHp || a.id - b.id);
     for (const u of adjacent) {
       if (!alive(game, u) || u.movesLeft <= 0) continue;
       if (target.civId === ctx.civId) break; // captured
-      const odds = estimateAttackOdds(game, u, target.x, target.y);
-      const empty = !game.unitsAt(target.x, target.y).some((o) => o.civId !== ctx.civId);
-      // A full stack accepts some losses to wear the garrison down.
-      const stackReady = adjacent.filter((a) => alive(game, a)).length >= 3;
-      if (empty || odds >= (stackReady ? 0.3 : 0.55)) {
+      const o = estimateAttackOdds(game, u, target.x, target.y);
+      const empty = !game.unitsAt(target.x, target.y).some((x) => x.civId !== ctx.civId);
+      const stack = adjacent.filter((a) => alive(game, a) && a.movesLeft > 0).length;
+      // A full stack accepts losses to wear the garrison down.
+      if (empty || o >= 0.55 || (stack >= needed && o >= 0.25)) {
         game.tryAttack(u, target.x, target.y);
+        attacked = true;
       }
     }
+    army.stuck = attacked ? 0 : army.stuck + 1;
   }
   // Others pick off adjacent field units; escorts dig in.
-  for (const u of members) {
+  for (const u of healthy) {
     if (!alive(game, u) || u.movesLeft <= 0) continue;
     if (isAttacker(u)) strikeAdjacent(ctx, u, 0.55);
     else if (cheb(u.x, u.y, target.x, target.y) <= hold) fortifyQuiet(u);
@@ -930,28 +1033,29 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
     (u) => !ctx.busy.has(u.id) && alive(game, u) && u.id !== ctx.mem.explorerId
   );
   const freeAttackers = free.filter(isAttacker);
-  if (freeAttackers.length < 2) return null;
+  if (!freeAttackers.length) return null;
   const targets = game.cities.filter(
     (c) =>
       c.civId !== ctx.civId && (ctx.warCivs.includes(c.civId) || c.civId === BARBARIAN_CIV_ID)
   );
   if (!targets.length) return null;
-  let best: { target: City; stage: City; score: number } | null = null;
+  let best: { target: City; stage: City; score: number; needed: number } | null = null;
   for (const t of targets) {
+    if ((ctx.mem.badTargets.get(t.id) ?? -1) > game.turn) continue;
     const stage = nearestCity(ctx.cities, t.x, t.y)!;
     const d = cheb(stage.x, stage.y, t.x, t.y);
     if (d > 14) continue;
-    const score =
-      d * 2 + cityDefenseValue(game, t) * 2 - (t.buildings.includes('palace') ? 3 : 0);
-    if (!best || score < best.score) best = { target: t, stage, score };
+    const odds = bestOddsVs(game, freeAttackers, t);
+    const barb = t.civId === BARBARIAN_CIV_ID;
+    if (odds < (barb ? 0.35 : 0.3)) continue; // hopeless with what we field today
+    const needed = attackersNeeded(odds, barb);
+    if (freeAttackers.length < needed) continue;
+    const score = d * 2 - odds * 25 + needed * 3 - (t.buildings.includes('palace') ? 3 : 0) - t.size;
+    if (!best || score < best.score) best = { target: t, stage, score, needed };
   }
   if (!best) return null;
-  // Barbarian enclaves only when weakly held; real enemies whenever at war.
-  if (best.target.civId === BARBARIAN_CIV_ID && cityDefenseValue(game, best.target) > 9) {
-    return null;
-  }
   // Reachability by land.
-  const dist = landDistanceField(game, ctx.civId, best.stage.x, best.stage.y, 30);
+  const dist = landDistanceField(game, ctx.civId, best.stage.x, best.stage.y, 40);
   const w = game.map.width;
   let reachable = false;
   for (let dy = -1; dy <= 1 && !reachable; dy++) {
@@ -966,7 +1070,7 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
     }
   }
   if (!reachable) return null;
-  const members = freeAttackers.slice(0, 4).map((u) => u.id);
+  const members = freeAttackers.slice(0, Math.max(4, best.needed + 2)).map((u) => u.id);
   const escort = free
     .filter((u) => !isAttacker(u))
     .sort((a, b) => utype(b.typeId).defense - utype(a.typeId).defense)[0];
@@ -977,6 +1081,9 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
     members,
     marching: false,
     formedTurn: game.turn,
+    stuck: 0,
+    bestDist: Infinity,
+    idle: 0,
   };
 }
 
@@ -1140,10 +1247,10 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
     game.foundCity(unit);
     return;
   }
-  // Hostile units adjacent → fall back to a city.
+  // Hostile units close by → fall back to a city (a fresh, empty city is a gift).
   const danger = game.units.some(
     (o) =>
-      ctx.enemies.has(o.civId) && utype(o.typeId).attack > 0 && cheb(o.x, o.y, unit.x, unit.y) <= 1
+      ctx.enemies.has(o.civId) && utype(o.typeId).attack > 0 && cheb(o.x, o.y, unit.x, unit.y) <= 2
   );
   if (danger && !game.cityAt(unit.x, unit.y)) {
     const home = nearestCity(own, unit.x, unit.y);
@@ -1158,7 +1265,9 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
       target = undefined;
     }
   }
-  if (target === undefined && !mem.workerJob.has(unit.id)) {
+  // Re-scan for sites at most every few turns once the land looks full (perf).
+  const recentlyFull = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 6;
+  if (target === undefined && !mem.workerJob.has(unit.id) && !recentlyFull) {
     target = pickSite(ctx, unit) ?? undefined;
     if (target !== undefined) mem.settlerTarget.set(unit.id, target);
   }
@@ -1282,14 +1391,13 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
       }
     }
     const taken = new Set([...mem.workerJob.values()].map((j) => j.idx));
-    const dist = landDistanceField(game, ctx.civId, unit.x, unit.y, 12);
     let best: { idx: number; kind: ImproveKind } | null = null;
     let bs = 0;
     for (const idx of radius) {
-      if (taken.has(idx)) continue;
-      const d = dist[idx]!;
-      if (d === Infinity) continue;
+      if (taken.has(idx) || (mem.badJobs.get(idx) ?? -1) > game.turn) continue;
       const t = game.map.tiles[Math.floor(idx / w)]![idx % w]!;
+      const d = cheb(unit.x, unit.y, t.x, t.y);
+      if (d > 12) continue;
       if (!isLand(t)) continue;
       const worked = workedSet.has(idx);
       for (const kind of ['clean', 'irrigation', 'mine', 'road'] as ImproveKind[]) {
@@ -1313,7 +1421,12 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
   }
   const tx = job.idx % w;
   const ty = Math.floor(job.idx / w);
-  if (unit.x !== tx || unit.y !== ty) walkToward(ctx, unit, tx, ty);
+  if ((unit.x !== tx || unit.y !== ty) && !walkToward(ctx, unit, tx, ty) && unit.movesLeft > 0) {
+    // Unreachable (other landmass / blocked): skip this tile for a while.
+    mem.workerJob.delete(unit.id);
+    mem.badJobs.set(job.idx, game.turn + 20);
+    return;
+  }
   if (unit.x === tx && unit.y === ty && unit.movesLeft > 0) {
     const kind = job.kind;
     quietly(game, () => game.improveTile(unit, kind));
@@ -1393,8 +1506,8 @@ function manageCities(ctx: Ctx): void {
     wantWorkers: Math.max(1, Math.floor(cityCount / 2)),
     military: military.length,
     attackers: military.filter((u) => isAttacker(u) && !ctx.garrisonIds.has(u.id)).length,
-    wantAttackers: ctx.warCivs.length
-      ? Math.max(4, Math.ceil(cityCount * 0.8))
+    wantAttackers: ctx.warCivs.length || mem.warPlan
+      ? Math.max(5, Math.ceil(cityCount * 0.8))
       : game.cities.some((c) => c.civId === BARBARIAN_CIV_ID)
         ? 2
         : 0,
@@ -1444,10 +1557,14 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
 
   // 1. Defense first.
   if (have < need) {
-    if (threat > 0 && have === 0) tryHurry(ctx, city, ctx.bestDefender);
-    return ctx.bestDefender;
+    if (threat > 0) tryHurry(ctx, city, ctx.bestDefender);
+    if ((ctx.garrisonPlan.get(city.id) ?? 0) < need) return ctx.bestDefender;
   }
-  if (threat > 4 && city.size >= 3 && can('walls') && ctx.warCivs.length) return 'walls';
+  // Walls against raiders or enemy armies (×3 defense).
+  if (threat >= 3 && can('walls') && (city.size >= 3 || hasPalace)) {
+    tryHurry(ctx, city, 'walls');
+    if (!city.buildings.includes('walls')) return 'walls';
+  }
 
   // 2. An early explorer from the capital.
   if (
@@ -1552,6 +1669,7 @@ function tryHurry(ctx: Ctx, city: City, prod: string): void {
   civ.gold -= info.cost;
   quietly(game, () => game.completeProduction(city));
   city.shields = 0;
+  if (!UNIT_TYPES.some((u) => u.id === prod)) return;
   ctx.garrisonPlan.set(city.id, (ctx.garrisonPlan.get(city.id) ?? 0) + 1);
   // Fortify the new defender immediately.
   const fresh = game.units.filter((u) => u.civId === civ.id && u.x === city.x && u.y === city.y && u.typeId === prod);

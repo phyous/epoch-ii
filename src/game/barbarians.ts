@@ -29,7 +29,7 @@ export function barbarianSpawnProfile(level: BarbarianLevel): {
     case 'restless':
       return { chance: 0.1, minTurn: 40, minCount: 1, maxCount: 3, aggression: 1, cap: 8 };
     case 'raging':
-      return { chance: 0.22, minTurn: 25, minCount: 2, maxCount: 4, aggression: 1.4, cap: 18 };
+      return { chance: 0.3, minTurn: 25, minCount: 2, maxCount: 5, aggression: 1.4, cap: 24 };
   }
 }
 
@@ -141,13 +141,16 @@ export function spawnBarbarians(game: Game): string | null {
   const scale = mapScale(game);
   const live = game.units.filter((u) => u.civId === BARBARIAN_CIV_ID).length;
   if (live >= Math.round(profile.cap * scale)) return null;
-  const chance = profile.chance * diff.barbarianChance * scale;
+  // Ramp up over ~50 turns after the first possible raid.
+  const ramp = Math.min(1, (game.turn - (profile.minTurn + diff.barbarianDelay) + 10) / 50);
+  const chance = profile.chance * diff.barbarianChance * scale * ramp;
   if (!game.rng.chance(chance)) return null;
 
   // Unsettled land away from cities and armies; unexplored-by-everyone preferred.
   const seats = game.civs.filter((c) => c.alive && !c.isBarbarian).map((c) => c.id);
   const others = game.units.filter((u) => u.civId !== BARBARIAN_CIV_ID);
-  const minCityDist = level === 'raging' ? 5 : 6;
+  const raiders = game.units.filter((u) => u.civId === BARBARIAN_CIV_ID);
+  const minCityDist = level === 'raging' ? 4 : 6;
   const candidates: { x: number; y: number }[] = [];
   const weights: number[] = [];
   for (let y = 1; y < game.map.height - 1; y++) {
@@ -157,9 +160,16 @@ export function spawnBarbarians(game: Game): string | null {
       if (game.cities.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) < minCityDist))
         continue;
       if (others.some((u) => Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) < 4)) continue;
+      // Spread raids out: no new band next to an existing one.
+      if (raiders.some((u) => Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) < 7)) continue;
       const unexplored = seats.every((id) => !t.explored[id]);
+      // Raging hordes favour the frontier near settled land.
+      const nearest = Math.min(
+        99,
+        ...game.cities.map((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)))
+      );
       candidates.push({ x, y });
-      weights.push(unexplored ? 3 : 1);
+      weights.push(level === 'raging' ? (nearest <= 8 ? 3 : 1) : unexplored ? 3 : 1);
     }
   }
   if (!candidates.length) return null;
@@ -173,7 +183,10 @@ export function spawnBarbarians(game: Game): string | null {
     roll -= weights[i]!;
   }
   // Early raids are small; full-size bands after turn 100.
-  const maxCount = game.turn < 100 ? Math.max(profile.minCount, profile.maxCount - 1) : profile.maxCount;
+  const maxCount =
+    game.turn < 100 && level !== 'raging'
+      ? Math.max(profile.minCount, profile.maxCount - 1)
+      : profile.maxCount;
   const count = game.rng.intRange(profile.minCount, maxCount);
   const pool = barbarianUnitPool(game);
   for (let i = 0; i < count; i++) {
@@ -200,13 +213,15 @@ export function runBarbarians(game: Game): void {
   for (const city of game.cities) {
     if (city.civId !== BARBARIAN_CIV_ID) continue;
     const garrison = game.unitsAt(city.x, city.y).filter((u) => u.civId === BARBARIAN_CIV_ID);
-    if (garrison.length < 2 && game.rng.chance(level === 'raging' ? 0.15 : 0.07)) {
+    const want = level === 'raging' ? 2 : 1;
+    if (garrison.length < want && game.rng.chance(level === 'raging' ? 0.15 : 0.08)) {
       const pool = barbarianUnitPool(game);
       game.spawnUnit(BARBARIAN_CIV_ID, pool[pool.length - 1]!, city.x, city.y).movesLeft = 0;
     }
   }
 
-  const minOdds = level === 'raging' ? 0.2 : level === 'restless' ? 0.3 : 0.4;
+  // Raging hordes throw themselves at walls; calmer bands pick fights they can win.
+  const minOdds = level === 'raging' ? 0.1 : level === 'restless' ? 0.35 : 0.45;
   const barbs = game.units.filter((u) => u.civId === BARBARIAN_CIV_ID && u.movesLeft > 0);
   for (const unit of barbs) {
     if (!game.units.includes(unit)) continue;
@@ -235,8 +250,7 @@ export function runBarbarians(game: Game): void {
           const foes = game.unitsAt(x, y).filter((u) => u.civId !== BARBARIAN_CIV_ID);
           if (!foes.length && !(city && city.civId !== BARBARIAN_CIV_ID)) continue;
           const odds = foes.length ? estimateAttackOdds(game, unit, x, y) : 1;
-          const bonus = city ? 0.1 : 0;
-          if (!bestAdj || odds + bonus > bestAdj.odds) bestAdj = { x, y, odds: odds + bonus };
+          if (!bestAdj || odds > bestAdj.odds) bestAdj = { x, y, odds };
         }
       }
       if (bestAdj && bestAdj.odds >= minOdds) {

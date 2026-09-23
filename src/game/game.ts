@@ -622,7 +622,8 @@ export class Game {
 
   refreshVision(): void {
     for (const civ of this.civs) {
-      if (civ.isBarbarian) continue;
+      // Perf: dead / unseated roster slots have nothing to reveal (called on every move).
+      if (civ.isBarbarian || (!civ.alive && civ.id !== this.config.playerCivId)) continue;
       clearVisibility(this.map, civ.id);
       for (const u of this.units.filter((x) => x.civId === civ.id && x.embarkedOn === null)) {
         const ut = this.getUnitType(u.typeId);
