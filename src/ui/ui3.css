@@ -126,3 +126,133 @@
   .units-sheet { left: auto; width: min(440px, 60vw); max-height: calc(100% - 0.5rem); }
   .uh-actions { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
 }
+
+/* ——— Tech tree: sheet header with the primary action; phone bottom sheet / landscape side pane ——— */
+.tech-settings > .tech-settings-sum { display: none; }
+.tech-settings[open] > .tech-toolbar { display: flex; }
+.tech-sheet-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  position: sticky;
+  top: -0.65rem;
+  z-index: 2;
+  margin: -0.65rem -0.75rem 0.4rem;
+  padding: 0.55rem 0.75rem 0.45rem;
+  background: linear-gradient(180deg, #16203a 0%, #111a2e 100%);
+  border-bottom: 1px solid rgba(180, 148, 64, 0.4);
+}
+.tech-sheet-grip { display: none; }
+.tech-sheet-cta:empty { display: none; }
+@media (min-width: 901px) and (min-height: 501px) {
+  .tech-sheet-head { grid-template-columns: minmax(0, 1fr); }
+  .tech-sheet-cta .tech-research-btn { width: 100%; }
+}
+.tech-sheet-title { min-width: 0; }
+.tech-sheet-title .tech-detail-head { margin: 0; }
+.tech-sheet-title h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tech-sheet-title .tech-detail-meta { margin: 0.1rem 0 0; }
+.tech-sheet-cta .tech-research-btn { width: auto; margin: 0; min-height: 40px; white-space: nowrap; padding: 0.3rem 0.7rem !important; }
+.tech-sheet-cta .tech-detail-done { margin: 0; font-size: 0.78rem; }
+.tech-goal-box { margin-bottom: 0.4rem; }
+
+@media (max-width: 900px), (max-height: 500px) {
+  .overlay > .modal.tech-modal > .modal-body.tech-body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden !important;
+    padding-bottom: calc(0.35rem + var(--safe-bottom));
+    gap: 0.35rem;
+  }
+  .tech-settings { flex: 0 0 auto; }
+  .tech-settings > .tech-settings-sum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.1rem 0.6rem;
+    min-height: 44px;
+    padding: 0.3rem 0.5rem;
+    list-style: none;
+    cursor: pointer;
+    color: #d8e0f0;
+    font-size: 0.82rem;
+    background: #0c1422;
+    border: 1px solid rgba(180, 148, 64, 0.45);
+  }
+  .tech-settings > .tech-settings-sum::-webkit-details-marker { display: none; }
+  .tech-settings-sum .glyph { width: 16px; height: 16px; vertical-align: -3px; }
+  .tech-settings-sum .muted { color: #a8b4c8; }
+  .tech-settings-more { margin-left: auto; color: var(--chrome-brass-hi); font-size: 0.75rem; }
+  .tech-settings[open] .tech-settings-more { visibility: hidden; }
+  .tech-settings[open] > .tech-toolbar { margin-top: 0.35rem; }
+  .tech-legend { display: none !important; }
+  .tech-main {
+    position: relative;
+    flex: 1 1 auto !important;
+    min-height: 0;
+    display: flex;
+  }
+  .tech-canvas-shell { flex: 1 1 auto !important; min-height: 0; min-width: 0; }
+  .tech-canvas-shell .tech-canvas-wrap {
+    height: 100% !important;
+    max-height: none !important;
+    min-height: 0 !important;
+  }
+  .tech-detail { font-size: 0.8rem; }
+  .tech-sheet-grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0 !important;
+    font-size: 1.1rem;
+    background: #0c1422 !important;
+    background-image: none !important;
+    border: 1px solid rgba(180, 148, 64, 0.55) !important;
+    box-shadow: none !important;
+    color: var(--chrome-brass-hi) !important;
+  }
+}
+
+/* Portrait phones: detail is a bottom sheet over the tree (peek ≈120px). */
+@media (max-width: 900px) and (min-height: 501px) {
+  .tech-main { flex-direction: column; }
+  .tech-canvas-shell .tech-zoom-sizer { margin-bottom: 132px; }
+  .tech-zoom-ctl { bottom: 130px !important; }
+  .tech-main > .tech-detail {
+    position: absolute !important;
+    left: 0;
+    right: 0;
+    bottom: 0 !important;
+    width: auto !important;
+    z-index: 6;
+    height: auto;
+    max-height: 120px !important;
+    overflow: hidden !important;
+    padding-top: 0.65rem;
+    box-shadow: 0 -8px 20px #000a, inset 0 0 0 1px #0008;
+    transition: max-height 0.18s ease-out;
+  }
+  .tech-main > .tech-detail.sheet-open { max-height: 64% !important; overflow-y: auto !important; }
+  .tech-sheet-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .tech-main > .tech-detail:not(.sheet-open) .tech-sheet-body { opacity: 0.55; pointer-events: none; }
+}
+/* Landscape phones: tree left, details right (header + action pinned). */
+@media (max-height: 500px) {
+  .tech-main { flex-direction: row !important; gap: 0.4rem; }
+  .tech-main > .tech-detail {
+    position: relative !important;
+    bottom: auto !important;
+    flex: 0 0 min(300px, 38vw) !important;
+    width: min(300px, 38vw) !important;
+    max-height: none !important;
+    height: 100%;
+    overflow-y: auto !important;
+  }
+  .tech-sheet-grip { display: none !important; }
+  .tech-sheet-head { grid-template-columns: minmax(0, 1fr); }
+  .tech-sheet-cta .tech-research-btn { width: 100%; }
+  .overlay > .modal.tech-modal > .civ2-titlebar { min-height: 40px !important; }
+}

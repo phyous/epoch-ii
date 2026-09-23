@@ -92,6 +92,29 @@ const SCENES: Scene[] = [
       });
     },
   },
+  {
+    name: 'tech-tree',
+    run: async (page) => {
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        g.playerCiv.researchGoal = null;
+        w.__epochApp.techSelectedId = 'monotheism';
+        w.__epochApp.showTech();
+      });
+    },
+  },
+  {
+    name: 'tech-tree-sheet-open',
+    run: async (page) => {
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        w.__epochApp.techSelectedId = 'theory_of_gravity';
+        w.__epochApp.techSheetOpen = true;
+        w.__epochApp.showTech();
+      });
+    },
+  },
 ];
 
 test.describe('ui3 screenshots', () => {

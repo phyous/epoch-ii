@@ -236,6 +236,12 @@ export class App {
   techHoverId: string | null = null;
   /** Tech tree scale (pinch / buttons); null = auto (smaller on phones). */
   techZoom: number | null = null;
+  /** Phone tech sheet: expanded (true) or peeking at its header (false). */
+  techSheetOpen = false;
+  /** Phone tech toolbar: rates / filters unfolded. */
+  techSettingsOpen = false;
+  /** After a node tap: scroll it clear of the sheet. */
+  techRevealSelected = false;
   techTreeCentered = false;
   newGameOpts = {
     mapSize: 'small' as MapSize,
@@ -5716,37 +5722,48 @@ export class App {
                 : null;
           const turnsTxt =
             turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ~${turns} turns`;
+          // Primary action lives in the sheet header so it is always visible (phones peek).
+          let cta = '';
+          let goalBox = '';
+          if (canPick) {
+            cta = `<button type="button" class="tech-research-btn" data-testid="tech-research-btn"${
+              selectedState === 'researching' ? ' disabled' : ''
+            }>${selectedState === 'researching' ? 'Researching' : 'Research this'}</button>`;
+          } else if (selectedState === 'discovered') {
+            cta = '';
+          } else {
+            const path = techPathTo(civ, selectedTech.id);
+            const beak = beakers > 0 ? beakers : 0;
+            // Civ II: each further advance costs more as the known-tech count grows.
+            const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
+            const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
+            const isGoal = goalId === selectedTech.id;
+            cta = `<button type="button" class="tech-research-btn tech-goal-btn" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set goal'}</button>`;
+            goalBox = `<div class="tech-goal-box" data-testid="tech-goal-box">
+              <p class="tech-goal-path"><span class="lbl">Path (${path.length} advances · ${eta})</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(' → ')}</p>
+            </div>`;
+          }
+          const open = this.techSheetOpen;
           return `
-            <div class="tech-detail" data-testid="tech-detail">
-              <div class="tech-detail-head">
-                <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
-                <span class="tech-detail-era">${selectedTech.era}</span>
+            <div class="tech-detail${open ? ' sheet-open' : ''}" data-testid="tech-detail">
+              <div class="tech-sheet-head">
+                <button type="button" class="tech-sheet-grip" data-testid="tech-sheet-toggle" aria-expanded="${open}" aria-label="${open ? 'Collapse details' : 'Expand details'}"><span aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+                <div class="tech-sheet-title">
+                  <div class="tech-detail-head">
+                    <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
+                    <span class="tech-detail-era">${selectedTech.era}</span>
+                  </div>
+                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
+                </div>
+                <div class="tech-sheet-cta">${cta}</div>
               </div>
-              <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
-              <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
-              <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
-              <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
-              <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${unlock.text}</span>`}</div></div>
-              ${
-                canPick
-                  ? `<button type="button" class="tech-research-btn" data-testid="tech-research-btn"${
-                      selectedState === 'researching' ? ' disabled' : ''
-                    }>${selectedState === 'researching' ? 'Currently researching' : 'Research this'}</button>`
-                  : selectedState === 'discovered'
-                    ? '<p class="muted tech-detail-done">Already discovered</p>'
-                    : (() => {
-                        const path = techPathTo(civ, selectedTech.id);
-                        const beak = beakers > 0 ? beakers : 0;
-                        // Civ II: each further advance costs more as the known-tech count grows.
-                        const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
-                        const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
-                        const isGoal = goalId === selectedTech.id;
-                        return `<div class="tech-goal-box" data-testid="tech-goal-box">
-                          <p class="tech-goal-path"><span class="lbl">Path (${path.length} advances · ${eta})</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(' → ')}</p>
-                          <button type="button" class="tech-research-btn tech-goal-btn" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Research this (set goal)'}</button>
-                        </div>`;
-                      })()
-              }
+              <div class="tech-sheet-body">
+                ${goalBox}
+                <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
+                <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
+                <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
+                <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${unlock.text}</span>`}</div></div>
+              </div>
             </div>`;
         })()
       : '<div class="tech-detail empty" data-testid="tech-detail"><p class="muted">Select an advance</p></div>';
@@ -5755,6 +5772,12 @@ export class App {
       <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
         ${this.modalTitlebar('Research', `<span data-testid="tech-known-count">Known ${civ.techs.length}/${TECHS.length}</span>`)}
         <div class="modal-body tech-body">
+          <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen ? '' : ' open'}>
+          <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
+            <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ~${currentTurns}t` : ''}</span>
+            <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ⚑ ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
+            <span class="tech-settings-more" aria-hidden="true">Rates ▾</span>
+          </summary>
           <div class="tech-toolbar">
             <label class="tech-rate">Science
               <input data-testid="sci-rate" type="range" min="0" max="10" value="${civ.scienceRate}" />
@@ -5791,6 +5814,7 @@ export class App {
             </label>
             <span class="tech-hint muted">Drag / pinch / arrows · tap an advance for details · Esc closes</span>
           </div>
+          </details>
           <div class="tech-main">
             <div class="tech-canvas-shell">
             <div class="tech-canvas-wrap" data-testid="tech-canvas" tabindex="0">
@@ -5998,6 +6022,19 @@ export class App {
       this.updateHUD();
     });
 
+    overlay.querySelector('[data-testid="tech-sheet-toggle"]')?.addEventListener('click', () => {
+      this.techSheetOpen = !this.techSheetOpen;
+      const d = overlay.querySelector('[data-testid="tech-detail"]');
+      d?.classList.toggle('sheet-open', this.techSheetOpen);
+      const t = overlay.querySelector('[data-testid="tech-sheet-toggle"]');
+      if (t) {
+        t.setAttribute('aria-expanded', String(this.techSheetOpen));
+        t.innerHTML = `<span aria-hidden="true">${this.techSheetOpen ? '▾' : '▴'}</span>`;
+      }
+    });
+    overlay.querySelector('[data-testid="tech-settings"]')?.addEventListener('toggle', (ev) => {
+      if (compact) this.techSettingsOpen = (ev.currentTarget as HTMLDetailsElement).open;
+    });
     overlay.querySelector('[data-testid="tech-dim"]')?.addEventListener('change', (ev) => {
       this.techHideDiscovered = (ev.target as HTMLInputElement).checked;
       this.showTech();
@@ -6012,6 +6049,7 @@ export class App {
       const el = btn as HTMLElement;
       el.addEventListener('click', () => {
         this.techSelectedId = el.dataset.tech!;
+        this.techRevealSelected = true;
         this.showTech();
       });
       el.addEventListener('pointerenter', () => {
@@ -6198,6 +6236,25 @@ export class App {
     }
     queueMicrotask(() => {
       applyPan();
+      // Keep a tapped advance clear of the peeking bottom sheet (phones).
+      if (this.techRevealSelected) {
+        this.techRevealSelected = false;
+        const node = overlay.querySelector('.tech-node.selected') as HTMLElement | null;
+        const sheet = overlay.querySelector('[data-testid="tech-detail"]') as HTMLElement | null;
+        if (node && sheet) {
+          const nr = node.getBoundingClientRect();
+          const sr = sheet.getBoundingClientRect();
+          const wr = wrap.getBoundingClientRect();
+          const covered = sr.top < nr.bottom && sr.bottom > nr.top && sr.left < nr.right && sr.right > nr.left;
+          if (covered && sr.top > wr.top + 40) {
+            wrap.scrollTop += nr.bottom - sr.top + 16;
+            syncPanFromScroll();
+          } else if (covered && sr.left > wr.left + 40) {
+            wrap.scrollLeft += nr.right - sr.left + 16;
+            syncPanFromScroll();
+          }
+        }
+      }
       wrap.focus({ preventScroll: true });
     });
     this.bindModalClose(overlay);

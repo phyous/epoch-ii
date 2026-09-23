@@ -446,3 +446,71 @@ test.describe('ui3 units here + naval (phone 390x844)', () => {
     expect(on).toBe(ship);
   });
 });
+
+for (const vp of [PHONES[1]!, PHONES[2]!]) {
+  test.describe(`ui3 tech tree ${vp.name}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+    test('tech tree: tree visible, action button always in view, nodes never hidden behind details', async ({ page }) => {
+      await tiny(page);
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        w.__epochGame.playerCiv.researchGoal = null;
+        w.__epochApp.techSelectedId = null;
+        w.__epochApp.showTech();
+      });
+      await expect(page.getByTestId('tech-modal')).toBeVisible();
+      const wrap = page.getByTestId('tech-canvas');
+      const wb = (await wrap.boundingBox())!;
+      // The tree itself gets real estate (landscape used to hide it entirely).
+      expect(wb.height).toBeGreaterThan(vp.height > 500 ? 400 : 160);
+      expect(wb.width).toBeGreaterThan(vp.height > 500 ? 300 : 380);
+      // Pick a locked advance: the header shows Set goal, in the viewport.
+      const locked = page.locator('.tech-node.tech-locked').first();
+      await locked.scrollIntoViewIfNeeded();
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const n = document.querySelector('.tech-node.tech-locked') as HTMLElement;
+        w.__epochApp.techSelectedId = n.dataset.tech;
+        w.__epochApp.showTech();
+      });
+      await expect(page.getByTestId('tech-goal-btn')).toBeInViewport({ ratio: 1 });
+      const detail = page.getByTestId('tech-detail');
+      const db = (await detail.boundingBox())!;
+      // Set goal straight from the header.
+      await page.getByTestId('tech-goal-btn').tap();
+      const goal = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.researchGoal);
+      expect(goal).toBeTruthy();
+      if (vp.height > 500) {
+        // Portrait: a peeking bottom sheet (~120px), full width, at the bottom of the tree.
+        expect(db.height).toBeLessThanOrEqual(124);
+        expect(db.y + db.height).toBeGreaterThan(wb.y + wb.height - 4);
+        // Scroll to the very bottom: the lowest node sits clear of the sheet and is tappable.
+        const res = await page.evaluate(() => {
+          const wrapEl = document.querySelector('[data-testid="tech-canvas"]') as HTMLElement;
+          wrapEl.scrollTop = wrapEl.scrollHeight;
+          const nodes = [...document.querySelectorAll('.tech-node')] as HTMLElement[];
+          const lowest = nodes.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a));
+          wrapEl.scrollLeft = Math.max(0, lowest.offsetLeft * 0.8 - 40);
+          const sheet = document.querySelector('[data-testid="tech-detail"]')!.getBoundingClientRect();
+          const r = lowest.getBoundingClientRect();
+          return { id: lowest.dataset.tech, bottom: r.bottom, sheetTop: sheet.top, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        });
+        expect(res.bottom).toBeLessThanOrEqual(res.sheetTop);
+        await page.touchscreen.tap(res.x, res.y);
+        await expect(page.getByTestId('tech-detail-name')).toHaveText(await page.evaluate((id) => document.querySelector(`[data-tech="${id}"] .tech-node-name`)!.textContent!.replace('⚑ ', ''), res.id));
+        // Expand, then collapse, the sheet; the CTA stays visible either way.
+        await page.getByTestId('tech-sheet-toggle').tap();
+        await expect(detail).toHaveClass(/sheet-open/);
+        await expect.poll(async () => (await detail.boundingBox())!.height).toBeGreaterThan(150);
+        await page.getByTestId('tech-sheet-toggle').tap();
+        await expect(detail).not.toHaveClass(/sheet-open/);
+      } else {
+        // Landscape: side pane to the right of the tree.
+        expect(db.x).toBeGreaterThanOrEqual(wb.x + wb.width - 2);
+        expect(db.width).toBeLessThan(vp.width * 0.45);
+      }
+      await noHorizontalOverflow(page, 'tech');
+    });
+  });
+}
