@@ -1537,6 +1537,7 @@ export class App {
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
         const cityHere = g.cityAt(u.x, u.y);
         const canFound = ut.settler ? g.canFoundCity(u) : false;
+        const tooClose = ut.settler && !cityHere && g.tooCloseToCity(u.x, u.y);
         const viewCityBtn =
           cityHere && cityHere.civId === g.config.playerCivId
             ? `<button data-testid="btn-view-city" class="primary">Open City</button>`
@@ -1568,7 +1569,7 @@ export class App {
           ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
           ${ut.transport ? `<p>Cargo ${(Array.isArray(u.cargo) ? u.cargo : (u.cargo = [])).length}/${ut.transport}</p>` : ''}
           <div class="btn-row">
-            ${ut.settler ? `<button data-testid="btn-found" ${canFound ? '' : 'disabled'} title="${canFound ? 'Found a city here' : cityHere ? 'Tile already has a city' : 'Cannot found city on this tile'}">Found City (B)</button>` : ''}
+            ${ut.settler ? `<button data-testid="btn-found" ${canFound ? '' : 'disabled'} title="${canFound ? 'Found a city here' : cityHere ? 'Tile already has a city' : tooClose ? 'Too close to another city' : 'Cannot found city on this tile'}">Found City (B)</button>` : ''}
             ${u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep'
               ? `<button data-testid="btn-wake">${g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' ? 'Cancel Goto (U)' : 'Wake (U)'}</button>`
               : `<button data-testid="btn-fortify">Fortify (F)</button><button data-testid="btn-skip" title="Skip remaining moves this turn">Skip (Space)</button>`}
