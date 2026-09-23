@@ -7648,5 +7648,161 @@ test.describe('Epoch II', () => {
     ).toEqual([]);
   });
 
+  // NEXTIDLE-PROD-LENGTH play44h [P1]: listen from navigation start — do NOT clear
+  // console arrays before Begin. Found→maybeShow alone must not TypeError; nor Begin.
+  test('NEXTIDLE play44h: Found→Barracks→Warrior→Begin entire flow; zero length TypeErrors', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const lengthTypeErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.stack || err.message);
+    });
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (/TypeError/i.test(text) && /length/i.test(text)) {
+        lengthTypeErrors.push(`${msg.type()}: ${text}`);
+      }
+    });
+
+    // Listeners registered BEFORE navigation
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('44');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    const founded = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          cities: { id: number; civId: number; name: string; production: string | null }[];
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+          }[];
+          foundCity: (u: { id: number }) => boolean;
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          civs: { researching: string | null; techs: string[] }[];
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown;
+          notePlayerProductionIdle: (
+            city: { id: number; civId: number },
+            finishedId: string,
+            finishedName: string
+          ) => void;
+        };
+        __epochApp: {
+          updateHUD: () => void;
+          sciencePickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          productionPickerTab: string;
+          maybeShowProductionPicker: () => boolean;
+          screen: string;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === pid && u.typeId === 'settler');
+      if (!settler) return { ok: false as const, reason: 'no settler' };
+      g.selectedUnitId = settler.id;
+      const ok = g.foundCity(settler);
+      if (!ok) return { ok: false as const, reason: 'foundCity failed' };
+      const rome = g.cities.find((c) => c.civId === pid);
+      if (!rome) return { ok: false as const, reason: 'no city' };
+      rome.name = 'Rome';
+      rome.production = null;
+      g.playerProductionIdleQueue = [];
+      g.notePlayerProductionIdle(rome, 'found', 'Settlement');
+      const civ = g.civs[pid]!;
+      if (!Array.isArray(civ.techs)) (civ as { techs: string[] }).techs = [];
+      if (!civ.techs.includes('bronze_working')) civ.techs.push('bronze_working');
+      civ.researching = civ.researching || 'pottery';
+      g.playerJustDiscovered = null;
+      app.sciencePickerGate = false;
+      app.pendingSciencePickerAfterCity = false;
+      app.productionPickerTab = 'units';
+      g.selectedCityId = rome.id;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      app.updateHUD();
+      // Found-time maybeShow — must not TypeError (listeners still active; never cleared)
+      const showed = app.maybeShowProductionPicker();
+      return { ok: true as const, showed, name: rome.name };
+    });
+    expect(founded.ok, JSON.stringify(founded)).toBeTruthy();
+    if (!founded.ok) return;
+    expect(founded.showed).toBe(true);
+
+    // Assert Found-time cleanliness BEFORE Begin (do not clear arrays)
+    expect(
+      pageErrors,
+      `Found-time pageerrors:\n${pageErrors.join('\n---\n')}`
+    ).toEqual([]);
+    expect(
+      lengthTypeErrors,
+      `Found-time TypeError length:\n${lengthTypeErrors.join('\n')}`
+    ).toEqual([]);
+
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
+
+    // Buildings → Barracks, then Units → Warrior → Begin Production
+    await page.locator('[data-prod-pick-tab="buildings"]').click();
+    await expect(page.getByTestId('prod-pick-barracks')).toBeVisible({ timeout: 5_000 });
+    await page.getByTestId('prod-pick-barracks').click();
+    await page.locator('[data-prod-pick-tab="units"]').click();
+    await page.getByTestId('prod-pick-warrior').click();
+    await expect(page.getByTestId('production-begin')).toBeEnabled();
+    await page.getByTestId('production-begin').click();
+
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => {
+          const g = (
+            window as unknown as {
+              __epochGame: {
+                statusMessage: string;
+                cities: { name: string; production: string | null }[];
+              };
+            }
+          ).__epochGame;
+          const rome = g.cities.find((c) => c.name === 'Rome');
+          return {
+            status: g.statusMessage,
+            prod: rome?.production ?? null,
+            picker: !!document.querySelector('[data-testid="production-picker"]'),
+          };
+        });
+      })
+      .toMatchObject({
+        prod: 'warrior',
+        picker: false,
+      });
+
+    const status = await page.evaluate(() => {
+      return (window as unknown as { __epochGame: { statusMessage: string } }).__epochGame
+        .statusMessage;
+    });
+    expect(status).toMatch(/Rome producing Warrior/i);
+    // Entire flow — Found through Begin — zero pageerror / TypeError length
+    expect(pageErrors, `pageerrors:\n${pageErrors.join('\n---\n')}`).toEqual([]);
+    expect(
+      lengthTypeErrors,
+      `TypeError length console:\n${lengthTypeErrors.join('\n')}`
+    ).toEqual([]);
+  });
+
 
 });
