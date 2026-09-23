@@ -630,9 +630,9 @@ export function isOcean(t: Tile): boolean {
  *
  * IMPORTANT: the city screen work radius is Civ II–style 5×5 minus corners (distance ≤2).
  * Ocean at distance 2 can appear in that grid while this returns false — that city is
- * inland for naval production. Sea units may only leave a city onto an adjacent ocean
- * tile (see Game.canUnitEnter), so widening this to the work radius would spawn ships
- * that cannot reach the sea.
+ * inland for naval production and Port Facility. Sea units may only leave a city onto
+ * an adjacent ocean tile (see Game.canUnitEnter), so widening this to the work radius
+ * would spawn ships that cannot reach the sea.
  */
 export function isCoastal(map: GameMap, x: number, y: number): boolean {
   if (!isLand(map.tiles[y]![x]!)) return false;
