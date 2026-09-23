@@ -8704,5 +8704,270 @@ test.describe('Epoch II', () => {
     }
   });
 
+  // --- MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG ---
+  // AI (or any rival) taking player cities must leave a visible city-lost / capture
+  // log. Defeat only after the last city falls, and the capture line must still be
+  // visible on the ticker (status HUD used to early-return before refreshing it).
+
+  test('MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: AI capture of non-last city logs and does not defeat', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: any;
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+
+      // Ensure player has two cities
+      const first = g.cities.find((c: any) => c.civId === pid);
+      if (!first) return { ok: false as const, reason: 'no player city' };
+      let second = g.cities.find((c: any) => c.civId === pid && c.id !== first.id);
+      if (!second) {
+        let placed = false;
+        for (let dy = -3; dy <= 3 && !placed; dy++) {
+          for (let dx = -3; dx <= 3 && !placed; dx++) {
+            if (Math.abs(dx) + Math.abs(dy) < 2) continue;
+            const x = first.x + dx;
+            const y = first.y + dy;
+            if (x < 1 || y < 1 || x >= g.map.width - 1 || y >= g.map.height - 1) continue;
+            const t = g.map.tiles[y]?.[x];
+            if (!t || t.terrain === 'ocean') continue;
+            if (g.cityAt?.(x, y) || g.cities.some((c: any) => c.x === x && c.y === y)) continue;
+            second = g.spawnCity(pid, x, y, 2);
+            placed = true;
+          }
+        }
+      }
+      if (!second) return { ok: false as const, reason: 'could not place second city' };
+
+      // Evacuate first city and put rival warrior adjacent
+      g.units = g.units.filter(
+        (u: any) => !(u.civId === pid && u.x === first.x && u.y === first.y)
+      );
+      let ax = first.x;
+      let ay = first.y;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [-1, -1],
+      ]) {
+        const x = first.x + dx;
+        const y = first.y + dy;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean') continue;
+        if (g.cities.some((c: any) => c.x === x && c.y === y)) continue;
+        ax = x;
+        ay = y;
+        break;
+      }
+      const attacker = g.spawnUnit(rival.id, 'warrior', ax, ay);
+      attacker.movesLeft = 3;
+      if (!g.civs[rival.id].atWar.includes(pid)) g.civs[rival.id].atWar.push(pid);
+      if (!g.civs[pid].atWar.includes(rival.id)) g.civs[pid].atWar.push(rival.id);
+
+      // Stale combat line that previously stuck on the ticker through defeat
+      g.statusMessage = 'Warrior* repelled Spearman!';
+      g.lastCombatFeedback = {
+        attackerName: 'Spearman',
+        defenderName: 'Warrior*',
+        attack: 1,
+        defense: 2,
+        log: 'Warrior* repelled Spearman!',
+        attackerWins: false,
+        defenderDied: false,
+        attackerDied: false,
+        seq: 99,
+        damageToDefender: 0,
+        damageToAttacker: 1,
+      };
+      g.playerCityLossAlerts = [];
+
+      g.captureCity(first, attacker);
+      app.updateHUD();
+
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      const ticker =
+        document.querySelector('[data-testid="log-panel"]')?.textContent ?? '';
+      return {
+        ok: true as const,
+        owner: g.cities.find((c: any) => c.id === first.id)?.civId,
+        rivalId: rival.id,
+        playerCities: g.cities.filter((c: any) => c.civId === pid).length,
+        defeated: !!(g.victory && g.victory.winnerCivId !== pid),
+        logs,
+        ticker,
+        alerts: [...(g.playerCityLossAlerts ?? [])],
+        combatCleared: g.lastCombatFeedback == null,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.owner).toBe(result.rivalId);
+    expect(result.playerCities).toBeGreaterThanOrEqual(1);
+    expect(result.defeated).toBe(false);
+    expect(result.logs).toMatch(/fallen to|captured by|revolted and joined/i);
+    expect(result.alerts.length).toBeGreaterThan(0);
+    expect(result.ticker).toMatch(/fallen to|revolted and joined/i);
+    expect(result.ticker).not.toMatch(/repelled Spearman/i);
+    expect(result.combatCleared).toBe(true);
+  });
+
+  test('MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: last city capture defeats with capture log on ticker', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: any;
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+
+      // Keep exactly one player city; remove settlers so last-city fall eliminates
+      const keep = g.cities.find((c: any) => c.civId === pid);
+      if (!keep) return { ok: false as const, reason: 'no player city' };
+      g.cities = g.cities.filter((c: any) => c.civId !== pid || c.id === keep.id);
+      g.units = g.units.filter((u: any) => u.civId !== pid);
+
+      let ax = keep.x;
+      let ay = keep.y;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const x = keep.x + dx;
+        const y = keep.y + dy;
+        const t = g.map.tiles[y]?.[x];
+        if (!t || t.terrain === 'ocean') continue;
+        if (g.cities.some((c: any) => c.x === x && c.y === y)) continue;
+        ax = x;
+        ay = y;
+        break;
+      }
+      const attacker = g.spawnUnit(rival.id, 'warrior', ax, ay);
+      if (!g.civs[rival.id].atWar.includes(pid)) g.civs[rival.id].atWar.push(pid);
+      if (!g.civs[pid].atWar.includes(rival.id)) g.civs[pid].atWar.push(rival.id);
+
+      g.statusMessage = 'Warrior* repelled Spearman!';
+      g.playerCityLossAlerts = [];
+      g.victory = null;
+      g.screen = 'playing';
+
+      g.captureCity(keep, attacker);
+      app.updateHUD();
+
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      const ticker =
+        document.querySelector('[data-testid="log-panel"]')?.textContent ?? '';
+      const defeatVisible = !!document.querySelector('[data-testid="defeat-screen"]');
+      return {
+        ok: true as const,
+        playerCities: g.cities.filter((c: any) => c.civId === pid).length,
+        defeated: !!(g.victory && g.victory.winnerCivId !== pid),
+        victoryType: g.victory?.type ?? null,
+        logs,
+        ticker,
+        alerts: [...(g.playerCityLossAlerts ?? [])],
+        defeatVisible,
+        cityName: keep.name,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.playerCities).toBe(0);
+    expect(result.defeated).toBe(true);
+    expect(result.victoryType).toBe('conquest');
+    expect(result.defeatVisible).toBe(true);
+    expect(result.logs).toMatch(new RegExp(`${result.cityName}.*fallen to|${result.cityName}.*captured by`, 'i'));
+    expect(result.alerts.some((a) => /fallen to|revolted/i.test(a))).toBe(true);
+    // Ticker must surface the city-lost line (not the stale repel notice)
+    expect(result.ticker).toMatch(/fallen to|revolted and joined/i);
+    expect(result.ticker).not.toMatch(/repelled Spearman/i);
+  });
+
+  test('MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: silent wipe without capture/revolt must not happen', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const pid = g.config.playerCivId;
+      const beforeCities = g.cities.filter((c: any) => c.civId === pid).map((c: any) => c.id);
+      const beforeLogs = (g.logEntries ?? []).length;
+
+      // Force a stale combat line, then advance a turn with no war / no enemy stacks
+      g.statusMessage = 'Warrior* repelled Spearman!';
+      for (const civ of g.civs) {
+        if (civ.id === pid || civ.isBarbarian) continue;
+        civ.atWar = (civ.atWar ?? []).filter((id: number) => id !== pid);
+      }
+      g.civs[pid].atWar = (g.civs[pid].atWar ?? []).filter(
+        (id: number) => g.civs[id]?.isBarbarian
+      );
+      // Park all foreign military far away
+      for (const u of g.units) {
+        if (u.civId === pid) continue;
+        u.x = 0;
+        u.y = 0;
+        u.movesLeft = 0;
+      }
+
+      g.endTurn();
+
+      const afterCities = g.cities.filter((c: any) => c.civId === pid).map((c: any) => c.id);
+      const newLogs = (g.logEntries ?? [])
+        .slice(beforeLogs)
+        .map((e: any) => e.text)
+        .join('\n');
+      const lost = beforeCities.filter((id: number) => !afterCities.includes(id));
+      const lostWithLog = lost.every((id: number) => {
+        const name = g.cities.find((c: any) => c.id === id)?.name ?? '';
+        // City may have transferred — find by id still
+        const city = g.cities.find((c: any) => c.id === id);
+        const label = city?.name ?? name;
+        return /fallen to|captured by|revolted and joined/i.test(newLogs) && !!label;
+      });
+      return {
+        ok: true as const,
+        before: beforeCities.length,
+        after: afterCities.length,
+        lostCount: lost.length,
+        lostWithLog: lost.length === 0 || lostWithLog,
+        defeated: !!(g.victory && g.victory.winnerCivId !== pid),
+        newLogs,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Peaceful endTurn must not silently zero the empire
+    expect(result.after).toBe(result.before);
+    expect(result.lostCount).toBe(0);
+    expect(result.defeated).toBe(false);
+    expect(result.lostWithLog).toBe(true);
+  });
 
 });

@@ -1445,6 +1445,30 @@ export class App {
    * POST-VICTORY-FREEZE: conquest can set g.victory mid-turn while App.screen
    * stays on playing. Surface the end screen (and stop End Turn cycling).
    */
+
+  /**
+   * MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: status ticker resolution.
+   * Prefer sticky player city-loss alerts (capture/revolt during AI phase) so a
+   * stale combat line or the defeat modal cannot hide the cause of the wipe.
+   */
+  syncStatusTicker(g: Game): void {
+    const logs = coerceArrayProp<{ text: string }>(g, 'logEntries');
+    const losses = Array.isArray(g.playerCityLossAlerts)
+      ? g.playerCityLossAlerts.filter((s) => !!s && s.trim())
+      : [];
+    const latest =
+      (losses.length ? losses[losses.length - 1]! : '') ||
+      g.statusMessage ||
+      (logs.length ? logs[logs.length - 1]!.text : '') ||
+      'Ready.';
+    const ticker =
+      this.root.querySelector('[data-testid="log-panel"]') ||
+      this.root.querySelector('[data-testid="log-panel"]');
+    if (ticker) ticker.textContent = latest;
+    const statusBar = this.root.querySelector('[data-testid="status-bar"]');
+    if (statusBar && !ticker) statusBar.textContent = latest;
+  }
+
   syncEndGameUi(): boolean {
     const g = this.game;
     if (!g?.victory) return false;
@@ -1471,6 +1495,10 @@ export class App {
       const turnEl = this.root.querySelector('[data-testid="hud-turn"]');
       if (turnEl) turnEl.textContent = `Turn ${g.turn} · Barbs: ${barbLabel}`;
     }
+    // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: always refresh the status ticker,
+    // including when endgame UI takes over — otherwise city-lost / capture lines
+    // written during the AI phase stay buried under a stale combat notice.
+    this.syncStatusTicker(g);
     if (this.syncEndGameUi()) {
       this.syncEndTurnToast();
       return;
@@ -1517,16 +1545,7 @@ export class App {
         sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta">${prog}</span></span>`;
       }
     }
-    // Prefer statusMessage so load / player-combat notices are not overwritten by older logEntries
-    const logs = coerceArrayProp<{ text: string }>(g, 'logEntries');
-    const latest =
-      g.statusMessage ||
-      (logs.length ? logs[logs.length - 1]!.text : '') ||
-      'Ready.';
-    const ticker = this.root.querySelector('[data-testid="log-panel"]');
-    if (ticker) ticker.textContent = latest;
-    const statusBar = this.root.querySelector('[data-testid="status-bar"]');
-    if (statusBar && !ticker) statusBar.textContent = latest;
+    this.syncStatusTicker(g);
 
     // Unit / selection panel (docked side — never mid-map)
     const up = this.root.querySelector('[data-testid="unit-panel"]');

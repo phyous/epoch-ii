@@ -124,6 +124,13 @@ export class Game {
   cameraY = 0;
   zoom = 1;
   statusMessage = '';
+  /**
+   * MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: sticky city-lost lines for the player.
+   * Survives later AI log noise and the endgame HUD early-return so capture/revolt
+   * of player cities stays visible (including on the defeat ticker).
+   * Cleared at the start of each endTurn. Not persisted.
+   */
+  playerCityLossAlerts: string[] = [];
   /** Brief combat panel payload (player-involved fights only). Not persisted. */
   lastCombatFeedback: (CombatFeedbackData & {
     log: string;
@@ -390,6 +397,14 @@ export class Game {
     this.logEntries.push({ turn: this.turn, text, kind });
     if (this.logEntries.length > 100) this.logEntries.shift();
     this.statusMessage = text;
+  }
+
+  /** Record a player-facing city loss (capture/revolt) that must stay visible. */
+  notePlayerCityLoss(message: string, kind: GameLogEntry['kind'] = 'combat'): void {
+    this.log(message, kind);
+    this.playerCityLossAlerts.push(message);
+    // Stale "repelled" combat panel must not outrank the city-lost notice.
+    this.lastCombatFeedback = null;
   }
 
   /** Log combat + stage Oak & Brass combat-feedback panel when the player is involved. */
@@ -1212,7 +1227,15 @@ export class Game {
     city.shields = 0;
     city.tradeRoutes = [];
     city.disorderTurns = 0;
-    this.log(`${city.name} captured by ${CIVS[newCiv]!.name}!`, 'combat');
+    // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: player losses get sticky city-lost copy
+    if (oldCiv === this.config.playerCivId) {
+      this.notePlayerCityLoss(
+        `${city.name} has fallen to the ${CIVS[newCiv]!.name}!`,
+        'combat'
+      );
+    } else {
+      this.log(`${city.name} captured by ${CIVS[newCiv]!.name}!`, 'combat');
+    }
 
     // Reassign capitals: loser needs a new palace; winner must not lack one
     this.ensurePalace(oldCiv);
@@ -1534,7 +1557,12 @@ export class Game {
     const target = this.civs[city.civId]!;
     const cost = inciteCost(city, target);
     const result = performSpyAction(unit, city, action, actor, target, this.rng, cost);
-    this.log(result.message, 'spy');
+    if (result.inciteToCivId != null) {
+      // Full revolt path: sticky city-lost log, palace, elimination, victory check.
+      this.revoltCity(city, result.inciteToCivId);
+    } else {
+      this.log(result.message, 'spy');
+    }
     if (result.consumed) this.removeUnit(unit);
     unit.movesLeft = 0;
     this.checkAlive();
@@ -1648,6 +1676,8 @@ export class Game {
 
   endTurn(): void {
     if (this.victory) return;
+    // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
+    this.playerCityLossAlerts = [];
     sfxEndTurn();
 
     for (const u of this.units) {
@@ -1946,7 +1976,12 @@ export class Game {
     city.celebrating = false;
     const toName =
       newCivId === BARBARIAN_CIV_ID ? 'Barbarians' : CIVS[newCivId]?.name ?? 'rebels';
-    this.log(`${city.name} revolted and joined ${toName}!`, 'city');
+    const revoltMsg = `${city.name} revolted and joined ${toName}!`;
+    if (oldCiv === this.config.playerCivId) {
+      this.notePlayerCityLoss(revoltMsg, 'city');
+    } else {
+      this.log(revoltMsg, 'city');
+    }
     this.ensurePalace(oldCiv);
     this.ensurePalace(newCivId);
     if (
@@ -2492,6 +2527,7 @@ export class Game {
     // last saved log line, e.g. "Barbarians spotted…").
     g.logEntries = Array.isArray(g.logEntries) ? g.logEntries.slice() : [];
     g.lastCombatFeedback = null;
+    g.playerCityLossAlerts = [];
     g.combatFeedbackSeq = 0;
     g.statusMessage = 'Game loaded.';
     g.log('Game loaded.', 'info');

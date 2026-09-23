@@ -15,6 +15,8 @@ export interface SpyResult {
   consumed: boolean;
   message: string;
   stolenTech?: string;
+  /** When set, caller must apply ownership via revoltCity (full logging / palace / eliminaton). */
+  inciteToCivId?: number;
 }
 
 function isSpy(unit: Unit): boolean {
@@ -148,13 +150,12 @@ export function performSpyAction(
       const chance = Math.min(0.7, 0.25 + bonus + (city.unhappy > city.happy ? 0.2 : 0));
       if (rng.chance(chance)) {
         actor.gold -= goldCostIncite;
-        city.civId = actor.id;
-        city.shields = 0;
-        city.production = 'warrior';
+        // Ownership transfer happens in Game.revoltCity so palace / elimination / logs run.
         return {
           success: true,
           consumed: true,
           message: `${city.name} revolted and joined ${CIVS[actor.id]!.name}!`,
+          inciteToCivId: actor.id,
         };
       }
       actor.gold -= Math.floor(goldCostIncite / 2);
