@@ -587,6 +587,158 @@ test.describe('UI wiring (desktop)', () => {
     expect(r.techs).toContain('bronze_working');
     expect(r.next).toBe('currency');
   });
+  test('tap on an adjacent empty enemy city captures it (no label swallowing)', async ({ page }) => {
+    await tiny(page);
+    const d = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const ec = g.cities.find((c: any) => c.civId !== p);
+      g.units = g.units.filter((u: any) => !(u.x === ec.x && u.y === ec.y));
+      g.units = g.units.filter((u: any) => !(u.x === ec.x - 1 && u.y === ec.y));
+      const t = g.spawnUnit(p, 'tank', ec.x - 1, ec.y);
+      g.refreshVision();
+      g.selectedUnitId = t.id;
+      g.cameraX = ec.x;
+      g.cameraY = ec.y;
+      w.__epochApp.updateHUD();
+      w.__epochApp.renderer.render(g);
+      return { x: ec.x, y: ec.y, id: ec.id };
+    });
+    const pt = await tileClient(page, d.x, d.y);
+    // Tap the lower half of the city tile, where the name plate sits.
+    await page.mouse.click(pt.x, pt.y + 10);
+    const owner = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      return g.cities.find((c: any) => c.id === id).civId === g.config.playerCivId;
+    }, d.id);
+    expect(owner).toBe(true);
+  });
+
+  test('peace-time target asks to declare war before attacking', async ({ page }) => {
+    await tiny(page);
+    const d = await duelSetup(page);
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const p = g.playerCiv;
+      const e = g.cities.find((c: any) => c.civId !== p.id).civId;
+      p.atWar = p.atWar.filter((x: number) => x !== e);
+      g.civs[e].atWar = g.civs[e].atWar.filter((x: number) => x !== p.id);
+    });
+    const pt = await tileClient(page, d.fx, d.fy);
+    await page.mouse.click(pt.x, pt.y + 6);
+    await expect(page.getByTestId('btn-attack-confirm')).toHaveText(/Declare war/);
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.combatFeedbackSeq)).toBe(0);
+    await page.getByTestId('btn-attack-confirm').click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.combatFeedbackSeq)).toBeGreaterThan(0);
+  });
+
+  test('stack picker lists the units on a tile; own city tap opens the city', async ({ page }) => {
+    await tiny(page);
+    const d = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const x = 8;
+      const y = 11;
+      g.units = g.units.filter((u: any) => !(u.x === x && u.y === y));
+      const a = g.spawnUnit(p, 'rifleman', x, y);
+      const b = g.spawnUnit(p, 'tank', x, y);
+      g.refreshVision();
+      g.selectedUnitId = null;
+      g.cameraX = x;
+      g.cameraY = y;
+      w.__epochApp.updateHUD();
+      w.__epochApp.renderer.render(g);
+      const city = g.cities.find((c: any) => c.civId === p);
+      return { x, y, a: a.id, b: b.id, cx: city.x, cy: city.y };
+    });
+    const pt = await tileClient(page, d.x, d.y);
+    await page.mouse.click(pt.x, pt.y + 4);
+    await expect(page.getByTestId('stack-picker')).toBeVisible();
+    await expect(page.getByTestId('stack-pick-unit')).toHaveCount(2);
+    await page.getByTestId('stack-pick-unit').filter({ hasText: 'Tank' }).click();
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.selectedUnitId)).toBe(d.b);
+    // Own city (with garrison) opens on tap
+    await page.evaluate(({ cx, cy }) => {
+      const w = window as unknown as W;
+      w.__epochGame.selectedUnitId = null;
+      w.__epochGame.cameraX = cx;
+      w.__epochGame.cameraY = cy;
+      w.__epochApp.updateHUD();
+      w.__epochApp.renderer.render(w.__epochGame);
+    }, d);
+    const cp = await tileClient(page, d.cx, d.cy);
+    await page.mouse.click(cp.x, cp.y + 8);
+    await expect(page.getByTestId('city-modal')).toBeVisible();
+  });
+
+  test('city loss is a blocking alert; HUD shows net gold and a treasury warning', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      g.playerCityLossAlerts = ['Rome has fallen to the Egyptians!'];
+      w.__epochApp.afterTurn();
+    });
+    await expect(page.getByTestId('city-loss-alert')).toBeVisible();
+    await page.getByTestId('btn-loss-ok').click();
+    await expect(page.getByTestId('city-loss-alert')).toBeHidden();
+    const net = await page.evaluate(() => (window as unknown as W).__epochApp.netGold());
+    await expect(page.getByTestId('hud-gold-net')).toHaveText(net.net >= 0 ? `+${net.net}` : `−${-net.net}`);
+    // Force a deficit: warning appears in the look-ahead
+    const warn = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.civId === g.config.playerCivId);
+      city.buildings.push('bank', 'university', 'factory', 'sewer', 'stock_exchange', 'research_lab');
+      g.playerCiv.gold = 3;
+      g.playerCiv.scienceRate = 10;
+      g.playerCiv.luxRate = 0;
+      w.__epochApp.updateHUD();
+      return w.__epochApp.foresightWarnings().map((x: any) => x.text);
+    });
+    expect(warn.join(' ')).toMatch(/Treasury (will be|is) empty/);
+    await expect(page.getByTestId('hud-gold')).toHaveClass(/hud-gold-warn/);
+  });
+
+  test('government: tap previews, Start revolution confirms', async ({ page }) => {
+    await tiny(page);
+    await page.getByTestId('btn-gov').click();
+    await page.getByTestId('gov-monarchy').click();
+    await expect(page.getByTestId('gov-confirm')).toContainText(/turn/);
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.anarchyTurns)).toBe(0);
+    await page.getByTestId('btn-revolution').click();
+    const r = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv);
+    expect(r.anarchyTurns).toBeGreaterThan(0);
+    expect(r.pendingGovernment).toBe('monarchy');
+    // Ratings differ between governments
+    const texts = await page.locator('.gov-stats').allInnerTexts();
+    expect(new Set(texts).size).toBeGreaterThan(3);
+  });
+
+  test('city: unworking a tile makes an entertainer; eaten shows true consumption', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.civId === g.config.playerCivId);
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      w.__epochApp.openCityById(city.id);
+    });
+    const before = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      return g.cities.find((c: any) => c.id === g.selectedCityId).specialists.entertainer;
+    });
+    await page.locator('.city-radius-iso .mini-cell.worked.clickable').first().click();
+    const after = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.cities.find((x: any) => x.id === g.selectedCityId);
+      return { ent: c.specialists.entertainer, size: c.size };
+    });
+    expect(after.ent).toBe(before + 1);
+    await expect(page.getByTestId('yield-food-eaten')).toContainText(new RegExp(`${after.size * 2} eaten`));
+  });
 });
 
 test.describe('UI wiring (phone 390x844)', () => {
@@ -659,5 +811,32 @@ test.describe('UI wiring (phone 390x844)', () => {
     await expect(page.getByTestId('tech-detail-name')).toBeVisible();
     await expect(page.getByTestId('tech-detail')).toBeInViewport();
     await noHorizontalOverflow(page, 'tech');
+  });
+
+  test('phone action bar: primaries in the bar, the rest behind More ▸ / Build ▸', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      g.playerCiv.techs.push('pottery');
+      const s = g.spawnUnit(p, 'settler', 8, 11);
+      g.selectedUnitId = s.id;
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('btn-sheet-build')).toBeVisible();
+    await expect(page.getByTestId('btn-sheet-more')).toBeVisible();
+    await expect(page.getByTestId('btn-disband')).toHaveCount(0);
+    await page.getByTestId('btn-sheet-more').click();
+    await expect(page.getByTestId('action-sheet-more')).toBeVisible();
+    await expect(page.getByTestId('btn-disband')).toBeVisible();
+    await page.getByTestId('btn-sheet-build').click();
+    await expect(page.getByTestId('action-sheet-build')).toBeVisible();
+    const road = page.getByTestId('btn-road');
+    await expect(road).toBeVisible();
+    const box = (await road.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await road.click();
+    await expect(page.getByTestId('action-sheet-build')).toHaveCount(0);
   });
 });

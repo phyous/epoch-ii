@@ -47,7 +47,7 @@ import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent } from './di
 import { unitFrameIndex, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
-import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
+import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
 import type { Tile, GameLogEntry } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
@@ -186,6 +186,23 @@ function govMeterLevel(kind: 'corruption' | 'production' | 'science', value: num
   return 'Med';
 }
 
+/**
+ * Real, differing ratings from each government's rules (not the legacy multipliers,
+ * which are equal for most governments). `good` = favourable for the player.
+ */
+function govRatings(gov: import('../game/types').GovernmentDef): { label: string; level: 'Low' | 'Med' | 'High'; good: boolean; why: string }[] {
+  const corr: 'Low' | 'Med' | 'High' = gov.corruptionCap >= 0.6 ? 'High' : gov.corruptionCap <= 0.15 ? 'Low' : 'Med';
+  const trade: 'Low' | 'Med' | 'High' = gov.tradeBonus ? 'High' : gov.tilePenalty ? 'Low' : 'Med';
+  const order: 'Low' | 'Med' | 'High' = gov.noUnhappy || (gov.martialLawMax > 0 && gov.unhappyPerAggressor === 0) ? 'High' : gov.unhappyPerAggressor >= 2 ? 'Low' : gov.unhappyPerAggressor > 0 ? 'Low' : 'Med';
+  const growth: 'Low' | 'Med' | 'High' = gov.raptureGrow ? 'High' : gov.tilePenalty ? 'Low' : 'Med';
+  return [
+    { label: 'Corruption', level: corr, good: corr === 'Low', why: `up to ${Math.round(gov.corruptionCap * 100)}% of trade` },
+    { label: 'Trade', level: trade, good: trade === 'High', why: gov.tradeBonus ? '+1 trade on trade tiles' : gov.tilePenalty ? '−1 on yields above 2' : 'no tile bonus' },
+    { label: 'Order', level: order, good: order === 'High', why: gov.noUnhappy ? 'no unhappy citizens' : gov.martialLawMax ? 'martial law, no unrest from units abroad' : 'units abroad and war cause unrest' },
+    { label: 'Growth', level: growth, good: growth === 'High', why: gov.raptureGrow ? 'celebrating cities grow each turn' : gov.tilePenalty ? 'tile penalty slows growth' : 'normal' },
+  ];
+}
+
 function govPips(level: 'Low' | 'Med' | 'High'): string {
   const n = level === 'High' ? 3 : level === 'Med' ? 2 : 1;
   return `<span class="gov-pips" data-level="${level.toLowerCase()}" aria-label="${level}">${'●'.repeat(n)}<span class="gov-pips-empty">${'○'.repeat(3 - n)}</span></span>`;
@@ -278,6 +295,14 @@ export class App {
   pendingAttack: null | { unitId: number; x: number; y: number } = null;
   /** Upgrade needs a confirming second press (shows the gold cost). */
   upgradeArmedId: number | null = null;
+  /** Phone action bar sub-sheet (Build ▸ / More ▸). */
+  actionSheet: 'build' | 'more' | null = null;
+  actionSheetUnit: number | null = null;
+
+  /** Phone / small-tablet layout (matches the compact CSS breakpoint). */
+  isCompact(): boolean {
+    return typeof matchMedia === 'function' && matchMedia('(max-width: 900px), (max-height: 500px)').matches;
+  }
   coachDismissed = false;
   cityProdTab: 'units' | 'buildings' | 'wonders' = 'units';
   pediaCategory: PediaCategory | 'all' = 'units';
@@ -810,6 +835,7 @@ export class App {
             <div class="side-label side-label-orders">Orders</div>
             <div class="panel unit-panel" data-testid="unit-panel"></div>
             <div class="action-bar" data-testid="action-bar">
+              <div class="action-sheet-host hidden" data-testid="action-sheet-host"></div>
               <div class="action-summary" data-testid="action-summary"></div>
               <div class="action-row">
                 <div class="action-scroll" data-testid="action-buttons" role="toolbar" aria-label="Unit orders"></div>
@@ -886,7 +912,16 @@ export class App {
     for (const ev of ['gesturestart', 'gesturechange']) {
       canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false } as AddEventListenerOptions);
     }
-    const onResize = () => this.fitCanvas(canvas);
+    let lastCompact = this.isCompact();
+    const onResize = () => {
+      this.fitCanvas(canvas);
+      const c = this.isCompact();
+      if (c !== lastCompact) {
+        lastCompact = c;
+        this.actionSheet = null;
+        this.renderActionBar();
+      }
+    };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', () => {
       this.closeDrawer();
@@ -2141,6 +2176,7 @@ export class App {
   openDrawer(): void {
     this.drawerOpen = true;
     this.root.querySelector('#game')?.classList.add('drawer-open');
+    this.hideTurnReport();
     this.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'true');
     this.hideTileInfo();
   }
@@ -2306,7 +2342,9 @@ export class App {
       case 'j':
         return ut.popCost ? 'join' : null;
       case 'x':
-        return ut.paradropRange ? 'paradrop' : null;
+        return ut.paradropRange ? 'paradrop' : ut.settler || ut.domain === 'air' ? null : 'explore';
+      case 'k':
+        return ut.settler ? 'auto' : null;
       default:
         return null;
     }
@@ -2320,12 +2358,99 @@ export class App {
       return;
     }
     this.updateHUD();
+    // A lost city is a blocking alert (never a toast that fades on its own).
+    const losses = (Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []).filter(
+      (m) => m && !this.shownLossAlerts.has(m)
+    );
+    if (losses.length) {
+      for (const m of losses) this.shownLossAlerts.add(m);
+      this.showCityLossAlert(losses, () => this.afterTurn());
+      return;
+    }
     // AI leaders who asked for an audience this turn speak first.
     if (this.showDiploEvents(() => this.afterTurn())) return;
     const discovered = g.playerJustDiscovered;
     g.playerJustDiscovered = null;
     if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
-    this.maybeShowProductionPicker();
+    if (this.maybeShowProductionPicker()) return;
+    this.checkGotoIntents();
+  }
+
+  /** Loss alerts already shown (the engine keeps them until the next End Turn). */
+  shownLossAlerts = new Set<string>();
+
+  /** Blocking "city lost" modal with a jump to the city. */
+  showCityLossAlert(messages: string[], onDone: () => void): void {
+    const g = this.game!;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    const city = g.cities.find((c) => messages.some((m) => m.startsWith(c.name)));
+    overlay.innerHTML = `
+      <div class="modal loss-modal" data-testid="city-loss-alert" role="alertdialog" aria-modal="true">
+        ${this.modalTitlebar('City lost', '', 'btn-loss-x')}
+        <div class="modal-body">
+          ${messages.map((m) => `<p class="loss-line">${escAttr(m)}</p>`).join('')}
+          <p class="muted">Units supported by a lost city are disbanded, and its wonders pass to the new owner.</p>
+          <div class="btn-row">
+            ${city ? `<button type="button" data-testid="btn-loss-show">Show on map</button>` : ''}
+            <button type="button" class="primary" data-testid="btn-loss-ok">Understood</button>
+          </div>
+        </div>
+      </div>`;
+    this.screen = 'playing';
+    const done = (show: boolean) => {
+      this.hideOverlay();
+      if (show && city) {
+        g.cameraX = city.x;
+        g.cameraY = city.y;
+        this.requestRender();
+      }
+      onDone();
+    };
+    overlay.querySelector('[data-testid="btn-loss-ok"]')!.addEventListener('click', () => done(false));
+    overlay.querySelector('[data-testid="btn-loss-x"]')!.addEventListener('click', () => done(false));
+    overlay.querySelector('[data-testid="btn-loss-show"]')?.addEventListener('click', () => done(true));
+  }
+
+  /** Empire income per turn: city gold minus building upkeep (engine formulas). */
+  netGold(): { income: number; upkeep: number; net: number } {
+    const g = this.game;
+    if (!g) return { income: 0, upkeep: 0, net: 0 };
+    const civ = g.playerCiv;
+    let income = 0;
+    for (const c of g.cities) {
+      if (c.civId !== civ.id || isInDisorder(c)) continue;
+      income += Math.max(0, calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities).gold);
+    }
+    const upkeep = civBuildingMaintenance(g.cities, civ.id);
+    return { income, upkeep, net: income - upkeep };
+  }
+
+  /** Warnings the player should see before the next turn goes wrong. */
+  foresightWarnings(): { text: string; x?: number; y?: number; cityId?: number }[] {
+    const g = this.game;
+    if (!g) return [];
+    const out: { text: string; x?: number; y?: number; cityId?: number }[] = [];
+    const civ = g.playerCiv;
+    const { net } = this.netGold();
+    if (net < 0) {
+      const turns = Math.floor(civ.gold / -net);
+      if (turns <= 5) out.push({ text: turns <= 0 ? `Treasury is empty (${net} gold/turn): buildings will be sold next turn!` : `Treasury will be empty in ${turns} turn${turns === 1 ? '' : 's'} (${net} gold/turn); buildings will then be sold.` });
+    }
+    for (const c of g.cities) {
+      if (c.civId !== civ.id) continue;
+      const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
+      if (y.shields < 0) out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): a unit will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
+      if (c.food + y.food + (c.celebrating ? 1 : 0) < 0) {
+        const hasSettler = g.supportedUnits(c).some((u) => g.getUnitType(u.typeId).settler);
+        out.push({ text: `${c.name} is starving: ${hasSettler ? 'a Settler will be disbanded' : 'it will shrink'} next turn.`, x: c.x, y: c.y, cityId: c.id });
+      }
+      if (isInDisorder(c)) {
+        const why = g.disorderReason(c);
+        out.push({ text: `${c.name} is in civil disorder${why ? `: ${why}` : ''}.`, x: c.x, y: c.y, cityId: c.id });
+      }
+    }
+    return out;
   }
 
   /**
@@ -2437,7 +2562,7 @@ export class App {
     const pid = g.config.playerCivId;
     const myCities = g.cities.filter((c) => c.civId === pid);
     const allCities = g.cities;
-    const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found/i;
+    const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found|disband|sold|treasury|cannot support|cannot feed/i;
     const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
     const seen = new Set<string>();
     for (const e of entries) {
@@ -2479,8 +2604,14 @@ export class App {
     for (const alert of Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []) {
       if (alert && !seen.has(alert)) {
         seen.add(alert);
-        picks.push({ text: alert, kind: 'combat' });
+        picks.unshift({ text: alert, kind: 'combat' });
       }
+    }
+    // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
+    for (const w of this.foresightWarnings().reverse()) {
+      if (seen.has(w.text)) continue;
+      seen.add(w.text);
+      picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
     if (!picks.length) {
       el.classList.add('hidden');
@@ -2556,9 +2687,19 @@ export class App {
     const mine = !!u && u.civId === g.config.playerCivId;
     const done = () => {
       this.updateHUD();
+      this.maybeAutoAdvance();
       if (ev) this.afterOrdersUi(ev);
       else if (this.screen === 'playing') this.focusPlayShell();
     };
+    if (action === 'sheet-build' || action === 'sheet-more') {
+      const want = action === 'sheet-build' ? 'build' : 'more';
+      this.actionSheet = this.actionSheet === want ? null : want;
+      this.renderActionBar();
+      if (ev) this.afterOrdersUi(ev);
+      return;
+    }
+    // Any real order closes the phone sub-sheet.
+    this.actionSheet = null;
     if (action !== 'goto' && action !== 'improve-toggle' && action !== 'spy-menu') {
       this.gotoMode = false;
       this.clearGotoPreview();
@@ -2682,6 +2823,22 @@ export class App {
       case 'transform':
         g.improveTile(u, 'transform');
         break;
+      case 'explore': {
+        const fn = (g as unknown as { setExplore?: (x: typeof u) => unknown }).setExplore;
+        if (typeof fn === 'function') {
+          fn.call(g, u);
+          this.selectNextMovableUnit();
+        } else this.showToast('Explore is not available yet.');
+        break;
+      }
+      case 'auto': {
+        const fn = (g as unknown as { setAutoWork?: (x: typeof u) => unknown }).setAutoWork;
+        if (typeof fn === 'function') {
+          fn.call(g, u);
+          this.selectNextMovableUnit();
+        } else this.showToast('Automation is not available yet.');
+        break;
+      }
       case 'pillage':
         if (g.pillage(u)) sfxUiConfirm();
         else this.showToast(g.pillageInfo(u).reason || 'Cannot pillage here.');
@@ -2921,17 +3078,34 @@ export class App {
       `background-image:url(./assets/improvements.png);background-position:${-x * 0.625}px 0;background-size:280px 20px;`;
     let html = '';
     let summaryHtml = '';
+    let sheetHtml = '';
+    const compact = this.isCompact();
     if (u && u.civId === pid) {
       const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
       if (!ut.settler) this.improveMenuOpen = false;
+      if (this.actionSheetUnit !== u.id) {
+        this.actionSheet = null;
+        this.actionSheetUnit = u.id;
+      }
+      const P: string[] = [];
+      const S: string[] = [];
+      const B: string[] = [];
       if (!ut.spy) this.spyMenuOpen = false;
       const cityHere = g.cityAt(u.x, u.y);
       const ownCityHere = cityHere && cityHere.civId === pid ? cityHere : null;
-      const idle = u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry';
+      const ord = u.orders as string;
+      const idle =
+        u.fortified || g.hasActiveGoto(u) || u.orders === 'sleep' || u.orders === 'sentry' || ord === 'explore' || ord === 'auto';
       const status = this.targetMode?.unitId === u.id
         ? this.targetMode.kind === 'paradrop'
           ? 'Pick drop zone'
           : 'Pick airbase'
+        : ord === 'explore'
+          ? 'Exploring'
+          : ord === 'auto'
+            ? 'Auto work'
+            : ord === 'work'
+              ? `Working${(u as { workTurns?: number }).workTurns ? ` · ${(u as { workTurns?: number }).workTurns}t` : ''}`
         : u.fortified
           ? 'Fortified'
           : u.orders === 'sentry'
@@ -2960,7 +3134,8 @@ export class App {
             : tooClose
               ? 'Too close to another city (including diagonals)'
               : 'Cannot found city on this tile';
-        html += btn('found', foundLabel, glyph('found'), {
+        const FB = canFound ? P : S;
+        FB[FB.length] = btn('found', foundLabel, glyph('found'), {
           key: 'B',
           title: foundTitle,
           disabled: !canFound,
@@ -2968,21 +3143,22 @@ export class App {
         });
       }
       if (ownCityHere) {
-        html += btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
+        P[P.length] = btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
       }
       if (idle) {
         const cancelGoto = g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' && u.orders !== 'sentry';
-        html += btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
+        P[P.length] = btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
       } else {
-        html += btn('fortify', 'Fortify', glyph('fortify'), {
+        const FT = ut.role === 'military' || ut.role === 'naval' ? P : S;
+        FT[FT.length] = btn('fortify', 'Fortify', glyph('fortify'), {
           key: 'F',
           disabled: ut.domain === 'air',
           reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
         });
-        html += btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
-        html += btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
+        P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
+        S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
       }
-      html += btn('goto', this.gotoMode ? 'Cancel' : 'Goto', glyph('goto'), {
+      P[P.length] = btn('goto', this.gotoMode ? 'Cancel' : 'Goto', glyph('goto'), {
         key: 'G',
         cls: this.gotoMode ? 'active' : '',
         title: 'Goto — pick a destination on the map',
@@ -2992,7 +3168,7 @@ export class App {
       // Join City (settlers in an own city)
       if (ut.popCost && ownCityHere) {
         const room = u.movesLeft > 0;
-        html += btn('join', 'Join City', glyph('join'), {
+        P[P.length] = btn('join', 'Join City', glyph('join'), {
           key: 'J',
           title: `Add ${ut.popCost} population to ${ownCityHere.name}`,
           disabled: !room,
@@ -3004,7 +3180,8 @@ export class App {
       if (ut.domain === 'land' && ut.role === 'military' && ut.attack > 0) {
         const pi = g.pillageInfo(u);
         const what = pi.target ? { farmland: 'Farmland', irrigation: 'Irrigation', mine: 'Mine', fortress: 'Fortress', rail: 'Railroad', road: 'Road' }[pi.target] ?? pi.target : '';
-        html += btn('pillage', 'Pillage', glyph('pillage'), {
+        const PB = pi.ok ? P : S;
+        PB[PB.length] = btn('pillage', 'Pillage', glyph('pillage'), {
           key: 'P',
           sub: pi.ok ? what : undefined,
           title: pi.ok ? `Pillage the ${what.toLowerCase()} here (ends turn)` : 'Pillage',
@@ -3017,7 +3194,8 @@ export class App {
       if (up.to) {
         const armed = this.upgradeArmedId === u.id && up.ok;
         const upKey = idle ? 'Shift+U' : 'U';
-        html += btn('upgrade', armed ? `Confirm ${up.cost}g?` : `Upgrade`, glyph('upgrade'), {
+        const UB = up.ok ? P : S;
+        UB[UB.length] = btn('upgrade', armed ? `Confirm ${up.cost}g?` : `Upgrade`, glyph('upgrade'), {
           key: upKey,
           sub: armed ? up.toName ?? '' : `${up.toName} · ${up.cost}g`,
           title: `Upgrade to ${up.toName} for ${up.cost} gold`,
@@ -3029,7 +3207,7 @@ export class App {
       // Rehome (in an own city that is not this unit's home)
       if (ownCityHere && u.homeCityId !== ownCityHere.id && !ut.settler) {
         const home = g.cities.find((c) => c.id === u.homeCityId);
-        html += btn('rehome', 'Rehome', glyph('home'), {
+        S[S.length] = btn('rehome', 'Rehome', glyph('home'), {
           key: 'H',
           sub: ownCityHere.name,
           title: `Make ${ownCityHere.name} this unit's home city${home ? ` (now ${home.name})` : ' (now free)'}`,
@@ -3040,7 +3218,7 @@ export class App {
         const inCity = !!ownCityHere;
         const full = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
         const active = this.targetMode?.kind === 'paradrop' && this.targetMode.unitId === u.id;
-        html += btn('paradrop', active ? 'Cancel Drop' : 'Paradrop', glyph('paradrop'), {
+        P[P.length] = btn('paradrop', active ? 'Cancel Drop' : 'Paradrop', glyph('paradrop'), {
           key: 'X',
           sub: `range ${ut.paradropRange}`,
           title: 'Paradrop onto explored land within range',
@@ -3053,7 +3231,7 @@ export class App {
       if (ut.domain === 'air') {
         const active = this.targetMode?.kind === 'rebase' && this.targetMode.unitId === u.id;
         const targets = this.rebaseTargets(u);
-        html += btn('rebase', active ? 'Cancel' : 'Rebase', glyph('rebase'), {
+        P[P.length] = btn('rebase', active ? 'Cancel' : 'Rebase', glyph('rebase'), {
           key: 'B',
           sub: `fuel ${u.fuel}/${u.maxFuel}`,
           title: 'Rebase to an own city or carrier in range',
@@ -3073,24 +3251,30 @@ export class App {
         const canFort = techs.includes('construction') || techs.includes('masonry');
         const irrLabel = tf.irrigate?.startsWith('→') ? `Irrig ${tf.irrigate}` : 'Irrigate';
         const mineLabel = tf.mine?.startsWith('→') ? `Mine ${tf.mine}` : 'Mine';
-        html += btn('improve-toggle', this.improveMenuOpen ? 'Build ▴' : 'Build ▾', glyph('build'), {
-          testid: 'btn-improve-toggle',
-          cls: 'act-improve-toggle',
-          title: 'Terrain improvements',
-        });
-        html += `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">
+        const autoWork = typeof (g as unknown as { setAutoWork?: unknown }).setAutoWork === 'function';
+        const gridInner = `${autoWork ? btn('auto', 'Auto work', glyph('auto'), { key: 'K', cls: 'imp-icon-btn imp-auto', title: 'Automate: this unit improves terrain on its own' }) : ''}
           ${btn('irrigate', irrLabel, '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig || !tf.irrigate, title: !canIrrig ? 'Irrigate — needs Pottery' : tf.irrigate ? `Irrigate (${tf.irrigate})` : 'Cannot irrigate this terrain' })}
           ${btn('mine', mineLabel, '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine || !tf.mine, title: !canMine ? 'Mine — needs Bronze Working' : tf.mine ? `Mine (${tf.mine})` : 'Cannot mine this terrain' })}
           ${btn('road', 'Road', '', { key: 'R', cls: 'imp-icon-btn', style: impStyle(192) })}
           ${btn('rail', 'Rail', '', { key: 'L', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? 'Railroad' : 'Needs Railroad tech' })}
           ${btn('fortress', 'Fort', '', { key: ut.engineer ? '' : 'O', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? 'Fortress' : 'Fortress — needs Masonry/Construction' })}
           ${btn('farmland', 'Farm', '', { cls: 'imp-icon-btn', style: impStyle(320), disabled: !canFarm, title: canFarm ? 'Farmland' : 'Needs Refrigeration' })}
-          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? 'Clean pollution' : 'No pollution here' })}
-        </div>`;
+          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? 'Clean pollution' : 'No pollution here' })}`;
+        if (compact) {
+          B[B.length] = gridInner;
+        } else {
+          P[P.length] = btn('improve-toggle', this.improveMenuOpen ? 'Build ▴' : 'Build ▾', glyph('build'), {
+            testid: 'btn-improve-toggle',
+            cls: 'act-improve-toggle',
+            title: 'Terrain improvements',
+          });
+          P[P.length] = `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">${gridInner}</div>`;
+        }
         if (ut.engineer) {
           const fullMoves = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
           const tName = tf.transform ?? '';
-          html += btn('transform', tf.transform ? `Transform` : 'Transform', glyph('transform'), {
+          const TB = compact ? B : P;
+          TB[TB.length] = btn('transform', tf.transform ? `Transform` : 'Transform', glyph('transform'), {
             key: 'O',
             sub: tName ? `${capitalizeTerrain(tile?.terrain ?? '')} ${tName}` : undefined,
             title: tf.transform ? `Transform ${capitalizeTerrain(tile?.terrain ?? '')} ${tName} (takes the whole turn)` : 'Transform terrain',
@@ -3100,13 +3284,13 @@ export class App {
         }
       }
       if (ut.spy) {
-        html += btn('spy-menu', this.spyMenuOpen ? 'Espionage ▴' : 'Espionage…', glyph('spy'), {
+        P[P.length] = btn('spy-menu', this.spyMenuOpen ? 'Espionage ▴' : 'Espionage…', glyph('spy'), {
           title: 'Open espionage operations',
         });
         if (this.spyMenuOpen) {
           const spy = (a: SpyActionId, label: string) =>
             `<button type="button" class="act-btn spy-act" data-spy-action="${a}"><span class="act-label">${label}</span></button>`;
-          html += `<div class="spy-menu" data-testid="spy-menu">
+          P[P.length] = `<div class="spy-menu" data-testid="spy-menu">
             ${spy('investigate', 'Investigate City')}
             ${spy('steal_tech', 'Steal Tech')}
             ${spy('sabotage', 'Sabotage')}
@@ -3115,14 +3299,40 @@ export class App {
           </div>`;
         }
       }
-      if (ut.caravan) html += btn('trade', 'Trade Route', glyph('trade'), { title: 'Establish a trade route' });
+      if (ut.caravan) P[P.length] = btn('trade', 'Trade Route', glyph('trade'), { title: 'Establish a trade route' });
       if (ut.transport && (Array.isArray(u.cargo) ? u.cargo : []).length) {
-        html += btn('unload', 'Unload', glyph('unload'), { testid: 'btn-disembark', title: 'Unload cargo onto adjacent land' });
+        P[P.length] = btn('unload', 'Unload', glyph('unload'), { testid: 'btn-disembark', title: 'Unload cargo onto adjacent land' });
       }
-      html += btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
+      // Explore (auto-explore) for land units that are not settlers
+      if (ut.domain !== 'air' && !ut.settler && typeof (g as unknown as { setExplore?: unknown }).setExplore === 'function') {
+        const EB = ut.role === 'civilian' ? P : S;
+        EB[EB.length] = btn('explore', 'Explore', glyph('explore'), { key: 'X', title: 'Explore automatically' });
+      }
+      S[S.length] = btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
         title: 'Disband this unit',
       });
+      if (!compact) {
+        html += P.join('') + S.join('');
+      } else {
+        html += P.join('');
+        if (B.length) {
+          html += btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
+            testid: 'btn-sheet-build',
+            cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
+            title: 'Terrain work',
+          });
+        }
+        if (S.length) {
+          html += btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
+            testid: 'btn-sheet-more',
+            cls: `act-sheet-toggle${this.actionSheet === 'more' ? ' active' : ''}`,
+            title: 'More orders',
+          });
+        }
+        if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
+        if (this.actionSheet === 'more' && S.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${S.join('')}</div></div>`;
+      }
     } else {
       const selCity = g.selectedCity();
       if (selCity && selCity.civId === pid) {
@@ -3144,6 +3354,11 @@ export class App {
     }
     wrap.innerHTML = html;
     if (summary) summary.innerHTML = summaryHtml;
+    const sheetHost = this.root.querySelector('[data-testid="action-sheet-host"]') as HTMLElement | null;
+    if (sheetHost) {
+      sheetHost.innerHTML = sheetHtml;
+      sheetHost.classList.toggle('hidden', !sheetHtml);
+    }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
   }
 
@@ -3264,6 +3479,9 @@ export class App {
         !u.fortified &&
         u.orders !== 'sleep' &&
         u.orders !== 'sentry' &&
+        (u.orders as string) !== 'explore' &&
+        (u.orders as string) !== 'auto' &&
+        (u.orders as string) !== 'work' &&
         !g.hasActiveGoto(u) &&
         u.embarkedOn === null
     );
@@ -3405,8 +3623,15 @@ export class App {
     {
       const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
       if (goldEl) {
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>`;
-        goldEl.setAttribute('title', `Treasury ${civ.gold} gold · ${governmentLabel(civ)}`);
+        const ng = this.netGold();
+        const runway = ng.net < 0 ? Math.floor(civ.gold / -ng.net) : Infinity;
+        const warn = runway <= 5;
+        goldEl.classList.toggle('hud-gold-warn', warn);
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${ng.net >= 0 ? '+' : '−'}${Math.abs(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>`;
+        goldEl.setAttribute(
+          'title',
+          `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${ng.net >= 0 ? '+' : ''}${ng.net}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
+        );
       }
       const techFull = civ.researching
         ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
@@ -3833,9 +4058,11 @@ export class App {
     const buildings = unlockedBuildings(civ).filter(
       (b) => !cityBuildings.includes(b) && !(productionRequiresCoast(b) && !coastalCity)
     );
+    // True consumption: citizens eat 2 each, plus Settlers' upkeep (never capped at production).
     const eaten = city.size * 2;
-    const grossFood = Math.max(0, yld.food + eaten);
-    const foodConsumed = Math.min(eaten, grossFood);
+    const settlerFood = yld.upkeepFood ?? 0;
+    const grossFood = Math.max(0, yld.food + eaten + settlerFood);
+    const foodConsumed = eaten + settlerFood;
     const needed = foodNeeded(city);
     const foodPct = needed > 0 ? Math.min(100, Math.floor((city.food / needed) * 100)) : 0;
 
@@ -4176,7 +4403,7 @@ export class App {
                   </div>
                   <div class="ledger-bar-row">
                     <div class="ledger-bar" title="Eaten"><div class="ledger-bar-fill food-eaten" style="width:${foodEatenPct}%"></div></div>
-                    <span class="ledger-num muted" data-testid="yield-food-eaten">${foodConsumed} eaten (size=${city.size})</span>
+                    <span class="ledger-num muted${foodConsumed > grossFood ? ' ledger-deficit' : ''}" data-testid="yield-food-eaten">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span>
                   </div>
                   <div class="ledger-net">
                     Net <span class="ledger-net-val ${foodPerTurn >= 0 ? 'pos' : 'neg'}" data-testid="yield-food-net">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span> /turn
@@ -4243,6 +4470,11 @@ export class App {
           <div class="citizen-block">
             ${this.cityYieldLegend()}
             ${this.citizenStrip(city.happy, city.content, city.unhappy)}
+            ${
+              isInDisorder(city)
+                ? `<div class="riot-banner" data-testid="city-riot-reason"><strong>Civil disorder:</strong> ${city.unhappy} unhappy vs ${city.happy} happy — ${escAttr(g.disorderReason(city) || 'too few content citizens')}. Raise luxuries, add entertainers or build a Temple.</div>`
+                : ''
+            }
             ${celebHtml}
             ${specialistHtml}
             ${moodHtml}
@@ -4550,6 +4782,8 @@ export class App {
         const dy = Number((el as HTMLElement).dataset.dy);
         this.cityTileFocus = { cityId: city.id, dx, dy };
         const result = toggleWorkedTile(city, g.map, dx, dy);
+        // Civ II: a citizen taken off a tile becomes an entertainer, not an idle worker.
+        if (result.ok && result.kind === 'unwork' && idleCitizens(city) > 0) addSpecialist(city, 'entertainer');
         g.statusMessage = result.message;
         this.showCity();
         this.updateHUD();
@@ -5558,24 +5792,15 @@ export class App {
         <button type="button" data-gov="${gov.id}" data-testid="gov-${gov.id}" class="gov-pick ${stateClass}${picked ? ' picked' : ''}" title="${lockTitle}" ${unlocked && !isCurrent ? '' : 'aria-disabled="true"'}>
               <div class="gov-title-row">${titleBits}</div>
               <div class="gov-stats">
-                <div class="gov-stat" title="Corruption ${corr}">
-                  ${this.sheetIcon('unhappy', 'Corruption')}
-                  <span class="gov-stat-lab">Corr</span>
-                  ${govPips(corr)}
-                  <span class="gov-stat-val">${corr}</span>
-                </div>
-                <div class="gov-stat" title="Production ${prod}">
-                  ${this.sheetIcon('shield', 'Production')}
-                  <span class="gov-stat-lab">Prod</span>
-                  ${govPips(prod)}
-                  <span class="gov-stat-val">${prod}</span>
-                </div>
-                <div class="gov-stat" title="Science ${sci}">
-                  ${this.sheetIcon('tech', 'Science')}
-                  <span class="gov-stat-lab">Sci</span>
-                  ${govPips(sci)}
-                  <span class="gov-stat-val">${sci}</span>
-                </div>
+                ${govRatings(gov)
+                  .map(
+                    (r) => `<div class="gov-stat gov-stat-${r.good ? 'good' : r.level === 'Med' ? 'mid' : 'bad'}" title="${r.label}: ${r.level} — ${escAttr(r.why)}">
+                  <span class="gov-stat-lab">${r.label}</span>
+                  ${govPips(r.level)}
+                  <span class="gov-stat-val">${r.level}</span>
+                </div>`
+                  )
+                  .join('')}
               </div>
             </button>
         <dl class="gov-effects" data-testid="gov-effects-${gov.id}">${effects}</dl>
