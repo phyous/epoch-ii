@@ -3097,11 +3097,9 @@ export class Game {
   aiSpecialProduction(city: City): string | null {
     const civ = this.civs[city.civId];
     if (!civ) return null;
-    if (city.buildings.includes('palace') || this.cities.filter((c) => c.civId === civ.id).length <= 3) {
-      const part = nextSpacePart(civ);
-      if (part && wonderCity(this.cities, 'apollo') && this.cityCanProduce(city, SPACE_PART_IDS[part])) {
-        return SPACE_PART_IDS[part];
-      }
+    const part = nextSpacePart(civ);
+    if (part && wonderCity(this.cities, 'apollo') && this.cityCanProduce(city, SPACE_PART_IDS[part])) {
+      return SPACE_PART_IDS[part];
     }
     if (civ.techs.includes('space_flight') && this.cityCanProduce(city, 'apollo')) return 'apollo';
     // Only one wonder project per civ at a time; biggest city builds it.

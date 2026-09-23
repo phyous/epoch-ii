@@ -530,9 +530,9 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'offshore_platform', name: 'Offshore Platform', cost: 120, maintenance: 3, requires: 'miniaturization', effect: '+1 shield on worked ocean tiles', requiresCoast: true },
   { id: 'mfg_plant', name: 'Manufacturing Plant', cost: 220, maintenance: 4, requires: 'robotics', effect: '+25% shields (needs Factory)' },
   // Spaceship parts (need the Epoch Spire built somewhere in the world)
-  { id: 'ss_structure', name: 'Space Truss', cost: 80, maintenance: 0, requires: 'space_flight', effect: 'Spaceship frame: holds 1 component or 1/2 module', spacePart: 'structure' },
-  { id: 'ss_component', name: 'Drive Component', cost: 160, maintenance: 0, requires: 'plastics', effect: 'Spaceship drive: each pair cuts travel time', spacePart: 'component' },
-  { id: 'ss_module', name: 'Habitat Module', cost: 320, maintenance: 0, requires: 'superconductor', effect: 'Spaceship habitat / life support: raises success chance', spacePart: 'module' },
+  { id: 'ss_structure', name: 'Space Truss', cost: 200, maintenance: 0, requires: 'space_flight', effect: 'Spaceship frame: 2 per drive component, 3 per habitat module', spacePart: 'structure' },
+  { id: 'ss_component', name: 'Drive Component', cost: 360, maintenance: 0, requires: 'plastics', effect: 'Spaceship drive: each pair cuts travel time', spacePart: 'component' },
+  { id: 'ss_module', name: 'Habitat Module', cost: 560, maintenance: 0, requires: 'superconductor', effect: 'Spaceship habitat / life support: raises success chance', spacePart: 'module' },
   // ---- Wonders (one per world). Effects implemented in wonders.ts / economy / game. ----
   { id: 'oracle', name: 'Oracle of Epochs', cost: 200, maintenance: 0, requires: 'mysticism', effect: 'Wonder: +2 happy in all your cities', wonder: true },
   { id: 'colossus', name: 'Colossus of Dawn', cost: 200, maintenance: 0, requires: 'bronze_working', effect: 'Wonder: +1 trade on ocean tiles worked by your cities', wonder: true },
@@ -540,7 +540,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'hanging_gardens', name: 'Sky Gardens', cost: 200, maintenance: 0, requires: 'pottery', effect: 'Wonder: +1 content in all your cities (+1 happy in host city)', wonder: true, obsoleteBy: 'railroad' },
   { id: 'sun_temple', name: 'Sun Temple', cost: 220, maintenance: 0, requires: 'theology', effect: 'Wonder: temples calm 2 unhappy', wonder: true },
   { id: 'ironworks', name: 'Ironworks', cost: 280, maintenance: 0, requires: 'industrialization', effect: 'Wonder: +50% shields in host city', wonder: true },
-  { id: 'apollo', name: 'Epoch Spire', cost: 400, maintenance: 0, requires: 'space_flight', effect: 'Wonder: opens the space race for every civ with Space Flight; you see every city', wonder: true },
+  { id: 'apollo', name: 'Epoch Spire', cost: 800, maintenance: 0, requires: 'space_flight', effect: 'Wonder: opens the space race for every civ with Space Flight; you see every city', wonder: true },
   { id: 'pyramids', name: 'Terraces of Toil', cost: 220, maintenance: 0, requires: 'masonry', effect: 'Wonder: +25% shields in host city', wonder: true },
   { id: 'great_wall', name: 'Rampart of Ages', cost: 260, maintenance: 0, requires: 'construction', effect: 'Wonder: acts as Walls in all your cities; ×2 defense vs barbarians', wonder: true, obsoleteBy: 'metallurgy' },
   { id: 'lighthouse', name: 'Beacon of the Straits', cost: 200, maintenance: 0, requires: 'map_making', effect: 'Wonder: Triremes sail open ocean; new ships veteran; +1 move for ships', wonder: true, obsoleteBy: 'magnetism' },

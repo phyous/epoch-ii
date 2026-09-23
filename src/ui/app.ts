@@ -1,3 +1,5 @@
+import { wonderSpriteX } from '../game/wonders';
+import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel } from '../game/types';
@@ -93,19 +95,7 @@ const MAP_SIZE_OPTIONS: { id: MapSize; label: string; hint: string }[] = [
 ];
 
 function wonderFrameSx(id: string): number {
-  const order = [
-    'oracle',
-    'colossus',
-    'apollo',
-    'great_library',
-    'hanging_gardens',
-    'sun_temple',
-    'ironworks',
-  ];
-  const i = order.indexOf(id);
-  if (i >= 0) return i * 32;
-  // Unknown id — pin to first frame (sheet is complete; no hash fallback)
-  return 0;
+  return wonderSpriteX(id);
 }
 
 
@@ -129,6 +119,8 @@ function capitalizeTerrain(t: string): string {
 
 function tileStatusLabel(tile: Tile): string {
   const parts = [capitalizeTerrain(tile.terrain)];
+  const special = activeSpecial(tile);
+  if (special) parts.push(special.name);
   if (tile.improvement === 'irrigation') parts.push('Irrigated');
   else if (tile.improvement === 'farmland') parts.push('Farmland');
   else if (tile.improvement === 'mine') parts.push('Mined');
@@ -1563,7 +1555,7 @@ export class App {
         units.some((u) => u.civId !== pid) || (!!city && city.civId !== pid);
       const canGoto = !!sel && sel.civId === pid && !(x === sel.x && y === sel.y) && !hostile;
       body = `
-        <div class="tile-info-title">${capitalizeTerrain(tile.terrain)}${tile.river ? ' · River' : ''} <span class="muted">(${x}, ${y})</span></div>
+        <div class="tile-info-title">${capitalizeTerrain(tile.terrain)}${tile.river ? ' · River' : ''}${activeSpecial(tile) ? ` · ${activeSpecial(tile)!.name}` : ''} <span class="muted">(${x}, ${y})</span></div>
         <div class="tile-info-yields">
           <span><img class="pix-icon" src="./assets/city-ui/food.png" alt="Food" width="14" height="14" /> ${yl.food}</span>
           <span><img class="pix-icon" src="./assets/city-ui/shield.png" alt="Shields" width="14" height="14" /> ${yl.shields}</span>

@@ -3,7 +3,7 @@
  *
  * Once the Epoch Spire stands anywhere in the world, every civ that knows the
  * part's tech may build spaceship parts in its cities:
- *   Space Truss (structure, Space Flight) — frame; each component needs 1, each module 2
+ *   Space Truss (structure, Space Flight) — frame; each component needs 2, each module 3
  *   Drive Component (Plastics)           — each one shortens the flight
  *   Habitat Module (Superconductor)      — life support; 3 give full survival odds
  * The ship launches from the capital; if the capital falls in flight the ship is lost.
@@ -11,7 +11,10 @@
  */
 import type { CivState, SpaceshipState } from './types';
 
-export const SPACE_CAPS = { structure: 24, component: 8, module: 6 } as const;
+export const SPACE_CAPS = { structure: 32, component: 8, module: 6 } as const;
+/** Trusses needed per drive component / per habitat module. */
+export const TRUSS_PER_COMPONENT = 2;
+export const TRUSS_PER_MODULE = 3;
 export const SPACE_PART_IDS = { structure: 'ss_structure', component: 'ss_component', module: 'ss_module' } as const;
 
 export function emptySpaceship(): SpaceshipState {
@@ -52,10 +55,10 @@ function lifeSupport(modules: number): number {
 
 export function spaceshipReport(space: SpaceshipState | undefined): SpaceshipReport {
   const s = space ?? emptySpaceship();
-  const need = s.component + 2 * s.module;
+  const need = TRUSS_PER_COMPONENT * s.component + TRUSS_PER_MODULE * s.module;
   const support = need <= 0 ? 0 : Math.min(1, s.structure / need);
   const success = Math.round(support * lifeSupport(s.module) * 100) / 100;
-  const flightTurns = Math.max(4, 14 - s.component);
+  const flightTurns = Math.max(10, Math.round(22 - 1.5 * s.component));
   const launched = s.launchedTurn != null;
   let reason = '';
   if (s.lost) reason = 'The ship was lost.';
@@ -83,7 +86,7 @@ export function nextSpacePart(civ: CivState): 'structure' | 'component' | 'modul
   const s = civ.space ?? emptySpaceship();
   if (s.launchedTurn != null || s.lost) return null;
   const has = (t: string) => civ.techs.includes(t);
-  const need = s.component + 2 * s.module;
+  const need = TRUSS_PER_COMPONENT * s.component + TRUSS_PER_MODULE * s.module;
   if (s.structure < need + 1 && s.structure < SPACE_CAPS.structure) return 'structure';
   if (has('superconductor') && s.module < 3) return 'module';
   if (has('plastics') && s.component < 4) return 'component';

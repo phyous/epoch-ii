@@ -1778,6 +1778,9 @@ button.hud-audio {
 .mini-cell.terrain-desert { background: #c0a050; }
 .mini-cell.terrain-swamp { background: #3a5a40; }
 .mini-cell.terrain-river { background: #3a7aaa; }
+.mini-cell.terrain-tundra { background: #7a7058; }
+.mini-cell.terrain-glacier { background: #d8dde8; }
+.mini-cell.terrain-jungle { background: #2a7a2c; }
 
 .citizen-block {
   background: #0a1424;

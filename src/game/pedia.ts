@@ -296,8 +296,8 @@ RULES.push(
     blurb: 'Epoch Spire, spaceship parts, launch',
     lines: [
       'Once any civilization completes the Epoch Spire, every civilization with Space Flight may build spaceship parts: Space Truss (frame), Drive Component (Plastics) and Habitat Module (Superconductor).',
-      'Each component needs one truss and each module two. Success odds fall if the frame is too small; one module gives 50% life support, two 80%, three or more 100%.',
-      'Flight time is 14 turns minus one per drive component (at least 4). The ship launches from the capital; if that city falls before arrival the ship is lost.',
+      'Each component needs two trusses and each module three. Success odds fall if the frame is too small; one module gives 50% life support, two 80%, three or more 100%.',
+      'Flight time is 22 turns minus 1.5 per drive component (at least 10). The ship launches from the capital; if that city falls before arrival the ship is lost.',
       'A ship that arrives safely wins the game for its civilization.',
     ],
   }
