@@ -674,7 +674,7 @@ export function findStartPositions(
           if (isLand(n)) land++;
         }
       }
-      if (land < 10) continue;
+      if (land < 14) continue;
       // Room to expand: land within radius 5
       let room = 0;
       for (let dy = -5; dy <= 5; dy++) {
@@ -709,6 +709,68 @@ export function findStartPositions(
       if (starts.length >= count) break;
     }
     if (starts.length >= count) break;
+  }
+  // Fairness pass: nudge the weakest starts toward better nearby spots while
+  // keeping the spread (a little closer than the ladder distance is fine).
+  if (starts.length === count && count > 1) {
+    const scoreAt = new Map<number, number>();
+    for (const c of candidates) scoreAt.set(c.y * w + c.x, c.score);
+    const sc = (p: { x: number; y: number }) => scoreAt.get(p.y * w + p.x) ?? 0;
+    for (let pass = 0; pass < count * 2; pass++) {
+      let wi = 0;
+      for (let i = 1; i < starts.length; i++) if (sc(starts[i]!) < sc(starts[wi]!)) wi = i;
+      const cur = starts[wi]!;
+      let best = cur;
+      for (const c of candidates) {
+        if (Math.max(Math.abs(c.x - cur.x), Math.abs(c.y - cur.y)) > 4) continue;
+        if (c.score <= sc(best)) continue;
+        const ok = starts.every(
+          (s, j) => j === wi || Math.max(Math.abs(s.x - c.x), Math.abs(s.y - c.y)) >= Math.max(4, minDist - 1)
+        );
+        if (ok) best = { x: c.x, y: c.y };
+      }
+      if (best === cur) break;
+      starts[wi] = best;
+    }
+  }
+  // Last resort for fairness: soften the worst terrain around weak starts so
+  // every civ's capital radius is within ~90% of the best one.
+  if (starts.length === count && count > 1) {
+    const radiusScore = (p: { x: number; y: number }): number => {
+      let v = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+          const n = map.tiles[p.y + dy]?.[p.x + dx];
+          if (n) v += yieldOf(n);
+        }
+      }
+      return v;
+    };
+    const target = Math.max(...starts.map(radiusScore)) * 0.9;
+    const upgrade: Partial<Record<Terrain, Terrain>> = {
+      desert: 'plains',
+      swamp: 'grassland',
+      mountains: 'hills',
+      forest: 'plains',
+      hills: 'plains',
+    };
+    for (const st of starts) {
+      let guard = 0;
+      while (radiusScore(st) < target && guard++ < 12) {
+        let worst: Tile | null = null;
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+            const n = map.tiles[st.y + dy]?.[st.x + dx];
+            if (!n || !upgrade[n.terrain]) continue;
+            if (!worst || yieldOf(n) < yieldOf(worst)) worst = n;
+          }
+        }
+        if (!worst) break;
+        worst.terrain = upgrade[worst.terrain]!;
+      }
+    }
   }
   // Fallback (degenerate maps): any land tile away from the edge.
   let guard = 0;

@@ -237,7 +237,8 @@ export class Game {
     for (let y = 4; y < 12; y++) {
       for (let x = 4; x < 16; x++) {
         const t = this.map.tiles[y]![x]!;
-        if (t.terrain === 'ocean') t.terrain = 'grassland';
+        // Fixed grassland arena so the duel fixture does not drift with map-gen biomes.
+        t.terrain = 'grassland';
       }
     }
     // Ensure some ocean on edge for naval tests

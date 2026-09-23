@@ -59,10 +59,18 @@ for (let seed = from; seed <= to; seed++) {
   const origLog = g.log.bind(g);
   g.log = (text, kind) => {
     if (/declare war/i.test(text)) wars++;
+    if (/village|nomads|mercenaries|stirred up/.test(text)) huts++;
+    if (/sold its/.test(text)) sold++;
     if (process.env.LOG) console.log(g.turn, kind, text);
     origLog(text, kind);
   };
   const snaps: Record<number, string> = {};
+  let improv = '';
+  let huts = 0;
+  let sold = 0;
+  const startUnits = g.units.filter((u) => u.typeId === 'settler');
+  const edge = Math.min(...startUnits.map((u) => Math.min(u.x, u.y, g.map.width - 1 - u.x, g.map.height - 1 - u.y)));
+  const hutsAtStart = g.map.tiles.flat().filter((t) => t.hut).length;
   let techs200 = '';
   const t0 = Date.now();
   for (let t = 0; t < turns && !g.victory; t++) {
@@ -76,7 +84,16 @@ for (let seed = from; seed <= to; seed++) {
         .filter((c) => c.inGame)
         .map((c) => `${name(c.id)}${c.alive ? '' : 'X'}:${g.cities.filter((x) => x.civId === c.id).length}`)
         .join(' ') + ` barb:${g.cities.filter((x) => x.civId === BARBARIAN_CIV_ID).length}`;
-    if ([50, 100, 200, 300].includes(g.turn)) snaps[g.turn] = snap();
+    if ([50, 80, 100, 150, 200, 300].includes(g.turn)) snaps[g.turn] = snap();
+    if (g.turn === 150) {
+      let irr = 0, mine = 0, road = 0;
+      for (const row of g.map.tiles) for (const t of row) {
+        if (t.improvement === 'irrigation' || t.improvement === 'farmland') irr++;
+        if (t.improvement === 'mine') mine++;
+        if (t.road && !g.cityAt(t.x, t.y)) road++;
+      }
+      improv = `irrigated ${irr} mines ${mine} roads ${road}`;
+    }
     if (g.turn === 200 || (g.victory && !techs200)) {
       techs200 = g.civs
         .filter((c) => c.inGame && c.alive)
@@ -102,7 +119,8 @@ for (let seed = from; seed <= to; seed++) {
   console.log(
     `seed ${seed} ${size} end T${g.turn} ${ms}ms victory=${g.victory ? g.victory.type + ':' + name(g.victory.winnerCivId) : 'none'} captures=${captures} (barb ${barbCaptures}, barbCapital<T100 ${barbCapitalLossesBefore100}) wars=${wars}`
   );
-  for (const k of [50, 100, 200, 300]) if (snaps[k]) console.log(`  T${k}: ${snaps[k]}`);
+  for (const k of [50, 80, 100, 150, 200, 300]) if (snaps[k]) console.log(`  T${k}: ${snaps[k]}`);
+  console.log(`  start edge-dist ${edge}, huts ${hutsAtStart} (popped ${huts}), T150 ${improv}, buildings sold ${sold}`);
   console.log(`  techs@T200: ${techs200}`);
   for (const e of events) if (verbose || /ELIMINATED|revolted/.test(e)) console.log('  ' + e);
 }
