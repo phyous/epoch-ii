@@ -37,8 +37,30 @@ export function establishRoute(
 
 export function tradeRouteBonus(city: City, cities: City[]): number {
   let bonus = 0;
-  if (!Array.isArray(city.tradeRoutes)) city.tradeRoutes = [];
-  for (const r of city.tradeRoutes) {
+  let routes = Array.isArray(city.tradeRoutes) ? city.tradeRoutes : [];
+  if (!Array.isArray(city.tradeRoutes)) {
+    try {
+      city.tradeRoutes = routes;
+    } catch {
+      /* non-writable */
+    }
+    if (!Array.isArray(city.tradeRoutes)) {
+      try {
+        Object.defineProperty(city, 'tradeRoutes', {
+          value: routes,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      } catch {
+        /* ignore */
+      }
+      routes = Array.isArray(city.tradeRoutes) ? city.tradeRoutes : routes;
+    } else {
+      routes = city.tradeRoutes;
+    }
+  }
+  for (const r of routes) {
     const dest = cities.find((c) => c.id === r.toCityId);
     if (!dest) continue;
     const dist = Math.hypot(city.x - dest.x, city.y - dest.y);
@@ -51,7 +73,24 @@ export function tradeRouteBonus(city: City, cities: City[]): number {
 export function pruneBrokenRoutes(cities: City[]): void {
   const ids = new Set(cities.map((c) => c.id));
   for (const c of cities) {
-    if (!Array.isArray(c.tradeRoutes)) c.tradeRoutes = [];
-    c.tradeRoutes = c.tradeRoutes.filter((r) => ids.has(r.toCityId));
+    let routes = Array.isArray(c.tradeRoutes) ? c.tradeRoutes : [];
+    if (!Array.isArray(c.tradeRoutes)) {
+      try {
+        c.tradeRoutes = routes;
+      } catch {
+        try {
+          Object.defineProperty(c, 'tradeRoutes', {
+            value: routes,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        } catch {
+          /* ignore */
+        }
+      }
+      routes = Array.isArray(c.tradeRoutes) ? c.tradeRoutes : routes;
+    }
+    c.tradeRoutes = routes.filter((r) => ids.has(r.toCityId));
   }
 }

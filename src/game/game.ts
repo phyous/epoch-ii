@@ -426,11 +426,13 @@ export class Game {
   }
 
   selectedUnit(): Unit | null {
-    return this.units.find((u) => u.id === this.selectedUnitId) ?? null;
+    const units = Array.isArray(this.units) ? this.units : [];
+    return units.find((u) => u.id === this.selectedUnitId) ?? null;
   }
 
   selectedCity(): City | null {
-    return this.cities.find((c) => c.id === this.selectedCityId) ?? null;
+    const cities = Array.isArray(this.cities) ? this.cities : [];
+    return cities.find((c) => c.id === this.selectedCityId) ?? null;
   }
 
   getUnitType(id: string) {

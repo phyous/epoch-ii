@@ -3751,7 +3751,13 @@ export class App {
     });
   }
 
-  /** Next player city that needs a production choice (queue first, then any Idle). */
+  /**
+   * Next player city that needs a production choice (queue first, then any Idle).
+   * NEXTIDLE: defensively coerce cities + playerProductionIdleQueue here (not only in
+   * ensure/hydrate) so `.length` never throws — exact length crash field historically
+   * was city.worked further down the maybeShow→show→yield chain; queue `.length` is
+   * guarded inline.
+   */
   nextIdleProductionTarget(): {
     cityId: number;
     finishedName: string | null;
@@ -3763,6 +3769,11 @@ export class App {
       // NEXTIDLE follow-up: inline coerce — do NOT depend solely on ensure
       // (Object.create/load can leave a non-function own prop shadowing the prototype method)
       const cities = Array.isArray(g.cities) ? g.cities : [];
+      try {
+        if (!Array.isArray(g.cities)) g.cities = cities;
+      } catch {
+        /* non-writable cities */
+      }
       let idleQueue = Array.isArray(g.playerProductionIdleQueue)
         ? g.playerProductionIdleQueue
         : [];
@@ -3810,6 +3821,25 @@ export class App {
   /** Open blocking production picker for an Idle player city. Returns true if opened. */
   maybeShowProductionPicker(): boolean {
     try {
+      // Pre-hydrate every city so show→yield never sees undef worked/tradeRoutes/buildings
+      const g = this.game;
+      if (g) {
+        const cities = Array.isArray(g.cities) ? g.cities : [];
+        for (const c of cities) {
+          try {
+            hydrateCity(c);
+          } catch {
+            /* ignore */
+          }
+        }
+        if (!Array.isArray(g.playerProductionIdleQueue)) {
+          try {
+            g.playerProductionIdleQueue = [];
+          } catch {
+            /* ignore */
+          }
+        }
+      }
       if (!this.needsProductionPicker()) return false;
       this.showProductionPicker();
       return true;
