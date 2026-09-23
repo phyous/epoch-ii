@@ -299,7 +299,9 @@ export function showSaves(app: App, opts: { fromTitle?: boolean } = {}): void {
     b.addEventListener('click', () => {
       const key = (b as HTMLElement).dataset.load!;
       app.saveArmed = null;
-      app.loadFromSlot(key);
+      // A game in progress asks first (its unsaved turns would be lost).
+      if (opts.fromTitle) app.loadFromSlot(key);
+      else app.requestLoad(key);
     })
   );
   host.querySelectorAll('[data-del]').forEach((b) =>

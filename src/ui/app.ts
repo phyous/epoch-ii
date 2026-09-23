@@ -1095,7 +1095,7 @@ export class App {
     this.root.querySelector('[data-testid="btn-load"]')?.addEventListener('click', () => {
       sfxUiClick();
       // attachGame→mountPlayUI updates the HUD; loadFromSlot re-syncs the ticker to "Game loaded."
-      this.loadFromSlot();
+      this.requestLoad();
     });
 
     this.root.querySelector('[data-testid="btn-mute-sfx"]')?.addEventListener('click', () => {
@@ -6815,6 +6815,57 @@ export class App {
     }
     this.updateHUD();
     this.focusPlayShell();
+  }
+
+  /**
+   * Load with a confirmation while a game is in progress (its unsaved turns would be
+   * lost). From the title screen, or after the game has ended, loads at once.
+   */
+  requestLoad(key?: string, onCancel?: () => void): void {
+    const g = this.game;
+    if (!g || g.victory) {
+      this.loadFromSlot(key);
+      return;
+    }
+    this.root.querySelector('[data-testid="load-confirm"]')?.remove();
+    const layer = document.createElement('div');
+    layer.className = 'confirm-layer';
+    layer.dataset.testid = 'load-confirm';
+    const year = g.year < 0 ? `${-g.year} BC` : `${g.year} AD`;
+    layer.innerHTML = `
+      <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="load-confirm-title">
+        <div class="civ2-titlebar"><span class="title-text" id="load-confirm-title">Load saved game?</span></div>
+        <div class="modal-body">
+          <p>The game in progress (turn ${g.turn}, ${year}) will be replaced. Anything since your last save is lost.</p>
+          <div class="btn-row">
+            <button type="button" data-testid="load-confirm-no">Keep playing</button>
+            <button type="button" class="primary" data-testid="load-confirm-yes">Load</button>
+          </div>
+        </div>
+      </div>`;
+    this.root.appendChild(layer);
+    const close = () => layer.remove();
+    layer.querySelector('[data-testid="load-confirm-yes"]')!.addEventListener('click', () => {
+      close();
+      this.saveArmed = null;
+      this.loadFromSlot(key);
+    });
+    const cancel = () => {
+      sfxUiCancel();
+      close();
+      onCancel?.();
+    };
+    layer.querySelector('[data-testid="load-confirm-no"]')!.addEventListener('click', cancel);
+    layer.addEventListener('click', (ev) => {
+      if (ev.target === layer) cancel();
+    });
+    layer.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        cancel();
+      }
+    });
+    (layer.querySelector('[data-testid="load-confirm-no"]') as HTMLButtonElement).focus();
   }
 
   /** Load a save slot (title Continue / Save-Load screen / HUD Load). */

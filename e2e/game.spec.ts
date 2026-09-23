@@ -3809,6 +3809,7 @@ test.describe('Epoch II', () => {
     expect(before.startZoom).toBeCloseTo(1.45, 2);
 
     await page.getByTestId('btn-load').click();
+    await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
 
     const after = await page.evaluate(() => {
@@ -3830,6 +3831,7 @@ test.describe('Epoch II', () => {
       localStorage.setItem('epoch-ii-save', JSON.stringify(data));
     });
     await page.getByTestId('btn-load').click();
+    await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
     const legacy = await page.evaluate(() => {
       return (window as unknown as { __epochGame: { zoom: number } }).__epochGame.zoom;
@@ -5418,6 +5420,7 @@ test.describe('Epoch II', () => {
 
     // Load via HUD — ticker must show Game loaded, never the restored barb line
     await page.getByTestId('btn-load').click();
+    await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
     await expect(page.getByTestId('log-panel')).toHaveText(/Game loaded/i);
     await expect(page.getByTestId('log-panel')).not.toContainText(/Barbarians spotted/);
@@ -6271,6 +6274,7 @@ test.describe('Epoch II', () => {
     });
 
     await page.getByTestId('btn-load').click();
+    await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
 
     const legacy = await page.evaluate(() => {
@@ -6370,6 +6374,7 @@ test.describe('Epoch II', () => {
     });
 
     await page.getByTestId('btn-load').click();
+    await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
 
     const toastVisible = await page.getByTestId('end-turn-toast').evaluate((el) => !el.classList.contains('hidden'));

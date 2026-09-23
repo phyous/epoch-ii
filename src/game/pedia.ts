@@ -339,14 +339,19 @@ export function filterPediaEntries(
   query: string
 ): PediaEntry[] {
   const q = query.trim().toLowerCase();
-  return allPediaEntries().filter((e) => {
-    if (category !== 'all' && e.category !== category) return false;
-    if (!q) return true;
-    return (
-      e.name.toLowerCase().includes(q) ||
-      e.blurb.toLowerCase().includes(q) ||
-      e.lines.some((l) => l.toLowerCase().includes(q)) ||
-      e.id.toLowerCase().includes(q)
-    );
+  const inCat = allPediaEntries().filter((e) => category === 'all' || e.category === category);
+  if (!q) return inCat;
+  // Every word must appear somewhere in the entry: title, subtitle or body text
+  // ("carrier aircraft" finds the Carrier by its description). Title hits first.
+  const words = q.split(/\s+/).filter(Boolean);
+  const plain = (t: string) => t.replace(/<[^>]*>/g, ' ').toLowerCase();
+  const scored: { e: PediaEntry; rank: number; i: number }[] = [];
+  inCat.forEach((e, i) => {
+    const name = e.name.toLowerCase();
+    const hay = `${name} ${e.id.toLowerCase().replace(/_/g, ' ')} ${e.category} ${plain(e.blurb)} ${e.lines.map(plain).join(' ')}`;
+    if (!words.every((w) => hay.includes(w))) return;
+    const rank = name.startsWith(q) ? 0 : words.every((w) => name.includes(w)) ? 1 : 2;
+    scored.push({ e, rank, i });
   });
+  return scored.sort((a, b) => a.rank - b.rank || a.i - b.i).map((x) => x.e);
 }
