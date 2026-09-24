@@ -1855,6 +1855,8 @@ export class Game {
       (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
     ).length;
     const warUnrest = commonwealthWarUnrest(civ, warCount);
+    // Snapshot before updateHappiness — it clears disorderTurns when mood is content.
+    const wasDisordered = (city.disorderTurns ?? 0) > 0;
     updateHappiness(
       city,
       yld.luxuries,
@@ -1874,7 +1876,7 @@ export class Game {
         this.log(`${city.name} is in civil disorder!`, 'city');
       }
     } else {
-      if ((city.disorderTurns ?? 0) > 0) {
+      if (wasDisordered) {
         this.log(`${city.name} restored order.`, 'city');
       }
       city.disorderTurns = 0;
@@ -1907,8 +1909,10 @@ export class Game {
       this.log(`${city.name} starved to size ${city.size}.`, 'city');
     }
 
-    // Prolonged disorder flip risk: after 6+ turns with no garrison
-    if (disorder && city.disorderTurns >= 6 && city.size >= 2) {
+    // Prolonged disorder flip risk: after 6+ turns with no garrison.
+    // CONTENT-CITY-REVOLT-TO-BARBARIANS: require live unrest (unhappy > happy), not a
+    // stale disorderTurns left over after the city looked content in the UI.
+    if (disorder && isInDisorder(city) && city.disorderTurns >= 6 && city.size >= 2) {
       const garrison = this.unitsAt(city.x, city.y).some(
         (u) => u.civId === city.civId && UNIT_TYPES.find((t) => t.id === u.typeId)?.role === 'military'
       );
@@ -1973,6 +1977,9 @@ export class Game {
         (u) => u.civId === oldCiv && u.typeId === 'settler'
       );
       if (!hasOtherCity && !hasSettler) return;
+      // CONTENT-CITY-REVOLT-TO-BARBARIANS: barb enclaves only from true civil disorder.
+      // Spy incite uses non-barb targets; combat capture uses captureCity.
+      if (!isInDisorder(city)) return;
     }
     this.applyCaptureBuildingRules(city);
     city.civId = newCivId;

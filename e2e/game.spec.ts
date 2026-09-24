@@ -8621,7 +8621,252 @@ test.describe('Epoch II', () => {
     }
   });
 
+  // --- CONTENT-CITY-REVOLT-TO-BARBARIANS ---
+  // Content / non-disorder cities must not flip via "revolted and joined Barbarians".
+  // Stale disorderTurns after mood clears (entertainer / lux) must not authorize a flip.
 
+  test('CONTENT-CITY-REVOLT: content city with stale disorderTurns does not barb-flip', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      // Second city so a barb flip would be non-eliminating.
+      g.cities.push({
+        id: 9301,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 3),
+        y: city.y,
+        name: 'Holdout',
+        size: 1,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 1,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      // Size 2 Autocracy → unhappy = 0 (content) despite stale disorderTurns.
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = (rival.atWar ?? []).filter((id: number) => id === BARBARIAN_CIV_ID);
+      city.size = 2;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 0;
+      city.content = 2;
+      city.unhappy = 0;
+
+      g.processCity(city);
+
+      const owner = g.cities.find((c: any) => c.id === city.id)?.civId;
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      return {
+        ok: true as const,
+        owner,
+        disorderTurns: city.disorderTurns,
+        unhappy: city.unhappy,
+        happy: city.happy,
+        flipped: owner === BARBARIAN_CIV_ID,
+        revoltMsg: /revolted and joined Barbarians/i.test(logs),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flipped).toBe(false);
+      expect(result.revoltMsg).toBe(false);
+      expect(result.disorderTurns).toBe(0);
+      expect(result.unhappy).toBeLessThanOrEqual(result.happy);
+    }
+  });
+
+  test('CONTENT-CITY-REVOLT: entertainer clearing unrest resets stale disorderTurns (no flip)', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      g.cities.push({
+        id: 9302,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 3),
+        y: city.y,
+        name: 'Holdout',
+        size: 1,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 1,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      // Strip Radio/Monotheism happy so size-3 + entertainer is the balance path (PR #49).
+      rival.government = 'autocracy';
+      rival.techs = (rival.techs ?? []).filter(
+        (t: string) => t !== 'radio' && t !== 'monotheism'
+      );
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = (rival.atWar ?? []).filter((id: number) => id === BARBARIAN_CIV_ID);
+      city.size = 3;
+      city.buildings = [];
+      city.worked = [];
+      city.specialists = { entertainer: 1, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 1;
+      city.content = 1;
+      city.unhappy = 1;
+
+      g.processCity(city);
+
+      const owner = g.cities.find((c: any) => c.id === city.id)?.civId;
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      return {
+        ok: true as const,
+        disorderTurns: city.disorderTurns,
+        happy: city.happy,
+        unhappy: city.unhappy,
+        flipped: owner === BARBARIAN_CIV_ID,
+        revoltMsg: /revolted and joined Barbarians/i.test(logs),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flipped).toBe(false);
+      expect(result.revoltMsg).toBe(false);
+      expect(result.unhappy).toBeLessThanOrEqual(result.happy);
+      expect(result.disorderTurns).toBe(0);
+    }
+  });
+
+  test('CONTENT-CITY-REVOLT: prolonged disorder without garrison can still barb-flip', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      g.cities.push({
+        id: 9303,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 3),
+        y: city.y,
+        name: 'Holdout',
+        size: 2,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 2,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      // Match PLAY64: Autocracy size 4 → unhappy > happy even with Radio +1.
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = (rival.atWar ?? []).filter((id: number) => id === BARBARIAN_CIV_ID);
+      city.size = 4;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+
+      g.processCity(city);
+
+      const flipped = g.cities.find((c: any) => c.id === city.id);
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      return {
+        ok: true as const,
+        flippedToBarb: flipped?.civId === BARBARIAN_CIV_ID,
+        revoltMsg: /revolted and joined Barbarians/i.test(logs),
+        rivalCities: g.cities.filter((c: any) => c.civId === rival.id).length,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flippedToBarb).toBe(true);
+      expect(result.revoltMsg).toBe(true);
+      expect(result.rivalCities).toBeGreaterThanOrEqual(1);
+    }
+  });
 
   // --- CONQUEST-VICTORY-RAGING-RIVAL-COLLAPSE + LAST-UNIT-KILL-ELIMINATES-CIV ---
 
