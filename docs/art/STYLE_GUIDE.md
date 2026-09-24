@@ -81,9 +81,11 @@ Use these exact hex values (from `scripts/generate-assets.mjs`). Do not invent n
 | Asset | Canvas / cell | Notes |
 |-------|---------------|--------|
 | Terrain tiles | **64×32** iso diamond | Opaque diamond; transparent outside diamond |
-| Units | **32×32** per frame | Transparent background |
-| Cities | **48×48** per frame | Transparent background |
-| Icons | **16×16** | Transparent background |
+| Units | **48×48** per frame | Transparent; drawn 1 px = 1 CSS px at zoom 1; feet on row 44; team colour keyed |
+| Cities | **64×64** per frame | 4 tiers × open/walled; tile centre = frame (32,48); team-colour roofs keyed |
+| Buildings / wonders | **32×32** | Wonders sit on a gilded dusk plate |
+| Specials | **20×20** | Drawn 1:1 left of the tile centre |
+| Icons | **16×16** | HUD + yield + citizen faces (`icons.png`, `city-ui/`) |
 | Outline | **1px** `#14100C` | Hard pixel outline on sprites |
 | Light | Upper-left | Highlights toward NW; shadows SE |
 | Filtering | No anti-alias outside intentional dither | Nearest-neighbour friendly; readable at game zoom |
@@ -91,6 +93,10 @@ Use these exact hex values (from `scripts/generate-assets.mjs`). Do not invent n
 Terrain diamonds must fill the classic iso footprint (wide diamond, flat top/bottom tips) so they abut cleanly on the map grid.
 
 ---
+
+### 3a. Game sprite pipeline (2026-09 redraw)
+
+All game sprites are hand-authored palette-indexed ASCII grids in `scripts/art/` (palette + helpers in `scripts/art/lib.mjs`; units in `scripts/art/units/*.mjs`, icons in `scripts/art/icons/*.mjs`, cities built from iso prisms in `scripts/art/build-cities.mjs`). `npm run assets` regenerates every sheet and the contact sheets in `docs/art/contact-*.png` deterministically. The 1px outline is added automatically; light is top-left; ramps are hi/mid/dark. Palette chars `1 2 3` are the **team colour** keys, recoloured at runtime to the owner's civ colour (`tintedSheet` in `src/ui/assets.ts`, cached per colour), so the old 4 roof columns and the per-civ cloth accents are retired. Research and roster: `docs/art/ICON_RESEARCH.md`.
 
 ## 4. Silhouette rules
 
