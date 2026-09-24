@@ -3,14 +3,65 @@ import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, type Tile, type City } from
 import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, cityFrame } from './assets';
+
+/** Atlas source rect [x, y, w, h]. */
+type Rect = [number, number, number, number];
+/** Lookup tables built from terrain_atlas.json (see scripts/art/build-terrain.mjs). */
+interface TerrainLookup {
+  img: CanvasImageSource;
+  /** Same atlas pre-dimmed with the fog tint (feature sprites rise out of their diamond). */
+  fogImg: CanvasImageSource;
+  variants: number;
+  base: Record<string, Rect[]>;
+  feat: Record<string, Rect[]>;
+  /** Per ground kind, 8 masks (edges N E S W, corners T R B L): that ground dithered in. */
+  blend: Record<string, Rect[]>;
+  shore: Record<string, Rect[]>;
+  shoreOf: Record<string, string>;
+  surf: Rect[];
+  feather: Rect[];
+  grid: Rect | null;
+}
+/** Map offsets in mask order: edges N (x,y-1) E (x+1,y) S (x,y+1) W (x-1,y) = riverMask bits 1,2,4,8; corners T R B L. */
+const NEIGHBOUR_D: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]];
+/** The two edges meeting at each corner (T R B L). */
+const CORNER_EDGES: [number, number][] = [[0, 3], [0, 1], [1, 2], [2, 3]];
+/** Variant for a tile; must match variantOf() in scripts/art/build-terrain.mjs. */
+export function tileVariant(x: number, y: number, n: number): number {
+  let h = Math.imul(x | 0, 73856093) ^ Math.imul(y | 0, 19349663);
+  h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
+  return ((h ^ (h >>> 15)) >>> 0) % n;
+}
+const fogCopies = new WeakMap<object, HTMLCanvasElement>();
+/** Copy of a sheet with the fog tint laid over its opaque pixels (cached). */
+function fogCopy(img: HTMLImageElement | HTMLCanvasElement): CanvasImageSource {
+  const hit = fogCopies.get(img);
+  if (hit) return hit;
+  const w = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
+  const h = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
+  if (!w || !h || typeof document === 'undefined') return img;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const x = c.getContext('2d');
+  if (!x) return img;
+  x.drawImage(img, 0, 0);
+  x.globalCompositeOperation = 'source-atop';
+  x.fillStyle = FOG_FILL;
+  x.fillRect(0, 0, w, h);
+  fogCopies.set(img, c);
+  return c;
+}
 import { tileHasHut } from '../game/huts';
 import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow } from '../game/economy';
 
 export const TILE_W = 64;
 /** Void / unexplored colour (matches unexplored.png). */
 const MAP_VOID = '#0E0D0C';
-/** Lighter, greener water within one tile of land. */
-const SHALLOW_TINT = 'rgba(64, 150, 178, 0.34)';
+/** Remembered (fogged) ground: cool dark tint, same as fog.png. */
+const FOG_FILL = 'rgba(14, 18, 30, 0.5)';
+/** Base tiles bleed ~1.25 px (of 16) past their diamond; the fog fill grows to match. */
+const FOG_GROW = 1.5 / 16;
 /** Below this zoom the ×N stack chips are hidden (fans still show stacks). */
 export const STACK_BADGE_MIN_ZOOM = 0.8;
 export const TILE_H = 32;
@@ -101,8 +152,12 @@ export class MapRenderer {
   /** Chunk stats from the last frame (e2e / perf). */
   lastChunkStats = { drawn: 0, rebuilt: 0, cached: 0, direct: false };
   private cityStatusCache = new Map<string, CityStatusInfo>();
-  /** Map of the game being drawn (coast lookups from drawTileArt). */
+  /** Map of the game being drawn (neighbour lookups from drawTileArt). */
   private mapRef: Game['map'] | null = null;
+  /** Terrain atlas lookup (undefined = not built yet, null = no atlas). */
+  private tl: TerrainLookup | null | undefined = undefined;
+  /** Options → "Show grid": a faint line on every tile edge (off by default). */
+  showGrid = false;
 
   /** City-screen yield icons (same art as the HTML ledger). */
   private uiIcons: Record<string, HTMLImageElement> = {};
@@ -232,14 +287,15 @@ export class MapRenderer {
     order.sort((a, b) => a.x + a.y - (b.x + b.y));
 
     if (!this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h)) {
+      const items: { t: Tile; x: number; y: number }[] = [];
       for (const { x, y } of order) {
-        const tile = game.map.tiles[y]![x]!;
         const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
         const dx = scr.x - tw / 2;
         const dy = scr.y - th / 2;
-        if (dx > w || dy > h || dx + tw < 0 || dy + th * 3 < 0) continue;
-        this.drawStaticTile(ctx, tile, pid, scr.x, scr.y, tw, th, zoom);
+        if (dx > w || dy - th / 2 > h || dx + tw < 0 || dy + th * 3 < 0) continue;
+        items.push({ t: game.map.tiles[y]![x]!, x: scr.x, y: scr.y });
       }
+      this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
     }
     // Hover: thin light outline on a dark casing (reads on glacier and desert too);
     // long-press inspect: heavier parchment outline.
@@ -753,18 +809,68 @@ export class MapRenderer {
   }
 
 
-  /** One tile of the static layer: unexplored cover, or terrain art plus fog. */
-  private drawStaticTile(ctx: CanvasRenderingContext2D, tile: Tile, pid: number, x: number, y: number, tw: number, th: number, zoom: number): void {
-    const dx = x - tw / 2;
-    const dy = y - th / 2;
-    if (!tile.explored[pid]) {
-      ctx.drawImage(this.assets.unexplored, dx, dy, tw, th);
+  /**
+   * Draw the static layer for a list of tiles, in painter's order (x+y ascending), in
+   * two passes:
+   *   1. ground: base tile variant, dithered blends into differing neighbours, shoreline
+   *      (land side) / surf (sea side), optional grid; unexplored tiles get the void tile.
+   *      Then one fog fill over every remembered-but-not-visible tile (a single path, so
+   *      adjacent fogged tiles never double-dim a seam).
+   *   2. things standing on the ground: feature sprites (trees, peaks, mounds, dunes …,
+   *      which may rise into the tile behind), rivers and deltas, improvements, specials,
+   *      huts, and the feathered edge towards unexplored ground. Fogged tiles use the
+   *      pre-dimmed copies of the sheets so sprite parts outside their own diamond match.
+   * `items` are tile + screen centre.
+   */
+  private drawStaticTiles(
+    ctx: CanvasRenderingContext2D,
+    items: { t: Tile; x: number; y: number }[],
+    pid: number,
+    tw: number,
+    th: number,
+    zoom: number
+  ): void {
+    const L = this.terrainLookup();
+    let fogged = 0;
+    for (const it of items) {
+      const tile = it.t;
+      if (!tile.explored[pid]) {
+        ctx.drawImage(this.assets.unexplored, it.x - tw / 2, it.y - th / 2, tw, th);
+        continue;
+      }
+      if (L) this.drawGround(ctx, L, tile, it.x, it.y, tw, th, pid);
+      else this.drawTileArt(ctx, tile, it.x, it.y, tw, th, zoom, pid);
+      if (!tile.visible[pid]) fogged++;
+    }
+    if (!L) {
+      for (const it of items) if (it.t.explored[pid] && !it.t.visible[pid]) ctx.drawImage(this.assets.fog, it.x - tw / 2, it.y - th / 2, tw, th);
       return;
     }
-    this.drawTileArt(ctx, tile, x, y, tw, th, zoom, pid);
-    // Remembered (fogged) ground: ~50% cool dark tint (fog.png) — dimmer than what is in
-    // sight, still clearly terrain rather than the black unexplored void.
-    if (!tile.visible[pid]) ctx.drawImage(this.assets.fog, dx, dy, tw, th);
+    if (fogged) {
+      // One path for all fogged tiles (no double-dimmed seams), grown by the base tiles'
+      // 1-px bleed so a neighbour chunk's overlap is dimmed too; source-atop keeps the
+      // growth off transparent chunk margins.
+      const gx = (tw / 2) * (1 + FOG_GROW);
+      const gy = (th / 2) * (1 + FOG_GROW);
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = FOG_FILL;
+      ctx.beginPath();
+      for (const it of items) {
+        if (!it.t.explored[pid] || it.t.visible[pid]) continue;
+        ctx.moveTo(it.x, it.y - gy);
+        ctx.lineTo(it.x + gx, it.y);
+        ctx.lineTo(it.x, it.y + gy);
+        ctx.lineTo(it.x - gx, it.y);
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+    for (const it of items) {
+      if (!it.t.explored[pid]) continue;
+      this.drawStanding(ctx, L, it.t, it.x, it.y, tw, th, zoom, pid, !it.t.visible[pid]);
+    }
   }
 
   /**
@@ -789,43 +895,197 @@ export class MapRenderer {
     return m;
   }
 
-  /** Shallow-water tint and a light surf line on land-facing edges of an ocean tile. */
-  private drawCoast(ctx: CanvasRenderingContext2D, mask: number, x: number, y: number, tw: number, th: number, zoom: number): void {
-    if (!mask) return;
-    this.fillIsoDiamond(ctx, x, y, tw, th, SHALLOW_TINT);
-    if (!(mask & 15)) return;
-    const top = { x, y: y - th / 2 };
-    const right = { x: x + tw / 2, y };
-    const bottom = { x, y: y + th / 2 };
-    const left = { x: x - tw / 2, y };
-    const edges: [number, { x: number; y: number }, { x: number; y: number }][] = [
-      [1, right, bottom],
-      [2, bottom, left],
-      [4, left, top],
-      [8, top, right],
-    ];
-    const pull = (p: { x: number; y: number }, k: number) => ({ x: p.x + (x - p.x) * k, y: p.y + (y - p.y) * k });
-    ctx.save();
-    ctx.lineCap = 'round';
-    for (const [bit, a, b] of edges) {
-      if (!(mask & bit)) continue;
-      // Pale surf band just inside the edge, then a crisp light line on the edge.
-      const a1 = pull(a, 0.1), b1 = pull(b, 0.1);
-      ctx.strokeStyle = 'rgba(150, 214, 226, 0.35)';
-      ctx.lineWidth = Math.max(2, 3.5 * zoom);
-      ctx.beginPath();
-      ctx.moveTo(a1.x, a1.y);
-      ctx.lineTo(b1.x, b1.y);
-      ctx.stroke();
-      const a2 = pull(a, 0.03), b2 = pull(b, 0.03);
-      ctx.strokeStyle = 'rgba(226, 244, 240, 0.85)';
-      ctx.lineWidth = Math.max(1, 1.1 * zoom);
-      ctx.beginPath();
-      ctx.moveTo(a2.x, a2.y);
-      ctx.lineTo(b2.x, b2.y);
-      ctx.stroke();
+  /** Atlas lookup tables (built once from terrain_atlas.json), or null without the atlas. */
+  private terrainLookup(): TerrainLookup | null {
+    if (this.tl !== undefined) return this.tl;
+    const img = this.assets.terrainAtlas;
+    const meta = this.assets.terrainMeta;
+    if (!img || !meta || typeof document === 'undefined') return (this.tl = null);
+    const F = meta.frames;
+    const list = (prefix: string, n: number) => {
+      const out: Rect[] = [];
+      for (let i = 0; i < n; i++) {
+        const r = F[`${prefix}:${i}`];
+        if (!r) return null;
+        out.push(r);
+      }
+      return out;
+    };
+    const base: Record<string, Rect[]> = {};
+    const feat: Record<string, Rect[]> = {};
+    const blend: Record<string, Rect[]> = {};
+    const shore: Record<string, Rect[]> = {};
+    for (const t of meta.bases) {
+      const b = list(`base:${t}`, meta.variants);
+      const m = list(`blend:${t}`, 8);
+      if (b) base[t] = b;
+      if (m) blend[t] = m;
     }
-    ctx.restore();
+    for (const t of meta.land) {
+      const f = list(`feat:${t}`, meta.variants);
+      if (f) feat[t] = f;
+    }
+    for (const k of meta.shoreKinds) {
+      const s = list(`shore:${k}`, 8);
+      if (s) shore[k] = s;
+    }
+    const surf = list('surf', 8);
+    const feather = list('feather', 8);
+    if (!base.ocean || !base.grassland || !surf || !feather) return (this.tl = null);
+    this.tl = {
+      img,
+      fogImg: fogCopy(img),
+      variants: meta.variants,
+      base,
+      feat,
+      blend,
+      shore,
+      shoreOf: meta.shoreOf,
+      surf,
+      feather,
+      grid: F.grid ?? null,
+    };
+    return this.tl;
+  }
+
+  /** Ground key of a tile for blending: land terrain, or 'shallow' / 'ocean' by distance to known land. */
+  private groundKind(tile: Tile, pid: number): string {
+    if (tile.terrain === 'river') return 'grassland';
+    if (tile.terrain !== 'ocean') return tile.terrain;
+    const map = this.mapRef;
+    if (!map) return 'ocean';
+    const { x, y } = tile;
+    for (let dy = -1; dy <= 1; dy++) {
+      const row = map.tiles[y + dy];
+      if (!row) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const n = row[x + dx];
+        if (n && n.terrain !== 'ocean' && (pid < 0 || n.explored[pid])) return 'shallow';
+      }
+    }
+    return 'ocean';
+  }
+
+  /** Draw an atlas frame `r` scaled to the tile (frame px × tw/64); oy shifts it up (feature frames). */
+  private atlasDraw(ctx: CanvasRenderingContext2D, img: CanvasImageSource, r: Rect, x: number, y: number, tw: number, th: number, up = 0): void {
+    const k = tw / TILE_W;
+    ctx.drawImage(img, r[0], r[1], r[2], r[3], x - tw / 2, y - th / 2 - up * k, r[2] * k, r[3] * k);
+  }
+
+  /** Pass 1 for one explored tile: base variant, blends / shore / surf, grid line. */
+  private drawGround(ctx: CanvasRenderingContext2D, L: TerrainLookup, tile: Tile, x: number, y: number, tw: number, th: number, pid: number): void {
+    const map = this.mapRef;
+    const k = this.groundKind(tile, pid);
+    const v = tileVariant(tile.x, tile.y, L.variants);
+    const baseSet = L.base[k] ?? L.base.grassland!;
+    this.atlasDraw(ctx, L.img, baseSet[v]!, x, y, tw, th);
+    if (map) {
+      const land = k !== 'ocean' && k !== 'shallow';
+      const nk: (string | null)[] = [null, null, null, null];
+      for (let i = 0; i < 8; i++) {
+        const d = NEIGHBOUR_D[i]!;
+        const n = map.tiles[tile.y + d[1]]?.[tile.x + d[0]];
+        // Unknown ground never bleeds into known ground (no information leak).
+        if (!n || (pid >= 0 && !n.explored[pid])) continue;
+        const q = this.groundKind(n, pid);
+        if (i < 4) nk[i] = q;
+        else {
+          // A corner only needs its own blend when neither edge beside it already blends.
+          const [a, b] = CORNER_EDGES[i - 4]!;
+          if ((nk[a] ?? k) !== k || (nk[b] ?? k) !== k) continue;
+        }
+        if (q === k) continue;
+        const qSea = q === 'ocean' || q === 'shallow';
+        let r: Rect | undefined;
+        if (land && qSea) r = L.shore[L.shoreOf[k] ?? 'sand']?.[i];
+        else if (!land && !qSea) r = L.surf[i];
+        else r = L.blend[q]?.[i];
+        if (r) this.atlasDraw(ctx, L.img, r, x, y, tw, th);
+      }
+    }
+    if (this.showGrid && L.grid) this.atlasDraw(ctx, L.img, L.grid, x, y, tw, th);
+  }
+
+  /** Pass 2 for one explored tile: feature sprite, river, improvements, special, hut, fog feather. */
+  private drawStanding(
+    ctx: CanvasRenderingContext2D,
+    L: TerrainLookup | null,
+    tile: Tile,
+    x: number,
+    y: number,
+    tw: number,
+    th: number,
+    zoom: number,
+    pid: number,
+    fogged: boolean
+  ): void {
+    const { assets } = this;
+    const map = this.mapRef;
+    const dx = x - tw / 2;
+    const dy = y - th / 2;
+    if (L) {
+      const t = tile.terrain === 'river' ? 'grassland' : tile.terrain;
+      const fs = L.feat[t];
+      if (fs) this.atlasDraw(ctx, fogged ? L.fogImg : L.img, fs[tileVariant(tile.x, tile.y, L.variants)]!, x, y, tw, th, TILE_H / 2);
+    }
+    // River from the neighbour bitmask (N E S W = edge midpoints), widening into a delta
+    // on each edge that meets the sea.
+    const riverMask = tile.riverMask || (tile.river ? 4 : 0);
+    if (tile.river && riverMask > 0 && assets.riverSheet) {
+      const rm = assets.riverMeta;
+      const sheet = fogged ? fogCopy(assets.riverSheet) : assets.riverSheet;
+      const fw = rm.frameW;
+      const fh = rm.frameH;
+      ctx.drawImage(sheet, (riverMask % rm.cols) * fw, ((riverMask / rm.cols) | 0) * fh, fw, fh, dx, dy, tw, th);
+      if (rm.deltaRow !== undefined && map) {
+        for (let e = 0; e < 4; e++) {
+          if (!(riverMask & (1 << e))) continue;
+          const d = NEIGHBOUR_D[e]!;
+          const n = map.tiles[tile.y + d[1]]?.[tile.x + d[0]];
+          if (n?.terrain === 'ocean') ctx.drawImage(sheet, e * fw, rm.deltaRow * fh, fw, fh, dx, dy, tw, th);
+        }
+      }
+    }
+    // Terrain-improvement overlays (improvements.json frame order)
+    const impImg = fogged ? fogCopy(assets.improvements) : assets.improvements;
+    const ov = (name: string) => {
+      const m = assets.improvementMeta;
+      const i = m ? m.frames.indexOf(name) : ['irrigation', 'mine', 'fortress', 'road', 'rail', 'farmland', 'pollution', 'hut'].indexOf(name);
+      if (i < 0) return;
+      const fw = m?.frameW ?? 64;
+      const fh = m?.frameH ?? 32;
+      ctx.drawImage(impImg, i * fw, 0, fw, fh, dx, dy, tw, th);
+    };
+    if (tile.improvement === 'irrigation') ov('irrigation');
+    else if (tile.improvement === 'farmland') ov('farmland');
+    else if (tile.improvement === 'mine') ov('mine');
+    if (tile.rail) ov('rail');
+    else if (tile.road) ov('road');
+    if (tile.improvement === 'fortress') ov('fortress');
+    if (tile.pollution) ov('pollution');
+    // Special resource icon (content pack).
+    this.drawSpecial(ctx, tile, x, y, zoom, fogged);
+    // Tribal village
+    if (tileHasHut(tile)) {
+      if (assets.improvementMeta?.frames.includes('hut')) ov('hut');
+      else this.drawHut(ctx, x, y, zoom);
+    }
+    // Soft, dithered edge where known ground meets the unexplored void.
+    if (L && map && pid >= 0) {
+      const unknown = (i: number) => {
+        const d = NEIGHBOUR_D[i]!;
+        const n = map.tiles[tile.y + d[1]]?.[tile.x + d[0]];
+        return !!n && !n.explored[pid];
+      };
+      for (let i = 0; i < 8; i++) {
+        if (!unknown(i)) continue;
+        if (i >= 4) {
+          const [a, b] = CORNER_EDGES[i - 4]!;
+          if (unknown(a) || unknown(b)) continue;
+        }
+        this.atlasDraw(ctx, L.img, L.feather[i]!, x, y, tw, th);
+      }
+    }
   }
 
   private sid(v: string | null | undefined): number {
@@ -838,18 +1098,28 @@ export class MapRenderer {
     return id;
   }
 
-  /** Signature of everything the static layer draws for tiles in [x0,x1)×[y0,y1). */
+  /**
+   * Signature of everything the static layer draws for tiles in [x0,x1)×[y0,y1). Blends,
+   * shorelines, shallow water and the unexplored feather depend on neighbours (shallow
+   * water on neighbours' neighbours), so a 2-tile ring around the chunk contributes its
+   * terrain + explored state: changing terrain next to a chunk repaints that chunk too.
+   */
   private chunkSig(game: Game, pid: number, x0: number, y0: number, x1: number, y1: number): number {
     let h = 2166136261 | 0;
     const rows = game.map.tiles;
-    for (let y = y0; y < y1; y++) {
-      const row = rows[y]!;
-      for (let x = x0; x < x1; x++) {
-        const t = row[x]!;
+    for (let y = y0 - 2; y < y1 + 2; y++) {
+      const row = rows[y];
+      if (!row) continue;
+      const innerRow = y >= y0 && y < y1;
+      for (let x = x0 - 2; x < x1 + 2; x++) {
+        const t = row[x];
+        if (!t) continue;
+        if (!innerRow || x < x0 || x >= x1) {
+          h = Math.imul(h ^ ((this.sid(t.terrain) << 1) | (t.explored[pid] ? 1 : 0)), 16777619);
+          continue;
+        }
         const hut = (t as { hut?: boolean }).hut ? 1 : 0;
-        const coast = this.coastMask(t, pid);
         const flags =
-          (coast << 24) |
           (t.explored[pid] ? 1 : 0) |
           (t.visible[pid] ? 2 : 0) |
           (t.river ? 4 : 0) |
@@ -863,6 +1133,20 @@ export class MapRenderer {
       }
     }
     return h;
+  }
+
+  /** Painter's-order tile list (with screen centres) for the rectangle [x0,x1)×[y0,y1). */
+  private chunkItems(game: Game, x0: number, y0: number, x1: number, y1: number, at: (x: number, y: number) => { x: number; y: number }): { t: Tile; x: number; y: number }[] {
+    const items: { t: Tile; x: number; y: number }[] = [];
+    for (let d = 0; d <= x1 - x0 + (y1 - y0) - 2; d++) {
+      for (let y = y0; y < y1; y++) {
+        const x = x0 + d - (y - y0);
+        if (x < x0 || x >= x1) continue;
+        const p = at(x, y);
+        items.push({ t: game.map.tiles[y]![x]!, x: p.x, y: p.y });
+      }
+    }
+    return items;
   }
 
   /**
@@ -898,12 +1182,13 @@ export class MapRenderer {
     const dpr = this.dpr;
     // Chunks ≈1024 device px wide: fewer at low zoom, smaller at high zoom.
     const CH = Math.max(2, Math.min(16, Math.floor(1024 / Math.max(1, tw * dpr))));
-    const scaleKey = `${zoom}|${dpr}|${CH}`;
+    const scaleKey = `${zoom}|${dpr}|${CH}|${this.showGrid ? 1 : 0}`;
     if (scaleKey !== this.chunkScale) {
       this.clearTerrainCache();
       this.chunkScale = scaleKey;
     }
     const pid = game.config.playerCivId;
+    // Headroom above the top row for tall features (peaks / trees rise ≤ th/2).
     const pad = Math.ceil(th * 0.75);
     const cw = CH * tw;
     const chh = CH * th + pad * 2;
@@ -934,15 +1219,11 @@ export class MapRenderer {
       c2.clearRect(0, 0, pw, ph);
       c2.setTransform(dpr, 0, 0, dpr, 0, 0);
       c2.imageSmoothingEnabled = false;
-      for (let d = 0; d <= x1 - x0 + (y1 - y0) - 2; d++) {
-        for (let y = y0; y < y1; y++) {
-          const x = x0 + d - (y - y0);
-          if (x < x0 || x >= x1) continue;
-          const lx = (x - x0 - (y - y0)) * (tw / 2) + offX;
-          const ly = (x - x0 + (y - y0)) * (th / 2) + offY;
-          this.drawStaticTile(c2, game.map.tiles[y]![x]!, pid, lx, ly, tw, th, zoom);
-        }
-      }
+      const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => ({
+        x: (x - x0 - (y - y0)) * (tw / 2) + offX,
+        y: (x - x0 + (y - y0)) * (th / 2) + offY,
+      }));
+      this.drawStaticTiles(c2, items, pid, tw, th, zoom);
       const ch = { canvas, sig, used: now };
       this.chunks.set(key, ch);
       return ch;
@@ -963,14 +1244,8 @@ export class MapRenderer {
       if (!ch || ch.sig !== sig) {
         if (rebuilt >= BUDGET) {
           // Over budget: draw this chunk's tiles straight onto the map this frame.
-          for (let d = 0; d <= x1 - x0 + (y1 - y0) - 2; d++) {
-            for (let y = y0; y < y1; y++) {
-              const x = x0 + d - (y - y0);
-              if (x < x0 || x >= x1) continue;
-              const sc = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
-              this.drawStaticTile(ctx, game.map.tiles[y]![x]!, pid, sc.x, sc.y, tw, th, zoom);
-            }
-          }
+          const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy));
+          this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
           continue;
         }
         ch = build(key, x0, y0, x1, y1, sig);
@@ -1025,7 +1300,11 @@ export class MapRenderer {
     this.chunks.clear();
   }
 
-  /** Terrain, river, improvements, pollution, special resource and hut for one tile. */
+  /**
+   * One tile, both passes, no fog: terrain (base, blends, shore, feature sprite), river,
+   * improvements, pollution, special resource and hut. The city screen's work grid draws
+   * its tiles with this, in painter's order, so it always matches the map.
+   */
   drawTileArt(
     ctx: CanvasRenderingContext2D,
     tile: Tile,
@@ -1036,47 +1315,17 @@ export class MapRenderer {
     zoom: number,
     pid = -1
   ): void {
-    const { assets } = this;
-    const dx = x - tw / 2;
-    const dy = y - th / 2;
-    // Base biome (legacy 'river' terrain → grassland underlay)
+    const L = this.terrainLookup();
+    if (L) {
+      this.drawGround(ctx, L, tile, x, y, tw, th, pid);
+      this.drawStanding(ctx, L, tile, x, y, tw, th, zoom, pid, false);
+      return;
+    }
+    // Legacy single-tile art (atlas missing).
     const baseTerrain = tile.terrain === 'river' ? 'grassland' : tile.terrain;
-    const img = assets.terrain[baseTerrain] ?? assets.terrain.grassland;
-    ctx.drawImage(img, dx, dy, tw, th);
-    // Shallow water + surf line along coasts (deep sea stays the calm base tile).
-    if (tile.terrain === 'ocean') this.drawCoast(ctx, this.coastMask(tile, pid), x, y, tw, th, zoom);
-    // River overlay from neighbor bitmask
-    const riverMask = tile.riverMask || (tile.river ? 4 : 0);
-    if (tile.river && riverMask > 0 && assets.riverSheet) {
-      const fw = assets.riverMeta.frameW;
-      const fh = assets.riverMeta.frameH;
-      const col = riverMask % assets.riverMeta.cols;
-      const row = (riverMask / assets.riverMeta.cols) | 0;
-      ctx.drawImage(assets.riverSheet, col * fw, row * fh, fw, fh, dx, dy, tw, th);
-    }
-    // Terrain-improvement overlays (improvements.json frame order)
-    const ov = (name: string) => {
-      const m = assets.improvementMeta;
-      const i = m ? m.frames.indexOf(name) : ['irrigation', 'mine', 'fortress', 'road', 'rail', 'farmland', 'pollution', 'hut'].indexOf(name);
-      if (i < 0) return;
-      const fw = m?.frameW ?? 64;
-      const fh = m?.frameH ?? 32;
-      ctx.drawImage(assets.improvements, i * fw, 0, fw, fh, dx, dy, tw, th);
-    };
-    if (tile.improvement === 'irrigation') ov('irrigation');
-    else if (tile.improvement === 'farmland') ov('farmland');
-    else if (tile.improvement === 'mine') ov('mine');
-    if (tile.rail) ov('rail');
-    else if (tile.road) ov('road');
-    if (tile.improvement === 'fortress') ov('fortress');
-    if (tile.pollution) ov('pollution');
-    // Special resource icon (content pack).
-    this.drawSpecial(ctx, tile, x, y, zoom);
-    // Tribal village
-    if (tileHasHut(tile)) {
-      if (assets.improvementMeta?.frames.includes('hut')) ov('hut');
-      else this.drawHut(ctx, x, y, zoom);
-    }
+    const img = this.assets.terrain[baseTerrain] ?? this.assets.terrain.grassland;
+    ctx.drawImage(img, x - tw / 2, y - th / 2, tw, th);
+    this.drawStanding(ctx, null, tile, x, y, tw, th, zoom, pid, false);
   }
 
   /**
@@ -1681,9 +1930,9 @@ export class MapRenderer {
   }
 
   /** Draw a tile's special-resource icon (left of centre so unit sprites stay readable). */
-  private drawSpecial(ctx: CanvasRenderingContext2D, tile: Tile, sx: number, sy: number, zoom: number): void {
+  private drawSpecial(ctx: CanvasRenderingContext2D, tile: Tile, sx: number, sy: number, zoom: number, fogged = false): void {
     const sp = activeSpecial(tile);
-    const img = this.assets.specials;
+    const img = this.assets.specials && fogged ? fogCopy(this.assets.specials) : this.assets.specials;
     const meta = this.assets.specialMeta;
     if (!sp || !img || !meta) return;
     const idx = meta.icons.indexOf(sp.id);
@@ -1941,8 +2190,13 @@ export class MapRenderer {
         const t = game.map.tiles[y]![x]!;
         if (!t.explored[pid]) continue;
         let rgb: [number, number, number];
-        if (t.terrain === 'ocean') rgb = this.coastMask(t, pid) ? MINI_SHALLOW : MINI_OCEAN;
-        else rgb = MINI_TERRAIN[t.terrain === 'river' ? 'grassland' : t.terrain] ?? [90, 90, 90];
+        // Same palette as the map tiles (averaged per terrain by the art generator).
+        const mm = this.assets.terrainMeta?.minimap;
+        if (t.terrain === 'ocean') rgb = this.coastMask(t, pid) ? (mm?.shallow ?? MINI_SHALLOW) : (mm?.ocean ?? MINI_OCEAN);
+        else {
+          const k = t.terrain === 'river' ? 'grassland' : t.terrain;
+          rgb = mm?.[k] ?? MINI_TERRAIN[k] ?? [90, 90, 90];
+        }
         if (t.river && t.terrain !== 'ocean') rgb = mix(rgb, [58, 122, 176], 0.35);
         const o = owner[y * W + x]!;
         const civ = o >= 0 ? CIVS[o] : undefined;
