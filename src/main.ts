@@ -35,7 +35,7 @@ function renderLoading(root: HTMLElement, status: string): void {
             class="loading-banner"
             src="./assets/title_banner.png"
             alt="Epoch II"
-            width="840"
+            width="732"
             height="160"
           />
           <div class="loading-track" data-testid="loading-progress" aria-hidden="true">
@@ -77,7 +77,7 @@ function renderError(root: HTMLElement, err: unknown): void {
             class="loading-banner"
             src="./assets/title_banner.png"
             alt="Epoch II"
-            width="840"
+            width="732"
             height="160"
           />
           <p class="loading-error-title">The campaign could not be mustered.</p>

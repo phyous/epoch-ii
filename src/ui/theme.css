@@ -723,3 +723,112 @@ img.pix-icon,
   /* Storage + production cards: size to content, no tall empty wells */
   .city-mid { align-items: start; }
 }
+
+/* ——— Button plates never tile. The oak hover/active rules above swap background-image
+ *     only, so a button whose base used a `background:` gradient shorthand (primary) fell
+ *     back to repeat/auto-size and tiled the 96px plate into segments on hover. ——— */
+.menu-btn,
+button {
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.menu-btn-primary,
+.menu-btn-primary:hover:not(:disabled),
+.menu-btn-primary:active:not(:disabled) {
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+.menu-btn-primary:hover:not(:disabled) {
+  background-image: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
+}
+.menu-btn-primary:active:not(:disabled) {
+  background-image: linear-gradient(180deg, var(--go) 0%, #1b5427 100%);
+}
+
+/* ——— Wordmark plaques: the banner art is trimmed to its wood interior; a brass frame
+ *     (ink · brass · ink) is drawn here so no cut edge of the painted plate shows. ——— */
+.title-banner,
+.end-banner,
+.loading-banner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 732 / 160;
+  object-fit: cover;
+  border: 3px solid #3a240f;
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 2px #dcbc60,
+    0 0 0 3px #14100c,
+    0 8px 18px rgba(0, 0, 0, 0.45);
+  filter: none;
+}
+.title-banner { max-height: none; margin: 4px auto 0.5rem; }
+.end-banner { max-width: 512px; max-height: none; }
+
+/* Hover = same plate, brightened (the separate hover plate art has a lopsided left bar). */
+.menu-btn:hover:not(:disabled),
+button:hover:not(:disabled),
+.menu-btn.active,
+button.active {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.12), rgba(24, 14, 4, 0.12)), url('/assets/chrome_button_idle.png');
+  filter: brightness(1.12);
+}
+.menu-btn-primary,
+.menu-btn-primary.active {
+  background-image: linear-gradient(180deg, var(--go-hi) 0%, var(--go) 55%, #1b5427 100%);
+}
+.menu-btn-primary:hover:not(:disabled) {
+  background-image: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
+  filter: none;
+}
+
+/* Oak plate drawn in CSS (same three bands as chrome_button_idle.png: #8a7658 / #704a24 /
+ * #483018, under the legibility scrim). A 96px bitmap stretched to each button's width made
+ * the brass edge bar fat on wide buttons and thin on narrow ones. */
+.menu-btn,
+button {
+  --oak-plate: linear-gradient(180deg, #8a7658 0 28%, #704a24 28% 62%, #483018 62% 100%);
+  background-image: linear-gradient(rgba(24, 14, 4, 0.24), rgba(24, 14, 4, 0.24)), var(--oak-plate);
+  image-rendering: auto;
+}
+.menu-btn:hover:not(:disabled),
+button:hover:not(:disabled),
+.menu-btn.active,
+button.active {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.12), rgba(24, 14, 4, 0.12)), var(--oak-plate);
+}
+.menu-btn:active:not(:disabled),
+button:active:not(:disabled) {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.34), rgba(24, 14, 4, 0.34)), var(--oak-plate);
+  filter: none;
+}
+.menu-btn-primary,
+.menu-btn-primary.active {
+  background-image: linear-gradient(180deg, var(--go-hi) 0%, var(--go) 55%, #1b5427 100%);
+}
+.menu-btn-primary:hover:not(:disabled) {
+  background-image: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
+}
+
+/* Secondary oak buttons use the same CSS plate (their own rule is more specific). */
+.menu-btn.secondary {
+  --oak-plate: linear-gradient(180deg, #8a7658 0 28%, #704a24 28% 62%, #483018 62% 100%);
+  background-image: linear-gradient(rgba(24, 14, 4, 0.24), rgba(24, 14, 4, 0.24)), var(--oak-plate);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: auto;
+}
+.menu-btn.secondary:hover:not(:disabled) {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.12), rgba(24, 14, 4, 0.12)), var(--oak-plate);
+}
+
+/* Empire rate cells sit on the parchment card now — the old navy cells left dark ink on navy. */
+.empire-rates span {
+  background: var(--surface-sunken);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.empire-rates strong { color: var(--accent-brass); }

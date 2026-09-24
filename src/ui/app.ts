@@ -399,7 +399,7 @@ export class App {
         <div class="civ2-frame title-frame">
           <div class="title-frame-body">
             <div class="title-logo-stack">
-              <img class="title-banner" data-testid="title-banner" src="./assets/title_banner.png" alt="" width="840" height="160" />
+              <img class="title-banner" data-testid="title-banner" src="./assets/title_banner.png" alt="" width="732" height="160" />
               <h1 class="game-title game-title--quiet">EPOCH II</h1>
               <div class="title-logo-rule" aria-hidden="true"></div>
             </div>
@@ -8307,7 +8307,7 @@ export class App {
       <div class="modal end-modal" data-testid="${win ? 'victory-screen' : 'defeat-screen'}">
         ${this.modalTitlebar(win ? 'Victory' : 'Defeat')}
         <div class="modal-body end-body">
-        <img class="end-banner" src="./assets/title_banner.png" alt="" width="840" height="160" />
+        <img class="end-banner" src="./assets/title_banner.png" alt="" width="732" height="160" />
         <h1>${win ? 'Victory!' : 'Defeat'}</h1>
         <p data-testid="victory-message">${v.message}</p>
         <p class="muted">Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year}</p>
