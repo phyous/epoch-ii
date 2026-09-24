@@ -9101,6 +9101,266 @@ test.describe('Epoch II', () => {
     }
   });
 
+
+  // --- FALSE-REVOLT-OWNERSHIP-TRANSFER ---
+  // Ticker "revolted and joined {Civ}!" must only fire after ownership actually
+  // changes. Barbs Off: no disorder ownership flips (not even wartime enemy).
+
+  test('FALSE-REVOLT: Barbs Off wartime disorder does not emit joined-Romans or flip', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'off';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      city.name = 'Zimbabwe';
+
+      // Second city so eliminating-flip guards are irrelevant
+      g.cities.push({
+        id: 9601,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 4),
+        y: city.y,
+        name: 'Holdout',
+        size: 2,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: ['palace'],
+        happy: 0,
+        content: 2,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = [pid];
+      const player = g.civs[pid];
+      if (!player.atWar.includes(rival.id)) player.atWar.push(rival.id);
+
+      city.size = 4;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 0;
+      city.content = 0;
+      city.unhappy = 4;
+
+      const ownerBefore = city.civId;
+      const playerCitiesBefore = g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length;
+      const log0 = (g.logEntries ?? []).length;
+      g.processCity(city);
+      const logs = (g.logEntries ?? []).slice(log0).map((e: any) => e.text).join('\n');
+
+      return {
+        ok: true as const,
+        ownerBefore,
+        ownerAfter: city.civId,
+        pid,
+        playerCitiesBefore,
+        playerCitiesAfter: g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length,
+        joinedRomans: /revolted and joined Romans/i.test(logs),
+        anyJoin: /revolted and joined/i.test(logs),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.joinedRomans).toBe(false);
+      expect(result.anyJoin).toBe(false);
+      expect(result.ownerAfter).toBe(result.ownerBefore);
+      expect(result.ownerAfter).not.toBe(result.pid);
+      expect(result.playerCitiesAfter).toBe(result.playerCitiesBefore);
+    }
+  });
+
+  test('FALSE-REVOLT: successful wartime revolt updates owner and advisor city count', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      // Barbs on so wartime enemy flips remain eligible (Barbs Off forbids all disorder flips).
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      city.name = 'Zimbabwe';
+
+      g.cities.push({
+        id: 9602,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 4),
+        y: city.y,
+        name: 'Holdout',
+        size: 2,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: ['palace'],
+        happy: 0,
+        content: 2,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = [pid];
+      const player = g.civs[pid];
+      if (!player.atWar.includes(rival.id)) player.atWar.push(rival.id);
+
+      city.size = 4;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 0;
+      city.content = 0;
+      city.unhappy = 4;
+
+      const playerCitiesBefore = g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length;
+      const log0 = (g.logEntries ?? []).length;
+      const flipped = g.revoltCity(city, pid);
+      const logs = (g.logEntries ?? []).slice(log0).map((e: any) => e.text).join('\n');
+      app?.updateHUD?.();
+
+      // Advisor city count via ownedCities semantics
+      const advisorCities = g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length;
+
+      return {
+        ok: true as const,
+        flipped,
+        owner: city.civId,
+        pid,
+        playerCitiesBefore,
+        advisorCities,
+        joinedRomans: /revolted and joined Romans/i.test(logs),
+        status: g.statusMessage,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flipped).toBe(true);
+      expect(result.owner).toBe(result.pid);
+      expect(result.joinedRomans).toBe(true);
+      expect(result.advisorCities).toBe(result.playerCitiesBefore + 1);
+      expect(result.status).toMatch(/revolted and joined Romans/i);
+    }
+  });
+
+  test('FALSE-REVOLT: revoltCity refuse paths never emit joined ticker', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      city.name = 'Zimbabwe';
+
+      // Same-civ refuse
+      const logA0 = g.logEntries.length;
+      const a = g.revoltCity(city, rival.id);
+      const logsA = g.logEntries.slice(logA0).map((e: any) => e.text);
+
+      // Content city → barb refuse (CONTENT-CITY + safety net)
+      // Keep a second city so eliminating-guard is not the reason
+      if (!g.cities.some((c: any) => c.civId === rival.id && c.id !== city.id)) {
+        g.cities.push({
+          id: 9603,
+          civId: rival.id,
+          x: Math.min(g.map.width - 1, city.x + 3),
+          y: city.y,
+          name: 'Holdout',
+          size: 1,
+          food: 0,
+          shields: 0,
+          production: 'warrior',
+          buildings: [],
+          happy: 0,
+          content: 1,
+          unhappy: 0,
+          celebrating: false,
+          disorderTurns: 0,
+          tradeRoutes: [],
+          pollutionLocal: 0,
+          worked: [],
+          specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+        });
+      }
+      city.happy = 2;
+      city.unhappy = 0;
+      city.content = 2;
+      city.disorderTurns = 0;
+      const logB0 = g.logEntries.length;
+      const b = g.revoltCity(city, BARBARIAN_CIV_ID);
+      const logsB = g.logEntries.slice(logB0).map((e: any) => e.text);
+
+      return {
+        ok: true as const,
+        a,
+        b,
+        logsA,
+        logsB,
+        owner: city.civId,
+        rivalId: rival.id,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.a).toBe(false);
+      expect(result.b).toBe(false);
+      expect(result.logsA.join('\n')).not.toMatch(/revolted and joined/i);
+      expect(result.logsB.join('\n')).not.toMatch(/revolted and joined/i);
+      expect(result.owner).toBe(result.rivalId);
+    }
+  });
+
   // --- CONQUEST-VICTORY-RAGING-RIVAL-COLLAPSE + LAST-UNIT-KILL-ELIMINATES-CIV ---
 
   test('PLAY-RAGING-RIVAL-COLLAPSE: unmet rivals wiped by barbs do not award conquest', async ({

@@ -1567,7 +1567,11 @@ export class Game {
     const result = performSpyAction(unit, city, action, actor, target, this.rng, cost);
     if (result.inciteToCivId != null) {
       // Full revolt path: sticky city-lost log, palace, elimination, victory check.
-      this.revoltCity(city, result.inciteToCivId);
+      // FALSE-REVOLT: never surface the espionage success line if ownership refused.
+      const flipped = this.revoltCity(city, result.inciteToCivId);
+      if (!flipped) {
+        this.log('Incite revolt failed to transfer ownership.', 'spy');
+      }
     } else {
       this.log(result.message, 'spy');
     }
@@ -1917,21 +1921,26 @@ export class Game {
         (u) => u.civId === city.civId && UNIT_TYPES.find((t) => t.id === u.typeId)?.role === 'military'
       );
       if (!garrison) {
+        // FALSE-REVOLT-OWNERSHIP-TRANSFER / BARBARIANS-OFF-ENCLAVE:
+        // With Barbs: Off, prolonged disorder must not forge ownership changes at
+        // all — neither barb enclaves nor wartime "joined Romans!" flips. The
+        // reported bug showed a join ticker while the city stayed foreign.
+        // When Barbs are on: prefer a living wartime enemy; otherwise a non-
+        // eliminating barb enclave (PLAY64). Spy incite / combat capture unchanged.
+        const barbsOff = (this.config.barbarians ?? 'restless') === 'off';
+        if (barbsOff) return;
         const enemies = civ.atWar.filter(
-          (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
+          (id) =>
+            Number(id) !== BARBARIAN_CIV_ID && this.civs[Number(id)]?.alive
         );
-        // BARBARIANS-OFF-ENCLAVE: never birth barb cities when Barbs: Off.
-        // PLAY64-PHANTOM-CONQUEST: even with Barbs on (e.g. Sedentary), do not
-        // convert a civ's last city/settler foothold into a barb enclave — that
-        // passively eliminates unmet rivals and triggers false conquest.
-        // Non-last cities may still flip to barbs; wartime enemy flips still OK.
-        let target: number | null = enemies.length > 0 ? this.rng.pick(enemies) : null;
-        if (target == null && (this.config.barbarians ?? 'restless') !== 'off') {
+        let target: number | null =
+          enemies.length > 0 ? Number(this.rng.pick(enemies)) : null;
+        if (target == null) {
           const hasOtherCity = this.cities.some(
-            (c) => c.civId === city.civId && c.id !== city.id
+            (c) => Number(c.civId) === Number(city.civId) && c.id !== city.id
           );
           const hasSettler = this.units.some(
-            (u) => u.civId === city.civId && u.typeId === 'settler'
+            (u) => Number(u.civId) === Number(city.civId) && u.typeId === 'settler'
           );
           if (hasOtherCity || hasSettler) {
             target = BARBARIAN_CIV_ID;
@@ -1963,26 +1972,33 @@ export class Game {
     }
   }
 
-  /** City flips from prolonged disorder (no garrison). */
-  revoltCity(city: City, newCivId: number): void {
-    const oldCiv = city.civId;
-    if (newCivId === oldCiv) return;
+  /**
+   * City flips from prolonged disorder (no garrison) or spy incite.
+   * FALSE-REVOLT-OWNERSHIP-TRANSFER: returns true only after ownership changes;
+   * the "revolted and joined" ticker is emitted only then (never on refuse).
+   */
+  revoltCity(city: City, newCivId: number): boolean {
+    const oldCiv = Number(city.civId);
+    const dest = Number(newCivId);
+    if (dest === oldCiv) return false;
     // Safety net: never let a barb revolt wipe a playable civ's last foothold
     // (false conquest without player contact). Callers should already skip this.
-    if (newCivId === BARBARIAN_CIV_ID && oldCiv !== BARBARIAN_CIV_ID) {
+    if (dest === BARBARIAN_CIV_ID && oldCiv !== BARBARIAN_CIV_ID) {
       const hasOtherCity = this.cities.some(
-        (c) => c.civId === oldCiv && c.id !== city.id
+        (c) => Number(c.civId) === oldCiv && c.id !== city.id
       );
       const hasSettler = this.units.some(
-        (u) => u.civId === oldCiv && u.typeId === 'settler'
+        (u) => Number(u.civId) === oldCiv && u.typeId === 'settler'
       );
-      if (!hasOtherCity && !hasSettler) return;
+      if (!hasOtherCity && !hasSettler) return false;
       // CONTENT-CITY-REVOLT-TO-BARBARIANS: barb enclaves only from true civil disorder.
       // Spy incite uses non-barb targets; combat capture uses captureCity.
-      if (!isInDisorder(city)) return;
+      if (!isInDisorder(city)) return false;
     }
     this.applyCaptureBuildingRules(city);
-    city.civId = newCivId;
+    city.civId = dest;
+    // Belt-and-suspenders: never announce a join if ownership did not stick.
+    if (Number(city.civId) !== dest) return false;
     city.production = 'warrior';
     city.shields = 0;
     city.tradeRoutes = [];
@@ -1992,7 +2008,7 @@ export class Game {
     city.content = city.size;
     city.celebrating = false;
     const toName =
-      newCivId === BARBARIAN_CIV_ID ? 'Barbarians' : CIVS[newCivId]?.name ?? 'rebels';
+      dest === BARBARIAN_CIV_ID ? 'Barbarians' : CIVS[dest]?.name ?? 'rebels';
     const revoltMsg = `${city.name} revolted and joined ${toName}!`;
     if (oldCiv === this.config.playerCivId) {
       this.notePlayerCityLoss(revoltMsg, 'city');
@@ -2000,18 +2016,19 @@ export class Game {
       this.log(revoltMsg, 'city');
     }
     this.ensurePalace(oldCiv);
-    this.ensurePalace(newCivId);
+    this.ensurePalace(dest);
     if (
-      !this.cities.some((c) => c.civId === oldCiv) &&
-      !this.units.some((u) => u.civId === oldCiv && u.typeId === 'settler')
+      !this.cities.some((c) => Number(c.civId) === oldCiv) &&
+      !this.units.some((u) => Number(u.civId) === oldCiv && u.typeId === 'settler')
     ) {
       if (oldCiv !== BARBARIAN_CIV_ID) {
         this.civs[oldCiv]!.alive = false;
-        this.units = this.units.filter((u) => u.civId !== oldCiv);
+        this.units = this.units.filter((u) => Number(u.civId) !== oldCiv);
         this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
       }
     }
     this.evaluateVictory();
+    return true;
   }
 
   prodCost(id: string): number {
