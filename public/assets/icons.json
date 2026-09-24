@@ -18,6 +18,12 @@
     "speaker",
     "speaker_mute",
     "music",
-    "music_mute"
+    "music_mute",
+    "content",
+    "entertainer",
+    "taxman",
+    "scientist",
+    "luxury",
+    "food_surplus"
   ]
 }

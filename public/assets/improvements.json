@@ -1,0 +1,14 @@
+{
+  "frameW": 64,
+  "frameH": 32,
+  "frames": [
+    "irrigation",
+    "mine",
+    "fortress",
+    "road",
+    "rail",
+    "farmland",
+    "pollution",
+    "hut"
+  ]
+}
