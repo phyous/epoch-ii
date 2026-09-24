@@ -5,6 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { PNG } from 'pngjs';
 import { Game } from '../../src/game/game';
 import { runAI } from '../../src/game/ai';
 import { createMap } from '../../src/game/map';
@@ -124,6 +125,26 @@ section('Units');
   const capacity = (sheet.w / meta.frameW) * (sheet.h / meta.frameH);
   check('units.json fits units.png', meta.types.length <= capacity, `${meta.types.length} types, ${capacity} frames`);
   check("units.png has an 'unknown' fallback frame", meta.types.includes('unknown'));
+  check("units.png has a 'barbarian_leader' frame", meta.types.includes('barbarian_leader'));
+  const teamKeys = (meta as { teamKeys?: number[][] }).teamKeys;
+  check('units.json declares 3 team-colour keys', Array.isArray(teamKeys) && teamKeys.length === 3);
+  // Every frame is real art: opaque pixels present, no magenta "missing sprite" placeholder, team colour used.
+  const png = PNG.sync.read(fs.readFileSync(path.join(ASSETS, 'units.png')));
+  meta.types.forEach((id, i) => {
+    const x0 = (i % meta.cols) * meta.frameW;
+    const y0 = Math.floor(i / meta.cols) * meta.frameH;
+    let opaque = 0, magenta = 0, team = 0;
+    for (let y = y0; y < y0 + meta.frameH; y++) for (let x = x0; x < x0 + meta.frameW; x++) {
+      const o = (y * png.width + x) * 4;
+      const [r, g, b, a] = [png.data[o]!, png.data[o + 1]!, png.data[o + 2]!, png.data[o + 3]!];
+      if (a < 255) continue;
+      opaque++;
+      if (r === 255 && g === 0 && b === 255) magenta++;
+      if (teamKeys?.some((k) => k[0] === r && k[1] === g && k[2] === b)) team++;
+    }
+    check(`unit frame ${id} drawn`, opaque > 150 && magenta === 0, `${opaque}px`);
+    if (id !== 'unknown') check(`unit frame ${id} has team colour`, team >= 30, `${team}px`);
+  });
   for (const u of UNIT_TYPES) {
     check(`unit ${u.id} sprite`, meta.types.includes(u.id));
     check(`unit ${u.id} pedia`, pedia.has(u.id));
@@ -147,9 +168,10 @@ section('Units');
 // ---------------------------------------------------------------------------
 section('Buildings & wonders');
 {
-  const css = fs.readFileSync(path.join(ROOT, 'src/style.css'), 'utf8');
   const wonderSheet = pngSize(path.join(ASSETS, 'wonders.png'));
-  const legacyGeneric = new Set(['aqueduct', 'sewer', 'clinic', 'atomics_lab', 'colosseum', 'recycling', 'airport', 'port', 'police', 'coastal_defense', 'sam_battery', 'courthouse', 'coinage']);
+  const bldMeta = JSON.parse(fs.readFileSync(path.join(ASSETS, 'buildings.json'), 'utf8')) as { size: number; cols: number; icons: string[] };
+  const bldSheet = pngSize(path.join(ASSETS, 'buildings.png'));
+  check('buildings.json fits buildings.png', Math.ceil(bldMeta.icons.length / bldMeta.cols) * bldMeta.size <= bldSheet.h && bldMeta.cols * bldMeta.size <= bldSheet.w);
   const wonders = BUILDINGS.filter((b) => b.wonder);
   check('wonder count 22–26', wonders.length >= 22 && wonders.length <= 26, `${wonders.length}`);
   for (const b of BUILDINGS) {
@@ -161,8 +183,7 @@ section('Buildings & wonders');
       check(`wonder ${b.id} icon`, idx >= 0 && (idx + 1) * 32 <= wonderSheet.w, `frame ${idx}`);
       check(`wonder ${b.id} has an effect description`, b.effect.startsWith('Wonder:'));
     } else {
-      const hasRule = css.includes(`data-bld="${b.id}"`);
-      check(`building ${b.id} icon`, hasRule || legacyGeneric.has(b.id), hasRule ? 'css' : 'generic');
+      check(`building ${b.id} icon`, bldMeta.icons.includes(b.id), `frame ${bldMeta.icons.indexOf(b.id)}`);
     }
   }
 }

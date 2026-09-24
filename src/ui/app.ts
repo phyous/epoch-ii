@@ -3,7 +3,7 @@ import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel } from '../game/types';
-import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, cityRoofColumn } from '../game/types';
+import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents } from '../game/types';
 import { computeEmpireStats, countBarbarianCities } from '../game/victory';
 import {
   unlockedUnits,
@@ -44,7 +44,7 @@ import {
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, type DiploEventKind } from '../game/diplomacy';
 import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts } from './diplomacyUi';
-import { unitFrameIndex, type AssetPack } from './assets';
+import { unitFrameIndex, tintedSheetURL, cityFrame, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
@@ -4049,9 +4049,10 @@ export class App {
       return `<button type="button" class="act-btn${opts.cls ? ` ${opts.cls}` : ''}${soft ? ' act-disabled' : ''}" data-action="${action}" data-testid="${tid}" title="${title}"${opts.key ? ` aria-keyshortcuts="${opts.key === 'Space' ? 'Space' : opts.key}"` : ''}${dis}>
         <span class="act-ico"${opts.style ? ` style="${opts.style}"` : ''}>${icon}</span><span class="act-text"><span class="act-label">${label}</span>${sub}</span>${key}</button>`;
     };
-    // improvements.png is 448×32 (seven 64×32 iso tiles) — scale a tile to a 40×20 icon
+    // improvements.png: 64×32 iso overlays in improvements.json order (x = legacy 64-px offset) — scale a tile to 40×20
+    const impFrames = this.assets.improvementMeta?.frames.length ?? 8;
     const impStyle = (x: number) =>
-      `background-image:url(./assets/improvements.png);background-position:${-x * 0.625}px 0;background-size:280px 20px;`;
+      `background-image:url(./assets/improvements.png);background-position:${-x * 0.625}px 0;background-size:${impFrames * 40}px 20px;`;
     let html = '';
     let summaryHtml = '';
     let sheetHtml = '';
@@ -4473,15 +4474,70 @@ export class App {
     return UNIT_TYPES.map((t) => t.id);
   }
 
-  /** CSS background for a unit sprite scaled to `size` px. */
-  unitSpriteStyle(typeId: string, size = 32): string {
+  /** Unit sheet URL with team pixels in `civId`'s colour (defaults to the player's civ). */
+  unitSheetURL(civId?: number): string {
+    const id = civId ?? this.game?.config.playerCivId ?? 0;
+    const color = CIVS[id]?.color ?? '#3b67d1';
+    return tintedSheetURL(this.assets.units, this.assets.unitMeta.teamKeys, color, './assets/units.png');
+  }
+
+  /**
+   * CSS background for a unit sprite in a `size`-px square. Frames are padded (48×48 with the
+   * figure in the lower ~40 px), so the chip shows the central 40×40 crop.
+   */
+  unitSpriteStyle(typeId: string, size = 32, civId?: number): string {
     const m = this.assets.unitMeta;
     const idx = unitFrameIndex(typeId, m);
     const col = idx % m.cols;
     const row = Math.floor(idx / m.cols);
-    const k = size / m.frameW;
+    const crop = Math.round(m.frameW * (40 / 48));
+    const ox = (m.frameW - crop) / 2;
+    const oy = m.frameH - crop - 2;
+    const k = size / crop;
     const rows = Math.max(1, Math.ceil(m.types.length / m.cols));
-    return `width:${size}px;height:${Math.round(m.frameH * k)}px;background-image:url(./assets/units.png);background-position:-${col * m.frameW * k}px -${row * m.frameH * k}px;background-size:${m.cols * m.frameW * k}px ${rows * m.frameH * k}px;image-rendering:pixelated`;
+    return `width:${size}px;height:${size}px;background-image:url(${this.unitSheetURL(civId)});background-repeat:no-repeat;background-position:-${(col * m.frameW + ox) * k}px -${(row * m.frameH + oy) * k}px;background-size:${m.cols * m.frameW * k}px ${rows * m.frameH * k}px;image-rendering:${k * (window.devicePixelRatio || 1) >= 1 ? 'pixelated' : 'auto'}`;
+  }
+
+  /**
+   * CSS for a building / wonder icon at `size` px (buildings.png grid or wonders.png strip).
+   * Uses !important so legacy .wonder-art / .prod-bld-icon sizing rules can't squash the sheet.
+   */
+  buildingIconStyle(id: string, size = 24): string {
+    const b = BUILDINGS.find((x) => x.id === id);
+    // nearest-neighbour when upscaling; smooth when the icon is drawn below its native size
+    const render = (size / 32) * (window.devicePixelRatio || 1) >= 1 ? 'pixelated' : 'auto';
+    const base = `width:${size}px !important;height:${size}px !important;background-repeat:no-repeat !important;image-rendering:${render} !important;`;
+    if (b?.wonder) {
+      const n = Math.max(1, (this.assets.wonders?.naturalWidth || 832) / 32);
+      const k = size / 32;
+      return `${base}background-image:url(./assets/wonders.png) !important;background-position:-${wonderFrameSx(id) * k}px 0 !important;background-size:${n * size}px ${size}px !important;`;
+    }
+    const m = this.assets.buildingMeta;
+    const i = m ? m.icons.indexOf(id) : -1;
+    if (!m || i < 0) return base;
+    const k = size / m.size;
+    const rows = Math.ceil(m.icons.length / m.cols);
+    return `${base}background:url(./assets/buildings.png) -${(i % m.cols) * m.size * k}px -${Math.floor(i / m.cols) * m.size * k}px / ${m.cols * m.size * k}px ${rows * m.size * k}px no-repeat !important;border-color:transparent !important;box-shadow:none !important;`;
+  }
+
+  /** Special-resource icon (specials.png strip) at `size` px. */
+  specialIconStyle(id: string, size = 20): string {
+    const m = this.assets.specialMeta;
+    const i = m ? m.icons.indexOf(id) : -1;
+    if (!m || i < 0) return `width:${size}px;height:${size}px`;
+    const k = size / m.size;
+    return `display:inline-block;width:${size}px;height:${size}px;background:url(./assets/specials.png) -${i * m.size * k}px 0 / ${m.icons.length * m.size * k}px ${size}px no-repeat;image-rendering:pixelated;vertical-align:middle`;
+  }
+
+  /** Pedia list / detail icon for an entry (units, buildings, wonders, resources); '' when none. */
+  pediaIconHtml(e: { id: string; category: string }, size: number): string {
+    if (e.category === 'units') return `<span class="pedia-ico" style="display:inline-block;flex-shrink:0;vertical-align:middle;${this.unitSpriteStyle(e.id, size)}"></span>`;
+    // integer scales of the native art: 32-px buildings → 32 / 64, 20-px specials → 20 / 40
+    const big = size >= 64;
+    if (e.category === 'buildings' || e.category === 'wonders')
+      return `<span class="pedia-ico" style="display:inline-block;flex-shrink:0;vertical-align:middle;${this.buildingIconStyle(e.id, big ? 64 : 32)}"></span>`;
+    if (e.category === 'resources') return `<span class="pedia-ico" style="flex-shrink:0;${this.specialIconStyle(e.id.replace(/^res_/, ''), big ? 60 : 20)}"></span>`;
+    return '';
   }
 
   /** In-game options sheet (sound, music, hints, quit). */
@@ -5240,10 +5296,13 @@ export class App {
         ? `Buy (${hurry.cost}g) — ${hurry.reason}`
         : hurry.reason || 'Cannot buy';
 
-    const tier = Math.min(3, Math.floor((city.size - 1) / 3));
-    const fw = this.assets.cityMeta.frameW;
-    const fh = this.assets.cityMeta.frameH;
-    const citySpriteStyle = `width:${fw * 2}px;height:${fh * 2}px;background-image:url(./assets/cities.png);background-position:-${cityRoofColumn(city.civId, this.assets.cityMeta.civs) * fw * 2}px -${tier * fh * 2}px;background-size:${this.assets.cityMeta.civs * fw * 2}px ${this.assets.cityMeta.tiers * fh * 2}px;`;
+    const cm = this.assets.cityMeta;
+    const fw = cm.frameW;
+    const fh = cm.frameH;
+    const cf = cityFrame(cm, city.size, city.buildings.includes('walls'));
+    const ck = 1.5;
+    const cityURL = tintedSheetURL(this.assets.cities, cm.teamKeys, CIVS[city.civId]?.color ?? '#888888', './assets/cities.png');
+    const citySpriteStyle = `width:${fw * ck}px;height:${fh * ck}px;background-image:url(${cityURL});background-repeat:no-repeat;background-position:-${cf.sx * ck}px -${cf.sy * ck}px;background-size:${cm.variants.length * fw * ck}px ${cm.tiers * fh * ck}px;image-rendering:pixelated;`;
 
     const supportRows = citySupportRows(g, city);
     const upkeepShields = yld.upkeepShields ?? supportRows.reduce((a, r) => a + r.shield, 0);
@@ -5416,8 +5475,8 @@ export class App {
             const maint = b?.maintenance ?? 0;
             const effect = b?.effect ?? '';
             const icon = b?.wonder
-              ? `<span class="bld-icon wonder-art" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0"></span>`
-              : `<span class="bld-icon" data-bld="${id}"></span>`;
+              ? `<span class="bld-icon wonder-art" style="${this.buildingIconStyle(id, 32)}"></span>`
+              : `<span class="bld-icon" data-bld="${id}" style="${this.buildingIconStyle(id, 32)}"></span>`;
             const sellable = canSellBuilding(id);
             const refund = sellBuildingRefund(id);
             const sellBtn = sellable
@@ -5440,18 +5499,7 @@ export class App {
           .join('')
       : `<li class="muted">No improvements</li>`;
 
-    const unitMeta = this.assets.unitMeta;
-    const unitIconStyle = (typeId: string): string => {
-      const idx = unitFrameIndex(typeId, unitMeta);
-      const col = idx % unitMeta.cols;
-      const row = Math.floor(idx / unitMeta.cols);
-      const fw = unitMeta.frameW;
-      const fh = unitMeta.frameH;
-      const sheetW = unitMeta.cols * fw;
-      const rows = Math.max(1, Math.ceil(unitMeta.types.length / unitMeta.cols));
-      const sheetH = rows * fh;
-      return `width:32px;height:32px;background-image:url(./assets/units.png);background-position:-${col * fw}px -${row * fh}px;background-size:${sheetW}px ${sheetH}px;image-rendering:pixelated`;
-    };
+    const unitIconStyle = (typeId: string): string => this.unitSpriteStyle(typeId, 32, city.civId);
     const etaForCost = (cost: number): string => {
       if (perTurn <= 0) return '∞';
       const remain = Math.max(0, cost - shields);
@@ -5583,7 +5631,7 @@ export class App {
                     <span class="muted">→</span>
                     <span><img class="pix-icon" src="./assets/city-ui/gold.png" alt="" width="12" height="12" /> Gold <span data-testid="yield-gold">+${yld.gold}</span></span>
                     <span><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="12" height="12" /> Sci <span data-testid="yield-science">+${yld.science}</span></span>
-                    <span>Lux <span data-testid="yield-lux">+${yld.luxuries}</span></span>
+                    <span><img class="pix-icon" src="./assets/city-ui/luxury.png" alt="" width="12" height="12" /> Lux <span data-testid="yield-lux">+${yld.luxuries}</span></span>
                   </div>
                   ${corruptionLine}
                 </div>
@@ -5730,7 +5778,7 @@ export class App {
                   const bldBtns = bldOnly
                     .map((id) => {
                       const b = BUILDINGS.find((x) => x.id === id)!;
-                      const icon = `<span class="bld-icon prod-bld-icon" data-bld="${id}"></span>`;
+                      const icon = `<span class="bld-icon prod-bld-icon" data-bld="${id}" style="${this.buildingIconStyle(id, 32)}"></span>`;
                       return prodRow(id, b.name, b.cost, icon, b.effect || '');
                     })
                     .join('');
@@ -5752,7 +5800,7 @@ export class App {
                   const wonderBtns = wonderOnly
                     .map((id) => {
                       const b = BUILDINGS.find((x) => x.id === id)!;
-                      const icon = `<span class="bld-icon wonder-art prod-wonder-icon" style="background-image:url(./assets/wonders.png);background-position:-${wonderFrameSx(id)}px 0"></span>`;
+                      const icon = `<span class="bld-icon wonder-art prod-wonder-icon" style="${this.buildingIconStyle(id, 32)}"></span>`;
                       const effect = (b.effect || '').replace(/^Wonder:\s*/, '');
                       const r = racers(id);
                       return prodRow(id, b.name, b.cost, icon, effect, ` prod-wonder${r ? ' contested' : ''}`, r ? `⚑ ${r}` : '');
@@ -7121,15 +7169,24 @@ export class App {
       ? entries
           .map(
             (e) =>
-              `<button type="button" class="pedia-item${selected?.id === e.id ? ' active' : ''}" data-pedia-id="${e.id}" data-testid="pedia-item-${e.id}">
+              {
+                const ico = this.pediaIconHtml(e, 40);
+                return ico
+                  ? `<button type="button" class="pedia-item${selected?.id === e.id ? ' active' : ''}" data-pedia-id="${e.id}" data-testid="pedia-item-${e.id}" style="display:grid;grid-template-columns:40px 1fr;column-gap:8px;align-items:center">
+                <span style="grid-row:1 / span 2;display:flex;align-items:center;justify-content:center;width:40px">${ico}</span>
+                <strong style="grid-column:2">${e.name}</strong>
+                <span class="muted" style="grid-column:2">${e.blurb}</span>
+              </button>`
+                  : `<button type="button" class="pedia-item${selected?.id === e.id ? ' active' : ''}" data-pedia-id="${e.id}" data-testid="pedia-item-${e.id}">
                 <strong>${e.name}</strong>
                 <span class="muted">${e.blurb}</span>
-              </button>`
+              </button>`;
+              }
           )
           .join('')
       : '<p class="muted" data-testid="pedia-empty">No entries match.</p>';
     const detailHtml = selected
-      ? `<h3 data-testid="pedia-detail-title">${selected.name}</h3>
+      ? `${this.pediaIconHtml(selected, 80) ? `<div class="pedia-art" data-testid="pedia-art" style="margin:0 0 0.4rem">${this.pediaIconHtml(selected, 80)}</div>` : ''}<h3 data-testid="pedia-detail-title">${selected.name}</h3>
          <p class="muted pedia-cat-label">${selected.category}</p>
          <ul class="pedia-detail-lines" data-testid="pedia-detail-lines">
            ${selected.lines.map((l) => `<li>${l}</li>`).join('')}
@@ -8077,13 +8134,18 @@ export class App {
       const coin = !!BUILDINGS.find((b) => b.id === id)?.coinage;
       const note = coin ? `+${shieldPerTurn} gold/turn` : sw.penalty ? `switching keeps ${sw.shields} shields (−50%) · ${blurbSafe}` : blurbSafe;
       const short = note.length > 60 ? `${note.slice(0, 57).trimEnd()}…` : note;
-      return `<button type="button" class="science-pick-row${selected}" data-testid="prod-pick-${id}" data-prod="${id}">
-          <span class="science-pick-main">
+      const isUnit = UNIT_TYPES.some((u) => u.id === id);
+      const art = isUnit
+        ? `<span class="prod-pick-art" aria-hidden="true" style="display:block;${this.unitSpriteStyle(id, 40, city.civId)}"></span>`
+        : `<span class="prod-pick-art" aria-hidden="true" style="display:block;${this.buildingIconStyle(id, 32)}"></span>`;
+      return `<button type="button" class="science-pick-row${selected}" data-testid="prod-pick-${id}" data-prod="${id}" style="display:grid;grid-template-columns:40px 1fr;column-gap:10px;align-items:center">
+          <span style="grid-row:1 / span 3;display:flex;align-items:center;justify-content:center;width:40px">${art}</span>
+          <span class="science-pick-main" style="grid-column:2">
             <span class="science-pick-name">${escAttr(name)}</span>
             <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost)}`}</span>
           </span>
-          <span class="science-pick-blurb">${escAttr(short)}</span>
-          ${raceHtml}
+          <span class="science-pick-blurb" style="grid-column:2">${escAttr(short)}</span>
+          ${raceHtml ? raceHtml.replace('<span class="prod-race"', '<span style="grid-column:2" class="prod-race"') : ''}
         </button>`;
     };
 

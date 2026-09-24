@@ -18,12 +18,16 @@ export interface AssetPack {
   riverSheet: HTMLImageElement;
   riverMeta: RiverSheetMeta;
   units: HTMLImageElement;
-  unitMeta: { frameW: number; frameH: number; cols: number; types: string[] };
+  unitMeta: UnitSheetMeta;
   cities: HTMLImageElement;
-  cityMeta: { frameW: number; frameH: number; civs: number; tiers: number };
+  cityMeta: CitySheetMeta;
   fog: HTMLImageElement;
   unexplored: HTMLImageElement;
   improvements: HTMLImageElement;
+  improvementMeta: { frameW: number; frameH: number; frames: string[] };
+  /** City-improvement icons (32×32, grid; buildings.json). */
+  buildings: HTMLImageElement;
+  buildingMeta: { size: number; cols: number; icons: string[] };
   icons: HTMLImageElement;
   iconMeta: { size: number; icons: string[] };
   uiPanel: HTMLImageElement;
@@ -35,6 +39,34 @@ export interface AssetPack {
   specials?: HTMLImageElement;
   specialMeta?: { size: number; icons: string[] };
   ready: boolean;
+}
+
+export interface UnitSheetMeta {
+  frameW: number;
+  frameH: number;
+  cols: number;
+  /** World (CSS px at zoom 1) draw size of one frame. */
+  drawW: number;
+  drawH: number;
+  /** Frame row the unit stands on (feet / wheels / keel). */
+  footY: number;
+  /** RGB of the team-colour key pixels (hi, mid, dark) recoloured per civ. */
+  teamKeys: [number, number, number][];
+  types: string[];
+}
+
+export interface CitySheetMeta {
+  frameW: number;
+  frameH: number;
+  tiers: number;
+  /** Column per variant: 'open', 'walled'. */
+  variants: string[];
+  drawW: number;
+  drawH: number;
+  /** Frame pixel that sits on the tile centre. */
+  anchorX: number;
+  anchorY: number;
+  teamKeys: [number, number, number][];
 }
 
 export type AssetProgress = (label: string, ratio?: number) => void;
@@ -83,6 +115,9 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     { label: 'Fog of war…', run: () => loadImage('./assets/fog.png') },
     { label: 'Unexplored…', run: () => loadImage('./assets/unexplored.png') },
     { label: 'Improvements…', run: () => loadImage('./assets/improvements.png') },
+    { label: 'Improvements…', run: () => loadJSON<AssetPack['improvementMeta']>('./assets/improvements.json') },
+    { label: 'Buildings…', run: () => loadImage('./assets/buildings.png') },
+    { label: 'Buildings…', run: () => loadJSON<AssetPack['buildingMeta']>('./assets/buildings.json') },
     { label: 'Icons…', run: () => loadImage('./assets/icons.png') },
     { label: 'Icons…', run: () => loadJSON<AssetPack['iconMeta']>('./assets/icons.json') },
     { label: 'Chrome…', run: () => loadImage('./assets/ui_panel.png') },
@@ -131,6 +166,9 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     fog,
     unexplored,
     improvements,
+    improvementMeta,
+    buildings,
+    buildingMeta,
     icons,
     iconMeta,
     uiPanel,
@@ -148,6 +186,9 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     HTMLImageElement,
     HTMLImageElement,
     HTMLImageElement,
+    AssetPack['improvementMeta'],
+    HTMLImageElement,
+    AssetPack['buildingMeta'],
     HTMLImageElement,
     AssetPack['iconMeta'],
     HTMLImageElement,
@@ -183,6 +224,9 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     fog,
     unexplored,
     improvements,
+    improvementMeta,
+    buildings,
+    buildingMeta,
     icons,
     iconMeta,
     uiPanel,
@@ -200,4 +244,87 @@ export function unitFrameIndex(typeId: string, meta: AssetPack['unitMeta']): num
   if (i >= 0) return i;
   const u = meta.types.indexOf('unknown');
   return u >= 0 ? u : 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Team-colour tinting                                                        */
+/* ------------------------------------------------------------------------- */
+
+type RGB = [number, number, number];
+
+function parseHex(color: string): RGB {
+  const h = color.replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
+}
+
+/** hi / mid / dark ramp for a civ colour (must match scripts/art/lib.mjs teamRamp). */
+export function teamRamp(color: string): [RGB, RGB, RGB] {
+  const mid = parseHex(color);
+  const mix = (c: RGB, t: RGB, k: number): RGB => c.map((v, i) => Math.round(v + (t[i]! - v) * k)) as RGB;
+  return [mix(mid, [255, 255, 255], 0.35), mid, mix(mid, [16, 12, 20], 0.45)];
+}
+
+const tintCache = new Map<string, HTMLCanvasElement>();
+const tintUrlCache = new Map<string, string>();
+
+/**
+ * Copy of a sprite sheet with the team-colour key pixels recoloured to `color`'s ramp.
+ * Cached per (sheet, colour); falls back to the untinted image if the canvas is unavailable.
+ */
+export function tintedSheet(img: HTMLImageElement, keys: RGB[] | undefined, color: string): CanvasImageSource {
+  if (!keys || !keys.length || !img.naturalWidth) return img;
+  const cacheKey = `${img.src}|${color}`;
+  const hit = tintCache.get(cacheKey);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return img;
+  ctx.drawImage(img, 0, 0);
+  try {
+    const data = ctx.getImageData(0, 0, c.width, c.height);
+    const d = data.data;
+    const ramp = teamRamp(color);
+    const k0 = keys[0]!, k1 = keys[1]!, k2 = keys[2]!;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      const r = d[i]!, g = d[i + 1]!, b = d[i + 2]!;
+      const slot = r === k0[0] && g === k0[1] && b === k0[2] ? 0 : r === k1[0] && g === k1[1] && b === k1[2] ? 1 : r === k2[0] && g === k2[1] && b === k2[2] ? 2 : -1;
+      if (slot < 0) continue;
+      const t = ramp[slot as 0 | 1 | 2];
+      d[i] = t[0];
+      d[i + 1] = t[1];
+      d[i + 2] = t[2];
+    }
+    ctx.putImageData(data, 0, 0);
+  } catch {
+    return img;
+  }
+  tintCache.set(cacheKey, c);
+  return c;
+}
+
+/** Data URL of a tinted sheet (for CSS background-image in HTML panels). */
+export function tintedSheetURL(img: HTMLImageElement, keys: RGB[] | undefined, color: string, fallback: string): string {
+  const cacheKey = `${img.src}|${color}`;
+  const hit = tintUrlCache.get(cacheKey);
+  if (hit) return hit;
+  const src = tintedSheet(img, keys, color);
+  if (!(src instanceof HTMLCanvasElement)) return fallback;
+  try {
+    const url = src.toDataURL('image/png');
+    tintUrlCache.set(cacheKey, url);
+    return url;
+  } catch {
+    return fallback;
+  }
+}
+
+/** City sprite frame (source rect) for a size + walls flag. */
+export function cityFrame(meta: CitySheetMeta, size: number, walled: boolean): { sx: number; sy: number } {
+  const tier = Math.max(0, Math.min(meta.tiers - 1, Math.floor((size - 1) / 3)));
+  const v = walled ? Math.max(0, meta.variants.indexOf('walled')) : 0;
+  return { sx: v * meta.frameW, sy: tier * meta.frameH };
 }
