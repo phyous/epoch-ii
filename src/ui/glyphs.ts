@@ -31,9 +31,12 @@ const PATHS: Record<string, string> = {
   gov: '<path d="M3 20h18"/><path d="M4 9h16"/><path d="M12 3l9 5H3z"/><path d="M6 9v9M10 9v9M14 9v9M18 9v9"/>',
   advisors: '<circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2 20c0-4 3-6 6-6s6 2 6 6"/><path d="M14 14.5c.6-.3 1.3-.5 2-.5 3 0 6 2 6 6"/>',
   pedia: '<path d="M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4z"/><path d="M20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7z"/>',
-  save: '<path d="M4 4h13l3 3v13H4z"/><path d="M8 4v5h7V4"/><path d="M7 20v-6h10v6"/>',
-  load: '<path d="M3 7h6l2 2h10v11H3z"/><path d="M12 17v-6"/><path d="M9 14l3 3 3-3"/>',
-  options: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3"/>',
+  // Quick save: floppy + lightning bolt
+  save: '<path d="M4 4h13l3 3v13H4z"/><path d="M8 4v4h7V4"/><path d="M13 11l-3 4h4l-3 4"/>',
+  // Quick load: rewind arrow back to the last quick save
+  load: '<path d="M5 13a7 7 0 1 0 2.2-5.1"/><path d="M4 4v5h5"/><path d="M12 9v4l3 2"/>',
+  // Options: cog wheel
+  options: '<circle cx="12" cy="12" r="3.2"/><path d="M10.3 2.5h3.4l.6 2.7 2.1.9 2.3-1.5 2.4 2.4-1.5 2.3.9 2.1 2.7.6v3.4l-2.7.6-.9 2.1 1.5 2.3-2.4 2.4-2.3-1.5-2.1.9-.6 2.7h-3.4l-.6-2.7-2.1-.9-2.3 1.5-2.4-2.4 1.5-2.3-.9-2.1-2.7-.6v-3.4l2.7-.6.9-2.1-1.5-2.3 2.4-2.4 2.3 1.5 2.1-.9z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7v1"/>',
   report: '<path d="M5 3h10l4 4v14H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>',
   join: '<path d="M4 20V11l5-4 5 4v9z"/><path d="M17 8v8M13 12h8"/>',
@@ -44,7 +47,8 @@ const PATHS: Record<string, string> = {
   rebase: '<path d="M2 14l8-3V5a2 2 0 014 0v6l8 3v2l-8-2v4l3 2v1l-5-1-5 1v-1l3-2v-4l-8 2z"/>',
   transform: '<path d="M4 18l5-9 4 6 3-4 4 7z"/><path d="M15 3l3 3-3 3"/><path d="M6 6h12"/>',
   space: '<path d="M12 2c3 3 4 7 4 11l-4 3-4-3c0-4 1-8 4-11z"/><circle cx="12" cy="9" r="1.6"/><path d="M8 13l-3 4 4-1M16 13l3 4-4-1M11 19l1 3 1-3"/>',
-  saves: '<path d="M4 4h13l3 3v13H4z"/><path d="M8 4v5h7V4"/><path d="M8 14h8M8 17h5"/>',
+  // Save / Load slots: stacked save slots
+  saves: '<rect x="3" y="3" width="18" height="5"/><rect x="3" y="10" width="18" height="5"/><rect x="3" y="17" width="18" height="4"/><path d="M6 5.5h2M6 12.5h2"/>',
   log: '<path d="M6 3h12v18H6z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
   cities: '<path d="M2 20h20"/><path d="M4 20v-7l3-2 3 2v7"/><path d="M10 20V8l4-3 4 3v12"/><path d="M14 20v-3"/>',
   military: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M8 11l4 3 4-3"/>',

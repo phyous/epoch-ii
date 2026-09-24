@@ -832,3 +832,21 @@ button:active:not(:disabled) {
   border: 1px solid var(--line);
 }
 .empire-rates strong { color: var(--accent-brass); }
+
+/* Top-bar tooltip (installHudTips) */
+.hud-tip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 280px;
+  padding: 5px 9px;
+  background: #14100c;
+  color: #f2e6c8;
+  border: 1px solid #dcbc60;
+  border-radius: 3px;
+  font-size: 0.82rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+.hud-tip.hidden { display: none; }
