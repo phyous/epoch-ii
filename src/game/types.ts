@@ -392,6 +392,33 @@ export const BARBARIAN_LEVEL_LABELS: Record<BarbarianLevel, string> = {
   raging: 'Raging',
 };
 
+/** Civ II–style world-shaping parameters (New Game → World). */
+export type LandMass = 'small' | 'normal' | 'large';
+export type LandForm = 'archipelago' | 'varied' | 'continents' | 'pangaea';
+export type Climate = 'arid' | 'normal' | 'wet';
+export type Temperature = 'cool' | 'temperate' | 'warm';
+/** Planet age in billions of years: young = rugged, old = eroded. */
+export type WorldAge = 3 | 4 | 5;
+
+export interface WorldOptions {
+  landmass: LandMass;
+  landform: LandForm;
+  climate: Climate;
+  temperature: Temperature;
+  age: WorldAge;
+}
+
+/** New Game picks; 'random' is resolved with game.rng when the world is made. */
+export type WorldChoice = { [K in keyof WorldOptions]: WorldOptions[K] | 'random' };
+
+export const DEFAULT_WORLD: WorldOptions = {
+  landmass: 'normal',
+  landform: 'varied',
+  climate: 'normal',
+  temperature: 'temperate',
+  age: 4,
+};
+
 export interface GameConfig {
   mapSize: MapSize;
   difficulty: Difficulty;
@@ -401,6 +428,11 @@ export interface GameConfig {
   opponents?: number;
   /** Barbarian activity. Default restless. */
   barbarians?: BarbarianLevel;
+  /**
+   * World shape (land mass, land form, climate, temperature, age). Missing = DEFAULT_WORLD
+   * (old saves). New games store the resolved values (never 'random').
+   */
+  world?: Partial<WorldChoice>;
   scenario?: string;
 }
 

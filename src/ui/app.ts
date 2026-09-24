@@ -1,8 +1,10 @@
+import './newgame-world.css';
 import { wonderSpriteX } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
-import type { Difficulty, MapSize, GovernmentId, BarbarianLevel } from '../game/types';
+import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice } from '../game/types';
+import { DEFAULT_WORLD } from '../game/types';
 import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents } from '../game/types';
 import { computeEmpireStats, countBarbarianCities } from '../game/victory';
 import {
@@ -110,6 +112,58 @@ const DIFFICULTY_OPTIONS: { id: Difficulty; label: string; hint: string }[] = [
   { id: 'prince', label: 'Prince', hint: 'Sharp AI' },
   { id: 'king', label: 'King', hint: 'Brutal AI' },
 ];
+
+/** New Game → World: Civ II "Customize World" options (see WorldOptions in types.ts). */
+type WorldKey = keyof WorldChoice;
+const WORLD_FIELDS: { key: WorldKey; label: string; options: { id: string; label: string; hint: string }[] }[] = [
+  {
+    key: 'landmass',
+    label: 'Land Mass',
+    options: [
+      { id: 'small', label: 'Small', hint: 'About 30% land. Crowded, more sea.' },
+      { id: 'normal', label: 'Normal', hint: 'About 40% land.' },
+      { id: 'large', label: 'Large', hint: 'About half the world is land.' },
+    ],
+  },
+  {
+    key: 'landform',
+    label: 'Land Form',
+    options: [
+      { id: 'archipelago', label: 'Archipelago', hint: 'Many islands. Ships matter early.' },
+      { id: 'varied', label: 'Varied', hint: 'Continents of mixed size, plus islands.' },
+      { id: 'continents', label: 'Continents', hint: 'Two or three large continents.' },
+      { id: 'pangaea', label: 'Pangaea', hint: 'One supercontinent. Wars start by land.' },
+    ],
+  },
+  {
+    key: 'climate',
+    label: 'Climate',
+    options: [
+      { id: 'arid', label: 'Arid', hint: 'More desert and plains, fewer rivers.' },
+      { id: 'normal', label: 'Normal', hint: 'Balanced rainfall.' },
+      { id: 'wet', label: 'Wet', hint: 'Forest, jungle and swamp. More rivers.' },
+    ],
+  },
+  {
+    key: 'temperature',
+    label: 'Temperature',
+    options: [
+      { id: 'cool', label: 'Cool', hint: 'Wider tundra and polar ice.' },
+      { id: 'temperate', label: 'Temperate', hint: 'Earth-like climate bands.' },
+      { id: 'warm', label: 'Warm', hint: 'Wider tropics, little ice.' },
+    ],
+  },
+  {
+    key: 'age',
+    label: 'Age',
+    options: [
+      { id: '3', label: '3 billion years', hint: 'Young: rugged mountain ranges, many hills.' },
+      { id: '4', label: '4 billion years', hint: 'Balanced relief.' },
+      { id: '5', label: '5 billion years', hint: 'Old: worn down, more plains and grassland.' },
+    ],
+  },
+];
+const WORLD_RANDOM_HINT = 'Picked at random when the world is made.';
 
 const MAP_SIZE_OPTIONS: { id: MapSize; label: string; hint: string }[] = [
   { id: 'tiny', label: 'Tiny', hint: 'Duel / quick' },
@@ -306,6 +360,7 @@ export class App {
     opponents: 3,
     barbarians: 'restless' as BarbarianLevel,
     seed: Math.floor(Math.random() * 1e9),
+    world: { ...DEFAULT_WORLD } as WorldChoice,
   };
   raf = 0;
   mapDrag: null | {
@@ -733,6 +788,28 @@ export class App {
                       .join('')}
                   </select>
                 </label>
+                <fieldset class="world-options" data-testid="world-options">
+                  <legend class="world-legend">World</legend>
+                  <div class="world-grid">
+                    ${WORLD_FIELDS.map((f) => {
+                      const cur = String(o.world[f.key] ?? DEFAULT_WORLD[f.key]);
+                      const hint = cur === 'random' ? WORLD_RANDOM_HINT : f.options.find((x) => x.id === cur)?.hint ?? '';
+                      return `<label class="world-field">${f.label}
+                      <select data-testid="sel-${f.key}" data-world="${f.key}">
+                        ${f.options
+                          .map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${x.label}</option>`)
+                          .join('')}
+                        <option value="random" ${cur === 'random' ? 'selected' : ''}>Random</option>
+                      </select>
+                      <small class="world-hint" data-hint-for="${f.key}">${hint}</small>
+                    </label>`;
+                    }).join('')}
+                  </div>
+                  <div class="world-actions">
+                    <button type="button" class="menu-btn secondary world-btn" data-testid="btn-world-random">Randomize</button>
+                    <button type="button" class="menu-btn secondary world-btn" data-testid="btn-world-default">Defaults</button>
+                  </div>
+                </fieldset>
                 <details class="advanced-seed advanced-options">
                   <summary>Advanced options</summary>
                   <div class="advanced-options-body">
@@ -769,6 +846,27 @@ export class App {
     };
     civSel.addEventListener('change', refreshPortrait);
     refreshPortrait();
+    const worldSels = Array.from(this.root.querySelectorAll<HTMLSelectElement>('select[data-world]'));
+    const refreshWorldHint = (sel: HTMLSelectElement) => {
+      const f = WORLD_FIELDS.find((x) => x.key === sel.dataset.world);
+      const hint = this.root.querySelector(`[data-hint-for="${sel.dataset.world}"]`);
+      if (!f || !hint) return;
+      hint.textContent = sel.value === 'random' ? WORLD_RANDOM_HINT : f.options.find((x) => x.id === sel.value)?.hint ?? '';
+    };
+    for (const sel of worldSels) sel.addEventListener('change', () => refreshWorldHint(sel));
+    // Randomize: every World option becomes "Random" (rolled from the game seed at start).
+    this.root.querySelector('[data-testid="btn-world-random"]')!.addEventListener('click', () => {
+      for (const sel of worldSels) {
+        sel.value = 'random';
+        refreshWorldHint(sel);
+      }
+    });
+    this.root.querySelector('[data-testid="btn-world-default"]')!.addEventListener('click', () => {
+      for (const sel of worldSels) {
+        sel.value = String(DEFAULT_WORLD[sel.dataset.world as WorldKey]);
+        refreshWorldHint(sel);
+      }
+    });
     this.root.querySelector('[data-testid="btn-back"]')!.addEventListener('click', () => {
       sfxUiCancel();
       this.showTitle();
@@ -791,8 +889,14 @@ export class App {
       const seed = Number(
         (this.root.querySelector('[data-testid="input-seed"]') as HTMLInputElement).value
       );
-      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed };
-      this.startGame({ mapSize, difficulty, playerCivId: civId, seed, opponents, barbarians });
+      const world = {} as Record<string, string | number>;
+      for (const sel of worldSels) {
+        const v = sel.value;
+        world[sel.dataset.world!] = sel.dataset.world === 'age' && v !== 'random' ? Number(v) : v;
+      }
+      const worldChoice = world as unknown as WorldChoice;
+      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice };
+      this.startGame({ mapSize, difficulty, playerCivId: civId, seed, opponents, barbarians, world: worldChoice });
     });
   }
 
@@ -803,6 +907,7 @@ export class App {
     seed: number;
     opponents?: number;
     barbarians?: BarbarianLevel;
+    world?: Partial<WorldChoice>;
     scenario?: string;
   }): void {
     const game = new GameClass(config);

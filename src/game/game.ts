@@ -58,6 +58,7 @@ import {
   isOcean,
   isCoastal,
   computeRiverMasks,
+  resolveWorld,
   type GameMap,
 } from './map';
 import { findPath, landStepCost } from './pathfinding';
@@ -351,7 +352,10 @@ export class Game {
     if (config.scenario === 'tiny') {
       this.initTinyScenario(civCount);
     } else {
-      this.map = createMap(config.mapSize, this.rng, civCount);
+      // World options: 'random' picks resolve with game.rng; the resolved values are saved.
+      const world = resolveWorld(config.world, this.rng);
+      this.config.world = world;
+      this.map = createMap(config.mapSize, this.rng, civCount, world);
       this.initCivs(PLAYABLE_CIV_COUNT);
       ensureBarbarianCiv(this);
       const active = this.pickActiveCivs(this.config.playerCivId, this.config.opponents ?? 3);
@@ -543,7 +547,7 @@ export class Game {
   }
 
   private placeStartsFor(civIds: number[]): void {
-    const starts = findStartPositions(this.map, civIds.length, this.rng);
+    const starts = findStartPositions(this.map, civIds.length, this.rng, this.config.world);
     const diff = difficultyProfile(this.config.difficulty);
     for (let i = 0; i < civIds.length; i++) {
       const civId = civIds[i]!;
@@ -5343,6 +5347,8 @@ export class Game {
     }
     const cfg = data.config as GameConfig | undefined;
     if (cfg && cfg.barbarians === undefined) cfg.barbarians = 'restless';
+    // Saves from before World options: fill defaults (unknown / missing values → DEFAULT_WORLD).
+    if (cfg) cfg.world = resolveWorld(cfg.world);
   }
 
   static tryLoad(key?: string): Game | null {

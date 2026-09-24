@@ -13,7 +13,11 @@ The human seat answers AI envoys like an AI would. `DIPLO=1` prints every envoy 
 `PASSIVE=1` makes seat 0 a peaceful builder (never starts wars, like many human players); the
 second table then lists each game's rolled AI temperaments, AI-vs-AI wars, wars with seat 0, wars
 involving seat 0's nearest neighbour, AI-vs-AI captures and war declarations / tribute demands
-sent to seat 0.
+sent to seat 0. `WORLD="landform=archipelago,climate=wet,age=3"` sets the New Game world options
+(landmass, landform, climate, temperature, age).
+
+Maps: `node scripts/check-map.mjs` checks the generator's invariants. `npx tsx scripts/map-preview.ts
+<outDir> <sizes> <seeds> [k=v,...]` writes coloured PNG + ASCII previews (see docs/mapgen/).
 
 `npx tsx scripts/sim/pacing.ts <from> <to> <turns> <size>` — plays to 2020 AD (500 turns max) and
 prints the first year any civ reaches Monarchy, Gunpowder, Railroad, Industrialization, Electricity,
