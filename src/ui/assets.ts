@@ -10,6 +10,25 @@ export interface RiverSheetMeta {
   bitS: number;
   bitW: number;
   frames: string[];
+  /** Row holding the river-mouth (delta) frames, one per edge N E S W. */
+  deltaRow?: number;
+  deltas?: string[];
+}
+
+/** terrain_atlas.json (scripts/art/build-terrain.mjs). Frames are [x, y, w, h]. */
+export interface TerrainAtlasMeta {
+  tileW: number;
+  tileH: number;
+  featureH: number;
+  variants: number;
+  bases: string[];
+  land: string[];
+  /** Mask frame order: edges N E S W, then corners T R B L. */
+  maskOrder: string[];
+  shoreOf: Record<string, string>;
+  shoreKinds: string[];
+  minimap: Record<string, [number, number, number]>;
+  frames: Record<string, [number, number, number, number]>;
 }
 
 export interface AssetPack {
@@ -17,6 +36,9 @@ export interface AssetPack {
   /** Overlay atlas indexed by riverMask (0..15) */
   riverSheet: HTMLImageElement;
   riverMeta: RiverSheetMeta;
+  /** Terrain atlas: base variants, feature sprites, blend / shore / surf / feather masks. */
+  terrainAtlas?: HTMLImageElement;
+  terrainMeta?: TerrainAtlasMeta;
   units: HTMLImageElement;
   unitMeta: UnitSheetMeta;
   cities: HTMLImageElement;
@@ -198,6 +220,19 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     HTMLImageElement,
   ];
 
+  // Terrain atlas (optional: the legacy single tiles above still draw if it is missing).
+  let terrainAtlas: HTMLImageElement | undefined;
+  let terrainMeta: TerrainAtlasMeta | undefined;
+  try {
+    [terrainAtlas, terrainMeta] = await Promise.all([
+      loadImage('./assets/terrain_atlas.png'),
+      loadJSON<TerrainAtlasMeta>('./assets/terrain_atlas.json'),
+    ]);
+  } catch {
+    terrainAtlas = undefined;
+    terrainMeta = undefined;
+  }
+
   let specials: HTMLImageElement | undefined;
   let specialMeta: AssetPack['specialMeta'];
   try {
@@ -217,6 +252,8 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     terrain: terrain as Record<Terrain, HTMLImageElement>,
     riverSheet,
     riverMeta,
+    terrainAtlas,
+    terrainMeta,
     units,
     unitMeta,
     cities,
