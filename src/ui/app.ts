@@ -87,6 +87,17 @@ const MAP_SIZE_OPTIONS: { id: MapSize; label: string; hint: string }[] = [
   { id: 'large', label: 'Large', hint: 'Epic map' },
 ];
 
+
+/** Human-readable production id (unit / building / wonder), never snake_case keys. */
+function productionDisplayName(prodId: string | null | undefined): string {
+  if (!prodId) return 'Idle';
+  return (
+    UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+    BUILDINGS.find((b) => b.id === prodId)?.name ??
+    prodId
+  );
+}
+
 function wonderFrameSx(id: string): number {
   const order = [
     'oracle',
@@ -1747,7 +1758,7 @@ export class App {
         if (selCity && selCity.civId === g.config.playerCivId) {
           up.innerHTML = `
             <h3 data-testid="unit-name">${selCity.name}</h3>
-            <p>Size ${selCity.size} · ${selCity.production ?? 'Idle'}</p>
+            <p data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}</p>
             <p data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
             <div class="btn-row">
               <button data-testid="btn-view-city" class="primary">Open City</button>
