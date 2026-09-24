@@ -513,10 +513,6 @@ export function maxOpponents(): number {
   return Math.min(MAX_OPPONENTS, PLAYABLE_CIV_COUNT - 1);
 }
 
-/** City roof atlas has 4 tint columns; cycle by civId % 4. */
-export function cityRoofColumn(civId: number, roofColumns = 4): number {
-  return ((civId % roofColumns) + roofColumns) % roofColumns;
-}
 
 /**
  * Unit roster. Combat follows Civ II-style rounds: each round the loser loses

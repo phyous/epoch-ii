@@ -1,7 +1,8 @@
 import type { Game } from '../game/game';
-import { CIVS, UNIT_TYPES, BUILDINGS, cityRoofColumn, activeSpecial, type Tile, type City } from '../game/types';
+import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, type Tile, type City } from '../game/types';
+import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
-import { unitFrameIndex } from './assets';
+import { unitFrameIndex, tintedSheet, cityFrame } from './assets';
 import { tileHasHut } from '../game/huts';
 import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow, tileBaseYield, workedTiles } from '../game/economy';
 
@@ -257,25 +258,7 @@ export class MapRenderer {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      const tier = Math.min(3, Math.floor((city.size - 1) / 3));
-      const fw = assets.cityMeta.frameW;
-      const fh = assets.cityMeta.frameH;
-      const sx = cityRoofColumn(city.civId, assets.cityMeta.civs) * fw;
-      const sy = tier * fh;
-      const dw = fw * zoom * 1.05;
-      const dh = fh * zoom * 1.05;
-      // Slight upward bias so roofs remain visible under stacks
-      ctx.drawImage(
-        assets.cities,
-        sx,
-        sy,
-        fw,
-        fh,
-        scr.x - dw / 2,
-        scr.y - dh * 0.82,
-        dw,
-        dh
-      );
+      this.drawCitySprite(ctx, city, scr.x, scr.y, zoom);
     }
 
     // Units — fan-out stacks; badge ×N
@@ -340,27 +323,32 @@ export class MapRenderer {
         const row = (idx / assets.unitMeta.cols) | 0;
         const fw = assets.unitMeta.frameW;
         const fh = assets.unitMeta.frameH;
-        const dw = fw * zoom * 1.1;
-        const dh = fh * zoom * 1.1;
+        const ur = this.unitRect(scr.x, scr.y, zoom);
+        const dh = ur.h;
 
         // Selected crisp + front; companions ≥0.7 so mid-zoom silhouettes stay countable
         ctx.globalAlpha = n > 1 && unit.id !== game.selectedUnitId ? 0.7 : 1;
         const civ = CIVS[unit.civId]!;
+        // Civ-coloured ground ring (the sprite's own team-colour region carries ownership too)
+        ctx.save();
+        ctx.globalAlpha *= 0.55;
         ctx.fillStyle = civ.color;
         ctx.beginPath();
-        ctx.ellipse(scr.x, scr.y + 4 * zoom, 9 * zoom, 4.5 * zoom, 0, 0, Math.PI * 2);
+        ctx.ellipse(scr.x, scr.y + 4 * zoom, 10 * zoom, 4.5 * zoom, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
 
+        // Sprite with its team-colour pixels recoloured to the owner (cached per civ colour)
         ctx.drawImage(
-          assets.units,
+          tintedSheet(assets.units, assets.unitMeta.teamKeys, civ.color),
           col * fw,
           row * fh,
           fw,
           fh,
-          scr.x - dw / 2,
-          scr.y - dh + 6 * zoom,
-          dw,
-          dh
+          ur.x,
+          ur.y,
+          ur.w,
+          ur.h
         );
         ctx.globalAlpha = 1;
 
@@ -384,7 +372,7 @@ export class MapRenderer {
             iconSize,
             iconSize,
             scr.x - pip / 2,
-            scr.y - dh + 2 * zoom,
+            ur.y + dh * 0.12,
             pip,
             pip
           );
@@ -453,7 +441,7 @@ export class MapRenderer {
 
       if (n > 1) {
         const fanHalf = ((n - 1) / 2) * (6.5 * zoom);
-        const unitTop = scr0.y - assets.unitMeta.frameH * zoom * 1.1 + 6 * zoom;
+        const unitTop = this.unitRect(scr0.x, scr0.y, zoom).y + 8 * zoom;
         // Default: top-right of fan, clearly above sprite tops (never under name plate)
         stackBadges.push({
           x: scr0.x + fanHalf + 4 * zoom,
@@ -935,18 +923,29 @@ export class MapRenderer {
       const row = (riverMask / assets.riverMeta.cols) | 0;
       ctx.drawImage(assets.riverSheet, col * fw, row * fh, fw, fh, dx, dy, tw, th);
     }
-    // Improvements strip 448×32: irrig@0 mine@64 fortress@128 road@192 rail@256 farmland@320 pollution@384
-    if (tile.improvement === 'irrigation') ctx.drawImage(assets.improvements, 0, 0, 64, 32, dx, dy, tw, th);
-    else if (tile.improvement === 'farmland') ctx.drawImage(assets.improvements, 320, 0, 64, 32, dx, dy, tw, th);
-    else if (tile.improvement === 'mine') ctx.drawImage(assets.improvements, 64, 0, 64, 32, dx, dy, tw, th);
-    if (tile.rail) ctx.drawImage(assets.improvements, 256, 0, 64, 32, dx, dy, tw, th);
-    else if (tile.road) ctx.drawImage(assets.improvements, 192, 0, 64, 32, dx, dy, tw, th);
-    if (tile.improvement === 'fortress') ctx.drawImage(assets.improvements, 128, 0, 64, 32, dx, dy, tw, th);
-    if (tile.pollution) ctx.drawImage(assets.improvements, 384, 0, 64, 32, dx, dy, tw, th);
+    // Terrain-improvement overlays (improvements.json frame order)
+    const ov = (name: string) => {
+      const m = assets.improvementMeta;
+      const i = m ? m.frames.indexOf(name) : ['irrigation', 'mine', 'fortress', 'road', 'rail', 'farmland', 'pollution', 'hut'].indexOf(name);
+      if (i < 0) return;
+      const fw = m?.frameW ?? 64;
+      const fh = m?.frameH ?? 32;
+      ctx.drawImage(assets.improvements, i * fw, 0, fw, fh, dx, dy, tw, th);
+    };
+    if (tile.improvement === 'irrigation') ov('irrigation');
+    else if (tile.improvement === 'farmland') ov('farmland');
+    else if (tile.improvement === 'mine') ov('mine');
+    if (tile.rail) ov('rail');
+    else if (tile.road) ov('road');
+    if (tile.improvement === 'fortress') ov('fortress');
+    if (tile.pollution) ov('pollution');
     // Special resource icon (content pack).
     this.drawSpecial(ctx, tile, x, y, zoom);
     // Tribal village
-    if (tileHasHut(tile)) this.drawHut(ctx, x, y, zoom);
+    if (tileHasHut(tile)) {
+      if (assets.improvementMeta?.frames.includes('hut')) ov('hut');
+      else this.drawHut(ctx, x, y, zoom);
+    }
   }
 
   /**
@@ -1100,6 +1099,41 @@ export class MapRenderer {
     return info;
   }
 
+  /** Screen rect of a unit frame standing on a tile whose centre is (x, y). */
+  unitRect(x: number, y: number, zoom: number): { x: number; y: number; w: number; h: number } {
+    const m = this.assets.unitMeta;
+    const k = ((m.drawW ?? m.frameW) / m.frameW) * zoom;
+    const foot = m.footY ?? m.frameH - 4;
+    return { x: x - (m.frameW * k) / 2, y: y + 4 * zoom - foot * k, w: m.frameW * k, h: m.frameH * k };
+  }
+
+  /** Screen rect of a city frame on a tile whose centre is (x, y). */
+  cityRect(x: number, y: number, zoom: number): { x: number; y: number; w: number; h: number } {
+    const m = this.assets.cityMeta;
+    const k = ((m.drawW ?? m.frameW) / m.frameW) * zoom;
+    const ax = m.anchorX ?? m.frameW / 2;
+    const ay = m.anchorY ?? m.frameH * 0.75;
+    return { x: x - ax * k, y: y - ay * k, w: m.frameW * k, h: m.frameH * k };
+  }
+
+  /** City sprite: tier by size, walled variant when the city has walls, roofs in the owner's colour. */
+  private drawCitySprite(ctx: CanvasRenderingContext2D, city: City, x: number, y: number, zoom: number): void {
+    const m = this.assets.cityMeta;
+    const { sx, sy } = cityFrame(m, city.size, Array.isArray(city.buildings) && city.buildings.includes('walls'));
+    const r = this.cityRect(x, y, zoom);
+    const color = CIVS[city.civId]?.color ?? '#888888';
+    ctx.drawImage(tintedSheet(this.assets.cities, m.teamKeys, color), sx, sy, m.frameW, m.frameH, r.x, r.y, r.w, r.h);
+  }
+
+  /** City-improvement icon from buildings.png; false when the id has no icon. */
+  private drawBuildingIcon(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size: number): boolean {
+    const m = this.assets.buildingMeta;
+    const i = m ? m.icons.indexOf(id) : -1;
+    if (!m || i < 0 || !this.assets.buildings) return false;
+    ctx.drawImage(this.assets.buildings, (i % m.cols) * m.size, ((i / m.cols) | 0) * m.size, m.size, m.size, x, y, size, size);
+    return true;
+  }
+
   private drawIcon(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, size: number): void {
     const i = this.assets.iconMeta.icons.indexOf(name);
     if (i < 0) return;
@@ -1186,10 +1220,13 @@ export class MapRenderer {
       if (ut) {
         const m = this.assets.unitMeta;
         const idx = unitFrameIndex(ut.id, m);
-        ctx.drawImage(this.assets.units, (idx % m.cols) * m.frameW, ((idx / m.cols) | 0) * m.frameH, m.frameW, m.frameH, tx - 1, ry - icon / 2 - 1, icon + 2, icon + 2);
+        // crop the frame's central 36×36 so the figure fills the chip
+        const c = Math.round(m.frameW * 0.125);
+        ctx.drawImage(tintedSheet(this.assets.units, m.teamKeys, CIVS[city.civId]?.color ?? '#888888'), (idx % m.cols) * m.frameW + c, ((idx / m.cols) | 0) * m.frameH + c * 1.5, m.frameW - 2 * c, m.frameH - 2 * c, tx - 2, ry - icon / 2 - 2, icon + 4, icon + 4);
       } else {
         const b = city.production ? BUILDINGS.find((x2) => x2.id === city.production) : undefined;
-        if (b?.wonder) this.drawIcon(ctx, 'tech', tx, ry - icon / 2, icon);
+        if (b?.wonder && this.assets.wonders) ctx.drawImage(this.assets.wonders, wonderSpriteX(b.id), 0, 32, 32, tx - 1, ry - icon / 2 - 1, icon + 2, icon + 2);
+        else if (b && this.drawBuildingIcon(ctx, b.id, tx - 1, ry - icon / 2 - 1, icon + 2)) { /* drawn */ }
         else this.drawYieldIcon(ctx, 'shield', tx, ry - icon / 2, icon);
       }
       tx += icon + 3;
@@ -1349,22 +1386,7 @@ export class MapRenderer {
     // City sprite on the centre tile
     {
       const p = at(0, 0);
-      const fw = this.assets.cityMeta.frameW;
-      const fh = this.assets.cityMeta.frameH;
-      const tier = Math.min(3, Math.floor((city.size - 1) / 3));
-      const dw = fw * zoom * 1.05;
-      const dh = fh * zoom * 1.05;
-      ctx.drawImage(
-        this.assets.cities,
-        cityRoofColumn(city.civId, this.assets.cityMeta.civs) * fw,
-        tier * fh,
-        fw,
-        fh,
-        p.x - dw / 2,
-        p.y - dh * 0.72,
-        dw,
-        dh
-      );
+      this.drawCitySprite(ctx, city, p.x, p.y, zoom);
     }
     // Yields per tile (icon + number chips), drawn last so nothing covers them
     const icon = Math.max(12, Math.round(tw / 6.5));
@@ -1474,8 +1496,9 @@ export class MapRenderer {
     const idx = meta.icons.indexOf(sp.id);
     if (idx < 0) return;
     const s = meta.size;
-    const d = s * zoom * 1.15;
-    ctx.drawImage(img, idx * s, 0, s, s, sx - 20 * zoom - d / 2, sy - 2 * zoom - d / 2, d, d);
+    // 1 icon pixel = 1 CSS px at zoom 1 (crisp 2× on DPR-2 screens)
+    const d = s * zoom;
+    ctx.drawImage(img, idx * s, 0, s, s, sx - 17 * zoom - d / 2, sy - 1 * zoom - d / 2, d, d);
   }
 
   private strokeIsoDiamondPath(
@@ -1640,16 +1663,16 @@ export class MapRenderer {
       const n = stack.length;
       const base = stack[0]!;
       const scr0 = this.tileToScreen(base.x, base.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      const fw = this.assets.unitMeta.frameW;
-      const fh = this.assets.unitMeta.frameH;
-      const dw = fw * zoom * 1.1;
-      const dh = fh * zoom * 1.1;
       for (let i = n - 1; i >= 0; i--) {
         const unit = stack[i]!;
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
-        const left = scr.x - dw / 2;
-        const top = scr.y - dh + 6 * zoom;
+        // hit box = the sprite's opaque core (frame is padded; units stand in its lower 3/4)
+        const r = this.unitRect(scr.x, scr.y, zoom);
+        const left = r.x + r.w * 0.2;
+        const dw = r.w * 0.6;
+        const top = r.y + r.h * 0.28;
+        const dh = r.h * 0.72;
         if (sx >= left && sx <= left + dw && sy >= top && sy <= top + dh) {
           return { kind: 'unit', x: unit.x, y: unit.y, unitId: unit.id };
         }
@@ -1661,12 +1684,11 @@ export class MapRenderer {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      const fw = this.assets.cityMeta.frameW;
-      const fh = this.assets.cityMeta.frameH;
-      const dw = fw * zoom * 1.05;
-      const dh = fh * zoom * 1.05;
-      const left = scr.x - dw / 2;
-      const top = scr.y - dh * 0.82;
+      const r = this.cityRect(scr.x, scr.y, zoom);
+      const left = r.x + r.w * 0.1;
+      const dw = r.w * 0.8;
+      const top = r.y + r.h * 0.3;
+      const dh = r.h * 0.7;
       if (sx >= left && sx <= left + dw && sy >= top && sy <= top + dh) {
         return { kind: 'city-sprite', x: city.x, y: city.y, cityId: city.id };
       }
