@@ -10162,4 +10162,199 @@ test.describe('Epoch II', () => {
     expect(result.coastalLabel).toMatch(/Coastal/i);
   });
 
+
+  test('SETTLER-COMBAT-DEF-INFLATED: Settler on mountains keeps listed DEF 1; Warrior gets terrain', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+            hp: number;
+            maxHp: number;
+            fortified: boolean;
+            fortifyTurns: number;
+            veteran: number;
+          }[];
+          cities: { civId: number; x: number; y: number }[];
+          config: { playerCivId: number };
+          map: { tiles: { terrain: string; improvement: string | null }[][] };
+          civs: { id: number; alive: boolean; isBarbarian?: boolean; atWar: number[] }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          tryAttack: (u: unknown, x: number, y: number) => boolean;
+          lastCombatFeedback: { attack: number; defense: number; defenderName: string } | null;
+          cityAt: (x: number, y: number) => unknown;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemy = g.civs.find((c) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!enemy) return { ok: false as const, reason: 'no enemy' };
+
+      // Field tile pair: mountains for defender, adjacent land for attacker
+      let dx = 5;
+      let dy = 5;
+      let ax = 6;
+      let ay = 5;
+      let found = false;
+      outer: for (let y = 2; y < g.map.tiles.length - 2; y++) {
+        for (let x = 2; x < (g.map.tiles[0]?.length ?? 0) - 2; x++) {
+          if (g.cityAt(x, y) || g.cityAt(x + 1, y)) continue;
+          const defTile = g.map.tiles[y]?.[x];
+          const atkTile = g.map.tiles[y]?.[x + 1];
+          if (!defTile || !atkTile) continue;
+          if (atkTile.terrain === 'ocean') continue;
+          dx = x;
+          dy = y;
+          ax = x + 1;
+          ay = y;
+          found = true;
+          break outer;
+        }
+      }
+      if (!found) return { ok: false as const, reason: 'no field tiles' };
+
+      g.map.tiles[dy]![dx]!.terrain = 'mountains';
+      g.map.tiles[dy]![dx]!.improvement = null;
+      g.map.tiles[ay]![ax]!.terrain = 'grassland';
+
+      g.units = g.units.filter(
+        (u) => !((u.x === dx && u.y === dy) || (u.x === ax && u.y === ay))
+      );
+
+      // Ensure war so attack proceeds
+      if (!g.civs[p]!.atWar.includes(enemy.id)) g.civs[p]!.atWar.push(enemy.id);
+      if (!enemy.atWar.includes(p)) enemy.atWar.push(p);
+
+      // --- Settler on mountains vs Warrior ---
+      const settlerSpawn = g.spawnUnit(p, 'settler', dx, dy);
+      const warriorSpawn = g.spawnUnit(enemy.id, 'warrior', ax, ay);
+      const settler = g.units.find((u) => u.id === settlerSpawn.id)!;
+      const warrior = g.units.find((u) => u.id === warriorSpawn.id)!;
+      settler.hp = settler.maxHp;
+      settler.fortified = false;
+      settler.fortifyTurns = 0;
+      settler.veteran = 0;
+      warrior.hp = warrior.maxHp;
+      warrior.movesLeft = 3;
+      warrior.veteran = 0;
+
+      g.tryAttack(warrior, settler.x, settler.y);
+      const settlerFb = g.lastCombatFeedback
+        ? { ...g.lastCombatFeedback }
+        : null;
+
+      // --- Control: Warrior on same mountains vs Warrior (terrain ×3 applies) ---
+      g.units = g.units.filter(
+        (u) => !((u.x === dx && u.y === dy) || (u.x === ax && u.y === ay))
+      );
+      const defWSpawn = g.spawnUnit(p, 'warrior', dx, dy);
+      const atkWSpawn = g.spawnUnit(enemy.id, 'warrior', ax, ay);
+      const defW = g.units.find((u) => u.id === defWSpawn.id)!;
+      const atkW = g.units.find((u) => u.id === atkWSpawn.id)!;
+      defW.hp = defW.maxHp;
+      defW.fortified = false;
+      defW.fortifyTurns = 0;
+      defW.veteran = 0;
+      atkW.hp = atkW.maxHp;
+      atkW.movesLeft = 3;
+      atkW.veteran = 0;
+      g.tryAttack(atkW, defW.x, defW.y);
+      const warriorFb = g.lastCombatFeedback
+        ? { ...g.lastCombatFeedback }
+        : null;
+
+      w.__epochApp.updateHUD();
+      return {
+        ok: true as const,
+        settlerDef: settlerFb?.defense ?? null,
+        settlerName: settlerFb?.defenderName ?? null,
+        warriorDef: warriorFb?.defense ?? null,
+        warriorName: warriorFb?.defenderName ?? null,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.settlerName).toMatch(/Settler/i);
+    // Listed Settler DEF is 1; mountains must NOT inflate civilians to 3
+    expect(result.settlerDef).toBe(1);
+    expect(result.warriorName).toMatch(/Warrior/i);
+    // Military still gets mountains ×3 → DEF 3
+    expect(result.warriorDef).toBe(3);
+  });
+
+  test('WONDER-ORDERS-INTERNAL-ID: Orders shows Sky Gardens not hanging_gardens', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            name: string;
+            size: number;
+            production: string | null;
+          }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+        };
+        __epochApp: { updateHUD: () => void; screen: string };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no player city' };
+      city.production = 'hanging_gardens';
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'playing';
+      w.__epochApp.screen = 'playing';
+      w.__epochApp.updateHUD();
+      return { ok: true as const, cityName: city.name, size: city.size };
+    });
+
+    expect(setup.ok, JSON.stringify(setup)).toBeTruthy();
+    if (!setup.ok) return;
+
+    const prod = page.getByTestId('orders-city-prod');
+    await expect(prod).toBeVisible();
+    await expect(prod).toHaveText(new RegExp(`Size ${setup.size} · Sky Gardens`));
+    await expect(prod).not.toContainText('hanging_gardens');
+    // Also confirm unit / archer-style ids resolve (regression for all production items)
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { id: number; civId: number; production: string | null }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+      city.production = 'archer';
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('orders-city-prod')).toHaveText(/Size \d+ · Archer/);
+    await expect(page.getByTestId('orders-city-prod')).not.toContainText(/^.*· archer$/);
+  });
+
+
 });

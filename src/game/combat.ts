@@ -58,18 +58,25 @@ export function resolveCombat(
     attack *= 0.75;
   }
 
-  defense *= TERRAIN_YIELD[tile.terrain].defense;
+  // SETTLER-COMBAT-DEF-INFLATED: terrain / city / fortify / fortress bonuses are for
+  // combat units only. Civilians (Settler), trade, and spy units keep listed DEF so
+  // combat UI matches the unit card and they cannot tank Warrior attacks on hills.
+  const combatDefender =
+    dt.role === 'military' || dt.role === 'naval' || dt.role === 'air';
+  if (combatDefender) {
+    defense *= TERRAIN_YIELD[tile.terrain].defense;
 
-  if (defender.fortified) {
-    defense *= 1 + 0.25 * Math.min(defender.fortifyTurns, 2);
+    if (defender.fortified) {
+      defense *= 1 + 0.25 * Math.min(defender.fortifyTurns, 2);
+    }
+
+    if (city) {
+      defense *= 1.5;
+      if (city.buildings.includes('walls')) defense *= 2;
+    }
+
+    if (tile.improvement === 'fortress') defense *= 1.5;
   }
-
-  if (city) {
-    defense *= 1.5;
-    if (city.buildings.includes('walls')) defense *= 2;
-  }
-
-  if (tile.improvement === 'fortress') defense *= 1.5;
 
   attack = Math.max(0.1, attack);
   defense = Math.max(0.1, defense);
