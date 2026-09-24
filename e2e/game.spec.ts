@@ -5761,6 +5761,239 @@ test.describe('Epoch II', () => {
     expect(result.atWarNow).toBe(false);
   });
 
+  // EMPIRE-PANEL-CITY-COUNT-MISMATCH [P2]: Empire sidebar city/unit totals must match
+  // Advisors (ownedCities / ownedUnits with Number() coercion). Strict === under-counted
+  // after save/UI stringization; Empire also omitted embarked units vs Military "total".
+  test('EMPIRE-PANEL-CITY-COUNT-MISMATCH: Empire matches Advisors after 3rd city', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { researching: string | null; researchProgress: number }[];
+          cities: {
+            id: number;
+            name: string;
+            civId: number | string;
+            size: number;
+            production: string | null;
+            x: number;
+            y: number;
+          }[];
+          units: {
+            id: number;
+            civId: number | string;
+            typeId: string;
+            x: number;
+            y: number;
+            embarkedOn: number | null;
+            movesLeft: number;
+          }[];
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          cityNameIdx: number[];
+          cityAt: (x: number, y: number) => unknown;
+          spawnCity: (civId: number, x: number, y: number, size?: number) => { id: number; name: string };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown[];
+          tooCloseToCity: (x: number, y: number) => boolean;
+        };
+        __epochApp: {
+          pendingSciencePickerAfterCity: boolean;
+          sciencePickerGate: boolean;
+          productionPickerGate: boolean;
+          screen: string;
+          updateHUD: () => void;
+          showAdvisors: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+
+      // Keep only player cities; rebuild to exactly two owned cities then found a third.
+      g.cities = g.cities.filter((c) => Number(c.civId) === Number(pid));
+      g.units = g.units.filter((u) => Number(u.civId) === Number(pid));
+      while (g.cities.length > 2) g.cities.pop();
+      g.cityNameIdx = g.cityNameIdx.map(() => Math.max(2, g.cityNameIdx[pid] ?? 0));
+
+      const lands: { x: number; y: number }[] = [];
+      for (let y = 0; y < g.map.height; y++) {
+        for (let x = 0; x < g.map.width; x++) {
+          const t = g.map.tiles[y]![x]!;
+          if (t.terrain === 'ocean' || t.terrain === 'mountains') continue;
+          if (g.cityAt(x, y)) continue;
+          if (typeof g.tooCloseToCity === 'function' && g.tooCloseToCity(x, y)) continue;
+          lands.push({ x, y });
+        }
+      }
+      while (g.cities.length < 2 && lands.length) {
+        const spot = lands.shift()!;
+        g.spawnCity(pid, spot.x, spot.y, 1);
+      }
+      if (g.cities.length < 2) return { ok: false as const, reason: 'need 2 cities' };
+
+      // Founding tile for 3rd city
+      const spot = lands.find((s) => !g.cityAt(s.x, s.y) && !g.tooCloseToCity(s.x, s.y));
+      if (!spot) return { ok: false as const, reason: 'no founding tile' };
+      g.units = g.units.filter((u) => !(u.x === spot.x && u.y === spot.y));
+      const settler = g.spawnUnit(pid, 'settler', spot.x, spot.y);
+      const su = g.units.find((u) => u.id === settler.id)!;
+      su.movesLeft = 2;
+      g.selectedUnitId = su.id;
+      g.selectedCityId = null;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      app.pendingSciencePickerAfterCity = false;
+      app.sciencePickerGate = false;
+      app.productionPickerGate = false;
+      g.playerJustDiscovered = null;
+      g.playerProductionIdleQueue = [];
+      g.civs[pid]!.researching = 'pottery';
+      g.civs[pid]!.researchProgress = 0;
+      app.updateHUD();
+      return { ok: true as const, beforeCities: g.cities.length, settlerId: su.id, x: spot.x, y: spot.y };
+    });
+    expect(setup.ok, JSON.stringify(setup)).toBeTruthy();
+    if (!setup.ok) return;
+
+    await expect(page.getByTestId('btn-found')).toBeVisible();
+    await page.getByTestId('btn-found').click();
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('city-modal')).toHaveCount(0);
+
+    const counts = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { researching: string | null; researchProgress: number }[];
+          cities: { id: number; civId: number | string; name: string; production: string | null }[];
+          units: {
+            id: number;
+            civId: number | string;
+            embarkedOn: number | null;
+            typeId: string;
+            x: number;
+            y: number;
+          }[];
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown[];
+        };
+        __epochApp: {
+          updateHUD: () => void;
+          showAdvisors: () => void;
+          screen: string;
+          sciencePickerGate: boolean;
+          productionPickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          hideOverlay?: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const owned = g.cities.filter((c) => Number(c.civId) === Number(pid));
+      if (owned.length < 3) return { ok: false as const, reason: `only ${owned.length} cities` };
+
+      // Reproduce stringized civId on the newest city + one unit (ADVISOR Number() path).
+      const newest = owned[owned.length - 1]!;
+      (newest as { civId: number | string }).civId = String(pid);
+      const city0 = owned[0]!;
+      const u0 = g.spawnUnit(pid, 'warrior', city0.x, city0.y);
+      const unit0 = g.units.find((u) => u.id === u0.id)!;
+      (unit0 as { civId: number | string }).civId = String(pid);
+
+      // Embark one unit so old Empire filter (embarkedOn === null) would under-count.
+      const transport = g.spawnUnit(pid, 'trireme', city0.x, city0.y);
+      const cargo = g.spawnUnit(pid, 'warrior', city0.x, city0.y);
+      const cargoU = g.units.find((u) => u.id === cargo.id)!;
+      cargoU.embarkedOn = transport.id;
+
+      const cityN = g.cities.filter((c) => Number(c.civId) === Number(pid)).length;
+      const unitN = g.units.filter((u) => Number(u.civId) === Number(pid)).length;
+
+      for (const c of owned) {
+        if (!c.production) c.production = 'warrior';
+      }
+      // Tiny late-game often has researching=null → science picker blocks Advisors.
+      g.civs[pid]!.researching = 'future_tech';
+      g.civs[pid]!.researchProgress = 0;
+      g.playerJustDiscovered = null;
+      g.playerProductionIdleQueue = [];
+      app.pendingSciencePickerAfterCity = false;
+      app.sciencePickerGate = false;
+      app.productionPickerGate = false;
+
+      g.selectedUnitId = null;
+      g.selectedCityId = null;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      if (typeof app.hideOverlay === 'function') app.hideOverlay();
+      app.updateHUD();
+      return { ok: true as const, cityN, unitN, names: owned.map((c) => c.name) };
+    });
+    expect(counts.ok, JSON.stringify(counts)).toBeTruthy();
+    if (!counts.ok) return;
+
+    await expect(page.getByTestId('empire-glance')).toBeVisible();
+    const empireCounts = page.getByTestId('empire-counts');
+    await expect(empireCounts).toContainText(`${counts.cityN} cities`);
+    await expect(empireCounts).toContainText(`${counts.unitN} units`);
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          civs: { researching: string | null; researchProgress: number }[];
+          config: { playerCivId: number };
+          screen: string;
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown[];
+        };
+        __epochApp: {
+          showAdvisors: () => void;
+          screen: string;
+          sciencePickerGate: boolean;
+          productionPickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          hideOverlay?: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      g.civs[pid]!.researching = 'future_tech';
+      g.civs[pid]!.researchProgress = 0;
+      g.playerJustDiscovered = null;
+      g.playerProductionIdleQueue = [];
+      app.pendingSciencePickerAfterCity = false;
+      app.sciencePickerGate = false;
+      app.productionPickerGate = false;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      if (typeof app.hideOverlay === 'function') app.hideOverlay();
+      app.showAdvisors();
+    });
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const domestic = page.getByTestId('advisor-domestic');
+    await expect(domestic).toContainText(new RegExp(`Cities:\\s*${counts.cityN}`));
+    const military = page.getByTestId('advisor-military');
+    await expect(military).toContainText(new RegExp(`${counts.unitN}\\s*total`));
+    const trade = page.getByTestId('advisor-trade');
+    for (const name of counts.names) {
+      await expect(trade).toContainText(name);
+    }
+  });
+
   // CITY-ENEMY-STACK-NO-CAPTURE [P1]: AI moveUnit onto empty foreign city must capture
   // (barbarians already used tryAttack; AI moveToward used peaceful moveUnit).
   test('CITY-ENEMY-STACK-NO-CAPTURE: move onto empty enemy city captures', async ({ page }) => {

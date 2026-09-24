@@ -27,7 +27,7 @@ import { calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedT
 import type { Tile } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat } from '../game/techBonuses';
-import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
+import { buildAdvisorReports, ownedCities, ownedUnits, type AdvisorLink, type AdvisorLine } from '../game/advisors';
 import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
 import { hasOceanInWorkRadius, isCoastal } from '../game/map';
 import {
@@ -1762,13 +1762,10 @@ export class App {
           });
         } else {
           this.improveMenuOpen = false;
-          const pid = g.config.playerCivId;
-          const cities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
-            (c) => c.civId === pid
-          );
-          const units = coerceArrayProp<(typeof g.units)[number]>(g, 'units').filter(
-            (x) => x.civId === pid && x.embarkedOn === null
-          );
+          // EMPIRE-PANEL-CITY-COUNT-MISMATCH: same Number()-coerced ownership as Advisors
+          // (strict === dropped founded cities / units after save/UI stringization).
+          const cities = ownedCities(g);
+          const units = ownedUnits(g);
           const movable = this.playerMovableUnits();
           const nextU = movable[0];
           const nextName = nextU
@@ -1801,7 +1798,7 @@ export class App {
               <span class="muted">(${turnsTxt})</span></div>
             <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy}
               ${this.sheetIcon('unhappy', 'Unhappy')} ${unhappy}
-              <span class="muted">${cities.length} cities · ${units.length} units</span></div>
+              <span class="muted" data-testid="empire-counts">${cities.length} cities · ${units.length} units</span></div>
             <button type="button" class="empire-rates" data-testid="empire-rates" title="Open science and treasury rates">
               <span>Sci <strong>${civ.scienceRate * 10}%</strong></span>
               <span>Lux <strong>${civ.luxRate * 10}%</strong></span>
