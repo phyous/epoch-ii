@@ -974,7 +974,8 @@ function writeContact(A) {
   // 1. every terrain × 4 variants (base + feature on a 64×48 cell)
   const cellW = 64 * K + 12, cellH = 48 * K + 18;
   const rowsT = ['ocean', 'shallow', ...LAND];
-  const secA = new Frame(cellW * 8 + 12, Math.ceil(rowsT.length / 2) * cellH + 30);
+  const PER = 4; // terrains per row
+  const secA = new Frame(cellW * PER * VARIANTS + 12, Math.ceil(rowsT.length / PER) * cellH + 30);
   fillBg(secA);
   text(secA, 'TERRAIN VARIANTS (BASE + FEATURE), 4 PER TERRAIN', 8, 8, [236, 208, 120, 255], 2);
   rowsT.forEach((t, n) => {
@@ -982,8 +983,8 @@ function writeContact(A) {
       const f = new Frame(64, 48);
       blit(f, A.base[t][v], 0, 16);
       if (A.feat[t]) blit(f, A.feat[t][v], 0, 0);
-      const col = (n % 2) * 4 + v;
-      const x = 6 + col * cellW, y = 30 + Math.floor(n / 2) * cellH;
+      const col = (n % PER) * VARIANTS + v;
+      const x = 6 + col * cellW, y = 30 + Math.floor(n / PER) * cellH;
       blit(secA, scaleFrame(f, K), x, y);
       text(secA, `${t} ${v}`, x, y + 48 * K + 4, [240, 232, 210, 255], 1);
     }
