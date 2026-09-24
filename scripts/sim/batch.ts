@@ -19,6 +19,12 @@ const size = (process.argv[5] ?? 'small') as any;
 const difficulty = (process.argv[6] ?? 'prince') as any;
 const barbarians = (process.argv[7] ?? 'restless') as any;
 const verbose = !!process.env.VERBOSE;
+// WORLD="landform=archipelago,climate=wet,age=3" — New Game world options (default: DEFAULT_WORLD).
+const world: Record<string, string | number> = {};
+for (const kv of (process.env.WORLD ?? '').split(',').filter(Boolean)) {
+  const [k, v] = kv.split('=');
+  world[k!] = k === 'age' ? Number(v) : v!;
+}
 
 const name = (id: number) => (id === BARBARIAN_CIV_ID ? 'Barb' : CIVS[id]!.name.slice(0, 5));
 const eraOf = (techs: string[]) => {
@@ -32,7 +38,7 @@ const eraOf = (techs: string[]) => {
 };
 
 for (let seed = from; seed <= to; seed++) {
-  const g = new Game({ mapSize: size, difficulty, playerCivId: 0, seed, opponents: 3, barbarians });
+  const g = new Game({ mapSize: size, difficulty, playerCivId: 0, seed, opponents: 3, barbarians, world: world as never });
   // PASSIVE=1: seat 0 plays like a peaceful builder (never starts wars), as a human often does.
   if (process.env.PASSIVE) {
     const d0 = ensureDiplo(g);

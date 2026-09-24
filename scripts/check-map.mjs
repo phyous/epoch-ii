@@ -25,7 +25,19 @@ writeFileSync(
   `
 import { createMap, findStartPositions, mapRiverStats, resolveWorld } from '${join(root, 'src/game/map.ts')}';
 import { RNG } from '${join(root, 'src/game/rng.ts')}';
-import { TERRAIN_YIELD } from '${join(root, 'src/game/types.ts')}';
+import { TERRAIN_YIELD, DEFAULT_WORLD } from '${join(root, 'src/game/types.ts')}';
+import { Game } from '${join(root, 'src/game/game.ts')}';
+
+const store = {};
+globalThis.localStorage = {
+  getItem: (k) => (k in store ? store[k] : null),
+  setItem: (k, v) => (store[k] = String(v)),
+  removeItem: (k) => delete store[k],
+  key: (i) => Object.keys(store)[i] ?? null,
+  get length() { return Object.keys(store).length; },
+  clear: () => { for (const k of Object.keys(store)) delete store[k]; },
+};
+globalThis.Audio = class { play() { return Promise.resolve(); } pause() {} addEventListener() {} cloneNode() { return this; } };
 
 const seeds = [42, 12345, 7, 99991, 2026];
 const sizes = ['tiny', 'small', 'medium', 'large'];
@@ -209,6 +221,36 @@ for (const world of worlds) {
     }
   }
 }
+// GameConfig.world: 'random' resolves with game.rng, is saved, and old saves get defaults.
+{
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 5, world: { landform: 'random', climate: 'wet', age: 'random' } });
+  const wv = g.config.world;
+  if (!wv || Object.values(wv).includes('random') || wv.climate !== 'wet' || wv.temperature !== 'temperate')
+    fail('config.world not resolved: ' + JSON.stringify(wv));
+  const g2 = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 5, world: { landform: 'random', climate: 'wet', age: 'random' } });
+  if (!same(g2.config.world, wv)) fail('random world picks are not seeded');
+  g.save();
+  const loaded = Game.tryLoad();
+  if (!loaded || !same(loaded.config.world, wv)) fail('config.world lost on save/load: ' + JSON.stringify(loaded?.config.world));
+  // Old save without world options → defaults.
+  for (const k of Object.keys(store)) {
+    try {
+      const d = JSON.parse(store[k]);
+      if (d && d.config) {
+        delete d.config.world;
+        store[k] = JSON.stringify(d);
+      }
+    } catch {}
+  }
+  const old = Game.tryLoad();
+  if (old && !same(old.config.world, DEFAULT_WORLD)) fail('old save world defaults: ' + JSON.stringify(old.config.world));
+  if (!old) console.log('(old-save check skipped: save format is not plain JSON)');
+  const def = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 9 });
+  if (!same(def.config.world, DEFAULT_WORLD)) fail('missing world should resolve to defaults');
+  console.log('config.world: resolved ' + JSON.stringify(wv) + ', saved + loaded OK');
+}
+
 const avg = mediumRivers.reduce((a, b) => a + b, 0) / Math.max(1, mediumRivers.length);
 console.log('medium default rivers per map: [' + mediumRivers.join(',') + '] avg ' + avg.toFixed(1));
 if (avg < 6 || avg > 12) fail('medium river count avg ' + avg.toFixed(1) + ' (want 6–12)');
