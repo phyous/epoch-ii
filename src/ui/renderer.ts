@@ -4,7 +4,7 @@ import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, cityFrame } from './assets';
 import { tileHasHut } from '../game/huts';
-import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow, tileBaseYield, workedTiles } from '../game/economy';
+import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow } from '../game/economy';
 
 export const TILE_W = 64;
 /** Void / unexplored colour (matches unexplored.png). */
@@ -1476,22 +1476,24 @@ export class MapRenderer {
   }
 
   /**
-   * City screen work radius: the 21 tiles in real isometric art (terrain, rivers,
-   * specials, improvements), yields per tile, worked markers and the city sprite.
-   * `tw` is the on-screen tile width (height = tw/2). Canvas is 4·tw × 4·th CSS px.
+   * City screen work grid: the 21 radius tiles in real isometric art (terrain, rivers,
+   * specials, improvements) plus state overlays — cased brass outline + warm tint on
+   * worked tiles, hatch + lock on tiles another city works, a dim wash on tiles that
+   * can't be worked. Yield pips are HTML on top (app.ts), so nothing here covers terrain.
+   * `tw` is the on-screen tile width in CSS px (height = tw/2); the canvas is 4·tw × (4·th + 6).
+   * Callers pick `tw` so `tw · devicePixelRatio` is a multiple of 64: whole device pixels per art pixel.
    */
   renderCityRadius(
     canvas: HTMLCanvasElement,
     game: Game,
     city: City,
     tw: number,
-    yieldOf: (tile: Tile) => { food: number; shields: number; trade: number },
-    workedByOther: Set<string>
+    cells: { dx: number; dy: number; state: 'center' | 'worked' | 'free' | 'locked' | 'blocked' | 'fog' }[]
   ): void {
     const th = tw / 2;
     const W = tw * 4;
     const H = th * 4 + 6;
-    const dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
     canvas.style.width = `${W}px`;
@@ -1503,80 +1505,116 @@ export class MapRenderer {
     const zoom = tw / TILE_W;
     const pid = game.config.playerCivId;
     this.mapRef = game.map;
-    const worked = new Set(workedTiles(city, game.map).map((t) => `${t.x},${t.y}`));
-    const cells: { dx: number; dy: number }[] = [];
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        if (dx === 0 && dy === 0) cells.push({ dx, dy });
-        else if (isWorkableOffset(dx, dy)) cells.push({ dx, dy });
-      }
-    }
-    cells.sort((a, b) => a.dx + a.dy - (b.dx + b.dy));
+    const order = [...cells].sort((a, b) => a.dx + a.dy - (b.dx + b.dy));
     const at = (dx: number, dy: number) => ({ x: (dx - dy) * (tw / 2) + W / 2, y: (dx + dy) * (th / 2) + th * 2 });
-    for (const { dx, dy } of cells) {
-      const x = city.x + dx;
-      const y = city.y + dy;
-      const p = at(dx, dy);
-      const tile = game.map.tiles[y]?.[x];
+    // 1. Terrain — the land comes first and stays readable.
+    for (const c of order) {
+      const p = at(c.dx, c.dy);
+      const tile = game.map.tiles[city.y + c.dy]?.[city.x + c.dx];
       if (!tile) continue;
-      if (!tile.explored[pid]) {
+      if (c.state === 'fog' || !tile.explored[pid]) {
         ctx.drawImage(this.assets.unexplored, p.x - tw / 2, p.y - th / 2, tw, th);
         continue;
       }
       this.drawTileArt(ctx, tile, p.x, p.y, tw, th, zoom, pid);
-      const key = `${x},${y}`;
-      const isCenter = dx === 0 && dy === 0;
-      const isWorked = isCenter || worked.has(key);
-      if (!isWorked) this.fillIsoDiamond(ctx, p.x, p.y, tw, th, 'rgba(8, 12, 22, 0.42)');
-      if (workedByOther.has(key) && !isWorked) {
+    }
+    // 2. State washes (under the outlines so outlines stay crisp).
+    for (const c of order) {
+      const p = at(c.dx, c.dy);
+      if (c.state === 'fog') {
+        this.fillIsoDiamond(ctx, p.x, p.y, tw, th, 'rgba(6, 8, 14, 0.35)');
+      } else if (c.state === 'blocked') {
+        this.fillIsoDiamond(ctx, p.x, p.y, tw, th, 'rgba(8, 10, 18, 0.58)');
+      } else if (c.state === 'locked') {
+        this.fillIsoDiamond(ctx, p.x, p.y, tw, th, 'rgba(58, 60, 70, 0.5)');
         ctx.save();
-        ctx.strokeStyle = 'rgba(228, 208, 158, 0.55)';
-        ctx.setLineDash([3, 3]);
-        this.strokeIsoDiamondPath(ctx, p.x, p.y, tw * 0.8, th * 0.8);
+        this.strokeIsoDiamondPath(ctx, p.x, p.y, tw, th);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(18, 18, 24, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let o = -th; o <= tw; o += 7) {
+          ctx.moveTo(p.x - tw / 2 + o, p.y + th / 2);
+          ctx.lineTo(p.x - tw / 2 + o + th, p.y - th / 2);
+        }
         ctx.stroke();
         ctx.restore();
-      }
-      if (isWorked && !isCenter) this.strokeIsoDiamond(ctx, p.x, p.y, tw - 4, th - 2, '#F2D66A', 2, 1);
-    }
-    // City sprite on the centre tile
-    {
-      const p = at(0, 0);
-      this.drawCitySprite(ctx, city, p.x, p.y, zoom);
-    }
-    // Yields per tile (icon + number chips), drawn last so nothing covers them
-    const icon = Math.max(12, Math.round(tw / 6.5));
-    const fs = Math.max(11, Math.round(tw / 7.2));
-    ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    for (const { dx, dy } of cells) {
-      const x = city.x + dx;
-      const y = city.y + dy;
-      const tile = game.map.tiles[y]?.[x];
-      if (!tile || !tile.explored[pid]) continue;
-      const yl = yieldOf(tile);
-      const parts: [string, number][] = [
-        ['food', yl.food],
-        ['shield', yl.shields],
-        ['trade', yl.trade],
-      ].filter(([, n]) => (n as number) > 0) as [string, number][];
-      if (!parts.length) continue;
-      const p = at(dx, dy);
-      const isCenter = dx === 0 && dy === 0;
-      const chipW = parts.reduce((a, [, n]) => a + icon + 1 + ctx.measureText(String(n)).width + 3, 2);
-      const cyy = isCenter ? p.y + th * 0.3 : p.y + th * 0.08;
-      const bx = p.x - chipW / 2;
-      ctx.fillStyle = 'rgba(12, 10, 8, 0.72)';
-      ctx.fillRect(bx, cyy - icon / 2 - 1, chipW, icon + 2);
-      let tx = bx + 2;
-      for (const [kind, n] of parts) {
-        this.drawYieldIcon(ctx, kind as 'food' | 'shield' | 'trade', tx, cyy - icon / 2, icon);
-        tx += icon + 1;
-        ctx.fillStyle = kind === 'food' ? '#B8F0A0' : kind === 'shield' ? '#F0D890' : '#F8F0C8';
-        ctx.fillText(String(n), tx, cyy + 1);
-        tx += ctx.measureText(String(n)).width + 3;
+        this.drawLock(ctx, p.x, p.y);
+      } else if (c.state === 'worked' || c.state === 'center') {
+        this.fillIsoDiamond(ctx, p.x, p.y, tw, th, 'rgba(255, 214, 110, 0.16)');
       }
     }
+    // 3. Worked outlines: dark casing + bright brass line + soft glow — visible on any terrain.
+    for (const c of order) {
+      if (c.state !== 'worked' && c.state !== 'center') continue;
+      const p = at(c.dx, c.dy);
+      const iw = tw - 7;
+      const ih = th - 3.5;
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(20, 12, 4, 0.9)';
+      ctx.lineWidth = 4.5;
+      this.strokeIsoDiamondPath(ctx, p.x, p.y, iw, ih);
+      ctx.stroke();
+      ctx.shadowColor = 'rgba(255, 214, 96, 0.9)';
+      ctx.shadowBlur = 6;
+      ctx.strokeStyle = '#FFE07A';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 4. Citizen marker on each worked tile: a brass token with a person, at the top corner.
+    for (const c of order) {
+      if (c.state !== 'worked') continue;
+      const p = at(c.dx, c.dy);
+      this.drawCitizenToken(ctx, p.x, p.y - th / 2 + 8.5);
+    }
+    // 5. City sprite on the centre tile.
+    const pc = at(0, 0);
+    this.drawCitySprite(ctx, city, pc.x, pc.y, zoom);
+  }
+
+  /** Worked-tile citizen token: dark-cased brass disc with a head-and-shoulders figure. */
+  private drawCitizenToken(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#1A1206';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFE07A';
+    ctx.fill();
+    ctx.fillStyle = '#3A2608';
+    ctx.beginPath();
+    ctx.arc(x, y - 1.6, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(x, y + 3.2, 3.4, 2.4, 0, Math.PI, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Small padlock (tile worked by another city). */
+  private drawLock(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.save();
+    const bx = Math.round(x - 6);
+    const by = Math.round(y - 3);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#14120E';
+    ctx.beginPath();
+    ctx.arc(x, by, 4, Math.PI, 0);
+    ctx.stroke();
+    ctx.strokeStyle = '#D8D2C0';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#14120E';
+    ctx.fillRect(bx - 1, by - 1, 14, 11);
+    ctx.fillStyle = '#C9C2AE';
+    ctx.fillRect(bx, by, 12, 9);
+    ctx.fillStyle = '#14120E';
+    ctx.fillRect(Math.round(x) - 1, by + 3, 2, 3);
+    ctx.restore();
   }
 
   /** Map a point on the city-radius canvas (CSS px) to a radius offset, or null. */
