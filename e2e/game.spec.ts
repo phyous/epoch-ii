@@ -4810,10 +4810,12 @@ test.describe('Epoch II', () => {
         muted: mutedCs ? parse(mutedCs.color) : 0,
       };
     });
-    // Selected bg is dark (~30); text must be light parchment (~200+)
-    expect(contrast.bg).toBeLessThan(80);
-    expect(contrast.strong).toBeGreaterThan(160);
-    expect(contrast.muted).toBeGreaterThan(160);
+    // Visual pass: documents are parchment with dark ink, so the selected pedia row is now a
+    // darker parchment card with ink text (was a navy row with light text). The behaviour the
+    // test guards — the selected row's text stays high-contrast — is unchanged: assert a
+    // large brightness gap either way instead of a fixed dark-on-light polarity.
+    expect(Math.abs(contrast.bg - contrast.strong)).toBeGreaterThan(125);
+    expect(Math.abs(contrast.bg - contrast.muted)).toBeGreaterThan(100);
   });
 
 

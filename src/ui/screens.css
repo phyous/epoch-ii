@@ -114,7 +114,7 @@
 .city-tile-detail .muted { color: var(--ink-muted); }
 .city-tile-detail .tip-status { font-weight: 700; color: var(--accent-brass); }
 .city-tile-detail .tip-abs { display: flex; gap: 0.35rem; align-items: center; }
-.city-tile-detail .tip-yield-ico { width: 12px; height: 12px; vertical-align: -2px; }
+.city-tile-detail .tip-yield-ico { width: 16px; height: 16px; vertical-align: -2px; }
 
 /* Celebration + mood breakdown */
 .celeb-banner {
@@ -361,7 +361,7 @@
 /* City list table (cards on phones) */
 .city-list-sum, .mil-sum { margin: 0 0 0.45rem; font-size: 0.8rem; color: var(--chrome-ink); }
 .modal-body .city-list-sum.muted { color: var(--ink); }
-.city-list-sum .pix-icon { width: 14px; height: 14px; vertical-align: -2px; }
+.city-list-sum .pix-icon { width: 16px; height: 16px; vertical-align: -2px; }
 .city-table {
   width: 100%;
   border-collapse: collapse;
@@ -399,7 +399,7 @@
 .sort-btn.sorted { color: #fff0b8 !important; }
 .city-table td { padding: 0.3rem 0.4rem; border-top: 1px solid rgba(180, 148, 64, 0.18); vertical-align: middle; }
 .city-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.city-table td .pix-icon { width: 12px; height: 12px; vertical-align: -1px; margin-right: 2px; }
+.city-table td .pix-icon { width: 16px; height: 16px; vertical-align: -1px; margin-right: 2px; }
 .city-table .neg { color: var(--negative); }
 .city-table .muted { color: var(--ink-muted); }
 .city-row { cursor: pointer; }

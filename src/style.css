@@ -1943,44 +1943,17 @@ button.hud-audio {
   align-items: center;
   gap: 0.4rem;
   padding: 0.18rem 0.1rem;
-  border-bottom: 1px solid #1a2438;
+  border-bottom: 1px solid var(--line);
 }
 .bld-item.wonder .bld-name { color: var(--accent-brass); }
 .bld-icon {
+  /* Art comes from the building/wonder sheets (inline style from buildingIconStyle). */
   width: 16px;
   height: 16px;
   flex-shrink: 0;
   image-rendering: pixelated;
-  background: linear-gradient(135deg, #4a5a78, #2a3a58);
-  border: 1px solid #8a7020;
-  box-shadow: inset 0 0 0 1px #0006;
+  background-color: transparent;
 }
-.bld-icon[data-bld="palace"] { background: linear-gradient(135deg, #c9a227, #6a5010); }
-.bld-icon[data-bld="barracks"] { background: linear-gradient(135deg, #a05040, #502018); }
-.bld-icon[data-bld="granary"] { background: linear-gradient(135deg, #90b040, #405018); }
-.bld-icon[data-bld="library"],
-.bld-icon[data-bld="university"],
-.bld-icon[data-bld="great_library"] { background: linear-gradient(135deg, #5080c0, #203860); }
-.bld-icon[data-bld="temple"],
-.bld-icon[data-bld="cathedral"],
-.bld-icon[data-bld="oracle"],
-.bld-icon[data-bld="sun_temple"] { background: linear-gradient(135deg, #c0a040, #604818); }
-.bld-icon[data-bld="walls"] { background: linear-gradient(135deg, #888, #444); }
-.bld-icon[data-bld="marketplace"],
-.bld-icon[data-bld="bank"] { background: linear-gradient(135deg, #d0b030, #685810); }
-.bld-icon[data-bld="factory"],
-.bld-icon[data-bld="power_plant"],
-.bld-icon[data-bld="ironworks"] { background: linear-gradient(135deg, #707888, #303848); }
-/* Content pack: improvements + spaceship parts */
-.bld-icon[data-bld="harbor"],
-.bld-icon[data-bld="offshore_platform"] { background: linear-gradient(135deg, #4a8ac0, #1a3a60); }
-.bld-icon[data-bld="stock_exchange"] { background: linear-gradient(135deg, #e0c040, #6a5010); }
-.bld-icon[data-bld="research_lab"] { background: linear-gradient(135deg, #60a0e0, #203a70); }
-.bld-icon[data-bld="mass_transit"],
-.bld-icon[data-bld="mfg_plant"] { background: linear-gradient(135deg, #8a90a0, #383e4c); }
-.bld-icon[data-bld="ss_structure"],
-.bld-icon[data-bld="ss_component"],
-.bld-icon[data-bld="ss_module"] { background: linear-gradient(135deg, #c8d0e0, #384060); }
 .bld-name { font-size: 0.78rem; }
 .bld-maint {
   margin-left: auto;
@@ -3367,7 +3340,7 @@ button.war,
 }
 .ledger-bar-fill.food-prod { background: #3a9a48; }
 .ledger-bar-fill.food-eaten { background: color-mix(in srgb, var(--chrome-war) 70%, #804020); }
-.ledger-bar-fill.shield-prod { background: #7a8a98; }
+.ledger-bar-fill.shield-prod { background: #3f74b8; }
 .ledger-num { white-space: nowrap; }
 .ledger-net {
   display: flex;
@@ -3376,7 +3349,7 @@ button.war,
   gap: 0.25rem 0.4rem;
   margin-top: 0.15rem;
 }
-.ledger-net-val.pos { color: var(--accent-brass); }
+.ledger-net-val.pos { color: var(--positive); }
 .ledger-net-val.neg { color: var(--negative); }
 .ledger-split {
   display: flex;
@@ -3453,7 +3426,7 @@ button.war,
   gap: 0.2rem;
   flex-wrap: wrap;
 }
-.tip-yield-ico { width: 12px; height: 12px; }
+.tip-yield-ico { width: 16px; height: 16px; }
 .tip-adds { color: var(--ink-muted); margin-top: 0.15rem; }
 .tip-delta { margin-top: 0.2rem; font-weight: 600; }
 .tip-delta-pos { color: var(--accent-brass); }

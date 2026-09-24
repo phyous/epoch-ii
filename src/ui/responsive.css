@@ -703,7 +703,7 @@ details.cheat-sheet[open] summary::before { content: '▾ '; }
   .hud-actions .hud-nav-btn.hud-nav-compact .hud-btn-label { display: inline !important; }
   .hud-actions .hud-nav-btn .hud-btn-short { display: none !important; }
   .hud-actions button.hud-audio { display: inline-flex; align-items: center; }
-  .hud-actions button.hud-audio .sheet-icon { transform: scale(1.4); }
+  .hud-actions button.hud-audio .sheet-icon { transform: none; }
   .hud-actions button.hud-audio::after { font-size: 1rem; margin-left: 0.4rem; }
   .hud-actions button[data-testid="btn-mute-sfx"]::after { content: 'Sound effects'; }
   .hud-actions button[data-testid="btn-mute-music"]::after { content: 'Music'; }

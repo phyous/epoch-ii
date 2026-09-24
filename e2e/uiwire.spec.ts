@@ -267,7 +267,7 @@ test.describe('UI wiring (desktop)', () => {
     expect(diff).toBeGreaterThan(30);
   });
 
-  test('city plate shows production turns; stack badge readable at far zoom', async ({ page }) => {
+  test('city plate shows production turns; stack badge hidden at far zoom, shown at normal zoom', async ({ page }) => {
     await tiny(page);
     const r = await page.evaluate(() => {
       const w = window as unknown as W;
@@ -282,11 +282,17 @@ test.describe('UI wiring (desktop)', () => {
       g.zoom = 0.5;
       rd.render(g);
       const status = rd.lastCityStatus.find((s: any) => s.cityId === city.id);
+      const farBadges = rd.lastStackBadges.length;
+      g.zoom = 1;
+      rd.render(g);
       const badge = rd.lastStackBadges[0];
-      return { status, badge };
+      return { status, badge, farBadges };
     });
     expect(r.status.prod).toBeTruthy();
     expect(r.status.prodTurns).toBeGreaterThan(0);
+    // Visual pass: ×N stack chips are hidden when zoomed out (they cluttered every city;
+    // the unit fan still shows the stack) and shown again at normal zoom.
+    expect(r.farBadges).toBe(0);
     expect(r.badge.label).toMatch(/^×\d+$/);
   });
 

@@ -656,3 +656,70 @@ button.tech-node * { text-shadow: none; }
 }
 /* Audience: field labels sit on the card, never on a control plate */
 .dm-field > span { background: transparent; }
+
+/* ——— Pixel icons render at their native 16px (integer scale = crisp, never 12–14px blur) ——— */
+img.pix-icon,
+.pix-icon,
+.yield-leg-item .pix-icon,
+.specialist-actions button .pix-icon,
+.mini-yield-pips .pix-icon,
+.citizen-face,
+.specialist-row img {
+  width: 16px !important;
+  height: 16px !important;
+  image-rendering: pixelated;
+}
+
+/* ——— Desktop coach strip: a floating first-run chip over the map, not a full-width row
+ *     (it duplicated the tips and cost ~40px of map height). Mobile keeps its strip. ——— */
+@media (min-width: 901px) and (min-height: 501px) {
+  .game-shell > .coach-strip {
+    position: absolute;
+    top: calc(var(--hud-top-height, 2.625rem) + 10px);
+    left: 12px;
+    max-width: min(760px, calc(100% - 360px));
+    padding: 0.3rem 0.4rem 0.3rem 0.7rem;
+    background: rgba(20, 16, 12, 0.9);
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    font-size: 0.78rem;
+    color: var(--ink);
+    z-index: 30;
+  }
+}
+.coach-strip kbd {
+  color: #fff3d6;
+  border-color: #b49440;
+}
+
+/* ——— City screen layout ——— */
+/* Long ledger lines wrap inside the card instead of spilling past it (landscape phones). */
+.ledger-bar-row { flex-wrap: wrap; }
+.ledger-num { white-space: normal; min-width: 0; }
+.ledger-bar { background: #cdb782; box-shadow: inset 0 0 0 1px #6a5030; }
+
+/* Desktop: city identity sits under City Yields, the work-radius map takes the right
+ * column — no dead space under the yields card. */
+@media (min-width: 901px) and (min-height: 501px) {
+  .city-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'ledger radius'
+      'view radius';
+    align-items: stretch;
+  }
+  .city-top > .yield-ledger { grid-area: ledger; }
+  .city-top > .city-view-panel {
+    grid-area: view;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 0.75rem;
+    text-align: left;
+  }
+  .city-top > .city-view-panel .city-view-meta { text-align: left; }
+  .city-top > .city-radius-wrap { grid-area: radius; }
+  .city-top > .city-radius-wrap { align-self: start; }
+  /* Storage + production cards: size to content, no tall empty wells */
+  .city-mid { align-items: start; }
+}

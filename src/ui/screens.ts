@@ -478,9 +478,9 @@ export function renderCitiesTab(app: App): string {
     (a, r) => ({ size: a.size + r.city.size, food: a.food + r.food, shields: a.shields + r.shields, trade: a.trade + r.trade }),
     { size: 0, food: 0, shields: 0, trade: 0 }
   );
-  const icon = (k: string) => `<img class="pix-icon" src="./assets/city-ui/${k}.png" alt="" width="14" height="14" />`;
+  const icon = (k: string) => `<img class="pix-icon" src="./assets/city-ui/${k}.png" alt="" width="16" height="16" />`;
   const face = (k: string, n: number) =>
-    n > 0 ? `<span class="mood-face mood-${k}" title="${n} ${k}"><img class="pix-icon" src="./assets/city-ui/${k}.png" alt="${k}" width="13" height="13" />${n}</span>` : '';
+    n > 0 ? `<span class="mood-face mood-${k}" title="${n} ${k}"><img class="pix-icon" src="./assets/city-ui/${k}.png" alt="${k}" width="16" height="16" />${n}</span>` : '';
   const body = rows
     .map(
       (r) => `<tr class="city-row${r.disorder ? ' is-disorder' : ''}${r.city.celebrating ? ' is-celebrating' : ''}" data-city-open="${r.city.id}" data-testid="city-list-row" tabindex="0">

@@ -2620,9 +2620,9 @@ export class App {
       } else body = `
         <div class="tile-info-title">${capitalizeTerrain(tile.terrain)}${tile.river ? ' · River' : ''}${activeSpecial(tile) ? ` · ${activeSpecial(tile)!.name}` : ''} <span class="muted">(${x}, ${y})</span></div>
         <div class="tile-info-yields">
-          <span><img class="pix-icon" src="./assets/city-ui/food.png" alt="Food" width="14" height="14" /> ${yl.food}</span>
-          <span><img class="pix-icon" src="./assets/city-ui/shield.png" alt="Shields" width="14" height="14" /> ${yl.shields}</span>
-          <span><img class="pix-icon" src="./assets/city-ui/trade.png" alt="Trade" width="14" height="14" /> ${yl.trade}</span>
+          <span><img class="pix-icon" src="./assets/city-ui/food.png" alt="Food" width="16" height="16" /> ${yl.food}</span>
+          <span><img class="pix-icon" src="./assets/city-ui/shield.png" alt="Shields" width="16" height="16" /> ${yl.shields}</span>
+          <span><img class="pix-icon" src="./assets/city-ui/trade.png" alt="Trade" width="16" height="16" /> ${yl.trade}</span>
         </div>
         ${adds.length ? `<div class="tile-info-adds muted">${adds.join(' · ')}</div>` : ''}
         ${hut ? `<div class="tile-info-adds">Tribal village — enter with a unit to explore it.</div>` : ''}
@@ -5189,11 +5189,11 @@ export class App {
   citizenStrip(happy: number, content: number, unhappy: number): string {
     const faces: string[] = [];
     for (let i = 0; i < happy; i++)
-      faces.push(`<img class="citizen-face" src="./assets/city-ui/happy.png" alt="happy" title="Happy" width="20" height="20" />`);
+      faces.push(`<img class="citizen-face" src="./assets/city-ui/happy.png" alt="happy" title="Happy" width="16" height="16" />`);
     for (let i = 0; i < content; i++)
-      faces.push(`<img class="citizen-face" src="./assets/city-ui/content.png" alt="content" title="Content" width="20" height="20" />`);
+      faces.push(`<img class="citizen-face" src="./assets/city-ui/content.png" alt="content" title="Content" width="16" height="16" />`);
     for (let i = 0; i < unhappy; i++)
-      faces.push(`<img class="citizen-face" src="./assets/city-ui/unhappy.png" alt="unhappy" title="Unhappy" width="20" height="20" />`);
+      faces.push(`<img class="citizen-face" src="./assets/city-ui/unhappy.png" alt="unhappy" title="Unhappy" width="16" height="16" />`);
     const counts =
       faces.length > 0
         ? `<span class="citizen-counts" data-testid="citizen-counts" title="Happy / Content / Unhappy">${happy} happy · ${content} content · ${unhappy} unhappy</span>`
@@ -5327,7 +5327,7 @@ export class App {
     );
     const cityBuildingsNow = coerceCityArray(city, 'buildings');
     const yieldIcon = (kind: string) =>
-      `<img class="pix-icon tip-yield-ico" src="./assets/city-ui/${kind}.png" alt="" width="12" height="12" />`;
+      `<img class="pix-icon tip-yield-ico" src="./assets/city-ui/${kind}.png" alt="" width="16" height="16" />`;
     const fmtDeltaLine = (label: string, dFood: number, dShields: number, dTrade: number, positive: boolean) => {
       const cls = positive ? 'tip-delta tip-delta-pos' : 'tip-delta tip-delta-neg';
       return `<div class="${cls}">${label}: Food ${signedDelta(dFood)} · Shields ${signedDelta(dShields)} · Trade ${signedDelta(dTrade)}</div>`;
@@ -5429,21 +5429,21 @@ export class App {
     for (let i = 0; i < specs.entertainer; i++) {
       specFaces.push(
         `<button type="button" class="citizen-face specialist" data-testid="spec-entertainer" data-spec="entertainer" title="Entertainer (+1 happy) — click to cycle" aria-label="Entertainer">
-          <img src="./assets/city-ui/entertainer.png" alt="entertainer" width="20" height="20" />
+          <img src="./assets/city-ui/entertainer.png" alt="entertainer" width="16" height="16" />
         </button>`
       );
     }
     for (let i = 0; i < specs.taxman; i++) {
       specFaces.push(
         `<button type="button" class="citizen-face specialist" data-testid="spec-taxman" data-spec="taxman" title="Taxman (+1 gold) — click to cycle" aria-label="Taxman">
-          <img src="./assets/city-ui/taxman.png" alt="taxman" width="20" height="20" />
+          <img src="./assets/city-ui/taxman.png" alt="taxman" width="16" height="16" />
         </button>`
       );
     }
     for (let i = 0; i < specs.scientist; i++) {
       specFaces.push(
         `<button type="button" class="citizen-face specialist" data-testid="spec-scientist" data-spec="scientist" title="Scientist (+1 science) — click to cycle" aria-label="Scientist">
-          <img src="./assets/city-ui/scientist.png" alt="scientist" width="20" height="20" />
+          <img src="./assets/city-ui/scientist.png" alt="scientist" width="16" height="16" />
         </button>`
       );
     }
@@ -5452,13 +5452,13 @@ export class App {
         ${specFaces.join('') || '<span class="muted">No specialists</span>'}
         <span class="specialist-actions">
           <button type="button" data-testid="btn-add-entertainer" ${idle <= 0 ? 'disabled' : ''} title="Assign entertainer (+1 happy)">
-            <img class="pix-icon" src="./assets/city-ui/entertainer.png" alt="" width="14" height="14" /> Ent
+            <img class="pix-icon" src="./assets/city-ui/entertainer.png" alt="" width="16" height="16" /> Ent
           </button>
           <button type="button" data-testid="btn-add-taxman" ${idle <= 0 ? 'disabled' : ''} title="Assign taxman (+1 gold)">
-            <img class="pix-icon" src="./assets/city-ui/taxman.png" alt="" width="14" height="14" /> Tax
+            <img class="pix-icon" src="./assets/city-ui/taxman.png" alt="" width="16" height="16" /> Tax
           </button>
           <button type="button" data-testid="btn-add-scientist" ${idle <= 0 ? 'disabled' : ''} title="Assign scientist (+1 science)">
-            <img class="pix-icon" src="./assets/city-ui/scientist.png" alt="" width="14" height="14" /> Sci
+            <img class="pix-icon" src="./assets/city-ui/scientist.png" alt="" width="16" height="16" /> Sci
           </button>
         </span>
         <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${specialistCount(city)} specialists</span>
@@ -5539,7 +5539,7 @@ export class App {
     const mood = g.cityMoodBreakdown(city);
     const face = (kind: 'happy' | 'content' | 'unhappy', n: number) =>
       n > 0
-        ? `<span class="mood-face mood-${kind}"><img class="pix-icon" src="./assets/city-ui/${kind}.png" alt="${kind}" width="14" height="14" />${n}</span>`
+        ? `<span class="mood-face mood-${kind}"><img class="pix-icon" src="./assets/city-ui/${kind}.png" alt="${kind}" width="16" height="16" />${n}</span>`
         : '';
     const ctxBits: string[] = [];
     ctxBits.push(`Content limit ${mood.ctx.contentBase}${mood.ctx.empirePenalty ? ` − ${mood.ctx.empirePenalty} (empire of ${cities.filter((c) => c.civId === civ.id).length} cities)` : ''}`);
@@ -5595,7 +5595,7 @@ export class App {
             <div class="yield-ledger" data-testid="yield-ledger">
               <div class="ledger-title">City yields</div>
               <div class="ledger-row ledger-food" data-testid="yield-food">
-                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/food.png" alt="" width="14" height="14" /> Food</span>
+                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/food.png" alt="" width="16" height="16" /> Food</span>
                 <div class="ledger-body">
                   <div class="ledger-bar-row">
                     <div class="ledger-bar" title="Produced"><div class="ledger-bar-fill food-prod" style="width:${foodProducedPct}%"></div></div>
@@ -5613,7 +5613,7 @@ export class App {
                 </div>
               </div>
               <div class="ledger-row ledger-shields" data-testid="yield-shields">
-                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="14" height="14" /> Shields</span>
+                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="16" height="16" /> Shields</span>
                 <div class="ledger-body">
                   <div class="ledger-net">
                     <div class="ledger-bar inline"><div class="ledger-bar-fill shield-prod" style="width:${shieldPct}%"></div></div>
@@ -5624,14 +5624,14 @@ export class App {
                 </div>
               </div>
               <div class="ledger-row ledger-trade" data-testid="yield-trade">
-                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/trade.png" alt="" width="14" height="14" /> Trade</span>
+                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/trade.png" alt="" width="16" height="16" /> Trade</span>
                 <div class="ledger-body">
                   <div class="ledger-split" data-testid="yield-trade-split">
                     <span data-testid="yield-trade-total">${yld.trade}</span>
                     <span class="muted">→</span>
-                    <span><img class="pix-icon" src="./assets/city-ui/gold.png" alt="" width="12" height="12" /> Gold <span data-testid="yield-gold">+${yld.gold}</span></span>
-                    <span><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="12" height="12" /> Sci <span data-testid="yield-science">+${yld.science}</span></span>
-                    <span><img class="pix-icon" src="./assets/city-ui/luxury.png" alt="" width="12" height="12" /> Lux <span data-testid="yield-lux">+${yld.luxuries}</span></span>
+                    <span><img class="pix-icon" src="./assets/city-ui/gold.png" alt="" width="16" height="16" /> Gold <span data-testid="yield-gold">+${yld.gold}</span></span>
+                    <span><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="16" height="16" /> Sci <span data-testid="yield-science">+${yld.science}</span></span>
+                    <span><img class="pix-icon" src="./assets/city-ui/luxury.png" alt="" width="16" height="16" /> Lux <span data-testid="yield-lux">+${yld.luxuries}</span></span>
                   </div>
                   ${corruptionLine}
                 </div>
@@ -5694,7 +5694,7 @@ export class App {
                 <div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>
               </div>
               <div class="box-nums">
-                <img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="14" height="14" />
+                <img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="16" height="16" />
                 ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}
                 ${coinage ? '' : `<span class="muted">· ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}</span>`}
               </div>
