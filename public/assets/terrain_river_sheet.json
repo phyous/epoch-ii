@@ -2,7 +2,7 @@
   "frameW": 64,
   "frameH": 32,
   "cols": 16,
-  "rows": 1,
+  "rows": 2,
   "bitN": 1,
   "bitE": 2,
   "bitS": 4,
@@ -24,5 +24,12 @@
     "NSW",
     "ESW",
     "NESW"
+  ],
+  "deltaRow": 1,
+  "deltas": [
+    "N",
+    "E",
+    "S",
+    "W"
   ]
 }

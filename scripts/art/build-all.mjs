@@ -1,7 +1,8 @@
 /**
  * Regenerate every game sprite sheet + contact sheet (deterministic):
  *   units.png, cities.png, buildings.png, wonders.png, specials.png, improvements.png,
- *   icons.png, city-ui/*.png  (+ the matching .json metadata)
+ *   icons.png, city-ui/*.png, terrain_atlas.png, terrain_river_sheet.png, terrain_*.png,
+ *   fog.png, unexplored.png  (+ the matching .json metadata)
  *   docs/art/contact-*.png
  *
  *   npm run assets
@@ -11,6 +12,7 @@ import fs from 'fs';
 import { buildUnits, FW } from './build-units.mjs';
 import { buildCities } from './build-cities.mjs';
 import { buildIcons, writeIconContacts } from './build-icons.mjs';
+import { buildTerrain } from './build-terrain.mjs';
 import { contactSheet, writePNG, tint, ROOT } from './lib.mjs';
 
 export function buildAll() {
@@ -27,7 +29,8 @@ export function buildAll() {
   for (const c of civs) for (const f of cities) cityItems.push({ label: f.id, frame: tint(f.frame, c) });
   writePNG(contactSheet(cityItems, { cols: 8, k: 3, title: 'Epoch II cities 64x64 - tiers 0-3 open/walled x 4 civ tints' }), path.join(doc, 'contact-cities.png'));
   writeIconContacts(buildIcons());
-  console.log('game art: units, cities, buildings, wonders, specials, overlays, icons → public/assets; contact sheets → docs/art');
+  buildTerrain();
+  console.log('game art: terrain, units, cities, buildings, wonders, specials, overlays, icons → public/assets; contact sheets → docs/art');
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
