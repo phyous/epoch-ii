@@ -908,6 +908,7 @@ export class App {
 
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
     this.renderer = new MapRenderer(canvas, this.assets);
+    this.renderer.showGrid = this.prefs().showGrid;
     this.fitCanvas(canvas);
     this.restoreAudioPrefs();
     this.refreshAudioButtons();
@@ -4577,6 +4578,8 @@ export class App {
               </span></div>
             <div class="options-row"><span>Tutorial tips</span>
               <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
+            <div class="options-row"><span>Show grid</span>
+              <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
           </div>
           <div class="btn-row">
             <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
@@ -4648,6 +4651,15 @@ export class App {
         sfxUiClick();
       })
     );
+    const gridBtn = overlay.querySelector('[data-testid="opt-grid"]') as HTMLButtonElement | null;
+    gridBtn?.addEventListener('click', () => {
+      const on = !this.prefs().showGrid;
+      this.setPref('showGrid', on);
+      if (this.renderer) this.renderer.showGrid = on;
+      gridBtn.textContent = on ? 'On' : 'Off';
+      gridBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      sfxUiClick();
+    });
     const tipsBtn = overlay.querySelector('[data-testid="opt-tips"]') as HTMLButtonElement | null;
     tipsBtn?.addEventListener('click', () => {
       const on = !this.tipsEnabled();
@@ -7875,17 +7887,17 @@ export class App {
   }
 
   /** Player preferences (Options). */
-  prefs(): { prodAsk: 'always' | 'smart' | 'never' } {
+  prefs(): { prodAsk: 'always' | 'smart' | 'never'; showGrid: boolean } {
     try {
-      const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as { prodAsk?: string };
+      const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as { prodAsk?: string; showGrid?: boolean };
       const a = raw.prodAsk;
-      return { prodAsk: a === 'always' || a === 'never' ? a : 'smart' };
+      return { prodAsk: a === 'always' || a === 'never' ? a : 'smart', showGrid: raw.showGrid === true };
     } catch {
-      return { prodAsk: 'smart' };
+      return { prodAsk: 'smart', showGrid: false };
     }
   }
 
-  setPref(key: 'prodAsk', value: string): void {
+  setPref(key: 'prodAsk' | 'showGrid', value: string | boolean): void {
     try {
       const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as Record<string, unknown>;
       raw[key] = value;
