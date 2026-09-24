@@ -1,0 +1,658 @@
+/*
+ * Epoch II — readability layer ("Oak & Brass", visual pass).
+ *
+ * One surface system, three contexts:
+ *   1. Chrome (HUD, sidebar, action bar, toasts, sheets over the map): dark steel/oak
+ *      surfaces with light parchment ink.            -> :root tokens
+ *   2. Documents (every modal / framed window): parchment surfaces with dark ink;
+ *      data panels are raised parchment cards with an oak hairline, never navy wells.
+ *                                                     -> .modal / .civ2-frame tokens
+ *   3. Viewports inside documents (city work-radius map, tech-tree board, city sprite):
+ *      dark, framed like the minimap.                 -> .surface-well tokens
+ *
+ * Components use the role tokens below (never raw hex), so the same rule reads correctly
+ * in every context. Every ink token is >= 4.5:1 on its context's surfaces; --ink-disabled
+ * is >= 3:1 (disabled must look disabled but stay readable). Measured by
+ * e2e/tools/visual-audit.mjs; results in docs/visual/AUDIT.md.
+ *
+ * Imported last (src/main.ts) so it wins over legacy rules of equal specificity.
+ */
+
+:root {
+  /* ——— Chrome (dark) context ——— */
+  --surface: #1c2030;
+  --surface-raised: #262a3a;
+  --surface-sunken: #12151f;
+  --ink: #f2e6c4;
+  --ink-muted: #c2b08a;
+  --ink-disabled: #8e8575;
+  --accent-brass: #e8c86a;
+  --positive: #7ed492;
+  --negative: #ff8f7a;
+  --warning: #f4c24e;
+  --food: #8fd66e;
+  --shields: #8ec2f2;
+  --trade: #f2cc5a;
+  --science: #9ccbf2;
+  --link: #8ec2f2;
+  --diplo: #e6a8d8;
+  --line: rgba(220, 188, 96, 0.4);
+  --line-strong: #b49440;
+  --focus-ring: #ffd75a;
+
+  /* Controls (the same oak plates in every context) */
+  --btn-ink: #fff3d6;
+  --btn-ink-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
+  --btn-disabled-bg: #3a342c;
+  --btn-disabled-border: #5a4e3e;
+  --btn-disabled-ink: #b3a78f;
+  --go: #256a34;
+  --go-hi: #2f8242;
+  --war: #8e2020;
+  --war-hi: #a82828;
+
+  /* Parchment document tokens (applied in context 2) */
+  --parch: #e4d09e;
+  --parch-raised: #f1e5c3;
+  --parch-sunken: #dcc796;
+  --parch-ink: #1e1710;
+  --parch-ink-muted: #574531;
+  --parch-ink-disabled: #6f5d45;
+
+  /* Legacy aliases now follow the context tokens */
+  --text: var(--ink);
+  --muted: var(--ink-muted);
+}
+
+/* ——— Documents: parchment + dark ink ——— */
+.modal,
+.civ2-frame,
+.units-sheet,
+.title-modal-frame,
+.unit-panel,
+.status-bar,
+.tile-info,
+.coach-mark,
+.diplo-confirm-card {
+  --surface: var(--parch);
+  --surface-raised: var(--parch-raised);
+  --surface-sunken: var(--parch-sunken);
+  --ink: var(--parch-ink);
+  --ink-muted: var(--parch-ink-muted);
+  --ink-disabled: var(--parch-ink-disabled);
+  --accent-brass: #5e420a;
+  --positive: #155a22;
+  --negative: #8e1c14;
+  --warning: #6a4000;
+  --food: #1f5a14;
+  --shields: #1d4b8a;
+  --trade: #5e4100;
+  --science: #1d4b8a;
+  --link: #1d4b8a;
+  --diplo: #6e2462;
+  --line: rgba(112, 74, 36, 0.42);
+  --line-strong: #704a24;
+  --focus-ring: #1d4b8a;
+  --text: var(--ink);
+  --muted: var(--ink-muted);
+}
+
+/* ——— Viewports inside documents stay dark ——— */
+.surface-well,
+.tech-canvas-wrap,
+.tech-sheet-head,
+.city-radius-iso,
+.city-sprite,
+.city-radius-mini,
+.hud,
+.hud-side,
+.action-bar,
+.turn-report,
+.ui-toast,
+.tile-tip,
+.prod-toasts,
+.end-turn-toast-inner,
+.combat-feedback {
+  --surface: #1c2030;
+  --surface-raised: #262a3a;
+  --surface-sunken: #12151f;
+  --ink: #f2e6c4;
+  --ink-muted: #c2b08a;
+  --ink-disabled: #8e8575;
+  --accent-brass: #e8c86a;
+  --positive: #7ed492;
+  --negative: #ff8f7a;
+  --warning: #f4c24e;
+  --food: #8fd66e;
+  --shields: #8ec2f2;
+  --trade: #f2cc5a;
+  --science: #9ccbf2;
+  --link: #8ec2f2;
+  --diplo: #e6a8d8;
+  --line: rgba(220, 188, 96, 0.4);
+  --line-strong: #b49440;
+  --focus-ring: #ffd75a;
+  --text: var(--ink);
+  --muted: var(--ink-muted);
+}
+
+/* ——— Base text roles ——— */
+.muted,
+.modal-body .muted,
+.modal-body .diplo-row .muted,
+.modal-body .advisor-card .muted {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+.modal-body {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+/* ——— Buttons: oak plates, bright ink, real disabled state ——— */
+.menu-btn,
+button {
+  color: var(--btn-ink);
+  text-shadow: var(--btn-ink-shadow);
+}
+.menu-btn:disabled,
+button:disabled,
+.menu-btn.secondary:disabled,
+.menu-btn-primary:disabled {
+  opacity: 1;
+  filter: none;
+  background: var(--btn-disabled-bg) !important;
+  background-image: none !important;
+  border-color: var(--btn-disabled-border) !important;
+  color: var(--btn-disabled-ink) !important;
+  text-shadow: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6) !important;
+  cursor: not-allowed;
+}
+.menu-btn:disabled *,
+button:disabled * {
+  color: inherit !important;
+}
+.menu-btn-primary {
+  background: linear-gradient(180deg, var(--go-hi) 0%, var(--go) 55%, #1b5427 100%);
+  color: var(--btn-ink);
+}
+.menu-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
+}
+button.war,
+button.danger {
+  color: var(--btn-ink);
+}
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+button:focus-visible,
+.menu-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ——— Document panels: raised parchment cards (were navy wells) ——— */
+.modal-body .diplo-row,
+.modal-body .advisor-card,
+.modal-body .gov-pick,
+.gov-card,
+.resource-panel,
+.yield-ledger,
+.city-view-panel,
+.citizen-block,
+.storage-box,
+.city-col,
+.city-tile-detail,
+.pedia-list,
+.modal-body .pedia-list,
+.pedia-detail,
+.tech-detail,
+.tech-toolbar,
+.tech-settings > .tech-settings-sum,
+.empire-rates,
+.spy-menu,
+.end-stats > div,
+.ss-stat,
+.ss-part,
+.ss-col,
+.save-row,
+.city-table,
+.city-table tr,
+.mil-cols > div,
+.log-list,
+.dm-card {
+  background: var(--surface-raised) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 1px 2px rgba(60, 40, 16, 0.18) !important;
+}
+.modal-body .gov-pick.current,
+.gov-card.current {
+  background: #f7edcf !important;
+  border-color: var(--line-strong) !important;
+  box-shadow: 0 0 0 2px var(--line-strong) !important;
+}
+.city-table tr:nth-child(even) {
+  background: var(--surface) !important;
+}
+.city-col .prod-list {
+  background: var(--surface-sunken) !important;
+  border: 1px solid var(--line);
+}
+.log-row,
+.mil-deploy {
+  background: var(--surface-sunken) !important;
+  color: var(--ink) !important;
+}
+
+/* Section headings inside documents: dark brass small caps */
+.res-label,
+.box-title,
+.section-title,
+.pedia-detail h3,
+.advisor-card h3,
+.celeb,
+.bld-item.wonder .bld-name,
+.modal h1,
+.modal h2,
+.modal h3,
+.end-modal h1 {
+  color: var(--accent-brass) !important;
+}
+.section-title,
+.res-row.split,
+.city-yield-legend,
+.specialist-row,
+.bld-item {
+  border-color: var(--line) !important;
+}
+
+/* Body text that was hard-coded light */
+.yield-leg-item,
+.pedia-item,
+.pedia-item strong,
+.pedia-detail,
+.pedia-detail-lines,
+.pedia-detail .muted,
+.advisor-card p,
+.advisor-card .advisor-line,
+.advisor-card .advisor-tip,
+.ss-col,
+.mil-cols > div,
+.city-view-meta,
+.bld-name {
+  color: var(--ink) !important;
+}
+.pedia-detail .muted,
+.res-num,
+.citizen-counts,
+.icon-row.empty,
+.city-col .prod-list .cost,
+.tech-known {
+  color: var(--ink-muted) !important;
+  opacity: 1;
+}
+.pedia-item.active,
+.pedia-item:hover {
+  background: var(--surface-sunken) !important;
+  border-color: var(--line-strong) !important;
+  color: var(--ink) !important;
+}
+.pedia-item.active strong,
+.pedia-item:hover strong,
+.pedia-item.active .muted,
+.pedia-item:hover .muted {
+  color: var(--ink) !important;
+}
+.pedia-cat,
+.pedia-search {
+  background: var(--surface-raised) !important;
+  border: 1px solid var(--line-strong) !important;
+  color: var(--ink) !important;
+  text-shadow: none;
+}
+.pedia-cat.active,
+.pedia-cat:hover {
+  background: var(--parch-ink) !important;
+  color: var(--parch) !important;
+}
+
+/* Semantic values */
+.disorder,
+.bld-maint,
+.advisor-tone-war {
+  color: var(--negative) !important;
+}
+.advisor-tone-warn {
+  color: var(--warning) !important;
+}
+.advisor-tone-ok {
+  color: var(--positive) !important;
+}
+.bld-sell {
+  background: var(--surface) !important;
+  border: 1px solid var(--negative) !important;
+  color: var(--negative) !important;
+  text-shadow: none;
+}
+.bld-sell:hover {
+  background: var(--negative) !important;
+  color: var(--parch-raised) !important;
+}
+
+/* Progress tracks inside documents: sunken parchment with an ink edge */
+.modal .prog-track,
+.modal .ledger-bar {
+  background: #cdb782 !important;
+  border: 1px solid #6a5030 !important;
+  box-shadow: inset 0 1px 2px rgba(60, 40, 16, 0.35) !important;
+}
+.food-fill {
+  background: linear-gradient(180deg, #5cae3a 0%, #2f7a22 100%);
+}
+.shield-fill {
+  background: linear-gradient(180deg, #5a8ed0 0%, #24508a 100%);
+}
+
+/* ——— Choice lists inside documents: parchment cards with ink (like the science picker).
+ *     Commands stay oak buttons; things you pick from a list are cards. ——— */
+.city-col .prod-list .prod-row,
+.prod-list .prod-row {
+  background: var(--surface-raised) !important;
+  background-image: none !important;
+  border: 1px solid var(--line-strong) !important;
+  color: var(--ink) !important;
+  text-shadow: none;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.4) inset !important;
+  transform: none;
+}
+.city-col .prod-list .prod-row:hover:not(:disabled),
+.prod-list .prod-row:hover:not(:disabled) {
+  background: #f8eed2 !important;
+  border-color: var(--accent-brass) !important;
+  box-shadow: 0 0 0 1px var(--accent-brass) !important;
+}
+.city-col .prod-list .prod-row.active,
+.prod-list .prod-row.active {
+  background: #f8eed2 !important;
+  border-color: var(--parch-ink) !important;
+  box-shadow: 0 0 0 2px var(--line-strong) !important;
+}
+.prod-row .prod-name,
+.city-col .prod-list .prod-row .prod-sub,
+.city-col .prod-list .prod-row .prod-sub.muted {
+  color: var(--ink) !important;
+}
+.prod-row .prod-sub,
+.prod-row .prod-cost,
+.city-col .prod-list .prod-row .prod-cost {
+  color: var(--ink-muted) !important;
+}
+.prod-row .prod-eta {
+  color: var(--accent-brass) !important;
+  font-weight: 700;
+}
+.city-col .prod-list .prod-row .prod-note,
+.prod-row .prod-note {
+  color: var(--negative) !important;
+}
+.prod-queue-add {
+  color: var(--btn-ink);
+}
+button.science-pick-row,
+button.science-pick-row * {
+  text-shadow: none;
+}
+.science-pick-meta {
+  color: var(--ink-muted);
+}
+.science-pick-blurb {
+  color: var(--ink-muted);
+}
+
+/* ——— Tabs / chips on oak plates: bright ink; inactive = same ink, flatter plate ——— */
+.advisor-tab,
+.log-chip,
+.prod-tabs button,
+.advisor-deep-link,
+.end-turn,
+.end-turn-needs-orders,
+.end-turn-secondary,
+.hurry-btn {
+  color: var(--btn-ink) !important;
+  opacity: 1 !important;
+  text-shadow: var(--btn-ink-shadow);
+}
+.advisor-tab:not(.active),
+.prod-tabs button:not(.active) {
+  filter: saturate(0.75) brightness(0.9);
+}
+.log-chip-n,
+.log-chip .log-chip-n {
+  color: #ffe08a !important;
+}
+.prod-tabs button.active {
+  color: #fff6d8 !important;
+}
+.end-turn-needs-orders {
+  background: linear-gradient(180deg, #7a5a34 0%, #5e3e1e 100%) !important;
+}
+
+/* ——— Disabled that stays readable: flat grey plate, no opacity fade ——— */
+.act-btn.act-disabled,
+.act-btn:disabled,
+.imp-icon-btn:disabled,
+.tech-research-btn:disabled,
+button[data-testid="btn-found"].btn-found-blocked,
+button[data-testid="btn-found"]:disabled {
+  opacity: 1 !important;
+  filter: none !important;
+  background-color: var(--btn-disabled-bg) !important;
+  border-color: var(--btn-disabled-border) !important;
+  color: var(--btn-disabled-ink) !important;
+  text-shadow: none !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6) !important;
+}
+.act-btn.act-disabled:not(.imp-icon-btn),
+.act-btn:disabled:not(.imp-icon-btn),
+.tech-research-btn:disabled,
+button[data-testid="btn-found"].btn-found-blocked,
+button[data-testid="btn-found"]:disabled {
+  background-image: none !important;
+}
+/* Terrain-work icons keep their art, dimmed behind a scrim, label stays readable */
+.imp-icon-btn:disabled {
+  background-blend-mode: luminosity;
+}
+.act-btn.act-disabled *,
+.act-btn:disabled *,
+.imp-icon-btn:disabled * {
+  color: var(--btn-disabled-ink) !important;
+  opacity: 1 !important;
+}
+.act-btn.act-disabled:hover {
+  opacity: 1 !important;
+}
+.act-btn .act-sub {
+  color: #e0cfa6;
+}
+.act-btn.act-danger {
+  color: #ffd2c4;
+}
+
+/* ——— Government: locked cards stay readable (lock label + dashed edge, no fade) ——— */
+.gov-card.locked {
+  opacity: 1 !important;
+  border-style: dashed !important;
+  border-color: var(--line-strong) !important;
+  background: var(--surface) !important;
+}
+.gov-card.locked .gov-name,
+.gov-card.locked .gov-stat-val,
+.gov-card.locked .gov-eff dd {
+  opacity: 1;
+}
+
+/* ——— Tables: oak header row with light ink ——— */
+.city-table th,
+.city-table th .sort-btn {
+  color: #f2d487 !important;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+.city-table th .sort-btn.sorted {
+  color: #fff6d8 !important;
+}
+
+/* ——— Diplomacy (ui3 attitude reasons, meeting cards) ——— */
+.att-pos { color: var(--positive); }
+.att-neg { color: var(--negative); }
+.att-why summary { color: var(--accent-brass); }
+.dm-card h4 { color: var(--accent-brass) !important; }
+.dm-field > span,
+.dm-field span { color: var(--ink-muted) !important; }
+
+/* ——— Tech tree: detail panel on parchment; the board stays dark and readable ——— */
+.tech-chip {
+  background: var(--surface-sunken) !important;
+  border: 1px solid var(--line-strong) !important;
+  color: var(--ink) !important;
+  text-shadow: none;
+  opacity: 1 !important;
+}
+.tech-chip-discovered { color: var(--positive) !important; }
+.tech-chip-available { color: var(--ink) !important; font-weight: 700; }
+.tech-chip-researching { color: var(--accent-brass) !important; font-weight: 700; }
+.tech-chip-locked { color: var(--ink-muted) !important; border-style: dashed !important; }
+.tech-settings-more { color: var(--accent-brass) !important; }
+/* Board nodes: state = fill + border style + weight, never dimmed below AA */
+.tech-node { opacity: 1 !important; }
+.tech-node-meta { color: #b4c2d6; }
+.tech-node.tech-discovered .tech-node-name { color: #c4e0b4; }
+.tech-node.tech-discovered .tech-node-meta { color: #a8c0a0; }
+.tech-node.tech-discovered .tech-node-name::before { content: '✓ '; }
+.tech-node.tech-locked { border-style: dashed; }
+.tech-node.tech-locked .tech-node-name { color: #b0b8c6; font-weight: 600; }
+.tech-node.tech-locked .tech-node-meta { color: #98a2b2; }
+
+/* ——— Units-here sheet, tile info, coach mark (parchment) ——— */
+.uh-title { color: var(--ink); }
+.uh-title .muted,
+.uh-hint,
+.tile-info .muted { color: var(--ink-muted) !important; }
+.stack-pick .stack-meta,
+.uh-pick .stack-meta { color: #efe0bc; }
+
+/* ——— New game: advanced block + form fields on parchment ——— */
+.advanced-seed,
+.advanced-options {
+  background: var(--surface-raised) !important;
+  border: 1px solid var(--line) !important;
+  color: var(--ink);
+}
+.form-grid select,
+.form-grid input,
+.dm-field select,
+.pedia-search {
+  background: var(--surface-raised) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line-strong) !important;
+  text-shadow: none;
+}
+.civ-trait { color: var(--ink); }
+
+/* ——— Saves ——— */
+.save-row.empty { opacity: 1; border-style: dashed !important; }
+
+/* ——— Turn report (dark chrome panel with an oak head) ——— */
+.turn-report-head .turn-report-year,
+.turn-report-head .muted { color: #efdfb8 !important; }
+
+/* ——— Oak button plates: a light scrim over the painted plate's pale top band so the
+ *     label always clears 4.5:1 (the plate art itself is unchanged). ——— */
+.menu-btn,
+button {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.24), rgba(24, 14, 4, 0.24)), url('/assets/chrome_button_idle.png');
+}
+.menu-btn:hover:not(:disabled),
+button:hover:not(:disabled) {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.2), rgba(24, 14, 4, 0.2)), url('/assets/chrome_button_hover.png');
+}
+.menu-btn:active:not(:disabled),
+button:active:not(:disabled) {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.2), rgba(24, 14, 4, 0.2)), url('/assets/chrome_button_down.png');
+}
+.menu-btn.active,
+button.active {
+  background-image: linear-gradient(rgba(24, 14, 4, 0.16), rgba(24, 14, 4, 0.16)), url('/assets/chrome_button_hover.png');
+}
+.advisor-deep-link {
+  background: linear-gradient(rgba(24, 14, 4, 0.3), rgba(24, 14, 4, 0.3)), url('/assets/chrome_button_idle.png') center / 100% 100% no-repeat !important;
+}
+.act-sheet-title { color: #f2d487 !important; }
+
+/* Government picks are cards: parchment hover, not the oak plate */
+.gov-pick.available:hover:not(:disabled) {
+  background: #f8eed2 !important;
+  box-shadow: 0 0 0 2px var(--accent-brass) !important;
+}
+.gov-pick.locked,
+.gov-pick:disabled {
+  opacity: 1 !important;
+  background: var(--surface) !important;
+}
+
+/* Tech board hover keeps the node's own fill (the generic oak hover plate hid the name) */
+button.tech-node:hover:not(:disabled) { background-image: linear-gradient(180deg, #243858 0%, #152440 100%); transform: none; }
+button.tech-node.tech-discovered:hover:not(:disabled) { background-image: linear-gradient(180deg, #27482f 0%, #16301e 100%); }
+button.tech-node.tech-available:hover:not(:disabled) { background-image: linear-gradient(180deg, #34482a 0%, #223416 100%); }
+button.tech-node.tech-researching:hover:not(:disabled) { background-image: linear-gradient(180deg, #4a3c24 0%, #322614 100%); }
+button.tech-node.tech-locked:hover:not(:disabled) { background-image: linear-gradient(180deg, #1c2432 0%, #141a24 100%); }
+button.tech-node,
+button.tech-node * { text-shadow: none; }
+.tech-main > .tech-detail:not(.sheet-open) .tech-sheet-body { opacity: 1 !important; }
+.tech-sheet-head {
+  background: var(--parch-sunken) !important;
+  color: var(--parch-ink) !important;
+  --ink: var(--parch-ink);
+  --ink-muted: var(--parch-ink-muted);
+  --accent-brass: #5e420a;
+}
+
+/* Units-here sheet: unit rows are choices -> parchment cards */
+.units-sheet .stack-pick,
+.units-sheet .uh-pick {
+  background: var(--surface-raised) !important;
+  background-image: none !important;
+  border: 1px solid var(--line-strong) !important;
+  color: var(--ink) !important;
+  text-shadow: none;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.4) inset !important;
+}
+.units-sheet .stack-pick:hover:not(:disabled),
+.units-sheet .uh-pick:hover:not(:disabled) {
+  background: #f8eed2 !important;
+  border-color: var(--accent-brass) !important;
+}
+.units-sheet .stack-pick *,
+.units-sheet .uh-pick * { text-shadow: none; }
+.units-sheet .stack-pick .stack-meta,
+.units-sheet .uh-pick .stack-meta { color: var(--ink-muted) !important; }
+
+/* Diplomacy row selects + new-game civ blurb follow the parchment surface */
+.modal select {
+  background-color: var(--surface-raised);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  text-shadow: none;
+}
+.newgame-body .civ-trait {
+  background: var(--surface-raised) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line) !important;
+  border-left: 3px solid var(--line-strong) !important;
+}
+/* Audience: field labels sit on the card, never on a control plate */
+.dm-field > span { background: transparent; }

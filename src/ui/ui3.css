@@ -175,14 +175,14 @@
     padding: 0.3rem 0.5rem;
     list-style: none;
     cursor: pointer;
-    color: #d8e0f0;
+    color: var(--ink);
     font-size: 0.82rem;
     background: #0c1422;
     border: 1px solid rgba(180, 148, 64, 0.45);
   }
   .tech-settings > .tech-settings-sum::-webkit-details-marker { display: none; }
   .tech-settings-sum .glyph { width: 16px; height: 16px; vertical-align: -3px; }
-  .tech-settings-sum .muted { color: #a8b4c8; }
+  .tech-settings-sum .muted { color: var(--ink-muted); }
   .tech-settings-more { margin-left: auto; color: var(--chrome-brass-hi); font-size: 0.75rem; }
   .tech-settings[open] .tech-settings-more { visibility: hidden; }
   .tech-settings[open] > .tech-toolbar { margin-top: 0.35rem; }
