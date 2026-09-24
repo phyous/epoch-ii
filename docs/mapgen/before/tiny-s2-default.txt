@@ -1,0 +1,18 @@
+tiny-s2-default: land 55% (176) | gras 29% plai 23% fore 18% hill 9% moun 5% dese 2% swam 0% jung 0% tund 7% glac 7% | rivers 1 comps [10] 10 tiles | specials 22
+
+..............######
+............Mhhttttt
+...........Mhgffffgf
+..........hhhgfffggg
+..........ghfffffggp
+..........gfhfg~ggpp
+..........gfffg~gppg
+.........pgfff~@pppg
+.........pgffg~ppphM
+.......ggpgffg~~~~~M
+......pgg@gffgpppghM
+gpgppdpgffgggpddphMM
+gp@gppdpffgg......M.
+gppgpppggggg........
+tppttttttht.........
+#hh#####............

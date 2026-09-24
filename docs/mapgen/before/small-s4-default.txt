@@ -1,0 +1,26 @@
+small-s4-default: land 55% (420) | gras 21% plai 24% fore 20% hill 10% moun 4% dese 8% swam 2% jung 0% tund 7% glac 4% | rivers 2 comps [8,17] 25 tiles | specials 47
+
+..#tt####ttttt############Mhhth#
+..tttttttttttttthhhhhhMMMMM~~~~h
+gggpggtttgggggggttthhhhM~MMh~~~p
+fpp@gpgffgfffggggppgggh~~Mhh~hhh
+fpppppfffffffffggppppp~~MMhhhhMh
+ffpppfssfffffffgggppdd~~phhhhMMh
+ffffffssfffsssfggpppddd~dpppddhp
+ffffff..fffffffg@ppddd~~pppppppp
+gffff.....ffsffggggpdd~dppppgggg
+.hfff......ffffggggpd~~dppppgggg
+..hff......fffffggppd~dpppgg@gfg
+............ffffggp~~~pdpppg.fgg
+..............ffgp..dppddppg..gg
+...............gg...ddppdppp.ggp
+.....................ppppppppgpp
+.....................pggggppppp.
+......................gggppppp..
+.....................gffgpppg...
+.....................gg@fggg....
+.....................gggf.......
+................................
+................................
+................................
+................................

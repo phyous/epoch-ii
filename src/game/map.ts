@@ -1,5 +1,5 @@
-import type { Tile, Terrain, MapSize } from './types';
-import { MAP_DIMS, TERRAIN_YIELD, SPECIALS } from './types';
+import type { Tile, Terrain, MapSize, WorldOptions, WorldChoice } from './types';
+import { MAP_DIMS, TERRAIN_YIELD, SPECIALS, DEFAULT_WORLD } from './types';
 import type { RNG } from './rng';
 
 export interface GameMap {
@@ -16,133 +16,621 @@ const RIVER_DIRS: { dx: number; dy: number; bit: number }[] = [
   { dx: -1, dy: 0, bit: 8 }, // W
 ];
 
-const MAX_RIVER_FRACTION = 0.06;
-const RIVER_MIN_STEPS = 8;
-const RIVER_MAX_STEPS = 25;
+// ---------------------------------------------------------------------------
+// World options (Civ II "Customize World")
+// ---------------------------------------------------------------------------
 
-export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
+/** Legal values per world option, in a fixed order (resolution of 'random' is seeded). */
+export const WORLD_VALUES: { [K in keyof WorldOptions]: readonly WorldOptions[K][] } = {
+  landmass: ['small', 'normal', 'large'],
+  landform: ['archipelago', 'varied', 'continents', 'pangaea'],
+  climate: ['arid', 'normal', 'wet'],
+  temperature: ['cool', 'temperate', 'warm'],
+  age: [3, 4, 5],
+};
+const WORLD_KEYS = ['landmass', 'landform', 'climate', 'temperature', 'age'] as const;
+
+/**
+ * Fill defaults and resolve 'random' picks. Deterministic: 'random' draws from `rng`
+ * (game.rng) in a fixed key order; without an rng, 'random' falls back to the default.
+ */
+export function resolveWorld(choice: Partial<WorldChoice> | undefined | null, rng?: RNG): WorldOptions {
+  const out: WorldOptions = { ...DEFAULT_WORLD };
+  for (const k of WORLD_KEYS) {
+    const v = choice?.[k] as unknown;
+    const legal = WORLD_VALUES[k] as readonly unknown[];
+    if (v === 'random') {
+      if (rng) (out as unknown as Record<string, unknown>)[k] = legal[rng.int(legal.length)];
+    } else if (legal.includes(v)) {
+      (out as unknown as Record<string, unknown>)[k] = v;
+    } else if (k === 'age' && legal.includes(Number(v))) {
+      out.age = Number(v) as WorldOptions['age'];
+    }
+  }
+  return out;
+}
+
+const LAND_FRACTION: Record<WorldOptions['landmass'], number> = { small: 0.3, normal: 0.4, large: 0.5 };
+/** Mean plate area (tiles) per land form: small plates → many islands. */
+const PLATE_AREA: Record<WorldOptions['landform'], number> = {
+  archipelago: 28,
+  varied: 40,
+  continents: 48,
+  pangaea: 64,
+};
+
+// ---------------------------------------------------------------------------
+// Generator
+// ---------------------------------------------------------------------------
+
+/**
+ * Civ II–style world: seeded tectonic plates sculpt continents (land form), ridge noise
+ * along converging plate edges raises mountain ranges flanked by hills, a latitude +
+ * elevation temperature field and a prevailing-wind rain model (with rain shadows) pick
+ * biomes, and rivers follow a drainage graph from wet highlands to the sea or a lake.
+ * The map is flat (no east–west wrap), so its rim is always ocean.
+ * Everything is drawn from `rng` (game.rng) — same seed + options = same world.
+ */
+export function createMap(
+  size: MapSize,
+  rng: RNG,
+  civCount: number,
+  worldChoice?: Partial<WorldChoice> | null
+): GameMap {
+  const world = resolveWorld(worldChoice, rng);
   const { w, h } = MAP_DIMS[size];
-  const elevSeed = (rng.int(1_000_000_000) || 1) | 0;
-  const moistSeed = (rng.int(1_000_000_000) || 2) | 0;
-  const landSeed = (rng.int(1_000_000_000) || 3) | 0;
+  const N = w * h;
+  const seed = () => (rng.int(1_000_000_000) + 1) | 0;
+  const sWarpX = seed();
+  const sWarpY = seed();
+  const sLand = seed();
+  const sRidge = seed();
+  const sElev = seed();
+  const sMoist = seed();
+  const sTemp = seed();
+  const sForest = seed();
+  const sPair = seed();
+  const sMeander = seed();
 
-  const elev: number[][] = [];
-  const moist: number[][] = [];
-  const landMask: boolean[][] = [];
-  const landSignal: number[][] = [];
-  const detailArr: number[][] = [];
-
-  // --- Heightmap (fBm) + low-frequency continent blobs ---
+  // --- 1. Plates -----------------------------------------------------------
+  const plateArea = PLATE_AREA[world.landform];
+  const nPlates = Math.max(6, Math.min(70, Math.round(N / plateArea)));
+  const spacing = Math.sqrt(N / nPlates);
+  const px: number[] = [];
+  const py: number[] = [];
+  for (let i = 0; i < nPlates; i++) {
+    // Best-candidate sampling: even spread, still seeded.
+    let bx = 0;
+    let by = 0;
+    let bd = -1;
+    for (let k = 0; k < 10; k++) {
+      const cx = rng.next() * w;
+      const cy = rng.next() * h;
+      let md = Infinity;
+      for (let j = 0; j < i; j++) md = Math.min(md, (px[j]! - cx) ** 2 + (py[j]! - cy) ** 2);
+      if (md > bd) {
+        bd = md;
+        bx = cx;
+        by = cy;
+      }
+    }
+    px.push(bx);
+    py.push(by);
+  }
+  // Warped Voronoi: per tile distance to every plate (plates ≤ 70, tiles ≤ 3072).
+  const warpAmp = spacing * 0.55;
+  const dist = new Float32Array(N * nPlates);
+  const nearest = new Int16Array(N);
   for (let y = 0; y < h; y++) {
-    elev[y] = [];
-    moist[y] = [];
-    landMask[y] = [];
-    landSignal[y] = [];
-    detailArr[y] = [];
     for (let x = 0; x < w; x++) {
-      const nx = x / w;
-      const ny = y / h;
-
-      // Large-scale landmass noise (continent / island blobs — not salt-and-pepper)
-      const continent = fbm(x, y, 4, 0.04, landSeed);
-      const detail = fbm(x, y, 4, 0.1, elevSeed);
-
-      // Soft radial falloff favors ocean near map edges without a perfect circle
-      const dx = (nx - 0.5) * 2;
-      const dy = (ny - 0.5) * 2;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const falloff = 1 - Math.pow(Math.min(1, dist * 1.0), 1.5);
-
-      // Contrast continent so blobs read as continents/islands
-      const c = smoothstep(0.28, 0.72, continent);
-      landSignal[y]![x] = c * 0.78 + falloff * 0.22;
-      detailArr[y]![x] = detail;
-      moist[y]![x] = fbm(x + 17, y + 31, 4, 0.07, moistSeed);
+      const i = y * w + x;
+      const qx = x + (fbm(x, y, 3, 0.08, sWarpX) - 0.5) * 2 * warpAmp;
+      const qy = y + (fbm(x, y, 3, 0.08, sWarpY) - 0.5) * 2 * warpAmp;
+      let best = 0;
+      let bestD = Infinity;
+      for (let p = 0; p < nPlates; p++) {
+        const d = Math.sqrt((qx - px[p]!) ** 2 + (qy - py[p]!) ** 2);
+        dist[i * nPlates + p] = d;
+        if (d < bestD) {
+          bestD = d;
+          best = p;
+        }
+      }
+      nearest[i] = best;
     }
   }
-
-  // Percentile threshold → stable ~55% land across seeds (Civ-like oceans)
-  const targetLandFrac = 0.55;
-  const flat = landSignal.flat().slice().sort((a, b) => a - b);
-  const thrIdx = Math.floor(flat.length * (1 - targetLandFrac));
-  const landThr = flat[Math.max(0, Math.min(flat.length - 1, thrIdx))]!;
-
+  // Plate areas + adjacency.
+  const pArea = new Array(nPlates).fill(0);
+  const adj: Set<number>[] = Array.from({ length: nPlates }, () => new Set<number>());
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const isLandCell = landSignal[y]![x]! >= landThr;
-      landMask[y]![x] = isLandCell;
-      // Detail-led elevation so most land is low/mid (grass/plains/forest), peaks rare
-      let e = detailArr[y]![x]! * 0.7 + landSignal[y]![x]! * 0.3;
-      if (!isLandCell) e *= 0.45;
-      elev[y]![x] = clamp01(e);
-    }
-  }
-
-  // Soften coasts (cellular smooth) — removes 1-tile speckles
-  softenCoasts(landMask, w, h, 2);
-
-  // Optional small inland lakes: closed low pockets on land
-  carveSmallLakes(landMask, elev, w, h, rng);
-
-  // Biomes by percentile over land tiles so every seed gets a playable mix
-  // (fixed thresholds produced hill- or forest-dominated continents).
-  const detailMoistSeed = (moistSeed ^ 0x5bd1e995) | 0;
-  const landElev: number[] = [];
-  const landMoist: number[] = [];
-  const moist2: number[][] = [];
-  for (let y = 0; y < h; y++) {
-    moist2[y] = [];
-    for (let x = 0; x < w; x++) {
-      const m = moist[y]![x]! * 0.55 + fbm(x + 5, y + 11, 3, 0.18, detailMoistSeed) * 0.45;
-      moist2[y]![x] = m;
-      if (landMask[y]![x]!) {
-        landElev.push(elev[y]![x]!);
-        landMoist.push(m);
+      const a = nearest[y * w + x]!;
+      pArea[a]++;
+      if (x + 1 < w) {
+        const b = nearest[y * w + x + 1]!;
+        if (b !== a) (adj[a]!.add(b), adj[b]!.add(a));
+      }
+      if (y + 1 < h) {
+        const b = nearest[(y + 1) * w + x]!;
+        if (b !== a) (adj[a]!.add(b), adj[b]!.add(a));
       }
     }
   }
-  const pct = (arr: number[], p: number): number => {
-    if (!arr.length) return 0;
-    const sorted = arr.slice().sort((a, b) => a - b);
-    return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(sorted.length * p)))]!;
+  // How "interior" a plate centre is (0 at the rim, 1 at the centre).
+  const interior = (p: number) => {
+    const ex = Math.min(px[p]!, w - px[p]!) / (w / 2);
+    const ey = Math.min(py[p]!, h - py[p]!) / (h / 2);
+    return Math.min(ex * 1.15, ey * 1.35, 1);
   };
-  const mountainThr = pct(landElev, 0.95);
-  const hillThr = pct(landElev, 0.84);
-  const desertThr = pct(landMoist, 0.08);
-  const plainsThr = pct(landMoist, 0.36);
-  const grassThr = pct(landMoist, 0.72);
-  const swampThr = pct(landMoist, 0.95);
 
+  // --- 2. Continental plates (land form) -------------------------------------
+  const landFrac = LAND_FRACTION[world.landmass];
+  const targetArea = N * landFrac * 1.08; // the land percentile trims the rest
+  const cont = new Int16Array(nPlates).fill(-1);
+  let contArea = 0;
+  const addPlate = (p: number, c: number) => {
+    cont[p] = c;
+    contArea += pArea[p]!;
+  };
+  const touchesOther = (p: number, c: number) => [...adj[p]!].some((q) => cont[q]! >= 0 && cont[q] !== c);
+  const growCandidates = (c: number, strict: boolean) => {
+    const out: number[] = [];
+    for (let p = 0; p < nPlates; p++) {
+      if (cont[p]! >= 0 || interior(p) < 0.18) continue;
+      if (![...adj[p]!].some((q) => cont[q] === c)) continue;
+      if (strict && touchesOther(p, c)) continue;
+      out.push(p);
+    }
+    return out;
+  };
+  const pickBest = (cands: number[], score: (p: number) => number): number => {
+    let best = -1;
+    let bs = -Infinity;
+    for (const p of cands) {
+      const s = score(p) + rng.next() * 0.45;
+      if (s > bs) {
+        bs = s;
+        best = p;
+      }
+    }
+    return best;
+  };
+  const growTo = (c: number, area: number, strict: boolean) => {
+    let a = 0;
+    for (let p = 0; p < nPlates; p++) if (cont[p] === c) a += pArea[p]!;
+    let guard = 0;
+    while (a < area && guard++ < nPlates) {
+      const cands = growCandidates(c, strict);
+      if (!cands.length) break;
+      const p = pickBest(cands, interior);
+      addPlate(p, c);
+      a += pArea[p]!;
+    }
+  };
+  const seedPlate = (avoidDist: number): number => {
+    // Interior plate far from existing land.
+    const cands: number[] = [];
+    for (let p = 0; p < nPlates; p++) {
+      if (cont[p]! >= 0 || interior(p) < 0.22) continue;
+      if (touchesOther(p, -2)) continue;
+      cands.push(p);
+    }
+    if (!cands.length) return -1;
+    return pickBest(cands, (p) => {
+      let md = Infinity;
+      for (let q = 0; q < nPlates; q++) {
+        if (cont[q]! < 0) continue;
+        md = Math.min(md, Math.hypot(px[p]! - px[q]!, py[p]! - py[q]!));
+      }
+      return (md === Infinity ? 0 : Math.min(md, avoidDist) / avoidDist) * 1.5 + interior(p) * 0.5;
+    });
+  };
+
+  if (world.landform === 'pangaea') {
+    const p0 = pickBest(
+      Array.from({ length: nPlates }, (_, i) => i),
+      (p) => interior(p) * 3
+    );
+    addPlate(p0, 0);
+    growTo(0, targetArea, false);
+  } else if (world.landform === 'continents') {
+    const k = N >= 1700 ? 3 : 2;
+    for (let c = 0; c < k; c++) {
+      const s = seedPlate(Math.max(w, h));
+      if (s >= 0) addPlate(s, c);
+    }
+    // Round-robin growth keeps continents similar; strict = always an ocean between them.
+    for (let round = 0; round < nPlates && contArea < targetArea; round++) {
+      let grew = false;
+      for (let c = 0; c < k && contArea < targetArea; c++) {
+        const cands = growCandidates(c, true);
+        if (!cands.length) continue;
+        addPlate(pickBest(cands, interior), c);
+        grew = true;
+      }
+      if (!grew) break;
+    }
+  } else if (world.landform === 'varied') {
+    const shares = [0.4, 0.24, 0.14, 0.08];
+    let c = 0;
+    for (const share of shares) {
+      const s = seedPlate(spacing * 3);
+      if (s < 0) break;
+      addPlate(s, c);
+      growTo(c, targetArea * share, true);
+      c++;
+    }
+    // Scatter single-plate islands until the land budget is met.
+    for (let guard = 0; guard < nPlates && contArea < targetArea; guard++) {
+      const s = seedPlate(spacing * 2);
+      if (s < 0) break;
+      addPlate(s, c++);
+    }
+  } else {
+    // Archipelago: many islands, each its own "continent" (sea channels between them).
+    let c = 0;
+    for (let guard = 0; guard < nPlates * 2 && contArea < targetArea; guard++) {
+      let cands: number[] = [];
+      for (let p = 0; p < nPlates; p++) if (cont[p]! < 0 && interior(p) >= 0.12) cands.push(p);
+      if (!cands.length) break;
+      // Open sea between islands where possible; touching plates still get a strait.
+      const apart = cands.filter((q) => !touchesOther(q, -2));
+      if (apart.length) cands = apart;
+      const p = pickBest(cands, (q) => interior(q) * 0.6);
+      addPlate(p, c);
+      // Some islands are two plates, so a few are big enough for a real empire.
+      if (rng.next() < 0.5) {
+        const g = growCandidates(c, true);
+        if (g.length) addPlate(g[rng.int(g.length)]!, c);
+      }
+      c++;
+    }
+  }
+  // Short of land (crowded plates): let the existing landmasses grow into the gaps.
+  for (let guard = 0; guard < nPlates && contArea < targetArea * 0.92; guard++) {
+    let grew = false;
+    const ids = [...new Set(Array.from(cont).filter((c) => c >= 0))];
+    for (const c of ids) {
+      if (contArea >= targetArea * 0.92) break;
+      const cands = growCandidates(c, true);
+      if (!cands.length) continue;
+      addPlate(pickBest(cands, interior), c);
+      grew = true;
+    }
+    if (!grew) break;
+  }
+  // Degenerate fallback: never an empty world.
+  if (contArea === 0) addPlate(nearest[(h >> 1) * w + (w >> 1)]!, 0);
+
+  // Converging plate pairs raise mountain ranges.
+  const converging = (a: number, b: number, p: number) => {
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    return hash2(lo, hi, sPair) < p;
+  };
+
+  // --- 3. Land signal + elevation -------------------------------------------
+  const coastW = spacing * (world.landform === 'archipelago' ? 0.5 : 0.62);
+  const noiseAmp = world.landform === 'archipelago' ? 0.36 : world.landform === 'pangaea' ? 0.26 : 0.3;
+  const ageRugged = world.age === 3 ? 1.25 : world.age === 5 ? 0.75 : 1;
+  const landSig = new Float32Array(N);
+  const inlandArr = new Float32Array(N);
+  const upliftArr = new Float32Array(N);
+  const mx = w >= 32 ? 2 : 1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const a = nearest[i]!;
+      const ca = cont[a]!;
+      const dA = dist[i * nPlates + a]!;
+      let dCoast = Infinity; // Voronoi distance to the nearest land/sea plate boundary
+      let dOther = Infinity; // … to another landmass's plate (a sea strait goes there)
+      let dRidge = Infinity; // … to a converging boundary inside the same landmass
+      let convCoast = false;
+      for (let p = 0; p < nPlates; p++) {
+        if (p === a) continue;
+        const bd = (dist[i * nPlates + p]! - dA) / 2;
+        const cp = cont[p]!;
+        if (ca >= 0) {
+          if (cp < 0) {
+            if (bd < dCoast) {
+              dCoast = bd;
+              convCoast = converging(a, p, 0.4);
+            }
+          } else if (cp !== ca) dOther = Math.min(dOther, bd);
+          else if (bd < dRidge && converging(a, p, 0.7)) dRidge = bd;
+        } else if (cp >= 0 && bd < dCoast) dCoast = bd;
+      }
+      if (dCoast === Infinity) dCoast = spacing * 3;
+      let s: number;
+      // A step at the plate edge makes it the natural coastline; noise roughens it.
+      if (ca >= 0) {
+        s = 0.58 + 0.42 * smoothstep(0, coastW, dCoast);
+        if (dOther < Infinity) s = Math.min(s, 0.9 * smoothstep(0, 4, dOther) + 0.1 * smoothstep(0, coastW, dCoast));
+        dCoast = Math.min(dCoast, dOther);
+      } else s = 0.42 - 0.42 * smoothstep(0, coastW, dCoast);
+      let v = s * (1 - noiseAmp) + fbm(x, y, 4, 0.11, sLand) * noiseAmp;
+      // Ocean rim: flat map, so landmasses never hug the border.
+      const ex = Math.min(x, w - 1 - x);
+      const ey = Math.min(y, h - 1 - y);
+      if (ex < mx || ey < 1) v = -1;
+      else v -= (1 - smoothstep(mx, mx + 3, ex)) * 0.18 + (1 - smoothstep(1, 3, ey)) * 0.1;
+      landSig[i] = v;
+      inlandArr[i] = ca >= 0 ? smoothstep(0, coastW * 1.6, dCoast) : 0;
+      let up = dRidge < Infinity ? Math.exp(-((dRidge / 1.25) ** 2)) : 0;
+      if (ca >= 0 && convCoast) up = Math.max(up, 0.75 * Math.exp(-(((dCoast - 2.2) / 1.3) ** 2)));
+      upliftArr[i] = up;
+    }
+  }
+  // Archipelago straits flood some coast later, so threshold a little more land up front.
+  const landThr = percentile(Array.from(landSig), 1 - landFrac * (world.landform === 'archipelago' ? 1.12 : 1));
+  const land = new Uint8Array(N);
+  for (let i = 0; i < N; i++) land[i] = landSig[i]! > landThr ? 1 : 0;
+
+  // Coast tidy: majority smoothing, drop specks (islands < 3) and 1–2 tile puddles.
+  smoothLand(land, w, h, mx);
+  // Separate landmasses stay separate for 8-way movement: where land of two different
+  // continents (or islands) touches, even corner to corner, the lower tile floods.
+  {
+    const owner = new Int16Array(N);
+    for (let i = 0; i < N; i++) {
+      const a = nearest[i]!;
+      if (cont[a]! >= 0) owner[i] = cont[a]!;
+      else {
+        let bp = -1;
+        let bd = Infinity;
+        for (let p = 0; p < nPlates; p++) {
+          if (cont[p]! < 0) continue;
+          const d = dist[i * nPlates + p]!;
+          if (d < bd) ((bd = d), (bp = p));
+        }
+        owner[i] = bp >= 0 ? cont[bp]! : 0;
+      }
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false;
+      for (let i = 0; i < N; i++) {
+        if (!land[i]) continue;
+        const x = i % w;
+        const y = (i - x) / w;
+        forN8(x, y, w, h, (j) => {
+          if (!land[i] || !land[j] || owner[j] === owner[i]) return;
+          const lower = landSig[j]! < landSig[i]! ? j : i;
+          land[lower] = 0;
+          changed = true;
+        });
+      }
+      if (!changed) break;
+    }
+  }
+  removeSmallComponents(land, w, h, 1, 3, false);
+  removeSmallComponents(land, w, h, 0, 3, true);
+
+  const elev = new Float32Array(N);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!land[i]) {
+        elev[i] = 0;
+        continue;
+      }
+      const rn = noise2(x * 0.19, y * 0.19, sRidge);
+      const ridged = (1 - Math.abs(2 * rn - 1)) ** 2;
+      const up = upliftArr[i]!;
+      elev[i] =
+        0.22 * inlandArr[i]! +
+        up * (0.45 + 0.55 * ridged) * ageRugged +
+        0.28 * ridged * fbm(x, y, 2, 0.07, sRidge + 7) * ageRugged +
+        0.2 * fbm(x, y, 4, 0.13, sElev) +
+        0.12 * (landSig[i]! - landThr);
+    }
+  }
+
+  // --- 4. Relief: mountain ranges flanked by hills --------------------------
+  const landIdx: number[] = [];
+  for (let i = 0; i < N; i++) if (land[i]) landIdx.push(i);
+  const landElev = landIdx.map((i) => elev[i]!);
+  const mountainShare = world.age === 3 ? 0.09 : world.age === 5 ? 0.045 : 0.065;
+  const hillShare = world.age === 3 ? 0.13 : world.age === 5 ? 0.08 : 0.105;
+  const mThr = percentile(landElev, 1 - mountainShare);
+  const hThr = percentile(landElev, 1 - mountainShare - hillShare);
+  const relief = new Uint8Array(N); // 2 = mountain, 1 = hill
+  for (const i of landIdx) relief[i] = elev[i]! >= mThr ? 2 : elev[i]! >= hThr ? 1 : 0;
+  // Lone peaks are rare in ranges: most become hills.
+  for (const i of landIdx) {
+    if (relief[i] !== 2) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    let mn = 0;
+    forN8(x, y, w, h, (j) => {
+      if (relief[j] === 2) mn++;
+    });
+    if (mn === 0 && rng.next() < 0.75) relief[i] = 1;
+  }
+  // Foothills: flat land touching a range often rises to hills.
+  for (const i of landIdx) {
+    if (relief[i] !== 0) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    let mn = 0;
+    forN4(x, y, w, h, (j) => {
+      if (relief[j] === 2) mn++;
+    });
+    if (mn > 0 && elev[i]! > hThr * 0.8 && rng.next() < 0.45) relief[i] = 1;
+  }
+
+  // --- 5. Climate: temperature + wind-borne rain ----------------------------
+  const tShift = world.temperature === 'cool' ? -0.08 : world.temperature === 'warm' ? 0.1 : 0;
+  const half = (h - 1) / 2;
+  const latOf = (y: number) => Math.abs(y - half) / half;
+  const temp = new Float32Array(N);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const lat = latOf(y);
+      const lapse = relief[i] === 2 ? 0.14 : relief[i] === 1 ? 0.06 : 0;
+      temp[i] = 1.02 - lat * 1.12 + tShift - lapse + (fbm(x, y, 2, 0.15, sTemp) - 0.5) * 0.14;
+    }
+  }
+  const rain = new Float32Array(N);
+  for (let y = 0; y < h; y++) {
+    const lat = latOf(y);
+    // Trade winds (tropics) and polar easterlies blow from the east; westerlies between.
+    const fromWest = lat > 0.3 && lat < 0.72;
+    let carry = 1;
+    let prevE = 0;
+    for (let k = 0; k < w; k++) {
+      const x = fromWest ? k : w - 1 - k;
+      const i = y * w + x;
+      if (!land[i]) {
+        carry = Math.min(1, carry + 0.3);
+        prevE = 0;
+        continue;
+      }
+      const e = elev[i]!;
+      const oro = Math.max(0, e - prevE) * 1.6 + (relief[i] === 2 ? 0.45 : relief[i] === 1 ? 0.15 : 0);
+      const fall = carry * Math.min(0.9, 0.13 + oro);
+      rain[i] = fall;
+      carry = Math.max(0, carry - fall) + 0.025; // plants recycle a little moisture
+      prevE = e;
+    }
+  }
+  const moistRaw = new Float32Array(N);
+  for (let y = 0; y < h; y++) {
+    const lat = latOf(y);
+    // Wet equator, dry horse latitudes (~25–35°), wetter mid-latitudes, dry poles.
+    const band = 0.22 * Math.exp(-((lat / 0.16) ** 2)) - 0.16 * Math.exp(-(((lat - 0.34) / 0.1) ** 2)) + 0.08 * Math.exp(-(((lat - 0.6) / 0.14) ** 2));
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!land[i]) continue;
+      // Rain (smoothed) + coast proximity + banding + noise.
+      let r = 0;
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          const yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          const j = yy * w + xx;
+          r += land[j] ? rain[j]! : 0.25;
+          n++;
+        }
+      }
+      moistRaw[i] = (r / n) * 1.2 + band + (fbm(x, y, 3, 0.12, sMoist) - 0.5) * 0.35;
+    }
+  }
+  // Rank-normalize over land so proportions are stable, then shift by climate.
+  const mShift = world.climate === 'arid' ? -0.14 : world.climate === 'wet' ? 0.14 : 0;
+  const moist = new Float32Array(N);
+  {
+    const order = landIdx.slice().sort((a, b) => moistRaw[a]! - moistRaw[b]!);
+    order.forEach((i, r) => (moist[i] = r / Math.max(1, order.length - 1) + mShift));
+  }
+
+  // --- 6. Biomes -------------------------------------------------------------
+  const forestAge = world.age === 3 ? 0.03 : world.age === 5 ? -0.03 : 0;
+  const terr: Terrain[] = new Array(N).fill('ocean');
+  for (const i of landIdx) {
+    const x = i % w;
+    const y = (i - x) / w;
+    const t = temp[i]!;
+    const m = moist[i]!;
+    // Deserts respond to climate at half strength, so wet worlds keep a few.
+    const md = m - mShift * 0.5;
+    const fnz = (fbm(x, y, 3, 0.16, sForest) - 0.5) * 0.36; // clusters forests
+    let tt: Terrain;
+    if (relief[i] === 2) tt = 'mountains';
+    else if (t < 0.06) tt = 'glacier';
+    else if (relief[i] === 1) tt = t < 0.14 ? 'tundra' : 'hills';
+    else if (t < 0.2) tt = m + fnz > 0.86 ? 'forest' : 'tundra';
+    else if (t > 0.78) {
+      // Tropics: desert → savanna plains → grassland → jungle, swamp in wet lowlands.
+      if (md < 0.16) tt = 'desert';
+      else if (m < 0.34) tt = 'plains';
+      else if (m + fnz < 0.6) tt = 'grassland';
+      else if (md > 0.88 && elev[i]! < hThr * 0.6) tt = 'swamp';
+      else tt = m + fnz > 0.7 ? 'jungle' : 'forest';
+    } else {
+      const dry = t > 0.55 ? 0.11 : 0.05;
+      if (md < dry) tt = 'desert';
+      else if (m < 0.36) tt = t < 0.32 ? (m < 0.18 ? 'tundra' : 'plains') : 'plains';
+      else if (m + fnz < 0.64 - forestAge) tt = 'grassland';
+      else if (md > 0.93 && elev[i]! < hThr * 0.55) tt = 'swamp';
+      else tt = 'forest';
+    }
+    terr[i] = tt;
+  }
+  // Soften single-tile biome speckles (flat biomes only).
+  const flat = (t: Terrain) => t !== 'ocean' && t !== 'mountains' && t !== 'hills';
+  for (const i of landIdx) {
+    if (!flat(terr[i]!)) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    const counts = new Map<Terrain, number>();
+    let same = 0;
+    forN8(x, y, w, h, (j) => {
+      const tj = terr[j]!;
+      if (tj === terr[i]) same++;
+      if (flat(tj)) counts.set(tj, (counts.get(tj) ?? 0) + 1);
+    });
+    if (same > 0) continue;
+    let best: Terrain | null = null;
+    let bc = 0;
+    for (const [k, v] of counts) if (v > bc) ((bc = v), (best = k));
+    if (best && bc >= 4) terr[i] = best;
+  }
+
+  // --- 7. Lakes: a few inland basins ------------------------------------------
+  const oceanDist = distanceToOcean(land, w, h);
+  const lakeTarget = Math.round(landIdx.length / 380 + (world.climate === 'wet' ? 1 : 0) - (world.climate === 'arid' ? 1 : 0));
+  {
+    const cands = landIdx
+      .filter((i) => oceanDist[i]! >= 3 && terr[i] !== 'mountains' && terr[i] !== 'glacier' && terr[i] !== 'desert')
+      .sort((a, b) => elev[a]! - moist[a]! * 0.1 - (elev[b]! - moist[b]! * 0.1));
+    let made = 0;
+    const lakeTiles: number[] = [];
+    for (const c of cands) {
+      if (made >= lakeTarget) break;
+      if (!land[c]) continue;
+      const cx = c % w;
+      const cy = (c - cx) / w;
+      if (lakeTiles.some((j) => Math.max(Math.abs((j % w) - cx), Math.abs(((j - (j % w)) / w) - cy)) < 6)) continue;
+      const want = 2 + rng.int(4);
+      const cells = [c];
+      const seen = new Set([c]);
+      for (let k = 0; k < cells.length && cells.length < want; k++) {
+        const ci = cells[k]!;
+        const x = ci % w;
+        const y = (ci - x) / w;
+        const nb: number[] = [];
+        forN4(x, y, w, h, (j) => {
+          if (!seen.has(j) && land[j] && oceanDist[j]! >= 2 && terr[j] !== 'mountains') nb.push(j);
+        });
+        nb.sort((a, b) => elev[a]! - elev[b]!);
+        for (const j of nb.slice(0, 2)) {
+          seen.add(j);
+          if (cells.length < want) cells.push(j);
+        }
+      }
+      if (cells.length < 2) continue;
+      for (const j of cells) {
+        land[j] = 0;
+        terr[j] = 'ocean';
+        lakeTiles.push(j);
+      }
+      made++;
+    }
+  }
+
+  // --- 8. Tiles ---------------------------------------------------------------
   const tiles: Tile[][] = [];
   for (let y = 0; y < h; y++) {
     tiles[y] = [];
     for (let x = 0; x < w; x++) {
-      const e = elev[y]![x]!;
-      const m = moist2[y]![x]!;
-      let terrain: Terrain;
-      if (!landMask[y]![x]!) {
-        terrain = 'ocean';
-      } else if (e >= mountainThr) {
-        terrain = 'mountains';
-      } else if (e >= hillThr) {
-        terrain = 'hills';
-      } else if (m < desertThr) {
-        terrain = 'desert';
-      } else if (m < plainsThr) {
-        terrain = 'plains';
-      } else if (m < grassThr) {
-        terrain = 'grassland';
-      } else if (m >= swampThr && e < hillThr * 0.8) {
-        terrain = 'swamp';
-      } else {
-        terrain = 'forest';
-      }
-      if (terrain !== 'ocean') terrain = applyLatitude(terrain, x, y, h, m, moistSeed);
-
       tiles[y]![x] = {
         x,
         y,
-        terrain,
+        terrain: terr[y * w + x]!,
         river: false,
         riverMask: 0,
         improvement: null,
@@ -156,10 +644,12 @@ export function createMap(size: MapSize, rng: RNG, civCount: number): GameMap {
     }
   }
 
-  const flowDir = carveRivers(tiles, elev, w, h, rng);
-  computeRiverMasks({ width: w, height: h, tiles }, flowDir);
+  // --- 9. Rivers --------------------------------------------------------------
+  const flowDir = carveRivers(tiles, w, h, land, elev, moist, oceanDist, world, rng, sMeander);
+  const map: GameMap = { width: w, height: h, tiles };
+  computeRiverMasks(map, flowDir);
 
-  const map = { width: w, height: h, tiles };
+  // --- 10. Specials -----------------------------------------------------------
   placeSpecials(map, rng);
   return map;
 }
@@ -169,21 +659,401 @@ export const LAND_TILES_PER_SPECIAL = 12;
 /** Near-shore ocean tiles per Fish/Whales. */
 export const COAST_TILES_PER_SPECIAL = 10;
 
+// ---------------------------------------------------------------------------
+// Rivers
+// ---------------------------------------------------------------------------
+
 /**
- * Latitude bands: glacier at the poles, tundra just inside, jungle near the equator.
- * `lat` is 0 at the equator row and 1 at the top/bottom rows, with soft noise on edges.
+ * Drainage graph by priority flood from the sea (and lakes): every land tile gets one
+ * downstream neighbour (N/E/S/W) and water always reaches open water, so there are no
+ * stuck rivers. Springs sit in wet highlands; each river follows the graph down and
+ * joins any river it meets (tributaries). Returns the downstream bit per river tile.
  */
-function applyLatitude(terrain: Terrain, x: number, y: number, h: number, m: number, seed: number): Terrain {
-  const half = Math.max(1, (h - 1) / 2);
-  const lat = Math.abs(y - half) / half + (fbm(x + 71, y + 13, 2, 0.18, seed + 5) - 0.5) * 0.2;
-  if (lat > 0.96) return 'glacier';
-  if (lat > 0.82) return terrain === 'mountains' || terrain === 'hills' ? terrain : 'tundra';
-  if (lat < 0.24) {
-    if (terrain === 'swamp') return 'jungle';
-    if (terrain === 'forest' && m > 0.64) return 'jungle';
-    if (terrain === 'grassland' && m > 0.54) return 'jungle';
+function carveRivers(
+  tiles: Tile[][],
+  w: number,
+  h: number,
+  land: Uint8Array,
+  elev: Float32Array,
+  moist: Float32Array,
+  oceanDist: Int16Array,
+  world: WorldOptions,
+  rng: RNG,
+  sMeander: number
+): number[][] {
+  const N = w * h;
+  const flowDir: number[][] = Array.from({ length: h }, () => Array(w).fill(0));
+  const down = new Int32Array(N).fill(-1);
+  const downBit = new Uint8Array(N);
+  const done = new Uint8Array(N);
+  const heap = new MinHeap();
+  for (let i = 0; i < N; i++) {
+    if (!land[i]) {
+      done[i] = 1;
+      heap.push(-1, i);
+    }
   }
-  return terrain;
+  // Tiny jitter so flat plains meander instead of running in straight lines.
+  const key = (i: number) => {
+    const x = i % w;
+    const y = (i - x) / w;
+    return elev[i]! + (noise2(x * 0.7, y * 0.7, sMeander) - 0.5) * 0.1;
+  };
+  while (heap.size) {
+    const [pri, i] = heap.pop();
+    const x = i % w;
+    const y = (i - x) / w;
+    for (const { dx, dy, bit } of RIVER_DIRS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx;
+      if (done[j]) continue;
+      done[j] = 1;
+      down[j] = i;
+      // Neighbour j flows back toward i: the opposite of `bit`.
+      downBit[j] = bit === 1 ? 4 : bit === 4 ? 1 : bit === 2 ? 8 : 2;
+      heap.push(Math.max(pri, key(j)), j);
+    }
+  }
+
+  let landCount = 0;
+  for (let i = 0; i < N; i++) if (land[i]) landCount++;
+  const climateMul = world.climate === 'wet' ? 1.3 : world.climate === 'arid' ? 0.7 : 1;
+  const target = Math.max(1, Math.min(18, Math.round((landCount / 75) * climateMul)));
+
+  // Springs: wet highlands (hills / next to mountains / high ground), away from the coast.
+  const elevRank = new Float32Array(N);
+  {
+    const order: number[] = [];
+    for (let i = 0; i < N; i++) if (land[i]) order.push(i);
+    order.sort((a, b) => elev[a]! - elev[b]!);
+    order.forEach((i, r) => (elevRank[i] = r / Math.max(1, order.length - 1)));
+  }
+  const cands: { i: number; s: number }[] = [];
+  for (let i = 0; i < N; i++) {
+    if (!land[i]) continue;
+    const t = tiles[(i - (i % w)) / w]![i % w]!;
+    if (t.terrain === 'mountains' || t.terrain === 'glacier' || t.terrain === 'desert') continue;
+    if (oceanDist[i]! < 2) continue;
+    let nearMountain = false;
+    forN8(i % w, (i - (i % w)) / w, w, h, (j) => {
+      if (tiles[(j - (j % w)) / w]![j % w]!.terrain === 'mountains') nearMountain = true;
+    });
+    const high = t.terrain === 'hills' || nearMountain || elevRank[i]! > 0.7;
+    if (!high || moist[i]! < 0.4) continue;
+    cands.push({ i, s: moist[i]! + elevRank[i]! * 0.6 + (nearMountain ? 0.2 : 0) + Math.min(oceanDist[i]!, 7) * 0.1 + rng.next() * 0.5 });
+  }
+  cands.sort((a, b) => b.s - a.s);
+
+  const isRiver = new Uint8Array(N);
+  const trace = (src: number): number[] => {
+    const path: number[] = [];
+    let i = src;
+    let guard = 0;
+    while (i >= 0 && land[i] && guard++ < 400) {
+      path.push(i);
+      if (isRiver[i]) break; // joined another river
+      i = down[i]!;
+    }
+    return path;
+  };
+  let made = 0;
+  let riverTiles = 0;
+  const maxTiles = landCount * 0.12;
+  for (const minLen of [5, 4]) {
+    for (const c of cands) {
+      if (made >= target || riverTiles >= maxTiles) break;
+      if (isRiver[c.i]) continue;
+      // Keep springs apart so rivers do not run side by side.
+      const cx = c.i % w;
+      const cy = (c.i - cx) / w;
+      let crowded = false;
+      for (let dy = -3; dy <= 3 && !crowded; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const xx = cx + dx;
+          const yy = cy + dy;
+          if (xx >= 0 && yy >= 0 && xx < w && yy < h && isRiver[yy * w + xx]) {
+            crowded = true;
+            break;
+          }
+        }
+      }
+      if (crowded) continue;
+      const path = trace(c.i);
+      const joins = path.length > 0 && isRiver[path[path.length - 1]!] === 1;
+      const own = joins ? path.length - 1 : path.length;
+      if (own < (joins ? 3 : minLen) || own > 20) continue;
+      // Rivers run through valleys, never over peaks or ice.
+      if (path.slice(0, own).some((pi) => {
+        const tr = tiles[(pi - (pi % w)) / w]![pi % w]!.terrain;
+        return tr === 'mountains' || tr === 'glacier';
+      })) continue;
+      // Rivers never cross each other in parallel: reject paths hugging another river.
+      let hug = 0;
+      for (let k = 0; k < own; k++) {
+        const pi = path[k]!;
+        forN4(pi % w, (pi - (pi % w)) / w, w, h, (j) => {
+          if (isRiver[j] && !(joins && j === path[path.length - 1])) hug++;
+        });
+      }
+      if (hug > 1) continue;
+      for (let k = 0; k < own; k++) {
+        const pi = path[k]!;
+        isRiver[pi] = 1;
+        tiles[(pi - (pi % w)) / w]![pi % w]!.river = true;
+      }
+      riverTiles += own;
+      made++;
+    }
+    if (made >= target) break;
+  }
+  for (let i = 0; i < N; i++) {
+    if (!isRiver[i]) continue;
+    flowDir[(i - (i % w)) / w]![i % w] = downBit[i]!;
+  }
+  return flowDir;
+}
+
+/**
+ * Compute riverMask (N=1 E=2 S=4 W=8, matching the river sheet).
+ * With `flowDir` (fresh map): a tile links to its downstream neighbour (river or the
+ * sea/lake at the mouth) and to every river tile that drains into it, so adjacent but
+ * separate rivers never fuse into boxes. Without it (loading a save): keep saved bits
+ * that still point at a river or water, and fall back to plain adjacency for tiles
+ * with no saved mask (very old saves).
+ */
+export function computeRiverMasks(map: GameMap, flowDir?: number[][]): void {
+  const { width: w, height: h, tiles } = map;
+  const opp = (bit: number) => (bit === 1 ? 4 : bit === 4 ? 1 : bit === 2 ? 8 : 2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = tiles[y]![x]!;
+      if (!t.river || t.terrain === 'ocean') {
+        if (t.terrain === 'ocean') t.river = false;
+        t.riverMask = 0;
+        continue;
+      }
+      let mask = 0;
+      if (flowDir) {
+        for (const { dx, dy, bit } of RIVER_DIRS) {
+          const n = tiles[y + dy]?.[x + dx];
+          if (!n) continue;
+          if (flowDir[y]![x] === bit && (n.river || n.terrain === 'ocean')) mask |= bit;
+          if (n.river && n.terrain !== 'ocean' && flowDir[y + dy]![x + dx] === opp(bit)) mask |= bit;
+        }
+      } else if (t.riverMask) {
+        for (const { dx, dy, bit } of RIVER_DIRS) {
+          const n = tiles[y + dy]?.[x + dx];
+          if (n && (t.riverMask & bit) && (n.river || n.terrain === 'ocean')) mask |= bit;
+        }
+      }
+      if (mask === 0 && !flowDir) {
+        for (const { dx, dy, bit } of RIVER_DIRS) {
+          const n = tiles[y + dy]?.[x + dx];
+          if (n && (n.river || n.terrain === 'ocean')) mask |= bit;
+        }
+      }
+      t.riverMask = mask;
+      if (mask === 0) t.river = false;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Grid helpers
+// ---------------------------------------------------------------------------
+
+function forN4(x: number, y: number, w: number, h: number, fn: (j: number) => void): void {
+  if (y > 0) fn((y - 1) * w + x);
+  if (x + 1 < w) fn(y * w + x + 1);
+  if (y + 1 < h) fn((y + 1) * w + x);
+  if (x > 0) fn(y * w + x - 1);
+}
+
+function forN8(x: number, y: number, w: number, h: number, fn: (j: number) => void): void {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const xx = x + dx;
+      const yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) fn(yy * w + xx);
+    }
+  }
+}
+
+function percentile(arr: ArrayLike<number>, p: number): number {
+  const s = Array.from(arr).sort((a, b) => a - b);
+  if (!s.length) return 0;
+  return s[Math.min(s.length - 1, Math.max(0, Math.floor(s.length * p)))]!;
+}
+
+/** Majority smoothing of the land mask (the ocean rim stays ocean). */
+function smoothLand(land: Uint8Array, w: number, h: number, mx: number): void {
+  for (let pass = 0; pass < 2; pass++) {
+    const next = land.slice();
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = mx; x < w - mx; x++) {
+        const i = y * w + x;
+        let n = 0;
+        forN8(x, y, w, h, (j) => (n += land[j]!));
+        if (!land[i] && n >= 6) next[i] = 1;
+        else if (land[i] && n <= 1) next[i] = 0;
+      }
+    }
+    land.set(next);
+  }
+}
+
+/**
+ * Flip 4-connected components of `value` smaller than `min` tiles. For water
+ * (`lakesOnly`), only enclosed pools are touched — never the open sea.
+ */
+function removeSmallComponents(land: Uint8Array, w: number, h: number, value: number, min: number, lakesOnly: boolean): void {
+  const seen = new Uint8Array(w * h);
+  for (let s = 0; s < w * h; s++) {
+    if (seen[s] || land[s] !== value) continue;
+    const comp: number[] = [];
+    const stack = [s];
+    seen[s] = 1;
+    let rim = false;
+    while (stack.length) {
+      const i = stack.pop()!;
+      comp.push(i);
+      const x = i % w;
+      const y = (i - x) / w;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) rim = true;
+      forN4(x, y, w, h, (j) => {
+        if (!seen[j] && land[j] === value) {
+          seen[j] = 1;
+          stack.push(j);
+        }
+      });
+    }
+    if (lakesOnly && rim) continue;
+    if (comp.length < min) for (const i of comp) land[i] = value ? 0 : 1;
+  }
+}
+
+/** Chebyshev distance (tiles) from each tile to the nearest water tile. */
+function distanceToOcean(land: Uint8Array, w: number, h: number): Int16Array {
+  const N = w * h;
+  const d = new Int16Array(N).fill(-1);
+  const q: number[] = [];
+  for (let i = 0; i < N; i++) if (!land[i]) ((d[i] = 0), q.push(i));
+  for (let k = 0; k < q.length; k++) {
+    const i = q[k]!;
+    forN8(i % w, (i - (i % w)) / w, w, h, (j) => {
+      if (d[j] === -1) {
+        d[j] = d[i]! + 1;
+        q.push(j);
+      }
+    });
+  }
+  for (let i = 0; i < N; i++) if (d[i] === -1) d[i] = 99;
+  return d;
+}
+
+class MinHeap {
+  private k: number[] = [];
+  private v: number[] = [];
+  get size(): number {
+    return this.k.length;
+  }
+  push(key: number, val: number): void {
+    const k = this.k;
+    const v = this.v;
+    k.push(key);
+    v.push(val);
+    let i = k.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p]! <= k[i]!) break;
+      [k[p], k[i]] = [k[i]!, k[p]!];
+      [v[p], v[i]] = [v[i]!, v[p]!];
+      i = p;
+    }
+  }
+  pop(): [number, number] {
+    const k = this.k;
+    const v = this.v;
+    const top: [number, number] = [k[0]!, v[0]!];
+    const lk = k.pop()!;
+    const lv = v.pop()!;
+    if (k.length) {
+      k[0] = lk;
+      v[0] = lv;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < k.length && k[l]! < k[m]!) m = l;
+        if (r < k.length && k[r]! < k[m]!) m = r;
+        if (m === i) break;
+        [k[m], k[i]] = [k[i]!, k[m]!];
+        [v[m], v[i]] = [v[i]!, v[m]!];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Noise (seeded gradient noise; no dependencies)
+// ---------------------------------------------------------------------------
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+/** Fractal gradient noise in [0,1]. */
+function fbm(x: number, y: number, octaves: number, baseFreq: number, seed: number): number {
+  let e = 0;
+  let amp = 1;
+  let freq = baseFreq;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    e += amp * noise2(x * freq, y * freq, seed + o * 97);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2;
+  }
+  return e / norm;
+}
+
+/** 2D Perlin gradient noise in [0,1] (hashed gradients, quintic fade). */
+function noise2(x: number, y: number, salt: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const g = (ix: number, iy: number, dx: number, dy: number) => {
+    const a = hash2(ix, iy, salt) * Math.PI * 2;
+    return Math.cos(a) * dx + Math.sin(a) * dy;
+  };
+  const n00 = g(x0, y0, fx, fy);
+  const n10 = g(x0 + 1, y0, fx - 1, fy);
+  const n01 = g(x0, y0 + 1, fx, fy - 1);
+  const n11 = g(x0 + 1, y0 + 1, fx - 1, fy - 1);
+  const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+  const u = fade(fx);
+  const v = fade(fy);
+  const a = n00 + (n10 - n00) * u;
+  const b = n01 + (n11 - n01) * u;
+  return clamp01((a + (b - a) * v) * 0.72 + 0.5);
+}
+
+function hash2(x: number, y: number, salt: number): number {
+  let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(salt, 1274126177)) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
 /**
@@ -225,9 +1095,15 @@ export function placeSpecials(map: GameMap, rng: RNG): void {
       if (n >= target) break;
       const opts = SPECIALS.filter((s) => s.terrains.includes(t.terrain));
       if (!opts.length || blocked(t)) continue;
-      // Whales are rarer than fish.
-      const pick =
-        t.terrain === 'ocean' ? (rng.next() < 0.65 ? opts.find((o) => o.id === 'fish')! : opts.find((o) => o.id === 'whales')!) : rng.pick(opts);
+      // Fish school in the shallows next to land; whales roam a tile further out.
+      // Deserts mostly get oases (the odd oil field); other terrains pick evenly.
+      let pick = rng.pick(opts);
+      if (t.terrain === 'ocean') {
+        const fishOdds = nearLandWithin(map, t.x, t.y, 1) ? 0.8 : 0.3;
+        pick = opts.find((o) => o.id === (rng.next() < fishOdds ? 'fish' : 'whales')) ?? pick;
+      } else if (t.terrain === 'desert') {
+        pick = opts.find((o) => o.id === (rng.next() < 0.65 ? 'oasis' : 'oil')) ?? pick;
+      }
       t.special = pick.id;
       n++;
     }
@@ -244,417 +1120,6 @@ function nearLandWithin(map: GameMap, x: number, y: number, r: number): boolean 
     }
   }
   return false;
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
-}
-
-function fbm(
-  x: number,
-  y: number,
-  octaves: number,
-  baseFreq: number,
-  seed: number
-): number {
-  let e = 0;
-  let amp = 1;
-  let freq = baseFreq;
-  let norm = 0;
-  for (let o = 0; o < octaves; o++) {
-    e += amp * valueNoise(x * freq, y * freq, seed + o * 97);
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2;
-  }
-  return e / norm;
-}
-
-function softenCoasts(
-  land: boolean[][],
-  w: number,
-  h: number,
-  passes: number
-): void {
-  for (let p = 0; p < passes; p++) {
-    const next: boolean[][] = land.map((row) => row.slice());
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        let landN = 0;
-        let total = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (dx === 0 && dy === 0) continue;
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-            total++;
-            if (land[ny]![nx]!) landN++;
-          }
-        }
-        if (total === 0) continue;
-        // Fill ocean speckles surrounded by land; erode lone land pixels
-        if (!land[y]![x]! && landN >= 6) next[y]![x] = true;
-        else if (land[y]![x]! && landN <= 2) next[y]![x] = false;
-      }
-    }
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) land[y]![x] = next[y]![x]!;
-    }
-  }
-}
-
-/** Turn a few small inland low pockets into lakes (ocean tiles). */
-function carveSmallLakes(
-  land: boolean[][],
-  elev: number[][],
-  w: number,
-  h: number,
-  rng: RNG
-): void {
-  const lakeBudget = Math.max(1, Math.floor((w * h) / 500));
-  let made = 0;
-  for (let attempt = 0; attempt < lakeBudget * 8 && made < lakeBudget; attempt++) {
-    const x = rng.int(w);
-    const y = rng.int(h);
-    if (!land[y]![x]!) continue;
-    if (elev[y]![x]! > 0.45) continue;
-    // Must be inland (no ocean in Moore neighborhood)
-    let nearOcean = false;
-    for (let dy = -2; dy <= 2 && !nearOcean; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const n = land[y + dy]?.[x + dx];
-        if (n === false) {
-          nearOcean = true;
-          break;
-        }
-      }
-    }
-    if (nearOcean) continue;
-
-    // Flood a tiny basin of similarly low elevation
-    const maxSize = rng.intRange(2, 5);
-    const cells: { x: number; y: number }[] = [];
-    const seen = new Set<string>();
-    const q: { x: number; y: number }[] = [{ x, y }];
-    const seedE = elev[y]![x]!;
-    while (q.length && cells.length < maxSize) {
-      const c = q.shift()!;
-      const k = `${c.x},${c.y}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      if (!land[c.y]?.[c.x]) continue;
-      if (elev[c.y]![c.x]! > seedE + 0.04) continue;
-      cells.push(c);
-      for (const { dx, dy } of RIVER_DIRS) {
-        const nx = c.x + dx;
-        const ny = c.y + dy;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        q.push({ x: nx, y: ny });
-      }
-    }
-    if (cells.length < 2) continue;
-    for (const c of cells) land[c.y]![c.x] = false;
-    made++;
-  }
-}
-
-/**
- * Sparse contiguous rivers: few streams from high inland → ocean/lake.
- * Rivers are overlay flags only — never replace biome, never mark ocean.
- */
-function carveRivers(
-  tiles: Tile[][],
-  elev: number[][],
-  w: number,
-  h: number,
-  rng: RNG
-): number[][] {
-  /** Bit toward downstream neighbor (0 if unknown / mouth). */
-  const flowDir: number[][] = Array.from({ length: h }, () =>
-    Array(w).fill(0)
-  );
-
-  let landTiles = 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (tiles[y]![x]!.terrain !== 'ocean') landTiles++;
-    }
-  }
-  if (landTiles === 0) return flowDir;
-
-  // ~1–3 on tiny; scales slowly. Cap so large maps stay sparse.
-  const targetRivers = Math.min(
-    8,
-    Math.max(1, 1 + Math.floor(landTiles / 400))
-  );
-  const riverBudget = Math.max(
-    RIVER_MIN_STEPS,
-    Math.floor(landTiles * MAX_RIVER_FRACTION)
-  );
-  let riverTiles = 0;
-  const key = (x: number, y: number) => `${x},${y}`;
-
-  const isOcean = (x: number, y: number) =>
-    x < 0 || y < 0 || x >= w || y >= h || tiles[y]![x]!.terrain === 'ocean';
-
-  const isInlandHigh = (x: number, y: number): boolean => {
-    if (isOcean(x, y)) return false;
-    if (elev[y]![x]! < 0.52) return false;
-    // Prefer not starting on coast
-    for (const { dx, dy } of RIVER_DIRS) {
-      if (isOcean(x + dx, y + dy)) return false;
-    }
-    return true;
-  };
-
-  const flowPath = (
-    sx: number,
-    sy: number,
-    maxSteps: number,
-    avoid: Set<string>,
-    budgetLeft: number
-  ): { x: number; y: number }[] => {
-    const path: { x: number; y: number }[] = [];
-    let x = sx;
-    let y = sy;
-    const local = new Set<string>(avoid);
-
-    for (let step = 0; step < maxSteps; step++) {
-      if (budgetLeft - path.length <= 0) break;
-      if (isOcean(x, y)) break;
-      const t = tiles[y]![x]!;
-      if (t.terrain === 'ocean') break;
-
-      if (!t.river) {
-        t.river = true;
-        riverTiles++;
-      }
-      path.push({ x, y });
-      local.add(key(x, y));
-
-      type Cand = {
-        nx: number;
-        ny: number;
-        e: number;
-        ocean: boolean;
-        bit: number;
-      };
-      const cands: Cand[] = [];
-      for (const { dx, dy, bit } of RIVER_DIRS) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        if (local.has(key(nx, ny))) continue;
-        const nt = tiles[ny]![nx]!;
-        cands.push({
-          nx,
-          ny,
-          e: elev[ny]![nx]!,
-          ocean: nt.terrain === 'ocean',
-          bit,
-        });
-      }
-      if (cands.length === 0) break;
-
-      // Prefer ocean mouth, then strictly downhill; light meander among near-best
-      cands.sort((a, b) => {
-        if (a.ocean !== b.ocean) return a.ocean ? -1 : 1;
-        return a.e - b.e;
-      });
-
-      let pick = cands[0]!;
-      const curE = elev[y]![x]!;
-      // Meander only among candidates that are not a big climb
-      const downhill = cands.filter((c) => c.ocean || c.e <= curE + 0.015);
-      if (downhill.length > 1 && !pick.ocean && rng.next() < 0.28) {
-        pick = downhill[Math.min(1, downhill.length - 1)]!;
-      }
-
-      // Record flow direction on current tile toward next
-      flowDir[y]![x] = pick.bit;
-
-      if (pick.ocean) {
-        // Reach mouth — do NOT mark ocean as river
-        break;
-      }
-
-      // Abort if we'd climb (stuck) — no flood-join webs
-      if (pick.e > curE + 0.03) break;
-
-      x = pick.nx;
-      y = pick.ny;
-    }
-    return path;
-  };
-
-  for (let r = 0; r < targetRivers; r++) {
-    if (riverTiles >= riverBudget) break;
-
-    let sx = -1;
-    let sy = -1;
-    // Prefer high inland springs; fall back to any elevated land
-    for (let tries = 0; tries < 160; tries++) {
-      const x = rng.int(w);
-      const y = rng.int(h);
-      if (tiles[y]![x]!.river) continue;
-      if (tries < 100) {
-        if (!isInlandHigh(x, y)) continue;
-      } else {
-        if (isOcean(x, y) || elev[y]![x]! < 0.48) continue;
-      }
-      sx = x;
-      sy = y;
-      break;
-    }
-    if (sx < 0) continue;
-
-    const maxSteps = rng.intRange(RIVER_MIN_STEPS, RIVER_MAX_STEPS);
-    const budgetLeft = riverBudget - riverTiles;
-    const path = flowPath(sx, sy, maxSteps, new Set(), budgetLeft);
-
-    // At most one short fork per river, and only if budget allows
-    if (
-      path.length >= 6 &&
-      rng.next() < 0.35 &&
-      riverTiles < riverBudget
-    ) {
-      const mid = path[rng.intRange(2, path.length - 2)]!;
-      const branchAvoid = new Set(path.map((p) => key(p.x, p.y)));
-      // Start fork on a downhill land neighbor not on main path
-      const sides = [...RIVER_DIRS];
-      for (let i = sides.length - 1; i > 0; i--) {
-        const j = rng.int(i + 1);
-        const tmp = sides[i]!;
-        sides[i] = sides[j]!;
-        sides[j] = tmp;
-      }
-      for (const side of sides) {
-        const bx = mid.x + side.dx;
-        const by = mid.y + side.dy;
-        if (bx < 0 || by < 0 || bx >= w || by >= h) continue;
-        if (tiles[by]![bx]!.terrain === 'ocean') continue;
-        if (branchAvoid.has(key(bx, by))) continue;
-        if (elev[by]![bx]! > elev[mid.y]![mid.x]! + 0.02) continue;
-        // Link mid → fork start in mask sense via flow on mid if unset
-        if (!flowDir[mid.y]![mid.x]) flowDir[mid.y]![mid.x] = side.bit;
-        const forkLen = rng.intRange(3, 8);
-        flowPath(bx, by, forkLen, branchAvoid, riverBudget - riverTiles);
-        break;
-      }
-    }
-  }
-
-  // Drop isolated single-tile (or pair) stubs that never formed a stream
-  pruneShortRiverStubs(tiles, w, h, 3);
-  // Recount after prune — flowDir for pruned tiles cleared in prune
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (!tiles[y]![x]!.river) flowDir[y]![x] = 0;
-    }
-  }
-
-  return flowDir;
-}
-
-/** Remove river components smaller than minSize (connected via N/E/S/W river). */
-function pruneShortRiverStubs(
-  tiles: Tile[][],
-  w: number,
-  h: number,
-  minSize: number
-): void {
-  const seen = new Set<string>();
-  const key = (x: number, y: number) => `${x},${y}`;
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (!tiles[y]![x]!.river || seen.has(key(x, y))) continue;
-      const comp: { x: number; y: number }[] = [];
-      const q = [{ x, y }];
-      while (q.length) {
-        const c = q.pop()!;
-        const k = key(c.x, c.y);
-        if (seen.has(k)) continue;
-        if (!tiles[c.y]?.[c.x]?.river) continue;
-        seen.add(k);
-        comp.push(c);
-        for (const { dx, dy } of RIVER_DIRS) {
-          const nx = c.x + dx;
-          const ny = c.y + dy;
-          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          if (tiles[ny]![nx]!.river) q.push({ x: nx, y: ny });
-        }
-      }
-      if (comp.length < minSize) {
-        for (const c of comp) tiles[c.y]![c.x]!.river = false;
-      }
-    }
-  }
-}
-
-/**
- * Compute riverMask from river flags + ocean mouths.
- * Springs use recorded flowDir (single bit toward downstream) — never a forced S stub.
- */
-export function computeRiverMasks(
-  map: GameMap,
-  flowDir?: number[][]
-): void {
-  const { width: w, height: h, tiles } = map;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const t = tiles[y]![x]!;
-      if (!t.river || t.terrain === 'ocean') {
-        // Never treat ocean as river overlay
-        if (t.terrain === 'ocean') t.river = false;
-        t.riverMask = 0;
-        continue;
-      }
-      let mask = 0;
-      for (const { dx, dy, bit } of RIVER_DIRS) {
-        const n = tiles[y + dy]?.[x + dx];
-        if (!n) continue;
-        if (n.river || n.terrain === 'ocean') mask |= bit;
-      }
-      if (mask === 0) {
-        // Spring / dangling: point along recorded flow if available
-        const fd = flowDir?.[y]?.[x] ?? 0;
-        t.riverMask = fd > 0 ? fd : 0;
-        // If still 0, drop the river flag — no wrong S stub web
-        if (t.riverMask === 0) t.river = false;
-      } else {
-        t.riverMask = mask;
-      }
-    }
-  }
-}
-
-function valueNoise(x: number, y: number, salt: number): number {
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const fx = x - x0;
-  const fy = y - y0;
-  const v00 = hash2(x0, y0, salt);
-  const v10 = hash2(x0 + 1, y0, salt);
-  const v01 = hash2(x0, y0 + 1, salt);
-  const v11 = hash2(x0 + 1, y0 + 1, salt);
-  const sx = fx * fx * (3 - 2 * fx);
-  const sy = fy * fy * (3 - 2 * fy);
-  const a = v00 + (v10 - v00) * sx;
-  const b = v01 + (v11 - v01) * sx;
-  return a + (b - a) * sy;
-}
-
-function hash2(x: number, y: number, salt: number): number {
-  let n = (x * 374761393 + y * 668265263 + salt * 1274126177) | 0;
-  n = (n ^ (n >>> 13)) * 1274126177;
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
 export function isLand(t: Tile): boolean {
@@ -690,15 +1155,20 @@ export function clearVisibility(map: GameMap, civId: number): void {
 }
 
 /**
- * Fair start positions: good 21-tile city radius, room to expand, at least 3 tiles
- * from the map edge, on a sizeable landmass, and spread as far apart as possible.
- * Greedy picks descend a min-distance ladder so every civ gets a comparable spot.
+ * Fair start positions: good 21-tile city radius (food first; river valleys and coasts
+ * score extra), room to expand, at least 3 tiles from the map edge, on a sizeable
+ * landmass, and spread as far apart as possible. Greedy picks descend a min-distance
+ * ladder so every civ gets a comparable spot. Small islands never host a start unless
+ * the world is an archipelago, and then every start's island has ≥ 20 land tiles; a
+ * landmass hosts at most one civ per ~40 tiles (~28 on archipelagos) while that works.
  */
 export function findStartPositions(
   map: GameMap,
   count: number,
-  rng: RNG
+  rng: RNG,
+  worldChoice?: Partial<WorldChoice> | null
 ): { x: number; y: number }[] {
+  const archipelago = resolveWorld(worldChoice).landform === 'archipelago';
   const { width: w, height: h } = map;
   // Landmass sizes (8-connected)
   const comp = new Int32Array(w * h).fill(-1);
@@ -731,7 +1201,11 @@ export function findStartPositions(
     }
   }
   const biggest = Math.max(0, ...compSize);
-  const minComp = Math.min(30, biggest);
+  // Landmass size tiers: try roomy islands first, then settle for smaller ones.
+  const tiers = (archipelago ? [30, 20] : [50, 30]).map((t) => Math.min(t, biggest));
+  const minComp = tiers[tiers.length - 1]!;
+  const perCiv = archipelago ? 28 : 40;
+  const capOf = (ci: number) => Math.max(1, Math.floor((compSize[ci] ?? 0) / perCiv));
 
   const yieldOf = (t: Tile): number => {
     const y = TERRAIN_YIELD[t.terrain];
@@ -770,6 +1244,10 @@ export function findStartPositions(
       }
       score += Math.min(room, 70) * 0.4;
       if (t.river) score += 4;
+      // Harbour: coastal capitals can build ships and work the sea.
+      if (isCoastal(map, x, y)) score += 3;
+      // Archipelago: favour the bigger islands (room for a real empire).
+      if (archipelago) score += Math.min(compSize[comp[y * w + x]!] ?? 0, 90) * 0.12;
       if (t.terrain === 'grassland' || t.terrain === 'plains' || t.terrain === 'hills') score += 2;
       candidates.push({ x, y, score });
     }
@@ -779,17 +1257,30 @@ export function findStartPositions(
   const landTiles = compSize.reduce((a, b) => a + b, 0);
   let minDist = Math.max(5, Math.floor(Math.sqrt(landTiles / Math.max(1, count)) * 1.3));
   let starts: { x: number; y: number }[] = [];
-  for (; minDist >= 3; minDist--) {
-    // Consider only reasonably good spots so starts are comparable.
-    const top = candidates[0]?.score ?? 0;
-    for (const floor of [0.85, 0.75, 0.6, 0]) {
-      starts = [];
-      for (const c of candidates) {
-        if (c.score < top * floor) break;
-        if (starts.every((s) => Math.max(Math.abs(s.x - c.x), Math.abs(s.y - c.y)) >= minDist)) {
-          starts.push({ x: c.x, y: c.y });
-          if (starts.length >= count) break;
+  const startMinDist = minDist;
+  const ladder = [
+    ...tiers.map((tier) => ({ tier, capped: true })),
+    ...tiers.map((tier) => ({ tier, capped: false })),
+  ];
+  for (const { tier, capped } of ladder) {
+    const pool = candidates.filter((c) => (compSize[comp[c.y * w + c.x]!] ?? 0) >= tier);
+    for (minDist = startMinDist; minDist >= 3; minDist--) {
+      // Consider only reasonably good spots so starts are comparable.
+      const top = pool[0]?.score ?? 0;
+      for (const floor of [0.85, 0.75, 0.6, 0]) {
+        starts = [];
+        const used = new Map<number, number>();
+        for (const c of pool) {
+          if (c.score < top * floor) break;
+          const ci = comp[c.y * w + c.x]!;
+          if (capped && (used.get(ci) ?? 0) >= capOf(ci)) continue;
+          if (starts.every((s) => Math.max(Math.abs(s.x - c.x), Math.abs(s.y - c.y)) >= minDist)) {
+            starts.push({ x: c.x, y: c.y });
+            used.set(ci, (used.get(ci) ?? 0) + 1);
+            if (starts.length >= count) break;
+          }
         }
+        if (starts.length >= count) break;
       }
       if (starts.length >= count) break;
     }
@@ -839,10 +1330,14 @@ export function findStartPositions(
       mountains: 'hills',
       forest: 'plains',
       hills: 'plains',
+      jungle: 'grassland',
+      tundra: 'plains',
+      glacier: 'tundra',
+      plains: 'grassland',
     };
     for (const st of starts) {
       let guard = 0;
-      while (radiusScore(st) < target && guard++ < 12) {
+      while (radiusScore(st) < target && guard++ < 20) {
         let worst: Tile | null = null;
         for (let dy = -2; dy <= 2; dy++) {
           for (let dx = -2; dx <= 2; dx++) {
@@ -854,6 +1349,9 @@ export function findStartPositions(
         }
         if (!worst) break;
         worst.terrain = upgrade[worst.terrain]!;
+        if (worst.special && !SPECIALS.some((sp) => sp.id === worst!.special && sp.terrains.includes(worst!.terrain))) {
+          worst.special = null;
+        }
       }
     }
   }
