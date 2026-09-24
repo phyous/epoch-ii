@@ -7268,8 +7268,8 @@ test.describe('Epoch II', () => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
-    // Mid-progress research (playtest repro: Bronze Working 8/11)
-    await page.evaluate(() => {
+    // Mid-progress research — denominator must use scaled researchCost, not table cost.
+    const cost = await page.evaluate(() => {
       const g = (window as unknown as { __epochGame: any }).__epochGame;
       const p = g.config.playerCivId;
       const civ = g.civs[p];
@@ -7282,6 +7282,7 @@ test.describe('Epoch II', () => {
       );
       civ.researching = 'bronze_working';
       civ.researchProgress = 8;
+      return g.researchCost(civ, 'bronze_working') as number;
     });
 
     // Open Advisors via real HUD click (not only evaluate+showAdvisors)
@@ -7289,7 +7290,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('advisors-modal')).toBeVisible();
 
     const science = page.getByTestId('advisor-science');
-    await expect(science).toContainText(/Researching:\s*Bronze Working\s*\(8\/11\)/i);
+    await expect(science).toContainText(new RegExp(`Researching:\\s*Bronze Working\\s*\\(8\\/${cost}\\)`, 'i'));
     const report = await science.innerText();
     const availLine = report.split('\n').find((l) => /Available next:/i.test(l)) ?? '';
     expect(availLine).toMatch(/Available next:/i);
@@ -7307,6 +7308,69 @@ test.describe('Epoch II', () => {
     const avail2 = report2.split('\n').find((l) => /Available next:/i.test(l)) ?? '';
     expect(report2).toMatch(/Researching:\s*Ceremonial Burial/i);
     expect(avail2).not.toMatch(/Ceremonial Burial/i);
+  });
+
+  // ADVISOR-RESEARCH-COST-BASE-NOT-SCALED [P2]: Science Advisor showed table tech.cost
+  // (e.g. Bronze Working 12/11) while Research panel used researchCost (12/79) on
+  // Large + King. Advisor must use the same scaled denominator.
+  test('ADVISOR-RESEARCH-COST-BASE-NOT-SCALED: Science Advisor matches Research panel cost', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.getByTestId('sel-civ').selectOption('18'); // Celts
+    await page.getByTestId('sel-diff').selectOption('king');
+    await page.getByTestId('sel-size').selectOption('large');
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 60_000 });
+
+    const costs = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: { updateHUD: () => void } }).__epochApp;
+      const civ = g.civs[g.config.playerCivId];
+      civ.techs = [];
+      civ.researching = 'bronze_working';
+      civ.researchProgress = 12;
+      app.updateHUD();
+      return {
+        scaled: g.researchCost(civ, 'bronze_working') as number,
+        base: 11,
+        mapSize: g.config.mapSize as string,
+        difficulty: g.config.difficulty as string,
+        progress: civ.researchProgress as number,
+      };
+    });
+
+    expect(costs.mapSize).toBe('large');
+    expect(costs.difficulty).toBe('king');
+    expect(costs.scaled).toBeGreaterThan(costs.base);
+    expect(costs.scaled).toBe(79); // Large×King at 0 techs known
+
+    // Research panel Current line denominator
+    await page.getByTestId('btn-tech').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    await expect(page.getByTestId('tech-current')).toContainText(
+      new RegExp(`Bronze Working[\\s\\S]*${costs.progress}/${costs.scaled}\\b`, 'i')
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('tech-modal')).toHaveCount(0);
+
+    // Science Advisor researching line — same scaled denominator (not base 11)
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const science = page.getByTestId('advisor-science');
+    await expect(science).toContainText(
+      new RegExp(`Researching:\\s*Bronze Working\\s*\\(${costs.progress}/${costs.scaled}\\)`, 'i')
+    );
+    await expect(science).not.toContainText(
+      new RegExp(`Researching:\\s*Bronze Working\\s*\\(${costs.progress}/${costs.base}\\)`, 'i')
+    );
   });
 
   // NEXTIDLE-PROD-LENGTH follow-up2 [P1]: Begin Production chain must not pageerror

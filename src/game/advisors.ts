@@ -157,7 +157,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     title: 'Science Advisor',
     urgency: scienceUrgency,
     lines: [
-      line(`Researching: ${tech?.name ?? 'Nothing'} (${civ.researchProgress}/${tech?.cost ?? 0})`, {
+      line(`Researching: ${tech?.name ?? 'Nothing'} (${civ.researchProgress}/${tech ? game.researchCost(civ, tech.id) : 0})`, {
         link: techLink,
         tone: !civ.researching ? 'warn' : undefined,
       }),
