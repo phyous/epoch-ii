@@ -1,8 +1,9 @@
 import type { Game } from './game';
 import type { City } from './types';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
-import { getGovernment, governmentLabel } from './government';
-import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from './economy';
+import { getGovernment, governmentLabel, commonwealthWarUnrest } from './government';
+import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity, updateHappiness } from './economy';
+import { techTempleRelief, techHappyFlat } from './techBonuses';
 import { countGlobalPollution } from './pollution';
 import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
@@ -60,17 +61,36 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     (Array.isArray(c.buildings) ? c.buildings : []).includes(id);
   const capital = cities.find((c) => hasBld(c, 'palace')) ?? cities[0] ?? null;
 
-  // Domestic
+  // Domestic — refresh mood before disorder tips so "People are content" matches
+  // engine / city screen (CONTENT-CITY-REVOLT-TO-BARBARIANS).
   let foodNet = 0;
   let shieldNet = 0;
-  const disorderCities = cities.filter((c) => isInDisorder(c));
+  const hasOracle = cities.some((c) => hasBld(c, 'oracle'));
+  const hasSun = cities.some((c) => hasBld(c, 'sun_temple'));
+  const gov = getGovernment(civ.government);
+  const warCount = (Array.isArray(civ.atWar) ? civ.atWar : []).filter(
+    (id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive
+  ).length;
+  const warUnrest = commonwealthWarUnrest(civ, warCount);
   for (const city of cities) {
     const cap = cities.find((c) => hasBld(c, 'palace'));
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const y = calcCityYield(city, game.map, civ, dist, game.cities);
+    updateHappiness(
+      city,
+      y.luxuries,
+      hasOracle,
+      gov.happiness,
+      hasSun,
+      civ.government,
+      warUnrest,
+      hasSun ? 2 : techTempleRelief(civ),
+      techHappyFlat(civ)
+    );
     foodNet += y.food;
     shieldNet += y.shields;
   }
+  const disorderCities = cities.filter((c) => isInDisorder(c));
   const unhappyCities = disorderCities.length;
   const firstDisorder = disorderCities[0] ?? null;
   const domesticUrgency: AdvisorUrgency = unhappyCities

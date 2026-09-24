@@ -794,6 +794,13 @@ export function updateHappiness(
   city.content = content;
   city.unhappy = unhappy;
   city.celebrating = happy > unhappy && happy > 0;
+  // CONTENT-CITY-REVOLT-TO-BARBARIANS: keep disorderTurns aligned with live mood.
+  // City UI / advisors can clear unrest (entertainer, lux) via updateHappiness while
+  // leaving a stale counter; that let a "content" city barb-flip the moment unrest
+  // returned. Reset when happy ≥ unhappy so only continuous disorder can revolt.
+  if (!(city.unhappy > city.happy)) {
+    city.disorderTurns = 0;
+  }
 }
 
 export function productionCost(id: string): number {
