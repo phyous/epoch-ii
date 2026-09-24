@@ -553,10 +553,10 @@ details.cheat-sheet[open] summary::before { content: '▾ '; }
   background: #0a1424;
   border: 1px solid rgba(180, 148, 64, 0.5);
   padding: 0.4rem 0.6rem;
-  color: var(--chrome-parchment);
+  color: var(--ink);
 }
 .tech-toolbar .muted,
-.tech-toolbar .tech-hint { color: var(--chrome-oak-hi); }
+.tech-toolbar .tech-hint { color: var(--ink-muted); }
 
 /* ================================================================== */
 /*  COMPACT: phones (portrait + landscape) and small tablets           */
@@ -703,7 +703,7 @@ details.cheat-sheet[open] summary::before { content: '▾ '; }
   .hud-actions .hud-nav-btn.hud-nav-compact .hud-btn-label { display: inline !important; }
   .hud-actions .hud-nav-btn .hud-btn-short { display: none !important; }
   .hud-actions button.hud-audio { display: inline-flex; align-items: center; }
-  .hud-actions button.hud-audio .sheet-icon { transform: scale(1.4); }
+  .hud-actions button.hud-audio .sheet-icon { transform: none; }
   .hud-actions button.hud-audio::after { font-size: 1rem; margin-left: 0.4rem; }
   .hud-actions button[data-testid="btn-mute-sfx"]::after { content: 'Sound effects'; }
   .hud-actions button[data-testid="btn-mute-music"]::after { content: 'Music'; }
@@ -1079,15 +1079,15 @@ details.cheat-sheet[open] summary::before { content: '▾ '; }
 }
 
 /* ——— Contrast fixes (light text sat on parchment) ——— */
-.form-grid label { color: var(--chrome-oak-lo); }
+.form-grid label { color: var(--ink); }
 .modal-body .pedia-list {
   background: #0a1424;
   border-color: rgba(180, 148, 64, 0.5);
 }
 .pedia-item { background: transparent !important; box-shadow: none !important; }
-.pedia-item strong { color: #f0e8d0 !important; }
-.pedia-item .muted { color: var(--chrome-oak-hi) !important; }
-.end-stats > div { color: var(--chrome-parchment); }
+.pedia-item strong { color: var(--ink) !important; }
+.pedia-item .muted { color: var(--ink-muted) !important; }
+.end-stats > div { color: var(--ink); }
 .unit-panel details.cheat-sheet .cheat-title { color: var(--chrome-oak-lo); margin: 0; }
 button.science-pick-row { height: auto; min-height: 44px; flex-shrink: 0; }
 button.science-pick-row > * { max-width: 100%; }

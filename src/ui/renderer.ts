@@ -7,6 +7,12 @@ import { tileHasHut } from '../game/huts';
 import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow, tileBaseYield, workedTiles } from '../game/economy';
 
 export const TILE_W = 64;
+/** Void / unexplored colour (matches unexplored.png). */
+const MAP_VOID = '#0E0D0C';
+/** Lighter, greener water within one tile of land. */
+const SHALLOW_TINT = 'rgba(64, 150, 178, 0.34)';
+/** Below this zoom the ×N stack chips are hidden (fans still show stacks). */
+export const STACK_BADGE_MIN_ZOOM = 0.8;
 export const TILE_H = 32;
 
 /** Stack count label for map badges and tests (`×N` when n>1). */
@@ -95,6 +101,8 @@ export class MapRenderer {
   /** Chunk stats from the last frame (e2e / perf). */
   lastChunkStats = { drawn: 0, rebuilt: 0, cached: 0, direct: false };
   private cityStatusCache = new Map<string, CityStatusInfo>();
+  /** Map of the game being drawn (coast lookups from drawTileArt). */
+  private mapRef: Game['map'] | null = null;
 
   /** City-screen yield icons (same art as the HTML ledger). */
   private uiIcons: Record<string, HTMLImageElement> = {};
@@ -194,13 +202,11 @@ export class MapRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
-    // Sky / void — match shell --bg
-    const grd = ctx.createLinearGradient(0, 0, 0, h);
-    grd.addColorStop(0, '#0a1830');
-    grd.addColorStop(0.55, '#0c1e38');
-    grd.addColorStop(1, '#122848');
-    ctx.fillStyle = grd;
+    // Void beyond the known world — same near-black as unexplored tiles, so unexplored
+    // ground never reads as sea (the ocean is a distinct, lighter blue).
+    ctx.fillStyle = MAP_VOID;
     ctx.fillRect(0, 0, w, h);
+    this.mapRef = game.map;
 
     const cx = w / 2;
     const cy = h / 2 + 20;
@@ -235,14 +241,16 @@ export class MapRenderer {
         this.drawStaticTile(ctx, tile, pid, scr.x, scr.y, tw, th, zoom);
       }
     }
-    // Hover: soft GOLD_DIM iso outline (occupancy cue; not a fake ×N); long-press inspect.
+    // Hover: thin light outline on a dark casing (reads on glacier and desert too);
+    // long-press inspect: heavier parchment outline.
     for (const [hx, hy, col, lw, a] of [
-      [this.hoverX, this.hoverY, '#DCBC60', 1.5, 0.55],
-      [this.inspectX, this.inspectY, '#E4D09E', 2.5, 0.95],
+      [this.hoverX, this.hoverY, '#F4EAD0', 1.5, 0.85],
+      [this.inspectX, this.inspectY, '#F4EAD0', 2.5, 1],
     ] as const) {
       if (hx < 0 || hy < 0) continue;
       const scr = this.tileToScreen(hx, hy, game.cameraX, game.cameraY, zoom, cx, cy);
-      this.strokeIsoDiamond(ctx, scr.x, scr.y, tw, th, col, lw, a);
+      this.strokeIsoDiamond(ctx, scr.x, scr.y, tw * 0.94, th * 0.94, '#0B0908', lw + 2, 0.55);
+      this.strokeIsoDiamond(ctx, scr.x, scr.y, tw * 0.94, th * 0.94, col, lw, a);
     }
 
     // National borders over terrain, under cities and units
@@ -278,7 +286,7 @@ export class MapRenderer {
     const GOLD_DIM = 'rgba(220, 188, 96, 0.55)';
     const OUTLINE = '#14100C';
     const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 280);
-    const stackBadges: { x: number; y: number; count: number; tileX: number; tileY: number }[] = [];
+    const stackBadges: { x: number; leftX: number; y: number; count: number; tileX: number; tileY: number }[] = [];
     const fortifyIdx = assets.iconMeta.icons.indexOf('fortify');
     const iconSize = assets.iconMeta.size;
 
@@ -353,13 +361,9 @@ export class MapRenderer {
         ctx.globalAlpha = 1;
 
         if (unit.id === game.selectedUnitId) {
-          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, GOLD, 2.5, pulse);
-          ctx.strokeStyle = OUTLINE;
-          ctx.lineWidth = 1;
-          ctx.globalAlpha = 0.85;
-          this.strokeIsoDiamondPath(ctx, scr0.x, scr0.y, tw * 0.92, th * 0.92);
-          ctx.stroke();
-          ctx.globalAlpha = 1;
+          // Dark casing + bright gold (never below 0.6 alpha) so it reads on snow and sand.
+          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, OUTLINE, 4.5, 0.8);
+          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, '#FFD75A', 2.5, 0.6 + 0.4 * pulse);
         }
 
         // Fortify pip from icons.png (not soft blue rect)
@@ -378,65 +382,9 @@ export class MapRenderer {
           );
         }
 
-        // Civ-style thin HP bar (always; locked palette)
-        {
-          const pct = unit.maxHp > 0 ? unit.hp / unit.maxHp : 0;
-          const barW = Math.max(16, 22 * zoom);
-          const barH = Math.max(3, 3.5 * zoom);
-          const bx = scr.x - barW / 2;
-          const by = scr.y + 7 * zoom;
-          ctx.fillStyle = '#14100C';
-          ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
-          ctx.fillStyle = '#3A3844';
-          ctx.fillRect(bx, by, barW, barH);
-          const fill =
-            pct > 0.5 ? '#2A803E' : pct > 0.25 ? '#DAB02A' : '#AC2A2A';
-          ctx.fillStyle = fill;
-          ctx.fillRect(bx, by, barW * Math.max(0, Math.min(1, pct)), barH);
-          // Veteran pips: one brass chevron per level, left of the bar.
-          if (unit.veteran > 0) {
-            const pw = Math.max(3, 3.5 * zoom);
-            for (let v = 0; v < unit.veteran; v++) {
-              const px = bx - 3 - (v + 1) * (pw + 1.5);
-              const py = by + barH / 2;
-              ctx.fillStyle = '#14100C';
-              ctx.beginPath();
-              ctx.moveTo(px - 1, py - pw - 1);
-              ctx.lineTo(px + pw + 1, py);
-              ctx.lineTo(px - 1, py + pw + 1);
-              ctx.closePath();
-              ctx.fill();
-              ctx.fillStyle = '#DCBC60';
-              ctx.beginPath();
-              ctx.moveTo(px, py - pw);
-              ctx.lineTo(px + pw, py);
-              ctx.lineTo(px, py + pw);
-              ctx.closePath();
-              ctx.fill();
-            }
-          }
-          // Ships: cargo count (land units aboard / aircraft on deck) left of the bar.
-          const aboard = Array.isArray(unit.cargo) ? unit.cargo.length : 0;
-          if (aboard > 0 && (unit.civId === pid || game.map.tiles[unit.y]?.[unit.x]?.visible[pid])) {
-            const fs = Math.round(Math.max(9, Math.min(12, 9 * zoom)));
-            ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
-            const label = `+${aboard}`;
-            const cw = Math.ceil(ctx.measureText(label).width) + 6;
-            const chh = fs + 3;
-            const cx0 = bx + barW + 3;
-            const cy0 = by + barH / 2 - chh / 2;
-            ctx.fillStyle = 'rgba(20, 16, 12, 0.92)';
-            ctx.fillRect(cx0, cy0, cw, chh);
-            ctx.strokeStyle = '#8EC8E8';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(cx0 + 0.5, cy0 + 0.5, cw - 1, chh - 1);
-            ctx.fillStyle = '#DDF2FF';
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(label, cx0 + 3, cy0 + chh / 2 + 0.5);
-            ctx.textBaseline = 'alphabetic';
-          }
-        }
+        // HP bar + owner shield + veteran pips + cargo (map overlay, not sprite art).
+        // Front unit of a stack only — the ×N chip and units-here sheet cover the rest.
+        if (i === n - 1) this.drawUnitOverlay(ctx, game, unit, scr, zoom, pid);
       });
 
       if (n > 1) {
@@ -444,6 +392,7 @@ export class MapRenderer {
         const unitTop = this.unitRect(scr0.x, scr0.y, zoom).y + 8 * zoom;
         // Default: top-right of fan, clearly above sprite tops (never under name plate)
         stackBadges.push({
+          leftX: scr0.x - fanHalf - 4 * zoom,
           x: scr0.x + fanHalf + 4 * zoom,
           y: unitTop - 16,
           count: n,
@@ -514,38 +463,37 @@ export class MapRenderer {
       });
     }
 
-    // Stack badges: topmost map annotation. Prefer beside city name plate when present.
+    // Stack badges: a small dark count chip at the top-right of the unit fan. Hidden when
+    // zoomed out (the fan itself shows a stack) and never clamped in from off-screen.
     this.lastStackBadges = [];
-    for (const item of stackBadges) {
+    if (zoom >= STACK_BADGE_MIN_ZOOM) for (const item of stackBadges) {
       const badge = formatStackBadge(item.count);
       if (!badge) continue;
-      const beside = cityLabelAnchor.get(`${item.tileX},${item.tileY}`);
-      let ax = item.x;
-      let ay = item.y;
-      if (beside) {
-        // Sit to the right of "Thebes · sz 3" — unmistakable next to the city plate
-        ax = beside.right + 4;
-        ay = beside.top;
-      }
-      // Fixed readable size at every zoom (12–15px), never smaller than a tap label.
-      const fs = Math.round(Math.max(12, Math.min(15, 11 * zoom)));
+      const fs = Math.round(Math.max(10, Math.min(12, 9.5 * zoom)));
       ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      const bw = Math.ceil(ctx.measureText(badge).width) + 10;
-      const bh = fs + 6;
-      const bx = Math.max(2, Math.min(w - bw - 2, ax));
-      const by = Math.max(2, Math.min(h - bh - 2, ay));
-      ctx.fillStyle = 'rgba(20, 16, 12, 0.96)';
+      const bw = Math.ceil(ctx.measureText(badge).width) + 6;
+      const bh = fs + 3;
+      let bx = Math.round(item.x - 2);
+      const by = Math.round(item.y + 8);
+      if (bx + bw < 0 || by + bh < 0 || bx > w || by > h) continue;
+      // City plates win: try the left side of the fan, else drop the chip.
+      if (hits({ x: bx, y: by, w: bw, h: bh })) {
+        bx = Math.round(item.leftX - bw + 2);
+        if (hits({ x: bx, y: by, w: bw, h: bh })) continue;
+      }
+      ctx.fillStyle = 'rgba(14, 12, 10, 0.88)';
       ctx.fillRect(bx, by, bw, bh);
-      ctx.strokeStyle = GOLD;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(220, 188, 96, 0.55)';
+      ctx.lineWidth = 1;
       ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-      ctx.fillStyle = '#FFF0B8';
-      ctx.fillText(badge, bx + 5, by + bh / 2 + 1);
+      ctx.fillStyle = '#F4EAD0';
+      ctx.fillText(badge, bx + 3, by + bh / 2 + 0.5);
       ctx.textBaseline = 'alphabetic';
       this.lastStackBadges.push({ count: item.count, label: badge, x: bx, y: by });
     }
+    void cityLabelAnchor;
 
     // FEAT-GOTO: path preview + destination marker (canvas only, original palette)
     this.drawGotoOverlays(game, pid, cx, cy, zoom, tw, th, GOLD, GOLD_DIM, OUTLINE);
@@ -555,6 +503,108 @@ export class MapRenderer {
 
     void margin;
     void UNIT_TYPES;
+  }
+
+  /**
+   * Per-unit map overlay under the sprite: a small civ-colour owner shield (Civ II style;
+   * brass rim for ours, dark rim for everyone else, so ownership is not colour-only), the HP
+   * bar (green > 50%, yellow > 25%, red; the length carries the value too), brass veteran
+   * chevrons and, for ships, a cargo count chip.
+   */
+  private drawUnitOverlay(
+    ctx: CanvasRenderingContext2D,
+    game: Game,
+    unit: Game['units'][number],
+    scr: { x: number; y: number },
+    zoom: number,
+    pid: number
+  ): void {
+    const civ = CIVS[unit.civId];
+    const pct = unit.maxHp > 0 ? unit.hp / unit.maxHp : 0;
+    const barW = Math.max(16, 20 * zoom);
+    const barH = Math.max(3, 3.5 * zoom);
+    const shW = Math.max(7, 7.5 * zoom);
+    const shH = Math.max(8, 9 * zoom);
+    const total = shW + 2 + barW;
+    const sx = Math.round(scr.x - total / 2);
+    const by = Math.round(scr.y + 7 * zoom);
+    const bx = sx + shW + 2;
+    // Owner shield
+    if (civ) {
+      const top = by + barH / 2 - shH / 2;
+      const shield = () => {
+        ctx.beginPath();
+        ctx.moveTo(sx, top);
+        ctx.lineTo(sx + shW, top);
+        ctx.lineTo(sx + shW, top + shH * 0.55);
+        ctx.lineTo(sx + shW / 2, top + shH);
+        ctx.lineTo(sx, top + shH * 0.55);
+        ctx.closePath();
+      };
+      ctx.save();
+      shield();
+      ctx.fillStyle = civ.color;
+      ctx.fill();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#0B0908';
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = unit.civId === pid ? '#F2D66A' : 'rgba(11, 9, 8, 0.9)';
+      ctx.stroke();
+      ctx.restore();
+    }
+    // HP bar
+    ctx.fillStyle = '#0B0908';
+    ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+    ctx.fillStyle = '#3A3844';
+    ctx.fillRect(bx, by, barW, barH);
+    ctx.fillStyle = pct > 0.5 ? '#3FB24F' : pct > 0.25 ? '#F0C419' : '#E0402E';
+    ctx.fillRect(bx, by, barW * Math.max(0, Math.min(1, pct)), barH);
+    let rx = bx + barW + 3;
+    // Veteran chevrons, right of the bar
+    if (unit.veteran > 0) {
+      const pw = Math.max(3, 3.2 * zoom);
+      for (let v = 0; v < unit.veteran; v++) {
+        const px = rx;
+        const py = by + barH / 2;
+        ctx.fillStyle = '#0B0908';
+        ctx.beginPath();
+        ctx.moveTo(px - 1, py - pw - 1);
+        ctx.lineTo(px + pw + 1, py);
+        ctx.lineTo(px - 1, py + pw + 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#F2D66A';
+        ctx.beginPath();
+        ctx.moveTo(px, py - pw);
+        ctx.lineTo(px + pw, py);
+        ctx.lineTo(px, py + pw);
+        ctx.closePath();
+        ctx.fill();
+        rx += pw + 2;
+      }
+    }
+    // Ships: cargo count (land units aboard / aircraft on deck)
+    const aboard = Array.isArray(unit.cargo) ? unit.cargo.length : 0;
+    if (aboard > 0 && (unit.civId === pid || game.map.tiles[unit.y]?.[unit.x]?.visible[pid])) {
+      const fs = Math.round(Math.max(9, Math.min(12, 9 * zoom)));
+      ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+      const label = `+${aboard}`;
+      const cw = Math.ceil(ctx.measureText(label).width) + 6;
+      const chh = fs + 3;
+      const cy0 = by + barH / 2 - chh / 2;
+      ctx.fillStyle = 'rgba(14, 12, 10, 0.92)';
+      ctx.fillRect(rx, cy0, cw, chh);
+      ctx.strokeStyle = '#8EC8E8';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx + 0.5, cy0 + 0.5, cw - 1, chh - 1);
+      ctx.fillStyle = '#DDF2FF';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, rx + 3, cy0 + chh / 2 + 0.5);
+      ctx.textBaseline = 'alphabetic';
+    }
   }
 
   /** Draw remaining Goto waypoints for player units (full path when selected). */
@@ -580,22 +630,37 @@ export class MapRenderer {
       if (selected) {
         // Polyline from unit through waypoints
         ctx.save();
-        ctx.strokeStyle = goldDim;
+        const start = this.tileToScreen(unit.x, unit.y, game.cameraX, game.cameraY, zoom, cx, cy);
+        const trace = () => {
+          ctx.beginPath();
+          ctx.moveTo(start.x, start.y);
+          for (const wp of path) {
+            const s = this.tileToScreen(wp.x, wp.y, game.cameraX, game.cameraY, zoom, cx, cy);
+            ctx.lineTo(s.x, s.y);
+          }
+        };
+        // Dark casing, then a dashed gold line (visible on glacier / desert as well as grass)
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(11, 9, 8, 0.75)';
+        ctx.lineWidth = Math.max(3.5, 4 * zoom);
+        trace();
+        ctx.stroke();
+        ctx.strokeStyle = gold;
         ctx.lineWidth = Math.max(1.5, 2 * zoom);
         ctx.setLineDash([4 * zoom, 3 * zoom]);
-        ctx.beginPath();
-        const start = this.tileToScreen(unit.x, unit.y, game.cameraX, game.cameraY, zoom, cx, cy);
-        ctx.moveTo(start.x, start.y);
-        for (const wp of path) {
-          const s = this.tileToScreen(wp.x, wp.y, game.cameraX, game.cameraY, zoom, cx, cy);
-          ctx.lineTo(s.x, s.y);
-        }
+        trace();
         ctx.stroke();
         ctx.setLineDash([]);
+        void goldDim;
         // Waypoint dots
         for (let i = 0; i < path.length - 1; i++) {
           const wp = path[i]!;
           const s = this.tileToScreen(wp.x, wp.y, game.cameraX, game.cameraY, zoom, cx, cy);
+          ctx.fillStyle = outline;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, Math.max(3, 3.5 * zoom), 0, Math.PI * 2);
+          ctx.fill();
           ctx.fillStyle = gold;
           ctx.beginPath();
           ctx.arc(s.x, s.y, Math.max(2, 2.5 * zoom), 0, Math.PI * 2);
@@ -607,7 +672,8 @@ export class MapRenderer {
       // Destination marker (all Goto units)
       const ds = this.tileToScreen(dest.x, dest.y, game.cameraX, game.cameraY, zoom, cx, cy);
       ctx.save();
-      this.strokeIsoDiamond(ctx, ds.x, ds.y, tw * 0.85, th * 0.85, gold, selected ? 2.5 : 1.5, selected ? 0.95 : 0.55);
+      this.strokeIsoDiamond(ctx, ds.x, ds.y, tw * 0.85, th * 0.85, outline, selected ? 4.5 : 3, 0.6);
+      this.strokeIsoDiamond(ctx, ds.x, ds.y, tw * 0.85, th * 0.85, gold, selected ? 2.5 : 1.5, selected ? 1 : 0.75);
       // X mark at destination
       const arm = Math.max(4, 6 * zoom);
       ctx.strokeStyle = outline;
@@ -665,7 +731,8 @@ export class MapRenderer {
     ctx.setLineDash([]);
     const d = pts[pts.length - 1]!;
     this.fillIsoDiamond(ctx, d.x, d.y, tw, th, 'rgba(228, 208, 158, 0.28)');
-    this.strokeIsoDiamond(ctx, d.x, d.y, tw, th, '#E4D09E', 2.5, 1);
+    this.strokeIsoDiamond(ctx, d.x, d.y, tw, th, outline, 4.5, 0.7);
+    this.strokeIsoDiamond(ctx, d.x, d.y, tw, th, '#F4EAD0', 2.5, 1);
     // Turn badge
     const label = this.previewTurns > 1 ? `${this.previewTurns} turns` : '1 turn';
     ctx.font = `bold ${Math.max(11, 12 * zoom)}px "Segoe UI", sans-serif`;
@@ -694,12 +761,71 @@ export class MapRenderer {
       ctx.drawImage(this.assets.unexplored, dx, dy, tw, th);
       return;
     }
-    this.drawTileArt(ctx, tile, x, y, tw, th, zoom);
-    if (!tile.visible[pid]) {
-      ctx.globalAlpha = 0.4;
-      ctx.drawImage(this.assets.fog, dx, dy, tw, th);
-      ctx.globalAlpha = 1;
+    this.drawTileArt(ctx, tile, x, y, tw, th, zoom, pid);
+    // Remembered (fogged) ground: ~50% cool dark tint (fog.png) — dimmer than what is in
+    // sight, still clearly terrain rather than the black unexplored void.
+    if (!tile.visible[pid]) ctx.drawImage(this.assets.fog, dx, dy, tw, th);
+  }
+
+  /**
+   * Coast bits for an ocean tile, from explored neighbours: bits 0-3 = land across the
+   * right-bottom / bottom-left / left-top / top-right edge, bit 4 = shallow (any land in
+   * the 8-neighbourhood). 0 for land and open sea.
+   */
+  coastMask(tile: Tile, pid: number): number {
+    const map = this.mapRef;
+    if (!map || tile.terrain !== 'ocean') return 0;
+    const land = (x: number, y: number) => {
+      const t = map.tiles[y]?.[x];
+      return !!t && t.terrain !== 'ocean' && (pid < 0 || t.explored[pid] === true);
+    };
+    const { x, y } = tile;
+    let m = 0;
+    if (land(x + 1, y)) m |= 1;
+    if (land(x, y + 1)) m |= 2;
+    if (land(x - 1, y)) m |= 4;
+    if (land(x, y - 1)) m |= 8;
+    if (m || land(x + 1, y + 1) || land(x - 1, y - 1) || land(x + 1, y - 1) || land(x - 1, y + 1)) m |= 16;
+    return m;
+  }
+
+  /** Shallow-water tint and a light surf line on land-facing edges of an ocean tile. */
+  private drawCoast(ctx: CanvasRenderingContext2D, mask: number, x: number, y: number, tw: number, th: number, zoom: number): void {
+    if (!mask) return;
+    this.fillIsoDiamond(ctx, x, y, tw, th, SHALLOW_TINT);
+    if (!(mask & 15)) return;
+    const top = { x, y: y - th / 2 };
+    const right = { x: x + tw / 2, y };
+    const bottom = { x, y: y + th / 2 };
+    const left = { x: x - tw / 2, y };
+    const edges: [number, { x: number; y: number }, { x: number; y: number }][] = [
+      [1, right, bottom],
+      [2, bottom, left],
+      [4, left, top],
+      [8, top, right],
+    ];
+    const pull = (p: { x: number; y: number }, k: number) => ({ x: p.x + (x - p.x) * k, y: p.y + (y - p.y) * k });
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const [bit, a, b] of edges) {
+      if (!(mask & bit)) continue;
+      // Pale surf band just inside the edge, then a crisp light line on the edge.
+      const a1 = pull(a, 0.1), b1 = pull(b, 0.1);
+      ctx.strokeStyle = 'rgba(150, 214, 226, 0.35)';
+      ctx.lineWidth = Math.max(2, 3.5 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(a1.x, a1.y);
+      ctx.lineTo(b1.x, b1.y);
+      ctx.stroke();
+      const a2 = pull(a, 0.03), b2 = pull(b, 0.03);
+      ctx.strokeStyle = 'rgba(226, 244, 240, 0.85)';
+      ctx.lineWidth = Math.max(1, 1.1 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(a2.x, a2.y);
+      ctx.lineTo(b2.x, b2.y);
+      ctx.stroke();
     }
+    ctx.restore();
   }
 
   private sid(v: string | null | undefined): number {
@@ -721,7 +847,9 @@ export class MapRenderer {
       for (let x = x0; x < x1; x++) {
         const t = row[x]!;
         const hut = (t as { hut?: boolean }).hut ? 1 : 0;
+        const coast = this.coastMask(t, pid);
         const flags =
+          (coast << 24) |
           (t.explored[pid] ? 1 : 0) |
           (t.visible[pid] ? 2 : 0) |
           (t.river ? 4 : 0) |
@@ -905,7 +1033,8 @@ export class MapRenderer {
     y: number,
     tw: number,
     th: number,
-    zoom: number
+    zoom: number,
+    pid = -1
   ): void {
     const { assets } = this;
     const dx = x - tw / 2;
@@ -914,6 +1043,8 @@ export class MapRenderer {
     const baseTerrain = tile.terrain === 'river' ? 'grassland' : tile.terrain;
     const img = assets.terrain[baseTerrain] ?? assets.terrain.grassland;
     ctx.drawImage(img, dx, dy, tw, th);
+    // Shallow water + surf line along coasts (deep sea stays the calm base tile).
+    if (tile.terrain === 'ocean') this.drawCoast(ctx, this.coastMask(tile, pid), x, y, tw, th, zoom);
     // River overlay from neighbor bitmask
     const riverMask = tile.riverMask || (tile.river ? 4 : 0);
     if (tile.river && riverMask > 0 && assets.riverSheet) {
@@ -999,6 +1130,7 @@ export class MapRenderer {
     const H = game.map.height;
     const owner = this.tileOwners(game);
     const paths = new Map<number, Path2D>();
+    const areas = new Map<number, Path2D>();
     let segments = 0;
     const inset = 0.12;
     const ownerAt = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? -1 : owner[y * W + x]!);
@@ -1008,6 +1140,17 @@ export class MapRenderer {
       const tile = game.map.tiles[y]![x]!;
       if (!tile.explored[pid]) continue;
       const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+      // Territory tint (one fill per civ, so shared edges never double up)
+      let area = areas.get(o);
+      if (!area) {
+        area = new Path2D();
+        areas.set(o, area);
+      }
+      area.moveTo(scr.x, scr.y - th / 2);
+      area.lineTo(scr.x + tw / 2, scr.y);
+      area.lineTo(scr.x, scr.y + th / 2);
+      area.lineTo(scr.x - tw / 2, scr.y);
+      area.closePath();
       const top = { x: scr.x, y: scr.y - th / 2 };
       const right = { x: scr.x + tw / 2, y: scr.y };
       const bottom = { x: scr.x, y: scr.y + th / 2 };
@@ -1037,22 +1180,28 @@ export class MapRenderer {
       }
     }
     ctx.save();
+    // Subtle civ-colour wash over owned land and sea
+    ctx.globalAlpha = 0.1;
+    for (const [civId, area] of areas) {
+      const civ = CIVS[civId];
+      if (!civ) continue;
+      ctx.fillStyle = civ.color;
+      ctx.fill(area);
+    }
+    ctx.globalAlpha = 1;
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Dark casing under every border first (reads on snow, desert and sea alike) …
+    ctx.strokeStyle = 'rgba(11, 9, 8, 0.88)';
+    ctx.lineWidth = Math.max(3.2, 4.4 * zoom);
+    for (const [civId, path] of paths) if (CIVS[civId]) ctx.stroke(path);
+    // … then the civ line: solid for us, dashed for everyone else (not colour-only).
     for (const [civId, path] of paths) {
       const civ = CIVS[civId];
       if (!civ) continue;
-      ctx.globalAlpha = 0.32;
-      ctx.strokeStyle = civ.color;
-      ctx.lineWidth = Math.max(3, 5 * zoom);
-      ctx.stroke(path);
-      ctx.globalAlpha = 0.9;
-      ctx.strokeStyle = '#14100C';
-      ctx.lineWidth = Math.max(1.5, 2.2 * zoom);
-      ctx.stroke(path);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = civ.color;
-      ctx.lineWidth = Math.max(1, 1.3 * zoom);
-      ctx.setLineDash(civId === pid ? [] : [6 * zoom, 3 * zoom]);
+      ctx.strokeStyle = readableOnDark(civ.color);
+      ctx.lineWidth = Math.max(1.6, 2.2 * zoom);
+      ctx.setLineDash(civId === pid ? [] : [7 * zoom, 4 * zoom]);
       ctx.stroke(path);
       ctx.setLineDash([]);
     }
@@ -1192,14 +1341,18 @@ export class MapRenderer {
     const y = Math.round(top);
     if (measureOnly) {
       ctx.restore();
-      return { x, y, w, h, tx: x, ty: y };
+      return { x, y, w, h: h + Math.max(2, Math.round(2.5 * Math.min(1.4, zoom))), tx: x, ty: y };
     }
-    // Plate
-    ctx.fillStyle = 'rgba(12, 10, 8, 0.84)';
-    ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = own ? 'rgba(220, 188, 96, 0.8)' : 'rgba(220, 188, 96, 0.45)';
+    // Plate: solid ink banner with a civ-colour edge along the bottom (reads on any
+    // terrain, including a same-colour sea); brass rim = ours, dark rim = foreign.
+    const band = Math.max(2, Math.round(2.5 * Math.min(1.4, zoom)));
+    ctx.fillStyle = 'rgba(16, 13, 10, 0.95)';
+    ctx.fillRect(x, y, w, h + band);
+    ctx.fillStyle = civ.color;
+    ctx.fillRect(x + 1, y + h, w - 2, band);
+    ctx.strokeStyle = own ? '#DCBC60' : 'rgba(0, 0, 0, 0.9)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h + band - 1);
     // Size box in civ colour
     ctx.fillStyle = civ.color;
     ctx.fillRect(x + 1, y + 1, boxW, rowH - 2);
@@ -1246,7 +1399,7 @@ export class MapRenderer {
       ctx.fill();
     }
     ctx.restore();
-    return { x, y, w, h, tx: x, ty: y };
+    return { x, y, w, h: h + band, tx: x, ty: y };
   }
 
   /** "72%" win-odds badge over a hostile tile. */
@@ -1255,7 +1408,8 @@ export class MapRenderer {
     if (!o) return;
     const { ctx } = this;
     const scr = this.tileToScreen(o.x, o.y, game.cameraX, game.cameraY, zoom, cx, cy);
-    this.strokeIsoDiamond(ctx, scr.x, scr.y, TILE_W * zoom, th, '#F06A50', 2.5, 0.95);
+    this.strokeIsoDiamond(ctx, scr.x, scr.y, TILE_W * zoom, th, '#0B0908', 4.5, 0.8);
+    this.strokeIsoDiamond(ctx, scr.x, scr.y, TILE_W * zoom, th, '#FF6A4D', 2.5, 1);
     const pct = `${o.pct}%`;
     ctx.save();
     ctx.font = 'bold 15px "Segoe UI", sans-serif';
@@ -1348,6 +1502,7 @@ export class MapRenderer {
     ctx.clearRect(0, 0, W, H);
     const zoom = tw / TILE_W;
     const pid = game.config.playerCivId;
+    this.mapRef = game.map;
     const worked = new Set(workedTiles(city, game.map).map((t) => `${t.x},${t.y}`));
     const cells: { dx: number; dy: number }[] = [];
     for (let dy = -2; dy <= 2; dy++) {
@@ -1368,7 +1523,7 @@ export class MapRenderer {
         ctx.drawImage(this.assets.unexplored, p.x - tw / 2, p.y - th / 2, tw, th);
         continue;
       }
-      this.drawTileArt(ctx, tile, p.x, p.y, tw, th, zoom);
+      this.drawTileArt(ctx, tile, p.x, p.y, tw, th, zoom, pid);
       const key = `${x},${y}`;
       const isCenter = dx === 0 && dy === 0;
       const isWorked = isCenter || worked.has(key);
@@ -1560,13 +1715,40 @@ export class MapRenderer {
     if (!unit || unit.civId !== game.config.playerCivId || unit.movesLeft <= 0) return;
     const hints = game.moveAttackHints(unit);
     const { ctx } = this;
+    // Move: faint wash + a light dot with a dark ring at the tile centre.
+    // Attack: red wash + cased red outline + an × mark. Shape differs, not just colour.
+    const r = Math.max(2.5, 3.2 * zoom);
     for (const t of hints.move) {
       const scr = this.tileToScreen(t.x, t.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      this.fillIsoDiamond(ctx, scr.x, scr.y, tw, th, 'rgba(218, 176, 42, 0.22)');
+      this.fillIsoDiamond(ctx, scr.x, scr.y, tw * 0.9, th * 0.9, 'rgba(244, 234, 208, 0.13)');
+      ctx.beginPath();
+      ctx.arc(scr.x, scr.y, r + 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(11, 9, 8, 0.8)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(scr.x, scr.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#F4EAD0';
+      ctx.fill();
     }
     for (const t of hints.attack) {
       const scr = this.tileToScreen(t.x, t.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      this.fillIsoDiamond(ctx, scr.x, scr.y, tw, th, 'rgba(172, 42, 42, 0.32)');
+      this.fillIsoDiamond(ctx, scr.x, scr.y, tw, th, 'rgba(224, 64, 46, 0.3)');
+      this.strokeIsoDiamond(ctx, scr.x, scr.y, tw * 0.9, th * 0.9, '#0B0908', 4, 0.8);
+      this.strokeIsoDiamond(ctx, scr.x, scr.y, tw * 0.9, th * 0.9, '#FF6A4D', 2, 1);
+      const a = Math.max(4, 5 * zoom);
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const [col, lw] of [['#0B0908', Math.max(3.5, 4 * zoom)], ['#FF6A4D', Math.max(1.8, 2 * zoom)]] as const) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(scr.x - a, scr.y - a * 0.5 - th * 0.3);
+        ctx.lineTo(scr.x + a, scr.y + a * 0.5 - th * 0.3);
+        ctx.moveTo(scr.x + a, scr.y - a * 0.5 - th * 0.3);
+        ctx.lineTo(scr.x - a, scr.y + a * 0.5 - th * 0.3);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }
 
@@ -1706,43 +1888,44 @@ export class MapRenderer {
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = '#0a0e18';
+    ctx.fillStyle = MAP_VOID;
     ctx.fillRect(0, 0, w, h);
     const tw = w / game.map.width;
     const th = h / game.map.height;
     const pid = game.config.playerCivId;
+    this.mapRef = game.map;
+    const owner = this.tileOwners(game);
+    const W = game.map.width;
+    // Visible = full colour; remembered (fog) = same hue at ~50% brightness; unexplored =
+    // the black void. Owned land/sea carries a light civ-colour wash (territory).
     for (let y = 0; y < game.map.height; y++) {
       for (let x = 0; x < game.map.width; x++) {
         const t = game.map.tiles[y]![x]!;
-        if (!t.explored[pid]) {
-          ctx.fillStyle = '#05070c';
-          ctx.fillRect(x * tw, y * th, tw + 1, th + 1);
-          continue;
-        }
-        const colors: Record<string, string> = {
-          ocean: '#1e4a7a',
-          grassland: '#3d8c34',
-          plains: '#a89040',
-          forest: '#1e5c28',
-          hills: '#7a6e40',
-          mountains: '#6a6878',
-          desert: '#c8a45a',
-          swamp: '#3a5c40',
-          tundra: '#8a8060',
-          glacier: '#dfe4ee',
-          jungle: '#2f7a2c',
-          river: '#3a7ab0',
-        };
-        let fill = colors[t.terrain === 'river' ? 'grassland' : t.terrain] ?? '#444';
-        if (t.river) fill = '#3a7ab0';
-        ctx.fillStyle = t.visible[pid] ? fill : '#1a2030';
+        if (!t.explored[pid]) continue;
+        let rgb: [number, number, number];
+        if (t.terrain === 'ocean') rgb = this.coastMask(t, pid) ? MINI_SHALLOW : MINI_OCEAN;
+        else rgb = MINI_TERRAIN[t.terrain === 'river' ? 'grassland' : t.terrain] ?? [90, 90, 90];
+        if (t.river && t.terrain !== 'ocean') rgb = mix(rgb, [58, 122, 176], 0.35);
+        const o = owner[y * W + x]!;
+        const civ = o >= 0 ? CIVS[o] : undefined;
+        if (civ) rgb = mix(rgb, hexRgb(civ.color), 0.28);
+        if (!t.visible[pid]) rgb = [rgb[0] * 0.5, rgb[1] * 0.5, rgb[2] * 0.55];
+        ctx.fillStyle = `rgb(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0})`;
         ctx.fillRect(x * tw, y * th, tw + 1, th + 1);
       }
     }
     for (const c of game.cities) {
       if (!game.map.tiles[c.y]![c.x]!.explored[pid]) continue;
+      const pad = Math.max(1, Math.min(tw, th) * 0.35);
+      ctx.fillStyle = '#0B0908';
+      ctx.fillRect(c.x * tw - pad - 1, c.y * th - pad - 1, tw + pad * 2 + 2, th + pad * 2 + 2);
       ctx.fillStyle = CIVS[c.civId]!.color;
-      ctx.fillRect(c.x * tw - 1, c.y * th - 1, tw + 2, th + 2);
+      ctx.fillRect(c.x * tw - pad, c.y * th - pad, tw + pad * 2, th + pad * 2);
+      if (c.civId === pid) {
+        ctx.strokeStyle = '#FFE8A0';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(c.x * tw - pad - 0.5, c.y * th - pad - 0.5, tw + pad * 2 + 1, th + pad * 2 + 1);
+      }
     }
     // Player units — always mark so a near-empty fogged minimap still shows "you are here"
     const unitSeen = new Set<string>();
@@ -1756,7 +1939,7 @@ export class MapRenderer {
       const rad = Math.max(2.5, Math.min(tw, th) * 0.55);
       ctx.beginPath();
       ctx.arc(ux, uy, rad + 1.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#0a0e18';
+      ctx.fillStyle = '#0B0908';
       ctx.fill();
       ctx.beginPath();
       ctx.arc(ux, uy, rad, 0, Math.PI * 2);
@@ -1782,6 +1965,51 @@ export class MapRenderer {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx, vy, vw, vh);
   }
+}
+
+/**
+ * Civ colour lifted just enough to read as a line on the dark border casing / plates
+ * (dark civs such as the Americans or Germans); bright civ colours pass through unchanged.
+ */
+const readableCache = new Map<string, string>();
+export function readableOnDark(hex: string, minLum = 0.2): string {
+  const key = `${hex}|${minLum}`;
+  const hit = readableCache.get(key);
+  if (hit) return hit;
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  let out = hex;
+  if (m) {
+    let rgb = [m[1], m[2], m[3]].map((v) => parseInt(v!, 16));
+    for (let i = 0; i < 12 && luminance(toHex(rgb)) < minLum; i++) rgb = rgb.map((c) => c + (255 - c) * 0.12);
+    out = toHex(rgb);
+  }
+  readableCache.set(key, out);
+  return out;
+}
+function toHex(rgb: number[]): string {
+  return '#' + rgb.map((c) => Math.round(Math.max(0, Math.min(255, c))).toString(16).padStart(2, '0')).join('');
+}
+
+const MINI_OCEAN: [number, number, number] = [30, 74, 124];
+const MINI_SHALLOW: [number, number, number] = [52, 118, 150];
+const MINI_TERRAIN: Record<string, [number, number, number]> = {
+  grassland: [70, 146, 58],
+  plains: [168, 148, 70],
+  forest: [34, 96, 44],
+  hills: [128, 112, 66],
+  mountains: [120, 116, 128],
+  desert: [214, 180, 104],
+  swamp: [62, 96, 70],
+  tundra: [150, 142, 112],
+  glacier: [232, 236, 242],
+  jungle: [44, 124, 48],
+};
+function hexRgb(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  return m ? [parseInt(m[1]!, 16), parseInt(m[2]!, 16), parseInt(m[3]!, 16)] : [128, 128, 128];
+}
+function mix(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
 /** Relative luminance (0..1) of a #rrggbb colour. */
