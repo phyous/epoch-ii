@@ -936,8 +936,8 @@ export class App {
             ${navBtn('btn-space', 'space', 'Space Race', 'Space Race — spaceship parts, launch and rival ships', '', 'Space')}
             ${navBtn('btn-pedia', 'pedia', 'Civilopedia', 'Civilopedia — units, buildings, techs, governments', '', 'Pedia')}
             <span class="hud-nav-sep" aria-hidden="true"></span>
-            ${navBtn('btn-save', 'save', 'Quick Save', 'Quick save', ' hud-nav-compact')}
-            ${navBtn('btn-load', 'load', 'Quick Load', 'Quick load', ' hud-nav-compact')}
+            ${navBtn('btn-save', 'save', 'Quick Save', 'Quick Save — overwrite your quick-save slot', ' hud-nav-compact')}
+            ${navBtn('btn-load', 'load', 'Quick Load', 'Quick Load — return to your last quick save', ' hud-nav-compact')}
             ${navBtn('btn-saves', 'saves', 'Save / Load…', 'Save / Load — slots and autosaves', ' hud-nav-compact')}
             ${navBtn('btn-options', 'options', 'Options', 'Options — sound, music, hints', ' hud-nav-compact')}
             <button type="button" data-testid="btn-mute-sfx" class="hud-audio" title="Toggle sound effects"></button>
@@ -1109,6 +1109,7 @@ export class App {
       sfxUiClick();
       this.showGameOptions();
     });
+    this.installHudTips();
 
     // Map overlay controls
     this.root.querySelector('[data-testid="btn-zoom-in"]')!.addEventListener('click', (ev) => {
@@ -2974,6 +2975,19 @@ export class App {
           this.hideTileInfo();
           return;
         }
+        if (this.unitsHereAt) {
+          this.hideUnitsHere();
+          return;
+        }
+        if (this.actionSheet) {
+          this.actionSheet = null;
+          this.renderActionBar();
+          return;
+        }
+        // Nothing left to dismiss: Esc opens the game menu (Options), like classic PC games.
+        sfxUiOpenModal();
+        this.showGameOptions();
+        return;
       }
       sfxUiCancel();
       this.hideOverlay();
@@ -4646,6 +4660,58 @@ export class App {
   }
 
   /** In-game options sheet (sound, music, hints, quit). */
+  /**
+   * Fast styled tooltips for the top bar (mouse only). Native `title` tips appear after ~1s
+   * and the compact icon buttons are otherwise ambiguous; `title` moves to `data-tip` so the
+   * browser tip does not double up (aria-label keeps the accessible name).
+   */
+  installHudTips(): void {
+    // Scoped to the button row: stat wells keep their native `title` (full research name etc.).
+    const hud = this.root.querySelector<HTMLElement>('[data-testid="hud-drawer"]');
+    if (!hud) return;
+    const extra: Record<string, string> = {
+      'btn-options': 'Options — sound, music, hints (Esc)',
+      'btn-endturn': 'End Turn (Enter)',
+    };
+    hud.querySelectorAll<HTMLElement>('[title]').forEach((el) => {
+      const id = el.dataset.testid ?? '';
+      el.dataset.tip = extra[id] ?? el.title;
+      if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', el.title);
+      el.removeAttribute('title');
+    });
+    let tip = this.root.querySelector<HTMLElement>('.hud-tip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.className = 'hud-tip hidden';
+      tip.setAttribute('role', 'tooltip');
+      tip.dataset.testid = 'hud-tip';
+      this.root.appendChild(tip);
+    }
+    const t = tip;
+    const hide = () => t.classList.add('hidden');
+    hud.addEventListener('pointerover', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tip],[title]');
+      if (!el || !hud.contains(el)) return hide();
+      // updateHUD may re-set `title` (e.g. End Turn ↔ Unit Needs Orders): adopt it live.
+      if (el.title) {
+        const id = el.dataset.testid ?? '';
+        el.dataset.tip = extra[id] && id !== 'btn-endturn' ? extra[id] : el.title;
+        if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', el.title);
+        el.removeAttribute('title');
+      }
+      t.textContent = el.dataset.tip ?? '';
+      t.classList.remove('hidden');
+      const r = el.getBoundingClientRect();
+      const w = t.offsetWidth;
+      const left = Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2));
+      t.style.left = `${left}px`;
+      t.style.top = `${r.bottom + 6}px`;
+    });
+    hud.addEventListener('pointerleave', hide);
+    hud.addEventListener('pointerdown', hide);
+  }
+
   showGameOptions(): void {
     const g = this.game;
     if (!g) return;
