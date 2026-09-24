@@ -10616,5 +10616,212 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('orders-city-prod')).not.toContainText(/^.*· archer$/);
   });
 
+  test('UNIT-SUPPORT-BOOKKEEPING: founding survives missing cargo and removes settler', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          units: { id: number; civId: number; typeId: string; x: number; y: number; cargo?: number[] | null }[];
+          cities: { civId: number; x: number; y: number }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => {
+            id: number;
+            cargo?: number[] | null;
+            x: number;
+            y: number;
+          };
+          foundCity: (u: unknown) => boolean;
+          canFoundCity: (u: unknown) => boolean;
+          cityAt: (x: number, y: number) => unknown;
+          tooCloseToCity: (x: number, y: number) => boolean;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const isLand = (x: number, y: number) => {
+        const t = g.map.tiles[y]?.[x];
+        return !!t && t.terrain !== 'ocean';
+      };
+      let spot: { x: number; y: number } | null = null;
+      for (let y = 1; y < g.map.height - 1 && !spot; y++) {
+        for (let x = 1; x < g.map.width - 1; x++) {
+          if (!isLand(x, y) || g.cityAt(x, y) || g.tooCloseToCity(x, y)) continue;
+          spot = { x, y };
+          break;
+        }
+      }
+      if (!spot) return { ok: false as const, reason: 'no spot' };
+      const settler = g.spawnUnit(p, 'settler', spot.x, spot.y);
+      // Simulate corrupted / legacy unit missing cargo
+      delete (settler as { cargo?: number[] }).cargo;
+      const beforeCities = g.cities.filter((c) => c.civId === p).length;
+      const beforeSettlers = g.units.filter((u) => u.civId === p && u.typeId === 'settler').length;
+      let threw: string | null = null;
+      let ok = false;
+      try {
+        ok = g.foundCity(settler);
+      } catch (e) {
+        threw = e instanceof Error ? e.message : String(e);
+      }
+      const afterCities = g.cities.filter((c) => c.civId === p).length;
+      const afterSettlers = g.units.filter((u) => u.civId === p && u.typeId === 'settler').length;
+      const stillThere = g.units.some((u) => u.id === settler.id);
+      return {
+        ok: true as const,
+        threw,
+        foundOk: ok,
+        beforeCities,
+        afterCities,
+        beforeSettlers,
+        afterSettlers,
+        stillThere,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    // Bug: missing cargo must not leave a founded city + living settler
+    expect(result.threw, JSON.stringify(result)).toBeNull();
+    expect(result.foundOk).toBe(true);
+    expect(result.afterCities).toBe(result.beforeCities + 1);
+    expect(result.afterSettlers).toBe(result.beforeSettlers - 1);
+    expect(result.stillThere).toBe(false);
+  });
+
+    test('UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND: multi-city founding consumes settlers', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          units: { id: number; civId: number; typeId: string; x: number; y: number; cargo?: number[] }[];
+          cities: { id: number; civId: number; x: number; y: number; name: string }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => {
+            id: number;
+            x: number;
+            y: number;
+            typeId: string;
+            civId: number;
+            cargo?: number[];
+          };
+          foundCity: (u: unknown) => boolean;
+          canFoundCity: (u: unknown) => boolean;
+          cityAt: (x: number, y: number) => unknown;
+          tooCloseToCity: (x: number, y: number) => boolean;
+          screen: string;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+
+      const isLand = (x: number, y: number) => {
+        const t = g.map.tiles[y]?.[x];
+        return !!t && t.terrain !== 'ocean';
+      };
+
+      const findSpot = (): { x: number; y: number } | null => {
+        for (let y = 1; y < g.map.height - 1; y++) {
+          for (let x = 1; x < g.map.width - 1; x++) {
+            if (!isLand(x, y)) continue;
+            if (g.cityAt(x, y)) continue;
+            if (g.tooCloseToCity(x, y)) continue;
+            return { x, y };
+          }
+        }
+        return null;
+      };
+
+      const snapshots: {
+        step: string;
+        cities: number;
+        settlers: number;
+        warriors: number;
+        total: number;
+        settlerIds: number[];
+        ok?: boolean;
+        reason?: string;
+      }[] = [];
+
+      const snap = (step: string, extra?: { ok?: boolean; reason?: string }) => {
+        const mine = g.units.filter((u) => u.civId === p);
+        snapshots.push({
+          step,
+          cities: g.cities.filter((c) => c.civId === p).length,
+          settlers: mine.filter((u) => u.typeId === 'settler').length,
+          warriors: mine.filter((u) => u.typeId === 'warrior').length,
+          total: mine.length,
+          settlerIds: mine.filter((u) => u.typeId === 'settler').map((u) => u.id),
+          ...extra,
+        });
+      };
+
+      snap('start');
+
+      // Found capital with starting settler
+      const s0 = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!s0) return { ok: false as const, reason: 'no starting settler', snapshots };
+      const cargo0 = Array.isArray(s0.cargo) ? s0.cargo.slice() : s0.cargo;
+      const ok0 = g.foundCity(s0);
+      snap('after-capital', { ok: ok0, reason: ok0 ? undefined : 'capital found failed' });
+      if (!ok0) return { ok: false as const, reason: 'capital found failed', snapshots, cargo0 };
+
+      // Produce two more settlers at valid tiles and found
+      for (let i = 0; i < 2; i++) {
+        const spot = findSpot();
+        if (!spot) return { ok: false as const, reason: `no spot for city ${i + 2}`, snapshots };
+        const settler = g.spawnUnit(p, 'settler', spot.x, spot.y);
+        // Also spawn a warrior at capital to mimic play
+        const capital = g.cities.find((c) => c.civId === p)!;
+        g.spawnUnit(p, 'warrior', capital.x, capital.y);
+        snap(`spawned-settler-${i + 2}`);
+        const ok = g.foundCity(settler);
+        snap(`after-city-${i + 2}`, { ok, reason: ok ? undefined : `found city ${i + 2} failed` });
+        if (!ok) return { ok: false as const, reason: `found city ${i + 2} failed`, snapshots };
+      }
+
+      const mine = g.units.filter((u) => u.civId === p);
+      const settlersLeft = mine.filter((u) => u.typeId === 'settler');
+      // Supported-units style: units within 1 of capital
+      const capital = g.cities.find((c) => c.civId === p)!;
+      const nearCapital = mine.filter(
+        (u) => Math.abs(u.x - capital.x) <= 1 && Math.abs(u.y - capital.y) <= 1
+      );
+
+      return {
+        ok: true as const,
+        snapshots,
+        cities: g.cities.filter((c) => c.civId === p).length,
+        settlersLeft: settlersLeft.length,
+        settlerIds: settlersLeft.map((u) => u.id),
+        totalUnits: mine.length,
+        combatUnits: mine.filter((u) => u.typeId !== 'settler').length,
+        nearCapital: nearCapital.map((u) => ({ id: u.id, typeId: u.typeId, x: u.x, y: u.y })),
+        cargo0,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.cities).toBe(3);
+    expect(result.settlersLeft, JSON.stringify(result)).toBe(0);
+    expect(result.nearCapital.every((u) => u.typeId !== 'settler'), JSON.stringify(result.nearCapital)).toBe(
+      true
+    );
+  });
+
 
 });

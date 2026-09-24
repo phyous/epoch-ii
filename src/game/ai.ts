@@ -319,7 +319,7 @@ function aiNaval(game: Game, unit: Unit, civId: number, enemies: CivState[]): vo
   }
   void enemy;
   // Drop cargo on enemy coast
-  if (unit.cargo.length && enemies.length) {
+  if ((Array.isArray(unit.cargo) ? unit.cargo : (unit.cargo = [])).length && enemies.length) {
     for (const [dx, dy] of [
       [1, 0],
       [-1, 0],

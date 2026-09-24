@@ -1312,7 +1312,7 @@ export class App {
     const u = g.selectedUnit();
     if (k === 'b' && u) {
       const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
-        (c) => c.civId === g.config.playerCivId
+        (c) => Number(c.civId) === Number(g.config.playerCivId)
       ).length;
       const ok = g.foundCity(u);
       if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
@@ -1635,7 +1635,7 @@ export class App {
         up.querySelector('[data-testid="btn-found"]')?.addEventListener('click', (ev) => {
           this.afterOrdersUi(ev);
           const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
-            (c) => c.civId === g.config.playerCivId
+            (c) => Number(c.civId) === Number(g.config.playerCivId)
           ).length;
           const ok = g.foundCity(u);
           if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
@@ -2135,8 +2135,14 @@ export class App {
     const fh = this.assets.cityMeta.frameH;
     const citySpriteStyle = `width:${fw * 2}px;height:${fh * 2}px;background-image:url(./assets/cities.png);background-position:-${cityRoofColumn(city.civId, this.assets.cityMeta.civs) * fw * 2}px -${tier * fh * 2}px;background-size:${this.assets.cityMeta.civs * fw * 2}px ${this.assets.cityMeta.tiers * fh * 2}px;`;
 
+    // Living units near the city only (UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND).
+    // Number()-coerce civId so save/UI stringization cannot resurrect ghosts in the list.
     const supported = g.units.filter(
-      (u) => u.civId === city.civId && Math.abs(u.x - city.x) <= 1 && Math.abs(u.y - city.y) <= 1
+      (u) =>
+        Number(u.civId) === Number(city.civId) &&
+        u.embarkedOn === null &&
+        Math.abs(u.x - city.x) <= 1 &&
+        Math.abs(u.y - city.y) <= 1
     );
 
     const routeLines = (Array.isArray(city.tradeRoutes) ? city.tradeRoutes : [])

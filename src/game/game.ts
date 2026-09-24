@@ -657,12 +657,13 @@ export class Game {
     // land
     if (isLand(tile) || city) return true;
     // embark onto friendly transport
-    const transport = this.unitsAt(x, y).find(
-      (u) =>
-        u.civId === unit.civId &&
-        this.getUnitType(u.typeId).transport &&
-        (this.getUnitType(u.typeId).transport ?? 0) > u.cargo.length
-    );
+    const transport = this.unitsAt(x, y).find((u) => {
+      if (u.civId !== unit.civId) return false;
+      const cap = this.getUnitType(u.typeId).transport ?? 0;
+      if (!cap) return false;
+      const cargo = Array.isArray(u.cargo) ? u.cargo : (u.cargo = []);
+      return cap > cargo.length;
+    });
     return !!transport;
   }
 
@@ -844,12 +845,14 @@ export class Game {
 
     // Embark land unit onto transport
     if (ut.domain === 'land' && isOcean(tile)) {
-      const transport = this.unitsAt(x, y).find(
-        (u) =>
-          u.civId === unit.civId &&
-          (this.getUnitType(u.typeId).transport ?? 0) > u.cargo.length
-      );
+      const transport = this.unitsAt(x, y).find((u) => {
+        if (u.civId !== unit.civId) return false;
+        const cap = this.getUnitType(u.typeId).transport ?? 0;
+        const cargo = Array.isArray(u.cargo) ? u.cargo : (u.cargo = []);
+        return cap > cargo.length;
+      });
       if (!transport) return false;
+      if (!Array.isArray(transport.cargo)) transport.cargo = [];
       transport.cargo.push(unit.id);
       unit.embarkedOn = transport.id;
       unit.x = x;
@@ -888,8 +891,9 @@ export class Game {
 
     // Move cargo with transport
     if ((ut.transport ?? 0) > 0) {
-      for (const cid of unit.cargo) {
-        const c = this.units.find((u) => u.id === cid);
+      const cargo = Array.isArray(unit.cargo) ? unit.cargo : (unit.cargo = []);
+      for (const cid of cargo) {
+        const c = this.units.find((u) => Number(u.id) === Number(cid));
         if (c) {
           c.x = x;
           c.y = y;
@@ -941,6 +945,7 @@ export class Game {
     const tile = this.map.tiles[landY]?.[landX];
     if (!tile || !isLand(tile)) return false;
     if (Math.max(Math.abs(landX - transport.x), Math.abs(landY - transport.y)) > 1) return false;
+    if (!Array.isArray(transport.cargo)) transport.cargo = [];
     if (!transport.cargo.length) return false;
     const cid = transport.cargo.shift()!;
     const u = this.units.find((x) => x.id === cid);
@@ -960,6 +965,7 @@ export class Game {
     if (!unit || !transport) return false;
     if (unit.civId !== transport.civId) return false;
     const cap = this.getUnitType(transport.typeId).transport ?? 0;
+    if (!Array.isArray(transport.cargo)) transport.cargo = [];
     if (transport.cargo.length >= cap) return false;
     if (Math.max(Math.abs(unit.x - transport.x), Math.abs(unit.y - transport.y)) > 1) return false;
     transport.cargo.push(unit.id);
@@ -1123,15 +1129,22 @@ export class Game {
   }
 
   removeUnit(unit: Unit): void {
+    // UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND: coerce cargo — legacy/corrupt units may
+    // lack an array; iterating undefined threw after spawnCity and left ghost settlers.
+    const cargo = Array.isArray(unit.cargo) ? unit.cargo : [];
+    unit.cargo = cargo;
     // Drop cargo into ocean = lost
-    for (const cid of unit.cargo) {
-      this.units = this.units.filter((u) => u.id !== cid);
+    for (const cid of cargo) {
+      this.units = this.units.filter((u) => Number(u.id) !== Number(cid));
     }
     if (unit.embarkedOn !== null) {
-      const t = this.units.find((u) => u.id === unit.embarkedOn);
-      if (t) t.cargo = t.cargo.filter((id) => id !== unit.id);
+      const t = this.units.find((u) => Number(u.id) === Number(unit.embarkedOn));
+      if (t) {
+        const tc = Array.isArray(t.cargo) ? t.cargo : [];
+        t.cargo = tc.filter((id) => Number(id) !== Number(unit.id));
+      }
     }
-    this.units = this.units.filter((u) => u.id !== unit.id);
+    this.units = this.units.filter((u) => Number(u.id) !== Number(unit.id));
   }
 
   /**
@@ -1350,13 +1363,21 @@ export class Game {
 
   foundCity(unit: Unit): boolean {
     if (!this.canFoundCity(unit)) return false;
-    const city = this.spawnCity(unit.civId, unit.x, unit.y);
+    // Consume settler before spawning the city so a later throw cannot leave a
+    // living settler on the newly founded tile (UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND).
+    const civId = unit.civId;
+    const x = Number(unit.x);
+    const y = Number(unit.y);
+    const unitId = unit.id;
     this.removeUnit(unit);
-    if (unit.civId === this.config.playerCivId) {
+    // Belt: ensure id is gone even if cargo/embark bookkeeping was corrupt.
+    this.units = this.units.filter((u) => Number(u.id) !== Number(unitId));
+    const city = this.spawnCity(civId, x, y);
+    if (Number(civId) === Number(this.config.playerCivId)) {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
       this.screen = 'city';
-    } else if (this.selectedUnitId === unit.id) {
+    } else if (this.selectedUnitId !== null && Number(this.selectedUnitId) === Number(unitId)) {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
     }
@@ -2519,7 +2540,7 @@ export class Game {
     const units = data.units as Unit[];
     for (const u of units) {
       if (u.veteran === undefined) u.veteran = 0;
-      if (!u.cargo) u.cargo = [];
+      if (!Array.isArray(u.cargo)) u.cargo = [];
       if (u.embarkedOn === undefined) u.embarkedOn = null;
       if (u.gotoPath === undefined) u.gotoPath = null;
       if (u.fuel === undefined) {
