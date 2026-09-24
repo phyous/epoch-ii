@@ -118,10 +118,10 @@ function techEntry(t: TechDef): PediaEntry {
     id: t.id,
     category: 'techs',
     name: t.name,
-    blurb: `${t.era} · ${t.cost} beakers · ${t.unlocks}`,
+    blurb: `${t.era} · base ${t.cost} beakers · ${t.unlocks}`,
     lines: [
       `Era: ${t.era}`,
-      `Research cost: ${t.cost} beakers`,
+      `Base research cost: ${t.cost} beakers (scaled in-game by map size, difficulty, and techs known)`,
       `Unlocks: ${t.unlocks}`,
       prereq,
     ],
