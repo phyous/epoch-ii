@@ -1,6 +1,30 @@
 {
-  "frameW": 48,
-  "frameH": 48,
-  "civs": 4,
-  "tiers": 4
+  "frameW": 64,
+  "frameH": 64,
+  "tiers": 4,
+  "variants": [
+    "open",
+    "walled"
+  ],
+  "drawW": 64,
+  "drawH": 64,
+  "anchorX": 32,
+  "anchorY": 48,
+  "teamKeys": [
+    [
+      111,
+      157,
+      241
+    ],
+    [
+      59,
+      103,
+      209
+    ],
+    [
+      35,
+      63,
+      143
+    ]
+  ]
 }
