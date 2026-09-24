@@ -5775,19 +5775,26 @@ export class App {
         if (state !== 'fog') {
           const groups = YK.filter(([k]) => absY[k] > 0).map(([k, icon]) => ({ icon, n: absY[k] }));
           if (groups.length) {
+            // One icon per point while the row fits inside the diamond's middle band
+            // (~tw·0.7, at most five icons); otherwise every type goes compact: icon + count.
             const numW = 9;
             const gap = 3;
-            const base = groups.reduce((a, gp) => a + 16 + (gp.n >= 4 ? numW : 0), 0) + gap * (groups.length - 1);
-            const extra = groups.reduce((a, gp) => a + (gp.n >= 4 ? 0 : gp.n - 1), 0);
-            // The row sits on the tile's widest line; it may reach a little past the
-            // diamond's side corners (onto bare edge terrain) before pips overlap more.
-            const step = extra ? Math.max(5, Math.min(11, Math.floor((radiusTw * 0.9 - base) / extra))) : 0;
+            const fitW = radiusTw * (isCity ? 0.55 : 0.7);
+            const minStep = 9;
+            const pipBase = groups.reduce((a, gp) => a + 16 + (gp.n >= 4 ? numW : 0), 0) + gap * (groups.length - 1);
+            const pipExtra = groups.reduce((a, gp) => a + (gp.n >= 4 ? 0 : gp.n - 1), 0);
+            const pipCount = groups.reduce((a, gp) => a + (gp.n >= 4 ? 1 : gp.n), 0);
+            const compactPips = pipCount > 5 || pipBase + pipExtra * minStep > fitW;
+            const counted = (n: number) => n >= 4 || (compactPips && n >= 2);
+            const base = groups.reduce((a, gp) => a + 16 + (counted(gp.n) ? numW : 0), 0) + gap * (groups.length - 1);
+            const extra = groups.reduce((a, gp) => a + (counted(gp.n) ? 0 : gp.n - 1), 0);
+            const step = extra ? Math.max(minStep, Math.min(11, Math.floor((fitW - base) / extra))) : 0;
             const rowW = base + extra * step;
             const kind = isCity ? 'is-center' : isWorked ? 'is-worked' : 'is-ghost';
-            const rowTop = isCity ? py + radiusTh * 0.5 - 17 : py - 7;
+            const rowTop = isCity ? py + radiusTh * 0.5 - 19 : py - 7;
             const inner = groups
               .map((gp) =>
-                gp.n >= 4
+                counted(gp.n)
                   ? `<span class="cg-g">${ico(gp.icon, 'cg-pip')}<span class="cg-n">${gp.n}</span></span>`
                   : `<span class="cg-g" style="--cg-step:${step - 16}px">${Array.from({ length: gp.n }, () => ico(gp.icon, 'cg-pip')).join('')}</span>`
               )
