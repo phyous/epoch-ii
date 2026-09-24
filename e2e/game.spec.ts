@@ -4201,25 +4201,25 @@ test.describe('Epoch II', () => {
     const worked = page.locator('.mini-cell.worked.clickable').first();
     await expect(worked).toBeVisible();
     await expect(worked.locator('.tile-tip')).toHaveCount(1);
-    const tipTitle = await worked.getAttribute('title');
-    expect(tipTitle || '').toMatch(/F\d+ S\d+ T\d+/);
-    expect(tipTitle || '').toMatch(/If unwork:/);
+    const tipTitle = await worked.getAttribute('aria-label');
+    expect(tipTitle || '').toMatch(/\d+ food, \d+ shields, \d+ trade/);
+    expect(tipTitle || '').toMatch(/Stop working: becomes Entertainer/);
     expect(await worked.getAttribute('data-action')).toBe('unwork');
 
     const idle = page.locator('.mini-cell.idle.clickable').first();
     if (await idle.count()) {
-      const idleTitle = await idle.getAttribute('title');
-      expect(idleTitle || '').toMatch(/F\d+ S\d+ T\d+/);
-      expect(idleTitle || '').toMatch(/If (work|swap)/);
+      const idleTitle = await idle.getAttribute('aria-label');
+      expect(idleTitle || '').toMatch(/\d+ food, \d+ shields, \d+ trade/);
+      expect(idleTitle || '').toMatch(/Work this tile/);
       const idleAction = await idle.getAttribute('data-action');
       expect(idleAction === 'work' || idleAction === 'swap').toBeTruthy();
     }
 
     const center = page.locator('.mini-cell.is-city').first();
     await expect(center).toBeVisible();
-    const centerTitle = await center.getAttribute('title');
+    const centerTitle = await center.getAttribute('aria-label');
     expect(centerTitle || '').toMatch(/always worked/i);
-    expect(centerTitle || '').not.toMatch(/If (work|unwork|swap)/);
+    expect(centerTitle || '').not.toMatch(/Work this tile|Stop working/);
     expect(await center.getAttribute('data-action')).toBe('none');
 
     // At citizen cap, idle hover must describe swap (not bare If work: 0/0/0)
@@ -4251,11 +4251,10 @@ test.describe('Epoch II', () => {
     await expect(idleAtCap).toBeVisible();
     // Structured action (copy-stable) — not message string
     expect(await idleAtCap.getAttribute('data-action')).toBe('swap');
-    const swapTitle = await idleAtCap.getAttribute('title');
-    expect(swapTitle || '').toMatch(/If swap \(drops poorest\)/);
-    expect(swapTitle || '').toMatch(/Adds F\d+ S\d+ T\d+/);
-    expect(swapTitle || '').toMatch(/City Food/);
-    expect(swapTitle || '').not.toMatch(/If work: Food 0 · Shields 0 · Trade 0/);
+    const swapTitle = await idleAtCap.getAttribute('aria-label');
+    // Plain language: what the tile adds and which worked tile it replaces
+    expect(swapTitle || '').toMatch(/Work this tile: /);
+    expect(swapTitle || '').toMatch(/, replaces [A-Z][a-z]+ \(/);
   });
 
   test('FEAT-GOTO: multi-turn path advances after endTurn', async ({ page }) => {

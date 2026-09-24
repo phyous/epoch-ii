@@ -648,6 +648,12 @@ export interface YieldTogglePreview {
   after: CityYield;
   /** City-level deltas (after − before) using calcCityYield. */
   delta: Pick<CityYield, 'food' | 'shields' | 'trade' | 'gold' | 'science' | 'luxuries'>;
+  /** swap: the worked tile that would be given up. */
+  dropped?: { dx: number; dy: number };
+  /** work: the specialist that would go back to the land. */
+  fromSpecialist?: SpecialistKind;
+  /** unwork: the freed citizen becomes this specialist (the city screen makes an entertainer). */
+  becomes?: SpecialistKind;
 }
 
 /**
@@ -707,6 +713,22 @@ export function previewYieldIfToggle(
       delta: { food: 0, shields: 0, trade: 0, gold: 0, science: 0, luxuries: 0 },
     };
   }
+  let dropped: YieldTogglePreview['dropped'];
+  let fromSpecialist: YieldTogglePreview['fromSpecialist'];
+  let becomes: YieldTogglePreview['becomes'];
+  if (result.kind === 'swap') {
+    const kept = new Set(clone.worked.map(offsetKey));
+    const gone = city.worked.find((o) => !kept.has(offsetKey(o)));
+    if (gone) dropped = { dx: gone.dx, dy: gone.dy };
+  } else if (result.kind === 'work') {
+    for (const k of ['scientist', 'taxman', 'entertainer'] as SpecialistKind[]) {
+      if (clone.specialists[k] < city.specialists[k]) fromSpecialist = k;
+    }
+  } else if (result.kind === 'unwork' && idleCitizens(clone) > 0) {
+    // Civ II: a citizen taken off the land becomes an entertainer (the city screen does this).
+    clone.specialists.entertainer += 1;
+    becomes = 'entertainer';
+  }
   const after = calcCityYield(clone, map, civ, capitalDist, allCities);
   // Prefer structured kind from toggleWorkedTile (copy-stable).
   const action: YieldTogglePreview['action'] =
@@ -726,6 +748,9 @@ export function previewYieldIfToggle(
       science: after.science - before.science,
       luxuries: after.luxuries - before.luxuries,
     },
+    dropped,
+    fromSpecialist,
+    becomes,
   };
 }
 

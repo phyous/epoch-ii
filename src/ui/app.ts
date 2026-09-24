@@ -49,7 +49,7 @@ import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
-import type { Tile, GameLogEntry } from '../game/types';
+import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
 import * as combatMod from '../game/combat';
@@ -167,6 +167,39 @@ function capitalizeTerrain(t: string): string {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 }
 
+/** Plain-language tile modifiers: special, improvement, river, road. */
+function tileModifiers(tile: Tile): { special: string | null; mods: string[] } {
+  const special = activeSpecial(tile)?.name ?? null;
+  const mods: string[] = [];
+  if (tile.improvement === 'irrigation') mods.push('irrigated');
+  else if (tile.improvement === 'farmland') mods.push('farmland');
+  else if (tile.improvement === 'mine') mods.push('mined');
+  else if (tile.improvement === 'fortress') mods.push('fortress');
+  if (tile.river && tile.terrain !== 'river') mods.push('river');
+  if (tile.rail) mods.push('railroad');
+  else if (tile.road) mods.push('road');
+  if (tile.pollution) mods.push('polluted');
+  return { special, mods };
+}
+
+/** "Plains · irrigated · road" (text). */
+function tilePlainText(tile: Tile): string {
+  const { special, mods } = tileModifiers(tile);
+  return [capitalizeTerrain(tile.terrain), special, ...mods].filter(Boolean).join(' · ');
+}
+
+/** "Plains · irrigated · road" (HTML, terrain + special emphasised). */
+function tilePlainLabel(tile: Tile): string {
+  const { special, mods } = tileModifiers(tile);
+  return [
+    `<span class="cg-d-name">${capitalizeTerrain(tile.terrain)}</span>`,
+    special ? `<span class="cg-d-sp">${special}</span>` : '',
+    ...mods,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function tileStatusLabel(tile: Tile): string {
   const parts = [capitalizeTerrain(tile.terrain)];
   const special = activeSpecial(tile);
@@ -239,6 +272,16 @@ export class App {
   moodOpen = false;
   /** City screen: last tapped/hovered radius tile (detail line). */
   cityTileFocus: { cityId: number; dx: number; dy: number } | null = null;
+  /** City screen: the focused tile was previewed by a tap and awaits a second tap / Confirm. */
+  cityTilePending = false;
+  /** City screen: show yield pips on unworked tiles too (planner view). */
+  cityShowAllYields = (() => {
+    try {
+      return localStorage.getItem('epoch-ii-citygrid-all') === '1';
+    } catch {
+      return false;
+    }
+  })();
   keys = new Set<string>();
   /** Tech tree scrollport offsets (R-01); applied as scrollLeft/scrollTop. */
   techTreePanX = 0;
@@ -5224,6 +5267,148 @@ export class App {
     </div>`;
   }
 
+  /** City screen: measured room (CSS px) for the work grid at a viewport size. */
+  cityGridFit: { key: string; avail: number; twoCol: boolean } | null = null;
+
+  /** Width the work grid may use: the whole row when stacked, else what the ledger column leaves. */
+  private measureCityGridRoom(overlay: HTMLElement): { avail: number; twoCol: boolean } {
+    const top = overlay.querySelector('.city-top') as HTMLElement | null;
+    const iso = overlay.querySelector('.city-radius-iso') as HTMLElement | null;
+    if (!top || !iso) return { avail: 0, twoCol: false };
+    const cs = getComputedStyle(top);
+    const cols = cs.gridTemplateColumns.split(' ').filter((t) => t && t !== 'none').length;
+    const w = top.clientWidth;
+    if (w <= 0) return { avail: 0, twoCol: false };
+    if (cols <= 1) {
+      const bleed = -2 * Math.min(0, parseFloat(getComputedStyle(iso).marginLeft) || 0);
+      return { avail: Math.floor(w + bleed), twoCol: false };
+    }
+    const gap = parseFloat(cs.columnGap) || 0;
+    return { avail: Math.min(560, Math.floor(w - 300 - gap)), twoCol: true };
+  }
+
+  /**
+   * City work grid interaction. Mouse: hover previews, click commits. Touch: the first tap
+   * previews (detail + light pips + Confirm), a second tap on the same tile commits.
+   */
+  private wireCityGrid(overlay: HTMLElement, city: City, detailDefault: string): void {
+    const g = this.game!;
+    const iso = overlay.querySelector('.city-radius-iso') as HTMLElement | null;
+    const detail = overlay.querySelector('[data-testid="city-tile-detail"]') as HTMLElement | null;
+    if (!iso || !detail) return;
+    const cells = [...iso.querySelectorAll<HTMLElement>('.mini-cell')];
+    const pos = (el: HTMLElement) => ({ dx: Number(el.dataset.dx), dy: Number(el.dataset.dy) });
+    let lastPointer = 'mouse';
+    const focused = () => cells.find((c) => c.classList.contains('is-focus')) ?? null;
+    const setPreview = (el: HTMLElement | null) => {
+      iso.querySelectorAll('.cg-pips.is-preview').forEach((p) => p.classList.remove('is-preview'));
+      if (!el) return;
+      const { dx, dy } = pos(el);
+      iso.querySelector(`.cg-pips[data-dx="${dx}"][data-dy="${dy}"]`)?.classList.add('is-preview');
+    };
+    const commit = (el: HTMLElement) => {
+      const { dx, dy } = pos(el);
+      this.cityTileFocus = { cityId: city.id, dx, dy };
+      this.cityTilePending = false;
+      const result = toggleWorkedTile(city, g.map, dx, dy);
+      // Civ II: a citizen taken off a tile becomes an entertainer, not an idle worker.
+      if (result.ok && result.kind === 'unwork' && idleCitizens(city) > 0) addSpecialist(city, 'entertainer');
+      g.statusMessage = result.message;
+      sfxUiClick();
+      this.showCity();
+      this.updateHUD();
+    };
+    let shown: { el: HTMLElement | null; pending: boolean } | null = null;
+    const renderDetail = (el: HTMLElement | null, pending: boolean) => {
+      // Don't rebuild what is already shown (a blur must not swap out the Confirm button mid-tap).
+      if (shown && shown.el === el && shown.pending === pending) return;
+      shown = { el, pending };
+      if (!el) {
+        detail.innerHTML = detailDefault;
+        return;
+      }
+      const tip = el.querySelector('.tile-tip') as HTMLElement | null;
+      if (!tip) return;
+      const label = tip.dataset.confirm ?? '';
+      detail.innerHTML =
+        tip.innerHTML +
+        (pending && label
+          ? `<div class="cg-d-confirm"><button type="button" class="cg-confirm" data-testid="tile-confirm">${escAttr(label)}</button><button type="button" class="cg-cancel" data-testid="tile-cancel">Cancel</button></div>`
+          : '');
+      detail.querySelector('[data-testid="tile-confirm"]')?.addEventListener('click', () => commit(el));
+      detail.querySelector('[data-testid="tile-cancel"]')?.addEventListener('click', () => {
+        cells.forEach((c) => c.classList.remove('is-focus'));
+        this.cityTileFocus = null;
+        this.cityTilePending = false;
+        setPreview(null);
+        renderDetail(null, false);
+      });
+    };
+    const setFocus = (el: HTMLElement, pending: boolean) => {
+      cells.forEach((c) => c.classList.toggle('is-focus', c === el));
+      this.cityTileFocus = { cityId: city.id, ...pos(el) };
+      this.cityTilePending = pending;
+      setPreview(el);
+      renderDetail(el, pending);
+    };
+    const restore = () => {
+      const f = focused();
+      setPreview(f);
+      renderDetail(f, this.cityTilePending);
+    };
+    for (const el of cells) {
+      el.addEventListener('pointerdown', (e) => {
+        lastPointer = e.pointerType || 'mouse';
+      });
+      el.addEventListener('pointerenter', (e) => {
+        if (e.pointerType !== 'mouse') return;
+        setPreview(el);
+        renderDetail(el, false);
+      });
+      el.addEventListener('pointerleave', (e) => {
+        if (e.pointerType === 'mouse') restore();
+      });
+      el.addEventListener('focus', () => {
+        if (lastPointer !== 'mouse') return;
+        setPreview(el);
+        renderDetail(el, false);
+      });
+      el.addEventListener('blur', () => restore());
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const touch = lastPointer === 'touch' || lastPointer === 'pen';
+        lastPointer = 'mouse';
+        const armed = focused() === el && this.cityTilePending;
+        if (!el.classList.contains('clickable')) {
+          setFocus(el, false);
+          return;
+        }
+        if (touch && !armed) {
+          setFocus(el, true);
+          return;
+        }
+        commit(el);
+      });
+    }
+    // Re-render after a rebuild keeps a pending preview (and its Confirm button).
+    if (this.cityTilePending) {
+      const f = focused();
+      if (f) renderDetail(f, true);
+    }
+    const btn = overlay.querySelector('[data-testid="btn-show-all-yields"]') as HTMLButtonElement | null;
+    btn?.addEventListener('click', () => {
+      this.cityShowAllYields = !this.cityShowAllYields;
+      try {
+        localStorage.setItem('epoch-ii-citygrid-all', this.cityShowAllYields ? '1' : '0');
+      } catch {
+        /* private mode */
+      }
+      iso.classList.toggle('show-all', this.cityShowAllYields);
+      btn.setAttribute('aria-pressed', String(this.cityShowAllYields));
+      btn.textContent = this.cityShowAllYields ? 'Hide unworked yields' : 'Show all yields';
+    });
+  }
+
   showCity(): void {
     const g = this.game!;
     const city = g.selectedCity();
@@ -5318,7 +5503,7 @@ export class App {
       .filter(Boolean)
       .join('');
 
-    // Mini radius map — clickable Civ II–style worked-tile assignment (UX-CITY-TILE-DELTA)
+    // City work grid — Civ II–style: terrain first, pips only on worked tiles (UX-CITYGRID)
     ensureWorkedTiles(city, g.map);
     const worked = workedTiles(city, g.map);
     const workedSet = new Set(worked.map((t) => `${t.x},${t.y}`));
@@ -5326,20 +5511,67 @@ export class App {
       (c) => c.civId === civ.id && c.buildings.includes('colossus')
     );
     const cityBuildingsNow = coerceCityArray(city, 'buildings');
-    const yieldIcon = (kind: string) =>
-      `<img class="pix-icon tip-yield-ico" src="./assets/city-ui/${kind}.png" alt="" width="16" height="16" />`;
-    const fmtDeltaLine = (label: string, dFood: number, dShields: number, dTrade: number, positive: boolean) => {
-      const cls = positive ? 'tip-delta tip-delta-pos' : 'tip-delta tip-delta-neg';
-      return `<div class="${cls}">${label}: Food ${signedDelta(dFood)} · Shields ${signedDelta(dShields)} · Trade ${signedDelta(dTrade)}</div>`;
+    const yieldFlags = {
+      hasColossus,
+      celebrating: city.celebrating,
+      harbor: cityBuildingsNow.includes('harbor'),
+      offshore: cityBuildingsNow.includes('offshore_platform'),
     };
-    // Isometric work radius (real terrain art on a canvas) with diamond hit targets on top.
-    const radiusTw =
-      window.innerWidth <= 900 || window.innerHeight <= 500
-        ? Math.max(72, Math.min(88, Math.floor((Math.min(window.innerWidth, 560) - 44) / 4)))
-        : 84;
+    const pid = g.config.playerCivId;
+    const ico = (kind: string, cls = 'cg-ico') =>
+      `<img class="pix-icon ${cls}" src="./assets/city-ui/${kind}.png" alt="" width="16" height="16" />`;
+    const YK = [
+      ['food', 'food', 'food'],
+      ['shields', 'shield', 'shields'],
+      ['trade', 'trade', 'trade'],
+    ] as const;
+    /** "+2 [food] +1 [shield]" — non-zero yields only. */
+    const yieldPhrase = (y: { food: number; shields: number; trade: number }, sign: boolean) =>
+      YK.filter(([k]) => y[k] !== 0)
+        .map(([k, icon]) => `<span class="cg-yp">${sign && y[k] > 0 ? '+' : ''}${y[k]}${ico(icon)}</span>`)
+        .join(' ') || '<span class="cg-yp">nothing</span>';
+    const yieldWords = (y: { food: number; shields: number; trade: number }, sign: boolean) =>
+      YK.filter(([k]) => y[k] !== 0)
+        .map(([k, , word]) => `${sign && y[k] > 0 ? '+' : ''}${y[k]} ${word}`)
+        .join(' ') || 'nothing';
+    const specLux: Record<string, string> = { entertainer: '+2 lux', taxman: '+1 gold', scientist: '+1 science' };
+    const specName = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
+    // Grid size: whole device pixels per art pixel (tw·dpr a multiple of 64), ≥ 42px-tall targets.
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    // Room for the grid: measured on the last render at this viewport, else a first guess.
+    const gridKey = `${window.innerWidth}x${window.innerHeight}@${dpr}`;
+    const compact = window.innerWidth <= 900 || window.innerHeight <= 500;
+    const gridAvail =
+      this.cityGridFit?.key === gridKey
+        ? this.cityGridFit.avail
+        : !compact
+          ? 520
+          : window.innerHeight <= 500 && window.innerWidth > window.innerHeight
+            ? Math.min(window.innerWidth * 0.56, 520)
+            : Math.min(window.innerWidth, 600) - 12;
+    let radiusTw = 0;
+    for (let s = 1; s <= 16; s++) {
+      const t = (TILE_W * s) / dpr;
+      if (t * 4 <= gridAvail + 8) radiusTw = t;
+    }
+    if (radiusTw < 84) radiusTw = Math.max(84, Math.floor(gridAvail / 4));
     const radiusTh = radiusTw / 2;
+    const gridW = radiusTw * 4;
+    const gridH = radiusTh * 4 + 6;
+    // Tiles another city works (any civ) and who works them.
+    const otherWorker = new Map<string, City>();
+    for (const c of g.cities) {
+      if (c.id === city.id) continue;
+      if (Math.abs(c.x - city.x) > 4 || Math.abs(c.y - city.y) > 4) continue;
+      for (const t of workedTiles(c, g.map)) if (!(t.x === c.x && t.y === c.y)) otherWorker.set(`${t.x},${t.y}`, c);
+    }
+    type GridState = 'center' | 'worked' | 'free' | 'locked' | 'blocked' | 'fog';
+    const gridCells: { dx: number; dy: number; state: GridState }[] = [];
+    const focus = this.cityTileFocus?.cityId === city.id ? this.cityTileFocus : null;
     let miniCells = '';
+    let pipGroups = '';
     let focusTip = '';
+    const landTotal = { food: 0, shields: 0, trade: 0 };
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
@@ -5347,80 +5579,181 @@ export class App {
         const y = city.y + dy;
         const inMap = x >= 0 && y >= 0 && x < g.map.width && y < g.map.height;
         if (!inMap) continue;
-        const cellStyle = `left:${(dx - dy) * (radiusTw / 2) + radiusTw * 2 - radiusTw / 2}px;top:${(dx + dy) * (radiusTh / 2) + radiusTh * 2 - radiusTh / 2}px;width:${radiusTw}px;height:${radiusTh}px`;
+        const px = (dx - dy) * (radiusTw / 2) + gridW / 2;
+        const py = (dx + dy) * (radiusTh / 2) + radiusTh * 2;
+        const cellStyle = `left:${px - radiusTw / 2}px;top:${py - radiusTh / 2}px;width:${radiusTw}px;height:${radiusTh}px`;
         const t = g.map.tiles[y]![x]!;
+        const key = `${x},${y}`;
         const isCity = dx === 0 && dy === 0;
-        const isWorked = workedSet.has(`${x},${y}`);
-        const cls = [
-          'mini-cell',
-          `terrain-${t.terrain}`,
-          isCity ? 'is-city' : 'clickable',
-          isWorked ? 'worked' : 'idle',
-        ]
-          .filter(Boolean)
-          .join(' ');
-        const absY = tileBaseYield(t, civ, {
-          hasColossus,
-          celebrating: city.celebrating,
-          harbor: cityBuildingsNow.includes('harbor'),
-          offshore: cityBuildingsNow.includes('offshore_platform'),
-        });
-        const adds = tileImprovementAdds(t, civ);
-        const status = tileStatusLabel(t);
-        const absLine = `${yieldIcon('food')}${absY.food} ${yieldIcon('shield')}${absY.shields} ${yieldIcon('trade')}${absY.trade}`;
-        const addsHtml = adds.length
-          ? `<div class="tip-adds">${adds.map((a) => escAttr(a)).join(' · ')}</div>`
-          : '';
-        let deltaHtml = '';
-        let titleBits = `${status} · F${absY.food} S${absY.shields} T${absY.trade}`;
+        const isWorked = workedSet.has(key);
+        const worker = otherWorker.get(key);
+        const owner = g.tileOwner(x, y);
+        const enemyUnit = g.units.some((u) => u.x === x && u.y === y && u.civId !== city.civId);
+        const state: GridState = isCity
+          ? 'center'
+          : isWorked
+            ? 'worked'
+            : !t.explored[pid]
+              ? 'fog'
+              : worker
+                ? 'locked'
+                : (owner !== null && owner !== city.civId) || enemyUnit
+                  ? 'blocked'
+                  : 'free';
+        gridCells.push({ dx, dy, state });
+        const absY = tileBaseYield(t, civ, yieldFlags);
+        if (isCity || isWorked) {
+          landTotal.food += absY.food;
+          landTotal.shields += absY.shields;
+          landTotal.trade += absY.trade;
+        }
+        // — Detail panel content (plain language) —
+        const label = state === 'fog' ? 'Unexplored' : tilePlainLabel(t);
+        const stateChip: Record<GridState, string> = {
+          center: 'City centre',
+          worked: 'Worked',
+          free: 'Not worked',
+          locked: `Worked by ${worker?.name ?? 'another city'}`,
+          blocked: 'Can’t work',
+          fog: 'Unexplored',
+        };
+        let actionHtml = '';
+        let actionText = '';
+        let netHtml = '';
         let tipAction: 'work' | 'unwork' | 'swap' | 'none' = 'none';
-        if (isCity) {
-          deltaHtml = `<div class="tip-delta tip-delta-muted">Always worked</div>`;
-          titleBits = `${status} (city center — always worked) · F${absY.food} S${absY.shields} T${absY.trade}`;
+        let confirmLabel = '';
+        if (state === 'center') {
+          actionHtml = 'Always worked — the city tile needs no citizen.';
+          actionText = 'City centre, always worked';
+        } else if (state === 'fog') {
+          actionHtml = 'Nobody has explored this tile yet.';
+          actionText = 'Unexplored, cannot be worked';
+        } else if (state === 'locked') {
+          actionHtml = `${escAttr(worker?.name ?? 'Another city')} already works this tile. Free it there first.`;
+          actionText = `Worked by ${worker?.name ?? 'another city'}`;
+        } else if (state === 'blocked') {
+          const who = owner !== null && owner !== city.civId ? CIVS[owner]?.adjective : null;
+          actionHtml = who ? `Inside ${escAttr(who)} land — can’t be worked.` : 'An enemy unit stands here — can’t be worked.';
+          actionText = 'Cannot be worked';
         } else {
           const preview = previewYieldIfToggle(city, g.map, civ, dist, g.cities, dx, dy);
           tipAction = preview.action;
-          if (preview.action === 'work') {
-            deltaHtml = fmtDeltaLine('If work', preview.delta.food, preview.delta.shields, preview.delta.trade, true);
-            titleBits += ` · If work: Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
-          } else if (preview.action === 'swap') {
-            // At citizen cap: toggle swaps poorest tile — city Δ may be ~0; show tile Adds + net.
-            const ty = preview.tileYield;
-            const addsYield = `Adds Food ${ty.food} · Shields ${ty.shields} · Trade ${ty.trade}`;
-            const netPos =
-              preview.delta.food + preview.delta.shields + preview.delta.trade >= 0;
-            deltaHtml =
-              `<div class="tip-delta tip-delta-pos">If swap (drops poorest): ${addsYield}</div>` +
-              fmtDeltaLine(
-                'City net',
-                preview.delta.food,
-                preview.delta.shields,
-                preview.delta.trade,
-                netPos
-              );
-            titleBits +=
-              ` · If swap (drops poorest): Adds F${ty.food} S${ty.shields} T${ty.trade}` +
-              ` · City Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
-          } else if (preview.action === 'unwork') {
-            deltaHtml = fmtDeltaLine('If unwork', preview.delta.food, preview.delta.shields, preview.delta.trade, false);
-            titleBits += ` · If unwork: Food ${signedDelta(preview.delta.food)} · Shields ${signedDelta(preview.delta.shields)} · Trade ${signedDelta(preview.delta.trade)}`;
+          if (preview.action === 'unwork') {
+            const becomes = preview.becomes ?? 'entertainer';
+            actionHtml = `<b>Stop working:</b> becomes ${specName(becomes)} (${specLux[becomes]})`;
+            actionText = `Stop working: becomes ${specName(becomes)} (${specLux[becomes]})`;
+            confirmLabel = 'Stop working';
+          } else if (preview.action === 'work' || preview.action === 'swap') {
+            let tail = '';
+            let tailText = '';
+            if (preview.action === 'swap' && preview.dropped) {
+              const dt = g.map.tiles[city.y + preview.dropped.dy]?.[city.x + preview.dropped.dx];
+              if (dt) {
+                const dy2 = tileBaseYield(dt, civ, yieldFlags);
+                tail = `, replaces ${escAttr(capitalizeTerrain(dt.terrain))} (${yieldPhrase(dy2, false)})`;
+                tailText = `, replaces ${capitalizeTerrain(dt.terrain)} (${yieldWords(dy2, false)})`;
+              }
+            } else if (preview.fromSpecialist) {
+              tail = `, your ${specName(preview.fromSpecialist)} goes back to work`;
+              tailText = tail;
+            } else {
+              tail = ', uses an idle citizen';
+              tailText = tail;
+            }
+            actionHtml = `<b>Work this tile:</b> ${yieldPhrase(absY, true)}${tail}`;
+            actionText = `Work this tile: ${yieldWords(absY, true)}${tailText}`;
+            confirmLabel = 'Work this tile';
           } else {
-            titleBits += isWorked ? ' — worked' : ' — click to work';
+            actionHtml = 'No citizen can be moved here right now.';
+            actionText = 'No free citizen';
           }
-          if (adds.length) titleBits += ` · ${adds.join(' · ')}`;
+          const d = preview.delta;
+          const chip = (n: number, inner: string, testid: string) =>
+            `<span class="cg-chip ${n > 0 ? 'is-pos' : n < 0 ? 'is-neg' : 'is-zero'}" data-testid="${testid}">${n > 0 ? '+' : n < 0 ? '−' : '±'}${Math.abs(n)}${inner}</span>`;
+          if (preview.action !== 'none') {
+            const extra = [
+              d.luxuries ? chip(d.luxuries, ' lux', 'net-lux') : '',
+              d.gold ? chip(d.gold, ' gold', 'net-gold') : '',
+              d.science ? chip(d.science, ' sci', 'net-sci') : '',
+            ].join('');
+            netHtml = `<div class="cg-d-net"><span class="cg-d-net-l">City per turn</span>${chip(d.food, ico('food'), 'net-food')}${chip(d.shields, ico('shield'), 'net-shields')}${chip(d.trade, ico('trade'), 'net-trade')}${extra}</div>`;
+          }
         }
-        const pips =
-          isWorked || isCity
-            ? `<span class="mini-yield-pips" aria-hidden="true">${absY.food > 0 ? yieldIcon('food') : ''}${absY.shields > 0 ? yieldIcon('shield') : ''}${absY.trade > 0 ? yieldIcon('trade') : ''}</span>`
-            : '';
-        const tipInner = `<div class="tip-status">${escAttr(status)}</div><div class="tip-abs">${absLine}</div>${addsHtml}${deltaHtml}`;
-        const tip = `<span class="tile-tip" role="tooltip" data-testid="tile-tip">${tipInner}</span>`;
-        if (this.cityTileFocus?.cityId === city.id && this.cityTileFocus.dx === dx && this.cityTileFocus.dy === dy) focusTip = tipInner;
-        const title = escAttr(titleBits);
-        void pips;
-        miniCells += `<button type="button" class="${cls}" style="${cellStyle}" data-testid="worked-tile" data-dx="${dx}" data-dy="${dy}" data-action="${tipAction}" title="${title}" aria-label="${title}">${tip}</button>`;
+        const yieldsHtml =
+          state === 'fog'
+            ? ''
+            : `<div class="cg-d-yields" aria-label="Tile yields">${YK.map(
+                ([k, icon]) => `<span class="cg-y ${absY[k] ? '' : 'is-zero'}">${ico(icon)}<b>${absY[k]}</b></span>`
+              ).join('')}<span class="cg-d-state cg-st-${state}">${escAttr(stateChip[state])}</span></div>`;
+        const tipInner = `<div class="cg-d-head">${label}</div>${yieldsHtml}<div class="cg-d-action" data-testid="tile-action">${actionHtml}</div>${netHtml}`;
+        const tip = `<span class="tile-tip" role="tooltip" data-testid="tile-tip" data-confirm="${escAttr(confirmLabel)}">${tipInner}</span>`;
+        const isFocus = !!focus && focus.dx === dx && focus.dy === dy;
+        if (isFocus) focusTip = tipInner;
+        const actionable = tipAction !== 'none';
+        const cls = [
+          'mini-cell',
+          `terrain-${t.terrain}`,
+          isCity ? 'is-city' : actionable ? 'clickable' : 'is-inert',
+          isWorked || isCity ? 'worked' : 'idle',
+          `cg-${state}`,
+          isFocus ? 'is-focus' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const plainYield = `${absY.food} food, ${absY.shields} shields, ${absY.trade} trade`;
+        const aria = escAttr(
+          state === 'fog' ? `Unexplored tile. ${actionText}` : `${tilePlainText(t)} — ${plainYield}. ${actionText}`
+        );
+        miniCells += `<button type="button" class="${cls}" style="${cellStyle}" data-testid="worked-tile" data-state="${state}" data-dx="${dx}" data-dy="${dy}" data-action="${tipAction}" aria-label="${aria}">${tip}</button>`;
+        // — Yield pips: one icon per point, grouped; a count from 4 up —
+        if (state !== 'fog') {
+          const groups = YK.filter(([k]) => absY[k] > 0).map(([k, icon]) => ({ icon, n: absY[k] }));
+          if (groups.length) {
+            const numW = 9;
+            const gap = 3;
+            const base = groups.reduce((a, gp) => a + 16 + (gp.n >= 4 ? numW : 0), 0) + gap * (groups.length - 1);
+            const extra = groups.reduce((a, gp) => a + (gp.n >= 4 ? 0 : gp.n - 1), 0);
+            // The row sits on the tile's widest line; it may reach a little past the
+            // diamond's side corners (onto bare edge terrain) before pips overlap more.
+            const step = extra ? Math.max(5, Math.min(11, Math.floor((radiusTw * 0.9 - base) / extra))) : 0;
+            const rowW = base + extra * step;
+            const kind = isCity ? 'is-center' : isWorked ? 'is-worked' : 'is-ghost';
+            const rowTop = isCity ? py + radiusTh * 0.5 - 17 : py - 7;
+            const inner = groups
+              .map((gp) =>
+                gp.n >= 4
+                  ? `<span class="cg-g">${ico(gp.icon, 'cg-pip')}<span class="cg-n">${gp.n}</span></span>`
+                  : `<span class="cg-g" style="--cg-step:${step - 16}px">${Array.from({ length: gp.n }, () => ico(gp.icon, 'cg-pip')).join('')}</span>`
+              )
+              .join('');
+            const face = '';
+            pipGroups += `<div class="cg-pips ${kind}${isFocus ? ' is-preview' : ''}" data-testid="tile-pips" data-dx="${dx}" data-dy="${dy}" aria-hidden="true">${face}<div class="cg-row" style="left:${Math.round(px - rowW / 2)}px;top:${Math.round(rowTop)}px;width:${rowW}px">${inner}</div></div>`;
+          }
+        }
       }
     }
+    // Summary strip: land totals + who is working.
+    ensureSpecialistsShape(city);
+    const nWorking = coerceCityArray(city, 'worked').length;
+    const specBits = (['entertainer', 'taxman', 'scientist'] as const)
+      .filter((k) => city.specialists[k] > 0)
+      .map((k) => `${city.specialists[k]} ${k === 'taxman' && city.specialists[k] > 1 ? 'taxmen' : city.specialists[k] > 1 ? `${k}s` : k}`);
+    const idleNow = idleCitizens(city);
+    if (idleNow > 0) specBits.push(`${idleNow} idle`);
+    const showAll = this.cityShowAllYields;
+    const gridSummary = `<div class="cg-head" data-testid="citygrid-summary">
+        <span class="cg-tot" title="Food, shields and trade from the worked land (before waste and corruption)">
+          <span class="cg-y">${ico('food')}<b>${landTotal.food}</b></span><span class="cg-y">${ico('shield')}<b>${landTotal.shields}</b></span><span class="cg-y">${ico('trade')}<b>${landTotal.trade}</b></span>
+          <span class="cg-tot-l">from land</span>
+        </span>
+        <span class="cg-cit" data-testid="citygrid-citizens">${nWorking} of ${city.size} citizen${city.size === 1 ? '' : 's'} working${specBits.length ? ` · ${specBits.join(' · ')}` : ''}</span>
+        <button type="button" class="cg-showall" data-testid="btn-show-all-yields" aria-pressed="${showAll}">${showAll ? 'Hide unworked yields' : 'Show all yields'}</button>
+      </div>`;
+    const touchFirst = window.matchMedia?.('(hover: none)').matches ?? false;
+    const gridHint = touchFirst
+      ? 'Tap a tile to see what it gives, then tap again (or Confirm) to work it or free it.'
+      : 'Hover a tile to see what it gives. Click to work it or free it.';
+    const detailDefault = `<div class="cg-d-hint">${gridHint}</div><div class="cg-d-legend"><span class="cg-leg cg-leg-worked"></span>worked <span class="cg-leg cg-leg-locked"></span>other city <span class="cg-leg cg-leg-blocked"></span>can’t work</div>`;
 
     ensureSpecialistsShape(city);
     const idle = idleCitizens(city);
@@ -5658,12 +5991,16 @@ export class App {
                 ${isInDisorder(city) ? `<div class="disorder" data-testid="city-disorder">Civil Disorder${city.disorderTurns ? ` (${city.disorderTurns}t)` : ''} — production frozen</div>` : ''}
               </div>
             </div>
-            <div class="city-radius-wrap">
-              <div class="city-radius-iso" title="Click tiles to assign citizens" data-testid="city-radius" style="width:${radiusTw * 4}px;height:${radiusTh * 4 + 6}px">
-                <canvas class="city-radius-canvas" data-testid="city-radius-canvas" aria-hidden="true"></canvas>
-                ${miniCells}
+            <div class="city-radius-wrap" data-testid="citygrid" style="--cg-w:${gridW}px;--cg-h:${gridH}px${this.cityGridFit?.key === gridKey && this.cityGridFit.twoCol ? `;width:${gridW + 2}px;min-width:${gridW + 2}px` : ''}">
+              ${gridSummary}
+              <div class="city-radius-iso${showAll ? ' show-all' : ''}" data-testid="city-radius">
+                <div class="cg-stage" style="width:${gridW}px;height:${gridH}px">
+                  <canvas class="city-radius-canvas" data-testid="city-radius-canvas" aria-hidden="true"></canvas>
+                  ${miniCells}
+                  <div class="cg-pips-layer">${pipGroups}</div>
+                </div>
               </div>
-              <div class="city-tile-detail" data-testid="city-tile-detail">${focusTip || '<span class="muted">Tap a tile to work or free it. Gold outline = worked · dashed = another city’s tile.</span>'}</div>
+              <div class="city-tile-detail" data-testid="city-tile-detail" aria-live="polite">${focusTip || detailDefault}</div>
             </div>
           </div>
 
@@ -5858,41 +6195,27 @@ export class App {
         this.showCity();
       });
     });
-    // Paint the isometric work radius with real terrain art
+    // Paint the work grid (terrain + state overlays); wire preview / confirm.
     {
       const canvas = overlay.querySelector('[data-testid="city-radius-canvas"]') as HTMLCanvasElement | null;
       if (canvas && this.renderer) {
-        const otherWorked = new Set<string>();
-        for (const c of g.cities) {
-          if (c.id === city.id || c.civId !== city.civId) continue;
-          for (const t of workedTiles(c, g.map)) if (!(t.x === c.x && t.y === c.y)) otherWorked.add(`${t.x},${t.y}`);
-        }
-        const flags = {
-          hasColossus,
-          celebrating: city.celebrating,
-          harbor: cityBuildingsNow.includes('harbor'),
-          offshore: cityBuildingsNow.includes('offshore_platform'),
-        };
         try {
-          const paint = () => this.renderer?.renderCityRadius(canvas, g, city, radiusTw, (t) => tileBaseYield(t, civ, flags), otherWorked);
-          paint();
-          // Yield icons may still be decoding on the very first open: repaint once they are.
-          void this.renderer.uiIconsReady().then(() => {
-            if (canvas.isConnected) paint();
-          });
+          this.renderer.renderCityRadius(canvas, g, city, radiusTw, gridCells);
         } catch (err) {
           console.warn('city radius render', err);
         }
       }
-      const detail = overlay.querySelector('[data-testid="city-tile-detail"]') as HTMLElement | null;
-      overlay.querySelectorAll('.city-radius-iso .mini-cell').forEach((el) => {
-        const show = () => {
-          const tip = el.querySelector('.tile-tip');
-          if (detail && tip) detail.innerHTML = tip.innerHTML;
-        };
-        el.addEventListener('pointerenter', show);
-        el.addEventListener('focus', show);
-      });
+      this.wireCityGrid(overlay, city, detailDefault);
+      // Measure the real room for the grid; if the guess was off, redraw once at the right size.
+      const m = this.measureCityGridRoom(overlay);
+      const prev = this.cityGridFit?.key === gridKey ? this.cityGridFit : null;
+      if (m.avail > 0 && !prev) {
+        this.cityGridFit = { key: gridKey, ...m };
+        if (Math.abs(m.avail - gridAvail) > 2 || m.twoCol) {
+          this.showCity();
+          return;
+        }
+      }
     }
     overlay.querySelectorAll('[data-enqueue]').forEach((b) =>
       b.addEventListener('click', (ev) => {
@@ -5999,20 +6322,6 @@ export class App {
       // CITY-PROD-IDLE-NO-PROMPT: rush-complete leaves Idle — prompt next build
       if (c && !c.production && this.maybeShowProductionPicker()) return;
       this.showCity();
-    });
-    overlay.querySelectorAll('[data-dx][data-dy]').forEach((el) => {
-      el.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        const dx = Number((el as HTMLElement).dataset.dx);
-        const dy = Number((el as HTMLElement).dataset.dy);
-        this.cityTileFocus = { cityId: city.id, dx, dy };
-        const result = toggleWorkedTile(city, g.map, dx, dy);
-        // Civ II: a citizen taken off a tile becomes an entertainer, not an idle worker.
-        if (result.ok && result.kind === 'unwork' && idleCitizens(city) > 0) addSpecialist(city, 'entertainer');
-        g.statusMessage = result.message;
-        this.showCity();
-        this.updateHUD();
-      });
     });
     const refreshCity = () => {
       this.showCity();
