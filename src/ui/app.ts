@@ -53,7 +53,7 @@ import type { Tile, GameLogEntry } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
 import * as combatMod from '../game/combat';
-import { buildAdvisorReports, type AdvisorLink, type AdvisorLine } from '../game/advisors';
+import { buildAdvisorReports, ownedCities, ownedUnits, type AdvisorLink, type AdvisorLine } from '../game/advisors';
 import { PEDIA_CATEGORIES, filterPediaEntries, type PediaCategory, type PediaEntry } from '../game/pedia';
 import { hasOceanInWorkRadius, isCoastal } from '../game/map';
 import {
@@ -117,6 +117,17 @@ const MAP_SIZE_OPTIONS: { id: MapSize; label: string; hint: string }[] = [
   { id: 'medium', label: 'Medium', hint: 'Standard' },
   { id: 'large', label: 'Large', hint: 'Epic map' },
 ];
+
+
+/** Human-readable production id (unit / building / wonder), never snake_case keys. */
+function productionDisplayName(prodId: string | null | undefined): string {
+  if (!prodId) return 'Idle';
+  return (
+    UNIT_TYPES.find((u) => u.id === prodId)?.name ??
+    BUILDINGS.find((b) => b.id === prodId)?.name ??
+    prodId
+  );
+}
 
 function wonderFrameSx(id: string): number {
   return wonderSpriteX(id);
@@ -4836,17 +4847,13 @@ export class App {
         if (selCity && selCity.civId === g.config.playerCivId) {
           up.innerHTML = `
             <h3 data-testid="unit-name">${selCity.name}</h3>
-            <p>Size ${selCity.size} · ${selCity.production ?? 'Idle'}</p>
+            <p data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}</p>
             <p data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
             <p class="muted">Double-click the city tile, or use Open City below.</p>`;
         } else {
-          const pid = g.config.playerCivId;
-          const cities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
-            (c) => c.civId === pid
-          );
-          const units = coerceArrayProp<(typeof g.units)[number]>(g, 'units').filter(
-            (x) => x.civId === pid && x.embarkedOn === null
-          );
+          // EMPIRE-PANEL-CITY-COUNT-MISMATCH: same Number()-coerced ownership as Advisors.
+          const cities = ownedCities(g);
+          const units = ownedUnits(g);
           const movable = this.playerMovableUnits();
           const nextU = movable[0];
           const nextName = nextU
@@ -4879,7 +4886,7 @@ export class App {
               <span class="muted">(${turnsTxt})</span></div>
             <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy}
               ${this.sheetIcon('unhappy', 'Unhappy')} ${unhappy}
-              <span class="muted">${cities.length} cities · ${units.length} units</span></div>
+              <span class="muted" data-testid="empire-counts">${cities.length} cities · ${units.length} units</span></div>
             <button type="button" class="empire-rates" data-testid="empire-rates" title="Open science and treasury rates">
               <span>Sci <strong>${civ.scienceRate * 10}%</strong></span>
               <span>Lux <strong>${civ.luxRate * 10}%</strong></span>
@@ -5176,6 +5183,7 @@ export class App {
     coerceArrayProp<string>(civ, 'techs');
     const civDef = CIVS[city.civId]!;
     if (city.civId === g.config.playerCivId) {
+      g.scrubIllegalBuildings(city);
       g.scrubIllegalProduction(city);
     }
     const cap = cities.find(

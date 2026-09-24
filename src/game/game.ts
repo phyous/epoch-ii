@@ -1130,12 +1130,13 @@ export class Game {
     // land
     if (isLand(tile) || city) return true;
     // embark onto friendly transport
-    const transport = this.unitsAt(x, y).find(
-      (u) =>
-        u.civId === unit.civId &&
-        this.getUnitType(u.typeId).transport &&
-        (this.getUnitType(u.typeId).transport ?? 0) > u.cargo.length
-    );
+    const transport = this.unitsAt(x, y).find((u) => {
+      if (u.civId !== unit.civId) return false;
+      const cap = this.getUnitType(u.typeId).transport ?? 0;
+      if (!cap) return false;
+      const cargo = Array.isArray(u.cargo) ? u.cargo : (u.cargo = []);
+      return cap > cargo.length;
+    });
     return !!transport;
   }
 
@@ -1496,12 +1497,14 @@ export class Game {
 
     // Embark land unit onto transport
     if (ut.domain === 'land' && isOcean(tile)) {
-      const transport = this.unitsAt(x, y).find(
-        (u) =>
-          u.civId === unit.civId &&
-          (this.getUnitType(u.typeId).transport ?? 0) > u.cargo.length
-      );
+      const transport = this.unitsAt(x, y).find((u) => {
+        if (u.civId !== unit.civId) return false;
+        const cap = this.getUnitType(u.typeId).transport ?? 0;
+        const cargo = Array.isArray(u.cargo) ? u.cargo : (u.cargo = []);
+        return cap > cargo.length;
+      });
       if (!transport) return false;
+      if (!Array.isArray(transport.cargo)) transport.cargo = [];
       transport.cargo.push(unit.id);
       unit.embarkedOn = transport.id;
       unit.x = x;
@@ -1536,9 +1539,10 @@ export class Game {
     }
 
     // Move cargo with the ship (land units on transports, aircraft on carriers).
-    if (unit.cargo.length) {
-      for (const cid of unit.cargo) {
-        const c = this.units.find((u) => u.id === cid);
+    const shipCargo = Array.isArray(unit.cargo) ? unit.cargo : (unit.cargo = []);
+    if (shipCargo.length) {
+      for (const cid of shipCargo) {
+        const c = this.units.find((u) => Number(u.id) === Number(cid));
         if (c) {
           c.x = x;
           c.y = y;
@@ -1597,14 +1601,14 @@ export class Game {
 
   /** Land cargo of a transport (aircraft on a carrier deck are not unloaded). */
   landCargo(transport: Unit): Unit[] {
-    return transport.cargo
+    return (Array.isArray(transport.cargo) ? transport.cargo : (transport.cargo = []))
       .map((id) => this.units.find((u) => u.id === id))
       .filter((u): u is Unit => !!u && this.getUnitType(u.typeId).domain === 'land');
   }
 
   /** Aircraft parked on a carrier. */
   airCargo(carrier: Unit): Unit[] {
-    return carrier.cargo
+    return (Array.isArray(carrier.cargo) ? carrier.cargo : (carrier.cargo = []))
       .map((id) => this.units.find((u) => u.id === id))
       .filter((u): u is Unit => !!u && this.getUnitType(u.typeId).domain === 'air');
   }
@@ -1698,6 +1702,7 @@ export class Game {
     if (!unit || !transport) return false;
     if (unit.civId !== transport.civId) return false;
     const cap = this.getUnitType(transport.typeId).transport ?? 0;
+    if (!Array.isArray(transport.cargo)) transport.cargo = [];
     if (transport.cargo.length >= cap) return false;
     if (Math.max(Math.abs(unit.x - transport.x), Math.abs(unit.y - transport.y)) > 1) return false;
     transport.cargo.push(unit.id);
@@ -1979,15 +1984,22 @@ export class Game {
   }
 
   removeUnit(unit: Unit): void {
+    // UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND: coerce cargo — legacy/corrupt units may
+    // lack an array; iterating undefined threw after spawnCity and left ghost settlers.
+    const cargo = Array.isArray(unit.cargo) ? unit.cargo : [];
+    unit.cargo = cargo;
     // Drop cargo into ocean = lost
-    for (const cid of unit.cargo) {
-      this.units = this.units.filter((u) => u.id !== cid);
+    for (const cid of cargo) {
+      this.units = this.units.filter((u) => Number(u.id) !== Number(cid));
     }
     if (unit.embarkedOn !== null) {
-      const t = this.units.find((u) => u.id === unit.embarkedOn);
-      if (t) t.cargo = t.cargo.filter((id) => id !== unit.id);
+      const t = this.units.find((u) => Number(u.id) === Number(unit.embarkedOn));
+      if (t) {
+        const tc = Array.isArray(t.cargo) ? t.cargo : [];
+        t.cargo = tc.filter((id) => Number(id) !== Number(unit.id));
+      }
     }
-    this.units = this.units.filter((u) => u.id !== unit.id);
+    this.units = this.units.filter((u) => Number(u.id) !== Number(unit.id));
   }
 
   /**
@@ -2298,13 +2310,21 @@ export class Game {
 
   foundCity(unit: Unit): boolean {
     if (!this.canFoundCity(unit)) return false;
-    const city = this.spawnCity(unit.civId, unit.x, unit.y);
+    // Consume settler before spawning the city so a later throw cannot leave a
+    // living settler on the newly founded tile (UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND).
+    const civId = unit.civId;
+    const x = Number(unit.x);
+    const y = Number(unit.y);
+    const unitId = unit.id;
     this.removeUnit(unit);
-    if (unit.civId === this.config.playerCivId) {
+    // Belt: ensure id is gone even if cargo/embark bookkeeping was corrupt.
+    this.units = this.units.filter((u) => Number(u.id) !== Number(unitId));
+    const city = this.spawnCity(civId, x, y);
+    if (Number(civId) === Number(this.config.playerCivId)) {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
       this.screen = 'city';
-    } else if (this.selectedUnitId === unit.id) {
+    } else if (this.selectedUnitId !== null && Number(this.selectedUnitId) === Number(unitId)) {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
     }
@@ -3195,7 +3215,11 @@ export class Game {
     if (actor.id === this.config.playerCivId) this.checkGovernmentPrompt();
     if (result.inciteToCivId != null) {
       // Full revolt path: sticky city-lost log, palace, elimination, victory check.
-      this.revoltCity(city, result.inciteToCivId);
+      // FALSE-REVOLT: never surface the espionage success line if ownership refused.
+      const flipped = this.revoltCity(city, result.inciteToCivId);
+      if (!flipped) {
+        this.log('Incite revolt failed to transfer ownership.', 'spy');
+      }
     } else {
       this.log(result.message, 'spy');
     }
@@ -3921,11 +3945,15 @@ export class Game {
   processCity(city: City): void {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian) return;
+    // INLAND-CITY-HAS-PORT-FACILITY (main): drop illegal completed coastal buildings
+    this.scrubIllegalBuildings(city);
     const gov = activeGovernment(civ);
     let yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     // Industrial pollution reads this turn's shield output (processCivEconomy runs after).
     this.cityShieldsThisTurn.set(city.id, yld.shields);
 
+    // Snapshot before the mood refresh — updateHappiness clears disorderTurns when content.
+    const wasDisordered = (city.disorderTurns ?? 0) > 0;
     // Mood before yields so disorder / celebration affect this turn
     this.refreshCityMood(city, yld);
 
@@ -3937,7 +3965,7 @@ export class Game {
         this.log(`${city.name} is in civil disorder!${why ? ` (${why})` : ''}`, 'city', city);
       }
     } else {
-      if ((city.disorderTurns ?? 0) > 0) {
+      if (wasDisordered) {
         this.log(`${city.name} restored order.`, 'city', city);
       }
       city.disorderTurns = 0;
@@ -4002,27 +4030,34 @@ export class Game {
       }
     }
 
-    // Prolonged disorder flip risk: after 6+ turns with no garrison
-    if (disorder && city.disorderTurns >= 6 && city.size >= 2) {
+    // Prolonged disorder flip risk: after 6+ turns with no garrison.
+    // CONTENT-CITY-REVOLT-TO-BARBARIANS: require live unrest (unhappy > happy), not a
+    // stale disorderTurns left over after the city looked content in the UI.
+    if (disorder && isInDisorder(city) && city.disorderTurns >= 6 && city.size >= 2) {
       const garrison = this.unitsAt(city.x, city.y).some(
         (u) => u.civId === city.civId && UNIT_TYPES.find((t) => t.id === u.typeId)?.role === 'military'
       );
       if (!garrison) {
+        // FALSE-REVOLT-OWNERSHIP-TRANSFER / BARBARIANS-OFF-ENCLAVE:
+        // With Barbs: Off, prolonged disorder must not forge ownership changes at
+        // all — neither barb enclaves nor wartime "joined Romans!" flips. The
+        // reported bug showed a join ticker while the city stayed foreign.
+        // When Barbs are on: prefer a living wartime enemy; otherwise a non-
+        // eliminating barb enclave (PLAY64). Spy incite / combat capture unchanged.
+        const barbsOff = (this.config.barbarians ?? 'restless') === 'off';
+        if (barbsOff) return;
         const enemies = civ.atWar.filter(
-          (id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive
+          (id) =>
+            Number(id) !== BARBARIAN_CIV_ID && this.civs[Number(id)]?.alive
         );
-        // BARBARIANS-OFF-ENCLAVE: never birth barb cities when Barbs: Off.
-        // PLAY64-PHANTOM-CONQUEST: even with Barbs on (e.g. Sedentary), do not
-        // convert a civ's last city/settler foothold into a barb enclave — that
-        // passively eliminates unmet rivals and triggers false conquest.
-        // Non-last cities may still flip to barbs; wartime enemy flips still OK.
-        let target: number | null = enemies.length > 0 ? this.rng.pick(enemies) : null;
-        if (target == null && (this.config.barbarians ?? 'restless') !== 'off') {
+        let target: number | null =
+          enemies.length > 0 ? Number(this.rng.pick(enemies)) : null;
+        if (target == null) {
           const hasOtherCity = this.cities.some(
-            (c) => c.civId === city.civId && c.id !== city.id
+            (c) => Number(c.civId) === Number(city.civId) && c.id !== city.id
           );
           const hasSettler = this.units.some(
-            (u) => u.civId === city.civId && u.typeId === 'settler'
+            (u) => Number(u.civId) === Number(city.civId) && u.typeId === 'settler'
           );
           if (hasOtherCity || hasSettler) {
             target = BARBARIAN_CIV_ID;
@@ -4080,24 +4115,34 @@ export class Game {
     }
   }
 
-  /** City flips from prolonged disorder (no garrison). */
-  revoltCity(city: City, newCivId: number): void {
-    const oldCiv = city.civId;
-    if (newCivId === oldCiv) return;
+  /**
+   * City flips from prolonged disorder (no garrison) or spy incite.
+   * FALSE-REVOLT-OWNERSHIP-TRANSFER: returns true only after ownership changes;
+   * the "revolted and joined" ticker is emitted only then (never on refuse).
+   */
+  revoltCity(city: City, newCivId: number): boolean {
+    const oldCiv = Number(city.civId);
+    const dest = Number(newCivId);
+    if (dest === oldCiv) return false;
     // Safety net: never let a barb revolt wipe a playable civ's last foothold
     // (false conquest without player contact). Callers should already skip this.
-    if (newCivId === BARBARIAN_CIV_ID && oldCiv !== BARBARIAN_CIV_ID) {
+    if (dest === BARBARIAN_CIV_ID && oldCiv !== BARBARIAN_CIV_ID) {
       const hasOtherCity = this.cities.some(
-        (c) => c.civId === oldCiv && c.id !== city.id
+        (c) => Number(c.civId) === oldCiv && c.id !== city.id
       );
       const hasSettler = this.units.some(
-        (u) => u.civId === oldCiv && u.typeId === 'settler'
+        (u) => Number(u.civId) === oldCiv && u.typeId === 'settler'
       );
-      if (!hasOtherCity && !hasSettler) return;
+      if (!hasOtherCity && !hasSettler) return false;
+      // CONTENT-CITY-REVOLT-TO-BARBARIANS: barb enclaves only from true civil disorder.
+      // Spy incite uses non-barb targets; combat capture uses captureCity.
+      if (!isInDisorder(city)) return false;
     }
     this.disbandHomedUnits(city, oldCiv);
     this.applyCaptureBuildingRules(city);
-    city.civId = newCivId;
+    city.civId = dest;
+    // Belt-and-suspenders: never announce a join if ownership did not stick.
+    if (Number(city.civId) !== dest) return false;
     city.production = 'warrior';
     city.shields = 0;
     city.tradeRoutes = [];
@@ -4107,7 +4152,7 @@ export class Game {
     city.content = city.size;
     city.celebrating = false;
     const toName =
-      newCivId === BARBARIAN_CIV_ID ? 'Barbarians' : CIVS[newCivId]?.name ?? 'rebels';
+      dest === BARBARIAN_CIV_ID ? 'Barbarians' : CIVS[dest]?.name ?? 'rebels';
     const revoltMsg = `${city.name} revolted and joined ${toName}!`;
     if (oldCiv === this.config.playerCivId) {
       this.notePlayerCityLoss(revoltMsg, 'city', city);
@@ -4115,18 +4160,19 @@ export class Game {
       this.log(revoltMsg, 'city', city);
     }
     this.ensurePalace(oldCiv);
-    this.ensurePalace(newCivId);
+    this.ensurePalace(dest);
     if (
-      !this.cities.some((c) => c.civId === oldCiv) &&
-      !this.units.some((u) => u.civId === oldCiv && u.typeId === 'settler')
+      !this.cities.some((c) => Number(c.civId) === oldCiv) &&
+      !this.units.some((u) => Number(u.civId) === oldCiv && u.typeId === 'settler')
     ) {
       if (oldCiv !== BARBARIAN_CIV_ID) {
         this.civs[oldCiv]!.alive = false;
-        this.units = this.units.filter((u) => u.civId !== oldCiv);
+        this.units = this.units.filter((u) => Number(u.civId) !== oldCiv);
         this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
       }
     }
     this.evaluateVictory();
+    return true;
   }
 
   prodCost(id: string): number {
@@ -4784,6 +4830,37 @@ export class Game {
   }
 
   /**
+   * Remove completed requiresCoast buildings (e.g. Port Facility) from non-coastal
+   * cities — legacy saves / built before the queue gate. Effects (maintenance,
+   * ship speed) stop once removed from city.buildings. Same isCoastal as labels.
+   * Returns removed building ids.
+   */
+  scrubIllegalBuildings(city: City): string[] {
+    hydrateCity(city);
+    if (!city.buildings.length) return [];
+    if (isCoastal(this.map, city.x, city.y)) return [];
+    const removed: string[] = [];
+    city.buildings = city.buildings.filter((id) => {
+      const b = BUILDINGS.find((x) => x.id === id);
+      if (b?.requiresCoast) {
+        removed.push(id);
+        return false;
+      }
+      return true;
+    });
+    if (removed.length > 0 && city.civId === this.config.playerCivId) {
+      for (const id of removed) {
+        const name = BUILDINGS.find((b) => b.id === id)?.name ?? id;
+        this.log(
+          `${city.name} lost ${name} — not coastal (Port Facility needs a coastal city).`,
+          'city'
+        );
+      }
+    }
+    return removed;
+  }
+
+  /**
    * Clear illegal production (missing tech, or coastal project in inland city).
    * Returns true if production was cleared.
    */
@@ -5178,7 +5255,7 @@ export class Game {
     const units = data.units as Unit[];
     for (const u of units) {
       if (u.veteran === undefined) u.veteran = 0;
-      if (!u.cargo) u.cargo = [];
+      if (!Array.isArray(u.cargo)) u.cargo = [];
       if (u.embarkedOn === undefined) u.embarkedOn = null;
       if (u.gotoPath === undefined) u.gotoPath = null;
       // Multi-turn terrain work / standing orders (rules2): absent in older saves.
@@ -5313,6 +5390,8 @@ export class Game {
       for (const c of g.cities) {
         hydrateCity(c);
         ensureWorkedTiles(c, g.map);
+        // INLAND-CITY-HAS-PORT-FACILITY: scrub completed Port Facility inland
+        g.scrubIllegalBuildings(c);
       }
     }
     g.saveVersion = 2;

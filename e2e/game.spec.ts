@@ -5828,6 +5828,239 @@ test.describe('Epoch II', () => {
     expect(result.atWarNow).toBe(false);
   });
 
+  // EMPIRE-PANEL-CITY-COUNT-MISMATCH [P2]: Empire sidebar city/unit totals must match
+  // Advisors (ownedCities / ownedUnits with Number() coercion). Strict === under-counted
+  // after save/UI stringization; Empire also omitted embarked units vs Military "total".
+  test('EMPIRE-PANEL-CITY-COUNT-MISMATCH: Empire matches Advisors after 3rd city', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { researching: string | null; researchProgress: number }[];
+          cities: {
+            id: number;
+            name: string;
+            civId: number | string;
+            size: number;
+            production: string | null;
+            x: number;
+            y: number;
+          }[];
+          units: {
+            id: number;
+            civId: number | string;
+            typeId: string;
+            x: number;
+            y: number;
+            embarkedOn: number | null;
+            movesLeft: number;
+          }[];
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          cityNameIdx: number[];
+          cityAt: (x: number, y: number) => unknown;
+          spawnCity: (civId: number, x: number, y: number, size?: number) => { id: number; name: string };
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown[];
+          tooCloseToCity: (x: number, y: number) => boolean;
+        };
+        __epochApp: {
+          pendingSciencePickerAfterCity: boolean;
+          sciencePickerGate: boolean;
+          productionPickerGate: boolean;
+          screen: string;
+          updateHUD: () => void;
+          showAdvisors: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+
+      // Keep only player cities; rebuild to exactly two owned cities then found a third.
+      g.cities = g.cities.filter((c) => Number(c.civId) === Number(pid));
+      g.units = g.units.filter((u) => Number(u.civId) === Number(pid));
+      while (g.cities.length > 2) g.cities.pop();
+      g.cityNameIdx = g.cityNameIdx.map(() => Math.max(2, g.cityNameIdx[pid] ?? 0));
+
+      const lands: { x: number; y: number }[] = [];
+      for (let y = 0; y < g.map.height; y++) {
+        for (let x = 0; x < g.map.width; x++) {
+          const t = g.map.tiles[y]![x]!;
+          if (t.terrain === 'ocean' || t.terrain === 'mountains') continue;
+          if (g.cityAt(x, y)) continue;
+          if (typeof g.tooCloseToCity === 'function' && g.tooCloseToCity(x, y)) continue;
+          lands.push({ x, y });
+        }
+      }
+      while (g.cities.length < 2 && lands.length) {
+        const spot = lands.shift()!;
+        g.spawnCity(pid, spot.x, spot.y, 1);
+      }
+      if (g.cities.length < 2) return { ok: false as const, reason: 'need 2 cities' };
+
+      // Founding tile for 3rd city
+      const spot = lands.find((s) => !g.cityAt(s.x, s.y) && !g.tooCloseToCity(s.x, s.y));
+      if (!spot) return { ok: false as const, reason: 'no founding tile' };
+      g.units = g.units.filter((u) => !(u.x === spot.x && u.y === spot.y));
+      const settler = g.spawnUnit(pid, 'settler', spot.x, spot.y);
+      const su = g.units.find((u) => u.id === settler.id)!;
+      su.movesLeft = 2;
+      g.selectedUnitId = su.id;
+      g.selectedCityId = null;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      app.pendingSciencePickerAfterCity = false;
+      app.sciencePickerGate = false;
+      app.productionPickerGate = false;
+      g.playerJustDiscovered = null;
+      g.playerProductionIdleQueue = [];
+      g.civs[pid]!.researching = 'pottery';
+      g.civs[pid]!.researchProgress = 0;
+      app.updateHUD();
+      return { ok: true as const, beforeCities: g.cities.length, settlerId: su.id, x: spot.x, y: spot.y };
+    });
+    expect(setup.ok, JSON.stringify(setup)).toBeTruthy();
+    if (!setup.ok) return;
+
+    await expect(page.getByTestId('btn-found')).toBeVisible();
+    await page.getByTestId('btn-found').click();
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('city-modal')).toHaveCount(0);
+
+    const counts = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          civs: { researching: string | null; researchProgress: number }[];
+          cities: { id: number; civId: number | string; name: string; production: string | null }[];
+          units: {
+            id: number;
+            civId: number | string;
+            embarkedOn: number | null;
+            typeId: string;
+            x: number;
+            y: number;
+          }[];
+          selectedUnitId: number | null;
+          selectedCityId: number | null;
+          screen: string;
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown[];
+        };
+        __epochApp: {
+          updateHUD: () => void;
+          showAdvisors: () => void;
+          screen: string;
+          sciencePickerGate: boolean;
+          productionPickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          hideOverlay?: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      const owned = g.cities.filter((c) => Number(c.civId) === Number(pid));
+      if (owned.length < 3) return { ok: false as const, reason: `only ${owned.length} cities` };
+
+      // Reproduce stringized civId on the newest city + one unit (ADVISOR Number() path).
+      const newest = owned[owned.length - 1]!;
+      (newest as { civId: number | string }).civId = String(pid);
+      const city0 = owned[0]!;
+      const u0 = g.spawnUnit(pid, 'warrior', city0.x, city0.y);
+      const unit0 = g.units.find((u) => u.id === u0.id)!;
+      (unit0 as { civId: number | string }).civId = String(pid);
+
+      // Embark one unit so old Empire filter (embarkedOn === null) would under-count.
+      const transport = g.spawnUnit(pid, 'trireme', city0.x, city0.y);
+      const cargo = g.spawnUnit(pid, 'warrior', city0.x, city0.y);
+      const cargoU = g.units.find((u) => u.id === cargo.id)!;
+      cargoU.embarkedOn = transport.id;
+
+      const cityN = g.cities.filter((c) => Number(c.civId) === Number(pid)).length;
+      const unitN = g.units.filter((u) => Number(u.civId) === Number(pid)).length;
+
+      for (const c of owned) {
+        if (!c.production) c.production = 'warrior';
+      }
+      // Tiny late-game often has researching=null → science picker blocks Advisors.
+      g.civs[pid]!.researching = 'future_tech';
+      g.civs[pid]!.researchProgress = 0;
+      g.playerJustDiscovered = null;
+      g.playerProductionIdleQueue = [];
+      app.pendingSciencePickerAfterCity = false;
+      app.sciencePickerGate = false;
+      app.productionPickerGate = false;
+
+      g.selectedUnitId = null;
+      g.selectedCityId = null;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      if (typeof app.hideOverlay === 'function') app.hideOverlay();
+      app.updateHUD();
+      return { ok: true as const, cityN, unitN, names: owned.map((c) => c.name) };
+    });
+    expect(counts.ok, JSON.stringify(counts)).toBeTruthy();
+    if (!counts.ok) return;
+
+    await expect(page.getByTestId('empire-glance')).toBeVisible();
+    const empireCounts = page.getByTestId('empire-counts');
+    await expect(empireCounts).toContainText(`${counts.cityN} cities`);
+    await expect(empireCounts).toContainText(`${counts.unitN} units`);
+
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          civs: { researching: string | null; researchProgress: number }[];
+          config: { playerCivId: number };
+          screen: string;
+          playerJustDiscovered: string | null;
+          playerProductionIdleQueue: unknown[];
+        };
+        __epochApp: {
+          showAdvisors: () => void;
+          screen: string;
+          sciencePickerGate: boolean;
+          productionPickerGate: boolean;
+          pendingSciencePickerAfterCity: boolean;
+          hideOverlay?: () => void;
+        };
+      };
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      const pid = g.config.playerCivId;
+      g.civs[pid]!.researching = 'future_tech';
+      g.civs[pid]!.researchProgress = 0;
+      g.playerJustDiscovered = null;
+      g.playerProductionIdleQueue = [];
+      app.pendingSciencePickerAfterCity = false;
+      app.sciencePickerGate = false;
+      app.productionPickerGate = false;
+      g.screen = 'playing';
+      app.screen = 'playing';
+      if (typeof app.hideOverlay === 'function') app.hideOverlay();
+      app.showAdvisors();
+    });
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const domestic = page.getByTestId('advisor-domestic');
+    await expect(domestic).toContainText(new RegExp(`Cities:\\s*${counts.cityN}`));
+    const military = page.getByTestId('advisor-military');
+    await expect(military).toContainText(new RegExp(`${counts.unitN}\\s*total`));
+    const trade = page.getByTestId('advisor-trade');
+    for (const name of counts.names) {
+      await expect(trade).toContainText(name);
+    }
+  });
+
   // CITY-ENEMY-STACK-NO-CAPTURE [P1]: AI moveUnit onto empty foreign city must capture
   // (barbarians already used tryAttack; AI moveToward used peaceful moveUnit).
   test('CITY-ENEMY-STACK-NO-CAPTURE: move onto empty enemy city captures', async ({ page }) => {
@@ -8696,7 +8929,514 @@ test.describe('Epoch II', () => {
     }
   });
 
+  // --- CONTENT-CITY-REVOLT-TO-BARBARIANS ---
+  // Content / non-disorder cities must not flip via "revolted and joined Barbarians".
+  // Stale disorderTurns after mood clears (entertainer / lux) must not authorize a flip.
 
+  test('CONTENT-CITY-REVOLT: content city with stale disorderTurns does not barb-flip', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      // Second city so a barb flip would be non-eliminating.
+      g.cities.push({
+        id: 9301,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 3),
+        y: city.y,
+        name: 'Holdout',
+        size: 1,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 1,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      // Size 2 Autocracy → unhappy = 0 (content) despite stale disorderTurns.
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = (rival.atWar ?? []).filter((id: number) => id === BARBARIAN_CIV_ID);
+      city.size = 2;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 0;
+      city.content = 2;
+      city.unhappy = 0;
+
+      g.processCity(city);
+
+      const owner = g.cities.find((c: any) => c.id === city.id)?.civId;
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      return {
+        ok: true as const,
+        owner,
+        disorderTurns: city.disorderTurns,
+        unhappy: city.unhappy,
+        happy: city.happy,
+        flipped: owner === BARBARIAN_CIV_ID,
+        revoltMsg: /revolted and joined Barbarians/i.test(logs),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flipped).toBe(false);
+      expect(result.revoltMsg).toBe(false);
+      expect(result.disorderTurns).toBe(0);
+      expect(result.unhappy).toBeLessThanOrEqual(result.happy);
+    }
+  });
+
+  test('CONTENT-CITY-REVOLT: entertainer clearing unrest resets stale disorderTurns (no flip)', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      g.cities.push({
+        id: 9302,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 3),
+        y: city.y,
+        name: 'Holdout',
+        size: 1,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 1,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      // Strip Radio/Monotheism happy so size-3 + entertainer is the balance path (PR #49).
+      rival.government = 'autocracy';
+      rival.techs = (rival.techs ?? []).filter(
+        (t: string) => t !== 'radio' && t !== 'monotheism'
+      );
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = (rival.atWar ?? []).filter((id: number) => id === BARBARIAN_CIV_ID);
+      city.size = 3;
+      city.buildings = [];
+      city.worked = [];
+      city.specialists = { entertainer: 1, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 1;
+      city.content = 1;
+      city.unhappy = 1;
+
+      g.processCity(city);
+
+      const owner = g.cities.find((c: any) => c.id === city.id)?.civId;
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      return {
+        ok: true as const,
+        disorderTurns: city.disorderTurns,
+        happy: city.happy,
+        unhappy: city.unhappy,
+        flipped: owner === BARBARIAN_CIV_ID,
+        revoltMsg: /revolted and joined Barbarians/i.test(logs),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flipped).toBe(false);
+      expect(result.revoltMsg).toBe(false);
+      expect(result.unhappy).toBeLessThanOrEqual(result.happy);
+      expect(result.disorderTurns).toBe(0);
+    }
+  });
+
+  test('CONTENT-CITY-REVOLT: prolonged disorder without garrison can still barb-flip', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      g.cities.push({
+        id: 9303,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 3),
+        y: city.y,
+        name: 'Holdout',
+        size: 2,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: [],
+        happy: 0,
+        content: 2,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      // Match PLAY64: Autocracy size 4 → unhappy > happy even with Radio +1.
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = (rival.atWar ?? []).filter((id: number) => id === BARBARIAN_CIV_ID);
+      // Civ II rules (great/overhaul): AI civs get 4 content citizens, so a size-4 city is
+      // content. Size 8 guarantees unhappy > happy with no garrison / luxuries.
+      city.size = 8;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+
+      g.processCity(city);
+
+      const flipped = g.cities.find((c: any) => c.id === city.id);
+      const logs = (g.logEntries ?? []).map((e: any) => e.text).join('\n');
+      return {
+        ok: true as const,
+        flippedToBarb: flipped?.civId === BARBARIAN_CIV_ID,
+        revoltMsg: /revolted and joined Barbarians/i.test(logs),
+        rivalCities: g.cities.filter((c: any) => c.civId === rival.id).length,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flippedToBarb).toBe(true);
+      expect(result.revoltMsg).toBe(true);
+      expect(result.rivalCities).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+
+  // --- FALSE-REVOLT-OWNERSHIP-TRANSFER ---
+  // Ticker "revolted and joined {Civ}!" must only fire after ownership actually
+  // changes. Barbs Off: no disorder ownership flips (not even wartime enemy).
+
+  test('FALSE-REVOLT: Barbs Off wartime disorder does not emit joined-Romans or flip', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      g.config.barbarians = 'off';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      city.name = 'Zimbabwe';
+
+      // Second city so eliminating-flip guards are irrelevant
+      g.cities.push({
+        id: 9601,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 4),
+        y: city.y,
+        name: 'Holdout',
+        size: 2,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: ['palace'],
+        happy: 0,
+        content: 2,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = [pid];
+      const player = g.civs[pid];
+      if (!player.atWar.includes(rival.id)) player.atWar.push(rival.id);
+
+      city.size = 4;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 0;
+      city.content = 0;
+      city.unhappy = 4;
+
+      const ownerBefore = city.civId;
+      const playerCitiesBefore = g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length;
+      const log0 = (g.logEntries ?? []).length;
+      g.processCity(city);
+      const logs = (g.logEntries ?? []).slice(log0).map((e: any) => e.text).join('\n');
+
+      return {
+        ok: true as const,
+        ownerBefore,
+        ownerAfter: city.civId,
+        pid,
+        playerCitiesBefore,
+        playerCitiesAfter: g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length,
+        joinedRomans: /revolted and joined Romans/i.test(logs),
+        anyJoin: /revolted and joined/i.test(logs),
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.joinedRomans).toBe(false);
+      expect(result.anyJoin).toBe(false);
+      expect(result.ownerAfter).toBe(result.ownerBefore);
+      expect(result.ownerAfter).not.toBe(result.pid);
+      expect(result.playerCitiesAfter).toBe(result.playerCitiesBefore);
+    }
+  });
+
+  test('FALSE-REVOLT: successful wartime revolt updates owner and advisor city count', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      // Barbs on so wartime enemy flips remain eligible (Barbs Off forbids all disorder flips).
+      g.config.barbarians = 'sedentary';
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      city.name = 'Zimbabwe';
+
+      g.cities.push({
+        id: 9602,
+        civId: rival.id,
+        x: Math.min(g.map.width - 1, city.x + 4),
+        y: city.y,
+        name: 'Holdout',
+        size: 2,
+        food: 0,
+        shields: 0,
+        production: 'warrior',
+        buildings: ['palace'],
+        happy: 0,
+        content: 2,
+        unhappy: 0,
+        celebrating: false,
+        disorderTurns: 0,
+        tradeRoutes: [],
+        pollutionLocal: 0,
+        worked: [],
+        specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+      });
+
+      for (const u of g.units.filter((u: any) => u.civId === rival.id)) {
+        if (u.x === city.x && u.y === city.y) {
+          u.x = Math.max(0, city.x - 2);
+          u.y = Math.max(0, city.y - 2);
+        }
+      }
+
+      rival.government = 'autocracy';
+      rival.luxRate = 0;
+      rival.scienceRate = 5;
+      rival.atWar = [pid];
+      const player = g.civs[pid];
+      if (!player.atWar.includes(rival.id)) player.atWar.push(rival.id);
+
+      city.size = 4;
+      city.buildings = [];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.disorderTurns = 6;
+      city.happy = 0;
+      city.content = 0;
+      city.unhappy = 4;
+
+      const playerCitiesBefore = g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length;
+      const log0 = (g.logEntries ?? []).length;
+      const flipped = g.revoltCity(city, pid);
+      const logs = (g.logEntries ?? []).slice(log0).map((e: any) => e.text).join('\n');
+      app?.updateHUD?.();
+
+      // Advisor city count via ownedCities semantics
+      const advisorCities = g.cities.filter((c: any) => Number(c.civId) === Number(pid)).length;
+
+      return {
+        ok: true as const,
+        flipped,
+        owner: city.civId,
+        pid,
+        playerCitiesBefore,
+        advisorCities,
+        joinedRomans: /revolted and joined Romans/i.test(logs),
+        status: g.statusMessage,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.flipped).toBe(true);
+      expect(result.owner).toBe(result.pid);
+      expect(result.joinedRomans).toBe(true);
+      expect(result.advisorCities).toBe(result.playerCitiesBefore + 1);
+      expect(result.status).toMatch(/revolted and joined Romans/i);
+    }
+  });
+
+  test('FALSE-REVOLT: revoltCity refuse paths never emit joined ticker', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const BARBARIAN_CIV_ID = 19;
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const pid = g.config.playerCivId;
+      const rival = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+      if (!rival) return { ok: false as const, reason: 'no rival' };
+      const city = g.cities.find((c: any) => c.civId === rival.id);
+      if (!city) return { ok: false as const, reason: 'no city' };
+      city.name = 'Zimbabwe';
+
+      // Same-civ refuse
+      const logA0 = g.logEntries.length;
+      const a = g.revoltCity(city, rival.id);
+      const logsA = g.logEntries.slice(logA0).map((e: any) => e.text);
+
+      // Content city → barb refuse (CONTENT-CITY + safety net)
+      // Keep a second city so eliminating-guard is not the reason
+      if (!g.cities.some((c: any) => c.civId === rival.id && c.id !== city.id)) {
+        g.cities.push({
+          id: 9603,
+          civId: rival.id,
+          x: Math.min(g.map.width - 1, city.x + 3),
+          y: city.y,
+          name: 'Holdout',
+          size: 1,
+          food: 0,
+          shields: 0,
+          production: 'warrior',
+          buildings: [],
+          happy: 0,
+          content: 1,
+          unhappy: 0,
+          celebrating: false,
+          disorderTurns: 0,
+          tradeRoutes: [],
+          pollutionLocal: 0,
+          worked: [],
+          specialists: { entertainer: 0, taxman: 0, scientist: 0 },
+        });
+      }
+      city.happy = 2;
+      city.unhappy = 0;
+      city.content = 2;
+      city.disorderTurns = 0;
+      const logB0 = g.logEntries.length;
+      const b = g.revoltCity(city, BARBARIAN_CIV_ID);
+      const logsB = g.logEntries.slice(logB0).map((e: any) => e.text);
+
+      return {
+        ok: true as const,
+        a,
+        b,
+        logsA,
+        logsB,
+        owner: city.civId,
+        rivalId: rival.id,
+      };
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.a).toBe(false);
+      expect(result.b).toBe(false);
+      expect(result.logsA.join('\n')).not.toMatch(/revolted and joined/i);
+      expect(result.logsB.join('\n')).not.toMatch(/revolted and joined/i);
+      expect(result.owner).toBe(result.rivalId);
+    }
+  });
 
   // --- CONQUEST-VICTORY-RAGING-RIVAL-COLLAPSE + LAST-UNIT-KILL-ELIMINATES-CIV ---
 
@@ -9637,5 +10377,538 @@ test.describe('Epoch II', () => {
     expect(result.pickerInlandRejected).toBe(true);
     expect(result.pickerCoastalAccepted).toBe(true);
   });
+
+  test('INLAND-CITY-HAS-PORT-FACILITY: scrub completed Port Facility from inland; coastal keeps it', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const g = (window as unknown as { __epochGame: any }).__epochGame;
+      const app = (window as unknown as { __epochApp: any }).__epochApp;
+      const p = g.config.playerCivId;
+      const player = g.civs[p];
+      if (!player.techs.includes('map_making')) player.techs.push('map_making');
+
+      const city = g.cities.find((c: any) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no city' };
+
+      const neighbors = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ];
+      const clearWorkRadiusOcean = (c: { x: number; y: number }) => {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+            const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+            if (t && t.terrain === 'ocean') t.terrain = 'plains';
+          }
+        }
+      };
+      const forceCoastal = (c: { x: number; y: number }) => {
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = c.x + dx;
+          const ny = c.y + dy;
+          const t = g.map.tiles[ny]?.[nx];
+          if (!t) continue;
+          if (g.cities.some((o: any) => o.x === nx && o.y === ny)) continue;
+          t.terrain = 'ocean';
+          return true;
+        }
+        return false;
+      };
+      const isCoastalNow = (c: { x: number; y: number }) =>
+        neighbors.some(([dx, dy]) => g.map.tiles[c.y + dy]?.[c.x + dx]?.terrain === 'ocean');
+
+      // --- Pure inland: plant completed Port Facility (legacy / pre-gate), scrub removes it ---
+      clearWorkRadiusOcean(city);
+      if (isCoastalNow(city)) return { ok: false as const, reason: 'could not make inland' };
+      city.buildings = Array.from(new Set([...(city.buildings ?? []), 'walls', 'port']));
+      const beforeHasPort = city.buildings.includes('port');
+      const removed = g.scrubIllegalBuildings(city);
+      const afterHasPort = city.buildings.includes('port');
+      const keptWalls = city.buildings.includes('walls');
+
+      // showCity path also scrubs (UI refresh)
+      city.buildings = Array.from(new Set([...(city.buildings ?? []), 'port']));
+      g.selectedCityId = city.id;
+      app.showCity();
+      const afterShowHasPort = city.buildings.includes('port');
+      const portBldItem = document.querySelector('[data-testid="bld-item-port"]');
+      const coastLabel = document.querySelector('[data-testid="city-coast-label"]')?.textContent ?? '';
+
+      // processCity path
+      city.buildings = Array.from(new Set([...(city.buildings ?? []), 'port']));
+      g.processCity(city);
+      const afterProcessHasPort = city.buildings.includes('port');
+
+      // --- Coastal: keep Port Facility ---
+      clearWorkRadiusOcean(city);
+      if (!forceCoastal(city)) return { ok: false as const, reason: 'could not make coastal' };
+      if (!isCoastalNow(city)) return { ok: false as const, reason: 'coastal force failed' };
+      city.buildings = Array.from(new Set([...(city.buildings ?? []).filter((b: string) => b !== 'port'), 'port']));
+      const coastalRemoved = g.scrubIllegalBuildings(city);
+      const coastalKept = city.buildings.includes('port');
+      g.selectedCityId = city.id;
+      app.showCity();
+      const coastalBldItem = document.querySelector('[data-testid="bld-item-port"]');
+      const coastalLabel = document.querySelector('[data-testid="city-coast-label"]')?.textContent ?? '';
+
+      return {
+        ok: true as const,
+        beforeHasPort,
+        removed,
+        afterHasPort,
+        keptWalls,
+        afterShowHasPort,
+        portBldHidden: !portBldItem,
+        coastLabel,
+        afterProcessHasPort,
+        coastalRemoved,
+        coastalKept,
+        coastalBldShown: !!coastalBldItem,
+        coastalLabel,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.beforeHasPort).toBe(true);
+    expect(result.removed).toContain('port');
+    expect(result.afterHasPort).toBe(false);
+    expect(result.keptWalls).toBe(true);
+    expect(result.afterShowHasPort).toBe(false);
+    expect(result.portBldHidden).toBe(true);
+    expect(result.coastLabel).toMatch(/Inland/i);
+    expect(result.afterProcessHasPort).toBe(false);
+    expect(result.coastalRemoved).toEqual([]);
+    expect(result.coastalKept).toBe(true);
+    expect(result.coastalBldShown).toBe(true);
+    expect(result.coastalLabel).toMatch(/Coastal/i);
+  });
+
+
+  test('SETTLER-COMBAT-DEF-INFLATED: Settler on mountains keeps listed DEF 1; Warrior gets terrain', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          units: {
+            id: number;
+            civId: number;
+            typeId: string;
+            x: number;
+            y: number;
+            movesLeft: number;
+            hp: number;
+            maxHp: number;
+            fortified: boolean;
+            fortifyTurns: number;
+            veteran: number;
+          }[];
+          cities: { civId: number; x: number; y: number }[];
+          config: { playerCivId: number };
+          map: { tiles: { terrain: string; improvement: string | null }[][] };
+          civs: { id: number; alive: boolean; isBarbarian?: boolean; atWar: number[] }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => { id: number };
+          tryAttack: (u: unknown, x: number, y: number) => boolean;
+          lastCombatFeedback: { attack: number; defense: number; defenderName: string } | null;
+          cityAt: (x: number, y: number) => unknown;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const enemy = g.civs.find((c) => c.id !== p && c.alive && !c.isBarbarian);
+      if (!enemy) return { ok: false as const, reason: 'no enemy' };
+
+      // Field tile pair: mountains for defender, adjacent land for attacker
+      let dx = 5;
+      let dy = 5;
+      let ax = 6;
+      let ay = 5;
+      let found = false;
+      outer: for (let y = 2; y < g.map.tiles.length - 2; y++) {
+        for (let x = 2; x < (g.map.tiles[0]?.length ?? 0) - 2; x++) {
+          if (g.cityAt(x, y) || g.cityAt(x + 1, y)) continue;
+          const defTile = g.map.tiles[y]?.[x];
+          const atkTile = g.map.tiles[y]?.[x + 1];
+          if (!defTile || !atkTile) continue;
+          if (atkTile.terrain === 'ocean') continue;
+          dx = x;
+          dy = y;
+          ax = x + 1;
+          ay = y;
+          found = true;
+          break outer;
+        }
+      }
+      if (!found) return { ok: false as const, reason: 'no field tiles' };
+
+      g.map.tiles[dy]![dx]!.terrain = 'mountains';
+      g.map.tiles[dy]![dx]!.improvement = null;
+      g.map.tiles[ay]![ax]!.terrain = 'grassland';
+
+      g.units = g.units.filter(
+        (u) => !((u.x === dx && u.y === dy) || (u.x === ax && u.y === ay))
+      );
+
+      // Ensure war so attack proceeds
+      if (!g.civs[p]!.atWar.includes(enemy.id)) g.civs[p]!.atWar.push(enemy.id);
+      if (!enemy.atWar.includes(p)) enemy.atWar.push(p);
+
+      // --- Settler on mountains vs Warrior ---
+      const settlerSpawn = g.spawnUnit(p, 'settler', dx, dy);
+      const warriorSpawn = g.spawnUnit(enemy.id, 'warrior', ax, ay);
+      const settler = g.units.find((u) => u.id === settlerSpawn.id)!;
+      const warrior = g.units.find((u) => u.id === warriorSpawn.id)!;
+      settler.hp = settler.maxHp;
+      settler.fortified = false;
+      settler.fortifyTurns = 0;
+      settler.veteran = 0;
+      warrior.hp = warrior.maxHp;
+      warrior.movesLeft = 3;
+      warrior.veteran = 0;
+
+      g.tryAttack(warrior, settler.x, settler.y);
+      const settlerFb = g.lastCombatFeedback
+        ? { ...g.lastCombatFeedback }
+        : null;
+
+      // --- Control: Warrior on same mountains vs Warrior (terrain ×3 applies) ---
+      g.units = g.units.filter(
+        (u) => !((u.x === dx && u.y === dy) || (u.x === ax && u.y === ay))
+      );
+      const defWSpawn = g.spawnUnit(p, 'warrior', dx, dy);
+      const atkWSpawn = g.spawnUnit(enemy.id, 'warrior', ax, ay);
+      const defW = g.units.find((u) => u.id === defWSpawn.id)!;
+      const atkW = g.units.find((u) => u.id === atkWSpawn.id)!;
+      defW.hp = defW.maxHp;
+      defW.fortified = false;
+      defW.fortifyTurns = 0;
+      defW.veteran = 0;
+      atkW.hp = atkW.maxHp;
+      atkW.movesLeft = 3;
+      atkW.veteran = 0;
+      g.tryAttack(atkW, defW.x, defW.y);
+      const warriorFb = g.lastCombatFeedback
+        ? { ...g.lastCombatFeedback }
+        : null;
+
+      w.__epochApp.updateHUD();
+      return {
+        ok: true as const,
+        settlerDef: settlerFb?.defense ?? null,
+        settlerName: settlerFb?.defenderName ?? null,
+        warriorDef: warriorFb?.defense ?? null,
+        warriorName: warriorFb?.defenderName ?? null,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.settlerName).toMatch(/Settler/i);
+    // Listed Settler DEF is 1; mountains must NOT inflate civilians to 3
+    expect(result.settlerDef).toBe(1);
+    expect(result.warriorName).toMatch(/Warrior/i);
+    // Military still gets the terrain bonus. Civ II rules (great/overhaul): mountains ×2 → DEF 2.
+    expect(result.warriorDef).toBe(2);
+  });
+
+  test('WONDER-ORDERS-INTERNAL-ID: Orders shows Sky Gardens not hanging_gardens', async ({
+    page,
+  }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: {
+            id: number;
+            civId: number;
+            name: string;
+            size: number;
+            production: string | null;
+          }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+          selectedUnitId: number | null;
+          screen: string;
+        };
+        __epochApp: { updateHUD: () => void; screen: string };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p);
+      if (!city) return { ok: false as const, reason: 'no player city' };
+      city.production = 'hanging_gardens';
+      g.selectedUnitId = null;
+      g.selectedCityId = city.id;
+      g.screen = 'playing';
+      w.__epochApp.screen = 'playing';
+      w.__epochApp.updateHUD();
+      return { ok: true as const, cityName: city.name, size: city.size };
+    });
+
+    expect(setup.ok, JSON.stringify(setup)).toBeTruthy();
+    if (!setup.ok) return;
+
+    const prod = page.getByTestId('orders-city-prod');
+    await expect(prod).toBeVisible();
+    await expect(prod).toHaveText(new RegExp(`Size ${setup.size} · Sky Gardens`));
+    await expect(prod).not.toContainText('hanging_gardens');
+    // Also confirm unit / archer-style ids resolve (regression for all production items)
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          cities: { id: number; civId: number; production: string | null }[];
+          config: { playerCivId: number };
+          selectedCityId: number | null;
+        };
+        __epochApp: { updateHUD: () => void };
+      };
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+      city.production = 'archer';
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('orders-city-prod')).toHaveText(/Size \d+ · Archer/);
+    await expect(page.getByTestId('orders-city-prod')).not.toContainText(/^.*· archer$/);
+  });
+
+  test('UNIT-SUPPORT-BOOKKEEPING: founding survives missing cargo and removes settler', async ({ page }) => {
+    await page.goto('/?scenario=tiny');
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          units: { id: number; civId: number; typeId: string; x: number; y: number; cargo?: number[] | null }[];
+          cities: { civId: number; x: number; y: number }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => {
+            id: number;
+            cargo?: number[] | null;
+            x: number;
+            y: number;
+          };
+          foundCity: (u: unknown) => boolean;
+          canFoundCity: (u: unknown) => boolean;
+          cityAt: (x: number, y: number) => unknown;
+          tooCloseToCity: (x: number, y: number) => boolean;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const isLand = (x: number, y: number) => {
+        const t = g.map.tiles[y]?.[x];
+        return !!t && t.terrain !== 'ocean';
+      };
+      let spot: { x: number; y: number } | null = null;
+      for (let y = 1; y < g.map.height - 1 && !spot; y++) {
+        for (let x = 1; x < g.map.width - 1; x++) {
+          if (!isLand(x, y) || g.cityAt(x, y) || g.tooCloseToCity(x, y)) continue;
+          spot = { x, y };
+          break;
+        }
+      }
+      if (!spot) return { ok: false as const, reason: 'no spot' };
+      const settler = g.spawnUnit(p, 'settler', spot.x, spot.y);
+      // Simulate corrupted / legacy unit missing cargo
+      delete (settler as { cargo?: number[] }).cargo;
+      const beforeCities = g.cities.filter((c) => c.civId === p).length;
+      const beforeSettlers = g.units.filter((u) => u.civId === p && u.typeId === 'settler').length;
+      let threw: string | null = null;
+      let ok = false;
+      try {
+        ok = g.foundCity(settler);
+      } catch (e) {
+        threw = e instanceof Error ? e.message : String(e);
+      }
+      const afterCities = g.cities.filter((c) => c.civId === p).length;
+      const afterSettlers = g.units.filter((u) => u.civId === p && u.typeId === 'settler').length;
+      const stillThere = g.units.some((u) => u.id === settler.id);
+      return {
+        ok: true as const,
+        threw,
+        foundOk: ok,
+        beforeCities,
+        afterCities,
+        beforeSettlers,
+        afterSettlers,
+        stillThere,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    // Bug: missing cargo must not leave a founded city + living settler
+    expect(result.threw, JSON.stringify(result)).toBeNull();
+    expect(result.foundOk).toBe(true);
+    expect(result.afterCities).toBe(result.beforeCities + 1);
+    expect(result.afterSettlers).toBe(result.beforeSettlers - 1);
+    expect(result.stillThere).toBe(false);
+  });
+
+    test('UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND: multi-city founding consumes settlers', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as {
+        __epochGame: {
+          config: { playerCivId: number };
+          map: { width: number; height: number; tiles: { terrain: string }[][] };
+          units: { id: number; civId: number; typeId: string; x: number; y: number; cargo?: number[] }[];
+          cities: { id: number; civId: number; x: number; y: number; name: string }[];
+          spawnUnit: (civId: number, typeId: string, x: number, y: number) => {
+            id: number;
+            x: number;
+            y: number;
+            typeId: string;
+            civId: number;
+            cargo?: number[];
+          };
+          foundCity: (u: unknown) => boolean;
+          canFoundCity: (u: unknown) => boolean;
+          cityAt: (x: number, y: number) => unknown;
+          tooCloseToCity: (x: number, y: number) => boolean;
+          screen: string;
+        };
+      };
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+
+      const isLand = (x: number, y: number) => {
+        const t = g.map.tiles[y]?.[x];
+        return !!t && t.terrain !== 'ocean';
+      };
+
+      const findSpot = (): { x: number; y: number } | null => {
+        for (let y = 1; y < g.map.height - 1; y++) {
+          for (let x = 1; x < g.map.width - 1; x++) {
+            if (!isLand(x, y)) continue;
+            if (g.cityAt(x, y)) continue;
+            if (g.tooCloseToCity(x, y)) continue;
+            return { x, y };
+          }
+        }
+        return null;
+      };
+
+      const snapshots: {
+        step: string;
+        cities: number;
+        settlers: number;
+        warriors: number;
+        total: number;
+        settlerIds: number[];
+        ok?: boolean;
+        reason?: string;
+      }[] = [];
+
+      const snap = (step: string, extra?: { ok?: boolean; reason?: string }) => {
+        const mine = g.units.filter((u) => u.civId === p);
+        snapshots.push({
+          step,
+          cities: g.cities.filter((c) => c.civId === p).length,
+          settlers: mine.filter((u) => u.typeId === 'settler').length,
+          warriors: mine.filter((u) => u.typeId === 'warrior').length,
+          total: mine.length,
+          settlerIds: mine.filter((u) => u.typeId === 'settler').map((u) => u.id),
+          ...extra,
+        });
+      };
+
+      snap('start');
+
+      // Found capital with starting settler
+      const s0 = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!s0) return { ok: false as const, reason: 'no starting settler', snapshots };
+      const cargo0 = Array.isArray(s0.cargo) ? s0.cargo.slice() : s0.cargo;
+      const ok0 = g.foundCity(s0);
+      snap('after-capital', { ok: ok0, reason: ok0 ? undefined : 'capital found failed' });
+      if (!ok0) return { ok: false as const, reason: 'capital found failed', snapshots, cargo0 };
+
+      // Produce two more settlers at valid tiles and found
+      for (let i = 0; i < 2; i++) {
+        const spot = findSpot();
+        if (!spot) return { ok: false as const, reason: `no spot for city ${i + 2}`, snapshots };
+        const settler = g.spawnUnit(p, 'settler', spot.x, spot.y);
+        // Also spawn a warrior at capital to mimic play
+        const capital = g.cities.find((c) => c.civId === p)!;
+        g.spawnUnit(p, 'warrior', capital.x, capital.y);
+        snap(`spawned-settler-${i + 2}`);
+        const ok = g.foundCity(settler);
+        snap(`after-city-${i + 2}`, { ok, reason: ok ? undefined : `found city ${i + 2} failed` });
+        if (!ok) return { ok: false as const, reason: `found city ${i + 2} failed`, snapshots };
+      }
+
+      const mine = g.units.filter((u) => u.civId === p);
+      const settlersLeft = mine.filter((u) => u.typeId === 'settler');
+      // Supported-units style: units within 1 of capital
+      const capital = g.cities.find((c) => c.civId === p)!;
+      const nearCapital = mine.filter(
+        (u) => Math.abs(u.x - capital.x) <= 1 && Math.abs(u.y - capital.y) <= 1
+      );
+
+      return {
+        ok: true as const,
+        snapshots,
+        cities: g.cities.filter((c) => c.civId === p).length,
+        settlersLeft: settlersLeft.length,
+        settlerIds: settlersLeft.map((u) => u.id),
+        totalUnits: mine.length,
+        combatUnits: mine.filter((u) => u.typeId !== 'settler').length,
+        nearCapital: nearCapital.map((u) => ({ id: u.id, typeId: u.typeId, x: u.x, y: u.y })),
+        cargo0,
+      };
+    });
+
+    expect(result.ok, JSON.stringify(result)).toBeTruthy();
+    if (!result.ok) return;
+    expect(result.cities).toBe(3);
+    // great/overhaul starts civs with extra settlers, so "none left" no longer holds. What
+    // matters is that every founding consumed exactly the settler that founded it: the
+    // count drops by one per city and no settler spawned for a founding survives.
+    const start = result.snapshots[0]!.settlers;
+    expect(result.settlersLeft, JSON.stringify(result)).toBe(start - 1);
+    const spawned = result.snapshots
+      .filter((s: { step: string }) => s.step.startsWith('spawned-settler'))
+      .map((s: { settlerIds: number[] }) => s.settlerIds[s.settlerIds.length - 1]);
+    expect(result.settlerIds.some((id: number) => spawned.includes(id)), JSON.stringify(result)).toBe(false);
+    for (const s of result.snapshots.filter((x: { step: string }) => x.step.startsWith('after-city'))) {
+      expect((s as { settlers: number }).settlers, JSON.stringify(result.snapshots)).toBe(start - 1);
+    }
+  });
+
 
 });

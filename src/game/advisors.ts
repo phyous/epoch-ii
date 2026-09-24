@@ -1,5 +1,5 @@
 import type { Game } from './game';
-import type { City } from './types';
+import type { City, Unit } from './types';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
 import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from './economy';
@@ -40,11 +40,17 @@ function line(text: string, opts?: { link?: AdvisorLink; tone?: AdvisorUrgency }
   return { text, link: opts?.link, tone: opts?.tone };
 }
 
-/** All cities owned by the player civ — shared by Domestic count/pop and Trade list. */
+/** All cities owned by the player civ — shared by Domestic/Trade + Empire sidebar. */
 export function ownedCities(game: Game): City[] {
   const pid = game.config.playerCivId;
   // Coerce ids so save/UI stringization cannot drop owned cities (ADVISOR-CITY-COUNT-DESYNC).
   return game.cities.filter((c) => Number(c.civId) === Number(pid));
+}
+
+/** All units owned by the player civ — shared by Military Advisor + Empire sidebar. */
+export function ownedUnits(game: Game): Unit[] {
+  const pid = game.config.playerCivId;
+  return game.units.filter((u) => Number(u.civId) === Number(pid));
 }
 
 export function buildAdvisorReports(game: Game): AdvisorReport[] {
@@ -55,22 +61,24 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     for (const c of game.cities) hydrateCity(c);
   }
   const cities = ownedCities(game);
-  const units = game.units.filter((u) => Number(u.civId) === Number(pid));
+  const units = ownedUnits(game);
   const hasBld = (c: City, id: string) =>
     (Array.isArray(c.buildings) ? c.buildings : []).includes(id);
   const capital = cities.find((c) => hasBld(c, 'palace')) ?? cities[0] ?? null;
 
-  // Domestic
+  // Domestic — refresh mood before disorder tips so "People are content" matches
+  // engine / city screen (CONTENT-CITY-REVOLT-TO-BARBARIANS).
   let foodNet = 0;
   let shieldNet = 0;
-  const disorderCities = cities.filter((c) => isInDisorder(c));
   for (const city of cities) {
     const cap = cities.find((c) => hasBld(c, 'palace'));
     const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
     const y = calcCityYield(city, game.map, civ, dist, game.cities);
+    game.refreshCityMood(city, y);
     foodNet += y.food;
     shieldNet += y.shields;
   }
+  const disorderCities = cities.filter((c) => isInDisorder(c));
   const unhappyCities = disorderCities.length;
   const firstDisorder = disorderCities[0] ?? null;
   const domesticUrgency: AdvisorUrgency = unhappyCities

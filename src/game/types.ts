@@ -306,7 +306,7 @@ export interface City {
   content: number;
   unhappy: number;
   celebrating: boolean;
-  /** Consecutive turns in civil disorder (unhappy > happy). */
+  /** Consecutive turns in civil disorder (unhappy > happy). Cleared whenever mood is content. */
   disorderTurns: number;
   tradeRoutes: TradeRoute[];
   /** Local pollution points this turn */

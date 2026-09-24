@@ -1115,6 +1115,9 @@ export function updateHappiness(
   city.content = content;
   city.unhappy = unhappy;
   city.celebrating = isCelebrationMood(pop, happy, unhappy);
+  // CONTENT-CITY-REVOLT-TO-BARBARIANS (main #52): keep disorderTurns aligned with live mood so
+  // only continuous disorder can revolt.
+  if (!(city.unhappy > city.happy)) city.disorderTurns = 0;
 }
 
 /** Civ II celebration test: size ≥ 3, more than half the citizens happy, none unhappy. */

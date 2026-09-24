@@ -123,7 +123,11 @@ export function combatStrengths(
   let atkFp = at.firepower ?? 1;
   let defFp = dt.firepower ?? 1;
 
-  if (dt.domain === 'land') {
+  // SETTLER-COMBAT-DEF-INFLATED (main #54): terrain / fortify / fortress / walls bonuses
+  // apply only to combat units; civilians, trade and spy units keep their listed DEF.
+  const combatDefender = dt.role === 'military' || dt.role === 'naval' || dt.role === 'air';
+
+  if (dt.domain === 'land' && combatDefender) {
     const terr = terrainDefense(tile);
     if (terr !== 1) {
       defense *= terr;
@@ -143,7 +147,7 @@ export function combatStrengths(
     }
   }
 
-  if (city) {
+  if (city && combatDefender) {
     const b = city.buildings;
     const walled = b.includes('walls') || !!combatRules?.virtualWalls?.(city, attacker);
     if (at.domain === 'land' && walled) {
