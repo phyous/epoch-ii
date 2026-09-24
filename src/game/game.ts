@@ -548,12 +548,12 @@ export class Game {
     for (let i = 0; i < civIds.length; i++) {
       const civId = civIds[i]!;
       const s = starts[i]!;
-      // Civ II start: two settlers + a warrior (extra settler by difficulty).
+      // Civ II start: one settler + a warrior (King AI gets an extra settler).
       // EARLY-CAPITAL-SWEEP: stack warrior on the settler tile so founding leaves
       // an immediate garrison. Adjacent spawn left capitals empty after T1 found.
       const extra =
         civId === this.config.playerCivId ? diff.humanExtraSettlers : diff.aiExtraSettlers;
-      for (let k = 0; k < 2 + extra; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
+      for (let k = 0; k < 1 + extra; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
       this.spawnUnit(civId, 'warrior', s.x, s.y);
     }
     placeHuts(this, starts);

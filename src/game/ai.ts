@@ -1832,7 +1832,9 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   {
     const cur = city.production;
     const curB = cur ? BUILDINGS.find((b) => b.id === cur) : undefined;
-    if (curB && !curB.coinage && city.shields > 0 && game.cityCanProduce(city, curB.id) && !city.buildings.includes(curB.id)) {
+    // A young civ still grabbing land does not sink its first cities into a wonder.
+    const earlyWonder = !!curB?.wonder && info.expansionOpen && ctx.cities.length < 4;
+    if (curB && !curB.coinage && !earlyWonder && city.shields > 0 && game.cityCanProduce(city, curB.id) && !city.buildings.includes(curB.id)) {
       if (!curB.wonder || !info.wonderInProgress.has(curB.id)) return curB.id;
     }
   }
@@ -1866,13 +1868,13 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     const crew = workerChoice(ctx, city, info);
     if (crew) return crew;
   }
-  // Settlers cost one population and need a size-2 city.
-  const minSize = 2;
+  // Settlers cost one population. A size-1 city may still queue one: the engine banks
+  // the shields and completes it once the city reaches size 2 (it must be growing).
   const settlerSlots = info.settlerCap - info.settlers - info.settlersQueued;
   if (
     info.expansionOpen &&
     ctx.unlockedUnits.has('settler') &&
-    city.size >= minSize &&
+    (city.size >= 2 || yld.food > 0) &&
     yld.food >= 0 &&
     settlerSlots > 0 &&
     !(ctx.warCivs.length && threat > 0)
@@ -1931,8 +1933,9 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   // A Power Plant only pays in a big, productive factory town.
   if (can('power_plant') && city.buildings.includes('factory') && city.size >= 10 && yld.shields >= 15) return 'power_plant';
 
-  // 7. Wonders (and, where the engine offers them, space parts) in productive cities.
-  if (yld.shields >= 4 + ctx.pers.expansion || hasPalace) {
+  // 7. Wonders (and, where the engine offers them, space parts) in productive cities —
+  //    not while a young civ (under 4 cities) still has land to settle.
+  if ((yld.shields >= 4 + ctx.pers.expansion || hasPalace) && !(info.expansionOpen && ctx.cities.length < 4)) {
     const special = (
       game as unknown as { aiSpecialProduction?: (c: City) => string | null }
     ).aiSpecialProduction?.call(game, city);
