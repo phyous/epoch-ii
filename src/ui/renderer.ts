@@ -413,11 +413,13 @@ export class MapRenderer {
     const maxY = Math.min(game.map.height - 1, Math.ceil(game.cameraY + span));
 
     // Draw back-to-front (x+y ascending)
+    // Generated diagonal by diagonal (already in painter's order: no per-frame sort).
     const order: { x: number; y: number }[] = [];
-    for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) order.push({ x, y });
+    for (let d = minX + minY; d <= maxX + maxY; d++) {
+      const y0 = Math.max(minY, d - maxX);
+      const y1 = Math.min(maxY, d - minX);
+      for (let y = y0; y <= y1; y++) order.push({ x: d - y, y });
     }
-    order.sort((a, b) => a.x + a.y - (b.x + b.y));
 
     if (!this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h)) {
       const items: { t: Tile; x: number; y: number }[] = [];
