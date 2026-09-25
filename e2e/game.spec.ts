@@ -4861,10 +4861,10 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('science-begin')).toBeDisabled();
     await expect(page.getByTestId('science-open-tree')).toBeVisible();
 
-    // Esc must not dismiss
+    // Esc must not dismiss — the inline hint (not a toast hidden under the overlay) explains why
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('science-picker')).toBeVisible();
-    await expect(page.getByTestId('ui-toast')).toContainText(/must choose/i);
+    await expect(page.getByTestId('science-picker-hint')).toHaveText('Choose a research goal to continue.');
 
     // Select (blue accent) then Begin Research — gold researching only after confirm
     await page.getByTestId('science-pick-alphabet').click();
@@ -4912,6 +4912,123 @@ test.describe('Epoch II', () => {
   });
 
 
+
+  test('SCIENCE-ADVISOR-CLOSE-DEAD: forced Science picker shows no dead ✕; Esc/End Turn keep it; ∞ explained', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    type W = {
+      __epochGame: {
+        config: { playerCivId: number };
+        turn: number;
+        units: { id: number; civId: number; typeId: string; movesLeft: number }[];
+        civs: { researching: string | null; researchProgress: number; anarchyTurns: number; pendingGovernment: string | null }[];
+        foundCity: (u: unknown) => boolean;
+      };
+      __epochApp: { updateHUD: () => void; screen: string };
+    };
+    const state = () =>
+      page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        return { researching: g.civs[g.config.playerCivId]!.researching, turn: g.turn, screen: w.__epochApp.screen };
+      });
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u) => u.civId === p && u.typeId === 'settler');
+      if (!settler || !g.foundCity(settler)) throw new Error('foundCity failed');
+      for (const u of g.units) if (u.civId === p) u.movesLeft = 0;
+    });
+
+    // Menu > Advisors with no research → the forced picker, with no ✕ and a visible hint.
+    await page.getByTestId('btn-advisors').click();
+    const picker = page.getByTestId('science-picker');
+    await expect(picker).toBeVisible({ timeout: 10_000 });
+    await expect(picker.getByTestId('science-picker-x')).toHaveCount(0);
+    await expect(picker.locator('.modal-x')).toHaveCount(0);
+    await expect(picker.getByTestId('science-picker-hint')).toBeVisible();
+    await expect(picker.getByTestId('science-picker-hint')).toHaveText('Choose a research goal to continue.');
+
+    // Escape (with and without a row selected) keeps it and flashes the hint; research stays unset.
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeVisible();
+    await expect(picker.getByTestId('science-picker-hint')).toHaveClass(/is-flash/);
+    await page.getByTestId('science-pick-alphabet').click();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeVisible();
+    expect((await state()).researching).toBeNull();
+
+    // Open full tree… then close the tree: back to the picker, not past the gate.
+    await page.getByTestId('science-open-tree').click();
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    await page.getByTestId('btn-modal-close').click();
+    await expect(page.getByTestId('tech-modal')).toHaveCount(0);
+    await expect(picker).toBeVisible();
+    expect((await state()).researching).toBeNull();
+
+    // Zero science (anarchy): '∞' carries an explanation in the picker.
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      g.civs[g.config.playerCivId]!.anarchyTurns = 2;
+      (w.__epochApp as unknown as { showSciencePicker: () => void }).showSciencePicker();
+    });
+    await expect(picker.getByTestId('science-picker-nosci')).toContainText('No science during anarchy');
+    const eta = picker.getByTestId('science-pick-eta').first();
+    await expect(eta).toHaveText('∞ turns');
+    await expect(eta).toHaveAttribute('title', 'No science during anarchy');
+
+    // Begin Research is the way out; the map is interactive again.
+    await page.getByTestId('science-pick-alphabet').click();
+    await page.getByTestId('science-begin').click();
+    await expect(picker).toHaveCount(0);
+    await expect(page.getByTestId('overlay')).toHaveClass(/hidden/);
+    const after = await state();
+    expect(after.researching).toBe('alphabet');
+    expect(after.screen).toBe('playing');
+    // HUD '∞' explains itself too (still in anarchy).
+    await expect(page.getByTestId('hud-science-eta')).toHaveAttribute('title', 'No science during anarchy');
+    await expect(page.getByTestId('hud-science')).toHaveAttribute('title', /No science during anarchy/);
+    // Outside anarchy with zero beakers the reason is generic.
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const civ = g.civs[g.config.playerCivId]! as unknown as { anarchyTurns: number; scienceRate: number; luxRate: number };
+      civ.anarchyTurns = 0;
+      civ.scienceRate = 0;
+      civ.luxRate = 0;
+      // Palace's flat +1 science: drop it so beakers are truly 0
+      for (const c of (g as unknown as { cities: { civId: number; buildings: string[] }[] }).cities)
+        if (c.civId === g.config.playerCivId) c.buildings = c.buildings.filter((b) => b !== 'palace');
+      w.__epochApp.updateHUD();
+    });
+    await expect(page.getByTestId('hud-science-eta')).toHaveAttribute('title', 'No science output');
+    // The map is clickable again (trial click fails if the overlay still intercepts pointer events).
+    await page.getByTestId('map-canvas').click({ position: { x: 200, y: 200 }, trial: true, timeout: 5_000 });
+
+    // Forced path stays consistent: research unset again → End Turn re-opens the picker, turn does not advance.
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      g.civs[g.config.playerCivId]!.researching = null;
+      g.civs[g.config.playerCivId]!.researchProgress = 0;
+      w.__epochApp.updateHUD();
+    });
+    const turnBefore = (await state()).turn;
+    await page.getByTestId('btn-endturn').click();
+    await expect(picker).toBeVisible();
+    await expect(picker.getByTestId('science-picker-x')).toHaveCount(0);
+    expect((await state()).turn).toBe(turnBefore);
+  });
 
   test('DIPLO-AI-AUTO-PEACE: war with human persists through AI turns', async ({ page }) => {
     await page.goto('/?scenario=tiny');

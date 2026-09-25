@@ -3669,6 +3669,25 @@ button.science-pick-row.selected:hover:not(:disabled) {
 .science-picker-actions [data-testid="science-begin"] {
   margin-left: auto;
 }
+/* SCIENCE-ADVISOR-CLOSE-DEAD: forced picker has no ✕ — say what unlocks it. */
+.science-picker-hint {
+  margin: 0.1rem 0 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--chrome-ink, #14100C) 78%, var(--chrome-oak-hi));
+  text-align: center;
+}
+.science-picker-hint.is-flash {
+  animation: science-hint-flash 0.9s ease-out;
+}
+@keyframes science-hint-flash {
+  0%, 40% { color: var(--chrome-brass-hi, #e0b54a); transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.science-picker-nosci {
+  margin: 0;
+  font-size: 0.74rem;
+}
 .hud-science-warn {
   color: var(--chrome-brass-hi);
   font-weight: 700;
