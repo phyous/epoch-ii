@@ -92,6 +92,8 @@ interface Army {
   stuck: number;
   /** Closest any member has come to the target, and turns since it improved. */
   bestDist: number;
+  /** Farthest main-body member's best distance (laggards catching up = progress). */
+  bestLag?: number;
   idle: number;
 }
 
@@ -681,6 +683,9 @@ function manageDiplomacy(ctx: Ctx): void {
     if (game.turn - (mem.lastPeace[other.id] ?? -100) < 50) continue;
     if (!theirCities.length) continue;
     const runaway = d.runaway === other.id;
+    // tune: in the space age a civ builds its ship rather than opening new wars,
+    // except against the runaway leader (whose capital holds its ship).
+    if (civ.techs.includes('space_flight') && !runaway) continue;
     // One war at a time, except piling onto a runaway leader.
     if (ctx.warCivs.length && !runaway) continue;
     const neighbor = ctx.cities.some((a) =>
@@ -708,7 +713,8 @@ function manageDiplomacy(ctx: Ctx): void {
     if (odds < 0.55 && myPower < theirPower * 3) continue;
     const att = effectiveAttitude(game, civ.id, other.id);
     if (pers.aggression < 0 && att > (boxedIn ? 10 : -10) && !runaway) continue;
-    let p = 0.025 * diff.aiAggression * (boxedIn ? 2 : 1);
+    // tune: 0.025 -> 0.018: fewer, better-prepared wars (Civ II AIs mass first).
+    let p = 0.018 * diff.aiAggression * (boxedIn ? 2 : 1);
     p *= 1 + pers.aggression * 0.6;
     p *= att < -30 ? 2 : att < 0 ? 1.4 : att < 25 ? 1 : 0.35;
     if (st === 'peace') p *= 0.35;
@@ -734,12 +740,34 @@ function manageDiplomacy(ctx: Ctx): void {
     ) {
       mem.warPlan = null;
     } else {
-      const strike = game.units.filter(
+      const strikers = game.units.filter(
         (u) => u.civId === civ.id && isMilitaryLand(u) && isAttacker(u)
-      ).length;
+      );
+      const strike = strikers.length;
       const overland = sharesLandmass(game, civ.id, plan.civId);
       if (overland && strike >= ctx.cities.length + 3) {
-        startWar(ctx, plan.civId);
+        // tune: and enough to crack their nearest city (attackersNeededVs, +2 spare),
+        // so the war opens with a capture rather than a stalemate.
+        let nearest: City | null = null;
+        let nd = Infinity;
+        for (const c of game.cities) {
+          if (c.civId !== plan.civId) continue;
+          for (const m of ctx.cities) {
+            const d0 = cheb(m.x, m.y, c.x, c.y);
+            if (d0 < nd) {
+              nd = d0;
+              nearest = c;
+            }
+          }
+        }
+        let need = 0;
+        if (nearest) {
+          need = 99;
+          for (const u of [...strikers].sort((a, b) => utype(b.typeId).attack - utype(a.typeId).attack || a.id - b.id).slice(0, 3)) {
+            need = Math.min(need, attackersNeededVs(game, u, nearest.x, nearest.y));
+          }
+        }
+        if (strike >= need + 2 || strike >= ctx.cities.length * 2 + 6) startWar(ctx, plan.civId);
       }
     }
   }
@@ -1357,13 +1385,15 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   }
   const target = game.cities.find((c) => c.id === army.targetCityId)!;
   const stage = ctx.cities.find((c) => c.id === army.stageCityId)!;
-  // Recruit free attackers near the staging city (cap 6) while gathering.
+  // Recruit free attackers near the staging city (cap 8, plus escorts) while gathering.
   if (!army.marching) {
+    const count = (f: (u: Unit) => boolean) => army!.members.filter((id) => { const u = byId.get(id); return !!u && f(u); }).length;
     for (const u of military) {
-      if (army.members.length >= 8) break;
       if (ctx.busy.has(u.id) || army.members.includes(u.id) || !alive(game, u)) continue;
-      if (u.id === mem.explorerId || !isAttacker(u)) continue;
-      if (cheb(u.x, u.y, stage.x, stage.y) > 12) continue;
+      if (u.id === mem.explorerId || cheb(u.x, u.y, stage.x, stage.y) > 12) continue;
+      if (isAttacker(u)) {
+        if (count(isAttacker) >= 10) continue;
+      } else if (count((x) => !isAttacker(x)) * 3 >= count(isAttacker)) continue;
       army.members.push(u.id);
     }
   }
@@ -1428,9 +1458,13 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
     else if (cheb(u.x, u.y, target.x, target.y) > hold) forceAdvance(ctx, u, target.x, target.y, hold);
   }
   // Progress check (ZOC, terrain or blockers can pin an army short of its goal).
+  // tune: the front holding for its laggards is progress too — count the laggard's
+  // gain as well (before, waiting stacks looked idle and abandoned the target).
   const nearest = Math.min(...healthy.map((u) => cheb(u.x, u.y, target.x, target.y)));
-  if (nearest < army.bestDist) {
-    army.bestDist = nearest;
+  const lagNow = Math.max(...body.map((u) => cheb(u.x, u.y, target.x, target.y)));
+  if (nearest < army.bestDist || lagNow < (army.bestLag ?? Infinity)) {
+    army.bestDist = Math.min(army.bestDist, nearest);
+    army.bestLag = Math.min(army.bestLag ?? Infinity, lagNow);
     army.idle = 0;
   } else if (nearest > 1) {
     army.idle++;
@@ -1442,12 +1476,14 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   let attacked = false;
   if (adjacent.length) {
     adjacent.sort((a, b) => b.hp / b.maxHp - a.hp / a.maxHp || a.id - b.id);
+    // tune: the stack's size is judged once, before the assault. Counting the units
+    // still to move made a full stack stop half-way (each attack shrank the count).
+    const stack = adjacent.filter((a) => alive(game, a) && a.movesLeft > 0).length;
     for (const u of adjacent) {
       if (!alive(game, u) || u.movesLeft <= 0) continue;
       if (target.civId === ctx.civId) break; // captured
       const o = estimateAttackOdds(game, u, target.x, target.y);
       const empty = !game.unitsAt(target.x, target.y).some((x) => x.civId !== ctx.civId);
-      const stack = adjacent.filter((a) => alive(game, a) && a.movesLeft > 0).length;
       // Civ II: an attack with less than a full move point is proportionally weaker —
       // units that just arrived wait for next turn unless the odds are already good.
       if (!empty && u.movesLeft < 1 - 1e-6 && o < 0.55) continue;
@@ -1520,11 +1556,15 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
     ctx.mem.badTargets.set(best.target.id, game.turn + 15);
     return null;
   }
-  const members = freeAttackers.slice(0, Math.max(4, best.needed + 2)).map((u) => u.id);
-  const escort = free
-    .filter((u) => !isAttacker(u))
-    .sort((a, b) => utype(b.typeId).defense - utype(a.typeId).defense)[0];
-  if (escort) members.push(escort.id);
+  // tune: needed + 3 (was + 2, min 4): emergency-bought defenders need follow-up strikes.
+  const members = freeAttackers.slice(0, Math.max(5, best.needed + 3)).map((u) => u.id);
+  // tune: one escort per three attackers (was one per army). Outside a city the whole
+  // stack dies with its defender, and siege units defend at 1.
+  const escorts = free
+    .filter((u) => !isAttacker(u) && !isSettlerUnit(u))
+    .sort((a, b) => utype(b.typeId).defense - utype(a.typeId).defense || a.id - b.id)
+    .slice(0, Math.max(1, Math.ceil(members.length / 3)));
+  for (const e of escorts) members.push(e.id);
   return {
     targetCityId: best.target.id,
     stageCityId: best.stage.id,
@@ -2054,7 +2094,7 @@ function manageCities(ctx: Ctx): void {
     military: military.length,
     attackers: military.filter((u) => isAttacker(u) && !ctx.garrisonIds.has(u.id)).length,
     wantAttackers: ctx.warCivs.length || mem.warPlan
-      ? Math.max(5, Math.ceil(cityCount * (0.8 + ctx.pers.militarism * 0.15)))
+      ? Math.max(6, Math.ceil(cityCount * (1 + ctx.pers.militarism * 0.2)))
       : game.cities.some((c) => c.civId === BARBARIAN_CIV_ID)
         ? 2
         : ctx.pers.militarism > 0 && game.turn >= ctx.diff.aiFirstWarTurn - 20
@@ -2250,6 +2290,10 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   if (utype(ctx.bestDefender).defense >= bestInside * 1.6 && city.size >= 3) return ctx.bestDefender;
   if (can('walls') && (threat > 0 || (ctx.warCivs.length && city.size >= 5))) return 'walls';
 
+  // tune: industry before the space age: a Factory (+25%, +50% with a plant) in cities
+  // that already make real shields, then a power source.
+  if (can('factory') && city.size >= 6 && yld.shields >= 7) return 'factory';
+  if (can('power_plant') && city.buildings.includes('factory') && yld.shields >= 10 && !city.buildings.some((b) => ['hydro_plant', 'nuclear_plant', 'solar_plant'].includes(b))) return 'power_plant';
   if (can('university') && city.size >= 6) return 'university';
   if (can('bank') && city.size >= 6) return 'bank';
   if (can('cathedral') && city.size >= 9 && unhappyRisk) return 'cathedral';
