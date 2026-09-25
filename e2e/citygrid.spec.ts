@@ -73,6 +73,8 @@ test.describe('city grid (phone 390x844)', () => {
   test('large crisp tiles; first tap previews, second tap commits; Confirm works', async ({ page }) => {
     await midGameCity(page);
     await expect(page.getByTestId('city-radius-canvas')).toBeVisible();
+    // Sheets slide up over 200 ms (design task 18): tap coordinates need the settled layout.
+    await page.waitForFunction(() => !document.querySelector('.overlay.is-entering'));
     // ≥42px targets and whole device pixels per art pixel (canvas = 4 tiles × 64 × n)
     const box = (await cell(page, 1, 0).boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(42);

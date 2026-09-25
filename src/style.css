@@ -767,8 +767,8 @@ button[data-testid="btn-found"]:disabled {
 }
 .advanced-options > summary::-webkit-details-marker,
 .advanced-seed > summary::-webkit-details-marker { display: none; }
-.advanced-options > summary::before,
-.advanced-seed > summary::before {
+.advanced-options:not(.ng2__more) > summary::before,
+.advanced-seed:not(.ng2__more) > summary::before {
   content: '';
   display: inline-block;
   width: 14px;
@@ -780,8 +780,8 @@ button[data-testid="btn-found"]:disabled {
   mask: var(--g-chevron) center / contain no-repeat;
   transition: transform var(--t-fast) var(--ease-out);
 }
-.advanced-options[open] > summary::before,
-.advanced-seed[open] > summary::before { transform: rotate(90deg); }
+.advanced-options:not(.ng2__more)[open] > summary::before,
+.advanced-seed:not(.ng2__more)[open] > summary::before { transform: rotate(90deg); }
 .advanced-options-body {
   padding: 0 0.75rem 0.75rem;
   display: grid;
@@ -3294,9 +3294,9 @@ button.war,
   height: 100%;
   max-width: 100%;
 }
-.ledger-bar-fill.food-prod { background: #3a9a48; }
+.ledger-bar-fill.food-prod { background: var(--y-food); }
 .ledger-bar-fill.food-eaten { background: color-mix(in srgb, var(--chrome-war) 70%, #804020); }
-.ledger-bar-fill.shield-prod { background: #3f74b8; }
+.ledger-bar-fill.shield-prod { background: var(--y-shield); }
 .ledger-num { white-space: nowrap; }
 .ledger-net {
   display: flex;

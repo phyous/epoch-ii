@@ -3140,7 +3140,7 @@ export class Game {
     this.updateCivScores();
     const v = scoreVictory(this.civs, this.cities, this.year, this.scoreContext());
     if (!v) return;
-    const when = this.year < 0 ? `${-this.year} BC` : `${this.year} AD`;
+    const when = formatYear(this.year);
     v.type = 'retired';
     v.message = `${this.leaderOf(this.config.playerCivId)} retires in ${when}. ${v.message.replace(/^Time has run out \([^)]*\)\. /, '')}`;
     this.victory = v;

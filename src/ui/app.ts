@@ -587,10 +587,10 @@ export class App {
               }
               ${item('btn-title-load', 'scroll', 'Load Game', saves ? `${saves} save${saves === 1 ? '' : 's'}` : 'no saves yet', m ? '' : ' disabled')}
               ${item('btn-tiny', 'sword', 'Tiny Duel', 'a 30-minute skirmish')}
+              ${item('btn-hof', 'crown', 'Hall of Fame', 'the great rulers')}
               <div class="title-menu-row">
                 ${item('btn-options', 'settings', 'Options', '')}
                 ${item('btn-credits', 'pedia', 'Credits', '')}
-                ${item('btn-hof', 'crown', 'Hall of Fame', '')}
               </div>
             </nav>
           </div>
@@ -10034,7 +10034,7 @@ export class App {
     };
     const heading = v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
     const leader = g.leaderOf(g.config.playerCivId);
-    const fy = (y: number) => (y < 0 ? `${-y} BC` : `${y} AD`);
+    const fy = fmtYear;
     const kindLabel: Record<string, string> = { conquest: 'A conquest', science: 'A science', score: 'A time', retired: 'A retirement', wonder: 'A wonder' };
     // History chart (score per civ over time), top 5 cities, wonders ledger, milestones.
     const pid = g.config.playerCivId;

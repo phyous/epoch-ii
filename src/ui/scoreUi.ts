@@ -3,6 +3,7 @@
  * Civ Score advisor tab and the end screen, and the Hall of Fame kept in localStorage
  * (separate from saves, so it survives new games).
  */
+import { formatYear } from '../game/year';
 import type { FinalScore } from '../game/types';
 import { SCORE_RULES } from '../game/victory';
 
@@ -117,7 +118,7 @@ export function recordHallOfFame(entry: HallEntry): { entries: HallEntry[]; plac
   return { entries: top, place: i >= 0 ? i + 1 : null };
 }
 
-const fmtYear = (y: number) => (y < 0 ? `${-y} BC` : `${y} AD`);
+const fmtYear = formatYear;
 
 /** Hall of Fame table; `current` (this game) is listed below when it missed the top 5. */
 export function hallOfFameHtml(entries: HallEntry[], current?: HallEntry | null): string {
@@ -164,7 +165,7 @@ export function historyChartSvg(history: { t: number; y: number; s: Record<numbe
   max = Math.ceil(max / nice) * nice;
   const x = (t: number) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
   const y = (v: number) => T + (1 - Math.max(0, v) / max) * (H - T - B);
-  const fy = (yr: number) => (yr < 0 ? `${-yr} BC` : `AD ${yr}`);
+  const fy = formatYear;
   let grid = '';
   for (let i = 0; i <= 4; i++) {
     const v = (max / 4) * i;
@@ -212,7 +213,7 @@ export function wonderLedgerHtml(
 /** Timeline of milestones (newest last). */
 export function timelineHtml(items: { year: number; kind: string; text: string }[]): string {
   if (!items.length) return `<p class="t-caption">No milestones were recorded in this game.</p>`;
-  const fy = (yr: number) => (yr < 0 ? `${-yr} BC` : `AD ${yr}`);
+  const fy = formatYear;
   return `<ol class="eg__timeline" data-testid="eg-timeline">${items
     .map((m) => `<li class="k-${esc(m.kind)}"><span class="yr">${fy(m.year)}</span>${esc(m.text)}</li>`)
     .join('')}</ol>`;
