@@ -151,13 +151,15 @@ export function forEachInRadius(
   skip?: (dx: number, dy: number) => boolean
 ): void {
   const w = map.width;
-  // A radius wider than the map would reach the same column twice on a round world.
-  const rx = map.wrap ? Math.min(r, Math.floor((w - 1) / 2)) : r;
+  // A radius wider than the map would reach the same column twice on a round world:
+  // clip to one lap (−⌊(w−1)/2⌋ … ⌊w/2⌋ covers every column exactly once).
+  const lo = map.wrap ? Math.min(r, Math.floor((w - 1) / 2)) : r;
+  const hi = map.wrap ? Math.min(r, Math.floor(w / 2)) : r;
   for (let dy = -r; dy <= r; dy++) {
     const y = cy + dy;
     if (y < 0 || y >= map.height) continue;
     const row = map.tiles[y]!;
-    for (let dx = -rx; dx <= rx; dx++) {
+    for (let dx = -lo; dx <= hi; dx++) {
       if (skip && skip(dx, dy)) continue;
       let x = cx + dx;
       if (x < 0 || x >= w) {
