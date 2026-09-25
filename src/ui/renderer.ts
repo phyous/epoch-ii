@@ -1932,6 +1932,14 @@ export class MapRenderer {
   /** Draw a tile's special-resource icon (left of centre so unit sprites stay readable). */
   private drawSpecial(ctx: CanvasRenderingContext2D, tile: Tile, sx: number, sy: number, zoom: number, fogged = false): void {
     const sp = activeSpecial(tile);
+    const shieldIdx = this.assets.specialMeta?.icons.indexOf('grass_shield') ?? -1;
+    if (!sp && grassShieldAt(tile) && shieldIdx >= 0 && this.assets.specials) {
+      const img = fogged ? fogCopy(this.assets.specials) : this.assets.specials;
+      const s = this.assets.specialMeta!.size;
+      const d = s * zoom;
+      ctx.drawImage(img, shieldIdx * s, 0, s, s, sx - 17 * zoom - d / 2, sy - 1 * zoom - d / 2, d, d);
+      return;
+    }
     if (!sp && grassShieldAt(tile)) {
       // Civ II shield grassland: a small heraldic shield (procedural until it has art).
       const k = zoom;

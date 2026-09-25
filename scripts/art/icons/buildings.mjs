@@ -8,9 +8,8 @@
  * shares one ground line. No team colours: these icons are never tinted.
  */
 
-const W = 28, H = 28;
-
-function C() {
+/** Character-canvas painter (w×h). Exported so other icon sheets can reuse the same API. */
+export function C(W = 28, H = 28) {
   const g = Array.from({ length: H }, () => Array(W).fill('.'));
   const api = {
     px(x, y, c) {
@@ -865,10 +864,65 @@ const ss_module = icon((c) => {
   c.put(0, 11, 'ee', 'df', 'df', 'ff').put(26, 11, 'ef', 'ef', 'ff', 'ff');
 });
 
+const supermarket = icon((c) => {
+  c.ground();
+  // flat-roofed white store with parapet
+  c.box(2, 8, 24, 17, ['J', 'K', 'L']);
+  c.rect(1, 7, 26, 1, 'e').px(1, 7, 'd').px(26, 7, 'f');
+  // green sign band with lettering dots
+  c.rect(4, 9, 20, 3, (i, j) => (j === 0 ? 'S' : i === 19 ? 'U' : 'T'));
+  for (const x of [6, 8, 9, 11, 13, 14, 16, 18, 19, 21]) c.px(x, 10, x % 3 ? 'q' : 'V');
+  // glass shopfront + sliding doors
+  c.rect(3, 15, 22, 10, (i, j) => (i % 5 === 0 ? 'f' : j < 2 && i < 12 ? 'G' : j > 7 ? 'I' : 'H'));
+  c.rect(11, 16, 6, 9, (i) => (i === 0 || i === 5 ? 'e' : i === 3 ? 'f' : i < 3 ? 'H' : 'I'));
+  c.px(12, 17, 's').px(4, 16, 's');
+  // green / white striped awning, sloping out
+  for (let j = 0; j < 3; j++)
+    c.rect(3 - j, 12 + j, 22 + 2 * j, 1, (i) => (((3 - j + i) >> 1) % 2 ? (j < 2 ? 'S' : 'T') : j < 2 ? 'J' : 'K'));
+  for (let x = 0; x < 28; x += 2) if (((x >> 1) % 2)) c.put(x, 15, 'TU');
+  // produce crates out front: apples (left), oranges (middle), wheat sheaf (right)
+  const crate = (x, top) => {
+    c.box(x, 21, 6, 4, ['g', 'h', 'i']);
+    c.rect(x, 22, 6, 1, 'i');
+    c.put(x, 19, ...top);
+  };
+  crate(1, ['.xyxy.', 'xyzyxz']);
+  crate(8, ['.WXWX.', 'WXWXWX']);
+  crate(21, ['.qrqr.', 'qrtrqt']);
+  c.put(22, 15, '.q.q.', 'qrqrq', '.rtr.', '.hhh.');
+  // shopping cart
+  c.put(14, 20, 'e.....', 'deeeef', '.efef.', '.eeef.', '..n.n.');
+});
+
+const superhighways = icon((c) => {
+  c.ground();
+  // lower road running under the overpass
+  c.rect(0, 20, 28, 6, (i, j) => (j === 0 ? 'e' : j === 5 ? 'p' : j === 3 && i % 4 < 2 ? 'q' : j > 3 ? 'n' : 'm'));
+  // yellow cab + blue car on the lower road
+  c.put(1, 21, '.qqr.', 'qGGrt', 'rrrrt', '.o.o.');
+  c.put(20, 22, '.HHI', 'HHHII', '.o.o.');
+  // slim concrete pylons with hammerhead caps
+  for (const x of [5, 13, 21]) {
+    c.rect(x, 11, 3, 10, (i) => (i === 0 ? 'M' : i === 2 ? 'O' : 'N'));
+    c.put(x - 2, 10, 'MMMMMNO', '.MNNNO.');
+  }
+  // elevated deck: parapet, four lanes seen from above, girder face
+  c.rect(0, 2, 28, 1, (i) => (i % 3 === 0 ? 'e' : 'd'));
+  c.rect(0, 3, 28, 5, (i, j) => (j === 2 ? 'r' : (j === 1 || j === 3) && i % 4 < 2 ? 'J' : j < 2 ? 'm' : 'n'));
+  c.rect(0, 8, 28, 1, 'e');
+  c.rect(0, 9, 28, 1, 'O');
+  // cars on the deck: red (westbound) and white (eastbound)
+  c.put(4, 3, '.xxy.', 'xGGyz');
+  c.put(17, 6, '.JJK.', 'JGGKL');
+  // green direction sign on a gantry
+  c.rect(25, 0, 1, 2, 'f');
+  c.put(21, 0, 'STTT', 'TsTU');
+});
+
 export default {
   palace, barracks, granary, temple, library, marketplace, walls, courthouse,
   aqueduct, harbor, colosseum, cathedral, university, bank, coastal_defense, sewer,
   factory, power_plant, stock_exchange, port, police, research_lab, airport, mfg_plant,
   mass_transit, recycling, offshore_platform, sam_battery, clinic, atomics_lab, coinage,
-  ss_structure, ss_component, ss_module,
+  ss_structure, ss_component, ss_module, supermarket, superhighways,
 };

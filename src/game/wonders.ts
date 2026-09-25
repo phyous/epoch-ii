@@ -42,6 +42,9 @@ export const WONDER_SPRITE_ORDER: string[] = [
   'cure',
   'seti',
   'verdant',
+  'magellan',
+  'eiffel',
+  'united_nations',
 ];
 
 /** X offset (px) of a wonder in wonders.png; unknown ids use frame 0. */

@@ -61,6 +61,7 @@ import {
   irrigationBonus,
 } from './economy';
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
+import { isSpyUnit, runAiSpies, aiSpyProduction } from './aiSpy';
 import { cityPollution } from './pollution';
 import { demandMultiplier } from './trade';
 import {
@@ -875,6 +876,11 @@ function manageUnits(ctx: Ctx): void {
       if (home && (u.x !== home.x || u.y !== home.y)) game.tryAirAction(u, home.x, home.y);
     }
   }
+
+  // AI-11: Envoys / Agents open embassies and, at war, steal advances or sabotage.
+  const spies = mine.filter((u) => alive(game, u) && isSpyUnit(u) && !ctx.busy.has(u.id));
+  for (const u of spies) ctx.busy.add(u.id);
+  if (spies.length) runAiSpies(game, ctx.civ, spies);
 
   const military = mine.filter((u) => alive(game, u) && isMilitaryLand(u));
   planGarrisons(ctx, military);
@@ -2049,6 +2055,12 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   if (info.workers + info.workersQueued < info.wantWorkers && city.size >= 3 && yld.food >= 1 && threat === 0) {
     const crew = workerChoice(ctx, city, info);
     if (crew) return crew;
+  }
+
+  // 3c. An Envoy / Agent for embassies (and wartime espionage), from a settled city.
+  if (threat === 0 && city.size >= 4 && yld.shields >= 3) {
+    const spy = aiSpyProduction(game, ctx.civ, can);
+    if (spy) return spy;
   }
 
   // 4a. Ships: explorers, invasion transports/escorts, coastal defense.
