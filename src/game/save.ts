@@ -5,6 +5,7 @@ import { compressToUTF16, decompressFromUTF16 } from './lz';
  *   epoch-ii-save          quick save (plain JSON; legacy key, HUD Save/Load buttons)
  *   epoch-ii-slot-1..3     manual slots (LZ-compressed)
  *   epoch-ii-auto-0..2     rotating autosave ring, written every turn (LZ-compressed)
+ *   epoch-ii-named-<id>    named saves (any number; LZ-compressed; name in the index)
  *   epoch-ii-save-index    metadata for the Save/Load screen and title Continue
  */
 const SAVE_KEY = 'epoch-ii-save';
@@ -15,8 +16,9 @@ export const QUICK_SLOT = SAVE_KEY;
 export const MANUAL_SLOTS = ['epoch-ii-slot-1', 'epoch-ii-slot-2', 'epoch-ii-slot-3'] as const;
 export const AUTO_SLOTS = ['epoch-ii-auto-0', 'epoch-ii-auto-1', 'epoch-ii-auto-2'] as const;
 export const ALL_SLOTS: string[] = [QUICK_SLOT, ...MANUAL_SLOTS, ...AUTO_SLOTS];
+export const NAMED_PREFIX = 'epoch-ii-named-';
 
-export type SaveKind = 'quick' | 'manual' | 'auto';
+export type SaveKind = 'quick' | 'manual' | 'auto' | 'named';
 
 export interface SaveMeta {
   key: string;
@@ -31,6 +33,8 @@ export interface SaveMeta {
   date: number;
   /** Stored characters (for the UI's storage note). */
   size: number;
+  /** Player-given name (named saves and imports). */
+  name?: string;
 }
 
 export type SaveMetaInput = Omit<SaveMeta, 'key' | 'kind' | 'size' | 'date'>;
@@ -44,6 +48,7 @@ export interface WriteResult {
 
 export function slotKind(key: string): SaveKind {
   if (key === QUICK_SLOT) return 'quick';
+  if (key.startsWith(NAMED_PREFIX)) return 'named';
   return key.startsWith('epoch-ii-auto-') ? 'auto' : 'manual';
 }
 
@@ -163,6 +168,30 @@ export function deleteSlot(key: string): void {
   }
 }
 
+/** Keys of every named save currently in storage. */
+export function namedSlotKeys(): string[] {
+  const ls = storage();
+  if (!ls) return [];
+  const out: string[] = [];
+  try {
+    for (let i = 0; i < ls.length; i++) {
+      const k = ls.key(i);
+      if (k && k.startsWith(NAMED_PREFIX)) out.push(k);
+    }
+  } catch {
+    /* ignore */
+  }
+  return out.sort();
+}
+
+/** A fresh key for a new named save. */
+export function newNamedSlotKey(): string {
+  const taken = new Set(namedSlotKeys());
+  let n = Date.now();
+  while (taken.has(`${NAMED_PREFIX}${n}`)) n++;
+  return `${NAMED_PREFIX}${n}`;
+}
+
 /** Metadata for every slot that holds a save (saves without index entries get parsed once). */
 export function listSaves(): SaveMeta[] {
   const ls = storage();
@@ -170,7 +199,7 @@ export function listSaves(): SaveMeta[] {
   const idx = readIndex();
   const out: SaveMeta[] = [];
   let dirty = false;
-  for (const key of ALL_SLOTS) {
+  for (const key of [...ALL_SLOTS, ...namedSlotKeys()]) {
     let raw: string | null = null;
     try {
       raw = ls.getItem(key);
@@ -248,7 +277,7 @@ export function hasSave(): boolean {
   const ls = storage();
   if (!ls) return false;
   try {
-    return ALL_SLOTS.some((k) => ls.getItem(k) !== null);
+    return ALL_SLOTS.some((k) => ls.getItem(k) !== null) || namedSlotKeys().length > 0;
   } catch {
     return false;
   }

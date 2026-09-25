@@ -2,37 +2,62 @@
  {
   "id": "UI-01",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:959-989 (HUD nav/drawer); probe UI-01",
-  "gap": "No Civ II menu bar. Flat icon toolbar (desktop) / drawer (phone): Science, Diplomacy, Government, Advisors, Space Race, Civilopedia, saves, Options. No Game/Kingdom/View/Orders/World menus, so many commands have no home."
+  "gap": "No Civ II menu bar. Flat icon toolbar (desktop) / drawer (phone): Science, Diplomacy, Government, Advisors, Space Race, Civilopedia, saves, Options. No Game/Kingdom/View/Orders/World menus, so many commands have no home.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/menus.ts, src/ui/commands.ts; probe UI-01",
+   "note": "Desktop ☰ Menu panel and phone drawer are grouped Game · Kingdom · View · Orders · Advisors · World · (Cheat) · Civilopedia, every command with its Civ II hotkey. The icon toolbar stays as quick access."
+  }
  },
  {
   "id": "UI-02",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); src/ui/app.ts:4759 showGameOptions; probe UI-02",
-  "gap": "Ctrl+O unbound. Options opens from the gear button or from Esc on an empty map."
+  "gap": "Ctrl+O unbound. Options opens from the gear button or from Esc on an empty map.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/commands.ts (options); probe UI-02",
+   "note": "Ctrl+O opens Game Options; drawer ▸ Game ▸ Options on phone."
+  }
  },
  {
   "id": "UI-03",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-03",
-  "gap": "No Graphic Options dialog; Ctrl+P unbound (and the browser print dialog would fire)."
+  "gap": "No Graphic Options dialog; Ctrl+P unbound (and the browser print dialog would fire).",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/commands.ts (graphics); probe UI-03",
+   "note": "Ctrl+P opens Options at the display settings (grid, unit animation, Civilopedia on discovery). The browser print dialog is suppressed."
+  }
  },
  {
   "id": "UI-04",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PARTIAL",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-04",
-  "gap": "No City Report Options; Ctrl+E unbound."
+  "gap": "No City Report Options; Ctrl+E unbound.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/commands.ts (cityreport); probe UI-04",
+   "note": "Ctrl+E opens Options at the production-prompt settings (the nearest equivalent). There is no separate City Report Options dialog."
+  }
  },
  {
   "id": "UI-05",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:4766-4800; src/game/sound.ts:6-13; probe UI-05",
-  "gap": "No track picker. Only 3 music files exist (title plus antiquity peace/war)."
+  "gap": "No track picker. Only 3 music files exist (title plus antiquity peace/war).",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/game/sound.ts pickMusic; src/ui/commands.ts showPickMusic; probe UI-05",
+   "note": "Game ▸ Pick Music lists the tracks plus Automatic (peace/war) and pins the choice. Only 3 music files exist."
+  }
  },
  {
   "id": "UI-06",
@@ -44,16 +69,26 @@
  {
   "id": "UI-07",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:1307-1314 (btn-save); src/ui/app.ts:2945-3078 (onKeyDown); probe UI-07",
-  "gap": "Quick Save button works and the round trip is identical (SAVE-01), but Ctrl+S is unbound and there is no named save."
+  "gap": "Quick Save button works and the round trip is identical (SAVE-01), but Ctrl+S is unbound and there is no named save.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/saves2.ts, src/ui/screens.ts showSaves; probe UI-07",
+   "note": "Ctrl+S opens Save with a name field focused; any number of named saves."
+  }
  },
  {
   "id": "UI-08",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:1315-1319, 8942; src/ui/screens.ts:230; probe UI-08",
-  "gap": "Load works from the Save/Load screen and Quick Load, but Ctrl+L is unbound."
+  "gap": "Load works from the Save/Load screen and Quick Load, but Ctrl+L is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/commands.ts (load); probe UI-08",
+   "note": "Ctrl+L opens the Save/Load screen."
+  }
  },
  {
   "id": "UI-09",
@@ -65,16 +100,26 @@
  {
   "id": "UI-10",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:4887-4898 (opt-quit); probe UI-10",
-  "gap": "\"Quit to title\" needs a two-tap confirm but Ctrl+Q is unbound. See SAVE-05."
+  "gap": "\"Quit to title\" needs a two-tap confirm but Ctrl+Q is unbound. See SAVE-05.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/saves2.ts quitFlow; probe UI-10",
+   "note": "Ctrl+Q (and Options ▸ Quit) asks: Keep playing / Save & Quit / Quit without saving."
+  }
  },
  {
   "id": "UI-11",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:1180-1192 (hud-science), 7035-7060 (rate sliders); probe UI-11",
-  "gap": "Rates are reached by clicking the science chip or the empire \"Sci/Lux/Tax\" box; Shift+T is unbound. The rates are buried in the Research screen header."
+  "gap": "Rates are reached by clicking the science chip or the empire \"Sci/Lux/Tax\" box; Shift+T is unbound. The rates are buried in the Research screen header.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/commands.ts openTaxRates → build1 showTaxRates; probe UI-11",
+   "note": "Shift+T and Kingdom ▸ Tax Rate open the Tax Rates dialog."
+  }
  },
  {
   "id": "UI-12",
@@ -86,72 +131,122 @@
  {
   "id": "UI-13",
   "pri": "P1",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); src/ui/screens.ts:536 bindCitiesTab; probe UI-13",
-  "gap": "No Find City. Advisors > Cities opens a city screen but never just centres the map."
+  "gap": "No Find City. Advisors > Cities opens a city screen but never just centres the map.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/mapview.ts showFindCity; probe UI-13",
+   "note": "Shift+F: search box over own and seen cities; Enter/click centres the map without opening the city."
+  }
  },
  {
   "id": "UI-14",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:7566 showGov (gov-confirm ~7631); src/ui/app.ts:3150-3215 revolution prompt; probe UI-14",
-  "gap": "Revolution with confirmation works from the Government screen, but Shift+R is unbound."
+  "gap": "Revolution with confirmation works from the Government screen, but Shift+R is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/commands.ts (revolution); probe UI-14",
+   "note": "Shift+R opens the Government screen, which confirms the revolution."
+  }
  },
  {
   "id": "UI-15",
   "pri": "P1",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-15",
-  "gap": "No view-pieces mode. Tile inspection is only by long-press (see PRES-25)."
+  "gap": "No view-pieces mode. Tile inspection is only by long-press (see PRES-25).",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/mapview.ts view pieces; probe UI-15",
+   "note": "v toggles View Pieces: a free cursor with a tile status chip; click, Enter or right-click inspects without moving units; arrows/keypad move the cursor."
+  }
  },
  {
   "id": "UI-16",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:3076-3077 (+/-), 1725 zoomBy, 3111 (x=explore); probe UI-16",
-  "gap": "Zoom works with +/- keys, buttons, wheel and pinch. z is unbound and x means Explore, so the Civ II muscle memory conflicts."
+  "gap": "Zoom works with +/- keys, buttons, wheel and pinch. z is unbound and x means Explore, so the Civ II muscle memory conflicts.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/mapview.ts zoomToggle; probe UI-16",
+   "note": "z toggles close-up/normal zoom; +/− step; x stays Explore (Epoch key)."
+  }
  },
  {
   "id": "UI-17",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-17",
-  "gap": "Ctrl+Z unbound; no jump to max zoom."
+  "gap": "Ctrl+Z unbound; no jump to max zoom.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe UI-17",
+   "note": "Ctrl+Z jumps to max zoom."
+  }
  },
  {
   "id": "UI-18",
   "pri": "P1",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-18",
-  "gap": "Shift+Z unbound; no reset-to-1:1 control."
+  "gap": "Shift+Z unbound; no reset-to-1:1 control.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe UI-18",
+   "note": "Shift+Z resets to standard zoom."
+  }
  },
  {
   "id": "UI-19",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-19",
-  "gap": "Shift+X unbound."
+  "gap": "Shift+X unbound.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe UI-19",
+   "note": "Shift+X medium zoom out."
+  }
  },
  {
   "id": "UI-20",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-20",
-  "gap": "Ctrl+X unbound. Minimum zoom is 0.5 (app.ts:81), so the whole map never fits."
+  "gap": "Ctrl+X unbound. Minimum zoom is 0.5 (app.ts:81), so the whole map never fits.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe UI-20",
+   "note": "Ctrl+X max zoom out."
+  }
  },
  {
   "id": "UI-21",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:4875-4883 (opt-grid); src/ui/renderer.ts:160; probe UI-21",
-  "gap": "Grid toggles from Options > Show grid; Ctrl+G is unbound."
+  "gap": "Grid toggles from Options > Show grid; Ctrl+G is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe UI-21",
+   "note": "Ctrl+G toggles the grid (also View menu and Options)."
+  }
  },
  {
   "id": "UI-22",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-22",
-  "gap": "No hide-units/cities view."
+  "gap": "No hide-units/cities view.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/renderer.ts hideUnitsAndCities; probe UI-22",
+   "note": "t hides units and cities to show the terrain."
+  }
  },
  {
   "id": "UI-23",
@@ -170,9 +265,14 @@
  {
   "id": "UI-25",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6159 city-modal; probe UI-25",
-  "gap": "No city-window size option. At 1280x800 the city sheet shows 624 of 894 px and must scroll; on phone 781 of 1574 px."
+  "gap": "No city-window size option. At 1280x800 the city sheet shows 624 of 894 px and must scroll; on phone 781 of 1574 px.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/cityscreen-extras.ts city-enlarge; probe UI-25",
+   "note": "Large city window toggle on desktop (phone city is already full screen)."
+  }
  },
  {
   "id": "UI-26",
@@ -184,51 +284,86 @@
  {
   "id": "UI-27",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/screens.ts:452 renderCitiesTab, 536 bindCitiesTab; probe UI-27",
-  "gap": "Advisors > Cities lists cities and clicking a row opens the city, but F1 is unbound."
+  "gap": "Advisors > Cities lists cities and clicking a row opens the city, but F1 is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe UI-27",
+   "note": "F1 City Status."
+  }
  },
  {
   "id": "UI-28",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/screens.ts:574 renderMilitaryTab; probe UI-28",
-  "gap": "Military tab shows unit counts, in-city/field, vets, wounded and upkeep. F2 is unbound and there is no Casualties page."
+  "gap": "Military tab shows unit counts, in-city/field, vets, wounded and upkeep. F2 is unbound and there is no Casualties page.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe UI-28",
+   "note": "F2 Defense Minister with an in-production column and a Casualties page."
+  }
  },
  {
   "id": "UI-29",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:7363 showDiplo; src/ui/diplomacyUi.ts:185-197; probe UI-29",
-  "gap": "Lists met civs with portrait, treaty, attitude (plus a \"why\" breakdown) and Meet/War/Peace/Gift. F3 is unbound."
+  "gap": "Lists met civs with portrait, treaty, attitude (plus a \"why\" breakdown) and Meet/War/Peace/Gift. F3 is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe UI-29",
+   "note": "F3 Foreign Minister (Diplomacy)."
+  }
  },
  {
   "id": "UI-30",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/screens.ts:485-507 (Mood column, Riot/Celebrating tags); probe UI-30",
-  "gap": "No Attitude advisor. The Cities tab has a mood-faces column and riot/celebrating tags; F4 is unbound."
+  "gap": "No Attitude advisor. The Cities tab has a mood-faces column and riot/celebrating tags; F4 is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/reports.ts renderAttitudeTab; probe UI-30",
+   "note": "F4 Attitude Advisor: moods per city, empire totals and each rival leader's attitude breakdown."
+  }
  },
  {
   "id": "UI-31",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/game/advisors.ts:250-285 trade report; probe UI-31",
-  "gap": "Trade Advisor card lists routes, markets and caravans only. There is no income-vs-upkeep ledger, no per-city tax/sci and no Supply & Demand page; F5 is unbound."
+  "gap": "Trade Advisor card lists routes, markets and caravans only. There is no income-vs-upkeep ledger, no per-city tax/sci and no Supply & Demand page; F5 is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/reports.ts renderTradeTab; probe UI-31",
+   "note": "F5 Trade Advisor: income vs upkeep ledger, per-city tax/lux/sci, upkeep by improvement."
+  }
  },
  {
   "id": "UI-32",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6588 showTech, 6785 tech-goal-btn, 7141; probe UI-32",
-  "gap": "Research screen has progress numbers, turns, rates and Set goal; F6 is unbound. The goal button appears only after selecting an advance."
+  "gap": "Research screen has progress numbers, turns, rates and Set goal; F6 is unbound. The goal button appears only after selecting an advance.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe UI-32",
+   "note": "F6 Science Advisor (Research)."
+  }
  },
  {
   "id": "UI-33",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe UI-33",
-  "gap": "No casualty timeline."
+  "gap": "No casualty timeline.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/reports.ts renderCasualties; probe UI-33",
+   "note": "Ctrl+D casualty timeline."
+  }
  },
  {
   "id": "UI-34",
@@ -240,16 +375,26 @@
  {
   "id": "UI-35",
   "pri": "P1",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6357-6366 (city \"Already built\" list); probe UI-35",
-  "gap": "No Wonders of the World report. Only a city's Wonders tab lists already-built wonders (with city/civ when known)."
+  "gap": "No Wonders of the World report. Only a city's Wonders tab lists already-built wonders (with city/civ when known).",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/reports.ts renderWonders; probe UI-35",
+   "note": "F7 lists every wonder with builder city/civ, racing cities, obsolete markers and pictures."
+  }
  },
  {
   "id": "UI-36",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe UI-36",
-  "gap": "No Top 5 Cities report."
+  "gap": "No Top 5 Cities report.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/reports.ts renderTop5; probe UI-36",
+   "note": "F8 Top 5 Cities by size and wonders."
+  }
  },
  {
   "id": "UI-37",
@@ -261,16 +406,26 @@
  {
   "id": "UI-38",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe UI-38",
-  "gap": "No Demographics report."
+  "gap": "No Demographics report.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/reports.ts renderDemographics; probe UI-38",
+   "note": "F11 Demographics: 12 measures ranked among known civs."
+  }
  },
  {
   "id": "UI-39",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/screens.ts:65 showSpaceship, 126-136 rivals; probe UI-39",
-  "gap": "Space Race screen lists own and rival ships; F12 is unbound."
+  "gap": "Space Race screen lists own and rival ships; F12 is unbound.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe UI-39",
+   "note": "F12 Space Race."
+  }
  },
  {
   "id": "UI-40",
@@ -282,9 +437,14 @@
  {
   "id": "UI-41",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:653 openTitleCredits; probe UI-41",
-  "gap": "No About box or version string anywhere."
+  "gap": "No About box or version string anywhere.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/commands.ts showAbout; probe UI-41",
+   "note": "Civilopedia ▸ About shows version and build date."
+  }
  },
  {
   "id": "UI-42",
@@ -296,9 +456,14 @@
  {
   "id": "UI-43",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-43",
-  "gap": "Shift+C unbound. c with nothing selected centres on the player via centerOnPlayer."
+  "gap": "Shift+C unbound. c with nothing selected centres on the player via centerOnPlayer.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/mapview.ts centerOnCapital; probe UI-43",
+   "note": "Shift+C centres on the capital."
+  }
  },
  {
   "id": "UI-44",
@@ -324,16 +489,26 @@
  {
   "id": "UI-47",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:3060-3078, 3317-3320 (arrows/WASD pan); probe UI-47",
-  "gap": "Units cannot be moved by keyboard: numpad and arrows pan the camera, there are no menu hotkeys, and advisors, research and diplomacy have no keys. Keyboard-only play is impossible."
+  "gap": "Units cannot be moved by keyboard: numpad and arrows pan the camera, there are no menu hotkeys, and advisors, research and diplomacy have no keys. Keyboard-only play is impossible.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "build2 keypad movement; src/ui/commands.ts hotkeys; probe UI-47",
+   "note": "Keypad/arrows move units (build2); every menu, report and dialog has a key (build4). Keyboard-only play works."
+  }
  },
  {
   "id": "UI-48",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:4205 act-key chips; 5181-5190 cheat-sheet; probe UI-48",
-  "gap": "Order buttons show key chips on desktop. Drawer/toolbar entries show no hotkeys (none exist), and phone shows none."
+  "gap": "Order buttons show key chips on desktop. Drawer/toolbar entries show no hotkeys (none exist), and phone shows none.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/menus.ts; probe UI-48",
+   "note": "Every menu entry shows its hotkey; toolbar tooltips include it."
+  }
  },
  {
   "id": "UI-49",
@@ -366,16 +541,26 @@
  {
   "id": "ADV-02",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe ADV-02",
-  "gap": "Casualties are not tracked per civ in the UI."
+  "gap": "Casualties are not tracked per civ in the UI.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/game/game.ts noteCasualties; src/ui/reports.ts; probe ADV-02",
+   "note": "Casualties per known civ (losses and kills) from Game.casualties."
+  }
  },
  {
   "id": "ADV-03",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/diplomacyUi.ts:185-197; src/game/espionage.ts:74-81; probe ADV-03",
-  "gap": "No Intelligence report. The Meet dialog shows attitude, reputation and treasury (even without an embassy). There is no government/cities/advances/research view for an embassy civ."
+  "gap": "No Intelligence report. The Meet dialog shows attitude, reputation and treasury (even without an embassy). There is no government/cities/advances/research view for an embassy civ.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/reports.ts renderIntelTab; probe ADV-03",
+   "note": "Intelligence: government, treasury, research, advances, cities, relations and personality for embassy civs."
+  }
  },
  {
   "id": "ADV-04",
@@ -387,23 +572,38 @@
  {
   "id": "ADV-05",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/screens.ts:477-528; src/ui/app.ts:5168-5172; probe ADV-05",
-  "gap": "The Cities tab totals size/food/shields/trade but not happy/content/unhappy. The empire glance (desktop only) shows happy/unhappy totals."
+  "gap": "The Cities tab totals size/food/shields/trade but not happy/content/unhappy. The empire glance (desktop only) shows happy/unhappy totals.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe ADV-05",
+   "note": "Attitude totals row (happy/content/unhappy)."
+  }
  },
  {
   "id": "ADV-06",
   "pri": "P1",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/screens.ts:649-652; probe ADV-06",
-  "gap": "No per-improvement-type upkeep table; only a total \"Building maint\" in Domestic."
+  "gap": "No per-improvement-type upkeep table; only a total \"Building maint\" in Domestic.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe ADV-06",
+   "note": "Upkeep table by improvement type."
+  }
  },
  {
   "id": "ADV-07",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6588+ tech tree detail pane; probe ADV-07",
-  "gap": "Advances are clickable in the tree (detail pane with prereq/leads-to chips), but they do not open the Civilopedia and there is no known-advances list."
+  "gap": "Advances are clickable in the tree (detail pane with prereq/leads-to chips), but they do not open the Civilopedia and there is no known-advances list.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/reports.ts knownAdvances; probe ADV-07",
+   "note": "Known advances list on the Science card; each opens its Civilopedia page."
+  }
  },
  {
   "id": "ADV-08",
@@ -436,9 +636,14 @@
  {
   "id": "ADV-12",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/screens.ts:597-605; probe ADV-12",
-  "gap": "A/D/M and counts are shown, but not the \"in production\" count."
+  "gap": "A/D/M and counts are shown, but not the \"in production\" count.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/screens.ts renderMilitaryTab; probe ADV-12",
+   "note": "Defense Minister shows A/D/M, counts and units in production."
+  }
  },
  {
   "id": "ADV-13",
@@ -457,9 +662,14 @@
  {
   "id": "CSC-01",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6159-6425; probe CSC-01",
-  "gap": "Citizens, work grid, yields ledger, food box, production box, improvements, supported units and trade routes are all present. There is no units-present panel."
+  "gap": "Citizens, work grid, yields ledger, food box, production box, improvements, supported units and trade routes are all present. There is no units-present panel.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "probe CSC-01",
+   "note": "All Civ II panels, including units present."
+  }
  },
  {
   "id": "CSC-02",
@@ -485,9 +695,14 @@
  {
   "id": "CSC-05",
   "pri": "P0",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6233-6239; probe CSC-05",
-  "gap": "The food box is a single progress bar (\"2 / 30\"). There is no food grid, no granary line and no turns-to-grow (that is only in the Cities tab)."
+  "gap": "The food box is a single progress bar (\"2 / 30\"). There is no food grid, no granary line and no turns-to-grow (that is only in the Cities tab).",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/cityscreen-extras.ts foodBoxHtml; probe CSC-05",
+   "note": "Food grid with granary line and grows/starves/capped in N turns."
+  }
  },
  {
   "id": "CSC-06",
@@ -501,28 +716,48 @@
   "pri": "P0",
   "status": "PASS",
   "evidence": "src/ui/app.ts:6283-6370; probe CSC-07",
-  "gap": "Units/Buildings/Wonders tabs with cost and turns per row, contested-wonder notes and an \"Already built\" list. On desktop the list viewport is about 56 px tall (one row visible); see the design findings."
+  "gap": "Units/Buildings/Wonders tabs with cost and turns per row, contested-wonder notes and an \"Already built\" list. On desktop the list viewport is about 56 px tall (one row visible); see the design findings.",
+  "build4": {
+   "from": "PASS",
+   "evidence": "src/ui/build4.css; probe CSC-07",
+   "note": "The desktop Change Production list is now 220-440 px tall (was 56 px)."
+  }
  },
  {
   "id": "CSC-08",
   "pri": "P0",
-  "status": "BUG",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6510-6524 (btn-hurry); probe CSC-08",
-  "gap": "The cost is on the button, but one click spends gold immediately with no confirmation. Repro: open a city, click \"Buy for N gold\", and the gold is gone. Risky on touch."
+  "gap": "The cost is on the button, but one click spends gold immediately with no confirmation. Repro: open a city, click \"Buy for N gold\", and the gold is gone. Risky on touch.",
+  "build4": {
+   "from": "BUG",
+   "evidence": "src/ui/confirm.ts; probe CSC-08",
+   "note": "Buy asks first and names the cost: dialog for mouse, second tap for touch."
+  }
  },
  {
   "id": "CSC-09",
   "pri": "P1",
-  "status": "BUG",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6030-6046, 6566-6572; probe CSC-09",
-  "gap": "\"Sell\" sells on the first click with no prompt, so a mis-tap on phone irreversibly sells a building. Repro: city > Improvements > Sell."
+  "gap": "\"Sell\" sells on the first click with no prompt, so a mis-tap on phone irreversibly sells a building. Repro: city > Improvements > Sell.",
+  "build4": {
+   "from": "BUG",
+   "evidence": "src/ui/confirm.ts; probe CSC-09",
+   "note": "Sell asks first with the refund."
+  }
  },
  {
   "id": "CSC-10",
   "pri": "P1",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe CSC-10",
-  "gap": "No units-present panel. Units in a city are reached only via the map Units-here sheet."
+  "gap": "No units-present panel. Units in a city are reached only via the map Units-here sheet.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/cityscreen-extras.ts unitsPresentHtml; probe CSC-10",
+   "note": "Units present with Activate / Sentry / Fortify."
+  }
  },
  {
   "id": "CSC-11",
@@ -541,9 +776,14 @@
  {
   "id": "CSC-13",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6402-6405, 5716-5724; probe CSC-13",
-  "gap": "Routes are listed by destination and turn only. There are no route values and no supply/demand commodities."
+  "gap": "Routes are listed by destination and turn only. There are no route values and no supply/demand commodities.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "build1 city-commodities; probe CSC-13",
+   "note": "Routes plus supplied/demanded commodities (build1)."
+  }
  },
  {
   "id": "CSC-14",
@@ -555,16 +795,26 @@
  {
   "id": "CSC-15",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe CSC-15",
-  "gap": "No Rename."
+  "gap": "No Rename.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "build1 city-rename; probe CSC-15",
+   "note": "Rename (build1)."
+  }
  },
  {
   "id": "CSC-16",
   "pri": "P2",
   "status": "MISSING",
   "evidence": "src/ui/app.ts:6215-6222 (static sprite)",
-  "gap": "No City View; only a 96 px city sprite in an otherwise empty panel."
+  "gap": "No City View; only a 96 px city sprite in an otherwise empty panel.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "design wave",
+   "note": "City View is part of the design-led presentation wave."
+  }
  },
  {
   "id": "CSC-17",
@@ -576,16 +826,26 @@
  {
   "id": "CSC-18",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe CSC-18",
-  "gap": "No next/previous city arrows or keys."
+  "gap": "No next/previous city arrows or keys.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/cityscreen-extras.ts cityNavHtml; probe CSC-18",
+   "note": "Prev/next city buttons and ←/→ keys."
+  }
  },
  {
   "id": "CSC-19",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6068-6071; probe CSC-19",
-  "gap": "Corruption appears as a text line. There is no pollution-chance indicator."
+  "gap": "Corruption appears as a text line. There is no pollution-chance indicator.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "build1 city-pollution; probe CSC-19",
+   "note": "Pollution chance (build1) and corruption line."
+  }
  },
  {
   "id": "CSC-20",
@@ -604,9 +864,14 @@
  {
   "id": "CSC-22",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:5905 (is-city not clickable); probe CSC-22",
-  "gap": "Clicking the city-centre tile does nothing; there is no auto-arrange."
+  "gap": "Clicking the city-centre tile does nothing; there is no auto-arrange.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/cityscreen-extras.ts bindCityExtras; probe CSC-22",
+   "note": "Clicking the centre tile auto-arranges citizens."
+  }
  },
  {
   "id": "CSC-23",
@@ -618,9 +883,14 @@
  {
   "id": "CSC-24",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/game/espionage.ts:74-81",
-  "gap": "Investigate gives a one-line text with raw ids (e.g. \"improvements [city_walls, temple]\") and no read-only city screen."
+  "gap": "Investigate gives a one-line text with raw ids (e.g. \"improvements [city_walls, temple]\") and no read-only city screen.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "build2 showInvestigation; src/game/espionage.ts; probe CSC-24",
+   "note": "Investigate shows a read-only report window with names, not ids."
+  }
  },
  {
   "id": "MV-01",
@@ -674,9 +944,14 @@
  {
   "id": "MV-08",
   "pri": "P1",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/renderer.ts (no tween)",
-  "gap": "Units teleport between tiles; there is no slide animation."
+  "gap": "Units teleport between tiles; there is no slide animation.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/mapview.ts installMoveTracking; src/ui/renderer.ts slideOffset; probe MV-08",
+   "note": "Units slide 150 ms per step (eased); busy AI turns collapse; off under prefers-reduced-motion."
+  }
  },
  {
   "id": "MV-09",
@@ -688,9 +963,14 @@
  {
   "id": "MV-10",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no option",
-  "gap": "There is no option to watch AI moves; the turn report summarises after the fact."
+  "gap": "There is no option to watch AI moves; the turn report summarises after the fact.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "Options ▸ Animate unit moves; probe MV-10",
+   "note": "Visible AI moves animate when the option is All."
+  }
  },
  {
   "id": "MV-11",
@@ -746,14 +1026,24 @@
   "pri": "P1",
   "status": "PASS",
   "evidence": "src/game/pedia.ts:111-126; probe PED-03",
-  "gap": "Prereqs, unlocks and era. Copy bug: prereqs render as lowercased ids (\"bronze working\"), and there is no \"leads to\" or flavour text."
+  "gap": "Prereqs, unlocks and era. Copy bug: prereqs render as lowercased ids (\"bronze working\"), and there is no \"leads to\" or flavour text.",
+  "build4": {
+   "from": "PASS",
+   "evidence": "src/game/pedia.ts; probe PED-03",
+   "note": "Prerequisites by name, plus Allows and Leads to."
+  }
  },
  {
   "id": "PED-04",
   "pri": "P1",
   "status": "PASS",
   "evidence": "src/game/pedia.ts:84-108; probe PED-04",
-  "gap": "Cost, maintenance, effect, prereq and obsolescence. Copy bug: the wonder text says racers \"lose half their shields when switching\", which contradicts game.ts:4349 loseWonderRace (shields are kept)."
+  "gap": "Cost, maintenance, effect, prereq and obsolescence. Copy bug: the wonder text says racers \"lose half their shields when switching\", which contradicts game.ts:4349 loseWonderRace (shields are kept).",
+  "build4": {
+   "from": "PASS",
+   "evidence": "src/game/pedia.ts; probe PED-04",
+   "note": "Wonder-race text matches the engine (shields kept)."
+  }
  },
  {
   "id": "PED-05",
@@ -765,23 +1055,38 @@
  {
   "id": "PED-06",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:7726-7731 (plain <li>); probe PED-06",
-  "gap": "No hyperlinks between pages (the tech tree has chips, the Civilopedia does not)."
+  "gap": "No hyperlinks between pages (the tech tree has chips, the Civilopedia does not).",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/game/pedia.ts ref(); src/ui/commands.ts pediaLineHtml; probe PED-06",
+   "note": "Cross-links between entries with a Back button."
+  }
  },
  {
   "id": "PED-07",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe PED-07",
-  "gap": "No show-Civilopedia-on-discovery option."
+  "gap": "No show-Civilopedia-on-discovery option.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "Options ▸ Civilopedia page on discovery; probe PED-07",
+   "note": "The discovery picker shows the advance's entry when the option is on."
+  }
  },
  {
   "id": "PED-08",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6296-6318; probe PED-08",
-  "gap": "Production rows have a title tooltip only; there is no Civilopedia/help link. On phone there is no help at all."
+  "gap": "Production rows have a title tooltip only; there is no Civilopedia/help link. On phone there is no help at all.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "prod-help buttons; tech-pedia-btn; probe PED-08",
+   "note": "\"?\" in the production list and tech tree opens the entry."
+  }
  },
  {
   "id": "PRES-01",
@@ -935,7 +1240,12 @@
   "pri": "P3",
   "status": "PASS",
   "evidence": "src/ui/app.ts:653-685; probe PRES-22",
-  "gap": "Title > Credits (three generic lines)."
+  "gap": "Title > Credits (three generic lines).",
+  "build4": {
+   "from": "PASS",
+   "evidence": "src/ui/commands.ts aboutHtml; probe PRES-22",
+   "note": "Credits show real credits and the version."
+  }
  },
  {
   "id": "PRES-23",
@@ -954,9 +1264,14 @@
  {
   "id": "PRES-25",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:1567-1581, 2721-2800; probe PRES-25",
-  "gap": "Long-press shows terrain, yields, special, improvements, units and city (good on phone). On desktop it needs an undiscoverable 500 ms mouse hold; right-click is Goto and there is no view mode."
+  "gap": "Long-press shows terrain, yields, special, improvements, units and city (good on phone). On desktop it needs an undiscoverable 500 ms mouse hold; right-click is Goto and there is no view mode.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "View Pieces + right-click tile card; probe PRES-25",
+   "note": "Desktop: hover status and right-click tile card; phone long-press."
+  }
  },
  {
   "id": "SAVE-01",
@@ -989,114 +1304,194 @@
  {
   "id": "SAVE-05",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:4887-4898; probe SAVE-05",
-  "gap": "Quit warns \"unsaved progress lost\" but offers no Save & Quit."
+  "gap": "Quit warns \"unsaved progress lost\" but offers no Save & Quit.",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/saves2.ts quitFlow; probe SAVE-05",
+   "note": "Quit offers Save & Quit."
+  }
  },
  {
   "id": "SAVE-06",
   "pri": "P1",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/game/save.ts:14-17; src/ui/screens.ts:230; probe SAVE-06",
-  "gap": "Fixed slots only (Quick + 3 manual + 3 auto). No naming, no unlimited saves, no file export/import (browser storage only, so saves are lost if site data is cleared)."
+  "gap": "Fixed slots only (Quick + 3 manual + 3 auto). No naming, no unlimited saves, no file export/import (browser storage only, so saves are lost if site data is cleared).",
+  "build4": {
+   "from": "PARTIAL",
+   "evidence": "src/game/save.ts named slots; src/ui/saves2.ts; probe SAVE-06",
+   "note": "Unlimited named saves; JSON export and import."
+  }
  },
  {
   "id": "CHT-01",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src; probe CHT-01",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "src/ui/cheat.ts toggleCheatMode; probe CHT-01",
+   "note": "Ctrl+K / Options: confirm, sticky config.cheated flag, Cheat menu."
+  }
  },
  {
   "id": "CHT-02",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-02",
+   "note": "Create unit at cursor (any civ, veteran)."
+  }
  },
  {
   "id": "CHT-03",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-03",
+   "note": "Reveal map."
+  }
  },
  {
   "id": "CHT-04",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-04",
+   "note": "Play as another civilization."
+  }
  },
  {
   "id": "CHT-05",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-05",
+   "note": "Set game year."
+  }
  },
  {
   "id": "CHT-06",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-06",
+   "note": "Destroy a civilization."
+  }
  },
  {
   "id": "CHT-07",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-07",
+   "note": "Give an advance (or all)."
+  }
  },
  {
   "id": "CHT-08",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-08",
+   "note": "Add and remove advances."
+  }
  },
  {
   "id": "CHT-09",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-09",
+   "note": "Force government."
+  }
  },
  {
   "id": "CHT-10",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-10",
+   "note": "Terrain, improvement, road, river and pollution at the cursor."
+  }
  },
  {
   "id": "CHT-11",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-11",
+   "note": "Destroy all units at the cursor."
+  }
  },
  {
   "id": "CHT-12",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-12",
+   "note": "Change money for any civ."
+  }
  },
  {
   "id": "CHT-13",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PARTIAL",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-13",
+   "note": "Edit unit: veteran, full HP, restore moves. No home-city edit."
+  }
  },
  {
   "id": "CHT-14",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PARTIAL",
   "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "gap": "No cheat mode or editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-14",
+   "note": "Edit city: size and improvements. Rename is in the city screen; no production edit here."
+  }
  },
  {
   "id": "CHT-15",
@@ -1115,9 +1510,14 @@
  {
   "id": "CHT-17",
   "pri": "P3",
-  "status": "MISSING",
+  "status": "PARTIAL",
   "evidence": "no cheat/editor code in src",
-  "gap": "No map editor."
+  "gap": "No map editor.",
+  "build4": {
+   "from": "MISSING",
+   "evidence": "probe CHT-17",
+   "note": "Terrain at cursor paints single tiles; no map file save."
+  }
  },
  {
   "id": "CHT-18",
