@@ -114,7 +114,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
               : govLink,
           })
         : line('People are content.', { tone: 'ok' }),
-      line(`Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid)}/turn.`),
+      line(`Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid, civ)}/turn.`),
       line(`Pollution tiles: ${countCivPollution(game.map, game.cities, pid)} near our cities (${countGlobalPollution(game.map)} worldwide).`),
     ],
     links: [govLink, ...(domesticCityLink ? [domesticCityLink] : [])],

@@ -475,6 +475,8 @@ section('9. Early growth: smaller food box, faster early cities');
   const { g, p, e: rivalId } = board();
   const c = city(g, p, 5, 5, 1);
   city(g, rivalId, 18, 14, 1); // a rival city so the game is not already won
+  // Build 1 (Civ II): a captured size-1 city is destroyed, which would end the duel — guard it.
+  for (let i = 0; i < 2; i++) g.spawnUnit(rivalId, 'alpine', 18, 14).fortified = true;
   for (let i = 0; i < 3; i++) g.spawnUnit(p, 'alpine', 5, 5).fortified = true; // keep the duel rival out
   check('size-1 food box is 20 at Prince', foodNeeded(c) === 20);
   // A capital on grassland left to grow (warriors, then coinage).

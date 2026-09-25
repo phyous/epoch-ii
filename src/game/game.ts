@@ -78,8 +78,6 @@ import {
   techExtraMoves,
   techAttackBonus,
   techDefenseBonus,
-  techTempleRelief,
-  techHappyFlat,
   FUTURE_TECH_SCORE,
 } from './techBonuses';
 import {
@@ -108,6 +106,11 @@ import {
   registerCityRules,
   defaultHappinessContext,
   hooverPowers,
+  cityTileTrade,
+  buildingCalm,
+  growthBlocker,
+  PLANT_IDS,
+  type BlockedTiles,
   type CityYield,
   type HappinessContext,
   type HappinessStep,
@@ -138,7 +141,7 @@ import {
   type DiploEvent,
   type Proposal,
 } from './diplomacy';
-import { checkVictory, isPlayerDefeat, computeCivScore, scoreVictory } from './victory';
+import { checkVictory, isPlayerDefeat, computeCivScore, scoreVictory, registerScoreMap } from './victory';
 import { runAI, autoWorkUnit } from './ai';
 import { saveGame, loadGame, writeSlot, nextAutoSlot, type SaveMetaInput, type WriteResult } from './save';
 import {
@@ -147,9 +150,10 @@ import {
   getGovernment,
   activeGovernment,
   freeUnitsPerCity,
-  commonwealthWarUnrest,
   availableGovernments,
   maxRate as govMaxRate,
+  registerCivWonderHook,
+  celebrationName,
 } from './government';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
 import {
@@ -159,7 +163,17 @@ import {
   countGlobalPollution,
   type WarmingState,
 } from './pollution';
-import { establishRoute, pruneBrokenRoutes, canEstablishRoute } from './trade';
+import {
+  establishRoute,
+  pruneBrokenRoutes,
+  planRoute,
+  dropRoutesTo,
+  routeTradeValue,
+  tradeDistance,
+  cargoFor,
+  demandMultiplier,
+  commodityName,
+} from './trade';
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians } from './barbarians';
 import { placeHuts, enterHut } from './huts';
 import { difficultyProfile } from './difficulty';
@@ -338,6 +352,8 @@ export class Game {
   /** Governments the player has already been offered (so each unlock prompts once). Persisted. */
   knownGovernments: GovernmentId[] | null = null;
   nextPromptId = 1;
+  /** Civ II: set once a civ has taken Philosophy's free advance. Persisted. */
+  philosophyClaimed = false;
   saveVersion = 2;
 
   constructor(config: GameConfig) {
@@ -386,7 +402,11 @@ export class Game {
     registerCityRules(this.map, {
       support: (c) => this.citySupportCost(c),
       mood: (c) => this.cityMoodContext(c),
+      blocked: (c) => this.blockedTiles(c),
+      civOf: (id) => this.civs[id],
     });
+    registerScoreMap(this.cities, this.map);
+    for (const civ of this.civs) registerCivWonderHook(civ, (id) => this.hasWonder(civ.id, id));
     registerCombatRules({
       virtualWalls: (city, attacker) => {
         const owner = this.civs[city.civId];
@@ -598,8 +618,64 @@ export class Game {
       // Units built in a city are supported by it; start/barbarian units are homeless (free).
       homeCityId: city && city.civId === civId ? city.id : null,
     };
+    // Civ II: a trade unit carries one commodity its home city supplies.
+    if (ut.caravan && city && city.civId === civId) u.commodity = cargoFor(city, this.map, u.id);
     this.units.push(u);
+    this.evictWorkersAt(x, y, civId, ut.domain);
     return u;
+  }
+
+  /** Tiles `city` may not work: other cities' centres and worked tiles, tiles under foreign units (Civ II). */
+  blockedTiles(city: City): BlockedTiles {
+    const others = new Map<string, number>();
+    for (const c of this.cities) {
+      if (c.id === city.id) continue;
+      if (Math.max(Math.abs(c.x - city.x), Math.abs(c.y - city.y)) > 4) continue;
+      others.set(`${c.x},${c.y}`, -1);
+      for (const o of Array.isArray(c.worked) ? c.worked : []) {
+        const k = `${c.x + o.dx},${c.y + o.dy}`;
+        const prev = others.get(k);
+        if (prev === undefined || (prev !== -1 && c.id < prev)) others.set(k, c.id);
+      }
+    }
+    const units = new Set<string>();
+    const owner = this.civs[city.civId];
+    for (const u of this.units) {
+      if (u.civId === city.civId || u.embarkedOn !== null) continue;
+      if (Math.max(Math.abs(u.x - city.x), Math.abs(u.y - city.y)) > 2) continue;
+      if (owner?.alliances?.includes(u.civId)) continue;
+      if (UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air') continue;
+      units.add(`${u.x},${u.y}`);
+    }
+    return { others, units };
+  }
+
+  /** A foreign unit stands on (x,y): cities of other civs working that tile move the citizen. */
+  evictWorkersAt(x: number, y: number, civId: number, domain?: string): void {
+    if (domain === 'air' || !this.map) return;
+    for (const c of this.cities) {
+      if (c.civId === civId) continue;
+      if (Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) > 2) continue;
+      if (!Array.isArray(c.worked) || !c.worked.some((o) => c.x + o.dx === x && c.y + o.dy === y)) continue;
+      if (this.civs[c.civId]?.alliances?.includes(civId)) continue;
+      ensureWorkedTiles(c, this.map);
+    }
+  }
+
+  /** Rename one of the player's cities (Civ II city screen "Rename"). */
+  renameCity(cityId: number, name: string): string {
+    const city = this.cities.find((c) => c.id === cityId);
+    if (!city || city.civId !== this.config.playerCivId) return 'Cannot rename that city.';
+    const clean = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (!clean) return 'A city needs a name.';
+    if (this.cities.some((c) => c.id !== cityId && c.name.toLowerCase() === clean.toLowerCase())) {
+      return `There is already a city called ${clean}.`;
+    }
+    const old = city.name;
+    city.name = clean;
+    const msg = `${old} is now called ${clean}.`;
+    this.log(msg, 'city', city);
+    return msg;
   }
 
   /**
@@ -1224,10 +1300,14 @@ export class Game {
       return;
     }
     const opts = this.caravanOptions(unit);
-    if (opts.trade.ok || opts.wonder.ok) {
+    if (opts.trade.ok || opts.wonder.ok || opts.market.ok) {
       this.pendingArrival = { unitId: unit.id, cityId: city.id, kind: 'caravan' };
       if (unit.civId === this.config.playerCivId) {
-        const choices = [opts.trade.ok ? 'Establish trade route' : '', opts.wonder.ok ? 'Help build wonder' : '']
+        const choices = [
+          opts.trade.ok ? 'Establish trade route' : '',
+          opts.market.ok ? 'Enter marketplace' : '',
+          opts.wonder.ok ? 'Help build wonder' : '',
+        ]
           .filter(Boolean)
           .join(' or ');
         this.log(`${ut.name} arrived in ${city.name}: ${choices}?`, 'city', city);
@@ -1529,6 +1609,7 @@ export class Game {
     const oy = unit.y;
     unit.x = x;
     unit.y = y;
+    this.evictWorkersAt(x, y, unit.civId, ut.domain);
     // Snap to thirds so road moves (1/3) never leave float dust.
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - cost) * 3) / 3);
     unit.fortified = false;
@@ -1946,6 +2027,7 @@ export class Game {
         for (const u of rest) this.removeUnit(u);
         stackLost = rest.length;
       }
+      if (defCity) this.cityLosesDefender(defCity, unit);
     }
     // One nation-named line per fight, stack losses included ("… (6 units lost)").
     this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
@@ -1977,6 +2059,24 @@ export class Game {
     this.refreshVision();
     this.checkAlive();
     return true;
+  }
+
+  /**
+   * Civ II: when a defender dies in a city of size 2+, the city loses 1 population
+   * unless it has City Walls (or the Rampart of Ages). Barbarians and ships count too.
+   */
+  cityLosesDefender(city: City, attacker: Unit): void {
+    if (city.size <= 1) return;
+    const owner = this.civs[city.civId];
+    const walled =
+      city.buildings.includes('walls') ||
+      (!!owner && attacker.civId !== city.civId && civHasWonder(owner, this.cities, 'great_wall'));
+    if (walled) return;
+    city.size -= 1;
+    city.food = Math.min(city.food, foodNeeded(city) - 1);
+    onCityShrinkAssign(city, this.map);
+    const msg = `${city.name} lost population in the attack (size ${city.size}).`;
+    this.logFor(msg, 'combat', city, [city.civId, attacker.civId]);
   }
 
   /** Remove a unit from its transport's cargo list (it stays on the transport's tile). */
@@ -2160,8 +2260,10 @@ export class Game {
       captor.gold += plunder;
       parts.push(`plundered ${plunder} gold`);
     }
+    // Civ II: capture costs the city 1 population (a size-1 city is destroyed; see captureCity).
     if (city.size > 1) city.size -= 1;
-    if (!captor.isBarbarian && newCivId !== BARBARIAN_CIV_ID && !victim.isBarbarian) {
+    else city.size = 0;
+    if (city.size > 0 && !captor.isBarbarian && newCivId !== BARBARIAN_CIV_ID && !victim.isBarbarian) {
       const known = new Set(captor.techs);
       const options = victim.techs.filter((t) => !known.has(t) && TECHS.some((d) => d.id === t)).sort();
       if (options.length) {
@@ -2189,13 +2291,25 @@ export class Game {
     if (this.civs[oldCiv] && oldCiv !== BARBARIAN_CIV_ID) adjustAttitude(this.civs[oldCiv]!, newCiv, -15);
     const spoils = this.captureSpoils(city, oldCiv, newCiv);
     this.disbandHomedUnits(city, oldCiv);
+    // Civ II: routes to a captured or destroyed city are cancelled.
+    dropRoutesTo(city, this.cities);
+    const civIds = [newCiv, oldCiv];
+    if (city.size <= 0) {
+      // Civ II: a size-1 city that loses its last citizen is destroyed.
+      this.destroyCity(city, `${city.name} was destroyed by the ${CIVS[newCiv]?.name ?? 'invaders'}!${spoils}`, civIds);
+      this.ensurePalace(oldCiv);
+      this.checkCivFallen(oldCiv);
+      this.evaluateVictory();
+      return;
+    }
+    const partisans = this.spawnPartisans(city, oldCiv, newCiv);
     this.applyCaptureBuildingRules(city);
     city.civId = newCiv;
     city.production = 'warrior';
     city.shields = 0;
     city.tradeRoutes = [];
     city.disorderTurns = 0;
-    const civIds = [newCiv, oldCiv];
+    city.celebrating = false;
     // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: player losses get sticky city-lost copy
     if (oldCiv === this.config.playerCivId) {
       this.notePlayerCityLoss(
@@ -2207,6 +2321,9 @@ export class Game {
       if (last) Object.assign(last, Game.logCivs(civIds));
     } else {
       this.logFor(`${city.name} captured by the ${CIVS[newCiv]!.name} from the ${CIVS[oldCiv]?.name ?? 'unknown'}!${spoils}`, 'combat', city, civIds);
+    }
+    if (partisans > 0) {
+      this.logFor(`${partisans} ${CIVS[oldCiv]?.adjective ?? ''} Partisan${partisans > 1 ? 's' : ''} rise around ${city.name}!`, 'combat', city, civIds);
     }
 
     // Reassign capitals: loser needs a new palace; winner must not lack one
@@ -2226,6 +2343,68 @@ export class Game {
     this.evaluateVictory();
   }
 
+
+  /** Remove a city from the map (size-1 capture). Units homed there are already gone. */
+  destroyCity(city: City, message: string, civIds: number[]): void {
+    this.cities = this.cities.filter((c) => c !== city);
+    this.units = this.units.filter((u) => u.homeCityId !== city.id || u.civId !== city.civId);
+    for (const u of this.units) if (u.homeCityId === city.id) u.homeCityId = null;
+    pruneBrokenRoutes(this.cities);
+    if (civIds.includes(this.config.playerCivId) && city.civId === this.config.playerCivId) {
+      this.notePlayerCityLoss(message, 'combat', city);
+    } else {
+      this.logFor(message, 'combat', city, civIds);
+    }
+    if (this.selectedCityId === city.id) this.selectedCityId = null;
+  }
+
+  /** Mark a civ with no cities and no settlers as eliminated. */
+  checkCivFallen(civId: number): void {
+    if (civId === BARBARIAN_CIV_ID) return;
+    if (this.cities.some((c) => c.civId === civId)) return;
+    if (this.units.some((u) => u.civId === civId && u.typeId === 'settler')) return;
+    const civ = this.civs[civId];
+    if (!civ || !civ.alive) return;
+    civ.alive = false;
+    this.units = this.units.filter((u) => u.civId !== civId);
+    this.log(`${CIVS[civId]!.name} eliminated!`, 'victory');
+  }
+
+  /**
+   * Civ II Partisans: when a city is captured from a civ that knows Guerrilla Warfare
+   * and runs a Collective or Commonwealth government (Communism / Democracy), Partisans
+   * (about half the city's size, max 8) rise on free land around it for the old owner.
+   */
+  spawnPartisans(city: City, oldCivId: number, newCivId: number): number {
+    const victim = this.civs[oldCivId];
+    if (!victim || victim.isBarbarian || oldCivId === BARBARIAN_CIV_ID) return 0;
+    if (!victim.techs.includes('guerrilla_warfare')) return 0;
+    if (victim.anarchyTurns > 0 || (victim.government !== 'collective' && victim.government !== 'commonwealth')) return 0;
+    const n = Math.min(8, Math.floor((city.size + 1) / 2));
+    if (n <= 0) return 0;
+    const spots: { x: number; y: number }[] = [];
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const x = city.x + dx;
+        const y = city.y + dy;
+        const t = this.map.tiles[y]?.[x];
+        if (!t || !isLand(t) || this.cityAt(x, y)) continue;
+        if (this.unitsAt(x, y).some((u) => u.civId === newCivId)) continue;
+        spots.push({ x, y });
+      }
+    }
+    if (!spots.length) return 0;
+    let made = 0;
+    for (let i = 0; i < n; i++) {
+      const s = spots[i % spots.length]!;
+      const p = this.spawnUnit(oldCivId, 'partisan', s.x, s.y);
+      p.homeCityId = null;
+      p.veteran = 1;
+      made++;
+    }
+    return made;
+  }
 
   /** True if player is at war with any living non-barb civ. */
   playerInWar(): boolean {
@@ -2261,7 +2440,7 @@ export class Game {
         continue;
       }
       if (!civ.alive) continue;
-      civ.score = computeCivScore(civ, this.cities);
+      civ.score = computeCivScore(civ, this.cities, this.map);
     }
   }
 
@@ -2555,7 +2734,7 @@ export class Game {
         if (!tile.road && !this.cityAt(unit.x, unit.y)) return no('Build a road first.');
         return { ok: true, reason: '' };
       case 'fortress':
-        if (!civ.techs.includes('construction') && !civ.techs.includes('masonry')) return no('Masonry or Construction required for fortress.');
+        if (!civ.techs.includes('construction')) return no('Construction required for fortress.');
         if (tile.improvement === 'fortress') return no('Fortress already present.');
         if (this.cityAt(unit.x, unit.y)) return no('Cannot build a fortress in a city.');
         return { ok: true, reason: '' };
@@ -3197,12 +3376,13 @@ export class Game {
 
   changeGovernment(next: GovernmentId): void {
     const civ = this.playerCiv;
+    // Hall of Free Assembly (Civ II Statue of Liberty): any government, 1 turn of anarchy
+    // (startRevolution reads the wonder through the civ hook).
     let msg = startRevolution(civ, next);
-    // Hall of Free Assembly: a single turn of anarchy.
-    if (civ.anarchyTurns > 1 && civ.pendingGovernment === next && this.hasWonder(civ.id, 'liberty')) {
-      civ.anarchyTurns = 1;
+    if (civ.pendingGovernment === next && civ.anarchyTurns === 1 && this.hasWonder(civ.id, 'liberty')) {
       msg += ' (Hall of Free Assembly: 1 turn.)';
     }
+    for (const c of this.cities) if (c.civId === civ.id) c.celebrating = false;
     this.log(msg, 'info');
   }
 
@@ -3259,20 +3439,37 @@ export class Game {
     );
   }
 
+  /** Per-turn trade each end of a route between these cities earns (Civ II). */
+  routeValue(a: City, b: City): number {
+    const ta = this.cityTileTradeOf(a);
+    const tb = this.cityTileTradeOf(b);
+    return routeTradeValue(a, b, ta, tb);
+  }
+
+  private cityTileTradeOf(c: City): number {
+    const civ = this.civs[c.civId];
+    if (!civ) return 0;
+    return cityTileTrade(c, this.map, civ, this.cities);
+  }
+
   /**
    * What a Caravan/Freight can do in the city it stands in (Civ II arrival menu):
-   * open a trade route from its home city, and/or help build this city's wonder.
+   * open a trade route from its home city, "Enter marketplace" (sell the cargo for the
+   * one-time bonus, no route), and/or help build this city's wonder.
    */
   caravanOptions(unit: Unit): {
     city: City | null;
     trade: { ok: boolean; reason: string; fromCityId: number | null; bonus: number };
+    market: { ok: boolean; reason: string; bonus: number; commodity: string; demanded: boolean };
     wonder: { ok: boolean; reason: string; wonderId: string | null; shields: number };
   } {
     const ut = this.getUnitType(unit.typeId);
     const city = this.cityAt(unit.x, unit.y) ?? null;
+    const commodity = unit.commodity ?? 'hides';
     const none = {
       city,
       trade: { ok: false, reason: 'Not a caravan.', fromCityId: null, bonus: 0 },
+      market: { ok: false, reason: 'Not a caravan.', bonus: 0, commodity, demanded: false },
       wonder: { ok: false, reason: 'Not a caravan.', wonderId: null, shields: 0 },
     };
     if (!ut.caravan) return none;
@@ -3280,20 +3477,33 @@ export class Game {
       return {
         city,
         trade: { ok: false, reason: 'Move into the destination city first.', fromCityId: null, bonus: 0 },
+        market: { ok: false, reason: 'Move into the destination city first.', bonus: 0, commodity, demanded: false },
         wonder: { ok: false, reason: 'Move into a city building a wonder.', wonderId: null, shields: 0 },
       };
     }
     const from = this.tradeHome(unit, city);
-    const tradeErr = from ? canEstablishRoute(from, city) : 'No home city for the route.';
+    const plan = from ? planRoute(from, city, this.cities, (a, b) => this.routeValue(a, b)) : null;
+    const tradeErr = plan ? (plan.ok ? null : plan.reason) : 'No home city for the route.';
     const own = city.civId === unit.civId;
     const building = own && city.production && isWonderId(city.production) ? city.production : null;
+    const bonus = from ? this.tradeRouteBonusGold(from, city, unit) : 0;
+    // Enter marketplace: same distance rule as a route, but no route slot needed.
+    const farEnough = !!from && from.id !== city.id && (from.civId !== city.civId || tradeDistance(from, city) >= 10);
+    const demanded = demandMultiplier(city, this.map, commodity) > 1;
     return {
       city,
       trade: {
         ok: !tradeErr,
         reason: tradeErr ?? '',
         fromCityId: from?.id ?? null,
-        bonus: from && !tradeErr ? this.tradeRouteBonusGold(from, city) : 0,
+        bonus: !tradeErr ? bonus : 0,
+      },
+      market: {
+        ok: farEnough,
+        reason: farEnough ? '' : from ? 'Too close to home to sell the cargo here.' : 'No home city for the cargo.',
+        bonus: farEnough ? bonus : 0,
+        commodity,
+        demanded,
       },
       wonder: {
         ok: !!building,
@@ -3304,16 +3514,23 @@ export class Game {
     };
   }
 
-  /** One-time delivery bonus (gold and beakers) for a new trade route (Civ II). */
-  tradeRouteBonusGold(from: City, dest: City): number {
+  /**
+   * One-time delivery bonus (gold and beakers) for a trade unit arriving in `dest` (Civ II):
+   * (distance + 10) × (tradeA + tradeB) / 24; ×2 foreign, ×2 on another continent,
+   * Freight +50%, and × the commodity's price when `dest` demands it.
+   */
+  tradeRouteBonusGold(from: City, dest: City, unit?: Unit): number {
     const civA = this.civs[from.civId]!;
     const civB = this.civs[dest.civId]!;
     const ta = calcCityYield(from, this.map, civA, this.capitalDistance(from), this.cities).trade;
     const tb = calcCityYield(dest, this.map, civB, this.capitalDistance(dest), this.cities).trade;
-    const dist = Math.hypot(from.x - dest.x, from.y - dest.y);
-    let bonus = Math.floor(((dist + 10) * (ta + tb)) / 24);
+    const dist = tradeDistance(from, dest);
+    let bonus = ((dist + 10) * (ta + tb)) / 24;
     if (from.civId !== dest.civId) bonus *= 2;
-    return Math.max(1, bonus);
+    if (continentId(this.map.tiles, from.x, from.y) !== continentId(this.map.tiles, dest.x, dest.y)) bonus *= 2;
+    if (unit && unit.typeId === 'freight') bonus *= 1.5;
+    if (unit) bonus *= demandMultiplier(dest, this.map, unit.commodity ?? 'hides');
+    return Math.max(1, Math.floor(bonus));
   }
 
   /** Caravan in a city: open a route from its home city, pay the delivery bonus. */
@@ -3326,7 +3543,7 @@ export class Game {
       return msg;
     }
     const from = this.cities.find((c) => c.id === opts.trade.fromCityId)!;
-    const route = establishRoute(from, dest, this.turn, caravan);
+    const route = establishRoute(from, dest, this.turn, caravan, this.cities, (a, b) => this.routeValue(a, b));
     if (!route) return 'Cannot open a trade route here.';
     const civ = this.civs[caravan.civId]!;
     const bonus = opts.trade.bonus;
@@ -3335,11 +3552,36 @@ export class Game {
     this.removeUnit(caravan);
     if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
-    const msg = `Trade route: ${from.name} → ${dest.name}. Delivery bonus: ${bonus} gold${civ.researching ? ` and ${bonus} beakers` : ''}.`;
+    const cargo = commodityName(caravan.commodity);
+    const msg = `Trade route: ${from.name} → ${dest.name} (${cargo}${opts.market.demanded ? ', in demand' : ''}). Delivery bonus: ${bonus} gold${civ.researching ? ` and ${bonus} beakers` : ''}.`;
     if (caravan.civId === this.config.playerCivId) {
       this.log(msg, 'city', from);
       sfxCity();
     } else this.logQuiet(msg, 'city', from);
+    return msg;
+  }
+
+  /** Civ II "Enter marketplace": sell the cargo for the one-time bonus without opening a route. */
+  enterMarketplace(caravan: Unit): string {
+    const opts = this.caravanOptions(caravan);
+    const dest = opts.city;
+    if (!dest || !opts.market.ok) {
+      const msg = opts.market.reason || 'Cannot sell the cargo here.';
+      if (caravan.civId === this.config.playerCivId) this.log(msg, 'info');
+      return msg;
+    }
+    const civ = this.civs[caravan.civId]!;
+    const bonus = opts.market.bonus;
+    civ.gold += bonus;
+    if (civ.researching) civ.researchProgress += bonus;
+    this.removeUnit(caravan);
+    if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
+    if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
+    const msg = `${commodityName(opts.market.commodity)} sold in ${dest.name}${opts.market.demanded ? ' (in demand)' : ''}: ${bonus} gold${civ.researching ? ` and ${bonus} beakers` : ''}.`;
+    if (caravan.civId === this.config.playerCivId) {
+      this.log(msg, 'city', dest);
+      sfxCity();
+    } else this.logQuiet(msg, 'city', dest);
     return msg;
   }
 
@@ -3377,7 +3619,8 @@ export class Game {
       return;
     }
     const from = this.tradeHome(caravan, dest);
-    const err = from ? canEstablishRoute(from, dest) : 'No home city for route.';
+    const plan = from ? planRoute(from, dest, this.cities, (a, b) => this.routeValue(a, b)) : null;
+    const err = plan ? (plan.ok ? null : plan.reason) : 'No home city for route.';
     if (err) {
       this.log(err, 'info');
       return;
@@ -3452,10 +3695,15 @@ export class Game {
     const units = this.units.filter((u) => u.homeCityId === city.id && u.civId === city.civId);
     const free = freeUnitsPerCity(civ);
     let food = 0;
+    let paying = 0;
     for (const u of units) {
-      if (this.getUnitType(u.typeId).settler) food += gov.settlerFood;
+      const ut = this.getUnitType(u.typeId);
+      if (ut.settler) food += gov.settlerFood;
+      // Civ II: Fanatics cost no shields under Fundamentalism.
+      if (gov.freeGovUnits && ut.govOnly && ut.govOnly === civ.government && civ.anarchyTurns <= 0) continue;
+      paying++;
     }
-    return { shields: Math.max(0, units.length - free), food };
+    return { shields: Math.max(0, paying - free), food };
   }
 
   /** Aggressive = attack-capable military unit outside own city/fortress and > 3 tiles from any own city. */
@@ -3471,16 +3719,18 @@ export class Game {
     return true;
   }
 
-  /** Content limit, empire-size penalty, martial law and unit unrest for a city. */
+  /** Content limit, empire-size penalty, martial law, unit unrest and wonder effects for a city (Civ II). */
   cityMoodContext(city: City): HappinessContext {
     const civ = this.civs[city.civId];
     if (!civ) return defaultHappinessContext();
     const gov = activeGovernment(civ);
+    const anarchy = civ.anarchyTurns > 0;
+    const govId = anarchy ? 'anarchy' : civ.government;
     const isPlayer = city.civId === this.config.playerCivId;
     const contentBase = isPlayer ? CONTENT_BASE[this.config.difficulty] ?? 4 : 4;
     const cityCount = this.cities.filter((c) => c.civId === civ.id).length;
     const empirePenalty =
-      cityCount > gov.empireBase ? 1 + Math.floor((cityCount - gov.empireBase - 1) / gov.empireStep) : 0;
+      gov.noEmpireUnhappy || cityCount <= gov.empireBase ? 0 : 1 + Math.floor((cityCount - gov.empireBase - 1) / gov.empireStep);
     let martialLaw = 0;
     if (gov.martialLawMax > 0) {
       const garrison = this.units.filter(
@@ -3497,16 +3747,23 @@ export class Game {
     const has = (id: string) => civHasWonder(civ, this.cities, id);
     const virtualPolice = has('suffrage');
     let militaryUnhappy = 0;
-    // Hall of Free Assembly: no unrest from units abroad under Senate/Commonwealth.
-    if (gov.unhappyPerAggressor > 0 && !has('liberty')) {
-      const abroad = this.units.filter(
+    if (gov.unhappyPerAggressor > 0) {
+      let abroad = this.units.filter(
         (u) => u.homeCityId === city.id && u.civId === city.civId && this.isAggressivelyDeployed(u)
       ).length;
-      militaryUnhappy = abroad * gov.unhappyPerAggressor;
-      if (city.buildings.includes('police') || virtualPolice) {
-        militaryUnhappy = Math.max(0, militaryUnhappy - (civ.government === 'commonwealth' ? 2 : 1));
-      }
+      // Civ II Republic: the first aggressive unit abroad is free.
+      if (gov.firstAggressorFree) abroad = Math.max(0, abroad - 1);
+      // Police Station (or Women's Suffrage): each unit abroad causes 1 less unhappy.
+      const per = city.buildings.includes('police') || virtualPolice ? gov.unhappyPerAggressor - 1 : gov.unhappyPerAggressor;
+      militaryUnhappy = abroad * Math.max(0, per);
     }
+    // Named wonder effects (Civ II), in the order the Happy panel lists them.
+    const wonderSteps: { name: string; calm?: number; cheer?: number }[] = [];
+    const wname = (id: string) => BUILDINGS.find((b) => b.id === id)?.name ?? id;
+    if (has('hanging_gardens')) {
+      wonderSteps.push({ name: wname('hanging_gardens'), calm: city.buildings.includes('hanging_gardens') ? 3 : 1 });
+    }
+    if (has('cure')) wonderSteps.push({ name: wname('cure'), cheer: 1 });
     return {
       contentBase,
       empirePenalty,
@@ -3515,9 +3772,11 @@ export class Game {
       noUnhappy: !!gov.noUnhappy,
       virtualCathedral: has('michelangelo'),
       virtualPolice,
-      wonderCalm: has('hanging_gardens') ? 1 : 0,
-      wonderCheer: has('cure') ? 1 : 0,
-      allContent: city.buildings.includes('shakespeare'),
+      allContent: city.buildings.includes('shakespeare') && civHasWonder(civ, this.cities, 'shakespeare'),
+      oracle: has('oracle'),
+      anarchy,
+      wonderSteps,
+      ...buildingCalm(civ.techs, govId),
     };
   }
 
@@ -3532,23 +3791,8 @@ export class Game {
     const civ = this.civs[city.civId];
     if (!civ) return;
     const y = yld ?? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
-    const hasOracle = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('oracle'));
-    const hasSun = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('sun_temple'));
-    const warCount = this.hasWonder(civ.id, 'liberty')
-      ? 0
-      : civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
-    updateHappiness(
-      city,
-      y.luxuries,
-      hasOracle,
-      getGovernment(civ.government).happiness,
-      hasSun,
-      civ.anarchyTurns > 0 ? 'anarchy' : civ.government,
-      commonwealthWarUnrest(civ, warCount),
-      hasSun ? 2 : techTempleRelief(civ),
-      techHappyFlat(civ),
-      this.cityMoodContext(city)
-    );
+    const ctx = this.cityMoodContext(city);
+    updateHappiness(city, y.luxuries, !!ctx.oracle, 0, false, civ.anarchyTurns > 0 ? 'anarchy' : civ.government, 0, undefined, 0, ctx);
   }
 
   /**
@@ -3560,46 +3804,24 @@ export class Game {
     const ctx = this.cityMoodContext(city);
     if (!civ) return { steps: [], ctx, luxuries: 0, warUnrest: 0 };
     const y = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
-    const hasOracle = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('oracle'));
-    const hasSun = this.cities.some((c) => c.civId === civ.id && c.buildings.includes('sun_temple'));
-    const warCount = this.hasWonder(civ.id, 'liberty')
-      ? 0
-      : civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
-    const warUnrest = commonwealthWarUnrest(civ, warCount);
     const scratch: City = { ...city, specialists: { ...city.specialists } };
     const steps: HappinessStep[] = [];
-    updateHappiness(
-      scratch,
-      y.luxuries,
-      hasOracle,
-      getGovernment(civ.government).happiness,
-      hasSun,
-      civ.anarchyTurns > 0 ? 'anarchy' : civ.government,
-      warUnrest,
-      hasSun ? 2 : techTempleRelief(civ),
-      techHappyFlat(civ),
-      ctx,
-      steps
-    );
-    return { steps, ctx, luxuries: y.luxuries, warUnrest };
+    updateHappiness(scratch, y.luxuries, !!ctx.oracle, 0, false, civ.anarchyTurns > 0 ? 'anarchy' : civ.government, 0, undefined, 0, ctx, steps);
+    return { steps, ctx, luxuries: y.luxuries, warUnrest: 0 };
   }
 
   /**
    * Short human cause of a city's unhappiness, from the same inputs as the mood
-   * pipeline: e.g. "war weariness 1, 2 unhappy from units abroad, empire size −1".
+   * pipeline: e.g. "2 unhappy from units abroad, empire size −1".
    */
   disorderReason(city: City): string {
     const civ = this.civs[city.civId];
     if (!civ) return '';
     const ctx = this.cityMoodContext(city);
-    const warCount = this.hasWonder(civ.id, 'liberty')
-      ? 0
-      : civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive).length;
     const bits: string[] = [];
-    const war = commonwealthWarUnrest(civ, warCount);
-    if (war > 0) bits.push(`war weariness ${war}`);
     if (ctx.militaryUnhappy > 0) bits.push(`${ctx.militaryUnhappy} unhappy from units abroad`);
     if (ctx.empirePenalty > 0) bits.push(`empire size −${ctx.empirePenalty} content`);
+    if ((city.angry ?? 0) > 0) bits.push(`${city.angry} angry`);
     const workers = Math.max(0, city.size - (city.specialists.entertainer + city.specialists.taxman + city.specialists.scientist));
     if (workers > ctx.contentBase - ctx.empirePenalty) bits.push(`only ${Math.max(0, ctx.contentBase - ctx.empirePenalty)} content by default`);
     return bits.join(', ');
@@ -3628,7 +3850,8 @@ export class Game {
    * sell improvements (Civ II style) until it is solvent, then floor at 0.
    */
   applyBuildingMaintenance(civ: CivState): void {
-    const cost = civBuildingMaintenance(this.cities, civ.id);
+    // Civ II: no upkeep during Anarchy; Creed pays none for temples, colosseums, cathedrals.
+    const cost = civBuildingMaintenance(this.cities, civ.id, civ);
     if (cost <= 0) return;
     civ.gold -= cost;
     let guard = 0;
@@ -3637,7 +3860,7 @@ export class Game {
       for (const c of this.cities) {
         if (c.civId !== civ.id) continue;
         for (const id of c.buildings) {
-          if (canSellBuilding(id) && (BUILDINGS.find((b) => b.id === id)?.maintenance ?? 0) > 0) {
+          if (canSellBuilding(id) && cityBuildingMaintenance({ ...c, buildings: [id] }, false, civ) > 0) {
             sellable.push({ city: c, id });
           }
         }
@@ -3703,7 +3926,8 @@ export class Game {
 
     this.safely('global warming', () => {
       if (!this.warming || typeof this.warming.pressure !== 'number') this.warming = { pressure: 0, events: 0 };
-      for (const m of tickGlobalWarming(this.map, this.rng, this.warming)) this.log(m, 'pollution');
+      const solar = this.cities.filter((c) => c.buildings.includes('solar_plant')).length;
+      for (const m of tickGlobalWarming(this.map, this.rng, this.warming, solar)) this.log(m, 'pollution');
     });
 
     this.safely('barbarian spawn', () => {
@@ -3816,13 +4040,24 @@ export class Game {
     if (!civ.researching && civ.researchGoal) advanceResearchGoal(civ);
     const done = advanceResearch(civ, beakers, this.researchCostFn(civ));
     if (done) {
-      const name = getTech(done)?.name ?? done.replace(/_/g, ' ');
+      const name =
+        done === 'future_tech' ? `Future Tech ${civ.futureTechs ?? 1}` : getTech(done)?.name ?? done.replace(/_/g, ' ');
       if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
       else this.logQuiet(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
       if (done === 'future_tech' && civ.id === this.config.playerCivId) {
-        this.log(`+${FUTURE_TECH_SCORE} prestige score.`, 'tech');
+        this.log(`+${FUTURE_TECH_SCORE} score.`, 'tech');
       }
       if (civ.id === this.config.playerCivId) sfxTech();
+      // Civ II: the first civilization to discover Philosophy gains a free advance.
+      if (done === 'philosophy' && !this.philosophyClaimed) {
+        this.philosophyClaimed = true;
+        const got = this.grantFreeTech(civ);
+        if (got) {
+          const msg = `${CIVS[civ.id]!.name}: Philosophy's first discoverers gain ${got} for free!`;
+          if (civ.id === this.config.playerCivId) this.log(msg, 'tech');
+          else this.logQuiet(msg, 'tech');
+        }
+      }
       // Multi-step research goal: continue along the path without the picker.
       const goalStep = advanceResearchGoal(civ);
       if (goalStep && civ.id === this.config.playerCivId) {
@@ -3930,17 +4165,22 @@ export class Game {
     }
   }
 
-  /** Commonwealth falls into anarchy after 2+ turns of civil disorder in any city (Civ II). */
+  /**
+   * Civ II: Commonwealth falls into anarchy after 2 turns of civil disorder in any city;
+   * the Senate after 3. Other governments only lose the city's output.
+   */
   checkGovernmentCollapse(civ: CivState): void {
     if (civ.anarchyTurns > 0) return;
     const gov = getGovernment(civ.government);
     if (!gov.collapsesOnDisorder) return;
-    const rioting = this.cities.find((c) => c.civId === civ.id && (c.disorderTurns ?? 0) >= 2);
+    const limit = gov.collapseTurns ?? 2;
+    const rioting = this.cities.find((c) => c.civId === civ.id && (c.disorderTurns ?? 0) >= limit);
     if (!rioting) return;
     const was = civ.government;
     civ.anarchyTurns = 2;
     civ.pendingGovernment = was;
     civ.government = 'autocracy';
+    for (const c of this.cities) if (c.civId === civ.id) c.celebrating = false;
     const msg = `Riots in ${rioting.name} topple the ${gov.name}! ${CIVS[civ.id]!.name} falls into anarchy.`;
     if (civ.id === this.config.playerCivId) this.log(msg, 'city', rioting);
     else this.logQuiet(msg, 'info', rioting);
@@ -3958,8 +4198,18 @@ export class Game {
 
     // Snapshot before the mood refresh — updateHappiness clears disorderTurns when content.
     const wasDisordered = (city.disorderTurns ?? 0) > 0;
+    const wasCelebrating = !!city.celebrating;
     // Mood before yields so disorder / celebration affect this turn
     this.refreshCityMood(city, yld);
+    // Civ II: celebrations start and end with a notice (silently cancelled by anarchy).
+    if (city.celebrating !== wasCelebrating && civ.anarchyTurns <= 0) {
+      const title = celebrationName(civ);
+      const msg = city.celebrating ? `${title} celebrated in ${city.name}!` : `${title} canceled in ${city.name}.`;
+      if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
+      else this.logQuiet(msg, 'city', city);
+    }
+    // The celebration changes tile yields (trade bonus / tile penalty) this turn.
+    if (city.celebrating !== wasCelebrating) yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
 
     const disorder = isInDisorder(city);
     if (disorder) {
@@ -3987,7 +4237,6 @@ export class Game {
     }
 
     let foodGain = yld.food;
-    if (city.celebrating) foodGain += 1; // celebration bonus (kept for UI parity)
     // CITY-CIVIL-DISORDER-POP-LOSS: disorder freezes production only — no food penalty / pop loss
 
     // Starvation: first disband a food-eating Settler, then shrink.
@@ -4015,15 +4264,18 @@ export class Game {
         city.size += 1;
         city.food = Math.min(city.food, foodNeeded(city) - 1);
         onCityGrowthAssign(city, this.map);
-        this.log(
-          city.celebrating
-            ? `${city.name} grew to size ${city.size} (We Love the Leader Day!).`
-            : `${city.name} grew to size ${city.size}.`,
-          'city',
-          city
-        );
+        this.log(`${city.name} grew to size ${city.size}.`, 'city', city);
       } else {
         city.food = needed - 1;
+        // Civ II: warn once that growth is capped (Aqueduct at 8, Sewer at 16).
+        const need = growthBlocker(city);
+        if (need && city.capWarnedSize !== city.size) {
+          city.capWarnedSize = city.size;
+          const bName = need === 'aqueduct' ? 'an Aqueduct' : 'a Sewer System';
+          const msg = `${city.name} needs ${bName} to grow beyond size ${city.size}.`;
+          if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
+          else this.logQuiet(msg, 'city', city);
+        }
       }
     } else if (city.food < 0) {
       city.food = 0;
@@ -4034,44 +4286,9 @@ export class Game {
       }
     }
 
-    // Prolonged disorder flip risk: after 6+ turns with no garrison.
-    // CONTENT-CITY-REVOLT-TO-BARBARIANS: require live unrest (unhappy > happy), not a
-    // stale disorderTurns left over after the city looked content in the UI.
-    if (disorder && isInDisorder(city) && city.disorderTurns >= 6 && city.size >= 2) {
-      const garrison = this.unitsAt(city.x, city.y).some(
-        (u) => u.civId === city.civId && UNIT_TYPES.find((t) => t.id === u.typeId)?.role === 'military'
-      );
-      if (!garrison) {
-        // FALSE-REVOLT-OWNERSHIP-TRANSFER / BARBARIANS-OFF-ENCLAVE:
-        // With Barbs: Off, prolonged disorder must not forge ownership changes at
-        // all — neither barb enclaves nor wartime "joined Romans!" flips. The
-        // reported bug showed a join ticker while the city stayed foreign.
-        // When Barbs are on: prefer a living wartime enemy; otherwise a non-
-        // eliminating barb enclave (PLAY64). Spy incite / combat capture unchanged.
-        const barbsOff = (this.config.barbarians ?? 'restless') === 'off';
-        if (barbsOff) return;
-        const enemies = civ.atWar.filter(
-          (id) =>
-            Number(id) !== BARBARIAN_CIV_ID && this.civs[Number(id)]?.alive
-        );
-        let target: number | null =
-          enemies.length > 0 ? Number(this.rng.pick(enemies)) : null;
-        if (target == null) {
-          const hasOtherCity = this.cities.some(
-            (c) => Number(c.civId) === Number(city.civId) && c.id !== city.id
-          );
-          const hasSettler = this.units.some(
-            (u) => Number(u.civId) === Number(city.civId) && u.typeId === 'settler'
-          );
-          if (hasOtherCity || hasSettler) {
-            target = BARBARIAN_CIV_ID;
-          }
-        }
-        if (target == null) return;
-        this.revoltCity(city, target);
-        return;
-      }
-    }
+    // Civ II has no city defection from prolonged disorder (Epoch's 6-turn revolt was
+    // removed); sustained disorder instead topples the Senate / Commonwealth
+    // (checkGovernmentCollapse) and invites spies to incite.
 
     if (city.production) {
       if (this.scrubIllegalProduction(city)) {
@@ -4149,7 +4366,7 @@ export class Game {
     if (Number(city.civId) !== dest) return false;
     city.production = 'warrior';
     city.shields = 0;
-    city.tradeRoutes = [];
+    dropRoutesTo(city, this.cities);
     city.disorderTurns = 0;
     city.happy = 0;
     city.unhappy = 0;
@@ -4257,6 +4474,7 @@ export class Game {
           this.log(`${b.name} already exists elsewhere.`, 'city', city);
         } else {
           city.buildings.push(id);
+          if (id === 'palace') this.movePalace(city);
           if (b.wonder) {
             this.onWonderCompleted(city, id);
             stingerWonder();
@@ -4270,6 +4488,17 @@ export class Game {
     city.production = null;
     if (this.startQueuedProduction(city, finishedName)) return;
     this.notePlayerProductionIdle(city, id, finishedName);
+  }
+
+  /** Civ II: building a Palace moves the capital — the old Palace is removed. */
+  movePalace(city: City): void {
+    for (const c of this.cities) {
+      if (c.id === city.id || c.civId !== city.civId || !c.buildings.includes('palace')) continue;
+      c.buildings = c.buildings.filter((b) => b !== 'palace');
+    }
+    const msg = `${city.name} is now the capital of the ${CIVS[city.civId]?.name ?? 'realm'}.`;
+    if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
+    else this.logQuiet(msg, 'city', city);
   }
 
   /** Max items waiting in a city's build queue (after current production). */
@@ -4782,8 +5011,23 @@ export class Game {
    * Returns a reason, or null when allowed.
    */
   worldProductionBlock(city: City, prodId: string): string | null {
+    const ut = UNIT_TYPES.find((u) => u.id === prodId);
+    if (ut?.govOnly) {
+      const civ = this.civs[city.civId];
+      if (!civ || civ.anarchyTurns > 0 || civ.government !== ut.govOnly) {
+        return `${ut.name} can only be built under ${getGovernment(ut.govOnly).name}.`;
+      }
+    }
     const b = BUILDINGS.find((x) => x.id === prodId);
     if (!b) return null;
+    // Civ II prerequisite buildings (Bank needs Marketplace …) and one power source per city.
+    if (b.needs && !city.buildings.includes(b.needs)) {
+      return `${b.name} needs a ${BUILDINGS.find((x) => x.id === b.needs)?.name ?? b.needs} first.`;
+    }
+    if (b.plant && PLANT_IDS.some((id) => id !== b.id && city.buildings.includes(id))) {
+      return `${city.name} already has a power plant.`;
+    }
+    if (b.id === 'palace' && city.buildings.includes('palace')) return `${city.name} is already the capital.`;
     if (b.wonder) {
       const holder = wonderCity(this.cities, prodId);
       if (holder && holder.id !== city.id) return `${b.name} already stands in ${holder.name}.`;
@@ -4939,6 +5183,8 @@ export class Game {
     const r = this.remainingProduction(city);
     if (r <= 0) return 0;
     let cost = 2 * r + Math.floor((r * r) / 20);
+    // Civ II: units cost twice as much per shield as improvements; wonders double.
+    if (UNIT_TYPES.some((u) => u.id === city.production)) cost *= 2;
     if (city.shields <= 0) cost *= 2;
     if (isWonderId(city.production)) cost *= 2;
     return cost;
@@ -5095,8 +5341,8 @@ export class Game {
   }
 
   /**
-   * Sell a city improvement for half its shield cost in gold.
-   * Palace and wonders cannot be sold. Player cities only via UI.
+   * Sell a city improvement for its full shield cost in gold (Civ II), one sale per
+   * city per turn. Palace and wonders cannot be sold. Player cities only via UI.
    */
   sellBuilding(cityId: number, buildingId: string): string {
     const city = this.cities.find((c) => c.id === cityId);
@@ -5108,9 +5354,11 @@ export class Game {
     }
     const idx = city.buildings.indexOf(buildingId);
     if (idx < 0) return 'City does not have that improvement.';
+    if (city.soldTurn === this.turn) return `${city.name} has already sold an improvement this turn.`;
     const b = BUILDINGS.find((x) => x.id === buildingId);
     const refund = sellBuildingRefund(buildingId);
     city.buildings.splice(idx, 1);
+    city.soldTurn = this.turn;
     const civ = this.civs[city.civId]!;
     civ.gold += refund;
     const name = b?.name ?? buildingId;
@@ -5121,7 +5369,7 @@ export class Game {
 
   /** City building maintenance (for UI). */
   cityMaintenance(city: City): number {
-    return cityBuildingMaintenance(city);
+    return cityBuildingMaintenance(city, false, this.civs[city.civId]);
   }
 
   playerDiplo(
@@ -5206,6 +5454,7 @@ export class Game {
       warming: this.warming,
       knownGovernments: this.knownGovernments,
       nextPromptId: this.nextPromptId,
+      philosophyClaimed: this.philosophyClaimed,
     };
   }
 
@@ -5424,6 +5673,8 @@ export class Game {
     if (!g.warming || typeof g.warming.pressure !== 'number') g.warming = { pressure: 0, events: 0 };
     g.cityShieldsThisTurn = new Map();
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
+    // Older saves: Philosophy's bonus counts as taken once anyone knows it.
+    if (typeof g.philosophyClaimed !== 'boolean') g.philosophyClaimed = g.civs.some((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));
     if (!Array.isArray(g.knownGovernments)) {
       const pc = g.civs[g.config.playerCivId];
       g.knownGovernments = pc ? availableGovernments(pc).map((x) => x.id) : [];

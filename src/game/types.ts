@@ -67,8 +67,24 @@ export interface GovernmentDef {
   celebrationTrade: boolean;
   /** Celebrating cities with a food surplus grow +1 per turn (rapture growth). */
   raptureGrow: boolean;
-  /** Civil disorder lasting 2+ turns collapses the government into anarchy. */
+  /** Civil disorder lasting `collapseTurns` (default 2) turns collapses the government into anarchy. */
   collapsesOnDisorder?: boolean;
+  /** Turns of disorder in one city before the government collapses (Civ II Democracy 2). */
+  collapseTurns?: number;
+  /** Civ II ruler title (dialogs, "We Love the <title> Day"). */
+  rulerTitle: string;
+  /** A celebrating city ignores the tile penalty (Despotism only; never under Anarchy). */
+  celebrationLiftsPenalty?: boolean;
+  /** Shield waste (Civ II): flat share, per tile of distance to the capital, and cap. */
+  wasteBase?: number;
+  wastePerTile?: number;
+  wasteCap?: number;
+  /** Republic: the first aggressive unit abroad per city causes no unhappiness. */
+  firstAggressorFree?: boolean;
+  /** No empire-size unhappiness (Communism, Fundamentalism). */
+  noEmpireUnhappy?: boolean;
+  /** Units of this government only (Fanatics under Fundamentalism) cost no shield upkeep. */
+  freeGovUnits?: boolean;
 }
 
 export interface Tile {
@@ -161,6 +177,8 @@ export interface UnitType {
   antiAir?: number;
   /** Loses HP each turn away from a city (Helicopter). */
   hpDrain?: number;
+  /** Buildable only under this government (Civ II Fanatics: Fundamentalism). */
+  govOnly?: GovernmentId;
 }
 
 export interface BuildingType {
@@ -180,6 +198,10 @@ export interface BuildingType {
   spacePart?: 'structure' | 'component' | 'module';
   /** Coinage / Capitalization: shields become gold each turn; never completes or appears in the city. */
   coinage?: boolean;
+  /** Civ II prerequisite building in the same city (Bank needs Marketplace). */
+  needs?: string;
+  /** Power source (Power / Hydro / Nuclear / Solar Plant): only one per city. */
+  plant?: 'power' | 'hydro' | 'nuclear' | 'solar';
 }
 
 /** Special resource on a tile (2 per land terrain + ocean fish/whales). */
@@ -216,7 +238,14 @@ export interface TechDef {
   requires: string[];
   unlocks: string;
   era: 'ancient' | 'classical' | 'medieval' | 'industrial' | 'modern';
+  /** Civ II advance category (Civilopedia / tech tree icon). */
+  category?: TechCategory;
+  /** Civ II AI research value (rules.txt) and civilized(+)/militaristic(−) modifier. */
+  aiValue?: number;
+  civMod?: number;
 }
+
+export type TechCategory = 'military' | 'economic' | 'social' | 'academic' | 'applied';
 
 export type VeteranLevel = 0 | 1 | 2 | 3;
 
@@ -258,6 +287,8 @@ export interface Unit {
   arrivalAction?: 'trade' | 'wonder' | null;
   /** Barbarian leader (Civ II): captured alone for a ransom. Explorer stats, own sprite ('barbarian_leader'). */
   barbLeader?: boolean;
+  /** Caravan/Freight cargo: the Civ II commodity supplied by its home city (see trade.ts). */
+  commodity?: string;
 }
 
 /** Settler/Engineer terrain jobs. */
@@ -275,6 +306,8 @@ export interface TradeRoute {
   fromCityId: number;
   toCityId: number;
   establishedTurn: number;
+  /** Commodity delivered when the route opened (optional; old saves omit it). */
+  commodity?: string;
 }
 
 /** Relative offset from city center for a citizen-worked tile (center is never stored). */
@@ -305,6 +338,8 @@ export interface City {
   happy: number;
   content: number;
   unhappy: number;
+  /** Civ II angry citizens (empire size beyond the content limit). Optional for old saves. */
+  angry?: number;
   celebrating: boolean;
   /** Consecutive turns in civil disorder (unhappy > happy). Cleared whenever mood is content. */
   disorderTurns: number;
@@ -338,6 +373,10 @@ export interface City {
   boughtTurn?: number;
   /** Turn the city last completed an item (no buying that turn). */
   completedTurn?: number;
+  /** Turn the city last sold an improvement (Civ II: one sale per city per turn). */
+  soldTurn?: number;
+  /** Size at which the player was last warned that growth is capped (Aqueduct / Sewer). */
+  capWarnedSize?: number;
 }
 
 export type TreatyKind = 'peace' | 'war' | 'alliance' | 'ceasefire';
@@ -378,6 +417,8 @@ export interface CivState {
   space?: SpaceshipState;
   /** Multi-step research goal: the engine picks the next prerequisite on completion. */
   researchGoal?: string | null;
+  /** Future Technology levels learned (Civ II Future Tech 1, 2, 3 …). */
+  futureTechs?: number;
 }
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';
@@ -606,55 +647,61 @@ export const UNIT_TYPES: UnitType[] = [
   { id: 'marines', name: 'Landing Corps', domain: 'land', attack: 8, defense: 5, moves: 1, hp: 20, firepower: 1, cost: 60, requires: 'amphibious_warfare', role: 'military', amphibious: true },
   { id: 'caravan', name: 'Caravan', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'trade', role: 'trade', caravan: true, ignoreZoc: true, obsoleteBy: 'freight' },
   { id: 'freight', name: 'Freight', domain: 'land', attack: 0, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 50, requires: 'industrialization', role: 'trade', caravan: true, ignoreZoc: true },
+  // Civ II Fanatics: Fundamentalism only, no shield upkeep there. Art: TODO(art) — renders with the Partisan sprite for now.
+  { id: 'fanatics', name: 'Fanatics', domain: 'land', attack: 4, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 20, requires: 'fundamentalism', role: 'military', govOnly: 'creed' },
 ];
 
 export const BUILDINGS: BuildingType[] = [
   { id: 'granary', name: 'Granary', cost: 40, maintenance: 1, requires: 'pottery', effect: 'Keeps 50% of stored food when the city grows' },
   { id: 'barracks', name: 'Barracks', cost: 18, maintenance: 1, effect: 'New units start veteran (land units); units here fully heal each turn' },
   { id: 'library', name: 'Library', cost: 50, maintenance: 1, requires: 'writing', effect: '+50% science' },
-  { id: 'marketplace', name: 'Marketplace', cost: 50, maintenance: 1, requires: 'currency', effect: '+50% gold' },
-  { id: 'temple', name: 'Temple', cost: 30, maintenance: 1, requires: 'ceremonial_burial', effect: '-1 unhappy' },
+  { id: 'marketplace', name: 'Marketplace', cost: 50, maintenance: 1, requires: 'currency', effect: '+50% tax and luxury' },
+  { id: 'temple', name: 'Temple', cost: 30, maintenance: 1, requires: 'ceremonial_burial', effect: '1 unhappy becomes content (2 with Mysticism); the Oracle doubles it' },
   { id: 'walls', name: 'Walls', cost: 40, maintenance: 1, requires: 'masonry', effect: 'Triples defense vs land attacks; no stack loss' },
   { id: 'aqueduct', name: 'Aqueduct', cost: 80, maintenance: 2, requires: 'construction', effect: 'City may grow past 8' },
-  { id: 'sewer', name: 'Sewer System', cost: 100, maintenance: 2, requires: 'sanitation', effect: 'City may grow past 12' },
+  { id: 'sewer', name: 'Sewer System', cost: 100, maintenance: 2, requires: 'sanitation', effect: 'City may grow past 16 (needs Aqueduct)', needs: 'aqueduct' },
   { id: 'clinic', name: 'Gene Clinic', cost: 120, maintenance: 2, requires: 'genetic_engineering', effect: '+1 food; −1 unhappy' },
   { id: 'atomics_lab', name: 'Atomics Lab', cost: 140, maintenance: 3, requires: 'nuclear_fission', effect: '+2 science' },
-  { id: 'colosseum', name: 'Colosseum', cost: 70, maintenance: 2, requires: 'construction', effect: '-2 unhappy' },
-  { id: 'cathedral', name: 'Cathedral', cost: 100, maintenance: 2, requires: 'theology', effect: '-3 unhappy' },
-  { id: 'university', name: 'University', cost: 100, maintenance: 2, requires: 'university', effect: '+50% science' },
-  { id: 'bank', name: 'Bank', cost: 90, maintenance: 2, requires: 'banking', effect: '+50% gold' },
-  { id: 'factory', name: 'Factory', cost: 120, maintenance: 3, requires: 'industrialization', effect: '+50% shields' },
-  { id: 'power_plant', name: 'Power Plant', cost: 100, maintenance: 2, requires: 'electronics', effect: '+50% factory shields; pollution' },
+  { id: 'colosseum', name: 'Colosseum', cost: 70, maintenance: 2, requires: 'construction', effect: '3 unhappy become content (4 with Electronics)' },
+  { id: 'cathedral', name: 'Cathedral', cost: 100, maintenance: 2, requires: 'monotheism', effect: '3 unhappy become content (+1 with Theology, −1 with Communism)' },
+  { id: 'university', name: 'University', cost: 100, maintenance: 2, requires: 'university', effect: '+50% science (needs Library)', needs: 'library' },
+  { id: 'bank', name: 'Bank', cost: 90, maintenance: 2, requires: 'banking', effect: '+50% tax and luxury (needs Marketplace)', needs: 'marketplace' },
+  { id: 'factory', name: 'Factory', cost: 120, maintenance: 3, requires: 'industrialization', effect: '+25% shields; pollutes' },
+  { id: 'power_plant', name: 'Power Plant', cost: 100, maintenance: 2, requires: 'refining', effect: '+25% shields with a Factory (+25% more with a Manufacturing Plant); pollutes', needs: 'factory', plant: 'power' },
   { id: 'recycling', name: 'Recycling Center', cost: 80, maintenance: 1, requires: 'recycling', effect: 'Cuts city pollution' },
-  { id: 'airport', name: 'Airport', cost: 120, maintenance: 2, requires: 'flight', effect: 'Build/rebase air units' },
-  { id: 'port', name: 'Port Facility', cost: 60, maintenance: 1, requires: 'map_making', effect: 'Coastal: build ships faster', requiresCoast: true },
-  { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: 'Unit unrest −1 (Senate) / −2 (Commonwealth); −2 unhappy under Collective' },
+  { id: 'airport', name: 'Airport', cost: 120, maintenance: 2, requires: 'radio', effect: 'Build/rebase air units' },
+  { id: 'port', name: 'Port Facility', cost: 60, maintenance: 1, requires: 'amphibious_warfare', effect: 'Coastal: build ships faster', requiresCoast: true },
+  { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: 'Each unit abroad causes 1 less unhappy citizen (Senate / Commonwealth)' },
   { id: 'coastal_defense', name: 'Coastal Battery', cost: 60, maintenance: 1, requires: 'metallurgy', effect: 'Doubles defense vs ships', requiresCoast: true },
   { id: 'sam_battery', name: 'Flak Battery', cost: 70, maintenance: 2, requires: 'rocketry', effect: 'Doubles defense vs air' },
-  { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption' },
-  { id: 'coinage', name: 'Coinage', cost: 0, maintenance: 0, coinage: true, effect: 'Converts the city\'s shields into gold every turn (never completes)' },
-  { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, effect: 'Capital; +1 science; +2 free shields; reduces corruption' },
+  { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption and waste; +1 happy under Commonwealth' },
+  { id: 'coinage', name: 'Coinage', cost: 0, maintenance: 0, requires: 'the_corporation', coinage: true, effect: 'Converts the city\'s shields into gold every turn (never completes)' },
+  { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, requires: 'masonry', effect: 'Capital: no corruption or waste here; elsewhere they grow with distance. Building it moves the capital.' },
   // Regular improvements added for the full Civ II ladder
   { id: 'harbor', name: 'Harbor', cost: 60, maintenance: 1, requires: 'seafaring', effect: '+1 food on worked ocean tiles', requiresCoast: true },
-  { id: 'stock_exchange', name: 'Stock Exchange', cost: 120, maintenance: 3, requires: 'the_corporation', effect: '+50% gold (needs Bank)' },
-  { id: 'research_lab', name: 'Research Lab', cost: 120, maintenance: 3, requires: 'computers', effect: '+50% science (needs University)' },
+  { id: 'stock_exchange', name: 'Stock Exchange', cost: 120, maintenance: 3, requires: 'economics', effect: '+50% tax and luxury (needs Bank)', needs: 'bank' },
+  { id: 'research_lab', name: 'Research Lab', cost: 120, maintenance: 3, requires: 'computers', effect: '+50% science (needs University)', needs: 'university' },
   { id: 'mass_transit', name: 'Mass Transit', cost: 120, maintenance: 2, requires: 'mass_production', effect: 'No pollution from population' },
   { id: 'offshore_platform', name: 'Offshore Platform', cost: 120, maintenance: 3, requires: 'miniaturization', effect: '+1 shield on worked ocean tiles', requiresCoast: true },
-  { id: 'mfg_plant', name: 'Manufacturing Plant', cost: 220, maintenance: 4, requires: 'robotics', effect: '+25% shields (needs Factory)' },
+  { id: 'mfg_plant', name: 'Manufacturing Plant', cost: 220, maintenance: 4, requires: 'robotics', effect: '+25% shields (needs Factory); pollutes', needs: 'factory' },
+  // Civ II power sources (one per city; each needs a Factory). Art: generic building icon for now.
+  { id: 'hydro_plant', name: 'Hydro Plant', cost: 240, maintenance: 4, requires: 'electronics', effect: 'As Power Plant, and halves factory pollution', needs: 'factory', plant: 'hydro' },
+  { id: 'nuclear_plant', name: 'Nuclear Plant', cost: 160, maintenance: 2, requires: 'nuclear_power', effect: 'As Power Plant, and halves factory pollution', needs: 'factory', plant: 'nuclear' },
+  { id: 'solar_plant', name: 'Solar Plant', cost: 320, maintenance: 4, requires: 'environmentalism', effect: 'As Power Plant with no factory pollution; slows global warming', needs: 'factory', plant: 'solar' },
   // Spaceship parts (need the Epoch Spire built somewhere in the world)
   { id: 'ss_structure', name: 'Space Truss', cost: 80, maintenance: 0, requires: 'space_flight', effect: 'Spaceship frame: 2 per drive component, 3 per habitat module', spacePart: 'structure' },
   { id: 'ss_component', name: 'Drive Component', cost: 160, maintenance: 0, requires: 'plastics', effect: 'Spaceship drive: each pair cuts travel time', spacePart: 'component' },
   { id: 'ss_module', name: 'Habitat Module', cost: 320, maintenance: 0, requires: 'superconductor', effect: 'Spaceship habitat / life support: raises success chance', spacePart: 'module' },
   // ---- Wonders (one per world). Effects implemented in wonders.ts / economy / game. ----
-  { id: 'oracle', name: 'Oracle of Epochs', cost: 200, maintenance: 0, requires: 'mysticism', effect: 'Wonder: +2 happy in all your cities', wonder: true },
-  { id: 'colossus', name: 'Colossus of Dawn', cost: 200, maintenance: 0, requires: 'bronze_working', effect: 'Wonder: +1 trade on ocean tiles worked by your cities', wonder: true },
-  { id: 'great_library', name: 'Archive of Ages', cost: 250, maintenance: 0, requires: 'literacy', effect: 'Wonder: +1 science in all cities; learn any tech known by 2+ civs you have met', wonder: true },
-  { id: 'hanging_gardens', name: 'Sky Gardens', cost: 200, maintenance: 0, requires: 'pottery', effect: 'Wonder: +1 content in all your cities (+1 happy in host city)', wonder: true, obsoleteBy: 'railroad' },
-  { id: 'sun_temple', name: 'Sun Temple', cost: 220, maintenance: 0, requires: 'theology', effect: 'Wonder: temples calm 2 unhappy', wonder: true },
-  { id: 'ironworks', name: 'Ironworks', cost: 280, maintenance: 0, requires: 'industrialization', effect: 'Wonder: +50% shields in host city', wonder: true },
+  { id: 'oracle', name: 'Oracle of Epochs', cost: 200, maintenance: 0, requires: 'mysticism', effect: 'Wonder: doubles the effect of your Temples', wonder: true, obsoleteBy: 'theology' },
+  { id: 'colossus', name: 'Colossus of Dawn', cost: 200, maintenance: 0, requires: 'bronze_working', effect: 'Wonder: +1 trade on ocean tiles worked by your cities', wonder: true, obsoleteBy: 'flight' },
+  { id: 'great_library', name: 'Archive of Ages', cost: 250, maintenance: 0, requires: 'literacy', effect: 'Wonder: +1 science in all cities; learn any tech known by 2+ civs you have met', wonder: true, obsoleteBy: 'electricity' },
+  { id: 'hanging_gardens', name: 'Sky Gardens', cost: 200, maintenance: 0, requires: 'pottery', effect: 'Wonder: +1 content in all your cities (+3 in its own city)', wonder: true, obsoleteBy: 'railroad' },
+  { id: 'sun_temple', name: 'Sun Temple', cost: 220, maintenance: 0, requires: 'theology', effect: 'Wonder: 2 unhappy become content in every city on its continent', wonder: true },
+  { id: 'ironworks', name: 'Ironworks', cost: 280, maintenance: 0, requires: 'engineering', effect: 'Wonder: +50% shields in host city', wonder: true, obsoleteBy: 'industrialization' },
   { id: 'apollo', name: 'Epoch Spire', cost: 600, maintenance: 0, requires: 'space_flight', effect: 'Wonder: opens the space race for every civ with Space Flight; you see every city', wonder: true },
   { id: 'pyramids', name: 'Terraces of Toil', cost: 220, maintenance: 0, requires: 'masonry', effect: 'Wonder: +25% shields in host city', wonder: true },
-  { id: 'great_wall', name: 'Rampart of Ages', cost: 260, maintenance: 0, requires: 'construction', effect: 'Wonder: acts as Walls in all your cities; ×2 defense vs barbarians', wonder: true, obsoleteBy: 'metallurgy' },
+  { id: 'great_wall', name: 'Rampart of Ages', cost: 260, maintenance: 0, requires: 'masonry', effect: 'Wonder: acts as Walls in all your cities; ×2 defense vs barbarians', wonder: true, obsoleteBy: 'metallurgy' },
   { id: 'lighthouse', name: 'Beacon of the Straits', cost: 200, maintenance: 0, requires: 'map_making', effect: 'Wonder: Triremes sail open ocean; new ships veteran; +1 move for ships', wonder: true, obsoleteBy: 'magnetism' },
   { id: 'marco_polo', name: 'Caravanserai of Envoys', cost: 240, maintenance: 0, requires: 'trade', effect: 'Wonder: embassy with every civilization', wonder: true, obsoleteBy: 'communism' },
   { id: 'crossroads', name: 'Crossroads Bazaar', cost: 320, maintenance: 0, requires: 'banking', effect: 'Wonder: trade route revenue doubled in all your cities', wonder: true },
@@ -666,7 +713,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'newton', name: 'Orrery of Laws', cost: 360, maintenance: 0, requires: 'theory_of_gravity', effect: 'Wonder: +100% science in host city', wonder: true },
   { id: 'adam_smith', name: 'Counting House of Plenty', cost: 400, maintenance: 0, requires: 'economics', effect: 'Wonder: pays the upkeep of every 1-gold building', wonder: true },
   { id: 'darwin', name: 'Voyage of Origins', cost: 420, maintenance: 0, requires: 'railroad', effect: 'Wonder: grants two free advances on completion', wonder: true },
-  { id: 'liberty', name: 'Hall of Free Assembly', cost: 400, maintenance: 0, requires: 'democracy', effect: 'Wonder: Senate/Commonwealth suffer no war weariness or unrest from units abroad; revolutions last 1 turn', wonder: true },
+  { id: 'liberty', name: 'Hall of Free Assembly', cost: 400, maintenance: 0, requires: 'democracy', effect: 'Wonder: adopt any government, even one not yet discovered; revolutions last 1 turn', wonder: true },
   { id: 'suffrage', name: 'Suffrage Monument', cost: 450, maintenance: 0, requires: 'industrialization', effect: 'Wonder: counts as a Police Station in every city', wonder: true },
   { id: 'hoover', name: 'Great Turbine Dam', cost: 520, maintenance: 0, requires: 'electronics', effect: 'Wonder: Power Plant effect in all your cities on its continent (no plant pollution)', wonder: true },
   { id: 'cure', name: 'Panacea Institute', cost: 560, maintenance: 0, requires: 'genetic_engineering', effect: 'Wonder: +1 happy citizen in all your cities', wonder: true },
@@ -675,95 +722,95 @@ export const BUILDINGS: BuildingType[] = [
 ];
 
 export const TECHS: TechDef[] = [
-  { id: 'alphabet', name: 'Alphabet', cost: 11, requires: [], unlocks: '+1 science all cities', era: 'ancient' },
+  { id: 'alphabet', name: 'Alphabet', cost: 11, requires: [], unlocks: 'Code of Laws / Writing / Map Making', era: 'ancient' },
   { id: 'bronze_working', name: 'Bronze Working', cost: 11, requires: [], unlocks: 'Spearman / Colossus of Dawn', era: 'ancient' },
   { id: 'ceremonial_burial', name: 'Ceremonial Burial', cost: 11, requires: [], unlocks: 'Temple', era: 'ancient' },
   { id: 'horseback_riding', name: 'Horseback Riding', cost: 11, requires: [], unlocks: 'Horseman', era: 'ancient' },
-  { id: 'masonry', name: 'Masonry', cost: 11, requires: [], unlocks: 'Walls / Terraces of Toil', era: 'ancient' },
+  { id: 'masonry', name: 'Masonry', cost: 11, requires: [], unlocks: 'Palace / Walls / Terraces of Toil / Rampart of Ages', era: 'ancient' },
   { id: 'pottery', name: 'Pottery', cost: 11, requires: [], unlocks: 'Granary / Sky Gardens', era: 'ancient' },
   { id: 'warrior_code', name: 'Warrior Code', cost: 11, requires: [], unlocks: 'Archer', era: 'ancient' },
   { id: 'code_of_laws', name: 'Code of Laws', cost: 24, requires: ['alphabet'], unlocks: 'Courthouse', era: 'ancient' },
-  { id: 'map_making', name: 'Map Making', cost: 24, requires: ['alphabet'], unlocks: 'Trireme / Port / Beacon of the Straits', era: 'ancient' },
+  { id: 'map_making', name: 'Map Making', cost: 24, requires: ['alphabet'], unlocks: 'Trireme / Beacon of the Straits', era: 'ancient' },
   { id: 'writing', name: 'Writing', cost: 24, requires: ['alphabet'], unlocks: 'Library / Envoy', era: 'ancient' },
-  { id: 'mysticism', name: 'Mysticism', cost: 24, requires: ['ceremonial_burial'], unlocks: 'Oracle', era: 'ancient' },
+  { id: 'mysticism', name: 'Mysticism', cost: 24, requires: ['ceremonial_burial'], unlocks: 'Oracle of Epochs; Temples calm 2', era: 'ancient' },
   { id: 'currency', name: 'Currency', cost: 24, requires: ['bronze_working'], unlocks: 'Marketplace', era: 'ancient' },
   { id: 'the_wheel', name: 'The Wheel', cost: 24, requires: ['horseback_riding'], unlocks: 'Roads / Chariot', era: 'ancient' },
-  { id: 'polytheism', name: 'Polytheism', cost: 24, requires: ['ceremonial_burial', 'horseback_riding'], unlocks: 'War Elephant; temples −2 unhappy', era: 'ancient' },
+  { id: 'polytheism', name: 'Polytheism', cost: 24, requires: ['ceremonial_burial', 'horseback_riding'], unlocks: 'War Elephant', era: 'ancient' },
   { id: 'iron_working', name: 'Iron Working', cost: 48, requires: ['bronze_working', 'warrior_code'], unlocks: 'Swordsman', era: 'classical' },
   { id: 'mathematics', name: 'Mathematics', cost: 48, requires: ['alphabet', 'masonry'], unlocks: 'Catapult', era: 'classical' },
-  { id: 'construction', name: 'Construction', cost: 54, requires: ['currency', 'masonry'], unlocks: 'Aqueduct / Colosseum / Rampart of Ages', era: 'classical' },
+  { id: 'construction', name: 'Construction', cost: 54, requires: ['currency', 'masonry'], unlocks: 'Aqueduct / Colosseum', era: 'classical' },
   { id: 'literacy', name: 'Literacy', cost: 54, requires: ['code_of_laws', 'writing'], unlocks: 'Archive of Ages', era: 'classical' },
   { id: 'monarchy', name: 'Monarchy', cost: 54, requires: ['ceremonial_burial', 'code_of_laws'], unlocks: 'Monarchy government', era: 'classical' },
   { id: 'trade', name: 'Trade', cost: 54, requires: ['code_of_laws', 'currency'], unlocks: 'Caravan / Caravanserai of Envoys', era: 'classical' },
   { id: 'seafaring', name: 'Seafaring', cost: 54, requires: ['map_making', 'pottery'], unlocks: 'Explorer / Harbor; Triremes sail open ocean', era: 'classical' },
   { id: 'astronomy', name: 'Astronomy', cost: 54, requires: ['mathematics', 'mysticism'], unlocks: 'Star Vault', era: 'classical' },
   { id: 'the_republic', name: 'The Republic', cost: 60, requires: ['code_of_laws', 'literacy'], unlocks: 'Senate government / Legion', era: 'classical' },
-  { id: 'philosophy', name: 'Philosophy', cost: 60, requires: ['literacy', 'mysticism'], unlocks: '+1 science all cities', era: 'classical' },
+  { id: 'philosophy', name: 'Philosophy', cost: 60, requires: ['literacy', 'mysticism'], unlocks: 'First civilization to learn it gains a free advance', era: 'classical' },
   { id: 'feudalism', name: 'Feudalism', cost: 88, requires: ['monarchy', 'warrior_code'], unlocks: 'Pikeman / Drillfield of the Strategist', era: 'medieval' },
   { id: 'bridge_building', name: 'Bridge Building', cost: 88, requires: ['construction', 'iron_working'], unlocks: 'Roads across rivers', era: 'medieval' },
-  { id: 'engineering', name: 'Engineering', cost: 88, requires: ['construction', 'the_wheel'], unlocks: 'Invention / Sanitation', era: 'medieval' },
+  { id: 'engineering', name: 'Engineering', cost: 88, requires: ['construction', 'the_wheel'], unlocks: 'Ironworks', era: 'medieval' },
   { id: 'navigation', name: 'Navigation', cost: 88, requires: ['astronomy', 'seafaring'], unlocks: 'Caravel', era: 'medieval' },
   { id: 'banking', name: 'Banking', cost: 94, requires: ['the_republic', 'trade'], unlocks: 'Bank / Crossroads Bazaar', era: 'medieval' },
   { id: 'medicine', name: 'Medicine', cost: 94, requires: ['philosophy', 'trade'], unlocks: 'Grand Playhouse', era: 'medieval' },
   { id: 'university', name: 'University', cost: 94, requires: ['mathematics', 'philosophy'], unlocks: 'University building', era: 'medieval' },
-  { id: 'monotheism', name: 'Monotheism', cost: 94, requires: ['philosophy', 'polytheism'], unlocks: 'Crusader / Choir of Vaults; +1 happy all cities', era: 'medieval' },
-  { id: 'invention', name: 'Invention', cost: 94, requires: ['engineering', 'literacy'], unlocks: 'Tinker\'s Workshop; +1 shield all cities', era: 'medieval' },
+  { id: 'monotheism', name: 'Monotheism', cost: 94, requires: ['philosophy', 'polytheism'], unlocks: 'Crusader / Cathedral / Choir of Vaults', era: 'medieval' },
+  { id: 'invention', name: 'Invention', cost: 94, requires: ['engineering', 'literacy'], unlocks: 'Tinker\'s Workshop', era: 'medieval' },
   { id: 'chivalry', name: 'Chivalry', cost: 94, requires: ['feudalism', 'horseback_riding'], unlocks: 'Knight', era: 'medieval' },
   { id: 'physics', name: 'Physics', cost: 94, requires: ['literacy', 'navigation'], unlocks: 'Steam Engine / Magnetism', era: 'medieval' },
-  { id: 'theology', name: 'Theology', cost: 100, requires: ['feudalism', 'monotheism'], unlocks: 'Cathedral / Sun Temple', era: 'medieval' },
+  { id: 'theology', name: 'Theology', cost: 100, requires: ['feudalism', 'monotheism'], unlocks: 'Sun Temple; Cathedrals calm 1 more; Oracle obsolete', era: 'medieval' },
   { id: 'democracy', name: 'Democracy', cost: 130, requires: ['banking', 'invention'], unlocks: 'Commonwealth / Hall of Free Assembly', era: 'industrial' },
-  { id: 'economics', name: 'Economics', cost: 130, requires: ['banking', 'university'], unlocks: 'Counting House of Plenty; +1 gold all cities', era: 'industrial' },
-  { id: 'sanitation', name: 'Sanitation', cost: 130, requires: ['engineering', 'medicine'], unlocks: 'Sewer System (grow past 12)', era: 'industrial' },
-  { id: 'steam_engine', name: 'Steam Engine', cost: 130, requires: ['invention', 'physics'], unlocks: 'Ironclad; +1 shield all cities', era: 'industrial' },
-  { id: 'chemistry', name: 'Chemistry', cost: 130, requires: ['medicine', 'university'], unlocks: 'Factories pollute less', era: 'industrial' },
+  { id: 'economics', name: 'Economics', cost: 130, requires: ['banking', 'university'], unlocks: 'Stock Exchange / Counting House of Plenty', era: 'industrial' },
+  { id: 'sanitation', name: 'Sanitation', cost: 130, requires: ['engineering', 'medicine'], unlocks: 'Sewer System (grow past 16)', era: 'industrial' },
+  { id: 'steam_engine', name: 'Steam Engine', cost: 130, requires: ['invention', 'physics'], unlocks: 'Ironclad', era: 'industrial' },
+  { id: 'chemistry', name: 'Chemistry', cost: 130, requires: ['medicine', 'university'], unlocks: 'Refining / Explosives', era: 'industrial' },
   { id: 'magnetism', name: 'Magnetism', cost: 130, requires: ['iron_working', 'physics'], unlocks: 'Frigate / Galleon', era: 'industrial' },
   { id: 'theory_of_gravity', name: 'Theory of Gravity', cost: 130, requires: ['astronomy', 'university'], unlocks: 'Orrery of Laws', era: 'industrial' },
   { id: 'gunpowder', name: 'Gunpowder', cost: 130, requires: ['invention', 'iron_working'], unlocks: 'Musketman', era: 'industrial' },
   { id: 'railroad', name: 'Railroad', cost: 136, requires: ['bridge_building', 'steam_engine'], unlocks: 'Railroads / Voyage of Origins', era: 'industrial' },
-  { id: 'atomic_theory', name: 'Atomic Theory', cost: 136, requires: ['physics', 'theory_of_gravity'], unlocks: '+1 science all cities', era: 'industrial' },
-  { id: 'explosives', name: 'Explosives', cost: 136, requires: ['chemistry', 'gunpowder'], unlocks: 'Engineers (transform terrain); mines +1 shield', era: 'industrial' },
+  { id: 'atomic_theory', name: 'Atomic Theory', cost: 136, requires: ['physics', 'theory_of_gravity'], unlocks: 'Electricity / Nuclear Fission', era: 'industrial' },
+  { id: 'explosives', name: 'Explosives', cost: 136, requires: ['chemistry', 'gunpowder'], unlocks: 'Engineers (transform terrain)', era: 'industrial' },
   { id: 'leadership', name: 'Leadership', cost: 136, requires: ['chivalry', 'gunpowder'], unlocks: 'Dragoons', era: 'industrial' },
   { id: 'metallurgy', name: 'Metallurgy', cost: 136, requires: ['gunpowder', 'university'], unlocks: 'Cannon / Coastal Battery', era: 'industrial' },
-  { id: 'industrialization', name: 'Industrialization', cost: 142, requires: ['banking', 'railroad'], unlocks: 'Factory / Freight / Transport / Ironworks / Suffrage Monument', era: 'industrial' },
+  { id: 'industrialization', name: 'Industrialization', cost: 142, requires: ['banking', 'railroad'], unlocks: 'Factory / Transport / Suffrage Monument; Ironworks obsolete', era: 'industrial' },
   { id: 'conscription', name: 'Conscription', cost: 142, requires: ['democracy', 'metallurgy'], unlocks: 'Rifleman', era: 'industrial' },
-  { id: 'electricity', name: 'Electricity', cost: 142, requires: ['magnetism', 'metallurgy'], unlocks: 'Destroyer; +1 gold all cities', era: 'industrial' },
-  { id: 'communism', name: 'Communism', cost: 148, requires: ['industrialization', 'philosophy'], unlocks: 'Collective / Police Station', era: 'industrial' },
-  { id: 'the_corporation', name: 'The Corporation', cost: 148, requires: ['economics', 'industrialization'], unlocks: 'Stock Exchange', era: 'industrial' },
+  { id: 'electricity', name: 'Electricity', cost: 142, requires: ['magnetism', 'metallurgy'], unlocks: 'Destroyer; Archive of Ages obsolete', era: 'industrial' },
+  { id: 'communism', name: 'Communism', cost: 148, requires: ['industrialization', 'philosophy'], unlocks: 'Collective / Police Station; Cathedrals calm 1 less', era: 'industrial' },
+  { id: 'the_corporation', name: 'The Corporation', cost: 148, requires: ['economics', 'industrialization'], unlocks: 'Freight / Coinage', era: 'industrial' },
   { id: 'steel', name: 'Steel', cost: 148, requires: ['electricity', 'industrialization'], unlocks: 'Cruiser', era: 'industrial' },
   { id: 'refrigeration', name: 'Refrigeration', cost: 148, requires: ['electricity', 'sanitation'], unlocks: 'Farmland (+2 food on irrigated land)', era: 'industrial' },
-  { id: 'tactics', name: 'Tactics', cost: 148, requires: ['conscription', 'leadership'], unlocks: 'Cavalry / Alpine Troops; land units +1 attack', era: 'industrial' },
-  { id: 'fundamentalism', name: 'Fundamentalism', cost: 148, requires: ['conscription', 'theology'], unlocks: 'Creed government', era: 'industrial' },
+  { id: 'tactics', name: 'Tactics', cost: 148, requires: ['conscription', 'leadership'], unlocks: 'Cavalry / Alpine Troops', era: 'industrial' },
+  { id: 'fundamentalism', name: 'Fundamentalism', cost: 148, requires: ['conscription', 'monotheism'], unlocks: 'Creed government / Fanatics', era: 'industrial' },
   { id: 'espionage', name: 'Espionage', cost: 154, requires: ['communism', 'democracy'], unlocks: 'Agent', era: 'industrial' },
   { id: 'genetic_engineering', name: 'Genetic Engineering', cost: 204, requires: ['medicine', 'the_corporation'], unlocks: 'Gene Clinic / Panacea Institute', era: 'modern' },
-  { id: 'electronics', name: 'Electronics', cost: 204, requires: ['the_corporation', 'electricity'], unlocks: 'Power Plant / Great Turbine Dam', era: 'modern' },
-  { id: 'guerrilla_warfare', name: 'Guerrilla Warfare', cost: 204, requires: ['communism', 'tactics'], unlocks: 'Partisan; +1 defense in cities', era: 'modern' },
-  { id: 'refining', name: 'Refining', cost: 204, requires: ['chemistry', 'the_corporation'], unlocks: 'Combustion / Plastics', era: 'modern' },
-  { id: 'machine_tools', name: 'Machine Tools', cost: 204, requires: ['steel', 'tactics'], unlocks: 'Artillery; factories +25% shields', era: 'modern' },
-  { id: 'amphibious_warfare', name: 'Amphibious Warfare', cost: 204, requires: ['navigation', 'tactics'], unlocks: 'Landing Corps', era: 'modern' },
+  { id: 'electronics', name: 'Electronics', cost: 204, requires: ['the_corporation', 'electricity'], unlocks: 'Hydro Plant / Great Turbine Dam; Colosseums calm 1 more', era: 'modern' },
+  { id: 'guerrilla_warfare', name: 'Guerrilla Warfare', cost: 204, requires: ['communism', 'tactics'], unlocks: 'Partisan', era: 'modern' },
+  { id: 'refining', name: 'Refining', cost: 204, requires: ['chemistry', 'the_corporation'], unlocks: 'Power Plant', era: 'modern' },
+  { id: 'machine_tools', name: 'Machine Tools', cost: 204, requires: ['steel', 'tactics'], unlocks: 'Artillery', era: 'modern' },
+  { id: 'amphibious_warfare', name: 'Amphibious Warfare', cost: 204, requires: ['navigation', 'tactics'], unlocks: 'Landing Corps / Port Facility', era: 'modern' },
   { id: 'combustion', name: 'Combustion', cost: 210, requires: ['explosives', 'refining'], unlocks: 'Submarine', era: 'modern' },
-  { id: 'miniaturization', name: 'Miniaturization', cost: 210, requires: ['electronics', 'machine_tools'], unlocks: 'Offshore Platform; +1 science all cities', era: 'modern' },
+  { id: 'miniaturization', name: 'Miniaturization', cost: 210, requires: ['electronics', 'machine_tools'], unlocks: 'Offshore Platform', era: 'modern' },
   { id: 'automobile', name: 'Automobile', cost: 216, requires: ['combustion', 'steel'], unlocks: 'Tank / Battleship', era: 'modern' },
-  { id: 'flight', name: 'Flight', cost: 216, requires: ['combustion', 'theory_of_gravity'], unlocks: 'Fighter / Bomber / Airport', era: 'modern' },
+  { id: 'flight', name: 'Flight', cost: 216, requires: ['combustion', 'theory_of_gravity'], unlocks: 'Fighter; Colossus of Dawn obsolete', era: 'modern' },
   { id: 'mass_production', name: 'Mass Production', cost: 222, requires: ['automobile', 'the_corporation'], unlocks: 'Mass Transit', era: 'modern' },
-  { id: 'radio', name: 'Radio', cost: 222, requires: ['electricity', 'flight'], unlocks: '+1 happy all cities', era: 'modern' },
-  { id: 'mobile_warfare', name: 'Mobile Warfare', cost: 222, requires: ['automobile', 'tactics'], unlocks: 'Armor; Tanks +1 move', era: 'modern' },
+  { id: 'radio', name: 'Radio', cost: 222, requires: ['electricity', 'flight'], unlocks: 'Airport', era: 'modern' },
+  { id: 'mobile_warfare', name: 'Mobile Warfare', cost: 222, requires: ['automobile', 'tactics'], unlocks: 'Armor', era: 'modern' },
   { id: 'recycling', name: 'Recycling', cost: 228, requires: ['democracy', 'mass_production'], unlocks: 'Recycling Center', era: 'modern' },
-  { id: 'computers', name: 'Computers', cost: 228, requires: ['mass_production', 'miniaturization'], unlocks: 'Research Lab / Listening Array; +25% science', era: 'modern' },
+  { id: 'computers', name: 'Computers', cost: 228, requires: ['mass_production', 'miniaturization'], unlocks: 'Research Lab / Listening Array', era: 'modern' },
   { id: 'nuclear_fission', name: 'Nuclear Fission', cost: 228, requires: ['atomic_theory', 'mass_production'], unlocks: 'Atomics Lab', era: 'modern' },
-  { id: 'labor_union', name: 'Labor Union', cost: 228, requires: ['guerrilla_warfare', 'mass_production'], unlocks: 'Mech. Infantry; +1 free unit support / city', era: 'modern' },
-  { id: 'advanced_flight', name: 'Advanced Flight', cost: 228, requires: ['machine_tools', 'radio'], unlocks: 'Carrier; fighters +1 attack', era: 'modern' },
-  { id: 'robotics', name: 'Robotics', cost: 234, requires: ['computers', 'mobile_warfare'], unlocks: 'Howitzer / Manufacturing Plant; +1 shield all cities', era: 'modern' },
-  { id: 'nuclear_power', name: 'Nuclear Power', cost: 234, requires: ['electronics', 'nuclear_fission'], unlocks: 'Clean Power Plants', era: 'modern' },
-  { id: 'combined_arms', name: 'Combined Arms', cost: 234, requires: ['advanced_flight', 'mobile_warfare'], unlocks: 'Paratroopers / Helicopter; land units +1 attack', era: 'modern' },
+  { id: 'labor_union', name: 'Labor Union', cost: 228, requires: ['guerrilla_warfare', 'mass_production'], unlocks: 'Mech. Infantry', era: 'modern' },
+  { id: 'advanced_flight', name: 'Advanced Flight', cost: 228, requires: ['machine_tools', 'radio'], unlocks: 'Bomber / Carrier', era: 'modern' },
+  { id: 'robotics', name: 'Robotics', cost: 234, requires: ['computers', 'mobile_warfare'], unlocks: 'Howitzer / Manufacturing Plant', era: 'modern' },
+  { id: 'nuclear_power', name: 'Nuclear Power', cost: 234, requires: ['electronics', 'nuclear_fission'], unlocks: 'Nuclear Plant; ships +1 move', era: 'modern' },
+  { id: 'combined_arms', name: 'Combined Arms', cost: 234, requires: ['advanced_flight', 'mobile_warfare'], unlocks: 'Paratroopers / Helicopter', era: 'modern' },
   { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Shield Cruiser / Cruise Missile / Flak Battery', era: 'modern' },
-  { id: 'laser', name: 'Laser', cost: 240, requires: ['mass_production', 'nuclear_power'], unlocks: 'Military +1 defense', era: 'modern' },
+  { id: 'laser', name: 'Laser', cost: 240, requires: ['mass_production', 'nuclear_power'], unlocks: 'Superconductor', era: 'modern' },
   { id: 'space_flight', name: 'Space Flight', cost: 240, requires: ['computers', 'rocketry'], unlocks: 'Epoch Spire / Space Truss', era: 'modern' },
-  { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: 'Verdant Accord; −50% pollution', era: 'modern' },
-  { id: 'plastics', name: 'Plastics', cost: 246, requires: ['refining', 'space_flight'], unlocks: 'Drive Component; recycling clears pollution', era: 'modern' },
+  { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: 'Solar Plant / Verdant Accord; −50% pollution', era: 'modern' },
+  { id: 'plastics', name: 'Plastics', cost: 246, requires: ['refining', 'space_flight'], unlocks: 'Drive Component; more population pollution', era: 'modern' },
   { id: 'superconductor', name: 'Superconductor', cost: 252, requires: ['nuclear_power', 'laser'], unlocks: 'Habitat Module', era: 'modern' },
-  { id: 'stealth', name: 'Stealth', cost: 258, requires: ['robotics', 'superconductor'], unlocks: 'Stealth Fighter / Stealth Bomber; air units +1 defense', era: 'modern' },
+  { id: 'stealth', name: 'Stealth', cost: 258, requires: ['robotics', 'superconductor'], unlocks: 'Stealth Fighter / Stealth Bomber', era: 'modern' },
   { id: 'fusion_power', name: 'Fusion Power', cost: 258, requires: ['nuclear_power', 'superconductor'], unlocks: 'Spaceship flights 2 turns shorter, +10% success', era: 'modern' },
-  { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: '+50 score', era: 'modern' },
+  { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: 'Repeatable: Future Tech 1, 2, 3 … (+5 score each)', era: 'modern' },
 ];
 
 /**
@@ -780,13 +827,110 @@ export const TECH_ERA_COST_SCALE: Record<TechDef['era'], number> = {
 };
 for (const t of TECHS) t.cost = Math.round(t.cost * TECH_ERA_COST_SCALE[t.era]);
 
+/** Civ II advance category, AI value and civilized/militaristic modifier (rules.txt, via the spec table). */
+export const TECH_META: Record<string, [TechCategory, number, number]> = {
+  advanced_flight: ['applied', 4, -2],
+  alphabet: ['academic', 5, 1],
+  amphibious_warfare: ['military', 3, -2],
+  astronomy: ['academic', 4, 1],
+  atomic_theory: ['academic', 4, -1],
+  automobile: ['applied', 6, -1],
+  banking: ['economic', 4, 1],
+  bridge_building: ['applied', 4, 0],
+  bronze_working: ['applied', 6, -1],
+  ceremonial_burial: ['social', 5, 0],
+  chemistry: ['academic', 5, -1],
+  chivalry: ['military', 4, -2],
+  code_of_laws: ['social', 4, 1],
+  combined_arms: ['military', 5, -1],
+  combustion: ['applied', 5, -1],
+  communism: ['social', 5, 0],
+  computers: ['applied', 4, 1],
+  conscription: ['military', 7, -1],
+  construction: ['applied', 4, 0],
+  the_corporation: ['economic', 4, 0],
+  currency: ['economic', 4, 1],
+  democracy: ['social', 5, 1],
+  economics: ['economic', 4, 1],
+  electricity: ['applied', 4, 0],
+  electronics: ['applied', 4, 1],
+  engineering: ['applied', 4, 0],
+  environmentalism: ['social', 3, 1],
+  espionage: ['military', 2, -1],
+  explosives: ['applied', 5, 0],
+  feudalism: ['military', 4, -1],
+  flight: ['applied', 4, -1],
+  fundamentalism: ['social', 3, -2],
+  fusion_power: ['academic', 3, 0],
+  future_tech: ['academic', 1, 0],
+  genetic_engineering: ['academic', 3, 2],
+  guerrilla_warfare: ['military', 4, 1],
+  gunpowder: ['military', 8, -2],
+  horseback_riding: ['military', 4, -1],
+  industrialization: ['economic', 6, 0],
+  invention: ['applied', 6, 0],
+  iron_working: ['applied', 5, -1],
+  labor_union: ['social', 4, -1],
+  laser: ['academic', 4, 0],
+  leadership: ['military', 5, -1],
+  literacy: ['academic', 5, 2],
+  machine_tools: ['applied', 4, -2],
+  magnetism: ['academic', 4, -1],
+  map_making: ['economic', 6, -1],
+  masonry: ['applied', 4, 1],
+  mass_production: ['applied', 5, 0],
+  mathematics: ['academic', 4, -1],
+  medicine: ['economic', 4, 0],
+  metallurgy: ['military', 6, -2],
+  miniaturization: ['applied', 4, 1],
+  mobile_warfare: ['military', 8, -1],
+  monarchy: ['social', 5, 1],
+  monotheism: ['social', 5, 1],
+  mysticism: ['social', 4, 0],
+  navigation: ['economic', 6, -1],
+  nuclear_fission: ['academic', 6, -2],
+  nuclear_power: ['academic', 3, 0],
+  philosophy: ['social', 6, 1],
+  physics: ['academic', 4, -1],
+  plastics: ['applied', 4, 1],
+  polytheism: ['social', 4, 0],
+  pottery: ['economic', 4, 1],
+  radio: ['applied', 5, -1],
+  railroad: ['economic', 6, 0],
+  recycling: ['social', 2, 1],
+  refining: ['applied', 4, 0],
+  refrigeration: ['economic', 3, 1],
+  the_republic: ['social', 5, 1],
+  robotics: ['military', 5, -2],
+  rocketry: ['military', 6, -2],
+  sanitation: ['economic', 4, 2],
+  seafaring: ['economic', 4, 1],
+  space_flight: ['academic', 4, 1],
+  stealth: ['military', 3, -2],
+  steam_engine: ['academic', 4, -1],
+  steel: ['applied', 4, -1],
+  superconductor: ['academic', 4, 1],
+  tactics: ['military', 6, -1],
+  theology: ['social', 3, 2],
+  theory_of_gravity: ['academic', 4, 0],
+  trade: ['economic', 4, 2],
+  university: ['academic', 5, 1],
+  warrior_code: ['military', 4, -1],
+  the_wheel: ['applied', 4, -1],
+  writing: ['academic', 4, 2],
+};
+for (const t of TECHS) {
+  const m = TECH_META[t.id];
+  if (m) [t.category, t.aiValue, t.civMod] = m;
+}
+
 export const TERRAIN_YIELD: Record<
   Terrain,
   { food: number; shields: number; trade: number; moveCost: number; defense: number }
 > = {
   ocean: { food: 1, shields: 0, trade: 2, moveCost: 99, defense: 1 },
-  grassland: { food: 2, shields: 0, trade: 1, moveCost: 1, defense: 1 },
-  plains: { food: 1, shields: 1, trade: 1, moveCost: 1, defense: 1 },
+  grassland: { food: 2, shields: 0, trade: 0, moveCost: 1, defense: 1 },
+  plains: { food: 1, shields: 1, trade: 0, moveCost: 1, defense: 1 },
   forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.25 },
   hills: { food: 1, shields: 1, trade: 0, moveCost: 2, defense: 1.5 },
   mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 2 },
@@ -928,5 +1072,16 @@ export const OVERFLOW_CITY_NAMES: string[] = [
   'Angkor', 'Pagan', 'Ayutthaya', 'Malacca', 'Cuzco', 'Machu Picchu', 'Chan Chan', 'Tikal', 'Palenque', 'Chichen Itza',
   'Uxmal', 'Copan', 'Cahokia', 'Mesa Verde', 'Samarra', 'Baghdad', 'Constantinople', 'Venice', 'Genoa', 'Trebizond',
 ];
+
+/**
+ * Placeholder art for content added before its sprite exists (Build 1 Civ II parity).
+ * TODO(art): draw Fanatics and the Hydro / Nuclear / Solar Plant icons, then drop these.
+ */
+export const ART_ALIAS: Record<string, string> = {
+  fanatics: 'partisan',
+  hydro_plant: 'power_plant',
+  nuclear_plant: 'power_plant',
+  solar_plant: 'power_plant',
+};
 
 export const VETERAN_LABELS = ['Recruit', 'Veteran', 'Hardened', 'Elite'] as const;

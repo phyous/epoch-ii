@@ -10,7 +10,7 @@ import { CIVS, UNIT_TYPES, BUILDINGS } from '../game/types';
 import { glyph } from './glyphs';
 import { SPACE_CAPS, SPACE_PART_IDS } from '../game/space';
 import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp } from '../game/economy';
-import { freeUnitsPerCity, getGovernment, hurryGoldPerShield, GOVERNMENTS } from '../game/government';
+import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE } from '../game/government';
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 
@@ -703,13 +703,13 @@ export function govEffectRows(gov: GovernmentDef, civ: Game['civs'][number]): { 
     { label: 'Free units / city', value: String(freeUnitsPerCity(fakeCiv)), tone: gov.unitSupportPerCity === 0 ? 'bad' : gov.unitSupportPerCity >= 6 ? 'good' : undefined },
     { label: 'Settler food', value: `${gov.settlerFood} / turn`, tone: gov.settlerFood > 1 ? 'bad' : undefined },
     { label: 'Martial law', value: gov.martialLawMax ? `${gov.martialLawMax} units × ${gov.martialLawEach} unhappy` : 'none', tone: gov.martialLawMax ? 'good' : undefined },
-    { label: 'Units abroad', value: gov.unhappyPerAggressor ? `${gov.unhappyPerAggressor} unhappy each` : 'no unrest', tone: gov.unhappyPerAggressor ? 'bad' : undefined },
-    { label: 'War weariness', value: gov.id === 'commonwealth' ? '+1 unhappy per war (max 2)' : gov.id === 'senate' ? '+1 unhappy while at war' : 'none', tone: gov.id === 'commonwealth' || gov.id === 'senate' ? 'bad' : undefined },
+    { label: 'Units abroad', value: gov.unhappyPerAggressor ? `${gov.unhappyPerAggressor} unhappy each${gov.firstAggressorFree ? ' (first free)' : ''}` : 'no unrest', tone: gov.unhappyPerAggressor ? 'bad' : undefined },
+    { label: 'Ruler', value: gov.rulerTitle },
     { label: 'Empire size', value: gov.empireBase >= 99 ? 'no penalty' : `−1 content per ${gov.empireStep} cities over ${gov.empireBase}` },
-    { label: 'Celebration', value: gov.raptureGrow ? 'city grows +1 / turn' : gov.celebrationTrade ? '+1 trade on trade tiles' : 'lifts tile penalty', tone: gov.raptureGrow || gov.celebrationTrade ? 'good' : undefined },
-    { label: 'Rush buy', value: `${hurryGoldPerShield(fakeCiv)} gold / shield` },
+    { label: 'Celebration', value: gov.raptureGrow ? 'city grows +1 / turn' : gov.celebrationTrade ? '+1 trade on trade tiles' : gov.celebrationLiftsPenalty ? 'lifts tile penalty' : 'none', tone: gov.raptureGrow || gov.celebrationTrade ? 'good' : undefined },
+    { label: 'Max rate', value: `${MAX_RATE[gov.id] * 10}%` },
     ...(gov.noUnhappy ? [{ label: 'Special', value: 'no unhappy citizens; tithes', tone: 'good' as const }] : []),
-    ...(gov.collapsesOnDisorder ? [{ label: 'Risk', value: '2 turns of disorder → anarchy', tone: 'bad' as const }] : []),
+    ...(gov.collapsesOnDisorder ? [{ label: 'Risk', value: `${gov.collapseTurns ?? 2} turns of disorder → anarchy`, tone: 'bad' as const }] : []),
   ];
 }
 

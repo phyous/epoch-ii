@@ -1,6 +1,8 @@
 import type { City, CivState, Unit, VictoryInfo, BarbarianLevel } from './types';
 import { CIVS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
 import { FUTURE_TECH_SCORE } from './techBonuses';
+import { countCivPollution } from './pollution';
+import type { GameMap } from './map';
 
 export interface EmpireStats {
   score: number;
@@ -13,8 +15,26 @@ export interface EmpireStats {
 
 const WONDER_IDS = new Set(BUILDINGS.filter((b) => b.wonder).map((b) => b.id));
 
-/** Live empire score: population, cities (territory), wonders, techs, future-tech prestige. */
-export function computeCivScore(civ: CivState, cities: City[]): number {
+/** Map used for the pollution deduction when callers do not pass one (Game.installRules). */
+let scoreMap: GameMap | null = null;
+export function registerScoreMap(_cities: City[], map: GameMap): void {
+  scoreMap = map;
+}
+
+/** Civ II score deduction per polluted tile (in the civ's city radii). */
+export const POLLUTION_SCORE_PENALTY = 10;
+
+/** Future Technology levels a civ has learned (old saves: known once = 1). */
+export function futureTechLevel(civ: CivState): number {
+  if (typeof civ.futureTechs === 'number' && civ.futureTechs > 0) return civ.futureTechs;
+  return civ.techs.includes('future_tech') ? 1 : 0;
+}
+
+/**
+ * Live empire score: population, cities (territory), wonders, techs, Future Tech (+5
+ * per level, Civ II) and −10 per polluted tile near the civ's cities (Civ II).
+ */
+export function computeCivScore(civ: CivState, cities: City[], map: GameMap | null = scoreMap): number {
   const mine = cities.filter((c) => c.civId === civ.id);
   let population = 0;
   let wonders = 0;
@@ -25,8 +45,9 @@ export function computeCivScore(civ: CivState, cities: City[]): number {
     }
   }
   const techs = new Set(civ.techs).size;
-  const futureBonus = civ.techs.includes('future_tech') ? FUTURE_TECH_SCORE : 0;
-  return population * 10 + mine.length * 20 + wonders * 50 + techs * 5 + futureBonus;
+  const futureBonus = futureTechLevel(civ) * FUTURE_TECH_SCORE;
+  const polluted = map ? countCivPollution(map, cities, civ.id) : 0;
+  return population * 10 + mine.length * 20 + wonders * 50 + techs * 5 + futureBonus - polluted * POLLUTION_SCORE_PENALTY;
 }
 
 export function computeEmpireStats(civ: CivState, cities: City[], units: Unit[]): EmpireStats {

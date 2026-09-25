@@ -7,7 +7,7 @@
  * WeakMap keyed by the Game (not persisted — it is rebuilt from the board after load).
  */
 import type { City, CivState, Tile, Unit } from './types';
-import { UNIT_TYPES, BUILDINGS, BARBARIAN_CIV_ID, TECHS } from './types';
+import { UNIT_TYPES, BUILDINGS, BARBARIAN_CIV_ID, TECHS, TERRAIN_YIELD } from './types';
 import type { Game } from './game';
 import { findPath, landStepCost } from './pathfinding';
 import { isLand, isCoastal, isOcean } from './map';
@@ -46,7 +46,7 @@ import {
   type ColonyHooks,
   type NavalHost,
 } from './aiNaval';
-import { startRevolution, availableGovernments, freeUnitsPerCity } from './government';
+import { startRevolution, availableGovernments, freeUnitsPerCity, activeGovernment } from './government';
 import {
   setLuxRate,
   setScienceRate,
@@ -57,9 +57,11 @@ import {
   civBuildingMaintenance,
   isWorkableOffset,
   tileBaseYield,
+  irrigationBonus,
 } from './economy';
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
 import { cityPollution } from './pollution';
+import { demandMultiplier } from './trade';
 import {
   utype,
   isMilitaryLand,
@@ -467,10 +469,24 @@ function manageResearch(ctx: Ctx): void {
     }
   }
   if (!pick) {
+    // Civ II AI research: the next few steps on the goal list, weighed by each advance's
+    // rules.txt AI value and its civilized(+)/militaristic(−) modifier for this leader.
+    const lean = ctx.pers.militarism > 0 ? -1 : ctx.pers.militarism < 0 ? 1 : 0;
+    const cands: string[] = [];
     for (const g of RESEARCH_GOALS) {
-      pick = stepTowardTech(civ, g, ids);
-      if (pick) break;
+      const step = stepTowardTech(civ, g, ids);
+      if (step && !cands.includes(step)) cands.push(step);
+      if (cands.length >= 3) break;
     }
+    let bs = -Infinity;
+    cands.forEach((id, i) => {
+      const t = TECHS.find((x) => x.id === id);
+      const s = (t?.aiValue ?? 3) + (t?.civMod ?? 0) * lean - i * 2;
+      if (s > bs) {
+        bs = s;
+        pick = id;
+      }
+    });
   }
   if (!pick) {
     const sorted = [...avail].sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id));
@@ -885,6 +901,11 @@ function aiCaravan(ctx: Ctx, u: Unit): void {
       game.establishTradeRoute(u);
       return;
     }
+    // Routes full / not worth it: sell the cargo instead (Civ II "Enter marketplace").
+    if (!opts.trade.ok && opts.market.ok && target?.id === here.id) {
+      game.enterMarketplace(u);
+      return;
+    }
   }
   const target = pickCaravanTarget(ctx, u);
   if (!target) {
@@ -900,12 +921,14 @@ function aiCaravan(ctx: Ctx, u: Unit): void {
     if (alive(game, u) && u.movesLeft > 0 && cheb(u.x, u.y, target.x, target.y) === 1) {
       quietly(game, () => game.tryMoveOrAttack(u, target.x, target.y));
       if (alive(game, u) && game.caravanOptions(u).trade.ok) game.establishTradeRoute(u);
+      else if (alive(game, u) && game.caravanOptions(u).market.ok) game.enterMarketplace(u);
     }
   }
   if (alive(game, u) && u.x === target.x && u.y === target.y) {
     const opts = game.caravanOptions(u);
     if (opts.wonder.ok) game.helpWonder(u);
     else if (opts.trade.ok) game.establishTradeRoute(u);
+    else if (opts.market.ok) game.enterMarketplace(u);
   }
 }
 
@@ -925,19 +948,21 @@ function pickCaravanTarget(ctx: Ctx, u: Unit): City | null {
   if (wonder) return wonder;
   const from =
     ctx.cities.find((c) => c.id === u.homeCityId) ?? nearestCity(ctx.cities, u.x, u.y);
-  if (!from || from.tradeRoutes.length >= 3) return null;
+  if (!from) return null;
   let best: City | null = null;
   let bs = -Infinity;
   for (const c of game.cities) {
     if (c.id === from.id || c.civId === BARBARIAN_CIV_ID) continue;
     if (c.civId !== ctx.civId && (ctx.enemies.has(c.civId) || !ctx.civ.met.includes(c.civId))) continue;
     if (from.tradeRoutes.some((r) => r.toCityId === c.id)) continue;
-    const d = Math.hypot(from.x - c.x, from.y - c.y);
-    if (d < 3) continue;
-    // Worth more far away and abroad, but merchants avoid endless treks.
+    // Civ II: domestic routes (and marketplace sales) need 10+ tiles between the cities.
+    const d = cheb(from.x, from.y, c.x, c.y);
+    if (c.civId === ctx.civId && d < 10) continue;
+    // Worth more far away, abroad and where our cargo is in demand; avoid endless treks.
     const trek = cheb(u.x, u.y, c.x, c.y);
     if (trek > 20) continue;
-    const s = (2 + d * 0.15) * (c.civId !== ctx.civId ? 1.5 : 1) - trek * 0.08;
+    const demand = demandMultiplier(c, game.map, u.commodity);
+    const s = (d + 10) * (c.civId !== ctx.civId ? 2 : 1) * demand * (1 + c.size / 8) - trek * 0.8;
     if (s > bs) {
       bs = s;
       best = c;
@@ -1716,13 +1741,18 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
       case 'clean':
         // Pollution costs food and shields and feeds global warming: clean first.
         return t.pollution ? 12 : -1;
-      case 'irrigation':
-        return hasPottery && !city && canIrrigate(game, t) ? (worked ? 4 : 1.5) : -1;
+      case 'irrigation': {
+        if (!hasPottery || city || !canIrrigate(game, t)) return -1;
+        // Despotism's tile penalty eats the extra food on 2-food tiles (Civ II).
+        const lost = activeGovernment(civ).tilePenalty && TERRAIN_YIELD[t.terrain].food + irrigationBonus(t) > 2;
+        return worked ? (lost ? 1.5 : 4) : 1.5;
+      }
       case 'mine':
         return hasBronze && !city && t.terrain === 'hills' && !t.improvement ? (worked ? 3.5 : 1) : -1;
       case 'road':
         if (!hasWheel || t.road || city || (t.river && !hasBridge)) return -1;
-        return worked && ['grassland', 'plains', 'desert'].includes(t.terrain) ? 2 : -1;
+        // Civ II: roads are the only trade on grassland / plains / desert.
+        return worked && ['grassland', 'plains', 'desert'].includes(t.terrain) ? 3 : -1;
     }
   };
 
@@ -2161,7 +2191,27 @@ function tryHurry(ctx: Ctx, city: City, prod: string): void {
   const { game, civ } = ctx;
   city.production = prod;
   // Civ II: bought items complete at turn end (the defender appears before our next turn).
-  if (!game.buyProduction(city).ok) return;
+  if (!game.buyProduction(city).ok) {
+    // Units cost twice as much per shield to buy (Civ II): fall back to the best
+    // defender the treasury can afford.
+    const ut = UNIT_TYPES.find((u) => u.id === prod);
+    if (!ut || ut.domain !== 'land') return;
+    const alts = UNIT_TYPES.filter(
+      (u) => u.id !== prod && u.domain === 'land' && u.role === 'military' && u.defense >= 1 && ctx.unlockedUnits.has(u.id) && game.cityCanProduce(city, u.id)
+    ).sort((a, b) => b.defense - a.defense || a.cost - b.cost);
+    let ok = false;
+    for (const alt of alts) {
+      city.production = alt.id;
+      if (game.buyProduction(city).ok) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) {
+      city.production = prod;
+      return;
+    }
+  }
   void civ;
   if (!UNIT_TYPES.some((u) => u.id === prod)) return;
   ctx.garrisonPlan.set(city.id, (ctx.garrisonPlan.get(city.id) ?? 0) + 1);
@@ -2252,15 +2302,29 @@ function manageMood(ctx: Ctx): void {
         break;
       }
     }
+    // Civ II specialists (size 5+): an entertainer whose luxuries order does not need
+    // becomes a scientist (+3 beakers) or, when the treasury is thin, a taxman (+3 gold).
+    guard = 0;
+    while (city.size >= 5 && city.specialists.entertainer > 0 && guard++ < 6) {
+      const kind = ctx.civ.gold < 30 + ctx.cities.length * 5 ? 'taxman' : 'scientist';
+      city.specialists.entertainer -= 1;
+      city.specialists[kind] += 1;
+      if (evalDisorder(ctx, city)) {
+        city.specialists[kind] -= 1;
+        city.specialists.entertainer += 1;
+        evalDisorder(ctx, city);
+        break;
+      }
+    }
   }
 }
 
 function manageRates(ctx: Ctx): void {
   const { game, civ } = ctx;
   if (!ctx.cities.length) return;
-  const maxRate = civ.government === 'autocracy' ? 6 : civ.government === 'monarchy' ? 7 : 8;
+  const maxRate = game.maxRate(civ);
   // Units are paid in shields by their home cities; gold only covers buildings.
-  const upkeep = civBuildingMaintenance(game.cities, civ.id);
+  const upkeep = civBuildingMaintenance(game.cities, civ.id, civ);
   // Luxuries only when many cities lean on entertainers.
   const strained = ctx.cities.filter(
     (c) => c.size >= 4 && c.specialists.entertainer >= Math.ceil(c.size / 3)

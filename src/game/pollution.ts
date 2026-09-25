@@ -3,11 +3,7 @@ import type { GameMap } from './map';
 import { isLand } from './map';
 import type { RNG } from './rng';
 import { UNIT_TYPES } from './types';
-import {
-  techPollutionFactor,
-  techCleanPower,
-  techSuperRecycling,
-} from './techBonuses';
+import { techPollutionFactor } from './techBonuses';
 
 /** Shields a city may produce before industry pollutes (Civ II: 20). */
 export const POLLUTION_SHIELD_THRESHOLD = 20;
@@ -27,10 +23,10 @@ export interface PollutionBreakdown {
 /**
  * Civ II pollution: industrial pollution = shields over 20, population pollution
  * = size × industrial advances / 4 (none before Industrialization; Mass Transit
- * removes it). Chemistry trims industrial pollution by a quarter; Recycling Center cuts industrial pollution by two thirds (all of it
- * with Plastics), clean power (Nuclear Power, Great Turbine Dam) halves a Power
- * Plant city's, Environmentalism and the Verdant Accord halve the total. The total
- * is the per-turn % chance of polluting a nearby tile.
+ * removes it). A Hydro or Nuclear Plant (or the Great Turbine Dam's grid) halves the
+ * industrial part, a Solar Plant removes it, and a Recycling Center cuts it to a third.
+ * Environmentalism and the Verdant Accord halve the total. The total is the per-turn %
+ * chance of polluting a nearby tile.
  * `shields` is the city's shield production this turn (see Game.processCity).
  */
 export function cityPollution(
@@ -41,13 +37,11 @@ export function cityPollution(
 ): PollutionBreakdown {
   const has = (b: string) => city.buildings.includes(b);
   let industry = Math.max(0, Math.floor(shields) - POLLUTION_SHIELD_THRESHOLD);
-  // Chemistry: cleaner industrial processes (a quarter less).
-  if (industry > 0 && civ?.techs.includes('chemistry')) industry = Math.floor(industry * 0.75);
-  // Clean power: a Power Plant under Nuclear Power, or the Great Turbine Dam's grid.
-  if (industry > 0 && ((has('power_plant') && civ && techCleanPower(civ)) || (opts?.cleanPower && !has('power_plant')))) {
+  if (has('solar_plant')) industry = 0;
+  else if (has('hydro_plant') || has('nuclear_plant') || (opts?.cleanPower && !has('power_plant'))) {
     industry = Math.floor(industry / 2);
   }
-  if (has('recycling')) industry = civ && techSuperRecycling(civ) ? 0 : Math.floor(industry / 3);
+  if (has('recycling')) industry = Math.floor(industry / 3);
   let population = 0;
   if (civ && !has('mass_transit')) {
     const level = POP_POLLUTION_TECHS.filter((t) => civ.techs.includes(t)).length;
@@ -137,7 +131,20 @@ export interface WarmingState {
  * fertile land turns to desert / swamp and some low coast floods — and the gauge
  * resets. Rare, late-game, and a warning comes first. Returns log lines.
  */
-export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState): string[] {
+/** Warming risk 0..1 for the HUD sun gauge (pressure over its limit). */
+export function warmingRisk(map: GameMap, state?: WarmingState | null): number {
+  if (!state) return 0;
+  let land = 0;
+  for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) if (isLand(map.tiles[y]![x]!)) land++;
+  const limit = Math.max(400, land * 2.5);
+  return Math.max(0, Math.min(1, state.pressure / limit));
+}
+
+/**
+ * `solarPlants`: Solar Plants in the world (Civ II: each lowers the warming risk) —
+ * every plant absorbs one polluted tile's worth of pressure per turn.
+ */
+export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, solarPlants = 0): string[] {
   const msgs: string[] = [];
   const st = state ?? { pressure: 0, events: 0 };
   let land = 0;
@@ -147,11 +154,12 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState):
       const t = map.tiles[y]![x]!;
       if (!isLand(t)) continue;
       land++;
-      if (t.pollution) total++;
+      // Pollution and nuclear fallout both feed climate change.
+      if (t.pollution || (t as Tile & { fallout?: boolean }).fallout) total++;
     }
   }
   const safe = Math.max(6, Math.floor(land * 0.03));
-  const excess = total - safe;
+  const excess = total - safe - Math.max(0, solarPlants);
   if (excess <= 0) {
     st.pressure = Math.max(0, st.pressure - 1);
     return msgs;
