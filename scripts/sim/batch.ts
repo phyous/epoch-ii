@@ -1,5 +1,6 @@
 // Batch AI-vs-AI simulation with acceptance metrics.
 // Usage: npx tsx scripts/sim/batch.ts <seedFrom> <seedTo> <turns> <mapSize> [difficulty] [barbarians]
+// FLAT=1: Flat World rule (no east–west wrap) — compare against the default round world.
 (globalThis as any).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 (globalThis as any).Audio = class { play() { return Promise.resolve(); } pause() {} addEventListener() {} cloneNode() { return this; } };
 import { Game } from '../../src/game/game';
@@ -40,7 +41,7 @@ const eraOf = (techs: string[]) => {
 };
 
 for (let seed = from; seed <= to; seed++) {
-  const g = new Game({ mapSize: size, difficulty, playerCivId: 0, seed, opponents: 3, barbarians, world: world as never });
+  const g = new Game({ mapSize: size, difficulty, playerCivId: 0, seed, opponents: 3, barbarians, world: world as never, rules: process.env.FLAT ? { flatWorld: true } : undefined });
   // PASSIVE=1: seat 0 plays like a peaceful builder (never starts wars), as a human often does.
   if (process.env.PASSIVE) {
     const d0 = ensureDiplo(g);
