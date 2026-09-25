@@ -7,6 +7,7 @@
 import './diplomacy.css';
 import type { Game } from '../game/game';
 import { CIVS, BARBARIAN_CIV_ID } from '../game/types';
+import { rulerTitle } from '../game/government';
 import {
   attitudeLabel,
   civPower,
@@ -195,12 +196,12 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
 
   overlay.innerHTML = `
     <div class="modal diplo-meet-modal" data-testid="diplo-meeting" role="dialog" aria-label="Meeting with ${esc(c.leader)}">
-      ${host.modalTitlebar(`Audience with ${esc(c.leader)}`, esc(c.name))}
+      ${host.modalTitlebar(`Audience with ${esc(rulerTitle(ai))} ${esc(c.leader)}`, esc(c.name))}
       <div class="modal-body dm-body">
         <section class="dm-head">
           ${portraitHtml(civId, 'dm-portrait', 'dm-portrait')}
           <div class="dm-id">
-            <div class="dm-name"><span class="civ-swatch" style="background:${c.color}"></span><strong>${esc(c.leader)}</strong> of the ${esc(c.name)}</div>
+            <div class="dm-name"><span class="civ-swatch" style="background:${c.color}"></span><strong data-testid="dm-ruler">${esc(rulerTitle(ai))} ${esc(c.leader)}</strong> of the ${esc(c.name)}</div>
             <div class="dm-traits">${traits.map((t, i) => `<span class="dm-trait ${traitCls(i)}">${t}</span>`).join('')}</div>
             <dl class="dm-facts">
               <div><dt>Treaty</dt><dd data-testid="dm-treaty">${treatyLabel(st)}</dd></div>
@@ -416,7 +417,7 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
         <div class="de-stage">
           ${portraitHtml(ev.from, 'de-portrait', 'de-portrait')}
           <div class="de-who">
-            <strong>${esc(c.leader)}</strong>
+            <strong>${g.civs[ev.from] ? `${esc(rulerTitle(g.civs[ev.from]!))} ` : ''}${esc(c.leader)}</strong>
             <span>of the ${esc(c.name)}</span>
           </div>
         </div>

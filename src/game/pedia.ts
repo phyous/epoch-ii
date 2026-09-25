@@ -1,3 +1,4 @@
+import { TECH_CATEGORY_LABEL } from './tech';
 /**
  * Civilopedia — read-only encyclopedia entries from game data (original text only).
  */
@@ -120,7 +121,7 @@ function buildingEntry(b: BuildingType): PediaEntry {
       `Maintenance: ${b.maintenance} gold/turn`,
       b.wonder || b.id === 'palace'
         ? 'Cannot be sold'
-        : `Sell refund: ${Math.floor(b.cost / 2)} gold`,
+        : `Sells for ${b.cost} gold (one sale per city per turn)`,
       req,
       ...extra,
     ],
@@ -136,13 +137,14 @@ function techEntry(t: TechDef): PediaEntry {
     id: t.id,
     category: 'techs',
     name: t.name,
-    blurb: `${t.era} · base ${t.cost} beakers · ${t.unlocks}`,
+    blurb: `${t.category ? `${TECH_CATEGORY_LABEL[t.category]!.label} · ` : ''}${t.era} · base ${t.cost} beakers · ${t.unlocks}`,
     lines: [
+      t.category ? `Category: ${TECH_CATEGORY_LABEL[t.category]!.label}` : '',
       `Era: ${t.era}`,
       `Base research cost: ${t.cost} beakers (scaled in-game by map size, difficulty, and techs known)`,
       `Unlocks: ${t.unlocks}`,
       prereq,
-    ],
+    ].filter(Boolean),
   };
 }
 

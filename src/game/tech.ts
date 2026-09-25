@@ -2,6 +2,15 @@ import { TECHS, UNIT_TYPES, BUILDINGS } from './types';
 import type { TechDef, CivState } from './types';
 import { GOVERNMENTS } from './government';
 
+/** Civ II advance categories: label and one-letter badge (tech tree / Civilopedia). */
+export const TECH_CATEGORY_LABEL: Record<string, { label: string; badge: string }> = {
+  military: { label: 'Military', badge: 'M' },
+  economic: { label: 'Economic', badge: '$' },
+  social: { label: 'Social', badge: 'S' },
+  academic: { label: 'Academic', badge: 'A' },
+  applied: { label: 'Applied', badge: 'P' },
+};
+
 export type TechNodeState = 'locked' | 'available' | 'researching' | 'discovered';
 
 export interface TechLayoutNode {
