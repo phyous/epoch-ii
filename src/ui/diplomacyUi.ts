@@ -99,7 +99,23 @@ function bindPortraits(host: DiploUiHost, scope: HTMLElement): void {
   });
 }
 
+/**
+ * Civ II "nuclear club" talk: a leader with Nuclear Missiles reminds us of it; one
+ * without them, facing our arsenal, answers it. Empty when nobody has the bomb.
+ */
+function nuclearClause(game: Game, civId: number): string {
+  const pid = game.config.playerCivId;
+  const has = (id: number) => game.units.some((u) => u.civId === id && u.typeId === 'nuclear_msl');
+  if (has(civId)) return ' Do not forget that we, too, hold nuclear weapons.';
+  if (has(pid)) return ' Your nuclear arsenal does not frighten us.';
+  return '';
+}
+
 function greeting(game: Game, civId: number): string {
+  return baseGreeting(game, civId) + nuclearClause(game, civId);
+}
+
+function baseGreeting(game: Game, civId: number): string {
   const pid = game.config.playerCivId;
   const me = CIVS[pid]!.leader;
   const st = treatyState(game, game.civs[civId]!, pid);

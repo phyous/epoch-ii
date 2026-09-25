@@ -40,8 +40,13 @@ export interface CombatResult {
  */
 export const ROUND_DAMAGE = 1;
 
-/** Veteran ladder: Recruit / Veteran (+50%) / Hardened / Elite. */
-export const VET_BONUS = [1, 1.5, 1.75, 2];
+/** Civ II has a single veteran level: +50% attack and defence. */
+export const VET_BONUS = [1, 1.5];
+
+/** Strength multiplier for a veteran level (legacy saves may hold 2/3: treated as veteran). */
+export function vetMult(level: number): number {
+  return level > 0 ? VET_BONUS[1]! : 1;
+}
 
 /** Terrain / structure multipliers (Civ II values). */
 export const FORTIFY_BONUS = 1.5;
@@ -61,6 +66,12 @@ export interface CombatRules {
   virtualWalls?(city: City, attacker: Unit): boolean;
   /** Extra defense multiplier and its note (Rampart ×2 vs barbarians). */
   defenseMult?(attacker: Unit, defender: Unit): { mult: number; note: string } | null;
+  /** Attack multiplier and its note (Civ II barbarian strength by difficulty). */
+  attackMult?(attacker: Unit): { mult: number; note: string } | null;
+  /** The winner of a fight is promoted outright (Sun Tzu for land units). */
+  promoteAlways?(winner: Unit): boolean;
+  /** Simplified combat option (Civ II): one comparison, as if every unit had 1 HP and FP 1. */
+  simplified?(): boolean;
 }
 
 let combatRules: CombatRules | null = null;
@@ -100,6 +111,8 @@ export interface CombatStrengths {
   defenderFirepower: number;
   /** Human-readable modifiers applied to the defense (for tooltips/odds tables). */
   notes: string[];
+  /** Human-readable modifiers applied to the attack (partial move, barbarian strength). */
+  attackerNotes?: string[];
 }
 
 /**
@@ -118,8 +131,20 @@ export function combatStrengths(
   const dt = typeOf(defender.typeId);
   const notes: string[] = [];
 
-  const attack = Math.max(0, at.attack + atkBonus) * (VET_BONUS[attacker.veteran] ?? 1);
-  let defense = Math.max(0, dt.defense + defBonus) * (VET_BONUS[defender.veteran] ?? 1);
+  let attack = Math.max(0, at.attack + atkBonus) * vetMult(attacker.veteran);
+  let defense = Math.max(0, dt.defense + defBonus) * vetMult(defender.veteran);
+  const atkNotes: string[] = [];
+  // Civ II: a unit with less than one full move point attacks at that fraction of its
+  // strength (1/3 MP left = 1/3 attack). Aircraft pay for range, not for the strike.
+  if (at.domain !== 'air' && attacker.movesLeft > 0 && attacker.movesLeft < 1 - 1e-6) {
+    attack *= attacker.movesLeft;
+    atkNotes.push(`partial move ×${round1(attacker.movesLeft)}`);
+  }
+  const atkExtra = combatRules?.attackMult?.(attacker);
+  if (atkExtra && atkExtra.mult !== 1) {
+    attack *= atkExtra.mult;
+    atkNotes.push(atkExtra.note);
+  }
   let atkFp = at.firepower ?? 1;
   let defFp = dt.firepower ?? 1;
 
@@ -166,6 +191,11 @@ export function combatStrengths(
       defense *= SAM_BONUS;
       notes.push(`flak ×${SAM_BONUS}`);
     }
+    // SDI Defense (Civ II): doubles defence against missiles.
+    if (at.missile && b.includes('sdi')) {
+      defense *= 2;
+      notes.push('SDI ×2');
+    }
   }
 
   if (at.domain === 'air' && dt.antiAir) {
@@ -176,6 +206,18 @@ export function combatStrengths(
   if (extra && extra.mult !== 1) {
     defense *= extra.mult;
     notes.push(extra.note);
+  }
+
+  // Civ II air duels: a Fighter catches a Helicopter at FP 1 and half defence;
+  // Fighters defend at ×2 against Bombers.
+  if (at.interceptor && dt.hpDrain) {
+    defense *= 0.5;
+    defFp = 1;
+    notes.push('helicopter vs fighter ×0.5');
+  }
+  if (dt.interceptor && at.bombard) {
+    defense *= 2;
+    notes.push('fighter vs bomber ×2');
   }
 
   // Shore bombardment: ships firing on land targets fight at firepower 1 on both sides.
@@ -197,6 +239,7 @@ export function combatStrengths(
     attackerFirepower: Math.max(1, atkFp),
     defenderFirepower: Math.max(1, defFp),
     notes,
+    attackerNotes: atkNotes,
   };
 }
 
@@ -277,6 +320,7 @@ export function roundsWinChance(
   defFp: number
 ): number {
   const p = attack / (attack + defense);
+  if (combatRules?.simplified?.()) return p;
   const key = `${p}|${attackerHp}|${defenderHp}|${atkFp}|${defFp}`;
   const hit = winMemo.get(key);
   if (hit !== undefined) return hit;
@@ -346,14 +390,13 @@ export function attackWinChance(
   );
 }
 
-/** Promotion chance for the winner of a fight by current level (Civ II: 50% to veteran). */
-const PROMOTE_CHANCE = [0.5, 0.33, 0.2];
+/** Civ II: the winner of a fight becomes a veteran 50% of the time (one level only). */
+export const PROMOTE_CHANCE = 0.5;
 
 function maybePromote(u: Unit, rng: RNG): boolean {
-  if (u.veteran >= 3) return false;
-  const ch = PROMOTE_CHANCE[u.veteran] ?? 0;
-  if (rng.chance(ch)) {
-    u.veteran = (u.veteran + 1) as 0 | 1 | 2 | 3;
+  if (u.veteran >= 1) return false;
+  if (combatRules?.promoteAlways?.(u) || rng.chance(PROMOTE_CHANCE)) {
+    u.veteran = 1;
     return true;
   }
   return false;
@@ -377,6 +420,11 @@ export function resolveCombat(
   const hitDef = s.attackerFirepower * ROUND_DAMAGE;
   const hitAtk = s.defenderFirepower * ROUND_DAMAGE;
 
+  if (combatRules?.simplified?.()) {
+    // Simplified combat: a single comparison decides the fight; the winner keeps its HP.
+    if (rng.next() < p) defender.hp = 0;
+    else attacker.hp = 0;
+  }
   // Safety cap on rounds (HP pools are ≤ 40 at firepower ≥ 1, so this never binds).
   for (let i = 0; i < 400 && attacker.hp > 0 && defender.hp > 0; i++) {
     if (rng.next() < p) defender.hp -= hitDef;
@@ -427,8 +475,8 @@ export function resolveBombard(
   const at = typeOf(attacker.typeId);
   const dt = typeOf(defender.typeId);
   const flak = !!city?.buildings.includes('sam_battery');
-  const power = at.attack * (VET_BONUS[attacker.veteran] ?? 1);
-  let resist = dt.defense * (VET_BONUS[defender.veteran] ?? 1);
+  const power = at.attack * vetMult(attacker.veteran);
+  let resist = dt.defense * vetMult(defender.veteran);
   if (flak) resist *= SAM_BONUS;
   if (dt.antiAir) resist *= dt.antiAir;
   const hit = rng.next() < power / (power + resist);
@@ -498,12 +546,22 @@ export function pickDefender(
   defBonusOf: (u: Unit) => number = () => 0
 ): Unit | undefined {
   let best: Unit | undefined;
-  let bestScore = -Infinity;
+  let bestKey: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (const d of candidates) {
     const s = combatStrengths(attacker, d, tile, city, 0, defBonusOf(d));
-    const score = s.defense * d.hp * s.defenderFirepower;
-    if (score > bestScore) {
-      bestScore = score;
+    const role = typeOf(d.typeId).role;
+    // Civ II rating: defence × HP × firepower. Ties go to combat units (a Settler never
+    // shields a Spearman), then to the higher defence factor.
+    const key: [number, number, number] = [
+      s.defense * d.hp * s.defenderFirepower,
+      role === 'military' || role === 'naval' || role === 'air' ? 1 : 0,
+      s.defense,
+    ];
+    const better =
+      key[0] > bestKey[0] + 1e-9 ||
+      (Math.abs(key[0] - bestKey[0]) <= 1e-9 && (key[1] > bestKey[1] || (key[1] === bestKey[1] && key[2] > bestKey[2])));
+    if (better) {
+      bestKey = key;
       best = d;
     }
   }
@@ -556,13 +614,17 @@ export function combatModifiers(
   const at = typeOf(attacker.typeId);
   const dt = typeOf(defender.typeId);
   const s = combatStrengths(attacker, defender, tile, city, atkBonus, defBonus);
-  const vetNames = ['Recruit', 'Veteran', 'Hardened', 'Elite'];
+  const vetName = 'Veteran';
   const attackerMods: CombatModifier[] = [];
   const defenderMods: CombatModifier[] = [];
   if (atkBonus) attackerMods.push({ label: 'Advances', value: `${atkBonus > 0 ? '+' : ''}${atkBonus}` });
-  if (attacker.veteran > 0) attackerMods.push({ label: vetNames[attacker.veteran] ?? 'Veteran', value: `×${VET_BONUS[attacker.veteran]}` });
+  if (attacker.veteran > 0) attackerMods.push({ label: vetName, value: `×${vetMult(attacker.veteran)}` });
+  for (const n of s.attackerNotes ?? []) {
+    const m = /^(.*?)\s*×\s*([\d.]+)$/.exec(n);
+    attackerMods.push(m ? { label: m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1), value: `×${m[2]}` } : { label: n, value: '' });
+  }
   if (defBonus) defenderMods.push({ label: 'Advances', value: `${defBonus > 0 ? '+' : ''}${defBonus}` });
-  if (defender.veteran > 0) defenderMods.push({ label: vetNames[defender.veteran] ?? 'Veteran', value: `×${VET_BONUS[defender.veteran]}` });
+  if (defender.veteran > 0) defenderMods.push({ label: vetName, value: `×${vetMult(defender.veteran)}` });
   const terrainName = tile.terrain.charAt(0).toUpperCase() + tile.terrain.slice(1);
   for (const n of s.notes) {
     const m = /^(.*?)\s*×\s*([\d.]+)$/.exec(n);

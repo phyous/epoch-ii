@@ -151,7 +151,8 @@ section('3. Caravans help build wonders');
   const car = g.spawnUnit(p, 'caravan', 5, 5);
   const opts = g.caravanOptions(car);
   check('caravanOptions offers help wonder', opts.wonder.ok && opts.wonder.wonderId === 'colossus');
-  check('helpWonder adds the full shield cost', g.helpWonder(car) && c.shields === 10 + 40 && !g.units.includes(car), `${c.shields}`);
+  // Build 2: a Caravan costs 50 shields (Civ II), so it adds 50.
+  check('helpWonder adds the full shield cost', g.helpWonder(car) && c.shields === 10 + 50 && !g.units.includes(car), `${c.shields}`);
   c.production = 'granary';
   const car2 = g.spawnUnit(p, 'caravan', 5, 5);
   check('no help for a non-wonder', !g.helpWonder(car2));
@@ -216,7 +217,10 @@ section('5. Explore / Auto orders; hostile interrupts');
   const w = g.spawnUnit(p, 'explorer', 4, 4);
   g.refreshVision();
   check('setExplore starts exploring', g.setExplore(w) && (w.x !== 4 || w.y !== 4));
-  for (let i = 0; i < 20 && w.orders === 'explore'; i++) g.endTurn();
+  // Build 2: land units see 1 tile (Civ II), so exploring takes longer than 20 turns;
+  // barbarians are switched off so a raid does not interrupt the order mid-test.
+  g.config.barbarians = 'off';
+  for (let i = 0; i < 120 && w.orders === 'explore'; i++) g.endTurn();
   const unexplored = g.map.tiles.flat().filter((t) => !t.explored[p]).length;
   check('explore reveals the map and stops when done', w.orders === 'none' && unexplored === 0, `${unexplored} left`);
 
@@ -232,7 +236,8 @@ section('5. Explore / Auto orders; hostile interrupts');
   for (const row of g2.map.tiles) for (const t of row) t.explored[p2] = t.x < 8;
   const ex = g2.spawnUnit(p2, 'warrior', 6, 6);
   g2.setExplore(ex);
-  const barb = g2.spawnUnit(BARBARIAN_CIV_ID, 'warrior', ex.x + 2, ex.y);
+  // Build 2: with 1-tile sight (Civ II) a raider must be in view; it steps next to the explorer.
+  const barb = g2.spawnUnit(BARBARIAN_CIV_ID, 'warrior', ex.x + 1, ex.y);
   g2.refreshVision();
   g2.interruptOrdersNearEnemies(p2);
   const last = g2.logEntries[g2.logEntries.length - 1]!;
