@@ -93,8 +93,9 @@ test.describe('Epoch II', () => {
     await expect(label).toBeVisible();
     await expect(label).toHaveText(/Music/i);
     const color = await label.evaluate((el) => getComputedStyle(el).color);
-    // ink #14100C ≈ rgb(20, 16, 12) — not parchment-light
-    expect(color).toMatch(/rgb\(\s*20,\s*16,\s*12\s*\)/);
+    // Dark parchment ink, not parchment-light. Colour tokens v2 (design task 4) moved the
+    // ink from #14100C to ink-900 #1F170F = rgb(31, 23, 15); the behaviour is unchanged.
+    expect(color).toMatch(/rgb\(\s*31,\s*23,\s*15\s*\)/);
   });
 
   test('TITLE-BANNER-ALIGN: wordmark stays inside title frame', async ({ page }) => {

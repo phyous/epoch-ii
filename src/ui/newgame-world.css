@@ -9,7 +9,7 @@
 }
 .world-legend {
   padding: 0 0.35rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-small);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--ink, var(--accent-brass));
@@ -22,7 +22,7 @@
 .form-grid .world-field { min-width: 0; }
 .form-grid .world-field select { min-height: 44px; width: 100%; }
 .world-hint {
-  font-size: 0.72rem;
+  font-size: var(--fs-caption);
   font-weight: 500;
   line-height: 1.3;
   letter-spacing: 0;

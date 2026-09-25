@@ -18,46 +18,150 @@
  * Imported last (src/main.ts) so it wins over legacy rules of equal specificity.
  */
 
+/* ——— Type scale (DIRECTION.md §1.2) ———
+ * Ten sizes, the only font-size values in the stylesheets (every other rule uses var()).
+ * --ui-scale is the hook for a future Text size option (100/115/130%).
+ * Families come from fonts.css: Cinzel = display (titles, never below 16px, never body),
+ * Alegreya = narrative serif (speech, quotes, prose), Alegreya Sans = everything else. */
 :root {
-  /* ——— Chrome (dark) context ——— */
-  --surface: #1c2030;
-  --surface-raised: #262a3a;
-  --surface-sunken: #12151f;
-  --ink: #f2e6c4;
-  --ink-muted: #c2b08a;
-  --ink-disabled: #8e8575;
-  --accent-brass: #e8c86a;
-  --positive: #7ed492;
-  --negative: #ff8f7a;
-  --warning: #f4c24e;
-  --food: #8fd66e;
-  --shields: #8ec2f2;
-  --trade: #f2cc5a;
-  --science: #9ccbf2;
-  --link: #8ec2f2;
-  --diplo: #e6a8d8;
-  --line: rgba(220, 188, 96, 0.4);
-  --line-strong: #b49440;
-  --focus-ring: #ffd75a;
+  --ui-scale: 1;
+  --fs-micro: calc(11px * var(--ui-scale));   /* eyebrows, badges, pips (uppercase) */
+  --fs-caption: calc(13px * var(--ui-scale)); /* meta and helper text; smallest sentence size */
+  --fs-small: calc(14px * var(--ui-scale));   /* dense lists, tables, tooltips */
+  --fs-body: calc(16px * var(--ui-scale));    /* default text and controls */
+  --fs-lead: calc(18px * var(--ui-scale));    /* speech, quotes, intro lines */
+  --fs-h3: calc(20px * var(--ui-scale));      /* card titles, window titles on phone */
+  --fs-h2: calc(24px * var(--ui-scale));      /* window titles */
+  --fs-h1: calc(32px * var(--ui-scale));      /* screen titles */
+  --fs-display: calc(44px * var(--ui-scale)); /* moment headlines */
+  --fs-hero: calc(64px * var(--ui-scale));    /* victory, era */
+}
+body {
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-variant-numeric: lining-nums tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font-family: inherit; }
 
-  /* Controls (the same oak plates in every context) */
-  --btn-ink: #fff3d6;
-  --btn-ink-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
-  --btn-disabled-bg: #3a342c;
-  --btn-disabled-border: #5a4e3e;
-  --btn-disabled-ink: #b3a78f;
-  --go: #256a34;
-  --go-hi: #2f8242;
-  --war: #8e2020;
-  --war-hi: #a82828;
+/* Type roles */
+.t-hero { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-hero); line-height: 1.05; letter-spacing: 0.02em; }
+.t-display { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-display); line-height: 1.1; letter-spacing: 0.02em; }
+.t-h1 { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-h1); line-height: 1.15; letter-spacing: 0.03em; }
+.t-h2 { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-h2); line-height: 1.2; letter-spacing: 0.04em; }
+.t-h3 { font-family: var(--font-ui); font-weight: 800; font-size: var(--fs-h3); line-height: 1.25; }
+.t-lead { font-family: var(--font-serif); font-size: var(--fs-lead); line-height: 1.45; }
+.t-speech { font-family: var(--font-serif); font-style: italic; font-weight: 500; font-size: var(--fs-lead); line-height: 1.45; }
+.t-body { font-size: var(--fs-body); }
+.t-small { font-size: var(--fs-small); }
+.t-caption { font-size: var(--fs-caption); }
+.t-eyebrow { font-family: var(--font-ui); font-weight: 800; font-size: var(--fs-micro); letter-spacing: 0.14em; text-transform: uppercase; }
+.num { font-variant-numeric: lining-nums tabular-nums; font-weight: 700; }
 
-  /* Parchment document tokens (applied in context 2) */
-  --parch: #e4d09e;
-  --parch-raised: #f1e5c3;
-  --parch-sunken: #dcc796;
-  --parch-ink: #1e1710;
-  --parch-ink-muted: #574531;
-  --parch-ink-disabled: #6f5d45;
+/* ——— Colour tokens v2 (DIRECTION.md §3) ———
+ * Materials: oak (controls, HUD, chrome), brass (act here, focus, frames), parchment
+ * (documents), abyss (unknown space, viewports). No navy anywhere. The role tokens below
+ * (--surface, --ink, --positive …) keep their names and point at the materials per context. */
+:root {
+  --oak-950: #0d0906;
+  --oak-900: #150f0a;
+  --oak-800: #1e160f;
+  --oak-700: #2a1f15;
+  --oak-600: #3a2b1d;
+  --oak-500: #523d29;
+  --oak-400: #6e5238;
+  --brass-100: #fbeec4;
+  --brass-200: #f3d98b;
+  --brass-300: #e8c56a;
+  --brass-400: #d4a94a;
+  --brass-500: #b08632;
+  --brass-600: #86631f;
+  --brass-700: #5a410f;
+  --parch-50: #fbf4e0;
+  --parch-100: #f4e8c8;
+  --parch-200: #eadaaf;
+  --parch-300: #dcc690;
+  --parch-400: #c4a86f;
+  --ink-900: #1f170f;
+  --ink-700: #4b3a27;
+  --ink-500: #6e5a41;
+  --ink-on-oak: #f4e8c8;
+  --ink-on-oak-muted: #c7b08a;
+  --abyss-900: #0a0f16;
+  --abyss-700: #1e160f;
+
+  /* Semantic: one hue, one meaning. 600 = on parchment, 400 = fills on oak, 200 = ink on oak */
+  --go-600: #2f6b3a;   --go-400: #4f9a5b;   --go-200: #bfe2b4;
+  --war-600: #8e2419;  --war-400: #c2493a;  --war-200: #f1c1b6;
+  --lapis-600: #24497f; --lapis-400: #4a78b8; --lapis-200: #c3d6ef;
+  --ochre-600: #8a5a0e; --ochre-400: #d49323; --ochre-200: #f4dca8;
+  --murex-600: #6b2c64; --murex-400: #a2579a; --murex-200: #e9c3e2;
+
+  /* Yields (match the pixel icons; bars and deltas only, never button fills) */
+  --y-food: #7cc25a;
+  --y-shield: #d68a45;
+  --y-trade: #f0cf5a;
+  --y-gold: #e9b52f;
+  --y-science: #7fb6ea;
+  --y-happy: #f3d15c;
+  --y-unhappy: #e0614e;
+
+  /* Spacing, radii, elevation, frames */
+  --sp-0: 2px; --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px;
+  --r-1: 2px; --r-2: 4px; --r-3: 8px; --r-pill: 999px;
+  --e1: 0 1px 0 rgba(255, 244, 214, 0.5) inset, 0 1px 2px rgba(31, 23, 15, 0.18);
+  --e2: 0 2px 0 rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.35);
+  --e3: 0 3px 0 rgba(0, 0, 0, 0.45), 0 18px 48px rgba(0, 0, 0, 0.55);
+  --e4: 0 30px 90px rgba(0, 0, 0, 0.7);
+  --hairline-parch: 1px solid rgba(90, 65, 15, 0.28);
+  --hairline-oak: 1px solid rgba(232, 197, 106, 0.22);
+  --frame-brass: 0 0 0 1px var(--oak-950), 0 0 0 2px var(--brass-500), 0 0 0 3px var(--oak-950);
+  --woodgrain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='80'><filter id='w'><feTurbulence type='fractalNoise' baseFrequency='.004 .22' numOctaves='3' seed='4'/><feColorMatrix values='0 0 0 0 0.9  0 0 0 0 0.7  0 0 0 0 0.45  0 0 0 .07 0'/></filter><rect width='400' height='80' filter='url(%23w)'/></svg>");
+  --oak-bar: var(--woodgrain), linear-gradient(180deg, var(--oak-700), var(--oak-800));
+
+  /* Motion (DIRECTION §8) */
+  --t-fast: 120ms; --t-base: 200ms; --t-exit: 140ms; --t-slow: 320ms; --t-moment: 600ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ——— Chrome (oak) context: the default ——— */
+  --surface: var(--oak-800);
+  --surface-raised: var(--oak-700);
+  --surface-sunken: var(--oak-900);
+  --ink: var(--ink-on-oak);
+  --ink-muted: var(--ink-on-oak-muted);
+  --ink-disabled: #9a8b72;
+  --accent-brass: var(--brass-300);
+  --positive: #8fd08a;
+  --negative: #f39a88;
+  --warning: #f0c35a;
+  --food: #9ad27a;
+  --shields: #e8a868;
+  --trade: var(--y-trade);
+  --science: #9cc6f0;
+  --link: #9cc6f0;
+  --diplo: #e3aedb;
+  --line: rgba(232, 197, 106, 0.3);
+  --line-strong: var(--brass-500);
+  --focus-ring: var(--brass-400);
+
+  /* Controls */
+  --btn-ink: var(--ink-on-oak);
+  --btn-ink-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+  --go: var(--go-600);
+  --go-hi: var(--go-400);
+  --war: var(--war-600);
+  --war-hi: #b0402f;
+
+  /* Parchment document tokens (context 2) */
+  --parch: var(--parch-100);
+  --parch-raised: var(--parch-50);
+  --parch-sunken: var(--parch-200);
+  --parch-ink: var(--ink-900);
+  --parch-ink-muted: var(--ink-700);
+  --parch-ink-disabled: var(--ink-500);
 
   /* Legacy aliases now follow the context tokens */
   --text: var(--ink);
@@ -80,24 +184,24 @@
   --ink: var(--parch-ink);
   --ink-muted: var(--parch-ink-muted);
   --ink-disabled: var(--parch-ink-disabled);
-  --accent-brass: #5e420a;
-  --positive: #155a22;
-  --negative: #8e1c14;
-  --warning: #6a4000;
-  --food: #1f5a14;
-  --shields: #1d4b8a;
-  --trade: #5e4100;
-  --science: #1d4b8a;
-  --link: #1d4b8a;
-  --diplo: #6e2462;
-  --line: rgba(112, 74, 36, 0.42);
-  --line-strong: #704a24;
-  --focus-ring: #1d4b8a;
+  --accent-brass: var(--brass-700);
+  --positive: var(--go-600);
+  --negative: var(--war-600);
+  --warning: #7a4d06;
+  --food: var(--go-600);
+  --shields: #8a4712;
+  --trade: #6e4a06;
+  --science: var(--lapis-600);
+  --link: var(--lapis-600);
+  --diplo: var(--murex-600);
+  --line: rgba(90, 65, 15, 0.32);
+  --line-strong: #7a5a2a;
+  --focus-ring: var(--brass-700);
   --text: var(--ink);
   --muted: var(--ink-muted);
 }
 
-/* ——— Viewports inside documents stay dark ——— */
+/* ——— Oak chrome and viewports inside documents ——— */
 .surface-well,
 .tech-canvas-wrap,
 .tech-sheet-head,
@@ -113,27 +217,36 @@
 .prod-toasts,
 .end-turn-toast-inner,
 .combat-feedback {
-  --surface: #1c2030;
-  --surface-raised: #262a3a;
-  --surface-sunken: #12151f;
-  --ink: #f2e6c4;
-  --ink-muted: #c2b08a;
-  --ink-disabled: #8e8575;
-  --accent-brass: #e8c86a;
-  --positive: #7ed492;
-  --negative: #ff8f7a;
-  --warning: #f4c24e;
-  --food: #8fd66e;
-  --shields: #8ec2f2;
-  --trade: #f2cc5a;
-  --science: #9ccbf2;
-  --link: #8ec2f2;
-  --diplo: #e6a8d8;
-  --line: rgba(220, 188, 96, 0.4);
-  --line-strong: #b49440;
-  --focus-ring: #ffd75a;
+  --surface: var(--oak-800);
+  --surface-raised: var(--oak-700);
+  --surface-sunken: var(--oak-900);
+  --ink: var(--ink-on-oak);
+  --ink-muted: var(--ink-on-oak-muted);
+  --ink-disabled: #9a8b72;
+  --accent-brass: var(--brass-300);
+  --positive: #8fd08a;
+  --negative: #f39a88;
+  --warning: #f0c35a;
+  --food: #9ad27a;
+  --shields: #e8a868;
+  --trade: var(--y-trade);
+  --science: #9cc6f0;
+  --link: #9cc6f0;
+  --diplo: #e3aedb;
+  --line: rgba(232, 197, 106, 0.3);
+  --line-strong: var(--brass-500);
+  --focus-ring: var(--brass-400);
   --text: var(--ink);
   --muted: var(--ink-muted);
+}
+/* Viewports (tech board, city land well): abyss rather than oak */
+.tech-canvas-wrap,
+.city-radius-iso,
+.city-sprite,
+.city-radius-mini {
+  --surface: var(--abyss-900);
+  --surface-raised: var(--abyss-700);
+  --surface-sunken: #06090e;
 }
 
 /* ——— Base text roles ——— */
@@ -149,41 +262,6 @@
   background: var(--surface);
 }
 
-/* ——— Buttons: oak plates, bright ink, real disabled state ——— */
-.menu-btn,
-button {
-  color: var(--btn-ink);
-  text-shadow: var(--btn-ink-shadow);
-}
-.menu-btn:disabled,
-button:disabled,
-.menu-btn.secondary:disabled,
-.menu-btn-primary:disabled {
-  opacity: 1;
-  filter: none;
-  background: var(--btn-disabled-bg) !important;
-  background-image: none !important;
-  border-color: var(--btn-disabled-border) !important;
-  color: var(--btn-disabled-ink) !important;
-  text-shadow: none;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6) !important;
-  cursor: not-allowed;
-}
-.menu-btn:disabled *,
-button:disabled * {
-  color: inherit !important;
-}
-.menu-btn-primary {
-  background: linear-gradient(180deg, var(--go-hi) 0%, var(--go) 55%, #1b5427 100%);
-  color: var(--btn-ink);
-}
-.menu-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
-}
-button.war,
-button.danger {
-  color: var(--btn-ink);
-}
 :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -350,11 +428,12 @@ button:focus-visible,
   border: 1px solid #6a5030 !important;
   box-shadow: inset 0 1px 2px rgba(60, 40, 16, 0.35) !important;
 }
+/* Bars use the yield colours with a top sheen (DIRECTION §3.3, §5.5): shields are copper */
 .food-fill {
-  background: linear-gradient(180deg, #5cae3a 0%, #2f7a22 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 60%), var(--y-food);
 }
 .shield-fill {
-  background: linear-gradient(180deg, #5a8ed0 0%, #24508a 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 60%), var(--y-shield);
 }
 
 /* ——— Choice lists inside documents: parchment cards with ink (like the science picker).
@@ -441,47 +520,26 @@ button.science-pick-row * {
   background: linear-gradient(180deg, #7a5a34 0%, #5e3e1e 100%) !important;
 }
 
-/* ——— Disabled that stays readable: flat grey plate, no opacity fade ——— */
+/* ——— Disabled = the same button, quieter (DIRECTION §5.1): same shape and plate family,
+ *     60% opacity with desaturation. Still >= 3:1 (visual-audit). ——— */
+.menu-btn:disabled,
+button:disabled,
 .act-btn.act-disabled,
-.act-btn:disabled,
-.imp-icon-btn:disabled,
-.tech-research-btn:disabled,
-button[data-testid="btn-found"].btn-found-blocked,
-button[data-testid="btn-found"]:disabled {
-  opacity: 1 !important;
-  filter: none !important;
-  background-color: var(--btn-disabled-bg) !important;
-  border-color: var(--btn-disabled-border) !important;
-  color: var(--btn-disabled-ink) !important;
-  text-shadow: none !important;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6) !important;
+.act-btn[aria-disabled="true"],
+button[data-testid="btn-found"].btn-found-blocked {
+  opacity: 0.6 !important;
+  filter: saturate(0.25) !important;
+  cursor: not-allowed;
+  transform: none !important;
 }
-.act-btn.act-disabled:not(.imp-icon-btn),
-.act-btn:disabled:not(.imp-icon-btn),
-.tech-research-btn:disabled,
-button[data-testid="btn-found"].btn-found-blocked,
-button[data-testid="btn-found"]:disabled {
-  background-image: none !important;
-}
-/* Terrain-work icons keep their art, dimmed behind a scrim, label stays readable */
-.imp-icon-btn:disabled {
-  background-blend-mode: luminosity;
-}
-.act-btn.act-disabled *,
-.act-btn:disabled *,
-.imp-icon-btn:disabled * {
-  color: var(--btn-disabled-ink) !important;
+.menu-btn:disabled *,
+button:disabled *,
+.act-btn.act-disabled * {
   opacity: 1 !important;
 }
-.act-btn.act-disabled:hover {
-  opacity: 1 !important;
-}
-.act-btn .act-sub {
-  color: #e0cfa6;
-}
-.act-btn.act-danger {
-  color: #ffd2c4;
-}
+.act-btn.act-disabled:hover { opacity: 0.6 !important; }
+.act-btn .act-sub { color: var(--ink-on-oak-muted); }
+.act-btn.act-danger { color: var(--war-200); }
 
 /* ——— Government: locked cards stay readable (lock label + dashed edge, no fade) ——— */
 .gov-card.locked {
@@ -529,13 +587,23 @@ button[data-testid="btn-found"]:disabled {
 .tech-settings-more { color: var(--accent-brass) !important; }
 /* Board nodes: state = fill + border style + weight, never dimmed below AA */
 .tech-node { opacity: 1 !important; }
-.tech-node-meta { color: #b4c2d6; }
+.tech-node-meta { color: var(--ink-on-oak-muted); }
 .tech-node.tech-discovered .tech-node-name { color: #c4e0b4; }
 .tech-node.tech-discovered .tech-node-meta { color: #a8c0a0; }
-.tech-node.tech-discovered .tech-node-name::before { content: '✓ '; }
+.tech-node.tech-discovered .tech-node-name::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  background: currentColor;
+  -webkit-mask: var(--g-check) center / contain no-repeat;
+  mask: var(--g-check) center / contain no-repeat;
+}
 .tech-node.tech-locked { border-style: dashed; }
-.tech-node.tech-locked .tech-node-name { color: #b0b8c6; font-weight: 600; }
-.tech-node.tech-locked .tech-node-meta { color: #98a2b2; }
+.tech-node.tech-locked .tech-node-name { color: #cdbd9f; font-weight: 600; }
+.tech-node.tech-locked .tech-node-meta { color: #b3a384; }
 
 /* ——— Units-here sheet, tile info, coach mark (parchment) ——— */
 .uh-title { color: var(--ink); }
@@ -570,29 +638,6 @@ button[data-testid="btn-found"]:disabled {
 .turn-report-head .turn-report-year,
 .turn-report-head .muted { color: #efdfb8 !important; }
 
-/* ——— Oak button plates: a light scrim over the painted plate's pale top band so the
- *     label always clears 4.5:1 (the plate art itself is unchanged). ——— */
-.menu-btn,
-button {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.24), rgba(24, 14, 4, 0.24)), url('/assets/chrome_button_idle.png');
-}
-.menu-btn:hover:not(:disabled),
-button:hover:not(:disabled) {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.2), rgba(24, 14, 4, 0.2)), url('/assets/chrome_button_hover.png');
-}
-.menu-btn:active:not(:disabled),
-button:active:not(:disabled) {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.2), rgba(24, 14, 4, 0.2)), url('/assets/chrome_button_down.png');
-}
-.menu-btn.active,
-button.active {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.16), rgba(24, 14, 4, 0.16)), url('/assets/chrome_button_hover.png');
-}
-.advisor-deep-link {
-  background: linear-gradient(rgba(24, 14, 4, 0.3), rgba(24, 14, 4, 0.3)), url('/assets/chrome_button_idle.png') center / 100% 100% no-repeat !important;
-}
-.act-sheet-title { color: #f2d487 !important; }
-
 /* Government picks are cards: parchment hover, not the oak plate */
 .gov-pick.available:hover:not(:disabled) {
   background: #f8eed2 !important;
@@ -605,11 +650,11 @@ button.active {
 }
 
 /* Tech board hover keeps the node's own fill (the generic oak hover plate hid the name) */
-button.tech-node:hover:not(:disabled) { background-image: linear-gradient(180deg, #243858 0%, #152440 100%); transform: none; }
-button.tech-node.tech-discovered:hover:not(:disabled) { background-image: linear-gradient(180deg, #27482f 0%, #16301e 100%); }
-button.tech-node.tech-available:hover:not(:disabled) { background-image: linear-gradient(180deg, #34482a 0%, #223416 100%); }
-button.tech-node.tech-researching:hover:not(:disabled) { background-image: linear-gradient(180deg, #4a3c24 0%, #322614 100%); }
-button.tech-node.tech-locked:hover:not(:disabled) { background-image: linear-gradient(180deg, #1c2432 0%, #141a24 100%); }
+button.tech-node:hover:not(:disabled) { background-image: linear-gradient(180deg, #523d29 0%, #3a2b1d 100%); transform: none; filter: none; }
+button.tech-node.tech-discovered:hover:not(:disabled) { background-image: linear-gradient(180deg, #2a1f15 0%, #1e160f 100%); }
+button.tech-node.tech-available:hover:not(:disabled) { background-image: linear-gradient(180deg, #6e5238 0%, #523d29 100%); }
+button.tech-node.tech-researching:hover:not(:disabled) { background-image: linear-gradient(180deg, #7a5c22 0%, #4a3614 100%); }
+button.tech-node.tech-locked:hover:not(:disabled) { background-image: linear-gradient(180deg, #2a1f15 0%, #1e160f 100%); }
 button.tech-node,
 button.tech-node * { text-shadow: none; }
 .tech-main > .tech-detail:not(.sheet-open) .tech-sheet-body { opacity: 1 !important; }
@@ -682,7 +727,7 @@ img.pix-icon,
     background: rgba(20, 16, 12, 0.9);
     border: 1px solid var(--line-strong);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-    font-size: 0.78rem;
+    font-size: var(--fs-small);
     color: var(--ink);
     z-index: 30;
   }
@@ -724,28 +769,6 @@ img.pix-icon,
   .city-mid { align-items: start; }
 }
 
-/* ——— Button plates never tile. The oak hover/active rules above swap background-image
- *     only, so a button whose base used a `background:` gradient shorthand (primary) fell
- *     back to repeat/auto-size and tiled the 96px plate into segments on hover. ——— */
-.menu-btn,
-button {
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  background-position: center;
-}
-.menu-btn-primary,
-.menu-btn-primary:hover:not(:disabled),
-.menu-btn-primary:active:not(:disabled) {
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-}
-.menu-btn-primary:hover:not(:disabled) {
-  background-image: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
-}
-.menu-btn-primary:active:not(:disabled) {
-  background-image: linear-gradient(180deg, var(--go) 0%, #1b5427 100%);
-}
-
 /* ——— Wordmark plaques: the banner art is trimmed to its wood interior; a brass frame
  *     (ink · brass · ink) is drawn here so no cut edge of the painted plate shows. ——— */
 .title-banner,
@@ -768,63 +791,6 @@ button {
 .title-banner { max-height: none; margin: 4px auto 0.5rem; }
 .end-banner { max-width: 512px; max-height: none; }
 
-/* Hover = same plate, brightened (the separate hover plate art has a lopsided left bar). */
-.menu-btn:hover:not(:disabled),
-button:hover:not(:disabled),
-.menu-btn.active,
-button.active {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.12), rgba(24, 14, 4, 0.12)), url('/assets/chrome_button_idle.png');
-  filter: brightness(1.12);
-}
-.menu-btn-primary,
-.menu-btn-primary.active {
-  background-image: linear-gradient(180deg, var(--go-hi) 0%, var(--go) 55%, #1b5427 100%);
-}
-.menu-btn-primary:hover:not(:disabled) {
-  background-image: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
-  filter: none;
-}
-
-/* Oak plate drawn in CSS (same three bands as chrome_button_idle.png: #8a7658 / #704a24 /
- * #483018, under the legibility scrim). A 96px bitmap stretched to each button's width made
- * the brass edge bar fat on wide buttons and thin on narrow ones. */
-.menu-btn,
-button {
-  --oak-plate: linear-gradient(180deg, #8a7658 0 28%, #704a24 28% 62%, #483018 62% 100%);
-  background-image: linear-gradient(rgba(24, 14, 4, 0.24), rgba(24, 14, 4, 0.24)), var(--oak-plate);
-  image-rendering: auto;
-}
-.menu-btn:hover:not(:disabled),
-button:hover:not(:disabled),
-.menu-btn.active,
-button.active {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.12), rgba(24, 14, 4, 0.12)), var(--oak-plate);
-}
-.menu-btn:active:not(:disabled),
-button:active:not(:disabled) {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.34), rgba(24, 14, 4, 0.34)), var(--oak-plate);
-  filter: none;
-}
-.menu-btn-primary,
-.menu-btn-primary.active {
-  background-image: linear-gradient(180deg, var(--go-hi) 0%, var(--go) 55%, #1b5427 100%);
-}
-.menu-btn-primary:hover:not(:disabled) {
-  background-image: linear-gradient(180deg, #3a9a50 0%, var(--go-hi) 55%, var(--go) 100%);
-}
-
-/* Secondary oak buttons use the same CSS plate (their own rule is more specific). */
-.menu-btn.secondary {
-  --oak-plate: linear-gradient(180deg, #8a7658 0 28%, #704a24 28% 62%, #483018 62% 100%);
-  background-image: linear-gradient(rgba(24, 14, 4, 0.24), rgba(24, 14, 4, 0.24)), var(--oak-plate);
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  image-rendering: auto;
-}
-.menu-btn.secondary:hover:not(:disabled) {
-  background-image: linear-gradient(rgba(24, 14, 4, 0.12), rgba(24, 14, 4, 0.12)), var(--oak-plate);
-}
-
 /* Empire rate cells sit on the parchment card now — the old navy cells left dark ink on navy. */
 .empire-rates span {
   background: var(--surface-sunken);
@@ -843,10 +809,458 @@ button:active:not(:disabled) {
   color: #f2e6c8;
   border: 1px solid #dcbc60;
   border-radius: 3px;
-  font-size: 0.82rem;
+  font-size: var(--fs-small);
   line-height: 1.25;
   white-space: nowrap;
   pointer-events: none;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 .hud-tip.hidden { display: none; }
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════
+ * Design v2 components (DIRECTION.md §4–§5; reference: docs/design/mock/epoch-ds.css)
+ * ═══════════════════════════════════════════════════════════════════════════════════════ */
+:root {
+  --plate-oak: var(--woodgrain), linear-gradient(180deg, var(--oak-500), var(--oak-600) 60%, var(--oak-700));
+  --plate-oak-hi: var(--woodgrain), linear-gradient(180deg, #5c4530, #433222 60%, #30241a);
+  --plate-oak-lo: var(--woodgrain), linear-gradient(180deg, var(--oak-600), var(--oak-700));
+  --plate-brass: linear-gradient(180deg, var(--brass-200), var(--brass-400) 55%, var(--brass-500));
+  --plate-war: linear-gradient(180deg, #b0402f, var(--war-600));
+  --shadow-oak: inset 0 0 0 1px rgba(232, 197, 106, 0.35), inset 0 1px 0 rgba(255, 230, 180, 0.18), 0 2px 0 rgba(0, 0, 0, 0.3);
+  --shadow-brass: inset 0 1px 0 rgba(255, 250, 225, 0.7), inset 0 -2px 0 rgba(90, 65, 15, 0.35), 0 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-war: inset 0 1px 0 rgba(255, 200, 180, 0.35), 0 2px 0 rgba(0, 0, 0, 0.3);
+  /* Engraved glyphs as CSS masks (for ::before markers; same paths as glyphs.ts) */
+  --g-check: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'><path d='M4.5 12.5l5 5 10-11'/></svg>");
+  --g-chevron: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'><path d='M9 5l7 7-7 7'/></svg>");
+  --parch-surface: var(--grain), radial-gradient(120% 90% at 50% 0%, var(--parch-50), var(--parch-100) 55%, var(--parch-200));
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.35  0 0 0 0 0.25  0 0 0 0 0.12  0 0 0 .22 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+}
+
+/* ——— Buttons: explicit variant and size classes (the base plate lives in style.css) ——— */
+.btn {
+  --h: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: var(--h);
+  padding: 0 var(--sp-4);
+  font: 700 var(--fs-body)/1.1 var(--font-ui);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.btn--sm { --h: 32px; padding: 0 var(--sp-3); font-size: var(--fs-small); }
+.btn--lg { --h: 52px; padding: 0 var(--sp-5); font-size: var(--fs-lead); }
+.btn--block { width: 100%; }
+.btn .glyph, .menu-btn .glyph { width: 20px; height: 20px; flex: none; }
+
+.btn--primary,
+.menu-btn-primary,
+button.primary,
+.act-btn.primary,
+.act-btn.act-primary-soft:not(:disabled):not(.act-disabled),
+.goto-hint .goto-go,
+.end-turn {
+  color: var(--oak-900) !important;
+  text-shadow: 0 1px 0 rgba(255, 240, 200, 0.5) !important;
+  background: var(--plate-brass) !important;
+  border-color: var(--brass-700) !important;
+  box-shadow: var(--shadow-brass) !important;
+}
+.btn--primary *, .menu-btn-primary *, .act-btn.primary *, .end-turn * { color: inherit !important; text-shadow: none; }
+.act-btn.primary .act-key,
+.act-btn.act-primary-soft .act-key {
+  color: var(--brass-100) !important;
+  background: rgba(40, 28, 12, 0.85);
+}
+
+.btn--secondary {
+  color: var(--ink-on-oak);
+  background: var(--plate-oak);
+  box-shadow: var(--shadow-oak);
+}
+
+.btn--danger,
+button.danger,
+button.war,
+.act-btn.armed,
+.act-btn.act-danger.armed,
+.diplo-row button[data-action="war"] {
+  color: #fff1e8 !important;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.5) !important;
+  background: var(--plate-war) !important;
+  border-color: #3d0c06 !important;
+  box-shadow: var(--shadow-war) !important;
+}
+
+.btn--ghost,
+button.btn--ghost {
+  color: inherit;
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  text-shadow: none;
+  text-decoration: underline;
+  text-decoration-color: rgba(176, 134, 50, 0.6);
+  text-underline-offset: 4px;
+  padding-left: var(--sp-2);
+  padding-right: var(--sp-2);
+}
+.modal .btn--ghost, .civ2-frame .btn--ghost { color: var(--brass-700); }
+
+.btn--icon,
+.civ2-titlebar .modal-x {
+  --h: 44px;
+  width: var(--h);
+  min-width: var(--h);
+  height: var(--h);
+  min-height: var(--h);
+  padding: 0 !important;
+  display: inline-grid;
+  place-items: center;
+  color: var(--brass-200) !important;
+}
+.btn--icon .glyph, .civ2-titlebar .modal-x .glyph { width: 22px; height: 22px; }
+@media (hover: hover) and (pointer: fine) {
+  .civ2-titlebar .modal-x { --h: 36px; }
+  .btn--icon.btn--sm { --h: 32px; }
+}
+
+/* Footer order: destructive far left, spacer, secondary, primary rightmost */
+.btn-footer,
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.btn-footer > .btn--danger,
+.btn-footer > .danger { margin-right: auto; }
+.btn-footer > .btn--primary,
+.btn-footer > .menu-btn-primary { order: 9; }
+
+.kbd,
+.act-key {
+  font: 800 var(--fs-micro)/1 var(--font-ui);
+  letter-spacing: 0.04em;
+}
+
+/* Focus: brass ring on oak, dark brass on parchment (both >= 3:1) */
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.menu-btn-primary:focus-visible,
+.btn--primary:focus-visible { outline-color: var(--focus-ring); }
+
+/* ——— Windows: brass triple-ring frame, oak title bar in Cinzel, parchment body ——— */
+.modal,
+.civ2-frame {
+  border: 0 !important;
+  border-image: none !important;
+  border-radius: var(--r-2) !important;
+  background: var(--parch-surface) !important;
+  box-shadow: var(--frame-brass), var(--e3) !important;
+}
+.modal-body,
+.title-modal-body,
+.title-frame-body {
+  background: transparent !important;
+}
+.civ2-titlebar {
+  background: var(--oak-bar) !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--oak-950) !important;
+  box-shadow: inset 0 -1px 0 rgba(232, 197, 106, 0.25) !important;
+  min-height: 48px;
+  padding: 0 var(--sp-1) 0 var(--sp-4) !important;
+  color: var(--brass-200) !important;
+  text-shadow: 0 1px 0 #000 !important;
+}
+.civ2-titlebar .title-text {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-h3);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  color: var(--brass-200);
+}
+.civ2-titlebar .title-meta {
+  font-family: var(--font-ui);
+  font-weight: 500 !important;
+  font-size: var(--fs-small);
+  letter-spacing: 0;
+  color: var(--ink-on-oak-muted) !important;
+}
+.civ2-titlebar .modal-x {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  text-shadow: none;
+}
+.civ2-titlebar .modal-x:hover { background: rgba(232, 197, 106, 0.12) !important; filter: none; }
+@media (min-width: 900px) {
+  .civ2-titlebar { min-height: 52px; }
+  .civ2-titlebar .title-text { font-size: var(--fs-h2); }
+}
+
+/* Display type: headings, city and leader names */
+.modal h1,
+.end-modal h1,
+.dm-name strong,
+.de-who strong,
+.unit-panel h3[data-testid="unit-name"],
+.city-view-meta strong {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.modal h2 { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-h3); letter-spacing: 0.04em; }
+/* Narrative voice: leader speech, advisor lines, prompt leads, Civilopedia prose */
+.dm-speech,
+.prompt-modal .prompt-lead,
+.advisor-card .advisor-line,
+.pedia-detail-lines p,
+.science-picker-lead,
+.loss-line {
+  font-family: var(--font-serif);
+}
+.dm-speech { font-style: italic; font-weight: 500; font-size: var(--fs-lead); line-height: 1.45; }
+
+/* Section labels inside documents: eyebrow caps */
+.res-label,
+.box-title,
+.section-title,
+.ledger-title,
+.side-label,
+.queue-head,
+.dm-card h4 {
+  font-family: var(--font-ui);
+  font-weight: 800;
+  font-size: var(--fs-micro) !important;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Body >= 16 px on touch (DIRECTION §1.2): document prose and controls */
+@media (pointer: coarse) {
+  .modal-body,
+  .title-modal-body,
+  .modal-body p,
+  .tile-info,
+  .units-sheet,
+  .coach-mark,
+  .pedia-detail-lines,
+  .science-picker-lead,
+  .prompt-modal .prompt-lead,
+  .menu-btn {
+    font-size: var(--fs-body);
+  }
+}
+
+/* ——— Oak chrome surfaces (no navy): toasts, turn report, notifications ——— */
+.end-turn-toast-inner,
+.ui-toast,
+.turn-report,
+.prod-toasts,
+.hud-tip,
+.tile-tip {
+  background: var(--woodgrain), var(--oak-800) !important;
+  color: var(--ink-on-oak) !important;
+  border: 0 !important;
+  box-shadow: 0 0 0 1px var(--brass-600), var(--e2) !important;
+  border-radius: var(--r-2) !important;
+}
+
+/* ——— Title screen v2 (DIRECTION §10; mock title-desktop.jpg) ——— */
+.screen.title-screen {
+  background: var(--oak-950);
+  align-items: flex-start;
+  justify-content: center;
+  padding: 0;
+}
+.title-vista-vignette {
+  background:
+    linear-gradient(90deg, rgba(10, 7, 4, 0.92) 0%, rgba(10, 7, 4, 0.78) 26%, rgba(10, 7, 4, 0.15) 52%, transparent 70%),
+    linear-gradient(0deg, rgba(10, 7, 4, 0.7), transparent 30%);
+}
+.title-screen > .title-frame {
+  width: 470px;
+  max-width: calc(100vw - 48px);
+  margin: 0 0 0 clamp(24px, 6.1vw, 88px);
+  background: none;
+  box-shadow: none;
+}
+.title-frame-body {
+  padding: 0;
+  align-items: stretch;
+}
+.title-logo-stack { align-items: stretch; margin: 0; }
+.title-screen .title-banner {
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--brass-400), 0 0 0 3px var(--oak-950), 0 10px 24px rgba(0, 0, 0, 0.6);
+}
+.title-screen .subtitle {
+  margin: var(--sp-3) 0 0 4px;
+  max-width: none;
+  text-align: left;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 500;
+  font-size: var(--fs-lead);
+  color: var(--brass-200);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.title-screen .title-logo-rule {
+  width: 360px;
+  max-width: 80%;
+  height: 1px;
+  margin: var(--sp-5) 0 var(--sp-5) 4px;
+  background: linear-gradient(90deg, transparent, var(--brass-400) 20%, var(--brass-400) 80%, transparent);
+  box-shadow: none;
+}
+.title-screen .title-menu {
+  width: 380px;
+  max-width: 100%;
+  margin-left: 4px;
+  gap: 10px;
+}
+.title-continue {
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  min-height: 68px;
+  padding: 0 18px;
+  text-align: left;
+}
+.title-continue[hidden] { display: none !important; }
+.title-crest {
+  width: 34px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: #fff6dc;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--crest) 65%, #ffffff), var(--crest));
+  clip-path: polygon(0 0, 100% 0, 100% 78%, 50% 100%, 0 78%);
+}
+.title-crest .glyph { width: 18px; height: 18px; }
+.title-continue > .glyph:first-child { width: 24px; height: 24px; }
+.title-continue-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.title-continue-label { font-size: var(--fs-h3); font-weight: 800; line-height: 1; }
+.title-continue .menu-sub {
+  display: block;
+  font: 700 var(--fs-caption)/1.1 var(--font-ui);
+  color: var(--oak-600) !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.title-continue-go { margin-left: auto; width: 22px; height: 22px; flex: none; }
+.title-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 50px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--r-1);
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-on-oak);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  font: 700 var(--fs-lead)/1 var(--font-ui);
+  text-align: left;
+}
+.title-item .glyph { width: 22px; height: 22px; flex: none; color: var(--brass-300); }
+.title-item:hover:not(:disabled),
+.title-item:focus-visible {
+  filter: none;
+  background: linear-gradient(90deg, rgba(232, 197, 106, 0.16), transparent);
+  box-shadow: inset 3px 0 0 var(--brass-400);
+}
+.title-item-hint {
+  margin-left: auto;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  color: var(--ink-on-oak-muted);
+}
+.title-screen .title-menu-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.title-menu-row .title-item {
+  flex: 1;
+  min-height: 44px;
+  font-size: var(--fs-body);
+  color: var(--ink-on-oak-muted);
+}
+.screen.title-screen > .title-foot {
+  position: absolute;
+  left: clamp(24px, 6.4vw, 92px);
+  bottom: 28px;
+  margin: 0;
+  font-size: var(--fs-caption);
+  color: var(--ink-on-oak-muted);
+  text-shadow: 0 1px 2px #000;
+  z-index: 1;
+}
+/* Phone portrait: logo centred at the top, menu stacked at the bottom, splash on the city */
+@media (max-width: 700px) {
+  .screen.title-screen {
+    align-items: center;
+    justify-content: flex-start;
+    padding: calc(var(--safe-top, 0px) + 20px) 16px calc(var(--safe-bottom, 0px) + 12px);
+  }
+  .title-layer-splash { background-position: 58% 50%; }
+  .title-vista-vignette {
+    background:
+      linear-gradient(180deg, rgba(10, 7, 4, 0.85) 0%, rgba(10, 7, 4, 0.2) 26%, transparent 40%, rgba(10, 7, 4, 0.72) 58%, rgba(10, 7, 4, 0.94) 100%);
+  }
+  .title-screen > .title-frame {
+    width: min(420px, 100%);
+    max-width: 100%;
+    margin: 0 auto !important;
+    flex: 1 0 auto;
+    display: flex;
+  }
+  .title-frame-body { flex: 1; justify-content: flex-start; gap: var(--sp-4); }
+  .title-screen .subtitle { text-align: center; margin: 0; }
+  .title-screen .title-menu { margin-top: auto !important; }
+  .title-screen .title-logo-rule { display: none; }
+  .title-screen .title-menu { width: 100%; margin: 0; gap: 6px; }
+  .title-continue { min-height: 64px; }
+  .title-item { min-height: 48px; }
+  .screen.title-screen > .title-foot {
+    position: static;
+    max-width: 100%;
+    text-align: center;
+    margin-top: var(--sp-3);
+  }
+}
+/* Landscape phone / short screens: logo and tagline left, menu right */
+@media (max-height: 500px) {
+  .screen.title-screen { justify-content: center; padding: 12px 0; }
+  .title-screen > .title-frame { width: min(760px, calc(100vw - 48px)); margin: auto !important; }
+  .title-screen .title-frame-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 28px;
+    align-items: start;
+  }
+  .title-screen .title-logo-stack { grid-column: 1; grid-row: 1; }
+  .title-screen .subtitle { grid-column: 1; grid-row: 2; font-size: var(--fs-body); margin-top: var(--sp-2); }
+  .title-screen .title-logo-rule { display: none; }
+  .title-screen .title-menu { grid-column: 2; grid-row: 1 / span 2; gap: 2px; margin: 0; }
+  .title-continue { min-height: 56px; }
+  .title-item { min-height: 44px; font-size: var(--fs-body); }
+  .screen.title-screen > .title-foot { display: none; }
+}
