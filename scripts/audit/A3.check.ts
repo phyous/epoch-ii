@@ -1101,9 +1101,11 @@ safe('VIC-10', () => {
   const { g, p } = board();
   city(g, p, 5, 5, 3);
   const s0 = computeCivScore(g.civs[p]!, g.cities);
-  for (let x = 1; x < 5; x++) g.map.tiles[1]![x]!.pollution = true;
+  // build3: pollution is charged to the civ whose city radius holds the tile (the old
+  // check polluted tiles outside any city radius, which a worldwide count also caught).
+  for (let x = 4; x < 8; x++) g.map.tiles[4]![x]!.pollution = true;
   const s1 = computeCivScore(g.civs[p]!, g.cities);
-  check('VIC-10', s1 < s0, `4 polluted tiles change score by ${s1 - s0} (spec -40)`);
+  check('VIC-10', s1 - s0 === -40, `4 polluted tiles in our city radius change score by ${s1 - s0} (spec -40)`);
 });
 
 // ---------------------------------------------------------------------------

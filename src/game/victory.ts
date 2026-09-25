@@ -22,8 +22,12 @@ const WONDER_IDS = new Set(BUILDINGS.filter((b) => b.wonder).map((b) => b.id));
  * Game.installRules), so `computeCivScore(civ, game.cities)` still counts everything.
  */
 export interface ScoreContext {
-  /** Polluted tiles anywhere on the map (Civ II: −10 each). */
-  pollutedTiles: number;
+  /**
+   * Polluted tiles charged to a civ (Civ II: −10 each): a number, or a function of the
+   * civ id (Game.scoreContext counts the tiles in each civ's city radii, so one civ's
+   * smokestacks do not sink everyone's score on a big map).
+   */
+  pollutedTiles: number | ((civId: number) => number);
   /** Turns with no unit killed anywhere (Civ II: 3 each, max 100 points). */
   peaceTurns: number;
   barbarians: BarbarianLevel;
@@ -109,7 +113,8 @@ export function scoreBreakdown(civ: CivState, cities: City[], ctxIn?: ScoreConte
   const futureTechs = futureTechCount(civ);
   const peaceTurns = Math.max(0, ctx?.peaceTurns ?? 0);
   const peacePts = Math.min(R.peaceMax, peaceTurns * R.peacePerTurn);
-  const pollutedTiles = Math.max(0, ctx?.pollutedTiles ?? 0);
+  const pt = ctx?.pollutedTiles ?? 0;
+  const pollutedTiles = Math.max(0, typeof pt === 'function' ? pt(civ.id) : pt);
   const sp = civ.space;
   const colonists = sp?.arrived ? sp.colonists ?? 0 : 0;
   const spacePts = sp?.arrived ? Math.round((colonists / 10000) * R.spacePer10k * (sp.successAtLaunch ?? 1)) : 0;

@@ -1334,7 +1334,7 @@
     "pri": "P1",
     "status": "PASS",
     "evidence": "scripts/audit/A3.check.ts VIC-10",
-    "gap": "Build 3: -10 per polluted tile (worldwide)."
+    "gap": "Build 3: -10 per polluted tile in the civ's city radii."
   },
   {
     "id": "VIC-11",

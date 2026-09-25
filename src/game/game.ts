@@ -179,6 +179,7 @@ import {
   tickGlobalWarming,
   cleanPollution,
   countGlobalPollution,
+  countCivPollution,
   type WarmingState,
 } from './pollution';
 import {
@@ -2612,7 +2613,7 @@ export class Game {
   /** World facts for the Civ II score (pollution, peace turns, barbarian setting). */
   scoreContext(): ScoreContext {
     return {
-      pollutedTiles: this.map ? countGlobalPollution(this.map) : 0,
+      pollutedTiles: (civId: number) => (this.map ? countCivPollution(this.map, this.cities, civId) : 0),
       peaceTurns: this.peaceTurns ?? 0,
       barbarians: this.config.barbarians ?? 'restless',
     };
