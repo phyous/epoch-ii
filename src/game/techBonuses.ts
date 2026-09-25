@@ -124,4 +124,5 @@ export function techDefenseBonus(
   return n;
 }
 
-export const FUTURE_TECH_SCORE = 50;
+/** Civ II: each Future Technology is worth 5 score points (VIC-08). */
+export const FUTURE_TECH_SCORE = 5;

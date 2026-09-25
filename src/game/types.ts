@@ -12,8 +12,12 @@ export type Terrain =
   | 'jungle'
   | 'river';
 
-export type MapSize = 'tiny' | 'small' | 'medium' | 'large';
-export type Difficulty = 'chieftain' | 'warlord' | 'prince' | 'king';
+/**
+ * Map sizes. tiny..large are Epoch's quick maps; the classic_* presets are Civ II's
+ * Small / Normal / Large (2,000 / 4,000 / 9,000 tiles); 'custom' uses GameConfig.customDims.
+ */
+export type MapSize = 'tiny' | 'small' | 'medium' | 'large' | 'classic_small' | 'classic_normal' | 'classic_large' | 'custom';
+export type Difficulty = 'chieftain' | 'warlord' | 'prince' | 'king' | 'emperor' | 'deity';
 
 export type GovernmentId =
   | 'autocracy'
@@ -97,13 +101,22 @@ export interface Tile {
 
 export type Improvement = 'irrigation' | 'mine' | 'fortress' | 'farmland';
 
+/** Civ II colour groups: only one civ per group takes part in a game (GEN-26). */
+export type ColorGroup = 'white' | 'green' | 'blue' | 'yellow' | 'cyan' | 'orange' | 'purple' | 'red';
+
 export interface CivDef {
   id: number;
   name: string;
   adjective: string;
+  /** Default leader (the AI's leader; Epoch's historical pick). */
   leader: string;
   color: string;
   colorDark: string;
+  /** Civ II male and female leaders (New Game gender choice, GEN-17/GEN-27). */
+  leaderMale: string;
+  leaderFemale: string;
+  /** Civ II colour group (GEN-26). */
+  group: ColorGroup;
 }
 
 export interface UnitType {
@@ -207,7 +220,20 @@ export interface SpaceshipState {
   lost?: boolean;
   /** City id the ship launched from (its capture loses the ship). */
   launchCityId?: number | null;
+  /**
+   * Kind of each SS Module in build order (Civ II: habitation, life support, solar panel).
+   * Old saves omit it; modules then follow the habitation → life support → solar rotation.
+   */
+  moduleKinds?: SpaceModuleKind[];
+  /** Kind the next completed module becomes (player choice on the Space screen). */
+  nextModule?: SpaceModuleKind | null;
+  /** Ship reached Alpha Centauri (score: colonists × success, VIC-09). */
+  arrived?: boolean;
+  /** Colonists aboard at arrival (10,000 per habitation module). */
+  colonists?: number;
 }
+
+export type SpaceModuleKind = 'habitation' | 'life' | 'solar';
 
 export interface TechDef {
   id: string;
@@ -378,6 +404,8 @@ export interface CivState {
   space?: SpaceshipState;
   /** Multi-step research goal: the engine picks the next prerequisite on completion. */
   researchGoal?: string | null;
+  /** Future Technologies learned after the first (Civ II: repeatable, 5 score each). */
+  futureTechRepeats?: number;
 }
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';
@@ -433,7 +461,19 @@ export interface GameConfig {
    * (old saves). New games store the resolved values (never 'random').
    */
   world?: Partial<WorldChoice>;
+  /** Player's leader name (New Game); missing = the civ's leader for the chosen gender. */
+  leaderName?: string;
+  /** Player leads as a woman (Civ II gender choice: female leader and titles). */
+  leaderFemale?: boolean;
+  /**
+   * Opponents picked on New Game (GEN-13). Seats not listed are filled at random,
+   * one civ per colour group. Missing = all random.
+   */
+  opponentCivs?: number[];
+  /** Custom map size (MAP-04): width × height when mapSize is 'custom'. */
+  customDims?: { w: number; h: number };
   scenario?: string;
+  rules?: { simplifiedCombat?: boolean; [k: string]: boolean | undefined };
 }
 
 export interface GameLogEntry {
@@ -490,50 +530,119 @@ export type Screen =
   | 'pedia';
 
 export interface VictoryInfo {
-  type: 'conquest' | 'science' | 'wonder' | 'score';
+  /** 'retired': the player retired early (Game > Retire, VIC-20). */
+  type: 'conquest' | 'science' | 'wonder' | 'score' | 'retired';
   winnerCivId: number;
   message: string;
   /** Final standings (score / time victory), best first. */
   scores?: { civId: number; score: number }[];
+  /** The player's final Civ II score, rating and title (set when the game ends). */
+  final?: FinalScore;
+}
+
+/** Player's final tally (end screen, Hall of Fame). `breakdown` is a victory.ts ScoreBreakdown. */
+export interface FinalScore {
+  score: number;
+  /** Civilization Rating % (VIC-13). */
+  rating: number;
+  /** Ruler epithet from the rating (VIC-14). */
+  title: string;
+  breakdown: {
+    happy: number;
+    content: number;
+    unhappy: number;
+    specialists: number;
+    citizenPts: number;
+    wonders: number;
+    wonderPts: number;
+    futureTechs: number;
+    futurePts: number;
+    peaceTurns: number;
+    peacePts: number;
+    pollutedTiles: number;
+    pollutionPts: number;
+    colonists: number;
+    spacePts: number;
+    barbarians: BarbarianLevel;
+    barbarianPts: number;
+    total: number;
+  };
+  /** Domination bonus used instead of the normal score (0 when not used). */
+  conquestBonus: number;
+  turn: number;
+  year: number;
 }
 
 /**
- * Classic Civ II–style playable roster (ids 0..18) + Barbarians (non-playable).
+ * Civ II playable roster: ids 0..18 and 20..21 (Carthaginians, Sioux) + Barbarians (19,
+ * non-playable). The two late civs sit after the Barbarians so save ids never moved.
  * City roof art sheet still has 4 tint columns — renderers use civId % 4.
  */
 export const BARBARIAN_CIV_ID = 19;
 
-/** Max AI opponents on New Game (also capped by playable−1). */
-export const MAX_OPPONENTS = 7;
+/**
+ * AI opponents on New Game: Civ II seats 3..7 civilizations including the player
+ * (one per colour group), so 2..6 opponents (GEN-09).
+ */
+export const MAX_OPPONENTS = 6;
+export const MIN_OPPONENTS = 2;
 
 export const MAP_DIMS: Record<MapSize, { w: number; h: number }> = {
   tiny: { w: 20, h: 16 },
   small: { w: 32, h: 24 },
   medium: { w: 48, h: 36 },
   large: { w: 64, h: 48 },
+  // Civ II presets (MAP-04): Small 2,000, Normal 4,000, Large 9,000 tiles.
+  classic_small: { w: 50, h: 40 },
+  classic_normal: { w: 80, h: 50 },
+  classic_large: { w: 120, h: 75 },
+  // Placeholder; a custom game stores its own size in GameConfig.customDims.
+  custom: { w: 60, h: 40 },
 };
 
+/** Civ II custom map limits: 1,000..10,000 tiles, each side 20..250. */
+export const CUSTOM_MAP_LIMITS = { minArea: 1000, maxArea: 10000, minSide: 20, maxSide: 250 };
+
+/** Why a custom size is refused ('' when it is fine). */
+export function customMapError(w: number, h: number): string {
+  const L = CUSTOM_MAP_LIMITS;
+  if (!Number.isInteger(w) || !Number.isInteger(h)) return 'Width and height must be whole numbers.';
+  if (w < L.minSide || h < L.minSide || w > L.maxSide || h > L.maxSide) return `Each side must be ${L.minSide}–${L.maxSide} tiles.`;
+  const a = w * h;
+  if (a < L.minArea || a > L.maxArea) return `Area must be ${L.minArea.toLocaleString('en-US')}–${L.maxArea.toLocaleString('en-US')} tiles (now ${a.toLocaleString('en-US')}).`;
+  return '';
+}
+
+/** Width/height for a game's map size (custom games use their stored dims when valid). */
+export function mapDims(size: MapSize, custom?: { w: number; h: number } | null): { w: number; h: number } {
+  if (size === 'custom' && custom && !customMapError(custom.w, custom.h)) return { w: custom.w, h: custom.h };
+  return MAP_DIMS[size] ?? MAP_DIMS.small;
+}
+
 export const CIVS: CivDef[] = [
-  { id: 0, name: 'Romans', adjective: 'Roman', leader: 'Caesar', color: '#60a8fc', colorDark: '#284b74' },
-  { id: 1, name: 'Egyptians', adjective: 'Egyptian', leader: 'Cleopatra', color: '#f0b400', colorDark: '#6e5100' },
-  { id: 2, name: 'Chinese', adjective: 'Chinese', leader: 'Mao', color: '#f00018', colorDark: '#6e0005' },
-  { id: 3, name: 'Greeks', adjective: 'Greek', leader: 'Alexander', color: '#6cf0fc', colorDark: '#2e6e74' },
-  { id: 4, name: 'Americans', adjective: 'American', leader: 'Lincoln', color: '#48549c', colorDark: '#1c2245' },
-  { id: 5, name: 'Aztecs', adjective: 'Aztec', leader: 'Montezuma', color: '#f07830', colorDark: '#6e3410' },
-  { id: 6, name: 'Babylonians', adjective: 'Babylonian', leader: 'Hammurabi', color: '#9c7860', colorDark: '#453428' },
-  { id: 7, name: 'English', adjective: 'English', leader: 'Elizabeth', color: '#b4a8cc', colorDark: '#514b5d' },
-  { id: 8, name: 'French', adjective: 'French', leader: 'Napoleon', color: '#846cfc', colorDark: '#392e74' },
-  { id: 9, name: 'Germans', adjective: 'German', leader: 'Frederick', color: '#6c6c6c', colorDark: '#2e2e2e' },
-  { id: 10, name: 'Indians', adjective: 'Indian', leader: 'Gandhi', color: '#e4a890', colorDark: '#684b3f' },
-  { id: 11, name: 'Japanese', adjective: 'Japanese', leader: 'Tokugawa', color: '#fc609c', colorDark: '#742845' },
-  { id: 12, name: 'Mongols', adjective: 'Mongol', leader: 'Genghis Khan', color: '#607818', colorDark: '#283405' },
-  { id: 13, name: 'Persians', adjective: 'Persian', leader: 'Xerxes', color: '#a860b4', colorDark: '#4b2851' },
-  { id: 14, name: 'Russians', adjective: 'Russian', leader: 'Catherine', color: '#e4e4d8', colorDark: '#686863' },
-  { id: 15, name: 'Spanish', adjective: 'Spanish', leader: 'Philip II', color: '#fcf030', colorDark: '#746e10' },
-  { id: 16, name: 'Zulus', adjective: 'Zulu', leader: 'Shaka', color: '#a8e478', colorDark: '#4b6834' },
-  { id: 17, name: 'Vikings', adjective: 'Viking', leader: 'Canute', color: '#489c90', colorDark: '#1c453f' },
-  { id: 18, name: 'Celts', adjective: 'Celtic', leader: 'Brennus', color: '#48b460', colorDark: '#1c5128' },
-  { id: 19, name: 'Barbarians', adjective: 'Barbarian', leader: 'Attila', color: '#78543c', colorDark: '#342216' },
+  { id: 0, name: 'Romans', adjective: 'Roman', leader: 'Caesar', color: '#60a8fc', colorDark: '#284b74', leaderMale: 'Caesar', leaderFemale: 'Livia', group: 'white' },
+  { id: 1, name: 'Egyptians', adjective: 'Egyptian', leader: 'Cleopatra', color: '#f0b400', colorDark: '#6e5100', leaderMale: 'Ramesses', leaderFemale: 'Cleopatra', group: 'yellow' },
+  { id: 2, name: 'Chinese', adjective: 'Chinese', leader: 'Mao', color: '#f00018', colorDark: '#6e0005', leaderMale: 'Mao', leaderFemale: 'Wu Zhao', group: 'cyan' },
+  { id: 3, name: 'Greeks', adjective: 'Greek', leader: 'Alexander', color: '#6cf0fc', colorDark: '#2e6e74', leaderMale: 'Alexander', leaderFemale: 'Hippolyta', group: 'orange' },
+  { id: 4, name: 'Americans', adjective: 'American', leader: 'Lincoln', color: '#48549c', colorDark: '#1c2245', leaderMale: 'Lincoln', leaderFemale: 'Eleanor Roosevelt', group: 'cyan' },
+  { id: 5, name: 'Aztecs', adjective: 'Aztec', leader: 'Montezuma', color: '#f07830', colorDark: '#6e3410', leaderMale: 'Montezuma', leaderFemale: 'Nazca', group: 'yellow' },
+  { id: 6, name: 'Babylonians', adjective: 'Babylonian', leader: 'Hammurabi', color: '#9c7860', colorDark: '#453428', leaderMale: 'Hammurabi', leaderFemale: 'Ishtari', group: 'green' },
+  { id: 7, name: 'English', adjective: 'English', leader: 'Elizabeth', color: '#b4a8cc', colorDark: '#514b5d', leaderMale: 'Henry VIII', leaderFemale: 'Elizabeth', group: 'orange' },
+  { id: 8, name: 'French', adjective: 'French', leader: 'Napoleon', color: '#846cfc', colorDark: '#392e74', leaderMale: 'Napoleon', leaderFemale: 'Joan of Arc', group: 'blue' },
+  { id: 9, name: 'Germans', adjective: 'German', leader: 'Frederick', color: '#6c6c6c', colorDark: '#2e2e2e', leaderMale: 'Frederick', leaderFemale: 'Maria Theresa', group: 'blue' },
+  { id: 10, name: 'Indians', adjective: 'Indian', leader: 'Gandhi', color: '#e4a890', colorDark: '#684b3f', leaderMale: 'Gandhi', leaderFemale: 'Indira Gandhi', group: 'purple' },
+  { id: 11, name: 'Japanese', adjective: 'Japanese', leader: 'Tokugawa', color: '#fc609c', colorDark: '#742845', leaderMale: 'Tokugawa', leaderFemale: 'Amaterasu', group: 'green' },
+  { id: 12, name: 'Mongols', adjective: 'Mongol', leader: 'Genghis Khan', color: '#607818', colorDark: '#283405', leaderMale: 'Genghis Khan', leaderFemale: 'Bortei', group: 'purple' },
+  { id: 13, name: 'Persians', adjective: 'Persian', leader: 'Xerxes', color: '#a860b4', colorDark: '#4b2851', leaderMale: 'Xerxes', leaderFemale: 'Scheherazade', group: 'cyan' },
+  { id: 14, name: 'Russians', adjective: 'Russian', leader: 'Catherine', color: '#e4e4d8', colorDark: '#686863', leaderMale: 'Lenin', leaderFemale: 'Catherine', group: 'white' },
+  { id: 15, name: 'Spanish', adjective: 'Spanish', leader: 'Philip II', color: '#fcf030', colorDark: '#746e10', leaderMale: 'Philip II', leaderFemale: 'Isabella', group: 'yellow' },
+  { id: 16, name: 'Zulus', adjective: 'Zulu', leader: 'Shaka', color: '#a8e478', colorDark: '#4b6834', leaderMale: 'Shaka', leaderFemale: 'Shakala', group: 'green' },
+  { id: 17, name: 'Vikings', adjective: 'Viking', leader: 'Canute', color: '#489c90', colorDark: '#1c453f', leaderMale: 'Canute', leaderFemale: 'Gunnhild', group: 'blue' },
+  { id: 18, name: 'Celts', adjective: 'Celtic', leader: 'Brennus', color: '#48b460', colorDark: '#1c5128', leaderMale: 'Brennus', leaderFemale: 'Boadicea', group: 'white' },
+  { id: 19, name: 'Barbarians', adjective: 'Barbarian', leader: 'Attila', color: '#78543c', colorDark: '#342216', leaderMale: 'Attila', leaderFemale: 'Attila', group: 'red' },
+  // Civ II's 20th and 21st tribes, added after the Barbarians so older ids never move.
+  { id: 20, name: 'Carthaginians', adjective: 'Carthaginian', leader: 'Hannibal', color: '#cc3c78', colorDark: '#5d1634', leaderMale: 'Hannibal', leaderFemale: 'Dido', group: 'orange' },
+  { id: 21, name: 'Sioux', adjective: 'Sioux', leader: 'Sitting Bull', color: '#cc5448', colorDark: '#5d221c', leaderMale: 'Sitting Bull', leaderFemale: 'Sacajawea', group: 'purple' },
 ];
 
 /** Playable civilizations (excludes Barbarians). */
@@ -763,7 +872,7 @@ export const TECHS: TechDef[] = [
   { id: 'superconductor', name: 'Superconductor', cost: 252, requires: ['nuclear_power', 'laser'], unlocks: 'Habitat Module', era: 'modern' },
   { id: 'stealth', name: 'Stealth', cost: 258, requires: ['robotics', 'superconductor'], unlocks: 'Stealth Fighter / Stealth Bomber; air units +1 defense', era: 'modern' },
   { id: 'fusion_power', name: 'Fusion Power', cost: 258, requires: ['nuclear_power', 'superconductor'], unlocks: 'Spaceship flights 2 turns shorter, +10% success', era: 'modern' },
-  { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: '+50 score', era: 'modern' },
+  { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: 'Repeatable: +5 score each time', era: 'modern' },
 ];
 
 /**
@@ -916,6 +1025,10 @@ export const CITY_NAMES: string[][] = [
   ['Cardiff', 'Dublin', 'Edinburgh', 'Cork', 'Limerick', 'Caernarfon', 'Armagh', 'Tintagel', 'Galway', 'Kilkenny', 'Tara', 'Cashel', 'Perth', 'Aberdeen', 'Inverness', 'Swansea', 'Bangor', 'Derry', 'Sligo', 'Alesia', 'Bibracte', 'Gergovia'],
   // 19 Barbarians
   ['Camp', 'Horde', 'Outpost', 'Raider Den', 'Spoil', 'Wreckage', 'Plunder', 'Skullford'],
+  // 20 Carthaginians
+  ['Carthage', 'Utica', 'Hadrumetum', 'Hippo Regius', 'Leptis Magna', 'Gades', 'Carthago Nova', 'Panormus', 'Lilybaeum', 'Motya', 'Tharros', 'Nora', 'Sulci', 'Thapsus', 'Kerkouane', 'Sabratha', 'Oea', 'Malaca', 'Ebusus', 'Tingis', 'Lixus', 'Rusadir'],
+  // 21 Sioux
+  ['Black Hills', 'Pahasapa', 'Wounded Knee', 'Little Bighorn', 'Standing Rock', 'Pine Ridge', 'Rosebud', 'Cheyenne River', 'Crow Creek', 'Spirit Lake', 'Blue Earth', 'Mni Sota', 'Sisseton', 'Wahpeton', 'Yankton', 'Oglala', 'Minneconjou', 'Hunkpapa', 'Sicangu', 'Itazipco', 'Oohenumpa', 'Mdewakanton'],
 ];
 
 /**
@@ -923,7 +1036,7 @@ export const CITY_NAMES: string[][] = [
  * order once a civ exhausts its own list; after these, "New <own city>" names.
  */
 export const OVERFLOW_CITY_NAMES: string[] = [
-  'Carthage', 'Troy', 'Jericho', 'Damascus', 'Tyre', 'Sidon', 'Petra', 'Palmyra', 'Nineveh', 'Hattusa',
+  'Troy', 'Jericho', 'Damascus', 'Tyre', 'Sidon', 'Petra', 'Palmyra', 'Nineveh', 'Hattusa',
   'Ugarit', 'Mohenjo-daro', 'Harappa', 'Axum', 'Meroe', 'Timbuktu', 'Djenne', 'Gao', 'Kilwa', 'Great Zimbabwe',
   'Angkor', 'Pagan', 'Ayutthaya', 'Malacca', 'Cuzco', 'Machu Picchu', 'Chan Chan', 'Tikal', 'Palenque', 'Chichen Itza',
   'Uxmal', 'Copan', 'Cahokia', 'Mesa Verde', 'Samarra', 'Baghdad', 'Constantinople', 'Venice', 'Genoa', 'Trebizond',

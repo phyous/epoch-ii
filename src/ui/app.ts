@@ -104,6 +104,8 @@ const CIV_TRAIT_BLURBS: Record<number, string> = {
   16: 'Impi strike — fast aggressive starts.',
   17: 'Longships — coastal raids and settlement.',
   18: 'Hill forts — tough defense and mysticism.',
+  20: 'Merchant fleets — harbours, trade and hired blades.',
+  21: 'Plains riders — swift horsemen and wide hunting grounds.',
 };
 
 const DIFFICULTY_OPTIONS: { id: Difficulty; label: string; hint: string }[] = [
@@ -111,6 +113,8 @@ const DIFFICULTY_OPTIONS: { id: Difficulty; label: string; hint: string }[] = [
   { id: 'warlord', label: 'Warlord', hint: 'Balanced' },
   { id: 'prince', label: 'Prince', hint: 'Sharp AI' },
   { id: 'king', label: 'King', hint: 'Brutal AI' },
+  { id: 'emperor', label: 'Emperor', hint: 'AI builds 20% cheaper' },
+  { id: 'deity', label: 'Deity', hint: 'AI builds 40% cheaper' },
 ];
 
 /** New Game → World: Civ II "Customize World" options (see WorldOptions in types.ts). */

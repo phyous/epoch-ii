@@ -82,9 +82,18 @@ function civTechs(civ: CivState): string[] {
   return Array.isArray(civ.techs) ? civ.techs : empty;
 }
 
+/** The repeatable last advance. */
+export const FUTURE_TECH_ID = 'future_tech';
+
+/** Future Technologies learned so far (the first is in `techs`, repeats are counted). */
+export function futureTechCount(civ: CivState): number {
+  return (civTechs(civ).includes(FUTURE_TECH_ID) ? 1 : 0) + (civ.futureTechRepeats ?? 0);
+}
+
 export function canResearch(civ: CivState, techId: string): boolean {
   const techs = civTechs(civ);
-  if (techs.includes(techId)) return false;
+  // Future Technology repeats (Civ II: Future Tech 1, 2, 3…; SCI-09 / VIC-08).
+  if (techs.includes(techId) && techId !== FUTURE_TECH_ID) return false;
   const tech = getTech(techId);
   if (!tech) return false;
   const reqs = Array.isArray(tech.requires) ? tech.requires : [];
@@ -111,8 +120,14 @@ export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40 };
  */
 export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.9, medium: 1.9, large: 2.4 };
 
-export function mapResearchScale(mapSize: string | undefined): number {
-  return MAP_RESEARCH_SCALE[mapSize ?? 'small'] ?? 1;
+export function mapResearchScale(mapSize: string | undefined, area?: number): number {
+  const fixed = MAP_RESEARCH_SCALE[mapSize ?? 'small'];
+  if (fixed !== undefined) return fixed;
+  // Civ II presets and custom maps: grow with the square root of the area past Large
+  // (64×48 = 3,072 tiles → 2.4), capped at 4 (Civ II Large, 9,000 tiles ≈ 4.1).
+  if (!area || area <= 0) return 1;
+  if (area <= 3072) return Math.max(0.9, 2.4 * Math.sqrt(area / 3072));
+  return Math.min(4, 2.4 * Math.sqrt(area / 3072));
 }
 
 /**
@@ -384,7 +399,11 @@ export function advanceResearch(
   if (civ.researchProgress >= cost) {
     // Civ II keeps surplus beakers toward the next advance.
     const surplus = Math.max(0, civ.researchProgress - cost);
-    civTechs(civ).push(tech.id);
+    if (tech.id === FUTURE_TECH_ID && civTechs(civ).includes(tech.id)) {
+      civ.futureTechRepeats = (civ.futureTechRepeats ?? 0) + 1;
+    } else {
+      civTechs(civ).push(tech.id);
+    }
     civ.researchProgress = Math.min(surplus, Math.floor(cost / 2));
     const done = tech.id;
     civ.researching = null;

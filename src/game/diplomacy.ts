@@ -9,6 +9,7 @@
 import type { CivState, GovernmentId } from './types';
 import { CIVS, BARBARIAN_CIV_ID, TECHS, UNIT_TYPES } from './types';
 import type { Game } from './game';
+import { scoreBreakdown } from './victory';
 import { advanceResearchGoal } from './tech';
 
 export type DiploAction =
@@ -245,7 +246,7 @@ const P = (aggression: number, expansion: number, militarism: number): Personali
   militarism,
 });
 
-/** Trait sets per civ id (0..18). Barbarians are always hostile. */
+/** Trait sets per civ id (0..21; 19 = Barbarians, always hostile). */
 export const LEADER_TRAITS: Record<number, Personality> = {
   0: P(1, 1, 0), // Romans — road-building conquerors
   1: P(0, -1, 0), // Egyptians — monument builders
@@ -267,6 +268,8 @@ export const LEADER_TRAITS: Record<number, Personality> = {
   17: P(1, 0, 1), // Vikings — raiders
   18: P(1, -1, 0), // Celts — proud tribes
   19: P(1, 1, 1), // Barbarians
+  20: P(0, 1, 0), // Carthaginians — merchant thalassocracy
+  21: P(1, 1, 0), // Sioux — horse nations of the plains
 };
 
 export function personalityOf(civId: number): Personality {
@@ -663,13 +666,22 @@ export function computeRunaway(game: Game): number | null {
   const counts = new Map<number, number>();
   for (const c of game.cities) counts.set(c.civId, (counts.get(c.civId) ?? 0) + 1);
   const cityCount = (id: number) => counts.get(id) ?? 0;
-  const ranked = [...seated].sort((a, b) => b.score - a.score || a.id - b.id);
+  // Civ-specific part of the Civ II score (citizens, wonders, future techs): the world-wide
+  // lines (peace, pollution, barbarian setting) are the same for everyone and would only
+  // skew the ratio below.
+  const strength = new Map<number, number>();
+  for (const c of seated) {
+    const b = scoreBreakdown(c, game.cities, { pollutedTiles: 0, peaceTurns: 0, barbarians: 'restless' });
+    strength.set(c.id, b.citizenPts + b.wonderPts + b.futurePts);
+  }
+  const st = (c: CivState) => strength.get(c.id) ?? 0;
+  const ranked = [...seated].sort((a, b) => st(b) - st(a) || a.id - b.id);
   const top = ranked[0]!;
   const second = ranked[1]!;
   const others = seated.filter((c) => c.id !== top.id);
   const avgCities = others.reduce((s, c) => s + cityCount(c.id), 0) / Math.max(1, others.length);
   const topCities = cityCount(top.id);
-  if (top.score >= second.score * 1.35 && topCities >= Math.max(4, avgCities * 1.3)) return top.id;
+  if (st(top) >= st(second) * 1.35 && topCities >= Math.max(4, avgCities * 1.3)) return top.id;
   if (topCities >= avgCities * 2 && topCities >= 8) return top.id;
   return null;
 }
