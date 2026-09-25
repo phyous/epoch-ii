@@ -63,7 +63,7 @@ function panelHtml(app: App): string {
         const key = commandKeyText(c);
         const chk = c.checked ? c.checked(app) : null;
         return `${c.sep ? '<li class="mi-sep" role="separator"></li>' : ''}<li><button type="button" class="menu-item" role="menuitem${chk === null ? '' : 'checkbox'}"${chk === null ? '' : ` aria-checked="${chk}"`} data-menu-cmd="${c.id}" data-testid="menu-${c.id}"${c.hint && c.hint !== 'handled by the map' ? ` title="${esc(c.hint)}"` : ''}>
-          <span class="mi-check" aria-hidden="true">${chk ? '✓' : ''}</span><span class="mi-label">${esc(c.label)}</span>${key ? `<kbd class="mi-key">${esc(key)}</kbd>` : ''}</button></li>`;
+          <span class="mi-check" aria-hidden="true">${chk ? glyph('check') : ''}</span><span class="mi-label">${esc(c.label)}</span>${key ? `<kbd class="mi-key">${esc(key)}</kbd>` : ''}</button></li>`;
       })
       .join('');
     const unitHead = gr.id === 'orders' ? `<li class="mi-sub">${orders ? 'Active unit' : 'No unit selected'}</li>${orders}${cmds.length ? '<li class="mi-sep" role="separator"></li>' : ''}` : '';
@@ -230,8 +230,10 @@ export function installMenus(app: App): void {
     const key = keyText(c.keys[0]!);
     el.dataset.hotkey = key;
     el.setAttribute('aria-keyshortcuts', key.replace(/\+/g, '+'));
-    const t = el.getAttribute('title') ?? c.label;
-    el.setAttribute('title', `${t} (${key})`);
+    // installHudTips moved the title into data-tip (the styled tooltip); extend whichever holds it.
+    const add = (t: string) => (/\)$/.test(t) ? t.replace(/\)$/, ` · ${key})`) : `${t} (${key})`);
+    if (el.dataset.tip) el.dataset.tip = add(el.dataset.tip);
+    else el.setAttribute('title', add(el.getAttribute('title') ?? c.label));
   }
   syncNavLayout(app);
   if (!(app as unknown as { __b4Resize?: boolean }).__b4Resize) {

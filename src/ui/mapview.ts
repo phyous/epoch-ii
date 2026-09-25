@@ -222,7 +222,7 @@ export function showFindCity(app: App, query = ''): void {
     return list.length
       ? list
           .map(
-            (c, i) => `<li><button type="button" class="find-row${i === 0 ? ' is-first' : ''}" data-find-city="${c.id}" data-testid="find-city-row">
+            (c, i) => `<li class="find-li"><button type="button" class="find-row${i === 0 ? ' is-first' : ''}" data-find-city="${c.id}" data-testid="find-city-row">
               <span class="civ-swatch" style="background:${CIVS[c.civId]?.color ?? '#888'}"></span>
               <strong>${esc(c.name)}</strong>
               <span class="muted">${esc(CIVS[c.civId]?.name ?? '')}${c.buildings.includes('palace') ? ' · capital' : ''}</span>
@@ -236,7 +236,7 @@ export function showFindCity(app: App, query = ''): void {
     ${app.modalTitlebar('Find City', `${known.length} known`)}
     <div class="modal-body">
       <input type="search" class="find-input" data-testid="find-city-input" placeholder="Type a city or civilization…" value="${esc(query)}" autocomplete="off" />
-      <ul class="find-list" data-testid="find-city-list">${render(query)}</ul>
+      <ul class="list find-list" data-testid="find-city-list">${render(query)}</ul>
       <p class="muted find-hint">Click a city, or press Enter for the first match, to centre the map on it.</p>
     </div>
   </div>`;

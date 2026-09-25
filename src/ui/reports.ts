@@ -60,7 +60,7 @@ function tileKnown(g: Game, x: number, y: number): boolean {
 // ---------------------------------------------------------------------------
 
 function kpi(label: string, value: string, tone = '', testId = ''): string {
-  return `<div class="kpi${tone ? ` kpi-${tone}` : ''}"${testId ? ` data-testid="${testId}"` : ''}><span class="kpi-v">${value}</span><span class="kpi-l">${label}</span></div>`;
+  return `<div class="card kpi${tone ? ` kpi-${tone}` : ''}"${testId ? ` data-testid="${testId}"` : ''}><span class="kpi-v">${value}</span><span class="kpi-l">${label}</span></div>`;
 }
 
 function overviewKpis(app: App, id: AdvisorReport['id']): string {
@@ -99,7 +99,7 @@ function renderLine(l: AdvisorLine): string {
   const tone = l.tone ? ` advisor-tone-${l.tone}` : '';
   if (l.link) {
     const cityAttr = l.link.panel === 'city' && l.link.cityId != null ? ` data-city-id="${l.link.cityId}"` : '';
-    return `<button type="button" class="advisor-tip${tone}" data-advisor-link data-panel="${l.link.panel}"${cityAttr} data-testid="advisor-tip"><span>${esc(l.text)}</span><span class="advisor-tip-go" aria-hidden="true">›</span></button>`;
+    return `<button type="button" class="advisor-tip${tone}" data-advisor-link data-panel="${l.link.panel}"${cityAttr} data-testid="advisor-tip"><span>${esc(l.text)}</span><span class="advisor-tip-go" aria-hidden="true">${glyph('chevright')}</span></button>`;
   }
   return `<p class="advisor-line${tone}">${esc(l.text)}</p>`;
 }
@@ -145,7 +145,7 @@ export function renderOverview(app: App): string {
         <h3><span class="advisor-urgency-pip" data-testid="advisor-urgency-${r.id}" title="${urgencyLabel(r.urgency)}" aria-label="${urgencyLabel(r.urgency)}"></span>${esc(r.title)}<span class="advisor-urgency-word">${urgencyLabel(r.urgency)}</span></h3>
         <div class="kpi-row">${overviewKpis(app, r.id)}</div>
         <div class="advisor-lines">${rest.map(renderLine).join('')}</div>
-        ${cityList}
+        ${cityList ? `<details class="advisor-more" data-testid="advisor-more-${r.id}"><summary>Cities (${perCity.length})</summary>${cityList}</details>` : ''}
         ${r.id === 'science' ? knownAdvances(g) : ''}
         <div class="advisor-links" data-testid="advisor-links-${r.id}">${r.links.map((link, i) => renderLinkBtn(link, i)).join('')}</div>
       </div>`;
@@ -201,9 +201,9 @@ export function renderAttitudeTab(app: App): string {
         .filter((p) => p.value)
         .map((p) => `<li class="${p.value > 0 ? 'pos' : 'neg'}"><span>${esc(p.label)}</span><b>${p.value > 0 ? '+' : ''}${p.value}</b></li>`)
         .join('');
-      return `<div class="att-civ" data-testid="att-civ-${c.id}">
-        <div class="att-civ-head">${swatch(c.id)}<strong>${esc(CIVS[c.id]?.leader ?? '')} of the ${esc(civName(c.id))}</strong>
-          <span class="att-word att-${b.label.toLowerCase()}">${esc(b.label)}</span><span class="muted">${esc(relationLabel(pc, c.id))}</span></div>
+      return `<div class="card att-civ" data-testid="att-civ-${c.id}">
+        <div class="card att-civ-head">${swatch(c.id)}<strong>${esc(CIVS[c.id]?.leader ?? '')} of the ${esc(civName(c.id))}</strong>
+          <span class="chip ${b.total >= 20 ? 'chip--go' : b.total < -40 ? 'chip--war' : b.total < -10 ? 'chip--ochre' : ''}" data-testid="att-word">${esc(b.label)}</span><span class="chip">${esc(relationLabel(pc, c.id))}</span></div>
         ${parts ? `<ul class="att-parts">${parts}</ul>` : '<p class="muted">No strong feelings either way.</p>'}
       </div>`;
     })
@@ -222,7 +222,7 @@ export function renderAttitudeTab(app: App): string {
       <tbody>${rows || '<tr><td colspan="4" class="muted">No cities yet.</td></tr>'}</tbody>
     </table>
     <div class="section-title">Foreign attitudes</div>
-    <div class="att-civs">${foreign || '<p class="muted">You have not met any other civilization yet.</p>'}</div>
+    <div class="card att-civs">${foreign || '<p class="muted">You have not met any other civilization yet.</p>'}</div>
   </div>`;
 }
 
@@ -280,25 +280,25 @@ export function renderTradeTab(app: App): string {
   const caravans = g.units.filter((u) => u.civId === pid && UNIT_TYPES.find((x) => x.id === u.typeId)?.caravan).length;
   return `<div class="rpt" data-testid="trade-view">
     <div class="ledger-grid" data-testid="trade-ledger">
-      <div class="ledger-card">
+      <div class="card ledger-card">
         <div class="section-title">Income</div>
         <div class="ledger-line"><span>Taxes</span><b class="pos">+${taxes}</b></div>
         ${tithes ? `<div class="ledger-line"><span>Tithes</span><b class="pos">+${tithes}</b></div>` : ''}
         <div class="ledger-line total"><span>Total income</span><b class="pos" data-testid="trade-income">+${taxes + tithes}</b></div>
       </div>
-      <div class="ledger-card">
+      <div class="card ledger-card">
         <div class="section-title">Expenses</div>
         <div class="ledger-line"><span>Improvement upkeep</span><b class="neg" data-testid="trade-upkeep">−${upkeep}</b></div>
         ${waived ? `<div class="ledger-line muted"><span>Waived by wonders / government</span><span>${waived}</span></div>` : ''}
         <div class="ledger-line total"><span>Net per turn</span><b class="${net < 0 ? 'neg' : 'pos'}" data-testid="trade-net">${net >= 0 ? '+' : ''}${net}</b></div>
       </div>
-      <div class="ledger-card">
+      <div class="card ledger-card">
         <div class="section-title">Treasury &amp; rates</div>
         <div class="ledger-line"><span>Treasury</span><b>${civ.gold} gold</b></div>
         <div class="ledger-line"><span>Tax · Lux · Sci</span><b>${(10 - civ.scienceRate - civ.luxRate) * 10}% · ${civ.luxRate * 10}% · ${civ.scienceRate * 10}%</b></div>
         <div class="ledger-line"><span>Science</span><b>${sci} / turn</b></div>
         <div class="ledger-line muted"><span>Luxuries ${lux}${eta}</span></div>
-        <button type="button" class="advisor-deep-link" data-rates-open data-testid="trade-open-rates">Set tax rates…</button>
+        <button type="button" class="btn btn--sm btn--secondary" data-rates-open data-testid="trade-open-rates">Set tax rates…</button>
       </div>
     </div>
     <div class="section-title">Upkeep by improvement</div>
@@ -325,9 +325,9 @@ export function renderIntelTab(app: App): string {
   const rivals = majorCivs(g).filter((c) => c.id !== pc.id && pc.met.includes(c.id));
   const cards = rivals
     .map((c) => {
-      const head = `<div class="intel-head">${swatch(c.id)}<strong>${esc(civName(c.id))}</strong><span class="muted">${esc(CIVS[c.id]?.leader ?? '')}</span><span class="intel-rel">${esc(relationLabel(pc, c.id))}</span></div>`;
+      const head = `<div class="intel-head">${swatch(c.id)}<strong>${esc(civName(c.id))}</strong><span class="muted">${esc(CIVS[c.id]?.leader ?? '')}</span><span class="chip intel-rel">${esc(relationLabel(pc, c.id))}</span></div>`;
       if (!pc.embassies.includes(c.id)) {
-        return `<div class="intel-card no-embassy" data-testid="intel-civ-${c.id}">${head}<p class="muted">No embassy. Send a Diplomat into one of their cities, or build Marco Polo's Embassy, to see their government, cities and advances.</p></div>`;
+        return `<div class="card intel-card no-embassy" data-testid="intel-civ-${c.id}">${head}<p class="muted">No embassy. Send a Diplomat into one of their cities, or build Marco Polo's Embassy, to see their government, cities and advances.</p></div>`;
       }
       const cities = g.cities.filter((x) => x.civId === c.id).sort((a, b) => b.size - a.size);
       const units = g.units.filter((u) => u.civId === c.id).length;
@@ -337,7 +337,7 @@ export function renderIntelTab(app: App): string {
       const treaties = majorCivs(g)
         .filter((o) => o.id !== c.id && c.met.includes(o.id))
         .map((o) => `${civName(o.id)}: ${relationLabel(c, o.id)}`);
-      return `<div class="intel-card" data-testid="intel-civ-${c.id}">${head}
+      return `<div class="card intel-card" data-testid="intel-civ-${c.id}">${head}
         <dl class="intel-facts">
           <dt>Government</dt><dd data-testid="intel-gov">${esc(governmentLabel(c))}</dd>
           <dt>Treasury</dt><dd data-testid="intel-gold">${c.gold} gold</dd>
@@ -347,7 +347,7 @@ export function renderIntelTab(app: App): string {
           <dt>Personality</dt><dd>${esc(traitLabels(c.id).join(', '))} · reputation ${esc(reputationLabel(reputationOf(g, c.id)))}</dd>
         </dl>
         <div class="intel-sub">Cities (${cities.length})</div>
-        <div class="intel-cities" data-testid="intel-cities">${cities.map((x) => `<span class="intel-city">${esc(x.name)} <b>${x.size}</b>${x.buildings.includes('palace') ? ' ★' : ''}</span>`).join('') || '<span class="muted">none</span>'}</div>
+        <div class="intel-cities" data-testid="intel-cities">${cities.map((x) => `<span class="chip intel-city">${esc(x.name)} <b>${x.size}</b>${x.buildings.includes('palace') ? ' <span class="muted">capital</span>' : ''}</span>`).join('') || '<span class="muted">none</span>'}</div>
         ${theyHave.length ? `<div class="intel-sub">Advances we lack</div><p class="intel-techs">${esc(theyHave.join(', '))}</p>` : ''}
         ${treaties.length ? `<div class="intel-sub">Relations</div><p class="muted">${esc(treaties.join(' · '))}</p>` : ''}
       </div>`;
@@ -390,7 +390,7 @@ export function renderCasualties(app: App): string {
       const text = mine
         ? `Our ${ut}${k.n > 1 ? ` and ${k.n - 1} more` : ''} lost to the ${civName(k.byCivId)}`
         : `${CIVS[k.civId]?.adjective ?? civName(k.civId)} ${ut}${k.n > 1 ? ` and ${k.n - 1} more` : ''} destroyed`;
-      return `<li class="${mine ? 'neg' : 'pos'}"><span class="cas-when">${fmtYear(k.year)}</span><span>${esc(text)}</span>${k.x >= 0 ? `<button type="button" class="cas-where" data-jump-x="${k.x}" data-jump-y="${k.y}">${esc(place)}</button>` : ''}</li>`;
+      return `<li class="list__row ${mine ? 'neg' : 'pos'}"><span class="cas-when">${fmtYear(k.year)}</span><span>${esc(text)}</span>${k.x >= 0 ? `<button type="button" class="btn btn--sm btn--secondary cas-where" data-jump-x="${k.x}" data-jump-y="${k.y}">${esc(place)}</button>` : ''}</li>`;
     })
     .join('');
   return `<div class="rpt" data-testid="casualties-view">
@@ -400,7 +400,7 @@ export function renderCasualties(app: App): string {
       <tbody>${totals || '<tr><td colspan="3" class="muted">No battles recorded yet.</td></tr>'}</tbody>
     </table>
     <div class="section-title">Casualty timeline <span class="muted">(Ctrl+D)</span></div>
-    <ol class="cas-timeline" data-testid="casualty-timeline">${timeline || '<li class="muted">No casualties yet.</li>'}</ol>
+    <ol class="list cas-timeline" data-testid="casualty-timeline">${timeline || '<li class="muted">No casualties yet.</li>'}</ol>
   </div>`;
 }
 
@@ -431,7 +431,7 @@ function renderWonders(app: App): string {
         status = seen
           ? `${swatch(holder.civId)}<strong>${esc(holder.name)}</strong> <span class="muted">${esc(CIVS[holder.civId]?.name ?? '')}</span>`
           : `<span class="muted">Built somewhere in the world</span>`;
-        if (obsolete) status += ` <span class="wonder-obs" data-testid="wonder-obsolete">Obsolete</span>`;
+        if (obsolete) status += ` <span class="chip chip--war" data-testid="wonder-obsolete">Obsolete</span>`;
         cls = own ? 'wonder-ours' : 'wonder-theirs';
       } else {
         const ownBuilders = g.cities.filter((c) => c.civId === pid && c.production === b.id);
@@ -442,7 +442,7 @@ function renderWonders(app: App): string {
         ];
         status = `<span class="muted">Not yet built</span>${bits.length ? ` <span class="wonder-race">${bits.join(' · ')}</span>` : ''}`;
       }
-      return `<li class="wonder-row ${cls}" data-testid="wonder-row-${b.id}">
+      return `<li class="list__row wonder-row ${cls}" data-testid="wonder-row-${b.id}">
         <span class="bld-icon wonder-art" style="${app.buildingIconStyle(b.id, 32)}"></span>
         <span class="wonder-name"><button type="button" class="linkish" data-pedia-open="${b.id}">${esc(b.name)}</button><span class="muted wonder-eff">${esc((b.effect || '').replace(/^Wonder:\s*/, ''))}</span></span>
         <span class="wonder-status">${status}</span>
@@ -451,7 +451,7 @@ function renderWonders(app: App): string {
     .join('');
   const built = BUILDINGS.filter((b) => b.wonder && g.cities.some((c) => c.buildings.includes(b.id))).length;
   const total = BUILDINGS.filter((b) => b.wonder).length;
-  return `<div class="rpt" data-testid="wonders-report"><p class="rpt-lead">${built} of ${total} wonders stand in the world.</p><ul class="wonder-list">${rows}</ul></div>`;
+  return `<div class="rpt" data-testid="wonders-report"><p class="rpt-lead">${built} of ${total} wonders stand in the world.</p><ul class="list wonder-list">${rows}</ul></div>`;
 }
 
 function renderTop5(app: App): string {
@@ -464,16 +464,16 @@ function renderTop5(app: App): string {
     .map((c, i) => {
       const known = c.civId === pid || tileKnown(g, c.x, c.y);
       const w = c.buildings.filter((b) => wonderIds.has(b));
-      return `<li class="top5-row" data-testid="top5-row">
+      return `<li class="list__row top5-row" data-testid="top5-row">
         <span class="top5-rank">${i + 1}</span>
         <span class="top5-city">${swatch(c.civId)}<strong>${known ? esc(c.name) : 'An unknown city'}</strong><span class="muted">${esc(CIVS[c.civId]?.name ?? '')}</span></span>
         <span class="top5-size">size <b>${c.size}</b></span>
         <span class="top5-wonders">${w.map((id) => `<span class="bld-icon wonder-art" title="${esc(BUILDINGS.find((b) => b.id === id)?.name ?? id)}" style="${app.buildingIconStyle(id, 24)}"></span>`).join('')}</span>
-        ${known ? `<button type="button" class="advisor-deep-link" data-jump-x="${c.x}" data-jump-y="${c.y}">Show</button>` : ''}
+        ${known ? `<button type="button" class="btn btn--sm btn--secondary" data-jump-x="${c.x}" data-jump-y="${c.y}">Show on map</button>` : ''}
       </li>`;
     })
     .join('');
-  return `<div class="rpt" data-testid="top5-report"><p class="rpt-lead">The five greatest cities in the world, by size and wonders.</p><ol class="top5-list">${rows || '<li class="muted">No cities yet.</li>'}</ol></div>`;
+  return `<div class="rpt" data-testid="top5-report"><p class="rpt-lead">The five greatest cities in the world, by size and wonders.</p><ol class="list top5-list">${rows || '<li class="muted">No cities yet.</li>'}</ol></div>`;
 }
 
 type Demo = { id: string; label: string; unit: (v: number) => string; value: (civId: number) => number; lowIsGood?: boolean };
@@ -579,10 +579,11 @@ export function showWorldReport(app: App, tab: WorldTab = 'wonders'): void {
   const overlay = app.root.querySelector('[data-testid="overlay"]') as HTMLElement;
   overlay.classList.remove('hidden');
   const extra = typeof (app as unknown as { showScore?: () => void }).showScore === 'function';
-  const bar = `<div class="advisor-tabs" role="tablist" data-testid="world-tabs">${WORLD_TABS.map(
+  // Design §5.3: views of one thing are text tabs with a brass underline.
+  const bar = `<div class="tabs" role="tablist" data-testid="world-tabs">${WORLD_TABS.map(
     (t) =>
-      `<button type="button" role="tab" class="advisor-tab${tab === t.id ? ' active' : ''}" aria-selected="${tab === t.id}" data-world-tab="${t.id}" data-testid="world-tab-${t.id}"><span>${t.label}</span><kbd class="tab-key">${t.key}</kbd></button>`
-  ).join('')}${extra ? `<button type="button" role="tab" class="advisor-tab" data-world-score data-testid="world-tab-score"><span>Score</span><kbd class="tab-key">F9</kbd></button>` : ''}<button type="button" role="tab" class="advisor-tab" data-world-space data-testid="world-tab-space">${glyph('space')}<span>Spaceships</span><kbd class="tab-key">F12</kbd></button></div>`;
+      `<button type="button" role="tab" class="tab" aria-selected="${tab === t.id}" data-world-tab="${t.id}" data-testid="world-tab-${t.id}">${t.label}<kbd class="kbd tab-key">${t.key}</kbd></button>`
+  ).join('')}${extra ? `<button type="button" role="tab" class="tab" aria-selected="false" data-world-score data-testid="world-tab-score">Score<kbd class="kbd tab-key">F9</kbd></button>` : ''}<button type="button" role="tab" class="tab" aria-selected="false" data-world-space data-testid="world-tab-space">Spaceships<kbd class="kbd tab-key">F12</kbd></button></div>`;
   const body = tab === 'wonders' ? renderWonders(app) : tab === 'top5' ? renderTop5(app) : renderDemographics(app);
   overlay.innerHTML = `<div class="modal advisors-modal advisors-wide world-modal" data-testid="world-modal">
     ${app.modalTitlebar(tab === 'wonders' ? 'Wonders of the World' : tab === 'top5' ? 'Top 5 Cities' : 'Demographics', fmtYear(g.year))}

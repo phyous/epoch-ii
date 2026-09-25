@@ -7854,7 +7854,7 @@ export class App {
     // Defense Minister: Units / Casualties page toggle (Civ II ADV-13).
     const milToggle =
       this.advisorTab === 'military' || this.advisorTab === 'casualties'
-        ? `<div class="page-toggle" role="radiogroup" aria-label="Defense Minister page"><button type="button" role="radio" data-advisor-tab="military" data-testid="mil-page-units" aria-checked="${this.advisorTab === 'military'}" class="${this.advisorTab === 'military' ? 'active' : ''}">Units</button><button type="button" role="radio" data-advisor-tab="casualties" data-testid="mil-page-casualties" aria-checked="${this.advisorTab === 'casualties'}" class="${this.advisorTab === 'casualties' ? 'active' : ''}">Casualties</button></div>`
+        ? `<div class="tabs page-tabs" role="tablist" aria-label="Defense Minister page"><button type="button" role="tab" class="tab" data-advisor-tab="military" data-testid="mil-page-units" aria-selected="${this.advisorTab === 'military'}">Units</button><button type="button" role="tab" class="tab" data-advisor-tab="casualties" data-testid="mil-page-casualties" aria-selected="${this.advisorTab === 'casualties'}">Casualties</button></div>`
         : '';
     if (this.advisorTab !== 'overview') {
       const body =
@@ -7891,7 +7891,7 @@ export class App {
       return;
     }
     overlay.innerHTML = `
-      <div class="modal advisors-modal advisors-overview" data-testid="advisors-modal">
+      <div class="modal advisors-modal advisors-wide advisors-overview" data-testid="advisors-modal">
         ${this.modalTitlebar('Advisors')}
         <div class="modal-body">
         ${tabBar}

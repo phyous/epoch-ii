@@ -364,6 +364,14 @@ export class MapRenderer {
     // Units — fan-out stacks; badge ×N
     const unitGroups = new Map<string, typeof game.units>();
     const slideNow = performance.now();
+    // Drop slides for units that died, embarked or already finished off screen.
+    if (this.slides.size) {
+      const alive = new Set(game.units.map((u) => u.id));
+      for (const [id, sl] of this.slides) {
+        if (!sl.start) sl.start = slideNow;
+        if (!alive.has(id) || (sl.start && slideNow - sl.start > (sl.path.length - 1) * sl.stepMs)) this.slides.delete(id);
+      }
+    }
     for (const unit of this.hideUnitsAndCities ? [] : game.units) {
       if (unit.embarkedOn !== null) continue;
       const tile = game.map.tiles[unit.y]![unit.x]!;

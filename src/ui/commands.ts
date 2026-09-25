@@ -142,7 +142,8 @@ export function bindPediaLinks(app: App, root: HTMLElement): void {
       back.type = 'button';
       back.className = 'pedia-back';
       back.dataset.testid = 'pedia-back';
-      back.textContent = `‹ ${prev.name}`;
+      back.className = 'btn btn--sm btn--ghost pedia-back';
+      back.innerHTML = `${glyph('chevleft')}${esc(prev.name)}`;
       back.addEventListener('click', () => {
         const id = pediaBack.pop()!;
         openPediaEntry(app, id);
@@ -408,7 +409,7 @@ export function showKeyboardHelp(app: App): void {
     <div class="modal-body">
       <div class="keys-grid">${helpSections(app)
         .map(
-          (s) => `<section class="keys-sec"><h4>${esc(s.title)}</h4><dl>${s.rows.map(([kk, l]) => `<dt><kbd>${esc(kk)}</kbd></dt><dd>${esc(l)}</dd>`).join('')}</dl></section>`
+          (s) => `<section class="card keys-sec"><h4>${esc(s.title)}</h4><dl>${s.rows.map(([kk, l]) => `<dt><kbd>${esc(kk)}</kbd></dt><dd>${esc(l)}</dd>`).join('')}</dl></section>`
         )
         .join('')}</div>
       <p class="muted keys-foot">These keys are also in the Civilopedia under Rules ▸ Keyboard Shortcuts. On Mac, use Ctrl (not ⌘).</p>
@@ -430,7 +431,7 @@ export function showPickMusic(app: App): void {
     ${app.modalTitlebar('Pick Music')}
     <div class="modal-body">
       <ul class="music-list" role="radiogroup" aria-label="Music track">${MUSIC_TRACKS.map(
-        (t) => `<li><button type="button" role="radio" aria-checked="${cur === t.id}" class="music-track${cur === t.id ? ' active' : ''}" data-track="${t.id}" data-testid="music-track-${t.id}">${esc(t.label)}</button></li>`
+        (t) => `<li><button type="button" role="radio" aria-checked="${cur === t.id}" class="btn btn--secondary music-track${cur === t.id ? ' active' : ''}" data-track="${t.id}" data-testid="music-track-${t.id}">${esc(t.label)}</button></li>`
       ).join('')}</ul>
       ${isMusicMuted() ? '<p class="muted">Music is muted. Unmute it in Game ▸ Music or Options to hear the track.</p>' : ''}
     </div>
@@ -514,8 +515,8 @@ export function optionsExtrasHtml(app: App): string {
     <div class="options-row"><span>Cheat mode <span class="muted">(Ctrl+K; marks the game)</span></span>
       <button type="button" data-testid="opt-cheat" aria-pressed="${cheatActive(app)}" class="${cheatActive(app) ? 'danger' : ''}">${cheatActive(app) ? 'On' : 'Off'}</button></div>
     <div class="options-about" data-testid="opt-about"><span>Epoch II <strong>v${esc(APP_VERSION)}</strong>${app.game?.config.cheated ? ' · <span class="neg">cheated game</span>' : ''}</span>
-      <button type="button" class="linkish" data-testid="opt-keys">Keyboard shortcuts</button>
-      <button type="button" class="linkish" data-testid="opt-about-open">About</button></div>`;
+      <button type="button" class="btn btn--ghost btn--sm" data-testid="opt-keys">Keyboard shortcuts</button>
+      <button type="button" class="btn btn--ghost btn--sm" data-testid="opt-about-open">About</button></div>`;
 }
 
 export function bindOptionsExtras(app: App, overlay: HTMLElement): void {

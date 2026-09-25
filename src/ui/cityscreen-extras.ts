@@ -7,7 +7,7 @@
 import type { App } from './app';
 import type { City } from '../game/types';
 import { UNIT_TYPES, BUILDINGS, CIVS } from '../game/types';
-import { autoAssignWorkedTiles, canGrow, foodKeptOnGrowth } from '../game/economy';
+import { autoAssignWorkedTiles, canGrow, foodKeptOnGrowth, emptySpecialists, ensureWorkedTiles } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
 import { sfxUiClick, sfxUnitSelect } from '../game/sound';
@@ -48,15 +48,15 @@ export function cityBig(): boolean {
 
 export function cityNavHtml(app: App, city: City): string {
   const list = ownCityCycle(app);
-  const big = `<button type="button" class="city-nav-btn city-big-btn" data-city-big data-testid="city-enlarge" aria-pressed="${cityBig()}" title="${cityBig() ? 'Normal city window' : 'Large city window'} (View ▸ City Window)">${cityBig() ? '⤡' : '⤢'}</button>`;
+  const big = `<button type="button" class="city-nav-btn city-big-btn" data-city-big data-testid="city-enlarge" aria-pressed="${cityBig()}" title="${cityBig() ? 'Normal city window' : 'Large city window'} (View ▸ City Window)" aria-label="${cityBig() ? 'Normal city window' : 'Large city window'}">${glyph(cityBig() ? 'collapse' : 'expand')}</button>`;
   if (list.length < 2) return `<div class="city-nav" data-testid="city-nav">${big}</div>`;
   const i = list.findIndex((c) => c.id === city.id);
   const prev = list[(i - 1 + list.length) % list.length]!;
   const next = list[(i + 1) % list.length]!;
   return `<div class="city-nav" data-testid="city-nav">
-    <button type="button" class="city-nav-btn" data-city-step="-1" data-testid="city-prev" aria-label="Previous city: ${esc(prev.name)}" title="Previous city: ${esc(prev.name)} (←)">‹ <span>${esc(prev.name)}</span></button>
+    <button type="button" class="city-nav-btn" data-city-step="-1" data-testid="city-prev" aria-label="Previous city: ${esc(prev.name)}" title="Previous city: ${esc(prev.name)} (←)">${glyph('chevleft')}<span>${esc(prev.name)}</span></button>
     <span class="city-nav-pos muted">${i + 1} / ${list.length}</span>
-    <button type="button" class="city-nav-btn" data-city-step="1" data-testid="city-next" aria-label="Next city: ${esc(next.name)}" title="Next city: ${esc(next.name)} (→)"><span>${esc(next.name)}</span> ›</button>
+    <button type="button" class="city-nav-btn" data-city-step="1" data-testid="city-next" aria-label="Next city: ${esc(next.name)}" title="Next city: ${esc(next.name)} (→)"><span>${esc(next.name)}</span>${glyph('chevright')}</button>
     ${big}
   </div>`;
 }
@@ -190,7 +190,10 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
       (ev) => {
         ev.stopImmediatePropagation();
         ev.preventDefault();
+        // Civ II: every citizen goes back to the best tiles; leftovers become specialists.
+        city.specialists = emptySpecialists();
         autoAssignWorkedTiles(city, g.map);
+        ensureWorkedTiles(city, g.map);
         g.refreshCityMood(city);
         g.statusMessage = `${city.name}: citizens rearranged for the best yield.`;
         sfxUiClick();
@@ -229,9 +232,9 @@ export function showInvestigateReport(app: App, x: number, y: number): void {
     <div class="modal-body">
       <p class="muted inv-lead">Our agent's report. This city belongs to the ${esc(owner?.name ?? 'enemy')}; nothing here can be changed.</p>
       <div class="inv-grid">
-        <div class="inv-card"><div class="section-title">Citizens</div><div>${face('happy', city.happy)}${face('content', city.content)}${face('unhappy', city.unhappy)}</div></div>
-        <div class="inv-card"><div class="section-title">Production</div><div data-testid="inv-prod"><strong>${esc(prodName)}</strong>${cost ? ` <span class="muted">${city.shields} / ${cost}</span>` : ''}</div></div>
-        <div class="inv-card"><div class="section-title">Food</div><div>${city.food} stored</div></div>
+        <div class="card inv-card"><div class="section-title">Citizens</div><div>${face('happy', city.happy)}${face('content', city.content)}${face('unhappy', city.unhappy)}</div></div>
+        <div class="card inv-card"><div class="section-title">Production</div><div data-testid="inv-prod"><strong>${esc(prodName)}</strong>${cost ? ` <span class="muted">${city.shields} / ${cost}</span>` : ''}</div></div>
+        <div class="card inv-card"><div class="section-title">Food</div><div>${city.food} stored</div></div>
       </div>
       <div class="section-title">Improvements</div>
       <ul class="inv-blds" data-testid="inv-buildings">${

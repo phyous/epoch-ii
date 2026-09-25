@@ -28,18 +28,19 @@ export function confirmDialog(app: App, o: ConfirmOpts): Promise<boolean> {
   const layer = document.createElement('div');
   layer.className = 'confirm-layer';
   layer.dataset.testid = id;
+  // Footer order (design §5.1): destructive far left, spacer, secondary, primary rightmost.
   const extra = (o.extra ?? [])
-    .map((b) => `<button type="button" class="${b.primary ? 'primary' : ''}" data-testid="${b.testId}">${b.label}</button>`)
+    .map((b) => `<button type="button" class="btn ${b.primary ? 'btn--primary' : 'btn--secondary'}" data-testid="${b.testId}">${b.label}</button>`)
     .join('');
+  const yes = `<button type="button" class="btn ${o.danger ? 'btn--danger' : 'btn--primary'}" data-testid="${id}-yes">${o.confirmLabel}</button>`;
+  const no = `<button type="button" class="btn btn--secondary" data-testid="${id}-no">${o.cancelLabel ?? 'Cancel'}</button>`;
   layer.innerHTML = `
-    <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="${id}-title">
+    <div class="modal confirm-modal b4-win-sm" role="alertdialog" aria-modal="true" aria-labelledby="${id}-title">
       <div class="civ2-titlebar"><span class="title-text" id="${id}-title">${o.title}</span></div>
       <div class="modal-body">
         <p class="confirm-body" data-testid="${id}-body">${o.body}</p>
-        <div class="btn-row">
-          <button type="button" data-testid="${id}-no">${o.cancelLabel ?? 'Cancel'}</button>
-          ${extra}
-          <button type="button" class="${o.danger ? 'danger' : 'primary'}" data-testid="${id}-yes">${o.confirmLabel}</button>
+        <div class="win__foot">
+          ${o.danger ? yes : ''}<span class="spacer"></span>${no}${extra}${o.danger ? '' : yes}
         </div>
       </div>
     </div>`;
