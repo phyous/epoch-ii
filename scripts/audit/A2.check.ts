@@ -1390,7 +1390,7 @@ section('Build 2: items the first audit could only inspect by hand (UI and extra
     const src = readFileSync(new URL('../../src/ui/diplomacyUi.ts', import.meta.url), 'utf8');
     return /nuclear weapons/.test(src) && /nuclearClause/.test(src);
   }));
-  spec('ORD-29', 'pass', 'caravan arrival dialog: route, marketplace, wonder, keep moving', /data-testid="caravan-dialog"/.test(appSrc) && /caravan-keep/.test(appSrc) && /'market'/.test(appSrc));
+  spec('ORD-29', 'pass', 'caravan arrival dialog: route, marketplace, wonder, keep moving', /'caravan-dialog'/.test(appSrc) && /caravan-keep/.test(appSrc) && /'market'/.test(appSrc));
   spec('ORD-30', 'pass', 'Envoy/Agent entering a foreign city opens the mission dialog', safe(() => {
     const { g, p, e } = board();
     city(g, p, 2, 2, 3);
