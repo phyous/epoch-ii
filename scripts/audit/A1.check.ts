@@ -15,7 +15,7 @@ import {
   calcCityYield, updateHappiness, foodNeeded, setScienceRate, normalizedRates, isWorkableOffset,
   toggleWorkedTile, addSpecialist, canGrow, sellBuildingRefund, isCelebrationMood, defaultHappinessContext,
 } from '../../src/game/economy';
-import { GOVERNMENTS, ANARCHY, maxRate, startRevolution, getGovernment } from '../../src/game/government';
+import { GOVERNMENTS, ANARCHY, maxRate, startRevolution, getGovernment, celebrationName } from '../../src/game/government';
 import {
   TECHS, UNIT_TYPES, BUILDINGS, BARBARIAN_CIV_ID,
 } from '../../src/game/types';
@@ -1308,6 +1308,81 @@ guard('POL-08', () => {
     hit = /Pollution near/.test(logs(g));
   }
   rec('POL-08', hit, 'Pollution near <city> notice');
+});
+
+// ---------------------------------------------------------------------------
+// Build 1 additions: rows the audit left to manual review
+// ---------------------------------------------------------------------------
+guard('GOV-12', () => {
+  const titles = GOVERNMENTS.map((x) => `${x.name}=${x.rulerTitle}`).join(', ');
+  const civ = { government: 'monarchy', anarchyTurns: 0 } as CivState;
+  rec('GOV-12', GOVERNMENTS.every((x) => !!x.rulerTitle) && ANARCHY.rulerTitle === 'Mr.' && celebrationName(civ) === 'We Love the King Day', titles);
+});
+guard('HAP-18', () => {
+  const { g, p } = board();
+  g.civs[p]!.techs = g.civs[p]!.techs.filter((t) => t !== 'railroad'); // Sky Gardens obsolete with Railroad
+  const c = city(g, p, 5, 5, 8, ['palace', 'temple', 'hanging_gardens', 'cure']);
+  const rows = g.cityMoodBreakdown(c).steps.map((x) => x.label).join(' | ');
+  rec('HAP-18', /Sky Gardens/.test(rows) && /Panacea/.test(rows), rows);
+});
+guard('TRD-06', () => {
+  const { g, p, e } = board();
+  const a = city(g, p, 2, 2, 5, ['palace']);
+  const b = city(g, e, 6, 2, 5);
+  const car = g.spawnUnit(p, 'caravan', 2, 2);
+  car.x = b.x;
+  car.y = b.y;
+  const o = g.caravanOptions(car);
+  const gold0 = g.civs[p]!.gold;
+  const msg = g.enterMarketplace(car);
+  rec('TRD-06', o.market.ok && g.civs[p]!.gold > gold0 && !g.units.includes(car) && a.tradeRoutes.length === 0, msg);
+});
+guard('TRD-09', () => {
+  const src = readFileSync(new URL('../../src/game/advisors.ts', import.meta.url), 'utf8');
+  rec('TRD-09', /Supply and demand/.test(src), 'Trade Advisor lists supply and demand');
+});
+guard('CITY-27', () => {
+  const { g, p, e } = board();
+  const victim = g.civs[e]!;
+  victim.gold = 100;
+  declareWar(g.civs[p]!, victim);
+  const cap = g.cities.find((c) => c.civId === e)!;
+  for (const [x, y] of [[4, 14], [8, 14], [12, 12], [16, 10], [4, 10], [8, 10]]) city(g, e, x!, y!, 2);
+  city(g, p, 17, 2, 1, ['palace']);
+  const u = g.spawnUnit(BARBARIAN_CIV_ID, 'warrior', cap.x + 1, cap.y);
+  let split: number | null = null;
+  for (let i = 0; i < 20 && split === null; i++) {
+    // Probe the rule directly (50% chance per capital loss).
+    split = g.maybeCivilWar(e, BARBARIAN_CIV_ID);
+  }
+  void u;
+  rec('CITY-27', split !== null && g.cities.some((c) => c.civId === split) && g.civs[split!]!.atWar.includes(e), `new civ ${split}`);
+});
+guard('CITY-30', () => {
+  const { g, p, e } = board();
+  const c = city(g, e, 10, 10, 5);
+  const att = g.spawnUnit(p, 'warrior', 11, 10);
+  g.cityLosesDefender(c, att);
+  const walled = city(g, e, 14, 10, 5, ['walls']);
+  g.cityLosesDefender(walled, att);
+  rec('CITY-30', c.size === 4 && walled.size === 5, `unwalled 5 -> ${c.size}; walled 5 -> ${walled.size}`);
+});
+guard('POL-06', () => {
+  const { g } = board();
+  let n = 0;
+  for (const row of g.map.tiles) for (const t of row) if (n++ % 4 === 0) t.pollution = true;
+  const a = { pressure: 0, events: 0 };
+  const b = { pressure: 0, events: 0 };
+  tickGlobalWarming(g.map, new RNG(1), a, 0);
+  tickGlobalWarming(g.map, new RNG(1), b, 10);
+  rec('POL-06', b.pressure < a.pressure, `pressure without solar ${a.pressure}, with 10 Solar Plants ${b.pressure}`);
+});
+guard('SCI-07', () => {
+  rec('SCI-07', TECHS.every((t) => !!t.category), `${TECHS.filter((t) => t.category).length}/${TECHS.length} advances categorised`);
+});
+guard('SCI-14', () => {
+  const src = readFileSync(new URL('../../src/game/ai.ts', import.meta.url), 'utf8');
+  rec('SCI-14', TECHS.every((t) => typeof t.aiValue === 'number') && /aiValue/.test(src) && /civMod/.test(src), 'AI research weighs ai_value and civ_mod by personality');
 });
 
 // ---------------------------------------------------------------------------

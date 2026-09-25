@@ -1982,6 +1982,11 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     const hull = colonyUrgentProduction(ctx, city);
     if (hull) return hull;
   }
+  // Civ II: a civ that lost its capital rebuilds the Palace in its largest city.
+  if (!ctx.cities.some((c) => c.buildings.includes('palace')) && can('palace')) {
+    const largest = [...ctx.cities].sort((a, b) => b.size - a.size || a.id - b.id)[0];
+    if (largest?.id === city.id) return 'palace';
+  }
   // Walls against raiders or enemy armies (×3 defense).
   if (threat >= 3 && can('walls') && (city.size >= 3 || hasPalace)) {
     tryHurry(ctx, city, 'walls');
