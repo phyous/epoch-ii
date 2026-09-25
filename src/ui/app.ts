@@ -4550,7 +4550,7 @@ export class App {
         })
         .join('');
       body = `<p class="win__lead">${escAttr(ut.name)} in ${escAttr(city.name)} (${escAttr(owner?.adjective ?? '')}, size ${city.size}). Treasury: ${g.playerCiv.gold} gold.</p>
-        <ul class="spy-menu choice-list" data-testid="spy-menu">${rows}</ul>`;
+        <ul class="choice-list" data-testid="spy-menu">${rows}</ul>`;
     } else if (step === 'steal') {
       body = `<p class="win__lead">Which advance should the Agent steal? A chosen advance is harder to get.</p>
         <ul class="choice-list" data-testid="spy-tech-list">
@@ -5024,7 +5024,7 @@ export class App {
       }
       // Go home (outside a city: Goto the home city; Civ II 'h')
       if (!ownCityHere && u.embarkedOn === null && ut.domain === 'land' && g.cities.some((c) => c.civId === pid)) {
-        S[S.length] = btn('gohome', 'Go Home', glyph('home'), { key: 'H', title: 'Go to this unit\'s home city' });
+        S[S.length] = btn('gohome', 'Go Home', glyph('home'), { title: 'Go to this unit\'s home city (H)' });
       }
       // Rehome (in an own city that is not this unit's home)
       if (ownCityHere && u.homeCityId !== ownCityHere.id && !ut.settler) {
@@ -5185,9 +5185,8 @@ export class App {
         EB[EB.length] = btn('explore', 'Explore', glyph('explore'), { key: 'X', title: 'Explore automatically' });
       }
       S[S.length] = btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
-        key: 'Shift+D',
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
-        title: 'Disband this unit',
+        title: 'Disband this unit (Shift+D)',
       });
       if (!compact) {
         html += P.join('') + S.join('');
