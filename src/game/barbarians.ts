@@ -10,6 +10,7 @@ import { isLand, isOcean, isCoastal } from './map';
 import { areAtWar, declareWar } from './diplomacy';
 import { difficultyProfile } from './difficulty';
 import { estimateAttackOdds } from './aiNav';
+import { tileAt, wrapX, cheb } from './geo';
 
 /** Spawn chance / strength by classic barbarian setting (small-map baseline). */
 export function barbarianSpawnProfile(level: BarbarianLevel): {
@@ -148,11 +149,10 @@ function barbarianBoat(game: Game): string {
   return 'trireme';
 }
 
-const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 /** Tile visible to any seated (non-barbarian, living) civ. */
 function seenByAnyone(game: Game, x: number, y: number): boolean {
-  const t = game.map.tiles[y]![x]!;
+  const t = tileAt(game.map, x, y)!;
   return game.civs.some((c) => c.alive && !c.isBarbarian && t.visible[c.id]);
 }
 
@@ -206,15 +206,15 @@ function spawnLandBand(game: Game, level: BarbarianLevel): string | null {
   const candidates: { x: number; y: number }[] = [];
   const weights: number[] = [];
   for (let y = 1; y < game.map.height - 1; y++) {
-    for (let x = 1; x < game.map.width - 1; x++) {
-      const t = game.map.tiles[y]![x]!;
+    for (let x = game.map.wrap ? 0 : 1; x < game.map.width - (game.map.wrap ? 0 : 1); x++) {
+      const t = tileAt(game.map, x, y)!;
       if (!isLand(t) || t.terrain === 'mountains') continue;
-      if (game.cities.some((c) => cheb(c.x, c.y, x, y) < minCityDist)) continue;
-      if (others.some((u) => cheb(u.x, u.y, x, y) < 3)) continue;
+      if (game.cities.some((c) => cheb(game.map, c.x, c.y, x, y) < minCityDist)) continue;
+      if (others.some((u) => cheb(game.map, u.x, u.y, x, y) < 3)) continue;
       // Spread raids out: no new band next to an existing one.
-      if (raiders.some((u) => cheb(u.x, u.y, x, y) < 6)) continue;
+      if (raiders.some((u) => cheb(game.map, u.x, u.y, x, y) < 6)) continue;
       const unexplored = seats.every((id) => !t.explored[id]);
-      const nearest = Math.min(99, ...game.cities.map((c) => cheb(c.x, c.y, x, y)));
+      const nearest = Math.min(99, ...game.cities.map((c) => cheb(game.map, c.x, c.y, x, y)));
       // Bands form where they can reach someone: frontier land beats empty wilds.
       if (nearest > 14) continue;
       candidates.push({ x, y });
@@ -236,13 +236,13 @@ function spawnUprising(game: Game, level: BarbarianLevel): string | null {
   const candidates: { x: number; y: number }[] = [];
   const weights: number[] = [];
   for (let y = 1; y < game.map.height - 1; y++) {
-    for (let x = 1; x < game.map.width - 1; x++) {
-      const t = game.map.tiles[y]![x]!;
+    for (let x = game.map.wrap ? 0 : 1; x < game.map.width - (game.map.wrap ? 0 : 1); x++) {
+      const t = tileAt(game.map, x, y)!;
       if (!isLand(t) || t.terrain === 'mountains' || game.cityAt(x, y)) continue;
       if (game.unitsAt(x, y).length) continue;
-      const nearest = Math.min(99, ...game.cities.map((c) => cheb(c.x, c.y, x, y)));
+      const nearest = Math.min(99, ...game.cities.map((c) => cheb(game.map, c.x, c.y, x, y)));
       if (nearest < 3 || nearest > 7) continue;
-      if (others.some((u) => cheb(u.x, u.y, x, y) < 2)) continue;
+      if (others.some((u) => cheb(game.map, u.x, u.y, x, y) < 2)) continue;
       if (seenByAnyone(game, x, y)) continue;
       candidates.push({ x, y });
       weights.push(t.terrain === 'hills' || t.terrain === 'forest' || t.terrain === 'jungle' ? 2 : 1);
@@ -265,11 +265,11 @@ function spawnSeaRaid(game: Game, level: BarbarianLevel): string | null {
   const weights: number[] = [];
   for (let dy = -4; dy <= 4; dy++) {
     for (let dx = -4; dx <= 4; dx++) {
-      const x = city.x + dx;
+      const x = wrapX(game.map, city.x + dx);
       const y = city.y + dy;
-      const t = game.map.tiles[y]?.[x];
+      const t = tileAt(game.map, x, y);
       if (!t || !isOcean(t)) continue;
-      const d = cheb(x, y, city.x, city.y);
+      const d = cheb(game.map, x, y, city.x, city.y);
       if (d < 2) continue;
       if (game.unitsAt(x, y).length) continue;
       spots.push({ x, y });
@@ -331,7 +331,7 @@ function runBarbarianBoats(game: Game): void {
     let td = Infinity;
     for (const c of game.cities) {
       if (c.civId === BARBARIAN_CIV_ID) continue;
-      const d = cheb(c.x, c.y, boat.x, boat.y);
+      const d = cheb(game.map, c.x, c.y, boat.x, boat.y);
       if (d < td) {
         td = d;
         target = c;
@@ -342,12 +342,12 @@ function runBarbarianBoats(game: Game): void {
       let bd = Infinity;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const x = boat.x + dx;
+          const x = wrapX(game.map, boat.x + dx);
           const y = boat.y + dy;
-          const t = game.map.tiles[y]?.[x];
+          const t = tileAt(game.map, x, y);
           if (!t || !isLand(t) || game.cityAt(x, y)) continue;
           if (game.unitsAt(x, y).some((o) => o.civId !== BARBARIAN_CIV_ID)) continue;
-          const d = target ? cheb(x, y, target.x, target.y) : 0;
+          const d = target ? cheb(game.map, x, y, target.x, target.y) : 0;
           if (d < bd) {
             bd = d;
             best = { x, y };
@@ -396,7 +396,7 @@ function runBarbarianLeaders(game: Game): void {
     let near: Unit | null = null;
     let nd = Infinity;
     for (const u of band) {
-      const d = cheb(u.x, u.y, lead.x, lead.y);
+      const d = cheb(game.map, u.x, u.y, lead.x, lead.y);
       if (d < nd) {
         nd = d;
         near = u;
@@ -412,17 +412,17 @@ function runBarbarianLeaders(game: Game): void {
       continue;
     }
     // Alone: step away from the nearest foreign unit.
-    const foes = game.units.filter((u) => u.civId !== BARBARIAN_CIV_ID && cheb(u.x, u.y, lead.x, lead.y) <= 3);
+    const foes = game.units.filter((u) => u.civId !== BARBARIAN_CIV_ID && cheb(game.map, u.x, u.y, lead.x, lead.y) <= 3);
     if (!foes.length) continue;
     let best: { x: number; y: number } | null = null;
     let bs = -Infinity;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
-        const x = lead.x + dx;
+        const x = wrapX(game.map, lead.x + dx);
         const y = lead.y + dy;
-        const t = game.map.tiles[y]?.[x];
+        const t = tileAt(game.map, x, y);
         if (!t || !isLand(t) || game.cityAt(x, y) || game.unitsAt(x, y).some((o) => o.civId !== BARBARIAN_CIV_ID)) continue;
-        const s = Math.min(...foes.map((f) => cheb(f.x, f.y, x, y)));
+        const s = Math.min(...foes.map((f) => cheb(game.map, f.x, f.y, x, y)));
         if (s > bs) {
           bs = s;
           best = { x, y };
@@ -442,7 +442,7 @@ export function ransomQuote(game: Game, civId: number): number {
 /** Barbarian raiders within `r` tiles of (x, y). */
 export function raidersNear(game: Game, x: number, y: number, r = 2): Unit[] {
   return game.units.filter(
-    (u) => u.civId === BARBARIAN_CIV_ID && u.embarkedOn === null && cheb(u.x, u.y, x, y) <= r
+    (u) => u.civId === BARBARIAN_CIV_ID && u.embarkedOn === null && cheb(game.map, u.x, u.y, x, y) <= r
   );
 }
 
@@ -519,7 +519,7 @@ export function runBarbarians(game: Game): void {
   for (const unit of barbs) {
     if (!game.units.includes(unit)) continue;
     // Waiting for the player's answer to a ransom demand.
-    if (ransomCity && cheb(unit.x, unit.y, ransomCity.x, ransomCity.y) <= 2) continue;
+    if (ransomCity && cheb(game.map, unit.x, unit.y, ransomCity.x, ransomCity.y) <= 2) continue;
     // Hold one defender in each barbarian city.
     const home = game.cityAt(unit.x, unit.y);
     if (home && home.civId === BARBARIAN_CIV_ID) {
@@ -537,9 +537,9 @@ export function runBarbarians(game: Game): void {
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
-          const x = unit.x + dx;
+          const x = wrapX(game.map, unit.x + dx);
           const y = unit.y + dy;
-          const t = game.map.tiles[y]?.[x];
+          const t = tileAt(game.map, x, y);
           if (!t) continue;
           const city = game.cityAt(x, y);
           const foes = game.unitsAt(x, y).filter((u) => u.civId !== BARBARIAN_CIV_ID);
@@ -562,7 +562,7 @@ export function runBarbarians(game: Game): void {
       let best: { x: number; y: number; score: number } | null = null;
       for (const city of game.cities) {
         if (city.civId === BARBARIAN_CIV_ID) continue;
-        const dist = Math.max(Math.abs(city.x - unit.x), Math.abs(city.y - unit.y));
+        const dist = cheb(game.map, city.x, city.y, unit.x, unit.y);
         if (dist > 14) continue;
         const garrison = game.unitsAt(city.x, city.y).filter((u) => u.civId === city.civId && isMilitary(u)).length;
         const score = ((garrison === 0 ? 60 : 30 - garrison * 6) - dist * 3 + city.size) * profile.aggression;
@@ -573,7 +573,7 @@ export function runBarbarians(game: Game): void {
         let nearest: { x: number; y: number; d: number } | null = null;
         for (const city of game.cities) {
           if (city.civId === BARBARIAN_CIV_ID) continue;
-          const d = Math.max(Math.abs(city.x - unit.x), Math.abs(city.y - unit.y));
+          const d = cheb(game.map, city.x, city.y, unit.x, unit.y);
           if (!nearest || d < nearest.d) nearest = { x: city.x, y: city.y, d };
         }
         if (!nearest) break;

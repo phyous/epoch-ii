@@ -14,6 +14,7 @@ import { isLand, isOcean, isCoastal } from './map';
 import { areAtWar, ensureDiplo, spaceTargetCity } from './diplomacy';
 import { utype, estimateAttackOdds, estimateStackOdds, cheb, isMilitaryLand, landDistanceField } from './aiNav';
 import { techOpenOcean } from './techBonuses';
+import { tileAt, wrapX } from './geo';
 
 // ---------------------------------------------------------------------------
 // Geography: landmass / sea components (cached)
@@ -45,7 +46,7 @@ function label(game: Game, pred: (x: number, y: number) => boolean): Int32Array 
       const cy = (c - cx) / w;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const nx = cx + dx;
+          const nx = wrapX(game.map, cx + dx);
           const ny = cy + dy;
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const ni = ny * w + nx;
@@ -85,7 +86,7 @@ export function seasAround(game: Game, x: number, y: number): Set<number> {
   const out = new Set<number>();
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx;
+      const nx = wrapX(game.map, x + dx);
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= game.map.height) continue;
       const s = g.sea[ny * w + nx]!;
@@ -336,7 +337,7 @@ function portFor(host: NavalHost, ship: Unit): City | null {
     if (!isCoastal(game.map, c.x, c.y)) continue;
     const cs = seasAround(game, c.x, c.y);
     if (![...cs].some((s) => seas.has(s))) continue;
-    const d = cheb(c.x, c.y, ship.x, ship.y);
+    const d = cheb(game.map, c.x, c.y, ship.x, ship.y);
     if (d < bd) {
       bd = d;
       best = c;
@@ -452,7 +453,7 @@ function exploreWithShip(host: NavalHost, hooks: NavalHooks, mem: NavalMem, ship
       let unexplored = false;
       for (let dy = -1; dy <= 1 && !unexplored; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const tt = tiles[cy + dy]?.[cx + dx];
+          const tt = tileAt(game.map, cx + dx, cy + dy);
           if (tt && !tt.explored[civId]) {
             unexplored = true;
             break;
@@ -466,7 +467,7 @@ function exploreWithShip(host: NavalHost, hooks: NavalHooks, mem: NavalMem, ship
     }
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
-        const nx = cx + dx;
+        const nx = wrapX(game.map, cx + dx);
         const ny = cy + dy;
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         const ni = ny * w + nx;
@@ -497,9 +498,9 @@ function strikeShips(host: NavalHost, ship: Unit, minOdds: number): boolean {
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
-      const x = ship.x + dx;
+      const x = wrapX(game.map, ship.x + dx);
       const y = ship.y + dy;
-      const tile = game.map.tiles[y]?.[x];
+      const tile = tileAt(game.map, x, y);
       if (!tile || !isOcean(tile)) continue;
       const foes = game.unitsAt(x, y).filter((o) => o.civId !== ship.civId);
       if (!foes.length || !foes.every((o) => host.enemies.has(o.civId))) continue;
@@ -516,7 +517,7 @@ function strikeShips(host: NavalHost, ship: Unit, minOdds: number): boolean {
 /** Shore bombardment: a strong ship attacks a coastal city's defenders. */
 function bombard(host: NavalHost, ship: Unit, city: City, minOdds: number): boolean {
   const { game } = host;
-  if (ship.movesLeft <= 0 || cheb(ship.x, ship.y, city.x, city.y) !== 1) return false;
+  if (ship.movesLeft <= 0 || cheb(game.map, ship.x, ship.y, city.x, city.y) !== 1) return false;
   const defenders = game.unitsAt(city.x, city.y).filter((u) => u.civId === city.civId);
   if (!defenders.length) return false;
   if (!areAtWar(host.civ, game.civs[city.civId]!)) return false;
@@ -534,13 +535,13 @@ function oceanNextTo(game: Game, x: number, y: number, seas: Set<number> | null,
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
-      const nx = x + dx;
+      const nx = wrapX(game.map, x + dx);
       const ny = y + dy;
-      const t = game.map.tiles[ny]?.[nx];
+      const t = tileAt(game.map, nx, ny);
       if (!t || !isOcean(t)) continue;
       if (seas && !seas.has(g.sea[ny * w + nx]!)) continue;
       if (game.unitsAt(nx, ny).some((u) => u.civId !== from.civId)) continue;
-      const d = cheb(nx, ny, from.x, from.y);
+      const d = cheb(game.map, nx, ny, from.x, from.y);
       if (d < bd) {
         bd = d;
         best = { x: nx, y: ny };
@@ -563,7 +564,7 @@ function patrol(host: NavalHost, hooks: NavalHooks, ship: Unit): void {
     let best: { city: City; spot: { x: number; y: number }; odds: number; d: number } | null = null;
     for (const c of game.cities) {
       if (!host.warCivs.includes(c.civId)) continue;
-      const d = cheb(c.x, c.y, ship.x, ship.y);
+      const d = cheb(game.map, c.x, c.y, ship.x, ship.y);
       if (d > 14 || !isCoastal(game.map, c.x, c.y)) continue;
       if (![...seasAround(game, c.x, c.y)].some((s) => seas.has(s))) continue;
       const odds = estimateAttackOdds(game, ship, c.x, c.y);
@@ -574,7 +575,7 @@ function patrol(host: NavalHost, hooks: NavalHooks, ship: Unit): void {
       if (!best || d - odds * 6 < best.d - best.odds * 6) best = { city: c, spot, odds, d };
     }
     if (best) {
-      if (cheb(ship.x, ship.y, best.city.x, best.city.y) > 1) sail(game, ship, best.spot.x, best.spot.y);
+      if (cheb(game.map, ship.x, ship.y, best.city.x, best.city.y) > 1) sail(game, ship, best.spot.x, best.spot.y);
       if (alive(game, ship)) bombard(host, ship, best.city, 0.55);
       return;
     }
@@ -584,7 +585,7 @@ function patrol(host: NavalHost, hooks: NavalHooks, ship: Unit): void {
     for (const o of game.units) {
       if (!host.enemies.has(o.civId) || o.embarkedOn !== null) continue;
       if (utype(o.typeId).domain !== 'sea') continue;
-      const d = cheb(o.x, o.y, ship.x, ship.y);
+      const d = cheb(game.map, o.x, o.y, ship.x, ship.y);
       if (d > 8 || d >= pd) continue;
       if (estimateAttackOdds(game, ship, o.x, o.y) < 0.6) continue;
       pd = d;
@@ -631,11 +632,11 @@ function maybePlanInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): v
     // Overseas (or across a bay): land armies handle targets they can walk to.
     if (myLands.has(landId(game, t.x, t.y))) {
       const near = host.cities.reduce<City | null>(
-        (b, c) => (!b || cheb(c.x, c.y, t.x, t.y) < cheb(b.x, b.y, t.x, t.y) ? c : b),
+        (b, c) => (!b || cheb(game.map, c.x, c.y, t.x, t.y) < cheb(game.map, b.x, b.y, t.x, t.y) ? c : b),
         null
       );
       if (!near) continue;
-      const direct = cheb(near.x, near.y, t.x, t.y);
+      const direct = cheb(game.map, near.x, near.y, t.x, t.y);
       if (direct > 16) continue;
       // Cached: can a land army walk there without a long detour?
       const key = t.id * 1000 + near.id;
@@ -650,7 +651,7 @@ function maybePlanInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): v
         reach = false;
         for (let dy = -1; dy <= 1 && !reach; dy++) {
           for (let dx = -1; dx <= 1 && !reach; dx++) {
-            const x = t.x + dx;
+            const x = wrapX(game.map, t.x + dx);
             const y = t.y + dy;
             if (x < 0 || y < 0 || x >= w || y >= game.map.height) continue;
             if (dist[y * w + x]! < Infinity) reach = true;
@@ -665,7 +666,7 @@ function maybePlanInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): v
     let sd = Infinity;
     for (const { p, seas } of portSeas) {
       if (![...seas].some((s) => tSeas.has(s))) continue;
-      const d = cheb(p.x, p.y, t.x, t.y);
+      const d = cheb(game.map, p.x, p.y, t.x, t.y);
       if (d < sd) {
         sd = d;
         stage = p;
@@ -783,10 +784,10 @@ export function navalProduction(host: NavalHost, city: City, queued: Set<string>
         host.enemies.has(u.civId) &&
         u.embarkedOn === null &&
         utype(u.typeId).domain === 'sea' &&
-        cheb(u.x, u.y, city.x, city.y) <= 4
+        cheb(game.map, u.x, u.y, city.x, city.y) <= 4
     );
     const ws = bestWarshipType(host);
-    if (threat && ws && can(ws.id) && !ships.some((s) => isWarship(s) && cheb(s.x, s.y, city.x, city.y) <= 3)) {
+    if (threat && ws && can(ws.id) && !ships.some((s) => isWarship(s) && cheb(game.map, s.x, s.y, city.x, city.y) <= 3)) {
       queued.add('defense');
       return ws.id;
     }
@@ -837,22 +838,22 @@ function findLanding(host: NavalHost, inv: Invasion, target: City, from: Unit): 
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
-      const lx = target.x + dx;
+      const lx = wrapX(game.map, target.x + dx);
       const ly = target.y + dy;
-      const lt = game.map.tiles[ly]?.[lx];
+      const lt = tileAt(game.map, lx, ly);
       if (!lt || !isLand(lt) || game.cityAt(lx, ly)) continue;
       if (game.unitsAt(lx, ly).some((u) => u.civId !== host.civId)) continue;
       // A sea tile next to the landing spot, in our sea.
       for (let ey = -1; ey <= 1; ey++) {
         for (let ex = -1; ex <= 1; ex++) {
-          const sx = lx + ex;
+          const sx = wrapX(game.map, lx + ex);
           const sy = ly + ey;
-          const st = game.map.tiles[sy]?.[sx];
+          const st = tileAt(game.map, sx, sy);
           if (!st || !isOcean(st) || !seas.has(g.sea[sy * w + sx]!)) continue;
           if (game.unitsAt(sx, sy).some((u) => u.civId !== host.civId)) continue;
           const terr = lt.terrain === 'hills' ? -3 : lt.terrain === 'forest' || lt.terrain === 'swamp' ? -1.5 : 0;
           const river = lt.river ? -1 : 0;
-          const score = cheb(sx, sy, from.x, from.y) * 0.3 + terr + river;
+          const score = cheb(game.map, sx, sy, from.x, from.y) * 0.3 + terr + river;
           if (!best || score < best.score) best = { l: { x: lx, y: ly }, s: { x: sx, y: sy }, score };
         }
       }
@@ -914,7 +915,7 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
         if (utype(u.typeId).attack >= 3 && utype(u.typeId).transport! < 3) continue;
         if (u.id === navalMem(game, civId).explorerShipId) continue;
         if (mem.convoys.some((cv) => cv.ship === u.id)) continue;
-        if (cheb(u.x, u.y, st.x, st.y) > 25) continue;
+        if (cheb(game.map, u.x, u.y, st.x, st.y) > 25) continue;
         inv.transports.push(u.id);
         transports.push(u);
         host.busy.add(u.id);
@@ -924,9 +925,9 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     // Escort: one warship if we have one idle.
     if (!inv.escorts.length) {
       const w = game.units.find(
-        (u) => u.civId === civId && isWarship(u) && capacityOf(u) === 0 && !inv.transports.includes(u.id) && cheb(u.x, u.y, st.x, st.y) <= 20 && inStageSea(u)
+        (u) => u.civId === civId && isWarship(u) && capacityOf(u) === 0 && !inv.transports.includes(u.id) && cheb(game.map, u.x, u.y, st.x, st.y) <= 20 && inStageSea(u)
       ) ?? game.units.find(
-        (u) => u.civId === civId && isWarship(u) && !inv.transports.includes(u.id) && !u.cargo.length && cheb(u.x, u.y, st.x, st.y) <= 20 && inStageSea(u)
+        (u) => u.civId === civId && isWarship(u) && !inv.transports.includes(u.id) && !u.cargo.length && cheb(game.map, u.x, u.y, st.x, st.y) <= 20 && inStageSea(u)
       );
       if (w) {
         inv.escorts.push(w.id);
@@ -948,14 +949,14 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
             !hooks.armyIds.has(u.id) &&
             u.id !== hooks.explorerId &&
             landId(game, u.x, u.y) === stageLand &&
-            cheb(u.x, u.y, st.x, st.y) <= 16
+            cheb(game.map, u.x, u.y, st.x, st.y) <= 16
         )
         // Real strike units first (attack above defense), strongest first.
         .sort((a, b) => {
           const ta = utype(a.typeId);
           const tb = utype(b.typeId);
-          const sa = (ta.attack > ta.defense ? 100 : 0) + ta.attack * 3 - cheb(a.x, a.y, st.x, st.y);
-          const sb = (tb.attack > tb.defense ? 100 : 0) + tb.attack * 3 - cheb(b.x, b.y, st.x, st.y);
+          const sa = (ta.attack > ta.defense ? 100 : 0) + ta.attack * 3 - cheb(game.map, a.x, a.y, st.x, st.y);
+          const sb = (tb.attack > tb.defense ? 100 : 0) + tb.attack * 3 - cheb(game.map, b.x, b.y, st.x, st.y);
           return sb - sa || a.id - b.id;
         });
       const hasDef = members.some((u) => !hooks.isAttacker(u));
@@ -1035,7 +1036,7 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     }
     if (hooks.warPlanCiv === target.civId && !areAtWar(host.civ, targetCiv!)) {
       const lead0 = loaded[0]!;
-      if (cheb(lead0.x, lead0.y, target.x, target.y) <= 7 && !hooks.declareWar(target.civId)) {
+      if (cheb(game.map, lead0.x, lead0.y, target.x, target.y) <= 7 && !hooks.declareWar(target.civId)) {
         abandon(host, mem, 40);
         return;
       }
@@ -1051,9 +1052,9 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     const seaSpot = inv.sea!;
     let landed = 0;
     for (const s of loaded) {
-      if (cheb(s.x, s.y, landing.x, landing.y) > 1) {
+      if (cheb(game.map, s.x, s.y, landing.x, landing.y) > 1) {
         const moved = sail(game, s, seaSpot.x, seaSpot.y);
-        if (!moved && cheb(s.x, s.y, landing.x, landing.y) > 1 && s.movesLeft > 0) {
+        if (!moved && cheb(game.map, s.x, s.y, landing.x, landing.y) > 1 && s.movesLeft > 0) {
           inv.blocked++;
           if (inv.blocked > 3) inv.landing = null;
           if (inv.blocked > 8) {
@@ -1063,23 +1064,23 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
         }
       }
       if (!alive(game, s)) continue;
-      if (cheb(s.x, s.y, landing.x, landing.y) <= 1 && areAtWar(host.civ, targetCiv!)) {
+      if (cheb(game.map, s.x, s.y, landing.x, landing.y) <= 1 && areAtWar(host.civ, targetCiv!)) {
         // Unload onto the landing tile (or any free land next to both ship and target).
         const spots: { x: number; y: number }[] = [landing];
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
-            const x = s.x + dx;
+            const x = wrapX(game.map, s.x + dx);
             const y = s.y + dy;
-            const t = game.map.tiles[y]?.[x];
+            const t = tileAt(game.map, x, y);
             if (!t || !isLand(t) || game.cityAt(x, y)) continue;
-            if (cheb(x, y, target.x, target.y) > 2) continue;
+            if (cheb(game.map, x, y, target.x, target.y) > 2) continue;
             spots.push({ x, y });
           }
         }
         while (s.cargo.length) {
           const spot = spots.find(
             (p) =>
-              cheb(p.x, p.y, s.x, s.y) <= 1 &&
+              cheb(game.map, p.x, p.y, s.x, s.y) <= 1 &&
               !game.unitsAt(p.x, p.y).some((u) => u.civId !== civId) &&
               !game.cityAt(p.x, p.y)
           );
@@ -1129,12 +1130,12 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
   // Ships: finish unloading stragglers, bombard, then head home.
   for (const s of transports) {
     if (!alive(game, s)) continue;
-    if (s.cargo.length && cheb(s.x, s.y, target.x, target.y) <= 2) {
+    if (s.cargo.length && cheb(game.map, s.x, s.y, target.x, target.y) <= 2) {
       for (let dy = -1; dy <= 1 && s.cargo.length; dy++) {
         for (let dx = -1; dx <= 1 && s.cargo.length; dx++) {
-          const x = s.x + dx;
+          const x = wrapX(game.map, s.x + dx);
           const y = s.y + dy;
-          const t = game.map.tiles[y]?.[x];
+          const t = tileAt(game.map, x, y);
           if (!t || !isLand(t) || game.cityAt(x, y)) continue;
           if (game.unitsAt(x, y).some((u) => u.civId !== civId)) continue;
           while (s.cargo.length && game.disembark(s, x, y));
@@ -1151,7 +1152,7 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     if (!bombard(host, e, target, 0.5)) strikeShips(host, e, 0.55);
   }
   const attackers = ashore.filter((u) => hooks.isAttacker(u));
-  const adjacent = attackers.filter((u) => cheb(u.x, u.y, target.x, target.y) === 1);
+  const adjacent = attackers.filter((u) => cheb(game.map, u.x, u.y, target.x, target.y) === 1);
   adjacent.sort((a, b) => b.hp / b.maxHp - a.hp / a.maxHp || a.id - b.id);
   for (const u of adjacent) {
     if (!alive(game, u) || u.movesLeft <= 0) continue;
@@ -1168,7 +1169,7 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
   for (const u of ashore) {
     if (!alive(game, u) || u.movesLeft <= 0) continue;
     if (target.civId === civId) break;
-    const d = cheb(u.x, u.y, target.x, target.y);
+    const d = cheb(game.map, u.x, u.y, target.x, target.y);
     if (hooks.isAttacker(u) && d > 1) hooks.walk(u, target.x, target.y, 1);
     else if (!hooks.isAttacker(u)) hooks.fortify(u);
   }
@@ -1286,7 +1287,7 @@ function colonyCandidates(host: NavalHost, hooks: ColonyHooks, mem: NavalMem, or
     for (const p of ports) {
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const x = p.x + dx;
+          const x = wrapX(game.map, p.x + dx);
           const y = p.y + dy;
           if (x < 0 || y < 0 || x >= w || y >= h) continue;
           const i = y * w + x;
@@ -1305,7 +1306,7 @@ function colonyCandidates(host: NavalHost, hooks: ColonyHooks, mem: NavalMem, or
       const cy = (c - cx) / w;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const x = cx + dx;
+          const x = wrapX(game.map, cx + dx);
           const y = cy + dy;
           if (x < 0 || y < 0 || x >= w || y >= h) continue;
           const i = y * w + x;
@@ -1326,7 +1327,7 @@ function colonyCandidates(host: NavalHost, hooks: ColonyHooks, mem: NavalMem, or
       let bd = Infinity;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx;
+          const nx = wrapX(game.map, x + dx);
           const ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const ni = ny * w + nx;
@@ -1351,7 +1352,7 @@ function colonyCandidates(host: NavalHost, hooks: ColonyHooks, mem: NavalMem, or
         let bd = Infinity;
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
-            const nx = x + dx;
+            const nx = wrapX(game.map, x + dx);
             const ny = y + dy;
             if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
             const ni = ny * w + nx;
@@ -1402,14 +1403,14 @@ function pickColonySite(
     const x = c.site % w;
     const y = (c.site - x) / w;
     if ((mem.badSites.get(c.site) ?? -1) > game.turn) continue;
-    if (reserved.some((r) => cheb(r % w, Math.floor(r / w), x, y) < 3)) continue;
+    if (reserved.some((r) => cheb(game.map, r % w, Math.floor(r / w), x, y) < 3)) continue;
     const raw = hooks.siteScore(x, y);
     if (raw < hooks.minSite) continue;
     seen++;
     let v = raw - c.dist * 0.5;
     if (c.landing !== c.site) v -= 2;
-    if (foes.some((f) => cheb(f.x, f.y, x, y) <= 6)) v -= 15;
-    if (hostile.some((u) => cheb(u.x, u.y, x, y) <= 3)) v -= 12;
+    if (foes.some((f) => cheb(game.map, f.x, f.y, x, y) <= 6)) v -= 15;
+    if (hostile.some((u) => cheb(game.map, u.x, u.y, x, y) <= 3)) v -= 12;
     if (!best || v > best.value) best = { ...c, value: v };
   }
   return best;
@@ -1536,7 +1537,7 @@ function idleCargoShip(host: NavalHost, mem: NavalMem, port: City): Unit | null 
     if (u.id === mem.explorerShipId && !mem.exploreDone) continue;
     if (host.warCivs.length && utype(u.typeId).attack >= 4) continue; // frigates fight
     if (![...seasAround(game, u.x, u.y)].some((s) => seas.has(s))) continue;
-    const d = cheb(u.x, u.y, port.x, port.y);
+    const d = cheb(game.map, u.x, u.y, port.x, port.y);
     if (d > 30 || d >= bd) continue;
     bd = d;
     best = u;
@@ -1603,7 +1604,7 @@ function findEscort(host: NavalHost, hooks: NavalHooks, port: City): Unit | null
     if (u.civId !== civId || u.embarkedOn !== null || !isMilitaryLand(u)) continue;
     if (host.busy.has(u.id) || host.reserved.has(u.id) || hooks.armyIds.has(u.id) || u.id === hooks.explorerId) continue;
     if (landId(game, u.x, u.y) !== land) continue;
-    const d = cheb(u.x, u.y, port.x, port.y);
+    const d = cheb(game.map, u.x, u.y, port.x, port.y);
     if (d > 10) continue;
     const c = game.cityAt(u.x, u.y);
     if (c && c.civId === civId) {
@@ -1633,7 +1634,7 @@ function runColonies(host: NavalHost, hooks: NavalHooks, ch: ColonyHooks, mem: N
       continue;
     }
     mem.watch.delete(id);
-    if (host.cities.some((c) => cheb(c.x, c.y, pos.x, pos.y) <= 1)) mem.colony.founded++;
+    if (host.cities.some((c) => cheb(game.map, c.x, c.y, pos.x, pos.y) <= 1)) mem.colony.founded++;
   }
   for (const cv of [...mem.convoys]) {
     const ship = cv.ship !== null ? byId.get(cv.ship) : undefined;
@@ -1726,7 +1727,7 @@ function runColonies(host: NavalHost, hooks: NavalHooks, ch: ColonyHooks, mem: N
       if (allHere && ready.length < seats && waited < 2) continue;
       // Enemy warships prowling outside: hold in port a little.
       const danger = game.units.some(
-        (u) => host.enemies.has(u.civId) && u.embarkedOn === null && utype(u.typeId).domain === 'sea' && utype(u.typeId).attack >= 2 && cheb(u.x, u.y, port.x, port.y) <= 3
+        (u) => host.enemies.has(u.civId) && u.embarkedOn === null && utype(u.typeId).domain === 'sea' && utype(u.typeId).attack >= 2 && cheb(game.map, u.x, u.y, port.x, port.y) <= 3
       );
       if (danger && waited < 6) continue;
       for (const u of ready) loadOnto(u, sh);
@@ -1764,14 +1765,14 @@ function runColonies(host: NavalHost, hooks: NavalHooks, ch: ColonyHooks, mem: N
         const ty = Math.floor(cv.landing / w);
         const seaX = cv.sea % w;
         const seaY = Math.floor(cv.sea / w);
-        if (cheb(sh.x, sh.y, tx, ty) > 1) {
+        if (cheb(game.map, sh.x, sh.y, tx, ty) > 1) {
           sail(game, sh, seaX, seaY);
           if (!alive(game, sh)) continue;
-          const d = cheb(sh.x, sh.y, seaX, seaY);
+          const d = cheb(game.map, sh.x, sh.y, seaX, seaY);
           if (d < cv.bestDist) {
             cv.bestDist = d;
             cv.idle = 0;
-          } else if (cheb(sh.x, sh.y, tx, ty) > 1) {
+          } else if (cheb(game.map, sh.x, sh.y, tx, ty) > 1) {
             cv.idle++;
             if (cv.idle === 3) {
               // Blocked approach: any other free water next to the landing.
@@ -1782,15 +1783,15 @@ function runColonies(host: NavalHost, hooks: NavalHooks, ch: ColonyHooks, mem: N
             }
           }
         }
-        if (cv.phase === 'sail' && cheb(sh.x, sh.y, tx, ty) <= 1) {
+        if (cv.phase === 'sail' && cheb(game.map, sh.x, sh.y, tx, ty) <= 1) {
           // Come ashore on the landing tile (or any free land of that island next to the ship).
           const spots: { x: number; y: number }[] = [{ x: tx, y: ty }];
           const isl = landId(game, tx, ty);
           for (let dy = -1; dy <= 1; dy++) {
             for (let dx = -1; dx <= 1; dx++) {
-              const x = sh.x + dx;
+              const x = wrapX(game.map, sh.x + dx);
               const y = sh.y + dy;
-              const t = game.map.tiles[y]?.[x];
+              const t = tileAt(game.map, x, y);
               if (!t || !isLand(t) || landId(game, x, y) !== isl) continue;
               spots.push({ x, y });
             }
@@ -1851,7 +1852,7 @@ function runColonies(host: NavalHost, hooks: NavalHooks, ch: ColonyHooks, mem: N
 
     if (cv.phase === 'land') {
       // The escort follows the colonists and garrisons the new town.
-      const town = host.cities.find((c) => cheb(c.x, c.y, sx, sy) <= 1);
+      const town = host.cities.find((c) => cheb(game.map, c.x, c.y, sx, sy) <= 1);
       if (!escort || game.turn - cv.phaseTurn > 8) {
         if (escort) host.reserved.delete(escort.id);
         mem.convoys = mem.convoys.filter((c) => c !== cv);

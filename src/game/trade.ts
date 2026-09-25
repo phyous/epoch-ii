@@ -1,6 +1,9 @@
 import type { City, TradeRoute, Unit, Tile } from './types';
 import { UNIT_TYPES, activeSpecial } from './types';
 import type { GameMap } from './map';
+import { tileAt, cheb, type GeoMap } from './geo';
+/** Callers without a map measure flat. */
+const FLAT: GeoMap = { width: 1e9, height: 1e9 };
 
 /**
  * Civ II trade (routes, caravans, commodities).
@@ -79,7 +82,7 @@ function radiusTiles(city: City, map: GameMap | null | undefined): Tile[] {
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
       if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-      const t = map.tiles[city.y + dy]?.[city.x + dx];
+      const t = tileAt(map, city.x + dx, city.y + dy);
       if (t) out.push(t);
     }
   }
@@ -134,8 +137,8 @@ export function demandMultiplier(dest: City, map: GameMap | null | undefined, co
 }
 
 /** Civ II tile distance (king moves). */
-export function tradeDistance(a: City, b: City): number {
-  return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+export function tradeDistance(a: City, b: City, geo: GeoMap = FLAT): number {
+  return cheb(geo, a.x, a.y, b.x, b.y);
 }
 
 function routesArray(city: City): TradeRoute[] {
@@ -190,14 +193,15 @@ export function planRoute(
   from: City,
   to: City,
   cities: City[] = [],
-  valueOf?: (a: City, b: City) => number
+  valueOf?: (a: City, b: City) => number,
+  geo: GeoMap = FLAT
 ): RoutePlan {
   const no = (reason: string): RoutePlan => ({ ok: false, reason, replace: [] });
   if (from.id === to.id) return no('Pick a different city.');
   const all = cities.length ? cities : [from, to];
   const fromRoutes = routesOf(from, all);
   if (fromRoutes.some((r) => r.partnerId === to.id)) return no('Route already exists.');
-  if (from.civId === to.civId && tradeDistance(from, to) < MIN_ROUTE_DISTANCE) {
+  if (from.civId === to.civId && tradeDistance(from, to, geo) < MIN_ROUTE_DISTANCE) {
     return no(`Destination too close (domestic routes need ${MIN_ROUTE_DISTANCE}+ tiles).`);
   }
   const value = valueOf ? valueOf(from, to) : 0;
@@ -216,8 +220,8 @@ export function planRoute(
 }
 
 /** Legacy string form of planRoute (null = allowed). */
-export function canEstablishRoute(from: City, to: City, cities: City[] = [], valueOf?: (a: City, b: City) => number): string | null {
-  const p = planRoute(from, to, cities, valueOf);
+export function canEstablishRoute(from: City, to: City, cities: City[] = [], valueOf?: (a: City, b: City) => number, geo: GeoMap = FLAT): string | null {
+  const p = planRoute(from, to, cities, valueOf, geo);
   return p.ok ? null : p.reason;
 }
 
@@ -227,9 +231,10 @@ export function establishRoute(
   turn: number,
   caravan: Unit,
   cities: City[] = [],
-  valueOf?: (a: City, b: City) => number
+  valueOf?: (a: City, b: City) => number,
+  geo: GeoMap = FLAT
 ): TradeRoute | null {
-  const plan = planRoute(from, to, cities, valueOf);
+  const plan = planRoute(from, to, cities, valueOf, geo);
   if (!plan.ok) return null;
   const ut = UNIT_TYPES.find((u) => u.id === caravan.typeId);
   if (!ut?.caravan) return null;

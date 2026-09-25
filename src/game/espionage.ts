@@ -2,6 +2,8 @@ import type { City, CivState, Unit } from './types';
 import { UNIT_TYPES, CIVS, TECHS, BUILDINGS } from './types';
 import type { RNG } from './rng';
 import { availableTechs } from './tech';
+import { cheb, type GeoMap } from './geo';
+const FLAT: GeoMap = { width: 1e9, height: 1e9 };
 
 /**
  * Civ II espionage (Envoy = Diplomat, Agent = Spy).
@@ -83,6 +85,8 @@ export interface SpyRules {
   atWar(a: number, b: number): boolean;
   /** City is in civil disorder. */
   inDisorder(city: City): boolean;
+  /** Map geometry (distances wrap east–west on round worlds). */
+  geo(): GeoMap;
 }
 
 let spyRules: SpyRules | null = null;
@@ -93,7 +97,6 @@ export function registerSpyRules(rules: SpyRules | null): void {
 
 const typeOf = (id: string) => UNIT_TYPES.find((u) => u.id === id);
 const isAgent = (u: Unit) => u.typeId === 'agent';
-const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 function isSpy(unit: Unit): boolean {
   return !!typeOf(unit.typeId)?.spy;
@@ -122,7 +125,7 @@ export function inciteImmune(city: City, target: CivState): string | null {
  */
 export function inciteCost(city: City, target: CivState): number {
   const cap = spyRules?.capitalOf(target.id);
-  let dist = cap ? Math.min(32, cheb(cap.x, cap.y, city.x, city.y)) : 32;
+  let dist = cap ? Math.min(32, cheb(spyRules?.geo() ?? FLAT, cap.x, cap.y, city.x, city.y)) : 32;
   if (target.government === 'collective') dist = 10;
   const units = spyRules ? spyRules.unitsAt(city.x, city.y).filter((u) => u.civId === city.civId) : [];
   const unitCost = units.reduce((a, u) => a + (typeOf(u.typeId)?.cost ?? 0), 0);
@@ -378,7 +381,7 @@ export function bribeCost(target: Unit, owner: CivState): number {
   const cost = Math.max(10, ut?.cost ?? 10);
   if (owner.isBarbarian) return Math.max(20, cost);
   const cap = spyRules?.capitalOf(owner.id);
-  const dist = cap ? Math.min(32, cheb(cap.x, cap.y, target.x, target.y)) : 32;
+  const dist = cap ? Math.min(32, cheb(spyRules?.geo() ?? FLAT, cap.x, cap.y, target.x, target.y)) : 32;
   let price = ((Math.max(0, owner.gold) + 750) / (dist + 2)) * (cost / 10);
   if (ut?.settler) price *= 2;
   price *= 0.5 + 0.5 * (target.hp / Math.max(1, target.maxHp));

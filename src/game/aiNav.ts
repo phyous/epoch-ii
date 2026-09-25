@@ -9,7 +9,9 @@ import { attackWinChance, pickDefender, stackKillChance } from './combat';
 import { isLand } from './map';
 import { MinHeap, landStepCost, type PathNode } from './pathfinding';
 import { techAttackBonus, techDefenseBonus } from './techBonuses';
-import { cheb as geoCheb, tileAt } from './geo';
+import { tileAt } from './geo';
+/** Chebyshev distance (map-aware: wraps east–west on round worlds). */
+export { cheb } from './geo';
 
 const TYPE_BY_ID = new Map<string, UnitType>(UNIT_TYPES.map((u) => [u.id, u]));
 
@@ -94,18 +96,6 @@ export function attackersNeededVs(game: Game, attacker: Unit, x: number, y: numb
   return Math.min(8, n1 + Math.min(2, defs.length - 1));
 }
 
-/**
- * Chebyshev distance on the current game's map (wraps east–west on round worlds).
- * AI modules call this without a map; `setNavMap` points it at the game in play.
- */
-export function cheb(ax: number, ay: number, bx: number, by: number): number {
-  return geoCheb(navMap, ax, ay, bx, by);
-}
-let navMap: { width: number; height: number; wrap?: boolean } = { width: 1e9, height: 1e9 };
-/** Called by Game when it builds or loads a map. */
-export function setNavMap(map: { width: number; height: number; wrap?: boolean }): void {
-  navMap = map;
-}
 
 /**
  * Dijkstra move-cost field for a land unit of `civId` from (sx,sy).

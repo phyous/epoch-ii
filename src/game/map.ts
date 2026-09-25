@@ -1,7 +1,7 @@
 import type { Tile, Terrain, MapSize, WorldOptions, WorldChoice } from './types';
 import { mapDims, TERRAIN_YIELD, SPECIALS, DEFAULT_WORLD } from './types';
 import type { RNG } from './rng';
-import { tileAt, forEachInRadius, cheb as gcheb, wrapX } from './geo';
+import { tileAt, wrapX, forEachInRadius, cheb as gcheb } from './geo';
 
 export interface GameMap {
   width: number;

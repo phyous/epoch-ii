@@ -5,6 +5,7 @@ import { isLand } from './map';
 import { availableTechs, unlockedUnits } from './tech';
 import { barbarianUnitPool, barbarianSpawnProfile, ensureBarbarianCiv } from './barbarians';
 import { difficultyProfile } from './difficulty';
+import { tileAt, cheb } from './geo';
 
 /**
  * Tribal villages ("goody huts"). Stored on the tile as `tile.hut`.
@@ -19,7 +20,7 @@ export function placeHuts(game: Game, starts: { x: number; y: number }[]): numbe
   const map = game.map;
   const land: Tile[] = [];
   for (let y = 1; y < map.height - 1; y++) {
-    for (let x = 1; x < map.width - 1; x++) {
+    for (let x = map.wrap ? 0 : 1; x < map.width - (map.wrap ? 0 : 1); x++) {
       const t = map.tiles[y]![x]!;
       if (isLand(t)) land.push(t);
     }
@@ -29,7 +30,7 @@ export function placeHuts(game: Game, starts: { x: number; y: number }[]): numbe
   const candidates = land.filter(
     (t) =>
       t.terrain !== 'mountains' &&
-      starts.every((s) => Math.max(Math.abs(s.x - t.x), Math.abs(s.y - t.y)) > 3)
+      starts.every((s) => cheb(game.map, s.x, s.y, t.x, t.y) > 3)
   );
   // Fisher-Yates with the game RNG (deterministic per seed)
   for (let i = candidates.length - 1; i > 0; i--) {
@@ -40,17 +41,16 @@ export function placeHuts(game: Game, starts: { x: number; y: number }[]): numbe
   }
   // Every seat gets 1–2 villages within about 6 tiles of its start, so the human
   // has something to find before the AI explorers sweep the map.
-  const cheb = (a: { x: number; y: number }, b: { x: number; y: number }) =>
-    Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const d8 = (a: { x: number; y: number }, b: { x: number; y: number }) => cheb(game.map, a.x, a.y, b.x, b.y);
   for (const s of starts) {
     const near = candidates.filter((t) => {
-      const d = cheb(s, t);
-      return d >= 4 && d <= 6 && starts.every((o) => o === s || cheb(o, t) > 6);
+      const d = d8(s, t);
+      return d >= 4 && d <= 6 && starts.every((o) => o === s || d8(o, t) > 6);
     });
     let got = 0;
     for (const t of near) {
       if (got >= 2) break;
-      if (placed.some((p) => cheb(p, t) < 3)) continue;
+      if (placed.some((p) => d8(p, t) < 3)) continue;
       t.hut = true;
       placed.push({ x: t.x, y: t.y });
       got++;
@@ -58,7 +58,7 @@ export function placeHuts(game: Game, starts: { x: number; y: number }[]): numbe
   }
   for (const t of candidates) {
     if (placed.length >= target) break;
-    if (placed.some((p) => cheb(p, t) < 3)) continue;
+    if (placed.some((p) => d8(p, t) < 3)) continue;
     t.hut = true;
     placed.push({ x: t.x, y: t.y });
   }
@@ -72,7 +72,7 @@ type HutOutcome = 'gold' | 'tech' | 'mercenaries' | 'city' | 'settler' | 'barbar
  * Barbarians never pop huts.
  */
 export function enterHut(game: Game, unit: Unit): string | null {
-  const tile = game.map.tiles[unit.y]?.[unit.x];
+  const tile = tileAt(game.map, unit.x, unit.y);
   if (!tile || !tile.hut) return null;
   if (unit.civId === BARBARIAN_CIV_ID) return null;
   const civ = game.civs[unit.civId];
@@ -83,10 +83,10 @@ export function enterHut(game: Game, unit: Unit): string | null {
   const nearCapital = game.cities.some(
     (c) =>
       c.buildings.includes('palace') &&
-      Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 4
+      cheb(game.map, c.x, c.y, unit.x, unit.y) <= 4
   );
   const nearCity = game.cities.some(
-    (c) => Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 3
+    (c) => cheb(game.map, c.x, c.y, unit.x, unit.y) <= 3
   );
   const level = game.config.barbarians ?? 'restless';
   const firstRaid =
@@ -102,7 +102,7 @@ export function enterHut(game: Game, unit: Unit): string | null {
   // A free city needs open land away from other cities (Civ II).
   const cityOk =
     isLand(tile) &&
-    !game.cities.some((c) => Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 3);
+    !game.cities.some((c) => cheb(game.map, c.x, c.y, unit.x, unit.y) <= 3);
 
   const table: [HutOutcome, number][] = [
     ['gold', 30],
@@ -185,7 +185,7 @@ export function enterHut(game: Game, unit: Unit): string | null {
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
-          const t = game.map.tiles[unit.y + dy]?.[unit.x + dx];
+          const t = tileAt(game.map, unit.x + dx, unit.y + dy);
           if (!t || !isLand(t) || game.cityAt(t.x, t.y)) continue;
           if (game.unitsAt(t.x, t.y).some((o) => o.civId !== BARBARIAN_CIV_ID)) continue;
           spots.push({ x: t.x, y: t.y });
