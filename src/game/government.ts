@@ -1,17 +1,17 @@
 import type { CivState, GovernmentId, GovernmentDef } from './types';
-import { techFreeSupportBonus } from './techBonuses';
 
 /**
  * Original-named governments with Civ II semantics (homage balance, not Civ IP).
  * The engine reads these fields directly — tweak here, not in economy/game code.
  *
- *  autocracy    ≈ Despotism   — tile penalty, high distance corruption, martial law
+ *  autocracy    ≈ Despotism   — tile penalty (lifted while celebrating), high distance corruption, martial law
  *  monarchy     ≈ Monarchy    — moderate corruption, martial law, 3 free units/city
- *  senate       ≈ Republic    — +1 trade on trade tiles, unit unrest abroad, settlers eat 2
- *  commonwealth ≈ Democracy   — +1 trade, low flat corruption, 2 unrest per unit abroad,
- *                               collapses after 2 turns of civil disorder
- *  collective   ≈ Communism   — flat corruption (no distance), strong martial law
- *  creed        ≈ Fundamentalism — no unhappy citizens, tithes, −50% science
+ *  senate       ≈ Republic    — +1 trade on trade tiles, unrest from units abroad beyond the first,
+ *                               settlers eat 2, collapses after 3 turns of disorder
+ *  commonwealth ≈ Democracy   — +1 trade, no corruption, 2 unrest per unit abroad, 100% rates,
+ *                               immune to incite, collapses after 2 turns of civil disorder
+ *  collective   ≈ Communism   — flat corruption (no distance), strong martial law, no empire-size unrest
+ *  creed        ≈ Fundamentalism — no unhappy citizens, tithes, −50% science, 10 free units, Fanatics
  */
 export const GOVERNMENTS: GovernmentDef[] = [
   {
@@ -25,10 +25,15 @@ export const GOVERNMENTS: GovernmentDef[] = [
     happiness: 0,
     requires: null,
     desc:
-      'One ruler, one law. −1 on any tile yield above 2 unless the city celebrates; corruption climbs fast with distance. Up to 3 units per city keep order (martial law) and 3 units per city are free.',
+      'One ruler, one law. −1 on any tile yield above 2 unless the city celebrates; corruption and waste climb fast with distance. Up to 3 units per city keep order (martial law) and 3 units per city are free.',
+    rulerTitle: 'Emperor',
+    celebrationLiftsPenalty: true,
     corruptionBase: 0.05,
     corruptionPerTile: 0.05,
     corruptionCap: 0.7,
+    wasteBase: 0.02,
+    wastePerTile: 0.02,
+    wasteCap: 0.3,
     tilePenalty: true,
     tradeBonus: false,
     settlerFood: 1,
@@ -52,9 +57,13 @@ export const GOVERNMENTS: GovernmentDef[] = [
     requires: 'monarchy',
     desc:
       'Stable crown. No tile penalty; moderate corruption. Martial law (3 units), 3 free units per city. Celebrating cities gain +1 trade on trade tiles.',
+    rulerTitle: 'King',
     corruptionBase: 0.05,
     corruptionPerTile: 0.035,
     corruptionCap: 0.55,
+    wasteBase: 0.01,
+    wastePerTile: 0.015,
+    wasteCap: 0.2,
     tilePenalty: false,
     tradeBonus: false,
     settlerFood: 1,
@@ -77,10 +86,17 @@ export const GOVERNMENTS: GovernmentDef[] = [
     happiness: 0,
     requires: 'the_republic',
     desc:
-      'Civic debate. +1 trade on every tile that already yields trade; every unit costs a shield and Settlers eat 2 food. Each aggressive unit abroad makes 1 citizen unhappy; war breeds weariness. Celebrating cities grow +1 each turn.',
+      'Civic debate. +1 trade on every tile that already yields trade; every unit costs a shield and Settlers eat 2 food. Each aggressive unit abroad beyond the first makes 1 citizen unhappy. Celebrating cities grow +1 each turn. Three turns of civil disorder topple the government.',
+    rulerTitle: 'Consul',
     corruptionBase: 0.02,
     corruptionPerTile: 0.025,
     corruptionCap: 0.45,
+    wasteBase: 0.01,
+    wastePerTile: 0.01,
+    wasteCap: 0.15,
+    firstAggressorFree: true,
+    collapsesOnDisorder: true,
+    collapseTurns: 3,
     tilePenalty: false,
     tradeBonus: true,
     settlerFood: 2,
@@ -103,10 +119,11 @@ export const GOVERNMENTS: GovernmentDef[] = [
     happiness: 0,
     requires: 'democracy',
     desc:
-      'Popular mandate. +1 trade on trade tiles and a small flat corruption that ignores distance. Each aggressive unit abroad makes 2 citizens unhappy; wars stir unrest. Two turns of civil disorder topple the government. Celebrating cities grow +1 each turn.',
-    corruptionBase: 0.05,
+      'Popular mandate. +1 trade on trade tiles, no corruption or waste, rates up to 100%, and spies cannot incite its cities. Each aggressive unit abroad makes 2 citizens unhappy; a Courthouse makes 1 citizen happy. Two turns of civil disorder topple the government. Celebrating cities grow +1 each turn.',
+    rulerTitle: 'President',
+    corruptionBase: 0,
     corruptionPerTile: 0,
-    corruptionCap: 0.05,
+    corruptionCap: 0,
     tilePenalty: false,
     tradeBonus: true,
     settlerFood: 2,
@@ -118,6 +135,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
     celebrationTrade: false,
     raptureGrow: true,
     collapsesOnDisorder: true,
+    collapseTurns: 2,
   },
   {
     id: 'collective',
@@ -130,18 +148,23 @@ export const GOVERNMENTS: GovernmentDef[] = [
     happiness: 0,
     requires: 'communism',
     desc:
-      'Planned state. Corruption is a flat 15% that ignores distance. Strong martial law (3 units × 2 unhappy), 3 free units per city; celebrating cities gain +1 trade on trade tiles.',
+      'Planned state. Corruption is a flat 15% that ignores distance. Strong martial law (3 units × 2 unhappy), 3 free units per city, no unrest from empire size; Settlers eat 2 food; Cathedrals calm one less. Celebrating cities gain +1 trade on trade tiles.',
+    rulerTitle: 'Premier',
     corruptionBase: 0.15,
     corruptionPerTile: 0,
     corruptionCap: 0.15,
+    wasteBase: 0.03,
+    wastePerTile: 0,
+    wasteCap: 0.03,
     tilePenalty: false,
     tradeBonus: false,
-    settlerFood: 1,
+    settlerFood: 2,
     martialLawMax: 3,
     martialLawEach: 2,
     unhappyPerAggressor: 0,
-    empireBase: 14,
-    empireStep: 14,
+    empireBase: 99,
+    empireStep: 99,
+    noEmpireUnhappy: true,
     celebrationTrade: true,
     raptureGrow: false,
   },
@@ -152,25 +175,31 @@ export const GOVERNMENTS: GovernmentDef[] = [
     production: 1.0,
     science: 0.5,
     unitSupportFree: 0,
-    unitSupportPerCity: 6,
+    unitSupportPerCity: 10,
     happiness: 0,
     requires: 'fundamentalism',
     desc:
-      'Zealous order. No citizen is ever unhappy and temples/colosseums/cathedrals pay tithes in gold, but science is halved. 6 free units per city.',
+      'Zealous order. No citizen is ever unhappy and temples/colosseums/cathedrals pay tithes in gold instead of upkeep, but science is halved. 10 free units per city; Fanatics cost nothing; Settlers eat 2 food. Celebrating cities gain +1 trade on trade tiles.',
+    rulerTitle: 'High Priest',
     corruptionBase: 0.05,
     corruptionPerTile: 0.02,
     corruptionCap: 0.35,
+    wasteBase: 0.02,
+    wastePerTile: 0.01,
+    wasteCap: 0.15,
     tilePenalty: false,
     tradeBonus: false,
-    settlerFood: 1,
+    settlerFood: 2,
     martialLawMax: 0,
     martialLawEach: 0,
     unhappyPerAggressor: 0,
     empireBase: 99,
     empireStep: 99,
     noUnhappy: true,
+    noEmpireUnhappy: true,
+    freeGovUnits: true,
     tithes: true,
-    celebrationTrade: false,
+    celebrationTrade: true,
     raptureGrow: false,
   },
 ];
@@ -186,10 +215,14 @@ export const ANARCHY: GovernmentDef = {
   unitSupportPerCity: 3,
   happiness: 0,
   requires: null,
-  desc: 'Chaos between governments: no science, tile penalty, heavy corruption.',
+  desc: 'Chaos between governments: no taxes, no science and no building upkeep; all trade becomes luxuries. Tile penalty, heavy corruption, no celebrations.',
+  rulerTitle: 'Mr.',
   corruptionBase: 0.1,
   corruptionPerTile: 0.05,
   corruptionCap: 0.8,
+  wasteBase: 0.05,
+  wastePerTile: 0.03,
+  wasteCap: 0.5,
   tilePenalty: true,
   tradeBonus: false,
   settlerFood: 1,
@@ -229,9 +262,27 @@ export function canAdopt(civ: CivState, id: GovernmentId): boolean {
   return availableGovernments(civ).some((g) => g.id === id);
 }
 
-/** Start a revolution: anarchy for a few turns, then new gov. */
+/**
+ * Per-civ wonder lookup registered by the Game (Hall of Free Assembly = Civ II Statue
+ * of Liberty lets the owner pick any government, with a single turn of anarchy).
+ */
+const civWonderHooks = new WeakMap<CivState, (wonderId: string) => boolean>();
+export function registerCivWonderHook(civ: CivState, has: (wonderId: string) => boolean): void {
+  civWonderHooks.set(civ, has);
+}
+export function civHasWonderHook(civ: CivState, wonderId: string): boolean {
+  return civWonderHooks.get(civ)?.(wonderId) ?? false;
+}
+
+/** Governments this civ may pick in a revolution (all of them with the Hall of Free Assembly). */
+export function selectableGovernments(civ: CivState): GovernmentDef[] {
+  return civHasWonderHook(civ, 'liberty') ? GOVERNMENTS : availableGovernments(civ);
+}
+
+/** Start a revolution: anarchy for a few turns (1 with the Hall of Free Assembly), then new gov. */
 export function startRevolution(civ: CivState, next: GovernmentId): string {
-  if (!canAdopt(civ, next) && next !== civ.government) {
+  const liberty = civHasWonderHook(civ, 'liberty');
+  if (!liberty && !canAdopt(civ, next) && next !== civ.government) {
     const avail = availableGovernments(civ);
     if (!avail.some((g) => g.id === next)) {
       return 'That government is not available yet.';
@@ -241,7 +292,7 @@ export function startRevolution(civ: CivState, next: GovernmentId): string {
     return 'Already under that government.';
   }
   civ.pendingGovernment = next;
-  civ.anarchyTurns = 3;
+  civ.anarchyTurns = liberty ? 1 : 3;
   civ.government = 'autocracy'; // interim chaos modeled as autocracy penalties
   const name = getGovernment(next).name;
   return `Revolution! Anarchy begins — ${name} in ${civ.anarchyTurns} turns.`;
@@ -260,15 +311,15 @@ export function tickAnarchy(civ: CivState): string | null {
 }
 
 /**
- * Max science / tax / luxury rate in tenths (Civ II): Anarchy 6 (science forced to 0),
- * Autocracy 6, Monarchy 7, Collective 8, Senate 8, Commonwealth 9, Creed 8.
+ * Max science / tax / luxury rate in tenths (Civ II): Anarchy 6 (all trade goes to
+ * luxuries), Autocracy 6, Monarchy 7, Collective 8, Senate 8, Commonwealth 10, Creed 8.
  */
 export const MAX_RATE: Record<GovernmentId, number> = {
   autocracy: 6,
   monarchy: 7,
   collective: 8,
   senate: 8,
-  commonwealth: 9,
+  commonwealth: 10,
   creed: 8,
 };
 
@@ -279,7 +330,17 @@ export function maxRate(civ: CivState): number {
 
 /** Units a single city supports without paying shields (per-city Civ II support). */
 export function freeUnitsPerCity(civ: CivState): number {
-  return activeGovernment(civ).unitSupportPerCity + techFreeSupportBonus(civ, 1);
+  return activeGovernment(civ).unitSupportPerCity;
+}
+
+/** Ruler title for dialogs ("King Caesar") and celebrations ("We Love the King Day"). */
+export function rulerTitle(civ: CivState): string {
+  return activeGovernment(civ).rulerTitle;
+}
+
+/** Civ II celebration name: "We Love the King Day", "We Love the President Day", … */
+export function celebrationName(civ: CivState): string {
+  return `We Love the ${rulerTitle(civ)} Day`;
 }
 
 /** Legacy civ-wide free support (kept for callers/UI). */
@@ -288,14 +349,11 @@ export function freeUnitSupport(civ: CivState, cityCount: number): number {
 }
 
 /**
- * War weariness: extra unhappy citizens per city while at war with living
- * non-barbarian civs. Senate +1 (any war); Commonwealth +1 per war (cap 2).
- * Name kept for existing callers.
+ * Legacy per-war weariness (Epoch-only, removed for Civ II parity): Civ II has no unrest
+ * for merely being at war — only aggressive units abroad (cityMoodContext). Always 0;
+ * kept so old callers keep compiling.
  */
-export function commonwealthWarUnrest(civ: CivState, nonBarbWarCount: number): number {
-  if (civ.anarchyTurns > 0 || nonBarbWarCount <= 0) return 0;
-  if (civ.government === 'commonwealth') return Math.min(2, nonBarbWarCount);
-  if (civ.government === 'senate') return 1;
+export function commonwealthWarUnrest(_civ: CivState, _nonBarbWarCount: number): number {
   return 0;
 }
 
@@ -336,6 +394,14 @@ export function govModifiers(civ: CivState): {
     science: g.science,
     happiness: g.happiness,
   };
+}
+
+/** Share of a city's shields lost to waste (0..1) before courthouse/palace (Civ II). */
+export function wasteRate(civ: CivState, capitalDist: number, isCapital: boolean): number {
+  if (isCapital) return 0;
+  const g = activeGovernment(civ);
+  const d = Number.isFinite(capitalDist) ? capitalDist : 12;
+  return Math.min(g.wasteCap ?? 0, (g.wasteBase ?? 0) + (g.wastePerTile ?? 0) * d);
 }
 
 /** Share of a city's trade lost to corruption (0..1) before courthouse/palace. */

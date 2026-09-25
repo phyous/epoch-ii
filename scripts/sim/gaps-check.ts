@@ -181,7 +181,8 @@ section('4. AI buys emergency defenders (even right after finishing a project)')
   const { g, e } = board();
   const ai = 0 === g.config.playerCivId ? e : 0;
   const threatened = city(g, ai, 4, 5, 4);
-  g.civs[ai]!.gold = 600;
+  // Build 1 (Civ II): units cost twice as much per shield to buy; an empty box doubles again.
+  g.civs[ai]!.gold = 2000;
   const enemyCiv = g.civs.find((c) => c.inGame && c.id !== ai && !c.isBarbarian)!.id;
   declareWar(g.civs[ai]!, g.civs[enemyCiv]!);
   g.spawnUnit(enemyCiv, 'legion', 5, 5);

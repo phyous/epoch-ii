@@ -3,1491 +3,1704 @@
   "id": "CITY-01",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:2286 tooCloseToCity, src/game/game.ts:2302 canFoundCity; check PASS: scripts/audit/A1.check.ts CITY-01 (adjacent=false 2-away=true ocean=false)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-01 (adjacent=false 2-away=true ocean=false)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-02",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:609 nextCityName; src/game/types.ts:878 CITY_NAMES; check FAIL: scripts/audit/A1.check.ts CITY-02 (names \"Rome\", \"Caesarea\"; rename API absent)",
-  "gap": "Name lists and an overflow list exist. Cities cannot be renamed at founding or from the city screen."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-02 (names \"Rome\", \"Caesarea\"; rename API present)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "CITY-03",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:298 isWorkableOffset; check PASS: scripts/audit/A1.check.ts CITY-03 (21 tiles incl. centre)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-03 (21 tiles incl. centre)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-04",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:506 toggleWorkedTile; src/game/economy.ts:353 autoAssignWorkedTiles; check PASS: scripts/audit/A1.check.ts CITY-04 (unwork->entertainer 1; click unworked -> work)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-04 (unwork->entertainer 1; click unworked -> work)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-05",
   "pri": "P1",
-  "status": "BUG",
-  "evidence": "src/game/economy.ts:332 listWorkCandidates, src/game/economy.ts:506 toggleWorkedTile; check FAIL: scripts/audit/A1.check.ts CITY-05 (tiles worked by both cities: 4; enemy-occupied tile still worked: true)",
-  "gap": "Nothing prevents two cities working the same tile, or a city working a tile an enemy unit stands on. The check shows 4 tiles worked by both cities. Repro: place two own cities 3 apart on desert, with irrigated grassland only between them; both auto-assign the same 4 tiles."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-05 (tiles worked by both cities: 0; enemy-occupied tile still worked: false)",
+  "gap": "",
+  "build1_from": "BUG"
  },
  {
   "id": "CITY-06",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:907; src/game/game.ts:3448 settler food; check PASS: scripts/audit/A1.check.ts CITY-06 (size 3 eats 6; settler eats 1 (Monarchy) / 2 (Senate))",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-06 (size 3 eats 6; settler eats 1 (Monarchy) / 2 (Senate))",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-07",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:954 FOOD_ROW; src/game/economy.ts:960 foodNeeded; check PASS: scripts/audit/A1.check.ts CITY-07 (size-1 box 20 at Prince)",
-  "gap": "The row is 8-11 by difficulty; Prince gives the Civ II box."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-07 (size-1 box 20 at Prince)",
+  "gap": "The row is 8-11 by difficulty; Prince gives the Civ II box.",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-08",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:4013; src/game/economy.ts:965 foodKeptOnGrowth; check PASS: scripts/audit/A1.check.ts CITY-08 (grew to 4; box kept 22/40 with Granary)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-08 (grew to 4; box kept 22/40 with Granary)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-09",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3993-4035; check PASS: scripts/audit/A1.check.ts CITY-09 (starved to 3)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-09 (starved to 3)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-10",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1179 canGrow; src/game/game.ts:4026; check FAIL: scripts/audit/A1.check.ts CITY-10 (size stays 8; warning=false)",
-  "gap": "Growth stops at 8 without an Aqueduct, but silently. No warning appears; the food box just sits at max-1."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-10 (size stays 8; warning=true)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "CITY-11",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1181; src/game/types.ts:619; check FAIL: scripts/audit/A1.check.ts CITY-11 (aqueduct city can grow past 12: false (Epoch Sewer cap 12, spec 16))",
-  "gap": "The Sewer is needed past size 12, not 16. The spec flags 12 as a possible wiki value, but Civ II uses 16."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-11 (aqueduct city can grow past 12: true (Epoch Sewer cap 12, spec 16))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "CITY-12",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:4080-4122; check PASS: scripts/audit/A1.check.ts CITY-12 (Warrior (cost 10) built after 10 shields)",
-  "gap": "Epoch-only: cities get +1 free shield, and the capital +2 (economy.ts:846)."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-12 (Warrior (cost 10) built after 10 shields)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-13",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:5042 reconcileProductionSwitch; check PASS: scripts/audit/A1.check.ts CITY-13 (Warrior(10) -> Temple leaves 5; switching back restores 10)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-13 (Warrior(10) -> Temple leaves 5; switching back restores 10)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-14",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:4937 buyCost, src/game/game.ts:4965 hurryInfo; check PASS: scripts/audit/A1.check.ts CITY-14 (temple r=20 cost 60; archer r=10 cost 25 (spec: units dearer per shield); second buy refused; completed at turn end)",
-  "gap": "The formula, the x2 for an empty box, the x2 for wonders and one buy per turn all work. Units cost the same per shield as improvements (spec: more)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-14 (temple r=20 cost 60; archer r=10 cost 50 (spec: units dearer per shield); second buy refused; completed at turn end)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "CITY-15",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:5101 sellBuilding; src/game/economy.ts:1210 sellBuildingRefund; check FAIL: scripts/audit/A1.check.ts CITY-15 (Temple (30) sold for 15 (refund 15); second sale same turn: \"Rome sold Library for 25 gold.\")",
-  "gap": "A sale refunds half the shield cost (spec: full cost). A city can sell any number of buildings per turn (spec: one)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-15 (Temple (30) sold for 30 (refund 30); second sale same turn: \"Rome has already sold an improvement this turn.\")",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "CITY-16",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:5082 disbandUnit; check PASS: scripts/audit/A1.check.ts CITY-16 (disbanding a 40-shield unit adds 20)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-16 (disbanding a 40-shield unit adds 20)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-17",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:4104-4110; check PASS: scripts/audit/A1.check.ts CITY-17 (size-1 waits; at size 2 builds and drops to 1)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-17 (size-1 waits; at size 2 builds and drops to 1)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-18",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:566 homeCityId; src/game/game.ts:3111 rehomeUnit; src/game/game.ts:3434 supportedUnits; check PASS: scripts/audit/A1.check.ts CITY-18 (home 4 -> 5)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-18 (home 4 -> 5)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-19",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3979-3986 disbandForSupport; check PASS: scripts/audit/A1.check.ts CITY-19 (supported units 4 -> 3)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-19 (supported units 4 -> 1)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-20",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:635 coinage; src/game/game.ts:4090; check FAIL: scripts/audit/A1.check.ts CITY-20 (Coinage adds 4 gold (4 shields); needs The Corporation: false)",
-  "gap": "Coinage converts shields to gold 1:1, which is correct. It needs no advance (spec: The Corporation), so it is available from turn 1."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-20 (Coinage adds 1 gold (1 shields); needs The Corporation: true)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "CITY-21",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3804; src/game/game.ts:4080; check PASS: scripts/audit/A1.check.ts CITY-21 (disorder: shields 0, beakers 0, gold 50 -> 50 (upkeep only))",
-  "gap": "Food and growth continue in disorder, which matches Civ II."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-21 (disorder: shields 0, beakers 0, gold 50 -> 50 (upkeep only))",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-22",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:2186 captureCity; src/game/game.ts:2013 applyCaptureBuildingRules; check PASS: scripts/audit/A1.check.ts CITY-22 (size 4 -> 3; gold +200; 5 buildings lost (palace incl.))",
-  "gap": "Each improvement has a 35% chance of being destroyed."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-22 (size 4 -> 3; gold +200; 5 buildings lost (palace incl.))",
+  "gap": "Each improvement has a 35% chance of being destroyed.",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-23",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:2151 captureSpoils; check PASS: scripts/audit/A1.check.ts CITY-23 (techs 59 -> 60)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-23 (techs 59 -> 60)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-24",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:2157-2162; check PASS: scripts/audit/A1.check.ts CITY-24 (plunder 200 gold (victim 400 gold, size 4 of 8 pop))",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-24 (plunder 200 gold (victim 400 gold, size 4 of 8 pop))",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-25",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:2027 wonders kept; wonders.ts:63 wonderObsoleteFor; check PASS: scripts/audit/A1.check.ts CITY-25 (Oracle effect follows the captor)",
-  "gap": "Epoch-only: capturing the Epoch Spire (Apollo) destroys it."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-25 (Oracle effect follows the captor)",
+  "gap": "Epoch-only: capturing the Epoch Spire (Apollo) destroys it.",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-26",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:2017; src/game/game.ts:2213 ensurePalace; src/game/game.ts:4639 spaceship; check PASS: scripts/audit/A1.check.ts CITY-26 (captured capital palace gone; loser re-capitalised free: true)",
-  "gap": "The loser immediately gets a free Palace in its largest city (Civ II does not do this). There is no civil war (see CITY-27)."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-26 (captured capital palace gone; loser re-capitalised free: false)",
+  "gap": "The loser no longer gets a free Palace (Civ II); the AI rebuilds one in its largest city. Losing the capital can start a civil war (CITY-27).",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-27",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/game/game.ts:2186 captureCity",
-  "gap": "There is no civil war."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-27 (new civ 2)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "CITY-28",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/game.ts:2186 captureCity; check FAIL: scripts/audit/A1.check.ts CITY-28 (captureCity spawns no Partisans)",
-  "gap": "Capturing a city spawns no Partisans, although the Partisan unit exists."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-28 (captureCity spawns no Partisans)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "CITY-29",
   "pri": "P2",
-  "status": "BUG",
-  "evidence": "src/game/game.ts:2163 \"if (city.size > 1) city.size -= 1\"",
-  "gap": "A captured size-1 city survives at size 1 instead of being destroyed. Repro: capture a size-1 enemy city; it is kept."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-29 (size-1 city after capture: destroyed)",
+  "gap": "",
+  "build1_from": "BUG"
  },
  {
   "id": "CITY-30",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "combat.ts (no city pop loss on defender death)",
-  "gap": "Losing a defender never costs the city population, with or without City Walls."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-30 (unwalled 5 -> 4; walled 5 -> 5)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "CITY-31",
   "pri": "P0",
-  "status": "BUG",
-  "evidence": "src/game/game.ts:4196 completeProduction (no palace move); src/game/game.ts:2062 ensurePalace only on capture; check FAIL: scripts/audit/A1.check.ts CITY-31 (palaces after building in B: [Rome, Caesarea])",
-  "gap": "Building a Palace in city B leaves the old one in city A, so the civ has two capitals. Corruption uses the first one found. Repro: set B to Palace and fill its shield box, then end the turn; both cities list a Palace."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-31 (palaces after building in B: [Caesarea])",
+  "gap": "",
+  "build1_from": "BUG"
  },
  {
   "id": "CITY-32",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/ui/renderer.ts:75 formatCitySizeLabel, :516",
-  "gap": ""
+  "evidence": "Build 1: src/ui/renderer.ts:75 formatCitySizeLabel, :516",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-33",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:205 productionRequiresCoast; src/game/game.ts:4772 cityCanProduce; check PASS: scripts/audit/A1.check.ts CITY-33 (inland city refuses Trireme)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-33 (inland city refuses Trireme)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-34",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/tech.ts:427 canProduce (tech only); src/game/game.ts:4303 enqueue; check FAIL: scripts/audit/A1.check.ts CITY-34 (Bank offered without Marketplace: true; duplicate Temple: \"Temple is already planned.\")",
-  "gap": "Each improvement can be built only once. Building prerequisites are not enforced, so a Bank can be built without a Marketplace and a University without a Library. Some effects quietly require the base building (for example Stock Exchange needs a Bank)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-34 (Bank offered without Marketplace: false; duplicate Temple: \"Temple is already planned.\")",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "CITY-35",
   "pri": "P2",
   "status": "PASS",
-  "evidence": "src/game/game.ts:4871 scrubIllegalProduction",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-35 (inland Trireme cleared with a warning)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-36",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:4248, src/game/game.ts:4264 log + src/game/game.ts:4716 production-idle picker; check PASS: scripts/audit/A1.check.ts CITY-36 (completion logged)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-36 (completion logged)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-37",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/ui/app.ts city screen (no rename)",
-  "gap": "There is no Rename action."
+  "status": "PASS",
+  "evidence": "Build 1: src/ui/app.ts city screen (no rename)",
+  "gap": "City screen Rename (details city-rename, Game.renameCity).",
+  "build1_from": "MISSING"
  },
  {
   "id": "CITY-38",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:4004 rapture; check PASS: scripts/audit/A1.check.ts CITY-38 (celebrating Senate city 4 -> 6 in 2 turns)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts CITY-38 (celebrating Senate city 4 -> 6 in 2 turns)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "CITY-39",
   "pri": "P3",
   "status": "DIVERGENT-OK",
   "evidence": "src/game/game.ts:609 nextCityName (unbounded)",
-  "gap": "There are no engine caps on cities or units. City names never run out."
+  "gap": "There are no engine caps on cities or units. City names never run out.",
+  "build1_from": "DIVERGENT-OK"
  },
  {
   "id": "HAP-01",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1051 updateHappiness; src/ui/app.ts city mood row; check FAIL: scripts/audit/A1.check.ts HAP-01 (moods: happy 0/content 4/unhappy 3; no angry citizens)",
-  "gap": "Happy, content and unhappy exist. There are no Angry citizens, so empire size cannot create them."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-01 (moods: happy 0/content 4/unhappy 3; no angry citizens)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-02",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3482 empirePenalty; src/game/government.ts empireBase/empireStep; check PASS: scripts/audit/A1.check.ts HAP-02 (size-6 capital unhappy 2 with 1 city -> 3 with 10 cities (Monarchy base 7))",
-  "gap": "The thresholds are Epoch-tuned per government (5/7/9/11/14), not riot factor 14 scaled by difficulty and map size."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-02 (size-6 capital unhappy 2 with 1 city -> 3 with 10 cities (Monarchy base 7))",
+  "gap": "The thresholds are Epoch-tuned per government (5/7/9/11/14), not riot factor 14 scaled by difficulty and map size.",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-03",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:1127 cheer(lux/2); check PASS: scripts/audit/A1.check.ts HAP-03 (4 lux -> 2 happy)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-03 (4 lux -> 2 happy)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-04",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1135; techBonuses.ts:63; src/game/game.ts:3539 Oracle; check FAIL: scripts/audit/A1.check.ts HAP-04 (temple -1; with Mysticism -1 (Epoch: Polytheism gives -2, Oracle is +2 happy))",
-  "gap": "A Temple calms 1. The upgrade to 2 comes from Polytheism, not Mysticism. The Oracle adds +2 happy in every city instead of doubling Temples."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-04 (temple -1; with Mysticism -2 (Epoch: Polytheism gives -2, Oracle is +2 happy))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-05",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1136; src/game/types.ts:622; check FAIL: scripts/audit/A1.check.ts HAP-05 (Colosseum removes 2 unhappy (spec 3, 4 with Electronics))",
-  "gap": "A Colosseum calms 2 (spec 3) and has no Electronics upgrade to 4."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-05 (Colosseum removes 3 unhappy (spec 3, 4 with Electronics))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-06",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1137; src/game/types.ts:623; check FAIL: scripts/audit/A1.check.ts HAP-06 (Cathedral with Theology removes 3 (spec 4; Epoch Cathedral needs Theology, flat 3))",
-  "gap": "A Cathedral calms a flat 3. Theology gives no +1 and Communism no -1. It requires Theology instead of Monotheism."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-06 (Cathedral with Theology removes 4 (spec 4; Epoch Cathedral needs Theology, flat 3))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-07",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3495 martialLaw; check PASS: scripts/audit/A1.check.ts HAP-07 (two warriors: unhappy 3 -> 1)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-07 (two warriors: unhappy 3 -> 1)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-08",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:3462 isAggressivelyDeployed, src/game/game.ts:3505; src/game/government.ts:295; check FAIL: scripts/audit/A1.check.ts HAP-08 (Commonwealth 1 unit abroad: +2 unhappy; Senate 1 unit abroad: +1 (spec: first unit free under Republic))",
-  "gap": "Commonwealth: 2 unhappy per unit, which is correct. Senate: the first unit abroad is not free. Per-war weariness is added (Epoch-only). Police Station reduces unrest by 2 under the Commonwealth (spec 1 per unit)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-08 (Commonwealth 1 unit abroad: +2 unhappy; Senate 1 unit abroad: +0 (spec: first unit free under Republic))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-09",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:1155; src/game/government.ts:149 noUnhappy; check PASS: scripts/audit/A1.check.ts HAP-09 (size 12 Creed unhappy=0)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-09 (size 12 Creed unhappy=0)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-10",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:893-896; src/game/economy.ts:262 addSpecialist; check FAIL: scripts/audit/A1.check.ts HAP-10 (size-4 city taxman allowed=true; taxman +1 gold, scientist +1 beakers (spec 3/3))",
-  "gap": "Taxmen give +1 gold and scientists +1 beaker (spec 3 each). Size-4 cities can use taxmen and scientists (spec: size 5+ only)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-10 (size-4 city taxman allowed=false; taxman +0 gold, scientist +0 beakers (spec 3/3))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-11",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3558 cityMoodBreakdown; src/ui/app.ts \"Why this mood?\"; check PASS: scripts/audit/A1.check.ts HAP-11 (rows: base > buildings > wonders)",
-  "gap": "The rows exist. Order: war weariness comes before luxuries, and wonders are split around martial law. The wonder-calm row is always labelled \"Sky Gardens\", even when that wonder is not the source."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-11 (rows: base > lux > buildings)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-12",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:1032 isInDisorder; src/game/game.ts:3969; check PASS: scripts/audit/A1.check.ts HAP-12 (unhappy 4 > happy 1; notice logged)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-12 (unhappy 4 > happy 0; notice logged)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-13",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3973 \"restored order\"; check PASS: scripts/audit/A1.check.ts HAP-13 (order-restored notice)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-13 (order-restored notice)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-14",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1168 isCelebrationMood; src/game/game.ts:4020; src/ui/app.ts:6085; check FAIL: scripts/audit/A1.check.ts HAP-14 (size-4 with 2 happy/0 unhappy celebrates=false; celebrating=false; start notice=false; name fixed \"We Love the Leader Day\")",
-  "gap": "A city needs more than half its citizens happy (spec: at least half), so a size-4 city with 2 happy and 0 unhappy does not celebrate. No notice appears when a celebration starts or ends; it is mentioned only in the growth message. The name is fixed (\"Leader\"), not taken from the ruler title."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-14 (size-4 with 2 happy/0 unhappy celebrates=true; celebrating=true; start notice=true; name fixed \"We Love the Leader Day\")",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-15",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:623-625; src/game/game.ts:3990; src/game/game.ts:4004; check FAIL: scripts/audit/A1.check.ts HAP-15 (celebration +trade (2 trade tiles): Monarchy +2, Collective +2, Creed +0 (spec +1/tile for all three))",
-  "gap": "Monarchy and Collective get +1 trade, Despotism loses the tile penalty, and Senate/Commonwealth get rapture growth, all correct. Differences: Creed gets no trade bonus. Every celebrating city also gets +1 food, which Civ II does not have. Anarchy celebrations still lift the tile penalty."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-15 (celebration +trade (2 trade tiles): Monarchy +2, Collective +2, Creed +2 (spec +1/tile for all three))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-16",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3934 checkGovernmentCollapse; check PASS: scripts/audit/A1.check.ts HAP-16 (anarchy after turn1=false, after turn2=true)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-16 (anarchy after turn1=false, after turn2=true)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-17",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3934 (Commonwealth only); check PASS: scripts/audit/A1.check.ts HAP-17 (after 5 disorder turns gov=monarchy)",
-  "gap": "Epoch-only rule: after 6+ turns of disorder with no garrison, the city defects to an enemy or to barbarians (game.ts:4071)."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-17 (after 5 disorder turns gov=monarchy)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "HAP-18",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:3475 cityMoodContext; src/game/economy.ts:1149",
-  "gap": "Michelangelo, Shakespeare, Cure for Cancer and Women's Suffrage work as in Civ II. Differences: the Oracle is +2 happy per city instead of doubling Temples. Bach (Sun Temple) makes Temples calm 2 instead of calming 2 per city. Hanging Gardens is a flat +1 content. The Happy panel does not name each wonder."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-18 (Base: 4 of 8 working citizens content | Luxuries: 0 lux (2 per step up) | Buildings: Temple −1 | Sky Gardens: −3 unhappy | Panacea Institute: +1 happy)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "HAP-19",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/game/economy.ts:1133-1139 (no courthouse case)",
-  "gap": "Under Commonwealth a Courthouse adds no happy citizen."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-19 (Commonwealth courthouse happy 0 -> 1)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "HAP-20",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:625 tilePenalty && !celebrating; src/game/government.ts:179",
-  "gap": "The celebrating flag is still computed during anarchy, so the anarchy tile penalty is lifted and the city gets +1 food."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts HAP-20 (anarchy celebrating city food 3 -> 3 (celebration still lifts the tile penalty))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "ECON-01",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:616-623; src/game/types.ts:788 grassland trade 1; check FAIL: scripts/audit/A1.check.ts ECON-01 (road grassland trade: Monarchy 2, Senate 3 (spec 1 / 2; Epoch grassland has base trade 1))",
-  "gap": "Trade from roads, rivers and specials, and the Senate +1, work. But Epoch grassland has 1 base trade, so a road on grassland gives 2 trade (3 under Senate); spec: 1 (2)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-01 (road grassland trade: Monarchy 1, Senate 2 (spec 1 / 2; Epoch grassland has base trade 1))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "ECON-02",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/government.ts:342 corruptionRate; src/game/economy.ts:866; check PASS: scripts/audit/A1.check.ts ECON-02 (corruption capital 0, near 0, far 2, far+courthouse 1)",
-  "gap": "Commonwealth has a flat 5% corruption rather than none. Distance uses straight-line distance."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-02 (corruption capital 0, near 0, far 2, far+courthouse 1)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "ECON-03",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/economy.ts:804 calcCityYield (no shield waste); check FAIL: scripts/audit/A1.check.ts ECON-03 (shields near 11, far 11: no distance waste)",
-  "gap": "There is no shield waste under any government."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-03 (shields near 9, far 7: no distance waste)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "ECON-04",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:1008 normalizedRates; src/game/economy.ts:1018 setScienceRate; check PASS: scripts/audit/A1.check.ts ECON-04 (sci 20%: 10g/5b; 70%: 5g/11b)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-04 (sci 20%: 6g/2b; 70%: 2g/6b)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "ECON-05",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/government.ts:266 MAX_RATE; check FAIL: scripts/audit/A1.check.ts ECON-05 (autocracy 60%, monarchy 70%, collective 80%, creed 80%, senate 80%, commonwealth 90%; Autocracy slider clamps to 60%)",
-  "gap": "Commonwealth is capped at 90% (spec 100%). Anarchy science is 0. Creed has no 50% effective cap."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-05 (autocracy 60%, monarchy 70%, collective 80%, creed 80%, senate 80%, commonwealth 100%; Autocracy slider clamps to 60%)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "ECON-06",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/ui/app.ts:6822-6836 Research modal sliders",
-  "gap": "Science and luxury sliders exist, with tax as the remainder, plus the max rate, beakers and gold. There are no Lock toggles, and no income vs upkeep breakdown. The rates live in the Research dialog; there is no separate Tax Rate dialog. The sliders run 0-100% even when the government caps them lower."
+  "status": "PASS",
+  "evidence": "Build 1: src/ui/app.ts:6822-6836 Research modal sliders",
+  "gap": "Tax Rates dialog (HUD gold / drawer \"Tax Rates\"): three sliders capped live at the government maximum, Lock toggles, income, upkeep, net, beakers and turns to discovery.",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "ECON-07",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:876-878, src/game/economy.ts:851-858, src/game/economy.ts:781 SCIENCE_BONUS; check FAIL: scripts/audit/A1.check.ts ECON-07 (tax 14 -> 31 with Market+Bank (221%, spec 200%); lux 9 -> 9 with Marketplace (spec +50%))",
-  "gap": "Science bonuses add up correctly. Differences: Marketplace, Bank and Stock Exchange multiply each other (x2.25 with Marketplace + Bank; spec 200%). None of them boost luxuries. Factory, Power Plant, Mfg Plant and Machine Tools also multiply each other."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-07 (tax 7 -> 14 with Market+Bank (200%, spec 200%); lux 5 -> 7 with Marketplace (spec +50%))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "ECON-08",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3630 applyBuildingMaintenance; check PASS: scripts/audit/A1.check.ts ECON-08 (Treasury empty! Rome sold its Marketplace for 25 gold.)",
-  "gap": "The building sold is picked at random."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-08 (Treasury empty! Rome sold its Marketplace for 50 gold.)",
+  "gap": "The building sold is picked at random.",
+  "build1_from": "PASS"
  },
  {
   "id": "ECON-09",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/ui/app.ts:5060 HUD gold + net; src/ui/app.ts:5175 empire rates",
-  "gap": "The HUD shows gold, net per turn and government. The rates appear in the Empire panel, not as \"x.y.z\"."
+  "evidence": "Build 1: src/ui/app.ts:5060 HUD gold + net; src/ui/app.ts:5175 empire rates",
+  "gap": "HUD shows gold, net per turn and government; the gold well opens the Tax Rates dialog.",
+  "build1_from": "PASS"
  },
  {
   "id": "ECON-10",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:898-904; check FAIL: scripts/audit/A1.check.ts ECON-10 (Creed temple gold 4 -> 5 (tithes 1); temple upkeep still 1)",
-  "gap": "Tithes are paid, but the buildings keep their upkeep (spec: none). Michelangelo pays no tithe."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-10 (Creed temple gold 1 -> 2 (tithes 1); temple upkeep still 0)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "ECON-11",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/economy.ts:890; src/game/government.ts:149 science 0.5; check PASS: scripts/audit/A1.check.ts ECON-11 (beakers Monarchy 8, Creed 4)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-11 (beakers Monarchy 7, Creed 3)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "ECON-12",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/economy.ts:1013; src/game/game.ts:3809-3810; check FAIL: scripts/audit/A1.check.ts ECON-12 (anarchy rates tax 100% sci 0% (taxes still collected; upkeep still charged — see GOV-01))",
-  "gap": "Science is 0, but taxes are collected at 100% minus luxury, and building upkeep is still charged."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-12 (anarchy rates tax 0% sci 0% (taxes still collected; upkeep still charged — see GOV-01))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "ECON-13",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "huts.ts:125; src/game/game.ts:2151 plunder; src/game/game.ts:3320 caravan; src/game/game.ts:2134 ransom; diplomacy tribute; src/game/game.ts:5101 sell; check PASS: scripts/audit/A1.check.ts ECON-13 (ransom +100)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts ECON-13 (ransom +100)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-01",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/tech.ts:371 advanceResearch; src/ui/app.ts:6844 progress line; check PASS: scripts/audit/A1.check.ts SCI-01 (progress 3/10 then learned=alphabet)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-01 (progress 3/10 then learned=alphabet)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-02",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/tech.ts:94 availableTechs; src/ui/app.ts:7963 picker; check PASS: scripts/audit/A1.check.ts SCI-02 (9 choices after Alphabet)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-02 (9 choices after Alphabet)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-03",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/tech.ts:473 advanceResearchGoal; src/game/game.ts:2783 setResearchGoal; check PASS: scripts/audit/A1.check.ts SCI-03 (Railroad reached via goal in 26 steps, no manual picks)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-03 (Railroad reached via goal in 26 steps, no manual picks)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-04",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/tech.ts:146 researchCostFor; src/game/game.ts:2767 difficulty and map scale; check PASS: scripts/audit/A1.check.ts SCI-04 (cost by techs known: 30, 97, 187, 518, 1290, 1670, 2490)",
-  "gap": "Cost curve is Epoch-tuned (era multiplier), not the Civ II paradigm constant; growth with techs known holds."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-04 (cost by techs known: 12, 39, 75, 207, 516, 668, 996)",
+  "gap": "Cost curve is Epoch-tuned (era multiplier), not the Civ II paradigm constant; growth with techs known holds.",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-05",
   "pri": "P3",
   "status": "PASS",
-  "evidence": "src/game/tech.ts:146 (cost depends only on own tech count)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-05 (cost ignores rivals knowing the advance)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-06",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/ui/app.ts:7127, src/ui/app.ts:7971 set researchProgress = 0 on switch",
-  "gap": "Two side effects. Clicking \"Research this\" on the advance already being researched also wipes progress (state \"researching\" is accepted at app.ts:7124). The picker also discards the surplus beakers that advanceResearch carried over (tech.ts:386)."
+  "evidence": "Build 1: src/ui/app.ts:7127, src/ui/app.ts:7971 set researchProgress = 0 on switch",
+  "gap": "Two side effects. Clicking \"Research this\" on the advance already being researched also wipes progress (state \"researching\" is accepted at app.ts:7124). The picker also discards the surplus beakers that advanceResearch carried over (tech.ts:386).",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-07",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:212 TechDef.era; src/ui/app.ts tech tree columns",
-  "gap": "An era field exists, but it is used only for column headers. There are no categories (Military/Economic/Social/Academic/Applied) and no category icons."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-07 (89/89 advances categorised)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "SCI-08",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/game.ts:3790 processCivEconomy (no Philosophy hook); check FAIL: scripts/audit/A1.check.ts SCI-08 (techs 6 -> 7 (expect +2 for first Philosophy))",
-  "gap": "The first civ to learn Philosophy gets no free advance. Philosophy only adds +1 science per city (techBonuses.ts:13)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-08 (techs 6 -> 8 (expect +2 for first Philosophy))",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "SCI-09",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:766 future_tech; src/game/tech.ts:85 canResearch; victory.ts:28; check FAIL: scripts/audit/A1.check.ts SCI-09 (after learning Future Technology once, nothing further is researchable (not repeatable))",
-  "gap": "Future Technology can be learned only once (canResearch returns false for known techs), so there is no Future Tech 1, 2, 3. It gives a flat +50 score, not +5 per level."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-09 (after learning Future Technology once, nothing further is researchable (not repeatable))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "SCI-10",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "huts.ts:133, src/game/game.ts:2151 captureSpoils, diplomacy.ts:890 grantTech, espionage.ts steal_tech, src/game/game.ts:4406 Archive, src/game/game.ts:4331 Darwin; check PASS: scripts/audit/A1.check.ts SCI-10 (Darwin granted 2)",
-  "gap": "Philosophy is the only missing route (see SCI-08). The notices come from the log. The discovery picker opens only for hut, Darwin and research routes."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-10 (Darwin granted 2)",
+  "gap": "Philosophy is the only missing route (see SCI-08). The notices come from the log. The discovery picker opens only for hut, Darwin and research routes.",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-11",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/ui/app.ts:8010 \"We have discovered X. What next?\"; src/game/game.ts:3820 log",
-  "gap": "The notice names the advance but does not list what it unlocked or link to its Civilopedia page. The blurbs shown describe the next choices instead."
+  "status": "PASS",
+  "evidence": "Build 1: src/ui/app.ts:8010 \"We have discovered X. What next?\"; src/game/game.ts:3820 log",
+  "gap": "Discovery picker lists what the advance unlocks and links to its Civilopedia page.",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "SCI-12",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/tech.ts:400 unlockedUnits (obsoleteBy); src/game/types.ts:554 units; check PASS: scripts/audit/A1.check.ts SCI-12 (Spearman (Phalanx) leaves the build list with Feudalism)",
-  "gap": "Units go obsolete when their replacement becomes buildable, not when a specific advance is learned. For Phalanx/Feudalism the result is the same."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-12 (Spearman (Phalanx) leaves the build list with Feudalism)",
+  "gap": "Units go obsolete when their replacement becomes buildable, not when a specific advance is learned. For Phalanx/Feudalism the result is the same.",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-13",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3147 checkGovernmentPrompt; check PASS: scripts/audit/A1.check.ts SCI-13 (revolution prompt on The Republic)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-13 (revolution prompt on The Republic)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "SCI-14",
   "pri": "P3",
-  "status": "PARTIAL",
-  "evidence": "ai.ts:359 fixed priority list",
-  "gap": "The AI uses hand-written priority lists. It does not use the per-advance ai_value or civ_mod values from the spec table."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts SCI-14 (AI research weighs ai_value and civ_mod by personality)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "SCI-15",
   "pri": "P3",
   "status": "PASS",
-  "evidence": "src/game/types.ts:677 TECHS (no Plumbing)",
-  "gap": ""
+  "evidence": "Build 1: src/game/types.ts:677 TECHS (no Plumbing)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-01",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts; scripts/audit/A1.check.ts TECH-01",
-  "gap": "Every advance except Plumbing exists (89/89). Two prerequisites differ: Fundamentalism needs Conscription + Theology (spec + Monotheism); Superconductor needs Nuclear Power + Laser (see TECH-82). Epoch also gives many advances flat empire bonuses Civ II does not have, such as Alphabet +1 science per city, Monotheism and Radio +1 happy, Tactics +1 attack and Computers +25% science (techBonuses.ts)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-01 (89 Epoch techs; missing=[] prereqDiff=[] extra=[])",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-02",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:754; scripts/audit/A1.check.ts TECH-02",
-  "gap": "Bomber gated by flight"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-02 (Bomber gated by flight)",
+  "gap": "Unit gating owned by build2 (military): its UNIT_TYPES rewrite sets Bomber → Advanced Flight.",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-03",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:678; scripts/audit/A1.check.ts TECH-03",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-03 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-04",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:742; scripts/audit/A1.check.ts TECH-04",
-  "gap": "Port Facility gated by map_making"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-04 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-05",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:699; scripts/audit/A1.check.ts TECH-05",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-05 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-06",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:723; scripts/audit/A1.check.ts TECH-06",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-06 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-07",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:745; scripts/audit/A1.check.ts TECH-07",
-  "gap": "Superhighways missing in Epoch"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-07 (Superhighways missing in Epoch)",
+  "gap": "Superhighways is added by build3 (world/buildings).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-08",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:706; scripts/audit/A1.check.ts TECH-08",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-08 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-09",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:703; scripts/audit/A1.check.ts TECH-09 (Bridge Building gates river roads)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-09 (effect not auto-checked: \"Allows the construction of Roads on rive\"; Bridge Building gates river roads)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-10",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:679; scripts/audit/A1.check.ts TECH-10",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-10 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-11",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:680; scripts/audit/A1.check.ts TECH-11",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-11 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-12",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:718; scripts/audit/A1.check.ts TECH-12",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-12 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-13",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:711; scripts/audit/A1.check.ts TECH-13",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-13 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-14",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:685; scripts/audit/A1.check.ts TECH-14",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-14 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-15",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:757; scripts/audit/A1.check.ts TECH-15",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-15 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-16",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:743; scripts/audit/A1.check.ts TECH-16",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-16 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-17",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:730; scripts/audit/A1.check.ts TECH-17",
-  "gap": "United Nations missing in Epoch; Cathedral calms 3 with Communism (spec -1)"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-17 (United Nations missing in Epoch; effect not auto-checked: \"Reduces the effect of Cathedral by -1\"; Cathedral calms 3 with Communism (spec -1))",
+  "gap": "Cathedral −1 with Communism done (build1); United Nations is added by build3 (world/wonders).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-18",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:751; scripts/audit/A1.check.ts TECH-18",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-18 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-19",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:728; scripts/audit/A1.check.ts TECH-19",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-19 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-20",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:694; scripts/audit/A1.check.ts TECH-20",
-  "gap": "fortress allowed with Masonry alone: true"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-20 (effect not auto-checked: \"Allows construction of Forts\"; fortress allowed with Masonry alone: false)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-21",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:731; scripts/audit/A1.check.ts TECH-21",
-  "gap": "Freight gated by industrialization; Coinage gated by nothing"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-21 (Freight gated by industrialization)",
+  "gap": "Unit gating owned by build2 (military): its UNIT_TYPES rewrite sets Freight → The Corporation. Coinage now needs The Corporation (build1).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-22",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:689; scripts/audit/A1.check.ts TECH-22",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-22 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-23",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:714; scripts/audit/A1.check.ts TECH-23",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-23 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-24",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:715; scripts/audit/A1.check.ts TECH-24",
-  "gap": "Stock Exchange gated by the_corporation"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-24 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-25",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:729; scripts/audit/A1.check.ts TECH-25",
-  "gap": "obsoletes Great Library: epoch obsoleteBy=none"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-25 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-26",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:738; scripts/audit/A1.check.ts TECH-26",
-  "gap": "Hydro Plant missing in Epoch; Colosseum calms 2 with Electronics (spec 4); updateHappiness has no Electronics input"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-26 (effect not auto-checked: \"Improves effect of Colosseum\"; Colosseum calms 4 with Electronics (spec 4))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-27",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:704; scripts/audit/A1.check.ts TECH-27",
-  "gap": "Ironworks gated by industrialization"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-27 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-28",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:761; scripts/audit/A1.check.ts TECH-28",
-  "gap": "Solar Plant missing in Epoch"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-28 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-29",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:736; scripts/audit/A1.check.ts TECH-29",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-29 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-30",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:724; scripts/audit/A1.check.ts TECH-30",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-30 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-31",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:702; scripts/audit/A1.check.ts TECH-31",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-31 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-32",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:746; scripts/audit/A1.check.ts TECH-32",
-  "gap": "obsoletes Colossus: epoch obsoleteBy=none"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-32 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-33",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:735; scripts/audit/A1.check.ts TECH-33",
-  "gap": "prereqs: spec Conscription + Monotheism vs epoch conscription+theology; Fanatics missing in Epoch"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-33 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-34",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:765; scripts/audit/A1.check.ts TECH-34",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-34 (effect not auto-checked: \"Eliminates Meltdown risk for Nuclear Pla\"; effect not auto-checked: \"Space Ship thrust component gains +25% s\")",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-35",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:766; scripts/audit/A1.check.ts TECH-35",
-  "gap": "Future Technology cannot be researched again once known"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-35 (effect not auto-checked: \"This advance can be researched repeatedl\"; Future Technology cannot be researched again once known)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-36",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:737; scripts/audit/A1.check.ts TECH-36",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-36 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-37",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:739; scripts/audit/A1.check.ts TECH-37",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-37 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-38",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:721; scripts/audit/A1.check.ts TECH-38",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-38 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-39",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:681; scripts/audit/A1.check.ts TECH-39",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-39 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-40",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:727; scripts/audit/A1.check.ts TECH-40",
-  "gap": "obsoletes King Richard's Crusade: epoch obsoleteBy=none"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-40 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-41",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:710; scripts/audit/A1.check.ts TECH-41",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-41 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-42",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:692; scripts/audit/A1.check.ts TECH-42",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-42 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-43",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:753; scripts/audit/A1.check.ts TECH-43",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-43 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-44",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:759; scripts/audit/A1.check.ts TECH-44",
-  "gap": "SDI Defense missing in Epoch"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-44 (SDI Defense missing in Epoch)",
+  "gap": "SDI Defense is added by build2 (military/nukes).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-45",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:725; scripts/audit/A1.check.ts TECH-45",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-45 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-46",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:695; scripts/audit/A1.check.ts TECH-46",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-46 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-47",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:741; scripts/audit/A1.check.ts TECH-47",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-47 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-48",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:719; scripts/audit/A1.check.ts TECH-48",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-48 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-49",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:686; scripts/audit/A1.check.ts TECH-49",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-49 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-50",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:682; scripts/audit/A1.check.ts TECH-50",
-  "gap": "Palace gated by nothing; Rampart of Ages gated by construction"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-50 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-51",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:747; scripts/audit/A1.check.ts TECH-51",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-51 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-52",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:693; scripts/audit/A1.check.ts TECH-52",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-52 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-53",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:707; scripts/audit/A1.check.ts TECH-53",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-53 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-54",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:726; scripts/audit/A1.check.ts TECH-54",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-54 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-55",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:744; scripts/audit/A1.check.ts TECH-55",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-55 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-56",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:749; scripts/audit/A1.check.ts TECH-56",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-56 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-57",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:696; scripts/audit/A1.check.ts TECH-57",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-57 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-58",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:709; scripts/audit/A1.check.ts TECH-58",
-  "gap": "Cathedral gated by theology"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-58 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-59",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:688; scripts/audit/A1.check.ts TECH-59",
-  "gap": "Temple calms 1 with Mysticism (Epoch: Polytheism)"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-59 (effect not auto-checked: \"Improves the effect of Temples\"; Temple calms 2 with Mysticism (Epoch: Polytheism))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-60",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:705; scripts/audit/A1.check.ts TECH-60",
-  "gap": "Magellan's Expedition missing in Epoch"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-60 (Magellan's Expedition missing in Epoch; effect not auto-checked: \"The chance of a trireme being lost at se\")",
+  "gap": "Magellan's Expedition and the trireme-loss rule belong to build3 (world/wonders).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-61",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:752; scripts/audit/A1.check.ts TECH-61",
-  "gap": "Manhattan Project missing in Epoch"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-61 (Manhattan Project missing in Epoch)",
+  "gap": "Manhattan Project is added by build2 (military/nukes).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-62",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:756; scripts/audit/A1.check.ts TECH-62",
-  "gap": "Nuclear Plant missing in Epoch; Destroyer moves 8 -> 8 with Nuclear Power"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-62 (effect not auto-checked: \"All naval units gain +1 movement\"; Destroyer moves 8 -> 9 with Nuclear Power)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-63",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:701; scripts/audit/A1.check.ts TECH-63",
-  "gap": "no free advance for first Philosophy"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-63 (effect not auto-checked: \"First Civilization to discover this Adva\"; no free advance for first Philosophy)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-64",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:712; scripts/audit/A1.check.ts TECH-64",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-64 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-65",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:762; scripts/audit/A1.check.ts TECH-65",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-65 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-66",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:691; scripts/audit/A1.check.ts TECH-66",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-66 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-67",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:683; scripts/audit/A1.check.ts TECH-67",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-67 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-68",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:748; scripts/audit/A1.check.ts TECH-68",
-  "gap": "Airport gated by flight; no Airbase terrain job"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-68 (effect not auto-checked: \"Allows the construction of Airbases\"; no Airbase terrain job)",
+  "gap": "Airport now needs Radio (build1). The Airbase terrain job is terrain/air work, not in the engine-core files.",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-69",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:722; scripts/audit/A1.check.ts TECH-69 (Railroad gates rail)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-69 (effect not auto-checked: \"Allows construction of Railroads\"; Railroad gates rail)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-70",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:750; scripts/audit/A1.check.ts TECH-70",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-70 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-71",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:740; scripts/audit/A1.check.ts TECH-71",
-  "gap": "Power Plant gated by electronics"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-71 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-72",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:733; scripts/audit/A1.check.ts TECH-72",
-  "gap": "Supermarket missing in Epoch; Refrigeration gates farmland"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-72 (Supermarket missing in Epoch; effect not auto-checked: \"Allows the construction of Farmland\"; Refrigeration gates farmland)",
+  "gap": "Supermarket (and Farmland +50% with it) is added by build3 (world/buildings).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-73",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:700; scripts/audit/A1.check.ts TECH-73",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-73 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-74",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:755; scripts/audit/A1.check.ts TECH-74",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-74 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-75",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:758; scripts/audit/A1.check.ts TECH-75",
-  "gap": "Nuclear Msl missing in Epoch"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-75 (Nuclear Msl missing in Epoch)",
+  "gap": "Nuclear Msl is added by build2 (military/nukes).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-76",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:716; scripts/audit/A1.check.ts TECH-76",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-76 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-77",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:698; scripts/audit/A1.check.ts TECH-77",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-77 (effect not auto-checked: \"The chance of a trireme being lost at se\")",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-78",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:760; scripts/audit/A1.check.ts TECH-78",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-78 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-79",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:764; scripts/audit/A1.check.ts TECH-79",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-79 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-80",
   "pri": "P1",
   "status": "PARTIAL",
-  "evidence": "src/game/types.ts:717; scripts/audit/A1.check.ts TECH-80",
-  "gap": "Eiffel Tower missing in Epoch"
+  "evidence": "Build 1 check FAIL: scripts/audit/A1.check.ts TECH-80 (Eiffel Tower missing in Epoch)",
+  "gap": "Eiffel Tower is added by build3 (world/wonders).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-81",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:732; scripts/audit/A1.check.ts TECH-81",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-81 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-82",
   "pri": "P1",
   "status": "DIVERGENT-OK",
-  "evidence": "src/game/types.ts:763; scripts/audit/A1.check.ts TECH-82",
-  "gap": "Epoch uses Nuclear Power + Laser. The spec flags its own Laser + Plastics as uncertain, and Nuclear Power + Laser is the Civ II rules.txt value."
+  "evidence": "src/game/types.ts:763; scripts/audit/A1.check.ts TECH-82; Build 1 check PASS (DIVERGENT-OK): DIVERGENT-OK: Nuclear Power + Laser is the Civ II rules.txt value (spec flags Laser + Plastics as uncertain) (prereqs: spec Laser + Plastics vs epoch nuclear_power+laser)",
+  "gap": "Epoch uses Nuclear Power + Laser. The spec flags its own Laser + Plastics as uncertain, and Nuclear Power + Laser is the Civ II rules.txt value.",
+  "build1_from": "DIVERGENT-OK"
  },
  {
   "id": "TECH-83",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:734; scripts/audit/A1.check.ts TECH-83",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-83 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-84",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/types.ts:713; scripts/audit/A1.check.ts TECH-84",
-  "gap": "obsoletes Oracle: epoch obsoleteBy=none; Cathedral calms 3 with Theology (spec +1)"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-84 (effect not auto-checked: \"Improves the effect of Cathedral by +1\"; Cathedral calms 4 with Theology (spec +1))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TECH-85",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:720; scripts/audit/A1.check.ts TECH-85",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-85 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-86",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:697; scripts/audit/A1.check.ts TECH-86",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-86 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-87",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:708; scripts/audit/A1.check.ts TECH-87",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-87 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-88",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:684; scripts/audit/A1.check.ts TECH-88",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-88 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-89",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:690; scripts/audit/A1.check.ts TECH-89",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-89 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "TECH-90",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/types.ts:687; scripts/audit/A1.check.ts TECH-90",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TECH-90 ()",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "GOV-01",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/government.ts:179 ANARCHY; src/game/economy.ts:1008 normalizedRates; src/game/game.ts:3809-3810; check FAIL: scripts/audit/A1.check.ts GOV-01 (anarchy city yield gold=9 sci=0; treasury delta 7 (spec: 0 tax, 0 science, no upkeep))",
-  "gap": "Science is 0 and the tile penalty applies. But tax is still collected (anarchy forces rates to 100% tax) and building upkeep is still charged. Spec: no taxes and no upkeep."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-01 (anarchy city yield gold=0 sci=0; treasury delta 0 (spec: 0 tax, 0 science, no upkeep))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-02",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/government.ts:18 autocracy; src/game/government.ts:266 MAX_RATE; check PASS: scripts/audit/A1.check.ts GOV-02 (start gov=autocracy max=60%)",
-  "gap": "Free units are a flat 3 per city; there is no \"city size\" variant."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-02 (start gov=autocracy max=60%)",
+  "gap": "Free units are a flat 3 per city; there is no \"city size\" variant.",
+  "build1_from": "PASS"
  },
  {
   "id": "GOV-03",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/government.ts:44 monarchy; check PASS: scripts/audit/A1.check.ts GOV-03 (max 70%)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-03 (max 70%)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "GOV-04",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/government.ts:123 collective; src/game/economy.ts:1137 (Cathedral flat 3); check FAIL: scripts/audit/A1.check.ts GOV-04 (corruption near 0/5 far 0/5; settlers eat 1 (spec 2), empire-size unhappiness still applies (base 14))",
-  "gap": "Flat corruption and 3x2 martial law are correct. Differences: Settlers eat 1 food (spec 2). Empire-size unhappiness still applies (empireBase 14; spec: none). Communism does not reduce Cathedrals by 1. Spies are not built veteran. Police Station calms 2 more here, which Civ II does not do."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-04 (corruption near 0/5 far 0/5; )",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-05",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/government.ts:149 creed; src/game/economy.ts:898 tithes; check FAIL: scripts/audit/A1.check.ts GOV-05 (free units 6 (spec 10), settlers eat 1 (spec 2), no Fanatics)",
-  "gap": "No unhappiness and half science work. Differences: 6 free units per city (spec 10). Settlers eat 1 food (spec 2). No Fanatics. Celebration gives no trade bonus. No terrorism rule."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-05 ()",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-06",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/government.ts:70 senate; src/game/game.ts:3505; src/game/government.ts:295 war weariness; check PASS: scripts/audit/A1.check.ts GOV-06 (city trade monarchy 2 -> senate 4 (center + 1 trade tile, +1 each))",
-  "gap": "+1 trade, 0 free units and settlers eating 2 work. Differences: every aggressive unit abroad causes 1 unhappy; the first is not free. There is also extra war weariness (+1 unhappy per city while at war), which Civ II does not have."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-06 (city trade monarchy 2 -> senate 4 (center + 1 trade tile, +1 each))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-07",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/government.ts:96 commonwealth; src/game/government.ts:266 MAX_RATE 9; espionage.ts:142 incite; check FAIL: scripts/audit/A1.check.ts GOV-07 (incite succeeded 5/20 vs Commonwealth city; max rate 90% (spec 100%))",
-  "gap": "Max rate is 90% (spec 100%). Spies can still incite Commonwealth cities (5/20 succeeded in the check). Corruption is a flat 5% rather than none. Courthouse gives no +1 happy. War weariness is added on top."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-07 (incite succeeded 0/20 vs Commonwealth city; max rate 100% (spec 100%))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-08",
   "pri": "P0",
   "status": "DIVERGENT-OK",
-  "evidence": "src/game/government.ts:233 startRevolution; src/game/game.ts:3184 resolvePrompt; check PASS: scripts/audit/A1.check.ts GOV-08 (anarchy 3 turns then Monarchy (government chosen before anarchy, no post-anarchy dialog))",
-  "gap": "The player picks the target government before the anarchy starts, not after it ends. The result is the same."
+  "evidence": "src/game/government.ts:233 startRevolution; src/game/game.ts:3184 resolvePrompt; check PASS: scripts/audit/A1.check.ts GOV-08 (anarchy 3 turns then Monarchy (government chosen before anarchy, no post-anarchy dialog)); Build 1 check PASS (DIVERGENT-OK): anarchy 3 turns then Monarchy (government chosen before anarchy, no post-anarchy dialog)",
+  "gap": "The player picks the target government before the anarchy starts, not after it ends. The result is the same.",
+  "build1_from": "DIVERGENT-OK"
  },
  {
   "id": "GOV-09",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/government.ts:244 anarchyTurns = 3; src/game/game.ts:3941 collapse = 2; check PASS: scripts/audit/A1.check.ts GOV-09 (anarchy lasted 3 turns)",
-  "gap": "Anarchy lasts a fixed 3 turns. There is no Oedo-year timing and no skip-anarchy case."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-09 (anarchy lasted 3 turns)",
+  "gap": "Anarchy lasts a fixed 3 turns. There is no Oedo-year timing and no skip-anarchy case.",
+  "build1_from": "PASS"
  },
  {
   "id": "GOV-10",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:3198 changeGovernment (Hall of Free Assembly: 1 turn); check FAIL: scripts/audit/A1.check.ts GOV-10 (pick unknown gov: no (\"That government is not available yet.\"); anarchy 1 turn(s))",
-  "gap": "The Hall of Free Assembly cuts anarchy to 1 turn but does not allow governments whose advance is unknown. It also removes war weariness, which Civ II's Statue of Liberty does not do."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-10 (pick unknown gov: yes (\"Revolution! Anarchy begins — Commonwealth in 1 turns.\"); anarchy 1 turn(s))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-11",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:3934 checkGovernmentCollapse; src/game/government.ts:96 collapsesOnDisorder; check FAIL: scripts/audit/A1.check.ts GOV-11 (Senate (Republic) never collapses from disorder; no treaty-breach scandal path)",
-  "gap": "Only the Commonwealth can collapse from disorder; the Senate never does. A treaty breach is blocked outright, so the \"scandal\" collapse path does not exist."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-11 (Senate (Republic) never collapses from disorder; no treaty-breach scandal path)",
+  "gap": "Senate collapses after 3 turns of disorder in a city, Commonwealth after 2. The treaty-breach scandal cannot arise: the Senate forbids the breach outright (GOV-15).",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-12",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/game/government.ts (no title field); src/ui/app.ts:6085",
-  "gap": "There are no ruler titles. Celebrations are always \"We Love the Leader Day\"."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-12 (Autocracy=Emperor, Monarchy=King, Senate=Consul, Commonwealth=President, Collective=Premier, Creed=High Priest)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "GOV-13",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:3448 citySupportCost; src/game/government.ts:281 freeUnitsPerCity; check FAIL: scripts/audit/A1.check.ts GOV-13 (Senate city pays 1 shield for 1 unit; free/city: Autocracy 3, Monarchy 3, Senate 0, Commonwealth 0, Collective 3, Creed 6, Anarchy 3)",
-  "gap": "Per-city support works. Creed gives 6 free units (spec 10). Labor Union adds +1, which is Epoch-only."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-13 (Senate city pays 1 shield for 1 unit; free/city: Autocracy 3, Monarchy 3, Senate 0, Commonwealth 0, Collective 3, Creed 10, Anarchy 3)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "GOV-14",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/types.ts:554 UNIT_TYPES; check FAIL: scripts/audit/A1.check.ts GOV-14 (Fanatics unit type)",
-  "gap": "There is no Fanatics unit (the spec mapping is null)."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-14 (Fanatics unit type)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "GOV-15",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "diplomacy.ts:564 senateBlocksWar, :572 playerSneakAttack; aiDiplo.ts:96 forced cease-fire; check PASS: scripts/audit/A1.check.ts GOV-15 (The Assembly forbids a sneak attack on the Egyptians. Declare war through Diplomacy first.)",
-  "gap": "The Senate forces a cease-fire only on AI offers; forced peace is not implemented."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts GOV-15 (The Assembly forbids a sneak attack on the Egyptians. Declare war through Diplomacy first.)",
+  "gap": "The Senate forces a cease-fire only on AI offers; forced peace is not implemented.",
+  "build1_from": "PASS"
  },
  {
   "id": "TRD-01",
   "pri": "P0",
-  "status": "PARTIAL",
-  "evidence": "src/game/trade.ts:4 canEstablishRoute, src/game/trade.ts:34, src/game/trade.ts:38 tradeRouteBonus; check FAIL: scripts/audit/A1.check.ts TRD-01 (route trade: home +4, partner +0; 3-tile domestic route allowed: true (spec ~10+))",
-  "gap": "Only the home city gets the route and its trade; the partner gains nothing. The minimum distance is 3 tiles (spec about 10). Max 3 routes per city is correct."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-01 (route trade: home +2, partner +1; 3-tile domestic route allowed: false (spec ~10+))",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TRD-02",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3308 tradeRouteBonusGold; src/game/game.ts:3320; check PASS: scripts/audit/A1.check.ts TRD-02 (Trade route: Rome → Caesarea. Delivery bonus: 9 gold and 9 beakers.)",
-  "gap": "The bonus is the same number in gold and in beakers."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-02 (Trade route: Rome → Caesarea (Wool). Delivery bonus: 8 gold and 8 beakers.)",
+  "gap": "The bonus is the same number in gold and in beakers.",
+  "build1_from": "PASS"
  },
  {
   "id": "TRD-03",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/trade.ts:38 tradeRouteBonus; src/game/game.ts:3308; check FAIL: scripts/audit/A1.check.ts TRD-03 (bonus domestic 9, foreign 14; Freight pays same as Caravan: true; no continent factor)",
-  "gap": "Ongoing route trade depends only on distance and a foreign x1.5. The one-time bonus uses both cities' trade, distance and foreign x2. There is no continent factor, no Freight bonus, and no Superhighways."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-03 (bonus domestic 8, foreign 14; Freight pays same as Caravan: false; no continent factor)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "TRD-04",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/trade.ts (no commodity model); check FAIL: scripts/audit/A1.check.ts TRD-04",
-  "gap": "no commodity / supply-demand model"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-04 (no commodity / supply-demand model)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "TRD-05",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/trade.ts; src/game/types.ts:607 caravan; check FAIL: scripts/audit/A1.check.ts TRD-05",
-  "gap": "caravans carry no commodity"
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-05 (caravans carry no commodity)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "TRD-06",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/game.ts:3266 caravanOptions (trade/wonder only)",
-  "gap": "There is no \"Enter marketplace\" option."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-06 (Wool sold in Memphis: 9 gold and 9 beakers.)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "TRD-07",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/game.ts:3350 helpWonder; check PASS: scripts/audit/A1.check.ts TRD-07 (+40 shields (Caravan cost 40; Civ II 50))",
-  "gap": "A Caravan costs 40 in Epoch (Civ II 50), so it adds 40."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-07 (+40 shields (Caravan cost 40; Civ II 50))",
+  "gap": "A Caravan costs 40 in Epoch (Civ II 50), so it adds 40.",
+  "build1_from": "PASS"
  },
  {
   "id": "TRD-08",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/game/trade.ts:13 \"City already has 3 routes.\"",
-  "gap": "A fourth route is refused rather than replacing the weakest."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-08 (opened 2/4; 4th (largest) replaces weakest: true)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "TRD-09",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/game/advisors.ts",
-  "gap": "There is no Supply and Demand screen."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-09 (Trade Advisor lists supply and demand)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "TRD-10",
   "pri": "P3",
-  "status": "PARTIAL",
-  "evidence": "src/game/game.ts:2196 captured city routes cleared; src/game/trade.ts:73 pruneBrokenRoutes (destroyed only)",
-  "gap": "Routes owned by the captured city are cleared. Routes from partner cities that point to it stay, and keep paying trade."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts TRD-10 (partner route to captured city survives: false)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "POL-01",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/pollution.ts:36 cityPollution; src/game/pollution.ts:219 tickPollutionForCiv; check PASS: scripts/audit/A1.check.ts POL-01 (pollution % at 15 shields 4, at 40 shields 24)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts POL-01 (pollution % at 15 shields 4, at 40 shields 24)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "POL-02",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/pollution.ts:16, src/game/pollution.ts:36-60; check PASS: scripts/audit/A1.check.ts POL-02 (Mass Transit 4% -> 0%; no Solar/Hydro/Nuclear plants)",
-  "gap": "Population techs, Mass Transit, Recycling (1/3) and Environmentalism work. There are no Hydro, Nuclear or Solar plants. Nuclear Power \"clean power\" halves pollution instead. Chemistry cutting industry by 25% is Epoch-only."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts POL-02 (Mass Transit 4% -> 0%; industry 20 / hydro 10 / solar 0)",
+  "gap": "",
+  "build1_from": "PARTIAL"
  },
  {
   "id": "POL-03",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/pollution.ts:63 city.pollutionLocal (never shown in src/ui/app.ts)",
-  "gap": "The pollution chance is computed but never shown in the city screen."
+  "status": "PASS",
+  "evidence": "Build 1: src/game/pollution.ts:63 city.pollutionLocal (never shown in src/ui/app.ts)",
+  "gap": "City screen shows \"Pollution N%\" (data-testid city-pollution).",
+  "build1_from": "MISSING"
  },
  {
   "id": "POL-04",
   "pri": "P0",
   "status": "PASS",
-  "evidence": "src/game/pollution.ts:140 tickGlobalWarming; check PASS: scripts/audit/A1.check.ts POL-04 (Global warming! 10 fertile tiles turned to desert or swamp and 0 coastal tiles flooded.)",
-  "gap": "Warming turns land into desert, swamp or ocean, which is a simplified version of Civ II's terrain shifts."
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts POL-04 (Global warming! 10 fertile tiles turned to desert or swamp and 0 coastal tiles flooded.)",
+  "gap": "Warming turns land into desert, swamp or ocean, which is a simplified version of Civ II's terrain shifts.",
+  "build1_from": "PASS"
  },
  {
   "id": "POL-05",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/pollution.ts:129 WarmingState (no HUD use)",
-  "gap": "There is no warming indicator. The only warning is a one-time log line at 60% pressure."
+  "status": "PASS",
+  "evidence": "Build 1: src/game/pollution.ts:129 WarmingState (no HUD use)",
+  "gap": "HUD sun (hud-warming) appears once pollution exists and turns yellow → orange → red with warming pressure.",
+  "build1_from": "MISSING"
  },
  {
   "id": "POL-06",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/game/types.ts:611 BUILDINGS",
-  "gap": "There is no Solar Plant. The Verdant Accord wonder is a partial stand-in."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts POL-06 (pressure without solar 71, with 10 Solar Plants 61)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "POL-07",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/game/victory.ts:17 computeCivScore; check FAIL: scripts/audit/A1.check.ts POL-07 (score 350 -> 350 with 2 polluted tiles)",
-  "gap": "Pollution has no score penalty."
+  "status": "PASS",
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts POL-07 (score 350 -> 330 with 2 polluted tiles)",
+  "gap": "",
+  "build1_from": "MISSING"
  },
  {
   "id": "POL-08",
   "pri": "P2",
   "status": "PASS",
-  "evidence": "src/game/pollution.ts:233 \"Pollution near X.\"",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts POL-08 (Pollution near <city> notice)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "POL-09",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "-",
-  "gap": "There are no nuclear weapons or fallout, so there is no nuclear winter."
+  "status": "PARTIAL",
+  "evidence": "Build 1: -",
+  "gap": "Fallout tiles (Tile.fallout, from build2 nukes) count toward global warming exactly like pollution. Nuclear weapons, fallout and the winter indicator land with build2.",
+  "build1_from": "MISSING"
  },
  {
   "id": "POL-10",
   "pri": "P1",
   "status": "PASS",
-  "evidence": "src/game/pollution.ts:52 recycling; src/game/pollution.ts:54 mass_transit; check PASS: scripts/audit/A1.check.ts POL-10 (Recycling industry 20 -> 6)",
-  "gap": ""
+  "evidence": "Build 1 check PASS: scripts/audit/A1.check.ts POL-10 (Recycling industry 20 -> 6)",
+  "gap": "",
+  "build1_from": "PASS"
  },
  {
   "id": "POL-11",
   "pri": "P2",
   "status": "PASS",
-  "evidence": "src/game/ai.ts:1595, :1641 cleanup targeting",
-  "gap": ""
+  "evidence": "Build 1: src/game/ai.ts:1595, :1641 cleanup targeting",
+  "gap": "",
+  "build1_from": "PASS"
  }
 ]

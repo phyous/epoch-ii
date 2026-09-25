@@ -1,3 +1,4 @@
+import { ART_ALIAS } from '../game/types';
 import type { Terrain } from '../game/types';
 
 export interface RiverSheetMeta {
@@ -275,9 +276,16 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
   };
 }
 
+export { ART_ALIAS };
+
+/** Sprite / icon id to draw for a content id (itself, or its placeholder alias). */
+export function artId(id: string, have: (id: string) => boolean): string {
+  return have(id) ? id : ART_ALIAS[id] ?? id;
+}
+
 /** Sheet frame for a unit type; unknown types use the neutral 'unknown' banner (never a settler). */
 export function unitFrameIndex(typeId: string, meta: AssetPack['unitMeta']): number {
-  const i = meta.types.indexOf(typeId);
+  const i = meta.types.indexOf(artId(typeId, (x) => meta.types.includes(x)));
   if (i >= 0) return i;
   const u = meta.types.indexOf('unknown');
   return u >= 0 ? u : 0;

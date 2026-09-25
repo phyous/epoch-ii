@@ -31,8 +31,9 @@ test.describe('city grid (desktop)', () => {
     // Unworked tile (2,0) has no visible pips by default
     await expect(pips(page, 2, 0)).toHaveClass(/is-ghost/);
     await expect(pips(page, 2, 0).locator('.cg-pip').first()).toBeHidden();
-    // A yield of 4+ reads as one icon with a count
-    await expect(pips(page, 0, -1).locator('.cg-n')).toHaveText(/^[4-9]$/);
+    // A yield of 4+ reads as one icon with a count. Build 1 (Civ II): Explosives no longer
+    // adds +1 to mines, so the plain mined hill (0,-1) makes 3 — use the mined Coal hill.
+    await expect(pips(page, 2, -1).locator('.cg-n')).toHaveText(/^[4-9]$/);
     // Summary strip
     await expect(page.getByTestId('citygrid-citizens')).toHaveText(/6 of 7 citizens working · 1 entertainer/);
     // Show all yields
@@ -45,7 +46,8 @@ test.describe('city grid (desktop)', () => {
     await cell(page, 2, 0).hover();
     const detail = page.getByTestId('city-tile-detail');
     await expect(detail).toContainText('Plains · irrigated · river');
-    await expect(detail.getByTestId('tile-action')).toContainText(/Work this tile: \+2 \+1 \+3/);
+    // Build 1 (Civ II): plains have no base trade (river +1, Commonwealth +1).
+    await expect(detail.getByTestId('tile-action')).toContainText(/Work this tile: \+2 \+1 \+2/);
     await expect(detail.getByTestId('net-food')).toBeVisible();
     await expect(pips(page, 2, 0).locator('.cg-pip').first()).toBeVisible();
     await cell(page, -1, 0).hover();

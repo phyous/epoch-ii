@@ -467,3 +467,28 @@
 .dm-id .att-pos .att-val { color: #1e6a1e; }
 .dm-id .att-neg .att-val { color: #9a2418; }
 .dm-id .att-why li.att-pos, .dm-id .att-why li.att-neg { color: #2a1a08; }
+
+/* Build 1 (Civ II parity): warming sun, Tax Rates dialog, city rename / trade readouts. */
+.hud-warming { margin-left: 3px; font-weight: 700; }
+.hud-sun-yellow { color: #e8c400; }
+.hud-sun-orange { color: #f08000; }
+.hud-sun-red { color: #e02020; }
+.hud-gold-btn { cursor: pointer; }
+.tax-modal .tax-body { display: flex; flex-direction: column; gap: 8px; min-width: min(420px, 90vw); }
+.tax-row { display: grid; grid-template-columns: 5.5em 1fr 3.5em auto; gap: 8px; align-items: center; }
+.tax-row input[type='range'] { width: 100%; }
+.tax-ledger { display: grid; gap: 2px; margin: 4px 0; }
+.tax-ledger > div { display: flex; justify-content: space-between; gap: 12px; }
+.tax-ledger dt { opacity: 0.8; }
+.tax-ledger dd { margin: 0; font-weight: 600; }
+.city-rename summary { cursor: pointer; font-size: 0.85em; text-decoration: underline; }
+.city-rename form { display: flex; gap: 4px; margin-top: 2px; }
+.city-rename input { width: 9em; }
+.city-commodities, .city-routes { font-size: 0.8em; max-width: 16em; }
+.tech-cat { display: inline-block; min-width: 1.2em; margin-right: 3px; padding: 0 2px; border-radius: 3px; font-size: 0.75em; font-weight: 700; text-align: center; color: #fff; vertical-align: middle; }
+.tech-cat-military { background: #a33; }
+.tech-cat-economic { background: #b88a00; }
+.tech-cat-social { background: #3a7d3a; }
+.tech-cat-academic { background: #3558a8; }
+.tech-cat-applied { background: #6b4b9a; }
+.tech-node > .tech-cat { position: absolute; top: 2px; right: 2px; margin: 0; }

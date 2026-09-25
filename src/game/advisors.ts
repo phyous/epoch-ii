@@ -4,6 +4,7 @@ import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_L
 import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from './economy';
 import { countGlobalPollution, countCivPollution } from './pollution';
+import { COMMODITIES, citySupplies, cityDemands, routesOf } from './trade';
 import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
 
@@ -114,7 +115,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
               : govLink,
           })
         : line('People are content.', { tone: 'ok' }),
-      line(`Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid)}/turn.`),
+      line(`Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid, civ)}/turn.`),
       line(`Pollution tiles: ${countCivPollution(game.map, game.cities, pid)} near our cities (${countGlobalPollution(game.map)} worldwide).`),
     ],
     links: [govLink, ...(domesticCityLink ? [domesticCityLink] : [])],
@@ -244,7 +245,13 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     links: [diploLink, ...(militaryCityLink ? [militaryCityLink] : [])],
   };
 
-  const routes = cities.reduce((n, c) => n + (Array.isArray(c.tradeRoutes) ? c.tradeRoutes.length : 0), 0);
+  const routes = cities.reduce((n, c) => n + routesOf(c, game.cities).length, 0);
+  // Civ II "Supply and Demand": which of our cities supply / demand each commodity.
+  const supplyDemand = COMMODITIES.map((com) => {
+    const sup = cities.filter((c) => citySupplies(c, game.map).includes(com.id)).map((c) => c.name);
+    const dem = cities.filter((c) => cityDemands(c, game.map).includes(com.id)).map((c) => c.name);
+    return { com, sup, dem };
+  }).filter((r) => r.sup.length || r.dem.length);
   const tradeUrgency: AdvisorUrgency =
     cities.length > 0 && routes === 0 ? 'warn' : 'ok';
   const tradeCity = cities[0] ?? null;
@@ -268,9 +275,15 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       ),
       ...cities.map((c) =>
         line(
-          `${c.name}: ${(Array.isArray(c.tradeRoutes) ? c.tradeRoutes : []).length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
+          `${c.name}: ${routesOf(c, game.cities).length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
           { link: { label: `Open ${c.name}`, panel: 'city', cityId: c.id } }
         )
+      ),
+      line(
+        `Supply and demand — we supply: ${supplyDemand.filter((r) => r.sup.length).map((r) => `${r.com.name} (${r.sup.join(', ')})`).join('; ') || 'nothing'}`
+      ),
+      line(
+        `We demand: ${supplyDemand.filter((r) => r.dem.length).map((r) => `${r.com.name} ×${r.com.mult} (${r.dem.join(', ')})`).join('; ') || 'nothing'}`
       ),
       line(
         `Relations: ${game.civs

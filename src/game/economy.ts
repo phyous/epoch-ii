@@ -2,18 +2,10 @@ import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialist
 import type { GameMap } from './map';
 import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial } from './types';
 import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonderCity } from './wonders';
-import { govModifiers, activeGovernment, corruptionRate, maxRate } from './government';
-import { tradeRouteBonus } from './trade';
+import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } from './government';
+import { tradeRouteBonus, routeTradeValue } from './trade';
 import { pollutionPenalty } from './pollution';
-import {
-  techScienceFlat,
-  techGoldFlat,
-  techShieldFlat,
-  techMineBonus,
-  techScienceMult,
-  techFactoryBonus,
-  techTempleRelief,
-} from './techBonuses';
+import { techMineBonus, techTempleRelief } from './techBonuses';
 
 export interface CityYield {
   food: number;
@@ -30,6 +22,10 @@ export interface CityYield {
   upkeepFood?: number;
   /** Gold from Creed tithes (included in `gold`). */
   tithes?: number;
+  /** Shields lost to waste (Civ II; already subtracted from `shields`). */
+  waste?: number;
+  /** Trade from trade routes (included in `trade`). */
+  routeTrade?: number;
 }
 
 /**
@@ -57,21 +53,59 @@ export interface HappinessContext {
   wonderCheer?: number;
   /** No unhappy citizens in this city (Grand Playhouse). */
   allContent?: boolean;
+  /** Unhappy citizens a Temple calms (Civ II: 1, 2 with Mysticism). */
+  templeCalm?: number;
+  /** The Oracle doubles Temples. */
+  oracle?: boolean;
+  /** Unhappy citizens a Colosseum calms (3, 4 with Electronics). */
+  colosseumCalm?: number;
+  /** Unhappy citizens a Cathedral calms (3, +1 Theology, −1 Communism). */
+  cathedralCalm?: number;
+  /** Content citizens a Courthouse makes happy (1 under Commonwealth). */
+  courthouseHappy?: number;
+  /** Named wonder effects, in order (the Happy panel shows one row each). */
+  wonderSteps?: { name: string; calm?: number; cheer?: number }[];
+  /** Anarchy: no celebrations. */
+  anarchy?: boolean;
+}
+
+/** Civ II building calm values for a civ's advances and government. */
+export function buildingCalm(techs: string[], govId?: string): Pick<HappinessContext, 'templeCalm' | 'colosseumCalm' | 'cathedralCalm' | 'courthouseHappy'> {
+  const t = Array.isArray(techs) ? techs : [];
+  return {
+    templeCalm: techTempleRelief({ techs: t } as CivState),
+    colosseumCalm: t.includes('electronics') ? 4 : 3,
+    cathedralCalm: Math.max(0, 3 + (t.includes('theology') ? 1 : 0) - (t.includes('communism') ? 1 : 0)),
+    courthouseHappy: govId === 'commonwealth' ? 1 : 0,
+  };
 }
 
 /** One row of the happiness breakdown (mood after the step). */
 export interface HappinessStep {
-  id: 'base' | 'empire' | 'war' | 'lux' | 'buildings' | 'wonders' | 'martial' | 'military' | 'creed';
+  id: 'base' | 'empire' | 'war' | 'lux' | 'buildings' | 'wonders' | 'martial' | 'military' | 'creed' | 'courthouse';
   label: string;
   happy: number;
   content: number;
   unhappy: number;
+  angry?: number;
+}
+
+/** Tiles a city may not work (Civ II tile contention). Keys are "x,y". */
+export interface BlockedTiles {
+  /** Tile → lowest id of another city working it (or -1 for another city's centre). */
+  others: Map<string, number>;
+  /** Tiles with a foreign, non-allied unit on them. */
+  units: Set<string>;
 }
 
 /** Per-game rules hooks the pure yield/happiness helpers need (keyed by map object). */
 export interface CityRulesProvider {
   support(city: City): { shields: number; food: number };
   mood(city: City): HappinessContext;
+  /** Tiles this city cannot work (other cities' tiles, enemy units). */
+  blocked?(city: City): BlockedTiles;
+  /** Owner lookup (trade-route partners). */
+  civOf?(civId: number): CivState | undefined;
 }
 
 const rulesByMap = new WeakMap<object, CityRulesProvider>();
@@ -82,8 +116,21 @@ export function registerCityRules(map: GameMap, provider: CityRulesProvider): vo
   rulesByMap.set(map, provider);
 }
 
-export function defaultHappinessContext(govId?: string): HappinessContext {
-  return { contentBase: 4, empirePenalty: 0, martialLaw: 0, militaryUnhappy: 0, noUnhappy: govId === 'creed' };
+export function defaultHappinessContext(govId?: string, techs: string[] = []): HappinessContext {
+  return {
+    contentBase: 4,
+    empirePenalty: 0,
+    martialLaw: 0,
+    militaryUnhappy: 0,
+    noUnhappy: govId === 'creed',
+    anarchy: govId === 'anarchy',
+    ...buildingCalm(techs, govId),
+  };
+}
+
+/** Rules provider registered for this map (Game.installRules), if any. */
+export function cityRulesFor(map: GameMap): CityRulesProvider | undefined {
+  return rulesByMap.get(map);
 }
 
 /** Structured tile-toggle outcome — branch on this, not message copy. */
@@ -234,9 +281,17 @@ export function idleCitizens(city: City): number {
   return Math.max(0, city.size - worked.length - specialistCount(city));
 }
 
-/** Clamp specialists so worked + specialists ≤ size. */
+/** Civ II: taxmen and scientists only in cities of size 5 or more. */
+export const MIN_SPECIALIST_SIZE = 5;
+
+/** Clamp specialists so worked + specialists ≤ size (small cities keep only entertainers). */
 export function clampSpecialists(city: City): void {
   ensureSpecialistsShape(city);
+  if (city.size < MIN_SPECIALIST_SIZE && (city.specialists.taxman > 0 || city.specialists.scientist > 0)) {
+    city.specialists.entertainer += city.specialists.taxman + city.specialists.scientist;
+    city.specialists.taxman = 0;
+    city.specialists.scientist = 0;
+  }
   const worked = coerceCityArray(city, 'worked');
   let overflow = specialistCount(city) + worked.length - city.size;
   if (overflow <= 0) return;
@@ -261,6 +316,9 @@ export function dropOneSpecialist(city: City): boolean {
 
 export function addSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
   ensureSpecialistsShape(city);
+  if (kind !== 'entertainer' && city.size < MIN_SPECIALIST_SIZE) {
+    return { ok: false, message: `Taxmen and scientists need a city of size ${MIN_SPECIALIST_SIZE} or more.`, kind: 'none' };
+  }
   if (idleCitizens(city) <= 0) {
     return { ok: false, message: 'No idle citizens — unwork a tile first.', kind: 'none' };
   }
@@ -277,20 +335,19 @@ export function removeSpecialist(city: City, kind: SpecialistKind): ToggleWorkRe
   return { ok: true, message: `Removed ${kind}.`, kind: 'none' };
 }
 
-/** Cycle one specialist face: entertainer → taxman → scientist → remove. */
+/** Cycle one specialist face: entertainer → taxman → scientist → entertainer (Civ II; size 5+). */
 export function cycleSpecialist(city: City, kind: SpecialistKind): ToggleWorkResult {
   ensureSpecialistsShape(city);
   if (city.specialists[kind] <= 0) {
     return { ok: false, message: 'No specialist there.', kind: 'none' };
   }
-  city.specialists[kind] -= 1;
-  const next: SpecialistKind | null =
-    kind === 'entertainer' ? 'taxman' : kind === 'taxman' ? 'scientist' : null;
-  if (next) {
-    city.specialists[next] += 1;
-    return { ok: true, message: `Now a ${next}.`, kind: 'none' };
+  if (city.size < MIN_SPECIALIST_SIZE) {
+    return { ok: false, message: `Only entertainers below size ${MIN_SPECIALIST_SIZE}; taxmen and scientists need a bigger city.`, kind: 'none' };
   }
-  return { ok: true, message: 'Specialist returned to idle labor.', kind: 'none' };
+  city.specialists[kind] -= 1;
+  const next: SpecialistKind = kind === 'entertainer' ? 'taxman' : kind === 'taxman' ? 'scientist' : 'entertainer';
+  city.specialists[next] += 1;
+  return { ok: true, message: `Now a ${next}.`, kind: 'none' };
 }
 
 
@@ -328,17 +385,44 @@ function tileAtOffset(city: City, map: GameMap, dx: number, dy: number): Tile | 
   return map.tiles[y]![x]!;
 }
 
-/** All valid radius candidates (excluding city center), with scores. */
+function blockedFor(city: City, map: GameMap): BlockedTiles | null {
+  const rules = rulesByMap.get(map);
+  if (!rules?.blocked) return null;
+  try {
+    return rules.blocked(city);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why this city cannot work the tile at (dx,dy) now, or null (Civ II: one city per tile,
+ * no tile under a foreign unit). `keeping` = the city already works it: a tie with
+ * another city working the same tile goes to the lower city id.
+ */
+export function tileBlockReason(city: City, map: GameMap, dx: number, dy: number, keeping = false, b?: BlockedTiles | null): string | null {
+  const blocked = b === undefined ? blockedFor(city, map) : b;
+  if (!blocked) return null;
+  const k = `${city.x + dx},${city.y + dy}`;
+  if (blocked.units.has(k)) return 'A foreign unit stands on that tile.';
+  const other = blocked.others.get(k);
+  if (other !== undefined && (!keeping || other < city.id)) return 'Another city works that tile.';
+  return null;
+}
+
+/** All valid radius candidates (excluding city center and tiles other cities / foreign units hold), with scores. */
 export function listWorkCandidates(
   city: City,
   map: GameMap
 ): { dx: number; dy: number; tile: Tile; score: number }[] {
   const out: { dx: number; dy: number; tile: Tile; score: number }[] = [];
+  const blocked = blockedFor(city, map);
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
       if (!isWorkableOffset(dx, dy)) continue;
       const tile = tileAtOffset(city, map, dx, dy);
       if (!tile) continue;
+      if (blocked && tileBlockReason(city, map, dx, dy, false, blocked)) continue;
       out.push({ dx, dy, tile, score: tileWorkScore(tile) });
     }
   }
@@ -366,9 +450,11 @@ export function autoAssignWorkedTiles(city: City, map: GameMap): void {
 export function ensureWorkedTiles(city: City, map: GameMap): void {
   // Local coerce — never for-of / .length on city.worked when hydrate write fails
   let worked = coerceCityArray(city, 'worked');
-  // Dedup + validate offsets still in radius / on map
+  // Dedup + validate offsets still in radius / on map / not held by another city or a foreign unit
   const seen = new Set<string>();
   const valid: WorkedOffset[] = [];
+  const blocked = blockedFor(city, map);
+  let evicted = 0;
   for (const o of worked) {
     if (!o || typeof o.dx !== 'number' || typeof o.dy !== 'number') continue;
     if (!isWorkableOffset(o.dx, o.dy)) continue;
@@ -376,6 +462,10 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
     const k = offsetKey(o);
     if (seen.has(k)) continue;
     seen.add(k);
+    if (blocked && tileBlockReason(city, map, o.dx, o.dy, true, blocked)) {
+      evicted++;
+      continue;
+    }
     valid.push({ dx: o.dx, dy: o.dy });
   }
   worked = valid;
@@ -418,6 +508,14 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
   }
   // Specialists share the citizen pool with worked tiles
   clampSpecialists(city);
+  // Citizens pushed off a contested tile move to the best free tile (else entertain).
+  for (let i = 0; i < evicted; i++) {
+    const before = coerceCityArray(city, 'worked').length;
+    onCityGrowthAssign(city, map);
+    if (coerceCityArray(city, 'worked').length === before) {
+      if (idleCitizens(city) > 0) city.specialists.entertainer += 1;
+    }
+  }
 }
 
 function trimWorstWorked(city: City, map: GameMap, count: number): void {
@@ -522,6 +620,10 @@ export function toggleWorkedTile(
   }
 
   const idx = city.worked.findIndex((o) => o.dx === dx && o.dy === dy);
+  if (idx < 0) {
+    const why = tileBlockReason(city, map, dx, dy);
+    if (why) return { ok: false, message: why, kind: 'none' };
+  }
   if (idx >= 0) {
     city.worked.splice(idx, 1);
     // Civ II: a citizen taken off the land becomes an entertainer (never an idle
@@ -573,6 +675,8 @@ export interface TileYieldFlags {
   harbor?: boolean;
   /** Offshore Platform: +1 shield on ocean. */
   offshore?: boolean;
+  /** City centre: counts as having a road (Civ II) and always yields at least 1 shield. */
+  cityCenter?: boolean;
 }
 
 /** Food added by irrigation on this terrain (0 if the terrain converts instead). */
@@ -613,16 +717,21 @@ export function tileBaseYield(
     if (flags.harbor) f += 1;
     if (flags.offshore) s += 1;
   }
-  if (tile.road) tr += 1;
-  if (tile.rail) tr += 1;
+  // Civ II: roads (and the city square, which always has one) add +1 trade on
+  // grassland, plains and desert only.
+  const roadTrade = tile.terrain === 'grassland' || tile.terrain === 'plains' || tile.terrain === 'desert' || tile.terrain === 'river';
+  if ((tile.road || flags.cityCenter) && roadTrade) tr += 1;
+  if (tile.rail && roadTrade) tr += 1;
+  if (flags.cityCenter && s < 1) s = 1;
   if (tile.river && tile.terrain !== 'river') tr += 1;
   if (flags.hasColossus && tile.terrain === 'ocean') tr += 1;
-  // Government tile rules (Civ II): Republic-style +1 trade on trade tiles
-  // (again when celebrating under celebrationTrade), Despotism-style −1 on yields > 2.
+  // Government tile rules (Civ II): Republic/Democracy +1 trade on trade tiles;
+  // celebrating Monarchy/Communism/Fundamentalism cities +1 trade on trade tiles;
+  // Despotism −1 on yields > 2 (lifted while celebrating; never under Anarchy).
   const gov = activeGovernment(civ);
   if (tr >= 1 && gov.tradeBonus) tr += 1;
   if (tr >= 1 && flags.celebrating && gov.celebrationTrade) tr += 1;
-  if (gov.tilePenalty && !flags.celebrating) {
+  if (gov.tilePenalty && !(flags.celebrating && gov.celebrationLiftsPenalty)) {
     if (f > 2) f -= 1;
     if (s > 2) s -= 1;
     if (tr > 2) tr -= 1;
@@ -654,8 +763,9 @@ export function tileImprovementAdds(tile: Tile, civ: CivState): string[] {
     lines.push(`Mine +${mineBonus(tile) + techMineBonus(civ)} shields`);
   }
   if (tile.improvement === 'fortress') lines.push('Fortress');
-  if (tile.road) lines.push('Road +1 trade');
-  if (tile.rail) lines.push('Rail +1 trade');
+  const roadTrade = tile.terrain === 'grassland' || tile.terrain === 'plains' || tile.terrain === 'desert' || tile.terrain === 'river';
+  if (tile.road) lines.push(roadTrade ? 'Road +1 trade' : 'Road');
+  if (tile.rail) lines.push(roadTrade ? 'Rail +1 trade' : 'Rail');
   if (tile.pollution) lines.push('Pollution −1 food · −1 shields');
   return lines;
 }
@@ -774,9 +884,9 @@ export function previewYieldIfToggle(
 }
 
 /**
- * Science bonus percent for a city (Civ II, additive): Library +50, University +50,
- * Research Lab +50 (with a University), Copernicus +50 and Newton +100 in their city,
- * SETI +50 empire-wide, Computers +25.
+ * Science bonus percent for a city (Civ II, additive): Library +50, University +50
+ * (with a Library), Research Lab +50 (with a University), Copernicus +50 and Newton
+ * +100 in their city, SETI +50 empire-wide.
  */
 export const SCIENCE_BONUS = {
   library: 50,
@@ -785,20 +895,59 @@ export const SCIENCE_BONUS = {
   copernicus: 50,
   newton: 100,
   seti: 50,
-  computers: 25,
 };
 
 export function scienceBonusPct(city: City, civ: CivState, cities: City[]): number {
   const b = coerceCityArray(city, 'buildings');
   let pct = 0;
   if (b.includes('library')) pct += SCIENCE_BONUS.library;
-  if (b.includes('university')) pct += SCIENCE_BONUS.university;
+  if (b.includes('university') && b.includes('library')) pct += SCIENCE_BONUS.university;
   if (b.includes('research_lab') && b.includes('university')) pct += SCIENCE_BONUS.research_lab;
   if (cityHasActiveWonder(city, civ, 'copernicus')) pct += SCIENCE_BONUS.copernicus;
   if (cityHasActiveWonder(city, civ, 'newton')) pct += SCIENCE_BONUS.newton;
   if (civHasWonder(civ, cities, 'seti')) pct += SCIENCE_BONUS.seti;
-  if (techScienceMult(civ) > 1) pct += SCIENCE_BONUS.computers;
   return pct;
+}
+
+/** Tax and luxury bonus percent (Civ II, additive): Marketplace +50, Bank +50, Stock Exchange +50. */
+export function taxBonusPct(city: City): number {
+  const b = coerceCityArray(city, 'buildings');
+  let pct = 0;
+  if (b.includes('marketplace')) pct += 50;
+  if (b.includes('bank') && b.includes('marketplace')) pct += 50;
+  if (b.includes('stock_exchange') && b.includes('bank') && b.includes('marketplace')) pct += 50;
+  return pct;
+}
+
+/** Power source ids (one per city; each needs a Factory). */
+export const PLANT_IDS = ['power_plant', 'hydro_plant', 'nuclear_plant', 'solar_plant'];
+
+/**
+ * Shield bonus percent (Civ II, additive): Factory +25%, Manufacturing Plant +25% (with a
+ * Factory); a power source (Power/Hydro/Nuclear/Solar Plant, or the Great Turbine Dam)
+ * adds +25% for the Factory and +25% more for the Manufacturing Plant. Max +100%.
+ */
+export function shieldBonusPct(city: City, powered: boolean): number {
+  const b = coerceCityArray(city, 'buildings');
+  if (!b.includes('factory')) return 0;
+  const mfg = b.includes('mfg_plant');
+  const plant = powered || PLANT_IDS.some((id) => b.includes(id));
+  let pct = 25;
+  if (mfg) pct += 25;
+  if (plant) pct += mfg ? 50 : 25;
+  return pct;
+}
+
+/** Sum of trade from the tiles a city works (before routes and corruption). */
+export function cityTileTrade(city: City, map: GameMap, civ: CivState, cities: City[] = []): number {
+  const hasColossus = cities.some((c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('colossus'))
+    && civHasWonder(civ, cities, 'colossus');
+  const tiles = workedTiles(city, map);
+  let trade = 0;
+  tiles.forEach((t, i) => {
+    trade += tileBaseYield(t, civ, { hasColossus, celebrating: !!city.celebrating, cityCenter: i === 0 }).trade;
+  });
+  return trade;
 }
 
 export function calcCityYield(
@@ -818,97 +967,114 @@ export function calcCityYield(
   let shields = 0;
   let trade = 0;
   const mods = govModifiers(civ);
+  const gov = activeGovernment(civ);
+  const anarchy = civ.anarchyTurns > 0;
   // Local buildings refs — poison hydrate must not leave .includes on undefined
   const cityBuildings = coerceCityArray(city, 'buildings');
   const hasColossus = cities.some(
     (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('colossus')
-  );
+  ) && civHasWonder(civ, cities, 'colossus');
   const hasArchive = cities.some(
     (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('great_library')
-  );
-  const hasIronworks = cityBuildings.includes('ironworks');
+  ) && civHasWonder(civ, cities, 'great_library');
+  const hasIronworks = cityBuildings.includes('ironworks') && cityHasActiveWonder(city, civ, 'ironworks');
   const has = (id: string) => cityBuildings.includes(id);
   const wonderHere = (id: string) => cityHasActiveWonder(city, civ, id);
   const civWonder = (id: string) => civHasWonder(civ, cities, id);
+  const isCapital = cityBuildings.includes('palace');
 
-  const celebrating = !!city.celebrating;
+  const celebrating = !!city.celebrating && !anarchy;
   const harbor = has('harbor');
   const offshore = has('offshore_platform');
-  for (const t of tiles) {
-    const y = tileBaseYield(t, civ, { hasColossus, celebrating, harbor, offshore });
+  let tileTrade = 0;
+  tiles.forEach((t, i) => {
+    const y = tileBaseYield(t, civ, { hasColossus, celebrating, harbor, offshore, cityCenter: i === 0 });
     food += y.food;
     shields += y.shields;
     trade += y.trade;
-  }
+  });
+  tileTrade = trade;
 
+  // City square: automatic irrigation (+1 food).
   food += 1;
-  // BALANCE-EARLY: capital (palace) free shields +2; other cities keep +1
-  shields += cityBuildings.includes('palace') ? 2 : 1;
 
-  const routes = tradeRouteBonus(city, cities.length ? cities : [city]);
-  trade += civWonder('crossroads') ? routes * 2 : routes;
+  // Trade routes (Civ II): both ends earn (tradeA + tradeB + 4) / 8, foreign ×2.
+  const rules = rulesByMap.get(map);
+  const tileTradeOf = (c: City): number => {
+    if (c.id === city.id) return tileTrade;
+    const owner = rules?.civOf?.(c.civId) ?? civ;
+    try {
+      return cityTileTrade(c, map, owner, cities);
+    } catch {
+      return 0;
+    }
+  };
+  const routes = tradeRouteBonus(
+    city,
+    cities.length ? cities : [city],
+    (a, b) => routeTradeValue(a, b, tileTradeOf(a), tileTradeOf(b))
+  );
+  const routeTrade = civWonder('crossroads') ? routes * 2 : routes;
+  trade += routeTrade;
 
-  if (cityBuildings.includes('factory')) {
-    shields = Math.floor(shields * 1.5);
-    if (techFactoryBonus(civ)) shields = Math.floor(shields * 1.25);
-    if (has('mfg_plant')) shields = Math.floor(shields * 1.25);
-  }
-  if (cityBuildings.includes('factory') && (has('power_plant') || hooverPowers(city, civ, map, cities))) {
-    shields = Math.floor(shields * 1.5);
-  }
+  // Factory / Manufacturing Plant / power source (additive), then the host-city wonders.
+  shields = Math.floor(shields * (1 + shieldBonusPct(city, hooverPowers(city, civ, map, cities)) / 100));
   if (hasIronworks) shields = Math.floor(shields * 1.5);
   if (wonderHere('pyramids')) shields = Math.floor(shields * 1.25);
 
-  shields += techShieldFlat(civ);
   if (cityBuildings.includes('clinic')) food += 1;
   shields = Math.floor(shields * mods.production);
 
-  let corrRate = corruptionRate(civ, capitalDist, cityBuildings.includes('palace'));
+  // Civ II waste: shields lost with distance from the capital (Courthouse halves).
+  let wRate = wasteRate(civ, capitalDist, isCapital);
+  if (cityBuildings.includes('courthouse')) wRate *= 0.5;
+  const waste = Math.floor(shields * wRate);
+  shields -= waste;
+
+  let corrRate = corruptionRate(civ, capitalDist, isCapital);
   if (cityBuildings.includes('courthouse')) corrRate *= 0.5;
   const lost = Math.floor(trade * corrRate);
   trade -= lost;
 
+  // Civ II splits trade with rounding (science first, then luxuries); tax takes the rest,
+  // so a 1-trade city at 50% science still makes a beaker.
   const rates = normalizedRates(civ);
-  let science = Math.floor(trade * (rates.science / 10));
-  let luxuries = Math.floor(trade * (rates.lux / 10));
+  let science = Math.min(trade, Math.round(trade * (rates.science / 10)));
+  let luxuries = Math.min(trade - science, Math.round(trade * (rates.lux / 10)));
   let gold = Math.max(0, trade - science - luxuries);
 
-  if (cityBuildings.includes('marketplace')) gold = Math.floor(gold * 1.5);
-  if (cityBuildings.includes('bank')) gold = Math.floor(gold * 1.5);
-  if (has('stock_exchange') && has('bank')) gold = Math.floor(gold * 1.5);
-  // Civ II: science bonuses add up (Library +50% and University +50% = +100%), they
-  // do not compound — compounding let late empires research ~15× base and finish
-  // the tree centuries early.
+  ensureSpecialistsShape(city);
+  // Specialists (Civ II): taxmen +3 gold, scientists +3 beakers, entertainers +2 luxuries.
+  gold += city.specialists.taxman * 3;
+  science += city.specialists.scientist * 3;
+  luxuries += city.specialists.entertainer * 2;
+
+  // Civ II: Marketplace / Bank / Stock Exchange each add +50% to tax and luxuries.
+  const taxPct = taxBonusPct(city);
+  gold = Math.floor(gold * (1 + taxPct / 100));
+  luxuries = Math.floor(luxuries * (1 + taxPct / 100));
+  // Civ II: science bonuses add up (Library +50% and University +50% = +100%).
   science = Math.floor(science * (1 + scienceBonusPct(city, civ, cities) / 100));
   if (hasArchive) science += 1;
   if (cityBuildings.includes('atomics_lab')) science += 2;
-  science += techScienceFlat(civ);
-  // BALANCE-EARLY: palace grants +1 flat science from founding (no Alphabet chicken-egg)
-  if (cityBuildings.includes('palace')) science += 1;
-  gold += techGoldFlat(civ);
 
   science = Math.floor(science * mods.science);
 
-  ensureSpecialistsShape(city);
-  // Specialists: taxmen +1 gold, scientists +1 science, entertainers 2 luxuries (Civ II).
-  gold += city.specialists.taxman;
-  science += city.specialists.scientist;
-  luxuries += city.specialists.entertainer * 2;
-
-  // Creed tithes: content-making buildings also pay gold.
+  // Creed tithes (Civ II): content-making buildings pay what they would calm, in gold.
   let tithes = 0;
-  if (activeGovernment(civ).tithes && civ.anarchyTurns <= 0) {
-    if (cityBuildings.includes('temple')) tithes += techTempleRelief(civ);
-    if (cityBuildings.includes('colosseum')) tithes += 2;
-    if (cityBuildings.includes('cathedral')) tithes += 3;
+  if (gov.tithes && !anarchy) {
+    const calm = buildingCalm(civ.techs, civ.government);
+    if (cityBuildings.includes('temple')) tithes += calm.templeCalm ?? 1;
+    if (cityBuildings.includes('colosseum')) tithes += calm.colosseumCalm ?? 3;
+    if (cityBuildings.includes('cathedral') || civWonder('michelangelo')) tithes += calm.cathedralCalm ?? 3;
     gold += tithes;
   }
+  if (anarchy) gold = 0;
 
   const eaten = city.size * 2;
   food -= eaten;
 
   // Unit upkeep (shields per unit beyond free, Settler food) from the Game's rules.
-  const rules = rulesByMap.get(map);
   let upkeepShields = 0;
   let upkeepFood = 0;
   if (rules) {
@@ -935,6 +1101,8 @@ export function calcCityYield(
     upkeepShields,
     upkeepFood,
     tithes,
+    waste,
+    routeTrade,
   };
 }
 
@@ -1008,8 +1176,8 @@ export function clampRatesToGovernment(civ: CivState, prefer: 'science' | 'lux' 
 export function normalizedRates(civ: CivState): { science: number; lux: number; tax: number } {
   clampRatesToGovernment(civ, 'science');
   const lux = civ.luxRate;
-  // Anarchy: 0% science (Civ II); the science share is collected as tax meanwhile.
-  if (civ.anarchyTurns > 0) return { science: 0, lux, tax: 10 - lux };
+  // Anarchy (Civ II): no taxes and no science — all trade becomes luxuries.
+  if (civ.anarchyTurns > 0) return { science: 0, lux: 10, tax: 0 };
   const science = civ.scienceRate;
   return { science, lux, tax: 10 - science - lux };
 }
@@ -1028,25 +1196,31 @@ export function setLuxRate(civ: CivState, value: number): void {
   clampRatesToGovernment(civ, 'lux');
 }
 
-/** Civil disorder when unhappy citizens strictly outnumber happy (Civ-like: clears when happy ≥ unhappy). */
+/** Civil disorder when unhappy citizens (angry count double) outnumber happy (Civ II). */
 export function isInDisorder(city: City): boolean {
-  return city.unhappy > city.happy;
+  return (city.unhappy ?? 0) + 2 * (city.angry ?? 0) > (city.happy ?? 0);
 }
 
 /**
  * Civ II happiness pipeline. Working citizens (size − specialists) start content up
- * to the content limit (difficulty base − empire-size penalty); the rest are unhappy.
- * Then, in order:
- *   1. war weariness (`extraUnhappy`): content → unhappy
- *   2. luxuries: every 2 → content→happy (or unhappy→content)
- *   3. buildings: temple / colosseum / cathedral / clinic / police calm unhappy
- *   4. martial law calms unhappy; aggressive units abroad make content unhappy
- *   5. wonders / techs / legacy gov bonus: content → happy
- *   6. Creed: remaining unhappy become content
- * Celebration ("We Love the Leader Day"): size ≥ 3, more than half happy, none unhappy.
+ * to the content limit (difficulty base − empire-size penalty); the rest are unhappy,
+ * and when the limit drops below zero the excess are Angry (they count double for
+ * disorder). Then, in order:
+ *   1. luxuries: every 2 → content→happy (or unhappy→content, angry→unhappy)
+ *   2. buildings: Temple (×2 with the Oracle), Colosseum, Cathedral, Gene Clinic;
+ *      Courthouse +1 happy under Commonwealth
+ *   3. units: martial law calms unhappy; aggressive units abroad make content unhappy
+ *   4. wonders, one named step each (content → happy / unhappy → content)
+ *   5. Creed: remaining unhappy become content; Grand Playhouse likewise in its city
+ * Celebration ("We Love the <title> Day"): size ≥ 3, at least half happy, none unhappy
+ * or angry, never under Anarchy.
  *
  * `luxuries` come from calcCityYield (entertainers already included there).
  * `ctx` defaults to the context cached by the last calcCityYield for this city.
+ * Legacy positional inputs: `hasOracle` doubles Temples when ctx.oracle is unset;
+ * `hasSunTemple` is ignored (the Sun Temple is a ctx wonder step); `templeReliefOverride`
+ * is used only when ctx.templeCalm is unset; `extraUnhappy`, `govHappy` and `techHappy`
+ * are 0 under Civ II rules.
  */
 export function updateHappiness(
   city: City,
@@ -1056,28 +1230,30 @@ export function updateHappiness(
   hasSunTemple: boolean,
   govId: string,
   extraUnhappy = 0,
-  /** Polytheism temples −2; defaults to sun-temple / base. */
   templeReliefOverride?: number,
   techHappy = 0,
   ctx?: HappinessContext,
   /** Optional: receives a snapshot after each pipeline step that changed the mood (UI breakdown). */
   trace?: HappinessStep[]
 ): void {
+  void hasSunTemple;
   ensureSpecialistsShape(city);
   const c = ctx ?? moodCache.get(city) ?? defaultHappinessContext(govId);
   const pop = city.size;
   const workers = Math.max(0, pop - specialistCount(city));
 
-  let content = Math.min(workers, Math.max(0, c.contentBase - c.empirePenalty));
-  let unhappy = workers - content;
+  const limit = c.contentBase - (c.noUnhappy ? 0 : c.empirePenalty);
+  let content = Math.min(workers, Math.max(0, limit));
+  let angry = limit < 0 ? Math.min(workers, -limit) : 0;
+  let unhappy = workers - content - angry;
   let happy = 0;
   let last = '';
   const step = (id: HappinessStep['id'], label: string, force = false) => {
     if (!trace) return;
-    const sig = `${happy},${content},${unhappy}`;
+    const sig = `${happy},${content},${unhappy},${angry}`;
     if (!force && sig === last) return;
     last = sig;
-    trace.push({ id, label, happy, content, unhappy });
+    trace.push({ id, label, happy, content, unhappy, angry });
   };
   if (trace) {
     const specs = specialistCount(city);
@@ -1088,9 +1264,10 @@ export function updateHappiness(
       happy: 0,
       content: before,
       unhappy: workers - before,
+      angry: 0,
     });
-    last = `0,${before},${workers - before}`;
-    step('empire', `Empire size: −${c.empirePenalty} content`);
+    last = `0,${before},${workers - before},0`;
+    step('empire', `Empire size: −${c.empirePenalty} content${angry ? ` (${angry} angry)` : ''}`);
   }
 
   const makeUnhappy = (n: number) => {
@@ -1101,13 +1278,23 @@ export function updateHappiness(
       } else if (happy > 0) {
         happy--;
         content++;
+      } else if (unhappy > 0) {
+        unhappy--;
+        angry++;
       }
     }
   };
+  /** Buildings / martial law: angry → unhappy first, then unhappy → content. */
   const calm = (n: number) => {
-    const k = Math.min(Math.max(0, n), unhappy);
-    unhappy -= k;
-    content += k;
+    for (let i = 0; i < Math.max(0, n); i++) {
+      if (angry > 0) {
+        angry--;
+        unhappy++;
+      } else if (unhappy > 0) {
+        unhappy--;
+        content++;
+      } else return;
+    }
   };
   const cheer = (n: number) => {
     for (let i = 0; i < n; i++) {
@@ -1117,56 +1304,83 @@ export function updateHappiness(
       } else if (unhappy > 0) {
         unhappy--;
         content++;
+      } else if (angry > 0) {
+        angry--;
+        unhappy++;
       }
     }
   };
 
-  // 1. War weariness
-  makeUnhappy(Math.max(0, extraUnhappy));
-  step('war', `War weariness: ${extraUnhappy} content → unhappy`);
-  // 2. Luxuries
+  // Legacy war weariness input (0 under Civ II rules).
+  if (extraUnhappy > 0) {
+    makeUnhappy(extraUnhappy);
+    step('war', `War weariness: ${extraUnhappy} content → unhappy`);
+  }
+  // 1. Luxuries
   cheer(Math.floor(Math.max(0, luxuries) / 2));
-  step('lux', `Luxuries: ${Math.max(0, luxuries)} lux (2 per step up)`);
-  // 3. Buildings
-  const templeRelief =
-    templeReliefOverride !== undefined ? templeReliefOverride : hasSunTemple ? 2 : 1;
-  const b = city.buildings;
+  step('lux', `Luxuries: ${Math.max(0, luxuries)} lux (2 per step up)`, true);
+  // 2. Buildings
+  const oracle = c.oracle ?? hasOracle;
+  const templeBase = c.templeCalm ?? templeReliefOverride ?? 1;
+  const templeCalm = oracle ? templeBase * 2 : templeBase;
+  const b = coerceCityArray(city, 'buildings');
   const bNames: string[] = [];
-  if (b.includes('temple')) { calm(templeRelief); bNames.push(`Temple −${templeRelief}`); }
-  if (b.includes('colosseum')) { calm(2); bNames.push('Colosseum −2'); }
-  if (b.includes('cathedral') || c.virtualCathedral) { calm(3); bNames.push(`${b.includes('cathedral') ? 'Cathedral' : 'Choir of Vaults'} −3`); }
+  if (b.includes('temple')) { calm(templeCalm); bNames.push(`Temple −${templeCalm}${oracle ? ' (Oracle ×2)' : ''}`); }
+  if (b.includes('colosseum')) { const n = c.colosseumCalm ?? 3; calm(n); bNames.push(`Colosseum −${n}`); }
+  if (b.includes('cathedral') || c.virtualCathedral) {
+    const n = c.cathedralCalm ?? 3;
+    calm(n);
+    bNames.push(`${b.includes('cathedral') ? 'Cathedral' : 'Choir of Vaults'} −${n}`);
+  }
   if (b.includes('clinic')) { calm(1); bNames.push('Gene Clinic −1'); }
-  if ((b.includes('police') || c.virtualPolice) && govId === 'collective') { calm(2); bNames.push('Police −2'); }
-  step('buildings', `Buildings: ${bNames.join(', ') || '—'}`);
-  calm(c.wonderCalm ?? 0);
-  step('wonders', 'Sky Gardens: +1 content');
-  // 4. Units
+  step('buildings', `Buildings: ${bNames.join(', ') || '—'}`, bNames.length > 0);
+  if (b.includes('courthouse') && (c.courthouseHappy ?? 0) > 0) {
+    cheer(c.courthouseHappy ?? 0);
+    step('courthouse', `Courthouse: +${c.courthouseHappy} happy (Commonwealth)`);
+  }
+  // 3. Units
   calm(c.martialLaw);
   step('martial', `Martial law: −${c.martialLaw} unhappy`);
   makeUnhappy(c.militaryUnhappy);
   step('military', `Units abroad: ${c.militaryUnhappy} content → unhappy`);
-  // 5. Wonders / techs
-  let bonus = (hasOracle ? 2 : 0) + Math.max(0, govHappy) + Math.max(0, techHappy);
-  if (b.includes('hanging_gardens')) bonus += 1;
-  bonus += Math.max(0, c.wonderCheer ?? 0);
-  cheer(bonus);
-  step('wonders', `Wonders & advances: +${bonus} happy`);
-  // 6. Creed / Grand Playhouse
-  if (c.noUnhappy || c.allContent) calm(unhappy);
-  step('creed', c.noUnhappy ? 'Creed: no unhappy citizens' : 'Grand Playhouse: no unhappy citizens');
+  // 4. Wonders (named), then legacy flat bonuses.
+  if (c.wonderSteps) {
+    for (const w of c.wonderSteps) {
+      if (w.calm) calm(w.calm);
+      if (w.cheer) cheer(w.cheer);
+      const bits = [w.calm ? `−${w.calm} unhappy` : '', w.cheer ? `+${w.cheer} happy` : ''].filter(Boolean).join(', ');
+      step('wonders', `${w.name}: ${bits}`, true);
+    }
+  } else {
+    calm(c.wonderCalm ?? 0);
+    step('wonders', `Wonders: −${c.wonderCalm ?? 0} unhappy`);
+    cheer(Math.max(0, c.wonderCheer ?? 0));
+    step('wonders', `Wonders: +${c.wonderCheer ?? 0} happy`);
+  }
+  const bonus = Math.max(0, govHappy) + Math.max(0, techHappy);
+  if (bonus) {
+    cheer(bonus);
+    step('wonders', `Other: +${bonus} happy`);
+  }
+  // 5. Creed / Grand Playhouse
+  if (c.noUnhappy || c.allContent) {
+    calm(unhappy + 2 * angry);
+    step('creed', c.noUnhappy ? 'Creed: no unhappy citizens' : 'Grand Playhouse: no unhappy citizens');
+  }
 
   city.happy = happy;
   city.content = content;
   city.unhappy = unhappy;
-  city.celebrating = isCelebrationMood(pop, happy, unhappy);
+  city.angry = angry;
+  city.celebrating = !c.anarchy && govId !== 'anarchy' && isCelebrationMood(pop, happy, unhappy + angry);
   // CONTENT-CITY-REVOLT-TO-BARBARIANS (main #52): keep disorderTurns aligned with live mood so
-  // only continuous disorder can revolt.
-  if (!(city.unhappy > city.happy)) city.disorderTurns = 0;
+  // only continuous disorder counts.
+  if (!isInDisorder(city)) city.disorderTurns = 0;
 }
 
-/** Civ II celebration test: size ≥ 3, more than half the citizens happy, none unhappy. */
+/** Civ II celebration test: size ≥ 3, at least half the citizens happy, none unhappy (or angry). */
 export function isCelebrationMood(size: number, happy: number, unhappy: number): boolean {
-  return size >= 3 && happy * 2 > size && unhappy === 0;
+  return size >= 3 && happy * 2 >= size && unhappy === 0;
 }
 
 export function productionCost(id: string): number {
@@ -1176,41 +1390,58 @@ export function productionCost(id: string): number {
   return b?.cost ?? 40;
 }
 
+/** Civ II growth caps: an Aqueduct beyond size 8, a Sewer System beyond 16. */
+export const AQUEDUCT_CAP = 8;
+export const SEWER_CAP = 16;
+
 export function canGrow(city: City): boolean {
-  if (city.size < 8) return true;
-  if (city.size < 12) return city.buildings.includes('aqueduct');
+  if (city.size < AQUEDUCT_CAP) return true;
+  if (city.size < SEWER_CAP) return city.buildings.includes('aqueduct');
   return city.buildings.includes('sewer');
 }
+
+/** The building a city needs to grow past its current size (null if it may grow). */
+export function growthBlocker(city: City): 'aqueduct' | 'sewer' | null {
+  if (canGrow(city)) return null;
+  return city.size < SEWER_CAP ? 'aqueduct' : 'sewer';
+}
+
+/** Buildings that pay tithes instead of upkeep under Creed (Civ II Fundamentalism). */
+export const TITHE_BUILDINGS = ['temple', 'colosseum', 'cathedral'];
 
 /**
  * Per-turn gold upkeep for a city's improvements (palace/wonders are 0).
  * `freeOneGold` = Counting House of Plenty: 1-gold buildings cost nothing.
+ * `civ`: Anarchy pays no upkeep; Creed pays none for temples/colosseums/cathedrals.
  */
-export function cityBuildingMaintenance(city: City, freeOneGold = false): number {
+export function cityBuildingMaintenance(city: City, freeOneGold = false, civ?: CivState): number {
+  if (civ && civ.anarchyTurns > 0) return 0;
+  const tithes = !!civ && !!activeGovernment(civ).tithes;
   let total = 0;
   for (const id of city.buildings) {
     const b = BUILDINGS.find((x) => x.id === id);
     if (!b) continue;
     if (freeOneGold && b.maintenance === 1) continue;
+    if (tithes && TITHE_BUILDINGS.includes(id)) continue;
     total += b.maintenance;
   }
   return total;
 }
 
 /** Empire total building maintenance for a civ. */
-export function civBuildingMaintenance(cities: City[], civId: number): number {
+export function civBuildingMaintenance(cities: City[], civId: number, civ?: CivState): number {
   const smith = wonderCity(cities, 'adam_smith');
   const free = !!smith && smith.civId === civId;
   return cities
     .filter((c) => c.civId === civId)
-    .reduce((sum, c) => sum + cityBuildingMaintenance(c, free), 0);
+    .reduce((sum, c) => sum + cityBuildingMaintenance(c, free, civ), 0);
 }
 
-/** Gold refund when selling a building (half cost, floored). */
+/** Gold for selling a building (Civ II: its full shield cost). */
 export function sellBuildingRefund(buildingId: string): number {
   const b = BUILDINGS.find((x) => x.id === buildingId);
   if (!b) return 0;
-  return Math.floor(b.cost / 2);
+  return b.cost;
 }
 
 /** Whether a building may be sold from the city screen. */

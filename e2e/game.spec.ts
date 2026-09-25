@@ -1147,7 +1147,9 @@ test.describe('Epoch II', () => {
     await page.getByTestId('btn-modal-close').click();
   });
 
-  test('disorder freezes production; WLTKD adds food growth', async ({ page }) => {
+  // Build 1 (Civ II): celebrations no longer add +1 food (Commonwealth celebrations grow by
+  // rapture instead) and there is no war weariness — only units abroad cause unrest.
+  test('disorder freezes production; WLTKD celebrates under Commonwealth', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -1216,9 +1218,15 @@ test.describe('Epoch II', () => {
       city.buildings.push('temple', 'colosseum', 'cathedral', 'hanging_gardens');
       civ.government = 'commonwealth';
       civ.atWar = []; // peace so war unrest does not cancel WLTKD
-      civ.luxRate = 6;
-      civ.scienceRate = 2;
+      civ.luxRate = 10; // Civ II Commonwealth allows 100%
+      civ.scienceRate = 0;
       city.size = 3;
+      // Civ II grassland/plains trade comes from roads: pave the radius so luxuries flow.
+      const tiles = (g as unknown as { map: { tiles: { road: boolean }[][] } }).map.tiles;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const t = tiles[(city as unknown as { y: number }).y + dy]?.[(city as unknown as { x: number }).x + dx];
+        if (t) t.road = true;
+      }
       city.disorderTurns = 0;
       city.food = 10;
       city.shields = 0;
@@ -1246,7 +1254,7 @@ test.describe('Epoch II', () => {
     expect(baseline.afterWltkd.disorderTurns).toBe(0);
     expect(baseline.afterWltkd.celebrating).toBeTruthy();
     expect(baseline.afterWltkd.shields).toBeGreaterThan(0);
-    // With celebration +1, net food should exceed the non-celebrating case; at least not freeze
+    // No celebration food bonus in Civ II; the food box simply keeps moving.
     expect(baseline.afterWltkd.food).toBeGreaterThanOrEqual(0);
 
     // Commonwealth war unrest: under commonwealth + at war, extra unhappy vs peace
@@ -1323,7 +1331,8 @@ test.describe('Epoch II', () => {
     });
 
     expect(unrest.gov).toBe('commonwealth');
-    expect(unrest.unhappyAtWar).toBeGreaterThan(unrest.unhappyAtPeace);
+    // Civ II: being at war alone makes nobody unhappy (Epoch's war weariness was removed).
+    expect(unrest.unhappyAtWar).toBe(unrest.unhappyAtPeace);
 
     // UI: open city in disorder and see banner
     await page.evaluate(() => {
@@ -2514,7 +2523,8 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('btn-fortress')).toBeVisible();
   });
 
-  test('capture strips palace, destroys Spire, reassigns loser capital', async ({ page }) => {
+  // Build 1 (Civ II): the loser gets no free Palace — it must build a new one.
+  test('capture strips palace, destroys Spire, loser must rebuild its capital', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -2607,10 +2617,9 @@ test.describe('Epoch II', () => {
     expect(result.hasColossus).toBe(true);
     // Capturing Spire must not grant science victory
     expect(result.scienceVictory).toBe(false);
-    // Loser still has cities → exactly one new capital
+    // Loser still has cities but no free Palace (Civ II)
     if (result.loserAlive && result.secondId != null) {
-      expect(result.loserPalaceCount).toBe(1);
-      expect(result.loserCapitalId).toBe(result.secondId);
+      expect(result.loserPalaceCount).toBe(0);
     }
     // Winner keeps a single palace (their original)
     expect(result.winnerPalaceCount).toBe(1);
@@ -3751,7 +3760,8 @@ test.describe('Epoch II', () => {
       const goldAfterMaint = civ.gold;
       const blocked = g.sellBuilding(city.id, 'palace');
       const goldBeforeSell = civ.gold;
-      const barracksRefund = Math.floor(g.prodCost('barracks') / 2);
+      // Build 1 (Civ II): a sale refunds the full shield cost.
+      const barracksRefund = g.prodCost('barracks');
       const sold = g.sellBuilding(city.id, 'barracks');
       return {
         maint,
@@ -3790,6 +3800,13 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('city-modal')).toBeVisible();
     await expect(page.getByTestId('city-maint')).toContainText(/gold\/turn/);
     await expect(page.getByTestId('btn-sell-temple')).toBeVisible();
+    // Civ II: one sale per city per turn — the Barracks sale above blocks a second one.
+    await expect(page.getByTestId('btn-sell-temple')).toBeDisabled();
+    await page.evaluate((cityId) => {
+      const g = (window as unknown as { __epochGame: { cities: { id: number; soldTurn?: number }[] } }).__epochGame;
+      g.cities.find((c) => c.id === cityId)!.soldTurn = -1; // as if it were a later turn
+      (window as unknown as { __epochApp: { showCity: () => void } }).__epochApp.showCity();
+    }, before.cityId);
     await page.getByTestId('btn-sell-temple').click();
     await expect(page.getByTestId('btn-sell-temple')).toHaveCount(0);
     await expect(page.getByTestId('bld-list').locator('[data-bld="temple"]')).toHaveCount(0);
@@ -3917,6 +3934,7 @@ test.describe('Epoch II', () => {
     });
     expect(techInfo.alphabetText).toMatch(/Alphabet/);
     expect(techInfo.alphabetText).toMatch(new RegExp(`\\b${techInfo.cost}\\b`));
+    // Build 1 (Civ II): no free palace beaker — the capital's road trade still yields ≥ 1 beaker.
     expect(techInfo.bpt).toBeGreaterThanOrEqual(1);
     expect(Math.ceil(techInfo.cost / Math.max(1, techInfo.bpt))).toBeLessThanOrEqual(15);
     await page.keyboard.press('Escape');
@@ -7616,7 +7634,8 @@ test.describe('Epoch II', () => {
     expect(costs.mapSize).toBe('large');
     expect(costs.difficulty).toBe('king');
     expect(costs.scaled).toBeGreaterThan(costs.base);
-    expect(costs.scaled).toBe(79); // Large×King at 0 techs known
+    // Build 1: research costs scaled ×0.4 for Civ II's scarcer trade (was 79).
+    expect(costs.scaled).toBe(32); // Large×King at 0 techs known
 
     // Research panel Current line denominator
     await page.getByTestId('btn-tech').click();
@@ -9188,7 +9207,9 @@ test.describe('Epoch II', () => {
     }
   });
 
-  test('PLAY64-SEDENTARY: non-last city may still flip to barb enclave', async ({ page }) => {
+  // Build 1 (Civ II): cities no longer defect after prolonged disorder (Epoch-only rule);
+  // Civ II's equivalents are Senate/Commonwealth collapse and spy incite.
+  test('PLAY64-SEDENTARY: prolonged disorder never flips a city to a barb enclave', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -9252,7 +9273,7 @@ test.describe('Epoch II', () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.flippedToBarb).toBe(true);
+      expect(result.flippedToBarb).toBe(false);
       expect(result.rivalAlive).toBe(true);
       expect(result.rivalCities).toBeGreaterThanOrEqual(1);
       expect(result.victoryType).toBeNull();
@@ -9431,7 +9452,7 @@ test.describe('Epoch II', () => {
     }
   });
 
-  test('CONTENT-CITY-REVOLT: prolonged disorder without garrison can still barb-flip', async ({
+  test('CONTENT-CITY-REVOLT: prolonged disorder without garrison no longer barb-flips (Civ II)', async ({
     page,
   }) => {
     await page.goto('/?scenario=tiny');
@@ -9500,10 +9521,11 @@ test.describe('Epoch II', () => {
       };
     });
 
+    // Build 1 (Civ II): no defection from disorder — the city stays with its owner.
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.flippedToBarb).toBe(true);
-      expect(result.revoltMsg).toBe(true);
+      expect(result.flippedToBarb).toBe(false);
+      expect(result.revoltMsg).toBe(false);
       expect(result.rivalCities).toBeGreaterThanOrEqual(1);
     }
   });
@@ -10565,6 +10587,8 @@ test.describe('Epoch II', () => {
       const p = g.config.playerCivId;
       const player = g.civs[p];
       if (!player.techs.includes('map_making')) player.techs.push('map_making');
+      // Build 1 (Civ II): Port Facility needs Amphibious Warfare.
+      if (!player.techs.includes('amphibious_warfare')) player.techs.push('amphibious_warfare');
 
       const city = g.cities.find((c: any) => c.civId === p);
       if (!city) return { ok: false as const, reason: 'no city' };
@@ -10720,6 +10744,8 @@ test.describe('Epoch II', () => {
       const p = g.config.playerCivId;
       const player = g.civs[p];
       if (!player.techs.includes('map_making')) player.techs.push('map_making');
+      // Build 1 (Civ II): Port Facility needs Amphibious Warfare.
+      if (!player.techs.includes('amphibious_warfare')) player.techs.push('amphibious_warfare');
 
       const city = g.cities.find((c: any) => c.civId === p);
       if (!city) return { ok: false as const, reason: 'no city' };
