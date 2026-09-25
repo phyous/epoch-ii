@@ -345,11 +345,17 @@ export function listWorkCandidates(
   return out;
 }
 
-/** Auto-pick best tiles for `city.size` citizens. Center is never stored. */
+/**
+ * Auto-pick best tiles for the city's free labor (`size` minus specialists).
+ * Center is never stored. Specialists are citizens too: a size-1 city whose
+ * only citizen is an entertainer works no radius tile.
+ */
 export function autoAssignWorkedTiles(city: City, map: GameMap): void {
+  ensureSpecialistsShape(city);
   const candidates = listWorkCandidates(city, map);
   candidates.sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
-  const n = Math.min(city.size, candidates.length);
+  const labor = Math.max(0, city.size - specialistCount(city));
+  const n = Math.min(labor, candidates.length);
   city.worked = candidates.slice(0, n).map((c) => ({ dx: c.dx, dy: c.dy }));
 }
 
@@ -392,9 +398,17 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
   }
 
   worked = Array.isArray(city.worked) ? city.worked : worked;
+  // An empty list means "no tile plan yet" (new/legacy city) — fill the FREE labor
+  // only. CITYGRID-WITHDRAW-STATE-DESYNC: this used to auto-assign `size` tiles and
+  // return before clamping, so withdrawing a size-1 city's only worker (citizen →
+  // entertainer) was silently undone on the next read: the tile came back as
+  // worked while the entertainer's +2 lux was still counted (worked + specialists
+  // > size), and a later clamp then dropped the entertainer.
   if (worked.length === 0) {
-    autoAssignWorkedTiles(city, map);
+    ensureSpecialistsShape(city);
+    if (specialistCount(city) < city.size) autoAssignWorkedTiles(city, map);
     coerceCityArray(city, 'worked');
+    clampSpecialists(city);
     return;
   }
 
@@ -436,7 +450,8 @@ function trimWorstWorked(city: City, map: GameMap, count: number): void {
 export function onCityGrowthAssign(city: City, map: GameMap): void {
   ensureWorkedTiles(city, map);
   const worked = coerceCityArray(city, 'worked');
-  if (worked.length >= city.size) return;
+  // Specialists are citizens too — only a genuinely free citizen goes to a tile.
+  if (worked.length + specialistCount(city) >= city.size) return;
   const workedKeys = new Set(worked.map(offsetKey));
   const candidates = listWorkCandidates(city, map)
     .filter((c) => !workedKeys.has(`${c.dx},${c.dy}`))
@@ -509,6 +524,11 @@ export function toggleWorkedTile(
   const idx = city.worked.findIndex((o) => o.dx === dx && o.dy === dy);
   if (idx >= 0) {
     city.worked.splice(idx, 1);
+    // Civ II: a citizen taken off the land becomes an entertainer (never an idle
+    // worker). Done here — not by each caller — so the city screen, the hover
+    // preview and end-of-turn yields all see the same worked/specialist state.
+    ensureSpecialistsShape(city);
+    if (idleCitizens(city) > 0) city.specialists.entertainer += 1;
     return { ok: true, message: 'Citizen withdrawn from tile.', kind: 'unwork' };
   }
 
@@ -724,9 +744,8 @@ export function previewYieldIfToggle(
     for (const k of ['scientist', 'taxman', 'entertainer'] as SpecialistKind[]) {
       if (clone.specialists[k] < city.specialists[k]) fromSpecialist = k;
     }
-  } else if (result.kind === 'unwork' && idleCitizens(clone) > 0) {
-    // Civ II: a citizen taken off the land becomes an entertainer (the city screen does this).
-    clone.specialists.entertainer += 1;
+  } else if (result.kind === 'unwork' && clone.specialists.entertainer > city.specialists.entertainer) {
+    // toggleWorkedTile turned the freed citizen into an entertainer.
     becomes = 'entertainer';
   }
   const after = calcCityYield(clone, map, civ, capitalDist, allCities);
