@@ -78,6 +78,9 @@ const PATHS: Record<string, string> = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
   swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>',
   queue: '<path d="M4 6h16M4 12h16M4 18h10"/><path d="M17 16l3 2-3 2"/>',
+  chevright: '<path d="M9 5l7 7-7 7"/>',
+  expand: '<path d="M14 4h6v6"/><path d="M10 20H4v-6"/><path d="M20 4l-7 7M4 20l7-7"/>',
+  collapse: '<path d="M20 10h-6V4"/><path d="M4 14h6v6"/><path d="M14 10l7-7M10 14l-7 7"/>',
 };
 
 export function glyph(name: string, cls = 'glyph'): string {

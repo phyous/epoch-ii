@@ -94,6 +94,12 @@ function civTechs(civ: CivState): string[] {
 /** Civ II Future Technology: researchable again and again once the tree is done. */
 export const FUTURE_TECH_ID = 'future_tech';
 
+/** Future Technology levels a civ has learned (old saves: known once = 1). */
+export function futureTechCount(civ: CivState): number {
+  if (typeof civ.futureTechs === 'number' && civ.futureTechs > 0) return civ.futureTechs;
+  return civTechs(civ).includes(FUTURE_TECH_ID) ? 1 : 0;
+}
+
 export function canResearch(civ: CivState, techId: string): boolean {
   const techs = civTechs(civ);
   if (techs.includes(techId) && techId !== FUTURE_TECH_ID) return false;
@@ -128,8 +134,14 @@ export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40, scale: 0.4 };
  */
 export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.9, medium: 1.9, large: 2.4 };
 
-export function mapResearchScale(mapSize: string | undefined): number {
-  return MAP_RESEARCH_SCALE[mapSize ?? 'small'] ?? 1;
+export function mapResearchScale(mapSize: string | undefined, area?: number): number {
+  const fixed = MAP_RESEARCH_SCALE[mapSize ?? 'small'];
+  if (fixed !== undefined) return fixed;
+  // Civ II presets and custom maps: like Epoch's sizes up to Large (64×48 = 3,072 tiles
+  // → 2.4), then flat — bigger empires lose more to distance corruption, so a higher
+  // scale left Civ II Large games (9,000 tiles) in the classical era at 1900 AD.
+  if (!area || area <= 0) return 1;
+  return Math.max(0.9, Math.min(2.4, 2.4 * Math.sqrt(area / 3072)));
 }
 
 /**

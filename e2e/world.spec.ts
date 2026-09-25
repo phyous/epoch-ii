@@ -7,6 +7,8 @@ test.describe('New Game → World options', () => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('btn-new').click();
+    // build3 (design direction, New Game): World options sit in a collapsed disclosure.
+    await page.getByTestId('world-details').locator('summary').click();
     await expect(page.getByTestId('world-options')).toBeVisible();
     // Defaults: normal / varied / normal / temperate / 4 billion.
     await expect(page.getByTestId('sel-landmass')).toHaveValue('normal');
@@ -36,6 +38,8 @@ test.describe('New Game → World options', () => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('btn-new').click();
+    // build3 (design direction, New Game): World options sit in a collapsed disclosure.
+    await page.getByTestId('world-details').locator('summary').click();
     await page.getByTestId('btn-world-random').click();
     for (const k of ['landmass', 'landform', 'climate', 'temperature', 'age']) {
       await expect(page.getByTestId(`sel-${k}`)).toHaveValue('random');

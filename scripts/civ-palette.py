@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Civ colour palette: 19 civs + barbarians with maximal separation.
+Civ colour palette: 21 civs + barbarians with maximal separation.
 
 Distance = min(ΔE2000 normal, 1.35 × ΔE2000 under deuteranopia, 1.35 × ΔE2000 under
 protanopia), so colour-blind separation counts without dominating. Candidates are
@@ -8,7 +8,10 @@ limited to colours that read on the dark map and differ from the main terrain to
 Anchored maximin: each civ stays within R of a hand-picked identity colour (Romans
 blue, Chinese red…) while coordinate ascent maximises the smallest pairwise distance.
 
-Usage: python3 scripts/civ-palette.py [--radius=8] [--write]   (report; --write updates types.ts)
+Usage: python3 scripts/civ-palette.py [--radius=8] [--only=20,21] [--write]   (report; --write updates types.ts)
+
+--only=ids re-optimises just those civs and keeps every other colour fixed (used when
+Carthaginians and Sioux joined the roster, so existing civ colours did not move).
 """
 import itertools
 import re
@@ -92,7 +95,7 @@ def parse_hex(h):
 
 def load_current():
     src = TYPES.read_text()
-    rows = re.findall(r"\{ id: (\d+), name: '([^']+)', adjective: '[^']*', leader: '[^']*', color: '(#[0-9a-fA-F]{6})', colorDark: '(#[0-9a-fA-F]{6})' \}", src)
+    rows = re.findall(r"\{ id: (\d+), name: '([^']+)', adjective: '[^']*', leader: '[^']*', color: '(#[0-9a-fA-F]{6})', colorDark: '(#[0-9a-fA-F]{6})'[^}]*\}", src)
     return [(int(i), n, c, d) for i, n, c, d in rows]
 
 
@@ -119,6 +122,8 @@ ANCHORS = [
     '#208878',  # Vikings: teal
     '#30a040',  # Celts: green
     '#8a5a3a',  # Barbarians: raider brown
+    '#a02858',  # Carthaginians: Tyrian crimson
+    '#c86838',  # Sioux: rust ochre
 ]
 
 TERRAIN = ['#4f7f2c', '#9a8c46', '#d6c38a', '#1d3b6e', '#2f5a24', '#7b6a3c', '#9aa39a', '#4b5a3a', '#0a1220']
@@ -139,8 +144,11 @@ def pair_dist(rgb):
 
 def main():
     cur = load_current()
-    if len(cur) != 20:
-        sys.exit(f'expected 20 civs, found {len(cur)}')
+    N = len(ANCHORS)
+    if len(cur) != N:
+        sys.exit(f'expected {N} civs, found {len(cur)}')
+    only = next((a.split('=')[1] for a in sys.argv if a.startswith('--only=')), None)
+    free = set(int(x) for x in only.split(',')) if only else set(range(N))
     steps = np.arange(0, 256, 12)
     cand = np.array(list(itertools.product(steps, steps, steps)), dtype=float)
     L = lab(cand)
@@ -159,11 +167,17 @@ def main():
     R = float(next((a.split('=')[1] for a in sys.argv if a.startswith('--radius=')), 8))
     curl = lab(np.array([parse_hex(c) for c in ANCHORS], dtype=float))
     Lc = lab(cand)
-    anchor = de2000(curl[:, None, :], Lc[None, :, :])  # (20, ncand)
-    allowed = [np.where(anchor[i] <= R)[0] for i in range(20)]
+    anchor = de2000(curl[:, None, :], Lc[None, :, :])  # (N, ncand)
+    allowed = [np.where(anchor[i] <= R)[0] for i in range(N)]
     for i, a in enumerate(allowed):
         if not len(a):
             allowed[i] = np.array([int(np.argmin(anchor[i]))])
+    # Fixed civs: the candidate nearest their current colour (candidates are a 12-step grid,
+    # so a fixed civ is represented approximately while optimising, then written unchanged).
+    curcols = lab(np.array([parse_hex(x[2]) for x in cur], dtype=float))
+    for i in range(N):
+        if i not in free:
+            allowed[i] = np.array([int(np.argmin(de2000(curcols[i][None, :], Lc)))])
     rng = np.random.default_rng(7)
 
     def min_d(ch):
@@ -176,7 +190,7 @@ def main():
         s_cur = min_d(ch)
         for _ in range(60):
             moved = False
-            for i in rng.permutation(20):
+            for i in rng.permutation(N):
                 others = [c for k, c in enumerate(ch) if k != i]
                 md = D[np.ix_(allowed[i], others)].min(axis=1)
                 # prefer max separation; tie-break toward the anchor
@@ -192,9 +206,9 @@ def main():
                 break
         if s_cur > best_s:
             best_ch, best_s = ch, s_cur
-    assign = {i: cand[best_ch[i]] for i in range(20)}
+    assign = {i: (cand[best_ch[i]] if i in free else np.array(parse_hex(cur[i][2]), dtype=float)) for i in range(N)}
 
-    new = np.array([assign[i] for i in range(20)])
+    new = np.array([assign[i] for i in range(N)])
     Dn, Dnormal = pair_dist(new)
     Do, Donormal = pair_dist(np.array([parse_hex(x[2]) for x in cur], dtype=float))
     np.fill_diagonal(Dn, 1e9)
@@ -213,6 +227,8 @@ def main():
     if '--write' in sys.argv:
         src = TYPES.read_text()
         for (i, n, old, olddark), rgb in zip(cur, new):
+            if i not in free:
+                continue
             dark = lin_to_srgb(srgb_to_lin(rgb) * 0.18)
             src = src.replace(f"name: '{n}', ", f"name: '{n}', ", 1)
             pat = re.compile(r"(\{ id: %d, name: '%s',[^}]*?color: ')(#[0-9a-fA-F]{6})(', colorDark: ')(#[0-9a-fA-F]{6})(')" % (i, re.escape(n)))

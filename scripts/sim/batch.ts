@@ -4,7 +4,8 @@
 (globalThis as any).Audio = class { play() { return Promise.resolve(); } pause() {} addEventListener() {} cloneNode() { return this; } };
 import { Game } from '../../src/game/game';
 import { runAI } from '../../src/game/ai';
-import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../../src/game/types';
+import { CIVS, BARBARIAN_CIV_ID, TECHS, BUILDINGS } from '../../src/game/types';
+const WONDER_IDS = new Set(BUILDINGS.filter((b) => b.wonder).map((b) => b.id));
 import * as aiNaval from '../../src/game/aiNaval';
 import { aiAnswerEvent, ensureDiplo, pendingEvents, resolveDiploEvent, personalityOf, traitLabels } from '../../src/game/diplomacy';
 
@@ -210,6 +211,21 @@ for (let seed = from; seed <= to; seed++) {
   for (const k of [50, 80, 100, 150, 200, 300]) if (snaps[k]) console.log(`  T${k}: ${snaps[k]}`);
   console.log(`  start edge-dist ${edge}, huts ${hutsAtStart} (popped ${huts}), T150 ${improv}, buildings sold ${sold}`);
   console.log(`  techs@T200: ${techs200}`);
+  // build3: end-of-game empire summary (cities / techs / wonders / spaceship / score) and
+  // the calendar year, for the A3 sim tables.
+  const fmtY = (y: number) => (y < 0 ? `${-y} BC` : `${y} AD`);
+  console.log(
+    `  end ${fmtY(g.year)}: ` +
+      g.civs
+        .filter((c) => c.inGame && !c.isBarbarian)
+        .map((c) => {
+          const cs = g.cities.filter((x) => x.civId === c.id);
+          const w = cs.reduce((a, x) => a + x.buildings.filter((b) => WONDER_IDS.has(b)).length, 0);
+          const sp = c.space ? ` ss${c.space.structure}/${c.space.component}/${c.space.module}${c.space.launchedTurn != null ? 'L' : ''}` : '';
+          return `${name(c.id)}${c.alive ? '' : 'X'} c${cs.length} t${c.techs.length} w${w}${sp} s${c.score}`;
+        })
+        .join(' | ')
+  );
   for (const e of events) if (verbose || /ELIMINATED|revolted/.test(e)) console.log('  ' + e);
   const st = ensureDiplo(g).stats;
   const ev = Object.entries(eventKinds).map(([k, v]) => `${k}:${v}`).join(' ');

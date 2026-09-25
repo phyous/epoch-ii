@@ -1033,3 +1033,78 @@ button.turn-report-more {
     border-inline: 0;
   }
 }
+
+/* ——— build3: Civ II score, rating and Hall of Fame ——— */
+.score-table,
+.hof-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-small);
+  margin: 0.4rem 0 0.6rem;
+}
+.score-table th,
+.score-table td,
+.hof-table th,
+.hof-table td {
+  padding: 0.3rem 0.45rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--chrome-brass, #a8844a) 35%, transparent);
+  text-align: left;
+  vertical-align: top;
+}
+.score-table .score-detail { color: var(--ink-muted); font-size: var(--fs-small); }
+.score-table .score-pts { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.score-table tfoot th,
+.score-table tfoot td { border-top: 2px solid var(--chrome-brass, #a8844a); border-bottom: none; font-size: var(--fs-body); }
+.score-headline { margin: 0.2rem 0 0.4rem; }
+.score-rivals { list-style: none; padding: 0; margin: 0.2rem 0 0.6rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; }
+.score-rivals .civ-swatch { display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.3rem; border: 1px solid rgba(0, 0, 0, 0.5); }
+.score-rivals .score-me { font-weight: 700; }
+.end-rating {
+  margin: 0.5rem auto 0.3rem;
+  padding: 0.5rem 0.8rem;
+  max-width: 34rem;
+  text-align: center;
+  border: 1px solid var(--chrome-brass, #a8844a);
+  background: color-mix(in srgb, var(--surface-raised, #f4e6c4) 75%, transparent);
+}
+.end-rating-title { font-size: var(--fs-lead); font-weight: 700; letter-spacing: 0.02em; }
+.end-rating-num { font-size: var(--fs-body); margin-top: 0.15rem; }
+.end-score-details,
+.end-hof { max-width: 40rem; margin: 0.4rem auto; text-align: left; }
+.end-score-details summary,
+.end-hof summary { cursor: pointer; font-weight: 700; min-height: 32px; display: flex; align-items: center; }
+.hof-table .hof-current { background: color-mix(in srgb, var(--accent-brass, #c8a050) 22%, transparent); }
+.hof-modal { max-width: 44rem; }
+@media (max-width: 600px) {
+  .score-table .score-detail { display: none; }
+  .hof-table td:last-child,
+  .hof-table th:last-child { display: none; }
+}
+
+/* ——— build3: spaceship diagram and a Launch button that reads as live ——— */
+.ss-diagram { display: block; width: 100%; height: auto; aspect-ratio: 360 / 150; max-height: 200px; flex: 0 0 auto; border: 1px solid rgba(180, 148, 64, 0.45); }
+.space-modal .ss-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ss-launch-row { justify-content: flex-start; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0 0 0.2rem; }
+.ss-launch-why { font-size: var(--fs-small); }
+.ss-launch.ready:not(:disabled) {
+  background: linear-gradient(180deg, #ffd66a 0%, #d8901e 100%) !important;
+  color: #1c1004 !important;
+  border-color: #fff0b0 !important;
+  box-shadow: 0 0 0 2px rgba(255, 214, 106, 0.35), 0 0 14px rgba(255, 190, 60, 0.55) !important;
+  font-weight: 800;
+  min-height: 44px;
+  padding: 0.45rem 1.1rem;
+}
+.ss-launch.armed:not(:disabled) { background: linear-gradient(180deg, #ff8a6a 0%, #c83a1e 100%) !important; color: #fff !important; }
+.ss-launch:disabled { opacity: 0.5; filter: grayscale(0.8); cursor: not-allowed; }
+.ss-next-module { display: flex; align-items: center; gap: 0.5rem; font-size: var(--fs-small); flex-wrap: wrap; }
+.ss-next-module select { min-height: 40px; }
+@media (max-width: 600px) {
+  .space-modal .ss-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* build3: production rows that need a prerequisite, or would do nothing yet */
+.prod-row.prod-locked,
+.prod-row[disabled] { opacity: 0.55; filter: grayscale(0.7); cursor: not-allowed; }
+.prod-row.prod-locked .prod-note,
+.prod-row.prod-idle .prod-note { color: var(--warning, #c08020); font-weight: 700; }

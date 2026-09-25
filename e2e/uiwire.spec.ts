@@ -282,12 +282,15 @@ test.describe('UI wiring (desktop)', () => {
       const p = g.config.playerCivId;
       const cap = g.cities.find((c: any) => c.civId === p && c.buildings.includes('palace'));
       cap.buildings.push('apollo');
-      g.playerCiv.space = { structure: 8, component: 2, module: 2, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 };
+      // build3 (A3 SPC-02..04): a flyable Civ II ship needs habitation, life support and a
+      // solar panel plus trusses to connect them (was 8 trusses / 2 drives / 2 generic modules).
+      g.playerCiv.space = { structure: 9, component: 2, module: 3, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 };
       w.__epochApp.updateHUD();
     });
     await page.getByTestId('btn-space').click();
     await expect(page.getByTestId('ss-success')).toHaveText(/\d+%/);
-    await expect(page.getByTestId('ss-part-module')).toContainText('2/6');
+    await expect(page.getByTestId('ss-part-module')).toContainText('3/12'); // Civ II cap 12 (was 6)
+    await expect(page.getByTestId('ss-diagram')).toBeVisible();
     const launch = page.getByTestId('btn-launch');
     await expect(launch).toBeEnabled();
     await launch.click();

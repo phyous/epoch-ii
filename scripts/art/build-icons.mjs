@@ -28,16 +28,17 @@ export const BUILDING_ORDER = [
   'aqueduct', 'harbor', 'colosseum', 'cathedral', 'university', 'bank', 'coastal_defense', 'sewer',
   'factory', 'power_plant', 'stock_exchange', 'port', 'police', 'research_lab', 'airport', 'mfg_plant',
   'mass_transit', 'recycling', 'offshore_platform', 'sam_battery', 'clinic', 'atomics_lab', 'coinage',
-  'ss_structure', 'ss_component', 'ss_module',
+  'ss_structure', 'ss_component', 'ss_module', 'supermarket', 'superhighways',
 ];
 export const WONDER_ORDER = [
   'oracle', 'colossus', 'apollo', 'great_library', 'hanging_gardens', 'sun_temple', 'ironworks', 'pyramids',
   'great_wall', 'lighthouse', 'marco_polo', 'crossroads', 'copernicus', 'sun_tzu', 'michelangelo', 'leonardo',
   'shakespeare', 'newton', 'adam_smith', 'darwin', 'liberty', 'suffrage', 'hoover', 'cure', 'seti', 'verdant',
+  'magellan', 'eiffel', 'united_nations',
 ];
 export const SPECIAL_ORDER = [
   'cattle', 'flax', 'wheat', 'bison', 'pheasant', 'silk', 'coal', 'wine', 'gold', 'iron', 'oasis',
-  'oil', 'peat', 'spice', 'game', 'furs', 'ivory', 'gems', 'fruit', 'fish', 'whales',
+  'oil', 'peat', 'spice', 'game', 'furs', 'ivory', 'gems', 'fruit', 'fish', 'whales', 'grass_shield',
 ];
 export const UI_ORDER = [
   'food', 'shield', 'trade', 'gold', 'science', 'happy', 'unhappy', 'move', 'fortify', 'endturn',

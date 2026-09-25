@@ -47,3 +47,97 @@
 @media (max-width: 380px) {
   .world-grid { grid-template-columns: 1fr; }
 }
+
+/* ——— build3: New Game leader, map size, rules and opponent picker ——— */
+.civ-portrait-col {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.6rem;
+  width: 156px;
+}
+/* Civ profile fills the parchment under the portrait (audit A3: empty column). */
+.civ-profile {
+  margin: 0;
+  padding: 0.5rem 0.55rem;
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  border: 1px solid color-mix(in srgb, var(--chrome-brass, #a8844a) 45%, transparent);
+  background: color-mix(in srgb, var(--surface-raised, #f4e6c4) 70%, transparent);
+  display: grid;
+  gap: 0.35rem;
+}
+.civ-profile div { display: grid; gap: 0.05rem; }
+.civ-profile dt {
+  font-weight: 700;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.civ-profile dd { margin: 0; color: var(--ink); }
+.civ-profile small { color: var(--ink-muted); }
+.civ-profile .civ-swatch {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.3rem;
+  vertical-align: -1px;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+.leader-row,
+.custom-size-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 0.5rem 0.75rem;
+}
+.custom-size-row { grid-template-columns: 1fr 1fr; }
+.custom-size-row.hidden { display: none; }
+.custom-size-row .world-hint { grid-column: 1 / -1; min-height: 1.2em; }
+.custom-size-row .world-hint.is-error { color: var(--chrome-war, #b33); font-weight: 700; }
+.leader-row input,
+.custom-size-row input { min-height: 44px; width: 100%; box-sizing: border-box; }
+.rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.45rem 0.75rem;
+}
+.form-grid label.rule-field,
+.rule-field {
+  display: grid;
+  text-align: left;
+  align-items: start;
+  row-gap: 0.1rem;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 0.45rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.rule-field input { width: 1.25rem; height: 1.25rem; margin: 0.1rem 0 0; grid-row: 1 / span 2; accent-color: var(--chrome-brass, #a8844a); }
+.rule-field .rule-label { grid-column: 2; color: var(--ink); }
+.rule-field .rule-label { font-weight: 700; }
+.rule-field .world-hint { grid-column: 2; min-height: 0; }
+.rule-field.is-disabled { opacity: 0.6; cursor: not-allowed; }
+.opp-picker { grid-column: 1 / -1; }
+.opp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.5rem 0.75rem;
+}
+.opp-seat select { min-height: 44px; width: 100%; }
+@media (max-width: 640px) {
+  .civ-portrait-col { width: min(100%, 22rem); align-items: center; }
+  .civ-profile { width: 100%; box-sizing: border-box; }
+  .leader-row { grid-template-columns: 1fr; }
+}
+.form-grid .rule-field input[type='checkbox'] {
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  min-height: 0;
+  padding: 0;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none;
+}

@@ -622,7 +622,8 @@ test.describe('Epoch II', () => {
     expect(ids.alivePlayable.length).toBe(ids.opponents + 1);
     for (const id of ids.unitCivs) {
       if (id === ids.barbId) continue; // barb units may exist later; none at start typically
-      expect(id).toBeLessThan(ids.barbId);
+      // build3: Carthaginians (20) and Sioux (21) sit after the Barbarian slot.
+      expect(id === ids.barbId || id < ids.barbId || id === 20 || id === 21).toBeTruthy();
     }
     expect(ids.player).not.toBe(ids.barbId);
   });
@@ -874,7 +875,8 @@ test.describe('Epoch II', () => {
 
     const civSelect = page.getByTestId('sel-civ');
     const civCount = await civSelect.locator('option').count();
-    expect(civCount).toBe(19);
+    // build3 (A3 GEN-18): Civ II's 21 civs — Carthaginians and Sioux joined (was 19).
+    expect(civCount).toBe(21);
 
     const civLabels = await civSelect.locator('option').allTextContents();
     expect(civLabels.some((t) => /Lincoln/i.test(t))).toBeTruthy();
@@ -883,7 +885,8 @@ test.describe('Epoch II', () => {
     expect(civLabels.every((t) => !/Attila|Barbarian/i.test(t))).toBeTruthy();
 
     const oppCount = await page.getByTestId('sel-opponents').locator('option').count();
-    expect(oppCount).toBe(7);
+    // build3 (A3 GEN-09): 3..7 civs in all, so 2..6 opponents (was 1..7).
+    expect(oppCount).toBe(5);
 
     const barbSelect = page.getByTestId('sel-barbarians');
     await expect(barbSelect).toBeVisible();
@@ -1709,7 +1712,8 @@ test.describe('Epoch II', () => {
       city.unhappy = 4;
       city.content = 0;
       city.disorderTurns = 1;
-      civ.gold = 500;
+      // build3 (A3 BLD-12): Civ II Walls cost 80 (was 40); the buy doubles to 960 from 0 shields.
+      civ.gold = 2000;
       const blocked = g.hurryInfo(city);
 
       // Anarchy blocks rush
@@ -1796,6 +1800,9 @@ test.describe('Epoch II', () => {
     await expect(hurryBtn).toBeEnabled();
     await expect(hurryBtn).toContainText(/Buy for \d+ gold/);
     await hurryBtn.click();
+    // CSC-08: Buy asks for confirmation and names the cost.
+    await expect(page.getByTestId('buy-confirm-body')).toContainText(/gold/);
+    await page.getByTestId('buy-confirm-yes').click();
     // rules2 (Civ II): the bought Granary completes at turn end, not at once.
     await page.evaluate(() => {
       const w = window as unknown as { __epochGame: { endTurn: () => void } };
@@ -2319,6 +2326,7 @@ test.describe('Epoch II', () => {
     });
     await expect(page.getByTestId('btn-hurry')).toBeEnabled();
     await page.getByTestId('btn-hurry').click();
+    await page.getByTestId('buy-confirm-yes').click();
     // rules2 (Civ II): buying fills the shield box and the Warrior completes at turn end.
     const logs = await page.evaluate(() => {
       const g = (window as unknown as { __epochGame: { logEntries: { text: string }[]; cities: { civId: number; production: string | null; shields: number }[]; config: { playerCivId: number } } }).__epochGame;
@@ -2526,7 +2534,7 @@ test.describe('Epoch II', () => {
   });
 
   // Build 1 (Civ II): the loser gets no free Palace — it must build a new one.
-  test('capture strips palace, destroys Spire, loser must rebuild its capital', async ({ page }) => {
+  test('capture strips palace, keeps Spire, loser must rebuild its capital', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -2614,7 +2622,9 @@ test.describe('Epoch II', () => {
 
     expect(result.capturedCiv).not.toBeUndefined();
     expect(result.hasPalace).toBe(false);
-    expect(result.hasApollo).toBe(false);
+    // build3 (A3 WON-35): Civ II transfers the Apollo Program (Epoch Spire) with the city
+    // instead of razing it, so the space race stays open (was: destroyed on capture).
+    expect(result.hasApollo).toBe(true);
     // Colossus wonder transfers with the city
     expect(result.hasColossus).toBe(true);
     // Capturing Spire must not grant science victory
@@ -3810,6 +3820,10 @@ test.describe('Epoch II', () => {
       (window as unknown as { __epochApp: { showCity: () => void } }).__epochApp.showCity();
     }, before.cityId);
     await page.getByTestId('btn-sell-temple').click();
+    // CSC-09: selling asks first; nothing is sold until confirmed.
+    await expect(page.getByTestId('sell-confirm')).toBeVisible();
+    await expect(page.getByTestId('btn-sell-temple')).toBeVisible();
+    await page.getByTestId('sell-confirm-yes').click();
     await expect(page.getByTestId('btn-sell-temple')).toHaveCount(0);
     await expect(page.getByTestId('bld-list').locator('[data-bld="temple"]')).toHaveCount(0);
   });
@@ -3890,10 +3904,12 @@ test.describe('Epoch II', () => {
         warriorCost: g.prodCost('warrior'),
       };
     });
-    expect(start.gold).toBe(25);
+    // build3 (A3 GEN-06 / BLD-09): Civ II start gold is 50 on Chieftain and 0 on every other
+    // level (New Game defaults to Warlord; was a flat 25), and Barracks cost 40 (was 18).
+    expect(start.gold).toBe(0);
     expect(start.scienceRate).toBe(5);
     expect(start.researching).toBeNull(); // SP-01: no silent Alphabet
-    expect(start.barracksCost).toBe(18);
+    expect(start.barracksCost).toBe(40);
     expect(start.warriorCost).toBe(10);
 
     const founded = await page.evaluate(() => {

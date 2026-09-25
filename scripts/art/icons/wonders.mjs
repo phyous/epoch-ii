@@ -5,6 +5,15 @@
  * 100% original art. Palette: scripts/art/lib.mjs.
  */
 
+import { C } from './buildings.mjs';
+
+/* Painted wonders: 28×27 character canvas (same painter API as buildings), sitting on the ground band. */
+const painted = (paint, opts = {}) => {
+  const c = C(28, 27);
+  paint(c);
+  return { bottom: 28, grid: c.toString(), ...opts };
+};
+
 /* Paint unoutlined pixels after the outline pass (stars, sparks, light beams). Frame coords. */
 const dots = (pts) => (f, L) => { for (const [x, y, ch] of pts) f.set(x, y, L.PAL[ch]); };
 /* Twinkling stars: a bright core with dimmer arms. */
@@ -50,6 +59,93 @@ const AFTER = {
     for (const [x, y, ch] of [...star(4, 4), [26, 13, 's'], [8, 1, 'q'], [2, 12, 'q']]) f.set(x, y, L.PAL[ch]);
   },
 };
+
+/* Horizon Fleet: three-masted carrack under full sail on the open sea, gold compass star overhead */
+const magellan = painted((c) => {
+  // sea
+  c.rect(0, 21, 28, 6, (i, j) => (j === 0 ? (i % 6 < 3 ? 'G' : 'H') : (i + j * 4) % 9 === 0 ? 'G' : j > 3 ? 'I' : 'H'));
+  // hull: raised forecastle (left) and tall sterncastle (right)
+  c.rect(3, 18, 22, 1, 'g');
+  c.rect(4, 19, 20, 2, (i, j) => (j ? 'i' : 'h'));
+  c.rect(6, 21, 16, 1, 'i');
+  c.put(2, 16, 'gg...', 'ghh..', '.gh..');
+  c.put(20, 14, '.gggggg', 'ghhhhhi', 'ghhhhhi', 'ghhhhhi');
+  c.rect(4, 19, 20, 1, (i) => (i % 3 === 1 ? 'r' : 'h'));
+  for (const x of [21, 23]) c.px(x, 16, 'q');
+  // masts
+  c.rect(7, 5, 1, 13, 'i').rect(14, 1, 1, 17, 'i').rect(21, 7, 1, 7, 'i');
+  // square sails, bellied, in red-and-cream panels: lit left edge, shaded right / foot
+  const sail = (x, y, w, h) => c.rect(x, y, w, h, (i, j) => {
+    const red = ((x + i) >> 1) % 2 === 1;
+    if (j === 0) return 'e';
+    if (i === w - 1 || j === h - 1) return red ? 'z' : 'l';
+    return i === 0 ? (red ? 'x' : 'j') : red ? 'y' : 'k';
+  });
+  sail(4, 6, 7, 5); sail(4, 12, 7, 4);
+  sail(10, 2, 9, 6); sail(9, 9, 11, 6);
+  // lateen mizzen
+  c.put(19, 7, '..J', '.JK', 'JKK', 'KKL', 'KLL');
+  // red pennant atop the mainmast
+  c.put(15, 0, 'xy', 'z');
+  // bowsprit
+  c.line(0, 13, 3, 16, 'h');
+  // gold compass star (8 points) in the sky, top left
+  c.put(0, 0, 'q..q..r', '.q.q.r.', '..qqr..', 'qqqVrtt', '..rtt..', '.r.t.t.', 't..t..t');
+});
+
+/* Iron Lattice Tower: straight-tapering cross-braced iron pylon, three decks, great base arch, beacon */
+const eiffel = painted((c) => {
+  const top = 4, base = 25;
+  // half-width at row y: linear taper from 1 under the spire to 11 at the ground
+  const hw = (y) => 1 + ((y - top) / (base - top)) * 10;
+  // sky seen through the great base arch (half-ellipse under the lowest deck)
+  const inArch = (x, y) => {
+    const d = (x + 0.5 - 14) / 6.5;
+    return Math.abs(d) < 1 && y > base - Math.sqrt(1 - d * d) * 4.5;
+  };
+  for (let y = top; y <= base; y++) {
+    const w = hw(y), l = Math.round(13.5 - w), r = Math.round(13.5 + w);
+    for (let x = l; x <= r; x++) {
+      if (inArch(x, y)) continue;
+      // dark iron web with lighter cross-bracing; lit left leg, shaded right leg
+      const brace = (x + y) % 4 === 0 || (x - y + 40) % 4 === 0;
+      c.px(x, y, x <= l + 1 ? (x === l ? 'e' : 'f') : x >= r - 1 ? (x === r ? 'p' : 'n') : brace ? 'm' : 'p');
+    }
+  }
+  // decks (platforms) with rails
+  for (const y of [9, 15, 20]) {
+    const w = hw(y) + 2, l = Math.round(13.5 - w), r = Math.round(13.5 + w);
+    c.rect(l, y, r - l + 1, 1, (i) => (i < 2 ? 'd' : 'e'));
+    c.rect(l, y + 1, r - l + 1, 1, (i, j, ww) => (i === ww - 1 ? 'n' : 'f'));
+    for (let x = l; x <= r; x += 2) c.px(x, y - 1, 'm');
+  }
+  // spire + red beacon
+  c.rect(13, 1, 2, 3, (i) => (i ? 'n' : 'e'));
+  c.put(13, 0, 'xy');
+  // stone footings
+  c.put(1, 24, 'MNN', 'NOO').put(24, 24, 'MNN', 'NOO');
+});
+
+/* Council of Nations: tall glass slab with a low domed assembly hall, laurel-wreathed world emblem */
+const united_nations = painted((c) => {
+  // glass-curtain slab, marble end walls
+  c.rect(15, 2, 10, 23, (i, j) => (i === 0 ? 'J' : i === 9 ? 'L' : j % 2 ? 'I' : i < 4 ? 'G' : 'H'));
+  c.rect(15, 1, 10, 1, 'K');
+  c.rect(16, 3, 1, 21, 'K');
+  // low assembly hall with a shallow dome
+  c.box(3, 18, 14, 7, ['J', 'K', 'L']);
+  c.rect(3, 17, 14, 1, 'e');
+  c.ell(10, 17, 5.5, 3, (x, y, dx) => (y > 16 ? null : dx < -0.3 ? 'd' : dx > 0.4 ? 'f' : 'e'));
+  for (const x of [5, 8, 11, 14]) c.rect(x, 20, 1, 4, 'M');
+  c.rect(9, 21, 2, 4, 'o');
+  // world emblem: globe with meridians inside a laurel wreath (sky, top left)
+  c.ell(6.5, 6.5, 3.2, 3.2, (x, y, dx, dy) => (dx + dy < -0.5 ? 'G' : dx + dy > 0.7 ? 'I' : 'H'));
+  c.rect(6, 4, 1, 6, 'G').rect(4, 6, 6, 1, 'G');
+  c.put(1, 3, '.S', 'S.', 'ST', 'S.', '.T', '..T');
+  c.put(10, 3, 'S.', '.S', 'TS', '.S', 'T.', 'T..');
+  c.put(4, 11, 'TT.TT');
+  c.put(4, 11, 'TU.UT');
+});
 
 export default {
   /* Oracle of Epochs: round marble tholos with conical roof on a cleft crag, gold tripod brazier, violet vapour */
@@ -919,4 +1015,7 @@ export default {
       ............TTUU............
     `,
   },
+  magellan,
+  eiffel,
+  united_nations,
 };

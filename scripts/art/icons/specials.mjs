@@ -469,4 +469,26 @@ export default {
       .GGGG..GGGGGG..GG.
     `,
   },
+
+  /* grassland: small bronze heraldic shield with a gold rim, boss and chevron — heater-shield silhouette */
+  grass_shield: {
+    grid: `
+      rqqqqqqqqqqqr
+      qrrrrrrrrrrrt
+      qrAAAAABBBBrt
+      qrAAAqqrBBBrt
+      qrAAAqVrBBCrt
+      qrAAArttBBCrt
+      qrAAAABBBBCrt
+      qrAAAAqBBBCrt
+      qrAAAqrtBBCrt
+      qrAAqrBrtBCrt
+      .qrqrBBBrtrt.
+      ..qrABBBCrt..
+      ...qrBBCrt...
+      ....qrCrt....
+      .....qrt.....
+      ......t......
+    `,
+  },
 };

@@ -9,9 +9,13 @@ import type {
   LogAt,
   Unit,
   VictoryInfo,
+  FinalScore,
+  SpaceModuleKind,
+  Milestone,
   Screen,
   GovernmentId,
   VeteranLevel,
+  CasualtyRecord,
 } from './types';
 import {
   CIVS,
@@ -20,7 +24,7 @@ import {
   UNIT_TYPES,
   BUILDINGS,
   BARBARIAN_CIV_ID,
-  PLAYABLE_CIV_COUNT,
+  MIN_OPPONENTS,
   PLAYABLE_CIVS,
   maxOpponents,
   VETERAN_LABELS,
@@ -45,7 +49,10 @@ import {
   spaceshipReport,
   nextSpacePart,
   aiShouldLaunch,
-  SPACE_CAPS,
+  addPartTo,
+  emptySpaceship,
+  spacePartRoom,
+  MODULE_LABEL,
   SPACE_PART_IDS,
   type SpaceshipReport,
 } from './space';
@@ -144,7 +151,20 @@ import {
   type DiploEvent,
   type Proposal,
 } from './diplomacy';
-import { checkVictory, isPlayerDefeat, computeCivScore, scoreVictory, registerScoreMap } from './victory';
+import {
+  checkVictory,
+  isPlayerDefeat,
+  computeCivScore,
+  scoreVictory,
+  scoreBreakdown,
+  conquestBonus,
+  civilizationRating,
+  rulerTitle,
+  isInGameCiv,
+  registerScoreHost,
+  type ScoreContext,
+  type ScoreBreakdown,
+} from './victory';
 import { runAI, autoWorkUnit } from './ai';
 import { saveGame, loadGame, writeSlot, nextAutoSlot, type SaveMetaInput, type WriteResult } from './save';
 import {
@@ -175,6 +195,7 @@ import {
   tickGlobalWarming,
   cleanPollution,
   countGlobalPollution,
+  countCivPollution,
   type WarmingState,
 } from './pollution';
 import {
@@ -191,7 +212,7 @@ import {
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians, raidersNear } from './barbarians';
 import { detonate, sdiGuard, nukeVictim, manhattanBuilt, tickNuclearWinter, checkMeltdowns, aiNuclearStrike } from './nukes';
 import { placeHuts, enterHut } from './huts';
-import { difficultyProfile } from './difficulty';
+import { difficultyProfile, DIFFICULTY_PROFILES, calendarStep, CALENDARS, DEFAULT_CALENDAR_TURNS, gameLengthTurns } from './difficulty';
 import {
   sfxEndTurn,
   sfxCombat,
@@ -234,13 +255,13 @@ export function prodCategory(id: string): 'unit' | 'improvement' | 'wonder' {
   return BUILDINGS.find((b) => b.id === id)?.wonder ? 'wonder' : 'improvement';
 }
 
+/** Opening advances every civ knows with Accelerated Startup (GEN-14). */
+export const ACCELERATED_TECHS = ['alphabet', 'bronze_working', 'ceremonial_burial', 'pottery'];
+
 /** Content citizens per city before empire-size penalties, by player difficulty (AI uses 4). */
-const CONTENT_BASE: Record<string, number> = {
-  chieftain: 6,
-  warlord: 5,
-  prince: 4,
-  king: 4,
-};
+const CONTENT_BASE: Record<string, number> = Object.fromEntries(
+  Object.entries(DIFFICULTY_PROFILES).map(([k, v]) => [k, v.contentBase])
+);
 
 /** Sea units and coastal buildings (Port Facility) need isCoastal — same gate as city label. */
 export function productionRequiresCoast(prodId: string): boolean {
@@ -346,6 +367,11 @@ export class Game {
     seq: number;
   }) | null = null;
   combatFeedbackSeq = 0;
+  /**
+   * Units lost in combat, all civs (Defense Minister casualties / casualty timeline).
+   * `n` > 1 when a whole stack died with its defender. Capped to the latest 400.
+   */
+  casualties: CasualtyRecord[] = [];
   /** Tile of the most recent combat (UI floating result). Not persisted. */
   lastCombatAt: { x: number; y: number } | null = null;
   /** Set when the player completes a tech this end-turn; UI opens Science picker. Not persisted. */
@@ -387,6 +413,20 @@ export class Game {
   /** Civ II: set once a civ has taken Philosophy's free advance. Persisted. */
   philosophyClaimed = false;
   saveVersion = 2;
+  /** Turns with no combat anywhere (Civ II peace score, VIC-07). Persisted. */
+  peaceTurns = 0;
+  /**
+   * Score per seated civ over time, sampled every 5 turns (end-screen history chart,
+   * DIRECTION task 32). Persisted; old saves start empty.
+   */
+  scoreHistory: { t: number; y: number; s: Record<number, number> }[] = [];
+  /** Timeline of the game's big moments (first city, wonders, wars, launches…). Persisted. */
+  milestones: Milestone[] = [];
+  /**
+   * The player chose "Continue playing" after the game ended (VIC-15): turns go on but
+   * nothing is scored any more (the final score stays in `victory.final`). Persisted.
+   */
+  continuedAfterVictory = false;
 
   constructor(config: GameConfig) {
     this.config = {
@@ -403,9 +443,10 @@ export class Game {
       // World options: 'random' picks resolve with game.rng; the resolved values are saved.
       const world = resolveWorld(config.world, this.rng);
       this.config.world = world;
-      this.map = createMap(config.mapSize, this.rng, civCount, world);
-      this.initCivs(PLAYABLE_CIV_COUNT);
+      this.map = createMap(config.mapSize, this.rng, civCount, world, config.customDims);
+      this.initCivs(BARBARIAN_CIV_ID);
       ensureBarbarianCiv(this);
+      this.ensureLateCivs(true);
       const active = this.pickActiveCivs(this.config.playerCivId, this.config.opponents ?? 3);
       this.deactivateInactive(active);
       this.placeStartsFor(active);
@@ -421,7 +462,7 @@ export class Game {
     this.knownGovernments = availableGovernments(this.playerCiv).map((g) => g.id);
     this.refreshVision();
     this.centerOnPlayer();
-    this.log(`${formatYear(this.year)}. ${CIVS[config.playerCivId]!.leader} rises.`, 'info');
+    this.log(`${formatYear(this.year)}. ${this.leaderOf(config.playerCivId)} rises.`, 'info');
   }
 
   /**
@@ -430,14 +471,14 @@ export class Game {
    */
   installRules(): void {
     if (!this.map) return;
-    setFoodRow(FOOD_ROW[this.config.difficulty ?? 'prince'] ?? 12);
+    registerScoreHost({ cities: () => this.cities, ctx: () => this.scoreContext() });
+    setFoodRow(FOOD_ROW[this.config.difficulty ?? 'prince'] ?? difficultyProfile(this.config.difficulty).foodRow);
     registerCityRules(this.map, {
       support: (c) => this.citySupportCost(c),
       mood: (c) => this.cityMoodContext(c),
       blocked: (c) => this.blockedTiles(c),
       civOf: (id) => this.civs[id],
     });
-    registerScoreMap(this.cities, this.map);
     for (const civ of this.civs) registerCivWonderHook(civ, (id) => this.hasWonder(civ.id, id));
     registerCombatRules({
       virtualWalls: (city, attacker) => {
@@ -453,7 +494,8 @@ export class Game {
       // Civ II: barbarian attack strength scales with difficulty (×0.25 … ×1).
       attackMult: (attacker) => {
         if (attacker.civId !== BARBARIAN_CIV_ID) return null;
-        const mult = BARBARIAN_ATTACK[this.config.difficulty ?? 'prince'] ?? 1;
+        // Emperor ×1.25 / Deity ×1.5 come from the difficulty profile (build3 levels).
+        const mult = BARBARIAN_ATTACK[this.config.difficulty ?? 'prince'] ?? difficultyProfile(this.config.difficulty).barbarianStrength;
         return mult === 1 ? null : { mult, note: `barbarian strength ×${mult}` };
       },
       // Sun Tzu's War Academy (Drillfield): land units that win a fight become veterans.
@@ -490,11 +532,13 @@ export class Game {
       this.map.tiles[0]![x]!.terrain = 'ocean';
       this.map.tiles[this.map.height - 1]![x]!.terrain = 'ocean';
     }
-    this.initCivs(PLAYABLE_CIV_COUNT);
+    this.initCivs(BARBARIAN_CIV_ID);
     ensureBarbarianCiv(this);
+    this.ensureLateCivs(true);
     const p = this.config.playerCivId;
-    const e = (p + 1) % PLAYABLE_CIV_COUNT;
-    for (let i = 0; i < PLAYABLE_CIV_COUNT; i++) {
+    const e = (p + 1) % BARBARIAN_CIV_ID;
+    for (let i = 0; i < this.civs.length; i++) {
+      if (i === BARBARIAN_CIV_ID) continue;
       if (i !== p && i !== e) {
         this.civs[i]!.alive = false;
         this.civs[i]!.inGame = false;
@@ -556,7 +600,8 @@ export class Game {
   private blankCiv(i: number): CivState {
     return {
       id: i,
-      gold: 25,
+      // Civ II start treasury: 50 on Chieftain, 0 otherwise (GEN-06).
+      gold: difficultyProfile(this.config.difficulty).startGold,
       science: 0,
       scienceRate: 5,
       luxRate: 0,
@@ -585,19 +630,65 @@ export class Game {
     }
   }
 
-  /** Shuffle-pick player + N AI from the playable roster (exclude barbs). */
+  /**
+   * Civ ids after the Barbarians (Carthaginians 20, Sioux 21): civs[] stays index-aligned
+   * with CIVS, so they are appended once the Barbarian slot exists. `alive` false for
+   * old saves (the civ never took part).
+   */
+  private ensureLateCivs(alive: boolean): void {
+    for (let id = this.civs.length; id < CIVS.length; id++) {
+      const c = this.blankCiv(id);
+      c.alive = alive;
+      c.gold = alive ? c.gold : 0;
+      this.civs.push(c);
+    }
+  }
+
+  /**
+   * Seat the player + N AI civs (GEN-09 / GEN-13 / GEN-26): Civ II seats 3..7 civs,
+   * never two from the same colour group. Opponents picked on New Game come first
+   * (skipping any that clash with a taken group); the rest are shuffled with game.rng.
+   */
   private pickActiveCivs(playerId: number, opponents: number): number[] {
-    const ai = Math.min(maxOpponents(), Math.max(1, opponents));
+    const ai = Math.min(maxOpponents(), Math.max(MIN_OPPONENTS, opponents));
+    const groupOf = (id: number) => CIVS[id]?.group ?? 'red';
+    const taken = new Set([groupOf(playerId)]);
+    const active = [playerId];
+    for (const id of this.config.opponentCivs ?? []) {
+      if (active.length > ai) break;
+      if (id === playerId || id === BARBARIAN_CIV_ID || !PLAYABLE_CIVS.some((c) => c.id === id)) continue;
+      if (taken.has(groupOf(id)) || active.includes(id)) continue;
+      taken.add(groupOf(id));
+      active.push(id);
+    }
     // PLAYABLE_CIVS excludes BARBARIAN_CIV_ID (19) — opponents never use the barb slot.
-    const pool = PLAYABLE_CIVS.map((c) => c.id).filter((id) => id !== playerId && id !== BARBARIAN_CIV_ID);
+    const pool = PLAYABLE_CIVS.map((c) => c.id).filter((id) => !active.includes(id) && id !== BARBARIAN_CIV_ID);
     for (let i = pool.length - 1; i > 0; i--) {
       const j = this.rng.intRange(0, i);
       const tmp = pool[i]!;
       pool[i] = pool[j]!;
       pool[j] = tmp;
     }
-    const active = [playerId, ...pool.slice(0, ai)].filter((id) => id !== BARBARIAN_CIV_ID);
+    for (const id of pool) {
+      if (active.length > ai) break;
+      if (taken.has(groupOf(id))) continue;
+      taken.add(groupOf(id));
+      active.push(id);
+    }
     return active;
+  }
+
+  /** Leader of a civ in this game: the player's New Game name/gender, else the civ default. */
+  leaderOf(civId: number): string {
+    const def = CIVS[civId];
+    if (!def) return 'Unknown';
+    if (civId === this.config.playerCivId) {
+      const custom = this.config.leaderName?.trim();
+      if (custom) return custom;
+      if (this.config.leaderFemale === true) return def.leaderFemale;
+      if (this.config.leaderFemale === false) return def.leaderMale;
+    }
+    return def.leader;
   }
 
   private deactivateInactive(active: number[]): void {
@@ -626,8 +717,15 @@ export class Game {
       // an immediate garrison. Adjacent spawn left capitals empty after T1 found.
       const extra =
         civId === this.config.playerCivId ? diff.humanExtraSettlers : diff.aiExtraSettlers;
-      for (let k = 0; k < 1 + extra; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
+      // Accelerated Startup (GEN-14): the civ starts as if a few centuries in — two more
+      // Settlers and the four cheapest opening advances (Bronze Working, Alphabet…).
+      const accel = this.config.rules?.accelerated ? 2 : 0;
+      for (let k = 0; k < 1 + extra + accel; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
       this.spawnUnit(civId, 'warrior', s.x, s.y);
+      if (accel) {
+        const civ = this.civs[civId]!;
+        for (const t of ACCELERATED_TECHS) if (!civ.techs.includes(t)) civ.techs.push(t);
+      }
     }
     placeHuts(this, starts);
   }
@@ -853,18 +951,7 @@ export class Game {
     this.lastCombatAt = at ? { x: at.x, y: at.y } : null;
     if (detail?.attacker && detail.defender) result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0);
     const civIds = [attackerCivId, defenderCivId];
-    if (playerInvolved && detail?.attacker && detail.defender && (result.attackerDied || result.defenderDied)) {
-      const lost = result.attackerDied ? detail.attacker : detail.defender;
-      const foe = result.attackerDied ? detail.defender : detail.attacker;
-      if (lost.civId === player && at) {
-        if (!Array.isArray(this.casualties)) this.casualties = [];
-        const n = 1 + (result.defenderDied && lost === detail.defender ? detail.stackLost ?? 0 : 0);
-        for (let i = 0; i < n; i++) {
-          this.casualties.push({ turn: this.turn, year: this.year, unit: this.unitLabel(lost), x: at.x, y: at.y, enemy: this.unitLabel(foe) });
-        }
-        if (this.casualties.length > 200) this.casualties.splice(0, this.casualties.length - 200);
-      }
-    }
+    this.noteCasualties(result, attackerCivId, defenderCivId, at, detail);
     if (playerInvolved) {
       // COMBAT-STATUS-MISMATCH: status ticker + combat panel share the same resolution string
       this.log(result.log, 'combat', at, civIds);
@@ -880,6 +967,41 @@ export class Game {
     } else {
       // Keep history without stomping HUD / player combat-feedback readout
       this.logQuiet(result.log, 'combat', at, civIds);
+    }
+  }
+
+  /** Tally combat deaths, all civs, for the Defense Minister and casualty timeline (never throws). */
+  noteCasualties(
+    result: CombatResult,
+    attackerCivId: number,
+    defenderCivId: number,
+    at?: LogAt,
+    detail?: { attacker?: Unit; defender?: Unit; stackLost?: number }
+  ): void {
+    try {
+      if (!Array.isArray(this.casualties)) this.casualties = [];
+      const x = at?.x ?? detail?.defender?.x ?? -1;
+      const y = at?.y ?? detail?.defender?.y ?? -1;
+      const push = (civId: number, lost: Unit | undefined, foe: Unit | undefined, byCivId: number, n: number) => {
+        if (!lost || n <= 0) return;
+        this.casualties.push({
+          turn: this.turn,
+          year: this.year,
+          civId,
+          typeId: lost.typeId,
+          x,
+          y,
+          byCivId,
+          n,
+          unit: this.unitLabel(lost),
+          enemy: foe ? this.unitLabel(foe) : '',
+        });
+      };
+      if (result.defenderDied) push(defenderCivId, detail?.defender, detail?.attacker, attackerCivId, 1 + (detail?.stackLost ?? 0));
+      if (result.attackerDied) push(attackerCivId, detail?.attacker, detail?.defender, defenderCivId, 1);
+      if (this.casualties.length > 400) this.casualties.splice(0, this.casualties.length - 400);
+    } catch {
+      /* reports only */
     }
   }
 
@@ -961,6 +1083,8 @@ export class Game {
     let extra = civ ? techExtraMoves(civ, typeId) : 0;
     // Beacon of the Straits: +1 move for ships.
     if (ut.domain === 'sea' && this.hasWonder(civId, 'lighthouse')) extra += 1;
+    // Horizon Fleet (Magellan's Expedition): +2 moves for ships (WON-22).
+    if (ut.domain === 'sea' && this.hasWonder(civId, 'magellan')) extra += 2;
     return ut.moves + extra;
   }
 
@@ -2473,8 +2597,9 @@ export class Game {
   }
 
   /**
-   * On ownership change: strip palace, destroy Epoch Spire (no stolen science win),
-   * keep other wonders with the city, and raze some normal improvements.
+   * On ownership change: strip palace, keep wonders with the city (Civ II: the Epoch
+   * Spire / Apollo Program too, so the space race stays open, WON-35), and raze some
+   * normal improvements.
    */
   applyCaptureBuildingRules(city: City): void {
     const kept: string[] = [];
@@ -2485,11 +2610,6 @@ export class Game {
         continue;
       }
       const def = BUILDINGS.find((b) => b.id === id);
-      if (id === 'apollo') {
-        // Capturing the Spire does not grant science victory — it is destroyed.
-        razed.push(id);
-        continue;
-      }
       if (def?.wonder) {
         kept.push(id);
         continue;
@@ -2505,10 +2625,7 @@ export class Game {
     if (razed.includes('palace')) {
       this.log(`The palace in ${city.name} fell with the city.`, 'combat', city);
     }
-    if (razed.includes('apollo')) {
-      this.log(`The Epoch Spire in ${city.name} was destroyed in the capture!`, 'combat', city);
-    }
-    const other = razed.filter((id) => id !== 'palace' && id !== 'apollo');
+    const other = razed.filter((id) => id !== 'palace');
     if (other.length) {
       const names = other
         .map((id) => BUILDINGS.find((b) => b.id === id)?.name ?? id)
@@ -2690,6 +2807,7 @@ export class Game {
     if (this.civs[oldCiv] && oldCiv !== BARBARIAN_CIV_ID) adjustAttitude(this.civs[oldCiv]!, newCiv, -15);
     const spoils = this.captureSpoils(city, oldCiv, newCiv);
     this.disbandHomedUnits(city, oldCiv);
+    if (city.buildings.includes('palace')) this.loseSpaceshipWithCapital(oldCiv, city);
     // Civ II: routes to a captured or destroyed city are cancelled.
     dropRoutesTo(city, this.cities);
     const civIds = [newCiv, oldCiv];
@@ -2744,6 +2862,7 @@ export class Game {
         this.civs[oldCiv]!.alive = false;
         this.units = this.units.filter((u) => u.civId !== oldCiv);
         this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
+        this.addMilestone('fall', `The ${CIVS[oldCiv]!.name} were eliminated`, [oldCiv]);
       }
     }
     this.evaluateVictory();
@@ -2778,7 +2897,7 @@ export class Game {
     const seated = this.civs.filter((c) => c.alive && !c.isBarbarian && c.inGame !== false);
     if (seated.length >= 7) return null;
     const captor = this.civs[captorId];
-    const weaker = captorId === BARBARIAN_CIV_ID || !captor || captor.isBarbarian || computeCivScore(captor, this.cities, this.map) < computeCivScore(victim, this.cities, this.map);
+    const weaker = captorId === BARBARIAN_CIV_ID || !captor || captor.isBarbarian || computeCivScore(captor, this.cities) < computeCivScore(victim, this.cities);
     if (!weaker) return null;
     if (!this.rng.chance(0.5)) return null;
     const slot = this.civs.find(
@@ -2848,6 +2967,7 @@ export class Game {
     civ.alive = false;
     this.units = this.units.filter((u) => u.civId !== civId);
     this.log(`${CIVS[civId]!.name} eliminated!`, 'victory');
+    this.addMilestone('fall', `The ${CIVS[civId]!.name} were eliminated`, [civId]);
   }
 
   /**
@@ -2912,16 +3032,131 @@ export class Game {
     });
   }
 
-  /** Refresh CivState.score from live empire totals (pop / cities / wonders / techs). */
+  /** Refresh CivState.score (Civ II score, VIC-05..11). Frozen once the game has ended. */
   updateCivScores(): void {
+    if (this.victory) return;
+    const ctx = this.scoreContext();
     for (const civ of this.civs) {
       if (civ.isBarbarian || civ.id === BARBARIAN_CIV_ID) {
         civ.score = 0;
         continue;
       }
       if (!civ.alive) continue;
-      civ.score = computeCivScore(civ, this.cities, this.map);
+      civ.score = computeCivScore(civ, this.cities, ctx);
     }
+    this.sampleScoreHistory();
+  }
+
+  /** Every 5 turns (and turn 1), remember each seated civ's score for the history chart. */
+  sampleScoreHistory(): void {
+    if (!Array.isArray(this.scoreHistory)) this.scoreHistory = [];
+    const last = this.scoreHistory[this.scoreHistory.length - 1];
+    if (last && (last.t === this.turn || this.turn - last.t < 5)) return;
+    const row: Record<number, number> = {};
+    for (const c of this.civs) {
+      if (c.isBarbarian || c.id === BARBARIAN_CIV_ID || c.inGame === false) continue;
+      if (!c.alive && !this.scoreHistory.some((h) => h.s[c.id] !== undefined)) continue;
+      row[c.id] = c.alive ? c.score : 0;
+    }
+    this.scoreHistory.push({ t: this.turn, y: this.year, s: row });
+    // Keep saves small: thin to every other sample past 240 points.
+    if (this.scoreHistory.length > 240) this.scoreHistory = this.scoreHistory.filter((_, i) => i % 2 === 0 || i === this.scoreHistory.length - 1);
+  }
+
+  /** Add a timeline entry (end screen). `civIds` = who it concerns. */
+  addMilestone(kind: Milestone['kind'], text: string, civIds: number[] = []): void {
+    if (!Array.isArray(this.milestones)) this.milestones = [];
+    this.milestones.push({ turn: this.turn, year: this.year, kind, text, civIds });
+    if (this.milestones.length > 200) this.milestones.splice(0, this.milestones.length - 200);
+  }
+
+  /** The game has ended and the player has not chosen to play on. */
+  get gameOver(): boolean {
+    return !!this.victory && !this.continuedAfterVictory;
+  }
+
+  /** World facts for the Civ II score (pollution, peace turns, barbarian setting). */
+  scoreContext(): ScoreContext {
+    return {
+      pollutedTiles: (civId: number) => (this.map ? countCivPollution(this.map, this.cities, civId) : 0),
+      peaceTurns: this.peaceTurns ?? 0,
+      barbarians: this.config.barbarians ?? 'restless',
+    };
+  }
+
+  /** Civ II score, line by line, for one civ (Civ Score screen). */
+  scoreBreakdownFor(civId: number = this.config.playerCivId): ScoreBreakdown {
+    return scoreBreakdown(this.civs[civId]!, this.cities, this.scoreContext());
+  }
+
+  /**
+   * Peace score (VIC-07): a turn counts as peaceful when nobody fought anywhere (no
+   * combat log line naming two civs this turn).
+   */
+  notePeaceTurn(): void {
+    const fought = this.logEntries.some(
+      (e) => e.turn === this.turn && e.kind === 'combat' && Array.isArray(e.civIds) && e.civIds.length >= 2 && e.civIds[0] !== e.civIds[1]
+    );
+    if (!fought) this.peaceTurns = (this.peaceTurns ?? 0) + 1;
+  }
+
+  /**
+   * The player's final score, Civilization Rating and ruler title (VIC-12..14), fixed the
+   * first time it is asked for after the game ends. A conquest victory scores the Civ II
+   * domination bonus when that beats the normal score.
+   */
+  finalScore(): FinalScore {
+    if (this.victory?.final) return this.victory.final;
+    const pid = this.config.playerCivId;
+    const breakdown = this.scoreBreakdownFor(pid);
+    let score = Math.max(0, breakdown.total);
+    let bonus = 0;
+    if (this.victory?.type === 'conquest' && this.victory.winnerCivId === pid) {
+      const rivals = this.civs.filter((c) => c.id !== pid && isInGameCiv(c)).length;
+      bonus = conquestBonus(rivals, this.turn);
+      if (bonus > score) score = bonus;
+      else bonus = 0;
+    }
+    const rating = civilizationRating(score, this.config.difficulty);
+    const out: FinalScore = {
+      score,
+      rating,
+      title: rulerTitle(rating),
+      breakdown,
+      conquestBonus: bonus,
+      turn: this.turn,
+      year: this.year,
+    };
+    if (this.victory) this.victory.final = out;
+    return out;
+  }
+
+  /**
+   * Retire (VIC-03 / VIC-20): end the game now and tally the score. The civ with the
+   * best score "leads history" (the player wins when that is them).
+   */
+  retire(): void {
+    if (this.victory) return;
+    this.updateCivScores();
+    const v = scoreVictory(this.civs, this.cities, this.year, this.scoreContext());
+    if (!v) return;
+    const when = this.year < 0 ? `${-this.year} BC` : `${this.year} AD`;
+    v.type = 'retired';
+    v.message = `${this.leaderOf(this.config.playerCivId)} retires in ${when}. ${v.message.replace(/^Time has run out \([^)]*\)\. /, '')}`;
+    this.victory = v;
+    this.finalScore();
+    const defeat = isPlayerDefeat(v, this.config.playerCivId);
+    this.screen = defeat ? 'defeat' : 'victory';
+    this.log(v.message, 'victory');
+  }
+
+  /** "Continue playing" after the end screen (VIC-15): turns resume, scoring stays frozen. */
+  continuePlaying(): void {
+    if (!this.victory) return;
+    this.finalScore();
+    this.continuedAfterVictory = true;
+    this.screen = 'playing';
+    this.log('The game goes on — nothing is scored any more.', 'info');
   }
 
   evaluateVictory(): void {
@@ -2933,6 +3168,7 @@ export class Game {
     });
     if (v) {
       this.victory = v;
+      this.finalScore();
       const defeat = isPlayerDefeat(v, this.config.playerCivId);
       this.screen = defeat ? 'defeat' : 'victory';
       this.log(v.message, 'victory');
@@ -2992,6 +3228,9 @@ export class Game {
       this.selectedCityId = city.id;
     }
     this.log(`${city.name} founded!`, 'city', city);
+    if (this.cities.filter((c) => c.civId === civId).length === 1 && civId === this.config.playerCivId) {
+      this.addMilestone('city', `${city.name} founded, the first city of the ${CIVS[civId]?.name ?? ''}`, [civId]);
+    }
     sfxCity();
     this.refreshVision();
     return true;
@@ -3467,10 +3706,12 @@ export class Game {
 
   /** Beakers the civ needs for `techId` now (Civ II: grows with techs known; difficulty for the human). */
   researchCost(civ: CivState, techId?: string): number {
-    const humanMult: Record<string, number> = { chieftain: 0.8, warlord: 0.9, prince: 1, king: 1.1 };
-    const human = civ.id === this.config.playerCivId ? humanMult[this.config.difficulty ?? 'prince'] ?? 1 : 1;
+    const human = civ.id === this.config.playerCivId ? difficultyProfile(this.config.difficulty).humanResearch : 1;
     // Tiny Duel starts deep in the tree: keep its late techs about as quick as before.
-    const scale = this.config.scenario === 'tiny' ? 0.5 : mapResearchScale(this.config.mapSize);
+    const scale =
+      this.config.scenario === 'tiny'
+        ? 0.5
+        : mapResearchScale(this.config.mapSize, this.map ? this.map.width * this.map.height : undefined);
     return researchCostFor(civ, techId, human * scale);
   }
 
@@ -3910,11 +4151,6 @@ export class Game {
     this.log(msg, 'info');
   }
 
-  /**
-   * The player's combat losses (Civ II casualty list): unit, date, place and enemy.
-   * Persisted; the last 200 are kept.
-   */
-  casualties: { turn: number; year: number; unit: string; x: number; y: number; enemy: string }[] = [];
 
   /** Most recent nuclear blast (UI draws the explosion once per seq). Not persisted. */
   lastNuke: { x: number; y: number; seq: number } | null = null;
@@ -4512,6 +4748,12 @@ export class Game {
       wonderSteps.push({ name: wname('hanging_gardens'), calm: city.buildings.includes('hanging_gardens') ? 3 : 1 });
     }
     if (has('cure')) wonderSteps.push({ name: wname('cure'), cheer: 1 });
+    // Sun Temple = Civ II J. S. Bach's Cathedral: 2 unhappy become content in every city
+    // on its continent (WON-25; the Civ II manual's continent reading, like the Dam).
+    const bach = has('sun_temple') ? wonderCity(this.cities, 'sun_temple') : undefined;
+    if (bach && continentId(this.map.tiles, bach.x, bach.y) === continentId(this.map.tiles, city.x, city.y)) {
+      wonderSteps.push({ name: wname('sun_temple'), calm: 2 });
+    }
     return {
       contentBase,
       empirePenalty,
@@ -4645,7 +4887,7 @@ export class Game {
   }
 
   endTurn(): void {
-    if (this.victory) return;
+    if (this.gameOver) return;
     // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
     this.playerCityLossAlerts = [];
     sfxEndTurn();
@@ -4730,8 +4972,9 @@ export class Game {
     this.safely('order interrupts', () => this.interruptOrdersNearEnemies(pid));
     this.runStandingOrders(pid);
 
+    this.notePeaceTurn();
     this.turn++;
-    this.year = Game.nextYear(this.year);
+    this.year = this.advanceYear(this.year);
     this.safely('space race', () => this.tickSpaceRace());
     this.refreshVision();
     void countGlobalPollution;
@@ -4850,38 +5093,54 @@ export class Game {
     this.applyWonderUpkeep(civ);
   }
 
-  /** Calendar (Civ II): 50 → 25 → 20 → 10 → 5 → 2 → 1 years per turn; no year 0. */
-  static yearStep(year: number): number {
-    if (year < -1000) return 50;
-    if (year < 1) return 25;
-    if (year < 1000) return 20;
-    if (year < 1500) return 10;
-    if (year < 1750) return 5;
-    if (year < 1900) return 2;
-    return 1;
+  /**
+   * Calendar (Civ II, MAP-17): years per turn on the `turns`-long calendar (default
+   * 570: 20 → 10 → 5 → 2 → 1). See CALENDARS in difficulty.ts.
+   */
+  static yearStep(year: number, turns: number = DEFAULT_CALENDAR_TURNS): number {
+    return calendarStep(year, turns);
   }
 
-  static nextYear(year: number): number {
-    const next = year + Game.yearStep(year);
-    for (const b of [-1000, 1, 1000, 1500, 1750, 1900]) {
-      if (year < b && next > b) return b;
+  /** Year after `year` (segment boundaries are hit exactly; there is no year 0). */
+  static nextYear(year: number, turns: number = DEFAULT_CALENDAR_TURNS): number {
+    const next = year + Game.yearStep(year, turns);
+    const sched = CALENDARS[turns] ?? CALENDARS[DEFAULT_CALENDAR_TURNS]!;
+    for (const [b] of sched) {
+      if (year < b && next > b) return b === 0 ? 1 : b;
     }
     return next === 0 ? 1 : next;
   }
 
+  /**
+   * Game length for this game (MAP-18): Civ II's 570 (Chieftain) .. 420 (Deity) turns,
+   * longer on bigger maps for the middle levels.
+   */
+  get calendarTurns(): number {
+    const area = this.map ? this.map.width * this.map.height : 0;
+    return gameLengthTurns(this.config.difficulty, area);
+  }
+
+  /** Next year for this game; once any spaceship is in flight the calendar runs 1 year/turn (MAP-19). */
+  advanceYear(year: number): number {
+    const flying = this.civs.some((c) => c.space?.launchedTurn != null && !c.space.lost);
+    if (flying && year >= 1) return year + 1;
+    return Game.nextYear(year, this.calendarTurns);
+  }
+
   /** Last playable year: the game ends here with a score victory (Civ II 2020 AD). */
   static readonly END_YEAR = 2020;
-  /** Hard turn cap in case the calendar is ever altered. */
-  static readonly MAX_TURNS = 500;
+  /** Hard turn cap in case the calendar is ever altered (longest calendar is 570 turns). */
+  static readonly MAX_TURNS = 600;
 
   /** Time limit reached: highest score wins (Civ II retirement). */
   checkTimeLimit(): void {
     if (this.victory) return;
     if (this.year < Game.END_YEAR && this.turn < Game.MAX_TURNS) return;
     this.updateCivScores();
-    const v = scoreVictory(this.civs, this.cities, this.year);
+    const v = scoreVictory(this.civs, this.cities, this.year, this.scoreContext());
     if (!v) return;
     this.victory = v;
+    this.finalScore();
     const defeat = isPlayerDefeat(v, this.config.playerCivId);
     this.screen = defeat ? 'defeat' : 'victory';
     this.log(v.message, 'victory');
@@ -5175,6 +5434,7 @@ export class Game {
         this.civs[oldCiv]!.alive = false;
         this.units = this.units.filter((u) => Number(u.civId) !== oldCiv);
         this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
+        this.addMilestone('fall', `The ${CIVS[oldCiv]!.name} were eliminated`, [oldCiv]);
       }
     }
     this.evaluateVictory();
@@ -5341,6 +5601,7 @@ export class Game {
     const b = BUILDINGS.find((x) => x.id === id)!;
     const civName = CIVS[city.civId]?.name ?? 'Someone';
     this.log(`The ${civName} completed ${b.name} in ${city.name}.`, 'city', city);
+    this.addMilestone('wonder', `The ${civName} completed ${b.name} in ${city.name}`, [city.civId]);
     const civ = this.civs[city.civId]!;
     if (id === 'darwin') {
       for (let i = 0; i < 2; i++) {
@@ -5348,10 +5609,17 @@ export class Game {
         if (got) this.log(`${b.name}: the ${civName} learned ${got}.`, 'tech');
       }
     }
+    if (id === 'eiffel') {
+      // Civ II Eiffel Tower: past misdeeds are forgiven (DIP-20: back to Spotless).
+      const d = ensureDiplo(this);
+      d.reputation[civ.id] = Math.max(d.reputation[civ.id] ?? 0, 90);
+    }
     if (id === 'apollo') {
       this.log('The Epoch Spire opens the space race: any civ with Space Flight may now build spaceship parts.', 'victory');
     }
-    if (id === 'marco_polo' || id === 'apollo' || id === 'great_library') this.applyWonderUpkeep(civ);
+    if (id === 'apollo') {
+      for (const c of this.civs) if (c.alive && !c.isBarbarian) this.applyWonderUpkeep(c);
+    } else if (id === 'marco_polo' || id === 'united_nations' || id === 'great_library') this.applyWonderUpkeep(civ);
     // Other cities racing for the same wonder must switch (see loseWonderRace).
     for (const other of this.cities) {
       if (other.id === city.id || other.production !== id) continue;
@@ -5421,7 +5689,9 @@ export class Game {
     if (!civ.alive || civ.isBarbarian) return;
     const has = (id: string) => civHasWonder(civ, this.cities, id);
     const others = this.civs.filter((c) => c.id !== civ.id && c.alive && !c.isBarbarian && c.inGame !== false);
-    if (has('marco_polo')) {
+    // Marco Polo (until Communism) and the Council of Nations (United Nations): an
+    // embassy with every civilization.
+    if (has('marco_polo') || has('united_nations')) {
       for (const o of others) if (!civ.embassies.includes(o.id)) civ.embassies.push(o.id);
     }
     if (has('great_library')) {
@@ -5440,7 +5710,9 @@ export class Game {
         else this.logEntries.push({ turn: this.turn, text: msg, kind: 'tech' });
       }
     }
-    if (has('apollo')) {
+    // Epoch Spire (Apollo Program, SPC-11): every city in the world is revealed to
+    // every civilization, not just the builder.
+    if (wonderCity(this.cities, 'apollo')) {
       for (const c of this.cities) {
         const t = this.map.tiles[c.y]?.[c.x];
         if (t) t.explored[civ.id] = true;
@@ -5654,15 +5926,30 @@ export class Game {
   // Space race (UI: spaceshipStatus for a panel; launchSpaceship for the button)
   // ---------------------------------------------------------------------------
 
+  /**
+   * Civ II (SPC-08): capturing a civ's capital destroys its spaceship, launched or not.
+   * A ship still on the pad loses every part (the civ may start again); a ship in
+   * flight is lost (tickSpaceRace also catches a launch city that fell).
+   */
+  loseSpaceshipWithCapital(civId: number, capital: City): void {
+    const sp = this.civs[civId]?.space;
+    if (!sp || sp.lost || sp.arrived) return;
+    const name = CIVS[civId]?.name ?? 'Someone';
+    if (sp.launchedTurn != null) {
+      sp.lost = true;
+      this.log(`The ${name} spaceship was lost when ${capital.name} fell.`, 'victory', capital);
+      return;
+    }
+    if (sp.structure + sp.component + sp.module <= 0) return;
+    this.civs[civId]!.space = { ...emptySpaceship(), nextModule: sp.nextModule ?? null };
+    this.log(`The ${name} spaceship under construction was destroyed when ${capital.name} fell.`, 'victory', capital);
+  }
+
   /** Parts, success odds and ETA for a civ's spaceship. */
   spaceshipStatus(civId: number): SpaceshipReport & { turnsToArrival: number | null; raceOpen: boolean; nextPart: string | null } {
     const civ = this.civs[civId];
-    const r = spaceshipReport(civ?.space);
-    // Fusion Power: faster, safer drives (not yet locked in at launch).
-    if (civ?.techs.includes('fusion_power') && !r.launched) {
-      r.flightTurns = Math.max(8, r.flightTurns - 2);
-      if (r.success > 0) r.success = Math.min(1, Math.round((r.success + 0.1) * 100) / 100);
-    }
+    // Fusion Power: Civ II +25% thrust, so a shorter flight (not yet locked in at launch).
+    const r = spaceshipReport(civ?.space, civ?.techs.includes('fusion_power') ? 1.25 : 1);
     const raceOpen = !!wonderCity(this.cities, 'apollo');
     const next = civ && raceOpen ? nextSpacePart(civ) : null;
     return {
@@ -5678,11 +5965,19 @@ export class Game {
   addSpacePart(city: City, part: 'structure' | 'component' | 'module', name: string): void {
     const civ = this.civs[city.civId]!;
     const sp = ensureSpace(civ);
-    sp[part] = Math.min(SPACE_CAPS[part], sp[part] + 1);
-    const msg = `${city.name} built a ${name} (ship: ${sp.structure} truss / ${sp.component} drive / ${sp.module} habitat).`;
+    const kind = addPartTo(sp, part);
+    const what = kind ? `${name} (${MODULE_LABEL[kind]})` : name;
+    const msg = `${city.name} built a ${what} (ship: ${sp.structure} truss / ${sp.component} drive / ${sp.module} module).`;
     if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
     sfxCity();
+  }
+
+  /** Player's pick for the kind of the next SS Module (SPC-04). */
+  setNextSpaceModule(civId: number, kind: SpaceModuleKind | null): void {
+    const civ = this.civs[civId];
+    if (!civ) return;
+    ensureSpace(civ).nextModule = kind;
   }
 
   /** Launch from the capital. Returns a status message. */
@@ -5699,6 +5994,7 @@ export class Game {
     sp.successAtLaunch = st.success;
     sp.launchCityId = cap.id;
     const name = CIVS[civId]!.name;
+    this.addMilestone('space', `The ${name} launched a spaceship from ${cap.name}`, [civId]);
     const pct = Math.round(st.success * 100);
     if (civId === this.config.playerCivId) {
       this.log(`Our spaceship lifts off from ${cap.name}! Arrival in ${st.flightTurns} turns (${pct}% success).`, 'victory', cap);
@@ -5727,12 +6023,15 @@ export class Game {
       if (sp.arrivalTurn != null && this.turn >= sp.arrivalTurn && !this.victory) {
         if (this.rng.next() < sp.successAtLaunch) {
           const name = CIVS[civ.id]!.name;
+          sp.arrived = true;
+          sp.colonists = spaceshipReport(sp).population;
           this.victory = {
             type: 'science',
             winnerCivId: civ.id,
             message: `The ${name} colony ship reached the Far Star — Science Victory!`,
           };
           this.screen = civ.id === this.config.playerCivId ? 'victory' : 'defeat';
+          this.finalScore();
           this.log(this.victory.message, 'victory');
           if (civ.id === this.config.playerCivId) stingerVictory();
           else stingerDefeat();
@@ -5761,7 +6060,14 @@ export class Game {
   aiSpecialProduction(city: City): string | null {
     const civ = this.civs[city.civId];
     if (!civ) return null;
-    const part = nextSpacePart(civ);
+    // Parts already under way in our other cities count, so cities split the ship.
+    const inProgress = { structure: 0, component: 0, module: 0 };
+    for (const c of this.cities) {
+      if (c.civId !== civ.id || c.id === city.id || !c.production) continue;
+      const sp = BUILDINGS.find((b) => b.id === c.production)?.spacePart;
+      if (sp) inProgress[sp]++;
+    }
+    const part = nextSpacePart(civ, inProgress);
     if (part && wonderCity(this.cities, 'apollo') && this.cityCanProduce(city, SPACE_PART_IDS[part])) {
       return SPACE_PART_IDS[part];
     }
@@ -5907,8 +6213,9 @@ export class Game {
       if (!wonderCity(this.cities, 'apollo')) return 'Spaceship parts need the Epoch Spire built somewhere in the world.';
       const civ = this.civs[city.civId];
       const sp = civ?.space;
-      if (sp?.launchedTurn != null || sp?.lost) return 'Our spaceship has already launched.';
-      if ((sp?.[b.spacePart] ?? 0) >= SPACE_CAPS[b.spacePart]) return `The spaceship holds no more ${b.name} parts.`;
+      if (this.config.rules?.bloodlust) return 'Bloodlust rules: no spaceships, conquest is the only victory.';
+      if (sp?.launchedTurn != null || sp?.lost || sp?.arrived) return 'Our spaceship has already launched.';
+      if (!spacePartRoom(sp, b.spacePart)) return `The spaceship holds no more ${b.name} parts.`;
       if (!this.cities.some((c) => c.civId === city.civId && c.buildings.includes('palace'))) return 'Spaceships launch from the capital — we have none.';
     }
     return null;
@@ -6327,6 +6634,10 @@ export class Game {
       nukeUse: this.nukeUse,
       knownGovernments: this.knownGovernments,
       nextPromptId: this.nextPromptId,
+      peaceTurns: this.peaceTurns,
+      continuedAfterVictory: this.continuedAfterVictory,
+      scoreHistory: this.scoreHistory,
+      milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
     };
   }
@@ -6589,12 +6900,19 @@ export class Game {
     g.combatFeedbackSeq = 0;
     g.statusMessage = 'Game loaded.';
     g.log('Game loaded.', 'info');
-    g.screen = data.victory
+    if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
+    if (!Array.isArray(g.scoreHistory)) g.scoreHistory = [];
+    if (!Array.isArray(g.milestones)) g.milestones = [];
+    g.continuedAfterVictory = !!g.continuedAfterVictory;
+    g.screen = data.victory && !g.continuedAfterVictory
       ? data.victory.winnerCivId === data.config.playerCivId
         ? 'victory'
         : 'defeat'
       : 'playing';
     ensureBarbarianCiv(g);
+    // Saves from before the Carthaginians/Sioux (ids 20, 21): pad with civs that never played.
+    g.ensureLateCivs(false);
+    while (g.cityNameIdx.length < CIVS.length) g.cityNameIdx.push(0);
     g.installRules();
     for (const c of g.cities) g.refreshCityMood(c);
     if (!hasCam) g.centerOnPlayer();

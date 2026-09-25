@@ -222,13 +222,34 @@ export function playTitleMusic(): void {
   startMusic(PATHS.musicTitle, true);
 }
 
+/** Game ▸ Pick Music: a pinned track overrides the automatic peace/war bed. */
+export const MUSIC_TRACKS: { id: 'auto' | 'title' | 'peace' | 'war'; label: string }[] = [
+  { id: 'auto', label: 'Automatic (peace or war)' },
+  { id: 'title', label: 'Epoch II theme' },
+  { id: 'peace', label: 'Antiquity: peace' },
+  { id: 'war', label: 'Antiquity: war' },
+];
+let pinnedTrack: 'title' | 'peace' | 'war' | null = null;
+const TRACK_PATH = { title: PATHS.musicTitle, peace: PATHS.musicPeace, war: PATHS.musicWar } as const;
+
+export function pickedMusic(): 'auto' | 'title' | 'peace' | 'war' {
+  return pinnedTrack ?? 'auto';
+}
+
+export function pickMusic(id: 'auto' | 'title' | 'peace' | 'war', atWar: boolean): void {
+  pinnedTrack = id === 'auto' ? null : id;
+  installAudioUnlock();
+  startMusic(pinnedTrack ? TRACK_PATH[pinnedTrack] : atWar ? PATHS.musicWar : PATHS.musicPeace, true);
+}
+
 export function playEraBed(atWar: boolean): void {
   installAudioUnlock();
-  startMusic(atWar ? PATHS.musicWar : PATHS.musicPeace, true);
+  startMusic(pinnedTrack ? TRACK_PATH[pinnedTrack] : atWar ? PATHS.musicWar : PATHS.musicPeace, true);
 }
 
 /** Swap peace↔war bed without restarting if already on the right track. */
 export function syncEraMusic(atWar: boolean): void {
+  if (pinnedTrack) return;
   const want = atWar ? PATHS.musicWar : PATHS.musicPeace;
   if (musicKey === want) {
     if (musicEl) applyBusVolume(musicEl, 'music');
