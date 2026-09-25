@@ -1035,7 +1035,7 @@ export function warPressure(game: Game, evalId: number, otherId: number): number
   const warStart = game.turn - since;
   const lastProgress = gain !== undefined && gain >= warStart ? gain : warStart;
   const stale = game.turn - lastProgress;
-  if (stale > 25) s += Math.min(35, stale - 25);
+  if (stale > 35) s += Math.min(35, stale - 35);
   if (gain !== undefined && game.turn - gain <= 12 && gain >= warStart) s -= 15;
   s -= p.aggression * 12;
   s -= p.militarism * 5;

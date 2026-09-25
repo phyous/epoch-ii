@@ -713,8 +713,8 @@ function manageDiplomacy(ctx: Ctx): void {
     if (odds < 0.55 && myPower < theirPower * 3) continue;
     const att = effectiveAttitude(game, civ.id, other.id);
     if (pers.aggression < 0 && att > (boxedIn ? 10 : -10) && !runaway) continue;
-    // tune: 0.025 -> 0.018: fewer, better-prepared wars (Civ II AIs mass first).
-    let p = 0.018 * diff.aiAggression * (boxedIn ? 2 : 1);
+    // tune: 0.025 -> 0.015: fewer, better-prepared wars (Civ II AIs mass first).
+    let p = 0.015 * diff.aiAggression * (boxedIn ? 2 : 1);
     p *= 1 + pers.aggression * 0.6;
     p *= att < -30 ? 2 : att < 0 ? 1.4 : att < 25 ? 1 : 0.35;
     if (st === 'peace') p *= 0.35;
@@ -1369,11 +1369,12 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       !stage ||
       !stillHostile ||
       game.turn - a.formedTurn > 50 ||
-      a.stuck >= 3 ||
-      a.idle >= 5 ||
+      a.stuck >= 4 ||
+      a.idle >= 8 ||
       (a.marching && attackers === 0)
     ) {
-      if (target && (a.stuck >= 3 || a.idle >= 5)) mem.badTargets.set(target.id, game.turn + 25);
+      // tune: armies wait longer (stuck 3 -> 4, idle 5 -> 8) before giving a target up.
+      if (target && (a.stuck >= 4 || a.idle >= 8)) mem.badTargets.set(target.id, game.turn + 25);
       mem.army = null;
       army = null;
     }
@@ -1489,7 +1490,9 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       if (!empty && u.movesLeft < 1 - 1e-6 && o < 0.55) continue;
       // A full stack accepts losses to wear the garrison down (multi-round combat:
       // a lost fight still costs the defender HP).
-      if (empty || o >= 0.55 || (stack >= needed && o >= 0.05)) {
+      // tune: a stack one short of `needed`, or one that has already waited a turn at
+      // the walls, attacks too (sitting adjacent only gets it picked off).
+      if (empty || o >= 0.55 || (stack >= Math.max(2, needed - 1) && o >= 0.05) || (army.stuck >= 1 && o >= 0.2)) {
         game.tryAttack(u, target.x, target.y);
         attacked = true;
       }
