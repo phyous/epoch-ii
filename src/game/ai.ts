@@ -1783,8 +1783,10 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
         return hasBronze && !city && t.terrain === 'hills' && !t.improvement ? (worked ? 3.5 : 1) : -1;
       case 'road':
         if (!hasWheel || t.road || city || (t.river && !hasBridge)) return -1;
-        // Civ II: roads are the only trade on grassland / plains / desert.
-        return worked && ['grassland', 'plains', 'desert'].includes(t.terrain) ? 3 : -1;
+        // Civ II: roads are the only trade on grassland / plains / desert — on a worked
+        // tile with no river they outrank irrigation.
+        if (!worked || !['grassland', 'plains', 'desert'].includes(t.terrain)) return -1;
+        return t.river ? 3 : 4.5;
     }
   };
 

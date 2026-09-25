@@ -1121,7 +1121,6 @@ export class App {
           <div class="hud-stats">
             <span class="hud-stat-well" data-testid="hud-year"></span>
             <span class="hud-stat-well hud-gold-btn" data-testid="hud-gold" role="button" tabindex="0" aria-label="Tax rates"></span>
-            <span class="hud-stat-well hud-warming hidden" data-testid="hud-warming"></span>
             <span class="hud-stat-well hud-science-btn" data-testid="hud-science" role="button" tabindex="0"></span>
             <span class="hud-stat-well" data-testid="hud-turn"></span>
             <span class="hud-space hidden" data-testid="hud-space" role="button" tabindex="0"></span>
@@ -5249,23 +5248,21 @@ export class App {
         const runway = ng.net < 0 ? Math.floor(civ.gold / -ng.net) : Infinity;
         const warn = runway <= 5;
         goldEl.classList.toggle('hud-gold-warn', warn);
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${ng.net >= 0 ? '+' : '−'}${Math.abs(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>`;
+        // Civ II global-warming "sun" (inside the gold well so the HUD row never grows):
+        // hidden until pollution exists, then yellow → orange → red with warming pressure.
+        const risk = warmingRisk(g.map, g.warming);
+        const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
+        const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
+        const sun = level
+          ? `<span class="hud-warming hud-sun hud-sun-${level}" data-testid="hud-warming" data-level="${level}" title="Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world">☀</span>`
+          : '';
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${ng.net >= 0 ? '+' : '−'}${Math.abs(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
         goldEl.setAttribute(
           'title',
           `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${ng.net >= 0 ? '+' : ''}${ng.net}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
         );
       }
-      // Civ II global-warming "sun": hidden until pollution builds pressure; yellow → orange → red.
-      const warmEl = this.root.querySelector('[data-testid="hud-warming"]') as HTMLElement | null;
-      if (warmEl) {
-        const risk = warmingRisk(g.map, g.warming);
-        const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
-        const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
-        warmEl.classList.toggle('hidden', !level);
-        warmEl.dataset.level = level;
-        warmEl.innerHTML = level ? `<span class="hud-sun hud-sun-${level}" aria-hidden="true">☀</span><span class="hud-sun-num">${Math.round(risk * 100)}%</span>` : '';
-        warmEl.setAttribute('title', `Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world. Clean pollution and build Mass Transit, Recycling and Solar Plants.`);
-      }
+
       const techFull = civ.researching
         ? civ.researching === 'future_tech'
           ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
@@ -6907,7 +6904,7 @@ export class App {
         return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
-          <span class="tech-node-name">${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}${isGoal ? '⚑ ' : ''}${tech.name}</span>
+          ${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${isGoal ? '⚑ ' : ''}${tech.name}</span>
           <span class="tech-node-meta">${g.researchCost(civ, tech.id)}${turnsLabel}</span>
         </button>`;
       })

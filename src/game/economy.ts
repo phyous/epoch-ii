@@ -1057,9 +1057,11 @@ export function calcCityYield(
   const lost = Math.floor(trade * corrRate);
   trade -= lost;
 
+  // Civ II splits trade with rounding (science first, then luxuries); tax takes the rest,
+  // so a 1-trade city at 50% science still makes a beaker.
   const rates = normalizedRates(civ);
-  let science = Math.floor(trade * (rates.science / 10));
-  let luxuries = Math.floor(trade * (rates.lux / 10));
+  let science = Math.min(trade, Math.round(trade * (rates.science / 10)));
+  let luxuries = Math.min(trade - science, Math.round(trade * (rates.lux / 10)));
   let gold = Math.max(0, trade - science - luxuries);
 
   ensureSpecialistsShape(city);

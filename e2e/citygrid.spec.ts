@@ -46,7 +46,8 @@ test.describe('city grid (desktop)', () => {
     await cell(page, 2, 0).hover();
     const detail = page.getByTestId('city-tile-detail');
     await expect(detail).toContainText('Plains · irrigated · river');
-    await expect(detail.getByTestId('tile-action')).toContainText(/Work this tile: \+2 \+1 \+3/);
+    // Build 1 (Civ II): plains have no base trade (river +1, Commonwealth +1).
+    await expect(detail.getByTestId('tile-action')).toContainText(/Work this tile: \+2 \+1 \+2/);
     await expect(detail.getByTestId('net-food')).toBeVisible();
     await expect(pips(page, 2, 0).locator('.cg-pip').first()).toBeVisible();
     await cell(page, -1, 0).hover();
