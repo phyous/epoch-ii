@@ -722,7 +722,7 @@ const PROBES: Record<string, P> = {
 /** Phone drawer reuses these toolbar buttons; everything else is `menu-<id>`. */
 const EXISTING: Record<string, string> = {
   options: 'btn-options', save: 'btn-saves', quicksave: 'btn-save', quickload: 'btn-load', sfx: 'btn-mute-sfx', music: 'btn-mute-music',
-  gov: 'btn-gov', foreign: 'btn-diplo', science: 'btn-tech', overview: 'btn-advisors', space: 'btn-space', pedia: 'btn-pedia',
+  tax: 'btn-tax', gov: 'btn-gov', foreign: 'btn-diplo', science: 'btn-tech', overview: 'btn-advisors', space: 'btn-space', pedia: 'btn-pedia',
 };
 
 /** Run a menu command: desktop via the ☰ Menu panel, phone via the grouped drawer. */

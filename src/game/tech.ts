@@ -2,6 +2,15 @@ import { TECHS, UNIT_TYPES, BUILDINGS } from './types';
 import type { TechDef, CivState } from './types';
 import { GOVERNMENTS } from './government';
 
+/** Civ II advance categories: label and one-letter badge (tech tree / Civilopedia). */
+export const TECH_CATEGORY_LABEL: Record<string, { label: string; badge: string }> = {
+  military: { label: 'Military', badge: 'M' },
+  economic: { label: 'Economic', badge: '$' },
+  social: { label: 'Social', badge: 'S' },
+  academic: { label: 'Academic', badge: 'A' },
+  applied: { label: 'Applied', badge: 'P' },
+};
+
 export type TechNodeState = 'locked' | 'available' | 'researching' | 'discovered';
 
 export interface TechLayoutNode {
@@ -82,9 +91,12 @@ function civTechs(civ: CivState): string[] {
   return Array.isArray(civ.techs) ? civ.techs : empty;
 }
 
+/** Civ II Future Technology: researchable again and again once the tree is done. */
+export const FUTURE_TECH_ID = 'future_tech';
+
 export function canResearch(civ: CivState, techId: string): boolean {
   const techs = civTechs(civ);
-  if (techs.includes(techId)) return false;
+  if (techs.includes(techId) && techId !== FUTURE_TECH_ID) return false;
   const tech = getTech(techId);
   if (!tech) return false;
   const reqs = Array.isArray(tech.requires) ? tech.requires : [];
@@ -103,7 +115,12 @@ export function availableTechs(civ: CivState): TechDef[] {
  * era a tech sits in no longer matters — the count of known techs does.
  * `mult` carries the difficulty lever (human seat) — see Game.researchCost.
  */
-export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40 };
+/**
+ * `scale` (Build 1): Civ II trade is far scarcer than Epoch's was (no base trade on
+ * grassland/plains, no flat per-advance science, no free palace beaker), so costs are
+ * scaled to keep AI pacing (scripts/sim/batch.ts) near its previous level.
+ */
+export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40, scale: 0.4 };
 
 /**
  * Map-size research scale (Civ II makes advances dearer on bigger worlds): larger maps
@@ -144,9 +161,9 @@ export function researchEraMult(n: number): number {
 }
 
 export function researchCostFor(civ: CivState, _techId?: string, mult = 1): number {
-  const n = civTechs(civ).length;
+  const n = civTechs(civ).length + Math.max(0, (civ.futureTechs ?? 0) - 1);
   const raw = (RESEARCH_COST.base + RESEARCH_COST.perTech * n) * (1 + n / RESEARCH_COST.curve) * researchEraMult(n);
-  return Math.max(4, Math.round(raw * mult));
+  return Math.max(4, Math.round(raw * mult * RESEARCH_COST.scale));
 }
 
 /** Static table cost (legacy display value; the engine uses researchCostFor). */
@@ -155,8 +172,8 @@ export function techCost(tech: TechDef): number {
 }
 
 export function techNodeState(civ: CivState, techId: string): TechNodeState {
-  if (civTechs(civ).includes(techId)) return 'discovered';
   if (civ.researching === techId) return 'researching';
+  if (civTechs(civ).includes(techId)) return 'discovered';
   if (canResearch(civ, techId)) return 'available';
   return 'locked';
 }
@@ -354,7 +371,7 @@ export function resetTechLayoutCache(): void {
  */
 export function ensureResearching(civ: CivState, opts?: { autoPick?: boolean }): void {
   civTechs(civ);
-  if (civ.researching && civ.techs.includes(civ.researching)) {
+  if (civ.researching && civ.researching !== FUTURE_TECH_ID && civ.techs.includes(civ.researching)) {
     civ.researching = null;
     civ.researchProgress = 0;
   }
@@ -384,7 +401,8 @@ export function advanceResearch(
   if (civ.researchProgress >= cost) {
     // Civ II keeps surplus beakers toward the next advance.
     const surplus = Math.max(0, civ.researchProgress - cost);
-    civTechs(civ).push(tech.id);
+    if (tech.id === FUTURE_TECH_ID) civ.futureTechs = (civ.futureTechs ?? (civTechs(civ).includes(tech.id) ? 1 : 0)) + 1;
+    if (!civTechs(civ).includes(tech.id)) civTechs(civ).push(tech.id);
     civ.researchProgress = Math.min(surplus, Math.floor(cost / 2));
     const done = tech.id;
     civ.researching = null;

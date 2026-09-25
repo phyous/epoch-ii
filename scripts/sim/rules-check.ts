@@ -199,10 +199,14 @@ function city(g: Game, civ: number, x: number, y: number, size: number): City {
   civ.government = 'senate';
   civ.atWar = []; // isolate unit unrest from war weariness
   g.units = [];
-  const far = g.spawnUnit(p, 'warrior', 5, 5);
-  far.x = 14;
-  far.y = 14;
-  far.homeCityId = c.id;
+  // Build 1 (Civ II): under the Senate (Republic) the first aggressive unit abroad is
+  // free; each one beyond it makes 1 citizen unhappy.
+  for (const xy of [14, 15]) {
+    const far = g.spawnUnit(p, 'warrior', 5, 5);
+    far.x = xy;
+    far.y = 14;
+    far.homeCityId = c.id;
+  }
   g.refreshCityMood(c);
   check('Senate: aggressive unit abroad adds unhappy', c.unhappy === 3, `${c.happy}/${c.content}/${c.unhappy}`);
   civ.government = 'creed';

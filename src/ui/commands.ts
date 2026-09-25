@@ -177,7 +177,7 @@ export const COMMANDS: Command[] = [
   { id: 'retire', group: 'game', label: 'Retire', keys: [k('r', { ctrl: true })], visible: (a) => typeof x(a).showRetire === 'function', run: (a) => x(a).showRetire?.() },
   { id: 'quit', group: 'game', label: 'Quit', keys: [k('q', { ctrl: true })], run: (a) => quitFlow(a) },
   // Kingdom
-  { id: 'tax', group: 'kingdom', label: 'Tax Rate', keys: [k('t', { shift: true })], run: (a) => openTaxRates(a) },
+  { id: 'tax', group: 'kingdom', label: 'Tax Rate', keys: [k('t', { shift: true })], existing: 'btn-tax', run: (a) => openTaxRates(a) },
   { id: 'findcity', group: 'kingdom', label: 'Find City', keys: [k('f', { shift: true })], run: (a) => showFindCity(a) },
   { id: 'capital', group: 'kingdom', label: 'Centre on Capital', keys: [k('c', { shift: true })], run: (a) => centerOnCapital(a) },
   { id: 'gov', group: 'kingdom', label: 'Government', existing: 'btn-gov', sep: true, run: (a) => a.showGov() },

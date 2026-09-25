@@ -293,7 +293,8 @@ section('5. Pollution: shields over 20 and industrial population; rare global wa
   aiCity.size = 14;
   aiCity.pollutionLocal = 10;
   aiCity.production = null;
-  aiCity.buildings.push('temple', 'granary', 'library', 'marketplace', 'aqueduct', 'sewer', 'colosseum', 'university', 'bank', 'cathedral', 'walls', 'courthouse', 'harbor');
+  // Build 1 (Civ II): a civ without a Palace rebuilds one first, so give the AI its capital.
+  aiCity.buildings.push('palace', 'temple', 'granary', 'library', 'marketplace', 'aqueduct', 'sewer', 'colosseum', 'university', 'bank', 'cathedral', 'walls', 'courthouse', 'harbor');
   // Enough garrison and strike units that war production is satisfied.
   for (let i = 0; i < 3; i++) b.g.spawnUnit(b.e, 'alpine', 6, 6);
   for (let i = 0; i < 6; i++) b.g.spawnUnit(b.e, 'tank', 6, 6);
@@ -475,6 +476,8 @@ section('9. Early growth: smaller food box, faster early cities');
   const { g, p, e: rivalId } = board();
   const c = city(g, p, 5, 5, 1);
   city(g, rivalId, 18, 14, 1); // a rival city so the game is not already won
+  // Build 1 (Civ II): a captured size-1 city is destroyed, which would end the duel — guard it.
+  for (let i = 0; i < 2; i++) g.spawnUnit(rivalId, 'alpine', 18, 14).fortified = true;
   for (let i = 0; i < 3; i++) g.spawnUnit(p, 'alpine', 5, 5).fortified = true; // keep the duel rival out
   check('size-1 food box is 20 at Prince', foodNeeded(c) === 20);
   // A capital on grassland left to grow (warriors, then coinage).

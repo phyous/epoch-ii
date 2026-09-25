@@ -142,6 +142,14 @@ export function performSpyAction(
       };
     }
     case 'incite': {
+      // Civ II: Democracy (Commonwealth) cities cannot be incited to revolt.
+      if (target.government === 'commonwealth' && target.anarchyTurns <= 0) {
+        return {
+          success: false,
+          consumed: false,
+          message: `${city.name} is a Commonwealth city: its citizens cannot be bribed to revolt.`,
+        };
+      }
       if (actor.gold < goldCostIncite) {
         return {
           success: false,
