@@ -133,3 +133,87 @@ export function hallOfFameHtml(entries: HallEntry[], current?: HallEntry | null)
     </tbody>
   </table>`;
 }
+
+// ---------------------------------------------------------------------------
+// End screen pieces (DIRECTION task 32): history chart, wonders ledger, timeline
+// ---------------------------------------------------------------------------
+
+export interface ChartCiv {
+  id: number;
+  name: string;
+  color: string;
+  me: boolean;
+}
+
+/** Score-per-civ line chart (SVG). History rows: { t: turn, y: year, s: {civId: score} }. */
+export function historyChartSvg(history: { t: number; y: number; s: Record<number, number> }[], civs: ChartCiv[]): string {
+  const W = 640;
+  const H = 240;
+  const L = 40;
+  const R = 12;
+  const T = 12;
+  const B = 28;
+  if (history.length < 2) {
+    return `<p class="t-caption" data-testid="eg-chart-empty">The score history starts with this game's first recorded turns.</p>`;
+  }
+  const t0 = history[0]!.t;
+  const t1 = history[history.length - 1]!.t;
+  let max = 10;
+  for (const h of history) for (const v of Object.values(h.s)) max = Math.max(max, v);
+  const nice = Math.pow(10, Math.floor(Math.log10(max)));
+  max = Math.ceil(max / nice) * nice;
+  const x = (t: number) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
+  const y = (v: number) => T + (1 - Math.max(0, v) / max) * (H - T - B);
+  const fy = (yr: number) => (yr < 0 ? `${-yr} BC` : `AD ${yr}`);
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = (max / 4) * i;
+    grid += `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="rgba(90,65,15,0.2)"/>`;
+    grid += `<text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#6e5a41">${Math.round(v)}</text>`;
+  }
+  const ticks = [history[0]!, history[Math.floor(history.length / 2)]!, history[history.length - 1]!];
+  ticks.forEach((h, i) => {
+    const anchor = i === 0 ? 'start' : i === ticks.length - 1 ? 'end' : 'middle';
+    grid += `<text x="${x(h.t).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" font-size="11" fill="#6e5a41">${fy(h.y)}</text>`;
+  });
+  const lines = civs
+    .map((c) => {
+      const pts = history.filter((h) => h.s[c.id] !== undefined).map((h) => `${x(h.t).toFixed(1)},${y(h.s[c.id]!).toFixed(1)}`);
+      if (pts.length < 2) return '';
+      return `<polyline points="${pts.join(' ')}" fill="none" stroke="${c.color}" stroke-width="${c.me ? 3.5 : 2}" stroke-linejoin="round" stroke-linecap="round"${c.me ? '' : ' opacity="0.85"'}><title>${esc(c.name)}</title></polyline>`;
+    })
+    .join('');
+  const legend = civs
+    .map((c) => `<span${c.me ? ' class="num"' : ''}><i style="background:${c.color}"></i>${esc(c.name)}</span>`)
+    .join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Score per civilization over time" data-testid="eg-chart">
+    <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="rgba(255,250,235,0.35)"/>${grid}${lines}</svg>
+    <div class="eg__legend">${legend}</div>`;
+}
+
+/** Wonders of the world as a ledger strip: yours in brass, rivals in their colour, unbuilt dark. */
+export function wonderLedgerHtml(
+  wonders: { id: string; name: string; ownerCivId: number | null; ownerName: string; ownerColor: string; city: string }[],
+  playerCivId: number,
+  iconStyle: (id: string) => string
+): string {
+  const built = wonders.filter((w) => w.ownerCivId !== null).length;
+  const mine = wonders.filter((w) => w.ownerCivId === playerCivId).length;
+  return `<div class="t-eyebrow">Wonders ${built} / ${wonders.length} built · ${mine} yours</div>
+    <div class="eg__ledger" data-testid="eg-ledger">${wonders
+      .map((w) => {
+        const cls = w.ownerCivId === null ? 'is-unbuilt' : w.ownerCivId === playerCivId ? 'is-mine' : 'is-rival';
+        const tip = w.ownerCivId === null ? `${w.name} — not built` : `${w.name} — ${w.ownerName}, ${w.city}`;
+        return `<span class="${cls}" style="${iconStyle(w.id)};--ledger-civ:${w.ownerColor}" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
+      })
+      .join('')}</div>`;
+}
+
+/** Timeline of milestones (newest last). */
+export function timelineHtml(items: { year: number; kind: string; text: string }[]): string {
+  if (!items.length) return `<p class="t-caption">No milestones were recorded in this game.</p>`;
+  const fy = (yr: number) => (yr < 0 ? `${-yr} BC` : `AD ${yr}`);
+  return `<ol class="eg__timeline" data-testid="eg-timeline">${items
+    .map((m) => `<li class="k-${esc(m.kind)}"><span class="yr">${fy(m.year)}</span>${esc(m.text)}</li>`)
+    .join('')}</ol>`;
+}

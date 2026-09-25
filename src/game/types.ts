@@ -584,6 +584,15 @@ export interface VictoryInfo {
   final?: FinalScore;
 }
 
+/** One entry of the game's timeline (end screen). */
+export interface Milestone {
+  turn: number;
+  year: number;
+  kind: 'city' | 'wonder' | 'war' | 'peace' | 'space' | 'fall' | 'end';
+  text: string;
+  civIds: number[];
+}
+
 /** Player's final tally (end screen, Hall of Fame). `breakdown` is a victory.ts ScoreBreakdown. */
 export interface FinalScore {
   score: number;

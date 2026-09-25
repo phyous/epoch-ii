@@ -64,68 +64,64 @@ function pips(n: number, cap: number, need = 0, cls = ''): string {
 }
 
 /**
- * Ship diagram (SPC-05): an SVG built from the ship's parts. A truss spine runs left to
- * right; each drive pair (thrust orange, fuel blue) hangs at the stern, then modules
- * (habitation green, life support teal, solar gold) branch off the spine. Parts the
- * frame does not reach yet are outlined in red.
+ * Ship viewport (SPC-05, DIRECTION §10 Spaceship): an abyss window with an isometric ship
+ * assembled from the part sprites (ss_structure / ss_component / ss_module). The truss
+ * spine runs along one iso axis, drive pairs (thrust, fuel) sit at the stern and modules
+ * branch off both sides. Parts the frame does not reach yet are dashed red and faded.
  */
-export function shipDiagramSvg(layout: SpacePartSlot[], structure: number, launched: boolean): string {
-  const W = 360;
-  const H = 150;
-  const cy = H / 2;
-  const fill: Record<string, string> = { thrust: '#e08a3a', fuel: '#4a8ad8', habitation: '#58b060', life: '#3aa8a0', solar: '#e0c040' };
-  const modules = layout.filter((p) => p.kind !== 'thrust' && p.kind !== 'fuel').length;
-  const x0 = 20;
-  // The spine reaches the last module; trusses still missing are drawn as a dashed red frame.
-  const spineEnd = Math.max(x0 + 60, x0 + 8 * 13 + Math.ceil(modules / 2) * 34);
-  const need = Math.max(structure, layout.length ? Math.max(...layout.map((p) => p.needs)) : 0, 1);
-  const segW = (spineEnd - x0) / need;
-  let out = '';
+export function shipViewportHtml(layout: SpacePartSlot[], structure: number, launched: boolean, iconStyle: (id: string) => string): string {
+  const kindColor: Record<string, string> = { thrust: '#e08a3a', fuel: '#4a8ad8', habitation: '#58b060', life: '#3aa8a0', solar: '#e0c040' };
+  const kindName = (k: string) => (k === 'thrust' ? 'Thrust' : k === 'fuel' ? 'Fuel' : MODULE_LABEL[k as SpaceModuleKind]);
+  const iso = (gx: number, gy: number) => ({ x: (gx - gy) * 22, y: (gx + gy) * 11 });
+  const items: { x: number; y: number; html: string; z: number }[] = [];
+  const need = Math.max(structure, ...layout.map((p) => p.needs), 0);
   for (let i = 0; i < need; i++) {
-    const x = x0 + i * segW;
-    if (i < structure) {
-      out += `<rect x="${x.toFixed(1)}" y="${cy - 5}" width="${Math.max(2, segW - 1).toFixed(1)}" height="10" fill="#8a94a8" stroke="#2a3040" stroke-width="1"/>`;
-      out += `<line x1="${x.toFixed(1)}" y1="${cy - 5}" x2="${(x + segW - 1).toFixed(1)}" y2="${cy + 5}" stroke="#4a5468" stroke-width="1"/>`;
-    } else {
-      out += `<rect x="${x.toFixed(1)}" y="${cy - 5}" width="${Math.max(2, segW - 1).toFixed(1)}" height="10" fill="none" stroke="#ff4040" stroke-width="1" stroke-dasharray="2 2"/>`;
-    }
+    const p = iso(i, 0);
+    const loose = i >= structure;
+    items.push({ ...p, z: i, html: `<span class="ss-viewport__part${loose ? ' is-loose' : ''}" style="left:${p.x}px;top:${p.y}px;${iconStyle('ss_structure')}${loose ? ';opacity:0.18' : ''}" title="${loose ? 'Space Truss still needed' : 'Space Truss'}"></span>` });
   }
-  // Parts: drives stack at the stern (left), modules alternate above / below the spine.
   let drive = 0;
   let mod = 0;
-  layout.forEach((p, i) => {
-    const bad = !p.connected;
-    const stroke = bad ? '#ff4040' : '#141820';
-    const dash = bad ? ' stroke-dasharray="3 2"' : '';
-    const title = `<title>${p.kind === 'thrust' ? 'Thrust' : p.kind === 'fuel' ? 'Fuel' : MODULE_LABEL[p.kind as SpaceModuleKind]}${bad ? ' — not connected: build more Space Trusses' : ''}</title>`;
-    if (p.kind === 'thrust' || p.kind === 'fuel') {
-      const col = Math.floor(drive / 2);
-      const row = drive % 2;
-      const x = x0 - 2 + col * 13;
-      const y = row === 0 ? cy - 26 : cy + 8;
-      out += `<g data-part="${i}">${title}<rect x="${x}" y="${y}" width="11" height="18" rx="2" fill="${fill[p.kind]}" stroke="${stroke}" stroke-width="${bad ? 2 : 1}"${dash}/>`;
-      if (p.kind === 'thrust' && launched && !bad) out += `<polygon points="${x},${y + 4} ${x - 12},${y + 9} ${x},${y + 14}" fill="#ffd060"/>`;
-      out += '</g>';
+  layout.forEach((p) => {
+    const isDrive = p.kind === 'thrust' || p.kind === 'fuel';
+    let gx: number;
+    let gy: number;
+    if (isDrive) {
+      gx = -1 - Math.floor(drive / 2);
+      gy = drive % 2 === 0 ? -1 : 1;
       drive++;
     } else {
-      const slot = Math.floor(mod / 2);
-      const up = mod % 2 === 0;
-      const x = x0 + 8 * 13 + slot * 34;
-      const y = up ? cy - 44 : cy + 12;
-      if (p.kind === 'solar') {
-        out += `<g data-part="${i}">${title}<rect x="${x}" y="${y + 6}" width="30" height="20" fill="${fill.solar}" stroke="${stroke}" stroke-width="${bad ? 2 : 1}"${dash}/>`;
-        for (let k = 1; k < 3; k++) out += `<line x1="${x + k * 10}" y1="${y + 6}" x2="${x + k * 10}" y2="${y + 26}" stroke="#806010" stroke-width="1"/>`;
-        out += '</g>';
-      } else {
-        out += `<g data-part="${i}">${title}<rect x="${x}" y="${y}" width="30" height="32" rx="${p.kind === 'habitation' ? 8 : 3}" fill="${fill[p.kind]}" stroke="${stroke}" stroke-width="${bad ? 2 : 1}"${dash}/>`;
-        if (p.kind === 'habitation') out += `<circle cx="${x + 9}" cy="${y + 12}" r="3" fill="#dff"/><circle cx="${x + 21}" cy="${y + 12}" r="3" fill="#dff"/>`;
-        out += '</g>';
-      }
+      gx = 1 + Math.floor(mod / 2) * 2;
+      gy = mod % 2 === 0 ? -2 : 2;
       mod++;
     }
+    const q = iso(gx, gy);
+    const title = `${kindName(p.kind)}${p.connected ? '' : ' — not connected: build more Space Trusses'}`;
+    const plume = isDrive && p.kind === 'thrust' && launched && p.connected ? `<span class="ss-viewport__plume" style="left:${q.x - 14}px;top:${q.y + 4}px"></span>` : '';
+    items.push({
+      ...q,
+      z: gx + gy + 50,
+      html: `${plume}<span class="ss-viewport__part${p.connected ? '' : ' is-loose'}" style="left:${q.x}px;top:${q.y}px;${iconStyle(isDrive ? 'ss_component' : 'ss_module')}" title="${title}" aria-label="${title}"><i class="ss-kind" style="background:${kindColor[p.kind]}"></i></span>`,
+    });
   });
-  const empty = !structure && !layout.length ? `<text x="${W / 2}" y="${cy + 4}" text-anchor="middle" fill="#8090a8" font-size="12">No parts built yet</text>` : '';
-  return `<svg class="ss-diagram" data-testid="ss-diagram" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Spaceship layout"><rect width="${W}" height="${H}" fill="#070c18"/>${Array.from({ length: 24 }, (_, i) => `<circle cx="${(i * 97) % W}" cy="${(i * 53) % H}" r="0.8" fill="#9ab"/>`).join('')}${out}${empty}</svg>`;
+  if (!items.length) {
+    return `<div class="ss-viewport s-abyss" data-testid="ss-diagram"><div class="ss-viewport__empty">No parts built yet — Space Trusses come first.</div></div>`;
+  }
+  const xs = items.map((i) => i.x);
+  const ys = items.map((i) => i.y);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  // Fit big ships into the window (integer-friendly steps keep the pixel art crisp).
+  const spanX = Math.max(...xs) - Math.min(...xs) + 40;
+  const spanY = Math.max(...ys) - Math.min(...ys) + 40;
+  const fit = Math.min(1, 600 / spanX, 210 / spanY);
+  const scale = fit >= 1 ? 1 : fit >= 0.75 ? 0.75 : 0.5;
+  const body = items
+    .sort((a, b) => a.z - b.z)
+    .map((i) => i.html.replace(/left:(-?[\d.]+)px;top:(-?[\d.]+)px/g, (_m, lx, ty) => `left:${Number(lx) - cx}px;top:${Number(ty) - cy}px`))
+    .join('');
+  const legend = ['thrust', 'fuel', 'habitation', 'life', 'solar'].map((k) => `<span><i style="background:${kindColor[k]}"></i>${kindName(k)}</span>`).join('');
+  return `<div class="ss-viewport s-abyss" data-testid="ss-diagram" role="img" aria-label="Spaceship layout"><div class="ss-viewport__stage" style="transform:scale(${scale})">${body}</div><div class="ss-viewport__legend">${legend}</div></div>`;
 }
 
 export function showSpaceship(app: App): void {
@@ -207,17 +203,23 @@ export function showSpaceship(app: App): void {
   const armed = app.launchArmed;
   const nextKind = civ.space ? nextModuleKind(civ.space) : 'habitation';
   overlay.innerHTML = `
-    <div class="modal space-modal" data-testid="space-modal">
+    <div class="modal space-modal ds" data-testid="space-modal">
       ${app.modalTitlebar('Space Race', st.launched ? 'In flight' : st.raceOpen ? 'Race open' : 'Closed')}
       <div class="modal-body space-body">
         <p class="ss-status" data-testid="ss-status">${statusLine}</p>
-        <div class="btn-row ss-launch-row">
-          <button type="button" class="menu-btn-primary ss-launch${armed ? ' armed' : ''}${st.canLaunch ? ' ready' : ''}" data-testid="btn-launch" ${st.canLaunch ? '' : 'disabled'} title="${esc(st.canLaunch ? 'Launch from the capital' : st.reason)}">
-            ${glyph('space')} ${st.launched ? 'Launched' : armed ? `Confirm launch (${pct}%)` : st.canLaunch ? `Launch (${pct}% success)` : 'Launch'}
-          </button>
-          ${!st.canLaunch && !st.launched ? `<span class="muted ss-launch-why">${esc(st.reason)}</span>` : ''}
+        ${shipViewportHtml(st.layout, st.structure, st.launched, (id) => app.buildingIconStyle(id, 32))}
+        <div class="ss-odds" data-testid="ss-odds">
+          <span class="t-eyebrow">Odds of arrival</span>
+          <div class="bar bar--thick" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Chance the colonists survive"><i style="width:${pct}%"></i></div>
+          <span class="num">${pct}%</span>
         </div>
-        ${shipDiagramSvg(st.layout, st.structure, st.launched)}
+        <div class="btn-row ss-launch-row">
+          ${!st.canLaunch && !st.launched ? `<span class="t-caption ss-launch-why">${esc(st.reason)}</span>` : ''}
+          <span class="spacer" style="flex:1"></span>
+          <button type="button" class="btn btn--primary btn--lg ss-launch${armed ? ' armed' : ''}${st.canLaunch ? ' ready' : ''}" data-testid="btn-launch" ${st.canLaunch ? '' : 'disabled'} title="${esc(st.canLaunch ? 'Launch from the capital' : st.reason)}">
+            ${glyph('space')} ${st.launched ? 'Launched' : armed ? `Confirm launch (${pct}%)` : st.canLaunch ? 'Launch' : 'Launch'}
+          </button>
+        </div>
         <div class="ss-stats">
           <div class="ss-stat"><span class="lbl">Success</span><strong data-testid="ss-success">${pct}%</strong></div>
           <div class="ss-stat"><span class="lbl">Flight time</span><strong data-testid="ss-flight">${st.flightTurns ? `${st.flightTurns} yrs` : '—'}</strong></div>

@@ -10,6 +10,7 @@ import type {
   VictoryInfo,
   FinalScore,
   SpaceModuleKind,
+  Milestone,
   Screen,
   GovernmentId,
   VeteranLevel,
@@ -376,6 +377,13 @@ export class Game {
   saveVersion = 2;
   /** Turns with no combat anywhere (Civ II peace score, VIC-07). Persisted. */
   peaceTurns = 0;
+  /**
+   * Score per seated civ over time, sampled every 5 turns (end-screen history chart,
+   * DIRECTION task 32). Persisted; old saves start empty.
+   */
+  scoreHistory: { t: number; y: number; s: Record<number, number> }[] = [];
+  /** Timeline of the game's big moments (first city, wonders, wars, launches…). Persisted. */
+  milestones: Milestone[] = [];
   /**
    * The player chose "Continue playing" after the game ended (VIC-15): turns go on but
    * nothing is scored any more (the final score stays in `victory.final`). Persisted.
@@ -2426,6 +2434,7 @@ export class Game {
         this.civs[oldCiv]!.alive = false;
         this.units = this.units.filter((u) => u.civId !== oldCiv);
         this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
+        this.addMilestone('fall', `The ${CIVS[oldCiv]!.name} were eliminated`, [oldCiv]);
       }
     }
     this.evaluateVictory();
@@ -2530,6 +2539,7 @@ export class Game {
     civ.alive = false;
     this.units = this.units.filter((u) => u.civId !== civId);
     this.log(`${CIVS[civId]!.name} eliminated!`, 'victory');
+    this.addMilestone('fall', `The ${CIVS[civId]!.name} were eliminated`, [civId]);
   }
 
   /**
@@ -2606,6 +2616,30 @@ export class Game {
       if (!civ.alive) continue;
       civ.score = computeCivScore(civ, this.cities, ctx);
     }
+    this.sampleScoreHistory();
+  }
+
+  /** Every 5 turns (and turn 1), remember each seated civ's score for the history chart. */
+  sampleScoreHistory(): void {
+    if (!Array.isArray(this.scoreHistory)) this.scoreHistory = [];
+    const last = this.scoreHistory[this.scoreHistory.length - 1];
+    if (last && (last.t === this.turn || this.turn - last.t < 5)) return;
+    const row: Record<number, number> = {};
+    for (const c of this.civs) {
+      if (c.isBarbarian || c.id === BARBARIAN_CIV_ID || c.inGame === false) continue;
+      if (!c.alive && !this.scoreHistory.some((h) => h.s[c.id] !== undefined)) continue;
+      row[c.id] = c.alive ? c.score : 0;
+    }
+    this.scoreHistory.push({ t: this.turn, y: this.year, s: row });
+    // Keep saves small: thin to every other sample past 240 points.
+    if (this.scoreHistory.length > 240) this.scoreHistory = this.scoreHistory.filter((_, i) => i % 2 === 0 || i === this.scoreHistory.length - 1);
+  }
+
+  /** Add a timeline entry (end screen). `civIds` = who it concerns. */
+  addMilestone(kind: Milestone['kind'], text: string, civIds: number[] = []): void {
+    if (!Array.isArray(this.milestones)) this.milestones = [];
+    this.milestones.push({ turn: this.turn, year: this.year, kind, text, civIds });
+    if (this.milestones.length > 200) this.milestones.splice(0, this.milestones.length - 200);
   }
 
   /** The game has ended and the player has not chosen to play on. */
@@ -2766,6 +2800,9 @@ export class Game {
       this.selectedCityId = city.id;
     }
     this.log(`${city.name} founded!`, 'city', city);
+    if (this.cities.filter((c) => c.civId === civId).length === 1 && civId === this.config.playerCivId) {
+      this.addMilestone('city', `${city.name} founded, the first city of the ${CIVS[civId]?.name ?? ''}`, [civId]);
+    }
     sfxCity();
     this.refreshVision();
     return true;
@@ -4669,6 +4706,7 @@ export class Game {
         this.civs[oldCiv]!.alive = false;
         this.units = this.units.filter((u) => Number(u.civId) !== oldCiv);
         this.log(`${CIVS[oldCiv]!.name} eliminated!`, 'victory');
+        this.addMilestone('fall', `The ${CIVS[oldCiv]!.name} were eliminated`, [oldCiv]);
       }
     }
     this.evaluateVictory();
@@ -4835,6 +4873,7 @@ export class Game {
     const b = BUILDINGS.find((x) => x.id === id)!;
     const civName = CIVS[city.civId]?.name ?? 'Someone';
     this.log(`The ${civName} completed ${b.name} in ${city.name}.`, 'city', city);
+    this.addMilestone('wonder', `The ${civName} completed ${b.name} in ${city.name}`, [city.civId]);
     const civ = this.civs[city.civId]!;
     if (id === 'darwin') {
       for (let i = 0; i < 2; i++) {
@@ -5159,6 +5198,7 @@ export class Game {
     sp.successAtLaunch = st.success;
     sp.launchCityId = cap.id;
     const name = CIVS[civId]!.name;
+    this.addMilestone('space', `The ${name} launched a spaceship from ${cap.name}`, [civId]);
     const pct = Math.round(st.success * 100);
     if (civId === this.config.playerCivId) {
       this.log(`Our spaceship lifts off from ${cap.name}! Arrival in ${st.flightTurns} turns (${pct}% success).`, 'victory', cap);
@@ -5780,6 +5820,8 @@ export class Game {
       nextPromptId: this.nextPromptId,
       peaceTurns: this.peaceTurns,
       continuedAfterVictory: this.continuedAfterVictory,
+      scoreHistory: this.scoreHistory,
+      milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
     };
   }
@@ -6030,6 +6072,8 @@ export class Game {
     g.statusMessage = 'Game loaded.';
     g.log('Game loaded.', 'info');
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
+    if (!Array.isArray(g.scoreHistory)) g.scoreHistory = [];
+    if (!Array.isArray(g.milestones)) g.milestones = [];
     g.continuedAfterVictory = !!g.continuedAfterVictory;
     g.screen = data.victory && !g.continuedAfterVictory
       ? data.victory.winnerCivId === data.config.playerCivId

@@ -90,6 +90,8 @@ export function declareWar(a: CivState, b: CivState): string {
     delete d.treaties[pairKey(a.id, b.id)];
     d.warSince[pairKey(a.id, b.id)] = g.turn;
     d.stats.wars++;
+    const pid = g.config.playerCivId;
+    if (a.id === pid || b.id === pid) g.addMilestone?.('war', `War between the ${CIVS[a.id]!.name} and the ${CIVS[b.id]!.name}`, [a.id, b.id]);
   }
   const ca = CIVS[a.id]!;
   const cb = CIVS[b.id]!;
@@ -113,6 +115,8 @@ export function makePeace(a: CivState, b: CivState): string {
     const d = ensureDiplo(g);
     d.treaties[pairKey(a.id, b.id)] = 'peace';
     d.stats.peace++;
+    const pid = g.config.playerCivId;
+    if (a.id === pid || b.id === pid) g.addMilestone?.('peace', `Peace between the ${ca.name} and the ${cb.name}`, [a.id, b.id]);
   }
   return `${ca.name} and ${cb.name} make peace.`;
 }
@@ -1196,6 +1200,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
       to.ceasefires = to.ceasefires.filter((c) => c.id !== fromId);
       d.treaties[pairKey(fromId, toId)] = 'peace';
       d.stats.peace++;
+      if (fromId === game.config.playerCivId || toId === game.config.playerCivId) game.addMilestone?.('peace', `Peace treaty between the ${cf.name} and the ${ct.name}`, [fromId, toId]);
       adjustAttitude(from, toId, 10);
       adjustAttitude(to, fromId, 10);
       return `The ${cf.name} and the ${ct.name} sign a peace treaty.`;

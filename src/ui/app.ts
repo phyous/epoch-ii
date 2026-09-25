@@ -1,3 +1,4 @@
+import './ds-screens.css';
 import './newgame-world.css';
 import { wonderSpriteX } from '../game/wonders';
 import { activeSpecial } from '../game/types';
@@ -7,7 +8,7 @@ import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, Ga
 import { DEFAULT_WORLD } from '../game/types';
 import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
 import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
-import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, type HallEntry } from './scoreUi';
+import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, historyChartSvg, wonderLedgerHtml, timelineHtml, type HallEntry } from './scoreUi';
 import {
   unlockedUnits,
   TECH_CATEGORY_LABEL,
@@ -758,104 +759,87 @@ export class App {
     const oppChoices = Array.from({ length: oppMax - MIN_OPPONENTS + 1 }, (_, i) => i + MIN_OPPONENTS);
     const leaderFor = (c: (typeof CIVS)[number], female: boolean) => (female ? c.leaderFemale : c.leaderMale);
     const barbLevels = Object.keys(BARBARIAN_LEVEL_LABELS) as BarbarianLevel[];
+    const sel = (v: string, cur: string) => (v === cur ? 'selected' : '');
     this.root.innerHTML = `
-      <div class="screen newgame-screen" data-testid="newgame-screen">
-        <div class="title-vista newgame-vista" aria-hidden="true">
-          <div class="title-parallax title-layer-sky"></div>
-          <div class="title-parallax title-layer-map"></div>
-          <div class="title-vista-vignette"></div>
-        </div>
-        <div class="civ2-frame newgame-frame">
-          <div class="civ2-titlebar"><span class="title-text">Select Your Civilization</span></div>
-          <div class="newgame-body">
-            <div class="civ-picker">
-              <div class="civ-portrait-col">
-              <div class="civ-portrait" data-testid="civ-portrait" data-civ="${selected.id}" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
-                <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${selected.leader}">
-                  <img class="civ-portrait-img" data-testid="civ-portrait-img" alt="" decoding="async" />
-                  <span class="leader-hair" aria-hidden="true"></span>
+      <div class="screen ng2 ds" data-testid="newgame-screen">
+        <div class="ng2__layout">
+          <section class="ng2__leader" aria-label="Your civilization">
+            <div class="t-eyebrow ng2__eyebrow">Choose your people</div>
+            <div class="ng2__carousel">
+              <button type="button" class="btn btn--icon" data-testid="btn-civ-prev" aria-label="Previous civilization" title="Previous civilization">‹</button>
+              <div class="ng2__arch" data-testid="civ-arch" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
+                <div class="civ-portrait" data-testid="civ-portrait" data-civ="${selected.id}" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
+                  <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${selected.leader}">
+                    <img class="civ-portrait-img" data-testid="civ-portrait-img" alt="" decoding="async" />
+                    <span class="leader-hair" aria-hidden="true"></span>
+                  </div>
+                  <div class="civ-portrait-label">${selected.leader}</div>
+                  <div class="civ-portrait-civ">${selected.name}</div>
                 </div>
-                <div class="civ-portrait-label">${selected.leader}</div>
-                <div class="civ-portrait-civ">${selected.name}</div>
               </div>
-              <dl class="civ-profile" data-testid="civ-profile"></dl>
-              </div>
-              <div class="civ-details">
-              <p class="civ-trait" data-testid="civ-trait">${CIV_TRAIT_BLURBS[selected.id] ?? selected.adjective + ' civilization.'}</p>
-              <div class="form-grid">
-                <label>Civilization
+              <button type="button" class="btn btn--icon" data-testid="btn-civ-next" aria-label="Next civilization" title="Next civilization">›</button>
+            </div>
+            <h2 class="t-h1 ng2__name" data-testid="ng-civ-name">${esc(selected.name)}</h2>
+            <p class="t-h3 ng2__leadername" data-testid="ng-leader-name">${esc(leaderFor(selected, o.leaderFemale))}</p>
+            <div class="ng2__chips" data-testid="ng-trait-chips"></div>
+            <p class="t-speech ng2__blurb civ-trait" data-testid="civ-trait">${CIV_TRAIT_BLURBS[selected.id] ?? selected.adjective + ' civilization.'}</p>
+            <dl class="ng2__profile civ-profile" data-testid="civ-profile"></dl>
+          </section>
+          <section class="win s-parch ng2__win" aria-label="Game settings">
+            <header class="win__head s-oak"><h1 class="win__title">New Game</h1><span class="win__meta">Civ II rules</span></header>
+            <div class="win__body">
+              <div class="ng2__grid form-grid">
+                <label class="field full">Civilization
                   <select data-testid="sel-civ">
-                    ${civOptions
-                      .map(
-                        (c) =>
-                          `<option value="${c.id}" ${c.id === o.civId ? 'selected' : ''}>${c.leader} — ${c.name}</option>`
-                      )
-                      .join('')}
+                    ${civOptions.map((c) => `<option value="${c.id}" ${c.id === o.civId ? 'selected' : ''}>${c.leader} — ${c.name}</option>`).join('')}
                   </select>
                 </label>
-                <div class="leader-row">
-                  <label>Leader name
-                    <input data-testid="input-leader" type="text" maxlength="24" autocomplete="off" value="${esc(o.leaderName)}" placeholder="${esc(leaderFor(selected, o.leaderFemale))}" />
-                  </label>
-                  <label>Gender
-                    <select data-testid="sel-gender">
-                      <option value="m" ${o.leaderFemale ? '' : 'selected'}>Male</option>
-                      <option value="f" ${o.leaderFemale ? 'selected' : ''}>Female</option>
-                    </select>
-                  </label>
-                </div>
-                <label>Difficulty
+                <label class="field">Leader name
+                  <input data-testid="input-leader" type="text" maxlength="24" autocomplete="off" value="${esc(o.leaderName)}" placeholder="${esc(leaderFor(selected, o.leaderFemale))}" />
+                </label>
+                <label class="field">Gender
+                  <select data-testid="sel-gender">
+                    <option value="m" ${o.leaderFemale ? '' : 'selected'}>Male</option>
+                    <option value="f" ${o.leaderFemale ? 'selected' : ''}>Female</option>
+                  </select>
+                </label>
+                <label class="field">Difficulty
                   <select data-testid="sel-diff">
-                    ${DIFFICULTY_OPTIONS.map(
-                      (d) =>
-                        `<option value="${d.id}" ${d.id === o.difficulty ? 'selected' : ''}>${d.label} — ${d.hint}</option>`
-                    ).join('')}
+                    ${DIFFICULTY_OPTIONS.map((d) => `<option value="${d.id}" ${sel(d.id, o.difficulty)}>${d.label} — ${d.hint}</option>`).join('')}
                   </select>
                 </label>
-                <label>Map Size
+                <label class="field">Map size
                   <select data-testid="sel-size">
-                    ${MAP_SIZE_OPTIONS.map(
-                      (s) =>
-                        `<option value="${s.id}" ${s.id === o.mapSize ? 'selected' : ''}>${s.label} — ${s.hint}</option>`
-                    ).join('')}
+                    ${MAP_SIZE_OPTIONS.map((m) => `<option value="${m.id}" ${sel(m.id, o.mapSize)}>${m.label} — ${m.hint}</option>`).join('')}
                   </select>
                 </label>
                 <div class="custom-size-row ${o.mapSize === 'custom' ? '' : 'hidden'}" data-testid="custom-size">
-                  <label>Width <input data-testid="input-map-w" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.w}" /></label>
-                  <label>Height <input data-testid="input-map-h" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.h}" /></label>
+                  <label class="field">Width <input data-testid="input-map-w" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.w}" /></label>
+                  <label class="field">Height <input data-testid="input-map-h" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.h}" /></label>
                   <small class="world-hint" data-testid="custom-size-hint"></small>
                 </div>
-                <label>Opponents
+                <label class="field">Opponents
                   <select data-testid="sel-opponents">
-                    ${oppChoices
-                      .map(
-                        (n) =>
-                          `<option value="${n}" ${n === o.opponents ? 'selected' : ''}>${n}</option>`
-                      )
-                      .join('')}
+                    ${oppChoices.map((n) => `<option value="${n}" ${n === o.opponents ? 'selected' : ''}>${n}</option>`).join('')}
                   </select>
                 </label>
-                <label>Barbarians
+                <label class="field">Barbarians
                   <select data-testid="sel-barbarians">
-                    ${barbLevels
-                      .map(
-                        (b) =>
-                          `<option value="${b}" ${b === o.barbarians ? 'selected' : ''}>${BARBARIAN_LEVEL_LABELS[b]}</option>`
-                      )
-                      .join('')}
+                    ${barbLevels.map((b) => `<option value="${b}" ${sel(b, o.barbarians)}>${BARBARIAN_LEVEL_LABELS[b]}</option>`).join('')}
                   </select>
                 </label>
+              </div>
+              <details class="ng2__more" data-testid="world-details">
+                <summary>World — land, climate, age</summary>
                 <fieldset class="world-options" data-testid="world-options">
                   <legend class="world-legend">World</legend>
-                  <div class="world-grid">
+                  <div class="ng2__grid">
                     ${WORLD_FIELDS.map((f) => {
                       const cur = String(o.world[f.key] ?? DEFAULT_WORLD[f.key]);
                       const hint = cur === 'random' ? WORLD_RANDOM_HINT : f.options.find((x) => x.id === cur)?.hint ?? '';
                       return `<label class="world-field">${f.label}
                       <select data-testid="sel-${f.key}" data-world="${f.key}">
-                        ${f.options
-                          .map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${x.label}</option>`)
-                          .join('')}
+                        ${f.options.map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${x.label}</option>`).join('')}
                         <option value="random" ${cur === 'random' ? 'selected' : ''}>Random</option>
                       </select>
                       <small class="world-hint" data-hint-for="${f.key}">${hint}</small>
@@ -863,10 +847,13 @@ export class App {
                     }).join('')}
                   </div>
                   <div class="world-actions">
-                    <button type="button" class="menu-btn secondary world-btn" data-testid="btn-world-random">Randomize</button>
-                    <button type="button" class="menu-btn secondary world-btn" data-testid="btn-world-default">Defaults</button>
+                    <button type="button" class="btn btn--secondary btn--sm world-btn" data-testid="btn-world-random">Randomize</button>
+                    <button type="button" class="btn btn--ghost btn--sm world-btn" data-testid="btn-world-default">Defaults</button>
                   </div>
                 </fieldset>
+              </details>
+              <details class="ng2__more" data-testid="rules-details">
+                <summary>Rules — Bloodlust, combat, start</summary>
                 <fieldset class="world-options rules-options" data-testid="rules-options">
                   <legend class="world-legend">Rules</legend>
                   <div class="rules-grid">
@@ -879,30 +866,30 @@ export class App {
                     ).join('')}
                   </div>
                 </fieldset>
-                <details class="advanced-options opp-picker" data-testid="opp-picker">
-                  <summary>Choose opponents</summary>
-                  <div class="advanced-options-body">
-                    <p class="advanced-hint">Civ II seats one civilization per colour group. Leave a seat on Random, or name a rival; a pick that clashes with a taken colour group is replaced at random.</p>
-                    <div class="opp-grid" data-testid="opp-grid"></div>
-                  </div>
-                </details>
-                <details class="advanced-seed advanced-options">
-                  <summary>Advanced options</summary>
-                  <div class="advanced-options-body">
-                    <label>Map seed
-                      <input data-testid="input-seed" type="number" value="${o.seed}" />
-                    </label>
-                    <p class="advanced-hint">Same seed + settings reproduce the map layout. Leave default for a fresh world.</p>
-                  </div>
-                </details>
-              </div>
-              </div>
+              </details>
+              <details class="ng2__more opp-picker" data-testid="opp-picker">
+                <summary>Choose opponents</summary>
+                <div class="advanced-options-body">
+                  <p class="advanced-hint">Civ II seats one civilization per colour group. Leave a seat on Random, or name a rival; a pick that clashes with a taken colour group is replaced at random.</p>
+                  <div class="opp-grid" data-testid="opp-grid"></div>
+                </div>
+              </details>
+              <details class="ng2__more advanced-seed advanced-options">
+                <summary>Advanced — map seed</summary>
+                <div class="advanced-options-body">
+                  <label class="field">Map seed
+                    <input data-testid="input-seed" type="number" value="${o.seed}" />
+                  </label>
+                  <p class="advanced-hint">Same seed + settings reproduce the map layout. Leave default for a fresh world.</p>
+                </div>
+              </details>
             </div>
-            <div class="title-menu horizontal-menu newgame-actions">
-              <button type="button" data-testid="btn-back" class="menu-btn secondary">Cancel</button>
-              <button type="button" data-testid="btn-start" class="menu-btn menu-btn-primary">Start Game</button>
-            </div>
-          </div>
+            <footer class="win__foot ng2__dock newgame-actions">
+              <button type="button" data-testid="btn-back" class="btn btn--secondary">Cancel</button>
+              <span class="spacer"></span>
+              <button type="button" data-testid="btn-start" class="btn btn--primary btn--lg">Start Game</button>
+            </footer>
+          </section>
         </div>
       </div>`;
     const portrait = this.root.querySelector('[data-testid="civ-portrait"]') as HTMLElement;
@@ -929,20 +916,32 @@ export class App {
       if (civName) civName.textContent = c.name;
       const trait = this.root.querySelector('[data-testid="civ-trait"]');
       if (trait) trait.textContent = CIV_TRAIT_BLURBS[c.id] ?? `${c.adjective} civilization.`;
-      // Fill the column under the portrait: colour group, both leaders, temperament, cities.
+      // Leader carousel (DIRECTION §10): civ name, leader, trait chips, profile.
+      const arch = this.root.querySelector('[data-testid="civ-arch"]') as HTMLElement | null;
+      arch?.style.setProperty('--civ-color', c.color);
+      arch?.style.setProperty('--civ-dark', c.colorDark);
+      const nameEl = this.root.querySelector('[data-testid="ng-civ-name"]');
+      if (nameEl) nameEl.textContent = c.name;
+      const leaderEl = this.root.querySelector('[data-testid="ng-leader-name"]');
+      if (leaderEl) leaderEl.textContent = leader;
+      const p = LEADER_TRAITS[c.id];
+      const word = (v: number, hi: string, mid: string, lo: string) => (v > 0 ? hi : v < 0 ? lo : mid);
+      const temper = p
+        ? [word(p.aggression, 'Aggressive', 'Measured', 'Peaceful'), word(p.expansion, 'Expansionist', 'Balanced', 'Perfectionist'), word(p.militarism, 'Militaristic', 'Pragmatic', 'Civilized')]
+        : [];
+      const chips = this.root.querySelector('[data-testid="ng-trait-chips"]');
+      if (chips) {
+        chips.innerHTML = [`${GROUP_LABEL[c.group] ?? c.group} group`, ...temper]
+          .map((t, i) => `<span class="chip${i === 0 ? ' chip--lapis' : ''}">${esc(t)}</span>`)
+          .join('');
+      }
       const prof = this.root.querySelector('[data-testid="civ-profile"]');
       if (prof) {
         const rivals = PLAYABLE_CIVS.filter((x) => x.group === c.group && x.id !== c.id).map((x) => x.name);
-        const p = LEADER_TRAITS[c.id];
-        const word = (v: number, hi: string, mid: string, lo: string) => (v > 0 ? hi : v < 0 ? lo : mid);
-        const temper = p
-          ? [word(p.aggression, 'Aggressive', 'Measured', 'Peaceful'), word(p.expansion, 'Expansionist', 'Balanced', 'Perfectionist'), word(p.militarism, 'Militaristic', 'Pragmatic', 'Civilized')]
-          : [];
         prof.innerHTML = `
-          <div><dt>Colour</dt><dd><span class="civ-swatch" style="background:${c.color}"></span>${GROUP_LABEL[c.group] ?? c.group} group${rivals.length ? ` <small>(excludes ${rivals.map(esc).join(', ')})</small>` : ''}</dd></div>
-          <div><dt>Leaders</dt><dd>${esc(c.leaderMale)} / ${esc(c.leaderFemale)}</dd></div>
-          ${temper.length ? `<div><dt>As a rival</dt><dd>${temper.join(' · ')}</dd></div>` : ''}
-          <div><dt>Cities</dt><dd>${(CITY_NAMES[c.id] ?? []).slice(0, 4).map(esc).join(', ')}…</dd></div>`;
+          <div><dt class="t-eyebrow">Colour</dt><dd><span class="civ-swatch" style="background:${c.color}"></span>${GROUP_LABEL[c.group] ?? c.group}${rivals.length ? ` — not with ${rivals.map(esc).join(' or ')}` : ''}</dd></div>
+          <div><dt class="t-eyebrow">Leaders</dt><dd>${esc(c.leaderMale)} / ${esc(c.leaderFemale)}</dd></div>
+          <div><dt class="t-eyebrow">Cities</dt><dd>${(CITY_NAMES[c.id] ?? []).slice(0, 4).map(esc).join(', ')}…</dd></div>`;
       }
       this.bindLeaderPortrait(portrait, c.id, leader);
       refreshOppGrid();
@@ -969,6 +968,15 @@ export class App {
       });
     };
     civSel.addEventListener('change', refreshPortrait);
+    const stepCiv = (d: number) => {
+      const ids = civOptions.map((x) => x.id);
+      const i = ids.indexOf(Number(civSel.value));
+      civSel.value = String(ids[(i + d + ids.length) % ids.length]);
+      sfxUiClick();
+      refreshPortrait();
+    };
+    this.root.querySelector('[data-testid="btn-civ-prev"]')!.addEventListener('click', () => stepCiv(-1));
+    this.root.querySelector('[data-testid="btn-civ-next"]')!.addEventListener('click', () => stepCiv(1));
     genderSel.addEventListener('change', refreshPortrait);
     leaderInput.addEventListener('input', refreshPortrait);
     oppSel.addEventListener('change', refreshOppGrid);
@@ -8128,16 +8136,22 @@ export class App {
       .sort((a, b2) => b2.score - a.score || a.id - b2.id)
       .map(
         (c) =>
-          `<li${c.id === pid ? ' class="score-me"' : ''}><span class="civ-swatch" style="background:${CIVS[c.id]!.color}"></span>${esc(CIVS[c.id]!.name)} <strong>${c.score}</strong></li>`
+          `<li class="chip${c.id === pid ? ' chip--go' : ''}"><span class="civ-swatch" style="background:${CIVS[c.id]!.color}"></span>${esc(CIVS[c.id]!.name)} <span class="num">${c.score}</span></li>`
       )
       .join('');
-    return `<div class="score-tab" data-testid="score-tab">
-      <p class="score-headline"><strong>${esc(g.leaderOf(pid))} ${esc(ratingTitle(rating))}</strong> · Civilization Rating <strong data-testid="score-rating">${rating}%</strong> (${esc(DIFFICULTY_OPTIONS.find((d) => d.id === g.config.difficulty)?.label ?? g.config.difficulty)})</p>
+    const diffLabel = DIFFICULTY_OPTIONS.find((d) => d.id === g.config.difficulty)?.label ?? g.config.difficulty;
+    return `<div class="score-tab ds" data-testid="score-tab">
+      <div class="t-eyebrow">Civilization score · ${esc(diffLabel)}</div>
+      <div class="score-head">
+        <h3 class="t-h2">${esc(g.leaderOf(pid))} ${esc(ratingTitle(rating))}</h3>
+        <span class="chip chip--lapis">Civilization Rating <span class="num" data-testid="score-rating">${rating}%</span></span>
+      </div>
       ${scoreTableHtml(b, { total })}
-      <h4>Known civilizations</h4>
+      <hr class="rule" />
+      <div class="t-eyebrow">Known civilizations</div>
       <ul class="score-rivals" data-testid="score-rivals">${rivals}</ul>
-      <div class="btn-row">
-        ${g.victory ? '<p class="muted">The game has ended; this score is final.</p>' : '<button type="button" class="menu-btn secondary" data-testid="btn-retire">Retire now…</button>'}
+      <div class="win__foot" style="margin-top:16px">
+        ${g.victory ? '<p class="t-caption">The game has ended; this score is final.</p>' : '<span class="spacer"></span><button type="button" class="btn btn--secondary" data-testid="btn-retire">Retire now…</button>'}
       </div>
     </div>`;
   }
@@ -9283,41 +9297,99 @@ export class App {
       this.updateHUD();
       this.showToast('Playing on — the score is final.');
     };
-    const heading = v.type === 'retired' ? 'Retirement' : win ? 'Victory!' : 'Defeat';
+    const heading = v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
     const leader = g.leaderOf(g.config.playerCivId);
+    const fy = (y: number) => (y < 0 ? `${-y} BC` : `${y} AD`);
+    const kindLabel: Record<string, string> = { conquest: 'A conquest', science: 'A science', score: 'A time', retired: 'A retirement', wonder: 'A wonder' };
+    // History chart (score per civ over time), top 5 cities, wonders ledger, milestones.
+    const pid = g.config.playerCivId;
+    g.sampleScoreHistory();
+    const seen = new Set<number>();
+    for (const h of g.scoreHistory) for (const k of Object.keys(h.s)) seen.add(Number(k));
+    const chartCivs = [...seen]
+      .filter((id) => CIVS[id] && (id === pid || g.playerCiv.met.includes(id)))
+      .sort((a, b) => Number(b === pid) - Number(a === pid) || a - b)
+      .map((id) => ({ id, name: CIVS[id]!.name, color: CIVS[id]!.color, me: id === pid }));
+    const wonderIds = new Set(BUILDINGS.filter((b) => b.wonder).map((b) => b.id));
+    const topCities = [...g.cities]
+      .filter((c) => c.civId !== BARBARIAN_CIV_ID)
+      .sort((a, b) => b.size - a.size || b.buildings.filter((x) => wonderIds.has(x)).length - a.buildings.filter((x) => wonderIds.has(x)).length || a.id - b.id)
+      .slice(0, 5);
+    const ledger = BUILDINGS.filter((b) => b.wonder).map((b) => {
+      const holder = g.cities.find((c) => c.buildings.includes(b.id));
+      return {
+        id: b.id,
+        name: b.name,
+        ownerCivId: holder ? holder.civId : null,
+        ownerName: holder ? CIVS[holder.civId]?.name ?? '' : '',
+        ownerColor: holder ? CIVS[holder.civId]?.color ?? '#888' : '#888',
+        city: holder?.name ?? '',
+      };
+    });
+    const milestones = (g.milestones ?? []).filter(
+      (m) => m.kind === 'space' || m.kind === 'fall' || m.civIds.includes(pid) || m.kind === 'city'
+    );
+    milestones.push({ turn: g.turn, year: g.year, kind: 'end', text: v.message.replace(/<[^>]+>/g, ''), civIds: [pid] });
+    overlay.classList.add('endgame-host');
     overlay.innerHTML = `
-      <div class="modal end-modal" data-testid="${win ? 'victory-screen' : 'defeat-screen'}">
-        ${this.modalTitlebar(v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat')}
-        <div class="modal-body end-body">
-        <img class="end-banner" src="./assets/title_banner.png" alt="" width="732" height="160" />
-        <h1>${heading}</h1>
-        <p data-testid="victory-message">${v.message}</p>
-        <p class="muted">Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year < 0 ? `${-g.year} BC` : `${g.year} AD`}</p>
-        ${barbNote}
-        <div class="end-rating" data-testid="end-rating">
-          <div class="end-rating-title" data-testid="end-ruler-title">${esc(leader)} ${esc(final.title)}</div>
-          <div class="end-rating-num">Civilization Rating <strong data-testid="end-rating-pct">${entry?.rating ?? final.rating}%</strong> · Final score <strong data-testid="end-final-score">${final.score}</strong></div>
+      <div class="eg ds ${win ? 'eg--victory' : 'eg--defeat'}" data-testid="${win ? 'victory-screen' : 'defeat-screen'}" role="dialog" aria-label="${heading}">
+        <div class="eg__inner">
+          <header class="eg__hero">
+            <div class="t-eyebrow">${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}</div>
+            <h1 class="t-hero eg__title">${heading}</h1>
+            <p class="t-lead eg__msg" data-testid="victory-message">${v.message}</p>
+            <p class="eg__meta">Type: ${v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
+            ${barbNote}
+            <div class="eg__rating" data-testid="end-rating">
+              <h2 class="t-h2" data-testid="end-ruler-title">${esc(leader)} ${esc(final.title)}</h2>
+              <span>Civilization Rating <span class="num" data-testid="end-rating-pct">${entry?.rating ?? final.rating}%</span></span>
+              <span>Final score <span class="num" data-testid="end-final-score">${final.score}</span></span>
+            </div>
+          </header>
+          <div class="eg__grid">
+            <section class="eg__panel s-parch eg__chart">
+              <div class="t-eyebrow">Score through history</div>
+              ${historyChartSvg(g.scoreHistory, chartCivs)}
+            </section>
+            <section class="eg__panel s-parch">
+              <div class="t-eyebrow">Greatest cities</div>
+              <table class="eg__cities" data-testid="eg-top-cities">
+                <thead><tr><th>City</th><th>Civ</th><th>Size</th><th>Wonders</th></tr></thead>
+                <tbody>${topCities
+                  .map((c) => `<tr><td><strong>${esc(c.name)}</strong></td><td><span class="civ-swatch" style="display:inline-block;width:9px;height:9px;margin-right:5px;background:${CIVS[c.civId]?.color ?? '#888'}"></span>${esc(CIVS[c.civId]?.name ?? '')}</td><td class="num">${c.size}</td><td class="num">${c.buildings.filter((x) => wonderIds.has(x)).length}</td></tr>`)
+                  .join('')}</tbody>
+              </table>
+            </section>
+            <section class="eg__panel s-parch">
+              ${wonderLedgerHtml(ledger, pid, (id) => this.buildingIconStyle(id, 32))}
+              <hr class="rule" />
+              <div class="eg__stats end-stats" data-testid="end-stats">
+                <span class="chip" data-testid="end-stat-score">Score ${stats.score}</span>
+                <span class="chip" data-testid="end-stat-cities">Cities ${stats.cities}</span>
+                <span class="chip" data-testid="end-stat-techs">Techs ${stats.techs}</span>
+                <span class="chip" data-testid="end-stat-units">Units ${stats.units}</span>
+              </div>
+              <details class="end-score-details" data-testid="end-score-details">
+                <summary>Score breakdown</summary>
+                ${scoreTableHtml(final.breakdown, { total: final.score, conquestBonus: final.conquestBonus })}
+              </details>
+            </section>
+            <section class="eg__panel s-parch">
+              <div class="t-eyebrow">Milestones</div>
+              ${timelineHtml(milestones.slice(-14))}
+            </section>
+            <section class="eg__panel s-parch end-hof" data-testid="end-hof">
+              <div class="t-eyebrow">Hall of Fame${hall.place ? ` — you placed #${hall.place}` : ''}</div>
+              ${hallOfFameHtml(hall.entries, entry)}
+            </section>
+          </div>
         </div>
-        <details class="end-score-details" data-testid="end-score-details">
-          <summary>Score breakdown</summary>
-          ${scoreTableHtml(final.breakdown, { total: final.score, conquestBonus: final.conquestBonus })}
-        </details>
-        <div class="end-stats" data-testid="end-stats">
-          <div data-testid="end-stat-score">${this.sheetIcon('gold')} Score ${stats.score}</div>
-          <div data-testid="end-stat-cities">Cities ${stats.cities}</div>
-          <div data-testid="end-stat-techs">${this.sheetIcon('tech')} Techs ${stats.techs}</div>
-          <div data-testid="end-stat-units">Units ${stats.units}</div>
-        </div>
-        <details class="end-hof" data-testid="end-hof" ${hall.place ? 'open' : ''}>
-          <summary>Hall of Fame${hall.place ? ` — you placed #${hall.place}` : ''}</summary>
-          ${hallOfFameHtml(hall.entries, entry)}
-        </details>
-        <div class="title-menu horizontal-menu">
-          <button data-testid="btn-continue-playing" class="menu-btn" title="Keep playing this world; nothing more is scored">Continue Playing</button>
-          <button data-testid="btn-play-again" class="menu-btn">Play Again</button>
-          <button data-testid="btn-title" class="menu-btn secondary">Title Screen</button>
-        </div>
-        </div>
+        <footer class="eg__dock">
+          <button data-testid="btn-title" class="btn btn--secondary">Title Screen</button>
+          <span class="spacer"></span>
+          <button data-testid="btn-play-again" class="btn btn--secondary">Play Again</button>
+          <button data-testid="btn-continue-playing" class="btn btn--primary btn--lg" title="Keep playing this world; nothing more is scored">Continue Playing</button>
+        </footer>
       </div>`;
     overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', goTitle);
     overlay.querySelector('[data-testid="btn-play-again"]')!.addEventListener('click', playAgain);
@@ -9379,12 +9451,11 @@ export class App {
     host.hidden = false;
     host.innerHTML = `
       <div class="title-modal-backdrop">
-        <div class="modal hof-modal" data-testid="hof-modal" role="dialog" aria-label="Hall of Fame">
-          ${this.modalTitlebar('Hall of Fame', '', 'btn-hof-close')}
-          <div class="modal-body">
-            ${hallOfFameHtml(loadHallOfFame())}
-            <div class="btn-row"><button type="button" class="menu-btn" data-testid="btn-hof-done">Done</button></div>
-          </div>
+        <div class="win s-parch ds hof-win" data-testid="hof-modal" role="dialog" aria-label="Hall of Fame">
+          <header class="win__head s-oak"><h2 class="win__title">Hall of Fame</h2><span class="win__meta">top 5 by rating</span>
+            <button type="button" class="btn btn--icon" data-testid="btn-hof-close" aria-label="Close">×</button></header>
+          <div class="win__body">${hallOfFameHtml(loadHallOfFame())}</div>
+          <footer class="win__foot"><button type="button" class="btn btn--primary" data-testid="btn-hof-done">Done</button></footer>
         </div>
       </div>`;
     const close = () => {
@@ -9401,6 +9472,7 @@ export class App {
   hideOverlay(): void {
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
     if (overlay) {
+      overlay.classList.remove('endgame-host');
       overlay.classList.add('hidden');
       overlay.innerHTML = '';
     }
