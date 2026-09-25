@@ -15,6 +15,7 @@ import { combatStrengths } from '../../src/game/combat';
 import { allPediaEntries } from '../../src/game/pedia';
 import { getTechLayout, TECH_NODE_W, TECH_NODE_H } from '../../src/game/tech';
 import { GOVERNMENTS } from '../../src/game/government';
+import { ART_ALIAS } from '../../src/game/types';
 import { WONDER_SPRITE_ORDER } from '../../src/game/wonders';
 import {
   UNIT_TYPES,
@@ -89,8 +90,10 @@ section('Tech tree');
       BUILDINGS.some((b) => b.requires === t.id || b.obsoleteBy === t.id) ||
       GOVERNMENTS.some((g) => g.requires === t.id) ||
       src.includes(`'${t.id}'`);
-    if (!unlocks) noPurpose.push(t.id);
     const leads = TECHS.some((x) => x.requires.includes(t.id));
+    // Build 1 (Civ II parity): stepping-stone advances (Chemistry, Atomic Theory, Laser)
+    // lost Epoch's flat bonuses; like Civ II they only lead to later advances.
+    if (!unlocks && !leads) noPurpose.push(t.id);
     if (!leads && t.id !== 'future_tech') deadEnds.push(t.id);
   }
   check('every tech unlocks or does something', noPurpose.length === 0, noPurpose.join(', '));
@@ -146,7 +149,8 @@ section('Units');
     if (id !== 'unknown') check(`unit frame ${id} has team colour`, team >= 30, `${team}px`);
   });
   for (const u of UNIT_TYPES) {
-    check(`unit ${u.id} sprite`, meta.types.includes(u.id));
+    // Build 1: new Civ II content may use a documented placeholder sprite (ART_ALIAS, TODO(art)).
+    check(`unit ${u.id} sprite`, meta.types.includes(u.id) || meta.types.includes(ART_ALIAS[u.id] ?? ''));
     check(`unit ${u.id} pedia`, pedia.has(u.id));
     if (u.requires) check(`unit ${u.id} tech ${u.requires} exists`, techIds.has(u.requires));
     if (u.obsoleteBy) check(`unit ${u.id} obsoleteBy ${u.obsoleteBy} exists`, unitIds.has(u.obsoleteBy));
@@ -183,7 +187,7 @@ section('Buildings & wonders');
       check(`wonder ${b.id} icon`, idx >= 0 && (idx + 1) * 32 <= wonderSheet.w, `frame ${idx}`);
       check(`wonder ${b.id} has an effect description`, b.effect.startsWith('Wonder:'));
     } else {
-      check(`building ${b.id} icon`, bldMeta.icons.includes(b.id), `frame ${bldMeta.icons.indexOf(b.id)}`);
+      check(`building ${b.id} icon`, bldMeta.icons.includes(b.id) || bldMeta.icons.includes(ART_ALIAS[b.id] ?? ''), `frame ${bldMeta.icons.indexOf(b.id)}`);
     }
   }
 }

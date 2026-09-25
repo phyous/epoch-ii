@@ -46,7 +46,7 @@ import {
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, type DiploEventKind } from '../game/diplomacy';
 import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts } from './diplomacyUi';
-import { unitFrameIndex, tintedSheetURL, cityFrame, type AssetPack } from './assets';
+import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
@@ -3272,7 +3272,7 @@ export class App {
       if (c.civId !== civ.id || isInDisorder(c)) continue;
       income += Math.max(0, calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities).gold);
     }
-    const upkeep = civBuildingMaintenance(g.cities, civ.id);
+    const upkeep = civBuildingMaintenance(g.cities, civ.id, civ);
     return { income, upkeep, net: income - upkeep };
   }
 
@@ -4676,7 +4676,7 @@ export class App {
       return `${base}background-image:url(./assets/wonders.png) !important;background-position:-${wonderFrameSx(id) * k}px 0 !important;background-size:${n * size}px ${size}px !important;`;
     }
     const m = this.assets.buildingMeta;
-    const i = m ? m.icons.indexOf(id) : -1;
+    const i = m ? m.icons.indexOf(artId(id, (x) => m.icons.includes(x))) : -1;
     if (!m || i < 0) return base;
     const k = size / m.size;
     const rows = Math.ceil(m.icons.length / m.cols);

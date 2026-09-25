@@ -162,8 +162,12 @@ function govEntry(g: GovernmentDef): PediaEntry {
       g.corruptionPerTile > 0
         ? `Corruption: ${pct(g.corruptionBase)} + ${pct(g.corruptionPerTile)} per tile from the capital (max ${pct(g.corruptionCap)})`
         : `Corruption: flat ${pct(g.corruptionBase)}, regardless of distance`,
+      `Ruler title: ${g.rulerTitle} (celebrations are "We Love the ${g.rulerTitle} Day")`,
+      (g.wasteCap ?? 0) > 0
+        ? `Waste: ${(g.wastePerTile ?? 0) > 0 ? `${pct(g.wasteBase ?? 0)} + ${pct(g.wastePerTile ?? 0)} per tile from the capital (max ${pct(g.wasteCap ?? 0)})` : `flat ${pct(g.wasteBase ?? 0)}`} of shields`
+        : 'Waste: none',
       g.science !== 1 ? `Science ×${g.science}` : '',
-      g.tilePenalty ? '−1 on tiles yielding more than 2 food/shields/trade (lifted while celebrating)' : '',
+      g.tilePenalty ? `−1 on tiles yielding more than 2 food/shields/trade${g.celebrationLiftsPenalty ? ' (lifted while celebrating)' : ''}` : '',
       g.tradeBonus ? '+1 trade on tiles that already yield trade' : '',
       g.celebrationTrade ? 'Celebrating cities: +1 trade on trade tiles' : '',
       g.raptureGrow ? 'Celebrating cities with a food surplus grow +1 each turn' : '',
@@ -172,11 +176,14 @@ function govEntry(g: GovernmentDef): PediaEntry {
         ? `Martial law: up to ${g.martialLawMax} units each calm ${g.martialLawEach} unhappy citizen${g.martialLawEach > 1 ? 's' : ''}`
         : '',
       g.unhappyPerAggressor > 0
-        ? `Each aggressive unit abroad makes ${g.unhappyPerAggressor} citizen${g.unhappyPerAggressor > 1 ? 's' : ''} unhappy`
+        ? `Each aggressive unit abroad${g.firstAggressorFree ? ' beyond the first' : ''} makes ${g.unhappyPerAggressor} citizen${g.unhappyPerAggressor > 1 ? 's' : ''} unhappy (a Police Station: 1 fewer each)`
         : '',
+      g.freeGovUnits ? 'Fanatics can be built and cost no shields' : '',
       g.noUnhappy ? 'No citizen is ever unhappy' : '',
-      g.tithes ? 'Tithes: temples, colosseums and cathedrals also pay gold' : '',
-      g.collapsesOnDisorder ? 'Two turns of civil disorder topple the government' : '',
+      g.tithes ? 'Tithes: temples, colosseums and cathedrals pay gold instead of upkeep' : '',
+      g.collapsesOnDisorder ? `${g.collapseTurns ?? 2} turns of civil disorder in a city topple the government` : '',
+      g.id === 'commonwealth' ? 'Spies cannot incite its cities; a Courthouse makes 1 citizen happy' : '',
+      g.noEmpireUnhappy ? 'No unhappiness from empire size' : '',
       g.empireBase < 50
         ? `Empire size: beyond ${g.empireBase} cities, one fewer content citizen per ${g.empireStep} cities`
         : '',
@@ -273,10 +280,12 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
     lines: [
       'The first 4 working citizens of a city are content (difficulty adjusts this for the player); the rest are unhappy. Large empires lose content citizens depending on government.',
       'Every 2 luxuries turn a content citizen happy (or an unhappy one content). Entertainers produce 2 luxuries each.',
-      'Temples, Colosseums and Cathedrals calm unhappy citizens. Under Autocracy, Monarchy and Collective, military units in a city impose martial law.',
-      'Under Senate and Commonwealth, aggressive units deployed abroad make citizens unhappy, and wars breed weariness.',
-      'Civil disorder (more unhappy than happy): the city produces no shields, taxes or science.',
-      'Celebration: size 3+, more than half happy and none unhappy. Autocracy loses its tile penalty; Monarchy/Collective/Senate/Commonwealth gain +1 trade on trade tiles; Senate/Commonwealth cities also grow by 1 each turn.',
+      'When empire size pushes the content limit below zero, the extra citizens are Angry: they count as two unhappy for disorder and calm to unhappy first.',
+      'A Temple calms 1 unhappy citizen (2 with Mysticism; the Oracle doubles it). A Colosseum calms 3 (4 with Electronics). A Cathedral calms 3 (+1 with Theology, −1 with Communism). Under Autocracy, Monarchy and Collective, military units in a city impose martial law.',
+      'Under Senate and Commonwealth, aggressive units deployed abroad make citizens unhappy (the Senate forgives the first one per city). There is no unrest merely for being at war.',
+      'Taxmen (+3 gold) and scientists (+3 beakers) need a city of size 5 or more; smaller cities may only have entertainers.',
+      'Civil disorder (unhappy, with angry counting double, outnumber happy): the city produces no shields, taxes or science. Two turns of disorder topple a Commonwealth, three a Senate.',
+      'Celebration ("We Love the <ruler> Day"): size 3+, at least half happy and none unhappy. Autocracy loses its tile penalty; Monarchy/Collective/Creed gain +1 trade on trade tiles; Senate/Commonwealth cities grow by 1 each turn instead. Anarchy cancels celebrations.',
     ],
   },
   {
@@ -287,13 +296,27 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
       'The food box grows with city size. A Granary keeps half the box when the city grows. Starvation disbands a food-eating Settler first, then shrinks the city.',
       'Settlers cost 1 population; a size-1 city waits until it grows. Settlers can rejoin a city.',
       'Each city supports the units it built. Beyond the government\'s free units each costs 1 shield; Settlers also eat food. A shortfall disbands units.',
-      'If the treasury cannot pay building upkeep, an improvement is sold.',
+      'Cities cannot grow past 8 without an Aqueduct or past 16 without a Sewer System.',
+      'Distant cities lose shields to waste (a Courthouse halves it); the capital has none. Building a Palace elsewhere moves the capital.',
+      'Buy the rest of the current project for 2r + r²/20 gold (r = shields left); units cost double, wonders double, and an empty box doubles again. One improvement per city per turn may be sold, for its full shield cost.',
+      'If the treasury cannot pay building upkeep, an improvement is sold. Anarchy collects no taxes and pays no upkeep.',
       'Land military units can pillage tile improvements (farmland, irrigation, mines, fortresses, rail, roads) — on foreign land only at war.',
     ],
   },
 ];
 
 RULES.push(
+  {
+    id: 'rules_trade',
+    name: 'Trade Routes & Commodities',
+    blurb: 'Caravans, routes, supply and demand',
+    lines: [
+      'Every city supplies three commodities (from the land it works) and demands three others. A Caravan or Freight carries one of its home city\'s supplies.',
+      'In a city at least 10 tiles from home (any distance if foreign), a trade unit can open a trade route. Both cities earn (their trade + 4) ÷ 8 extra trade every turn, doubled for a foreign partner.',
+      'Opening a route pays a one-time bonus in gold and beakers: (distance + 10) × both cities\' trade ÷ 24, doubled abroad, doubled across the sea, +50% for Freight, and multiplied by the cargo\'s price when the city demands it.',
+      'A city holds at most 3 routes; a better new route replaces the weakest. "Enter marketplace" sells the cargo for the bonus without opening a route. Routes end when a partner city is captured or destroyed.',
+    ],
+  },
   {
     id: 'rules_terraform',
     name: 'Terraforming',
@@ -302,7 +325,7 @@ RULES.push(
       'Settlers and Engineers improve the tile they stand on. Irrigation adds food and needs water next to it: a river, lake or ocean, an irrigated tile or a city.',
       'On some terrain the orders change the land instead: irrigating forest clears it to plains, irrigating swamp or jungle drains it to grassland, mining grassland or plains plants forest.',
       'Engineers work twice as fast (each job costs one move instead of the whole turn) and can Transform terrain in one full turn — e.g. swamp → plains, forest → grassland, glacier → tundra.',
-      'Mines add shields on hills, mountains, desert and glacier; Explosives adds +1 more.',
+      'Mines add shields on hills, mountains, desert and glacier. Roads add +1 trade on grassland, plains and desert only (a city square counts as a road).',
     ],
   },
   {

@@ -2,7 +2,7 @@ import type { Game } from '../game/game';
 import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, type Tile, type City } from '../game/types';
 import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
-import { unitFrameIndex, tintedSheet, cityFrame } from './assets';
+import { unitFrameIndex, tintedSheet, cityFrame, artId } from './assets';
 
 /** Atlas source rect [x, y, w, h]. */
 type Rect = [number, number, number, number];
@@ -1526,7 +1526,7 @@ export class MapRenderer {
   /** City-improvement icon from buildings.png; false when the id has no icon. */
   private drawBuildingIcon(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size: number): boolean {
     const m = this.assets.buildingMeta;
-    const i = m ? m.icons.indexOf(id) : -1;
+    const i = m ? m.icons.indexOf(artId(id, (x) => m.icons.includes(x))) : -1;
     if (!m || i < 0 || !this.assets.buildings) return false;
     ctx.drawImage(this.assets.buildings, (i % m.cols) * m.size, ((i / m.cols) | 0) * m.size, m.size, m.size, x, y, size, size);
     return true;
