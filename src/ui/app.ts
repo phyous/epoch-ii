@@ -2874,7 +2874,7 @@ export class App {
       const city = g.cityAt(x, y);
       const units = g
         .unitsAt(x, y)
-        .filter((u) => u.embarkedOn === null && (u.civId === pid || tile.visible[pid]));
+        .filter((u) => u.embarkedOn === null && (u.civId === pid || (tile.visible[pid] && g.unitVisibleTo(u, pid))));
       const hut = (tile as { hut?: boolean }).hut;
       const ownFirst = [...units].sort((a, b) => (a.civId === pid ? 0 : 1) - (b.civId === pid ? 0 : 1) || a.id - b.id);
       const unitLines = ownFirst

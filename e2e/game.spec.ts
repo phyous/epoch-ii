@@ -6527,8 +6527,9 @@ test.describe('Epoch II', () => {
       const app = (window as unknown as { __epochApp: any }).__epochApp;
       const p = g.config.playerCivId;
       const player = g.civs[p];
-      // Strip Bronze Working from player; grant it only to a rival.
-      player.techs = (player.techs as string[]).filter((t: string) => t !== 'bronze_working');
+      // Strip Bronze Working from player; grant it only to a rival. Build 2 (Civ II): Warriors
+      // go obsolete with Pikemen (Feudalism), so Feudalism goes too to keep the Warrior row.
+      player.techs = (player.techs as string[]).filter((t: string) => t !== 'bronze_working' && t !== 'feudalism');
       const rival = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
       if (!rival) return { ok: false as const, reason: 'no rival' };
       if (!rival.techs.includes('bronze_working')) rival.techs.push('bronze_working');
