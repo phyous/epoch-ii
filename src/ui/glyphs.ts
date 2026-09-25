@@ -58,6 +58,11 @@ const PATHS: Record<string, string> = {
   explore: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   queue: '<path d="M4 6h16M4 12h16M4 18h10"/><path d="M17 16l3 2-3 2"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  chevleft: '<path d="M15 5l-7 7 7 7"/>',
+  chevright: '<path d="M9 5l7 7-7 7"/>',
+  expand: '<path d="M14 4h6v6"/><path d="M10 20H4v-6"/><path d="M20 4l-7 7M4 20l7-7"/>',
+  collapse: '<path d="M20 10h-6V4"/><path d="M4 14h6v6"/><path d="M14 10l7-7M10 14l-7 7"/>',
 };
 
 export function glyph(name: string, cls = 'glyph'): string {

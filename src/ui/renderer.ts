@@ -149,6 +149,13 @@ export class MapRenderer {
   previewPath: { x: number; y: number }[] | null = null;
   /** Estimated turns for previewPath (label on the destination). */
   previewTurns = 0;
+  /** View ▸ Show Hidden Terrain (t): skip units and cities so the land shows. */
+  hideUnitsAndCities = false;
+  /**
+   * Unit slides (MV-08): tile path per unit id; `start` 0 = begins on the next frame.
+   * The unit is drawn along the path until `path.length - 1` steps have elapsed.
+   */
+  slides = new Map<number, { path: [number, number][]; start: number; stepMs: number }>();
   /** Long-press / info highlight tile. */
   inspectX = -1;
   inspectY = -1;
@@ -247,6 +254,35 @@ export class MapRenderer {
     this.canvas.width = w;
     this.canvas.height = h;
     return true;
+  }
+
+  /**
+   * Screen offset (CSS px) of a sliding unit from its current tile, or null when it is
+   * at rest. Finished slides are dropped.
+   */
+  slideOffset(unitId: number, ux: number, uy: number, zoom: number, now: number): { x: number; y: number } | null {
+    const s = this.slides.get(unitId);
+    if (!s) return null;
+    const last = s.path[s.path.length - 1]!;
+    if (last[0] !== ux || last[1] !== uy || s.path.length < 2) {
+      this.slides.delete(unitId);
+      return null;
+    }
+    if (!s.start) s.start = now;
+    const steps = s.path.length - 1;
+    const t = (now - s.start) / s.stepMs;
+    if (t >= steps) {
+      this.slides.delete(unitId);
+      return null;
+    }
+    const i = Math.max(0, Math.floor(t));
+    const f = t - i;
+    const e = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+    const a = s.path[i]!;
+    const b = s.path[i + 1]!;
+    const px = a[0] + (b[0] - a[0]) * e - last[0];
+    const py = a[1] + (b[1] - a[1]) * e - last[1];
+    return { x: (px - py) * (TILE_W / 2) * zoom, y: (px + py) * (TILE_H / 2) * zoom };
   }
 
   /** Convert tile to screen (iso) */
@@ -356,7 +392,7 @@ export class MapRenderer {
     this.drawParadropTargets(game, cx, cy, zoom, tw, th);
 
     // Cities (sprites under units so roofs peek through stacks)
-    for (const city of game.cities) {
+    for (const city of this.hideUnitsAndCities ? [] : game.cities) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
@@ -365,7 +401,16 @@ export class MapRenderer {
 
     // Units — fan-out stacks; badge ×N
     const unitGroups = new Map<string, typeof game.units>();
-    for (const unit of game.units) {
+    const slideNow = performance.now();
+    // Drop slides for units that died, embarked or already finished off screen.
+    if (this.slides.size) {
+      const alive = new Set(game.units.map((u) => u.id));
+      for (const [id, sl] of this.slides) {
+        if (!sl.start) sl.start = slideNow;
+        if (!alive.has(id) || (sl.start && slideNow - sl.start > (sl.path.length - 1) * sl.stepMs)) this.slides.delete(id);
+      }
+    }
+    for (const unit of this.hideUnitsAndCities ? [] : game.units) {
       if (unit.embarkedOn !== null) continue;
       const tile = game.map.tiles[unit.y]![unit.x]!;
       if (!tile.visible[pid] && unit.civId !== pid) continue;
@@ -428,6 +473,11 @@ export class MapRenderer {
       stack.forEach((unit, i) => {
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
+        const slide = this.slideOffset(unit.id, unit.x, unit.y, zoom, slideNow);
+        if (slide) {
+          scr.x += slide.x;
+          scr.y += slide.y;
+        }
         const idx = unitFrameIndex(unit.barbLeader ? 'barbarian_leader' : unit.typeId, assets.unitMeta);
         const col = idx % assets.unitMeta.cols;
         const row = (idx / assets.unitMeta.cols) | 0;
@@ -523,7 +573,7 @@ export class MapRenderer {
     const placed: { x: number; y: number; w: number; h: number }[] = [];
     const hits = (r: { x: number; y: number; w: number; h: number }) =>
       placed.some((p) => r.x < p.x + p.w + 2 && r.x + r.w + 2 > p.x && r.y < p.y + p.h + 1 && r.y + r.h + 1 > p.y);
-    const labelCities = game.cities
+    const labelCities = (this.hideUnitsAndCities ? [] : game.cities)
       .filter((city) => {
         const tile = game.map.tiles[city.y]![city.x]!;
         return tile.explored[pid] && (tile.visible[pid] || city.civId === pid);

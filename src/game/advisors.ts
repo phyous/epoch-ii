@@ -39,10 +39,13 @@ export interface AdvisorReport {
 
 /** Casualties (Civ II Defense Minister): count plus the five most recent losses. */
 function casualtyLines(game: Game): AdvisorLine[] {
-  const list = Array.isArray(game.casualties) ? game.casualties : [];
-  if (!list.length) return [line('Casualties: none so far.', { tone: 'ok' })];
-  const out = [line(`Casualties: ${list.length} unit${list.length === 1 ? '' : 's'} lost`, { tone: 'warn' })];
-  for (const c of list.slice(-5).reverse()) {
+  // One tally for every civ (Game.casualties); this card lists the player's own losses.
+  const pid = game.config.playerCivId;
+  const list = (Array.isArray(game.casualties) ? game.casualties : []).filter((c) => c.civId === undefined || c.civId === pid);
+  const total = list.reduce((a, c) => a + (c.n ?? 1), 0);
+  if (!total) return [line('Casualties: none so far.', { tone: 'ok' })];
+  const out = [line(`Casualties: ${total} unit${total === 1 ? '' : 's'} lost`, { tone: 'warn' })];
+  for (const c of list.slice(-3).reverse()) {
     const when = c.year < 0 ? `${-c.year} BC` : `AD ${c.year}`;
     out.push(line(`${when}: ${c.unit} lost at (${c.x},${c.y}) to ${c.enemy}`));
   }
