@@ -5412,7 +5412,16 @@ export class App {
     return `<span class="icon-row" data-kind="${kind}">${icons.join('')}</span>`;
   }
 
-  citizenStrip(happy: number, content: number, unhappy: number): string {
+  /**
+   * Citizens row: mood faces for workers, then one face per specialist — a size-1
+   * city whose citizen is an entertainer shows that entertainer, not "No citizens".
+   */
+  citizenStrip(
+    happy: number,
+    content: number,
+    unhappy: number,
+    specialists: { entertainer: number; taxman: number; scientist: number } = { entertainer: 0, taxman: 0, scientist: 0 }
+  ): string {
     const faces: string[] = [];
     for (let i = 0; i < happy; i++)
       faces.push(`<img class="citizen-face" src="./assets/city-ui/happy.png" alt="happy" title="Happy" width="16" height="16" />`);
@@ -5420,13 +5429,29 @@ export class App {
       faces.push(`<img class="citizen-face" src="./assets/city-ui/content.png" alt="content" title="Content" width="16" height="16" />`);
     for (let i = 0; i < unhappy; i++)
       faces.push(`<img class="citizen-face" src="./assets/city-ui/unhappy.png" alt="unhappy" title="Unhappy" width="16" height="16" />`);
+    const specKinds = [
+      ['entertainer', 'Entertainer', 'entertainers'],
+      ['taxman', 'Taxman', 'taxmen'],
+      ['scientist', 'Scientist', 'scientists'],
+    ] as const;
+    const specBits: string[] = [];
+    for (const [k, label, plural] of specKinds) {
+      const n = Math.max(0, Math.floor(specialists[k] || 0));
+      for (let i = 0; i < n; i++)
+        faces.push(`<img class="citizen-face specialist" data-testid="citizen-${k}" src="./assets/city-ui/${k}.png" alt="${k}" title="${label}" width="16" height="16" />`);
+      if (n > 0) specBits.push(`${n} ${n === 1 ? k : plural}`);
+    }
+    const moodCount = happy + content + unhappy;
     const counts =
       faces.length > 0
-        ? `<span class="citizen-counts" data-testid="citizen-counts" title="Happy / Content / Unhappy">${happy} happy · ${content} content · ${unhappy} unhappy</span>`
+        ? `<span class="citizen-counts" data-testid="citizen-counts" title="Happy / Content / Unhappy${specBits.length ? ' / specialists' : ''}">${[
+            ...(moodCount > 0 || !specBits.length ? [`${happy} happy · ${content} content · ${unhappy} unhappy`] : []),
+            ...specBits,
+          ].join(' · ')}</span>`
         : '';
     return faces.length
-      ? `<div class="citizen-strip">${faces.join('')}${counts}</div>`
-      : `<div class="citizen-strip muted">No citizens</div>`;
+      ? `<div class="citizen-strip" data-testid="citizen-strip">${faces.join('')}${counts}</div>`
+      : `<div class="citizen-strip muted" data-testid="citizen-strip">No citizens</div>`;
   }
 
   /** Compact key for yield icons + mood + specialists (UX-CITY-YIELD-LEGEND). */
@@ -5493,9 +5518,8 @@ export class App {
       const { dx, dy } = pos(el);
       this.cityTileFocus = { cityId: city.id, dx, dy };
       this.cityTilePending = false;
+      // Unwork turns the freed citizen into an entertainer inside toggleWorkedTile.
       const result = toggleWorkedTile(city, g.map, dx, dy);
-      // Civ II: a citizen taken off a tile becomes an entertainer, not an idle worker.
-      if (result.ok && result.kind === 'unwork' && idleCitizens(city) > 0) addSpecialist(city, 'entertainer');
       g.statusMessage = result.message;
       sfxUiClick();
       this.showCity();
@@ -6196,7 +6220,7 @@ export class App {
 
           <div class="citizen-block">
             ${this.cityYieldLegend()}
-            ${this.citizenStrip(city.happy, city.content, city.unhappy)}
+            ${this.citizenStrip(city.happy, city.content, city.unhappy, city.specialists)}
             ${
               isInDisorder(city)
                 ? `<div class="riot-banner" data-testid="city-riot-reason"><strong>Civil disorder:</strong> ${city.unhappy} unhappy vs ${city.happy} happy — ${escAttr(g.disorderReason(city) || 'too few content citizens')}. Raise luxuries, add entertainers or build a Temple.</div>`

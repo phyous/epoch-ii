@@ -5312,6 +5312,154 @@ test.describe('Epoch II', () => {
     expect(mid.panelHasSettler).toBe(false);
   });
 
+  test('CITYGRID-WITHDRAW-STATE-DESYNC: withdrawing the only worker makes one consistent entertainer state', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill('424242');
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+
+    type Spec = { entertainer: number; taxman: number; scientist: number };
+    type CityLike = {
+      id: number;
+      civId: number;
+      x: number;
+      y: number;
+      size: number;
+      food: number;
+      worked: { dx: number; dy: number }[];
+      specialists: Spec;
+    };
+    type W = {
+      __epochGame: {
+        config: { playerCivId: number };
+        units: { id: number; civId: number; typeId: string }[];
+        cities: CityLike[];
+        civs: { luxRate: number; scienceRate: number }[];
+        map: {
+          tiles: {
+            terrain: string;
+            special: unknown;
+            improvement: unknown;
+            river: boolean;
+            road: boolean;
+            pollution: boolean;
+            explored: boolean[];
+          }[][];
+        };
+        selectedUnitId: number | null;
+        selectedCityId: number | null;
+        statusMessage: string;
+        processCity: (c: CityLike) => void;
+      };
+      __epochApp: { updateHUD: () => void; showCity: () => void };
+    };
+
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const settler = g.units.find((u) => u.civId === g.config.playerCivId && u.typeId === 'settler');
+      if (!settler) throw new Error('no settler');
+      g.selectedUnitId = settler.id;
+      g.selectedCityId = null;
+      w.__epochApp.updateHUD();
+    });
+    await page.getByTestId('btn-found').click();
+    await expect(page.getByTestId('city-modal')).toBeVisible({ timeout: 10_000 });
+
+    // Pin the one worked tile to plain Grassland (2 food / 0 shields / 1 trade) and
+    // luxuries to 0% so the only lux source is the entertainer.
+    const seeded = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const city = g.cities.find((c) => c.civId === p)!;
+      g.civs[p]!.luxRate = 0;
+      const o = city.worked[0]!;
+      const t = g.map.tiles[city.y + o.dy]![city.x + o.dx]!;
+      t.terrain = 'grassland';
+      t.special = null;
+      t.improvement = null;
+      t.river = false;
+      t.road = false;
+      t.pollution = false;
+      t.explored[p] = true;
+      w.__epochApp.showCity();
+      return { size: city.size, worked: city.worked.length, dx: o.dx, dy: o.dy, specs: { ...city.specialists } };
+    });
+    expect(seeded.size).toBe(1);
+    expect(seeded.worked).toBe(1);
+    expect(seeded.specs).toEqual({ entertainer: 0, taxman: 0, scientist: 0 });
+    const TILE_FOOD = 2;
+
+    const tile = page.locator(
+      `.city-radius-iso .mini-cell[data-dx="${seeded.dx}"][data-dy="${seeded.dy}"]`
+    );
+    const num = async (id: string) =>
+      Number(((await page.getByTestId(id).textContent()) ?? '').replace(/[^0-9-]/g, '')) || 0;
+    const citizens = page.getByTestId('citygrid-citizens');
+
+    await expect(tile).toHaveAttribute('data-state', 'worked');
+    await expect(citizens).toHaveText(/^1 of 1 citizen working/);
+    await expect(page.getByTestId('citizen-entertainer')).toHaveCount(0);
+    const foodBefore = await num('yield-food-produced');
+    const luxBefore = await num('yield-lux');
+
+    // Withdraw: the tile really stops being worked and the citizen becomes an entertainer.
+    await tile.click();
+    await expect(tile).toHaveAttribute('data-state', 'free');
+    await expect(citizens).toHaveText(/^0 of 1 citizen working · 1 entertainer/);
+    expect(await num('yield-food-produced')).toBe(foodBefore - TILE_FOOD);
+    expect(await num('yield-lux')).toBe(luxBefore + 2);
+    await expect(page.getByTestId('citizen-strip')).not.toContainText('No citizens');
+    await expect(page.getByTestId('citizen-entertainer')).toHaveCount(1);
+    await expect(page.getByTestId('spec-entertainer')).toHaveCount(1);
+    await expect(page.getByTestId('specialist-idle')).toHaveText('0 idle · 1 specialists');
+    const withdrawn = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+      return { msg: g.statusMessage, worked: city.worked.length, specs: { ...city.specialists } };
+    });
+    expect(withdrawn.msg).toBe('Citizen withdrawn from tile.');
+    expect(withdrawn.worked).toBe(0);
+    expect(withdrawn.specs).toEqual({ entertainer: 1, taxman: 0, scientist: 0 });
+
+    // Re-open: the state survives a fresh render (no auto-assign re-adding the tile).
+    await page.evaluate(() => (window as unknown as W).__epochApp.showCity());
+    await expect(tile).toHaveAttribute('data-state', 'free');
+    await expect(citizens).toHaveText(/^0 of 1 citizen working · 1 entertainer/);
+
+    // Click again: the entertainer goes back to the tile.
+    await tile.click();
+    await expect(tile).toHaveAttribute('data-state', 'worked');
+    await expect(citizens).toHaveText(/^1 of 1 citizen working$/);
+    expect(await num('yield-food-produced')).toBe(foodBefore);
+    expect(await num('yield-lux')).toBe(luxBefore);
+    await expect(page.getByTestId('citizen-entertainer')).toHaveCount(0);
+    await expect(page.getByTestId('spec-entertainer')).toHaveCount(0);
+    await expect(page.getByTestId('specialist-idle')).toHaveText('0 idle · 0 specialists');
+
+    // End-of-turn city processing reads the same state: withdraw again, process, still withdrawn.
+    await tile.click();
+    await expect(tile).toHaveAttribute('data-state', 'free');
+    const ended = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c) => c.id === g.selectedCityId)!;
+      g.processCity(city);
+      return { worked: city.worked.length, specs: { ...city.specialists }, size: city.size };
+    });
+    expect(ended.size).toBe(1);
+    expect(ended.worked).toBe(0);
+    expect(ended.specs.entertainer).toBe(1);
+  });
+
   test('DEFEAT-SUMMARY-DESYNC: ORDERS cleared when defeat stats show 0/0', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
