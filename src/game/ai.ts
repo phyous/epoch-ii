@@ -782,7 +782,7 @@ function manageDiplomacy(ctx: Ctx): void {
         if (nearest) {
           need = 99;
           for (const u of [...strikers].sort((a, b) => utype(b.typeId).attack - utype(a.typeId).attack || a.id - b.id).slice(0, 3)) {
-            need = Math.min(need, attackersNeededVs(game, u, nearest.x, nearest.y));
+            need = Math.min(need, neededVs(game, u, nearest.x, nearest.y));
           }
         }
         if (strike >= need + 2 || strike >= ctx.cities.length * 2 + 6) startWar(ctx, plan.civId);
@@ -1360,9 +1360,33 @@ function bestOddsVs(game: Game, attackers: Unit[], city: City): number {
 function attackersNeeded(game: Game, attackers: Unit[], city: City): number {
   const barb = city.civId === BARBARIAN_CIV_ID;
   let best = 99;
-  for (const u of attackers) best = Math.min(best, attackersNeededVs(game, u, city.x, city.y));
+  for (const u of attackers) best = Math.min(best, neededVs(game, u, city.x, city.y));
   if (best >= 99) return 99;
   return Math.max(barb ? 1 : 2, best);
+}
+
+/**
+ * attackersNeededVs with a per-turn cache (tune/perf): formArmy scores every enemy city
+ * against every free attacker each turn, and the multi-round odds (fightDistribution)
+ * were a fifth of late-game turn time. Keyed by the attacker's combat state and the
+ * defending stack, so a fight that changes the stack misses the cache.
+ */
+const NEEDED_CACHE = new WeakMap<Game, { turn: number; map: Map<string, number> }>();
+function neededVs(game: Game, u: Unit, x: number, y: number): number {
+  let c = NEEDED_CACHE.get(game);
+  if (!c || c.turn !== game.turn) {
+    c = { turn: game.turn, map: new Map() };
+    NEEDED_CACHE.set(game, c);
+  }
+  const city = game.cityAt(x, y);
+  let key = `${u.civId}|${u.typeId}|${u.veteran}|${u.hp}|${x},${y}|${city ? city.civId + ':' + city.buildings.length : ''}`;
+  for (const d of game.unitsAt(x, y)) if (d.civId !== u.civId) key += `|${d.id}:${d.hp}:${d.fortified ? 1 : 0}:${d.veteran}`;
+  let v = c.map.get(key);
+  if (v === undefined) {
+    v = attackersNeededVs(game, u, x, y);
+    c.map.set(key, v);
+  }
+  return v;
 }
 
 function runArmy(ctx: Ctx, military: Unit[]): void {
