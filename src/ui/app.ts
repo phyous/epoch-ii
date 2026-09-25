@@ -27,7 +27,7 @@ import {
   TECH_NODE_W,
   TECH_NODE_H,
 } from '../game/tech';
-import { hasSave, latestSave } from '../game/save';
+import { hasSave, latestSave, listSaves } from '../game/save';
 import {
   showSpaceship,
   showSaves,
@@ -488,39 +488,61 @@ export class App {
 
   showTitle(): void {
     this.screen = 'title';
+    // Title v2 (DIRECTION §10, mock title-desktop): full-bleed splash, left scrim, logo plate,
+    // Continue as the one brass primary (with save details), everything else as quiet rows.
+    const m = hasSave() ? latestSave() : null;
+    const saves = m ? listSaves().length : 0;
+    const ago = (t: number): string => {
+      if (!t) return '';
+      const min = Math.max(0, Math.round((Date.now() - t) / 60000));
+      if (min < 1) return 'saved just now';
+      if (min < 60) return `saved ${min} min ago`;
+      const h = Math.round(min / 60);
+      if (h < 24) return `saved ${h} h ago`;
+      const d = Math.round(h / 24);
+      return `saved ${d} day${d === 1 ? '' : 's'} ago`;
+    };
+    const crest = m ? CIVS[m.civId]?.color ?? '#4a78b8' : '#4a78b8';
+    const contMeta = m
+      ? [m.civName, `Turn ${m.turn}`, fmtYear(m.year), ago(m.date)].filter(Boolean).map((x) => escAttr(String(x))).join(' · ')
+      : '';
+    const item = (testid: string, g: string, label: string, hint: string, extra = '') =>
+      `<button type="button" data-testid="${testid}" class="title-item"${extra}>${glyph(g)}<span class="title-item-label">${label}</span>${hint ? `<span class="title-item-hint">${hint}</span>` : ''}</button>`;
     this.root.innerHTML = `
       <div class="screen title-screen" data-testid="title-screen">
         <div class="title-vista" aria-hidden="true">
-          <div class="title-parallax title-layer-sky"></div>
           <div class="title-parallax title-layer-splash"></div>
-          <div class="title-parallax title-layer-map"></div>
-          <div class="title-parallax title-layer-near"></div>
           <div class="title-vista-vignette"></div>
         </div>
-        <div class="civ2-frame title-frame">
+        <div class="title-frame">
           <div class="title-frame-body">
             <div class="title-logo-stack">
               <img class="title-banner" data-testid="title-banner" src="./assets/title_banner.png" alt="" width="732" height="160" />
               <h1 class="game-title game-title--quiet">EPOCH II</h1>
-              <div class="title-logo-rule" aria-hidden="true"></div>
             </div>
-            <p class="subtitle">An original homage to classic turn-based empire building</p>
-            <div class="title-menu">
-              <button type="button" data-testid="btn-new" class="menu-btn menu-btn-primary">New Game</button>
-              <button type="button" data-testid="btn-continue" class="menu-btn" ${hasSave() ? '' : 'disabled'}>${(() => {
-                const m = hasSave() ? latestSave() : null;
-                return m ? `Continue <span class="menu-sub">${m.civName ? `${m.civName} · ` : ''}T${m.turn} · ${fmtYear(m.year)}</span>` : 'Continue';
-              })()}</button>
-              <button type="button" data-testid="btn-title-load" class="menu-btn secondary" ${hasSave() ? '' : 'disabled'}>Load Game</button>
-              <button type="button" data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel</button>
+            <p class="subtitle">Build an empire to stand the test of time.</p>
+            <div class="title-logo-rule" aria-hidden="true"></div>
+            <nav class="title-menu" aria-label="Main menu">
+              <button type="button" data-testid="btn-continue" class="btn btn--primary btn--lg title-continue"${m ? '' : ' disabled hidden'}>
+                <span class="title-crest" style="--crest:${crest}" aria-hidden="true">${glyph('crown')}</span>
+                <span class="title-continue-lines"><span class="title-continue-label">Continue</span><span class="menu-sub">${contMeta}</span></span>
+                ${glyph('chevron', 'glyph title-continue-go')}
+              </button>
+              ${
+                m
+                  ? item('btn-new', 'plus', 'New Game', 'choose a civilization')
+                  : `<button type="button" data-testid="btn-new" class="btn btn--primary btn--lg title-continue title-new-primary">${glyph('plus')}<span class="title-continue-lines"><span class="title-continue-label">New Game</span><span class="menu-sub">choose a civilization</span></span>${glyph('chevron', 'glyph title-continue-go')}</button>`
+              }
+              ${item('btn-title-load', 'scroll', 'Load Game', saves ? `${saves} save${saves === 1 ? '' : 's'}` : 'no saves yet', m ? '' : ' disabled')}
+              ${item('btn-tiny', 'sword', 'Tiny Duel', 'a 30-minute skirmish')}
               <div class="title-menu-row">
-                <button type="button" data-testid="btn-options" class="menu-btn secondary">Options</button>
-                <button type="button" data-testid="btn-credits" class="menu-btn secondary">Credits</button>
+                ${item('btn-options', 'settings', 'Options', '')}
+                ${item('btn-credits', 'pedia', 'Credits', '')}
               </div>
-            </div>
-            <p class="ip-note">Original pixel art &amp; design. Not affiliated with Civilization or MicroProse.</p>
+            </nav>
           </div>
         </div>
+        <p class="ip-note title-foot">Original art and design. Not affiliated with Civilization or MicroProse.</p>
         <div class="title-modal-host" data-testid="title-modal-host" hidden></div>
       </div>`;
     this.restoreAudioPrefs();
@@ -603,7 +625,7 @@ export class App {
               </label>
             </div>
             <div class="title-menu horizontal-menu">
-              <button type="button" data-testid="btn-options-done" class="menu-btn">Done</button>
+              <button type="button" data-testid="btn-options-done" class="menu-btn menu-btn-primary">Done</button>
             </div>
           </div>
         </div>
@@ -4451,7 +4473,7 @@ export class App {
         if (compact) {
           B[B.length] = gridInner;
         } else {
-          P[P.length] = btn('improve-toggle', this.improveMenuOpen ? 'Build ▴' : 'Build ▾', glyph('build'), {
+          P[P.length] = btn('improve-toggle', `Build${glyph(this.improveMenuOpen ? 'chevup' : 'chevdown', 'glyph act-chev')}`, glyph('build'), {
             testid: 'btn-improve-toggle',
             cls: 'act-improve-toggle',
             title: 'Terrain improvements',
@@ -4472,7 +4494,7 @@ export class App {
         }
       }
       if (ut.spy) {
-        P[P.length] = btn('spy-menu', this.spyMenuOpen ? 'Espionage ▴' : 'Espionage…', glyph('spy'), {
+        P[P.length] = btn('spy-menu', this.spyMenuOpen ? `Espionage${glyph('chevup', 'glyph act-chev')}` : 'Espionage…', glyph('spy'), {
           title: 'Open espionage operations',
         });
         if (this.spyMenuOpen) {
@@ -4561,7 +4583,7 @@ export class App {
         // Next/End (own slot). Nothing scrolls or overlaps: overflow goes to More.
         const slots = this.actionSlots();
         const buildBtn = B.length
-          ? btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
+          ? btn('sheet-build', `Build${glyph(this.actionSheet === 'build' ? 'chevdown' : 'chevron', 'glyph act-chev')}`, glyph('build'), {
               testid: 'btn-sheet-build',
               cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
               title: 'Terrain work',
@@ -4580,7 +4602,7 @@ export class App {
         if (buildBtn) shown.splice(Math.min(shown.length, 2), 0, buildBtn);
         html += shown.join('');
         const more = [...overflow, ...S];
-        moreHtml = btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
+        moreHtml = btn('sheet-more', `More${glyph(this.actionSheet === 'more' ? 'chevdown' : 'chevron', 'glyph act-chev')}`, glyph('more'), {
           testid: 'btn-sheet-more',
           cls: `act-sheet-toggle act-more-btn${this.actionSheet === 'more' ? ' active' : ''}`,
           title: 'More orders',
@@ -5413,7 +5435,7 @@ export class App {
     return `<div class="civ2-titlebar">
         <span class="title-text">${title}</span>
         ${meta ? `<span class="title-meta">${meta}</span>` : ''}
-        <button type="button" class="modal-x" data-testid="${testId}" aria-label="Close" title="Close (Esc)">✕</button>
+        <button type="button" class="modal-x" data-testid="${testId}" aria-label="Close" title="Close (Esc)">${glyph('close')}</button>
       </div>`;
   }
 
@@ -6185,8 +6207,8 @@ export class App {
                   (id, i) => `<li data-testid="queue-item">
                     <span class="queue-name">${escAttr(UNIT_TYPES.find((u) => u.id === id)?.name ?? BUILDINGS.find((b) => b.id === id)?.name ?? id)}</span>
                     <span class="muted queue-cost">${g.prodCost(id)}</span>
-                    <button type="button" data-queue-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>▲</button>
-                    <button type="button" data-queue-del="${i}" aria-label="Remove">✕</button>
+                    <button type="button" data-queue-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>${glyph('up')}</button>
+                    <button type="button" data-queue-del="${i}" aria-label="Remove">${glyph('close')}</button>
                   </li>`
                 )
                 .join('')}</ol>`
@@ -6873,7 +6895,7 @@ export class App {
           return `
             <div class="tech-detail${open ? ' sheet-open' : ''}" data-testid="tech-detail">
               <div class="tech-sheet-head">
-                <button type="button" class="tech-sheet-grip" data-testid="tech-sheet-toggle" aria-expanded="${open}" aria-label="${open ? 'Collapse details' : 'Expand details'}"><span aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+                <button type="button" class="tech-sheet-grip" data-testid="tech-sheet-toggle" aria-expanded="${open}" aria-label="${open ? 'Collapse details' : 'Expand details'}">${glyph(open ? 'chevdown' : 'chevup')}</button>
                 <div class="tech-sheet-title">
                   <div class="tech-detail-head">
                     <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
@@ -6902,7 +6924,7 @@ export class App {
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
             <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ~${currentTurns}t` : ''}</span>
             <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ⚑ ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
-            <span class="tech-settings-more" aria-hidden="true">Rates ▾</span>
+            <span class="tech-settings-more" aria-hidden="true">Rates ${glyph('chevdown', 'glyph glyph-inline')}</span>
           </summary>
           <div class="tech-toolbar">
             <label class="tech-rate">Science
@@ -7132,7 +7154,7 @@ export class App {
       const t = overlay.querySelector('[data-testid="tech-sheet-toggle"]');
       if (t) {
         t.setAttribute('aria-expanded', String(this.techSheetOpen));
-        t.innerHTML = `<span aria-hidden="true">${this.techSheetOpen ? '▾' : '▴'}</span>`;
+        t.innerHTML = glyph(this.techSheetOpen ? 'chevdown' : 'chevup');
       }
     });
     overlay.querySelector('[data-testid="tech-settings"]')?.addEventListener('toggle', (ev) => {
@@ -8924,7 +8946,7 @@ export class App {
       <div class="modal science-picker-modal production-picker-modal" data-testid="production-picker" role="dialog" aria-modal="true" aria-labelledby="production-picker-title">
         <div class="civ2-titlebar">
           <span class="title-text" id="production-picker-title">City Production</span>
-          <button type="button" class="modal-x" data-testid="production-picker-x" aria-label="Close" title="Defer production (Esc)">✕</button>
+          <button type="button" class="modal-x" data-testid="production-picker-x" aria-label="Close" title="Defer production (Esc)">${glyph('close')}</button>
         </div>
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="production-picker-lead">${escAttr(lead)}</p>

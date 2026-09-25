@@ -473,7 +473,7 @@ export function renderCitiesTab(app: App): string {
     return (dir === 'asc' ? c : -c) || a.city.id - b.city.id;
   });
   const th = (k: CitySortKey, label: string, cls = '') =>
-    `<th class="${cls}"><button type="button" class="sort-btn${key === k ? ` sorted ${dir}` : ''}" data-city-sort="${k}" data-testid="city-sort-${k}">${label}${key === k ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>`;
+    `<th class="${cls}"><button type="button" class="sort-btn${key === k ? ` sorted ${dir}` : ''}" data-city-sort="${k}" data-testid="city-sort-${k}">${label}${key === k ? glyph(dir === 'asc' ? 'chevup' : 'chevdown', 'glyph glyph-inline') : ''}</button></th>`;
   const totals = rows.reduce(
     (a, r) => ({ size: a.size + r.city.size, food: a.food + r.food, shields: a.shields + r.shields, trade: a.trade + r.trade }),
     { size: 0, food: 0, shields: 0, trade: 0 }
@@ -520,7 +520,7 @@ export function renderCitiesTab(app: App): string {
   )
     .map(
       ([k, l]) =>
-        `<button type="button" class="log-chip${key === k ? ' active' : ''}" data-city-sort="${k}">${l}${key === k ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}</button>`
+        `<button type="button" class="log-chip${key === k ? ' active' : ''}" data-city-sort="${k}">${l}${key === k ? glyph(dir === 'asc' ? 'chevup' : 'chevdown', 'glyph glyph-inline') : ''}</button>`
     )
     .join('')}</div>`;
   return `<div class="city-list-wrap" data-testid="city-list">
