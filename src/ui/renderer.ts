@@ -64,6 +64,39 @@ const FOG_FILL = 'rgba(14, 18, 30, 0.5)';
 const FOG_GROW = 1.5 / 16;
 /** Below this zoom the ×N stack chips are hidden (fans still show stacks). */
 export const STACK_BADGE_MIN_ZOOM = 0.8;
+
+/**
+ * Civ II order letter for a unit's shield: F fortified, S sentry, G goto, K automated,
+ * X exploring, and the Settler job letters (I irrigate/farm, M mine, R road/rail,
+ * F fortress, E airbase, P clean pollution, O transform). '' for no orders.
+ */
+export function unitOrderLetter(u: {
+  fortified: boolean;
+  orders: string;
+  activity?: string | null;
+  gotoPath?: unknown[] | null;
+}): string {
+  if (u.orders === 'work' && u.activity) {
+    const job: Record<string, string> = {
+      irrigation: 'I',
+      farmland: 'I',
+      mine: 'M',
+      road: 'R',
+      rail: 'R',
+      fortress: 'F',
+      airbase: 'E',
+      clean: 'P',
+      transform: 'O',
+    };
+    return job[u.activity] ?? 'W';
+  }
+  if (u.fortified || u.orders === 'fortify') return 'F';
+  if (u.orders === 'sentry') return 'S';
+  if (u.orders === 'goto' && u.gotoPath && u.gotoPath.length) return 'G';
+  if (u.orders === 'auto') return 'K';
+  if (u.orders === 'explore') return 'X';
+  return '';
+}
 export const TILE_H = 32;
 
 /** Stack count label for map badges and tests (`×N` when n>1). */
@@ -133,6 +166,11 @@ export class MapRenderer {
   oddsPreview: { x: number; y: number; pct: number; label: string } | null = null;
   /** Floating combat results (rise + fade). */
   floaters: MapFloater[] = [];
+  /**
+   * Combat explosions (Civ II: the loser flashes and explodes). `big` = nuclear blast.
+   * TODO(art): sprite-sheet explosion frames; this is a drawn placeholder.
+   */
+  bursts: { x: number; y: number; born: number; big?: boolean }[] = [];
   /** Screen rects of city plates from the last render (hit-testing). */
   private cityPlateRects = new Map<number, { x: number; y: number; w: number; h: number; tx: number; ty: number }>();
   private ownerCache: { sig: string; w: number; owner: Int16Array } | null = null;
@@ -332,6 +370,8 @@ export class MapRenderer {
       const tile = game.map.tiles[unit.y]![unit.x]!;
       if (!tile.visible[pid] && unit.civId !== pid) continue;
       if (!tile.explored[pid]) continue;
+      // Civ II: a submerged Submarine shows only when one of our units is next to it.
+      if (unit.civId !== pid && !game.unitVisibleTo(unit, pid)) continue;
       const k = `${unit.x},${unit.y}`;
       const list = unitGroups.get(k) ?? [];
       list.push(unit);
@@ -347,11 +387,17 @@ export class MapRenderer {
     const iconSize = assets.iconMeta.size;
 
     for (const [, stack] of unitGroups) {
-      // Stable order: selected last so it draws on top of the fan
+      // Stable order: selected last so it draws on top of the fan; otherwise the unit
+      // that would defend the tile (Civ II: defence × HP × firepower) is drawn on top.
+      const rating = (u: (typeof stack)[number]) => {
+        const t = UNIT_TYPES.find((x) => x.id === u.typeId);
+        const combat = t && (t.role === 'military' || t.role === 'naval' || t.role === 'air') ? 1 : 0;
+        return (t?.defense ?? 0) * (u.veteran ? 1.5 : 1) * u.hp * (t?.firepower ?? 1) * 10 + combat;
+      };
       stack.sort((a, b) => {
         if (a.id === game.selectedUnitId) return 1;
         if (b.id === game.selectedUnitId) return -1;
-        return a.id - b.id;
+        return rating(a) - rating(b) || b.id - a.id;
       });
       const n = stack.length;
       const base = stack[0]!;
@@ -390,8 +436,11 @@ export class MapRenderer {
         const ur = this.unitRect(scr.x, scr.y, zoom);
         const dh = ur.h;
 
-        // Selected crisp + front; companions ≥0.7 so mid-zoom silhouettes stay countable
+        // Selected crisp + front; companions ≥0.7 so mid-zoom silhouettes stay countable.
+        // Civ II: sentried units are drawn greyed out.
+        const sentried = unit.orders === 'sentry';
         ctx.globalAlpha = n > 1 && unit.id !== game.selectedUnitId ? 0.7 : 1;
+        if (sentried) ctx.globalAlpha *= 0.75;
         const civ = CIVS[unit.civId]!;
         // Civ-coloured ground ring (the sprite's own team-colour region carries ownership too)
         ctx.save();
@@ -403,6 +452,8 @@ export class MapRenderer {
         ctx.restore();
 
         // Sprite with its team-colour pixels recoloured to the owner (cached per civ colour)
+        const greyFilter = sentried && 'filter' in ctx;
+        if (greyFilter) ctx.filter = 'grayscale(1) brightness(0.85)';
         ctx.drawImage(
           tintedSheet(assets.units, assets.unitMeta.teamKeys, civ.color),
           col * fw,
@@ -414,6 +465,7 @@ export class MapRenderer {
           ur.w,
           ur.h
         );
+        if (greyFilter) ctx.filter = 'none';
         ctx.globalAlpha = 1;
 
         if (unit.id === game.selectedUnitId) {
@@ -608,6 +660,23 @@ export class MapRenderer {
       ctx.lineWidth = 1;
       ctx.strokeStyle = unit.civId === pid ? '#F2D66A' : 'rgba(11, 9, 8, 0.9)';
       ctx.stroke();
+      // Civ II order letter on the shield (F fortified, S sentry, G goto, K auto, X explore,
+      // job letters for Settlers). Only for our units: orders are not public knowledge.
+      const letter = unit.civId === pid ? unitOrderLetter(unit) : '';
+      if (letter) {
+        const fs = Math.round(Math.max(7, Math.min(11, 7.5 * zoom)));
+        ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#0B0908';
+        ctx.fillStyle = '#FFFFFF';
+        const tx = sx + shW / 2;
+        const ty = top + shH * 0.42;
+        ctx.strokeText(letter, tx, ty);
+        ctx.fillText(letter, tx, ty);
+        ctx.textBaseline = 'alphabetic';
+      }
       ctx.restore();
     }
     // HP bar
@@ -1062,7 +1131,9 @@ export class MapRenderer {
     if (tile.rail) ov('rail');
     else if (tile.road) ov('road');
     if (tile.improvement === 'fortress') ov('fortress');
+    if (tile.improvement === 'airbase') this.drawAirbase(ctx, x, y, zoom);
     if (tile.pollution) ov('pollution');
+    if (tile.fallout) this.drawFallout(ctx, x, y, zoom);
     // Special resource icon (content pack).
     this.drawSpecial(ctx, tile, x, y, zoom, fogged);
     // Tribal village
@@ -1086,6 +1157,63 @@ export class MapRenderer {
         this.atlasDraw(ctx, L.img, L.feather[i]!, x, y, tw, th);
       }
     }
+  }
+
+  /**
+   * Airbase placeholder: a grey runway strip with a white centre line on the tile.
+   * TODO(art): a proper airbase sprite in improvements.png.
+   */
+  private drawAirbase(ctx: CanvasRenderingContext2D, x: number, y: number, zoom: number): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, 0.5);
+    ctx.rotate(Math.PI / 4);
+    const L = 22 * zoom;
+    const W = 7 * zoom;
+    ctx.fillStyle = 'rgba(70, 72, 78, 0.9)';
+    ctx.strokeStyle = '#1A1A1E';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-L / 2, -W / 2, L, W);
+    ctx.strokeRect(-L / 2, -W / 2, L, W);
+    ctx.strokeStyle = '#F4F4F0';
+    ctx.setLineDash([3 * zoom, 2.5 * zoom]);
+    ctx.beginPath();
+    ctx.moveTo(-L / 2 + 2, 0);
+    ctx.lineTo(L / 2 - 2, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Nuclear fallout placeholder: a yellow-and-black trefoil disc, distinct from the
+   * pollution sprite. TODO(art): a fallout frame in improvements.png.
+   */
+  private drawFallout(ctx: CanvasRenderingContext2D, x: number, y: number, zoom: number): void {
+    const r = Math.max(4, 6 * zoom);
+    const cx = x + 8 * zoom;
+    const cy = y - 3 * zoom;
+    ctx.save();
+    ctx.fillStyle = '#F5D90A';
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#111';
+    for (let i = 0; i < 3; i++) {
+      const a0 = -Math.PI / 2 + (i * 2 * Math.PI) / 3 - 0.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r * 0.85, a0, a0 + 1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#F5D90A';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private sid(v: string | null | undefined): number {
@@ -1126,7 +1254,8 @@ export class MapRenderer {
           (t.road ? 8 : 0) |
           (t.rail ? 16 : 0) |
           (t.pollution ? 32 : 0) |
-          (hut ? 64 : 0);
+          (hut ? 64 : 0) |
+          (t.fallout ? 128 : 0);
         h = Math.imul(h ^ this.sid(t.terrain), 16777619);
         h = Math.imul(h ^ (flags | ((t.riverMask | 0) << 8) | (this.sid(t.improvement) << 16)), 16777619);
         h = Math.imul(h ^ this.sid(t.special ?? null), 16777619);
@@ -1686,8 +1815,43 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  /** Expanding flash + fireball for combat deaths and nuclear blasts. */
+  private drawBursts(game: Game, cx: number, cy: number, zoom: number): void {
+    if (!this.bursts.length) return;
+    const now = performance.now();
+    this.bursts = this.bursts.filter((b) => now - b.born < (b.big ? 1600 : 700));
+    const { ctx } = this;
+    ctx.save();
+    for (const b of this.bursts) {
+      const life = b.big ? 1600 : 700;
+      const t = (now - b.born) / life;
+      const scr = this.tileToScreen(b.x, b.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      const R = (b.big ? 90 : 26) * zoom * (0.3 + t);
+      ctx.globalAlpha = Math.max(0, 1 - t);
+      const grad = ctx.createRadialGradient(scr.x, scr.y - 6 * zoom, 0, scr.x, scr.y - 6 * zoom, R);
+      grad.addColorStop(0, '#FFFBE0');
+      grad.addColorStop(0.35, '#FFC43A');
+      grad.addColorStop(0.7, '#E2521C');
+      grad.addColorStop(1, 'rgba(60, 20, 10, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(scr.x, scr.y - 6 * zoom, R, 0, Math.PI * 2);
+      ctx.fill();
+      if (b.big) {
+        // Mushroom stem and cap.
+        ctx.fillStyle = 'rgba(120, 90, 70, 0.8)';
+        ctx.fillRect(scr.x - 6 * zoom, scr.y - R * 1.2, 12 * zoom, R * 1.1);
+        ctx.beginPath();
+        ctx.ellipse(scr.x, scr.y - R * 1.25, R * 0.8, R * 0.45, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
   /** Rising, fading combat results. */
   private drawFloaters(game: Game, cx: number, cy: number, zoom: number, th: number): void {
+    this.drawBursts(game, cx, cy, zoom);
     if (!this.floaters.length) return;
     const now = performance.now();
     const LIFE = 2200;

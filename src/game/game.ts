@@ -851,6 +851,18 @@ export class Game {
     this.lastCombatAt = at ? { x: at.x, y: at.y } : null;
     if (detail?.attacker && detail.defender) result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0);
     const civIds = [attackerCivId, defenderCivId];
+    if (playerInvolved && detail?.attacker && detail.defender && (result.attackerDied || result.defenderDied)) {
+      const lost = result.attackerDied ? detail.attacker : detail.defender;
+      const foe = result.attackerDied ? detail.defender : detail.attacker;
+      if (lost.civId === player && at) {
+        if (!Array.isArray(this.casualties)) this.casualties = [];
+        const n = 1 + (result.defenderDied && lost === detail.defender ? detail.stackLost ?? 0 : 0);
+        for (let i = 0; i < n; i++) {
+          this.casualties.push({ turn: this.turn, year: this.year, unit: this.unitLabel(lost), x: at.x, y: at.y, enemy: this.unitLabel(foe) });
+        }
+        if (this.casualties.length > 200) this.casualties.splice(0, this.casualties.length - 200);
+      }
+    }
     if (playerInvolved) {
       // COMBAT-STATUS-MISMATCH: status ticker + combat panel share the same resolution string
       this.log(result.log, 'combat', at, civIds);
@@ -2162,6 +2174,7 @@ export class Game {
   detonateNuke(x: number, y: number, byCivId: number): string {
     const victim = nukeVictim(this, x, y);
     const msg = detonate(this, x, y, byCivId);
+    this.lastNuke = { x, y, seq: (this.lastNuke?.seq ?? 0) + 1 };
     this.log(`${CIVS[byCivId]?.name ?? 'Someone'}: ${msg}`, 'combat', { x, y }, victim !== null ? [byCivId, victim] : [byCivId]);
     this.lastCombatAt = { x, y };
     this.refreshVision();
@@ -2564,13 +2577,19 @@ export class Game {
     return msg;
   }
 
-  /** Ransom for a lone barbarian leader (Civ II: 100 gold). */
+  /** Ransom for a lone barbarian leader (Civ II: 100 gold at the usual level). */
   static readonly BARBARIAN_RANSOM = 100;
+
+  /** Civ II: the leader's ransom scales with the barbarian level (50–150 gold). */
+  barbarianLeaderRansom(): number {
+    const byLevel: Record<string, number> = { villages: 50, sedentary: 75, restless: 100, raging: 150 };
+    return byLevel[this.config.barbarians ?? 'restless'] ?? Game.BARBARIAN_RANSOM;
+  }
 
   captureBarbarianLeader(unit: Unit, leaders: Unit[], x: number, y: number): void {
     const civ = this.civs[unit.civId]!;
     for (const l of leaders) this.removeUnit(l);
-    const gold = Game.BARBARIAN_RANSOM * leaders.length;
+    const gold = this.barbarianLeaderRansom() * leaders.length;
     civ.gold += gold;
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
     const msg = `Barbarian leader captured at (${x},${y})! Ransom paid: ${gold} gold.`;
@@ -3771,6 +3790,15 @@ export class Game {
     this.log(msg, 'info');
   }
 
+  /**
+   * The player's combat losses (Civ II casualty list): unit, date, place and enemy.
+   * Persisted; the last 200 are kept.
+   */
+  casualties: { turn: number; year: number; unit: string; x: number; y: number; enemy: string }[] = [];
+
+  /** Most recent nuclear blast (UI draws the explosion once per seq). Not persisted. */
+  lastNuke: { x: number; y: number; seq: number } | null = null;
+
   /** Last investigation report for the UI's read-only city dialog. Not persisted. */
   lastInvestigation: InvestigateReport | null = null;
 
@@ -4748,8 +4776,13 @@ export class Game {
    */
   healUnits(): void {
     for (const u of this.units) {
-      if (u.hp >= u.maxHp || u.embarkedOn !== null) continue;
+      if (u.hp >= u.maxHp) continue;
       const ut = this.getUnitType(u.typeId);
+      if (u.embarkedOn !== null) {
+        // Civ II: aircraft on a carrier deck are repaired like in a city (a third a turn).
+        if (ut.domain === 'air') u.hp = Math.min(u.maxHp, u.hp + Math.max(1, Math.ceil(u.maxHp / 3)));
+        continue;
+      }
       const city = this.cityAt(u.x, u.y);
       // Own or allied city (Civ II: allies repair each other's units).
       const ownCity = city && this.alliedWith(u.civId, city.civId) ? city : undefined;
@@ -6170,6 +6203,7 @@ export class Game {
       pendingPrompts: Array.isArray(this.pendingPrompts) ? this.pendingPrompts : [],
       warming: this.warming,
       nuclearWinter: this.nuclearWinter,
+      casualties: Array.isArray(this.casualties) ? this.casualties : [],
       nukeUse: this.nukeUse,
       knownGovernments: this.knownGovernments,
       nextPromptId: this.nextPromptId,
@@ -6400,6 +6434,9 @@ export class Game {
     if (!g.warming || typeof g.warming.pressure !== 'number') g.warming = { pressure: 0, events: 0 };
     if (!g.nuclearWinter || typeof g.nuclearWinter.pressure !== 'number') g.nuclearWinter = { pressure: 0, events: 0 };
     if (!g.nukeUse || typeof g.nukeUse !== 'object') g.nukeUse = {};
+    if (!Array.isArray(g.casualties)) g.casualties = [];
+    g.lastNuke = null;
+    g.lastInvestigation = null;
     g.cityShieldsThisTurn = new Map();
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.

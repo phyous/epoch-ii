@@ -177,13 +177,16 @@ section('Buildings & wonders');
   const bldSheet = pngSize(path.join(ASSETS, 'buildings.png'));
   check('buildings.json fits buildings.png', Math.ceil(bldMeta.icons.length / bldMeta.cols) * bldMeta.size <= bldSheet.h && bldMeta.cols * bldMeta.size <= bldSheet.w);
   const wonders = BUILDINGS.filter((b) => b.wonder);
-  check('wonder count 22–26', wonders.length >= 22 && wonders.length <= 26, `${wonders.length}`);
+  // Build 2 adds the Manhattan Project (Civ II), so the band widens to 28.
+  check('wonder count 22–28', wonders.length >= 22 && wonders.length <= 28, `${wonders.length}`);
   for (const b of BUILDINGS) {
     check(`building ${b.id} pedia`, pedia.has(b.id));
     if (b.requires) check(`building ${b.id} tech ${b.requires} exists`, techIds.has(b.requires));
     if (b.obsoleteBy) check(`building ${b.id} obsoleteBy tech ${b.obsoleteBy} exists`, techIds.has(b.obsoleteBy));
     if (b.wonder) {
-      const idx = WONDER_SPRITE_ORDER.indexOf(b.id);
+      // Build 2: a wonder without art may use a documented placeholder frame (ART_ALIAS, TODO(art)).
+      const own = WONDER_SPRITE_ORDER.indexOf(b.id);
+      const idx = own >= 0 ? own : WONDER_SPRITE_ORDER.indexOf(ART_ALIAS[b.id] ?? '');
       check(`wonder ${b.id} icon`, idx >= 0 && (idx + 1) * 32 <= wonderSheet.w, `frame ${idx}`);
       check(`wonder ${b.id} has an effect description`, b.effect.startsWith('Wonder:'));
     } else {
@@ -332,7 +335,8 @@ function board(): { g: Game; p: number; e: number } {
   check('upgrade target follows chain to newest', info0.to === 'mech_inf' || info0.to === 'musketman' || !!info0.to, `${info0.to}`);
   check('upgrade needs gold', !info0.ok);
   civ.gold = 5000;
-  check('upgrade in city succeeds', g.upgradeUnit(w) && w.typeId !== 'spearman', w.typeId);
+  // Build 2 (Civ II parity): no paid upgrades; only Leonardo's (Tinker's) Workshop upgrades.
+  check('no paid upgrade even with gold (Leonardo only)', !g.upgradeUnit(w) && w.typeId === 'spearman', w.typeId);
   void c;
 }
 {

@@ -165,6 +165,15 @@ function pickWeighted<T>(game: Game, items: T[], weights: number[]): T {
   return items[items.length - 1]!;
 }
 
+/** Civ II barbarian tribes, named in raid messages (by era). */
+const TRIBES_ANCIENT = ['Huns', 'Goths', 'Vandals', 'Visigoths', 'Celts', 'Scythians'];
+const TRIBES_LATER = ['Mongols', 'Vikings', 'Tatars', 'Saracens', 'Pirates', 'Corsairs'];
+
+export function tribeName(game: Game): string {
+  const late = game.civs.some((c) => c.alive && !c.isBarbarian && c.techs.includes('navigation'));
+  return game.rng.pick(late ? TRIBES_LATER : TRIBES_ANCIENT);
+}
+
 /** Spawn `count` raiders plus a barbarian leader on (x, y). */
 function spawnBand(game: Game, level: BarbarianLevel, count: number, x: number, y: number): Unit[] {
   const pool = barbarianUnitPool(game);
@@ -215,7 +224,7 @@ function spawnLandBand(game: Game, level: BarbarianLevel): string | null {
   if (!candidates.length) return null;
   const spot = pickWeighted(game, candidates, weights);
   spawnBand(game, level, bandSize(game, level), spot.x, spot.y);
-  return `Barbarians spotted near (${spot.x},${spot.y})!`;
+  return `Barbarians spotted near (${spot.x},${spot.y})! The ${tribeName(game)} are on the move.`;
 }
 
 /**
@@ -242,7 +251,7 @@ function spawnUprising(game: Game, level: BarbarianLevel): string | null {
   if (!candidates.length) return null;
   const spot = pickWeighted(game, candidates, weights);
   spawnBand(game, level, Math.max(1, bandSize(game, level) - 1), spot.x, spot.y);
-  return `An uprising! Barbarians rise in the hills near (${spot.x},${spot.y})!`;
+  return `An uprising! Barbarians rise in the hills near (${spot.x},${spot.y})! The ${tribeName(game)} threaten our lands.`;
 }
 
 /** Civ II sea-borne raid: a barbarian boat carrying 2–4 raiders appears off a coastal city. */
@@ -276,7 +285,7 @@ function spawnSeaRaid(game: Game, level: BarbarianLevel): string | null {
     u.embarkedOn = boat.id;
     boat.cargo.push(u.id);
   }
-  return `Barbarian ships sighted off ${city.name} (${spot.x},${spot.y})!`;
+  return `Barbarian ships sighted off ${city.name} (${spot.x},${spot.y})! The ${tribeName(game)} come by sea.`;
 }
 
 export function spawnBarbarians(game: Game): string | null {
@@ -486,6 +495,9 @@ export function runBarbarians(game: Game): void {
       game.spawnUnit(BARBARIAN_CIV_ID, captorType ?? pool[pool.length - 1]!, city.x, city.y).movesLeft = 0;
     }
   }
+
+  // Civ II: barbarian cities grow slowly (they keep only half their food each turn).
+  for (const city of game.cities) if (city.civId === BARBARIAN_CIV_ID) city.food = Math.floor(city.food / 2);
 
   // Civ II ransom: raiders next to an undefended city offer to spare it for gold.
   offerRansoms(game);
