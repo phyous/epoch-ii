@@ -5345,7 +5345,8 @@ test.describe('Epoch II', () => {
     expect(sync.hudTurn).toContain('Turn 205');
     expect(sync.hudYear).toMatch(/1825/);
     expect(sync.modal).toMatch(/Turns:\s*205/);
-    expect(sync.modal).toMatch(/Year:\s*1825/);
+    // Years always carry an era (design task 6: formatYear -> 'AD 1825').
+    expect(sync.modal).toMatch(/Year:\s*AD 1825/);
   });
 
   test('VICTORY-CITIES-COUNT: captured rival city counts on victory screen', async ({ page }) => {

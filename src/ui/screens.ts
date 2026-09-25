@@ -3,6 +3,7 @@
  * city list and military summary (Advisors tabs), government comparison helpers.
  * Each takes the App and renders into the shared overlay.
  */
+import { formatYear } from '../game/year';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { City, GameLogEntry, GovernmentDef, Unit } from '../game/types';
@@ -22,9 +23,8 @@ export function esc(s: string): string {
     .replace(/>/g, '&gt;');
 }
 
-export function fmtYear(y: number): string {
-  return y < 0 ? `${Math.abs(y)} BC` : `${y} AD`;
-}
+/** Year label: see formatYear (game/year.ts). */
+export const fmtYear = formatYear;
 
 function overlayEl(app: App): HTMLElement {
   const overlay = app.root.querySelector('[data-testid="overlay"]') as HTMLElement;

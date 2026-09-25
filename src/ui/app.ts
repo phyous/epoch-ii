@@ -3527,7 +3527,7 @@ export class App {
     }
     const shown = picks.slice(0, Math.max(6, lead.length + 3));
     const more = picks.length - shown.length;
-    const year = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
+    const year = fmtYear(g.year);
     el.innerHTML = `
       <div class="turn-report-head">
         <span class="turn-report-title">${glyph('report')} Turn ${turn} report</span>
@@ -5050,7 +5050,7 @@ export class App {
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     {
-      const y = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
+      const y = fmtYear(g.year);
       const yearEl = this.root.querySelector('[data-testid="hud-year"]');
       if (yearEl) yearEl.textContent = y;
       const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
@@ -9050,7 +9050,7 @@ export class App {
         <img class="end-banner" src="./assets/title_banner.png" alt="" width="732" height="160" />
         <h1>${win ? 'Victory!' : 'Defeat'}</h1>
         <p data-testid="victory-message">${v.message}</p>
-        <p class="muted">Type: ${v.type} · Turns: ${g.turn} · Year: ${g.year}</p>
+        <p class="muted">Type: ${v.type} · Turns: ${g.turn} · Year: ${fmtYear(g.year)}</p>
         ${barbNote}
         <div class="end-stats" data-testid="end-stats">
           <div data-testid="end-stat-score">${this.sheetIcon('gold')} Score ${stats.score}</div>
@@ -9141,7 +9141,7 @@ export class App {
     const layer = document.createElement('div');
     layer.className = 'confirm-layer';
     layer.dataset.testid = 'load-confirm';
-    const year = g.year < 0 ? `${-g.year} BC` : `${g.year} AD`;
+    const year = fmtYear(g.year);
     layer.innerHTML = `
       <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="load-confirm-title">
         <div class="civ2-titlebar"><span class="title-text" id="load-confirm-title">Load saved game?</span></div>

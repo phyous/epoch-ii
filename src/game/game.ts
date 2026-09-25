@@ -1,3 +1,4 @@
+import { formatYear } from './year';
 import type {
   City,
   Tile,
@@ -389,7 +390,7 @@ export class Game {
     this.knownGovernments = availableGovernments(this.playerCiv).map((g) => g.id);
     this.refreshVision();
     this.centerOnPlayer();
-    this.log(`Year ${this.year}. ${CIVS[config.playerCivId]!.leader} rises.`, 'info');
+    this.log(`${formatYear(this.year)}. ${CIVS[config.playerCivId]!.leader} rises.`, 'info');
   }
 
   /**
