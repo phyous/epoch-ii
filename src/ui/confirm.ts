@@ -122,8 +122,11 @@ export function armOrConfirm(btn: HTMLElement, armedLabel: string, ms = 3500): b
 }
 
 /** Touch: arm the button; mouse: open a dialog. Runs `onYes` once confirmed. */
-export function confirmAction(app: App, btn: HTMLElement, o: ConfirmOpts & { armedLabel: string }, onYes: () => void): void {
-  if (app.usesTouch()) {
+export function confirmAction(app: App, btn: HTMLElement, o: ConfirmOpts & { armedLabel: string }, onYes: () => void, ev?: Event): void {
+  // The press itself decides (hybrid laptops): touch/pen arms, mouse/keyboard asks in a dialog.
+  const pt = (ev as PointerEvent | undefined)?.pointerType;
+  const touch = pt === 'touch' || pt === 'pen' || (!pt && app.usesTouch());
+  if (touch) {
     if (armOrConfirm(btn, o.armedLabel)) onYes();
     return;
   }

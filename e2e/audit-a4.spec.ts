@@ -48,6 +48,12 @@ async function boot(page: Page, turns: number): Promise<void> {
         g.config.playerCivId = pc;
         g.endTurn();
       }
+      // A varied garrison so order menus and unit cycling have several unit types.
+      const pc = g.config.playerCivId;
+      const cap = g.cities.find((c: any) => c.civId === pc);
+      if (cap && new Set(g.units.filter((u: any) => u.civId === pc).map((u: any) => u.typeId)).size < 3) {
+        for (const t of ['settler', 'archer', 'horseman']) g.spawnUnit(pc, t, cap.x, cap.y);
+      }
     },
     turns
   );
@@ -74,7 +80,7 @@ async function reset(page: Page): Promise<void> {
   await page.evaluate(() => {
     const a = (window as unknown as W).__epochApp;
     const g = (window as unknown as W).__epochGame;
-    document.querySelectorAll('[data-testid="load-confirm"]').forEach((e) => e.remove());
+    document.querySelectorAll('[data-testid="load-confirm"], .confirm-layer').forEach((e) => e.remove());
     a.closeDrawer?.();
     a.hideOverlay();
     a.hideTileInfo?.();
@@ -396,7 +402,9 @@ const PROBES: Record<string, P> = {
       return { size: c.size, ...c.specialists };
     }, id);
     await reset(page);
-    return { ok: mid.entertainer >= 1 && after.taxman >= 1, note: `unwork → ${JSON.stringify(mid)}; click entertainer → ${JSON.stringify(after)} (no size≥5 gate for taxman/scientist)` };
+    // Civ II: taxmen and scientists need size 5+; below that an entertainer stays one.
+    const cycled = after.size >= 5 ? after.taxman >= 1 : after.entertainer >= 1 && after.taxman === 0;
+    return { ok: mid.entertainer >= 1 && cycled, note: `unwork → ${JSON.stringify(mid)}; click entertainer → ${JSON.stringify(after)} (size≥5 gate for taxman/scientist)` };
   },
   'CSC-03': async (page, form) => {
     const id = await openCity(page);
@@ -435,9 +443,10 @@ const PROBES: Record<string, P> = {
   },
   'CSC-13': async (page) => {
     await openCity(page);
-    const ok = await has(page, '[data-testid="trade-routes"]');
+    const routes = await has(page, '[data-testid="trade-routes"]');
+    const comm = await has(page, '[data-testid="city-commodities"]');
     await reset(page);
-    return { ok: false, note: `trade routes list present=${ok}, but no route values or supply/demand commodities` };
+    return { ok: routes && comm, note: `trade routes list=${routes}; supplied / demanded commodities=${comm} (build1)` };
   },
   'CSC-14': async () => ({ ok: true, note: 'DIVERGENT: all panels shown at once (scrolling sheet) instead of toggles' }),
   'CSC-15': async (page) => {
@@ -456,9 +465,9 @@ const PROBES: Record<string, P> = {
   },
   'CSC-19': async (page) => {
     await openCity(page);
-    const poll = await textIn(page, /pollution/);
+    const poll = await has(page, '[data-testid="city-pollution"]');
     await reset(page);
-    return { ok: false, note: `corruption as text line only; pollution chance shown=${poll}` };
+    return { ok: poll, note: `pollution chance shown=${poll} (build1); corruption as a ledger line` };
   },
   'CSC-20': async (page, form) => {
     const id = await openCity(page);
@@ -768,7 +777,7 @@ const pcity = (page: Page) =>
 const BUILD4: Record<string, P> = {
   'UI-01': async (page, form) => {
     await reset(page);
-    await page.getByTestId('btn-menu').click();
+    await page.getByTestId('btn-menu').click({ timeout: 20_000 });
     await page.waitForTimeout(250);
     const heads = await page.evaluate((f) => {
       const sel = f === 'desk' ? '[data-testid="menu-panel"] .menu-title' : '.drawer-group-title';
@@ -1173,7 +1182,9 @@ const BUILD4: Record<string, P> = {
       (window as unknown as W).__epochApp.showCity();
     });
     const g0 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
-    await page.getByTestId('btn-hurry').click();
+    // Phone: a real tap (touch pointer) arms the button; desktop: a mouse click opens the dialog.
+    if (form === 'desk') await page.getByTestId('btn-hurry').click();
+    else await page.getByTestId('btn-hurry').tap();
     await page.waitForTimeout(100);
     const g1 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
     let asked: string;
@@ -1182,7 +1193,7 @@ const BUILD4: Record<string, P> = {
       await page.getByTestId('buy-confirm-yes').click();
     } else {
       asked = ((await page.getByTestId('btn-hurry').textContent()) ?? '').trim();
-      await page.getByTestId('btn-hurry').click();
+      await page.getByTestId('btn-hurry').tap();
     }
     await page.waitForTimeout(150);
     const g2 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
@@ -1198,12 +1209,13 @@ const BUILD4: Record<string, P> = {
       delete c.soldTurn;
       (window as unknown as W).__epochApp.showCity();
     });
-    await page.getByTestId('btn-sell-barracks').click();
+    if (form === 'desk') await page.getByTestId('btn-sell-barracks').click();
+    else await page.getByTestId('btn-sell-barracks').tap();
     await page.waitForTimeout(100);
     const still = await page.evaluate((cid) => (window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid).buildings.includes('barracks'), id);
     const prompt = form === 'desk' ? await has(page, '[data-testid="sell-confirm"] [role="alertdialog"], [data-testid="sell-confirm"]') : ((await page.getByTestId('btn-sell-barracks').textContent()) ?? '').includes('Sell?');
     if (form === 'desk') await page.getByTestId('sell-confirm-yes').click();
-    else await page.getByTestId('btn-sell-barracks').click();
+    else await page.getByTestId('btn-sell-barracks').tap();
     await page.waitForTimeout(150);
     const gone = await page.evaluate((cid) => !(window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid).buildings.includes('barracks'), id);
     await reset(page);
@@ -1500,6 +1512,12 @@ function cheatProbe(section: string, act: (page: Page) => Promise<void>, check: 
     // Cheat mode stays on from CHT-01 (same page and game); open the panel from the Cheat menu.
     await page.evaluate(() => ((window as unknown as W).__epochApp.renderer.inspectX = -1));
     const open = async () => {
+      if (!page.viewportSize() || page.viewportSize()!.width > 900) {
+        await page.locator('#game').focus().catch(() => {});
+        await page.keyboard.press('Control+Shift+C');
+        await page.waitForTimeout(200);
+        return;
+      }
       await page.evaluate(() => (window as unknown as W).__epochApp.closeDrawer?.());
       await page.getByTestId('btn-menu').click();
       await page.waitForTimeout(200);
@@ -1682,6 +1700,7 @@ for (const form of ['desk', 'phone'] as Form[]) {
         try {
           r = await probe(page, form);
         } catch (e) {
+          if (process.env.A4_ERR_SHOTS) await shot(page, form, `ERR-${id}`).catch(() => {});
           r = { ok: false, note: `probe error: ${String(e).split('\n').filter(Boolean).slice(0, 6).join(' / ').slice(0, 400)}` };
           await settle(page).catch(() => {});
         }

@@ -6627,7 +6627,8 @@ export class App {
           testId: 'buy-confirm',
           armedLabel: `Tap again: spend ${hurry.cost} gold`,
         },
-        () => doBuy()
+        () => doBuy(),
+        ev
       );
     });
     const doBuy = () => {
@@ -6668,7 +6669,7 @@ export class App {
       });
     });
     overlay.querySelectorAll('[data-sell]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (ev) => {
         // CSC-09: selling is irreversible, so it asks first.
         const id = (btn as HTMLElement).dataset.sell!;
         const name = BUILDINGS.find((b) => b.id === id)?.name ?? id;
@@ -6688,7 +6689,8 @@ export class App {
             g.statusMessage = g.sellBuilding(city.id, id);
             this.showCity();
             this.updateHUD();
-          }
+          },
+          ev
         );
       });
     });
