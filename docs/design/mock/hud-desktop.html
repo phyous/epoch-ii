@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Epoch II: map HUD, desktop</title>
+<link rel="stylesheet" href="epoch-ds.css">
+<script src="glyphs.js"></script>
+<script src="../../../public/assets/map-rich-desktop-cities.js"></script>
+<style>
+  body { width: 1440px; height: 900px; overflow: hidden; position: relative; }
+  .map { position: absolute; inset: 0; }
+  .map img { position: absolute; left: -70px; top: -150px; width: 1510px; height: 1058px; image-rendering: pixelated; }
+  .vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 90% at 50% 55%, transparent 55%, rgba(5, 4, 3, 0.55)); }
+
+  /* Top bar */
+  .top { position: absolute; left: 0; right: 0; top: 0; height: 60px; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 10px;
+         box-shadow: 0 1px 0 var(--oak-950), 0 2px 0 var(--brass-600), 0 3px 0 var(--oak-950), 0 10px 24px rgba(0,0,0,.45); }
+  .crest { display: flex; align-items: center; gap: 10px; padding-right: 16px; border-right: var(--hairline-oak); height: 44px; }
+  .crest__flag { width: 34px; height: 40px; background: linear-gradient(180deg, #7cbcff, #3f7fcb); clip-path: polygon(0 0,100% 0,100% 78%,50% 100%,0 78%); display: grid; place-items: center; color: #fff6dc; box-shadow: inset 0 0 0 2px rgba(0,0,0,.3); }
+  .crest__flag .g { width: 20px; height: 20px; }
+  .crest__name { white-space: nowrap; font-family: var(--font-display); font-weight: 700; font-size: 16px; letter-spacing: .05em; color: var(--brass-200); line-height: 1.1; }
+  .crest__sub { font-size: 13px; color: var(--ink-on-oak-muted); }
+  .wells { display: flex; gap: 8px; align-items: center; }
+  .research { width: 250px; flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding: 0 12px; }
+  .research .row { display: flex; align-items: center; gap: 6px; font-size: 15px; }
+  .research .row .sub { margin-left: auto; }
+  .research .bar { height: 5px; }
+  .nav { margin-left: auto; display: flex; gap: 2px; }
+  .nav .btn { --h: 44px; padding: 0 12px; color: var(--ink-on-oak); font-weight: 700; font-size: 15px; background: transparent; box-shadow: none; }
+  .nav .btn .g { color: var(--brass-300); width: 22px; height: 22px; }
+  .nav .btn:hover, .nav .btn.on { background: rgba(232,197,106,.1); box-shadow: inset 0 -2px 0 var(--brass-400); }
+  .nav .sep { width: 1px; background: rgba(232,197,106,.2); margin: 10px 6px; }
+
+  /* Unit card bottom-left */
+  .unit { position: absolute; left: 16px; bottom: 16px; width: 468px; border-radius: 6px; box-shadow: var(--frame-brass), var(--e3); overflow: hidden; }
+  .unit__head { display: flex; gap: 14px; padding: 14px 16px 12px; align-items: center; }
+  .unit__port { width: 76px; height: 76px; border-radius: 50%; flex: none; background: radial-gradient(circle at 50% 40%, #2c3e2a, #10150e 75%); box-shadow: 0 0 0 2px var(--oak-950), 0 0 0 4px var(--brass-500), inset 0 -8px 16px rgba(0,0,0,.5); position: relative; overflow: hidden; }
+  .unit__port i { position: absolute; left: -10px; top: -14px; width: 96px; height: 96px; background: url('../../../public/assets/units.png') -672px 0 / 768px 672px; image-rendering: pixelated; }
+  .unit__name { font-family: var(--font-display); font-weight: 700; font-size: 22px; color: var(--brass-200); letter-spacing: .04em; }
+  .unit__stats { display: flex; gap: 14px; margin-top: 4px; font-size: 14px; color: var(--ink-on-oak-muted); }
+  .unit__stats b { color: var(--ink-on-oak); font-size: 15px; }
+  .hp { margin-top: 8px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-on-oak-muted); }
+  .hp .bar { flex: 1; height: 6px; }
+  .orders { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1px; background: rgba(0,0,0,.5); border-top: 1px solid var(--oak-950); }
+  .order { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 62px; color: var(--ink-on-oak); font-size: 13px; font-weight: 700; background: var(--woodgrain), linear-gradient(180deg, var(--oak-600), var(--oak-700)); box-shadow: inset 0 1px 0 rgba(255,230,180,.12); position: relative; }
+  .order .g { color: var(--brass-300); }
+  .order .kbd { position: absolute; top: 5px; right: 6px; font-size: 10px; padding: 2px 4px; }
+  .order.primary { background: linear-gradient(180deg, var(--brass-200), var(--brass-400) 60%, var(--brass-500)); color: var(--oak-900); }
+  .order.primary .g { color: var(--oak-800); }
+
+  /* Minimap + disc bottom-right */
+  .mini { position: absolute; right: 16px; bottom: 16px; width: 300px; height: 212px; border-radius: 6px; overflow: hidden; box-shadow: var(--frame-brass), var(--e3); }
+  .mini__head { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; }
+  .mini__head .t-eyebrow { color: var(--brass-300); }
+  .mini__head .btn--icon { --h: 28px; margin-left: auto; }
+  .mini__head .btn--icon .g { width: 18px; height: 18px; }
+  .mini img { display: block; width: 300px; height: 180px; image-rendering: pixelated; }
+  .disc { position: absolute; right: 30px; bottom: 244px; width: 116px; height: 116px; z-index: 2; }
+  .disc__label { font-size: 13px; }
+  .disc__sub { font: 700 11px/1 var(--font-ui); opacity: .75; margin-top: 3px; letter-spacing: .04em; text-transform: none; }
+
+  /* Right-edge notifications */
+  .notifs { position: absolute; right: 16px; top: 84px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  .notif .pi--2x { transform: scale(.75); }
+  .notif img.lead { width: 32px; height: 32px; object-fit: cover; }
+  .notif .when { font-weight: 500; color: var(--ink-on-oak-muted); font-size: 12px; margin-left: 6px; }
+
+  /* Map controls: left edge, quiet */
+  .mapctl { position: absolute; left: 16px; top: 84px; display: flex; flex-direction: column; gap: 6px; }
+  .mapctl .btn--icon { background: rgba(21,15,10,.82); box-shadow: 0 0 0 1px rgba(232,197,106,.35), var(--e2); border-radius: 4px; }
+
+  /* Tile tooltip */
+  .tip { left: 858px; top: 408px; width: 236px; }
+  .tip h4 { margin: 0 0 2px; font-family: var(--font-ui); font-weight: 800; font-size: 15px; color: var(--brass-200); }
+  .tip .yields { display: flex; gap: 10px; margin: 6px 0 2px; font-weight: 700; }
+  .tip::after { content: ''; position: absolute; left: 24px; bottom: -7px; width: 12px; height: 12px; background: var(--oak-900); transform: rotate(45deg); box-shadow: 1px 1px 0 var(--brass-600); }
+  .sel { position: absolute; left: 882px; top: 530px; width: 64px; height: 32px; transform: translate(-50%, -50%); }
+</style></head>
+<body>
+  <div class="map s-abyss"><img src="../../../public/assets/map-rich-desktop-alpha.png" alt=""></div>
+  <div class="vignette"></div>
+  <div id="banners"></div>
+  <svg class="sel" viewBox="0 0 64 32"><path d="M32 1L63 16 32 31 1 16z" fill="rgba(243,217,139,.18)" stroke="#f3d98b" stroke-width="2"/></svg>
+
+  <header class="top s-oak">
+    <div class="crest">
+      <div class="crest__flag" data-g="crown"></div>
+      <div><div class="crest__name">Roman Empire</div><div class="crest__sub">Caesar · Monarchy</div></div>
+    </div>
+    <div class="wells">
+      <span class="well"><span class="num">AD 810</span><span class="sub">Turn 141</span></span>
+      <span class="well"><i class="pi pi--gold"></i><span class="num">312</span><span class="delta">+18</span></span>
+      <span class="well research">
+        <span class="row"><i class="pi pi--science"></i><b>Philosophy</b><span class="sub">6 turns</span></span>
+        <span class="bar" style="--c: var(--y-science)"><i style="width: 62%"></i></span>
+      </span>
+      <span class="well"><i class="pi pi--happy"></i><span class="num">14</span><i class="pi pi--unhappy"></i><span class="num">3</span></span>
+    </div>
+    <nav class="nav">
+      <span class="btn" data-g="tech">Science</span>
+      <span class="btn" data-g="diplo">Diplomacy</span>
+      <span class="btn" data-g="gov">Government</span>
+      <span class="btn" data-g="advisors">Advisors</span>
+      <span class="btn" data-g="pedia">Pedia</span>
+      <span class="sep"></span>
+      <span class="btn btn--icon" data-g="menu" title="Game menu"></span>
+    </nav>
+  </header>
+
+  <div class="mapctl">
+    <span class="btn btn--icon" data-g="zoomin"></span>
+    <span class="btn btn--icon" data-g="zoomout"></span>
+    <span class="btn btn--icon" data-g="center"></span>
+  </div>
+
+  <div class="notifs">
+    <div class="notif"><span class="notif__ico"><img class="lead" src="../../../public/assets/leaders/2.png" alt=""></span>Mao requests an audience<span class="when">now</span></div>
+    <div class="notif"><span class="notif__ico"><i class="pi pi--2x pi--food"></i></span>Neapolis grew to size 6</div>
+    <div class="notif"><span class="notif__ico"><i class="pi pi--2x pi--shield"></i></span>Rome needs production</div>
+  </div>
+
+  <div class="tip">
+    <h4>Grassland · River</h4>
+    <div class="t-caption" style="color: var(--ink-on-oak-muted)">Worked by Capua · Road</div>
+    <div class="yields"><span><i class="pi pi--food"></i> 2</span><span><i class="pi pi--shield"></i> 1</span><span><i class="pi pi--trade"></i> 2</span></div>
+    <div class="t-caption" style="color: var(--ink-on-oak-muted)">Horseman · 2 moves left · click to move</div>
+  </div>
+
+  <section class="unit s-oak">
+    <div class="unit__head">
+      <div class="unit__port"><i></i></div>
+      <div style="flex:1">
+        <div style="display:flex;align-items:center;gap:10px"><span class="unit__name">Horseman</span><span class="chip">Veteran</span><span class="t-caption" style="margin-left:auto;color:var(--ink-on-oak-muted)">Capua</span></div>
+        <div class="unit__stats"><span>ATK <b>2</b></span><span>DEF <b>1</b></span><span>MOVES <b>2 / 2</b></span><span>FP <b>1</b></span></div>
+        <div class="hp"><span>HP</span><span class="bar" style="--c: var(--go-400)"><i style="width: 100%"></i></span><span class="num" style="color:var(--ink-on-oak)">10/10</span></div>
+      </div>
+    </div>
+    <div class="orders">
+      <div class="order primary" data-g="explore">Explore<span class="kbd">X</span></div>
+      <div class="order" data-g="goto">Go to<span class="kbd">G</span></div>
+      <div class="order" data-g="fortify">Fortify<span class="kbd">F</span></div>
+      <div class="order" data-g="sentry">Sentry<span class="kbd">S</span></div>
+      <div class="order" data-g="skip">Skip<span class="kbd">Sp</span></div>
+      <div class="order" data-g="more">More</div>
+    </div>
+  </section>
+
+  <div class="disc"><div><svg class="g" viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6"/></svg><div class="disc__label">Next unit</div><div class="disc__sub">3 need orders</div></div><span class="disc__badge">3</span></div>
+
+  <section class="mini s-oak">
+    <div class="mini__head"><span class="t-eyebrow">World</span><span class="btn btn--icon" data-g="map"></span></div>
+    <img src="../../../public/assets/minimap-rich.png" alt="">
+  </section>
+
+<script>
+  const civ = { 0: '#4f8fd8', 2: '#c8242f', 5: '#e0702a', 8: '#7a62e0', 16: '#6fb24a' };
+  const host = document.getElementById('banners');
+  const img = { x: -70, y: -150, s: 1 };
+  for (const c of window.CITIES_DESKTOP) {
+    const x = img.x + (c.x + c.w / 2) * img.s, y = img.y + c.y * img.s + 4;
+    if (x < 20 || x > 1420 || y < 70 || y > 880) continue;
+    const pct = [40, 70, 20, 85, 55, 10, 30, 90, 65, 45][c.name.length % 10];
+    host.insertAdjacentHTML('beforeend', `<div class="banner ${c.own ? '' : 'banner--foreign'}" style="left:${x}px;top:${y}px;--civ:${civ[c.civ] || '#888'}"><span class="banner__size">${c.size}</span><span class="banner__name">${c.name}</span>${c.own ? `<span class="banner__prod"><i style="width:${pct}%"></i></span>` : ''}</div>`);
+  }
+</script>
+</body></html>

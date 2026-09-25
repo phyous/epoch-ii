@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Epoch II: title, desktop</title>
+<link rel="stylesheet" href="epoch-ds.css">
+<script src="glyphs.js"></script>
+<style>
+  body { width: 1440px; height: 900px; overflow: hidden; position: relative; }
+  .splash { position: absolute; inset: -20px; background: url('../../../public/assets/title_splash.png') 62% 40% / cover; }
+  .shade { position: absolute; inset: 0; background:
+      linear-gradient(90deg, rgba(10,7,4,.92) 0%, rgba(10,7,4,.78) 26%, rgba(10,7,4,.15) 52%, transparent 70%),
+      linear-gradient(0deg, rgba(10,7,4,.7), transparent 30%); }
+  .left { position: absolute; left: 88px; top: 0; bottom: 0; width: 470px; display: flex; flex-direction: column; justify-content: center; }
+  .logo { width: 470px; filter: drop-shadow(0 10px 24px rgba(0,0,0,.6)); }
+  .tag { margin: 14px 0 0 4px; color: var(--brass-200); opacity: .9; font-size: 19px; }
+  .rule { width: 360px; margin: 26px 0 24px 4px; }
+  .menu { display: flex; flex-direction: column; gap: 10px; width: 380px; margin-left: 4px; }
+  .cont { justify-content: flex-start; gap: 14px; height: 68px; padding: 0 18px; }
+  .cont .crest { width: 34px; height: 40px; flex: none; background: linear-gradient(180deg, #7cbcff, #3f7fcb); clip-path: polygon(0 0,100% 0,100% 78%,50% 100%,0 78%); display: grid; place-items: center; color: #fff6dc; }
+  .cont .crest .g { width: 18px; height: 18px; }
+  .cont .lines { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-shadow: none; }
+  .cont .lines b { font-size: 20px; }
+  .cont .lines small { font: 600 13px/1 var(--font-ui); opacity: .75; }
+  .cont .go { margin-left: auto; }
+  .item { display: flex; align-items: center; gap: 14px; height: 50px; padding: 0 18px; border-radius: var(--r-1); color: var(--ink-on-oak); font: 700 19px/1 var(--font-ui); letter-spacing: .01em; }
+  .item .g { color: var(--brass-300); }
+  .item:hover, .item.hover { background: linear-gradient(90deg, rgba(232,197,106,.16), transparent); box-shadow: inset 3px 0 0 var(--brass-400); }
+  .item .hint { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--ink-on-oak-muted); }
+  .row { display: flex; gap: 6px; margin-top: 6px; }
+  .row .item { flex: 1; height: 44px; font-size: 16px; color: var(--ink-on-oak-muted); }
+  .foot { position: absolute; left: 92px; bottom: 28px; font-size: 13px; color: rgba(244,232,200,.55); }
+  .ver { position: absolute; right: 28px; bottom: 28px; font-size: 13px; color: rgba(244,232,200,.55); display: flex; gap: 16px; align-items: center; }
+  .ver .btn--icon { --h: 40px; background: rgba(13,9,6,.6); border-radius: 50%; box-shadow: 0 0 0 1px rgba(232,197,106,.35); }
+</style></head>
+<body>
+  <div class="splash"></div>
+  <div class="shade"></div>
+  <div class="left">
+    <img class="logo" src="../../../public/assets/title_banner.png" alt="Epoch II">
+    <div class="tag t-speech">Build an empire to stand the test of time.</div>
+    <hr class="rule rule--brass">
+    <div class="menu">
+      <span class="btn btn--primary btn--lg cont"><span class="crest" data-g="crown"></span><span class="lines"><b>Continue</b><small>Romans · Turn 141 · AD 810 · saved 2 h ago</small></span><svg class="g go" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></span>
+      <span class="item hover" data-g="plus">New Game<span class="hint">choose a civilization</span></span>
+      <span class="item" data-g="scroll">Load Game<span class="hint">4 saves</span></span>
+      <span class="item" data-g="sword">Tiny Duel<span class="hint">a 30-minute skirmish</span></span>
+      <div class="row"><span class="item" data-g="settings">Options</span><span class="item" data-g="pedia">Credits</span></div>
+    </div>
+  </div>
+  <div class="foot">Original art and design. Not affiliated with Civilization or MicroProse.</div>
+  <div class="ver"><span>build 2322929</span><span class="btn btn--icon" data-g="speaker" title="Sound"></span></div>
+</body></html>
