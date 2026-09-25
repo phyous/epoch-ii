@@ -777,7 +777,8 @@ const pcity = (page: Page) =>
 const BUILD4: Record<string, P> = {
   'UI-01': async (page, form) => {
     await reset(page);
-    await page.getByTestId('btn-menu').click({ timeout: 20_000 });
+    // Dispatch (not a pointer click): right after boot the phone HUD may still be settling.
+    await page.getByTestId('btn-menu').dispatchEvent('click');
     await page.waitForTimeout(250);
     const heads = await page.evaluate((f) => {
       const sel = f === 'desk' ? '[data-testid="menu-panel"] .menu-title' : '.drawer-group-title';

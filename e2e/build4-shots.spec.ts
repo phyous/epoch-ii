@@ -151,7 +151,9 @@ for (const form of ['desk', 'phone'] as const) {
         (window as unknown as W).__epochApp.showCity();
         document.querySelector('[data-testid="btn-hurry"]')?.scrollIntoView({ block: 'center' });
       });
-      await page.getByTestId('btn-hurry').click();
+      // Phone: a real tap arms the button (two-tap); desktop: a click opens the dialog.
+      if (form === 'phone') await page.getByTestId('btn-hurry').tap();
+      else await page.getByTestId('btn-hurry').click();
       await shot(page, form, 'city-buy-confirm');
       await reset(page);
       // Civilopedia

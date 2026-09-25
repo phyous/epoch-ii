@@ -976,3 +976,13 @@ button.btn.armed {
 @media (min-width: 901px) {
   .advisors-overview .advisor-grid-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.confirm-layer .modal.b4-win-sm { max-width: 540px; }
+.list__row.wonder-row { display: grid; }
+.list__row.top5-row { display: grid; }
+@media (max-width: 700px) {
+  .tabs { flex-wrap: nowrap; overflow-x: auto; gap: var(--sp-4); scrollbar-width: none; }
+  .tabs .tab { flex: none; white-space: nowrap; }
+  .list__row.top5-row { grid-template-columns: 2rem minmax(0, 1fr) auto auto; gap: var(--sp-2); }
+  .top5-wonders:empty { display: none; }
+  .top5-wonders { grid-column: 2 / -1; grid-row: 2; }
+}
