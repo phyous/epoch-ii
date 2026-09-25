@@ -1947,6 +1947,8 @@ export class Game {
         : this.landCargo(transport)[0];
     if (!u) return false;
     this.detachFromTransport(u);
+    // Belt: always drop it from THIS transport's list too (a unit listed on two ships, or
+    // with a stale embarkedOn, used to stay in `cargo` and spin AI unload loops forever).
     transport.cargo = (Array.isArray(transport.cargo) ? transport.cargo : []).filter((id) => Number(id) !== Number(u.id));
     u.x = landX;
     u.y = landY;

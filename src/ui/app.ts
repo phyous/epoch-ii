@@ -980,7 +980,6 @@ export class App {
           <div class="hud-stats">
             <span class="hud-stat-well" data-testid="hud-year"></span>
             <span class="hud-stat-well hud-gold-btn" data-testid="hud-gold" role="button" tabindex="0" aria-label="Tax rates"></span>
-            <span class="hud-stat-well hud-warming hidden" data-testid="hud-warming"></span>
             <span class="hud-stat-well hud-science-btn" data-testid="hud-science" role="button" tabindex="0"></span>
             <span class="hud-stat-well" data-testid="hud-turn"></span>
             <span class="hud-space hidden" data-testid="hud-space" role="button" tabindex="0"></span>
@@ -4448,8 +4447,28 @@ export class App {
   }
 
   /**
-   * Generic yes/no dialog (pillage, nuke, expel…): modal on desktop, bottom sheet on
-   * phones (responsive .modal). Esc or Cancel closes it without acting.
+   * Design-system window (DIRECTION.md §5.2): brass-framed window with an oak title bar,
+   * parchment body and a footer dock; a bottom sheet below 700 px (style.css `.ds.win`).
+   * `foot` holds the buttons in the spec order: destructive far left, spacer, secondary,
+   * primary rightmost.
+   */
+  dsWindow(o: { testid: string; title: string; meta?: string; size?: 'sm' | 'md'; body: string; foot: string; closeId: string; alert?: boolean }): string {
+    return `<div class="ds win${o.size === 'sm' ? ' win--sm' : ''}" data-testid="${o.testid}" role="${o.alert ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-labelledby="${o.testid}-title">
+        <div class="win__grab" aria-hidden="true"></div>
+        <div class="win__head">
+          <h2 class="win__title" id="${o.testid}-title">${o.title}</h2>
+          ${o.meta ? `<span class="win__meta">${o.meta}</span>` : ''}
+          <button type="button" class="btn btn--icon" data-testid="${o.closeId}" aria-label="Close" title="Close (Esc)"${o.meta ? '' : ' style="margin-left:auto"'}>${glyph('close')}</button>
+        </div>
+        <div class="win__body">${o.body}</div>
+        <div class="win__foot">${o.foot}</div>
+      </div>`;
+  }
+
+  /**
+   * Generic yes/no dialog (pillage, nuke, expel, ransom): a small design-system window
+   * (bottom sheet on phones). A destructive confirm sits far left in madder; otherwise
+   * the confirm is the brass primary on the right. Esc or Cancel closes it without acting.
    */
   showConfirmDialog(
     opts: { testid: string; title: string; body: string; confirm: string; cancel?: string; danger?: boolean },
@@ -4460,17 +4479,17 @@ export class App {
     if (!overlay) return;
     overlay.classList.remove('hidden');
     sfxUiOpenModal();
-    overlay.innerHTML = `
-      <div class="modal prompt-modal confirm-modal" data-testid="${opts.testid}" role="alertdialog" aria-modal="true">
-        ${this.modalTitlebar(escAttr(opts.title), '', `${opts.testid}-x`)}
-        <div class="modal-body">
-          ${opts.body}
-          <div class="btn-row">
-            <button type="button" data-testid="${opts.testid}-no">${escAttr(opts.cancel ?? 'Cancel')}</button>
-            <button type="button" class="primary${opts.danger ? ' danger' : ''}" data-testid="${opts.testid}-yes">${escAttr(opts.confirm)}</button>
-          </div>
-        </div>
-      </div>`;
+    const yes = `<button type="button" class="btn ${opts.danger ? 'btn--danger' : 'btn--primary'}" data-testid="${opts.testid}-yes">${escAttr(opts.confirm)}</button>`;
+    const no = `<button type="button" class="btn btn--secondary" data-testid="${opts.testid}-no">${escAttr(opts.cancel ?? 'Cancel')}</button>`;
+    overlay.innerHTML = this.dsWindow({
+      testid: opts.testid,
+      title: escAttr(opts.title),
+      size: 'sm',
+      alert: true,
+      closeId: `${opts.testid}-x`,
+      body: opts.body,
+      foot: opts.danger ? `${yes}<span class="spacer"></span>${no}` : `${no}${yes}`,
+    });
     this.screen = 'playing';
     const close = (yes: boolean) => {
       this.hideOverlay();
@@ -4523,38 +4542,36 @@ export class App {
     if (step === 'missions') {
       const rows = menu.missions
         .map((m) => {
-          const quote = m.cost ? `<span class="mission-cost" data-testid="spy-cost-${m.id}">${m.cost} gold</span>` : '';
-          return `<button type="button" class="mission-btn${m.ok ? '' : ' act-disabled'}" data-spy-mission="${m.id}" data-testid="spy-mission-${m.id}"${m.ok ? '' : ` aria-disabled="true" data-reason="${escAttr(m.reason)}"`}>
-              <span class="mission-name">${escAttr(m.label)}</span>${quote}
-              <span class="mission-note">${escAttr(m.ok ? notes[m.id] ?? '' : m.reason)}</span></button>`;
+          // Gold quotes (incite / subvert) sit in the trailing caption of each row.
+          const quote = m.cost ? `<span class="choice__cost" data-testid="spy-cost-${m.id}">${m.cost} gold</span>` : '';
+          return `<li><button type="button" class="choice" data-spy-mission="${m.id}" data-testid="spy-mission-${m.id}"${m.ok ? '' : ` aria-disabled="true" data-reason="${escAttr(m.reason)}"`}>
+              <span class="choice__name">${escAttr(m.label)}</span>${quote}
+              <span class="choice__note">${escAttr(m.ok ? notes[m.id] ?? '' : m.reason)}</span></button></li>`;
         })
         .join('');
-      body = `<p class="muted">${escAttr(ut.name)} in ${escAttr(city.name)} (${escAttr(owner?.adjective ?? '')}, size ${city.size}). Treasury: ${g.playerCiv.gold} gold.</p>
-        <div class="spy-menu mission-list" data-testid="spy-menu">${rows}</div>`;
+      body = `<p class="win__lead">${escAttr(ut.name)} in ${escAttr(city.name)} (${escAttr(owner?.adjective ?? '')}, size ${city.size}). Treasury: ${g.playerCiv.gold} gold.</p>
+        <ul class="spy-menu choice-list" data-testid="spy-menu">${rows}</ul>`;
     } else if (step === 'steal') {
-      body = `<p class="muted">Which advance should the Agent steal? A chosen advance is harder to get.</p>
-        <div class="mission-list" data-testid="spy-tech-list">
-          <button type="button" class="mission-btn" data-spy-steal="" data-testid="spy-tech-random"><span class="mission-name">Any advance</span><span class="mission-note">Safest</span></button>
-          ${menu.techChoices.map((t) => `<button type="button" class="mission-btn" data-spy-steal="${t.id}" data-testid="spy-tech-${t.id}"><span class="mission-name">${escAttr(t.name)}</span></button>`).join('')}
-        </div>`;
+      body = `<p class="win__lead">Which advance should the Agent steal? A chosen advance is harder to get.</p>
+        <ul class="choice-list" data-testid="spy-tech-list">
+          <li><button type="button" class="choice" data-spy-steal="" data-testid="spy-tech-random"><span class="choice__name">Any advance</span><span class="choice__note">Safest</span></button></li>
+          ${menu.techChoices.map((t) => `<li><button type="button" class="choice" data-spy-steal="${t.id}" data-testid="spy-tech-${t.id}"><span class="choice__name">${escAttr(t.name)}</span></button></li>`).join('')}
+        </ul>`;
     } else {
-      body = `<p class="muted">What should the Agent sabotage? A chosen target is harder to hit (Walls hardest).</p>
-        <div class="mission-list" data-testid="spy-target-list">
-          <button type="button" class="mission-btn" data-spy-target="" data-testid="spy-target-random"><span class="mission-name">Anything</span><span class="mission-note">Safest</span></button>
-          ${menu.sabotageTargets.map((t) => `<button type="button" class="mission-btn" data-spy-target="${t.id}" data-testid="spy-target-${t.id}"><span class="mission-name">${escAttr(t.name)}</span></button>`).join('')}
-        </div>`;
+      body = `<p class="win__lead">What should the Agent sabotage? A chosen target is harder to hit (Walls hardest).</p>
+        <ul class="choice-list" data-testid="spy-target-list">
+          <li><button type="button" class="choice" data-spy-target="" data-testid="spy-target-random"><span class="choice__name">Anything</span><span class="choice__note">Safest</span></button></li>
+          ${menu.sabotageTargets.map((t) => `<li><button type="button" class="choice" data-spy-target="${t.id}" data-testid="spy-target-${t.id}"><span class="choice__name">${escAttr(t.name)}</span></button></li>`).join('')}
+        </ul>`;
     }
-    overlay.innerHTML = `
-      <div class="modal spy-modal" data-testid="spy-dialog" role="dialog" aria-modal="true">
-        ${this.modalTitlebar(step === 'missions' ? 'Espionage' : step === 'steal' ? 'Steal Technology' : 'Industrial Sabotage', escAttr(city.name), 'spy-dialog-x')}
-        <div class="modal-body">
-          ${body}
-          <div class="btn-row">
-            ${step === 'missions' ? '' : '<button type="button" data-testid="spy-back">Back</button>'}
-            <button type="button" data-testid="spy-cancel">Keep moving</button>
-          </div>
-        </div>
-      </div>`;
+    overlay.innerHTML = this.dsWindow({
+      testid: 'spy-dialog',
+      title: step === 'missions' ? 'Espionage' : step === 'steal' ? 'Steal Technology' : 'Industrial Sabotage',
+      meta: escAttr(city.name),
+      closeId: 'spy-dialog-x',
+      body,
+      foot: `${step === 'missions' ? '' : '<button type="button" class="btn btn--secondary" data-testid="spy-back">Back</button><span class="spacer"></span>'}<button type="button" class="btn btn--secondary" data-testid="spy-cancel">Keep moving</button>`,
+    });
     this.screen = 'playing';
     // Keep moving (Civ II): the unit stays outside — back to where it stepped in from.
     const close = () => {
@@ -4625,17 +4642,17 @@ export class App {
     overlay.classList.remove('hidden');
     const prod = r.production ? UNIT_TYPES.find((t) => t.id === r.production)?.name ?? BUILDINGS.find((b) => b.id === r.production)?.name ?? r.production : 'Nothing';
     const blds = r.buildings.map((b) => BUILDINGS.find((x) => x.id === b)?.name ?? b);
-    overlay.innerHTML = `
-      <div class="modal spy-modal" data-testid="spy-report" role="dialog" aria-modal="true">
-        ${this.modalTitlebar(`Report: ${escAttr(r.name)}`, `size ${r.size}`, 'spy-report-x')}
-        <div class="modal-body">
-          <p><strong>Building:</strong> ${escAttr(prod)} (${r.shields} shields stored)</p>
+    overlay.innerHTML = this.dsWindow({
+      testid: 'spy-report',
+      title: `Report: ${escAttr(r.name)}`,
+      meta: `size ${r.size}`,
+      closeId: 'spy-report-x',
+      body: `<p><strong>Building:</strong> ${escAttr(prod)} (${r.shields} shields stored)</p>
           <p><strong>Improvements:</strong> ${blds.length ? escAttr(blds.join(', ')) : 'none'}</p>
           <p><strong>Units inside:</strong> ${r.units.length ? escAttr(r.units.join(', ')) : 'none'}</p>
-          <p><strong>Treasury:</strong> ${r.gold} gold</p>
-          <div class="btn-row"><button type="button" class="primary" data-testid="spy-report-ok">Close</button></div>
-        </div>
-      </div>`;
+          <p><strong>Treasury:</strong> ${r.gold} gold</p>`,
+      foot: '<button type="button" class="btn btn--primary" data-testid="spy-report-ok">Close</button>',
+    });
     const close = () => {
       this.hideOverlay();
       this.maybeAutoAdvance();
@@ -4659,20 +4676,20 @@ export class App {
     if (!overlay) return;
     overlay.classList.remove('hidden');
     const row = (id: string, label: string, ok: boolean, note: string, cost?: number) =>
-      `<button type="button" class="mission-btn${ok ? '' : ' act-disabled'}" data-unit-mission="${id}" data-testid="spy-unit-${id}"${ok ? '' : ` aria-disabled="true" data-reason="${escAttr(note)}"`}>
-        <span class="mission-name">${label}</span>${cost ? `<span class="mission-cost">${cost} gold</span>` : ''}<span class="mission-note">${escAttr(note)}</span></button>`;
-    overlay.innerHTML = `
-      <div class="modal spy-modal" data-testid="spy-unit-dialog" role="dialog" aria-modal="true">
-        ${this.modalTitlebar('Espionage', `${escAttr(owner?.adjective ?? '')} ${escAttr(tname)}`, 'spy-unit-x')}
-        <div class="modal-body">
-          <p class="muted">Our ${escAttr(g.getUnitType(u.typeId).name)} approaches a lone ${escAttr(owner?.adjective ?? '')} ${escAttr(tname)}. Treasury: ${g.playerCiv.gold} gold.</p>
-          <div class="mission-list">
+      `<li><button type="button" class="choice" data-unit-mission="${id}" data-testid="spy-unit-${id}"${ok ? '' : ` aria-disabled="true" data-reason="${escAttr(note)}"`}>
+        <span class="choice__name">${label}</span>${cost ? `<span class="choice__cost">${cost} gold</span>` : ''}<span class="choice__note">${escAttr(note)}</span></button></li>`;
+    overlay.innerHTML = this.dsWindow({
+      testid: 'spy-unit-dialog',
+      title: 'Espionage',
+      meta: `${escAttr(owner?.adjective ?? '')} ${escAttr(tname)}`,
+      closeId: 'spy-unit-x',
+      body: `<p class="win__lead">Our ${escAttr(g.getUnitType(u.typeId).name)} approaches a lone ${escAttr(owner?.adjective ?? '')} ${escAttr(tname)}. Treasury: ${g.playerCiv.gold} gold.</p>
+          <ul class="choice-list">
             ${row('bribe', 'Bribe Unit', info.bribe.ok, info.bribe.ok ? 'The unit defects to us.' : info.bribe.reason, info.bribe.cost)}
             ${u.typeId === 'agent' ? row('sabotage', 'Sabotage Unit', info.sabotage.ok, info.sabotage.ok ? 'Halves its hit points.' : info.sabotage.reason) : ''}
-          </div>
-          <div class="btn-row"><button type="button" data-testid="spy-unit-cancel">Cancel</button></div>
-        </div>
-      </div>`;
+          </ul>`,
+      foot: '<button type="button" class="btn btn--secondary" data-testid="spy-unit-cancel">Cancel</button>',
+    });
     const close = () => {
       this.hideOverlay();
       this.updateHUD();
@@ -4715,23 +4732,23 @@ export class App {
     if (!overlay) return;
     overlay.classList.remove('hidden');
     const wName = co.wonder.wonderId ? BUILDINGS.find((b) => b.id === co.wonder.wonderId)?.name ?? 'wonder' : '';
-    const row = (id: string, label: string, ok: boolean, note: string) =>
+    const row = (id: string, label: string, ok: boolean, gain: string, note: string) =>
       ok
-        ? `<button type="button" class="mission-btn" data-caravan="${id}" data-testid="caravan-${id}"><span class="mission-name">${label}</span><span class="mission-note">${escAttr(note)}</span></button>`
+        ? `<li><button type="button" class="choice" data-caravan="${id}" data-testid="caravan-${id}"><span class="choice__name">${label}</span><span class="choice__cost">${gain}</span><span class="choice__note">${escAttr(note)}</span></button></li>`
         : '';
-    overlay.innerHTML = `
-      <div class="modal spy-modal caravan-modal" data-testid="caravan-dialog" role="dialog" aria-modal="true">
-        ${this.modalTitlebar(`${escAttr(ut.name)} arrives`, escAttr(city.name), 'caravan-x')}
-        <div class="modal-body">
-          <p class="muted">Our ${escAttr(ut.name)} has reached ${escAttr(city.name)}.</p>
-          <div class="mission-list">
-            ${row('trade', 'Establish Trade Route', co.trade.ok, `+${co.trade.bonus} gold and science now, trade every turn`)}
-            ${row('market', 'Enter Marketplace', co.market.ok, `Sell the ${co.market.commodity} for +${co.market.bonus} gold${co.market.demanded ? ' (in demand)' : ''}`)}
-            ${row('wonder', `Help build ${escAttr(wName)}`, co.wonder.ok, `+${co.wonder.shields} shields`)}
-          </div>
-          <div class="btn-row"><button type="button" data-testid="caravan-keep">Keep moving</button></div>
-        </div>
-      </div>`;
+    overlay.innerHTML = this.dsWindow({
+      testid: 'caravan-dialog',
+      title: `${escAttr(ut.name)} arrives`,
+      meta: escAttr(city.name),
+      closeId: 'caravan-x',
+      body: `<p class="win__lead">Our ${escAttr(ut.name)} has reached ${escAttr(city.name)}.</p>
+          <ul class="choice-list">
+            ${row('trade', 'Establish Trade Route', co.trade.ok, `+${co.trade.bonus} gold`, 'Gold and science now, trade every turn')}
+            ${row('market', 'Enter Marketplace', co.market.ok, `+${co.market.bonus} gold`, `Sell the ${co.market.commodity}${co.market.demanded ? ' (in demand)' : ''}`)}
+            ${row('wonder', `Help build ${escAttr(wName)}`, co.wonder.ok, `+${co.wonder.shields} shields`, 'The caravan joins the work')}
+          </ul>`,
+      foot: '<button type="button" class="btn btn--secondary" data-testid="caravan-keep">Keep moving</button>',
+    });
     const close = () => {
       this.hideOverlay();
       this.updateHUD();
@@ -4777,7 +4794,7 @@ export class App {
             <li>Cities in the blast lose half their people; fallout covers the land.</li>
             <li>Every nation condemns us${peace ? `, and this declares war on the ${escAttr(CIVS[victim!]?.name ?? 'target')}` : ''}.</li>
           </ul>
-          ${guard ? `<p class="warn" data-testid="nuke-sdi-warning">SDI Defense in ${escAttr(guard.name)} will destroy the missile.</p>` : ''}`,
+          ${guard ? `<p class="win__warn" data-testid="nuke-sdi-warning">SDI Defense in ${escAttr(guard.name)} will destroy the missile.</p>` : ''}`,
         confirm: 'Launch',
         danger: true,
       },
@@ -4805,7 +4822,7 @@ export class App {
       {
         testid: 'ransom-dialog',
         title: 'Barbarian ultimatum',
-        body: `<p>Barbarians stand before undefended <strong>${escAttr(city.name)}</strong>. Their leader demands <strong>${pr.gold} gold</strong> to spare the city.</p><p class="muted">Treasury: ${g.playerCiv.gold} gold.</p>`,
+        body: `<p>Barbarians stand before undefended <strong>${escAttr(city.name)}</strong>. Their leader demands <strong>${pr.gold} gold</strong> to spare the city.</p><p class="win__lead">Treasury: ${g.playerCiv.gold} gold.</p>`,
         confirm: `Pay ${pr.gold} gold`,
         cancel: 'Refuse',
       },
@@ -5711,23 +5728,21 @@ export class App {
         const runway = ng.net < 0 ? Math.floor(civ.gold / -ng.net) : Infinity;
         const warn = runway <= 5;
         goldEl.classList.toggle('hud-gold-warn', warn);
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${ng.net >= 0 ? '+' : '−'}${Math.abs(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>`;
+        // Civ II global-warming "sun" (inside the gold well so the HUD row never grows):
+        // hidden until pollution exists, then yellow → orange → red with warming pressure.
+        const risk = warmingRisk(g.map, g.warming);
+        const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
+        const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
+        const sun = level
+          ? `<span class="hud-warming hud-sun hud-sun-${level}" data-testid="hud-warming" data-level="${level}" title="Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world">☀</span>`
+          : '';
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${ng.net >= 0 ? '+' : '−'}${Math.abs(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
         goldEl.setAttribute(
           'title',
           `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${ng.net >= 0 ? '+' : ''}${ng.net}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
         );
       }
-      // Civ II global-warming "sun": hidden until pollution builds pressure; yellow → orange → red.
-      const warmEl = this.root.querySelector('[data-testid="hud-warming"]') as HTMLElement | null;
-      if (warmEl) {
-        const risk = warmingRisk(g.map, g.warming);
-        const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
-        const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
-        warmEl.classList.toggle('hidden', !level);
-        warmEl.dataset.level = level;
-        warmEl.innerHTML = level ? `<span class="hud-sun hud-sun-${level}" aria-hidden="true">☀</span><span class="hud-sun-num">${Math.round(risk * 100)}%</span>` : '';
-        warmEl.setAttribute('title', `Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world. Clean pollution and build Mass Transit, Recycling and Solar Plants.`);
-      }
+
       const techFull = civ.researching
         ? civ.researching === 'future_tech'
           ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
@@ -7385,7 +7400,7 @@ export class App {
         return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
-          <span class="tech-node-name">${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}${isGoal ? '⚑ ' : ''}${tech.name}</span>
+          ${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${isGoal ? '⚑ ' : ''}${tech.name}</span>
           <span class="tech-node-meta">${g.researchCost(civ, tech.id)}${turnsLabel}</span>
         </button>`;
       })

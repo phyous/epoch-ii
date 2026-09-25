@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Epoch II: city screen, desktop</title>
+<link rel="stylesheet" href="epoch-ds.css">
+<script src="glyphs.js"></script>
+<style>
+  body { width: 1440px; height: 900px; overflow: hidden; position: relative; }
+  .behind { position: absolute; inset: 0; background: url('../../../public/assets/map-rich-desktop-bare.png') -70px -150px / 1510px 1058px; filter: blur(3px) brightness(.35); }
+  .city { position: absolute; left: 32px; right: 32px; top: 24px; bottom: 24px; }
+
+  .head { min-height: 72px; padding: 0 12px 0 22px; gap: 18px; }
+  .size { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font: 800 22px/1 var(--font-ui); color: #fff; background: radial-gradient(circle at 50% 35%, #7cb4f0, #3a6fb4); box-shadow: 0 0 0 2px var(--oak-950), 0 0 0 4px var(--brass-500); text-shadow: 0 1px 0 rgba(0,0,0,.5); }
+  .cname { font-family: var(--font-display); font-weight: 700; font-size: 30px; color: var(--brass-200); letter-spacing: .05em; line-height: 1; }
+  .csub { font-size: 14px; color: var(--ink-on-oak-muted); margin-top: 3px; }
+  .hy { display: flex; gap: 8px; margin-left: 20px; }
+  .hy .well { height: 40px; font-size: 17px; }
+  .nav { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+
+  .body { display: grid; grid-template-columns: 330px 1fr 360px; gap: 0; padding: 0; min-height: 0; }
+  .col { padding: 20px 22px; overflow: hidden; }
+  .col + .col { border-left: var(--hairline-parch); }
+  h3.sec { margin: 0 0 10px; display: flex; align-items: baseline; gap: 8px; }
+  h3.sec .t-eyebrow { color: var(--ink-500); }
+  h3.sec .aside { margin-left: auto; font-size: 13px; color: var(--ink-500); font-weight: 500; font-family: var(--font-ui); letter-spacing: 0; text-transform: none; }
+  .block { margin-bottom: 22px; }
+  .kv { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-top: 6px; }
+  .kv .r { margin-left: auto; font-weight: 700; }
+  .big { font-size: 26px; font-weight: 800; line-height: 1; }
+  .split { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .split .card { padding: 10px; text-align: center; }
+  .split .card b { display: block; font-size: 20px; margin-top: 2px; }
+  .split .card span { font-size: 12px; color: var(--ink-500); }
+  .people { display: flex; gap: 2px; margin-top: 8px; }
+  .people .pi { width: 24px; height: 24px; background-size: 576px 24px; }
+  .people .pi--happy { background-position: -120px 0; } .people .pi--content { background-position: -432px 0; } .people .pi--unhappy { background-position: -144px 0; }
+  .note { margin-top: 8px; font-size: 14px; color: var(--ink-700); }
+  .note b { color: var(--go-600); }
+  .unitchip { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 6px 4px 8px; border-radius: 6px; background: rgba(255,250,235,.5); box-shadow: inset 0 0 0 1px rgba(90,65,15,.2); font-weight: 700; font-size: 14px; }
+  .unitchip i { width: 64px; height: 64px; background: url('../../../public/assets/units.png') 0 0 / 512px 448px; image-rendering: pixelated; }
+  .unitchip small { font-weight: 500; font-size: 12px; color: var(--ink-500); }
+
+  /* Centre: the land, then the town */
+  .centre { display: flex; flex-direction: column; padding: 16px 18px; gap: 14px; }
+  .land { position: relative; flex: 1; min-height: 0; border-radius: 6px; overflow: hidden; background: #0b1520; box-shadow: 0 0 0 1px var(--oak-950), 0 0 0 3px var(--brass-600), inset 0 0 40px rgba(0,0,0,.6); display: grid; place-items: center; }
+  .land img { width: 620px; image-rendering: pixelated; }
+  .land .legend { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; }
+  .land .legend .chip { background: rgba(13,9,6,.8); color: var(--ink-on-oak); box-shadow: inset 0 0 0 1px rgba(232,197,106,.35); }
+  .land .auto { position: absolute; right: 10px; top: 10px; }
+  .land .tip { left: 380px; top: 36px; width: 214px; }
+
+  .town { position: relative; height: 196px; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--oak-950), 0 0 0 3px var(--brass-600);
+          background: linear-gradient(180deg, #f2c78d 0%, #e6a877 26%, #9fb2c4 60%, #8ba4b8 100%); }
+  .town .sun { position: absolute; left: 70%; top: 30px; width: 70px; height: 70px; border-radius: 50%; background: radial-gradient(circle, #fff3c8, #f7cf7a 60%, transparent 70%); }
+  .town .hills { position: absolute; left: 0; right: 0; bottom: 40px; height: 90px; background: #6f8a6a; clip-path: polygon(0 60%, 12% 35%, 25% 55%, 40% 20%, 55% 50%, 68% 30%, 82% 55%, 100% 25%, 100% 100%, 0 100%); opacity: .75; }
+  .town .hills2 { bottom: 34px; height: 60px; background: #56724d; opacity: 1; clip-path: polygon(0 50%, 18% 70%, 30% 40%, 48% 65%, 62% 35%, 80% 60%, 100% 45%, 100% 100%, 0 100%); }
+  .town .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 46px; background: repeating-linear-gradient(90deg, #9c8a64 0 3px, #a8966e 3px 6px), #a08c66; box-shadow: inset 0 3px 0 #6b8a4c; }
+  .town .sea { position: absolute; right: 0; bottom: 0; width: 26%; height: 46px; background: linear-gradient(180deg, #4e86b4, #2b5a88); box-shadow: inset 0 2px 0 #cfe6f3; }
+  .bld { position: absolute; bottom: 20px; width: 96px; height: 96px; background: url('../../../public/assets/buildings.png') 0 0 / 768px 480px; image-rendering: pixelated; filter: drop-shadow(0 3px 0 rgba(0,0,0,.25)); }
+  .house { position: absolute; bottom: 14px; width: 128px; height: 128px; background: url('../../../public/assets/cities.png') 0 -128px / 256px 512px; image-rendering: pixelated; }
+  .town .label { position: absolute; top: 10px; left: 12px; }
+  .town .label .t-eyebrow { color: rgba(31,23,15,.7); }
+  .ttip { position: absolute; left: 318px; top: 22px; padding: 6px 10px; border-radius: 4px; background: var(--oak-900); color: var(--ink-on-oak); font-size: 13px; box-shadow: 0 0 0 1px var(--brass-600), var(--e2); }
+  .ttip b { color: var(--brass-200); }
+
+  /* Right: production */
+  .now { display: flex; gap: 14px; align-items: center; }
+  .now .art { width: 84px; height: 84px; flex: none; border-radius: 6px; background: url('../../../public/assets/buildings.png') -84px -84px / 672px 420px, radial-gradient(circle at 50% 40%, #33465a, #141b24); image-rendering: pixelated; box-shadow: 0 0 0 1px var(--oak-950), 0 0 0 3px var(--brass-500); }
+  .now .t-h3 { font-size: 22px; }
+  .now .bar { margin-top: 8px; }
+  .queue { margin-top: 12px; }
+  .queue .list__row { min-height: 44px; font-size: 15px; }
+  .queue .ico { width: 32px; height: 32px; background: url('../../../public/assets/buildings.png') 0 0 / 256px 160px; image-rendering: pixelated; flex: none; }
+  .queue .t-caption { margin-left: auto; }
+  .imps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 4px; }
+  .imp { text-align: center; font-size: 12px; color: var(--ink-700); }
+  .imp i { display: block; margin: 0 auto 2px; width: 48px; height: 48px; background: url('../../../public/assets/buildings.png') 0 0 / 384px 240px; image-rendering: pixelated; }
+  .foot { display: flex; gap: 10px; margin-top: 14px; }
+  .foot .btn { flex: 1; }
+</style></head>
+<body>
+  <div class="behind"></div>
+  <section class="city win s-parch">
+    <div class="win__head s-oak head">
+      <span class="size">6</span>
+      <div><div class="cname">Cumae</div><div class="csub">Coastal city · founded 2150 BC · 3 tiles from Rome</div></div>
+      <div class="hy">
+        <span class="well"><i class="pi pi--food"></i><span class="num">14</span><span class="delta">+3</span></span>
+        <span class="well"><i class="pi pi--shield"></i><span class="num">9</span></span>
+        <span class="well"><i class="pi pi--trade"></i><span class="num">12</span></span>
+        <span class="well"><i class="pi pi--happy"></i><span class="num">2</span><i class="pi pi--content"></i><span class="num">3</span><i class="pi pi--unhappy"></i><span class="num">1</span></span>
+      </div>
+      <div class="nav">
+        <span class="btn btn--icon" style="transform:scaleX(-1)" data-g="chevron"></span>
+        <span class="btn btn--icon" data-g="chevron"></span>
+        <span class="btn btn--icon" data-g="close"></span>
+      </div>
+    </div>
+    <div class="win__body body">
+      <div class="col">
+        <div class="block">
+          <h3 class="sec"><span class="t-eyebrow">Growth</span><span class="aside">size 7 in 5 turns</span></h3>
+          <div class="bar bar--thick" style="--c: var(--y-food)"><i style="width: 74%"></i><b style="left:74%;width:9%"></b></div>
+          <div class="kv"><i class="pi pi--food"></i>Harvest 14 · eaten 12<span class="r" style="color:var(--go-600)">+3 / turn</span></div>
+          <div class="kv t-caption" style="margin-top:2px">Granary keeps half the store when the city grows.</div>
+        </div>
+        <div class="block">
+          <h3 class="sec"><span class="t-eyebrow">Trade</span><span class="aside">12 · corruption −2</span></h3>
+          <div class="split">
+            <div class="card"><i class="pi pi--gold"></i><b>5</b><span>Tax 50%</span></div>
+            <div class="card"><i class="pi pi--science"></i><b>7</b><span>Sci 50% · Library</span></div>
+            <div class="card"><i class="pi pi--lux"></i><b>0</b><span>Lux 0%</span></div>
+          </div>
+        </div>
+        <div class="block">
+          <h3 class="sec"><span class="t-eyebrow">Citizens</span><span class="aside">6 working · 0 specialists</span></h3>
+          <div class="people"><i class="pi pi--happy"></i><i class="pi pi--happy"></i><i class="pi pi--content"></i><i class="pi pi--content"></i><i class="pi pi--content"></i><i class="pi pi--unhappy"></i></div>
+          <div class="note">Content. <b>1 more happy citizen</b> and Cumae celebrates.</div>
+          <span class="btn btn--ghost btn--sm" style="margin-top:6px;padding:0">Why this mood?</span>
+        </div>
+        <div class="block">
+          <h3 class="sec"><span class="t-eyebrow">Garrison</span><span class="aside">2 of 3 free</span></h3>
+          <div style="display:flex;gap:10px">
+            <span class="unitchip"><i style="background-position:-320px 0"></i>Spearman<small>Fortified</small></span>
+            <span class="unitchip"><i style="background-position:-256px 0"></i>Archer<small>Veteran</small></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="col centre">
+        <div class="land">
+          <img src="../../../public/assets/city-radius.png" alt="">
+          <div class="legend"><span class="chip">◆ Worked 6</span><span class="chip">Tap a tile to work or free it</span></div>
+          <span class="btn btn--secondary btn--sm auto">Auto-assign</span>
+        </div>
+        <div class="town">
+          <div class="sun"></div><div class="hills"></div><div class="hills hills2"></div><div class="ground"></div><div class="sea"></div>
+          <div class="label"><span class="t-eyebrow">Cumae · the town</span></div>
+          <div class="house" style="left:18px"></div>
+          <div class="bld" style="left:150px;background-position:-192px 0"></div>
+          <div class="bld" style="left:260px;background-position:-288px 0"></div>
+          <div class="house" style="left:356px;background-position:0 -256px"></div>
+          <div class="bld" style="left:486px;background-position:-384px 0"></div>
+          <div class="house" style="left:580px;background-position:0 -128px"></div>
+          <div class="ttip"><b>Temple</b> · 2 content · upkeep 1</div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="block">
+          <h3 class="sec"><span class="t-eyebrow">Building</span></h3>
+          <div class="now">
+            <div class="art"></div>
+            <div style="flex:1">
+              <div class="t-h3">Harbour</div>
+              <div class="t-caption">+1 food on ocean tiles</div>
+              <div class="bar bar--thick" style="--c: var(--y-shield)"><i style="width: 63%"></i></div>
+              <div class="kv" style="margin-top:4px"><i class="pi pi--shield"></i><span class="num">38 / 60</span><span class="r">3 turns</span></div>
+            </div>
+          </div>
+          <div class="foot"><span class="btn btn--secondary">Change</span><span class="btn btn--primary"><i class="pi pi--gold"></i> Buy · 88</span></div>
+        </div>
+        <div class="block queue">
+          <h3 class="sec"><span class="t-eyebrow">Then</span><span class="aside">2 of 5</span></h3>
+          <ul class="list">
+            <li class="list__row"><span class="ico" style="background-position:-160px 0"></span>Marketplace<span class="t-caption">11 turns</span></li>
+            <li class="list__row"><span class="ico" style="background-position:0 -32px"></span>Aqueduct<span class="t-caption">14 turns</span></li>
+            <li class="list__row" style="color:var(--brass-700);font-weight:700"><span class="g" style="width:20px;height:20px" data-g="plus"></span>Add to queue</li>
+          </ul>
+        </div>
+        <div class="block">
+          <h3 class="sec"><span class="t-eyebrow">Improvements</span><span class="aside">upkeep 3 gold</span></h3>
+          <div class="imps">
+            <div class="imp"><i style="background-position:-96px 0"></i>Granary</div>
+            <div class="imp"><i style="background-position:-144px 0"></i>Temple</div>
+            <div class="imp"><i style="background-position:-192px 0"></i>Library</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body></html>

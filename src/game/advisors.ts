@@ -293,9 +293,11 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
           { link: { label: `Open ${c.name}`, panel: 'city', cityId: c.id } }
         )
       ),
-      line('Supply and demand:'),
-      ...supplyDemand.map((r) =>
-        line(`${r.com.name} (×${r.com.mult}) — supplied by ${r.sup.join(', ') || 'none'}; demanded by ${r.dem.join(', ') || 'none'}`)
+      line(
+        `Supply and demand — we supply: ${supplyDemand.filter((r) => r.sup.length).map((r) => `${r.com.name} (${r.sup.join(', ')})`).join('; ') || 'nothing'}`
+      ),
+      line(
+        `We demand: ${supplyDemand.filter((r) => r.dem.length).map((r) => `${r.com.name} ×${r.com.mult} (${r.dem.join(', ')})`).join('; ') || 'nothing'}`
       ),
       line(
         `Relations: ${game.civs
