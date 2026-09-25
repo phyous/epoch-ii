@@ -971,6 +971,11 @@ export class App {
     }
     this.screen = game.screen === 'victory' || game.screen === 'defeat' ? game.screen : 'playing';
     this.mountPlayUI();
+    // The first HUD render can change the map stage height (fonts, action bar); size the
+    // canvas to it now so taps map to the right tile from the first frame, not one frame later
+    // when the ResizeObserver catches up.
+    const mapCanvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement | null;
+    if (mapCanvas) this.fitCanvas(mapCanvas);
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
     } else {
@@ -8158,7 +8163,7 @@ export class App {
             })()}
             <div class="btn-row">
               <button class="diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">Meet</button>
-              ${atWar ? '' : `<button data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
+              ${atWar ? '' : `<button class="danger" data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
               <button data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled title="Already at peace"'}>Peace</button>
               <button data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled title="Not at war"'}>Cease-fire</button>
               ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}

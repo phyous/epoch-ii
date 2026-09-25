@@ -460,6 +460,8 @@ for (const vp of [PHONES[1]!, PHONES[2]!]) {
         w.__epochApp.showTech();
       });
       await expect(page.getByTestId('tech-modal')).toBeVisible();
+      // Windows slide in over 200 ms (design task 18): measure the settled layout.
+      await page.waitForFunction(() => !document.querySelector('.overlay.is-entering'));
       const wrap = page.getByTestId('tech-canvas');
       const wb = (await wrap.boundingBox())!;
       // The tree itself gets real estate (landscape used to hide it entirely).
