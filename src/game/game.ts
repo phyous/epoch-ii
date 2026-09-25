@@ -487,7 +487,8 @@ export class Game {
       // Civ II: barbarian attack strength scales with difficulty (×0.25 … ×1).
       attackMult: (attacker) => {
         if (attacker.civId !== BARBARIAN_CIV_ID) return null;
-        const mult = BARBARIAN_ATTACK[this.config.difficulty ?? 'prince'] ?? 1;
+        // Emperor ×1.25 / Deity ×1.5 come from the difficulty profile (build3 levels).
+        const mult = BARBARIAN_ATTACK[this.config.difficulty ?? 'prince'] ?? difficultyProfile(this.config.difficulty).barbarianStrength;
         return mult === 1 ? null : { mult, note: `barbarian strength ×${mult}` };
       },
       // Sun Tzu's War Academy (Drillfield): land units that win a fight become veterans.

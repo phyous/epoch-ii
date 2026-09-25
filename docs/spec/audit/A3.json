@@ -212,9 +212,9 @@
   {
     "id": "GEN-05",
     "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/difficulty.ts barbarianStrength",
-    "gap": "Build 3: x0.25..x1.5 strength is in the difficulty data; applying it in combat is combat.ts (build2)."
+    "status": "PASS",
+    "evidence": "src/game/game.ts installRules attackMult; src/game/difficulty.ts barbarianStrength",
+    "gap": "Build 3 + build2: barbarian attack x0.25..x1.5 by difficulty (Emperor/Deity from the difficulty profile)."
   },
   {
     "id": "GEN-06",
@@ -261,9 +261,9 @@
   {
     "id": "GEN-12",
     "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/ui/app.ts RULE_OPTIONS; GameConfig.rules.simplifiedCombat",
-    "gap": "Build 3: Option in New Game; the one-roll combat itself is build2's CombatRules.simplified hook (CBT-24)."
+    "status": "PASS",
+    "evidence": "src/ui/app.ts RULE_OPTIONS; src/game/combat.ts CombatRules.simplified",
+    "gap": "Build 3 + build2: the New Game Rules step sets rules.simplifiedCombat; combat resolves in one comparison."
   },
   {
     "id": "GEN-13",
@@ -1017,9 +1017,9 @@
   {
     "id": "WON-17",
     "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "scripts/audit/A3.check.ts WON-17 stats",
-    "gap": "Build 3: 300. Promotion on victory is build2's CombatRules.promoteAlways hook."
+    "status": "PASS",
+    "evidence": "src/game/combat.ts CombatRules.promoteAlways; scripts/audit/A3.check.ts WON-17 stats",
+    "gap": "Build 3 + build2: 300; land winners promoted with Sun Tzu."
   },
   {
     "id": "WON-18",
