@@ -838,7 +838,7 @@ export class MapRenderer {
     }
     // Ships: cargo count (land units aboard / aircraft on deck)
     const aboard = Array.isArray(unit.cargo) ? unit.cargo.length : 0;
-    if (aboard > 0 && (unit.civId === pid || game.map.tiles[unit.y]?.[unit.x]?.visible[pid])) {
+    if (aboard > 0 && (unit.civId === pid || tileAt(game.map, unit.x, unit.y)?.visible[pid])) {
       const fs = Math.round(Math.max(9, Math.min(12, 9 * zoom)));
       ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
       const label = `+${aboard}`;
@@ -1600,7 +1600,7 @@ export class MapRenderer {
     const pid = game.config.playerCivId;
     const W = game.map.width;
     const H = game.map.height;
-    const known = game.cities.filter((c) => game.map.tiles[c.y]?.[c.x]?.explored[pid]);
+    const known = game.cities.filter((c) => tileAt(game.map, c.x, c.y)?.explored[pid]);
     const sig = `${W}x${H}|${known.map((c) => `${c.id}:${c.civId}:${c.x},${c.y}`).join(';')}`;
     if (this.ownerCache && this.ownerCache.sig === sig) return this.ownerCache.owner;
     const owner = new Int16Array(W * H).fill(-1);
@@ -2454,7 +2454,7 @@ export class MapRenderer {
     const byTile = new Map<string, typeof game.units>();
     for (const unit of game.units) {
       if (unit.embarkedOn !== null) continue;
-      const tile = game.map.tiles[unit.y]?.[unit.x];
+      const tile = tileAt(game.map, unit.x, unit.y);
       if (!tile) continue;
       if (!tile.visible[pid] && unit.civId !== pid) continue;
       if (!tile.explored[pid]) continue;

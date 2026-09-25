@@ -7,7 +7,7 @@
  */
 import type { City, CivState, Tile } from './types';
 import { BUILDINGS, ART_ALIAS } from './types';
-import { wrapX, type TileMap } from './geo';
+import { tileAt, wrapX, type TileMap } from './geo';
 
 export const WONDERS = BUILDINGS.filter((b) => b.wonder);
 const WONDER_SET = new Set(WONDERS.map((w) => w.id));
@@ -143,7 +143,8 @@ export function continentId(map: TileMap, x: number, y: number): number {
   }
   const v = ids[y * w + x];
   // Stale cache (land where we recorded ocean): rebuild once.
-  if (v === -1 && tiles[y]?.[x] && tiles[y]![x]!.terrain !== 'ocean') {
+  const here = tileAt(map, x, y);
+  if (v === -1 && here && here.terrain !== 'ocean') {
     ids = buildContinents(map);
     continentCache.set(tiles, ids);
     return ids[y * w + x]!;
