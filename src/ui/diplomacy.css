@@ -187,6 +187,24 @@
 .dm-btn.danger {
   border-color: var(--chrome-war) !important;
 }
+/* Disabled proposals must read as unavailable at a glance (audit A3: the disabled
+   Cease-fire looked like the live buttons): faded, desaturated, dashed, no pointer. */
+.dm-btn:disabled,
+.dm-btn[disabled] {
+  opacity: 0.45 !important;
+  filter: grayscale(0.9) !important;
+  border-style: dashed !important;
+  cursor: not-allowed !important;
+  box-shadow: none !important;
+}
+.dm-hidden {
+  font-style: italic;
+  opacity: 0.75;
+}
+.dm-exhausted {
+  color: var(--chrome-war, #c44);
+  font-weight: 600;
+}
 .dm-field {
   display: grid;
   grid-template-columns: 5.2rem minmax(0, 1fr);

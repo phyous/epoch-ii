@@ -22,7 +22,9 @@ import {
   queueDiploEvent,
   recordWarDeclaration,
   reputationOf,
+  senateActs,
   senateBlocksWar,
+  troopsInTerritory,
   techAskPrice,
   techName,
   techValue,
@@ -85,14 +87,17 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
   const pid = game.config.playerCivId;
   const since = turnsAtWar(game, civ.id, other.id);
   const pressure = warPressure(game, civ.id, other.id);
+  // DIP-26: the Rampart of Ages (Great Wall) and the Council of Nations (United Nations)
+  // press the owner's enemies toward peace "within reason".
+  const peacemaker = game.hasWonder(other.id, 'great_wall') || game.hasWonder(other.id, 'united_nations');
   if (other.id === pid) {
-    if (since < 15 || !canContactPlayer(game, civ.id)) return false;
+    if (since < (peacemaker ? 8 : 15) || !canContactPlayer(game, civ.id)) return false;
     // Once turned down, do not beg every few turns.
-    if (!dealReady(game, `cf${civ.id}`, 16)) return false;
-    if (pressure < 0 && !(since > 40 && game.rng.chance(0.15))) return false;
-    if (!game.rng.chance(0.35)) return false;
+    if (!dealReady(game, `cf${civ.id}`, peacemaker ? 10 : 16)) return false;
+    if (pressure < (peacemaker ? -15 : 0) && !(since > 40 && game.rng.chance(0.15))) return false;
+    if (!game.rng.chance(peacemaker ? 0.6 : 0.35)) return false;
     markDeal(game, `cf${civ.id}`);
-    if (hasSenate(other.government)) {
+    if (senateActs(game, other, 1000 + civ.id)) {
       executeProposal(game, civ.id, pid, { kind: 'ceasefire' });
       ensureDiplo(game).stats.senateForced++;
       const gov = other.government === 'commonwealth' ? 'Assembly' : 'Senate';
@@ -110,14 +115,14 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
       kind: 'offer-ceasefire',
       text:
         pressure > 20
-          ? `Enough blood has been spilled, ${leader(pid)}. Let us lay down our arms.`
-          : `This war profits neither of us, ${leader(pid)}. Will you agree to a cease-fire?`,
+          ? `Enough blood has been spilled, ${game.leaderOf(pid)}. Let us lay down our arms.`
+          : `This war profits neither of us, ${game.leaderOf(pid)}. Will you agree to a cease-fire?`,
     });
     return false;
   }
-  if (since < 12) return false;
-  if (campaign && pressure < 10) return false;
-  const p = pressure > 0 ? 0.12 + Math.min(0.2, pressure / 200) : 0.015;
+  if (since < (peacemaker ? 8 : 12)) return false;
+  if (campaign && pressure < (peacemaker ? 0 : 10)) return false;
+  const p = (pressure > 0 ? 0.12 + Math.min(0.2, pressure / 200) : 0.015) * (peacemaker ? 2 : 1);
   if (!game.rng.chance(p)) return false;
   const v = evaluateProposal(game, civ.id, other.id, { kind: 'ceasefire' });
   if (!v.accept) return false;
@@ -141,8 +146,8 @@ export function aiConsiderTreaty(game: Game, civ: CivState, other: CivState): vo
       kind: 'offer-peace',
       text:
         st === 'ceasefire'
-          ? `Our cease-fire holds, ${leader(pid)}. Shall we make it a lasting peace?`
-          : `Our peoples have much in common, ${leader(pid)}. Let us sign a treaty of peace.`,
+          ? `Our cease-fire holds, ${game.leaderOf(pid)}. Shall we make it a lasting peace?`
+          : `Our peoples have much in common, ${game.leaderOf(pid)}. Let us sign a treaty of peace.`,
     });
     return;
   }
@@ -247,7 +252,7 @@ export function aiDealWithAIs(game: Game, civ: CivState, canStartWar: boolean): 
         queueDiploEvent(game, {
           from: civ.id,
           kind: 'declare-war',
-          text: `Our alliance with the ${civName(allyId)} binds us, ${leader(pid)}. From this day we are at war.`,
+          text: `Our alliance with the ${civName(allyId)} binds us, ${game.leaderOf(pid)}. From this day we are at war.`,
         });
         game.notifyDiplomacyAudio('war');
       }
@@ -278,6 +283,19 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
   const theirPw = civPower(game, pid);
   const rep = reputationOf(game, pid);
 
+  // DIP-14: under a treaty, the AI tells the player to pull troops out of its lands.
+  if ((st === 'peace' || st === 'ceasefire') && dealReady(game, `wd${civ.id}`, 20)) {
+    const troops = troopsInTerritory(game, pid, civ.id).length;
+    if (troops >= 2 && game.rng.chance(0.5)) {
+      markDeal(game, `wd${civ.id}`);
+      queueDiploEvent(game, {
+        from: civ.id,
+        kind: 'demand-withdraw',
+        text: `${game.leaderOf(pid)}, ${troops} of your soldiers stand in our lands. Withdraw them at once, or our treaty is ended.`,
+      });
+      return;
+    }
+  }
   // Tribute: a much stronger, unfriendly neighbour leans on the player.
   if (
     st !== 'alliance' &&
@@ -297,8 +315,8 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
         gold,
         text:
           pers.aggression > 0
-            ? `Our armies are mighty, ${leader(pid)}, and yours are few. Pay us ${gold} gold, or face the consequences.`
-            : `A gift of ${gold} gold would ease the tension between our peoples, ${leader(pid)}.`,
+            ? `Our armies are mighty, ${game.leaderOf(pid)}, and yours are few. Pay us ${gold} gold, or face the consequences.`
+            : `A gift of ${gold} gold would ease the tension between our peoples, ${game.leaderOf(pid)}.`,
       });
       return;
     }
@@ -313,7 +331,7 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
         from: civ.id,
         kind: 'propose-alliance',
         enemyId: foe,
-        text: `The ${civName(foe)} threaten us both, ${leader(pid)}. Let us stand together as allies.`,
+        text: `The ${civName(foe)} threaten us both, ${game.leaderOf(pid)}. Let us stand together as allies.`,
       });
       return;
     }
@@ -337,7 +355,7 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
           kind: 'propose-tech-swap',
           giveTech: give,
           takeTech: take,
-          text: `Our scholars would share the secrets of ${techName(give)}, ${leader(pid)}, in exchange for your ${techName(take)}.`,
+          text: `Our scholars would share the secrets of ${techName(give)}, ${game.leaderOf(pid)}, in exchange for your ${techName(take)}.`,
         });
         return;
       }
@@ -350,8 +368,8 @@ export function warSpeech(game: Game, civ: CivState, brokeTreaty: boolean): stri
   const pid = game.config.playerCivId;
   const pers = personalityOf(civ.id);
   const run = ensureDiplo(game).runaway;
-  if (run === pid) return `Your empire has grown too mighty, ${leader(pid)}. The world will not bow to you. Prepare for war!`;
-  if (brokeTreaty) return `Treaties are for the weak, ${leader(pid)}. Our armies march!`;
-  if (pers.aggression > 0) return `Your lands will make a fine addition to our empire, ${leader(pid)}. We declare war!`;
-  return `You leave us no choice, ${leader(pid)}. We declare war.`;
+  if (run === pid) return `Your empire has grown too mighty, ${game.leaderOf(pid)}. The world will not bow to you. Prepare for war!`;
+  if (brokeTreaty) return `Treaties are for the weak, ${game.leaderOf(pid)}. Our armies march!`;
+  if (pers.aggression > 0) return `Your lands will make a fine addition to our empire, ${game.leaderOf(pid)}. We declare war!`;
+  return `You leave us no choice, ${game.leaderOf(pid)}. We declare war.`;
 }
