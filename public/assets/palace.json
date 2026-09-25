@@ -1,0 +1,14 @@
+{
+  "frameW": 192,
+  "frameH": 112,
+  "cols": 4,
+  "tiers": 4,
+  "areas": [
+    "walls",
+    "windows",
+    "hangings",
+    "floor",
+    "throne",
+    "pillars"
+  ]
+}

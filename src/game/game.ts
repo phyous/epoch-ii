@@ -1,3 +1,4 @@
+import { defaultPresentation, ensurePresentation, type PresentationState } from './presentation';
 import type {
   City,
   Tile,
@@ -426,6 +427,8 @@ export class Game {
    * nothing is scored any more (the final score stays in `victory.final`). Persisted.
    */
   continuedAfterVictory = false;
+  /** Palace, historians, advisor-popup pacing and other set-piece state (presentation.ts). Persisted. */
+  presentation: PresentationState = defaultPresentation();
 
   constructor(config: GameConfig) {
     this.config = {
@@ -6638,6 +6641,7 @@ export class Game {
       scoreHistory: this.scoreHistory,
       milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
+      presentation: this.presentation,
     };
   }
 
@@ -6902,6 +6906,7 @@ export class Game {
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
     if (!Array.isArray(g.scoreHistory)) g.scoreHistory = [];
     if (!Array.isArray(g.milestones)) g.milestones = [];
+    ensurePresentation(g);
     g.continuedAfterVictory = !!g.continuedAfterVictory;
     g.screen = data.victory && !g.continuedAfterVictory
       ? data.victory.winnerCivId === data.config.playerCivId
