@@ -513,7 +513,7 @@ export class Game {
       'trade', 'espionage', 'code_of_laws', 'magnetism', 'the_wheel', 'literacy', 'philosophy',
       'banking', 'bridge_building', 'theory_of_gravity', 'steel', 'explosives', 'refining',
       'the_corporation', 'economics', 'electricity', 'computers', 'rocketry', 'advanced_flight',
-      'machine_tools', 'radio', 'mass_production', 'miniaturization', 'tactics',
+      'machine_tools', 'radio', 'mass_production', 'miniaturization', 'tactics', 'mobile_warfare',
     ];
     civE.techs = [...civP.techs];
     civP.gold = 200;
@@ -532,7 +532,8 @@ export class Game {
     const pc = this.cities.find((c) => c.civId === p)!;
     // spawnCity already grants palace on first city — do not push palace again (TINY-DUEL-DUP-PALACE)
     pc.buildings.push('barracks', 'walls', 'library', 'granary', 'port', 'airport', 'temple', 'colosseum');
-    pc.production = 'tank';
+    // Build 2: the Epoch Tank is a legacy type (never built); the capital builds Armor.
+    pc.production = 'armor';
     const ec = this.cities.find((c) => c.civId === e)!;
     ec.buildings.push('walls');
     ec.production = 'warrior';
