@@ -34,16 +34,21 @@ async function shoot(name, viewport, opts = {}) {
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${out}/${name}.png` });
   if (opts.mini) {
-    await page.evaluate(() => window.__epochApp.setMinimapOpen?.(true));
+    await page.evaluate(() => {
+      window.__epochApp.setMinimapOpen?.(true);
+      window.__epochApp.requestRender?.();
+    });
     await page.waitForTimeout(400);
     const rects = await page.evaluate(() => window.__epochApp.renderer.lastMinimapRects);
     console.log(name, 'minimap rects', JSON.stringify(rects));
-    await page.screenshot({ path: `${out}/${name}-minimap.png` });
+    const frame = page.getByTestId('minimap-frame');
+    if (await frame.isVisible()) await frame.screenshot({ path: `${out}/${name}-minimap.png` });
+    else await page.screenshot({ path: `${out}/${name}-minimap.png` });
   }
   console.log(name, JSON.stringify(info));
   await ctx.close();
 }
 await shoot('desktop-seam', { width: 1280, height: 800 }, { mini: true });
 await shoot('desktop-seam-wide', { width: 1280, height: 800 }, { zoom: 0.35 });
-await shoot('phone-seam', { width: 390, height: 844 }, { mobile: true, dpr: 2 });
+await shoot('phone-seam', { width: 390, height: 844 }, { mobile: true, dpr: 2, mini: true });
 await browser.close();
