@@ -1344,3 +1344,57 @@ html.reduce-motion .title-modal-host.is-entering > .title-modal-backdrop > * {
 .motion-ghost--reduced { animation: fade-out 150ms linear both !important; }
 .motion-ghost--reduced > *,
 .motion-ghost--reduced > .title-modal-backdrop > * { animation: none !important; }
+
+/* ——— Dialog footers (DIRECTION §5.1–5.2): a hairline dock on the parchment, not an oak tray.
+ *     Destructive far left, secondary, primary rightmost; 44 px buttons. ——— */
+.modal-body > .horizontal-menu,
+.modal-body > .btn-row:last-child,
+.end-body > .horizontal-menu,
+.title-modal-body > .horizontal-menu {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding: var(--sp-3) 0 0;
+  background: transparent !important;
+  border-top: var(--hairline-parch);
+  box-shadow: none !important;
+}
+.modal-body > .horizontal-menu > button,
+.modal-body > .btn-row:last-child > button,
+.end-body > .horizontal-menu > button,
+.title-modal-body > .horizontal-menu > button {
+  min-height: 44px;
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-body);
+}
+.modal-body > .horizontal-menu > .menu-btn-primary,
+.modal-body > .btn-row:last-child > .menu-btn-primary,
+.end-body > .horizontal-menu > .menu-btn-primary,
+.title-modal-body > .horizontal-menu > .menu-btn-primary,
+.btn-footer > .btn--primary { order: 9; }
+.modal-body > .horizontal-menu > .danger,
+.modal-body > .btn-row:last-child > .danger,
+.end-body > .horizontal-menu > .danger { order: -1; margin-right: auto; }
+@media (max-width: 900px), (max-height: 500px) {
+  .modal-body > .horizontal-menu,
+  .modal-body > .btn-row:last-child {
+    background: var(--parch-100) !important;
+    box-shadow: 0 -10px 14px -12px rgba(31, 23, 15, 0.35) !important;
+  }
+}
+
+/* List rows and cards that are <button>s read as ink on parchment, not plate text */
+.pedia-item,
+.pedia-item *,
+.prod-row,
+.prod-row *,
+.gov-pick,
+.gov-pick *,
+.tech-chip,
+.save-row button.save-slot-main,
+.diplo-row button.linkish {
+  text-shadow: none !important;
+}

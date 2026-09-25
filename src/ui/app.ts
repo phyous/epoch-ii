@@ -9747,7 +9747,7 @@ export class App {
           <div data-testid="end-stat-units">Units ${stats.units}</div>
         </div>
         <div class="title-menu horizontal-menu">
-          <button data-testid="btn-play-again" class="menu-btn">Play Again</button>
+          <button data-testid="btn-play-again" class="menu-btn menu-btn-primary">Play Again</button>
           <button data-testid="btn-title" class="menu-btn secondary">Title Screen</button>
         </div>
         </div>
