@@ -8,7 +8,8 @@ import type { Game } from '../game/game';
 import type { City, GameLogEntry, GovernmentDef, Unit } from '../game/types';
 import { CIVS, UNIT_TYPES, BUILDINGS } from '../game/types';
 import { glyph } from './glyphs';
-import { SPACE_CAPS, SPACE_PART_IDS } from '../game/space';
+import { SPACE_CAPS, SPACE_PART_IDS, MODULE_LABEL, MODULE_KINDS, MODULE_KIND_CAP, nextModuleKind, type SpacePartSlot } from '../game/space';
+import type { SpaceModuleKind } from '../game/types';
 import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp } from '../game/economy';
 import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE } from '../game/government';
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
@@ -60,6 +61,67 @@ function pips(n: number, cap: number, need = 0, cls = ''): string {
     h += `<span class="ss-pip${on ? ' on' : ''}${req ? ' need' : ''}${cls ? ` ${cls}` : ''}"></span>`;
   }
   return h;
+}
+
+/**
+ * Ship viewport (SPC-05, DIRECTION §10 Spaceship): an abyss window with an isometric ship
+ * assembled from the part sprites (ss_structure / ss_component / ss_module). The truss
+ * spine runs along one iso axis, drive pairs (thrust, fuel) sit at the stern and modules
+ * branch off both sides. Parts the frame does not reach yet are dashed red and faded.
+ */
+export function shipViewportHtml(layout: SpacePartSlot[], structure: number, launched: boolean, iconStyle: (id: string) => string): string {
+  const kindColor: Record<string, string> = { thrust: '#e08a3a', fuel: '#4a8ad8', habitation: '#58b060', life: '#3aa8a0', solar: '#e0c040' };
+  const kindName = (k: string) => (k === 'thrust' ? 'Thrust' : k === 'fuel' ? 'Fuel' : MODULE_LABEL[k as SpaceModuleKind]);
+  const iso = (gx: number, gy: number) => ({ x: (gx - gy) * 22, y: (gx + gy) * 11 });
+  const items: { x: number; y: number; html: string; z: number }[] = [];
+  const need = Math.max(structure, ...layout.map((p) => p.needs), 0);
+  for (let i = 0; i < need; i++) {
+    const p = iso(i, 0);
+    const loose = i >= structure;
+    items.push({ ...p, z: i, html: `<span class="ss-viewport__part${loose ? ' is-loose' : ''}" style="left:${p.x}px;top:${p.y}px;${iconStyle('ss_structure')}${loose ? ';opacity:0.18' : ''}" title="${loose ? 'Space Truss still needed' : 'Space Truss'}"></span>` });
+  }
+  let drive = 0;
+  let mod = 0;
+  layout.forEach((p) => {
+    const isDrive = p.kind === 'thrust' || p.kind === 'fuel';
+    let gx: number;
+    let gy: number;
+    if (isDrive) {
+      gx = -1 - Math.floor(drive / 2);
+      gy = drive % 2 === 0 ? -1 : 1;
+      drive++;
+    } else {
+      gx = 1 + Math.floor(mod / 2) * 2;
+      gy = mod % 2 === 0 ? -2 : 2;
+      mod++;
+    }
+    const q = iso(gx, gy);
+    const title = `${kindName(p.kind)}${p.connected ? '' : ' — not connected: build more Space Trusses'}`;
+    const plume = isDrive && p.kind === 'thrust' && launched && p.connected ? `<span class="ss-viewport__plume" style="left:${q.x - 14}px;top:${q.y + 4}px"></span>` : '';
+    items.push({
+      ...q,
+      z: gx + gy + 50,
+      html: `${plume}<span class="ss-viewport__part${p.connected ? '' : ' is-loose'}" style="left:${q.x}px;top:${q.y}px;${iconStyle(isDrive ? 'ss_component' : 'ss_module')}" title="${title}" aria-label="${title}"><i class="ss-kind" style="background:${kindColor[p.kind]}"></i></span>`,
+    });
+  });
+  if (!items.length) {
+    return `<div class="ss-viewport s-abyss" data-testid="ss-diagram"><div class="ss-viewport__empty">No parts built yet — Space Trusses come first.</div></div>`;
+  }
+  const xs = items.map((i) => i.x);
+  const ys = items.map((i) => i.y);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  // Fit big ships into the window (integer-friendly steps keep the pixel art crisp).
+  const spanX = Math.max(...xs) - Math.min(...xs) + 40;
+  const spanY = Math.max(...ys) - Math.min(...ys) + 40;
+  const fit = Math.min(1, 600 / spanX, 210 / spanY);
+  const scale = fit >= 1 ? 1 : fit >= 0.75 ? 0.75 : 0.5;
+  const body = items
+    .sort((a, b) => a.z - b.z)
+    .map((i) => i.html.replace(/left:(-?[\d.]+)px;top:(-?[\d.]+)px/g, (_m, lx, ty) => `left:${Number(lx) - cx}px;top:${Number(ty) - cy}px`))
+    .join('');
+  const legend = ['thrust', 'fuel', 'habitation', 'life', 'solar'].map((k) => `<span><i style="background:${kindColor[k]}"></i>${kindName(k)}</span>`).join('');
+  return `<div class="ss-viewport s-abyss" data-testid="ss-diagram" role="img" aria-label="Spaceship layout"><div class="ss-viewport__stage" style="transform:scale(${scale})">${body}</div><div class="ss-viewport__legend">${legend}</div></div>`;
 }
 
 export function showSpaceship(app: App): void {
@@ -139,21 +201,49 @@ export function showSpaceship(app: App): void {
     })
     .join('');
   const armed = app.launchArmed;
+  const nextKind = civ.space ? nextModuleKind(civ.space) : 'habitation';
   overlay.innerHTML = `
-    <div class="modal space-modal" data-testid="space-modal">
+    <div class="modal space-modal ds" data-testid="space-modal">
       ${app.modalTitlebar('Space Race', st.launched ? 'In flight' : st.raceOpen ? 'Race open' : 'Closed')}
       <div class="modal-body space-body">
         <p class="ss-status" data-testid="ss-status">${statusLine}</p>
+        ${shipViewportHtml(st.layout, st.structure, st.launched, (id) => app.buildingIconStyle(id, 32))}
+        <div class="ss-odds" data-testid="ss-odds">
+          <span class="t-eyebrow">Odds of arrival</span>
+          <div class="bar bar--thick" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Chance the colonists survive"><i style="width:${pct}%"></i></div>
+          <span class="num">${pct}%</span>
+        </div>
+        <div class="btn-row ss-launch-row">
+          ${!st.canLaunch && !st.launched ? `<span class="t-caption ss-launch-why">${esc(st.reason)}</span>` : ''}
+          <span class="spacer" style="flex:1"></span>
+          <button type="button" class="btn btn--primary btn--lg ss-launch${armed ? ' armed' : ''}${st.canLaunch ? ' ready' : ''}" data-testid="btn-launch" ${st.canLaunch ? '' : 'disabled'} title="${esc(st.canLaunch ? 'Launch from the capital' : st.reason)}">
+            ${glyph('space')} ${st.launched ? 'Launched' : armed ? `Confirm launch (${pct}%)` : st.canLaunch ? 'Launch' : 'Launch'}
+          </button>
+        </div>
         <div class="ss-stats">
           <div class="ss-stat"><span class="lbl">Success</span><strong data-testid="ss-success">${pct}%</strong></div>
-          <div class="ss-stat"><span class="lbl">Flight time</span><strong data-testid="ss-flight">${st.flightTurns} turns</strong></div>
+          <div class="ss-stat"><span class="lbl">Flight time</span><strong data-testid="ss-flight">${st.flightTurns ? `${st.flightTurns} yrs` : '—'}</strong></div>
           <div class="ss-stat"><span class="lbl">Frame</span><strong>${st.structure}/${st.structureNeeded || '—'}</strong></div>
+          <div class="ss-stat"><span class="lbl">Population</span><strong data-testid="ss-pop">${st.population.toLocaleString('en-US')}</strong></div>
+          <div class="ss-stat"><span class="lbl">Support</span><strong data-testid="ss-support">${Math.round(st.support * 100)}%</strong></div>
+          <div class="ss-stat"><span class="lbl">Energy</span><strong data-testid="ss-energy">${Math.round(st.energy * 100)}%</strong></div>
+          <div class="ss-stat"><span class="lbl">Fuel</span><strong>${Math.round(st.fuelPct * 100)}%</strong></div>
+          <div class="ss-stat"><span class="lbl">Mass</span><strong>${st.mass.toLocaleString('en-US')} t</strong></div>
         </div>
         <div class="ss-parts">
-          ${partRow('structure', 'Space Truss', 'space_flight', '2 per drive, 3 per habitat. Too few trusses lower the odds.', st.structure, st.structureNeeded)}
-          ${partRow('component', 'Drive Component', 'plastics', 'Each drive shortens the voyage (min 10 turns).', st.component)}
-          ${partRow('module', 'Habitat Module', 'superconductor', '1 = 50% · 2 = 80% · 3+ = full life support.', st.module)}
+          ${partRow('structure', 'Space Truss', 'space_flight', 'Frame: 1 per drive component and 2 per module. Unconnected parts (red) do not count.', st.structure, st.structureNeeded)}
+          ${partRow('component', 'Drive Component', 'plastics', `Alternately thrust and fuel: ${st.thrust} thrust / ${st.fuel} fuel. Each pair shortens the flight.`, st.component)}
+          ${partRow('module', 'Habitat Module', 'superconductor', `Habitation ${st.habitation} · Life Support ${st.lifeSupport} · Solar ${st.solar} (max ${MODULE_KIND_CAP} each). Life support must match habitation; each solar panel powers two modules.`, st.module)}
         </div>
+        ${
+          st.launched || st.lost
+            ? ''
+            : `<label class="ss-next-module">Next module becomes
+          <select data-testid="ss-next-module">
+            ${MODULE_KINDS.map((k) => `<option value="${k}" ${nextKind === k ? 'selected' : ''}>${MODULE_LABEL[k]}</option>`).join('')}
+          </select>
+        </label>`
+        }
         <div class="ss-cols">
           <div class="ss-col">
             <div class="section-title">Build parts</div>
@@ -163,11 +253,6 @@ export function showSpaceship(app: App): void {
             <div class="section-title">Rival programmes</div>
             <ul class="ss-rivals" data-testid="ss-rivals">${rivals || '<li class="muted">No rival ship parts reported.</li>'}</ul>
           </div>
-        </div>
-        <div class="btn-row">
-          <button type="button" class="menu-btn-primary ss-launch${armed ? ' armed' : ''}" data-testid="btn-launch" ${st.canLaunch ? '' : 'disabled'} title="${esc(st.canLaunch ? 'Launch from the capital' : st.reason)}">
-            ${glyph('space')} ${st.launched ? 'Launched' : armed ? `Confirm launch (${pct}%)` : 'Launch'}
-          </button>
         </div>
       </div>
     </div>`;
@@ -188,6 +273,11 @@ export function showSpaceship(app: App): void {
     const msg = g.launchSpaceship(pid);
     app.showToast(msg === 'Launched.' ? 'Spaceship launched!' : msg);
     app.updateHUD();
+    showSpaceship(app);
+  });
+  overlay.querySelector('[data-testid="ss-next-module"]')?.addEventListener('change', (e) => {
+    g.setNextSpaceModule(pid, (e.target as HTMLSelectElement).value as SpaceModuleKind);
+    sfxUiClick();
     showSpaceship(app);
   });
   overlay.querySelectorAll('[data-ss-build]').forEach((b) =>
@@ -229,7 +319,7 @@ function metaLine(m: SaveMeta | undefined): string {
 /** Save / Load screen. `fromTitle` hides saving (no game) and loads straight into play. */
 export function showSaves(app: App, opts: { fromTitle?: boolean } = {}): void {
   const g = app.game;
-  const canSave = !!g && !opts.fromTitle && !g.victory;
+  const canSave = !!g && !opts.fromTitle && !g.gameOver;
   const host = opts.fromTitle
     ? (app.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null)
     : overlayEl(app);

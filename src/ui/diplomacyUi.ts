@@ -6,7 +6,7 @@
  */
 import './diplomacy.css';
 import type { Game } from '../game/game';
-import { CIVS, BARBARIAN_CIV_ID } from '../game/types';
+import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../game/types';
 import { rulerTitle } from '../game/government';
 import {
   attitudeLabel,
@@ -27,6 +27,10 @@ import {
   techName,
   tradeableTechs,
   traitLabels,
+  troopsInTerritory,
+  patienceLeft,
+  patienceExhausted,
+  PATIENCE_LIMIT,
   treatyLabel,
   treatyState,
   tributeAmount,
@@ -180,7 +184,20 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   };
   const giveList = tradeableTechs(me, ai);
   const takeList = tradeableTechs(ai, me);
-  const opt = (ids: string[]) => ids.map((id) => `<option value="${id}">${esc(techName(id))}</option>`).join('');
+  // DIP-27 / DIP-29: without an embassy their treasury and the advances they could
+  // offer stay hidden — offers show only the era of an unknown advance.
+  const embassy = me.embassies.includes(civId);
+  const eraLabel = (id: string) => {
+    const era = TECHS.find((t) => t.id === id)?.era ?? 'ancient';
+    return `Unknown ${era[0]!.toUpperCase()}${era.slice(1)} advance`;
+  };
+  const opt = (ids: string[], theirs = false) =>
+    ids
+      .map((id, i) => `<option value="${id}">${esc(theirs && !embassy ? `${eraLabel(id)} #${i + 1}` : techName(id))}</option>`)
+      .join('');
+  const intrusions = st === 'war' ? 0 : troopsInTerritory(g, civId, pid).length;
+  const patience = patienceLeft(g, civId);
+  const exhausted = patienceExhausted(g, civId);
   const atWar = st === 'war';
   const tribute = tributeAmount(g, pid, civId);
   const treasury = Math.max(0, Math.floor(me.gold));
@@ -209,7 +226,8 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
               <div><dt>Military</dt><dd>${powerWord(g, civId)}</dd></div>
               <div><dt>Their word</dt><dd>${reputationLabel(theirRep)}</dd></div>
               <div><dt>Our word</dt><dd data-testid="dm-reputation">${reputationLabel(rep)}</dd></div>
-              <div><dt>Treasury</dt><dd>${Math.floor(ai.gold)} gold</dd></div>
+              <div><dt>Treasury</dt><dd data-testid="dm-treasury">${embassy ? `${Math.floor(ai.gold)} gold` : '<span class="dm-hidden" title="Establish an embassy to see their treasury">Unknown — no embassy</span>'}</dd></div>
+              <div><dt>Patience</dt><dd data-testid="dm-patience">${exhausted ? '<span class="dm-exhausted">Exhausted</span>' : `${patience} of ${PATIENCE_LIMIT} proposals`}</dd></div>
             </dl>
             ${attitudeWhyHtml(g, civId)}
           </div>
@@ -232,7 +250,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
             ${
               giveList.length && takeList.length
                 ? `<label class="dm-field"><span>We give</span><select data-testid="dm-swap-give">${opt(giveList)}</select></label>
-                   <label class="dm-field"><span>We receive</span><select data-testid="dm-swap-take">${opt(takeList)}</select></label>
+                   <label class="dm-field"><span>We receive</span><select data-testid="dm-swap-take">${opt(takeList, true)}</select></label>
                    <div class="dm-row">${btn('swap', 'Propose exchange', !atWar)}</div>`
                 : `<p class="dm-empty">${takeList.length ? 'We know nothing they lack.' : giveList.length ? 'They know nothing we lack.' : 'Our scholars know the same things.'}</p>`
             }
@@ -241,7 +259,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
             <h4>Gold for knowledge</h4>
             ${
               takeList.length
-                ? `<label class="dm-field"><span>Buy</span><select data-testid="dm-buy-tech">${opt(takeList)}</select></label>
+                ? `<label class="dm-field"><span>Buy</span><select data-testid="dm-buy-tech">${opt(takeList, true)}</select></label>
                    <div class="dm-row">${btn('buy', `Offer <b data-testid="dm-buy-price">${ask}</b> gold`, !atWar && treasury >= ask, treasury >= ask ? '' : 'Not enough gold')}</div>`
                 : ''
             }
@@ -259,6 +277,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
               ${btn('embassy', 'Exchange embassies', !atWar && !me.embassies.includes(civId), me.embassies.includes(civId) ? 'Embassy already open' : '')}
               ${btn('maps', 'Share maps', !atWar)}
               ${btn('tribute', `Demand ${tribute} gold`, !atWar && tribute > 0, tribute > 0 ? 'Demand tribute' : 'Their coffers are empty')}
+              ${btn('withdraw', intrusions ? `Withdraw troops (${intrusions})` : 'Withdraw troops', !atWar && intrusions > 0, atWar ? 'Not while at war' : intrusions ? `Demand they pull ${intrusions} unit${intrusions === 1 ? '' : 's'} out of our lands` : 'None of their troops are in our lands')}
             </div>
             <div class="dm-row dm-gift">
               <label class="dm-field dm-inline"><span>Gift</span>
@@ -351,6 +370,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
           break;
         case 'tribute':
           propose({ kind: 'tribute', gold: tribute });
+          break;
+        case 'withdraw':
+          propose({ kind: 'withdraw' });
           break;
         case 'gift': {
           const amt = Math.min(Math.floor(me.gold), Number(sel('dm-gift-amt')?.value ?? 0));

@@ -57,9 +57,11 @@ import {
   civBuildingMaintenance,
   isWorkableOffset,
   tileBaseYield,
+  cityTileFlags,
   irrigationBonus,
 } from './economy';
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
+import { isSpyUnit, runAiSpies, aiSpyProduction } from './aiSpy';
 import { cityPollution } from './pollution';
 import { demandMultiplier } from './trade';
 import {
@@ -185,6 +187,31 @@ interface Ctx {
   colony?: ColonyHooks;
   /** Settler seats overseas convoys could fill this turn (cached). */
   colonySeatsCache?: number;
+  /**
+   * Gold left over at full tax after building upkeep (cached per AI turn, reduced as
+   * pricey improvements are queued). Civ II upkeep (Colosseum 4, Factory 4 …) bankrupted
+   * AIs that built everything; see affordableUpkeep.
+   */
+  upkeepHeadroom?: number;
+}
+
+/**
+ * Can the treasury carry `maintenance` more gold a turn? (Civ II upkeep, build3.)
+ * Pricey buildings need that much headroom at full tax; cheap ones only need the
+ * empire not to be in deficit already (Temples always pass: they keep order).
+ */
+function affordableUpkeep(ctx: Ctx, maintenance: number, id = ''): boolean {
+  // Order and clean air come first: Temples and the pollution fixes always pass.
+  if (maintenance <= 0 || id === 'temple' || id === 'mass_transit' || id === 'recycling') return true;
+  if (ctx.upkeepHeadroom === undefined) {
+    let trade = 0;
+    for (const c of ctx.cities) trade += Math.max(0, calcCityYield(c, ctx.game.map, ctx.civ, capitalDist(ctx, c), ctx.game.cities).trade);
+    // Keep upkeep under ~45% of trade so the AI can still run a real science rate.
+    ctx.upkeepHeadroom = Math.floor(trade * 0.45) - civBuildingMaintenance(ctx.game.cities, ctx.civId, ctx.civ);
+  }
+  const rich = ctx.civ.gold >= 150 + ctx.cities.length * 20;
+  if (rich) return true;
+  return maintenance >= 3 ? ctx.upkeepHeadroom - maintenance >= 0 : true;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -875,6 +902,11 @@ function manageUnits(ctx: Ctx): void {
       if (home && (u.x !== home.x || u.y !== home.y)) game.tryAirAction(u, home.x, home.y);
     }
   }
+
+  // AI-11: Envoys / Agents open embassies and, at war, steal advances or sabotage.
+  const spies = mine.filter((u) => alive(game, u) && isSpyUnit(u) && !ctx.busy.has(u.id));
+  for (const u of spies) ctx.busy.add(u.id);
+  if (spies.length) runAiSpies(game, ctx.civ, spies);
 
   const military = mine.filter((u) => alive(game, u) && isMilitaryLand(u));
   planGarrisons(ctx, military);
@@ -1947,6 +1979,8 @@ function manageCities(ctx: Ctx): void {
       if (!expansionOpen) info.workers++;
     }
     if (BUILDINGS.find((b) => b.id === choice)?.wonder) info.wonderInProgress.add(choice);
+    const upkeep = BUILDINGS.find((b) => b.id === choice)?.maintenance ?? 0;
+    if (upkeep > 0 && ctx.upkeepHeadroom !== undefined) ctx.upkeepHeadroom -= upkeep;
     if (isUnitProd(choice) && isAttacker({ typeId: choice } as Unit)) info.attackers++;
     if (isUnitProd(choice)) info.military++;
     city.production = choice;
@@ -1966,10 +2000,11 @@ const WONDER_ORDER = [
 function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   const { game } = ctx;
   const coastal = isCoastal(game.map, city.x, city.y);
-  const can = (id: string) =>
-    (ctx.unlockedBuildings.has(id) || ctx.unlockedUnits.has(id)) &&
-    !city.buildings.includes(id) &&
-    game.cityCanProduce(city, id);
+  const can = (id: string) => {
+    if (!(ctx.unlockedBuildings.has(id) || ctx.unlockedUnits.has(id)) || city.buildings.includes(id) || !game.cityCanProduce(city, id)) return false;
+    const b = BUILDINGS.find((x) => x.id === id);
+    return !b || b.wonder || affordableUpkeep(ctx, b.maintenance, b.id);
+  };
   const need = garrisonNeed(ctx, city);
   const have = ctx.garrisonPlan.get(city.id) ?? 0;
   const threat = ctx.threat.get(city.id) ?? 0;
@@ -2017,7 +2052,9 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     const special = (game as unknown as { aiSpecialProduction?: (c: City) => string | null }).aiSpecialProduction?.call(game, city);
     if (special && (special === 'apollo' || special.startsWith('ss_')) && !info.wonderInProgress.has(special) && game.cityCanProduce(city, special)) {
       const y0 = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
-      if (y0.shields >= 6 || hasPalace) return special;
+      // Civ II parts are dear (a first flyable ship is ~2,000 shields): every city with
+      // modest production pitches in once the race is open.
+      if (y0.shields >= (special === 'apollo' ? 6 : 4) || hasPalace) return special;
     }
   }
 
@@ -2061,6 +2098,12 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     if (crew) return crew;
   }
 
+  // 3c. An Envoy / Agent for embassies (and wartime espionage), from a settled city.
+  if (threat === 0 && city.size >= 4 && yld.shields >= 3) {
+    const spy = aiSpyProduction(game, ctx.civ, can);
+    if (spy) return spy;
+  }
+
   // 4a. Ships: explorers, invasion transports/escorts, coastal defense.
   if (coastal && yld.shields >= 2) {
     const ship = navalProduction(ctx, city, ctx.queued);
@@ -2102,6 +2145,8 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     if (can('mass_transit') && breakdown.population > 0) return 'mass_transit';
   }
   if (can('factory') && city.size >= 8) return 'factory';
+  // Superhighways only pay in a big trade city working many road tiles (5 gold upkeep).
+  if (can('superhighways') && city.size >= 12 && yld.trade >= 24) return 'superhighways';
   // A Power Plant only pays in a big, productive factory town.
   if (can('power_plant') && city.buildings.includes('factory') && city.size >= 10 && yld.shields >= 15) return 'power_plant';
 
@@ -2239,11 +2284,11 @@ function evalDisorder(ctx: Ctx, city: City): boolean {
 
 function assignTiles(ctx: Ctx, city: City, workers: number): void {
   const { game, civ } = ctx;
-  const hasColossus = ctx.cities.some((c) => c.buildings.includes('colossus'));
+  const flags = cityTileFlags(city, civ);
   const center = game.map.tiles[city.y]![city.x]!;
-  const cy = tileBaseYield(center, civ, { hasColossus });
+  const cy = tileBaseYield(center, civ, { ...flags, cityCenter: true });
   const scored = listWorkCandidates(city, game.map).map((c) => {
-    const y = tileBaseYield(c.tile, civ, { hasColossus });
+    const y = tileBaseYield(c.tile, civ, flags);
     return { dx: c.dx, dy: c.dy, f: y.food, s: y.shields, t: y.trade };
   });
   const pick: typeof scored = [];

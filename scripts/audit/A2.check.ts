@@ -10,6 +10,7 @@
 // without updating docs/spec/audit/A2.*). Deterministic: every roll uses a seeded RNG.
 (globalThis as any).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 (globalThis as any).Audio = class { play() { return Promise.resolve(); } pause() {} addEventListener() {} cloneNode() { return this; } };
+import { ensureDiplo, pairKey } from '../../src/game/diplomacy';
 import { readFileSync } from 'node:fs';
 import { Game } from '../../src/game/game';
 import { declareWar, formAlliance, reputationOf, makePeace } from '../../src/game/diplomacy';
@@ -802,6 +803,9 @@ section('CBT: combat');
   spec('CBT-22', 'pass', 'sneak attack on a peace partner lowers reputation', safe(() => {
     const { g: g2, p: p2, e: e2 } = board();
     makePeace(g2.civs[p2]!, g2.civs[e2]!);
+    // build3 (A3 DIP-03): attacking a civ with no treaty costs no reputation, and makePeace
+    // only signs a treaty between civs at war, so sign the peace treaty explicitly.
+    ensureDiplo(g2).treaties[pairKey(p2, e2)] = 'peace';
     const rep0 = reputationOf(g2, p2);
     const a = g2.spawnUnit(p2, 'swordsman', 5, 5);
     g2.spawnUnit(e2, 'warrior', 6, 5);

@@ -6,9 +6,10 @@
  * Persistence: `game.diplo` (DiploState) and `game.pendingDiplomacy` are saved;
  * `hydrateDiploState` fills defaults for older saves.
  */
-import type { CivState, GovernmentId } from './types';
+import type { CivState, GovernmentId, Unit } from './types';
 import { CIVS, BARBARIAN_CIV_ID, TECHS, UNIT_TYPES } from './types';
 import type { Game } from './game';
+import { scoreBreakdown } from './victory';
 import { advanceResearchGoal } from './tech';
 
 export type DiploAction =
@@ -89,6 +90,8 @@ export function declareWar(a: CivState, b: CivState): string {
     delete d.treaties[pairKey(a.id, b.id)];
     d.warSince[pairKey(a.id, b.id)] = g.turn;
     d.stats.wars++;
+    const pid = g.config.playerCivId;
+    if (a.id === pid || b.id === pid) g.addMilestone?.('war', `War between the ${CIVS[a.id]!.name} and the ${CIVS[b.id]!.name}`, [a.id, b.id]);
   }
   const ca = CIVS[a.id]!;
   const cb = CIVS[b.id]!;
@@ -112,6 +115,8 @@ export function makePeace(a: CivState, b: CivState): string {
     const d = ensureDiplo(g);
     d.treaties[pairKey(a.id, b.id)] = 'peace';
     d.stats.peace++;
+    const pid = g.config.playerCivId;
+    if (a.id === pid || b.id === pid) g.addMilestone?.('peace', `Peace between the ${ca.name} and the ${cb.name}`, [a.id, b.id]);
   }
   return `${ca.name} and ${cb.name} make peace.`;
 }
@@ -220,9 +225,22 @@ export function attitudeLabel(n: number): string {
 }
 
 export function tickCeasefires(civ: CivState): void {
-  civ.ceasefires = civ.ceasefires
-    .map((c) => ({ ...c, turns: c.turns - 1 }))
-    .filter((c) => c.turns > 0);
+  const next = civ.ceasefires.map((c) => ({ ...c, turns: c.turns - 1 }));
+  civ.ceasefires = next.filter((c) => c.turns > 0);
+  // DIP-02: a lapsed cease-fire (16 turns) returns to "no treaty" — say so, once per pair.
+  const g = activeGame;
+  if (!g || g.civs[civ.id] !== civ) return;
+  for (const c of next) {
+    if (c.turns > 0) continue;
+    const other = g.civs[c.id];
+    if (!other || !other.alive || civ.isBarbarian) continue;
+    // Both sides tick; the lower civ id reports (unless that side is gone).
+    if (civ.id > c.id && other.alive && !other.isBarbarian) continue;
+    const pid = g.config.playerCivId;
+    const text = `The cease-fire between the ${CIVS[civ.id]!.name} and the ${CIVS[c.id]!.name} has expired: no treaty now stands between them.`;
+    if (civ.id === pid || c.id === pid) g.log(text, 'diplomacy');
+    else g.logQuiet(text, 'diplomacy');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -245,7 +263,7 @@ const P = (aggression: number, expansion: number, militarism: number): Personali
   militarism,
 });
 
-/** Trait sets per civ id (0..18). Barbarians are always hostile. */
+/** Trait sets per civ id (0..21; 19 = Barbarians, always hostile). */
 export const LEADER_TRAITS: Record<number, Personality> = {
   0: P(1, 1, 0), // Romans — road-building conquerors
   1: P(0, -1, 0), // Egyptians — monument builders
@@ -267,6 +285,8 @@ export const LEADER_TRAITS: Record<number, Personality> = {
   17: P(1, 0, 1), // Vikings — raiders
   18: P(1, -1, 0), // Celts — proud tribes
   19: P(1, 1, 1), // Barbarians
+  20: P(0, 1, 0), // Carthaginians — merchant thalassocracy
+  21: P(1, 1, 0), // Sioux — horse nations of the plains
 };
 
 export function personalityOf(civId: number): Personality {
@@ -354,6 +374,11 @@ export interface DiploState {
   stats: DiploStats;
   /** Per-game AI temperaments (rollPersonalities); absent in old saves. */
   personality?: Record<number, Personality>;
+  /**
+   * AI patience with the human's envoys (DIP-05): refused proposals in the current
+   * window and the turn the window started. Absent in old saves.
+   */
+  patience?: Record<number, { refused: number; since: number }>;
 }
 
 export type DiploEventKind =
@@ -363,7 +388,8 @@ export type DiploEventKind =
   | 'propose-tech-swap'
   | 'propose-alliance'
   | 'declare-war'
-  | 'senate-ceasefire';
+  | 'senate-ceasefire'
+  | 'demand-withdraw';
 
 /** An AI leader contacting the human; the UI drains `game.pendingDiplomacy`. */
 export interface DiploEvent {
@@ -434,6 +460,7 @@ export function hydrateDiploState(raw: unknown): DiploState {
   if (typeof r.nextEventId === 'number') d.nextEventId = r.nextEventId;
   if (r.stats && typeof r.stats === 'object') d.stats = { ...EMPTY_STATS(), ...r.stats };
   if (r.personality && typeof r.personality === 'object') d.personality = { ...r.personality };
+  if (r.patience && typeof r.patience === 'object') d.patience = { ...r.patience };
   return d;
 }
 
@@ -544,13 +571,15 @@ export function recordWarDeclaration(game: Game, aId: number, bId: number, sneak
   else if (st === 'peace') rep = 20;
   else if (st === 'ceasefire') rep = 15;
   if (rep) d.stats.treatiesBroken++;
-  if (sneak) {
-    rep += st === 'none' ? 6 : 12;
+  // DIP-03: with no treaty either side may attack freely (Civ II: no black mark);
+  // only an undeclared attack that breaks a treaty is a sneak attack.
+  if (sneak && st !== 'none') {
+    rep += 12;
     d.stats.sneakAttacks++;
   }
   if (rep) adjustReputation(game, aId, -rep);
   if (st !== 'none') adjustAttitude(b, aId, -25);
-  if (sneak) adjustAttitude(b, aId, -15);
+  if (sneak && st !== 'none') adjustAttitude(b, aId, -15);
   // Third parties dislike treaty-breakers.
   if (rep >= 15) {
     for (const o of game.civs) {
@@ -560,11 +589,40 @@ export function recordWarDeclaration(game: Game, aId: number, bId: number, sneak
   }
 }
 
+/**
+ * Deterministic 0..1 roll for a Senate decision this turn (seeded from the game seed,
+ * turn and the civs involved, so repeated UI checks in one turn agree and game.rng is
+ * not consumed).
+ */
+export function senateRoll(game: Game, aId: number, salt: number): number {
+  let h = (game.config.seed | 0) ^ 0x9e3779b9;
+  for (const v of [game.turn, aId, salt]) {
+    h = Math.imul(h ^ (v | 0), 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+/**
+ * Does `a`'s Senate get its way this turn (DIP-18)? Civ II: the Republic's Senate
+ * intervenes about half the time; Democracy's always, or half the time once its civ
+ * owns the United Nations (Council of Nations).
+ */
+export function senateActs(game: Game, a: CivState, salt: number): boolean {
+  if (!hasSenate(a.government)) return false;
+  let p = a.government === 'commonwealth' ? 1 : 0.5;
+  if (a.government === 'commonwealth' && game.hasWonder?.(a.id, 'united_nations')) p = 0.5;
+  return p >= 1 || senateRoll(game, a.id, salt) < p;
+}
+
 /** Would the Senate stop `a` from starting a war with `b` right now? */
 export function senateBlocksWar(game: Game, a: CivState, bId: number): boolean {
   if (!hasSenate(a.government)) return false;
   const st = treatyState(game, a, bId);
-  return st === 'peace' || st === 'alliance' || st === 'ceasefire';
+  if (st !== 'peace' && st !== 'alliance' && st !== 'ceasefire') return false;
+  return senateActs(game, a, bId);
 }
 
 /**
@@ -663,13 +721,22 @@ export function computeRunaway(game: Game): number | null {
   const counts = new Map<number, number>();
   for (const c of game.cities) counts.set(c.civId, (counts.get(c.civId) ?? 0) + 1);
   const cityCount = (id: number) => counts.get(id) ?? 0;
-  const ranked = [...seated].sort((a, b) => b.score - a.score || a.id - b.id);
+  // Civ-specific part of the Civ II score (citizens, wonders, future techs): the world-wide
+  // lines (peace, pollution, barbarian setting) are the same for everyone and would only
+  // skew the ratio below.
+  const strength = new Map<number, number>();
+  for (const c of seated) {
+    const b = scoreBreakdown(c, game.cities, { pollutedTiles: 0, peaceTurns: 0, barbarians: 'restless' });
+    strength.set(c.id, b.citizenPts + b.wonderPts + b.futurePts);
+  }
+  const st = (c: CivState) => strength.get(c.id) ?? 0;
+  const ranked = [...seated].sort((a, b) => st(b) - st(a) || a.id - b.id);
   const top = ranked[0]!;
   const second = ranked[1]!;
   const others = seated.filter((c) => c.id !== top.id);
   const avgCities = others.reduce((s, c) => s + cityCount(c.id), 0) / Math.max(1, others.length);
   const topCities = cityCount(top.id);
-  if (top.score >= second.score * 1.35 && topCities >= Math.max(4, avgCities * 1.3)) return top.id;
+  if (st(top) >= st(second) * 1.35 && topCities >= Math.max(4, avgCities * 1.3)) return top.id;
   if (topCities >= avgCities * 2 && topCities >= 8) return top.id;
   return null;
 }
@@ -752,6 +819,8 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
   if (a.alliances.includes(bId)) add('treaty', 'Alliance', 15);
   else if (ensureDiplo(game).treaties[pairKey(aId, bId)] === 'peace') add('treaty', 'Peace treaty', 5);
   if (a.embassies.includes(bId)) add('embassy', 'Embassy', 3);
+  // Iron Lattice Tower (Eiffel Tower, WON-30): the world thinks better of its owner.
+  if (game.hasWonder?.(bId, 'eiffel')) add('wonder', 'Admires your Iron Lattice Tower', 15);
   return parts;
 }
 
@@ -816,7 +885,11 @@ export function diplomacyTick(game: Game): void {
       const nv = v * 0.97;
       civ.attitudes[id] = Math.abs(nv) < 0.5 ? 0 : Math.round(nv * 100) / 100;
     }
-    if (game.turn % 5 === 0 && (d.reputation[civ.id] ?? REPUTATION_START) < 75) {
+    // Reputation heals slowly and never back to Spotless — except with the Iron Lattice
+    // Tower (Eiffel Tower), which forgives twice as fast and all the way (DIP-20).
+    const eiffel = !!game.hasWonder?.(civ.id, 'eiffel');
+    const cap = eiffel ? 100 : 75;
+    if (game.turn % (eiffel ? 2 : 5) === 0 && (d.reputation[civ.id] ?? REPUTATION_START) < cap) {
       adjustReputation(game, civ.id, 1);
     }
   }
@@ -916,7 +989,9 @@ export type Proposal =
   | { kind: 'share-maps' }
   | { kind: 'embassy' }
   | { kind: 'gift-gold'; gold: number }
-  | { kind: 'gift-tech'; give: string };
+  | { kind: 'gift-tech'; give: string }
+  /** Proposer demands the target pull its troops out of the proposer's lands (DIP-14). */
+  | { kind: 'withdraw' };
 
 export interface Verdict {
   accept: boolean;
@@ -925,7 +1000,7 @@ export interface Verdict {
 }
 
 function leaderOf(id: number): string {
-  return CIVS[id]?.leader ?? 'stranger';
+  return activeGame?.civs[id] ? activeGame.leaderOf(id) : CIVS[id]?.leader ?? 'Unknown';
 }
 
 export function turnsAtWar(game: Game, a: number, b: number): number {
@@ -1002,7 +1077,7 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
   switch (p.kind) {
     case 'ceasefire': {
       if (st !== 'war') return { accept: false, reason: 'We are not at war.' };
-      if (senate) return { accept: true, reason: `Our ${senateName(to.government)} insists we accept your cease-fire.` };
+      if (senate && senateActs(game, to, 1000 + fromId)) return { accept: true, reason: `Our ${senateName(to.government)} insists we accept your cease-fire.` };
       if (turnsAtWar(game, toId, fromId) < 5)
         return { accept: false, reason: `The war has only just begun, ${name}. Our honour demands blood.` };
       const score = warPressure(game, toId, fromId) + att / 3 + (rep - 50) / 5;
@@ -1018,6 +1093,15 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
       if (att + (rep - 60) / 3 >= need) return { accept: true, reason: `Peace between our peoples, ${name}. May it last.` };
       if (att < -20) return { accept: false, reason: `We do not trust you, ${name}.` };
       return { accept: false, reason: `We are not ready for a lasting treaty, ${name}.` };
+    }
+    case 'withdraw': {
+      if (st === 'war') return { accept: false, reason: `We are at war, ${name}. Our armies go where they please.` };
+      const troops = troopsInTerritory(game, toId, fromId).length;
+      if (!troops) return { accept: false, reason: 'We have no troops in your lands.' };
+      if (to.alliances.includes(fromId)) return { accept: true, reason: 'As you wish, friend. We will pull back.' };
+      if (att + (rep - 60) / 4 >= -15 || ratio >= 1.25)
+        return { accept: true, reason: `Very well, ${name}. Our troops will return home.` };
+      return { accept: false, reason: `Our troops stay where they are, ${name}.` };
     }
     case 'alliance': {
       if (st === 'war' || st === 'ceasefire') return { accept: false, reason: 'Make peace with us first.' };
@@ -1116,6 +1200,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
       to.ceasefires = to.ceasefires.filter((c) => c.id !== fromId);
       d.treaties[pairKey(fromId, toId)] = 'peace';
       d.stats.peace++;
+      if (fromId === game.config.playerCivId || toId === game.config.playerCivId) game.addMilestone?.('peace', `Peace treaty between the ${cf.name} and the ${ct.name}`, [fromId, toId]);
       adjustAttitude(from, toId, 10);
       adjustAttitude(to, fromId, 10);
       return `The ${cf.name} and the ${ct.name} sign a peace treaty.`;
@@ -1180,7 +1265,75 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
       adjustAttitude(to, fromId, Math.min(20, Math.round(techValue(p.give) / 8)));
       return `The ${cf.name} share ${techName(p.give)} with the ${ct.name}.`;
     }
+    case 'withdraw': {
+      const n = withdrawTroops(game, toId, fromId);
+      adjustAttitude(to, fromId, -4);
+      return `The ${ct.name} withdraw ${n} unit${n === 1 ? '' : 's'} from the lands of the ${cf.name}.`;
+    }
   }
+}
+
+/** Military land units of `civId` in `hostId`'s lands (within 2 tiles of its cities). */
+export function troopsInTerritory(game: Game, civId: number, hostId: number): Unit[] {
+  const hostCities = game.cities.filter((c) => c.civId === hostId);
+  if (!hostCities.length) return [];
+  return game.units.filter((u) => {
+    if (u.civId !== civId || u.embarkedOn !== null) return false;
+    const t = UNIT_BY_ID.get(u.typeId);
+    if (!t || t.domain !== 'land' || t.attack <= 0 || (t.role !== 'military' && t.role !== 'spy')) return false;
+    if (game.cities.some((c) => c.civId === civId && c.x === u.x && c.y === u.y)) return false;
+    return hostCities.some((c) => cheb(c.x, c.y, u.x, u.y) <= 2);
+  });
+}
+
+/**
+ * DIP-14: `civId` pulls its troops out of `hostId`'s lands — each unit returns to its
+ * nearest own city (Civ II teleports them home). Returns how many moved.
+ */
+export function withdrawTroops(game: Game, civId: number, hostId: number): number {
+  const own = game.cities.filter((c) => c.civId === civId);
+  if (!own.length) return 0;
+  let n = 0;
+  for (const u of troopsInTerritory(game, civId, hostId)) {
+    const home = [...own].sort((a, b) => cheb(a.x, a.y, u.x, u.y) - cheb(b.x, b.y, u.x, u.y) || a.id - b.id)[0]!;
+    u.x = home.x;
+    u.y = home.y;
+    u.movesLeft = 0;
+    u.orders = 'none';
+    u.gotoPath = null;
+    u.fortified = false;
+    n++;
+  }
+  if (n) game.refreshVision(civId);
+  return n;
+}
+
+/** Refused proposals an AI tolerates from the human in one window (DIP-05). */
+export const PATIENCE_LIMIT = 3;
+/** Turns the AI refuses further talks once its patience is exhausted. */
+export const PATIENCE_WINDOW = 5;
+
+/** The AI's patience with the human is exhausted (it will not hear more proposals). */
+export function patienceExhausted(game: Game, aiId: number): boolean {
+  const pt = ensureDiplo(game).patience?.[aiId];
+  if (!pt) return false;
+  if (game.turn - pt.since >= PATIENCE_WINDOW) return false;
+  return pt.refused >= PATIENCE_LIMIT;
+}
+
+/** Proposals the human may still make to `aiId` before it loses patience. */
+export function patienceLeft(game: Game, aiId: number): number {
+  const pt = ensureDiplo(game).patience?.[aiId];
+  if (!pt || game.turn - pt.since >= PATIENCE_WINDOW) return PATIENCE_LIMIT;
+  return Math.max(0, PATIENCE_LIMIT - pt.refused);
+}
+
+function notePatience(game: Game, aiId: number): void {
+  const d = ensureDiplo(game);
+  if (!d.patience) d.patience = {};
+  const pt = d.patience[aiId];
+  if (!pt || game.turn - pt.since >= PATIENCE_WINDOW) d.patience[aiId] = { refused: 1, since: game.turn };
+  else pt.refused += 1;
 }
 
 /** Propose a deal; applies it when accepted. */
@@ -1191,10 +1344,20 @@ export function proposeDeal(
   p: Proposal
 ): { accepted: boolean; reason: string; message: string } {
   ensureDiplo(game);
+  const human = fromId === game.config.playerCivId && toId !== fromId;
+  const gift = p.kind === 'gift-gold' || p.kind === 'gift-tech';
+  if (human && !gift && patienceExhausted(game, toId)) {
+    return {
+      accepted: false,
+      reason: `Our patience is exhausted, ${leaderOf(fromId)}. Do not trouble us again for a while.`,
+      message: '',
+    };
+  }
   const v = evaluateProposal(game, fromId, toId, p);
   if (!v.accept) {
     // Insulting demands sour the mood.
     adjustAttitude(game.civs[toId]!, fromId, p.kind === 'tribute' ? -8 : -1);
+    if (human && !gift) notePatience(game, toId);
     return { accepted: false, reason: v.reason, message: '' };
   }
   const message = executeProposal(game, fromId, toId, p);
@@ -1233,6 +1396,8 @@ export function eventChoices(ev: DiploEvent): { accept: string; decline: string 
       return { accept: 'So be it', decline: null };
     case 'senate-ceasefire':
       return { accept: 'Very well', decline: null };
+    case 'demand-withdraw':
+      return { accept: 'Withdraw our troops', decline: 'Refuse' };
     default:
       return { accept: 'Accept', decline: 'Decline' };
   }
@@ -1254,6 +1419,8 @@ export function eventTitle(ev: DiploEvent): string {
       return 'Declaration of war';
     case 'senate-ceasefire':
       return 'The Senate intervenes';
+    case 'demand-withdraw':
+      return 'Withdraw your troops';
   }
 }
 
@@ -1282,6 +1449,8 @@ export function eventStillValid(game: Game, ev: DiploEvent): boolean {
       );
     case 'propose-alliance':
       return st === 'peace' || st === 'none';
+    case 'demand-withdraw':
+      return (st === 'peace' || st === 'ceasefire') && troopsInTerritory(game, me.id, ev.from).length > 0;
     default:
       return true;
   }
@@ -1352,6 +1521,21 @@ export function resolveDiploEvent(game: Game, ev: DiploEvent, accept: boolean): 
         msg = `You decline an alliance with the ${CIVS[ev.from]!.name}.`;
       }
       break;
+    case 'demand-withdraw':
+      if (accept) {
+        const n = withdrawTroops(game, pid, ev.from);
+        adjustAttitude(ai, pid, 6);
+        msg = `Our troops (${n}) withdraw from the lands of the ${CIVS[ev.from]!.name}.`;
+      } else {
+        // Civ II: refusing breaks the treaty (back to no treaty; they may now attack freely).
+        const st = treatyState(game, me, ev.from);
+        if (st === 'peace') delete d.treaties[pairKey(pid, ev.from)];
+        me.ceasefires = me.ceasefires.filter((c) => c.id !== ev.from);
+        ai.ceasefires = ai.ceasefires.filter((c) => c.id !== pid);
+        adjustAttitude(ai, pid, -20);
+        msg = `${leader}: "Then our treaty is void." The ${CIVS[ev.from]!.name} cancel their treaty with us.`;
+      }
+      break;
   }
   invalidateDiploCache(game);
   if (msg) game.log(msg, 'diplomacy');
@@ -1372,6 +1556,8 @@ export function aiAnswerEvent(game: Game, ev: DiploEvent): boolean {
       return evaluateProposal(game, ev.from, pid, { kind: 'tech-swap', give: ev.giveTech!, take: ev.takeTech! }).accept;
     case 'propose-alliance':
       return evaluateProposal(game, ev.from, pid, { kind: 'alliance' }).accept;
+    case 'demand-withdraw':
+      return evaluateProposal(game, ev.from, pid, { kind: 'withdraw' }).accept;
     default:
       return true;
   }

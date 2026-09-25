@@ -19,6 +19,7 @@ import {
   TERRAIN_YIELD,
   SPECIALS,
   MAP_DIMS,
+  customMapError,
   PLAYABLE_CIVS,
   CIVS,
   TERRAFORM,
@@ -29,8 +30,9 @@ import { calcCityYield, canGrow, foodKeptOnGrowth, scienceBonusPct, tileBaseYiel
 import { combatStrengths } from '../../src/game/combat';
 import { createMap } from '../../src/game/map';
 import { RNG } from '../../src/game/rng';
-import { spaceshipReport } from '../../src/game/space';
-import { computeCivScore } from '../../src/game/victory';
+import { spaceshipReport, SPACE_CAPS } from '../../src/game/space';
+import { computeCivScore, conquestBonus, civilizationRating, rulerTitle } from '../../src/game/victory';
+import { aiConsiderPeace } from '../../src/game/aiDiplo';
 import {
   declareWar,
   makeCeasefire,
@@ -45,6 +47,12 @@ import {
   formAlliance,
   ensureDiplo,
   pairKey,
+  senateBlocksWar,
+  patienceExhausted,
+  troopsInTerritory,
+  withdrawTroops,
+  pendingEvents,
+  invalidateDiploCache,
 } from '../../src/game/diplomacy';
 import { DIFFICULTY_PROFILES } from '../../src/game/difficulty';
 
@@ -157,9 +165,16 @@ safe('MAP-02', () => {
   check('MAP-02', u.x === 0, `1-MP warrior on the east edge ordered east to x=0 ends at x=${u.x} (flat map, no wrap)`);
 });
 safe('MAP-04', () => {
-  const areas = Object.entries(MAP_DIMS).map(([k, d]) => `${k} ${d.w}x${d.h}=${d.w * d.h}`);
-  const small = MAP_DIMS.small.w * MAP_DIMS.small.h;
-  check('MAP-04', small >= 2000 && MAP_DIMS.large.w * MAP_DIMS.large.h >= 9000, `sizes ${areas.join(', ')}; Civ II Small 2000 / Normal 4000 / Large 9000, Custom 1000-10000`);
+  // build3: Epoch keeps its quick tiny..large maps and adds the Civ II presets
+  // (classic_small/normal/large) plus a validated Custom size, so the check looks for
+  // the Civ II areas instead of requiring Epoch's "small" to be 2,000 tiles.
+  const area = (k: keyof typeof MAP_DIMS) => MAP_DIMS[k].w * MAP_DIMS[k].h;
+  const presets = area('classic_small') === 2000 && area('classic_normal') === 4000 && area('classic_large') === 9000;
+  const custom = !customMapError(50, 40) && !!customMapError(20, 20) && !!customMapError(120, 90) && !!customMapError(300, 30);
+  const g = new Game({ mapSize: 'custom', customDims: { w: 40, h: 30 }, difficulty: 'prince', playerCivId: 0, seed: 5, opponents: 2 });
+  const built = g.map.width === 40 && g.map.height === 30;
+  const areas = Object.entries(MAP_DIMS).filter(([k]) => k !== 'custom').map(([k, d]) => `${k} ${d.w}x${d.h}=${d.w * d.h}`);
+  check('MAP-04', presets && custom && built, `sizes ${areas.join(', ')}; custom 1,000-10,000 enforced ${custom}; 40x30 custom game built ${built}`);
 });
 function count(tiles: Tile[][], pred: (t: Tile) => boolean): number {
   let n = 0;
@@ -277,15 +292,22 @@ safe('MAP-17/18', () => {
   const g = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 3 });
   const step = Game.nextYear(-4000) - -4000;
   check('MAP-17', g.year === -4000 && step === 20 && Game.yearStep(2000) === 1, `turn 1 = ${g.year}, first step ${step} years (spec 20), step at 2000 AD = ${Game.yearStep(2000)}`);
-  let y = -4000;
-  let turns = 1;
-  while (y < Game.END_YEAR) {
-    y = Game.nextYear(y);
-    turns++;
-  }
-  // Game length is fixed by the calendar: it cannot vary by difficulty or map size.
-  const varies = false;
-  check('MAP-18', varies && turns >= 420 && turns <= 570, `4000 BC..2020 AD = ${turns} turns on every difficulty/map (spec 570 Chieftain .. 420 Deity)`);
+  // build3: the calendar now depends on difficulty and map size (Civ II 570..420 turns).
+  const length = (difficulty: string, mapSize: string) => {
+    const gg = new Game({ mapSize: mapSize as never, difficulty: difficulty as never, playerCivId: 0, seed: 3, opponents: 2 });
+    let yy = -4000;
+    let steps = 0;
+    while (yy < Game.END_YEAR && steps < 1000) {
+      yy = gg.advanceYear(yy);
+      steps++;
+    }
+    return steps;
+  };
+  const chief = length('chieftain', 'small');
+  const deity = length('deity', 'small');
+  const kingS = length('king', 'small');
+  const kingL = length('king', 'classic_large');
+  check('MAP-18', chief === 570 && deity === 420 && kingL > kingS, `turns 4000 BC..2020 AD: Chieftain ${chief}, Deity ${deity}, King small ${kingS} / Civ II Large ${kingL} (spec 570 .. 420)`);
 });
 safe('MAP-22', () => {
   const { g, p } = board();
@@ -487,7 +509,10 @@ safe('TIMP-05', () => {
   const t: Tile = { ...g.map.tiles[5]![5]!, terrain: 'grassland' };
   const irr = tileBaseYield({ ...t, improvement: 'irrigation' }, civ).food;
   const farm = tileBaseYield({ ...t, improvement: 'farmland' }, civ).food;
-  check('TIMP-05', !BUILDINGS.some((b) => b.id === 'supermarket') ? false : farm > irr, `farmland ${farm} vs irrigation ${irr} food with no Supermarket in game (spec: +50% only with Supermarket)`);
+  // build3: the Supermarket exists, so farmland only pays with it (the old check expected
+  // farmland > irrigation without one).
+  const farmSm = tileBaseYield({ ...t, improvement: 'farmland' }, civ, { supermarket: true }).food;
+  check('TIMP-05', BUILDINGS.some((b) => b.id === 'supermarket') && farm === irr && farmSm === Math.floor(irr * 1.5), `farmland ${farm} vs irrigation ${irr} food without a Supermarket; ${farmSm} with one (spec: +50% only with Supermarket)`);
 });
 safe('TIMP-06', () => {
   const { g, p } = board();
@@ -967,9 +992,15 @@ safe('SPC-01', () => {
 });
 safe('SPC-02/03/04', () => {
   const r = (c: number, m: number, s: number) => spaceshipReport({ structure: s, component: c, module: m, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 });
-  check('SPC-02', r(2, 1, 7).structure === 7, `structurals counted (no grid); caps truss/drive/habitat ${[32, 8, 6].join('/')} vs Civ II 39/16/12`);
+  const lay = spaceshipReport({ structure: 3, component: 2, module: 3, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 });
+  const unconnected = lay.layout.filter((p) => !p.connected).length;
+  check('SPC-02', r(2, 1, 7).structure === 7 && SPACE_CAPS.structure === 39 && unconnected > 0, `trusses connect parts (3 trusses leave ${unconnected} of ${lay.layout.length} parts unconnected); caps ${SPACE_CAPS.structure}/${SPACE_CAPS.component}/${SPACE_CAPS.module} (Civ II 39/16/12)`);
   check('SPC-03', r(4, 3, 20).flightTurns < r(2, 3, 20).flightTurns, `flight turns 2 drives ${r(2, 3, 20).flightTurns} -> 4 drives ${r(4, 3, 20).flightTurns}`);
-  check('SPC-04', r(2, 1, 20).success < r(2, 3, 20).success, `success 1 module ${r(2, 1, 20).success} -> 3 modules ${r(2, 3, 20).success} (one module type; no habitation/life-support/solar split)`);
+  const kinds = (k: ('habitation' | 'life' | 'solar')[]) =>
+    spaceshipReport({ structure: 20, component: 2, module: k.length, moduleKinds: k, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 }).success;
+  const balanced = kinds(['habitation', 'life', 'solar']);
+  const noLife = kinds(['habitation', 'solar', 'solar']);
+  check('SPC-04', r(2, 1, 20).success < r(2, 3, 20).success && balanced > noLife, `success 1 module ${r(2, 1, 20).success} -> 3 modules ${r(2, 3, 20).success}; habitation+life+solar ${balanced} vs habitation+2 solar ${noLife}`);
 });
 safe('SPC-06/07', () => {
   const { g, p, cap, civ } = spaceBoard();
@@ -1006,7 +1037,14 @@ safe('SPC-11', () => {
   const rivalSees = g.map.tiles[cap.y]![cap.x]!.explored[e];
   check('SPC-11', ownerSees && rivalSees, `after Apollo: owner sees rival cities ${ownerSees}; rival sees owner's cities ${rivalSees}`);
 });
-check('SPC-15', false, 'no Bloodlust option exists (GEN-15)');
+safe('SPC-15', () => {
+  const { g, cap } = spaceBoard();
+  cap.buildings.push('apollo');
+  const before = g.cityCanProduce(cap, 'ss_structure');
+  g.config.rules = { ...(g.config.rules ?? {}), bloodlust: true };
+  const after = g.cityCanProduce(cap, 'ss_structure');
+  check('SPC-15', before && !after, `space parts buildable without/with Bloodlust: ${before}/${after}`);
+});
 
 // ---------------------------------------------------------------------------
 section('VIC: victory and score');
@@ -1063,9 +1101,11 @@ safe('VIC-10', () => {
   const { g, p } = board();
   city(g, p, 5, 5, 3);
   const s0 = computeCivScore(g.civs[p]!, g.cities);
-  for (let x = 1; x < 5; x++) g.map.tiles[1]![x]!.pollution = true;
+  // build3: pollution is charged to the civ whose city radius holds the tile (the old
+  // check polluted tiles outside any city radius, which a worldwide count also caught).
+  for (let x = 4; x < 8; x++) g.map.tiles[4]![x]!.pollution = true;
   const s1 = computeCivScore(g.civs[p]!, g.cities);
-  check('VIC-10', s1 < s0, `4 polluted tiles change score by ${s1 - s0} (spec -40)`);
+  check('VIC-10', s1 - s0 === -40, `4 polluted tiles in our city radius change score by ${s1 - s0} (spec -40)`);
 });
 
 // ---------------------------------------------------------------------------
@@ -1215,6 +1255,217 @@ safe('DIP-28', () => {
   mine.hp = 5;
   g.tryMoveOrAttack(mine, 6, 5);
   check('DIP-28', mine.x === 6 && c.civId === e, `unit entering allied city: at x=${mine.x}, city owner ${CIVS[c.civId]!.name}, at war=${g.civs[p]!.atWar.includes(e)}`);
+});
+
+// ---------------------------------------------------------------------------
+section('Build 3: score, wonders, improvements, diplomacy, setup');
+// ---------------------------------------------------------------------------
+safe('VIC-07/09/11', () => {
+  const { g, p } = board();
+  city(g, p, 5, 5, 3);
+  const civ = g.civs[p]!;
+  const base = { pollutedTiles: 0, peaceTurns: 0, barbarians: 'restless' as const };
+  const s0 = computeCivScore(civ, g.cities, base);
+  const s10 = computeCivScore(civ, g.cities, { ...base, peaceTurns: 10 });
+  const s50 = computeCivScore(civ, g.cities, { ...base, peaceTurns: 50 });
+  check('VIC-07', s10 - s0 === 30 && s50 - s0 === 100, `peace 10 turns +${s10 - s0}, 50 turns +${s50 - s0} (spec 3/turn, max 100)`);
+  civ.space = { structure: 20, component: 2, module: 3, launchedTurn: 1, arrivalTurn: 10, successAtLaunch: 0.5, arrived: true, colonists: 20000 };
+  const sp = computeCivScore(civ, g.cities, base) - s0;
+  check('VIC-09', sp === 100, `20,000 colonists at 50% success add ${sp} (spec 100 per 10,000 × success)`);
+  civ.space = undefined;
+  const raging = computeCivScore(civ, g.cities, { ...base, barbarians: 'raging' }) - s0;
+  const off = computeCivScore(civ, g.cities, { ...base, barbarians: 'off' }) - s0;
+  check('VIC-11', raging === 25 && off === -50, `barbarian setting: raging ${raging}, off ${off} (spec +25 / -50)`);
+});
+safe('VIC-07 peace counter', () => {
+  const { g } = board(7, true);
+  const before = g.peaceTurns;
+  g.endTurn();
+  check('VIC-07 turn', g.peaceTurns === before + 1, `a turn with no fighting adds a peace turn (${before} -> ${g.peaceTurns})`);
+});
+safe('VIC-12/13/14', () => {
+  const { g, p, e } = board(7, false);
+  declareWar(g.civs[p]!, g.civs[e]!);
+  city(g, p, 2, 2, 3);
+  city(g, e, 6, 6, 1);
+  g.turn = 300;
+  const t = g.spawnUnit(p, 'tank', 5, 6);
+  g.tryAttack(t, 6, 6);
+  const f = g.victory?.final;
+  const bonus = conquestBonus(1, 300);
+  check('VIC-12', !!f && f.score === bonus && f.conquestBonus === bonus, `conquest on turn 300: final ${f?.score} (bonus 1000 + 175×1 − 2.5×50 = ${bonus})`);
+  const r1 = civilizationRating(400, 'king');
+  const r2 = civilizationRating(400, 'deity');
+  check('VIC-13', r1 === 100 && r2 > r1 && typeof f?.rating === 'number', `rating: 400 pts King ${r1}%, Deity ${r2}%; end screen rating ${f?.rating}%`);
+  check('VIC-14', !!f?.title && rulerTitle(100) !== rulerTitle(0), `title for ${f?.rating}%: ${f?.title}`);
+});
+safe('VIC-15/20', () => {
+  const { g, p } = board();
+  city(g, p, 2, 2, 3);
+  g.retire();
+  const retired = g.victory?.type === 'retired' && typeof g.victory.final?.score === 'number';
+  const t0 = g.turn;
+  g.endTurn();
+  const frozen = g.turn === t0;
+  g.continuePlaying();
+  g.endTurn();
+  check('VIC-20', retired, `Retire ends the game with a score (${g.victory?.message})`);
+  check('VIC-15', frozen && g.turn === t0 + 1 && !g.gameOver, `after the end: turns frozen ${frozen}; Continue playing resumes (turn ${t0} -> ${g.turn})`);
+});
+safe('MAP-19', () => {
+  const g = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 3, opponents: 2 });
+  const before = g.advanceYear(1200);
+  g.civs[1]!.space = { structure: 5, component: 2, module: 3, launchedTurn: 1, arrivalTurn: 20, successAtLaunch: 1 };
+  const after = g.advanceYear(1200);
+  check('MAP-19', before === 1210 && after === 1201, `1200 AD steps to ${before}; with a ship in flight to ${after}`);
+});
+safe('WON-14/18', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const c = city(g, p, 5, 5, 3);
+  workOnly(c, [[1, 0], [0, 1], [1, 1]]);
+  const s0 = yieldOf(g, c).shields;
+  c.buildings.push('ironworks');
+  const s1 = yieldOf(g, c).shields;
+  civ.techs.push('industrialization');
+  const s2 = yieldOf(g, c).shields;
+  check('WON-18', s1 - s0 === 4 && s2 === s0, `King Richard's (Ironworks): +${s1 - s0} shields for 3 worked tiles + centre; obsolete with Industrialization -> ${s2}`);
+  civ.techs = civ.techs.filter((t) => t !== 'industrialization');
+  c.buildings = c.buildings.filter((b) => b !== 'ironworks');
+  const sc0 = yieldOf(g, c).science;
+  c.buildings.push('great_library');
+  check('WON-14', yieldOf(g, c).science === sc0 && bld('great_library').obsoleteBy === 'electricity', `Great Library adds no flat science; obsolete with ${techName(bld('great_library').obsoleteBy)}`);
+});
+safe('WON-22', () => {
+  const { g, p } = board();
+  const c = city(g, p, 15, 5, 3);
+  const m0 = g.unitMaxMoves(p, 'caravel');
+  c.buildings.push('magellan');
+  check('WON-22', g.unitMaxMoves(p, 'caravel') === m0 + 2, `ship moves ${m0} -> ${g.unitMaxMoves(p, 'caravel')} with Magellan's (Horizon Fleet)`);
+});
+safe('WON-25', () => {
+  const { g, p } = board();
+  g.civs[p]!.luxRate = 0;
+  const a = city(g, p, 5, 5, 8);
+  a.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  const u0 = mood(g, a).unhappy;
+  city(g, p, 12, 12, 3).buildings.push('sun_temple');
+  const u1 = mood(g, a).unhappy;
+  check('WON-25', u0 - u1 === 2 && bld('sun_temple').cost === 400, `J. S. Bach's (Sun Temple) in another city on the continent: unhappy ${u0} -> ${u1}`);
+});
+safe('WON-30', () => {
+  const { g, p, e } = board();
+  const r0 = reputationOf(g, p);
+  ensureDiplo(g).reputation[p] = 30;
+  const a0 = g.attitudeBreakdown(e, p).total;
+  const c = city(g, p, 5, 5, 3);
+  c.buildings.push('eiffel');
+  g.onWonderCompleted(c, 'eiffel');
+  invalidateDiploCache(g);
+  const a1 = g.attitudeBreakdown(e, p).total;
+  check('WON-30', reputationOf(g, p) >= 90 && a1 > a0, `Eiffel (Iron Lattice Tower): reputation 30 -> ${reputationOf(g, p)} (start ${r0}); rival attitude ${a0} -> ${a1}`);
+});
+safe('WON-34', () => {
+  const { g, p, e } = board();
+  city(g, p, 5, 5, 3).buildings.push('united_nations');
+  city(g, e, 12, 12, 3);
+  g.applyWonderUpkeep(g.civs[p]!);
+  const civ = g.civs[p]!;
+  civ.government = 'commonwealth';
+  let blocks = 0;
+  ensureDiplo(g).treaties[pairKey(p, e)] = 'peace';
+  for (let t = 0; t < 40; t++) {
+    g.turn = 300 + t;
+    if (senateBlocksWar(g, civ, e)) blocks++;
+  }
+  check('WON-34', civ.embassies.includes(e) && blocks > 5 && blocks < 35, `United Nations (Council of Nations): embassy ${civ.embassies.includes(e)}; Assembly blocks war ${blocks}/40 turns (spec ~50%)`);
+});
+safe('DIP-18 Senate', () => {
+  const { g, p, e } = board();
+  const civ = g.civs[p]!;
+  civ.government = 'senate';
+  ensureDiplo(g).treaties[pairKey(p, e)] = 'peace';
+  let blocks = 0;
+  for (let t = 0; t < 60; t++) {
+    g.turn = 400 + t;
+    if (senateBlocksWar(g, civ, e)) blocks++;
+  }
+  check('DIP-18 Senate', blocks > 15 && blocks < 45, `Republic Senate blocks a treaty-breaking war ${blocks}/60 turns (spec ~50%)`);
+});
+safe('BLD-40/41', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const c = city(g, p, 5, 5, 3);
+  // River plains with a road: 2 trade, so +50% shows (1 trade tiles round back down).
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1]]) Object.assign(g.map.tiles[5 + dy!]![5 + dx!]!, { road: true, terrain: 'plains', river: true });
+  workOnly(c, [[1, 0], [0, 1], [1, 1]]);
+  civ.government = 'monarchy';
+  const t0 = yieldOf(g, c);
+  c.buildings.push('superhighways');
+  const t1 = yieldOf(g, c);
+  check('BLD-40', t1.trade + t1.corruption > t0.trade + t0.corruption && bld('superhighways').cost === 200, `Superhighways: road-tile trade ${t0.trade + t0.corruption} -> ${t1.trade + t1.corruption}`);
+  c.buildings = c.buildings.filter((b) => b !== 'superhighways');
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1]]) g.map.tiles[5 + dy!]![5 + dx!]!.improvement = 'farmland';
+  const f0 = yieldOf(g, c).food;
+  c.buildings.push('supermarket');
+  const f1 = yieldOf(g, c).food;
+  check('BLD-41', f1 > f0 && bld('supermarket').cost === 80, `Supermarket with 3 farmland tiles: food ${f0} -> ${f1}`);
+});
+safe('DIP-05', () => {
+  const { g, p, e } = board();
+  const civ = g.civs[p]!;
+  civ.met.push(e);
+  g.civs[e]!.met.push(p);
+  let last = '';
+  for (let i = 0; i < 4; i++) last = g.playerPropose(e, { kind: 'alliance' }).reason;
+  check('DIP-05', patienceExhausted(g, e) && /patience/i.test(last), `after 4 refused proposals: "${last}"`);
+});
+safe('DIP-14', () => {
+  const { g, p, e } = board();
+  ensureDiplo(g).treaties[pairKey(p, e)] = 'peace';
+  city(g, p, 12, 12, 3);
+  city(g, e, 5, 5, 3);
+  g.spawnUnit(p, 'spearman', 6, 6);
+  g.spawnUnit(p, 'spearman', 6, 5);
+  const inLands = troopsInTerritory(g, p, e).length;
+  const n = withdrawTroops(g, p, e);
+  check('DIP-14', inLands === 2 && n === 2 && troopsInTerritory(g, p, e).length === 0, `${inLands} units in their lands; withdraw moved ${n} home`);
+});
+safe('DIP-26', () => {
+  const { g, p, e } = board();
+  const pc = g.civs[p]!;
+  const ec = g.civs[e]!;
+  let plain = 0;
+  let wall = 0;
+  for (const withWall of [false, true]) {
+    for (let seed = 1; seed <= 40; seed++) {
+      const { g: gg, p: pp, e: ee } = board(seed);
+      city(gg, pp, 3, 3, 3).buildings.push(...(withWall ? ['great_wall'] : []));
+      declareWar(gg.civs[pp]!, gg.civs[ee]!);
+      ensureDiplo(gg).warSince[pairKey(pp, ee)] = gg.turn - 10;
+      if (aiConsiderPeace(gg, gg.civs[ee]!, gg.civs[pp]!, false) || pendingEvents(gg).some((x) => x.kind === 'offer-ceasefire')) {
+        if (withWall) wall++;
+        else plain++;
+      }
+    }
+  }
+  void pc;
+  void ec;
+  void g;
+  check('DIP-26', wall > plain, `AI cease-fire offers after 10 turns of war (40 seeds): without Great Wall ${plain}, with ${wall}`);
+});
+safe('GEN-13/17', () => {
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 3, opponentCivs: [20, 21], leaderFemale: true });
+  const seated = g.civs.filter((c) => c.inGame && !c.isBarbarian).map((c) => c.id);
+  const groups = new Set(seated.map((id) => CIVS[id]!.group));
+  check('GEN-13', seated.includes(20) && seated.includes(21) && groups.size === seated.length, `picked Carthaginians + Sioux seated: ${seated.join(',')}; one civ per colour group ${groups.size === seated.length}`);
+  const g2 = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 2, leaderName: 'Aurelia' });
+  check('GEN-17', g.leaderOf(0) === 'Livia' && g2.leaderOf(0) === 'Aurelia', `female Roman leader ${g.leaderOf(0)}; custom name ${g2.leaderOf(0)}`);
+});
+safe('GEN-14', () => {
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 2, rules: { accelerated: true } });
+  const settlers = g.units.filter((u) => u.civId === 0 && u.typeId === 'settler').length;
+  check('GEN-14', settlers >= 3 && g.civs[0]!.techs.length >= 4, `Accelerated Startup: ${settlers} settlers, ${g.civs[0]!.techs.length} advances`);
 });
 
 // ---------------------------------------------------------------------------

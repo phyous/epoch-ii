@@ -1,5 +1,5 @@
 import type { Game } from '../game/game';
-import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, type Tile, type City } from '../game/types';
+import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, grassShieldAt, type Tile, type City } from '../game/types';
 import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, cityFrame, artId } from './assets';
@@ -2096,6 +2096,38 @@ export class MapRenderer {
   /** Draw a tile's special-resource icon (left of centre so unit sprites stay readable). */
   private drawSpecial(ctx: CanvasRenderingContext2D, tile: Tile, sx: number, sy: number, zoom: number, fogged = false): void {
     const sp = activeSpecial(tile);
+    const shieldIdx = this.assets.specialMeta?.icons.indexOf('grass_shield') ?? -1;
+    if (!sp && grassShieldAt(tile) && shieldIdx >= 0 && this.assets.specials) {
+      const img = fogged ? fogCopy(this.assets.specials) : this.assets.specials;
+      const s = this.assets.specialMeta!.size;
+      const d = s * zoom;
+      ctx.drawImage(img, shieldIdx * s, 0, s, s, sx - 17 * zoom - d / 2, sy - 1 * zoom - d / 2, d, d);
+      return;
+    }
+    if (!sp && grassShieldAt(tile)) {
+      // Civ II shield grassland: a small heraldic shield (procedural until it has art).
+      const k = zoom;
+      const x0 = sx - 17 * k;
+      const y0 = sy - 1 * k;
+      ctx.save();
+      ctx.globalAlpha = fogged ? 0.55 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 3.5 * k, y0 - 4 * k);
+      ctx.lineTo(x0 + 3.5 * k, y0 - 4 * k);
+      ctx.lineTo(x0 + 3.5 * k, y0 + 0.5 * k);
+      ctx.quadraticCurveTo(x0 + 3.2 * k, y0 + 3.2 * k, x0, y0 + 4.5 * k);
+      ctx.quadraticCurveTo(x0 - 3.2 * k, y0 + 3.2 * k, x0 - 3.5 * k, y0 + 0.5 * k);
+      ctx.closePath();
+      ctx.fillStyle = '#8a6a3a';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, k);
+      ctx.strokeStyle = '#2a1c0c';
+      ctx.stroke();
+      ctx.fillStyle = '#d8b860';
+      ctx.fillRect(x0 - 0.6 * k, y0 - 3 * k, 1.2 * k, 6 * k);
+      ctx.restore();
+      return;
+    }
     const img = this.assets.specials && fogged ? fogCopy(this.assets.specials) : this.assets.specials;
     const meta = this.assets.specialMeta;
     if (!sp || !img || !meta) return;

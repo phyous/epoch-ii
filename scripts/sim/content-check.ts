@@ -177,8 +177,9 @@ section('Buildings & wonders');
   const bldSheet = pngSize(path.join(ASSETS, 'buildings.png'));
   check('buildings.json fits buildings.png', Math.ceil(bldMeta.icons.length / bldMeta.cols) * bldMeta.size <= bldSheet.h && bldMeta.cols * bldMeta.size <= bldSheet.w);
   const wonders = BUILDINGS.filter((b) => b.wonder);
-  // Build 2 adds the Manhattan Project (Civ II), so the band widens to 28.
-  check('wonder count 22–28', wonders.length >= 22 && wonders.length <= 28, `${wonders.length}`);
+  // build3: Civ II's 28 wonders (Magellan's, Eiffel, United Nations added; Manhattan is build2's)
+  // plus Epoch's own Crossroads Bazaar and Verdant Accord — was 22–26 before.
+  check('wonder count 28–31', wonders.length >= 28 && wonders.length <= 31, `${wonders.length}`);
   for (const b of BUILDINGS) {
     check(`building ${b.id} pedia`, pedia.has(b.id));
     if (b.requires) check(`building ${b.id} tech ${b.requires} exists`, techIds.has(b.requires));

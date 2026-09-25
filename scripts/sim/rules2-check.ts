@@ -400,10 +400,13 @@ section('10. Calendar, time limit, food box');
     t++;
     at[y] = t;
   }
-  check('50 years/turn to 1000 BC (T61)', at[-1000] === 61, `${at[-1000]}`);
+  // build3 (A3 MAP-17/18): the default calendar is now Civ II's 570-turn one — 20 years a
+  // turn to 1000 AD (was 50 years a turn to 1000 BC, 446 turns). Shorter calendars by
+  // difficulty/map size are checked in scripts/audit/A3.check.ts.
+  check('20 years/turn to 1000 AD (T251)', at[1000] === 251 && at[-3980] === 2, `${at[1000]}`);
   check('no year 0; 1 AD reached', at[1] !== undefined && at[0] === undefined);
-  check('1000 AD, 1500 AD, 1750 AD, 1900 AD reached exactly', [1000, 1500, 1750, 1900].every((k) => at[k] !== undefined));
-  check('2020 AD around turn 450', at[2020]! > 400 && at[2020]! <= 500, `T${at[2020]}`);
+  check('1000 AD, 1500 AD, 1750 AD, 1850 AD reached exactly', [1000, 1500, 1750, 1850].every((k) => at[k] !== undefined));
+  check('2020 AD on turn ~570 (Civ II default calendar)', at[2020]! >= 565 && at[2020]! <= 575, `T${at[2020]}`);
   const { g } = board();
   city(g, 0, 3, 3, 3);
   g.year = 2019;

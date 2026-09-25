@@ -12,8 +12,12 @@ export type Terrain =
   | 'jungle'
   | 'river';
 
-export type MapSize = 'tiny' | 'small' | 'medium' | 'large';
-export type Difficulty = 'chieftain' | 'warlord' | 'prince' | 'king';
+/**
+ * Map sizes. tiny..large are Epoch's quick maps; the classic_* presets are Civ II's
+ * Small / Normal / Large (2,000 / 4,000 / 9,000 tiles); 'custom' uses GameConfig.customDims.
+ */
+export type MapSize = 'tiny' | 'small' | 'medium' | 'large' | 'classic_small' | 'classic_normal' | 'classic_large' | 'custom';
+export type Difficulty = 'chieftain' | 'warlord' | 'prince' | 'king' | 'emperor' | 'deity';
 
 export type GovernmentId =
   | 'autocracy'
@@ -115,13 +119,22 @@ export interface Tile {
 
 export type Improvement = 'irrigation' | 'mine' | 'fortress' | 'farmland' | 'airbase';
 
+/** Civ II colour groups: only one civ per group takes part in a game (GEN-26). */
+export type ColorGroup = 'white' | 'green' | 'blue' | 'yellow' | 'cyan' | 'orange' | 'purple' | 'red';
+
 export interface CivDef {
   id: number;
   name: string;
   adjective: string;
+  /** Default leader (the AI's leader; Epoch's historical pick). */
   leader: string;
   color: string;
   colorDark: string;
+  /** Civ II male and female leaders (New Game gender choice, GEN-17/GEN-27). */
+  leaderMale: string;
+  leaderFemale: string;
+  /** Civ II colour group (GEN-26). */
+  group: ColorGroup;
 }
 
 export interface UnitType {
@@ -228,6 +241,11 @@ export interface SpecialDef {
   food: number;
   shields: number;
   trade: number;
+  /**
+   * Not placed by the map generator: follows a fixed map pattern instead (Civ II's
+   * grassland shields, see grassShieldAt).
+   */
+  patterned?: boolean;
 }
 
 /** Civ II–style spaceship under construction / in flight. */
@@ -245,7 +263,20 @@ export interface SpaceshipState {
   lost?: boolean;
   /** City id the ship launched from (its capture loses the ship). */
   launchCityId?: number | null;
+  /**
+   * Kind of each SS Module in build order (Civ II: habitation, life support, solar panel).
+   * Old saves omit it; modules then follow the habitation → life support → solar rotation.
+   */
+  moduleKinds?: SpaceModuleKind[];
+  /** Kind the next completed module becomes (player choice on the Space screen). */
+  nextModule?: SpaceModuleKind | null;
+  /** Ship reached Alpha Centauri (score: colonists × success, VIC-09). */
+  arrived?: boolean;
+  /** Colonists aboard at arrival (10,000 per habitation module). */
+  colonists?: number;
 }
+
+export type SpaceModuleKind = 'habitation' | 'life' | 'solar';
 
 export interface TechDef {
   id: string;
@@ -508,6 +539,17 @@ export interface GameConfig {
    * (old saves). New games store the resolved values (never 'random').
    */
   world?: Partial<WorldChoice>;
+  /** Player's leader name (New Game); missing = the civ's leader for the chosen gender. */
+  leaderName?: string;
+  /** Player leads as a woman (Civ II gender choice: female leader and titles). */
+  leaderFemale?: boolean;
+  /**
+   * Opponents picked on New Game (GEN-13). Seats not listed are filled at random,
+   * one civ per colour group. Missing = all random.
+   */
+  opponentCivs?: number[];
+  /** Custom map size (MAP-04): width × height when mapSize is 'custom'. */
+  customDims?: { w: number; h: number };
   scenario?: string;
   rules?: { simplifiedCombat?: boolean; [k: string]: boolean | undefined };
 }
@@ -566,50 +608,128 @@ export type Screen =
   | 'pedia';
 
 export interface VictoryInfo {
-  type: 'conquest' | 'science' | 'wonder' | 'score';
+  /** 'retired': the player retired early (Game > Retire, VIC-20). */
+  type: 'conquest' | 'science' | 'wonder' | 'score' | 'retired';
   winnerCivId: number;
   message: string;
   /** Final standings (score / time victory), best first. */
   scores?: { civId: number; score: number }[];
+  /** The player's final Civ II score, rating and title (set when the game ends). */
+  final?: FinalScore;
+}
+
+/** One entry of the game's timeline (end screen). */
+export interface Milestone {
+  turn: number;
+  year: number;
+  kind: 'city' | 'wonder' | 'war' | 'peace' | 'space' | 'fall' | 'end';
+  text: string;
+  civIds: number[];
+}
+
+/** Player's final tally (end screen, Hall of Fame). `breakdown` is a victory.ts ScoreBreakdown. */
+export interface FinalScore {
+  score: number;
+  /** Civilization Rating % (VIC-13). */
+  rating: number;
+  /** Ruler epithet from the rating (VIC-14). */
+  title: string;
+  breakdown: {
+    happy: number;
+    content: number;
+    unhappy: number;
+    specialists: number;
+    citizenPts: number;
+    wonders: number;
+    wonderPts: number;
+    futureTechs: number;
+    futurePts: number;
+    peaceTurns: number;
+    peacePts: number;
+    pollutedTiles: number;
+    pollutionPts: number;
+    colonists: number;
+    spacePts: number;
+    barbarians: BarbarianLevel;
+    barbarianPts: number;
+    total: number;
+  };
+  /** Domination bonus used instead of the normal score (0 when not used). */
+  conquestBonus: number;
+  turn: number;
+  year: number;
 }
 
 /**
- * Classic Civ II–style playable roster (ids 0..18) + Barbarians (non-playable).
+ * Civ II playable roster: ids 0..18 and 20..21 (Carthaginians, Sioux) + Barbarians (19,
+ * non-playable). The two late civs sit after the Barbarians so save ids never moved.
  * City roof art sheet still has 4 tint columns — renderers use civId % 4.
  */
 export const BARBARIAN_CIV_ID = 19;
 
-/** Max AI opponents on New Game (also capped by playable−1). */
-export const MAX_OPPONENTS = 7;
+/**
+ * AI opponents on New Game: Civ II seats 3..7 civilizations including the player
+ * (one per colour group), so 2..6 opponents (GEN-09).
+ */
+export const MAX_OPPONENTS = 6;
+export const MIN_OPPONENTS = 2;
 
 export const MAP_DIMS: Record<MapSize, { w: number; h: number }> = {
   tiny: { w: 20, h: 16 },
   small: { w: 32, h: 24 },
   medium: { w: 48, h: 36 },
   large: { w: 64, h: 48 },
+  // Civ II presets (MAP-04): Small 2,000, Normal 4,000, Large 9,000 tiles.
+  classic_small: { w: 50, h: 40 },
+  classic_normal: { w: 80, h: 50 },
+  classic_large: { w: 120, h: 75 },
+  // Placeholder; a custom game stores its own size in GameConfig.customDims.
+  custom: { w: 60, h: 40 },
 };
 
+/** Civ II custom map limits: 1,000..10,000 tiles, each side 20..250. */
+export const CUSTOM_MAP_LIMITS = { minArea: 1000, maxArea: 10000, minSide: 20, maxSide: 250 };
+
+/** Why a custom size is refused ('' when it is fine). */
+export function customMapError(w: number, h: number): string {
+  const L = CUSTOM_MAP_LIMITS;
+  if (!Number.isInteger(w) || !Number.isInteger(h)) return 'Width and height must be whole numbers.';
+  if (w < L.minSide || h < L.minSide || w > L.maxSide || h > L.maxSide) return `Each side must be ${L.minSide}–${L.maxSide} tiles.`;
+  const a = w * h;
+  if (a < L.minArea || a > L.maxArea) return `Area must be ${L.minArea.toLocaleString('en-US')}–${L.maxArea.toLocaleString('en-US')} tiles (now ${a.toLocaleString('en-US')}).`;
+  return '';
+}
+
+/** Width/height for a game's map size (custom games use their stored dims when valid). */
+export function mapDims(size: MapSize, custom?: { w: number; h: number } | null): { w: number; h: number } {
+  if (size === 'custom' && custom && !customMapError(custom.w, custom.h)) return { w: custom.w, h: custom.h };
+  return MAP_DIMS[size] ?? MAP_DIMS.small;
+}
+
 export const CIVS: CivDef[] = [
-  { id: 0, name: 'Romans', adjective: 'Roman', leader: 'Caesar', color: '#60a8fc', colorDark: '#284b74' },
-  { id: 1, name: 'Egyptians', adjective: 'Egyptian', leader: 'Cleopatra', color: '#f0b400', colorDark: '#6e5100' },
-  { id: 2, name: 'Chinese', adjective: 'Chinese', leader: 'Mao', color: '#f00018', colorDark: '#6e0005' },
-  { id: 3, name: 'Greeks', adjective: 'Greek', leader: 'Alexander', color: '#6cf0fc', colorDark: '#2e6e74' },
-  { id: 4, name: 'Americans', adjective: 'American', leader: 'Lincoln', color: '#48549c', colorDark: '#1c2245' },
-  { id: 5, name: 'Aztecs', adjective: 'Aztec', leader: 'Montezuma', color: '#f07830', colorDark: '#6e3410' },
-  { id: 6, name: 'Babylonians', adjective: 'Babylonian', leader: 'Hammurabi', color: '#9c7860', colorDark: '#453428' },
-  { id: 7, name: 'English', adjective: 'English', leader: 'Elizabeth', color: '#b4a8cc', colorDark: '#514b5d' },
-  { id: 8, name: 'French', adjective: 'French', leader: 'Napoleon', color: '#846cfc', colorDark: '#392e74' },
-  { id: 9, name: 'Germans', adjective: 'German', leader: 'Frederick', color: '#6c6c6c', colorDark: '#2e2e2e' },
-  { id: 10, name: 'Indians', adjective: 'Indian', leader: 'Gandhi', color: '#e4a890', colorDark: '#684b3f' },
-  { id: 11, name: 'Japanese', adjective: 'Japanese', leader: 'Tokugawa', color: '#fc609c', colorDark: '#742845' },
-  { id: 12, name: 'Mongols', adjective: 'Mongol', leader: 'Genghis Khan', color: '#607818', colorDark: '#283405' },
-  { id: 13, name: 'Persians', adjective: 'Persian', leader: 'Xerxes', color: '#a860b4', colorDark: '#4b2851' },
-  { id: 14, name: 'Russians', adjective: 'Russian', leader: 'Catherine', color: '#e4e4d8', colorDark: '#686863' },
-  { id: 15, name: 'Spanish', adjective: 'Spanish', leader: 'Philip II', color: '#fcf030', colorDark: '#746e10' },
-  { id: 16, name: 'Zulus', adjective: 'Zulu', leader: 'Shaka', color: '#a8e478', colorDark: '#4b6834' },
-  { id: 17, name: 'Vikings', adjective: 'Viking', leader: 'Canute', color: '#489c90', colorDark: '#1c453f' },
-  { id: 18, name: 'Celts', adjective: 'Celtic', leader: 'Brennus', color: '#48b460', colorDark: '#1c5128' },
-  { id: 19, name: 'Barbarians', adjective: 'Barbarian', leader: 'Attila', color: '#78543c', colorDark: '#342216' },
+  { id: 0, name: 'Romans', adjective: 'Roman', leader: 'Caesar', color: '#60a8fc', colorDark: '#284b74', leaderMale: 'Caesar', leaderFemale: 'Livia', group: 'white' },
+  { id: 1, name: 'Egyptians', adjective: 'Egyptian', leader: 'Cleopatra', color: '#f0b400', colorDark: '#6e5100', leaderMale: 'Ramesses', leaderFemale: 'Cleopatra', group: 'yellow' },
+  { id: 2, name: 'Chinese', adjective: 'Chinese', leader: 'Mao', color: '#f00018', colorDark: '#6e0005', leaderMale: 'Mao', leaderFemale: 'Wu Zhao', group: 'cyan' },
+  { id: 3, name: 'Greeks', adjective: 'Greek', leader: 'Alexander', color: '#6cf0fc', colorDark: '#2e6e74', leaderMale: 'Alexander', leaderFemale: 'Hippolyta', group: 'orange' },
+  { id: 4, name: 'Americans', adjective: 'American', leader: 'Lincoln', color: '#48549c', colorDark: '#1c2245', leaderMale: 'Lincoln', leaderFemale: 'Eleanor Roosevelt', group: 'cyan' },
+  { id: 5, name: 'Aztecs', adjective: 'Aztec', leader: 'Montezuma', color: '#f07830', colorDark: '#6e3410', leaderMale: 'Montezuma', leaderFemale: 'Nazca', group: 'yellow' },
+  { id: 6, name: 'Babylonians', adjective: 'Babylonian', leader: 'Hammurabi', color: '#9c7860', colorDark: '#453428', leaderMale: 'Hammurabi', leaderFemale: 'Ishtari', group: 'green' },
+  { id: 7, name: 'English', adjective: 'English', leader: 'Elizabeth', color: '#b4a8cc', colorDark: '#514b5d', leaderMale: 'Henry VIII', leaderFemale: 'Elizabeth', group: 'orange' },
+  { id: 8, name: 'French', adjective: 'French', leader: 'Napoleon', color: '#846cfc', colorDark: '#392e74', leaderMale: 'Napoleon', leaderFemale: 'Joan of Arc', group: 'blue' },
+  { id: 9, name: 'Germans', adjective: 'German', leader: 'Frederick', color: '#6c6c6c', colorDark: '#2e2e2e', leaderMale: 'Frederick', leaderFemale: 'Maria Theresa', group: 'blue' },
+  { id: 10, name: 'Indians', adjective: 'Indian', leader: 'Gandhi', color: '#e4a890', colorDark: '#684b3f', leaderMale: 'Gandhi', leaderFemale: 'Indira Gandhi', group: 'purple' },
+  { id: 11, name: 'Japanese', adjective: 'Japanese', leader: 'Tokugawa', color: '#fc609c', colorDark: '#742845', leaderMale: 'Tokugawa', leaderFemale: 'Amaterasu', group: 'green' },
+  { id: 12, name: 'Mongols', adjective: 'Mongol', leader: 'Genghis Khan', color: '#607818', colorDark: '#283405', leaderMale: 'Genghis Khan', leaderFemale: 'Bortei', group: 'purple' },
+  { id: 13, name: 'Persians', adjective: 'Persian', leader: 'Xerxes', color: '#a860b4', colorDark: '#4b2851', leaderMale: 'Xerxes', leaderFemale: 'Scheherazade', group: 'cyan' },
+  { id: 14, name: 'Russians', adjective: 'Russian', leader: 'Catherine', color: '#e4e4d8', colorDark: '#686863', leaderMale: 'Lenin', leaderFemale: 'Catherine', group: 'white' },
+  { id: 15, name: 'Spanish', adjective: 'Spanish', leader: 'Philip II', color: '#fcf030', colorDark: '#746e10', leaderMale: 'Philip II', leaderFemale: 'Isabella', group: 'yellow' },
+  { id: 16, name: 'Zulus', adjective: 'Zulu', leader: 'Shaka', color: '#a8e478', colorDark: '#4b6834', leaderMale: 'Shaka', leaderFemale: 'Shakala', group: 'green' },
+  { id: 17, name: 'Vikings', adjective: 'Viking', leader: 'Canute', color: '#489c90', colorDark: '#1c453f', leaderMale: 'Canute', leaderFemale: 'Gunnhild', group: 'blue' },
+  { id: 18, name: 'Celts', adjective: 'Celtic', leader: 'Brennus', color: '#48b460', colorDark: '#1c5128', leaderMale: 'Brennus', leaderFemale: 'Boadicea', group: 'white' },
+  { id: 19, name: 'Barbarians', adjective: 'Barbarian', leader: 'Attila', color: '#78543c', colorDark: '#342216', leaderMale: 'Attila', leaderFemale: 'Attila', group: 'red' },
+  // Civ II's 20th and 21st tribes, added after the Barbarians so older ids never move.
+  { id: 20, name: 'Carthaginians', adjective: 'Carthaginian', leader: 'Hannibal', color: '#cc3c78', colorDark: '#5d1634', leaderMale: 'Hannibal', leaderFemale: 'Dido', group: 'orange' },
+  { id: 21, name: 'Sioux', adjective: 'Sioux', leader: 'Sitting Bull', color: '#cc5448', colorDark: '#5d221c', leaderMale: 'Sitting Bull', leaderFemale: 'Sacajawea', group: 'purple' },
 ];
 
 /** Playable civilizations (excludes Barbarians). */
@@ -694,75 +814,82 @@ export const UNIT_TYPES: UnitType[] = [
 ];
 
 export const BUILDINGS: BuildingType[] = [
-  { id: 'granary', name: 'Granary', cost: 40, maintenance: 1, requires: 'pottery', effect: 'Keeps 50% of stored food when the city grows' },
-  { id: 'barracks', name: 'Barracks', cost: 18, maintenance: 1, effect: 'New units start veteran (land units); units here fully heal each turn' },
-  { id: 'library', name: 'Library', cost: 50, maintenance: 1, requires: 'writing', effect: '+50% science' },
-  { id: 'marketplace', name: 'Marketplace', cost: 50, maintenance: 1, requires: 'currency', effect: '+50% tax and luxury' },
-  { id: 'temple', name: 'Temple', cost: 30, maintenance: 1, requires: 'ceremonial_burial', effect: '1 unhappy becomes content (2 with Mysticism); the Oracle doubles it' },
-  { id: 'walls', name: 'Walls', cost: 40, maintenance: 1, requires: 'masonry', effect: 'Triples defense vs land attacks; no stack loss' },
+  { id: 'granary', name: 'Granary', cost: 60, maintenance: 1, requires: 'pottery', effect: 'Keeps 50% of stored food when the city grows' },
+  { id: 'barracks', name: 'Barracks', cost: 40, maintenance: 1, effect: 'New units start veteran (land units); units here fully heal each turn' },
+  { id: 'library', name: 'Library', cost: 80, maintenance: 1, requires: 'writing', effect: '+50% science' },
+  { id: 'marketplace', name: 'Marketplace', cost: 80, maintenance: 1, requires: 'currency', effect: '+50% tax and luxury' },
+  { id: 'temple', name: 'Temple', cost: 40, maintenance: 1, requires: 'ceremonial_burial', effect: '1 unhappy becomes content (2 with Mysticism); the Oracle doubles it' },
+  { id: 'walls', name: 'Walls', cost: 80, maintenance: 0, requires: 'masonry', effect: 'Triples defense vs land attacks; no stack loss' },
   { id: 'aqueduct', name: 'Aqueduct', cost: 80, maintenance: 2, requires: 'construction', effect: 'City may grow past 8' },
-  { id: 'sewer', name: 'Sewer System', cost: 100, maintenance: 2, requires: 'sanitation', effect: 'City may grow past 16 (needs Aqueduct)', needs: 'aqueduct' },
+  { id: 'sewer', name: 'Sewer System', cost: 120, maintenance: 2, requires: 'sanitation', effect: 'City may grow past 16 (needs Aqueduct)', needs: 'aqueduct' },
   { id: 'clinic', name: 'Gene Clinic', cost: 120, maintenance: 2, requires: 'genetic_engineering', effect: '+1 food; −1 unhappy' },
   { id: 'atomics_lab', name: 'Atomics Lab', cost: 140, maintenance: 3, requires: 'nuclear_fission', effect: '+2 science' },
-  { id: 'colosseum', name: 'Colosseum', cost: 70, maintenance: 2, requires: 'construction', effect: '3 unhappy become content (4 with Electronics)' },
-  { id: 'cathedral', name: 'Cathedral', cost: 100, maintenance: 2, requires: 'monotheism', effect: '3 unhappy become content (+1 with Theology, −1 with Communism)' },
-  { id: 'university', name: 'University', cost: 100, maintenance: 2, requires: 'university', effect: '+50% science (needs Library)', needs: 'library' },
-  { id: 'bank', name: 'Bank', cost: 90, maintenance: 2, requires: 'banking', effect: '+50% tax and luxury (needs Marketplace)', needs: 'marketplace' },
-  { id: 'factory', name: 'Factory', cost: 120, maintenance: 3, requires: 'industrialization', effect: '+25% shields; pollutes' },
-  { id: 'power_plant', name: 'Power Plant', cost: 100, maintenance: 2, requires: 'refining', effect: '+25% shields with a Factory (+25% more with a Manufacturing Plant); pollutes', needs: 'factory', plant: 'power' },
-  { id: 'recycling', name: 'Recycling Center', cost: 80, maintenance: 1, requires: 'recycling', effect: 'Cuts city pollution' },
-  { id: 'airport', name: 'Airport', cost: 120, maintenance: 2, requires: 'radio', effect: 'Build/rebase air units' },
-  { id: 'port', name: 'Port Facility', cost: 60, maintenance: 1, requires: 'amphibious_warfare', effect: 'Coastal: build ships faster', requiresCoast: true },
-  { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: 'Each unit abroad causes 1 less unhappy citizen (Senate / Commonwealth)' },
-  { id: 'coastal_defense', name: 'Coastal Battery', cost: 60, maintenance: 1, requires: 'metallurgy', effect: 'Doubles defense vs ships', requiresCoast: true },
-  { id: 'sam_battery', name: 'Flak Battery', cost: 70, maintenance: 2, requires: 'rocketry', effect: 'Doubles defense vs air' },
+  { id: 'colosseum', name: 'Colosseum', cost: 100, maintenance: 4, requires: 'construction', effect: '3 unhappy become content (4 with Electronics)' },
+  { id: 'cathedral', name: 'Cathedral', cost: 120, maintenance: 3, requires: 'monotheism', effect: '3 unhappy become content (+1 with Theology, −1 with Communism)' },
+  { id: 'university', name: 'University', cost: 160, maintenance: 3, requires: 'university', effect: '+50% science (needs Library)', needs: 'library' },
+  { id: 'bank', name: 'Bank', cost: 120, maintenance: 3, requires: 'banking', effect: '+50% tax and luxury (needs Marketplace)', needs: 'marketplace' },
+  { id: 'factory', name: 'Factory', cost: 200, maintenance: 4, requires: 'industrialization', effect: '+25% shields; pollutes' },
+  { id: 'power_plant', name: 'Power Plant', cost: 160, maintenance: 4, requires: 'refining', effect: '+25% shields with a Factory (+25% more with a Manufacturing Plant); pollutes', needs: 'factory', plant: 'power' },
+  { id: 'recycling', name: 'Recycling Center', cost: 200, maintenance: 2, requires: 'recycling', effect: 'Cuts city pollution' },
+  { id: 'airport', name: 'Airport', cost: 160, maintenance: 3, requires: 'radio', effect: 'Build/rebase air units' },
+  { id: 'port', name: 'Port Facility', cost: 80, maintenance: 3, requires: 'amphibious_warfare', effect: 'Coastal: build ships faster', requiresCoast: true },
+  { id: 'police', name: 'Police Station', cost: 60, maintenance: 2, requires: 'communism', effect: 'Each unit abroad causes 1 less unhappy citizen (Senate / Commonwealth)' },
+  { id: 'coastal_defense', name: 'Coastal Battery', cost: 80, maintenance: 1, requires: 'metallurgy', effect: 'Doubles defense vs ships', requiresCoast: true },
+  { id: 'sam_battery', name: 'Flak Battery', cost: 100, maintenance: 2, requires: 'rocketry', effect: 'Doubles defense vs air' },
   { id: 'sdi', name: 'SDI Defense', cost: 200, maintenance: 4, requires: 'laser', effect: 'Destroys nuclear missiles aimed within 3 tiles; doubles defense vs missiles' },
-  { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption and waste; +1 happy under Commonwealth' },
+  { id: 'courthouse', name: 'Courthouse', cost: 80, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption and waste; +1 happy under Commonwealth' },
   { id: 'coinage', name: 'Coinage', cost: 0, maintenance: 0, requires: 'the_corporation', coinage: true, effect: 'Converts the city\'s shields into gold every turn (never completes)' },
   { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, requires: 'masonry', effect: 'Capital: no corruption or waste here; elsewhere they grow with distance. Building it moves the capital.' },
   // Regular improvements added for the full Civ II ladder
   { id: 'harbor', name: 'Harbor', cost: 60, maintenance: 1, requires: 'seafaring', effect: '+1 food on worked ocean tiles', requiresCoast: true },
-  { id: 'stock_exchange', name: 'Stock Exchange', cost: 120, maintenance: 3, requires: 'economics', effect: '+50% tax and luxury (needs Bank)', needs: 'bank' },
-  { id: 'research_lab', name: 'Research Lab', cost: 120, maintenance: 3, requires: 'computers', effect: '+50% science (needs University)', needs: 'university' },
-  { id: 'mass_transit', name: 'Mass Transit', cost: 120, maintenance: 2, requires: 'mass_production', effect: 'No pollution from population' },
-  { id: 'offshore_platform', name: 'Offshore Platform', cost: 120, maintenance: 3, requires: 'miniaturization', effect: '+1 shield on worked ocean tiles', requiresCoast: true },
-  { id: 'mfg_plant', name: 'Manufacturing Plant', cost: 220, maintenance: 4, requires: 'robotics', effect: '+25% shields (needs Factory); pollutes', needs: 'factory' },
+  { id: 'stock_exchange', name: 'Stock Exchange', cost: 160, maintenance: 4, requires: 'economics', effect: '+50% tax and luxury (needs Bank)', needs: 'bank' },
+  { id: 'research_lab', name: 'Research Lab', cost: 160, maintenance: 3, requires: 'computers', effect: '+50% science (needs University)', needs: 'university' },
+  { id: 'mass_transit', name: 'Mass Transit', cost: 160, maintenance: 4, requires: 'mass_production', effect: 'No pollution from population' },
+  { id: 'offshore_platform', name: 'Offshore Platform', cost: 160, maintenance: 3, requires: 'miniaturization', effect: '+1 shield on worked ocean tiles', requiresCoast: true },
+  { id: 'mfg_plant', name: 'Manufacturing Plant', cost: 320, maintenance: 6, requires: 'robotics', effect: '+25% shields (needs Factory); pollutes', needs: 'factory' },
   // Civ II power sources (one per city; each needs a Factory). Art: generic building icon for now.
   { id: 'hydro_plant', name: 'Hydro Plant', cost: 240, maintenance: 4, requires: 'electronics', effect: 'As Power Plant, and halves factory pollution', needs: 'factory', plant: 'hydro' },
   { id: 'nuclear_plant', name: 'Nuclear Plant', cost: 160, maintenance: 2, requires: 'nuclear_power', effect: 'As Power Plant, and halves factory pollution', needs: 'factory', plant: 'nuclear' },
   { id: 'solar_plant', name: 'Solar Plant', cost: 320, maintenance: 4, requires: 'environmentalism', effect: 'As Power Plant with no factory pollution; slows global warming', needs: 'factory', plant: 'solar' },
+  // Civ II late-game improvements (build3).
+  { id: 'supermarket', name: 'Supermarket', cost: 80, maintenance: 3, requires: 'refrigeration', effect: 'Farmland tiles give +50% food (the city tile counts as farmland)' },
+  { id: 'superhighways', name: 'Superhighways', cost: 200, maintenance: 5, requires: 'automobile', effect: '+50% trade on road and railroad tiles (not farmland); +50% trade route income' },
   // Spaceship parts (need the Epoch Spire built somewhere in the world)
-  { id: 'ss_structure', name: 'Space Truss', cost: 80, maintenance: 0, requires: 'space_flight', effect: 'Spaceship frame: 2 per drive component, 3 per habitat module', spacePart: 'structure' },
-  { id: 'ss_component', name: 'Drive Component', cost: 160, maintenance: 0, requires: 'plastics', effect: 'Spaceship drive: each pair cuts travel time', spacePart: 'component' },
-  { id: 'ss_module', name: 'Habitat Module', cost: 320, maintenance: 0, requires: 'superconductor', effect: 'Spaceship habitat / life support: raises success chance', spacePart: 'module' },
+  { id: 'ss_structure', name: 'Space Truss', cost: 80, maintenance: 0, requires: 'space_flight', effect: 'Spaceship frame (max 39): connects 1 per drive component and 2 per module', spacePart: 'structure' },
+  { id: 'ss_component', name: 'Drive Component', cost: 160, maintenance: 0, requires: 'plastics', effect: 'Spaceship drive (max 16): alternately thrust and fuel; each pair cuts flight time', spacePart: 'component' },
+  { id: 'ss_module', name: 'Habitat Module', cost: 320, maintenance: 0, requires: 'superconductor', effect: 'Spaceship module (max 12): habitation (10,000 colonists), life support or solar panel', spacePart: 'module' },
   // ---- Wonders (one per world). Effects implemented in wonders.ts / economy / game. ----
-  { id: 'oracle', name: 'Oracle of Epochs', cost: 200, maintenance: 0, requires: 'mysticism', effect: 'Wonder: doubles the effect of your Temples', wonder: true, obsoleteBy: 'theology' },
-  { id: 'colossus', name: 'Colossus of Dawn', cost: 200, maintenance: 0, requires: 'bronze_working', effect: 'Wonder: +1 trade on ocean tiles worked by your cities', wonder: true, obsoleteBy: 'flight' },
-  { id: 'great_library', name: 'Archive of Ages', cost: 250, maintenance: 0, requires: 'literacy', effect: 'Wonder: +1 science in all cities; learn any tech known by 2+ civs you have met', wonder: true, obsoleteBy: 'electricity' },
+  { id: 'oracle', name: 'Oracle of Epochs', cost: 300, maintenance: 0, requires: 'mysticism', effect: 'Wonder: doubles the effect of your Temples', wonder: true, obsoleteBy: 'theology' },
+  { id: 'colossus', name: 'Colossus of Dawn', cost: 200, maintenance: 0, requires: 'bronze_working', effect: 'Wonder: +1 trade on every tile already producing trade in its city', wonder: true, obsoleteBy: 'flight' },
+  { id: 'great_library', name: 'Archive of Ages', cost: 300, maintenance: 0, requires: 'literacy', effect: 'Wonder: learn any advance already known by two or more civilizations you have met', wonder: true, obsoleteBy: 'electricity' },
   { id: 'hanging_gardens', name: 'Sky Gardens', cost: 200, maintenance: 0, requires: 'pottery', effect: 'Wonder: +1 content in all your cities (+3 in its own city)', wonder: true, obsoleteBy: 'railroad' },
-  { id: 'sun_temple', name: 'Sun Temple', cost: 220, maintenance: 0, requires: 'theology', effect: 'Wonder: 2 unhappy become content in every city on its continent', wonder: true },
-  { id: 'ironworks', name: 'Ironworks', cost: 280, maintenance: 0, requires: 'engineering', effect: 'Wonder: +50% shields in host city', wonder: true, obsoleteBy: 'industrialization' },
-  { id: 'apollo', name: 'Epoch Spire', cost: 600, maintenance: 0, requires: 'space_flight', effect: 'Wonder: opens the space race for every civ with Space Flight; you see every city', wonder: true },
+  { id: 'sun_temple', name: 'Sun Temple', cost: 400, maintenance: 0, requires: 'theology', effect: 'Wonder: 2 unhappy become content in every city on its continent', wonder: true },
+  { id: 'ironworks', name: 'Ironworks', cost: 300, maintenance: 0, requires: 'engineering', effect: 'Wonder: +1 shield on every tile worked by its city', wonder: true, obsoleteBy: 'industrialization' },
+  { id: 'apollo', name: 'Epoch Spire', cost: 600, maintenance: 0, requires: 'space_flight', effect: 'Wonder: opens the space race for every civ with Space Flight; every civ sees every city', wonder: true },
   { id: 'manhattan', name: 'Manhattan Project', cost: 600, maintenance: 0, requires: 'nuclear_fission', effect: 'Wonder: every civ with Rocketry may build Nuclear Missiles', wonder: true },
-  { id: 'pyramids', name: 'Terraces of Toil', cost: 220, maintenance: 0, requires: 'masonry', effect: 'Wonder: +25% shields in host city', wonder: true },
-  { id: 'great_wall', name: 'Rampart of Ages', cost: 260, maintenance: 0, requires: 'masonry', effect: 'Wonder: acts as Walls in all your cities; ×2 defense vs barbarians', wonder: true, obsoleteBy: 'metallurgy' },
+  { id: 'pyramids', name: 'Terraces of Toil', cost: 200, maintenance: 0, requires: 'masonry', effect: 'Wonder: +25% shields in host city', wonder: true },
+  { id: 'great_wall', name: 'Rampart of Ages', cost: 300, maintenance: 0, requires: 'masonry', effect: 'Wonder: acts as Walls in all your cities; ×2 defense vs barbarians', wonder: true, obsoleteBy: 'metallurgy' },
   { id: 'lighthouse', name: 'Beacon of the Straits', cost: 200, maintenance: 0, requires: 'map_making', effect: 'Wonder: Triremes sail open ocean; new ships veteran; +1 move for ships', wonder: true, obsoleteBy: 'magnetism' },
-  { id: 'marco_polo', name: 'Caravanserai of Envoys', cost: 240, maintenance: 0, requires: 'trade', effect: 'Wonder: embassy with every civilization', wonder: true, obsoleteBy: 'communism' },
+  { id: 'marco_polo', name: 'Caravanserai of Envoys', cost: 200, maintenance: 0, requires: 'trade', effect: 'Wonder: embassy with every civilization', wonder: true, obsoleteBy: 'communism' },
   { id: 'crossroads', name: 'Crossroads Bazaar', cost: 320, maintenance: 0, requires: 'banking', effect: 'Wonder: trade route revenue doubled in all your cities', wonder: true },
-  { id: 'copernicus', name: 'Star Vault', cost: 280, maintenance: 0, requires: 'astronomy', effect: 'Wonder: +50% science in host city', wonder: true },
-  { id: 'sun_tzu', name: 'Drillfield of the Strategist', cost: 280, maintenance: 0, requires: 'feudalism', effect: 'Wonder: new land units are veterans in all your cities', wonder: true, obsoleteBy: 'mobile_warfare' },
-  { id: 'michelangelo', name: 'Choir of Vaults', cost: 360, maintenance: 0, requires: 'monotheism', effect: 'Wonder: counts as a Cathedral in every city', wonder: true },
-  { id: 'leonardo', name: 'Tinker\'s Workshop', cost: 380, maintenance: 0, requires: 'invention', effect: 'Wonder: upgrades one obsolete unit each turn', wonder: true, obsoleteBy: 'automobile' },
+  { id: 'copernicus', name: 'Star Vault', cost: 300, maintenance: 0, requires: 'astronomy', effect: 'Wonder: +50% science in host city', wonder: true },
+  { id: 'sun_tzu', name: 'Drillfield of the Strategist', cost: 300, maintenance: 0, requires: 'feudalism', effect: 'Wonder: new land units are veterans in all your cities', wonder: true, obsoleteBy: 'mobile_warfare' },
+  { id: 'michelangelo', name: 'Choir of Vaults', cost: 400, maintenance: 0, requires: 'monotheism', effect: 'Wonder: counts as a Cathedral in every city', wonder: true },
+  { id: 'leonardo', name: 'Tinker\'s Workshop', cost: 400, maintenance: 0, requires: 'invention', effect: 'Wonder: upgrades one obsolete unit each turn', wonder: true, obsoleteBy: 'automobile' },
   { id: 'shakespeare', name: 'Grand Playhouse', cost: 300, maintenance: 0, requires: 'medicine', effect: 'Wonder: no unhappy citizens in host city', wonder: true },
-  { id: 'newton', name: 'Orrery of Laws', cost: 360, maintenance: 0, requires: 'theory_of_gravity', effect: 'Wonder: +100% science in host city', wonder: true },
+  { id: 'newton', name: 'Orrery of Laws', cost: 400, maintenance: 0, requires: 'theory_of_gravity', effect: 'Wonder: +100% science in host city', wonder: true },
   { id: 'adam_smith', name: 'Counting House of Plenty', cost: 400, maintenance: 0, requires: 'economics', effect: 'Wonder: pays the upkeep of every 1-gold building', wonder: true },
-  { id: 'darwin', name: 'Voyage of Origins', cost: 420, maintenance: 0, requires: 'railroad', effect: 'Wonder: grants two free advances on completion', wonder: true },
+  { id: 'darwin', name: 'Voyage of Origins', cost: 400, maintenance: 0, requires: 'railroad', effect: 'Wonder: grants two free advances on completion', wonder: true },
   { id: 'liberty', name: 'Hall of Free Assembly', cost: 400, maintenance: 0, requires: 'democracy', effect: 'Wonder: adopt any government, even one not yet discovered; revolutions last 1 turn', wonder: true },
-  { id: 'suffrage', name: 'Suffrage Monument', cost: 450, maintenance: 0, requires: 'industrialization', effect: 'Wonder: counts as a Police Station in every city', wonder: true },
-  { id: 'hoover', name: 'Great Turbine Dam', cost: 520, maintenance: 0, requires: 'electronics', effect: 'Wonder: Power Plant effect in all your cities on its continent (no plant pollution)', wonder: true },
-  { id: 'cure', name: 'Panacea Institute', cost: 560, maintenance: 0, requires: 'genetic_engineering', effect: 'Wonder: +1 happy citizen in all your cities', wonder: true },
-  { id: 'seti', name: 'Listening Array', cost: 560, maintenance: 0, requires: 'computers', effect: 'Wonder: +50% science in all your cities', wonder: true },
-  { id: 'verdant', name: 'Verdant Accord', cost: 500, maintenance: 0, requires: 'environmentalism', effect: 'Wonder: halves pollution in your cities and scrubs one polluted tile per turn', wonder: true },
+  { id: 'suffrage', name: 'Suffrage Monument', cost: 600, maintenance: 0, requires: 'industrialization', effect: 'Wonder: counts as a Police Station in every city', wonder: true },
+  { id: 'hoover', name: 'Great Turbine Dam', cost: 600, maintenance: 0, requires: 'electronics', effect: 'Wonder: Power Plant effect in all your cities on its continent (no plant pollution)', wonder: true },
+  { id: 'cure', name: 'Panacea Institute', cost: 600, maintenance: 0, requires: 'genetic_engineering', effect: 'Wonder: +1 happy citizen in all your cities', wonder: true },
+  { id: 'seti', name: 'Listening Array', cost: 600, maintenance: 0, requires: 'computers', effect: 'Wonder: +50% science in all your cities', wonder: true },
+  // Civ II wonders with original names (build3): Magellan's Expedition, Eiffel Tower, United Nations.
+  { id: 'magellan', name: 'Horizon Fleet', cost: 400, maintenance: 0, requires: 'navigation', effect: 'Wonder: +2 moves for all your ships', wonder: true },
+  { id: 'eiffel', name: 'Iron Lattice Tower', cost: 300, maintenance: 0, requires: 'steam_engine', effect: 'Wonder: other civilizations think better of you; your reputation recovers fully and twice as fast', wonder: true },
+  { id: 'united_nations', name: 'Council of Nations', cost: 600, maintenance: 0, requires: 'communism', effect: 'Wonder: embassy with every civilization; enemies pressed to make peace; a Commonwealth Assembly is only half as binding', wonder: true },
+  { id: 'verdant', name: 'Verdant Accord', cost: 600, maintenance: 0, requires: 'environmentalism', effect: 'Wonder: halves pollution in your cities and scrubs one polluted tile per turn', wonder: true },
 ];
 
 export const TECHS: TechDef[] = [
@@ -976,7 +1103,7 @@ export const TERRAIN_YIELD: Record<
   grassland: { food: 2, shields: 0, trade: 0, moveCost: 1, defense: 1 },
   plains: { food: 1, shields: 1, trade: 0, moveCost: 1, defense: 1 },
   forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.25 },
-  hills: { food: 1, shields: 1, trade: 0, moveCost: 2, defense: 1.5 },
+  hills: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
   mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 2 },
   desert: { food: 0, shields: 1, trade: 0, moveCost: 1, defense: 1 },
   swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
@@ -1021,14 +1148,30 @@ export const SPECIALS: SpecialDef[] = [
   { id: 'oil', name: 'Oil', terrains: ['desert', 'glacier'], food: 0, shields: 3, trade: 0 },
   { id: 'peat', name: 'Peat', terrains: ['swamp'], food: 0, shields: 4, trade: 0 },
   { id: 'spice', name: 'Spice', terrains: ['swamp'], food: 2, shields: 0, trade: 4 },
-  { id: 'game', name: 'Game', terrains: ['tundra'], food: 2, shields: 0, trade: 0 },
+  { id: 'game', name: 'Game', terrains: ['tundra'], food: 2, shields: 1, trade: 0 },
   { id: 'furs', name: 'Furs', terrains: ['tundra'], food: 1, shields: 0, trade: 3 },
   { id: 'ivory', name: 'Ivory', terrains: ['glacier'], food: 1, shields: 1, trade: 4 },
   { id: 'gems', name: 'Gems', terrains: ['jungle'], food: 0, shields: 0, trade: 4 },
-  { id: 'fruit', name: 'Fruit', terrains: ['jungle'], food: 3, shields: 0, trade: 0 },
+  { id: 'fruit', name: 'Fruit', terrains: ['jungle'], food: 3, shields: 0, trade: 1 },
   { id: 'fish', name: 'Fish', terrains: ['ocean'], food: 2, shields: 0, trade: 0 },
-  { id: 'whales', name: 'Whales', terrains: ['ocean'], food: 1, shields: 1, trade: 1 },
+  { id: 'whales', name: 'Whales', terrains: ['ocean'], food: 1, shields: 2, trade: 1 },
+  // Civ II "shield" grassland: pattern-placed (see grassShieldAt), never a tile.special.
+  { id: 'grass_shield', name: 'Shield (grassland)', terrains: ['grassland'], food: 0, shields: 1, trade: 0, patterned: true },
 ];
+
+/**
+ * Civ II "shield" grassland (TER-06): about half of all grassland (and river grassland)
+ * carries +1 shield in a fixed checker pattern tied to the map square, so it follows
+ * terraforming (a tile turned into grassland gains or lacks it by position). A tile with
+ * a real special never shows it.
+ */
+export const GRASS_SHIELD: SpecialDef = SPECIALS.find((s) => s.id === 'grass_shield')!;
+
+export function grassShieldAt(tile: { x?: number; y?: number; terrain: Terrain; special?: string | null }): boolean {
+  if (tile.terrain !== 'grassland' || typeof tile.x !== 'number' || typeof tile.y !== 'number') return false;
+  if (activeSpecial(tile)) return false;
+  return ((tile.x + tile.y) & 1) === 0;
+}
 
 export function getSpecial(id: string | null | undefined): SpecialDef | undefined {
   return id ? SPECIALS.find((s) => s.id === id) : undefined;
@@ -1053,7 +1196,7 @@ export const TERRAFORM: Record<
   grassland: { irrigate: 1, mine: 'forest', transform: 'hills' },
   plains: { irrigate: 1, mine: 'forest', transform: 'grassland' },
   forest: { irrigate: 'plains', mine: 'swamp', transform: 'grassland' },
-  hills: { irrigate: 1, mine: 2, transform: 'plains' },
+  hills: { irrigate: 1, mine: 3, transform: 'plains' },
   mountains: { irrigate: null, mine: 2, transform: 'hills' },
   desert: { irrigate: 1, mine: 1, transform: 'plains' },
   swamp: { irrigate: 'grassland', mine: 'forest', transform: 'plains' },
@@ -1104,6 +1247,10 @@ export const CITY_NAMES: string[][] = [
   ['Cardiff', 'Dublin', 'Edinburgh', 'Cork', 'Limerick', 'Caernarfon', 'Armagh', 'Tintagel', 'Galway', 'Kilkenny', 'Tara', 'Cashel', 'Perth', 'Aberdeen', 'Inverness', 'Swansea', 'Bangor', 'Derry', 'Sligo', 'Alesia', 'Bibracte', 'Gergovia'],
   // 19 Barbarians
   ['Camp', 'Horde', 'Outpost', 'Raider Den', 'Spoil', 'Wreckage', 'Plunder', 'Skullford'],
+  // 20 Carthaginians
+  ['Carthage', 'Utica', 'Hadrumetum', 'Hippo Regius', 'Leptis Magna', 'Gades', 'Carthago Nova', 'Panormus', 'Lilybaeum', 'Motya', 'Tharros', 'Nora', 'Sulci', 'Thapsus', 'Kerkouane', 'Sabratha', 'Oea', 'Malaca', 'Ebusus', 'Tingis', 'Lixus', 'Rusadir'],
+  // 21 Sioux
+  ['Black Hills', 'Pahasapa', 'Wounded Knee', 'Little Bighorn', 'Standing Rock', 'Pine Ridge', 'Rosebud', 'Cheyenne River', 'Crow Creek', 'Spirit Lake', 'Blue Earth', 'Mni Sota', 'Sisseton', 'Wahpeton', 'Yankton', 'Oglala', 'Minneconjou', 'Hunkpapa', 'Sicangu', 'Itazipco', 'Oohenumpa', 'Mdewakanton'],
 ];
 
 /**
@@ -1111,7 +1258,7 @@ export const CITY_NAMES: string[][] = [
  * order once a civ exhausts its own list; after these, "New <own city>" names.
  */
 export const OVERFLOW_CITY_NAMES: string[] = [
-  'Carthage', 'Troy', 'Jericho', 'Damascus', 'Tyre', 'Sidon', 'Petra', 'Palmyra', 'Nineveh', 'Hattusa',
+  'Troy', 'Jericho', 'Damascus', 'Tyre', 'Sidon', 'Petra', 'Palmyra', 'Nineveh', 'Hattusa',
   'Ugarit', 'Mohenjo-daro', 'Harappa', 'Axum', 'Meroe', 'Timbuktu', 'Djenne', 'Gao', 'Kilwa', 'Great Zimbabwe',
   'Angkor', 'Pagan', 'Ayutthaya', 'Malacca', 'Cuzco', 'Machu Picchu', 'Chan Chan', 'Tikal', 'Palenque', 'Chichen Itza',
   'Uxmal', 'Copan', 'Cahokia', 'Mesa Verde', 'Samarra', 'Baghdad', 'Constantinople', 'Venice', 'Genoa', 'Trebizond',

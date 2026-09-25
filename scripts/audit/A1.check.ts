@@ -988,7 +988,8 @@ guard('CITY-14', () => {
   c.production = 'temple';
   c.shields = 10;
   c.shieldCat = 'improvement';
-  const r = 30 - 10;
+  // build3: Civ II Temple costs 40 (was 30), so read the cost instead of assuming it.
+  const r = g.prodCost('temple') - 10;
   const bld = g.buyCost(c);
   c.production = 'archer';
   c.shieldCat = 'unit';
