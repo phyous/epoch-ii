@@ -196,6 +196,8 @@ interface Ctx {
    * AIs that built everything; see affordableUpkeep.
    */
   upkeepHeadroom?: number;
+  /** Total city trade this turn (set with upkeepHeadroom). */
+  tradeTotal?: number;
   /** Most productive city this turn (topShieldCity). */
   topShieldCityId?: number;
 }
@@ -208,15 +210,30 @@ interface Ctx {
 function affordableUpkeep(ctx: Ctx, maintenance: number, id = ''): boolean {
   // Order and clean air come first: Temples and the pollution fixes always pass.
   if (maintenance <= 0 || id === 'temple' || id === 'mass_transit' || id === 'recycling') return true;
+  // tune: buildings that pay for themselves (trade, science, growth) pass on the cheap tier.
+  const earns = id === 'library' || id === 'marketplace' || id === 'harbor' || id === 'aqueduct' || id === 'sewer';
   if (ctx.upkeepHeadroom === undefined) {
     let trade = 0;
     for (const c of ctx.cities) trade += Math.max(0, calcCityYield(c, ctx.game.map, ctx.civ, capitalDist(ctx, c), ctx.game.cities).trade);
     // Keep upkeep under ~45% of trade so the AI can still run a real science rate.
     ctx.upkeepHeadroom = Math.floor(trade * 0.45) - civBuildingMaintenance(ctx.game.cities, ctx.civId, ctx.civ);
+    ctx.tradeTotal = trade;
   }
   const rich = ctx.civ.gold >= 150 + ctx.cities.length * 20;
   if (rich) return true;
-  return maintenance >= 3 ? ctx.upkeepHeadroom - maintenance >= 0 : true;
+  // tune: every other building must fit the upkeep budget too. Cheap ones (Granary,
+  // Courthouse, Barracks) passing freely let upkeep climb to ~90% of trade, pinning
+  // late Republics at a 20-30% science rate.
+  if (maintenance >= 3 || !earns) return ctx.upkeepHeadroom - maintenance >= 0;
+  return true;
+}
+
+/** Broke: in deficit at full tax with a thin treasury (Coinage time). */
+function broke(ctx: Ctx): boolean {
+  affordableUpkeep(ctx, 99, 'probe');
+  // Upkeep beyond all our trade (headroom is measured against 45% of it).
+  const deficit = -((ctx.upkeepHeadroom ?? 0) + Math.floor((ctx.tradeTotal ?? 0) * 0.55));
+  return deficit > 0 && ctx.civ.gold < 30 + ctx.cities.length * 5;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -697,7 +714,8 @@ function manageDiplomacy(ctx: Ctx): void {
     const theirPower = civPower(game, other.id);
     // Boxed in (no city sites left): Civ II AIs turn to conquest for land.
     const boxedIn = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 60;
-    const need = Math.max(1, 1.5 - pers.aggression * 0.2 - (runaway ? 0.45 : 0) - (boxedIn ? 0.25 : 0));
+    // tune: 1.5 -> 1.3 power ratio (Civ II AIs pick fights they can win, not only sure ones).
+    const need = Math.max(1, 1.3 - pers.aggression * 0.2 - (runaway ? 0.35 : 0) - (boxedIn ? 0.2 : 0));
     if (myPower < Math.max(4, theirPower * need)) continue;
     // Only start wars our attackers can actually win: best odds of our best
     // attacker against their few nearest cities (coastal ones if overseas).
@@ -1487,12 +1505,12 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       const empty = !game.unitsAt(target.x, target.y).some((x) => x.civId !== ctx.civId);
       // Civ II: an attack with less than a full move point is proportionally weaker —
       // units that just arrived wait for next turn unless the odds are already good.
-      if (!empty && u.movesLeft < 1 - 1e-6 && o < 0.55) continue;
+      if (!empty && u.movesLeft < 1 - 1e-6 && o < 0.45) continue;
       // A full stack accepts losses to wear the garrison down (multi-round combat:
       // a lost fight still costs the defender HP).
       // tune: a stack one short of `needed`, or one that has already waited a turn at
       // the walls, attacks too (sitting adjacent only gets it picked off).
-      if (empty || o >= 0.55 || (stack >= Math.max(2, needed - 1) && o >= 0.05) || (army.stuck >= 1 && o >= 0.2)) {
+      if (empty || o >= 0.45 || (stack >= Math.max(2, needed - 1) && o >= 0.05) || (army.stuck >= 1 && o >= 0.2)) {
         game.tryAttack(u, target.x, target.y);
         attacked = true;
       }
@@ -2260,12 +2278,15 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   // 4. War production. tune: the two most productive cities raise Barracks first, so
   //    the strike force comes out veteran (+50%) as Civ II AIs do.
   if (info.attackers < info.wantAttackers && yld.shields >= 2 && info.military < info.unitRoom + 2) {
-    if (can('barracks') && yld.shields >= 5 && (ctx.warCivs.length || ctx.mem.warPlan)) {
+    if (can('barracks') && yld.shields >= 5 && (ctx.warCivs.length || ctx.mem.warPlan) && ctx.cities.filter((c) => c.buildings.includes('barracks') || c.production === 'barracks').length < Math.max(3, Math.ceil(ctx.cities.length / 3))) {
       const rank = ctx.cities.filter((c) => c.id !== city.id && calcCityYield(c, game.map, ctx.civ, capitalDist(ctx, c), game.cities).shields > yld.shields).length;
       if (rank < 2) return 'barracks';
     }
     return ctx.bestAttacker;
   }
+
+  // 4b. Broke (deficit at full tax, empty treasury): Coinage before new upkeep (Civ II).
+  if (broke(ctx) && threat === 0 && game.cityCanProduce(city, 'coinage')) return 'coinage';
 
   // 5. Happiness & growth infrastructure.
   const unhappyRisk = city.size >= 3 && (city.unhappy >= city.happy || city.specialists.entertainer > 0);
@@ -2281,7 +2302,9 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     const trader = tradeCaravanChoice(ctx, city, yld.shields, can);
     if (trader) return trader;
   }
-  if (can('courthouse') && !hasPalace && capitalDist(ctx, city) > 7 && city.size >= 3) {
+  // tune: a Courthouse only where corruption and waste actually bite (none under
+  // Democracy; Communism's flat rate is not distance-based).
+  if (can('courthouse') && !hasPalace && city.size >= 3 && yld.corruption + (yld.waste ?? 0) >= 3) {
     return 'courthouse';
   }
   if (can('aqueduct') && city.size >= 7) return 'aqueduct';
@@ -2352,6 +2375,8 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     return info.military < ctx.cities.length * 1.5 ? ctx.bestDefender : ctx.bestAttacker;
   }
   for (const b of ['temple', 'granary', 'library', 'marketplace', 'colosseum', 'courthouse', 'walls', 'aqueduct', 'university', 'bank', 'port']) {
+    if (b === 'courthouse' && yld.corruption + (yld.waste ?? 0) < 2) continue;
+    if (b === 'port' || b === 'colosseum') continue; // tune: no pricey filler upkeep
     if (can(b)) return b;
   }
   for (const w of WONDER_ORDER) {
