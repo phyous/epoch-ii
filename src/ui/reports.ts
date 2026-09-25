@@ -371,9 +371,12 @@ export function renderCasualties(app: App): string {
   const known = (id: number) => id === pid || id === BARBARIAN_CIV_ID || pc.met.includes(id);
   const lost = new Map<number, number>();
   const killed = new Map<number, number>();
+  // Old saves kept player-only records (no civ ids): count them as our losses.
+  const civOf = (k: (typeof list)[number]) => k.civId ?? pid;
+  const byOf = (k: (typeof list)[number]) => k.byCivId ?? -1;
   for (const k of list) {
-    lost.set(k.civId, (lost.get(k.civId) ?? 0) + k.n);
-    killed.set(k.byCivId, (killed.get(k.byCivId) ?? 0) + k.n);
+    lost.set(civOf(k), (lost.get(civOf(k)) ?? 0) + (k.n ?? 1));
+    if (byOf(k) >= 0) killed.set(byOf(k), (killed.get(byOf(k)) ?? 0) + (k.n ?? 1));
   }
   const civIds = [...new Set([...lost.keys(), ...killed.keys()])].filter(known).sort((a, b) => (a === pid ? -1 : b === pid ? 1 : a - b));
   const totals = civIds
@@ -381,15 +384,16 @@ export function renderCasualties(app: App): string {
       (id) => `<tr data-testid="cas-civ-${id}"><td>${swatch(id)}${esc(civName(id))}${id === pid ? ' <span class="muted">(you)</span>' : ''}</td><td class="num">${lost.get(id) ?? 0}</td><td class="num">${killed.get(id) ?? 0}</td></tr>`
     )
     .join('');
-  const ours = list.filter((k) => k.civId === pid || k.byCivId === pid).slice(-40).reverse();
+  const ours = list.filter((k) => civOf(k) === pid || byOf(k) === pid).slice(-40).reverse();
   const timeline = ours
     .map((k) => {
-      const ut = UNIT_TYPES.find((t) => t.id === k.typeId)?.name ?? k.typeId;
+      const ut = UNIT_TYPES.find((t) => t.id === k.typeId)?.name ?? k.unit ?? 'unit';
       const place = g.cities.find((c) => c.x === k.x && c.y === k.y)?.name ?? (k.x >= 0 ? `(${k.x}, ${k.y})` : '');
-      const mine = k.civId === pid;
+      const mine = civOf(k) === pid;
+      const more = (k.n ?? 1) > 1 ? ` and ${(k.n ?? 1) - 1} more` : '';
       const text = mine
-        ? `Our ${ut}${k.n > 1 ? ` and ${k.n - 1} more` : ''} lost to the ${civName(k.byCivId)}`
-        : `${CIVS[k.civId]?.adjective ?? civName(k.civId)} ${ut}${k.n > 1 ? ` and ${k.n - 1} more` : ''} destroyed`;
+        ? `Our ${ut}${more} lost to ${byOf(k) >= 0 ? `the ${civName(byOf(k))}` : k.enemy || 'the enemy'}`
+        : `${CIVS[civOf(k)]?.adjective ?? civName(civOf(k))} ${ut}${more} destroyed`;
       return `<li class="list__row ${mine ? 'neg' : 'pos'}"><span class="cas-when">${fmtYear(k.year)}</span><span>${esc(text)}</span>${k.x >= 0 ? `<button type="button" class="btn btn--sm btn--secondary cas-where" data-jump-x="${k.x}" data-jump-y="${k.y}">${esc(place)}</button>` : ''}</li>`;
     })
     .join('');

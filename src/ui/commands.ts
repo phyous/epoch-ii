@@ -199,6 +199,7 @@ export const COMMANDS: Command[] = [
   { id: 'nextunit', group: 'orders', label: 'Next Unit', keys: [k('Tab')], mapOnly: true, run: (a) => a.selectNextMovableUnit() && a.updateHUD(), hint: 'handled by the map' },
   { id: 'skip', group: 'orders', label: 'Skip Unit', keys: [k('Space')], mapOnly: true, run: (a) => (a.skipSelectedUnitMoves(), a.updateHUD()), hint: 'handled by the map' },
   { id: 'endturn', group: 'orders', label: 'End Turn', keys: [k('Enter')], mapOnly: true, run: (a) => click(a, 'btn-endturn'), hint: 'handled by the map' },
+  { id: 'endturn-now', group: 'orders', label: 'End Turn Now', keys: [k('n', { ctrl: true })], desktopOnly: true, run: (a) => a.doEndTurn(), hint: 'handled by the map' },
   // Advisors
   { id: 'citystatus', group: 'advisors', label: 'City Status', keys: [k('F1')], run: (a) => a.showAdvisors('cities') },
   { id: 'defense', group: 'advisors', label: 'Defense Minister', keys: [k('F2')], run: (a) => a.showAdvisors('military') },
@@ -364,16 +365,18 @@ export function handleHotkey(app: App, e: KeyboardEvent): boolean {
 
 /** Unit orders the App's own handler (and build2's movement keys) provide. */
 export const UNIT_KEYS: [string, string][] = [
-  ['Numpad / arrow keys', 'Move the active unit (arrows pan the map when no unit is active)'],
+  ['Keypad / arrow keys', 'Move the active unit one tile (attack, enter a city)'],
+  ['Shift+arrows · WASD', 'Pan the map'],
   ['B', 'Found city (Settlers) · Rebase (aircraft)'],
-  ['F', 'Fortify'],
+  ['F', 'Fortify · Fortress (Settlers)'],
   ['S', 'Sentry'],
   ['W', 'Wait (come back to this unit later)'],
-  ['U', 'Wake / Upgrade'],
+  ['U', 'Wake · Unload a ship'],
   ['G', 'Goto'],
-  ['I · M · R · L · O', 'Irrigate · Mine · Road · Railroad · Fortress / Transform'],
-  ['P', 'Pillage'],
-  ['H', 'Home city (rehome)'],
+  ['I · M · R · O', 'Irrigate · Mine · Road / Railroad · Transform (Engineers)'],
+  ['E · L', 'Airbase (Settlers) · Airlift'],
+  ['P · Shift+P', 'Pillage (asks first / at once) · Clean pollution · Paradrop'],
+  ['H', 'Home city (in a city) · Go home'],
   ['J', 'Join city'],
   ['X', 'Explore'],
   ['K', 'Auto-work (Settlers)'],
@@ -381,6 +384,7 @@ export const UNIT_KEYS: [string, string][] = [
   ['Space', 'Skip this unit'],
   ['Tab / .', 'Next unit'],
   ['Enter', 'End turn (or next unit that needs orders)'],
+  ['Ctrl+N', 'End turn now, even with units unmoved'],
   ['C', 'Centre on the active unit'],
   ['Esc', 'Close the open window (on an empty map: Game Options)'],
 ];

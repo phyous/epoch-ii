@@ -37,6 +37,21 @@ export interface AdvisorReport {
   links: AdvisorLink[];
 }
 
+/** Casualties (Civ II Defense Minister): count plus the five most recent losses. */
+function casualtyLines(game: Game): AdvisorLine[] {
+  // One tally for every civ (Game.casualties); this card lists the player's own losses.
+  const pid = game.config.playerCivId;
+  const list = (Array.isArray(game.casualties) ? game.casualties : []).filter((c) => c.civId === undefined || c.civId === pid);
+  const total = list.reduce((a, c) => a + (c.n ?? 1), 0);
+  if (!total) return [line('Casualties: none so far.', { tone: 'ok' })];
+  const out = [line(`Casualties: ${total} unit${total === 1 ? '' : 's'} lost`, { tone: 'warn' })];
+  for (const c of list.slice(-3).reverse()) {
+    const when = c.year < 0 ? `${-c.year} BC` : `AD ${c.year}`;
+    out.push(line(`${when}: ${c.unit} lost at (${c.x},${c.y}) to ${c.enemy}`));
+  }
+  return out;
+}
+
 function line(text: string, opts?: { link?: AdvisorLink; tone?: AdvisorUrgency }): AdvisorLine {
   return { text, link: opts?.link, tone: opts?.tone };
 }
@@ -241,6 +256,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         `Naval: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'sea').length} · Air: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air').length}`
       ),
       line(`Barbarians: ${BARBARIAN_LEVEL_LABELS[game.config.barbarians ?? 'restless']}`),
+      // Civ II Defense Minister casualty list: our latest losses with date, place and enemy.
+      ...casualtyLines(game),
     ],
     links: [diploLink, ...(militaryCityLink ? [militaryCityLink] : [])],
   };

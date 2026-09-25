@@ -11,6 +11,7 @@ import type {
   Screen,
   GovernmentId,
   VeteranLevel,
+  CasualtyRecord,
 } from './types';
 import {
   CIVS,
@@ -117,6 +118,7 @@ import {
 } from './economy';
 import {
   areAtWar,
+  areAllied,
   declareWar,
   makePeace,
   makeCeasefire,
@@ -125,6 +127,7 @@ import {
   meet,
   tickCeasefires,
   adjustAttitude,
+  adjustReputation,
   ensureDiplo,
   createDiploState,
   hydrateDiploState,
@@ -155,7 +158,18 @@ import {
   registerCivWonderHook,
   celebrationName,
 } from './government';
-import { performSpyAction, inciteCost, type SpyAction } from './espionage';
+import {
+  performSpyAction,
+  inciteCost,
+  subvertCost,
+  bribeCost,
+  registerSpyRules,
+  spyActionsAvailable,
+  stealableTechs,
+  type SpyAction,
+  type SpyOptions,
+  type InvestigateReport,
+} from './espionage';
 import {
   tickPollutionForCiv,
   tickGlobalWarming,
@@ -174,7 +188,8 @@ import {
   demandMultiplier,
   commodityName,
 } from './trade';
-import { ensureBarbarianCiv, spawnBarbarians, runBarbarians } from './barbarians';
+import { ensureBarbarianCiv, spawnBarbarians, runBarbarians, raidersNear } from './barbarians';
+import { detonate, sdiGuard, nukeVictim, manhattanBuilt, tickNuclearWinter, checkMeltdowns, aiNuclearStrike } from './nukes';
 import { placeHuts, enterHut } from './huts';
 import { difficultyProfile } from './difficulty';
 import {
@@ -202,6 +217,15 @@ const JOB_LABEL: Record<TerrainJob, string> = {
   fortress: 'a fortress',
   clean: 'cleaning pollution',
   transform: 'transforming terrain',
+  airbase: 'an airbase',
+};
+
+/** Civ II barbarian attack multiplier by difficulty (Chieftain ×0.25 … King ×1). */
+export const BARBARIAN_ATTACK: Record<string, number> = {
+  chieftain: 0.25,
+  warlord: 0.5,
+  prince: 0.75,
+  king: 1,
 };
 
 /** Civ II production categories for the switch penalty. */
@@ -326,7 +350,7 @@ export class Game {
    * Units lost in combat, all civs (Defense Minister casualties / casualty timeline).
    * `n` > 1 when a whole stack died with its defender. Capped to the latest 400.
    */
-  casualties: { turn: number; year: number; civId: number; typeId: string; x: number; y: number; byCivId: number; n: number }[] = [];
+  casualties: CasualtyRecord[] = [];
   /** Tile of the most recent combat (UI floating result). Not persisted. */
   lastCombatAt: { x: number; y: number } | null = null;
   /** Set when the player completes a tech this end-turn; UI opens Science picker. Not persisted. */
@@ -350,6 +374,14 @@ export class Game {
   pendingDiplomacy: DiploEvent[] = [];
   /** Global-warming gauge (pollution pressure and events so far). Persisted. */
   warming: WarmingState = { pressure: 0, events: 0 };
+  /** Nuclear-winter gauge (fallout pressure and events so far; nukes.ts). Persisted. */
+  nuclearWinter: { pressure: number; events: number } = { pressure: 0, events: 0 };
+  /** Last turn each AI civ fired a nuke (the AI waits 20 turns between strikes). Persisted. */
+  nukeUse: Record<number, number> = {};
+  /** Barbarian ransom demand waiting for the player (Civ II). Not persisted. */
+  pendingRansom: { cityId: number; gold: number; turn: number } | null = null;
+  /** Turn a ransom was last demanded per city id (once per 10 turns). Not persisted. */
+  ransomOffers: Record<number, number> = {};
   /** Shield output per city id this turn (pollution). Not persisted. */
   cityShieldsThisTurn = new Map<number, number>();
   /** Engine questions for the player (e.g. "Revolution?"); see EnginePrompt. Persisted. */
@@ -423,6 +455,22 @@ export class Game {
         if (!owner || !civHasWonder(owner, this.cities, 'great_wall')) return null;
         return { mult: 2, note: 'rampart vs barbarians ×2' };
       },
+      // Civ II: barbarian attack strength scales with difficulty (×0.25 … ×1).
+      attackMult: (attacker) => {
+        if (attacker.civId !== BARBARIAN_CIV_ID) return null;
+        const mult = BARBARIAN_ATTACK[this.config.difficulty ?? 'prince'] ?? 1;
+        return mult === 1 ? null : { mult, note: `barbarian strength ×${mult}` };
+      },
+      // Sun Tzu's War Academy (Drillfield): land units that win a fight become veterans.
+      promoteAlways: (u) => this.getUnitType(u.typeId).domain === 'land' && this.hasWonder(u.civId, 'sun_tzu'),
+      simplified: () => !!this.config.rules?.simplifiedCombat,
+    });
+    registerSpyRules({
+      unitsAt: (x, y) => this.unitsAt(x, y),
+      capitalOf: (civId) => this.cities.find((c) => c.civId === civId && c.buildings.includes('palace')),
+      manhattanBuilt: () => manhattanBuilt(this),
+      atWar: (a, b) => !!this.civs[a] && !!this.civs[b] && areAtWar(this.civs[a]!, this.civs[b]!),
+      inDisorder: (c) => isInDisorder(c),
     });
   }
 
@@ -471,7 +519,7 @@ export class Game {
       'trade', 'espionage', 'code_of_laws', 'magnetism', 'the_wheel', 'literacy', 'philosophy',
       'banking', 'bridge_building', 'theory_of_gravity', 'steel', 'explosives', 'refining',
       'the_corporation', 'economics', 'electricity', 'computers', 'rocketry', 'advanced_flight',
-      'machine_tools', 'radio', 'mass_production', 'miniaturization', 'tactics',
+      'machine_tools', 'radio', 'mass_production', 'miniaturization', 'tactics', 'mobile_warfare',
     ];
     civE.techs = [...civP.techs];
     civP.gold = 200;
@@ -490,7 +538,8 @@ export class Game {
     const pc = this.cities.find((c) => c.civId === p)!;
     // spawnCity already grants palace on first city — do not push palace again (TINY-DUEL-DUP-PALACE)
     pc.buildings.push('barracks', 'walls', 'library', 'granary', 'port', 'airport', 'temple', 'colosseum');
-    pc.production = 'tank';
+    // Build 2: the Epoch Tank is a legacy type (never built); the capital builds Armor.
+    pc.production = 'armor';
     const ec = this.cities.find((c) => c.civId === e)!;
     ec.buildings.push('walls');
     ec.production = 'warrior';
@@ -600,6 +649,11 @@ export class Game {
     if (ownCity && ut.domain === 'sea' && ut.attack > 0 && this.hasWonder(civId, 'lighthouse')) {
       veteran = 1;
     }
+    // Civ II: Port Facility builds veteran ships, Airport veteran aircraft.
+    if (ownCity && ut.domain === 'sea' && city!.buildings.includes('port')) veteran = 1;
+    if (ownCity && ut.domain === 'air' && !ut.missile && city!.buildings.includes('airport')) veteran = 1;
+    // Civ II: Communism (Collective) trains veteran Diplomats and Spies.
+    if (ownCity && ut.spy && this.civs[civId]?.government === 'collective') veteran = 1;
     const fuel = ut.fuel ?? 0;
     const hp = unitTypeHp(typeId);
     const u: Unit = {
@@ -823,7 +877,7 @@ export class Game {
     }
   }
 
-  /** Tally combat deaths for the casualty reports (never throws). */
+  /** Tally combat deaths, all civs, for the Defense Minister and casualty timeline (never throws). */
   noteCasualties(
     result: CombatResult,
     attackerCivId: number,
@@ -835,12 +889,23 @@ export class Game {
       if (!Array.isArray(this.casualties)) this.casualties = [];
       const x = at?.x ?? detail?.defender?.x ?? -1;
       const y = at?.y ?? detail?.defender?.y ?? -1;
-      const push = (civId: number, typeId: string | undefined, byCivId: number, n: number) => {
-        if (!typeId || n <= 0) return;
-        this.casualties.push({ turn: this.turn, year: this.year, civId, typeId, x, y, byCivId, n });
+      const push = (civId: number, lost: Unit | undefined, foe: Unit | undefined, byCivId: number, n: number) => {
+        if (!lost || n <= 0) return;
+        this.casualties.push({
+          turn: this.turn,
+          year: this.year,
+          civId,
+          typeId: lost.typeId,
+          x,
+          y,
+          byCivId,
+          n,
+          unit: this.unitLabel(lost),
+          enemy: foe ? this.unitLabel(foe) : '',
+        });
       };
-      if (result.defenderDied) push(defenderCivId, detail?.defender?.typeId, attackerCivId, 1 + (detail?.stackLost ?? 0));
-      if (result.attackerDied) push(attackerCivId, detail?.attacker?.typeId, defenderCivId, 1);
+      if (result.defenderDied) push(defenderCivId, detail?.defender, detail?.attacker, attackerCivId, 1 + (detail?.stackLost ?? 0));
+      if (result.attackerDied) push(attackerCivId, detail?.attacker, detail?.defender, defenderCivId, 1);
       if (this.casualties.length > 400) this.casualties.splice(0, this.casualties.length - 400);
     } catch {
       /* reports only */
@@ -1036,14 +1101,30 @@ export class Game {
   }
 
   /**
-   * Partial-move rule (deterministic take on Civ II): a step is allowed if the unit
-   * can pay for it, has at least one whole move point left, or still has full moves.
+   * Partial-move rule (Civ II): a unit that can pay for a step, or still has its full
+   * moves, always makes it. With fewer move points than the terrain costs it may try:
+   * the step succeeds with chance movesLeft / cost (see stepSucceeds). This is the
+   * "could it try" test (no roll).
    */
   canAffordStep(unit: Unit, cost: number): boolean {
-    if (unit.movesLeft <= 0) return false;
-    if (unit.movesLeft + 1e-6 >= cost) return true;
-    if (unit.movesLeft + 1e-6 >= 1) return true;
-    return unit.movesLeft + 1e-6 >= this.unitMoveAllowance(unit);
+    return unit.movesLeft > 1e-6;
+  }
+
+  /** Chance (0..1) that a step costing `cost` succeeds with the unit's moves left. */
+  stepChance(unit: Unit, cost: number): number {
+    if (unit.movesLeft <= 1e-6) return 0;
+    if (unit.movesLeft + 1e-6 >= cost) return 1;
+    if (unit.movesLeft + 1e-6 >= this.unitMoveAllowance(unit)) return 1;
+    return Math.max(0, Math.min(1, unit.movesLeft / cost));
+  }
+
+  /** Roll the partial-move step with game.rng (a failed try forfeits the moves left). */
+  stepSucceeds(unit: Unit, cost: number): boolean {
+    const p = this.stepChance(unit, cost);
+    if (p >= 1) return true;
+    if (p > 0 && this.rng.next() < p) return true;
+    unit.movesLeft = 0;
+    return false;
   }
 
   /**
@@ -1057,15 +1138,45 @@ export class Game {
       // Perf: dead / unseated roster slots have nothing to reveal (called on every move).
       if (civ.isBarbarian || (!civ.alive && civ.id !== this.config.playerCivId)) continue;
       clearVisibility(this.map, civ.id);
+      // Civ II's AI plays with a wider view than the human (it effectively knows the map);
+      // AI units keep a 2-tile sight so its scouting and war planning keep their pace.
+      const aiSight = civ.id !== this.config.playerCivId;
       for (const u of this.units.filter((x) => x.civId === civ.id && x.embarkedOn === null)) {
-        const ut = this.getUnitType(u.typeId);
-        const r = ut.domain === 'air' ? 3 : 2;
-        revealAround(this.map, civ.id, u.x, u.y, r);
+        const r = this.unitVision(u.typeId);
+        revealAround(this.map, civ.id, u.x, u.y, aiSight ? Math.max(2, r) : r);
       }
       for (const c of this.cities.filter((x) => x.civId === civ.id)) {
         revealAround(this.map, civ.id, c.x, c.y, 2);
       }
     }
+  }
+
+  /** Civ II sight: 1 tile for most units; 2 for aircraft and the ships/Spies flagged `vision`. */
+  unitVision(typeId: string): number {
+    const ut = this.getUnitType(typeId);
+    return ut.vision ?? (ut.domain === 'air' ? 2 : 1);
+  }
+
+  /**
+   * Can `civId` see unit `u`? Its tile must be in view, and a submerged Submarine shows
+   * only to civs with a unit or city next to it (Civ II).
+   */
+  unitVisibleTo(u: Unit, civId: number): boolean {
+    if (u.civId === civId) return true;
+    const t = this.map.tiles[u.y]?.[u.x];
+    if (!t || !t.visible[civId]) return false;
+    if (!this.getUnitType(u.typeId).submerged || this.cityAt(u.x, u.y)) return true;
+    const near = (x: number, y: number) => Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) <= 1;
+    return (
+      this.units.some((o) => o.civId === civId && near(o.x, o.y)) ||
+      this.cities.some((c) => c.civId === civId && near(c.x, c.y))
+    );
+  }
+
+  /** False only for a submerged Submarine that `civId` has not detected (see unitVisibleTo). */
+  subDetectedBy(u: Unit, civId: number): boolean {
+    if (!this.getUnitType(u.typeId).submerged) return true;
+    return this.unitVisibleTo(u, civId);
   }
 
   centerOnPlayer(): void {
@@ -1209,8 +1320,10 @@ export class Game {
         if (!this.canUnitEnter(unit, nx, ny)) continue;
         if (this.zocBlocks(unit, cur.x, cur.y, nx, ny, zoc)) continue;
         const cost = this.stepCost(unit, cur.x, cur.y, nx, ny);
-        const canPay = cur.left + 1e-6 >= cost || cur.left + 1e-6 >= 1 || cur.left + 1e-6 >= full;
+        // Civ II partial moves: any move points left allow a try (full moves always succeed).
+        const canPay = cur.left > 1e-6 || cur.left + 1e-6 >= full;
         if (!canPay) continue;
+        if (this.coastBlocked(unit, nx, ny)) continue;
         const left = Math.max(0, cur.left - cost);
         const k = `${nx},${ny}`;
         const prev = seen.get(k);
@@ -1235,7 +1348,9 @@ export class Game {
       return false;
     }
     if (ut.domain === 'air') {
-      return true; // fly anywhere; fuel limits range
+      // Fly anywhere (fuel limits range), but never into a foreign city (Civ II: aircraft
+      // cannot capture or park in enemy cities; allied cities are friendly bases).
+      return !city || city.civId === unit.civId || this.alliedWith(unit.civId, city.civId);
     }
     // land
     if (isLand(tile) || city) return true;
@@ -1255,32 +1370,72 @@ export class Game {
    * foreign city (open the spy menu) or a Caravan/Freight in a city (trade route /
    * help wonder). The UI reads and clears it. Not persisted.
    */
-  pendingArrival: { unitId: number; cityId: number; kind: 'spy' | 'caravan' } | null = null;
+  pendingArrival: {
+    unitId: number;
+    cityId: number;
+    kind: 'spy' | 'caravan' | 'spy-unit';
+    targetUnitId?: number;
+    /** Spy only: where it stood before stepping in (Keep moving puts it back). */
+    from?: { x: number; y: number; moves: number };
+  } | null = null;
+
+  /**
+   * "Keep moving" in the mission dialog (Civ II): the Envoy/Agent does not enter the
+   * city after all — it goes back to the tile it came from with the moves it had.
+   */
+  withdrawSpy(unitId: number, from: { x: number; y: number; moves: number }): boolean {
+    const u = this.units.find((x) => x.id === unitId);
+    const city = u ? this.cityAt(u.x, u.y) : undefined;
+    if (!u || !city || city.civId === u.civId) return false;
+    if (Math.max(Math.abs(u.x - from.x), Math.abs(u.y - from.y)) !== 1) return false;
+    if (this.unitsAt(from.x, from.y).some((o) => o.civId !== u.civId)) return false;
+    u.x = from.x;
+    u.y = from.y;
+    u.movesLeft = from.moves;
+    this.refreshVision(u.civId);
+    return true;
+  }
 
   tryMoveOrAttack(unit: Unit, x: number, y: number): boolean {
     const ut = this.getUnitType(unit.typeId);
-    const enemy = this.unitsAt(x, y).find((u) => u.civId !== unit.civId);
-    const enemyCity = this.cityAt(x, y);
+    const hostile = this.hostileUnitsAt(unit, x, y);
+    const enemy = hostile[0];
+    const city = this.cityAt(x, y);
+    const foreignCity = city && city.civId !== unit.civId ? city : undefined;
+    // Allied cities are open to our units (Civ II): only non-allied cities are targets.
+    const enemyCity = foreignCity && !this.alliedWith(unit.civId, foreignCity.civId) ? foreignCity : undefined;
     const adjacent = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) <= 1;
 
-    // Spy actions on foreign city: step in, then the spy panel acts.
+    // Envoy/Agent next to a lone foreign unit: bribe / sabotage it (Civ II unit missions).
+    if (ut.spy && !foreignCity && adjacent && enemy && unit.movesLeft > 0 && unit.embarkedOn === null) {
+      if (hostile.length === 1 || unit.civId !== this.config.playerCivId) {
+        this.clearGoto(unit);
+        this.pendingArrival = { unitId: unit.id, cityId: -1, kind: 'spy-unit', targetUnitId: enemy.id };
+        return true;
+      }
+      if (unit.civId === this.config.playerCivId) this.log('Only a lone unit can be bribed or sabotaged.', 'spy', { x, y });
+      return false;
+    }
+
+    // Spy actions on foreign city: step in, then the mission dialog acts.
     // Stepping in costs a move like any other step (no free hops in and out).
-    if (ut.spy && enemyCity && enemyCity.civId !== unit.civId && adjacent) {
+    if (ut.spy && foreignCity && adjacent) {
+      const enemyCity = foreignCity;
       if (unit.movesLeft <= 0) return false;
       this.clearGoto(unit);
-      this.log('Use spy panel: investigate / steal / sabotage / incite / embassy.', 'spy', enemyCity);
+      const from = { x: unit.x, y: unit.y, moves: unit.movesLeft };
       unit.x = x;
       unit.y = y;
       unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
       unit.fortified = false;
       this.refreshVision(unit.civId);
       this.checkContacts(unit);
-      this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy' };
+      this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy', from };
       return true;
     }
 
     // Caravans walk into foreign cities to trade (garrisons do not stop merchants).
-    if (ut.caravan && enemyCity && enemyCity.civId !== unit.civId && adjacent) {
+    if (ut.caravan && foreignCity && adjacent) {
       if (unit.movesLeft <= 0) return false;
       this.clearGoto(unit);
       unit.x = x;
@@ -1373,15 +1528,18 @@ export class Game {
           !techOpenOcean(this.civs[unit.civId]!) &&
           !this.hasWonder(unit.civId, 'lighthouse')
         ) {
-          // stay near coast unless Seafaring
-          if (isOcean(t) && !this.nearLand(t.x, t.y) && !(t.x === gx && t.y === gy)) {
+          // Stay near coast unless Seafaring. The player's goal too (strict coast rule);
+          // AI planners may still aim a Trireme at an open-sea tile.
+          const goalOk = unit.civId !== this.config.playerCivId && t.x === gx && t.y === gy;
+          if (isOcean(t) && !this.nearLand(t.x, t.y) && !goalOk) {
             return false;
           }
         }
-        const occ = this.unitsAt(t.x, t.y).find((u) => u.civId !== unit.civId);
-        if (occ) return false;
         const c = this.cityAt(t.x, t.y);
-        return !(c && c.civId !== unit.civId && !(ut.spy || ut.caravan) && !(t.x === gx && t.y === gy));
+        const alliedCity = !!c && this.alliedWith(unit.civId, c.civId);
+        const occ = this.unitsAt(t.x, t.y).find((u) => u.civId !== unit.civId && !(alliedCity && this.alliedWith(unit.civId, u.civId)));
+        if (occ) return false;
+        return !(c && !alliedCity && !(ut.spy || ut.caravan) && !(t.x === gx && t.y === gy));
       },
       (t, from) => {
         if (unknown(t)) return 1;
@@ -1571,6 +1729,24 @@ export class Game {
     return moved;
   }
 
+  /**
+   * Strict coast rule: a coast-only ship (Trireme) may not sail onto open sea (no land
+   * next to it) unless its civ knows Seafaring or owns the Lighthouse (Beacon).
+   * Applies to the player's ships (see below).
+   */
+  coastBlocked(unit: Unit, x: number, y: number): boolean {
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.domain !== 'sea' || !ut.coastalOnly) return false;
+    // Like Civ II's Trireme risk (human only), the rule binds the player; the AI's naval
+    // planner keeps its own coast logic (aiNaval) and its Triremes never sink.
+    if (unit.civId !== this.config.playerCivId) return false;
+    const civ = this.civs[unit.civId];
+    if (!civ || techOpenOcean(civ) || this.hasWonder(unit.civId, 'lighthouse')) return false;
+    const t = this.map.tiles[y]?.[x];
+    if (!t || !isOcean(t)) return false;
+    return !this.nearLand(x, y);
+  }
+
   nearLand(x: number, y: number): boolean {
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -1594,7 +1770,9 @@ export class Game {
     if (!this.canUnitEnter(unit, x, y)) return false;
 
     const tile = this.map.tiles[y]![x]!;
-    const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId);
+    // Foreign units block the tile, except allied units inside an allied city (Civ II).
+    const inAlliedCity = !!this.cityAt(x, y) && this.alliedWith(unit.civId, this.cityAt(x, y)!.civId);
+    const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId && !(inAlliedCity && this.alliedWith(unit.civId, u.civId)));
     if (blocker) return false;
     // Non-adjacent hops (air rebase/fly) cost 1 and skip land rules.
     const adjacent = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) === 1;
@@ -1604,8 +1782,16 @@ export class Game {
       }
       return false;
     }
+    if (this.coastBlocked(unit, x, y)) {
+      if (unit.civId === this.config.playerCivId) this.statusMessage = 'Triremes must stay next to land.';
+      return false;
+    }
     const cost = adjacent ? this.stepCost(unit, unit.x, unit.y, x, y) : 1;
-    if (!this.canAffordStep(unit, cost)) return false;
+    // Civ II partial moves: short of points, the step succeeds only by chance.
+    if (!this.stepSucceeds(unit, cost)) {
+      if (unit.civId === this.config.playerCivId) this.statusMessage = 'Not enough movement points: the unit stops here.';
+      return false;
+    }
     // Launch: leave the carrier deck.
     if (unit.embarkedOn !== null) this.detachFromTransport(unit);
 
@@ -1666,20 +1852,25 @@ export class Game {
     }
 
     if (ut.domain === 'air') {
-      unit.fuel = Math.max(0, unit.fuel - 1);
-      const deck = !this.cityAt(x, y) ? this.carrierAt(unit.civId, x, y, true) : undefined;
+      if (unit.maxFuel > 0) unit.fuel = Math.max(0, unit.fuel - 1);
+      const deck = !this.cityAt(x, y) ? this.carrierAt(unit.civId, x, y, true, unit) : undefined;
       if (deck) {
         // Carrier deck: land, refuel and ride along as cargo (Civ II mobile airbase).
         this.landOnCarrier(unit, deck);
-      } else if (unit.fuel <= 0) {
-        const city = this.cityAt(x, y);
-        if (city && city.civId === unit.civId) {
-          this.rebaseAir(unit, city);
-        } else {
-          this.log(`${ut.name} ran out of fuel and crashed!`, 'combat', { x, y });
-          this.removeUnit(unit);
-          return true;
-        }
+      } else if (this.airBaseAt(unit, x, y)) {
+        // Own/allied city or airbase: refuelled for the next sortie.
+        unit.fuel = unit.maxFuel;
+        unit.airTurns = 0;
+      } else if (unit.maxFuel > 0 && unit.fuel <= 0) {
+        this.logFor(`${ut.name} ran out of fuel and crashed!`, 'combat', { x, y }, [unit.civId]);
+        this.removeUnit(unit);
+        if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
+        return true;
+      }
+      // Civ II: aircraft flying over a village scatter it without a reward.
+      if (tile.hut) {
+        tile.hut = false;
+        if (unit.civId === this.config.playerCivId) this.log(`Our ${ut.name} scattered a village.`, 'info', { x, y });
       }
     }
 
@@ -1695,7 +1886,7 @@ export class Game {
     let captured = false;
     if (ut.domain === 'land' && ut.attack > 0 && !ut.spy) {
       const entered = this.cityAt(x, y);
-      if (entered && entered.civId !== unit.civId) {
+      if (entered && entered.civId !== unit.civId && !this.alliedWith(unit.civId, entered.civId)) {
         const garrison = this.unitsAt(x, y).filter((u) => u.civId === entered.civId);
         if (!garrison.length && this.authorizeCityCapture(entered, unit)) {
           this.captureCity(entered, unit);
@@ -1831,14 +2022,82 @@ export class Game {
     return true;
   }
 
-  /** Own Carrier on (x, y); with `needSpace`, only one with a free deck slot. */
-  carrierAt(civId: number, x: number, y: number, needSpace = false): Unit | undefined {
+  /**
+   * Own Carrier (or missile-carrying Submarine, for missiles) on (x, y); with
+   * `needSpace`, only one with a free slot. `forUnit` filters by what may land there.
+   */
+  carrierAt(civId: number, x: number, y: number, needSpace = false, forUnit?: Unit): Unit | undefined {
+    const missile = forUnit ? !!this.getUnitType(forUnit.typeId).missile : false;
     return this.units.find((u) => {
-      if (u.civId !== civId || u.x !== x || u.y !== y) return false;
-      const cap = this.getUnitType(u.typeId).carriesAir ?? 0;
+      if (u.civId !== civId || u.x !== x || u.y !== y || u.id === forUnit?.id) return false;
+      const t = this.getUnitType(u.typeId);
+      const cap = (t.carriesAir ?? 0) || (missile || !forUnit ? t.carriesMissiles ?? 0 : 0);
       if (cap <= 0) return false;
       return !needSpace || this.airCargo(u).length < cap;
     });
+  }
+
+  /** Allied civs (Civ II alliance) share cities as bases and may enter them. */
+  alliedWith(a: number, b: number): boolean {
+    if (a === b) return true;
+    const ca = this.civs[a];
+    const cb = this.civs[b];
+    return !!ca && !!cb && areAllied(ca, cb);
+  }
+
+  /** Where an aircraft refuels: own or allied city, an airbase, or an own carrier deck. */
+  airBaseAt(unit: Unit, x: number, y: number): boolean {
+    const city = this.cityAt(x, y);
+    if (city) return this.alliedWith(unit.civId, city.civId);
+    if (this.map.tiles[y]?.[x]?.improvement === 'airbase') return true;
+    return !!this.carrierAt(unit.civId, x, y, false, unit);
+  }
+
+  /** Turns an aircraft may stay aloft (Civ II: Fighters 1, Bombers 2). 0 = no fuel limit. */
+  airRangeTurns(unit: Unit): number {
+    const ut = this.getUnitType(unit.typeId);
+    if (!unit.maxFuel || ut.domain !== 'air') return 0;
+    return Math.max(1, Math.round(unit.maxFuel / Math.max(1, ut.moves)));
+  }
+
+  /**
+   * End of a civ's turn for its aircraft (Civ II): planes on a base refuel; the rest
+   * spend a turn of range and crash once they have none left. Human Triremes that
+   * end the turn away from land may be lost at sea.
+   */
+  endOfTurnHazards(civId: number): void {
+    for (const u of [...this.units]) {
+      if (u.civId !== civId || !this.units.includes(u)) continue;
+      const ut = this.getUnitType(u.typeId);
+      if (ut.domain === 'air') {
+        if (!u.maxFuel) continue;
+        if (u.embarkedOn !== null || this.airBaseAt(u, u.x, u.y)) {
+          u.fuel = u.maxFuel;
+          u.airTurns = 0;
+          continue;
+        }
+        u.airTurns = (u.airTurns ?? 0) + 1;
+        if (u.airTurns >= this.airRangeTurns(u)) {
+          this.logFor(`${this.unitLabel(u)} ran out of fuel and crashed at (${u.x},${u.y}).`, 'combat', u, [civId]);
+          this.removeUnit(u);
+          if (this.selectedUnitId === u.id) this.selectedUnitId = null;
+        }
+        continue;
+      }
+      if (ut.coastalOnly && civId === this.config.playerCivId && u.embarkedOn === null) {
+        const t = this.map.tiles[u.y]?.[u.x];
+        if (!t || !isOcean(t) || this.cityAt(u.x, u.y) || this.nearLand(u.x, u.y)) continue;
+        if (this.hasWonder(civId, 'lighthouse')) continue;
+        // Civ II: a Trireme out of sight of land may be lost (Seafaring halves the risk).
+        const risk = techOpenOcean(this.civs[civId]!) ? 0.25 : 0.5;
+        if (this.rng.chance(risk)) {
+          const lost = this.landCargo(u).length;
+          this.log(`${this.unitLabel(u)} was lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} (${u.x},${u.y}).`, 'combat', u, [civId]);
+          this.removeUnit(u);
+          if (this.selectedUnitId === u.id) this.selectedUnitId = null;
+        }
+      }
+    }
   }
 
   /** Aircraft lands on a carrier: rides along as cargo, refuels, ends its move. */
@@ -1859,56 +2118,76 @@ export class Game {
     unit.x = city.x;
     unit.y = city.y;
     unit.fuel = unit.maxFuel;
+    unit.airTurns = 0;
     unit.movesLeft = 0;
     this.log(`${this.getUnitType(unit.typeId).name} rebased at ${city.name}.`, 'info');
   }
 
+  /** Aircraft is out of range for this sortie (helicopters have no fuel limit). */
+  outOfFuel(unit: Unit): boolean {
+    return unit.maxFuel > 0 && unit.fuel <= 0;
+  }
+
+  /**
+   * Aircraft order on (x, y): fly there (own/allied city, empty tile), or fly next to a
+   * hostile target and strike it (Civ II: one move point; Bombers end their turn).
+   * Aircraft never capture or enter enemy cities.
+   */
   tryAirAction(unit: Unit, x: number, y: number): boolean {
     const ut = this.getUnitType(unit.typeId);
-    if (unit.fuel <= 0 || unit.movesLeft <= 0) return false;
-    const dist = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y));
-    if (dist > ut.moves) {
-      this.log('Out of range.', 'info');
-      return false;
-    }
-    // Rebase to friendly city
+    if (this.outOfFuel(unit) || unit.movesLeft <= 0) return false;
     const city = this.cityAt(x, y);
-    if (city && city.civId === unit.civId) {
-      this.rebaseAir(unit, city);
-      unit.fuel -= Math.max(1, dist);
-      return true;
-    }
-    const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
-    if (ut.bombard || defenders.length) {
-      if (!defenders.length && city && city.civId !== unit.civId) {
-        // Bomb city production
-        city.shields = Math.floor(city.shields * 0.5);
-        unit.fuel -= Math.max(1, dist);
-        unit.movesLeft = 0;
-        this.logFor(`${this.unitLabel(unit)} bombed ${city.name}!`, 'combat', city, [unit.civId, city.civId]);
-        sfxCombat(ut.id);
-        return true;
+    const defenders = this.hostileUnitsAt(unit, x, y);
+    if (!defenders.length) {
+      if (city && !this.alliedWith(unit.civId, city.civId)) {
+        if (unit.civId === this.config.playerCivId) this.log('Aircraft cannot capture or land in enemy cities.', 'info');
+        return false;
       }
-      if (!defenders.length) return false;
+      return this.moveUnitAlongPath(unit, x, y);
+    }
+    // Fly to a tile next to the target first.
+    let moved = false;
+    if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > 1) {
+      const path = this.findUnitPath(unit, x, y);
+      path.pop();
+      this.clearGoto(unit);
+      while (path.length && unit.movesLeft > 0 && !this.outOfFuel(unit)) {
+        const step = path.shift()!;
+        if (!this.moveUnit(unit, step.x, step.y)) break;
+        moved = true;
+        if (!this.units.includes(unit) || unit.embarkedOn !== null) return moved;
+      }
+      if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > 1 || unit.movesLeft <= 0 || this.outOfFuel(unit)) {
+        if (!moved && unit.civId === this.config.playerCivId) this.log('Out of range.', 'info');
+        return moved;
+      }
+    }
+    if (ut.nuclear) return this.launchNuke(unit, x, y);
+    {
       const airTile = this.map.tiles[y]![x]!;
-      const airCity = city && city.civId === defenders[0]!.civId ? city : undefined;
+      const blocked = this.attackBlockReason(unit, x, y);
+      if (blocked) {
+        if (unit.civId === this.config.playerCivId) this.log(blocked, 'info');
+        return moved;
+      }
+      const targets = this.attackableDefenders(unit, x, y);
+      const airCity = city && city.civId === targets[0]!.civId ? city : undefined;
       const defender =
-        pickDefender(unit, defenders, airTile, airCity, (d) =>
+        pickDefender(unit, targets, airTile, airCity, (d) =>
           techDefenseBonus(this.civs[d.civId]!, d, !!airCity)
-        ) ?? defenders[0]!;
+        ) ?? targets[0]!;
       const defCiv = this.civs[defender.civId]!;
       if (!areAtWar(this.civs[unit.civId]!, defCiv)) {
         if (unit.civId === this.config.playerCivId) {
-          if (!this.playerAutoDeclareWar(defCiv.id)) return false;
-        } else return false;
+          if (!this.playerAutoDeclareWar(defCiv.id)) return moved;
+        } else return moved;
       }
-      const result =
-        ut.bombard
-          ? resolveBombard(unit, defender, this.rng, airCity)
-          : resolveCombat(unit, defender, airTile, airCity, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!airCity));
+      // Civ II: bombers fight normal combat rounds too (no single-roll bombardment).
+      const result = resolveCombat(unit, defender, airTile, airCity, this.rng, techAttackBonus(this.civs[unit.civId]!, unit), techDefenseBonus(this.civs[defender.civId]!, defender, !!airCity));
       sfxCombat(ut.id);
-      unit.fuel -= Math.max(1, dist);
-      unit.movesLeft = 0;
+      if (unit.maxFuel > 0) unit.fuel = Math.max(0, unit.fuel - 1);
+      // Bombers end their turn; Fighters spend one move point and may fly home.
+      unit.movesLeft = ut.bombard ? 0 : Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
       let stackLost = 0;
       if (result.defenderDied) {
         this.removeUnit(defender);
@@ -1928,8 +2207,88 @@ export class Game {
       this.checkAlive();
       return true;
     }
-    // Move / fly to tile
-    return this.moveUnit(unit, x, y);
+  }
+
+  /**
+   * Nuclear Missile strike on (x, y) from an adjacent tile (tryAirAction flies it
+   * there). The missile is spent; an SDI city within 3 tiles shoots it down, else it
+   * detonates (see nukes.ts). Striking a civ at peace declares war (player) or is
+   * refused (AI).
+   */
+  launchNuke(unit: Unit, x: number, y: number): boolean {
+    const ut = this.getUnitType(unit.typeId);
+    if (!ut.nuclear || unit.movesLeft <= 0) return false;
+    const victim = nukeVictim(this, x, y);
+    const mine = this.civs[unit.civId]!;
+    if (victim !== null && victim !== unit.civId) {
+      const vc = this.civs[victim];
+      if (vc && !vc.isBarbarian && victim !== BARBARIAN_CIV_ID && !areAtWar(mine, vc)) {
+        if (unit.civId !== this.config.playerCivId || !this.playerAutoDeclareWar(victim)) return false;
+      }
+    }
+    const guard = sdiGuard(this, unit.civId, x, y);
+    this.removeUnit(unit);
+    if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
+    sfxCombat(ut.id);
+    this.lastCombatAt = { x, y };
+    if (guard) {
+      this.logFor(`SDI Defense in ${guard.name} destroyed a ${CIVS[unit.civId]?.adjective ?? ''} Nuclear Missile!`, 'combat', guard, [unit.civId, guard.civId]);
+      return true;
+    }
+    this.detonateNuke(x, y, unit.civId);
+    return true;
+  }
+
+  /** Detonate a nuclear device on (x, y) (missile or Agent's suitcase nuke). Returns the log line. */
+  detonateNuke(x: number, y: number, byCivId: number): string {
+    const victim = nukeVictim(this, x, y);
+    const msg = detonate(this, x, y, byCivId);
+    this.lastNuke = { x, y, seq: (this.lastNuke?.seq ?? 0) + 1 };
+    this.log(`${CIVS[byCivId]?.name ?? 'Someone'}: ${msg}`, 'combat', { x, y }, victim !== null ? [byCivId, victim] : [byCivId]);
+    this.lastCombatAt = { x, y };
+    this.refreshVision();
+    this.checkAlive();
+    this.evaluateVictory();
+    return msg;
+  }
+
+  /** Units on (x, y) that are neither ours nor allied (allies share tiles and cities). */
+  hostileUnitsAt(unit: Unit, x: number, y: number): Unit[] {
+    return this.unitsAt(x, y).filter((u) => u.civId !== unit.civId && !this.alliedWith(unit.civId, u.civId));
+  }
+
+  /** Aircraft in flight (Civ II: only Fighters may attack them; Helicopters are fair game). */
+  isFlying(u: Unit): boolean {
+    const t = this.getUnitType(u.typeId);
+    return t.domain === 'air' && !t.hpDrain && u.embarkedOn === null && !this.cityAt(u.x, u.y);
+  }
+
+  /** Hostile units on (x, y) that `unit` may actually fight (air targets need a Fighter). */
+  attackableDefenders(unit: Unit, x: number, y: number): Unit[] {
+    const all = this.hostileUnitsAt(unit, x, y);
+    if (this.getUnitType(unit.typeId).interceptor) return all;
+    return all.filter((d) => !this.isFlying(d));
+  }
+
+  /** Why `unit` cannot attack (x, y) under Civ II rules, or null when it may. */
+  attackBlockReason(unit: Unit, x: number, y: number): string | null {
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.attack <= 0) return `${ut.name} cannot attack.`;
+    if (unit.embarkedOn !== null && ut.domain === 'land' && !ut.amphibious) {
+      return 'Land units must disembark before attacking (Landing Corps excepted).';
+    }
+    const tile = this.map.tiles[y]?.[x];
+    if (!tile) return 'Off the map.';
+    const city = this.cityAt(x, y);
+    const hostile = this.hostileUnitsAt(unit, x, y);
+    if (hostile.length && !this.attackableDefenders(unit, x, y).length) {
+      return 'Only Fighters can attack aircraft in flight.';
+    }
+    if (ut.domain === 'land' && isOcean(tile) && !city && hostile.length) return 'Land units cannot attack ships at sea.';
+    if (ut.submerged && (city || isLand(tile) || hostile.some((d) => this.getUnitType(d.typeId).domain !== 'sea'))) {
+      return 'Submarines can only attack ships at sea.';
+    }
+    return null;
   }
 
   /**
@@ -1941,30 +2300,26 @@ export class Game {
     unit: Unit,
     x: number,
     y: number
-  ): { kind: 'fight' | 'capture' | 'bombard' | 'blocked'; chance: number; defender: Unit | null; reason: string } | null {
+  ): { kind: 'fight' | 'capture' | 'bombard' | 'blocked' | 'nuke'; chance: number; defender: Unit | null; reason: string } | null {
     const ut = this.getUnitType(unit.typeId);
-    const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
+    const hostile = this.hostileUnitsAt(unit, x, y).filter((d) => this.subDetectedBy(d, unit.civId));
     const city = this.cityAt(x, y);
-    const enemyCity = city && city.civId !== unit.civId ? city : undefined;
-    if (!defenders.length && !enemyCity) return null;
-    if (ut.attack <= 0) return { kind: 'blocked', chance: 0, defender: null, reason: `${ut.name} cannot attack.` };
-    if (unit.embarkedOn !== null && ut.domain === 'land' && !ut.amphibious) {
-      return { kind: 'blocked', chance: 0, defender: null, reason: 'Land units must disembark before attacking (Landing Corps excepted).' };
-    }
+    const enemyCity = city && !this.alliedWith(unit.civId, city.civId) ? city : undefined;
+    if (!hostile.length && !enemyCity) return null;
+    if (ut.nuclear) return { kind: 'nuke', chance: 1, defender: null, reason: 'Detonate a nuclear warhead' };
+    const block = this.attackBlockReason(unit, x, y);
+    if (block) return { kind: 'blocked', chance: 0, defender: null, reason: block };
+    const defenders = this.attackableDefenders(unit, x, y).filter((d) => this.subDetectedBy(d, unit.civId));
     if (!defenders.length) {
       return ut.domain === 'land'
         ? { kind: 'capture', chance: 1, defender: null, reason: `Capture ${enemyCity!.name}` }
         : { kind: 'blocked', chance: 0, defender: null, reason: 'Only land units take cities.' };
     }
     const tile = this.map.tiles[y]![x]!;
-    if (ut.domain === 'land' && isOcean(tile) && !city) {
-      return { kind: 'blocked', chance: 0, defender: null, reason: 'Land units cannot attack ships at sea.' };
-    }
     const defCity = city && city.civId === defenders[0]!.civId ? city : undefined;
     const defender =
       pickDefender(unit, defenders, tile, defCity, (d) => techDefenseBonus(this.civs[d.civId]!, d, !!defCity)) ??
       defenders[0]!;
-    if (ut.bombard) return { kind: 'bombard', chance: 1, defender, reason: 'Bombard' };
     const chance = attackWinChance(
       unit,
       defender,
@@ -1993,11 +2348,20 @@ export class Game {
     if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > 1) {
       return this.moveUnitAlongPath(unit, x, y);
     }
+    if (ut.domain === 'air') return this.tryAirAction(unit, x, y);
 
-    const defenders = this.unitsAt(x, y).filter((u) => u.civId !== unit.civId);
+    const hostile = this.hostileUnitsAt(unit, x, y);
     const city = this.cityAt(x, y);
     const tile = this.map.tiles[y]![x]!;
-    if (!defenders.length && city && city.civId !== unit.civId) {
+    if (hostile.length) {
+      const block = this.attackBlockReason(unit, x, y);
+      if (block) {
+        if (unit.civId === this.config.playerCivId) this.log(block, 'info');
+        return false;
+      }
+    }
+    const defenders = hostile.length ? this.attackableDefenders(unit, x, y) : [];
+    if (!defenders.length && city && city.civId !== unit.civId && !this.alliedWith(unit.civId, city.civId)) {
       // Only land units can take cities (ships/air cannot occupy).
       if (ut.domain !== 'land') return false;
       // ADVISOR-CITY-COUNT-DESYNC: do not peacetime-capture empty cities
@@ -2012,8 +2376,6 @@ export class Game {
       return true;
     }
     if (!defenders.length) return false;
-    // Ships fight at sea or bombard the shore; land units cannot attack ships at sea.
-    if (ut.domain === 'land' && isOcean(tile) && !city) return false;
     // Civ II: a barbarian leader caught alone is captured for a ransom.
     if (ut.domain === 'land' && !city && defenders.every((d) => d.barbLeader)) {
       this.captureBarbarianLeader(unit, defenders, x, y);
@@ -2265,13 +2627,42 @@ export class Game {
     return r;
   }
 
-  /** Ransom for a lone barbarian leader (Civ II: 100 gold). */
+  /**
+   * Answer a barbarian ransom demand for a city (Civ II). Paying the quote makes the
+   * raiders within 2 tiles disperse; refusing leaves them to attack. Returns the log line.
+   */
+  barbarianRansom(cityId: number, accept: boolean): string {
+    const city = this.cities.find((c) => c.id === cityId);
+    const quote = this.pendingRansom?.cityId === cityId ? this.pendingRansom.gold : null;
+    if (this.pendingRansom?.cityId === cityId) this.pendingRansom = null;
+    if (!city) return '';
+    const civ = this.civs[city.civId]!;
+    const gold = quote ?? Math.max(50, Math.min(1000, Math.round((civ.gold * 0.5) / 10) * 10));
+    if (!accept || civ.gold < gold) {
+      const msg = accept ? `We cannot pay the ${gold} gold the barbarians demand.` : `We refuse the barbarians' demand for ${gold} gold.`;
+      this.logFor(msg, 'combat', city, [city.civId]);
+      return msg;
+    }
+    civ.gold -= gold;
+    for (const u of raidersNear(this, city.x, city.y, 2)) this.removeUnit(u);
+    const msg = `${city.name} paid the barbarians ${gold} gold; the raiders withdraw.`;
+    this.logFor(msg, 'combat', city, [city.civId]);
+    return msg;
+  }
+
+  /** Ransom for a lone barbarian leader (Civ II: 100 gold at the usual level). */
   static readonly BARBARIAN_RANSOM = 100;
+
+  /** Civ II: the leader's ransom scales with the barbarian level (50–150 gold). */
+  barbarianLeaderRansom(): number {
+    const byLevel: Record<string, number> = { villages: 50, sedentary: 75, restless: 100, raging: 150 };
+    return byLevel[this.config.barbarians ?? 'restless'] ?? Game.BARBARIAN_RANSOM;
+  }
 
   captureBarbarianLeader(unit: Unit, leaders: Unit[], x: number, y: number): void {
     const civ = this.civs[unit.civId]!;
     for (const l of leaders) this.removeUnit(l);
-    const gold = Game.BARBARIAN_RANSOM * leaders.length;
+    const gold = this.barbarianLeaderRansom() * leaders.length;
     civ.gold += gold;
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
     const msg = `Barbarian leader captured at (${x},${y})! Ransom paid: ${gold} gold.`;
@@ -2347,6 +2738,11 @@ export class Game {
     city.shields = 0;
     city.tradeRoutes = [];
     city.disorderTurns = 0;
+    if (newCiv === BARBARIAN_CIV_ID) {
+      // Civ II: a barbarian city builds only the unit type that took it.
+      city.captorType = by.barbLeader ? null : by.typeId;
+      city.production = by.barbLeader ? 'warrior' : by.typeId;
+    }
     city.celebrating = false;
     // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: player losses get sticky city-lost copy
     if (oldCiv === this.config.playerCivId) {
@@ -2637,6 +3033,7 @@ export class Game {
     }
     this.clearGoto(unit);
     this.clearActivity(unit);
+    this.rememberMoves(unit);
     unit.fortified = true;
     unit.orders = 'fortify';
     unit.movesLeft = 0;
@@ -2651,6 +3048,7 @@ export class Game {
     if (unit.movesLeft <= 0 && unit.orders === 'sleep') return;
     this.clearGoto(unit);
     this.clearActivity(unit);
+    this.rememberMoves(unit);
     unit.orders = 'sleep';
     unit.movesLeft = 0;
     const name = UNIT_TYPES.find((u) => u.id === unit.typeId)?.name ?? unit.typeId;
@@ -2710,7 +3108,29 @@ export class Game {
     return woken;
   }
 
-  /** Clear fortify/sleep/Goto so the unit can take orders again. */
+  /** Note the moves a unit had when an order (fortify / sentry / skip / job) ended its turn. */
+  rememberMoves(unit: Unit): void {
+    unit.movesBeforeOrder = { turn: this.turn, moves: unit.movesLeft };
+  }
+
+  /** Sentry (Civ II 's'): sleep until an enemy comes near; ends the unit's turn. */
+  sentryUnit(unit: Unit): void {
+    this.clearGoto(unit);
+    this.clearActivity(unit);
+    this.rememberMoves(unit);
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
+    unit.orders = 'sentry';
+    unit.movesLeft = 0;
+    this.noteKnownFoes(unit);
+    this.log(`${this.getUnitType(unit.typeId).name} on sentry duty.`, 'info', unit);
+  }
+
+  /**
+   * Clear fortify/sleep/sentry/Goto so the unit can take orders again. Waking never
+   * grants moves: a unit put to rest this turn gets back only the moves it had then
+   * (so a mistaken Fortify is undone); an exhausted unit stays exhausted (ORD-04).
+   */
   wakeUnit(unit: Unit): void {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
     unit.fortified = false;
@@ -2718,8 +3138,9 @@ export class Game {
     this.clearGoto(unit);
     this.clearActivity(unit);
     unit.orders = 'none';
-    // Restore movement so accidental fortify (or wake after end turn) is not a soft-lock
-    if (unit.movesLeft <= 0) unit.movesLeft = this.unitMoveAllowance(unit);
+    const saved = unit.movesBeforeOrder;
+    if (unit.movesLeft <= 0 && saved && saved.turn === this.turn) unit.movesLeft = Math.max(0, saved.moves);
+    unit.movesBeforeOrder = null;
     this.log(`${ut.name} awake.`, 'info');
   }
 
@@ -2729,6 +3150,10 @@ export class Game {
    * pool their work. Returns false (with a log line for the player) when not allowed.
    */
   improveTile(unit: Unit, kind: TerrainJob): boolean {
+    // Civ II keys: 'r' on a road lays railroad; 'i' on irrigation builds farmland.
+    const here = this.map.tiles[unit.y]?.[unit.x];
+    if (here && kind === 'road' && (here.road || this.cityAt(unit.x, unit.y)) && this.jobCheck(unit, 'rail').ok) kind = 'rail';
+    if (here && kind === 'irrigation' && here.improvement === 'irrigation' && this.jobCheck(unit, 'farmland').ok) kind = 'farmland';
     const chk = this.jobCheck(unit, kind);
     if (!chk.ok) {
       if (chk.reason) this.log(chk.reason, 'info');
@@ -2738,6 +3163,7 @@ export class Game {
     unit.fortified = false;
     unit.fortifyTurns = 0;
     if (unit.activity !== kind) unit.workTurns = 0;
+    if (unit.movesLeft > 0) this.rememberMoves(unit);
     unit.activity = kind;
     unit.orders = 'work';
     unit.movesLeft = 0;
@@ -2768,6 +3194,7 @@ export class Game {
         return 24;
       case 'clean':
       case 'fortress':
+      case 'airbase':
         return 3;
     }
   }
@@ -2819,6 +3246,7 @@ export class Game {
       fortress: 'Building fortress',
       clean: 'Cleaning',
       transform: 'Transforming',
+      airbase: 'Building airbase',
     };
     return { kind, label: `${verb[kind]} ${done}/${total}`, done, total };
   }
@@ -2833,7 +3261,7 @@ export class Game {
     if (unit.embarkedOn !== null) return no('Disembark first.');
     if (unit.movesLeft <= 0 && unit.activity !== kind) return no('No moves left.');
     const tile = this.map.tiles[unit.y]![unit.x]!;
-    if (kind === 'clean') return tile.pollution ? { ok: true, reason: '' } : no('No pollution here.');
+    if (kind === 'clean') return tile.pollution || tile.fallout ? { ok: true, reason: '' } : no('No pollution here.');
     if (tile.terrain === 'ocean') return no('Cannot improve ocean.');
     switch (kind) {
       case 'road':
@@ -2871,6 +3299,12 @@ export class Game {
         if (tile.improvement === 'mine') return no('Mine already present.');
         return { ok: true, reason: '' };
       }
+      case 'airbase':
+        // Civ II: Settlers/Engineers build an Airbase (Radio): aircraft refuel there.
+        if (!civ.techs.includes('radio')) return no('Radio required for an airbase.');
+        if (tile.improvement === 'airbase') return no('Airbase already present.');
+        if (this.cityAt(unit.x, unit.y)) return no('Cities already serve as airbases.');
+        return { ok: true, reason: '' };
       case 'transform': {
         if (!ut.engineer) return no('Only Engineers can transform terrain.');
         const to = TERRAFORM[tile.terrain]?.transform ?? null;
@@ -2886,9 +3320,14 @@ export class Game {
     const tile = this.map.tiles[y]![x]!;
     switch (kind) {
       case 'clean':
-        if (!tile.pollution) return null;
-        tile.pollution = false;
-        return 'Pollution cleaned';
+        if (!tile.pollution && !tile.fallout) return null;
+        // Civ II: pollution is cleaned first, then fallout (each takes a job).
+        if (tile.pollution) tile.pollution = false;
+        else tile.fallout = false;
+        return tile.fallout ? 'Pollution cleaned (fallout remains)' : 'Pollution cleaned';
+      case 'airbase':
+        tile.improvement = 'airbase';
+        return 'Airbase built';
       case 'road':
         if (tile.road) return null;
         tile.road = true;
@@ -3380,6 +3819,7 @@ export class Game {
       irrigation: 'irrigation',
       mine: 'mine',
       fortress: 'fortress',
+      airbase: 'airbase',
       rail: 'railroad',
       road: 'road',
     };
@@ -3499,7 +3939,57 @@ export class Game {
     this.log(msg, 'info');
   }
 
-  doSpy(unit: Unit, action: SpyAction): void {
+
+  /** Most recent nuclear blast (UI draws the explosion once per seq). Not persisted. */
+  lastNuke: { x: number; y: number; seq: number } | null = null;
+
+  /** Last investigation report for the UI's read-only city dialog. Not persisted. */
+  lastInvestigation: InvestigateReport | null = null;
+
+  /**
+   * Mission list with gold quotes for an Envoy/Agent in a foreign city (the mission
+   * dialog): each applicable mission, its price (incite/subvert) and whether it can
+   * go ahead now, plus the Agent's target choices.
+   */
+  spyMenu(unit: Unit): {
+    city: City;
+    missions: { id: SpyAction; label: string; cost: number; ok: boolean; reason: string }[];
+    techChoices: { id: string; name: string }[];
+    sabotageTargets: { id: string; name: string }[];
+  } | null {
+    const city = this.cityAt(unit.x, unit.y);
+    if (!city || city.civId === unit.civId || !this.getUnitType(unit.typeId).spy) return null;
+    const actor = this.civs[unit.civId]!;
+    const target = this.civs[city.civId]!;
+    const labels: Record<SpyAction, string> = {
+      embassy: 'Establish Embassy',
+      investigate: 'Investigate City',
+      steal_tech: 'Steal Technology',
+      sabotage: 'Industrial Sabotage',
+      incite: 'Incite a Revolt',
+      subvert: 'Subvert City (treaty partner)',
+      poison: 'Poison Water Supply',
+      plant_nuke: 'Plant Nuclear Device',
+    };
+    const missions = spyActionsAvailable(unit, city, actor, target).map((id) => {
+      const cost = id === 'incite' ? inciteCost(city, target) : id === 'subvert' ? subvertCost(city, target) : 0;
+      const ok = cost <= actor.gold;
+      return { id, label: labels[id], cost, ok, reason: ok ? '' : `Need ${cost} gold (have ${actor.gold}).` };
+    });
+    const agent = unit.typeId === 'agent';
+    const techChoices = agent ? stealableTechs(actor, target).map((id) => ({ id, name: TECHS.find((t) => t.id === id)?.name ?? id })) : [];
+    const sabotageTargets = agent
+      ? [
+          { id: 'production', name: 'Production' },
+          ...city.buildings
+            .filter((b) => b !== 'palace' && b !== 'sdi' && !BUILDINGS.find((x) => x.id === b)?.wonder)
+            .map((b) => ({ id: b, name: BUILDINGS.find((x) => x.id === b)?.name ?? b })),
+        ]
+      : [];
+    return { city, missions, techChoices, sabotageTargets };
+  }
+
+  doSpy(unit: Unit, action: SpyAction, opts: SpyOptions = {}): void {
     const city = this.cityAt(unit.x, unit.y);
     if (!city || city.civId === unit.civId) {
       this.log('Move Envoy/Agent onto a foreign city first.', 'spy');
@@ -3507,23 +3997,192 @@ export class Game {
     }
     const actor = this.civs[unit.civId]!;
     const target = this.civs[city.civId]!;
-    const cost = inciteCost(city, target);
-    const result = performSpyAction(unit, city, action, actor, target, this.rng, cost);
+    const cost = action === 'subvert' ? subvertCost(city, target) : inciteCost(city, target);
+    const result = performSpyAction(unit, city, action, actor, target, this.rng, cost, opts);
     if (actor.id === this.config.playerCivId) this.checkGovernmentPrompt();
+    const civIds = [actor.id, target.id];
+    if (result.report) this.lastInvestigation = result.report;
     if (result.inciteToCivId != null) {
       // Full revolt path: sticky city-lost log, palace, elimination, victory check.
       // FALSE-REVOLT: never surface the espionage success line if ownership refused.
-      const flipped = this.revoltCity(city, result.inciteToCivId);
+      const flipped = this.revoltCity(city, result.inciteToCivId, { incite: true, keepBuildings: !!result.keepBuildings });
       if (!flipped) {
         this.log('Incite revolt failed to transfer ownership.', 'spy');
       }
     } else {
-      this.log(result.message, 'spy');
+      const incident = result.incident ? this.spyIncident(actor.id, target.id, !!result.nuclearOutrage, true) : '';
+      this.logFor(incident ? `${result.message} ${incident}` : result.message, 'spy', city, civIds);
     }
-    if (result.consumed) this.removeUnit(unit);
+    if (result.detonate) this.detonateNuke(city.x, city.y, actor.id);
+    if (!this.units.includes(unit)) {
+      // Blast or capture already took the unit.
+    } else if (result.consumed) {
+      this.removeUnit(unit);
+      if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
+    } else if (result.escaped) {
+      const home = this.nearestOwnCity(unit.civId, unit.x, unit.y);
+      if (home) {
+        unit.x = home.x;
+        unit.y = home.y;
+        this.refreshVision(unit.civId);
+      }
+      if (unit.civId === this.config.playerCivId) {
+        this.log(`Our ${this.getUnitType(unit.typeId).name} escaped${home ? ` to ${home.name}` : ''}${result.promoted ? ' and is now a veteran' : ''}.`, 'spy', unit);
+      }
+    }
     unit.movesLeft = 0;
     this.checkAlive();
     this.evaluateVictory();
+  }
+
+  /**
+   * International incident (Civ II): an exposed mission angers the victim and, above
+   * Chieftain, costs a step of reputation. An exposed suitcase nuke makes every civ
+   * declare war on the culprit.
+   */
+  spyIncident(actorId: number, victimId: number, nuclear = false, quiet = false): string {
+    const actor = this.civs[actorId];
+    const victim = this.civs[victimId];
+    if (!actor || !victim || victim.isBarbarian) return '';
+    adjustAttitude(victim, actorId, -20);
+    if (this.config.difficulty !== 'chieftain') adjustReputation(this, actorId, -5);
+    const msg = `International incident! The ${CIVS[victimId]?.name ?? 'victims'} protest our espionage.`;
+    if (nuclear) {
+      for (const c of this.civs) {
+        if (!c.alive || c.isBarbarian || c.id === actorId) continue;
+        if (!areAtWar(c, actor)) declareWar(c, actor);
+      }
+    }
+    const text = nuclear ? `${msg} Every nation declares war over the nuclear plot!` : msg;
+    if (!quiet) this.logFor(text, 'diplomacy', null, [actorId, victimId]);
+    return text;
+  }
+
+  /** Nearest city of `civId` to (x, y) (Chebyshev), if any. */
+  nearestOwnCity(civId: number, x: number, y: number): City | undefined {
+    let best: City | undefined;
+    let bd = Infinity;
+    for (const c of this.cities) {
+      if (c.civId !== civId) continue;
+      const d = Math.max(Math.abs(c.x - x), Math.abs(c.y - y));
+      if (d < bd || (d === bd && best && c.id < best.id)) {
+        bd = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  /** What an Envoy/Agent next to `target` can do to it (Civ II unit missions), with the bribe price. */
+  unitMissionInfo(spy: Unit, target: Unit): { bribe: { ok: boolean; cost: number; reason: string }; sabotage: { ok: boolean; reason: string } } {
+    const actor = this.civs[spy.civId]!;
+    const owner = this.civs[target.civId]!;
+    const adjacent = Math.max(Math.abs(spy.x - target.x), Math.abs(spy.y - target.y)) <= 1;
+    const alone = this.unitsAt(target.x, target.y).length === 1 && !this.cityAt(target.x, target.y);
+    const cost = bribeCost(target, owner);
+    const base = !this.getUnitType(spy.typeId).spy
+      ? 'Only Envoys and Agents can do that.'
+      : !adjacent
+        ? 'Move next to the unit first.'
+        : !alone
+          ? 'Only a lone unit outside a city can be targeted.'
+          : spy.movesLeft <= 0
+            ? 'No moves left.'
+            : '';
+    return {
+      bribe: { ok: !base && actor.gold >= cost, cost, reason: base || (actor.gold >= cost ? '' : `Need ${cost} gold (have ${actor.gold}).`) },
+      sabotage: {
+        ok: !base && spy.typeId === 'agent',
+        reason: base || (spy.typeId === 'agent' ? '' : 'Only Agents can sabotage units.'),
+      },
+    };
+  }
+
+  /**
+   * Bribe a lone foreign unit (Civ II): pay the quote and it defects to us. A bribed
+   * Barbarian Leader becomes an Envoy. Envoys are spent; Agents stay. Bribing a unit of
+   * a civ we are not at war with is an incident.
+   */
+  bribeUnit(spy: Unit, target: Unit): boolean {
+    const info = this.unitMissionInfo(spy, target);
+    if (!info.bribe.ok) {
+      if (spy.civId === this.config.playerCivId) this.log(info.bribe.reason, 'spy');
+      return false;
+    }
+    const actor = this.civs[spy.civId]!;
+    const oldCiv = target.civId;
+    const owner = this.civs[oldCiv]!;
+    actor.gold -= info.bribe.cost;
+    const was = this.unitLabel(target);
+    if (target.barbLeader) {
+      target.typeId = 'envoy';
+      target.barbLeader = false;
+      target.maxHp = unitTypeHp('envoy');
+      target.hp = target.maxHp;
+    }
+    target.civId = spy.civId;
+    target.homeCityId = null;
+    target.orders = 'none';
+    target.fortified = false;
+    target.gotoPath = null;
+    target.movesLeft = 0;
+    if (!owner.isBarbarian && !areAtWar(actor, owner)) this.spyIncident(actor.id, oldCiv);
+    this.logFor(`${was} bribed for ${info.bribe.cost} gold: it joins the ${CIVS[spy.civId]?.name ?? ''}.`, 'spy', target, [spy.civId, oldCiv]);
+    if (spy.typeId === 'agent') spy.movesLeft = 0;
+    else this.removeUnit(spy);
+    if (this.selectedUnitId === spy.id && !this.units.includes(spy)) this.selectedUnitId = null;
+    this.refreshVision();
+    return true;
+  }
+
+  /** Agent halves a lone foreign unit's hit points (Civ II Sabotage Unit). */
+  sabotageUnit(spy: Unit, target: Unit): boolean {
+    const info = this.unitMissionInfo(spy, target);
+    if (!info.sabotage.ok) {
+      if (spy.civId === this.config.playerCivId) this.log(info.sabotage.reason, 'spy');
+      return false;
+    }
+    target.hp = Math.max(1, Math.floor(target.hp / 2));
+    spy.movesLeft = 0;
+    const actor = this.civs[spy.civId]!;
+    const owner = this.civs[target.civId]!;
+    if (!owner.isBarbarian && !areAtWar(actor, owner)) this.spyIncident(actor.id, target.civId);
+    this.logFor(`Our Agent sabotaged the ${this.unitLabel(target)}: it is down to ${target.hp} HP.`, 'spy', target, [spy.civId, target.civId]);
+    return true;
+  }
+
+  /**
+   * Expel a foreign Envoy/Agent from our territory (Civ II, cease-fire or better): it is
+   * sent back to its capital (or disbanded without one).
+   */
+  expelUnit(target: Unit, byCivId: number = this.config.playerCivId): boolean {
+    const ut = this.getUnitType(target.typeId);
+    const by = this.civs[byCivId];
+    const owner = this.civs[target.civId];
+    if (!ut.spy || !by || !owner || target.civId === byCivId) return false;
+    if (areAtWar(by, owner)) {
+      if (byCivId === this.config.playerCivId) this.log('At war: attack the unit instead.', 'spy');
+      return false;
+    }
+    if (this.tileOwner(target.x, target.y) !== byCivId) {
+      if (byCivId === this.config.playerCivId) this.log('That unit is not inside our borders.', 'spy');
+      return false;
+    }
+    const cap = this.cities.find((c) => c.civId === target.civId && c.buildings.includes('palace'));
+    const name = this.unitLabel(target);
+    if (cap) {
+      this.detachFromTransport(target);
+      target.x = cap.x;
+      target.y = cap.y;
+      target.movesLeft = 0;
+      target.gotoPath = null;
+      target.orders = 'none';
+    } else {
+      this.removeUnit(target);
+    }
+    this.logFor(`${name} expelled${cap ? ` to ${cap.name}` : ''}.`, 'spy', cap ?? null, [byCivId, target.civId]);
+    this.refreshVision();
+    return true;
   }
 
   beginTradeRoute(unit: Unit): void {
@@ -4017,6 +4676,8 @@ export class Game {
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
     const pid = this.config.playerCivId;
+    // End of the player's turn: aircraft out of range crash, Triremes at sea may sink.
+    this.safely('player hazards', () => this.endOfTurnHazards(pid));
 
     this.safely('heal', () => {
       for (const u of this.units) {
@@ -4042,6 +4703,14 @@ export class Game {
       const solar = this.cities.filter((c) => c.buildings.includes('solar_plant')).length;
       for (const m of tickGlobalWarming(this.map, this.rng, this.warming, solar)) this.log(m, 'pollution');
     });
+    this.safely('nuclear hazards', () => {
+      for (const civ of this.civs) {
+        if (!civ.alive || civ.isBarbarian) continue;
+        for (const m of checkMeltdowns(this, civ, isInDisorder)) this.logFor(m, 'pollution', null, [civ.id]);
+      }
+      const winter = tickNuclearWinter(this);
+      if (winter) this.log(winter, 'pollution');
+    });
 
     this.safely('barbarian spawn', () => {
       const barbMsg = spawnBarbarians(this);
@@ -4057,6 +4726,8 @@ export class Game {
         for (const u of this.units.filter((x) => x.civId === civ.id)) this.resetUnitMoves(u, true);
       });
       this.safely(`AI ${civ.id}`, () => runAI(this, civ.id));
+      this.safely(`AI ${civ.id} nukes`, () => aiNuclearStrike(this, civ.id));
+      this.safely(`AI ${civ.id} hazards`, () => this.endOfTurnHazards(civ.id));
     }
 
     // Barbarians
@@ -4115,12 +4786,15 @@ export class Game {
 
   /** Fresh moves for a new turn. Busy workers stay at 0 moves while their job runs. */
   resetUnitMoves(u: Unit, ai: boolean): void {
+    void ai;
     const ut = this.getUnitType(u.typeId);
     u.movesLeft = u.activity ? 0 : this.unitMoveAllowance(u);
     if (ut.domain !== 'air') return;
-    const home = this.cityAt(u.x, u.y)?.civId === u.civId || !!this.carrierAt(u.civId, u.x, u.y);
-    if (home) u.fuel = u.maxFuel;
-    else u.fuel = ai ? Math.min(u.maxFuel, u.fuel + 1) : Math.max(0, u.fuel); // no free refill in field
+    // Same rule for every civ (Civ II): only a base refuels; range left in the field carries over.
+    if (u.embarkedOn !== null || this.airBaseAt(u, u.x, u.y)) {
+      u.fuel = u.maxFuel;
+      u.airTurns = 0;
+    }
   }
 
   /** Per-civ taxes, maintenance, research, pollution and wonder upkeep for one turn. */
@@ -4246,10 +4920,16 @@ export class Game {
    */
   healUnits(): void {
     for (const u of this.units) {
-      if (u.hp >= u.maxHp || u.embarkedOn !== null) continue;
+      if (u.hp >= u.maxHp) continue;
       const ut = this.getUnitType(u.typeId);
+      if (u.embarkedOn !== null) {
+        // Civ II: aircraft on a carrier deck are repaired like in a city (a third a turn).
+        if (ut.domain === 'air') u.hp = Math.min(u.maxHp, u.hp + Math.max(1, Math.ceil(u.maxHp / 3)));
+        continue;
+      }
       const city = this.cityAt(u.x, u.y);
-      const ownCity = city && city.civId === u.civId ? city : undefined;
+      // Own or allied city (Civ II: allies repair each other's units).
+      const ownCity = city && this.alliedWith(u.civId, city.civId) ? city : undefined;
       let rate = 0;
       if (ownCity) {
         const full =
@@ -4271,7 +4951,7 @@ export class Game {
       if (!drain || this.cityAt(u.x, u.y)?.civId === u.civId || this.carrierAt(u.civId, u.x, u.y)) continue;
       u.hp -= drain;
       if (u.hp <= 0) {
-        if (u.civId === this.config.playerCivId) this.log(`${this.getUnitType(u.typeId).name} was lost to wear.`, 'combat');
+        if (u.civId === this.config.playerCivId) this.log(`${this.getUnitType(u.typeId).name} was lost to wear.`, 'combat', u);
         this.removeUnit(u);
         if (this.selectedUnitId === u.id) this.selectedUnitId = null;
       }
@@ -4454,7 +5134,7 @@ export class Game {
    * FALSE-REVOLT-OWNERSHIP-TRANSFER: returns true only after ownership changes;
    * the "revolted and joined" ticker is emitted only then (never on refuse).
    */
-  revoltCity(city: City, newCivId: number): boolean {
+  revoltCity(city: City, newCivId: number, opts?: { incite?: boolean; keepBuildings?: boolean }): boolean {
     const oldCiv = Number(city.civId);
     const dest = Number(newCivId);
     if (dest === oldCiv) return false;
@@ -4472,8 +5152,24 @@ export class Game {
       // Spy incite uses non-barb targets; combat capture uses captureCity.
       if (!isInDisorder(city)) return false;
     }
-    this.disbandHomedUnits(city, oldCiv);
-    this.applyCaptureBuildingRules(city);
+    if (opts?.incite) {
+      // Civ II incite: the garrison and every unit the city supports join the rebels.
+      for (const u of this.units) {
+        if (u.civId !== oldCiv) continue;
+        const inside = u.x === city.x && u.y === city.y;
+        if (!inside && u.homeCityId !== city.id) continue;
+        u.civId = dest;
+        u.homeCityId = inside || u.homeCityId === city.id ? city.id : null;
+        u.orders = 'none';
+        u.gotoPath = null;
+        u.fortified = inside;
+      }
+    } else {
+      this.disbandHomedUnits(city, oldCiv);
+    }
+    // Subversion (treaty partner) keeps the improvements; an incite razes some.
+    if (!opts?.keepBuildings) this.applyCaptureBuildingRules(city);
+    else city.buildings = city.buildings.filter((b) => b !== 'palace');
     city.civId = dest;
     // Belt-and-suspenders: never announce a join if ownership did not stick.
     if (Number(city.civId) !== dest) return false;
@@ -4829,17 +5525,21 @@ export class Game {
     return Math.max(10, 2 * diff + Math.floor((diff * diff) / 20));
   }
 
-  /** Whether `unit` can be upgraded now (must stand in an own city) and what it costs. */
+  /**
+   * Paid upgrades (Epoch-only) are gone: Civ II upgrades units only through Leonardo's
+   * Workshop (Tinker's Workshop). This reports the upgrade target for information and
+   * always refuses the purchase.
+   */
   upgradeInfo(unit: Unit): { ok: boolean; to: string | null; toName: string | null; cost: number; reason: string } {
     const target = this.upgradeTarget(unit);
     if (!target) return { ok: false, to: null, toName: null, cost: 0, reason: 'No upgrade available.' };
-    const cost = this.upgradeCost(unit, target);
-    const city = this.cityAt(unit.x, unit.y);
-    const base = { to: target.id, toName: target.name, cost };
-    if (!city || city.civId !== unit.civId) return { ok: false, ...base, reason: 'Upgrade in one of your cities.' };
-    const civ = this.civs[unit.civId]!;
-    if (civ.gold < cost) return { ok: false, ...base, reason: `Need ${cost} gold (have ${civ.gold}).` };
-    return { ok: true, ...base, reason: '' };
+    return {
+      ok: false,
+      to: target.id,
+      toName: target.name,
+      cost: 0,
+      reason: `Units are not upgraded for gold: Tinker's Workshop (Leonardo) upgrades one obsolete unit per turn.`,
+    };
   }
 
   /** Pay gold to upgrade an obsolete unit in an own city. Returns true on success. */
@@ -4872,6 +5572,69 @@ export class Game {
   }
 
   // ---------------------------------------------------------------------------
+  // Airlift and Go Home (Civ II 'l' / 'h')
+  // ---------------------------------------------------------------------------
+
+  /** Own Airport cities `unit` could be airlifted to now, or a reason it cannot fly. */
+  airliftInfo(unit: Unit): { ok: boolean; reason: string; targets: City[] } {
+    const none = (reason: string) => ({ ok: false, reason, targets: [] as City[] });
+    const ut = this.getUnitType(unit.typeId);
+    if (ut.domain !== 'land') return none('Only land units can be airlifted.');
+    if (unit.embarkedOn !== null) return none('Disembark first.');
+    if (unit.movesLeft <= 0) return none('No moves left.');
+    const from = this.cityAt(unit.x, unit.y);
+    if (!from || from.civId !== unit.civId || !from.buildings.includes('airport')) return none('Airlift needs an Airport in this city.');
+    if (from.airliftTurn === this.turn) return none(`${from.name} has already used its Airport this turn.`);
+    const targets = this.cities.filter(
+      (c) => c.civId === unit.civId && c.id !== from.id && c.buildings.includes('airport') && c.airliftTurn !== this.turn
+    );
+    if (!targets.length) return none('No other Airport city can receive a unit this turn.');
+    return { ok: true, reason: '', targets };
+  }
+
+  /**
+   * Airlift (Civ II): move a land unit from an Airport city to another own Airport city
+   * at once; it arrives with no moves left. One airlift per Airport city per turn.
+   */
+  airlift(unit: Unit, dest: City): boolean {
+    const info = this.airliftInfo(unit);
+    const ok = info.ok && info.targets.some((c) => c.id === dest.id);
+    if (!ok) {
+      if (unit.civId === this.config.playerCivId) this.log(info.ok ? `${dest.name} cannot receive an airlift.` : info.reason, 'info');
+      return false;
+    }
+    const from = this.cityAt(unit.x, unit.y)!;
+    this.clearGoto(unit);
+    this.clearActivity(unit);
+    unit.x = dest.x;
+    unit.y = dest.y;
+    unit.movesLeft = 0;
+    unit.fortified = false;
+    unit.fortifyTurns = 0;
+    unit.orders = 'none';
+    unit.airliftedTurn = this.turn;
+    from.airliftTurn = this.turn;
+    dest.airliftTurn = this.turn;
+    if (unit.civId === this.config.playerCivId) {
+      this.log(`${this.getUnitType(unit.typeId).name} airlifted from ${from.name} to ${dest.name}.`, 'info', dest);
+    }
+    this.refreshVision(unit.civId);
+    return true;
+  }
+
+  /** Go Home (Civ II 'h' outside a city): Goto the unit's home city (else the nearest own city). */
+  goHome(unit: Unit): boolean {
+    const home =
+      this.cities.find((c) => c.id === unit.homeCityId && c.civId === unit.civId) ?? this.nearestOwnCity(unit.civId, unit.x, unit.y);
+    if (!home) {
+      if (unit.civId === this.config.playerCivId) this.log('This unit has no home city.', 'info');
+      return false;
+    }
+    if (home.x === unit.x && home.y === unit.y) return false;
+    return this.setGoto(unit, home.x, home.y);
+  }
+
+  // ---------------------------------------------------------------------------
   // Paratroopers
   // ---------------------------------------------------------------------------
 
@@ -4881,7 +5644,8 @@ export class Game {
     const range = ut.paradropRange ?? 0;
     if (!range) return { ok: false, reason: 'Only Paratroopers can paradrop.' };
     const from = this.cityAt(unit.x, unit.y);
-    if (!from || from.civId !== unit.civId) return { ok: false, reason: 'Paradrop from one of your cities.' };
+    const onAirbase = this.map.tiles[unit.y]?.[unit.x]?.improvement === 'airbase';
+    if ((!from || from.civId !== unit.civId) && !onAirbase) return { ok: false, reason: 'Paradrop from one of your cities or an airbase.' };
     if (unit.movesLeft + 1e-6 < this.unitMoveAllowance(unit)) return { ok: false, reason: 'Paradrop needs full moves.' };
     if (Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) > range) return { ok: false, reason: `Out of range (${range}).` };
     const t = this.map.tiles[y]?.[x];
@@ -5026,6 +5790,17 @@ export class Game {
       return SPACE_PART_IDS[part];
     }
     if (civ.techs.includes('space_flight') && this.cityCanProduce(city, 'apollo')) return 'apollo';
+    // Rare deterrent: a civ at war builds one Nuclear Missile in a big city now and then.
+    if (
+      civ.atWar.some((id) => id !== BARBARIAN_CIV_ID && this.civs[id]?.alive) &&
+      city.size >= 8 &&
+      (this.turn + city.id) % 25 === 0 &&
+      this.cityCanProduce(city, 'nuclear_msl') &&
+      !this.units.some((u) => u.civId === civ.id && u.typeId === 'nuclear_msl') &&
+      !this.cities.some((c) => c.civId === civ.id && c.production === 'nuclear_msl')
+    ) {
+      return 'nuclear_msl';
+    }
     // Only one wonder project per civ at a time; biggest city builds it.
     const busy = this.cities.some((c) => c.civId === civ.id && c.id !== city.id && c.production && isWonderId(c.production));
     if (busy) return null;
@@ -5130,6 +5905,12 @@ export class Game {
       if (!civ || civ.anarchyTurns > 0 || civ.government !== ut.govOnly) {
         return `${ut.name} can only be built under ${getGovernment(ut.govOnly).name}.`;
       }
+    }
+    if (ut) {
+      if (ut.unbuildable) return `${ut.name} can no longer be built.`;
+      // Civ II: Nuclear Missiles need the Manhattan Project built by anyone.
+      if (ut.nuclear && !manhattanBuilt(this)) return 'Nuclear weapons need the Manhattan Project built somewhere in the world.';
+      return null;
     }
     const b = BUILDINGS.find((x) => x.id === prodId);
     if (!b) return null;
@@ -5565,9 +6346,11 @@ export class Game {
       pendingDiplomacy: Array.isArray(this.pendingDiplomacy) ? this.pendingDiplomacy : [],
       pendingPrompts: Array.isArray(this.pendingPrompts) ? this.pendingPrompts : [],
       warming: this.warming,
+      nuclearWinter: this.nuclearWinter,
+      casualties: Array.isArray(this.casualties) ? this.casualties : [],
+      nukeUse: this.nukeUse,
       knownGovernments: this.knownGovernments,
       nextPromptId: this.nextPromptId,
-      casualties: Array.isArray(this.casualties) ? this.casualties : [],
       philosophyClaimed: this.philosophyClaimed,
     };
   }
@@ -5629,10 +6412,16 @@ export class Game {
       if (u.activity === undefined) u.activity = null;
       if (u.workTurns === undefined) u.workTurns = 0;
       if (u.orders === 'work' && !u.activity) u.orders = 'none';
-      if (u.fuel === undefined) {
+      // Build 2 (Civ II parity): one veteran level; air range in move points × turns.
+      if ((u.veteran as number) > 1) u.veteran = 1;
+      {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId);
-        u.fuel = ut?.fuel ?? 0;
-        u.maxFuel = ut?.fuel ?? 0;
+        const maxFuel = ut?.fuel ?? 0;
+        if (u.fuel === undefined || u.maxFuel !== maxFuel) {
+          u.fuel = u.fuel === undefined || !u.maxFuel ? maxFuel : Math.min(maxFuel, Math.round((u.fuel / u.maxFuel) * maxFuel));
+          u.maxFuel = maxFuel;
+        }
+        if (u.airTurns === undefined) u.airTurns = 0;
       }
       // Combat rework: per-type HP pools. Rescale legacy 10-HP units proportionally.
       const hpMax = unitTypeHp(u.typeId);
@@ -5769,6 +6558,8 @@ export class Game {
     g.selectedCityId = null;
     g.pendingTradeUnitId = null;
     g.pendingArrival = null;
+    g.pendingRansom = null;
+    g.ransomOffers = {};
     // Class-field defaults do not run on Object.create — hydrate ephemeral / optional arrays
     // NEXTIDLE-PROD-LENGTH: ensure helper assigns a real array (after shadow strip)
     g.playerProductionIdleQueue = Array.isArray(g.playerProductionIdleQueue)
@@ -5785,6 +6576,11 @@ export class Game {
     // Engine prompts postdate early saves: start empty and treat today's governments as seen.
     if (!Array.isArray(g.pendingPrompts)) g.pendingPrompts = [];
     if (!g.warming || typeof g.warming.pressure !== 'number') g.warming = { pressure: 0, events: 0 };
+    if (!g.nuclearWinter || typeof g.nuclearWinter.pressure !== 'number') g.nuclearWinter = { pressure: 0, events: 0 };
+    if (!g.nukeUse || typeof g.nukeUse !== 'object') g.nukeUse = {};
+    if (!Array.isArray(g.casualties)) g.casualties = [];
+    g.lastNuke = null;
+    g.lastInvestigation = null;
     g.cityShieldsThisTurn = new Map();
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.

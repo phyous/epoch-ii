@@ -1271,6 +1271,7 @@ const BUILD4: Record<string, P> = {
   },
   'CSC-24': async (page, form) => {
     await reset(page);
+    // build2's espionage flow: the Investigate report is a read-only city report window.
     const r = await page.evaluate(() => {
       const w = window as unknown as W;
       const g = w.__epochGame;
@@ -1279,18 +1280,20 @@ const BUILD4: Record<string, P> = {
       if (!city) return null;
       const u = g.spawnUnit(pid, 'envoy', city.x, city.y);
       u.movesLeft = 1;
-      g.selectedUnitId = u.id;
       const logN = g.logEntries.length;
-      w.__epochApp.runSpyAction('investigate', document.createElement('button'), new Event('click'));
+      g.doSpy(u, 'investigate');
       const lines = g.logEntries.slice(logN).map((e: any) => e.text).join(' | ');
-      g.removeUnit(u);
+      const rep = g.lastInvestigation;
+      if (rep) w.__epochApp.showInvestigation(rep);
+      g.lastInvestigation = null;
+      if (g.units.includes(u)) g.removeUnit(u);
       return lines;
     });
-    const modal = await has(page, '[data-testid="investigate-modal"]');
+    const modal = await has(page, '[data-testid="spy-report"]');
     if (modal) await shot(page, form, 'CSC-24-investigate');
     await reset(page);
-    const ok = !!r && /Report on/.test(r) && !/_/.test(r) && modal;
-    return { ok: ok || (!!r && /Counterspies/.test(r)), note: `report "${(r ?? 'no foreign city').slice(0, 90)}"; read-only city card=${modal}` };
+    const ok = !!r && /Report on/.test(r) && !/\b[a-z]+_[a-z]+\b/.test(r) && modal;
+    return { ok: ok || (!!r && /Counterspies/.test(r)), note: `report "${(r ?? 'no foreign city').slice(0, 90)}"; read-only report window=${modal}` };
   },
 
   // ---------------- MV ----------------

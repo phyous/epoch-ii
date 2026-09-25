@@ -311,6 +311,9 @@ function sail(game: Game, ship: Unit, gx: number, gy: number): boolean {
 }
 
 function loadOnto(unit: Unit, ship: Unit): boolean {
+  // Never list a unit on two ships (a stale double listing made disembark loop forever).
+  if (unit.embarkedOn === ship.id) return true;
+  if (unit.embarkedOn !== null) return false;
   if (ship.cargo.length >= capacityOf(ship)) return false;
   ship.cargo.push(unit.id);
   unit.embarkedOn = ship.id;

@@ -706,14 +706,7 @@ b.neg { color: var(--negative); }
   kbd.tab-key { display: none; }
 }
 
-/* Investigate City: read-only report */
-.overlay > .modal.investigate-modal { width: min(560px, 96vw) !important; max-width: min(560px, 96vw) !important; }
-.inv-lead { margin: 0 0 0.5rem; font-size: 0.8rem; }
-.inv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; margin-bottom: 0.4rem; }
-.inv-card { padding: 0.35rem 0.5rem; background: var(--surface-raised); border: 1px solid var(--line); font-size: 0.82rem; }
-.inv-blds, .inv-units { list-style: none; margin: 0 0 0.5rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.inv-blds li, .inv-units li { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.1rem 0.45rem 0.1rem 0.15rem; background: var(--surface-raised); border: 1px solid var(--line); font-size: 0.8rem; }
-@media (max-width: 480px) { .inv-grid { grid-template-columns: 1fr; } }
+
 
 /* Desktop first-run controls strip sits at the bottom-left of the map, so the contextual
  * coach mark (which points at the top of the map / the orders panel) never covers it. */
@@ -944,7 +937,7 @@ button.btn.armed {
 
 /* ——— DS adoption on Build 4 screens: rows are hairline lists, panels are cards ——— */
 .card.kpi { padding: var(--sp-2) var(--sp-3); }
-.card.cheat-sec, .card.keys-sec, .card.inv-card, .card.intel-card, .card.att-civ, .card.ledger-card { padding: var(--sp-3) var(--sp-4); }
+.card.cheat-sec, .card.keys-sec, .card.intel-card, .card.att-civ, .card.ledger-card { padding: var(--sp-3) var(--sp-4); }
 .list.wonder-list, .list.top5-list, .list.find-list { display: block; gap: 0; }
 .list__row.wonder-row,
 .list__row.top5-row {

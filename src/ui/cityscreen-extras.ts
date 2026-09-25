@@ -6,7 +6,7 @@
  */
 import type { App } from './app';
 import type { City } from '../game/types';
-import { UNIT_TYPES, BUILDINGS, CIVS } from '../game/types';
+import { UNIT_TYPES } from '../game/types';
 import { autoAssignWorkedTiles, canGrow, foodKeptOnGrowth, emptySpecialists, ensureWorkedTiles } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
@@ -208,47 +208,3 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
   }
 }
 
-/**
- * Investigate City (CSC-24): a read-only city report after an Envoy/Agent investigates.
- * Shows what the Civ II read-only city screen shows; nothing in it can be changed.
- */
-export function showInvestigateReport(app: App, x: number, y: number): void {
-  const g = app.game;
-  if (!g) return;
-  const city = g.cityAt(x, y);
-  if (!city) return;
-  const last = g.logEntries[g.logEntries.length - 1];
-  if (!last || !last.text.startsWith(`Report on ${city.name}`)) return;
-  const owner = CIVS[city.civId];
-  const prodName = city.production ? UNIT_TYPES.find((u) => u.id === city.production)?.name ?? BUILDINGS.find((b) => b.id === city.production)?.name ?? city.production : 'Nothing';
-  const cost = city.production ? g.prodCost(city.production) : 0;
-  const units = g.units.filter((u) => u.x === city.x && u.y === city.y && u.embarkedOn === null);
-  const face = (k: string, n: number) => (n > 0 ? `<span class="mood-face"><img class="pix-icon" src="./assets/city-ui/${k}.png" alt="${k}" width="16" height="16" />${n}</span>` : '');
-  const overlay = app.root.querySelector('[data-testid="overlay"]') as HTMLElement;
-  overlay.classList.remove('hidden');
-  (app as unknown as { screen: string }).screen = 'investigate';
-  overlay.innerHTML = `<div class="modal investigate-modal" data-testid="investigate-modal">
-    ${app.modalTitlebar(`${city.name}`, `${owner?.adjective ?? ''} · size ${city.size} · read-only`)}
-    <div class="modal-body">
-      <p class="muted inv-lead">Our agent's report. This city belongs to the ${esc(owner?.name ?? 'enemy')}; nothing here can be changed.</p>
-      <div class="inv-grid">
-        <div class="card inv-card"><div class="section-title">Citizens</div><div>${face('happy', city.happy)}${face('content', city.content)}${face('unhappy', city.unhappy)}</div></div>
-        <div class="card inv-card"><div class="section-title">Production</div><div data-testid="inv-prod"><strong>${esc(prodName)}</strong>${cost ? ` <span class="muted">${city.shields} / ${cost}</span>` : ''}</div></div>
-        <div class="card inv-card"><div class="section-title">Food</div><div>${city.food} stored</div></div>
-      </div>
-      <div class="section-title">Improvements</div>
-      <ul class="inv-blds" data-testid="inv-buildings">${
-        city.buildings
-          .map((id) => `<li><span class="bld-icon" style="${app.buildingIconStyle(id, 24)}"></span>${esc(BUILDINGS.find((b) => b.id === id)?.name ?? id)}</li>`)
-          .join('') || '<li class="muted">None</li>'
-      }</ul>
-      <div class="section-title">Units in the city</div>
-      <ul class="inv-units">${
-        units
-          .map((u) => `<li><span class="prod-unit-sprite" style="${app.unitSpriteStyle(u.typeId, 28, u.civId)}"></span>${esc(UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? u.typeId)}${u.veteran ? ' ★' : ''}</li>`)
-          .join('') || '<li class="muted">Undefended</li>'
-      }</ul>
-    </div>
-  </div>`;
-  app.bindModalClose(overlay);
-}
