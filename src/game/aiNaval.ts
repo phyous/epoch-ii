@@ -1,6 +1,7 @@
 /**
  * Naval AI: exploration ships, coastal defense, shore bombardment, and simple
- * amphibious invasions (gather → load → sail with escort → land → assault).
+ * amphibious invasions (gather → load → sail with escort → land → assault), and
+ * colonisation convoys (settlers + an escort ferried to city sites overseas).
  *
  * Coded against `UnitType.transport` capacity so any cargo ship (Trireme,
  * Caravel, Galleon, Transport…) works. Memory is per game (WeakMap, rebuilt
@@ -12,6 +13,7 @@ import type { Game } from './game';
 import { isLand, isOcean, isCoastal } from './map';
 import { areAtWar, ensureDiplo, spaceTargetCity } from './diplomacy';
 import { utype, estimateAttackOdds, estimateStackOdds, cheb, isMilitaryLand, landDistanceField } from './aiNav';
+import { techOpenOcean } from './techBonuses';
 
 // ---------------------------------------------------------------------------
 // Geography: landmass / sea components (cached)
@@ -167,6 +169,20 @@ interface NavalMem {
   seen: Set<number>;
   /** (target city, staging city) → can a land army walk there (turn checked). */
   walkable: Map<number, { turn: number; reach: boolean }>;
+  /** Colonisation convoys under way. */
+  convoys: Convoy[];
+  nextConvoy: number;
+  colony: ColonyStats;
+  /** Overseas sites that failed recently (tile index → retry turn). */
+  badSites: Map<number, number>;
+  /** Overseas site candidates per origin landmass (rebuilt every few turns). */
+  siteCache: Map<number, { turn: number; open: boolean; cities: number; list: SiteCand[] }>;
+  /** Landed colonists (unit id → last position), to count cities they found. */
+  watch: Map<number, { x: number; y: number }>;
+  /** Turns each cargo ship has sat idle in port. */
+  idleTurns: Map<number, number>;
+  /** No new convoy before this turn (after a failed one). */
+  colonyPause: number;
 }
 
 const MEM = new WeakMap<Game, Map<number, NavalMem>>();
@@ -187,6 +203,14 @@ function navalMem(game: Game, civId: number): NavalMem {
       badTargets: new Map(),
       seen: new Set(),
       walkable: new Map(),
+      convoys: [],
+      nextConvoy: 1,
+      colony: { launched: 0, landed: 0, lost: 0, founded: 0, aborted: 0 },
+      badSites: new Map(),
+      siteCache: new Map(),
+      watch: new Map(),
+      idleTurns: new Map(),
+      colonyPause: -1,
     };
     m.set(civId, c);
   }
@@ -221,6 +245,8 @@ export interface NavalHooks {
   /** Land army member ids (not available to the navy). */
   armyIds: Set<number>;
   explorerId: number | null;
+  /** Colonisation callbacks (site scoring lives with the land AI). */
+  colony?: ColonyHooks;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -345,17 +371,19 @@ export function runNaval(host: NavalHost, hooks: NavalHooks): void {
       stats.shipsBuilt++;
     }
   }
-  if (!ships.length && !mem.invasion) {
+  if (!ships.length && !mem.invasion && !mem.convoys.length) {
     maybePlanInvasion(host, hooks, mem);
     return;
   }
   maybePlanInvasion(host, hooks, mem);
   if (mem.invasion) runInvasion(host, hooks, mem);
+  if (hooks.colony) runColonies(host, hooks, hooks.colony, mem);
   const used = new Set<number>();
   if (mem.invasion) {
     for (const id of mem.invasion.transports) used.add(id);
     for (const id of mem.invasion.escorts) used.add(id);
   }
+  for (const cv of mem.convoys) if (cv.ship !== null) used.add(cv.ship);
   for (const ship of ships) {
     if (used.has(ship.id) || !alive(game, ship)) continue;
     host.busy.add(ship.id);
@@ -373,6 +401,7 @@ export function runNaval(host: NavalHost, hooks: NavalHooks): void {
       }
       continue;
     }
+    if (retireIdleShip(host, mem, ship)) continue;
     if (isWarship(ship)) patrol(host, hooks, ship);
     else if (!mem.explorerShipId && !mem.exploreDone && needsExploring(host)) {
       mem.explorerShipId = ship.id;
@@ -881,6 +910,7 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
         if (u.civId !== civId || capacityOf(u) < 2 || inv.transports.includes(u.id) || u.cargo.length) continue;
         if (utype(u.typeId).attack >= 3 && utype(u.typeId).transport! < 3) continue;
         if (u.id === navalMem(game, civId).explorerShipId) continue;
+        if (mem.convoys.some((cv) => cv.ship === u.id)) continue;
         if (cheb(u.x, u.y, st.x, st.y) > 25) continue;
         inv.transports.push(u.id);
         transports.push(u);
@@ -1143,6 +1173,713 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
     stats.invasionCaptures++;
     mem.invasion = null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Colonisation: settlers (plus an escort) ferried to city sites overseas
+// ---------------------------------------------------------------------------
+
+export interface ColonyStats {
+  launched: number;
+  landed: number;
+  lost: number;
+  founded: number;
+  aborted: number;
+}
+
+export interface ColonyHooks {
+  /** Overseas site score (no distance-from-home penalty); -Infinity if illegal. */
+  siteScore(x: number, y: number): number;
+  minSite: number;
+  /** Tile indices other settlers are already headed for. */
+  reservedSites(): number[];
+  /** Hand a landed settler back to the land AI with a site to found. */
+  assignSite(u: Unit, idx: number): void;
+  /** Leader's appetite for land (-1..1). */
+  expansion: number;
+}
+
+interface SiteCand {
+  site: number;
+  landing: number;
+  sea: number;
+  port: number;
+  dist: number;
+  value: number;
+}
+
+type ConvoyPhase = 'gather' | 'sail' | 'land' | 'return';
+
+interface Convoy {
+  id: number;
+  portId: number;
+  site: number;
+  landing: number;
+  sea: number;
+  ship: number | null;
+  settlers: number[];
+  escort: number | null;
+  phase: ConvoyPhase;
+  formed: number;
+  phaseTurn: number;
+  /** Turn the ship first sat docked with everyone aboard-ready (-1 = not yet). */
+  readySince: number;
+  bestDist: number;
+  idle: number;
+}
+
+/** Settler seats a cargo ship offers a convoy (one seat is kept for the escort). */
+function seatsFor(cap: number): number {
+  return Math.max(1, Math.min(3, cap - 1));
+}
+
+/** Can our cargo ships leave the coast (Seafaring, Lighthouse, or a blue-water hull)? */
+function openOcean(host: NavalHost): boolean {
+  const { game, civ, civId } = host;
+  if (techOpenOcean(civ) || game.hasWonder(civId, 'lighthouse')) return true;
+  const tt = bestTransportType(host);
+  return !!tt && !tt.coastalOnly;
+}
+
+/** Concurrent convoys allowed: 1 early, 2 once the civ has grown, 3 late with big hulls. */
+function maxConvoys(host: NavalHost, hooks: ColonyHooks): number {
+  const n = host.cities.length;
+  const tt = bestTransportType(host);
+  if (n >= 12 && (tt?.transport ?? 0) >= 4) return 3;
+  if (n >= 5 || (hooks.expansion > 0 && n >= 3)) return 2;
+  return 1;
+}
+
+/** Can this civ ferry settlers at all (a cargo hull it can build, or one it owns)? */
+function hasCargoHull(host: NavalHost): boolean {
+  if (bestTransportType(host)) return true;
+  return host.game.units.some((u) => u.civId === host.civId && capacityOf(u) >= 2);
+}
+
+/**
+ * Overseas city sites reachable by sea from our ports on `origin` landmass: a BFS over
+ * water (coast-hugging only, unless the hull may cross open ocean) from every port,
+ * then each land tile on another landmass next to reached water (or one tile inland)
+ * is scored. Cached per origin landmass for a few turns.
+ */
+function colonyCandidates(host: NavalHost, hooks: ColonyHooks, mem: NavalMem, origin: number): SiteCand[] {
+  const { game } = host;
+  const open = openOcean(host);
+  const cached = mem.siteCache.get(origin);
+  if (cached && game.turn - cached.turn < 6 && cached.open === open && cached.cities === game.cities.length) return cached.list;
+  const { width: w, height: h, tiles } = game.map;
+  const g = geo(game);
+  const ports = host.cities.filter((c) => g.land[c.y * w + c.x] === origin && isCoastal(game.map, c.x, c.y));
+  const list: SiteCand[] = [];
+  if (ports.length) {
+    const maxDist = open ? 36 : 28;
+    const dist = new Int16Array(w * h).fill(-1);
+    const src = new Int32Array(w * h).fill(-1);
+    const q: number[] = [];
+    const passable = (x: number, y: number) => {
+      const t = tiles[y]![x]!;
+      return isOcean(t) && (open || game.nearLand(x, y));
+    };
+    for (const p of ports) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = p.x + dx;
+          const y = p.y + dy;
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          const i = y * w + x;
+          if (dist[i] !== -1 || !passable(x, y)) continue;
+          dist[i] = 1;
+          src[i] = p.id;
+          q.push(i);
+        }
+      }
+    }
+    for (let qi = 0; qi < q.length; qi++) {
+      const c = q[qi]!;
+      const cd = dist[c]!;
+      if (cd >= maxDist) continue;
+      const cx = c % w;
+      const cy = (c - cx) / w;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx;
+          const y = cy + dy;
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          const i = y * w + x;
+          if (dist[i] !== -1 || !passable(x, y)) continue;
+          dist[i] = cd + 1;
+          src[i] = src[c]!;
+          q.push(i);
+        }
+      }
+    }
+    // Land on other landmasses next to reached water: nearest such water tile.
+    const shore = new Int32Array(w * h).fill(-1);
+    for (let i = 0; i < w * h; i++) {
+      const li = g.land[i]!;
+      if (li < 0 || li === origin) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      let bd = Infinity;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const ni = ny * w + nx;
+          const d = dist[ni]!;
+          if (d > 0 && d < bd) {
+            bd = d;
+            shore[i] = ni;
+          }
+        }
+      }
+    }
+    for (let i = 0; i < w * h; i++) {
+      const li = g.land[i]!;
+      if (li < 0 || li === origin) continue;
+      let landing = -1;
+      let extra = 0;
+      if (shore[i]! >= 0) landing = i;
+      else {
+        // One tile inland: land next to it, then walk a step.
+        const x = i % w;
+        const y = (i - x) / w;
+        let bd = Infinity;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            const ni = ny * w + nx;
+            if (g.land[ni] !== li || shore[ni]! < 0) continue;
+            const d = dist[shore[ni]!]!;
+            if (d < bd) {
+              bd = d;
+              landing = ni;
+            }
+          }
+        }
+        extra = 2;
+      }
+      if (landing < 0) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      const raw = hooks.siteScore(x, y);
+      if (raw < hooks.minSite) continue;
+      const sea = shore[landing]!;
+      const d = dist[sea]!;
+      list.push({ site: i, landing, sea, port: src[sea]!, dist: d, value: raw - d * 0.5 - extra });
+    }
+    list.sort((a, b) => b.value - a.value || a.site - b.site);
+    list.length = Math.min(list.length, 60);
+  }
+  mem.siteCache.set(origin, { turn: game.turn, open, cities: game.cities.length, list });
+  return list;
+}
+
+/** Best still-valid overseas site from `origin` (re-scored now), or null. */
+function pickColonySite(
+  host: NavalHost,
+  hooks: ColonyHooks,
+  mem: NavalMem,
+  origin: number,
+  skip: Convoy | null
+): SiteCand | null {
+  const { game } = host;
+  const w = game.map.width;
+  const reserved: number[] = [...hooks.reservedSites()];
+  for (const cv of mem.convoys) if (cv !== skip) reserved.push(cv.site);
+  const foes = game.cities.filter((c) => c.civId === BARBARIAN_CIV_ID || (c.civId !== host.civId && areAtWar(host.civ, game.civs[c.civId]!)));
+  const hostile = game.units.filter((u) => host.enemies.has(u.civId) && u.embarkedOn === null && utype(u.typeId).attack > 0 && utype(u.typeId).domain === 'land');
+  let best: SiteCand | null = null;
+  let seen = 0;
+  for (const c of colonyCandidates(host, hooks, mem, origin)) {
+    if (seen >= 16) break;
+    const x = c.site % w;
+    const y = (c.site - x) / w;
+    if ((mem.badSites.get(c.site) ?? -1) > game.turn) continue;
+    if (reserved.some((r) => cheb(r % w, Math.floor(r / w), x, y) < 3)) continue;
+    const raw = hooks.siteScore(x, y);
+    if (raw < hooks.minSite) continue;
+    seen++;
+    let v = raw - c.dist * 0.5;
+    if (c.landing !== c.site) v -= 2;
+    if (foes.some((f) => cheb(f.x, f.y, x, y) <= 6)) v -= 15;
+    if (hostile.some((u) => cheb(u.x, u.y, x, y) <= 3)) v -= 12;
+    if (!best || v > best.value) best = { ...c, value: v };
+  }
+  return best;
+}
+
+/** Settler seats convoys could fill now (0 = no overseas colonising possible). */
+export function colonySeats(host: NavalHost, hooks: ColonyHooks): number {
+  const { game } = host;
+  const mem = navalMem(game, host.civId);
+  if (!host.cities.length || game.turn < mem.colonyPause || !hasCargoHull(host)) return 0;
+  const tt = bestTransportType(host);
+  const cap = Math.max(tt?.transport ?? 2, 2);
+  const origins = new Set<number>();
+  for (const c of host.cities) if (isCoastal(game.map, c.x, c.y)) origins.add(landId(game, c.x, c.y));
+  let any = false;
+  for (const o of origins) {
+    if (pickColonySite(host, hooks, mem, o, null)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any && !mem.convoys.length) return 0;
+  return maxConvoys(host, hooks) * seatsFor(cap);
+}
+
+/** Is this settler booked on a convoy (the navy drives it)? */
+export function isColonist(game: Game, civId: number, unitId: number): boolean {
+  const mem = navalMem(game, civId);
+  return mem.convoys.some((cv) => (cv.phase === 'gather' || cv.phase === 'sail' || cv.phase === 'return') && cv.settlers.includes(unitId));
+}
+
+/**
+ * A settler without a site at home asks for passage overseas. Joins a convoy
+ * gathering on its landmass, or plans a new one when an overseas site beats
+ * `homeBest` (the best home site value, or null when home is full). True = booked.
+ */
+export function requestColonyPassage(host: NavalHost, hooks: ColonyHooks, settler: Unit, homeBest: number | null): boolean {
+  const { game } = host;
+  const mem = navalMem(game, host.civId);
+  if (game.turn < mem.colonyPause) return false;
+  const origin = landId(game, settler.x, settler.y);
+  if (origin < 0) return false;
+  const byId = new Map(game.units.filter((u) => u.civId === host.civId).map((u) => [u.id, u]));
+  for (const cv of mem.convoys) {
+    if (cv.phase !== 'gather') continue;
+    const port = host.cities.find((c) => c.id === cv.portId);
+    if (!port || landId(game, port.x, port.y) !== origin) continue;
+    const ship = cv.ship !== null ? byId.get(cv.ship) : undefined;
+    const seats = seatsFor(ship ? capacityOf(ship) : bestTransportType(host)?.transport ?? 2);
+    if (cv.settlers.length >= seats) continue;
+    // Only settlers with no site left at home top up a waiting convoy.
+    if (homeBest !== null) continue;
+    cv.settlers.push(settler.id);
+    game.clearActivity(settler);
+    return true;
+  }
+  if (mem.convoys.length >= maxConvoys(host, hooks)) return false;
+  if (!hasCargoHull(host)) return false;
+  const best = pickColonySite(host, hooks, mem, origin, null);
+  if (!best) return false;
+  // A voyage costs turns and risk: only beat a home site by a clear margin.
+  if (homeBest !== null && best.value - 8 < homeBest + 10) return false;
+  const port = host.cities.find((c) => c.id === best.port);
+  if (!port) return false;
+  mem.convoys.push({
+    id: mem.nextConvoy++,
+    portId: port.id,
+    site: best.site,
+    landing: best.landing,
+    sea: best.sea,
+    ship: null,
+    settlers: [settler.id],
+    escort: null,
+    phase: 'gather',
+    formed: game.turn,
+    phaseTurn: game.turn,
+    readySince: -1,
+    bestDist: Infinity,
+    idle: 0,
+  });
+  game.clearActivity(settler);
+  return true;
+}
+
+/** Cargo ship a gathering convoy is waiting for, to be built in its port (or null). */
+export function colonyUrgentProduction(host: NavalHost, city: City): string | null {
+  const { game } = host;
+  const mem = navalMem(game, host.civId);
+  const cv = mem.convoys.find((c) => c.phase === 'gather' && c.ship === null && c.portId === city.id);
+  if (!cv) return null;
+  const tt = bestTransportType(host);
+  if (!tt || !game.cityCanProduce(city, tt.id)) return null;
+  // An idle cargo ship in these waters will be recruited instead.
+  if (idleCargoShip(host, mem, city)) return null;
+  // Already on the stocks elsewhere for this port's sea?
+  const seas = seasAround(game, city.x, city.y);
+  for (const c of host.cities) {
+    if (c.id === city.id || !c.production) continue;
+    const t = UNIT_TYPES.find((u) => u.id === c.production);
+    if (!t || (t.transport ?? 0) < 2 || t.domain !== 'sea') continue;
+    if ([...seasAround(game, c.x, c.y)].some((s) => seas.has(s))) return null;
+  }
+  return tt.id;
+}
+
+/** Is `prod` the cargo ship a convoy in this port is waiting for? */
+export function isColonyShipFor(game: Game, civId: number, city: City, prod: string): boolean {
+  const t = utype(prod);
+  if (!t || t.domain !== 'sea' || (t.transport ?? 0) < 2) return false;
+  return navalMem(game, civId).convoys.some((c) => c.phase === 'gather' && c.ship === null && c.portId === city.id);
+}
+
+function idleCargoShip(host: NavalHost, mem: NavalMem, port: City): Unit | null {
+  const { game, civId } = host;
+  const seas = seasAround(game, port.x, port.y);
+  const taken = new Set<number>();
+  for (const cv of mem.convoys) if (cv.ship !== null) taken.add(cv.ship);
+  if (mem.invasion) for (const id of mem.invasion.transports) taken.add(id);
+  let best: Unit | null = null;
+  let bd = Infinity;
+  for (const u of game.units) {
+    if (u.civId !== civId || utype(u.typeId).domain !== 'sea' || capacityOf(u) < 2) continue;
+    if (taken.has(u.id) || u.cargo.length) continue;
+    if (u.id === mem.explorerShipId && !mem.exploreDone) continue;
+    if (host.warCivs.length && utype(u.typeId).attack >= 4) continue; // frigates fight
+    if (![...seasAround(game, u.x, u.y)].some((s) => seas.has(s))) continue;
+    const d = cheb(u.x, u.y, port.x, port.y);
+    if (d > 30 || d >= bd) continue;
+    bd = d;
+    best = u;
+  }
+  return best;
+}
+
+/** Disband cargo ships left idle in port for long with no convoy or invasion wanting them. */
+function retireIdleShip(host: NavalHost, mem: NavalMem, ship: Unit): boolean {
+  const { game } = host;
+  const t = utype(ship.typeId);
+  if (capacityOf(ship) < 2 || t.attack >= 3 || ship.id === mem.explorerShipId) {
+    mem.idleTurns.delete(ship.id);
+    return false;
+  }
+  const inPort = !!game.cityAt(ship.x, ship.y);
+  const n = inPort ? (mem.idleTurns.get(ship.id) ?? 0) + 1 : 0;
+  mem.idleTurns.set(ship.id, n);
+  // Still wanted: a convoy is gathering, or an invasion is short of hulls.
+  const invNeeds = !!mem.invasion && mem.invasion.phase === 'gather' && mem.invasion.transports.length < 3;
+  if (n < 20 || invNeeds || mem.convoys.some((c) => c.phase === 'gather')) return false;
+  // Keep one hull for the next colonists while overseas land remains.
+  const tt = bestTransportType(host);
+  const others = game.units.filter(
+    (u) => u.civId === host.civId && u.id !== ship.id && capacityOf(u) >= 2 && utype(u.typeId).attack < 3
+  ).length;
+  const obsolete = !!tt && (tt.transport ?? 0) > capacityOf(ship);
+  const hasSites = [...mem.siteCache.values()].some((c) => c.list.length > 0 && game.turn - c.turn < 20);
+  if (hasSites && !obsolete && others === 0) return false;
+  mem.idleTurns.delete(ship.id);
+  game.removeUnit(ship);
+  return true;
+}
+
+function releaseConvoy(host: NavalHost, mem: NavalMem, cv: Convoy, failed: boolean): void {
+  mem.convoys = mem.convoys.filter((c) => c !== cv);
+  if (failed) {
+    mem.colony.aborted++;
+    mem.badSites.set(cv.site, host.game.turn + 30);
+    mem.colonyPause = host.game.turn + 8;
+  }
+}
+
+/** Re-target a convoy to the best free site from its origin; false if none. */
+function retarget(host: NavalHost, hooks: ColonyHooks, mem: NavalMem, cv: Convoy, origin: number): boolean {
+  mem.badSites.set(cv.site, host.game.turn + 30);
+  const best = pickColonySite(host, hooks, mem, origin, cv);
+  if (!best) return false;
+  cv.site = best.site;
+  cv.landing = best.landing;
+  cv.sea = best.sea;
+  cv.bestDist = Infinity;
+  cv.idle = 0;
+  return true;
+}
+
+/** A free defender near the port to escort the colonists (never a city's last guard). */
+function findEscort(host: NavalHost, hooks: NavalHooks, port: City): Unit | null {
+  const { game, civId } = host;
+  const land = landId(game, port.x, port.y);
+  let best: Unit | null = null;
+  let bs = -Infinity;
+  for (const u of game.units) {
+    if (u.civId !== civId || u.embarkedOn !== null || !isMilitaryLand(u)) continue;
+    if (host.busy.has(u.id) || host.reserved.has(u.id) || hooks.armyIds.has(u.id) || u.id === hooks.explorerId) continue;
+    if (landId(game, u.x, u.y) !== land) continue;
+    const d = cheb(u.x, u.y, port.x, port.y);
+    if (d > 10) continue;
+    const c = game.cityAt(u.x, u.y);
+    if (c && c.civId === civId) {
+      const others = game.unitsAt(c.x, c.y).filter((x) => x.civId === civId && x.id !== u.id && isMilitaryLand(x)).length;
+      if (others < 2) continue;
+    }
+    const t = utype(u.typeId);
+    const s = t.defense * 3 - d * 0.5 + (hooks.isAttacker(u) ? -2 : 0);
+    if (s > bs) {
+      bs = s;
+      best = u;
+    }
+  }
+  return best;
+}
+
+function runColonies(host: NavalHost, hooks: NavalHooks, ch: ColonyHooks, mem: NavalMem): void {
+  const { game, civId } = host;
+  const w = game.map.width;
+  const byId = new Map(game.units.filter((u) => u.civId === civId).map((u) => [u.id, u]));
+  // Landed colonists: count the cities they found.
+  for (const [id, pos] of [...mem.watch]) {
+    const u = byId.get(id);
+    if (u) {
+      pos.x = u.x;
+      pos.y = u.y;
+      continue;
+    }
+    mem.watch.delete(id);
+    if (host.cities.some((c) => cheb(c.x, c.y, pos.x, pos.y) <= 1)) mem.colony.founded++;
+  }
+  for (const cv of [...mem.convoys]) {
+    const ship = cv.ship !== null ? byId.get(cv.ship) : undefined;
+    if (cv.ship !== null && !ship) {
+      // Sunk (or disbanded) with colonists aboard: the cargo went down with it.
+      if (cv.phase === 'sail' || cv.phase === 'return') {
+        mem.colony.lost++;
+        releaseConvoy(host, mem, cv, true);
+        continue;
+      }
+      cv.ship = null;
+    }
+    cv.settlers = cv.settlers.filter((id) => byId.has(id));
+    if (cv.escort !== null && !byId.has(cv.escort)) cv.escort = null;
+    const port = host.cities.find((c) => c.id === cv.portId);
+    const settlers = cv.settlers.map((id) => byId.get(id)!);
+    const escort = cv.escort !== null ? byId.get(cv.escort)! : null;
+    for (const u of settlers) host.busy.add(u.id);
+    if (escort) {
+      host.busy.add(escort.id);
+      host.reserved.add(escort.id);
+    }
+    if (ship) host.busy.add(ship.id);
+    const sx = cv.site % w;
+    const sy = Math.floor(cv.site / w);
+    const lx = cv.landing % w;
+    const ly = Math.floor(cv.landing / w);
+
+    if (cv.phase === 'gather') {
+      if (!port || !settlers.length || game.turn - cv.phaseTurn > 30) {
+        releaseConvoy(host, mem, cv, !!port && settlers.length > 0);
+        if (ship) goHome(host, ship, hooks);
+        continue;
+      }
+      const origin = landId(game, port.x, port.y);
+      if (ch.siteScore(sx, sy) < ch.minSite * 0.8 && !retarget(host, ch, mem, cv, origin)) {
+        releaseConvoy(host, mem, cv, false);
+        continue;
+      }
+      let sh = ship ?? null;
+      if (!sh) {
+        sh = idleCargoShip(host, mem, port);
+        if (sh) {
+          cv.ship = sh.id;
+          host.busy.add(sh.id);
+          mem.idleTurns.delete(sh.id);
+          if (sh.id === mem.explorerShipId) mem.explorerShipId = null;
+        }
+      }
+      const seats = seatsFor(sh ? capacityOf(sh) : bestTransportType(host)?.transport ?? 2);
+      while (cv.settlers.length > seats) cv.settlers.pop();
+      const aboard = settlers.filter((u) => cv.settlers.includes(u.id));
+      let esc = escort;
+      if (!esc && sh && (sh.cargo.length === 0) && capacityOf(sh) > aboard.length) {
+        esc = findEscort(host, hooks, port);
+        if (esc) {
+          cv.escort = esc.id;
+          host.busy.add(esc.id);
+          host.reserved.add(esc.id);
+        }
+      }
+      for (const u of esc ? [...aboard, esc] : aboard) {
+        if (u.x === port.x && u.y === port.y) {
+          if (u === esc) hooks.fortify(u);
+          else u.movesLeft = 0;
+          continue;
+        }
+        if (u.movesLeft > 0) {
+          u.fortified = false;
+          if (!hooks.walk(u, port.x, port.y) && landId(game, u.x, u.y) !== landId(game, port.x, port.y)) {
+            // Cannot reach the port by land: drop out of the convoy.
+            if (u === esc) cv.escort = null;
+            else cv.settlers = cv.settlers.filter((id) => id !== u.id);
+          }
+        }
+      }
+      if (!sh) continue;
+      if (sh.x !== port.x || sh.y !== port.y) {
+        sail(game, sh, port.x, port.y);
+        continue;
+      }
+      const ready = aboard.filter((u) => alive(game, u) && u.x === port.x && u.y === port.y);
+      if (!ready.length) continue;
+      if (cv.readySince < 0) cv.readySince = game.turn;
+      const waited = game.turn - cv.readySince;
+      const allHere = ready.length === cv.settlers.length;
+      const escHere = !esc || (esc.x === port.x && esc.y === port.y);
+      // Wait briefly for stragglers, extra colonists and the escort.
+      if ((!allHere || !escHere) && waited < 5) continue;
+      if (allHere && ready.length < seats && waited < 2) continue;
+      // Enemy warships prowling outside: hold in port a little.
+      const danger = game.units.some(
+        (u) => host.enemies.has(u.civId) && u.embarkedOn === null && utype(u.typeId).domain === 'sea' && utype(u.typeId).attack >= 2 && cheb(u.x, u.y, port.x, port.y) <= 3
+      );
+      if (danger && waited < 6) continue;
+      for (const u of ready) loadOnto(u, sh);
+      if (esc && esc.x === port.x && esc.y === port.y && sh.cargo.length < capacityOf(sh)) loadOnto(esc, sh);
+      else if (esc) {
+        host.reserved.delete(esc.id);
+        cv.escort = null;
+      }
+      cv.settlers = ready.map((u) => u.id);
+      cv.phase = 'sail';
+      cv.phaseTurn = game.turn;
+      mem.colony.launched++;
+      // Fall through: the ship sets sail with whatever moves it has left.
+    }
+
+    if (cv.phase === 'sail') {
+      const sh = cv.ship !== null ? byId.get(cv.ship) : undefined;
+      if (!sh) {
+        releaseConvoy(host, mem, cv, true);
+        continue;
+      }
+      if (!game.landCargo(sh).some((u) => utype(u.typeId).settler)) {
+        cv.phase = 'return';
+      } else if (game.turn - cv.phaseTurn > 25) {
+        cv.phase = 'return';
+      } else {
+        const origin = port ? landId(game, port.x, port.y) : landId(game, sh.x, sh.y);
+        // Site taken (or now next to a rival) while at sea: pick another.
+        if (ch.siteScore(sx, sy) < ch.minSite * 0.8 || game.unitsAt(lx, ly).some((u) => u.civId !== civId)) {
+          if (!retarget(host, ch, mem, cv, origin)) cv.phase = 'return';
+        }
+      }
+      if (cv.phase === 'sail') {
+        const tx = cv.landing % w;
+        const ty = Math.floor(cv.landing / w);
+        const seaX = cv.sea % w;
+        const seaY = Math.floor(cv.sea / w);
+        if (cheb(sh.x, sh.y, tx, ty) > 1) {
+          sail(game, sh, seaX, seaY);
+          if (!alive(game, sh)) continue;
+          const d = cheb(sh.x, sh.y, seaX, seaY);
+          if (d < cv.bestDist) {
+            cv.bestDist = d;
+            cv.idle = 0;
+          } else if (cheb(sh.x, sh.y, tx, ty) > 1) {
+            cv.idle++;
+            if (cv.idle === 3) {
+              // Blocked approach: any other free water next to the landing.
+              const alt = oceanNextTo(game, tx, ty, null, sh);
+              if (alt) cv.sea = alt.y * w + alt.x;
+            } else if (cv.idle >= 6) {
+              if (!retarget(host, ch, mem, cv, originOf(host, port, sh))) cv.phase = 'return';
+            }
+          }
+        }
+        if (cv.phase === 'sail' && cheb(sh.x, sh.y, tx, ty) <= 1) {
+          // Come ashore on the landing tile (or any free land of that island next to the ship).
+          const spots: { x: number; y: number }[] = [{ x: tx, y: ty }];
+          const isl = landId(game, tx, ty);
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const x = sh.x + dx;
+              const y = sh.y + dy;
+              const t = game.map.tiles[y]?.[x];
+              if (!t || !isLand(t) || landId(game, x, y) !== isl) continue;
+              spots.push({ x, y });
+            }
+          }
+          let landed = 0;
+          for (const u of [...game.landCargo(sh)]) {
+            const spot = spots.find((p) => !game.unloadBlock(sh, p.x, p.y) && !game.cityAt(p.x, p.y));
+            if (!spot || !game.disembark(sh, spot.x, spot.y, u.id)) break;
+            landed++;
+            if (utype(u.typeId).settler) {
+              ch.assignSite(u, cv.site);
+              mem.watch.set(u.id, { x: u.x, y: u.y });
+            }
+          }
+          if (landed) {
+            mem.colony.landed++;
+            cv.settlers = [];
+            cv.ship = null;
+            cv.phase = 'land';
+            cv.phaseTurn = game.turn;
+            if (sh.cargo.length === 0) goHome(host, sh, hooks);
+            else {
+              // Could not land everyone: bring the rest home.
+              cv.phase = 'return';
+              cv.ship = sh.id;
+            }
+          } else {
+            cv.idle++;
+            if (cv.idle >= 4 && !retarget(host, ch, mem, cv, originOf(host, port, sh))) cv.phase = 'return';
+          }
+        }
+      }
+      if (cv.phase !== 'return') continue;
+    }
+
+    if (cv.phase === 'return') {
+      const sh = cv.ship !== null ? byId.get(cv.ship) : undefined;
+      if (!sh || !sh.cargo.length) {
+        if (sh) goHome(host, sh, hooks);
+        releaseConvoy(host, mem, cv, true);
+        continue;
+      }
+      host.busy.add(sh.id);
+      const home = portFor(host, sh);
+      if (!home || game.turn - cv.phaseTurn > 40) {
+        // No port reachable (or hopelessly late): drop the plan; the navy's loose-cargo
+        // handling brings the colonists home once a port is reachable again.
+        releaseConvoy(host, mem, cv, true);
+        continue;
+      }
+      if (sh.x !== home.x || sh.y !== home.y) sail(game, sh, home.x, home.y);
+      if (alive(game, sh) && sh.x === home.x && sh.y === home.y) {
+        while (sh.cargo.length && game.disembark(sh, home.x, home.y));
+        releaseConvoy(host, mem, cv, true);
+      }
+      continue;
+    }
+
+    if (cv.phase === 'land') {
+      // The escort follows the colonists and garrisons the new town.
+      const town = host.cities.find((c) => cheb(c.x, c.y, sx, sy) <= 1);
+      if (!escort || game.turn - cv.phaseTurn > 8) {
+        if (escort) host.reserved.delete(escort.id);
+        mem.convoys = mem.convoys.filter((c) => c !== cv);
+        continue;
+      }
+      const goal = town ?? { x: sx, y: sy };
+      if ((escort.x !== goal.x || escort.y !== goal.y) && escort.movesLeft > 0) {
+        escort.fortified = false;
+        hooks.walk(escort, goal.x, goal.y);
+      }
+      if (alive(game, escort) && escort.x === goal.x && escort.y === goal.y) hooks.fortify(escort);
+      if (town && escort.x === town.x && escort.y === town.y) {
+        host.reserved.delete(escort.id);
+        mem.convoys = mem.convoys.filter((c) => c !== cv);
+      }
+    }
+  }
+}
+
+function originOf(host: NavalHost, port: City | undefined, ship: Unit): number {
+  const p = port ?? portFor(host, ship);
+  return p ? landId(host.game, p.x, p.y) : -1;
+}
+
+/** Per-civ colonisation counters (sims / debugging). */
+export function colonyStats(game: Game): Record<number, ColonyStats> {
+  const out: Record<number, ColonyStats> = {};
+  const m = MEM.get(game);
+  if (!m) return out;
+  for (const [id, mem] of m) if (id !== BARBARIAN_CIV_ID) out[id] = { ...mem.colony };
+  return out;
 }
 
 /** For batch stats / debugging. */

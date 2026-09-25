@@ -38,6 +38,13 @@ import {
   reachableBySea,
   landId,
   typeStackOddsVsCity,
+  colonySeats,
+  colonyUrgentProduction,
+  isColonist,
+  isColonyShipFor,
+  requestColonyPassage,
+  type ColonyHooks,
+  type NavalHost,
 } from './aiNaval';
 import { startRevolution, availableGovernments, freeUnitsPerCity } from './government';
 import {
@@ -105,6 +112,8 @@ interface CivMemory {
   workerIds: Set<number>;
   /** Cities building a settler/engineer as a terrain crew (city id → turn chosen). */
   crewCities: Map<number, number>;
+  /** Settler progress toward its site: best distance so far and turns without gain. */
+  settlerProgress: Map<number, { d: number; n: number }>;
 }
 
 const MEMORY = new WeakMap<Game, Map<number, CivMemory>>();
@@ -132,6 +141,7 @@ function memFor(game: Game, civId: number): CivMemory {
       badJobs: new Map(),
       workerIds: new Set(),
       crewCities: new Map(),
+      settlerProgress: new Map(),
     };
     m.set(civId, c);
   }
@@ -169,6 +179,10 @@ interface Ctx {
   pers: Personality;
   /** Production requests already placed this turn (naval). */
   queued: Set<string>;
+  /** Colonisation callbacks for the navy (built lazily). */
+  colony?: ColonyHooks;
+  /** Settler seats overseas convoys could fill this turn (cached). */
+  colonySeatsCache?: number;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -219,6 +233,7 @@ function spendGold(ctx: Ctx): void {
     const unit = UNIT_TYPES.find((u) => u.id === p);
     if (unit?.role === 'military' && have < need) return threat > 0 ? 100 : 60;
     if (isInvasionShipFor(game, civ.id, city, p)) return 65;
+    if (isColonyShipFor(game, civ.id, city, p)) return 68;
     if (p === 'walls' && threat > 0) return 90;
     if (p === 'settler') return 70;
     if (p === 'temple' && city.specialists.entertainer > 0) return 50;
@@ -427,6 +442,16 @@ function manageResearch(ctx: Ctx): void {
       if (pick) break;
     }
   }
+  // Boxed in on our landmass: ships to settle overseas (Map Making, then Seafaring
+  // so Triremes may cross open water, then Navigation for bigger hulls).
+  if (!pick && ctx.cities.some((c) => isCoastal(ctx.game.map, c.x, c.y)) && boxedInAtHome(ctx)) {
+    const goals = ['map_making', 'seafaring'];
+    if (ctx.game.turn >= 120 && colonySeatsFor(ctx) > 0) goals.push('navigation');
+    for (const g of goals) {
+      pick = stepTowardTech(civ, g, ids);
+      if (pick) break;
+    }
+  }
   // Seafaring civs (unmet rivals, or rivals only across the water) need ships.
   if (!pick && ctx.game.turn >= 20 && ctx.cities.some((c) => isCoastal(ctx.game.map, c.x, c.y))) {
     const others = ctx.game.civs.filter(
@@ -452,6 +477,21 @@ function manageResearch(ctx: Ctx): void {
     pick = sorted[0]!.id;
   }
   civ.researching = pick;
+}
+
+/** No city sites left on our landmass (recently), or the home island is small. */
+function boxedInAtHome(ctx: Ctx): boolean {
+  const { game, mem } = ctx;
+  if (mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 40) return true;
+  if (game.turn < 25) return false;
+  const cap = ctx.cities.find((c) => c.buildings.includes('palace')) ?? ctx.cities[0];
+  if (!cap) return false;
+  const home = landId(game, cap.x, cap.y);
+  let n = 0;
+  for (let y = 0; y < game.map.height; y++) {
+    for (let x = 0; x < game.map.width; x++) if (landId(game, x, y) === home) n++;
+  }
+  return n < 90;
 }
 
 // ---------------------------------------------------------------------------
@@ -747,17 +787,19 @@ function manageUnits(ctx: Ctx): void {
   for (const k of [...mem.settlerTarget.keys()]) if (!ids.has(k)) mem.settlerTarget.delete(k);
   for (const k of [...mem.workerJob.keys()]) if (!ids.has(k)) mem.workerJob.delete(k);
   for (const k of [...mem.workerIds]) if (!ids.has(k)) mem.workerIds.delete(k);
+  for (const k of [...mem.settlerProgress.keys()]) if (!ids.has(k)) mem.settlerProgress.delete(k);
   // Terrain crews: keep about one settler per two cities (plus Engineers later) on
   // terrain work. Engineers always work; spare settlers fill the rest of the quota.
   {
     const want = wantWorkerCount(ctx);
-    const expansionOpen = mem.noSitesTurn < 0 || game.turn - mem.noSitesTurn > 12;
+    const expansionOpen = homeOpen(ctx) || colonySeatsFor(ctx) > 0;
     for (const u of mine) {
       if (utype(u.typeId).engineer) mem.workerIds.add(u.id);
     }
     for (const u of mine) {
       if (mem.workerIds.size >= want) break;
       if (!isSettlerUnit(u) || mem.workerIds.has(u.id) || mem.settlerTarget.has(u.id)) continue;
+      if (isColonist(game, civId, u.id)) continue;
       // While land remains, only settlers built as crews stay home to work.
       const here = game.cityAt(u.x, u.y);
       if (expansionOpen && !(here && mem.crewCities.has(here.id))) continue;
@@ -800,6 +842,7 @@ function manageUnits(ctx: Ctx): void {
     declareWar: (id) => startWar(ctx, id),
     armyIds: new Set(mem.army?.members ?? []),
     explorerId: mem.explorerId,
+    colony: colonyHooks(ctx),
   });
 
   // Air / trade units: simple behaviors.
@@ -971,6 +1014,8 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
         if (have > 0 && isAttacker(u) && utype(u.typeId).attack > utype(u.typeId).defense) continue;
         const dist = cheb(u.x, u.y, d.city.x, d.city.y);
         if (dist > 12) continue;
+        // A unit on another island cannot walk there (overseas colonies).
+        if (landId(game, u.x, u.y) !== landId(game, d.city.x, d.city.y)) continue;
         const s = dist - utype(u.typeId).defense * 1.5;
         if (s < bs) {
           bs = s;
@@ -1418,7 +1463,7 @@ function tileValue(t: Tile): number {
 }
 
 /** Score a prospective city site for civId, or -Infinity if not allowed. */
-export function siteScore(game: Game, civId: number, x: number, y: number): number {
+export function siteScore(game: Game, civId: number, x: number, y: number, overseas = false): number {
   const t = game.map.tiles[y]?.[x];
   if (!t || !isLand(t)) return -Infinity;
   if (t.terrain === 'mountains' || t.terrain === 'swamp') return -Infinity;
@@ -1462,7 +1507,8 @@ export function siteScore(game: Game, civId: number, x: number, y: number): numb
   if (t.terrain === 'hills') score += 2;
   if (t.terrain === 'grassland' || t.terrain === 'plains') score += 1.5;
   if (t.terrain === 'forest' || t.terrain === 'desert') score -= 5;
-  if (hasOwn && nearestOwn > 5) score -= (nearestOwn - 5) * 4;
+  // Sprawl penalty for overland expansion (a colony overseas is judged by the voyage instead).
+  if (hasOwn && nearestOwn > 5 && !overseas) score -= (nearestOwn - 5) * 4;
   return score;
 }
 
@@ -1477,15 +1523,25 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
     game.foundCity(unit);
     return;
   }
+  // Booked on a colony convoy: the navy walks it to the port and ships it.
+  if (isColonist(game, civId, unit.id)) return;
   // Hostile units close by → fall back to a city (a fresh, empty city is a gift).
   const danger = game.units.some(
     (o) =>
       ctx.enemies.has(o.civId) && utype(o.typeId).attack > 0 && cheb(o.x, o.y, unit.x, unit.y) <= 2
   );
   if (danger && !game.cityAt(unit.x, unit.y)) {
+    // Standing on its site: a walled-in town beats a settler in the open.
+    const t0 = mem.settlerTarget.get(unit.id);
+    if (t0 === unit.y * w + unit.x && game.canFoundCity(unit)) {
+      mem.settlerTarget.delete(unit.id);
+      game.foundCity(unit);
+      return;
+    }
     const home = nearestCity(own, unit.x, unit.y);
-    if (home) walkToward(ctx, unit, home.x, home.y);
-    return;
+    // No town of ours on this island to run to (fresh colonists): press on.
+    if (home && walkToward(ctx, unit, home.x, home.y)) return;
+    if (home && landId(game, home.x, home.y) === landId(game, unit.x, unit.y)) return;
   }
 
   if (mem.workerIds.has(unit.id)) {
@@ -1494,21 +1550,51 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
   }
   let target = mem.settlerTarget.get(unit.id);
   if (target !== undefined) {
-    if (siteScore(game, civId, target % w, Math.floor(target / w)) < MIN_SITE_SCORE * 0.8) {
+    // Validity only (no sprawl penalty: a site picked overseas stays valid).
+    if (siteScore(game, civId, target % w, Math.floor(target / w), true) < MIN_SITE_SCORE * 0.8) {
       mem.settlerTarget.delete(unit.id);
       target = undefined;
     }
   }
   // Re-scan for sites at most every few turns once the land looks full (perf).
   const recentlyFull = mem.noSitesTurn >= 0 && game.turn - mem.noSitesTurn < 6;
-  if (target === undefined && !mem.workerJob.has(unit.id) && !recentlyFull) {
-    target = pickSite(ctx, unit) ?? undefined;
-    if (target !== undefined) mem.settlerTarget.set(unit.id, target);
+  if (target === undefined && (!mem.workerJob.has(unit.id) || colonySeatsFor(ctx) > 0)) {
+    const home = recentlyFull || mem.workerJob.has(unit.id) ? null : pickSite(ctx, unit);
+    // Overseas: when home is full, or a site abroad is clearly better.
+    if (colonySeatsFor(ctx) > 0 && requestColonyPassage(ctx, colonyHooks(ctx), unit, home ? home.value : null)) {
+      mem.workerJob.delete(unit.id);
+      return;
+    }
+    if (home) {
+      target = home.idx;
+      mem.settlerTarget.set(unit.id, target);
+    } else if (!own.some((c) => landId(game, c.x, c.y) === landId(game, unit.x, unit.y))) {
+      // Stranded on an island with no town of ours: settle for a modest site, or here.
+      const alt = pickSite(ctx, unit, MIN_SITE_SCORE * 0.5, false);
+      if (alt) {
+        target = alt.idx;
+        mem.settlerTarget.set(unit.id, target);
+      } else {
+        if (game.canFoundCity(unit)) game.foundCity(unit);
+        else game.removeUnit(unit);
+        return;
+      }
+    }
   }
   if (target !== undefined) {
     const tx = target % w;
     const ty = Math.floor(target / w);
     if (unit.x !== tx || unit.y !== ty) {
+      // No progress for several turns (zones of control, blockers): give the site up.
+      const d = cheb(unit.x, unit.y, tx, ty);
+      const pr = mem.settlerProgress.get(unit.id);
+      if (!pr || d < pr.d) mem.settlerProgress.set(unit.id, { d, n: 0 });
+      else if (++pr.n >= 5) {
+        mem.settlerProgress.delete(unit.id);
+        mem.settlerTarget.delete(unit.id);
+        if (game.canFoundCity(unit) && siteScore(game, civId, unit.x, unit.y, true) >= MIN_SITE_SCORE * 0.7) game.foundCity(unit);
+        return;
+      }
       if (!walkToward(ctx, unit, tx, ty)) {
         mem.settlerTarget.delete(unit.id); // blocked: re-plan next turn
         return;
@@ -1523,7 +1609,11 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
   aiWorker(ctx, unit, own);
 }
 
-function pickSite(ctx: Ctx, unit: Unit): number | null {
+/**
+ * Best reachable site for `unit` on its own landmass ({tile index, value}), or null.
+ * `markFull` records an empty search as "no room left at home".
+ */
+function pickSite(ctx: Ctx, unit: Unit, minScore = MIN_SITE_SCORE, markFull = true): { idx: number; value: number } | null {
   const { game, mem, civId } = ctx;
   const w = game.map.width;
   const dist = landDistanceField(game, civId, unit.x, unit.y, 14);
@@ -1543,7 +1633,7 @@ function pickSite(ctx: Ctx, unit: Unit): number | null {
     const y = Math.floor(i / w);
     if (reserved.some((r) => cheb(r.x, r.y, x, y) < 3)) continue;
     const s = siteScore(game, civId, x, y);
-    if (s < MIN_SITE_SCORE) continue;
+    if (s < minScore) continue;
     let v = s - d * 1.5;
     if (hostile.some((o) => cheb(o.x, o.y, x, y) <= 2)) v -= 15;
     if (v > bs) {
@@ -1552,10 +1642,43 @@ function pickSite(ctx: Ctx, unit: Unit): number | null {
     }
   }
   if (best < 0) {
-    mem.noSitesTurn = game.turn;
+    if (markFull) mem.noSitesTurn = game.turn;
     return null;
   }
-  return best;
+  return { idx: best, value: bs };
+}
+
+/** Land left to settle on our own landmass(es). */
+function homeOpen(ctx: Ctx): boolean {
+  return ctx.mem.noSitesTurn < 0 || ctx.game.turn - ctx.mem.noSitesTurn > 12;
+}
+
+/** Callbacks the navy uses to pick and hand over overseas city sites. */
+function colonyHooks(ctx: Ctx): ColonyHooks {
+  if (!ctx.colony) {
+    const { game, civId, mem } = ctx;
+    ctx.colony = {
+      siteScore: (x, y) => siteScore(game, civId, x, y, true),
+      minSite: MIN_SITE_SCORE,
+      reservedSites: () => [...mem.settlerTarget.values()],
+      assignSite: (u, idx) => {
+        mem.settlerTarget.set(u.id, idx);
+        mem.workerIds.delete(u.id);
+        mem.workerJob.delete(u.id);
+      },
+      expansion: ctx.pers.expansion,
+    };
+  }
+  return ctx.colony;
+}
+
+/** Settler seats overseas convoys could fill (0 = no colonising possible now). */
+function colonySeatsFor(ctx: Ctx): number {
+  if (ctx.colonySeatsCache === undefined) {
+    const host: NavalHost = ctx;
+    ctx.colonySeatsCache = colonySeats(host, colonyHooks(ctx));
+  }
+  return ctx.colonySeatsCache;
 }
 
 function canIrrigate(game: Game, t: Tile): boolean {
@@ -1742,14 +1865,19 @@ function manageCities(ctx: Ctx): void {
   const units = game.units.filter((u) => u.civId === civId);
   const settlers = units.filter(isSettlerUnit);
   const military = units.filter((u) => isMilitaryLand(u));
-  const expansionOpen = mem.noSitesTurn < 0 || game.turn - mem.noSitesTurn > 12;
+  const home = homeOpen(ctx);
+  // Home land full: settlers only for the seats overseas convoys can carry.
+  const colonySlots = home ? 0 : colonySeatsFor(ctx);
+  const expansionOpen = home || colonySlots > 0;
   const cityCount = ctx.cities.length;
   const isUnitProd = (p: string | null) => !!p && UNIT_TYPES.some((u) => u.id === p && u.role === 'military');
   const info: ProdInfo = {
     // Expansion settlers only: dedicated terrain crews do not use up the cap.
     settlers: settlers.filter((u) => !mem.workerIds.has(u.id)).length,
     settlersQueued: 0,
-    settlerCap: Math.max(2, Math.round(cityCount * (1 + ctx.pers.expansion * 0.25))),
+    settlerCap: home
+      ? Math.max(2, Math.round(cityCount * (1 + ctx.pers.expansion * 0.25)))
+      : colonySlots,
     expansionOpen,
     workers: expansionOpen
       ? settlers.filter((u) => mem.workerIds.has(u.id)).length
@@ -1820,6 +1948,9 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   {
     const ship = navalUrgentProduction(ctx, city, ctx.queued);
     if (ship) return ship;
+    // A cargo ship for colonists waiting in this port.
+    const hull = colonyUrgentProduction(ctx, city);
+    if (hull) return hull;
   }
   // Walls against raiders or enemy armies (×3 defense).
   if (threat >= 3 && can('walls') && (city.size >= 3 || hasPalace)) {
