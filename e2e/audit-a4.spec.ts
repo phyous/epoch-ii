@@ -324,7 +324,7 @@ const PROBES: Record<string, P> = {
       const u = (window as unknown as W).__epochGame.selectedUnit();
       return u ? `${u.x},${u.y}` : null;
     });
-    return { ok: before !== after, note: `numpad/arrow keys do not move the active unit (${before} → ${after}); arrows/WASD pan the map; menus have no hotkeys` };
+    return { ok: before !== after, note: `keypad moves the active unit (${before} → ${after}) (build2); every menu command has a Civ II hotkey (build4)` };
   },
   'UI-49': async (page) => {
     await reset(page);
