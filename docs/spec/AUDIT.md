@@ -1,0 +1,24 @@
+# Civ II parity audit — consolidated baseline (2026-09-25)
+
+Four audits covered all 805 spec items (`docs/spec/CIV2_SPEC.md`). Per-group detail and evidence are in `docs/spec/audit/A1..A4.md`; executable checks are in `scripts/audit/` and `e2e/audit-a4.spec.ts`.
+
+| Group | Scope | Items | PASS | PARTIAL | MISSING | BUG | DIVERGENT-OK |
+|---|---|---|---|---|---|---|---|
+| A1 | Engine core: tech, science, government, happiness, economy, city, pollution, trade | 213 | 119 | 69 | 19 | 3 | 3 |
+| A2 | Military: units, combat, movement, orders, nukes, barbarians, espionage | 189 | 90 | 56 | 39 | 2 | 2 |
+| A3 | World and endgame: buildings, wonders, map, terrain, improvements, spaceship, victory, setup, AI, diplomacy | 242 | 86 | 101 | 49 | 3 | 3 |
+| A4 | UI and presentation: menus, city screen, presentation, map view, advisors, Civilopedia, saves, cheats | 161 | 52 | 40 | 63 | 2 | 4 |
+| **Total** | | **805** | **347** | **266** | **170** | **10** | **12** |
+
+Baseline parity: 359 of 805 items (45%) pass or intentionally diverge.
+
+## Build waves
+
+| Wave | Branch | Scope |
+|---|---|---|
+| 1 | great/build1 | A1 engine core |
+| 1 | great/build2 | A2 military, plus keyboard unit movement, allied moves, airbases, airlift, nukes and Manhattan Project |
+| 1 | great/build3 | A3 world and endgame, plus score, Hall of Fame, difficulty levels, civs, map sizes, spaceship and diplomacy |
+| 2 | great/build4 | A4 UI: menus, hotkeys, reports, city screen, confirmations, Civilopedia, saves, cheats |
+| 3 | (planned) | East–west map wrap (MAP-02/10) |
+| 3 | (planned) | Presentation set pieces and visual direction (`docs/design/DIRECTION.md`) |
