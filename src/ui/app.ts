@@ -51,6 +51,7 @@ import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudePar
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { playExit, watchEnter } from './motion';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, hooverPowers } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
@@ -560,6 +561,7 @@ export class App {
         <p class="ip-note title-foot">Original art and design. Not affiliated with Civilization or MicroProse.</p>
         <div class="title-modal-host" data-testid="title-modal-host" hidden></div>
       </div>`;
+    watchEnter(this.root.querySelector('[data-testid="title-modal-host"]'));
     this.restoreAudioPrefs();
     playTitleMusic();
     this.root.querySelector('[data-testid="btn-new"]')!.addEventListener('click', () => {
@@ -604,6 +606,7 @@ export class App {
   closeTitleModal(): void {
     const host = this.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null;
     if (!host) return;
+    playExit(host);
     host.hidden = true;
     host.innerHTML = '';
   }
@@ -1096,6 +1099,7 @@ export class App {
         <div class="overlay hidden" data-testid="overlay"></div>
       </div>`;
 
+    watchEnter(this.root.querySelector('[data-testid="overlay"]'));
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
     this.renderer = new MapRenderer(canvas, this.assets);
     this.renderer.showGrid = this.prefs().showGrid;
@@ -9762,6 +9766,7 @@ export class App {
   hideOverlay(): void {
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
     if (overlay) {
+      playExit(overlay);
       overlay.classList.add('hidden');
       overlay.innerHTML = '';
     }

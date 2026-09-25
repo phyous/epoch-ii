@@ -1264,3 +1264,66 @@ button.btn--ghost {
   .title-item { min-height: 44px; font-size: var(--fs-body); }
   .screen.title-screen > .title-foot { display: none; }
 }
+
+/* ——— Window and sheet motion (DIRECTION §5.2, §8; design task 18) ———
+ * Enter 200 ms ease-out: backdrop fades, window scales from .98 (desktop) or slides up 24 px
+ * (phone sheet). Exit 140 ms ease-in on an inert ghost copy (src/ui/motion.ts). Only opacity
+ * and transform animate. Reduced motion: 150 ms opacity-only fades. */
+@keyframes win-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes win-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@keyframes win-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.98); } }
+@keyframes sheet-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(24px); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+.overlay.is-entering,
+.title-modal-host.is-entering > .title-modal-backdrop {
+  animation: win-backdrop-in var(--t-base) var(--ease-out) both;
+}
+.overlay.is-entering > *,
+.title-modal-host.is-entering > .title-modal-backdrop > *,
+.overlay.is-entering > .ds.win {
+  animation: win-in var(--t-base) var(--ease-out) both;
+}
+.motion-ghost,
+.motion-ghost * {
+  pointer-events: none !important;
+}
+.motion-ghost {
+  animation: fade-out var(--t-exit) var(--ease-in) both;
+}
+.motion-ghost > *,
+.motion-ghost > .title-modal-backdrop > * {
+  animation: win-out var(--t-exit) var(--ease-in) both;
+}
+@media (max-width: 699px) {
+  .overlay.is-entering > *,
+  .title-modal-host.is-entering > .title-modal-backdrop > *,
+  .overlay.is-entering > .ds.win {
+    animation-name: sheet-in;
+  }
+  .motion-ghost > *,
+  .motion-ghost > .title-modal-backdrop > * {
+    animation-name: sheet-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay.is-entering,
+  .overlay.is-entering > *,
+  .title-modal-host.is-entering > .title-modal-backdrop,
+  .title-modal-host.is-entering > .title-modal-backdrop > * {
+    animation: fade-in 150ms linear both !important;
+  }
+  .motion-ghost { animation: fade-out 150ms linear both !important; }
+  .motion-ghost > *,
+  .motion-ghost > .title-modal-backdrop > * { animation: none !important; }
+}
+html.reduce-motion .overlay.is-entering,
+html.reduce-motion .overlay.is-entering > *,
+html.reduce-motion .title-modal-host.is-entering > .title-modal-backdrop > * {
+  animation: fade-in 150ms linear both !important;
+}
+.motion-ghost--reduced { animation: fade-out 150ms linear both !important; }
+.motion-ghost--reduced > *,
+.motion-ghost--reduced > .title-modal-backdrop > * { animation: none !important; }

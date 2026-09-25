@@ -9,6 +9,7 @@ import type { Game } from '../game/game';
 import type { City, GameLogEntry, GovernmentDef, Unit } from '../game/types';
 import { CIVS, UNIT_TYPES, BUILDINGS } from '../game/types';
 import { glyph } from './glyphs';
+import { playExit } from './motion';
 import { SPACE_CAPS, SPACE_PART_IDS } from '../game/space';
 import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp } from '../game/economy';
 import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE } from '../game/government';
@@ -274,6 +275,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean } = {}): void {
   const close = () => {
     app.saveArmed = null;
     if (opts.fromTitle) {
+      playExit(host);
       host.hidden = true;
       host.innerHTML = '';
     } else app.closeOverlayToMap();

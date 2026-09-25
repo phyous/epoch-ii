@@ -499,7 +499,7 @@ button[data-testid="btn-found"]:disabled {
   align-items: center;
   justify-content: center;
   padding: 1rem;
-  background: rgba(8, 10, 18, 0.72);
+  background: rgba(10, 7, 4, 0.72);
   pointer-events: auto;
 }
 /* Beat .civ2-frame { width:100%; max-width:560px } which follows later in this file. */
@@ -3691,7 +3691,6 @@ button.science-pick-row.selected:hover:not(:disabled) {
   border-radius: 4px; overflow: hidden; box-shadow: var(--frame-brass), var(--e3);
   background: radial-gradient(ellipse at top, var(--parch-50), var(--parch-100) 60%, var(--parch-200));
   color: var(--ink-900);
-  animation: ds-win-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   align-self: center;
 }
 .ds.win--sm { width: min(440px, calc(100vw - 64px)); }
@@ -3760,7 +3759,6 @@ button.science-pick-row.selected:hover:not(:disabled) {
   .overlay > .ds.win {
     width: 100%; max-width: 100%; max-height: 88%; margin-top: auto; align-self: flex-end;
     border-radius: 8px 8px 0 0; box-shadow: 0 -1px 0 var(--brass-500), var(--e4);
-    animation: ds-sheet-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   .ds .win__grab { display: block; width: 40px; height: 4px; border-radius: 2px; background: rgba(243, 217, 139, 0.45); margin: 8px auto 0; flex: none; position: absolute; left: 50%; transform: translateX(-50%); z-index: 1; }
   .ds .win__head { padding-left: 16px; }
