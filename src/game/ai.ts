@@ -187,6 +187,30 @@ interface Ctx {
   colony?: ColonyHooks;
   /** Settler seats overseas convoys could fill this turn (cached). */
   colonySeatsCache?: number;
+  /**
+   * Gold left over at full tax after building upkeep (cached per AI turn, reduced as
+   * pricey improvements are queued). Civ II upkeep (Colosseum 4, Factory 4 …) bankrupted
+   * AIs that built everything; see affordableUpkeep.
+   */
+  upkeepHeadroom?: number;
+}
+
+/**
+ * Can the treasury carry `maintenance` more gold a turn? (Civ II upkeep, build3.)
+ * Pricey buildings need that much headroom at full tax; cheap ones only need the
+ * empire not to be in deficit already (Temples always pass: they keep order).
+ */
+function affordableUpkeep(ctx: Ctx, maintenance: number, id = ''): boolean {
+  if (maintenance <= 0 || id === 'temple') return true;
+  if (ctx.upkeepHeadroom === undefined) {
+    let trade = 0;
+    for (const c of ctx.cities) trade += Math.max(0, calcCityYield(c, ctx.game.map, ctx.civ, capitalDist(ctx, c), ctx.game.cities).trade);
+    // Full tax pays roughly the whole trade in gold; keep a margin for science.
+    ctx.upkeepHeadroom = Math.floor(trade * 0.6) - civBuildingMaintenance(ctx.game.cities, ctx.civId, ctx.civ);
+  }
+  const rich = ctx.civ.gold >= 150 + ctx.cities.length * 20;
+  if (rich) return true;
+  return maintenance >= 3 ? ctx.upkeepHeadroom - maintenance >= 0 : ctx.upkeepHeadroom >= 0;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -1948,6 +1972,8 @@ function manageCities(ctx: Ctx): void {
       if (!expansionOpen) info.workers++;
     }
     if (BUILDINGS.find((b) => b.id === choice)?.wonder) info.wonderInProgress.add(choice);
+    const upkeep = BUILDINGS.find((b) => b.id === choice)?.maintenance ?? 0;
+    if (upkeep > 0 && ctx.upkeepHeadroom !== undefined) ctx.upkeepHeadroom -= upkeep;
     if (isUnitProd(choice) && isAttacker({ typeId: choice } as Unit)) info.attackers++;
     if (isUnitProd(choice)) info.military++;
     city.production = choice;
@@ -1967,10 +1993,11 @@ const WONDER_ORDER = [
 function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   const { game } = ctx;
   const coastal = isCoastal(game.map, city.x, city.y);
-  const can = (id: string) =>
-    (ctx.unlockedBuildings.has(id) || ctx.unlockedUnits.has(id)) &&
-    !city.buildings.includes(id) &&
-    game.cityCanProduce(city, id);
+  const can = (id: string) => {
+    if (!(ctx.unlockedBuildings.has(id) || ctx.unlockedUnits.has(id)) || city.buildings.includes(id) || !game.cityCanProduce(city, id)) return false;
+    const b = BUILDINGS.find((x) => x.id === id);
+    return !b || b.wonder || affordableUpkeep(ctx, b.maintenance, b.id);
+  };
   const need = garrisonNeed(ctx, city);
   const have = ctx.garrisonPlan.get(city.id) ?? 0;
   const threat = ctx.threat.get(city.id) ?? 0;
@@ -2104,6 +2131,8 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     if (can('mass_transit') && breakdown.population > 0) return 'mass_transit';
   }
   if (can('factory') && city.size >= 8) return 'factory';
+  // Superhighways only pay in a big trade city working many road tiles (5 gold upkeep).
+  if (can('superhighways') && city.size >= 12 && yld.trade >= 24) return 'superhighways';
   // A Power Plant only pays in a big, productive factory town.
   if (can('power_plant') && city.buildings.includes('factory') && city.size >= 10 && yld.shields >= 15) return 'power_plant';
 

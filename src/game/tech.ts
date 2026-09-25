@@ -128,11 +128,11 @@ export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.9,
 export function mapResearchScale(mapSize: string | undefined, area?: number): number {
   const fixed = MAP_RESEARCH_SCALE[mapSize ?? 'small'];
   if (fixed !== undefined) return fixed;
-  // Civ II presets and custom maps: grow with the square root of the area past Large
-  // (64×48 = 3,072 tiles → 2.4), capped at 4 (Civ II Large, 9,000 tiles ≈ 4.1).
+  // Civ II presets and custom maps: like Epoch's sizes up to Large (64×48 = 3,072 tiles
+  // → 2.4), then flat — bigger empires lose more to distance corruption, so a higher
+  // scale left Civ II Large games (9,000 tiles) in the classical era at 1900 AD.
   if (!area || area <= 0) return 1;
-  if (area <= 3072) return Math.max(0.9, 2.4 * Math.sqrt(area / 3072));
-  return Math.min(4, 2.4 * Math.sqrt(area / 3072));
+  return Math.max(0.9, Math.min(2.4, 2.4 * Math.sqrt(area / 3072)));
 }
 
 /**

@@ -9,6 +9,7 @@ import type {
   Unit,
   VictoryInfo,
   FinalScore,
+  SpaceModuleKind,
   Screen,
   GovernmentId,
   VeteranLevel,
@@ -5051,6 +5052,13 @@ export class Game {
     if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
     sfxCity();
+  }
+
+  /** Player's pick for the kind of the next SS Module (SPC-04). */
+  setNextSpaceModule(civId: number, kind: SpaceModuleKind | null): void {
+    const civ = this.civs[civId];
+    if (!civ) return;
+    ensureSpace(civ).nextModule = kind;
   }
 
   /** Launch from the capital. Returns a status message. */

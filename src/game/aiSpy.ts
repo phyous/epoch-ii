@@ -43,6 +43,11 @@ export function aiWantedSpies(game: Game, civ: CivState): number {
   return Math.min(2, (missing > 0 ? 1 : 0) + (war && civ.techs.includes('writing') ? 1 : 0));
 }
 
+/** Turn each AI civ last queued a spy (per game; keeps espionage occasional). */
+const lastSpyOrder = new WeakMap<Game, Map<number, number>>();
+/** Turns between spy orders per civ. */
+export const SPY_ORDER_COOLDOWN = 15;
+
 /** Pick the spy unit an AI city should build, or null (no tech / enough spies / too early). */
 export function aiSpyProduction(game: Game, civ: CivState, canBuild: (id: string) => boolean): string | null {
   if (game.turn < 40) return null;
@@ -50,9 +55,13 @@ export function aiSpyProduction(game: Game, civ: CivState, canBuild: (id: string
     game.units.filter((u) => u.civId === civ.id && isSpyUnit(u)).length +
     game.cities.filter((c) => c.civId === civ.id && !!c.production && SPY_TYPES.has(c.production)).length;
   if (have >= aiWantedSpies(game, civ)) return null;
-  if (canBuild('agent')) return 'agent';
-  if (canBuild('envoy')) return 'envoy';
-  return null;
+  let m = lastSpyOrder.get(game);
+  if (!m) lastSpyOrder.set(game, (m = new Map()));
+  const last = m.get(civ.id);
+  if (last !== undefined && game.turn - last < SPY_ORDER_COOLDOWN) return null;
+  const pick = canBuild('agent') ? 'agent' : canBuild('envoy') ? 'envoy' : null;
+  if (pick) m.set(civ.id, game.turn);
+  return pick;
 }
 
 function logSpy(game: Game, actor: CivState, target: CivState, city: City, text: string): void {
