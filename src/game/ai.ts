@@ -63,7 +63,8 @@ import {
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
 import { isSpyUnit, runAiSpies, aiSpyProduction } from './aiSpy';
 import { cityPollution } from './pollution';
-import { demandMultiplier } from './trade';
+import { aiShouldLaunch } from './space';
+import { demandMultiplier, routesOf, MAX_ROUTES, MIN_ROUTE_DISTANCE } from './trade';
 import {
   utype,
   isMilitaryLand,
@@ -193,6 +194,8 @@ interface Ctx {
    * AIs that built everything; see affordableUpkeep.
    */
   upkeepHeadroom?: number;
+  /** Most productive city this turn (topShieldCity). */
+  topShieldCityId?: number;
 }
 
 /**
@@ -240,10 +243,18 @@ export function runAI(game: Game, civId: number, opts?: { forceSeat?: boolean })
   manageUnits(ctx);
   // Cities may have been captured/founded during unit moves.
   ctx.cities = game.cities.filter((c) => c.civId === civId);
+  pruneUpkeep(ctx);
   manageCities(ctx);
   manageMood(ctx);
   manageRates(ctx);
   spendGold(ctx);
+  // tune: the engine's launch loop skips the human seat; when the AI drives that seat
+  // (headless sims, autoplay) it decides the launch too.
+  if (opts?.forceSeat && civId === game.config.playerCivId && civ.space && civ.space.launchedTurn == null && !civ.space.lost) {
+    const flying = game.civs.filter((c) => c.space?.launchedTurn != null && !c.space.lost).map((c) => c.space!.arrivalTurn!);
+    const rival = flying.length ? Math.min(...flying) : null;
+    if (aiShouldLaunch(civ, rival, game.turn, game.year) && game.spaceshipStatus(civId).canLaunch) game.launchSpaceship(civId);
+  }
 }
 
 /**
@@ -267,6 +278,9 @@ function spendGold(ctx: Ctx): void {
     if (p === 'settler') return 70;
     if (p === 'temple' && city.specialists.entertainer > 0) return 50;
     if (p === 'granary' || p === 'temple' || p === 'library' || p === 'marketplace') return 30;
+    // tune: the space race is bought, not just built (Civ II AIs pour gold into parts).
+    if (p.startsWith('ss_')) return 55;
+    if (p === 'apollo') return 45;
     if (BUILDINGS.find((b) => b.id === p)?.wonder) return -1;
     return unit ? 10 : 20;
   };
@@ -276,16 +290,84 @@ function spendGold(ctx: Ctx): void {
     .sort((a, b) => b.p - a.p || a.c.id - b.c.id);
   let bought = 0;
   for (const { c, p } of ranked) {
-    if (bought >= 3) break;
+    if (bought >= (spaceRaceMode(ctx) ? 5 : 3)) break;
     const info = game.hurryInfo(c);
     if (!info.ok) continue;
-    // Emergency buys may dip into the reserve.
-    const floor = p >= 90 ? 0 : reserve;
+    // Emergency buys may dip into the reserve (and ship parts into half of it).
+    const floor = p >= 90 ? 0 : p === 55 ? Math.floor(reserve / 2) : reserve;
     if (civ.gold - info.cost < floor) continue;
     // Do not pay a premium for nearly-finished work.
     if (p < 90 && info.cost > game.prodCost(c.production!) * 2.5) continue;
     // Civ II: bought items complete at turn end.
     if (game.buyProduction(c).ok) bought++;
+  }
+}
+
+/**
+ * Shed units the empire cannot usefully carry (tune). Civ II AIs under the Republic and
+ * Democracy pay a shield per unit, and idle settlers eat food: without this, late AIs
+ * fielded 20+ settlers and a peacetime army that ate most of their production.
+ * 1. Once the land is full, settlers beyond the terrain crews join a city (or disband).
+ * 2. At peace, military units outside the garrisons are disbanded while their home
+ *    city pays more support than a quarter of its production.
+ */
+function pruneUpkeep(ctx: Ctx): void {
+  const { game, civId, mem } = ctx;
+  if ((game.turn + civId) % 3 !== 0) return;
+  const mine = game.units.filter((u) => u.civId === civId && u.embarkedOn === null);
+  if (!homeOpen(ctx)) {
+    const settlers = mine
+      .filter((u) => isSettlerUnit(u) && !mem.settlerTarget.has(u.id))
+      .sort((a, b) => Number(!!utype(a.typeId).engineer) - Number(!!utype(b.typeId).engineer) || a.id - b.id);
+    // Terrain crews plus the seats overseas convoys can fill.
+    let surplus = settlers.length - (wantWorkerCount(ctx) + 1 + colonySeatsFor(ctx));
+    for (const u of settlers) {
+      if (surplus <= 0) break;
+      const city = game.cityAt(u.x, u.y);
+      if (city && city.civId === civId && quietly(game, () => game.joinCity(u))) {
+        surplus--;
+        continue;
+      }
+      if (!city) {
+        // Head home to join; disband only far-flung extras.
+        const home = nearestCity(ctx.cities, u.x, u.y);
+        if (home && cheb(home.x, home.y, u.x, u.y) <= 6) {
+          mem.workerJob.delete(u.id);
+          mem.workerIds.delete(u.id);
+          walkToward(ctx, u, home.x, home.y);
+          if (alive(game, u) && game.cityAt(u.x, u.y)?.civId === civId && quietly(game, () => game.joinCity(u))) surplus--;
+          continue;
+        }
+      }
+      game.removeUnit(u);
+      surplus--;
+    }
+  }
+  if (ctx.warCivs.length || mem.warPlan) return;
+  const armyIds = new Set(mem.army?.members ?? []);
+  for (const city of ctx.cities) {
+    const sup = game.citySupportCost(city);
+    if (sup.shields <= 1) continue;
+    const y = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
+    const gross = y.shields + (y.upkeepShields ?? 0);
+    let excess = sup.shields - Math.max(1, Math.floor(gross / 4));
+    if (excess <= 0) continue;
+    const extras = mine
+      .filter(
+        (u) =>
+          u.homeCityId === city.id &&
+          isMilitaryLand(u) &&
+          !ctx.garrisonIds.has(u.id) &&
+          !armyIds.has(u.id) &&
+          !ctx.reserved.has(u.id) &&
+          alive(game, u)
+      )
+      .sort((a, b) => utype(a.typeId).attack + utype(a.typeId).defense - (utype(b.typeId).attack + utype(b.typeId).defense) || a.id - b.id);
+    for (const u of extras) {
+      if (excess <= 0) break;
+      game.removeUnit(u);
+      excess--;
+    }
   }
 }
 
@@ -321,9 +403,11 @@ function buildCtx(game: Game, civ: CivState): Ctx {
   );
   const bestDef =
     [...land].sort((a, b) => b.defense - a.defense || a.cost - b.cost)[0]?.id ?? 'warrior';
+  // tune: weigh raw attack over speed so the strike force is siege-grade (Catapult,
+  // Cannon, Artillery, Howitzer) against walled Civ II garrisons, not fast Knights.
   const bestAtk =
     [...land].sort(
-      (a, b) => b.attack + b.moves * 0.5 - (a.attack + a.moves * 0.5) || a.cost - b.cost
+      (a, b) => b.attack + b.moves * 0.25 - (a.attack + a.moves * 0.25) || a.cost - b.cost
     )[0]?.id ?? 'warrior';
   return {
     game,
@@ -369,13 +453,25 @@ function manageGovernment(ctx: Ctx): void {
   if (game.turn - mem.lastGovChange < 40) return;
   const avail = new Set<string>(availableGovernments(civ).map((g) => g.id));
   const mil = ctx.pers.militarism;
-  const warlike =
-    mil > 0 || (mil === 0 && (ctx.warCivs.length > 0 || ctx.diff.aiAggression >= 0.9));
+  // tune: only militaristic leaders (or neutral ones at war) keep a war government. Before,
+  // every neutral leader at Prince+ counted as warlike and sat in Monarchy all game at a
+  // 30% science rate, so few civs ever reached the space race.
+  const warlike = mil > 0 || (mil === 0 && ctx.warCivs.length > 0);
+  // A militaristic civ long at peace still takes the Republic's trade until Communism.
+  const lastWar = Math.max(-100, ...Object.values(mem.warStart));
+  const calm = !ctx.warCivs.length && !mem.warPlan && game.turn - lastWar > 40 && game.turn > 150;
   const prefer = warlike
-    ? ['collective', 'creed', 'monarchy']
+    ? calm && mil <= 1
+      ? ['collective', 'senate', 'monarchy']
+      : ['collective', 'monarchy', 'creed']
     : ['commonwealth', 'senate', 'monarchy'];
   const pick = prefer.find((id) => avail.has(id));
   if (!pick || pick === civ.government) return;
+  // tune: a Republic/Democracy does not throw itself into anarchy over a passing war;
+  // only Communism (for a militaristic leader) is worth leaving it for.
+  if ((civ.government === 'senate' || civ.government === 'commonwealth') && !(mil > 0 && pick === 'collective')) {
+    if (!(civ.government === 'senate' && pick === 'commonwealth')) return;
+  }
   // Only switch when it is a real upgrade over the current regime.
   const rank = (id: string) => (prefer.indexOf(id) === -1 ? 99 : prefer.indexOf(id));
   if (rank(civ.government) <= rank(pick)) return;
@@ -581,7 +677,8 @@ function manageDiplomacy(ctx: Ctx): void {
     const st = treatyState(game, civ, other.id);
     if (st === 'alliance' || st === 'ceasefire') continue;
     if (senateBlocksWar(game, civ, other.id)) continue;
-    if (game.turn - (mem.lastPeace[other.id] ?? -100) < 30) continue;
+    // tune: 30 -> 50 turns before re-opening a war on a recent foe (fewer, longer wars).
+    if (game.turn - (mem.lastPeace[other.id] ?? -100) < 50) continue;
     if (!theirCities.length) continue;
     const runaway = d.runaway === other.id;
     // One war at a time, except piling onto a runaway leader.
@@ -1711,7 +1808,9 @@ function pickSite(ctx: Ctx, unit: Unit, minScore = MIN_SITE_SCORE, markFull = tr
 
 /** Land left to settle on our own landmass(es). */
 function homeOpen(ctx: Ctx): boolean {
-  return ctx.mem.noSitesTurn < 0 || ctx.game.turn - ctx.mem.noSitesTurn > 12;
+  // tune: 12 -> 40 turns. Idle settlers work terrain and never re-scan, so the flag went
+  // stale and every 12 turns the civ built a fresh batch of settlers with nowhere to go.
+  return ctx.mem.noSitesTurn < 0 || ctx.game.turn - ctx.mem.noSitesTurn > 40;
 }
 
 /** Callbacks the navy uses to pick and hand over overseas city sites. */
@@ -2050,11 +2149,16 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   //     build ship parts ahead of routine improvements.
   if (game.turn > 200) {
     const special = (game as unknown as { aiSpecialProduction?: (c: City) => string | null }).aiSpecialProduction?.call(game, city);
-    if (special && (special === 'apollo' || special.startsWith('ss_')) && !info.wonderInProgress.has(special) && game.cityCanProduce(city, special)) {
+    // tune: one Spire site: the city that already has the most shields in it keeps it.
+    const spireElsewhere =
+      special === 'apollo' &&
+      ctx.cities.some((c) => c.id !== city.id && c.production === 'apollo' && c.shields > (city.production === 'apollo' ? city.shields : 0));
+    if (special && !spireElsewhere && (special === 'apollo' || special.startsWith('ss_')) && !info.wonderInProgress.has(special) && game.cityCanProduce(city, special)) {
       const y0 = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
       // Civ II parts are dear (a first flyable ship is ~2,000 shields): every city with
-      // modest production pitches in once the race is open.
-      if (y0.shields >= (special === 'apollo' ? 6 : 4) || hasPalace) return special;
+      // modest production pitches in once the race is open. tune: the Spire goes to our
+      // most productive city even when no city makes 6 shields (Democracies rarely do).
+      if (special === 'apollo' ? y0.shields >= 6 || topShieldCity(ctx) === city.id : y0.shields >= 3 || hasPalace) return special;
     }
   }
 
@@ -2110,17 +2214,30 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     if (ship) return ship;
   }
 
-  // 4. War production.
+  // 4. War production. tune: the two most productive cities raise Barracks first, so
+  //    the strike force comes out veteran (+50%) as Civ II AIs do.
   if (info.attackers < info.wantAttackers && yld.shields >= 2 && info.military < info.unitRoom + 2) {
+    if (can('barracks') && yld.shields >= 5 && (ctx.warCivs.length || ctx.mem.warPlan)) {
+      const rank = ctx.cities.filter((c) => c.id !== city.id && calcCityYield(c, game.map, ctx.civ, capitalDist(ctx, c), game.cities).shields > yld.shields).length;
+      if (rank < 2) return 'barracks';
+    }
     return ctx.bestAttacker;
   }
 
   // 5. Happiness & growth infrastructure.
   const unhappyRisk = city.size >= 3 && (city.unhappy >= city.happy || city.specialists.entertainer > 0);
   if (can('temple') && (city.size >= 3 || unhappyRisk)) return 'temple';
-  if (can('granary') && city.size >= 2 && yld.food > 0) return 'granary';
+  // tune: Library and Marketplace ahead of the Granary (Civ II AIs build for trade first;
+  // granaries everywhere ate upkeep that should have gone to science).
   if (can('library') && city.size >= 3) return 'library';
   if (can('marketplace') && city.size >= 4) return 'marketplace';
+  if (can('granary') && city.size >= 5 && yld.food > 0) return 'granary';
+  // tune: caravans open trade routes with distant or foreign cities (routes pay trade
+  // every turn plus a one-time gold-and-beakers delivery bonus).
+  {
+    const trader = tradeCaravanChoice(ctx, city, yld.shields, can);
+    if (trader) return trader;
+  }
   if (can('courthouse') && !hasPalace && capitalDist(ctx, city) > 7 && city.size >= 3) {
     return 'courthouse';
   }
@@ -2182,7 +2299,9 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     const crew = workerChoice(ctx, city, info);
     if (crew) return crew;
   }
-  if (info.military < Math.min(info.unitRoom, ctx.cities.length * 2)) {
+  // A reserve unit only where units are free to keep (tune: under the Republic and
+  // Democracy every unit costs a shield, and pruneUpkeep would disband it again).
+  if (freeUnitsPerCity(ctx.civ) > 0 && info.military < Math.min(info.unitRoom, ctx.cities.length * 2)) {
     return info.military < ctx.cities.length * 1.5 ? ctx.bestDefender : ctx.bestAttacker;
   }
   for (const b of ['temple', 'granary', 'library', 'marketplace', 'colosseum', 'courthouse', 'walls', 'aqueduct', 'university', 'bank', 'port']) {
@@ -2194,11 +2313,33 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     }
   }
   if (caravanType && caravans < Math.max(1, Math.floor(ctx.cities.length / 3))) return caravanType;
-  if (info.settlers + info.settlersQueued < Math.min(ctx.cities.length * 1.5 + 1, info.wantWorkers * 2 + 2)) return 'settler';
+  // tune: extra settlers only while there is land to settle (idle ones ate food all game).
+  if (info.expansionOpen && info.settlers + info.settlersQueued < Math.min(ctx.cities.length * 1.5 + 1, info.wantWorkers * 2 + 2)) return 'settler';
   // Nothing useful left: turn shields into gold (Coinage) rather than an endless,
   // upkeep-eating stream of units (late-game unit bloat).
   if (game.cityCanProduce(city, 'coinage')) return 'coinage';
   return ctx.bestDefender;
+}
+
+/**
+ * A Caravan/Freight to open a trade route (tune): a settled, productive city with a free
+ * route slot and a partner in reach, while the civ has few traders on the road.
+ */
+function tradeCaravanChoice(ctx: Ctx, city: City, shields: number, can: (id: string) => boolean): string | null {
+  const { game } = ctx;
+  const type = can('freight') ? 'freight' : can('caravan') ? 'caravan' : null;
+  if (!type || city.size < 5 || shields < 4 || (ctx.threat.get(city.id) ?? 0) > 0) return null;
+  if (routesOf(city, game.cities).length >= MAX_ROUTES) return null;
+  const traders = game.units.filter((u) => u.civId === ctx.civId && utype(u.typeId).caravan).length;
+  if (traders >= Math.max(1, Math.ceil(ctx.cities.length / 3))) return null;
+  const partner = game.cities.some((c) => {
+    if (c.id === city.id || c.civId === BARBARIAN_CIV_ID) return false;
+    if (c.civId !== ctx.civId && (ctx.enemies.has(c.civId) || !ctx.civ.met.includes(c.civId))) return false;
+    const d = cheb(city.x, city.y, c.x, c.y);
+    if (d > 20) return false;
+    return c.civId !== ctx.civId || d >= MIN_ROUTE_DISTANCE;
+  });
+  return partner ? type : null;
 }
 
 /** Terrain crews wanted: ~1 per 2 cities, plus more once Engineers (Explosives) arrive. */
@@ -2235,6 +2376,23 @@ function workerChoice(ctx: Ctx, city: City, info: ProdInfo): string | null {
     if (!ctx.mem.crewCities.has(city.id)) ctx.mem.crewCities.set(city.id, ctx.game.turn);
   }
   return id;
+}
+
+/** Id of our city with the most shields this turn (cached per AI turn). */
+function topShieldCity(ctx: Ctx): number {
+  if (ctx.topShieldCityId === undefined) {
+    let best = -1;
+    let bs = -Infinity;
+    for (const c of ctx.cities) {
+      const sh = calcCityYield(c, ctx.game.map, ctx.civ, capitalDist(ctx, c), ctx.game.cities).shields;
+      if (sh > bs) {
+        bs = sh;
+        best = c.id;
+      }
+    }
+    ctx.topShieldCityId = best;
+  }
+  return ctx.topShieldCityId;
 }
 
 function capitalDist(ctx: Ctx, city: City): number {
@@ -2292,15 +2450,21 @@ function assignTiles(ctx: Ctx, city: City, workers: number): void {
     return { dx: c.dx, dy: c.dy, f: y.food, s: y.shields, t: y.trade };
   });
   const pick: typeof scored = [];
-  let food = cy.food + 1 - city.size * 2;
+  const support = game.citySupportCost(city);
+  let food = cy.food + 1 - city.size * 2 - support.food;
+  // tune: shields matter more until the city covers its unit support and still builds
+  // something (Republic/Democracy cities working only ocean made 0 net shields).
+  let shields = cy.shields;
+  const shieldNeed = support.shields + 2 + Math.floor(city.size / 3);
   const pool = [...scored];
   for (let i = 0; i < workers && pool.length; i++) {
     // Food is worth more while the city is not growing.
     const fw = food <= 0 ? 4.5 : food <= 2 ? 3.2 : 2.2;
+    const sw = shields < shieldNeed ? 3.2 : 2;
     let bi = 0;
     let bs = -Infinity;
     pool.forEach((c, j) => {
-      const v = c.f * fw + c.s * 2 + c.t * 1.6;
+      const v = c.f * fw + c.s * sw + c.t * 1.6;
       if (v > bs || (v === bs && (c.dx < pool[bi]!.dx || (c.dx === pool[bi]!.dx && c.dy < pool[bi]!.dy)))) {
         bs = v;
         bi = j;
@@ -2309,6 +2473,7 @@ function assignTiles(ctx: Ctx, city: City, workers: number): void {
     const c = pool.splice(bi, 1)[0]!;
     pick.push(c);
     food += c.f;
+    shields += c.s;
   }
   city.worked = pick.map((c) => ({ dx: c.dx, dy: c.dy }));
 }
@@ -2409,8 +2574,20 @@ function manageRates(ctx: Ctx): void {
       break;
     }
   }
+  // tune: in the space race proper (every part buildable and the Spire standing) a
+  // Civ II AI turns science down and taxes up to buy ship parts.
+  if (spaceRaceMode(ctx)) chosen = Math.min(chosen, 3);
   setScienceRate(civ, chosen);
   setLuxRate(civ, Math.min(lux, 10 - chosen));
+}
+
+/** Every spaceship part is buildable, the Spire stands and our ship is not yet flying. */
+function spaceRaceMode(ctx: Ctx): boolean {
+  const { civ, game } = ctx;
+  if (!['space_flight', 'plastics', 'superconductor'].every((t) => civ.techs.includes(t))) return false;
+  const sp = civ.space;
+  if (sp && (sp.launchedTurn != null || sp.lost || sp.arrived)) return false;
+  return game.cities.some((c) => c.buildings.includes('apollo'));
 }
 
 /** Debug / sim introspection: the AI's private memory for a civ. */

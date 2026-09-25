@@ -132,6 +132,7 @@ import {
   meet,
   tickCeasefires,
   adjustAttitude,
+  noteCityGain,
   adjustReputation,
   ensureDiplo,
   createDiploState,
@@ -2775,6 +2776,7 @@ export class Game {
     const oldCiv = city.civId;
     const newCiv = by.civId;
     if (this.civs[oldCiv] && oldCiv !== BARBARIAN_CIV_ID) adjustAttitude(this.civs[oldCiv]!, newCiv, -15);
+    if (oldCiv !== BARBARIAN_CIV_ID && newCiv !== BARBARIAN_CIV_ID) noteCityGain(this, newCiv, oldCiv);
     const spoils = this.captureSpoils(city, oldCiv, newCiv);
     this.disbandHomedUnits(city, oldCiv);
     if (city.buildings.includes('palace')) this.loseSpaceshipWithCapital(oldCiv, city);

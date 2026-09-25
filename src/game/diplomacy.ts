@@ -379,6 +379,15 @@ export interface DiploState {
    * window and the turn the window started. Absent in old saves.
    */
   patience?: Record<number, { refused: number; since: number }>;
+  /** Turn civ a last took a city from civ b, keyed "a>b" (tune; absent in old saves). */
+  lastGain?: Record<string, number>;
+}
+
+/** Record a city taken in war (feeds warPressure: momentum vs stalemate). */
+export function noteCityGain(game: Game, winner: number, loser: number): void {
+  const d = ensureDiplo(game);
+  if (!d.lastGain) d.lastGain = {};
+  d.lastGain[`${winner}>${loser}`] = game.turn;
 }
 
 export type DiploEventKind =
@@ -461,6 +470,7 @@ export function hydrateDiploState(raw: unknown): DiploState {
   if (r.stats && typeof r.stats === 'object') d.stats = { ...EMPTY_STATS(), ...r.stats };
   if (r.personality && typeof r.personality === 'object') d.personality = { ...r.personality };
   if (r.patience && typeof r.patience === 'object') d.patience = { ...r.patience };
+  if (r.lastGain && typeof r.lastGain === 'object') d.lastGain = { ...r.lastGain };
   return d;
 }
 
@@ -1015,7 +1025,18 @@ export function warPressure(game: Game, evalId: number, otherId: number): number
   const p = personalityOf(evalId);
   let s = 0;
   s += (po / Math.max(1, pe) - 1) * 40; // losing → positive
-  s += Math.min(30, turnsAtWar(game, evalId, otherId) - 12); // weariness
+  const since = turnsAtWar(game, evalId, otherId);
+  s += Math.min(30, since - 12); // weariness
+  // tune: a war that has stopped paying (no city taken for a long while) grows
+  // stale, and a recent conquest keeps the winner going. Endless stalemates kept
+  // AIs in war governments at a 30% science rate for 100+ turns.
+  const d = ensureDiplo(game);
+  const gain = d.lastGain?.[`${evalId}>${otherId}`];
+  const warStart = game.turn - since;
+  const lastProgress = gain !== undefined && gain >= warStart ? gain : warStart;
+  const stale = game.turn - lastProgress;
+  if (stale > 25) s += Math.min(35, stale - 25);
+  if (gain !== undefined && game.turn - gain <= 12 && gain >= warStart) s -= 15;
   s -= p.aggression * 12;
   s -= p.militarism * 5;
   if (hasSenate(game.civs[evalId]!.government)) s += 20;
