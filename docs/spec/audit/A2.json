@@ -1,0 +1,1325 @@
+[
+ {
+  "id": "UNIT-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:109 UnitType; src/game/pedia.ts:35 unitEntry; check UNIT-01",
+  "gap": "Pedia text is wrong about damage: src/game/pedia.ts:73 says \"each won round deals FP×10 damage\", but the engine deals FP×1 per round (combat.ts:41 ROUND_DAMAGE = 1) on 10/20/30/40 HP (check UNIT-01b)."
+ },
+ {
+  "id": "UNIT-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1122 canUnitEnter; check UNIT-02",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-03",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:566 spawnUnit; check UNIT-03/03b/03c",
+  "gap": "Barracks, Sun Tzu (Drillfield) and Lighthouse (Beacon) make veterans. Port Facility does not make veteran ships, and Airport does not make veteran aircraft."
+ },
+ {
+  "id": "UNIT-04",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/combat.ts:44 VET_BONUS [1,1.5,1.75,2]; src/game/combat.ts:350 PROMOTE_CHANCE; src/game/types.ts VETERAN_LABELS; check UNIT-04",
+  "gap": "Epoch has four levels (Recruit/Veteran/Hardened/Elite, up to x2). Civ II has one veteran level (x1.5). The choice is deliberate but changes balance."
+ },
+ {
+  "id": "UNIT-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4468 upgradeTarget; check UNIT-05",
+  "gap": "Obsolete units stay. Epoch also lets you pay gold to upgrade a unit in any own city (game.ts:4504 upgradeUnit). Civ II has no paid upgrade; units upgrade only through Leonardo."
+ },
+ {
+  "id": "UNIT-06",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3448 citySupportCost; src/game/game.ts:3462 isAggressivelyDeployed; check UNIT-06",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-07",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1865 tryAttack (attack<=0 refused); src/game/game.ts:1826 attackOdds; check UNIT-07",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-08",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:948 refreshVision (r = 2 land/sea, 3 air); src/game/map.ts:1129 revealAround; check UNIT-08/08b",
+  "gap": "Every land and sea unit sees 2 tiles and aircraft see 3. Civ II units see 1, and only named ships, aircraft and Spies see 2. Scouting, sentries and fog tactics are all looser as a result."
+ },
+ {
+  "id": "UNIT-09",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3899 healUnits; check UNIT-09",
+  "gap": "Units on a carrier deck never heal, because embarked units are skipped at G:3902. Civ II repairs aircraft on carriers."
+ },
+ {
+  "id": "UNIT-10",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:829 unitMoveAllowance; check UNIT-10",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-11",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/ui/renderer.ts:570 drawUnitOverlay; src/ui/renderer.ts:425 fortify pip",
+  "gap": "Each unit shows a civ-colour shield and an HP bar (green/yellow/red). The shield carries no order letter (F/S/G/K/X). Only fortified units get a pip, and sentried units are not greyed."
+ },
+ {
+  "id": "UNIT-12",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/ui/renderer.ts:351 stack.sort; src/ui/renderer.ts:65 STACK_BADGE_MIN_ZOOM",
+  "gap": "Stacks fan out with a xN chip. The chip is hidden below zoom 0.8. The unit drawn on top is the selected one (or the lowest id), not the best defender."
+ },
+ {
+  "id": "UNIT-13",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:566 (no hard caps); check UNIT-13",
+  "gap": "A turn with 2048 units runs cleanly. There is no engine limit at all."
+ },
+ {
+  "id": "UNIT-14",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2132 BARBARIAN_RANSOM, src/game/game.ts:2134 captureBarbarianLeader; check UNIT-14",
+  "gap": "The ransom is a flat 100 gold and does not vary with barbarian level (Civ II: 50-150)."
+ },
+ {
+  "id": "UNIT-15",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4448 Leonardo in applyWonderUpkeep; check UNIT-15",
+  "gap": "Leonardo jumps a unit to the newest type in its obsoleteBy chain rather than one step, and restores it to full HP."
+ },
+ {
+  "id": "UNIT-16",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:144 antiMounted; src/game/types.ts:562-574 mounted flags; check UNIT-16",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-17",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:901 zocBlocks (ignoreZoc); check UNIT-17",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-18",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/pathfinding.ts:28 landStepCost (allAsRoad); check UNIT-18",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-19",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts:592 submarine (no stealth field); src/ui/renderer.ts:333 draws every unit on a visible tile; check UNIT-19/UT-48b",
+  "gap": "Submarines are always visible, can shore-bombard land units, and carry no missiles. No unit detects submarines, because there is nothing to detect."
+ },
+ {
+  "id": "UNIT-20",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:1262 findUnitPath coastalOnly; src/game/game.ts:1474 moveUnit (no coast check); check UNIT-20/20b",
+  "gap": "There is no loss at sea. Epoch instead keeps Triremes near the coast when pathing, but the rule leaks. Repro: put a Trireme on coast-adjacent ocean and click an adjacent open-sea tile. moveUnitAlongPath moves it anyway, because the goal tile is exempt and a single step calls moveUnit directly."
+ },
+ {
+  "id": "UNIT-21",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1731 landOnCarrier; src/game/game.ts:1721 carrierAt; check UNIT-21",
+  "gap": "Submarines cannot carry missiles (missiles are missing too)."
+ },
+ {
+  "id": "UNIT-22",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4537 paradropInfo; check UNIT-22",
+  "gap": "Drops start only from a city, because airbases do not exist. The drop also requires full moves."
+ },
+ {
+  "id": "UNIT-23",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1873 tryAttack embarked check; check UNIT-23",
+  "gap": ""
+ },
+ {
+  "id": "UNIT-24",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3920 helicopter hpDrain; check UNIT-24",
+  "gap": "Flat loss of 2 HP per turn."
+ },
+ {
+  "id": "UNIT-25",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:1752 tryAirAction falls through to moveUnit; check UNIT-25/25b",
+  "gap": "Aircraft cannot capture a city. A Fighter can still fly into an empty enemy city and park there."
+ },
+ {
+  "id": "UT-01",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-01",
+  "gap": "x5 anti-air works (combat.ts:171)."
+ },
+ {
+  "id": "UT-02",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-02",
+  "gap": "Treats all terrain as road."
+ },
+ {
+  "id": "UT-03",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-03",
+  "gap": "Cost 20 (Civ II 30)."
+ },
+ {
+  "id": "UT-04",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-04",
+  "gap": "Armor is 12/6/3, cost 90 (Civ II 10/5/3, cost 80). Epoch adds a Tank (10/5/3, cost 80, Automobile) that sits in between."
+ },
+ {
+  "id": "UT-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-05",
+  "gap": ""
+ },
+ {
+  "id": "UT-06",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-06",
+  "gap": "Cost 140 (Civ II 160)."
+ },
+ {
+  "id": "UT-07",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-07",
+  "gap": "Requires Flight (Civ II: Advanced Flight). Range is 1 turn (fuel 8 = moves 8; Civ II: 2 turns). Ground units can attack it. It bombards with one roll for 35% of max HP instead of the normal combat rounds (combat.ts:421)."
+ },
+ {
+  "id": "UT-08",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-08",
+  "gap": "Cost 50 (Civ II 40)."
+ },
+ {
+  "id": "UT-09",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-09",
+  "gap": "Cost 40 (Civ II 50)."
+ },
+ {
+  "id": "UT-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-10",
+  "gap": "Carries 3."
+ },
+ {
+  "id": "UT-11",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-11",
+  "gap": "Carries 8 aircraft."
+ },
+ {
+  "id": "UT-12",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-12",
+  "gap": ""
+ },
+ {
+  "id": "UT-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-13",
+  "gap": "Obsoleted by Armor."
+ },
+ {
+  "id": "UT-14",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-14",
+  "gap": "Obsoleted by Knight (Civ II: Polytheism → Elephant)."
+ },
+ {
+  "id": "UT-15",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-15",
+  "gap": "Moves 10 (Civ II 12)."
+ },
+ {
+  "id": "UT-16",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-16",
+  "gap": "Does not detect submarines (submarines cannot hide)."
+ },
+ {
+  "id": "UT-17",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-17",
+  "gap": ""
+ },
+ {
+  "id": "UT-18",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-18",
+  "gap": "Moves 8 (Civ II 6). Does not detect submarines."
+ },
+ {
+  "id": "UT-19",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-19",
+  "gap": "Stats match. Envoys are not consumed by missions (see ESP-02)."
+ },
+ {
+  "id": "UT-20",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-20",
+  "gap": "Defence 1 (Civ II 2)."
+ },
+ {
+  "id": "UT-21",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-21",
+  "gap": "Moves 1 (Civ II 2)."
+ },
+ {
+  "id": "UT-22",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-22",
+  "gap": ""
+ },
+ {
+  "id": "UT-23",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-23",
+  "gap": "Treats all terrain as road and ignores ZOC."
+ },
+ {
+  "id": "UT-24",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-24",
+  "gap": "Fanatics do not exist."
+ },
+ {
+  "id": "UT-25",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-25",
+  "gap": "Moves and fuel 6 (Civ II 10)."
+ },
+ {
+  "id": "UT-26",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-26",
+  "gap": "Requires Industrialization (Civ II: The Corporation). Earns the same revenue as a Caravan instead of +50% (check UT-26b)."
+ },
+ {
+  "id": "UT-27",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-27",
+  "gap": "Carries 2."
+ },
+ {
+  "id": "UT-28",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-28",
+  "gap": "Carries 4."
+ },
+ {
+  "id": "UT-29",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-29",
+  "gap": "Loses 2 HP per turn away from a city or carrier."
+ },
+ {
+  "id": "UT-30",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-30",
+  "gap": ""
+ },
+ {
+  "id": "UT-31",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-31",
+  "gap": "Ignores Walls."
+ },
+ {
+  "id": "UT-32",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-32",
+  "gap": ""
+ },
+ {
+  "id": "UT-33",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-33",
+  "gap": ""
+ },
+ {
+  "id": "UT-34",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-34",
+  "gap": "Maps to Swordsman. Epoch adds its own Legion (5/2/1, The Republic)."
+ },
+ {
+  "id": "UT-35",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-35",
+  "gap": "Amphibious attack works."
+ },
+ {
+  "id": "UT-36",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-36",
+  "gap": ""
+ },
+ {
+  "id": "UT-37",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-37",
+  "gap": "Cost 40 (Civ II 30)."
+ },
+ {
+  "id": "UT-38",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-38",
+  "gap": "The Nuclear Missile does not exist."
+ },
+ {
+  "id": "UT-39",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-39",
+  "gap": "Paradrops up to 10 tiles."
+ },
+ {
+  "id": "UT-40",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-40",
+  "gap": "Stats match. Partisans never appear when a city is captured (check UT-40b)."
+ },
+ {
+  "id": "UT-41",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-41",
+  "gap": ""
+ },
+ {
+  "id": "UT-42",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-42",
+  "gap": "x2 defence vs mounted units works."
+ },
+ {
+  "id": "UT-43",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-43",
+  "gap": "Cost 50 (Civ II 40)."
+ },
+ {
+  "id": "UT-44",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-44",
+  "gap": ""
+ },
+ {
+  "id": "UT-45",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-45",
+  "gap": "Defence 1 and cost 60 (Civ II: defence 0, cost 30)."
+ },
+ {
+  "id": "UT-46",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-46",
+  "gap": "18/5/10 (Civ II 14/5/12)."
+ },
+ {
+  "id": "UT-47",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-47",
+  "gap": "Moves and fuel 8 (Civ II 14)."
+ },
+ {
+  "id": "UT-48",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-48",
+  "gap": "Attack 12 (Civ II 10). Not invisible, carries no missiles, and can attack land units (check UT-48b)."
+ },
+ {
+  "id": "UT-49",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-49",
+  "gap": "Carries 8."
+ },
+ {
+  "id": "UT-50",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-50",
+  "gap": "Stats match. The loss-at-sea rule is missing (see UNIT-20)."
+ },
+ {
+  "id": "UT-51",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-51",
+  "gap": ""
+ },
+ {
+  "id": "UT-52",
+  "pri": "P2",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:555-608 UNIT_TYPES; check UT-52",
+  "gap": "The leader is an Explorer with the barbLeader flag (0/1/1, cost 30). Civ II: 0/0/1."
+ },
+ {
+  "id": "MOVE-01",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:936 canAffordStep; check MOVE-01",
+  "gap": "The rule is deterministic: with at least 1 whole MP left, or full MP, the step always succeeds; with less than 1 MP it never does. Civ II rolls a chance of remaining/cost. The code calls this a deliberate simplification."
+ },
+ {
+  "id": "MOVE-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:842 enemyZocTiles; src/game/game.ts:901 zocBlocks; check MOVE-02/02b",
+  "gap": "Only civs at war exert ZOC. In Civ II any non-allied unit does."
+ },
+ {
+  "id": "MOVE-03",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1122 canUnitEnter; check MOVE-03",
+  "gap": ""
+ },
+ {
+  "id": "MOVE-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1503 embark in moveUnit; src/ui/app.ts:3808 await-ship; check MOVE-04",
+  "gap": ""
+ },
+ {
+  "id": "MOVE-05",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1646 disembarkUnit; check MOVE-05",
+  "gap": "The player picks the landing tile. There is no 'u' key (see ORD-19)."
+ },
+ {
+  "id": "MOVE-06",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:1558 fuel per step; src/game/game.ts:3780 resetUnitMoves; check MOVE-06/06b",
+  "gap": "Fuel counts tiles, not turns, and carries over between turns. A Fighter can end its turn in the field and only crashes when fuel reaches 0. Bomber range is 1 turn, not 2. AI aircraft regain +1 fuel per turn in the field (game.ts:3786), which human aircraft do not, so the rules are asymmetric."
+ },
+ {
+  "id": "MOVE-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1809 missile removed; check MOVE-07",
+  "gap": ""
+ },
+ {
+  "id": "MOVE-08",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/game.ts:1865 tryAttack (no air-target restriction); check MOVE-08",
+  "gap": "Any unit can attack an aircraft in the field. Repro: a Rifleman next to an enemy Bomber on grassland attacks it with normal odds."
+ },
+ {
+  "id": "MOVE-09",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1752 tryAirAction; check MOVE-09",
+  "gap": ""
+ },
+ {
+  "id": "MOVE-10",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1329 setGoto; src/game/game.ts:1389 advanceGoto; check MOVE-10",
+  "gap": "There is no \"go to city by name\" list."
+ },
+ {
+  "id": "MOVE-11",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "no airlift in src/game/game.ts; check MOVE-11",
+  "gap": ""
+ },
+ {
+  "id": "MOVE-12",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "no go-home order in src/game/game.ts/src/ui/app.ts; check MOVE-12",
+  "gap": ""
+ },
+ {
+  "id": "MOVE-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2899 setExplore; check MOVE-13",
+  "gap": ""
+ },
+ {
+  "id": "MOVE-14",
+  "pri": "P2",
+  "status": "DIVERGENT-OK",
+  "evidence": "src/ui/renderer.ts:313 drawBorders (Civ III-style); src/game/game.ts:3026 tileOwner",
+  "gap": "Epoch draws national borders, but they only affect the pillage log text. You cannot ask trespassing units to leave."
+ },
+ {
+  "id": "MOVE-15",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/game.ts:1154 tryMoveOrAttack → src/game/game.ts:1865 tryAttack → src/game/game.ts:2087 authorizeCityCapture; check MOVE-15",
+  "gap": "Entering an allied city counts as attacking it. Repro: ally with a civ, then move a Warrior into its empty city. Under Autocracy the engine declares a sneak-attack war and captures the city; the UI warns first. A Senate blocks the move instead. Allied units can never share or heal in each other's cities."
+ },
+ {
+  "id": "CBT-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:362 resolveCombat; src/game/combat.ts:218 fightDistribution; check CBT-01",
+  "gap": "4 vs 2 wins 88% of the time. The spec text says a lost round costs 10×FP HP, while the engine takes FP HP from a 10/20/30/40 pool (combat.ts:41); that matches Civ II and Freeciv in practice. Epoch also adds flat tech bonuses to combat (techBonuses.ts:99/113: +1 attack from Tactics and Combined Arms, +1 defence from Laser, Stealth and Guerrilla Warfare). Civ II has no such bonuses."
+ },
+ {
+  "id": "CBT-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:121-199 combatStrengths; check CBT-02",
+  "gap": ""
+ },
+ {
+  "id": "CBT-03",
+  "pri": "P0",
+  "status": "BUG",
+  "evidence": "src/game/combat.ts:493 pickDefender; check CBT-03",
+  "gap": "Ties go to the first unit in the list. A Settler (D1, 20 HP) scores the same as a Spearman (D2, 10 HP) on open ground, so the Settler defends the stack and loses it. Repro: stack a Settler (added first) with a Spearman, then attack with a Swordsman; pickDefender returns the Settler. Break ties on defence strength, or weight HP less."
+ },
+ {
+  "id": "CBT-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1943 stack kill; check CBT-04",
+  "gap": ""
+ },
+ {
+  "id": "CBT-05",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:140 fortify / city; check CBT-05",
+  "gap": "Fortify takes effect at once (Civ II needs a turn). Ships can also be \"fortified\" through the UI."
+ },
+ {
+  "id": "CBT-06",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:150-160 walls; check CBT-06/06b",
+  "gap": ""
+ },
+ {
+  "id": "CBT-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:161 coastal_defense; check CBT-07",
+  "gap": ""
+ },
+ {
+  "id": "CBT-08",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:165 sam_battery; src/game/combat.ts:432 resolveBombard; check CBT-08",
+  "gap": ""
+ },
+ {
+  "id": "CBT-09",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:171 antiAir; check CBT-09",
+  "gap": ""
+ },
+ {
+  "id": "CBT-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:144; check CBT-10",
+  "gap": ""
+ },
+ {
+  "id": "CBT-11",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:121 VET_BONUS; check CBT-11",
+  "gap": ""
+ },
+ {
+  "id": "CBT-12",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/combat.ts:109 combatStrengths (no moves term); src/game/game.ts:1935 tryAttack; check CBT-12",
+  "gap": "A unit with 1/3 MP left attacks at full strength."
+ },
+ {
+  "id": "CBT-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:182-192; check CBT-13/13b",
+  "gap": ""
+ },
+ {
+  "id": "CBT-14",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/combat.ts:109 (no air-vs-helicopter rule); check CBT-14",
+  "gap": ""
+ },
+ {
+  "id": "CBT-15",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:390 installRules virtualWalls/defenseMult; check CBT-15",
+  "gap": ""
+ },
+ {
+  "id": "CBT-16",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/difficulty.ts:22 barbarianDelay/barbarianChance; src/game/barbarians.ts:15; check CBT-16",
+  "gap": "Level and difficulty change only how often barbarians spawn and how big the bands are, plus 25% veterans on Raging. Barbarian attack strength never scales."
+ },
+ {
+  "id": "CBT-17",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:350 PROMOTE_CHANCE; check CBT-17",
+  "gap": "Recruits promote 50% of the time; later levels promote at 33% and 20%."
+ },
+ {
+  "id": "CBT-18",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:5297 syncCombatFeedback; src/game/sound.ts:330 sfxCombat",
+  "gap": "Combat plays a sound and shows an ATK→DEF text panel. Nothing flashes or explodes on the map."
+ },
+ {
+  "id": "CBT-19",
+  "pri": "P2",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:3537 combatHistory (last 80, UI memory only); src/game/game.ts:714 recordCombat",
+  "gap": "The turn report lists recent fights. There is no persistent casualty list with unit, date, place and enemy, and no Defense Minister page."
+ },
+ {
+  "id": "CBT-20",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1943 (city exempt); check CBT-20",
+  "gap": ""
+ },
+ {
+  "id": "CBT-21",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:154 ignoreWalls; check CBT-21",
+  "gap": ""
+ },
+ {
+  "id": "CBT-22",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:574 playerSneakAttack, :535 recordWarDeclaration; check CBT-22",
+  "gap": ""
+ },
+ {
+  "id": "CBT-23",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:381 loop to death; check CBT-23",
+  "gap": "Bomber bombardment (combat.ts:421) is a single roll and can leave both units alive."
+ },
+ {
+  "id": "CBT-24",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "no simplified-combat option",
+  "gap": ""
+ },
+ {
+  "id": "NUKE-01",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-01",
+  "gap": "There is no Nuclear Missile unit."
+ },
+ {
+  "id": "NUKE-02",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-02",
+  "gap": "Nothing detonates."
+ },
+ {
+  "id": "NUKE-03",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-03",
+  "gap": "There is no SDI Defense improvement."
+ },
+ {
+  "id": "NUKE-04",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-04",
+  "gap": "Nothing triggers condemnation."
+ },
+ {
+  "id": "NUKE-05",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/aiDiplo.ts (no nuclear dialogue)",
+  "gap": "No diplomacy talk of nuclear weapons."
+ },
+ {
+  "id": "NUKE-06",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-06",
+  "gap": "There is no Plant Nuclear Device mission."
+ },
+ {
+  "id": "NUKE-07",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-07",
+  "gap": "Tiles have one pollution flag only; there is no fallout."
+ },
+ {
+  "id": "NUKE-08",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-08",
+  "gap": "There is no Nuclear Plant; Epoch's \"Nuclear Power\" tech only makes Power Plants clean."
+ },
+ {
+  "id": "NUKE-09",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts UNIT_TYPES/BUILDINGS (none); check NUKE-09",
+  "gap": "There is no Manhattan Project."
+ },
+ {
+  "id": "ORD-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2356 skipUnit; src/ui/app.ts:3044 Space; check ORD-01",
+  "gap": ""
+ },
+ {
+  "id": "ORD-02",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:3052 Tab/\".\"; src/ui/app.ts:3317 WASD camera pan; check ORD-02",
+  "gap": "There is no Wait key; \"w\" pans the camera. Tab and \".\" move to the next unit but do not send the current one to the back of the queue."
+ },
+ {
+  "id": "ORD-03",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:2387 wakeSentriesNearEnemies; src/ui/app.ts:3818 sentry button; check ORD-03/03b",
+  "gap": "Sentried units wake when an enemy comes within 2 tiles. There is no \"s\" key (\"s\" pans the camera), and sentried units are not drawn greyed."
+ },
+ {
+  "id": "ORD-04",
+  "pri": "P0",
+  "status": "BUG",
+  "evidence": "src/game/game.ts:2341 fortifyUnit; src/game/game.ts:2422 wakeUnit; check ORD-04b",
+  "gap": "Fortify gives +50% and shows a pip. Bug: wakeUnit refills moves whenever movesLeft is 0. Repro: move a Horseman 2 tiles (0 MP), press F, press F again; it has 2 MP and can move again. The same works with Skip then Wake, or Settler job then Wake. Units get unlimited moves."
+ },
+ {
+  "id": "ORD-05",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:2315 foundCity; src/ui/app.ts:3782 found; check ORD-05",
+  "gap": "\"b\" founds the city with an automatic name. There is no naming prompt."
+ },
+ {
+  "id": "ORD-06",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:3080 hotkeyAction (\"r\" road, \"l\" rail); src/game/game.ts:2535 jobCheck; check ORD-06",
+  "gap": "Railroad has its own key, \"l\". Pressing \"r\" on a road tile says \"Road already present\"."
+ },
+ {
+  "id": "ORD-07",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:2535 jobCheck irrigation; check ORD-07",
+  "gap": "\"i\" on an irrigated tile says \"Already irrigated\". Farmland is a separate Build-menu button with no hotkey."
+ },
+ {
+  "id": "ORD-08",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts:3095; src/game/game.ts:2535; check ORD-08",
+  "gap": ""
+ },
+ {
+  "id": "ORD-09",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2583 transform engineer-only; check ORD-09",
+  "gap": "The key is \"o\"."
+ },
+ {
+  "id": "ORD-10",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:3101 \"o\" = fortress for Settlers; check ORD-10",
+  "gap": "The fortress key is \"o\" (Shift+O for Engineers). \"f\" on a Settler fortifies the civilian instead."
+ },
+ {
+  "id": "ORD-11",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/types.ts:98 Improvement (no airbase); check ORD-11",
+  "gap": ""
+ },
+ {
+  "id": "ORD-12",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:2544 clean job; src/ui/app.ts:4421 Clean button; check ORD-12/12b",
+  "gap": "Cleaning works from the Build menu. \"p\" is Pillage, so cleaning has no hotkey."
+ },
+ {
+  "id": "ORD-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3079 pillage; src/ui/app.ts:3105; check ORD-13",
+  "gap": "Plain \"p\" pillages too, so a mistyped key costs a tile improvement (no confirmation)."
+ },
+ {
+  "id": "ORD-14",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3003 setAutoWork; check ORD-14",
+  "gap": ""
+ },
+ {
+  "id": "ORD-15",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3126 joinCity; check ORD-15",
+  "gap": ""
+ },
+ {
+  "id": "ORD-16",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1329 setGoto; src/ui/app.ts:3103; check ORD-16",
+  "gap": ""
+ },
+ {
+  "id": "ORD-17",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/ui/app.ts:3107 \"h\" = rehome only; check ORD-17",
+  "gap": ""
+ },
+ {
+  "id": "ORD-18",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3111 rehomeUnit; check ORD-18",
+  "gap": ""
+ },
+ {
+  "id": "ORD-19",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:3085 \"u\" = wake/upgrade; src/ui/app.ts:3950 Unload button; check ORD-19",
+  "gap": "\"u\" wakes or upgrades a unit. Unloading goes through an \"Unload all\"/\"Land\" button that asks for a tile."
+ },
+ {
+  "id": "ORD-20",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:3111 \"x\" = paradrop; src/game/game.ts:4553 paradrop; check ORD-20",
+  "gap": "Paradrop is on \"x\", not \"p\", and works only from cities."
+ },
+ {
+  "id": "ORD-21",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/ui/app.ts:3099 \"l\" = railroad; check ORD-21",
+  "gap": ""
+ },
+ {
+  "id": "ORD-22",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts:3111; src/game/game.ts:2899; check ORD-22",
+  "gap": ""
+ },
+ {
+  "id": "ORD-23",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:5082 disbandUnit; src/ui/app.ts:3839 two-tap button; check ORD-23/23b",
+  "gap": "Disbanding in a city refunds 50% of the shields. There is no Shift+D; disband is a button tapped twice to confirm."
+ },
+ {
+  "id": "ORD-24",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:977 selectTile cycles the stack; src/ui/app.ts:2493 units-here sheet",
+  "gap": ""
+ },
+ {
+  "id": "ORD-25",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:2952 Enter; src/ui/app.ts:3060 Ctrl returns early; check ORD-25",
+  "gap": "Enter ends the turn, but only when no unit needs orders. There is no Ctrl+N, and no way to end the turn with units still unmoved, which is what Civ II allows."
+ },
+ {
+  "id": "ORD-26",
+  "pri": "P2",
+  "status": "PARTIAL",
+  "evidence": "src/ui/renderer.ts:425 fortify pip only",
+  "gap": "Only fortified units are marked. Sentry, Goto, auto-work and explore have no marker."
+ },
+ {
+  "id": "ORD-27",
+  "pri": "P0",
+  "status": "MISSING",
+  "evidence": "src/ui/app.ts:3317 arrows/WASD pan the camera; check ORD-27",
+  "gap": "There is no keypad or arrow-key unit movement."
+ },
+ {
+  "id": "ORD-28",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:977 selectTile → tryMoveOrAttack; src/ui/app.ts:1895",
+  "gap": ""
+ },
+ {
+  "id": "ORD-29",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/game.ts:1207 noteArrival; src/ui/app.ts:1903 caravan click → finishTradeRoute; src/ui/app.ts:4465 Help Wonder/Open Route buttons",
+  "gap": "There is no arrival pop-up. Clicking a city with a Caravan opens a route at once. Help Wonder is an action-bar button. The Enter Marketplace and Keep Moving choices are missing."
+ },
+ {
+  "id": "ORD-30",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:4445 spy-menu; src/game/espionage.ts:39 spyActionsAvailable",
+  "gap": "The action bar shows all 5 missions every time, whether or not they apply, with truncated labels and no gold prices. Most Civ II missions are missing (see ESP)."
+ },
+ {
+  "id": "ESP-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1161 tryMoveOrAttack spy branch; check ESP-01",
+  "gap": "AI civs never build or use Envoys or Agents (no espionage code in ai.ts)."
+ },
+ {
+  "id": "ESP-02",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/espionage.ts:83 embassy; src/game/game.ts:3209 doSpy; check ESP-02",
+  "gap": "An embassy attempt fails 25% of the time (plus the counter-spy roll) and loses the Envoy. A successful attempt keeps the Envoy and gives the target a free embassy with you as well."
+ },
+ {
+  "id": "ESP-03",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/espionage.ts:74 investigate; check ESP-03",
+  "gap": "You get a one-line log report (size, production, buildings, gold), not a read-only city screen. The Envoy is never consumed."
+ },
+ {
+  "id": "ESP-04",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/espionage.ts:102 steal_tech; check ESP-04",
+  "gap": "Theft succeeds 40% of the time, plus unit bonuses. A city can be robbed any number of times. The tech is random; Agents cannot choose. No incident."
+ },
+ {
+  "id": "ESP-05",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/espionage.ts:124 sabotage; check ESP-05",
+  "gap": "Sabotage cuts stored shields to 25% and 30% of the time clears production. It never destroys an improvement, and targets cannot be picked."
+ },
+ {
+  "id": "ESP-06",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/espionage.ts:6 SpyAction; check ESP-06",
+  "gap": ""
+ },
+ {
+  "id": "ESP-07",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/espionage.ts:142 incite, src/game/espionage.ts:171 inciteCost; src/game/game.ts:4127 revoltCity; check ESP-07/07b/07c/07d",
+  "gap": "Cost is size×40 + 5% of the target's gold, ignoring distance, disorder, Courthouse and units. Even after paying, success is a 25-70% roll, and failure still costs half the price. Capitals and Commonwealth (Democracy) cities can be incited. Bug: units supported by another city stay inside the flipped city under their old owner. Units supported by the city are disbanded, not transferred."
+ },
+ {
+  "id": "ESP-08",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/espionage.ts:6; check ESP-08",
+  "gap": ""
+ },
+ {
+  "id": "ESP-09",
+  "pri": "P0",
+  "status": "MISSING",
+  "evidence": "src/game/espionage.ts:6 (no unit missions); check ESP-09",
+  "gap": "Envoys cannot bribe units at all."
+ },
+ {
+  "id": "ESP-10",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "check ESP-10",
+  "gap": ""
+ },
+ {
+  "id": "ESP-11",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "check ESP-11",
+  "gap": ""
+ },
+ {
+  "id": "ESP-12",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/espionage.ts:113/132 random \"consumed\"; check ESP-12",
+  "gap": "Agents survive by chance (35-40% are consumed) and stay in the target city. They never return home or gain veterancy."
+ },
+ {
+  "id": "ESP-13",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/espionage.ts:31 counterspyChance; check ESP-13",
+  "gap": "Counter-espionage is a flat 15%, +20% with a Police Station, +10% under Creed or Collective, capped at 55%. Defending Envoys and Agents in the city have no effect."
+ },
+ {
+  "id": "ESP-14",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "check ESP-14",
+  "gap": ""
+ },
+ {
+  "id": "ESP-15",
+  "pri": "P1",
+  "status": "MISSING",
+  "evidence": "src/game/game.ts:3209 doSpy (no reputation/casus belli); check ESP-15",
+  "gap": "A caught spy costs no reputation and gives no casus belli."
+ },
+ {
+  "id": "ESP-16",
+  "pri": "P3",
+  "status": "MISSING",
+  "evidence": "src/game/espionage.ts (barbarian cities not special-cased)",
+  "gap": ""
+ },
+ {
+  "id": "ESP-17",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/espionage.ts:171 inciteCost; check ESP-17",
+  "gap": ""
+ },
+ {
+  "id": "ESP-18",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/game.ts:566 spawnUnit (no government veteran rule); check ESP-18",
+  "gap": ""
+ },
+ {
+  "id": "ESP-19",
+  "pri": "P3",
+  "status": "MISSING",
+  "evidence": "no bribe mission",
+  "gap": ""
+ },
+ {
+  "id": "ESP-20",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:4452 spy-menu; check ESP-20",
+  "gap": "The missions appear as action-bar buttons: no dialog, no gold prices, no target submenus. The incite price appears only in the failure message."
+ },
+ {
+  "id": "BAR-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/barbarians.ts:36 ensureBarbarianCiv; src/game/game.ts:3730 barbarians after AI; check BAR-01",
+  "gap": "The barbarian colour is brown (#78543c), not red."
+ },
+ {
+  "id": "BAR-02",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/barbarians.ts:279 spawnBarbarians; src/game/barbarians.ts:246 spawnSeaRaid; check BAR-02",
+  "gap": "Each turn has a chance of a raid, rather than the fixed Civ II uprising cycle."
+ },
+ {
+  "id": "BAR-03",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/huts.ts:158; check BAR-03",
+  "gap": "Village barbarians come without a leader."
+ },
+ {
+  "id": "BAR-04",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/barbarians.ts:96 BARB_LADDER; check BAR-04",
+  "gap": "The ladder stops at Riflemen/Cavalry/Cannon, and the pool is the newest 3 types. No Legion/Swordsman-era variety later on, and no Partisans or later units."
+ },
+ {
+  "id": "BAR-05",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/barbarians.ts (no ransom offer); check BAR-05",
+  "gap": ""
+ },
+ {
+  "id": "BAR-06",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/game/barbarians.ts:441 garrison; check BAR-06",
+  "gap": "A barbarian city adds its newest pool unit as a garrison 8-15% of the time. It does not build the unit type that took it, and has no slow-growth rule."
+ },
+ {
+  "id": "BAR-07",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/types.ts:386 BarbarianLevel; src/game/barbarians.ts:15; src/game/huts.ts:94 barbsAllowed; check BAR-07",
+  "gap": "The levels are Off, Sedentary, Restless and Raging; there is no Villages Only. Off also stops villages from releasing barbarians, and Sedentary still has uprisings."
+ },
+ {
+  "id": "BAR-08",
+  "pri": "P0",
+  "status": "PARTIAL",
+  "evidence": "src/game/huts.ts:101 outcome table; check BAR-08",
+  "gap": "The outcomes are gold (25-100), tech, mercenaries, nomad Settlers and barbarians. A free city and \"nothing\" never happen. Tech is still granted after anyone learns Invention."
+ },
+ {
+  "id": "BAR-09",
+  "pri": "P2",
+  "status": "MISSING",
+  "evidence": "src/game/game.ts:1598 (only land units pop villages); check BAR-09",
+  "gap": "Aircraft fly over villages and leave them untouched. Working a village tile does not remove it either."
+ },
+ {
+  "id": "BAR-10",
+  "pri": "P3",
+  "status": "MISSING",
+  "evidence": "no bribe mission",
+  "gap": ""
+ },
+ {
+  "id": "BAR-11",
+  "pri": "P3",
+  "status": "MISSING",
+  "evidence": "src/game/barbarians.ts messages (\"Barbarians spotted near…\")",
+  "gap": "Barbarian tribes have no names."
+ },
+ {
+  "id": "BAR-12",
+  "pri": "P3",
+  "status": "DIVERGENT-OK",
+  "evidence": "n/a",
+  "gap": "The spec says this is not needed for base parity."
+ },
+ {
+  "id": "BAR-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2118 playerPropose rejects barbarians; check BAR-13",
+  "gap": ""
+ },
+ {
+  "id": "BAR-14",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2186 captureCity (barbarians exempt); check BAR-14",
+  "gap": ""
+ }
+]
