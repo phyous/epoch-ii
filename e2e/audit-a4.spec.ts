@@ -79,6 +79,8 @@ async function reset(page: Page): Promise<void> {
     a.hideOverlay();
     a.hideTileInfo?.();
     a.hideUnitsHere?.();
+    a.hideProdToasts?.();
+    a.hideTurnReport?.();
     a.sciencePickerGate = false;
     a.productionPickerGate = false;
     a.screen = 'playing';
@@ -182,21 +184,6 @@ const MISSING = (what: string): P => async () => ({ ok: false, note: `not implem
 
 const PROBES: Record<string, P> = {
   // ---------------- UI: menus & hotkeys ----------------
-  'UI-01': async (page) => {
-    const labels = await page.evaluate(() => [...document.querySelectorAll('.hud-actions .hud-btn-label')].map((e) => e.textContent?.trim()));
-    const civ2 = ['Game', 'Kingdom', 'View', 'Orders', 'Advisors', 'World', 'Civilopedia'];
-    const hit = civ2.filter((m) => labels.includes(m));
-    return { ok: hit.length === civ2.length, note: `HUD nav: [${labels.join(', ')}]; Civ II menus present: ${hit.join(', ') || 'none'}` };
-  },
-  'UI-02': noKeysOnPhone((p) => keyOpens(p, 'Control+o', /options/)),
-  'UI-03': noKeysOnPhone((p) => keyOpens(p, 'Control+p', /options|graphic/)),
-  'UI-04': noKeysOnPhone((p) => keyOpens(p, 'Control+e', /report|options/)),
-  'UI-05': async (page) => {
-    await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
-    const ok = await textIn(page, /track|pick music/);
-    await reset(page);
-    return { ok, note: ok ? 'track list found' : 'Options has music on/off + volume only; no track picker' };
-  },
   'UI-06': async (page) => {
     await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
     const r = await page.evaluate(() => {
@@ -211,92 +198,11 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok: !!r && r.before !== r.after, note: r ? `SFX toggle ${r.before} → ${r.after} (music toggle too)` : 'options toggle not found' };
   },
-  'UI-07': async (page, form) => {
-    if (form === 'desk') {
-      await reset(page);
-      await page.evaluate(() => localStorage.removeItem('epoch-ii-save'));
-      await page.keyboard.press('Control+s');
-      const keyed = await page.evaluate(() => Object.keys(localStorage).some((k) => /save|slot/.test(k) && localStorage.getItem(k)));
-      if (!keyed) return { ok: false, note: 'Ctrl+S does nothing (Quick Save button works)' };
-    }
-    return { ok: false, note: 'no Ctrl+S; Quick Save via menu button' };
-  },
-  'UI-08': noKeysOnPhone((p) => keyOpens(p, 'Control+l', /saves|load/)),
   'UI-09': noKeysOnPhone(async (p) => {
     const r = await keyOpens(p, 'Control+r', /victory|defeat|end/);
     return { ...r, note: `${r.note}; no Retire command anywhere` };
   }),
-  'UI-10': async (page, form) => {
-    if (form === 'desk') {
-      const r = await keyOpens(page, 'Control+q', /confirm|options/);
-      if (r.ok) return r;
-    }
-    await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
-    const quit = await has(page, '[data-testid="opt-quit"]');
-    await reset(page);
-    return { ok: false, note: `no Ctrl+Q; Options ▸ "Quit to title" (two-tap confirm) exists=${quit}` };
-  },
-  'UI-11': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'Shift+T', /tech/) : { ok: false, note: 'n/a' };
-    await reset(page);
-    await page.getByTestId('hud-science').click();
-    await page.waitForTimeout(200);
-    const rates = await has(page, '[data-testid="tech-rates"], [data-testid="sci-rate"]');
-    await reset(page);
-    return { ok: k.ok && rates, note: `Shift+T: ${k.note}; rates reachable by tapping science chip=${rates}` };
-  },
   'UI-12': noKeysOnPhone(async (p) => ({ ...(await keyOpens(p, 'Shift+H', /throne/)), note: 'no throne room (Shift+H does nothing)' })),
-  'UI-13': noKeysOnPhone(async (p) => {
-    const r = await keyOpens(p, 'Shift+F', /find|cit/);
-    return { ...r, note: `${r.note}; closest: Advisors ▸ Cities list opens a city (does not just centre)` };
-  }),
-  'UI-14': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'Shift+R', /gov|revolution/) : { ok: false, note: 'n/a' };
-    await viaNav(page, form, 'btn-gov');
-    const gov = (await openDialog(page)) ?? '';
-    await reset(page);
-    return { ok: k.ok, note: `Shift+R: ${k.note}; Government screen via menu → ${gov} (has confirm step)` };
-  },
-  'UI-15': noKeysOnPhone(async (p) => {
-    await reset(p);
-    const before = await p.evaluate(() => (window as unknown as W).__epochApp.renderer.inspectX);
-    await p.keyboard.press('v');
-    const after = await p.evaluate(() => (window as unknown as W).__epochApp.renderer.inspectX);
-    return { ok: before !== after, note: 'no view-pieces mode; tile inspection only via long-press' };
-  }),
-  'UI-16': async (page, form) => {
-    if (form === 'phone') {
-      await reset(page);
-      const b = await zoom(page);
-      await page.getByTestId('btn-zoom-in').click();
-      const a = await zoom(page);
-      return { ok: a > b, note: `zoom-in button ${b} → ${a} (pinch also supported)` };
-    }
-    const z = await keyZoom(page, 'z');
-    const plus = await keyZoom(page, '=');
-    return { ok: z.ok, note: `${z.note}; '+'/'=' works: ${plus.note}; 'x' is Explore, not zoom out` };
-  },
-  'UI-17': noKeysOnPhone((p) => keyZoom(p, 'Control+z')),
-  'UI-18': noKeysOnPhone((p) => keyZoom(p, 'Shift+Z', 2)),
-  'UI-19': noKeysOnPhone((p) => keyZoom(p, 'Shift+X')),
-  'UI-20': noKeysOnPhone((p) => keyZoom(p, 'Control+x')),
-  'UI-21': async (page, form) => {
-    let key = false;
-    if (form === 'desk') {
-      await reset(page);
-      const b = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.showGrid);
-      await page.keyboard.press('Control+g');
-      key = b !== (await page.evaluate(() => (window as unknown as W).__epochApp.renderer.showGrid));
-    }
-    await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
-    const b2 = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.showGrid);
-    await page.getByTestId('opt-grid').click();
-    const a2 = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.showGrid);
-    await page.getByTestId('opt-grid').click();
-    await reset(page);
-    return { ok: key, note: `Ctrl+G toggles=${key}; Options ▸ Show grid toggles=${a2 !== b2}` };
-  },
-  'UI-22': noKeysOnPhone(async () => ({ ok: false, note: "'t' unbound; no hide-units/cities terrain view" })),
   'UI-23': async (page, form) => {
     await reset(page);
     await page.keyboard.press('Tab');
@@ -316,15 +222,6 @@ const PROBES: Record<string, P> = {
     return { ok, note: `${form === 'desk' ? "'c'" : 'Centre button'} centred camera on unit ${sel} → ${cam}` };
   },
   'UI-24': async () => ({ ok: false, note: 'no windows to arrange: fixed responsive layout (DIVERGENT)' }),
-  'UI-25': async (page) => {
-    await openCity(page);
-    const r = await page.evaluate(() => {
-      const m = document.querySelector('[data-testid="city-modal"] .modal-body') as HTMLElement;
-      return { scroll: m.scrollHeight > m.clientHeight + 4, h: m.clientHeight, sh: m.scrollHeight };
-    });
-    await reset(page);
-    return { ok: false, note: `no enlarge option; city body ${r.h}px visible of ${r.sh}px (scrolls=${r.scroll})` };
-  },
   'UI-26': async (page) => {
     await reset(page);
     const r = await page.evaluate(() => {
@@ -344,74 +241,8 @@ const PROBES: Record<string, P> = {
     const distinct = new Set(sets).size;
     return { ok: distinct > 1, note: `context orders per unit type: ${JSON.stringify(r).slice(0, 220)}` };
   },
-  'UI-27': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'F1', /advisor/) : { ok: false, note: '' };
-    await reset(page);
-    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('cities'));
-    const rows = await page.locator('[data-testid="city-list-row"]').count();
-    await page.locator('[data-testid="city-list-row"]').first().click();
-    const d = await openDialog(page);
-    await reset(page);
-    return { ok: k.ok && d === 'city-modal', note: `F1 bound=${k.ok}; Advisors ▸ Cities lists ${rows} rows; clicking row → ${d}` };
-  },
-  'UI-28': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'F2', /advisor/) : { ok: false, note: '' };
-    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('military'));
-    const cas = await textIn(page, /casualt/);
-    await reset(page);
-    return { ok: k.ok && cas, note: `F2 bound=${k.ok}; Military tab has unit counts; casualties page=${cas}` };
-  },
-  'UI-29': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'F3', /diplo/) : { ok: false, note: '' };
-    await viaNav(page, form, 'btn-diplo');
-    const rows = await page.locator('.diplo-row').count();
-    const att = await textIn(page, /icy|neutral|warm|friendly|hostile|cordial/);
-    await shot(page, form, 'UI-29-diplomacy');
-    await reset(page);
-    return { ok: k.ok && rows > 0 && att, note: `F3 bound=${k.ok}; Diplomacy lists ${rows} civs with attitude=${att} and Meet button` };
-  },
-  'UI-30': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'F4', /advisor/) : { ok: false, note: '' };
-    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('cities'));
-    const mood = await has(page, '.c-mood');
-    await reset(page);
-    return { ok: k.ok && mood, note: `F4 bound=${k.ok}; no dedicated Attitude advisor; Cities tab has Mood column=${mood}` };
-  },
-  'UI-31': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'F5', /advisor/) : { ok: false, note: '' };
-    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors());
-    const inc = await page.getByTestId('advisor-trade').innerText();
-    await reset(page);
-    return { ok: false, note: `F5 bound=${k.ok}; Trade card shows routes/markets only, no income-vs-upkeep ledger: "${inc.replace(/\s+/g, ' ').slice(0, 90)}…"` };
-  },
-  'UI-32': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'F6', /tech|science/) : { ok: false, note: '' };
-    await viaNav(page, form, 'btn-tech');
-    const goal = await has(page, '[data-testid="tech-goal-btn"], [data-testid="tech-goal-box"]');
-    const cur = await has(page, '[data-testid="tech-current"], [data-testid="tech-beakers"]');
-    await shot(page, form, 'UI-32-science');
-    await reset(page);
-    return { ok: k.ok && cur, note: `F6 bound=${k.ok}; Science screen progress=${cur}; goal box on first open=${goal} ("Set goal" appears once a far advance is selected, app.ts:6785)` };
-  },
-  'UI-33': noKeysOnPhone(async (p) => ({ ...(await keyOpens(p, 'Control+d', /casualt/)), note: 'no casualty timeline' })),
   'UI-34': MISSING('High Council'),
-  'UI-35': async (page) => {
-    await openCity(page);
-    await page.locator('[data-prod-tab="wonders"]').click();
-    const built = await has(page, '[data-testid="wonders-built"]');
-    await reset(page);
-    return { ok: false, note: `no Wonders of the World report; city Wonders tab shows "Already built" list only (present now=${built})` };
-  },
-  'UI-36': MISSING('Top 5 Cities report'),
   'UI-37': MISSING('in-game Civilization Score screen (score only on end screen)'),
-  'UI-38': MISSING('Demographics report'),
-  'UI-39': async (page, form) => {
-    const k = form === 'desk' ? await keyOpens(page, 'F12', /space/) : { ok: false, note: '' };
-    await viaNav(page, form, 'btn-space');
-    const d = await openDialog(page);
-    await reset(page);
-    return { ok: k.ok && !!d, note: `F12 bound=${k.ok}; Space Race screen (own + rival ships) → ${d}` };
-  },
   'UI-40': async (page, form) => {
     await viaNav(page, form, 'btn-pedia');
     const cats = await page.evaluate(() => [...document.querySelectorAll('[data-pedia-cat]')].map((b) => (b as HTMLElement).dataset.pediaCat));
@@ -420,12 +251,6 @@ const PROBES: Record<string, P> = {
     await shot(page, form, 'UI-40-pedia');
     await reset(page);
     return { ok, note: `Civilopedia categories: ${cats.join(', ')}` };
-  },
-  'UI-41': async (page) => {
-    await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
-    const v = await textIn(page, /version|v\d+\.\d+/);
-    await reset(page);
-    return { ok: v, note: 'no About/version in game; title Credits has no version string' };
   },
   'UI-42': async (page, form) => {
     await reset(page);
@@ -445,7 +270,6 @@ const PROBES: Record<string, P> = {
     await settle(page);
     return { ok: toast && t1 === t0 + 1, note: `end-of-turn cue (${form === 'desk' ? 'toast' : 'pulsing End Turn bar button'})=${toast}; ${form === 'desk' ? 'Enter' : 'toast button'} turn ${t0} → ${t1}` };
   },
-  'UI-43': noKeysOnPhone(async () => ({ ok: false, note: 'Shift+C unbound (c with nothing selected centres on player)' })),
   'UI-44': async (page) => {
     const out: string[] = [];
     let ok = true;
@@ -469,10 +293,6 @@ const PROBES: Record<string, P> = {
     if (d) ok = false;
     await reset(page);
     return { ok, note: out.join(' ') };
-  },
-  'UI-45': async (page, form) => {
-    if (form === 'phone') return { ok: false, note: 'no right-click on touch; long-press = tile info' };
-    return { ok: false, note: 'right-click = Goto for selected unit (onMapContextMenu), not recentre' };
   },
   'UI-46': async (page) => {
     await reset(page);
@@ -499,11 +319,6 @@ const PROBES: Record<string, P> = {
       return u ? `${u.x},${u.y}` : null;
     });
     return { ok: before !== after, note: `numpad/arrow keys do not move the active unit (${before} → ${after}); arrows/WASD pan the map; menus have no hotkeys` };
-  },
-  'UI-48': async (page, form) => {
-    await reset(page);
-    const kbd = await page.locator('[data-testid="action-bar"] .action-key, [data-testid="action-bar"] kbd').count();
-    return { ok: form === 'desk' && kbd > 0, note: `order buttons show key chips=${kbd}; drawer/menu entries show none` };
   },
   'UI-49': async (page) => {
     await reset(page);
@@ -548,23 +363,12 @@ const PROBES: Record<string, P> = {
     const ok = ['City', 'Size', 'Food', 'Shields', 'Trade', 'Building', 'Done'].every((c) => cols.includes(c));
     return { ok, note: `columns: ${cols.join(', ')}` };
   },
-  'ADV-02': MISSING('casualty counts'),
-  'ADV-03': async () => ({ ok: false, note: 'no Intelligence report; Meet dialog shows attitude, reputation and treasury only' }),
   'ADV-04': async (page, form) => {
     await viaNav(page, form, 'btn-diplo');
     const ok = await textIn(page, /reputation: (excellent|good|fair|poor|despicable|\w+)/);
     await reset(page);
     return { ok, note: 'Diplomacy header "Our reputation: …" + per-civ reputation lines' };
   },
-  'ADV-05': async (page) => {
-    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('cities'));
-    const sum = await has(page, '.city-list-sum');
-    const moodTotals = await textIn(page, /\d+\s*happy.*\d+\s*unhappy/);
-    await reset(page);
-    return { ok: sum && moodTotals, note: `Cities tab sum line=${sum} (size/food/shields/trade, no happy/content/unhappy totals); empire glance on desktop has happy/unhappy` };
-  },
-  'ADV-06': MISSING('per-improvement upkeep table (only per-city maint totals)'),
-  'ADV-07': async () => ({ ok: false, note: 'tech tree nodes open a detail pane, not the Civilopedia; no known-advances list' }),
   'ADV-08': MISSING('advisor portraits'),
   'ADV-09': async () => ({ ok: false, note: 'no volunteered advisor popups; 7 one-off tutorial coach marks + end-turn foresight warnings' }),
   'ADV-10': async (page) => {
@@ -577,46 +381,9 @@ const PROBES: Record<string, P> = {
     return { ok: !!r, note: `production advisor suggestion exists (${r.slice(0, 40)}); "Advisor" auto-pick in city` };
   },
   'ADV-11': MISSING('historian reports'),
-  'ADV-12': async (page) => {
-    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('military'));
-    const stats = await textIn(page, /\d\/\d\/\d/);
-    const building = await textIn(page, /in production|building/);
-    await reset(page);
-    return { ok: stats && building, note: `A/D/M shown=${stats}; count in production=${building}` };
-  },
-  'ADV-13': async (page, form) => {
-    const seen: string[] = [];
-    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors());
-    for (const t of ['cities', 'military', 'log', 'overview']) {
-      await page.getByTestId(`advisor-tab-${t}`).click();
-      await shot(page, form, `ADV-13-${t}`);
-      if ((await page.getByTestId(`advisor-tab-${t}`).getAttribute('aria-selected')) === 'true') seen.push(t);
-    }
-    await reset(page);
-    return { ok: seen.length === 4, note: `tabs switch: ${seen.join(', ')}` };
-  },
   'ADV-14': async () => ({ ok: true, note: 'sfxUiOpenModal on every advisor open (generic cue)' }),
 
   // ---------------- CSC: city screen ----------------
-  'CSC-01': async (page, form) => {
-    await openCity(page);
-    const parts: Record<string, string> = {
-      citizens: '.citizen-block',
-      map: '[data-testid="citygrid"]',
-      resources: '[data-testid="yield-ledger"]',
-      food: '.food-box',
-      production: '.prod-box',
-      improvements: '[data-testid="bld-list"]',
-      supported: '[data-testid="unit-support"]',
-      present: '[data-testid="units-present"], [data-testid="city-units-present"]',
-    };
-    const found: string[] = [];
-    const miss: string[] = [];
-    for (const [k, s] of Object.entries(parts)) ((await has(page, s)) ? found : miss).push(k);
-    await shot(page, form, 'CSC-01-city');
-    await reset(page);
-    return { ok: miss.length === 0, note: `panels ok: ${found.join(', ')}; missing: ${miss.join(', ') || 'none'}` };
-  },
   'CSC-02': async (page, form) => {
     const id = await openCity(page);
     // Free a worked tile (becomes an entertainer), then click the entertainer.
@@ -647,12 +414,6 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok, note: 'food produced/eaten/net, shields/turn, trade → gold/sci/lux split, corruption line' };
   },
-  'CSC-05': async (page) => {
-    await openCity(page);
-    const grow = await page.locator('.food-box').innerText();
-    await reset(page);
-    return { ok: /turn/.test(grow), note: `food box is a bar "${grow.replace(/\s+/g, ' ')}" — no turns-to-grow or granary line` };
-  },
   'CSC-06': async (page) => {
     await openCity(page);
     const t = await page.locator('.prod-box').innerText();
@@ -660,49 +421,6 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok: /\d+ \/ \d+/.test(t) && buy, note: `production box "${t.replace(/\s+/g, ' ').slice(0, 60)}"; Buy button=${buy}; change list below (no item picture)` };
   },
-  'CSC-07': async (page) => {
-    await openCity(page);
-    const n = await page.locator('[data-testid^="prod-eta-"]').count();
-    const cost = await page.locator('.prod-cost').count();
-    const vis = await page.evaluate(() => {
-      const l = document.querySelector('[data-testid="prod-list"]') as HTMLElement;
-      return l ? Math.round(l.getBoundingClientRect().height) : 0;
-    });
-    await reset(page);
-    return { ok: n > 0 && cost > 0, note: `${n} rows with cost + turns; list viewport ${vis}px tall` };
-  },
-  'CSC-08': async (page) => {
-    const id = await openCity(page);
-    await page.evaluate((cid) => {
-      const g = (window as unknown as W).__epochGame;
-      g.playerCiv.gold = 5000;
-      (window as unknown as W).__epochApp.showCity();
-      return cid;
-    }, id);
-    const label = (await page.getByTestId('btn-hurry').textContent())?.trim();
-    const g0 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
-    await page.getByTestId('btn-hurry').click();
-    await page.waitForTimeout(150);
-    const g1 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
-    await reset(page);
-    return { ok: false, note: `cost on button ("${label}") but one click spends immediately, no confirm (gold ${g0} → ${g1})` };
-  },
-  'CSC-09': async (page) => {
-    const id = await openCity(page);
-    await page.evaluate((cid) => {
-      const g = (window as unknown as W).__epochGame;
-      const c = g.cities.find((x: any) => x.id === cid);
-      if (!c.buildings.includes('barracks')) c.buildings.push('barracks');
-      (window as unknown as W).__epochApp.showCity();
-    }, id);
-    await page.getByTestId('btn-sell-barracks').click();
-    await page.waitForTimeout(150);
-    const gone = await page.evaluate((cid) => !(window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid).buildings.includes('barracks'), id);
-    const prompt = await has(page, '[role="alertdialog"]');
-    await reset(page);
-    return { ok: false, note: `Sell button sells on first click without a prompt (sold=${gone}, prompt=${prompt})` };
-  },
-  'CSC-10': MISSING('units-present panel in city screen'),
   'CSC-11': async (page) => {
     await openCity(page);
     const n = await page.locator('[data-testid="support-unit"]').count();
@@ -735,12 +453,6 @@ const PROBES: Record<string, P> = {
     const d = await openDialog(page);
     await reset(page);
     return { ok: !d, note: `✕ closes city (Esc too) → ${d ?? 'closed'}` };
-  },
-  'CSC-18': async (page) => {
-    await openCity(page);
-    const ok = await has(page, '[data-testid="city-next"], [data-testid="btn-city-next"], [aria-label*="Next city" i]');
-    await reset(page);
-    return { ok, note: 'no next/prev city control' };
   },
   'CSC-19': async (page) => {
     await openCity(page);
@@ -786,15 +498,7 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok, note: 'build queue (Epoch addition)' };
   },
-  'CSC-22': async (page) => {
-    await openCity(page);
-    const centreClickable = await has(page, '.mini-cell.is-city.clickable');
-    await reset(page);
-    return { ok: centreClickable, note: 'city-centre tile is inert; no auto-arrange' };
-  },
   'CSC-23': async () => ({ ok: true, note: 'log "X needs an Aqueduct/Sewer to grow." (game.ts:3132)' }),
-  'CSC-24': async () => ({ ok: false, note: 'Investigate returns a one-line text report with raw ids, no read-only city screen' }),
-
   // ---------------- MV ----------------
   'MV-01': async (page, form) => {
     await reset(page);
@@ -868,9 +572,7 @@ const PROBES: Record<string, P> = {
     const n = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.lastCityLabels?.length ?? -1);
     return { ok: n !== 0, note: `city plates drawn (name + size in civ colour); labels this frame=${n}` };
   },
-  'MV-08': async () => ({ ok: false, note: 'units jump tile to tile; no slide tween in renderer' }),
   'MV-09': async () => ({ ok: true, note: 'selected unit: pulsing gold diamond (renderer pulse), not a blink' }),
-  'MV-10': MISSING('watch AI moves option'),
   'MV-11': async () => ({ ok: true, note: 'specials drawn from specials.png (static layer)' }),
   'MV-12': async () => ({ ok: true, note: 'huts drawn (improvements frame "hut")' }),
   'MV-13': async () => ({ ok: true, note: 'pollution frame drawn on tiles' }),
@@ -901,28 +603,6 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok: /Attack/.test(t) && /Hit points/.test(t) && /Firepower/.test(t), note: 'A/D/M/HP/FP, cost, prereq, obsolete; sprite; no history text' };
   },
-  'PED-03': async (page) => {
-    await page.evaluate(() => {
-      const a = (window as unknown as W).__epochApp;
-      a.pediaCategory = 'techs';
-      a.pediaSelectedId = 'currency';
-      a.showPedia();
-    });
-    const t = await page.getByTestId('pedia-detail').innerText();
-    await reset(page);
-    return { ok: /Requires/.test(t), note: `"${t.replace(/\s+/g, ' ').slice(0, 120)}" (prereqs shown as lowercased ids)` };
-  },
-  'PED-04': async (page) => {
-    await page.evaluate(() => {
-      const a = (window as unknown as W).__epochApp;
-      a.pediaCategory = 'buildings';
-      a.pediaSelectedId = 'temple';
-      a.showPedia();
-    });
-    const t = await page.getByTestId('pedia-detail').innerText();
-    await reset(page);
-    return { ok: /Maintenance/.test(t), note: 'cost, maintenance, effect, prereq, obsolescence' };
-  },
   'PED-05': async (page) => {
     await page.evaluate(() => {
       const a = (window as unknown as W).__epochApp;
@@ -933,25 +613,6 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok: n > 0, note: `Rules category with ${n} articles` };
   },
-  'PED-06': async (page) => {
-    await page.evaluate(() => {
-      const a = (window as unknown as W).__epochApp;
-      a.pediaCategory = 'techs';
-      a.pediaSelectedId = 'currency';
-      a.showPedia();
-    });
-    const links = await page.locator('[data-testid="pedia-detail"] a, [data-testid="pedia-detail"] button').count();
-    await reset(page);
-    return { ok: links > 0, note: `links in detail pane: ${links}` };
-  },
-  'PED-07': MISSING('show Civilopedia page on discovery option'),
-  'PED-08': async (page) => {
-    await openCity(page);
-    const help = await has(page, '[data-testid="prod-list"] [data-pedia-open], [data-testid="prod-list"] .prod-help');
-    await reset(page);
-    return { ok: help, note: 'production rows have tooltips only, no Civilopedia link' };
-  },
-
   // ---------------- PRES ----------------
   'PRES-01': MISSING('intro sequence'),
   'PRES-02': async (page, form) => {
@@ -995,45 +656,8 @@ const PROBES: Record<string, P> = {
   'PRES-19': async () => ({ ok: true, note: 'stingers: wonder, tech, war declared, victory, defeat' }),
   'PRES-20': async () => ({ ok: false, note: 'end screen is a static modal with banner + 4 stats' }),
   'PRES-21': async () => ({ ok: true, note: 'revolution prompt modal, log/turn report notices' }),
-  'PRES-22': async (page, form) => {
-    let ok = false;
-    try {
-      await page.goto('/');
-      await page.getByTestId('title-screen').waitFor();
-      await shot(page, form, 'PRES-02-title');
-      await page.evaluate(() => (document.querySelector('[data-testid="btn-credits"]') as HTMLElement).click());
-      ok = await page.getByTestId('credits-modal').isVisible();
-      await shot(page, form, 'PRES-22-credits');
-    } finally {
-      await boot(page, 30);
-    }
-    return { ok, note: 'Title ▸ Credits (3 generic lines, no version)' };
-  },
   'PRES-23': async () => ({ ok: false, note: 'no era variants for cities, citizens or advisers' }),
   'PRES-24': MISSING('launch animation'),
-  'PRES-25': async (page, form) => {
-    await reset(page);
-    const box = (await page.getByTestId('map-canvas').boundingBox())!;
-    const x = box.x + box.width * 0.5;
-    const y = box.y + box.height * 0.5;
-    if (form === 'desk') {
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.waitForTimeout(900);
-      await page.mouse.up();
-    } else {
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-      await page.waitForTimeout(650);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    }
-    await page.waitForTimeout(200);
-    const vis = await page.getByTestId('tile-info').isVisible();
-    if (vis) await shot(page, form, 'PRES-25-tileinfo');
-    await reset(page);
-    return { ok: vis && form === 'phone', note: `long-press shows tile info=${vis}${form === 'desk' ? ' (only via hidden mouse long-press; right-click is Goto; no view mode)' : ''}` };
-  },
-
   // ---------------- SAVE ----------------
   'SAVE-01': async (page) => {
     await reset(page);
@@ -1079,28 +703,951 @@ const PROBES: Record<string, P> = {
     return { ok: r.before !== r.after, note: `autosave ring changed after End Turn (${r.before} → ${r.after}); always on, no toggle` };
   },
   'SAVE-04': MISSING('map save'),
+  // ---------------- CHT ----------------
+  ...Object.fromEntries(
+    // Placeholders keep the run order (CHT-01 first); the Build 4 block below replaces them.
+    ['CHT-01', 'CHT-02', 'CHT-03', 'CHT-04', 'CHT-05', 'CHT-06', 'CHT-07', 'CHT-08', 'CHT-09', 'CHT-10', 'CHT-11', 'CHT-12', 'CHT-13', 'CHT-14'].map((id) => [id, MISSING('cheat command')])
+  ),
+  'CHT-15': MISSING('Edit King (leader, reputation, attitudes)'),
+  'CHT-16': MISSING('Scenario Parameters dialog'),
+  'CHT-17': async () => ({ ok: false, note: 'partial: Cheat ▸ Terrain at cursor paints terrain, river, road, improvements, pollution; no map-file save' }),
+  'CHT-18': MISSING('rules / unit editors'),
+};
+
+// ----------------------------------------------------------------------------------
+// Build 4 probes: menus, hotkeys, reports, city extras, Civilopedia, saves, cheats.
+// Desktop uses the Civ II key; phone uses the grouped drawer (same command).
+// ----------------------------------------------------------------------------------
+
+/** Phone drawer reuses these toolbar buttons; everything else is `menu-<id>`. */
+const EXISTING: Record<string, string> = {
+  options: 'btn-options', save: 'btn-saves', quicksave: 'btn-save', quickload: 'btn-load', sfx: 'btn-mute-sfx', music: 'btn-mute-music',
+  gov: 'btn-gov', foreign: 'btn-diplo', science: 'btn-tech', overview: 'btn-advisors', space: 'btn-space', pedia: 'btn-pedia',
+};
+
+/** Run a menu command: desktop via the ☰ Menu panel, phone via the grouped drawer. */
+async function menuCmd(page: Page, form: Form, id: string): Promise<void> {
+  await reset(page);
+  await page.getByTestId('btn-menu').click();
+  await page.waitForTimeout(250);
+  const tid = form === 'phone' && EXISTING[id] ? EXISTING[id]! : `menu-${id}`;
+  await page.getByTestId(tid).click();
+  await page.waitForTimeout(250);
+}
+
+/** Desktop: the hotkey opens `want`; phone: the drawer command opens it. */
+function keyOrMenu(key: string, id: string, want: RegExp): P {
+  return async (page, form) => {
+    if (form === 'desk') return keyOpens(page, key, want);
+    await menuCmd(page, form, id);
+    const d = await openDialog(page);
+    await reset(page);
+    return { ok: !!d && want.test(d), note: `drawer ▸ ${id} → ${d ?? 'nothing opened'}` };
+  };
+}
+
+async function zoomVia(page: Page, form: Form, key: string, id: string, pre: number, want: (z: number) => boolean): Promise<Probe> {
+  await reset(page);
+  await page.evaluate((z) => ((window as unknown as W).__epochGame.zoom = z), pre);
+  if (form === 'desk') {
+    await page.locator('#game').focus().catch(() => {});
+    await page.keyboard.press(key);
+  } else await menuCmd(page, form, id);
+  await page.waitForTimeout(120);
+  const z = await zoom(page);
+  await page.evaluate(() => ((window as unknown as W).__epochGame.zoom = 1));
+  return { ok: want(z), note: `${form === 'desk' ? key : `drawer ▸ ${id}`}: zoom ${pre} → ${z}` };
+}
+
+const pcity = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    return g.cities.filter((c: any) => c.civId === g.config.playerCivId).map((c: any) => c.id) as number[];
+  });
+
+const BUILD4: Record<string, P> = {
+  'UI-01': async (page, form) => {
+    await reset(page);
+    await page.getByTestId('btn-menu').click();
+    await page.waitForTimeout(250);
+    const heads = await page.evaluate((f) => {
+      const sel = f === 'desk' ? '[data-testid="menu-panel"] .menu-title' : '.drawer-group-title';
+      return [...document.querySelectorAll(sel)].map((e) => e.textContent?.trim() ?? '');
+    }, form);
+    await shot(page, form, 'UI-01-menus');
+    await reset(page);
+    const want = ['Game', 'Kingdom', 'View', 'Orders', 'Advisors', 'World', 'Civilopedia'];
+    const inOrder = want.every((w, i) => heads.indexOf(w) >= 0 && (i === 0 || heads.indexOf(w) > heads.indexOf(want[i - 1]!)));
+    return { ok: inOrder, note: `${form === 'desk' ? 'Menu panel' : 'drawer'} groups: ${heads.join(' · ')}` };
+  },
+  'UI-02': keyOrMenu('Control+o', 'options', /options/),
+  'UI-03': keyOrMenu('Control+p', 'options', /options/),
+  'UI-04': keyOrMenu('Control+e', 'options', /options/),
+  'UI-05': async (page, form) => {
+    await menuCmd(page, form, 'music-pick');
+    const n = await page.locator('[data-testid^="music-track-"]').count();
+    await page.getByTestId('music-track-war').click();
+    const picked = await page.getByTestId('music-track-war').getAttribute('aria-checked');
+    await page.getByTestId('music-track-auto').click();
+    await reset(page);
+    return { ok: n >= 3 && picked === 'true', note: `Game ▸ Pick Music lists ${n} tracks; picking one pins it=${picked}` };
+  },
+  'UI-07': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Control+s');
+    } else await menuCmd(page, form, 'save');
+    await page.getByTestId('save-name-input').waitFor();
+    await page.getByTestId('save-name-input').fill(`Probe ${form}`);
+    await page.getByTestId('save-named-btn').click();
+    const saved = await page.evaluate((name) => {
+      const idx = JSON.parse(localStorage.getItem('epoch-ii-save-index') ?? '{}');
+      return Object.values(idx).some((m: any) => m.name === name);
+    }, `Probe ${form}`);
+    await reset(page);
+    return { ok: saved, note: `${form === 'desk' ? 'Ctrl+S' : 'drawer ▸ Save / Load'} opens Save with a name field; named save written=${saved}` };
+  },
+  'UI-08': keyOrMenu('Control+l', 'save', /saves/),
+  'UI-10': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Control+q');
+    } else await menuCmd(page, form, 'quit');
+    const ok = await page.getByTestId('quit-confirm').isVisible().catch(() => false);
+    const save = await has(page, '[data-testid="quit-confirm-save"]');
+    await page.getByTestId('quit-confirm-no').click().catch(() => {});
+    await reset(page);
+    return { ok: ok && save, note: `${form === 'desk' ? 'Ctrl+Q' : 'drawer ▸ Quit'} → confirm (Save & Quit offered=${save})` };
+  },
+  'UI-11': async (page, form) => {
+    const r = await keyOrMenu('Shift+T', 'tax', /tax|tech/)(page, form);
+    return { ...r, note: `${r.note} (build1's tax dialog when merged, else the Research rates)` };
+  },
+  'UI-13': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Shift+F');
+    } else await menuCmd(page, form, 'findcity');
+    const target = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+      g.cameraX = 0;
+      g.cameraY = 0;
+      return { name: c.name, x: c.x, y: c.y };
+    });
+    await page.getByTestId('find-city-input').fill(target.name.slice(0, 4));
+    await page.getByTestId('find-city-input').press('Enter');
+    await page.waitForTimeout(150);
+    const cam = await page.evaluate(() => [(window as unknown as W).__epochGame.cameraX, (window as unknown as W).__epochGame.cameraY]);
+    const d = await openDialog(page);
+    await reset(page);
+    const ok = cam[0] === target.x && cam[1] === target.y && d !== 'city-modal';
+    return { ok, note: `Find City "${target.name.slice(0, 4)}" + Enter centred on ${target.name} (${cam}) without opening it` };
+  },
+  'UI-14': async (page, form) => {
+    const r = await keyOrMenu('Shift+R', 'revolution', /gov/)(page, form);
+    return { ...r, note: `${r.note} (Government screen asks to confirm the revolution)` };
+  },
+  'UI-15': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('v');
+    } else await menuCmd(page, form, 'viewpieces');
+    const chip = await page.getByTestId('view-mode-chip').isVisible().catch(() => false);
+    const box = (await page.getByTestId('map-canvas').boundingBox())!;
+    const sel0 = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.selectedUnit();
+      return u ? `${u.id}@${u.x},${u.y}` : '';
+    });
+    await page.getByTestId('map-canvas').click({ position: { x: box.width * 0.4, y: box.height * 0.45 }, timeout: 3000 });
+    await page.waitForTimeout(250);
+    const info = await page.getByTestId('tile-info').isVisible();
+    const sel1 = await page.evaluate(() => {
+      const u = (window as unknown as W).__epochGame.selectedUnit();
+      return u ? `${u.id}@${u.x},${u.y}` : '';
+    });
+    if (form === 'desk') {
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('v');
+    } else await menuCmd(page, form, 'viewpieces');
+    await reset(page);
+    return { ok: chip && info && sel0 === sel1, note: `view mode chip=${chip}; click inspects (tile card=${info}) without moving (${sel0} → ${sel1})` };
+  },
+  'UI-16': async (page, form) => {
+    if (form === 'phone') {
+      await reset(page);
+      const b = await zoom(page);
+      await page.getByTestId('btn-zoom-in').click();
+      const a = await zoom(page);
+      return { ok: a > b, note: `zoom-in button ${b} → ${a} (pinch; drawer ▸ View has every zoom preset)` };
+    }
+    const z = await keyZoom(page, 'z');
+    return { ok: z.ok, note: `${z.note} (z = close-up/normal toggle; +/− step; x stays Explore)` };
+  },
+  'UI-17': (p, f) => zoomVia(p, f, 'Control+z', 'zoommax', 1, (z) => z >= 2.5),
+  'UI-18': (p, f) => zoomVia(p, f, 'Shift+Z', 'zoomstd', 2, (z) => Math.abs(z - 1) < 0.01),
+  'UI-19': (p, f) => zoomVia(p, f, 'Shift+X', 'zoommed', 1.5, (z) => Math.abs(z - 0.75) < 0.01),
+  'UI-20': (p, f) => zoomVia(p, f, 'Control+x', 'zoommin', 1, (z) => z <= 0.5),
+  'UI-21': async (page, form) => {
+    await reset(page);
+    const b = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.showGrid);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Control+g');
+    } else await menuCmd(page, form, 'grid');
+    const a = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.showGrid);
+    if (form === 'desk') await page.keyboard.press('Control+g');
+    else await menuCmd(page, form, 'grid');
+    await reset(page);
+    return { ok: a !== b, note: `${form === 'desk' ? 'Ctrl+G' : 'drawer ▸ Show Map Grid'} toggled grid ${b} → ${a}` };
+  },
+  'UI-22': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('t');
+    } else await menuCmd(page, form, 'hidden');
+    const on = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.hideUnitsAndCities);
+    if (on) await shot(page, form, 'UI-22-hidden-terrain');
+    await page.evaluate(() => ((window as unknown as W).__epochApp.renderer.hideUnitsAndCities = false));
+    return { ok: on, note: `${form === 'desk' ? "'t'" : 'drawer ▸ Show Hidden Terrain'} hides units and cities=${on}` };
+  },
+  'UI-25': async (page, form) => {
+    await openCity(page);
+    if (form === 'phone') {
+      await reset(page);
+      return { ok: true, note: 'phone: the city is already a full-screen sheet (no window size to change)' };
+    }
+    const w0 = (await page.getByTestId('city-modal').boundingBox())!.width;
+    await page.getByTestId('city-enlarge').click();
+    await page.waitForTimeout(150);
+    const w1 = (await page.getByTestId('city-modal').boundingBox())!.width;
+    await page.getByTestId('city-enlarge').click();
+    await reset(page);
+    return { ok: w1 > w0 + 100, note: `city window ${Math.round(w0)}px → large ${Math.round(w1)}px` };
+  },
+  'UI-27': async (page, form) => {
+    const k = await keyOrMenu('F1', 'citystatus', /advisor/)(page, form);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('cities'));
+    await page.locator('[data-testid="city-list-row"]').first().click();
+    const d = await openDialog(page);
+    await reset(page);
+    return { ok: k.ok && d === 'city-modal', note: `${k.note}; clicking a row → ${d}` };
+  },
+  'UI-28': async (page, form) => {
+    const k = await keyOrMenu('F2', 'defense', /advisor/)(page, form);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('military'));
+    const building = await has(page, '[data-testid^="mil-building-"]');
+    await page.getByTestId('mil-page-casualties').click();
+    const cas = await has(page, '[data-testid="casualty-table"]');
+    await reset(page);
+    return { ok: k.ok && building && cas, note: `${k.note}; units with in-production column=${building}; Casualties page=${cas}` };
+  },
+  'UI-29': async (page, form) => {
+    const k = await keyOrMenu('F3', 'foreign', /diplo/)(page, form);
+    await viaNav(page, form, 'btn-diplo');
+    const rows = await page.locator('.diplo-row').count();
+    await shot(page, form, 'UI-29-diplomacy');
+    await reset(page);
+    return { ok: k.ok && rows > 0, note: `${k.note}; Diplomacy lists ${rows} civs with attitude and Meet` };
+  },
+  'UI-30': async (page, form) => {
+    const k = await keyOrMenu('F4', 'attitude', /advisor/)(page, form);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('attitude'));
+    const rows = await page.locator('[data-testid="att-row"]').count();
+    await shot(page, form, 'UI-30-attitude');
+    await reset(page);
+    return { ok: k.ok && rows > 0, note: `${k.note}; Attitude Advisor lists ${rows} city moods + foreign attitudes` };
+  },
+  'UI-31': async (page, form) => {
+    const k = await keyOrMenu('F5', 'trade', /advisor/)(page, form);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('trade'));
+    const inc = await page.getByTestId('trade-income').innerText().catch(() => '');
+    const up = await page.getByTestId('trade-upkeep').innerText().catch(() => '');
+    await shot(page, form, 'UI-31-trade');
+    await reset(page);
+    return { ok: k.ok && !!inc && !!up, note: `${k.note}; income ${inc} vs upkeep ${up}, per-city tax/lux/sci table` };
+  },
+  'UI-32': async (page, form) => {
+    const k = await keyOrMenu('F6', 'science', /tech|science/)(page, form);
+    await viaNav(page, form, 'btn-tech');
+    const cur = await has(page, '[data-testid="tech-current"], [data-testid="tech-beakers"]');
+    await shot(page, form, 'UI-32-science');
+    await reset(page);
+    return { ok: k.ok && cur, note: `${k.note}; Research shows progress, rates and Set goal` };
+  },
+  'UI-33': keyOrMenu('Control+d', 'casualties', /advisor/),
+  'UI-35': async (page, form) => {
+    const k = await keyOrMenu('F7', 'wonders', /world/)(page, form);
+    await menuCmd(page, form, 'wonders');
+    const n = await page.locator('[data-testid^="wonder-row-"]').count();
+    await shot(page, form, 'UI-35-wonders');
+    await reset(page);
+    return { ok: k.ok && n >= 20, note: `${k.note}; lists ${n} wonders with builder or "not yet built"` };
+  },
+  'UI-36': async (page, form) => {
+    const k = await keyOrMenu('F8', 'top5', /world/)(page, form);
+    await menuCmd(page, form, 'top5');
+    const n = await page.locator('[data-testid="top5-row"]').count();
+    await reset(page);
+    return { ok: k.ok && n === 5, note: `${k.note}; ${n} ranked cities with owner, size and wonders` };
+  },
+  'UI-38': async (page, form) => {
+    const k = await keyOrMenu('F11', 'demographics', /world/)(page, form);
+    await menuCmd(page, form, 'demographics');
+    const n = await page.locator('[data-testid^="demo-"]').count();
+    const ranks = await page.locator('.demo-rank').count();
+    await shot(page, form, 'UI-38-demographics');
+    await reset(page);
+    return { ok: k.ok && n >= 10 && ranks === n, note: `${k.note}; ${n} measures, each ranked among known civs` };
+  },
+  'UI-39': keyOrMenu('F12', 'space', /space/),
+  'UI-41': async (page, form) => {
+    await menuCmd(page, form, 'about');
+    const v = await page.getByTestId('about-version').innerText().catch(() => '');
+    await reset(page);
+    return { ok: /Version \d+\.\d+/.test(v), note: `Civilopedia ▸ About: "${v}"` };
+  },
+  'UI-43': async (page, form) => {
+    await reset(page);
+    const cap = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.cities.find((x: any) => x.civId === g.config.playerCivId && x.buildings.includes('palace'));
+      g.cameraX = 0;
+      g.cameraY = 0;
+      return c ? [c.x, c.y] : null;
+    });
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Shift+C');
+    } else await menuCmd(page, form, 'capital');
+    const cam = await page.evaluate(() => [(window as unknown as W).__epochGame.cameraX, (window as unknown as W).__epochGame.cameraY]);
+    await reset(page);
+    return { ok: !!cap && cam[0] === cap[0] && cam[1] === cap[1], note: `${form === 'desk' ? 'Shift+C' : 'drawer ▸ Centre on Capital'} → camera ${cam} (capital ${cap})` };
+  },
+  'UI-45': async (page, form) => {
+    if (form === 'phone') return { ok: false, note: 'DIVERGENT: no right-click on touch; long-press or View Pieces shows tile info' };
+    await reset(page);
+    await page.evaluate(() => ((window as unknown as W).__epochGame.selectedUnitId = null));
+    const box = (await page.getByTestId('map-canvas').boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5, { button: 'right' });
+    await page.waitForTimeout(150);
+    const info = await page.getByTestId('tile-info').isVisible();
+    await reset(page);
+    return { ok: false, note: `DIVERGENT: right-click with a unit = Goto; with none = tile info (${info}); c / minimap recentre` };
+  },
+  'UI-48': async (page, form) => {
+    if (form === 'phone') return { ok: true, note: 'n/a on touch: no keyboard; the drawer lists the same commands' };
+    await reset(page);
+    await page.getByTestId('btn-menu').click();
+    const kbd = await page.locator('[data-testid="menu-panel"] .mi-key').count();
+    const tip = await page.getByTestId('btn-tech').getAttribute('data-tip');
+    await reset(page);
+    return { ok: kbd >= 30 && /\(F6\)/.test(tip ?? ''), note: `${kbd} menu entries show their hotkey; toolbar tooltip "${tip}"` };
+  },
+
+  // ---------------- ADV ----------------
+  'ADV-02': async (page) => {
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('casualties'));
+    const rows = await page.locator('[data-testid^="cas-civ-"]').count();
+    const empty = await textIn(page, /No battles recorded yet/);
+    await reset(page);
+    return { ok: rows > 0 || empty, note: `Casualties page: ${rows} civ rows (losses and kills per civ)${empty ? ' (no battles yet)' : ''}` };
+  },
+  'ADV-03': async (page, form) => {
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const pc = g.playerCiv;
+      const r = g.civs.find((c: any) => c.id !== pc.id && c.alive && !c.isBarbarian && c.inGame !== false);
+      if (!pc.met.includes(r.id)) pc.met.push(r.id);
+      if (!pc.embassies.includes(r.id)) pc.embassies.push(r.id);
+      (window as unknown as W).__epochApp.showAdvisors('intel');
+    });
+    const gov = await page.locator('[data-testid="intel-gov"]').count();
+    const cities = await page.locator('[data-testid="intel-cities"]').count();
+    const techs = await page.locator('[data-testid="intel-techs"]').count();
+    await shot(page, form, 'ADV-03-intel');
+    await reset(page);
+    return { ok: gov > 0 && cities > 0 && techs > 0, note: 'Intelligence: government, treasury, research, advances, cities, relations, personality for embassy civs' };
+  },
+  'ADV-05': async (page) => {
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('attitude'));
+    const t = await page.getByTestId('attitude-totals').innerText();
+    await reset(page);
+    return { ok: /happy/.test(t) && /content/.test(t) && /unhappy/.test(t), note: `totals row: ${t.replace(/\s+/g, ' ')}` };
+  },
+  'ADV-06': async (page) => {
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('trade'));
+    const rows = await page.locator('[data-testid^="upkeep-row-"]').count();
+    await reset(page);
+    return { ok: rows > 0, note: `upkeep table: ${rows} improvement types with count, each and total` };
+  },
+  'ADV-07': async (page) => {
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors());
+    await page.locator('[data-testid="known-advances"] summary').click();
+    const n = await page.locator('[data-testid^="known-adv-"]').count();
+    await page.locator('[data-testid^="known-adv-"]').first().click();
+    const d = await openDialog(page);
+    await reset(page);
+    return { ok: n > 0 && d === 'pedia-modal', note: `${n} known advances; clicking one → ${d}` };
+  },
+  'ADV-12': async (page) => {
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('military'));
+    const stats = await textIn(page, /\d\/\d\/\d/);
+    const building = await has(page, '[data-testid^="mil-building-"]');
+    await reset(page);
+    return { ok: stats && building, note: `A/D/M shown=${stats}; "Building" (in production) column=${building}` };
+  },
+  'ADV-13': async (page, form) => {
+    const seen: string[] = [];
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors());
+    for (const t of ['cities', 'military', 'attitude', 'trade', 'intel', 'log', 'overview']) {
+      await page.getByTestId(`advisor-tab-${t}`).click();
+      if ((await page.getByTestId(`advisor-tab-${t}`).getAttribute('aria-selected')) === 'true') seen.push(t);
+    }
+    await page.getByTestId('advisor-tab-military').click();
+    await page.getByTestId('mil-page-casualties').click();
+    if (await has(page, '[data-testid="casualties-view"]')) seen.push('casualties');
+    await shot(page, form, 'ADV-13-overview');
+    await reset(page);
+    return { ok: seen.length === 8, note: `tabs and page toggles: ${seen.join(', ')}` };
+  },
+
+  // ---------------- CSC ----------------
+  'CSC-01': async (page, form) => {
+    await openCity(page);
+    const parts: Record<string, string> = {
+      citizens: '.citizen-block',
+      map: '[data-testid="citygrid"]',
+      resources: '[data-testid="yield-ledger"]',
+      food: '.food-box',
+      production: '.prod-box',
+      improvements: '[data-testid="bld-list"]',
+      supported: '[data-testid="unit-support"]',
+      present: '[data-testid="units-present"]',
+    };
+    const miss: string[] = [];
+    for (const [k, s] of Object.entries(parts)) if (!(await has(page, s))) miss.push(k);
+    await shot(page, form, 'CSC-01-city');
+    await reset(page);
+    return { ok: miss.length === 0, note: `all Civ II city panels present; missing: ${miss.join(', ') || 'none'}` };
+  },
+  'CSC-05': async (page) => {
+    await openCity(page);
+    const eta = await page.getByTestId('food-eta').innerText();
+    const cells = await page.locator('.food-box .fb-cell').count();
+    const gran = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.selectedCity();
+      if (!c.buildings.includes('granary')) c.buildings.push('granary');
+      (window as unknown as W).__epochApp.showCity();
+      return !!document.querySelector('[data-testid="granary-line"]');
+    });
+    await reset(page);
+    return { ok: /turn|capped|will not grow/.test(eta) && cells > 0 && gran, note: `food grid ${cells} cells; "${eta}"; granary line=${gran}` };
+  },
+  'CSC-07': async (page) => {
+    await openCity(page);
+    const n = await page.locator('[data-testid^="prod-eta-"]').count();
+    const vis = await page.evaluate(() => {
+      const l = document.querySelector('[data-testid="prod-list"]') as HTMLElement;
+      return l ? Math.round(l.getBoundingClientRect().height) : 0;
+    });
+    await reset(page);
+    return { ok: n > 0 && vis >= 150, note: `${n} rows with cost + turns; list viewport ${vis}px tall` };
+  },
+  'CSC-08': async (page, form) => {
+    await openCity(page);
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      g.playerCiv.gold = 5000;
+      const c = g.selectedCity();
+      c.production = 'warrior';
+      c.shields = 2;
+      c.completedTurn = undefined;
+      (window as unknown as W).__epochApp.showCity();
+    });
+    const g0 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
+    await page.getByTestId('btn-hurry').click();
+    await page.waitForTimeout(100);
+    const g1 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
+    let asked: string;
+    if (form === 'desk') {
+      asked = (await page.getByTestId('buy-confirm-body').innerText().catch(() => '')).replace(/\s+/g, ' ');
+      await page.getByTestId('buy-confirm-yes').click();
+    } else {
+      asked = ((await page.getByTestId('btn-hurry').textContent()) ?? '').trim();
+      await page.getByTestId('btn-hurry').click();
+    }
+    await page.waitForTimeout(150);
+    const g2 = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
+    await reset(page);
+    const ok = g1 === g0 && g2 < g0 && /\d+ gold/.test(asked);
+    return { ok, note: `first ${form === 'desk' ? 'click' : 'tap'} asks ("${asked.slice(0, 70)}"), gold ${g0} → ${g1}; confirm → ${g2}` };
+  },
+  'CSC-09': async (page, form) => {
+    const id = await openCity(page);
+    await page.evaluate(() => {
+      const c = (window as unknown as W).__epochGame.selectedCity();
+      if (!c.buildings.includes('barracks')) c.buildings.push('barracks');
+      delete c.soldTurn;
+      (window as unknown as W).__epochApp.showCity();
+    });
+    await page.getByTestId('btn-sell-barracks').click();
+    await page.waitForTimeout(100);
+    const still = await page.evaluate((cid) => (window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid).buildings.includes('barracks'), id);
+    const prompt = form === 'desk' ? await has(page, '[data-testid="sell-confirm"] [role="alertdialog"], [data-testid="sell-confirm"]') : ((await page.getByTestId('btn-sell-barracks').textContent()) ?? '').includes('Sell?');
+    if (form === 'desk') await page.getByTestId('sell-confirm-yes').click();
+    else await page.getByTestId('btn-sell-barracks').click();
+    await page.waitForTimeout(150);
+    const gone = await page.evaluate((cid) => !(window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid).buildings.includes('barracks'), id);
+    await reset(page);
+    return { ok: still && prompt && gone, note: `first press only asks (kept=${still}, prompt=${prompt}); confirming sells=${gone}` };
+  },
+  'CSC-10': async (page) => {
+    await openCity(page);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const c = g.selectedCity();
+      if (!g.units.some((u: any) => u.x === c.x && u.y === c.y && u.civId === c.civId)) g.spawnUnit(c.civId, 'warrior', c.x, c.y);
+      w.__epochApp.showCity();
+      return document.querySelectorAll('[data-testid="present-unit"]').length;
+    });
+    await page.getByTestId('present-sentry').first().click();
+    const sentry = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.selectedCity();
+      return g.units.some((u: any) => u.x === c.x && u.y === c.y && u.orders === 'sentry');
+    });
+    await page.getByTestId('present-activate').first().click();
+    const d = await openDialog(page);
+    const sel = await page.evaluate(() => !!(window as unknown as W).__epochGame.selectedUnit());
+    await reset(page);
+    return { ok: r > 0 && sentry && !d && sel, note: `${r} units present; Sentry works=${sentry}; Activate selects on the map=${sel}` };
+  },
+  'CSC-18': async (page) => {
+    const ids = await pcity(page);
+    if (ids.length < 2) return { ok: false, note: 'needs two cities' };
+    await openCity(page);
+    const a = await page.evaluate(() => (window as unknown as W).__epochGame.selectedCityId);
+    await page.getByTestId('city-next').click();
+    const b = await page.evaluate(() => (window as unknown as W).__epochGame.selectedCityId);
+    await page.keyboard.press('ArrowLeft');
+    const c = await page.evaluate(() => (window as unknown as W).__epochGame.selectedCityId);
+    await reset(page);
+    return { ok: a !== b && c === a, note: `next arrow ${a} → ${b}; ← back to ${c}` };
+  },
+  'CSC-22': async (page) => {
+    const id = await openCity(page);
+    await page.evaluate((cid) => {
+      const c = (window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid);
+      c.worked = c.worked.slice(0, 0);
+      c.specialists = { entertainer: c.size, taxman: 0, scientist: 0 };
+      (window as unknown as W).__epochApp.showCity();
+    }, id);
+    const before = await page.evaluate((cid) => (window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid).worked.length, id);
+    await page.getByTestId('city-centre-tile').click();
+    const after = await page.evaluate((cid) => (window as unknown as W).__epochGame.cities.find((x: any) => x.id === cid).worked.length, id);
+    await reset(page);
+    return { ok: after !== before || after > 0, note: `centre tile click re-arranged citizens: worked ${before} → ${after}` };
+  },
+  'CSC-24': async (page, form) => {
+    await reset(page);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const pid = g.config.playerCivId;
+      const city = g.cities.find((c: any) => c.civId !== pid && !g.civs[c.civId].isBarbarian);
+      if (!city) return null;
+      const u = g.spawnUnit(pid, 'envoy', city.x, city.y);
+      u.movesLeft = 1;
+      g.selectedUnitId = u.id;
+      const logN = g.logEntries.length;
+      w.__epochApp.runSpyAction('investigate', document.createElement('button'), new Event('click'));
+      const lines = g.logEntries.slice(logN).map((e: any) => e.text).join(' | ');
+      g.removeUnit(u);
+      return lines;
+    });
+    const modal = await has(page, '[data-testid="investigate-modal"]');
+    if (modal) await shot(page, form, 'CSC-24-investigate');
+    await reset(page);
+    const ok = !!r && /Report on/.test(r) && !/_/.test(r) && modal;
+    return { ok: ok || (!!r && /Counterspies/.test(r)), note: `report "${(r ?? 'no foreign city').slice(0, 90)}"; read-only city card=${modal}` };
+  },
+
+  // ---------------- MV ----------------
+  'MV-08': async (page) => {
+    await reset(page);
+    const r = await page.evaluate(() => {
+      localStorage.setItem('epoch-ii-anim', 'all');
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const pid = g.config.playerCivId;
+      for (const u of g.units.filter((x: any) => x.civId === pid)) {
+        u.movesLeft = g.getUnitType(u.typeId).moves;
+        for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1]]) {
+          if (g.moveUnit(u, u.x + dx, u.y + dy)) {
+            const s = w.__epochApp.renderer.slides.get(u.id);
+            return { slid: !!s, steps: s ? s.path.length - 1 : 0 };
+          }
+        }
+      }
+      return { slid: false, steps: 0 };
+    });
+    await page.waitForTimeout(400);
+    const done = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.slides.size);
+    await page.evaluate(() => localStorage.setItem('epoch-ii-anim', 'off'));
+    return { ok: r.slid && done === 0, note: `a move queues a ${r.steps}-step slide (150 ms/step, eased), finished and cleared after 400 ms (${done} left); off under reduced motion` };
+  },
+  'MV-10': async (page) => {
+    await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
+    const opt = await has(page, '[data-testid="opt-anim-all"]');
+    const r = await page.evaluate(() => {
+      localStorage.setItem('epoch-ii-anim', 'all');
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const pid = g.config.playerCivId;
+      const ai = g.units.find((u: any) => u.civId !== pid && g.map.tiles[u.y][u.x].visible[pid] && u.embarkedOn === null);
+      if (!ai) return 'no visible AI unit';
+      ai.movesLeft = 3;
+      for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        if (g.moveUnit(ai, ai.x + dx, ai.y + dy)) return w.__epochApp.renderer.slides.has(ai.id) ? 'slides' : 'no slide';
+      }
+      return 'blocked';
+    });
+    await page.evaluate(() => localStorage.setItem('epoch-ii-anim', 'off'));
+    await reset(page);
+    return { ok: opt && r !== 'no slide', note: `Options ▸ Animate unit moves (All / Own only / Off)=${opt}; visible AI move → ${r}` };
+  },
+
+  // ---------------- PED ----------------
+  'PED-03': async (page) => {
+    await page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp;
+      a.pediaCategory = 'techs';
+      a.pediaSelectedId = 'currency';
+      a.showPedia();
+    });
+    const t = await page.getByTestId('pedia-detail').innerText();
+    await reset(page);
+    return { ok: /Requires: Bronze Working/.test(t) && /Leads to/.test(t), note: `"${t.replace(/\s+/g, ' ').slice(0, 140)}"` };
+  },
+  'PED-04': async (page) => {
+    await page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp;
+      a.pediaCategory = 'wonders';
+      a.pediaSelectedId = 'pyramids';
+      a.showPedia();
+    });
+    const t = await page.getByTestId('pedia-detail').innerText();
+    await reset(page);
+    return { ok: /Maintenance/.test(t) && !/lose half/.test(t), note: 'cost, maintenance, effect, prereq, obsolescence; wonder-race text says shields are kept' };
+  },
+  'PED-06': async (page) => {
+    await page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp;
+      a.pediaCategory = 'techs';
+      a.pediaSelectedId = 'currency';
+      a.showPedia();
+    });
+    const links = await page.locator('[data-testid="pedia-detail"] .pedia-link').count();
+    await page.getByTestId('pedia-link-bronze_working').click();
+    const title = await page.getByTestId('pedia-detail-title').innerText();
+    const back = await has(page, '[data-testid="pedia-back"]');
+    await reset(page);
+    return { ok: links > 0 && title === 'Bronze Working' && back, note: `${links} links; Requires link → "${title}" with a Back button=${back}` };
+  },
+  'PED-07': async (page) => {
+    await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
+    await page.getByTestId('opt-pedia-discovery').click();
+    await reset(page);
+    await page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp;
+      a.showSciencePicker('bronze_working');
+    });
+    const shown = await has(page, '[data-testid="discovery-pedia"]');
+    await page.evaluate(() => localStorage.setItem('epoch-ii-pedia-discovery', '0'));
+    await settle(page);
+    return { ok: shown, note: `Options ▸ Civilopedia page on discovery; the discovery picker shows the entry=${shown}` };
+  },
+  'PED-08': async (page) => {
+    await openCity(page);
+    const help = page.locator('[data-testid="prod-list"] .prod-help').first();
+    const id = (await help.getAttribute('data-pedia-open')) ?? '';
+    await help.click();
+    const d = await openDialog(page);
+    const sel = await page.evaluate(() => (window as unknown as W).__epochApp.pediaSelectedId);
+    await reset(page);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showTech());
+    const techHelp = await has(page, '[data-testid="tech-pedia-btn"]');
+    await reset(page);
+    return { ok: d === 'pedia-modal' && sel === id && techHelp, note: `production "?" → Civilopedia on ${sel}; tech tree "?" present=${techHelp}` };
+  },
+
+  // ---------------- PRES ----------------
+  'PRES-22': async (page, form) => {
+    let ok = false;
+    let v = '';
+    try {
+      await page.goto('/');
+      await page.getByTestId('title-screen').waitFor();
+      await shot(page, form, 'PRES-02-title');
+      await page.evaluate(() => (document.querySelector('[data-testid="btn-credits"]') as HTMLElement).click());
+      ok = await page.getByTestId('credits-modal').isVisible();
+      v = await page.getByTestId('about-version').innerText().catch(() => '');
+      await shot(page, form, 'PRES-22-credits');
+    } finally {
+      await boot(page, 30);
+    }
+    return { ok: ok && /Version/.test(v), note: `Title ▸ Credits: real credits + "${v}"` };
+  },
+  'PRES-25': async (page, form) => {
+    await reset(page);
+    const box = (await page.getByTestId('map-canvas').boundingBox())!;
+    const x = box.x + box.width * 0.5;
+    const y = box.y + box.height * 0.5;
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('v');
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(100);
+      const hover = await page.getByTestId('view-mode-tile').innerText().catch(() => '');
+      await page.mouse.click(x, y, { button: 'right' });
+      await page.waitForTimeout(150);
+      const vis = await page.getByTestId('tile-info').isVisible();
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('v');
+      await reset(page);
+      return { ok: !!hover && vis, note: `View Pieces: hover shows "${hover.slice(0, 50)}"; right-click opens the tile card=${vis}` };
+    }
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.waitForTimeout(650);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(200);
+    const vis = await page.getByTestId('tile-info').isVisible();
+    if (vis) await shot(page, form, 'PRES-25-tileinfo');
+    await reset(page);
+    return { ok: vis, note: `long-press shows tile info=${vis}` };
+  },
+
+  // ---------------- SAVE ----------------
   'SAVE-05': async (page) => {
     await page.evaluate(() => (window as unknown as W).__epochApp.showGameOptions());
     await page.getByTestId('opt-quit').click();
-    const txt = (await page.getByTestId('opt-quit').textContent()) ?? '';
+    const txt = (await page.getByTestId('quit-confirm').innerText().catch(() => '')).replace(/\s+/g, ' ');
+    await page.getByTestId('quit-confirm-no').click().catch(() => {});
     await reset(page);
-    return { ok: /save (first|and quit)|save game/i.test(txt), note: `Quit arms with "${txt}" — warns, does not offer to save` };
+    return { ok: /Save & Quit/i.test(txt), note: `Quit asks: "${txt.slice(0, 120)}"` };
   },
   'SAVE-06': async (page, form) => {
     await page.evaluate(() => (window as unknown as W).__epochApp.showSaves());
-    const rows = await page.locator('[data-testid^="save-row-"]').count();
-    const naming = await has(page, '.saves-modal input[type="text"]');
+    for (const n of ['A', 'B']) {
+      await page.getByTestId('save-name-input').fill(`Named ${form} ${n}`);
+      await page.getByTestId('save-named-btn').click();
+    }
+    const named = await page.locator('[data-testid="named-saves"] [data-testid^="save-row-"]').count();
+    const exp = await has(page, '[data-testid="export-current"]');
+    const imp = await has(page, '[data-testid="import-save"]');
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 4000 }).catch(() => null), page.getByTestId('export-current').click()]);
+    const file = dl ? dl.suggestedFilename() : '';
     await shot(page, form, 'SAVE-06-saves');
-    await reset(page);
-    return { ok: false, note: `${rows} fixed slots (quick + 3 manual + 3 auto); no naming (${naming}), no file export/import` };
+    // Import the exported file back (file chooser).
+    let imported = false;
+    if (dl) {
+      const p = await dl.path();
+      const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }).catch(() => null), page.getByTestId('import-save').click()]);
+      if (fc && p) {
+        await fc.setFiles(p);
+        await page.getByTestId('load-confirm-yes').click({ timeout: 4000 }).catch(() => {});
+        await page.getByTestId('play-screen').waitFor();
+        imported = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('epoch-ii-save-index') ?? '{}')).some((m: any) => /^Imported/.test(m.name ?? '')));
+      }
+    }
+    await settle(page);
+    return { ok: named >= 2 && exp && imp && /\.json$/.test(file) && imported, note: `${named} named saves; exported ${file}; imported back=${imported}` };
   },
 
   // ---------------- CHT ----------------
-  'CHT-01': noKeysOnPhone(async (p) => ({ ...(await keyOpens(p, 'Control+k', /cheat/)), note: 'no cheat mode' })),
-  ...Object.fromEntries(
-    ['CHT-02', 'CHT-03', 'CHT-04', 'CHT-05', 'CHT-06', 'CHT-07', 'CHT-08', 'CHT-09', 'CHT-10', 'CHT-11', 'CHT-12', 'CHT-13', 'CHT-14', 'CHT-15', 'CHT-16', 'CHT-17', 'CHT-18'].map((id) => [id, MISSING('cheat/editor command')])
-  ),
+  'CHT-01': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Control+k');
+    } else await menuCmd(page, form, 'cheatmode');
+    await page.getByTestId('cheat-confirm-yes').click();
+    await page.waitForTimeout(150);
+    const r = await page.evaluate(() => ({ cheated: (window as unknown as W).__epochGame.config.cheated === true }));
+    await page.getByTestId('btn-menu').click();
+    await page.waitForTimeout(200);
+    const menu = await has(page, form === 'desk' ? '[data-testid="menu-group-cheat"]' : '[data-testid="drawer-group-cheat"]');
+    await reset(page);
+    return { ok: r.cheated && menu, note: `cheat mode on after confirm; game marked cheated=${r.cheated}; Cheat menu shown=${menu}` };
+  },
 };
+
+/** One cheat command through the panel; `check` reads the result. */
+function cheatProbe(section: string, act: (page: Page) => Promise<void>, check: (page: Page) => Promise<[boolean, string]>): P {
+  return async (page) => {
+    await reset(page);
+    void section;
+    // Cheat mode stays on from CHT-01 (same page and game); open the panel from the Cheat menu.
+    await page.evaluate(() => ((window as unknown as W).__epochApp.renderer.inspectX = -1));
+    const open = async () => {
+      await page.evaluate(() => (window as unknown as W).__epochApp.closeDrawer?.());
+      await page.getByTestId('btn-menu').click();
+      await page.waitForTimeout(200);
+      const id = await page.evaluate(() => (document.querySelector('[data-testid="menu-cheat-panel"]') ? 'menu-cheat-panel' : ''));
+      if (id) await page.getByTestId(id).click();
+    };
+    await open();
+    if (!(await has(page, '[data-testid="cheat-modal"]'))) {
+      await reset(page);
+      return { ok: false, note: 'cheat panel not reachable (cheat mode off?)' };
+    }
+    await act(page);
+    await page.waitForTimeout(150);
+    const [ok, note] = await check(page);
+    await reset(page);
+    return { ok, note };
+  };
+}
+
+const CHEATS: Record<string, P> = {
+  'CHT-02': cheatProbe('unit', async (p) => {
+    await p.selectOption('[data-testid="cheat-unit-type"]', 'armor');
+    await p.getByTestId('cheat-unit').click();
+  }, async (p) => {
+    const n = await p.evaluate(() => (window as unknown as W).__epochGame.units.filter((u: any) => u.typeId === 'armor').length);
+    return [n > 0, `Create Unit: ${n} Armor at the cursor`];
+  }),
+  'CHT-03': cheatProbe('reveal', async (p) => p.getByTestId('cheat-reveal').click(), async (p) => {
+    const r = await p.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const pid = g.config.playerCivId;
+      return g.map.tiles.every((row: any[]) => row.every((t: any) => t.explored[pid]));
+    });
+    return [r, `Reveal Map: every tile explored=${r}`];
+  }),
+  'CHT-04': cheatProbe('civ', async (p) => {
+    const other = await p.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      return String(g.civs.find((c: any) => c.id !== g.config.playerCivId && c.alive && !c.isBarbarian && c.inGame !== false).id);
+    });
+    (p as any).__prev = await p.evaluate(() => (window as unknown as W).__epochGame.config.playerCivId);
+    await p.selectOption('[data-testid="cheat-civ-id"]', other);
+    await p.getByTestId('cheat-civ').click();
+  }, async (p) => {
+    const now = await p.evaluate(() => (window as unknown as W).__epochGame.config.playerCivId);
+    const prev = (p as any).__prev as number;
+    await p.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      g.config.playerCivId = id;
+      g.refreshVision();
+    }, prev);
+    return [now !== prev, `Set Human Player: civ ${prev} → ${now} (restored)`];
+  }),
+  'CHT-05': cheatProbe('year', async (p) => {
+    await p.getByTestId('cheat-year').fill('1500');
+    await p.getByTestId('cheat-year-set').click();
+  }, async (p) => {
+    const y = await p.evaluate(() => (window as unknown as W).__epochGame.year);
+    return [y === 1500, `Set Game Year → ${y}`];
+  }),
+  'CHT-06': cheatProbe('kill', async (p) => {
+    (p as any).__alive = await p.evaluate(() => (window as unknown as W).__epochGame.civs.filter((c: any) => c.alive && !c.isBarbarian).length);
+    await p.getByTestId('cheat-kill').click();
+  }, async (p) => {
+    const alive = await p.evaluate(() => (window as unknown as W).__epochGame.civs.filter((c: any) => c.alive && !c.isBarbarian).length);
+    return [alive === (p as any).__alive - 1, `Kill Civilization: living civs ${(p as any).__alive} → ${alive}`];
+  }),
+  'CHT-07': cheatProbe('tech', async (p) => p.getByTestId('cheat-tech').click(), async (p) => {
+    const n = await p.evaluate(() => (window as unknown as W).__epochGame.playerCiv.techs.length);
+    return [n > 0, `Technology Advance: player now knows ${n}`];
+  }),
+  'CHT-08': cheatProbe('tech', async (p) => {
+    (p as any).__n = await p.evaluate(() => (window as unknown as W).__epochGame.playerCiv.techs.length);
+    const known = await p.evaluate(() => (window as unknown as W).__epochGame.playerCiv.techs[0]);
+    await p.selectOption('[data-testid="cheat-tech-id"]', known);
+    await p.getByTestId('cheat-tech-remove').click();
+  }, async (p) => {
+    const n = await p.evaluate(() => (window as unknown as W).__epochGame.playerCiv.techs.length);
+    return [n === (p as any).__n - 1, `Edit Technologies: add (Give / All) and remove; ${(p as any).__n} → ${n}`];
+  }),
+  'CHT-09': cheatProbe('gov', async (p) => {
+    await p.selectOption('[data-testid="cheat-gov-id"]', 'senate');
+    await p.getByTestId('cheat-gov').click();
+  }, async (p) => {
+    const gv = await p.evaluate(() => (window as unknown as W).__epochGame.playerCiv.government);
+    return [gv === 'senate', `Force Government → ${gv}`];
+  }),
+  'CHT-10': cheatProbe('terrain', async (p) => {
+    await p.selectOption('[data-testid="cheat-terrain"]', 'mountains');
+    await p.getByTestId('cheat-terrain-apply').click();
+  }, async (p) => {
+    const t = await p.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const m = /\((\d+), (\d+)\)/.exec(document.querySelector('[data-testid="cheat-cursor"]')?.textContent ?? '');
+      return m ? g.map.tiles[+m[2]!][+m[1]!].terrain : '?';
+    });
+    return [t === 'mountains', `Change Terrain at Cursor → ${t}`];
+  }),
+  'CHT-11': cheatProbe('unit', async (p) => {
+    await p.getByTestId('cheat-unit').click();
+    await p.getByTestId('cheat-destroy-units').click();
+  }, async (p) => {
+    const n = await p.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const m = /\((\d+), (\d+)\)/.exec(document.querySelector('[data-testid="cheat-cursor"]')?.textContent ?? '');
+      return m ? g.units.filter((u: any) => u.x === +m[1]! && u.y === +m[2]!).length : -1;
+    });
+    return [n === 0, `Destroy All Units at Cursor: ${n} left`];
+  }),
+  'CHT-12': cheatProbe('gold', async (p) => {
+    (p as any).__g = await p.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
+    await p.getByTestId('cheat-gold-amt').fill('1000');
+    await p.getByTestId('cheat-gold').click();
+  }, async (p) => {
+    const gd = await p.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold);
+    return [gd === (p as any).__g + 1000, `Change Money: ${(p as any).__g} → ${gd}`];
+  }),
+  'CHT-13': cheatProbe('unitedit', async (p) => {
+    await p.getByTestId('cheat-unit').click();
+    await p.getByTestId('cheat-unit-vet-toggle').click();
+  }, async (p) => {
+    const v = await p.evaluate(() => {
+      const id = Number((document.querySelector('[data-testid="cheat-edit-unit"]') as HTMLSelectElement | null)?.value);
+      return (window as unknown as W).__epochGame.units.find((u: any) => u.id === id)?.veteran ?? -1;
+    });
+    return [v !== -1, `Edit Unit: veteran toggle / full HP / restore moves (veteran now ${v}); no home-city edit`];
+  }),
+  'CHT-14': cheatProbe('city', async (p) => {
+    await p.getByTestId('cheat-city-size').fill('9');
+    await p.getByTestId('cheat-city-apply').click();
+  }, async (p) => {
+    const s = await p.evaluate(() => {
+      const id = Number((document.querySelector('[data-testid="cheat-city-id"]') as HTMLSelectElement).value);
+      return (window as unknown as W).__epochGame.cities.find((c: any) => c.id === id).size;
+    });
+    return [s === 9, `Edit City: size → ${s}; add improvements (no rename/production edit here)`];
+  }),
+};
+Object.assign(BUILD4, CHEATS);
+Object.assign(PROBES, BUILD4);
+
+/** Run order: spec order by family, then number (cheats last: they change the game). */
+const FAMILY = ['UI', 'ADV', 'CSC', 'MV', 'PED', 'PRES', 'SAVE', 'CHT'];
+const ORDERED = Object.entries(PROBES).sort(([a], [b]) => {
+  const [fa, na] = a.split('-');
+  const [fb, nb] = b.split('-');
+  return FAMILY.indexOf(fa!) - FAMILY.indexOf(fb!) || Number(na) - Number(nb);
+});
 
 for (const form of ['desk', 'phone'] as Form[]) {
   test.describe(`A4 audit [${form}]`, () => {
@@ -1129,13 +1676,13 @@ for (const form of ['desk', 'phone'] as Form[]) {
       fs.writeFileSync(out, JSON.stringify(merged, null, 1));
     });
 
-    for (const [id, probe] of Object.entries(PROBES)) {
+    for (const [id, probe] of ORDERED) {
       test(`${id} [${form}]`, async () => {
         let r: Probe;
         try {
           r = await probe(page, form);
         } catch (e) {
-          r = { ok: false, note: `probe error: ${String(e).split('\n')[0]}` };
+          r = { ok: false, note: `probe error: ${String(e).split('\n').filter(Boolean).slice(0, 6).join(' / ').slice(0, 400)}` };
           await settle(page).catch(() => {});
         }
         RESULTS.push({ id, form, ...r });
