@@ -847,8 +847,8 @@ export class App {
                     }).join('')}
                   </div>
                   <div class="world-actions">
-                    <button type="button" class="btn btn--secondary btn--sm world-btn" data-testid="btn-world-random">Randomize</button>
-                    <button type="button" class="btn btn--ghost btn--sm world-btn" data-testid="btn-world-default">Defaults</button>
+                    <button type="button" class="btn btn--secondary world-btn" data-testid="btn-world-random">Randomize</button>
+                    <button type="button" class="btn btn--ghost world-btn" data-testid="btn-world-default">Defaults</button>
                   </div>
                 </fieldset>
               </details>
