@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Epoch II: wonder completed, desktop</title>
+<link rel="stylesheet" href="epoch-ds.css">
+<script src="glyphs.js"></script>
+<style>
+  body { width: 1440px; height: 900px; overflow: hidden; position: relative; background: #07060a; }
+  .sky { position: absolute; inset: 0; background: radial-gradient(70% 60% at 50% 42%, rgba(80,70,120,.55), transparent 70%), radial-gradient(40% 35% at 50% 40%, rgba(243,217,139,.35), transparent 70%), linear-gradient(180deg, #0c0b18, #07060a); }
+  .rays { position: absolute; left: 50%; top: 360px; width: 1600px; height: 1600px; transform: translate(-50%, -50%); background: repeating-conic-gradient(from 0deg, rgba(243,217,139,.10) 0 4deg, transparent 4deg 14deg); -webkit-mask: radial-gradient(circle, #000 10%, transparent 48%); mask: radial-gradient(circle, #000 10%, transparent 48%); }
+  .stars { position: absolute; inset: 0; background-image: radial-gradient(1px 1px at 12% 20%, #fff8, transparent), radial-gradient(1px 1px at 30% 8%, #fff9, transparent), radial-gradient(1.5px 1.5px at 78% 14%, #fffa, transparent), radial-gradient(1px 1px at 88% 30%, #fff7, transparent), radial-gradient(1px 1px at 62% 6%, #fff8, transparent), radial-gradient(1px 1px at 6% 44%, #fff6, transparent), radial-gradient(1.5px 1.5px at 94% 52%, #fff7, transparent); }
+  .eyebrow { position: absolute; top: 56px; left: 0; right: 0; text-align: center; }
+  .eyebrow .t-eyebrow { color: var(--brass-200); font-size: 13px; letter-spacing: .3em; }
+  .plinth { position: absolute; left: 50%; top: 360px; transform: translate(-50%, -50%); width: 320px; height: 320px; border-radius: 160px 160px 8px 8px; overflow: hidden;
+            box-shadow: 0 0 0 4px var(--oak-950), 0 0 0 9px var(--brass-400), 0 0 0 11px var(--oak-950), 0 0 0 13px var(--brass-600), 0 0 120px rgba(243,217,139,.35), var(--e4); }
+  .plinth i { position: absolute; inset: 0; background: url('../../../public/assets/wonders.png') -960px 0 / 8320px 320px; image-rendering: pixelated; }
+  .text { position: absolute; left: 0; right: 0; top: 574px; text-align: center; }
+  .text .t-display { color: var(--brass-100); text-shadow: 0 2px 0 #000, 0 0 30px rgba(243,217,139,.35); }
+  .text .where { margin-top: 6px; color: var(--ink-on-oak-muted); font-size: 17px; }
+  .text .t-speech { color: var(--parch-100); max-width: 640px; margin: 14px auto 0; font-size: 20px; opacity: .9; }
+  .effect { margin-top: 14px; display: inline-flex; gap: 8px; }
+  .ledger { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); display: flex; gap: 6px; padding: 10px 14px; border-radius: 6px; background: rgba(13,9,6,.7); box-shadow: 0 0 0 1px rgba(232,197,106,.25); }
+  .ledger i { width: 32px; height: 32px; background: url('../../../public/assets/wonders.png') 0 0 / 832px 32px; image-rendering: pixelated; filter: grayscale(1) brightness(.35); border-radius: 2px; }
+  .ledger i.own { filter: none; box-shadow: 0 0 0 2px var(--brass-400); }
+  .ledger i.rival { filter: grayscale(.2) brightness(.7); box-shadow: 0 0 0 2px #c8242f; }
+  .ledger i.new { filter: none; box-shadow: 0 0 0 2px var(--brass-100), 0 0 14px var(--brass-300); transform: scale(1.15); }
+  .ledger .lbl { font-size: 12px; color: var(--ink-on-oak-muted); align-self: center; margin-right: 8px; white-space: nowrap; }
+  .cont { position: absolute; right: 40px; bottom: 34px; }
+  .skip { position: absolute; right: 40px; top: 40px; font-size: 14px; font-weight: 700; color: var(--ink-on-oak-muted); }
+</style></head>
+<body>
+  <div class="sky"></div><div class="stars"></div><div class="rays"></div>
+  <div class="skip">Esc · skip</div>
+  <div class="eyebrow"><div class="t-eyebrow">A wonder of the world</div></div>
+  <div class="plinth"><i></i></div>
+  <div class="text">
+    <div class="t-display">The Archive of Ages</div>
+    <div class="where">completed in Rome · AD 810 · the 4th wonder of the Roman Empire</div>
+    <p class="t-speech">“Every scroll that any people has written shall be copied here, and kept for all time.”</p>
+    <div class="effect"><span class="chip" style="background:rgba(127,182,234,.12);color:var(--lapis-200);box-shadow:inset 0 0 0 1px rgba(127,182,234,.4)"><i class="pi pi--science"></i>+1 science in every city · learn any advance known to two civilizations you have met</span></div>
+  </div>
+  <div class="ledger">
+    <span class="lbl">Wonders 7 / 26</span>
+    <i class="own" style="background-position:0 0"></i><i class="rival" style="background-position:-32px 0"></i><i style="background-position:-64px 0"></i><i class="new" style="background-position:-96px 0"></i><i class="own" style="background-position:-128px 0"></i><i style="background-position:-160px 0"></i><i style="background-position:-192px 0"></i><i class="rival" style="background-position:-224px 0"></i><i class="own" style="background-position:-256px 0"></i><i style="background-position:-288px 0"></i><i class="rival" style="background-position:-320px 0"></i><i style="background-position:-352px 0"></i><i style="background-position:-384px 0"></i><i style="background-position:-416px 0"></i><i style="background-position:-448px 0"></i><i style="background-position:-480px 0"></i><i style="background-position:-512px 0"></i><i style="background-position:-544px 0"></i>
+  </div>
+  <span class="btn btn--primary btn--lg cont">Continue</span>
+</body></html>

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Epoch II: tech discovery moment, phone</title>
+<link rel="stylesheet" href="epoch-ds.css">
+<script src="glyphs.js"></script>
+<style>
+  body { width: 390px; height: 844px; overflow: hidden; position: relative; background: #000; }
+  .bg { position: absolute; inset: -20px; background: url('../../../public/assets/map-rich-phone-bare.png') center -30px / 390px 798px; filter: blur(6px) brightness(.35) saturate(.7); }
+  .rays { position: absolute; left: 50%; top: 252px; width: 900px; height: 900px; transform: translate(-50%, -50%);
+          background: repeating-conic-gradient(from 0deg, rgba(243,217,139,.16) 0 6deg, transparent 6deg 18deg);
+          -webkit-mask: radial-gradient(circle, #000 0, #000 18%, transparent 55%); mask: radial-gradient(circle, #000 0, #000 18%, transparent 55%); }
+  .glow { position: absolute; left: 50%; top: 252px; width: 420px; height: 420px; transform: translate(-50%, -50%); background: radial-gradient(circle, rgba(243,217,139,.38), transparent 62%); }
+
+  .eyebrow { position: absolute; top: 74px; left: 0; right: 0; text-align: center; color: var(--brass-200); }
+  .eyebrow .t-eyebrow { font-size: 12px; letter-spacing: .24em; }
+  .era { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink-on-oak-muted); font-size: 13px; }
+  .era::before, .era::after { content: ''; width: 36px; height: 1px; background: var(--brass-500); }
+
+  /* Illustration plate: the unlocked wonder's own pixel art at 6x */
+  .plate { position: absolute; left: 50%; top: 252px; width: 150px; height: 150px; transform: translate(-50%, -50%) rotate(45deg); border-radius: 10px; overflow: hidden;
+           box-shadow: 0 0 0 3px var(--oak-950), 0 0 0 6px var(--brass-400), 0 0 0 8px var(--oak-950), 0 0 60px rgba(243,217,139,.45), var(--e4); }
+  .plate i { position: absolute; left: 50%; top: 50%; width: 160px; height: 160px; transform: translate(-50%, -50%) rotate(-45deg) scale(1.3); background: url('../../../public/assets/wonders.png') -160px 0 / 4160px 160px; image-rendering: pixelated; }
+
+  .dcard { position: absolute; left: 14px; right: 14px; top: 398px; padding: 20px 18px 16px; border-radius: 8px; box-shadow: var(--frame-brass), var(--e4); text-align: center; }
+  .dcard h1 { margin: 0; color: var(--ink-900); }
+  .quote { margin: 6px 4px 0; color: var(--ink-700); font-size: 16px; }
+  .unlocks { display: flex; justify-content: center; gap: 6px; margin-top: 12px; }
+  .unlock { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 4px; border-radius: 17px; background: rgba(90,65,15,.08); box-shadow: inset 0 0 0 1px rgba(90,65,15,.25); font-weight: 700; font-size: 13.5px; color: var(--ink-900); white-space: nowrap; }
+  .unlock .spr { width: 28px; height: 28px; border-radius: 50%; background-color: var(--oak-800); box-shadow: 0 0 0 1px var(--brass-600); image-rendering: pixelated; }
+  .unlock .unit { background: url('../../../public/assets/units.png') -140px -4px / 224px 196px, var(--oak-800); }
+  .unlock .won { background: url('../../../public/assets/wonders.png') -28px 0 / 728px 28px, var(--oak-800); }
+  .unlock small { font-weight: 500; color: var(--ink-500); font-size: 12px; margin-left: 2px; }
+
+  .next { margin-top: 14px; text-align: left; }
+  .next .t-eyebrow { color: var(--ink-500); display: block; margin-bottom: 6px; }
+  .opt { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px; border-radius: 6px; margin-top: 6px; box-shadow: inset 0 0 0 1px rgba(90,65,15,.28); background: rgba(255,250,235,.5); }
+  .opt b { font-size: 16px; }
+  .opt .t-caption { margin-left: auto; text-align: right; line-height: 1.2; }
+  .opt.sel { box-shadow: inset 0 0 0 2px var(--brass-500), 0 0 0 3px rgba(212,169,74,.25); background: rgba(255,248,225,.9); }
+  .opt .radio { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink-500); flex: none; }
+  .opt.sel .radio { box-shadow: inset 0 0 0 5px var(--brass-600); }
+  .actions { display: flex; gap: 10px; margin-top: 14px; }
+  .actions .btn--primary { flex: 1; }
+  .skip { position: absolute; right: 16px; top: 52px; font-size: 13px; font-weight: 700; color: var(--ink-on-oak-muted); display: flex; align-items: center; gap: 4px; }
+  .skip .g { width: 16px; height: 16px; }
+  .home { position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.85); transform: translateX(-50%); }
+</style></head>
+<body>
+  <div class="bg"></div>
+  <div class="glow"></div>
+  <div class="rays"></div>
+  <div class="skip">Skip <svg class="g" viewBox="0 0 24 24"><path d="M5 5l8 7-8 7zM14 5l6 7-6 7"/></svg></div>
+  <div class="eyebrow"><div class="t-eyebrow">Your scholars have discovered</div><div class="era">Ancient era · 3950 BC</div></div>
+  <div class="plate"><i></i></div>
+
+  <section class="dcard s-parch">
+    <h1 class="t-h1" style="font-size:29px;white-space:nowrap">Bronze Working</h1>
+    <p class="quote t-speech">“Tin and copper, wedded in the fire, give us a metal that holds an edge.”</p>
+    <div class="unlocks">
+      <span class="unlock"><span class="spr unit"></span>Spearman </span>
+      <span class="unlock"><span class="spr won"></span>Colossus of Dawn </span>
+    </div>
+    <div class="next">
+      <span class="t-eyebrow">What shall we study next?</span>
+      <div class="opt sel"><span class="radio"></span><b>Currency</b><span class="t-caption">Marketplace<br>8 turns</span></div>
+      <div class="opt"><span class="radio"></span><b>Alphabet</b><span class="t-caption">Leads to Writing<br>6 turns</span></div>
+    </div>
+    <div class="actions">
+      <span class="btn btn--secondary btn--icon" data-g="tech" title="Full tech tree"></span>
+      <span class="btn btn--primary btn--lg">Research Currency</span>
+    </div>
+  </section>
+  <div class="home"></div>
+</body></html>

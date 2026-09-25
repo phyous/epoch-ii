@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Epoch II: map HUD, phone</title>
+<link rel="stylesheet" href="epoch-ds.css">
+<script src="glyphs.js"></script>
+<script src="../../../public/assets/map-rich-phone-cities.js"></script>
+<style>
+  body { width: 390px; height: 844px; overflow: hidden; position: relative; }
+  .map { position: absolute; inset: 0; }
+  .map img { position: absolute; left: 0; top: -30px; width: 390px; height: 798px; image-rendering: pixelated; }
+  .vignette { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(5,4,3,.55), transparent 18%, transparent 62%, rgba(5,4,3,.65)); }
+
+  .statusbar { position: absolute; left: 0; right: 0; top: 0; height: 47px; display: flex; align-items: center; justify-content: space-between; padding: 6px 30px 0 34px; font: 600 16px/1 -apple-system, system-ui, sans-serif; color: #fff; }
+  .top { position: absolute; left: 8px; right: 8px; top: 50px; height: 52px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 4px; border-radius: 8px; box-shadow: var(--frame-brass), var(--e2); }
+  .top .btn--icon { --h: 44px; }
+  .top .well { height: 38px; padding: 0 9px; font-size: 15px; gap: 5px; }
+  .top .well .sub { font-size: 12px; }
+  .research { flex: 1; min-width: 0; flex-direction: column; align-items: stretch; justify-content: center; gap: 3px; }
+  .research .row { display: flex; align-items: center; gap: 5px; font-size: 14px; white-space: nowrap; }
+  .research .row b { overflow: hidden; text-overflow: ellipsis; }
+  .research .row .sub { margin-left: auto; }
+  .research .bar { height: 4px; }
+
+  .notifs { position: absolute; right: 10px; top: 116px; display: flex; flex-direction: column; gap: 10px; }
+  .nb { position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--oak-900); box-shadow: 0 0 0 2px var(--brass-500), 0 0 0 3px var(--oak-950), var(--e2); overflow: hidden; }
+  .nb img { width: 44px; height: 44px; object-fit: cover; }
+  .nb .dot { position: absolute; top: -3px; right: -3px; width: 12px; height: 12px; border-radius: 50%; background: var(--war-400); box-shadow: 0 0 0 2px var(--oak-950); }
+  .nbw { position: relative; }
+
+  .toast { position: absolute; left: 12px; right: 70px; top: 116px; }
+  .toast .pi--2x { flex: none; }
+
+  .ctl { position: absolute; left: 10px; bottom: 214px; display: flex; flex-direction: column; gap: 8px; }
+  .ctl .btn--icon { background: rgba(21,15,10,.85); box-shadow: 0 0 0 1px rgba(232,197,106,.4), var(--e2); border-radius: 50%; }
+
+  .panel { position: absolute; left: 0; right: 0; bottom: 0; padding-bottom: 30px; border-radius: 14px 14px 0 0; box-shadow: 0 -1px 0 var(--brass-500), 0 -2px 0 var(--oak-950), 0 -12px 30px rgba(0,0,0,.5); }
+  .uhead { display: flex; align-items: center; gap: 10px; padding: 12px 118px 10px 14px; }
+  .port { width: 52px; height: 52px; border-radius: 50%; flex: none; position: relative; overflow: hidden; background: radial-gradient(circle at 50% 40%, #2c3e2a, #10150e 75%); box-shadow: 0 0 0 2px var(--oak-950), 0 0 0 3px var(--brass-500); }
+  .port i { position: absolute; left: -8px; top: -10px; width: 72px; height: 72px; background: url('../../../public/assets/units.png') -504px 0 / 576px 504px; image-rendering: pixelated; }
+  .uname { font-family: var(--font-display); font-weight: 700; font-size: 19px; color: var(--brass-200); letter-spacing: .04em; line-height: 1.1; }
+  .ustats { font-size: 13px; color: var(--ink-on-oak-muted); display: flex; gap: 10px; margin-top: 3px; }
+  .ustats b { color: var(--ink-on-oak); }
+  .acts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; padding: 0 10px; }
+  .act { height: 58px; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12.5px; font-weight: 700; color: var(--ink-on-oak);
+         background: var(--woodgrain), linear-gradient(180deg, var(--oak-500), var(--oak-600) 60%, var(--oak-700)); box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232,197,106,.3), inset 0 1px 0 rgba(255,230,180,.15); }
+  .act .g { color: var(--brass-300); }
+  .act.primary { background: linear-gradient(180deg, var(--brass-200), var(--brass-400) 60%, var(--brass-500)); color: var(--oak-900); box-shadow: 0 0 0 1px var(--brass-700), inset 0 1px 0 rgba(255,250,225,.7); }
+  .act.primary .g { color: var(--oak-800); }
+  .disc { position: absolute; right: 12px; bottom: 112px; width: 96px; height: 96px; z-index: 3; }
+  .disc .g { width: 26px; height: 26px; }
+  .disc__label { font-size: 11.5px; }
+  .home { position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.85); transform: translateX(-50%); }
+  .banner { font-size: 12px; height: 20px; line-height: 20px; }
+  .banner__size { min-width: 20px; }
+</style></head>
+<body>
+  <div class="map s-abyss"><img src="../../../public/assets/map-rich-phone-alpha.png" alt=""></div>
+  <div id="banners"></div>
+  <div class="vignette"></div>
+  <div class="statusbar"><span>9:41</span><span>▮▮▮ ◔</span></div>
+
+  <header class="top s-oak">
+    <span class="btn btn--icon" data-g="menu"></span>
+    <span class="well"><span class="num">AD 810</span></span>
+    <span class="well"><i class="pi pi--gold"></i><span class="num">312</span><span class="delta">+18</span></span>
+    <span class="well research">
+      <span class="row"><i class="pi pi--science"></i><b>Philosophy</b><span class="sub">6t</span></span>
+      <span class="bar" style="--c: var(--y-science)"><i style="width: 62%"></i></span>
+    </span>
+  </header>
+
+  <div class="notifs">
+    <div class="nbw"><div class="nb"><img src="../../../public/assets/leaders/2.png" alt=""></div><span class="nb dot" style="position:absolute;width:12px;height:12px;top:-3px;right:-3px;background:var(--war-400);box-shadow:0 0 0 2px var(--oak-950)"></span></div>
+    <div class="nb"><i class="pi pi--2x pi--food" style="transform:scale(.8)"></i></div>
+    <div class="nb"><i class="pi pi--2x pi--shield" style="transform:scale(.8)"></i></div>
+  </div>
+
+  <div class="ctl">
+    <span class="btn btn--icon" data-g="center"></span>
+    <span class="btn btn--icon" data-g="map"></span>
+  </div>
+
+  <div class="disc"><div><svg class="g" viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6"/></svg><div class="disc__label">Next<br>unit</div></div><span class="disc__badge">3</span></div>
+
+  <section class="panel s-oak">
+    <div class="uhead">
+      <div class="port"><i></i></div>
+      <div style="min-width:0">
+        <div style="display:flex;align-items:center;gap:8px"><span class="uname">Horseman</span><span class="chip" style="height:22px;font-size:12px">Vet</span></div>
+        <div class="ustats"><span>ATK <b>2</b></span><span>DEF <b>1</b></span><span>MOV <b>2/2</b></span><span>HP <b>10</b></span></div>
+      </div>
+    </div>
+    <div class="acts">
+      <div class="act primary" data-g="explore">Explore</div>
+      <div class="act" data-g="goto">Go to</div>
+      <div class="act" data-g="fortify">Fortify</div>
+      <div class="act" data-g="skip">Skip</div>
+      <div class="act" data-g="more">More</div>
+    </div>
+    <div class="home"></div>
+  </section>
+
+<script>
+  const host = document.getElementById('banners');
+  for (const c of window.CITIES_PHONE) {
+    const x = c.x + c.w / 2, y = c.y - 30 + 2;
+    if (x < 30 || x > 360 || y < 110 || y > 620) continue;
+    host.insertAdjacentHTML('beforeend', `<div class="banner" style="left:${x}px;top:${y}px;--civ:${c.own ? '#4f8fd8' : '#c8242f'}"><span class="banner__size">${c.size}</span><span class="banner__name">${c.name}</span>${c.own ? `<span class="banner__prod"><i style="width:${[40,70,20,85,55,10,30,90][c.name.length % 8]}%"></i></span>` : ''}</div>`);
+  }
+</script>
+</body></html>

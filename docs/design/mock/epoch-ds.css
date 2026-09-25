@@ -1,0 +1,298 @@
+/*
+ * Epoch II design system: reference implementation for the mockups.
+ * Build agents: port the tokens into src/ui/theme.css and the components class by class.
+ * Every value here is specified in docs/design/DIRECTION.md.
+ */
+
+/* ───────────────────────── Fonts (self-hosted, OFL) ───────────────────────── */
+@font-face { font-family: 'Cinzel'; font-weight: 600; font-display: swap; src: url('fonts/cinzel-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Cinzel'; font-weight: 700; font-display: swap; src: url('fonts/cinzel-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 400; font-display: swap; src: url('fonts/alegreya-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 400; font-style: italic; font-display: swap; src: url('fonts/alegreya-latin-400-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 500; font-style: italic; font-display: swap; src: url('fonts/alegreya-latin-500-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 700; font-display: swap; src: url('fonts/alegreya-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 400; font-display: swap; src: url('fonts/alegreya-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 500; font-display: swap; src: url('fonts/alegreya-sans-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 700; font-display: swap; src: url('fonts/alegreya-sans-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 800; font-display: swap; src: url('fonts/alegreya-sans-latin-800-normal.woff2') format('woff2'); }
+
+/* ───────────────────────── Tokens ───────────────────────── */
+:root {
+  /* Type families */
+  --font-display: 'Cinzel', 'Trajan Pro', Georgia, serif;
+  --font-serif: 'Alegreya', Georgia, 'Times New Roman', serif;
+  --font-ui: 'Alegreya Sans', 'Gill Sans', 'Segoe UI', system-ui, sans-serif;
+
+  /* Type scale (px). Use the role classes below, never raw sizes. */
+  --fs-micro: 11px;   /* eyebrow caps, badges */
+  --fs-caption: 13px; /* meta, helper */
+  --fs-small: 14px;   /* dense lists, table cells */
+  --fs-body: 16px;    /* default body and controls */
+  --fs-lead: 18px;    /* speech, intro lines */
+  --fs-h3: 20px;      /* card titles */
+  --fs-h2: 24px;      /* window titles (display) */
+  --fs-h1: 32px;      /* screen titles (display) */
+  --fs-display: 44px; /* moment headlines */
+  --fs-hero: 64px;    /* victory and era titles */
+
+  /* Spacing (4 px grid) */
+  --sp-0: 2px; --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px;
+
+  /* Radii: crafted, near-square */
+  --r-1: 2px; --r-2: 4px; --r-3: 8px; --r-pill: 999px;
+
+  /* Oak (chrome surfaces) */
+  --oak-950: #0d0906;
+  --oak-900: #150f0a;
+  --oak-800: #1e160f;
+  --oak-700: #2a1f15;
+  --oak-600: #3a2b1d;
+  --oak-500: #523d29;
+  --oak-400: #6e5238;
+  /* Brass (accent, focus, primary) */
+  --brass-100: #fbeec4;
+  --brass-200: #f3d98b;
+  --brass-300: #e8c56a;
+  --brass-400: #d4a94a;
+  --brass-500: #b08632;
+  --brass-600: #86631f;
+  --brass-700: #5a410f;
+  /* Parchment (documents) */
+  --parch-50: #fbf4e0;
+  --parch-100: #f4e8c8;
+  --parch-200: #eadaaf;
+  --parch-300: #dcc690;
+  --parch-400: #c4a86f;
+  /* Ink */
+  --ink-900: #1f170f;
+  --ink-700: #4b3a27;
+  --ink-500: #6e5a41;
+  --ink-on-oak: #f4e8c8;
+  --ink-on-oak-muted: #c7b08a;
+  /* Abyss (off-map / unexplored) */
+  --abyss-900: #0a0f16;
+  --abyss-700: #131c27;
+
+  /* Semantic: each hue means one thing */
+  --go-600: #2f6b3a;   --go-400: #4f9a5b;   --go-200: #bfe2b4;   /* confirm, peace, positive */
+  --war-600: #8e2419;  --war-400: #c2493a;  --war-200: #f1c1b6;  /* destructive, war, negative */
+  --lapis-600: #24497f; --lapis-400: #4a78b8; --lapis-200: #c3d6ef; /* science, info, links */
+  --ochre-600: #8a5a0e; --ochre-400: #d49323; --ochre-200: #f4dca8; /* warning, attention */
+  --murex-600: #6b2c64; --murex-400: #a2579a;                      /* diplomacy */
+
+  /* Yields: match the pixel icons */
+  --y-food: #7cc25a;
+  --y-shield: #d68a45;
+  --y-trade: #f0cf5a;
+  --y-gold: #e9b52f;
+  --y-science: #7fb6ea;
+  --y-happy: #f3d15c;
+  --y-unhappy: #e0614e;
+
+  /* Elevation */
+  --e1: 0 1px 0 rgba(255, 244, 214, 0.5) inset, 0 1px 2px rgba(31, 23, 15, 0.18);
+  --e2: 0 2px 0 rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.35);
+  --e3: 0 3px 0 rgba(0, 0, 0, 0.45), 0 18px 48px rgba(0, 0, 0, 0.55);
+  --e4: 0 30px 90px rgba(0, 0, 0, 0.7);
+
+  /* Frames */
+  --hairline-parch: 1px solid rgba(90, 65, 15, 0.28);
+  --hairline-oak: 1px solid rgba(232, 197, 106, 0.22);
+  --frame-brass: 0 0 0 1px var(--oak-950), 0 0 0 2px var(--brass-500), 0 0 0 3px var(--oak-950);
+
+  /* Motion */
+  --t-fast: 120ms; --t-base: 200ms; --t-slow: 320ms; --t-moment: 600ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Textures (SVG noise, tiny, no network) */
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.35  0 0 0 0 0.25  0 0 0 0 0.12  0 0 0 .22 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+  --woodgrain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='80'><filter id='w'><feTurbulence type='fractalNoise' baseFrequency='.004 .22' numOctaves='3' seed='4'/><feColorMatrix values='0 0 0 0 0.9  0 0 0 0 0.7  0 0 0 0 0.45  0 0 0 .07 0'/></filter><rect width='400' height='80' filter='url(%23w)'/></svg>");
+}
+
+/* ───────────────────────── Base ───────────────────────── */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--ink-on-oak);
+  background: var(--oak-950);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+img.px, .px { image-rendering: pixelated; }
+
+/* ───────────────────────── Type roles ───────────────────────── */
+.t-hero { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-hero); line-height: 1.05; letter-spacing: 0.02em; }
+.t-display { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-display); line-height: 1.1; letter-spacing: 0.02em; }
+.t-h1 { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-h1); line-height: 1.15; letter-spacing: 0.03em; }
+.t-h2 { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-h2); line-height: 1.2; letter-spacing: 0.04em; }
+.t-h3 { font-family: var(--font-ui); font-weight: 800; font-size: var(--fs-h3); line-height: 1.25; }
+.t-lead { font-family: var(--font-serif); font-size: var(--fs-lead); line-height: 1.45; }
+.t-speech { font-family: var(--font-serif); font-style: italic; font-weight: 500; font-size: var(--fs-lead); line-height: 1.45; }
+.t-body { font-size: var(--fs-body); }
+.t-small { font-size: var(--fs-small); }
+.t-caption { font-size: var(--fs-caption); color: var(--muted, var(--ink-500)); }
+.t-eyebrow { font-family: var(--font-ui); font-weight: 800; font-size: var(--fs-micro); letter-spacing: 0.14em; text-transform: uppercase; }
+.num { font-variant-numeric: lining-nums tabular-nums; font-weight: 700; }
+
+/* ───────────────────────── Surfaces ───────────────────────── */
+.s-oak {
+  --muted: var(--ink-on-oak-muted);
+  color: var(--ink-on-oak);
+  background: var(--woodgrain), linear-gradient(180deg, var(--oak-700), var(--oak-800));
+}
+.s-parch {
+  --muted: var(--ink-500);
+  color: var(--ink-900);
+  background: var(--grain), radial-gradient(120% 90% at 50% 0%, var(--parch-50), var(--parch-100) 55%, var(--parch-200));
+}
+.s-abyss {
+  background:
+    radial-gradient(60% 50% at 30% 30%, rgba(40, 60, 80, 0.35), transparent 70%),
+    repeating-linear-gradient(30deg, rgba(232, 197, 106, 0.05) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(-30deg, rgba(232, 197, 106, 0.05) 0 1px, transparent 1px 28px),
+    var(--abyss-900);
+}
+
+/* ───────────────────────── Buttons ───────────────────────── */
+.btn {
+  --h: 44px;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  min-height: var(--h); padding: 0 var(--sp-4);
+  font: 700 var(--fs-body)/1 var(--font-ui); letter-spacing: 0.01em;
+  border-radius: var(--r-1); border: 0; cursor: pointer; white-space: nowrap;
+  transition: transform var(--t-fast) var(--ease-out), filter var(--t-fast);
+}
+.btn:active { transform: translateY(1px) scale(0.98); }
+.btn--sm { --h: 32px; padding: 0 var(--sp-3); font-size: var(--fs-small); }
+.btn--lg { --h: 52px; padding: 0 var(--sp-5); font-size: var(--fs-lead); }
+.btn--block { width: 100%; }
+/* Primary: brass plate, dark ink. One per view. */
+.btn--primary {
+  color: var(--oak-900);
+  text-shadow: 0 1px 0 rgba(255, 240, 200, 0.5);
+  background: linear-gradient(180deg, var(--brass-200), var(--brass-400) 55%, var(--brass-500));
+  box-shadow: 0 0 0 1px var(--brass-700), inset 0 1px 0 rgba(255, 250, 225, 0.7), inset 0 -2px 0 rgba(90, 65, 15, 0.35), 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+/* Secondary: oak plate, parchment ink, brass hairline. */
+.btn--secondary {
+  color: var(--ink-on-oak);
+  background: var(--woodgrain), linear-gradient(180deg, var(--oak-500), var(--oak-600) 60%, var(--oak-700));
+  box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232, 197, 106, 0.35), inset 0 1px 0 rgba(255, 230, 180, 0.18), 0 2px 0 rgba(0, 0, 0, 0.3);
+}
+/* Destructive: madder red. Always paired with a confirm or undo. */
+.btn--danger {
+  color: #fff1e8;
+  background: linear-gradient(180deg, #b0402f, var(--war-600));
+  box-shadow: 0 0 0 1px #3d0c06, inset 0 1px 0 rgba(255, 200, 180, 0.35), 0 2px 0 rgba(0, 0, 0, 0.3);
+}
+/* Ghost: text-only action on any surface. */
+.btn--ghost { color: inherit; background: transparent; box-shadow: none; text-decoration: underline; text-decoration-color: rgba(176, 134, 50, 0.6); text-underline-offset: 4px; padding: 0 var(--sp-2); }
+.s-parch .btn--ghost { color: var(--brass-700); }
+.s-oak .btn--ghost { color: var(--brass-200); }
+/* Icon: 44 square, glyph 24. */
+.btn--icon { --h: 44px; width: var(--h); padding: 0; color: var(--brass-200); }
+.btn--icon svg { width: 24px; height: 24px; }
+.btn[disabled] { filter: saturate(0.2) brightness(0.8); opacity: 0.6; cursor: not-allowed; }
+.kbd { font: 700 11px/1 var(--font-ui); padding: 3px 5px; border-radius: var(--r-1); background: rgba(0, 0, 0, 0.25); color: inherit; opacity: 0.8; }
+
+/* ───────────────────────── Glyphs (UI chrome only) ───────────────────────── */
+.g { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Pixel icons from public/assets/icons.png (16 px cells). Scale by 1x or 2x only. */
+.pi { display: inline-block; width: 16px; height: 16px; background: url('../../../public/assets/icons.png') 0 0 / 384px 16px no-repeat; image-rendering: pixelated; vertical-align: -3px; flex: none; }
+.pi--2x { width: 32px; height: 32px; background-size: 768px 32px; }
+.pi--food { background-position: 0 0; } .pi--shield { background-position: -16px 0; } .pi--trade { background-position: -32px 0; }
+.pi--gold { background-position: -48px 0; } .pi--science { background-position: -64px 0; } .pi--happy { background-position: -80px 0; }
+.pi--unhappy { background-position: -96px 0; } .pi--content { background-position: -288px 0; } .pi--lux { background-position: -352px 0; }
+.pi--2x.pi--food { background-position: 0 0; } .pi--2x.pi--shield { background-position: -32px 0; } .pi--2x.pi--trade { background-position: -64px 0; }
+.pi--2x.pi--gold { background-position: -96px 0; } .pi--2x.pi--science { background-position: -128px 0; }
+
+/* ───────────────────────── Window (desktop document) ───────────────────────── */
+.win {
+  position: relative; display: flex; flex-direction: column;
+  border-radius: var(--r-2); overflow: hidden;
+  box-shadow: var(--frame-brass), var(--e3);
+}
+.win__head {
+  display: flex; align-items: center; gap: var(--sp-3);
+  min-height: 56px; padding: 0 var(--sp-2) 0 var(--sp-5);
+  border-bottom: 1px solid var(--oak-950);
+  box-shadow: inset 0 -1px 0 rgba(232, 197, 106, 0.25);
+}
+.win__title { font-family: var(--font-display); font-weight: 700; font-size: 22px; letter-spacing: 0.06em; color: var(--brass-200); text-shadow: 0 1px 0 #000; }
+.win__meta { margin-left: auto; color: var(--ink-on-oak-muted); font-size: var(--fs-small); }
+.win__body { padding: var(--sp-5); flex: 1; min-height: 0; }
+.win__foot { display: flex; gap: var(--sp-3); justify-content: flex-end; align-items: center; padding: var(--sp-4) var(--sp-5); border-top: var(--hairline-parch); background: rgba(90, 65, 15, 0.06); }
+.win__foot .spacer { flex: 1; }
+
+/* ───────────────────────── Sheet (phone document) ───────────────────────── */
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; border-radius: var(--r-3) var(--r-3) 0 0; box-shadow: 0 -1px 0 var(--brass-500), var(--e4); display: flex; flex-direction: column; overflow: hidden; }
+.sheet__grab { width: 40px; height: 4px; border-radius: 2px; background: rgba(90, 65, 15, 0.35); margin: var(--sp-2) auto 0; }
+
+/* ───────────────────────── Cards, lists, dividers ───────────────────────── */
+.card { border-radius: var(--r-2); padding: var(--sp-4); background: rgba(255, 250, 235, 0.55); box-shadow: var(--e1), 0 0 0 1px rgba(90, 65, 15, 0.18); }
+.s-oak .card, .card--oak { background: rgba(0, 0, 0, 0.22); box-shadow: inset 0 0 0 1px rgba(232, 197, 106, 0.16); }
+.rule { height: 1px; border: 0; margin: var(--sp-4) 0; background: linear-gradient(90deg, transparent, rgba(90, 65, 15, 0.45) 15%, rgba(90, 65, 15, 0.45) 85%, transparent); }
+.rule--brass { background: linear-gradient(90deg, transparent, var(--brass-400) 20%, var(--brass-400) 80%, transparent); }
+.list { list-style: none; margin: 0; padding: 0; }
+.list__row { display: flex; align-items: center; gap: var(--sp-3); min-height: 48px; padding: var(--sp-2) 0; border-bottom: var(--hairline-parch); }
+.list__row:last-child { border-bottom: 0; }
+
+/* ───────────────────────── Tabs (segmented, brass underline) ───────────────────────── */
+.tabs { display: flex; gap: var(--sp-5); border-bottom: var(--hairline-parch); }
+.tab { position: relative; padding: var(--sp-3) 0; font-weight: 700; color: var(--ink-500); }
+.tab[aria-selected='true'] { color: var(--ink-900); }
+.tab[aria-selected='true']::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--brass-500); border-radius: 2px 2px 0 0; }
+
+/* ───────────────────────── Chips ───────────────────────── */
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--r-pill); font: 700 var(--fs-caption)/1 var(--font-ui); background: rgba(90, 65, 15, 0.1); color: var(--ink-700); box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.25); }
+.chip--go { background: rgba(47, 107, 58, 0.12); color: var(--go-600); box-shadow: inset 0 0 0 1px rgba(47, 107, 58, 0.35); }
+.chip--war { background: rgba(142, 36, 25, 0.1); color: var(--war-600); box-shadow: inset 0 0 0 1px rgba(142, 36, 25, 0.35); }
+.chip--lapis { background: rgba(36, 73, 127, 0.1); color: var(--lapis-600); box-shadow: inset 0 0 0 1px rgba(36, 73, 127, 0.3); }
+.s-oak .chip { background: rgba(255, 240, 200, 0.08); color: var(--ink-on-oak); box-shadow: inset 0 0 0 1px rgba(232, 197, 106, 0.3); }
+
+/* ───────────────────────── Progress ───────────────────────── */
+.bar { position: relative; height: 10px; border-radius: var(--r-1); background: rgba(31, 23, 15, 0.18); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.bar > i { position: absolute; inset: 0 auto 0 0; border-radius: var(--r-1); background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 60%), var(--c, var(--brass-400)); }
+.bar > b { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(90deg, var(--c, var(--brass-400)) 0 3px, transparent 3px 6px); opacity: 0.5; }
+.bar--thick { height: 14px; }
+.s-oak .bar { background: rgba(0, 0, 0, 0.45); }
+
+/* ───────────────────────── Tooltip, toast ───────────────────────── */
+.tip { position: absolute; max-width: 260px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-2); font-size: var(--fs-small); color: var(--ink-on-oak); background: var(--oak-900); box-shadow: 0 0 0 1px var(--brass-600), var(--e2); }
+.toast { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-2); background: var(--woodgrain), var(--oak-800); color: var(--ink-on-oak); box-shadow: 0 0 0 1px var(--brass-600), var(--e2); font-size: var(--fs-small); }
+
+/* ───────────────────────── HUD pieces ───────────────────────── */
+.well { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 var(--sp-3); border-radius: var(--r-1); background: rgba(0, 0, 0, 0.35); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(232, 197, 106, 0.15); font-weight: 700; color: var(--ink-on-oak); white-space: nowrap; }
+.well .delta { font-size: var(--fs-caption); font-weight: 700; color: var(--go-200); }
+.well .sub { font-size: var(--fs-caption); font-weight: 500; color: var(--ink-on-oak-muted); }
+
+/* The next-action disc: one button that always says what happens next. */
+.disc {
+  position: relative; width: 92px; height: 92px; border-radius: 50%;
+  display: grid; place-items: center; text-align: center;
+  color: var(--oak-900);
+  background: radial-gradient(circle at 50% 35%, var(--brass-100), var(--brass-300) 45%, var(--brass-500) 80%, var(--brass-600));
+  box-shadow: 0 0 0 3px var(--oak-950), 0 0 0 5px var(--brass-500), 0 0 0 7px var(--oak-950), inset 0 -4px 8px rgba(90, 65, 15, 0.5), inset 0 3px 6px rgba(255, 250, 225, 0.8), var(--e3);
+}
+.disc__label { font: 800 12px/1.05 var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; }
+.disc .g { width: 30px; height: 30px; stroke-width: 2.6; margin-bottom: 2px; }
+.disc__badge { position: absolute; top: -2px; right: -2px; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; display: grid; place-items: center; font: 800 14px/1 var(--font-ui); color: #fff; background: var(--war-600); box-shadow: 0 0 0 2px var(--oak-950); }
+
+/* Edge notifications (right side, tap to jump) */
+.notif { display: flex; align-items: center; gap: var(--sp-2); height: 44px; padding: 0 var(--sp-3) 0 6px; border-radius: 22px 4px 4px 22px; background: var(--woodgrain), var(--oak-800); color: var(--ink-on-oak); box-shadow: 0 0 0 1px var(--brass-600), var(--e2); font-size: var(--fs-small); font-weight: 700; }
+.notif__ico { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--oak-950); box-shadow: inset 0 0 0 1px var(--brass-500); flex: none; overflow: hidden; }
+
+/* City banner (map overlay). Canvas-drawn in the game; HTML here for the mock. */
+.banner { position: absolute; transform: translate(-50%, 0); display: flex; align-items: stretch; height: 22px; border-radius: 2px; font: 800 13px/22px var(--font-ui); color: #fff8e6; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.7); white-space: nowrap; }
+.banner__size { min-width: 22px; padding: 0 5px; text-align: center; background: var(--civ, var(--lapis-400)); border-radius: 2px 0 0 2px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+.banner__name { padding: 0 8px; background: linear-gradient(180deg, rgba(30, 22, 15, 0.92), rgba(18, 13, 9, 0.92)); border-radius: 0 2px 2px 0; }
+.banner__prod { position: absolute; left: 0; right: 0; bottom: -4px; height: 3px; background: rgba(0, 0, 0, 0.7); }
+.banner__prod > i { display: block; height: 100%; background: var(--y-shield); }
+.banner--foreign .banner__name { font-weight: 700; }
