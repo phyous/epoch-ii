@@ -65,7 +65,7 @@ export function placeHuts(game: Game, starts: { x: number; y: number }[]): numbe
   return placed.length;
 }
 
-type HutOutcome = 'gold' | 'tech' | 'mercenaries' | 'settler' | 'barbarians';
+type HutOutcome = 'gold' | 'tech' | 'mercenaries' | 'city' | 'settler' | 'barbarians' | 'nothing';
 
 /**
  * Resolve a land unit entering a hut tile. Returns the log line (also logged).
@@ -96,14 +96,22 @@ export function enterHut(game: Game, unit: Unit): string | null {
     game.turn >= Math.max(20, firstRaid) &&
     !nearCapital &&
     !(nearCity && game.turn < 60);
-  const techs = availableTechs(civ).filter((t) => t.id !== 'future_tech');
+  // Civ II: villages stop handing out advances once any civ knows Invention.
+  const inventionKnown = game.civs.some((c) => c.alive && !c.isBarbarian && c.techs.includes('invention'));
+  const techs = inventionKnown ? [] : availableTechs(civ).filter((t) => t.id !== 'future_tech');
+  // A free city needs open land away from other cities (Civ II).
+  const cityOk =
+    isLand(tile) &&
+    !game.cities.some((c) => Math.max(Math.abs(c.x - unit.x), Math.abs(c.y - unit.y)) <= 3);
 
   const table: [HutOutcome, number][] = [
-    ['gold', 35],
+    ['gold', 30],
     ['tech', techs.length ? 20 : 0],
-    ['mercenaries', 20],
+    ['mercenaries', 18],
+    ['city', cityOk ? 8 : 0],
     ['settler', 6],
-    ['barbarians', barbsAllowed ? 19 : 0],
+    ['barbarians', barbsAllowed ? 13 : 0],
+    ['nothing', 5],
   ];
   const total = table.reduce((a, [, w]) => a + w, 0);
   let roll = game.rng.next() * total;
@@ -121,9 +129,23 @@ export function enterHut(game: Game, unit: Unit): string | null {
   let msg = '';
   switch (outcome) {
     case 'gold': {
-      const gold = game.rng.intRange(5, 20) * 5;
+      // Civ II: 25, 50 or 100 gold (50 most often).
+      const gold = game.rng.pick([25, 50, 50, 100]);
       civ.gold += gold;
       msg = `${who} found ${gold} gold in an abandoned village.`;
+      break;
+    }
+    case 'nothing': {
+      msg = `${who} found the village abandoned and empty.`;
+      break;
+    }
+    case 'city': {
+      const c = game.spawnCity(unit.civId, unit.x, unit.y, 1);
+      if (c.buildings.includes('palace') && game.cities.some((o) => o.civId === unit.civId && o.id !== c.id && o.buildings.includes('palace'))) {
+        c.buildings = c.buildings.filter((b) => b !== 'palace');
+      }
+      msg = `${who} found a friendly village that joins us as the city of ${c.name}!`;
+      game.refreshVision(unit.civId);
       break;
     }
     case 'tech': {
@@ -158,7 +180,7 @@ export function enterHut(game: Game, unit: Unit): string | null {
     case 'barbarians': {
       ensureBarbarianCiv(game);
       const count =
-        level === 'raging' ? 3 : level === 'sedentary' || game.turn < 60 ? 1 : 2;
+        level === 'raging' ? 3 : level === 'sedentary' || level === 'villages' || game.turn < 60 ? 1 : 2;
       const spots: { x: number; y: number }[] = [];
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {

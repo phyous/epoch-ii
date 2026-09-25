@@ -1939,7 +1939,7 @@ export class App {
   /** Hostile target the selected unit could strike at (x, y) this turn, with odds. */
   attackPreviewAt(x: number, y: number): null | {
     unitId: number;
-    kind: 'fight' | 'capture' | 'bombard' | 'blocked';
+    kind: 'fight' | 'capture' | 'bombard' | 'blocked' | 'nuke';
     pct: number;
     label: string;
     reason: string;

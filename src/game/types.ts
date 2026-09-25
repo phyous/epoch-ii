@@ -87,6 +87,8 @@ export interface Tile {
   /** Railroad upgrade on a road (requires Railroad tech to build). */
   rail: boolean;
   pollution: boolean;
+  /** Nuclear fallout (Civ II): a separate pollution that feeds nuclear winter. Optional for old saves. */
+  fallout?: boolean;
   /** Special resource id (see SPECIALS); absent/null on plain tiles. Optional for old saves. */
   special?: string | null;
   /** Tribal village ("goody hut"); popped by the first land unit to enter. */
@@ -95,7 +97,7 @@ export interface Tile {
   explored: boolean[];
 }
 
-export type Improvement = 'irrigation' | 'mine' | 'fortress' | 'farmland';
+export type Improvement = 'irrigation' | 'mine' | 'fortress' | 'farmland' | 'airbase';
 
 export interface CivDef {
   id: number;
@@ -161,6 +163,20 @@ export interface UnitType {
   antiAir?: number;
   /** Loses HP each turn away from a city (Helicopter). */
   hpDrain?: number;
+  /** Sight radius in tiles (Civ II: 1 for most units; 2 for some ships, aircraft and Spies). */
+  vision?: number;
+  /** May attack aircraft in flight (Fighters). Other units can only attack Helicopters. */
+  interceptor?: boolean;
+  /** Hidden from foreign units unless one is adjacent (Submarine); attacks ships only. */
+  submerged?: boolean;
+  /** Reveals adjacent submarines (Destroyer, Cruiser, Shield Cruiser, Helicopter). */
+  detectsSubs?: boolean;
+  /** Missiles this ship may carry (Submarine). */
+  carriesMissiles?: number;
+  /** Nuclear warhead (Nuclear Missile): detonates on impact. */
+  nuclear?: boolean;
+  /** Never offered for production (legacy / barbarian-only types). */
+  unbuildable?: boolean;
 }
 
 export interface BuildingType {
@@ -218,7 +234,8 @@ export interface TechDef {
   era: 'ancient' | 'classical' | 'medieval' | 'industrial' | 'modern';
 }
 
-export type VeteranLevel = 0 | 1 | 2 | 3;
+/** Civ II has one veteran level (+50%). */
+export type VeteranLevel = 0 | 1;
 
 export interface Unit {
   id: number;
@@ -256,8 +273,14 @@ export interface Unit {
   knownFoes?: number[];
   /** Caravan: what to do on reaching its Goto city (chosen before it set out). */
   arrivalAction?: 'trade' | 'wonder' | null;
-  /** Barbarian leader (Civ II): captured alone for a ransom. Explorer stats, own sprite ('barbarian_leader'). */
+  /** Barbarian leader (Civ II): captured alone for a ransom (own type and sprite 'barbarian_leader'). */
   barbLeader?: boolean;
+  /** Aircraft: whole turns ended away from a base (Civ II range in turns). Optional for old saves. */
+  airTurns?: number;
+  /** Moves left when Fortify / Sentry / Skip was given, and on which turn (wake restores them). */
+  movesBeforeOrder?: { turn: number; moves: number } | null;
+  /** Airlifted this turn (Civ II: one airlift per unit per turn arrives with no moves). */
+  airliftedTurn?: number;
 }
 
 /** Settler/Engineer terrain jobs. */
@@ -269,7 +292,8 @@ export type TerrainJob =
   | 'fortress'
   | 'farmland'
   | 'clean'
-  | 'transform';
+  | 'transform'
+  | 'airbase';
 
 export interface TradeRoute {
   fromCityId: number;
@@ -338,6 +362,12 @@ export interface City {
   boughtTurn?: number;
   /** Turn the city last completed an item (no buying that turn). */
   completedTurn?: number;
+  /** Civs whose Diplomats already stole a tech here (Civ II: once per city). Optional for old saves. */
+  techStolenBy?: number[];
+  /** Turn this city last sent or received an airlift (Civ II: one per Airport per turn). */
+  airliftTurn?: number;
+  /** Barbarian-held city: the unit type that captured it (Civ II: the only unit it builds). */
+  captorType?: string | null;
 }
 
 export type TreatyKind = 'peace' | 'war' | 'alliance' | 'ceasefire';
@@ -382,11 +412,15 @@ export interface CivState {
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';
 
-/** Civ II–style barbarian activity. Off = never spawn. */
-export type BarbarianLevel = 'off' | 'sedentary' | 'restless' | 'raging';
+/**
+ * Civ II–style barbarian activity. Off = never spawn (Epoch extra); Villages only =
+ * no uprisings, but villages may still release barbarians (Civ II's lowest level).
+ */
+export type BarbarianLevel = 'off' | 'villages' | 'sedentary' | 'restless' | 'raging';
 
 export const BARBARIAN_LEVEL_LABELS: Record<BarbarianLevel, string> = {
   off: 'Off',
+  villages: 'Villages only',
   sedentary: 'Sedentary',
   restless: 'Restless',
   raging: 'Raging',
@@ -434,6 +468,7 @@ export interface GameConfig {
    */
   world?: Partial<WorldChoice>;
   scenario?: string;
+  rules?: { simplifiedCombat?: boolean; [k: string]: boolean | undefined };
 }
 
 export interface GameLogEntry {
@@ -552,31 +587,34 @@ export function maxOpponents(): number {
  * (10 / 20 / 30 / 40 as in Civ II), so a firepower-1 fight lasts 10+ rounds. A/D/Mv mirror the classic ladder with original names.
  */
 export const UNIT_TYPES: UnitType[] = [
+  // Civ II unit table (A/D/M, HP, FP, cost, prerequisite). Epoch names differ for some units.
   { id: 'settler', name: 'Settler', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 30, settler: true, role: 'civilian', popCost: 1 },
   { id: 'engineers', name: 'Engineers', domain: 'land', attack: 0, defense: 2, moves: 2, hp: 20, firepower: 1, cost: 40, requires: 'explosives', settler: true, engineer: true, role: 'civilian', popCost: 1 },
   { id: 'explorer', name: 'Explorer', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 30, requires: 'seafaring', role: 'civilian', ignoreZoc: true, allTerrainAsRoad: true, obsoleteBy: 'partisan' },
-  { id: 'warrior', name: 'Warrior', domain: 'land', attack: 1, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 10, role: 'military', obsoleteBy: 'spearman' },
-  { id: 'archer', name: 'Archer', domain: 'land', attack: 3, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'warrior_code', role: 'military', obsoleteBy: 'musketman' },
+  { id: 'warrior', name: 'Warrior', domain: 'land', attack: 1, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 10, role: 'military', obsoleteBy: 'pikeman' },
+  { id: 'archer', name: 'Archer', domain: 'land', attack: 3, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 30, requires: 'warrior_code', role: 'military', obsoleteBy: 'musketman' },
   { id: 'spearman', name: 'Spearman', domain: 'land', attack: 1, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'bronze_working', role: 'military', obsoleteBy: 'pikeman' },
   { id: 'pikeman', name: 'Pikeman', domain: 'land', attack: 1, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 20, requires: 'feudalism', role: 'military', antiMounted: true, obsoleteBy: 'musketman' },
   { id: 'horseman', name: 'Horseman', domain: 'land', attack: 2, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 20, requires: 'horseback_riding', role: 'military', mounted: true, obsoleteBy: 'knight' },
-  { id: 'chariot', name: 'Chariot', domain: 'land', attack: 3, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'the_wheel', role: 'military', mounted: true, obsoleteBy: 'knight' },
-  { id: 'elephant', name: 'War Elephant', domain: 'land', attack: 4, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'polytheism', role: 'military', mounted: true, obsoleteBy: 'crusader' },
-  { id: 'swordsman', name: 'Swordsman', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'legion' },
-  { id: 'legion', name: 'Legion', domain: 'land', attack: 5, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'the_republic', role: 'military', obsoleteBy: 'musketman' },
+  { id: 'chariot', name: 'Chariot', domain: 'land', attack: 3, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'the_wheel', role: 'military', mounted: true, obsoleteBy: 'elephant' },
+  { id: 'elephant', name: 'War Elephant', domain: 'land', attack: 4, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'polytheism', role: 'military', mounted: true, obsoleteBy: 'crusader' },
+  { id: 'swordsman', name: 'Swordsman', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'musketman' },
+  // Legacy Epoch unit (no Civ II counterpart; the Swordsman is Civ II's Legion): kept for old saves, never built.
+  { id: 'legion', name: 'Legion', domain: 'land', attack: 5, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'the_republic', role: 'military', obsoleteBy: 'musketman', unbuildable: true },
   { id: 'catapult', name: 'Catapult', domain: 'land', attack: 6, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'mathematics', role: 'military', obsoleteBy: 'cannon' },
   { id: 'knight', name: 'Knight', domain: 'land', attack: 4, defense: 2, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'chivalry', role: 'military', mounted: true, obsoleteBy: 'dragoons' },
   { id: 'crusader', name: 'Crusader', domain: 'land', attack: 5, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'monotheism', role: 'military', mounted: true, obsoleteBy: 'dragoons' },
-  { id: 'musketman', name: 'Musketman', domain: 'land', attack: 3, defense: 3, moves: 1, hp: 20, firepower: 1, cost: 40, requires: 'gunpowder', role: 'military', obsoleteBy: 'rifleman' },
-  { id: 'dragoons', name: 'Dragoons', domain: 'land', attack: 5, defense: 1, moves: 2, hp: 20, firepower: 1, cost: 50, requires: 'leadership', role: 'military', mounted: true, obsoleteBy: 'cavalry' },
-  { id: 'cannon', name: 'Cannon', domain: 'land', attack: 8, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'metallurgy', role: 'military', obsoleteBy: 'artillery' },
-  { id: 'rifleman', name: 'Rifleman', domain: 'land', attack: 5, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'conscription', role: 'military', obsoleteBy: 'mech_inf' },
+  { id: 'musketman', name: 'Musketman', domain: 'land', attack: 3, defense: 3, moves: 1, hp: 20, firepower: 1, cost: 30, requires: 'gunpowder', role: 'military', obsoleteBy: 'rifleman' },
+  { id: 'dragoons', name: 'Dragoons', domain: 'land', attack: 5, defense: 2, moves: 2, hp: 20, firepower: 1, cost: 50, requires: 'leadership', role: 'military', mounted: true, obsoleteBy: 'cavalry' },
+  { id: 'cannon', name: 'Cannon', domain: 'land', attack: 8, defense: 1, moves: 1, hp: 20, firepower: 1, cost: 40, requires: 'metallurgy', role: 'military', obsoleteBy: 'artillery' },
+  { id: 'rifleman', name: 'Rifleman', domain: 'land', attack: 5, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 40, requires: 'conscription', role: 'military' },
   { id: 'cavalry', name: 'Cavalry', domain: 'land', attack: 8, defense: 3, moves: 2, hp: 20, firepower: 1, cost: 60, requires: 'tactics', role: 'military', mounted: true, obsoleteBy: 'armor' },
   { id: 'alpine', name: 'Alpine Troops', domain: 'land', attack: 5, defense: 5, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'tactics', role: 'military', allTerrainAsRoad: true },
   { id: 'partisan', name: 'Partisan', domain: 'land', attack: 4, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 50, requires: 'guerrilla_warfare', role: 'military', ignoreZoc: true, allTerrainAsRoad: true },
   { id: 'artillery', name: 'Artillery', domain: 'land', attack: 10, defense: 1, moves: 1, hp: 20, firepower: 2, cost: 50, requires: 'machine_tools', role: 'military', obsoleteBy: 'howitzer' },
-  { id: 'tank', name: 'Tank', domain: 'land', attack: 10, defense: 5, moves: 3, hp: 30, firepower: 1, cost: 80, requires: 'automobile', role: 'military', obsoleteBy: 'armor' },
-  { id: 'armor', name: 'Armor', domain: 'land', attack: 12, defense: 6, moves: 3, hp: 30, firepower: 1, cost: 90, requires: 'mobile_warfare', role: 'military' },
+  // Legacy Epoch unit (Civ II has only Armor): kept for old saves and fixtures, never built.
+  { id: 'tank', name: 'Tank', domain: 'land', attack: 10, defense: 5, moves: 3, hp: 30, firepower: 1, cost: 80, requires: 'automobile', role: 'military', obsoleteBy: 'armor', unbuildable: true },
+  { id: 'armor', name: 'Armor', domain: 'land', attack: 10, defense: 5, moves: 3, hp: 30, firepower: 1, cost: 80, requires: 'mobile_warfare', role: 'military' },
   { id: 'mech_inf', name: 'Mech. Infantry', domain: 'land', attack: 6, defense: 6, moves: 3, hp: 30, firepower: 1, cost: 50, requires: 'labor_union', role: 'military' },
   { id: 'paratroopers', name: 'Paratroopers', domain: 'land', attack: 6, defense: 4, moves: 1, hp: 20, firepower: 1, cost: 60, requires: 'combined_arms', role: 'military', paradropRange: 10 },
   { id: 'howitzer', name: 'Howitzer', domain: 'land', attack: 12, defense: 2, moves: 2, hp: 30, firepower: 2, cost: 70, requires: 'robotics', role: 'military', ignoreWalls: true },
@@ -586,26 +624,30 @@ export const UNIT_TYPES: UnitType[] = [
   { id: 'galleon', name: 'Galleon', domain: 'sea', attack: 0, defense: 2, moves: 4, hp: 20, firepower: 1, cost: 40, requires: 'magnetism', role: 'naval', transport: 4, obsoleteBy: 'transport_ship' },
   { id: 'frigate', name: 'Frigate', domain: 'sea', attack: 4, defense: 2, moves: 4, hp: 20, firepower: 1, cost: 50, requires: 'magnetism', role: 'naval', transport: 2, obsoleteBy: 'ironclad' },
   { id: 'ironclad', name: 'Ironclad', domain: 'sea', attack: 4, defense: 4, moves: 4, hp: 30, firepower: 1, cost: 60, requires: 'steam_engine', role: 'naval', obsoleteBy: 'destroyer' },
-  { id: 'destroyer', name: 'Destroyer', domain: 'sea', attack: 4, defense: 4, moves: 8, hp: 30, firepower: 1, cost: 60, requires: 'electricity', role: 'naval' },
+  { id: 'destroyer', name: 'Destroyer', domain: 'sea', attack: 4, defense: 4, moves: 6, hp: 30, firepower: 1, cost: 60, requires: 'electricity', role: 'naval', vision: 2, detectsSubs: true },
   { id: 'transport_ship', name: 'Transport', domain: 'sea', attack: 0, defense: 3, moves: 5, hp: 30, firepower: 1, cost: 50, requires: 'industrialization', role: 'naval', transport: 8 },
-  { id: 'cruiser', name: 'Cruiser', domain: 'sea', attack: 6, defense: 6, moves: 5, hp: 30, firepower: 2, cost: 80, requires: 'steel', role: 'naval', obsoleteBy: 'shield_cruiser' },
-  { id: 'submarine', name: 'Submarine', domain: 'sea', attack: 12, defense: 2, moves: 3, hp: 30, firepower: 2, cost: 60, requires: 'combustion', role: 'naval' },
-  { id: 'battleship', name: 'Battleship', domain: 'sea', attack: 12, defense: 12, moves: 4, hp: 40, firepower: 2, cost: 140, requires: 'automobile', role: 'naval', transport: 0 },
-  { id: 'shield_cruiser', name: 'Shield Cruiser', domain: 'sea', attack: 8, defense: 8, moves: 5, hp: 30, firepower: 2, cost: 100, requires: 'rocketry', role: 'naval', antiAir: 5 },
-  { id: 'carrier', name: 'Carrier', domain: 'sea', attack: 1, defense: 9, moves: 5, hp: 40, firepower: 2, cost: 160, requires: 'advanced_flight', role: 'naval', carriesAir: 8 },
-  // Air
-  { id: 'fighter', name: 'Fighter', domain: 'air', attack: 4, defense: 3, moves: 6, hp: 20, firepower: 2, cost: 60, requires: 'flight', role: 'air', fuel: 6, obsoleteBy: 'stealth_fighter' },
-  { id: 'bomber', name: 'Bomber', domain: 'air', attack: 12, defense: 1, moves: 8, hp: 20, firepower: 2, cost: 120, requires: 'flight', role: 'air', fuel: 8, bombard: true, obsoleteBy: 'stealth_bomber' },
-  { id: 'helicopter', name: 'Helicopter', domain: 'air', attack: 10, defense: 3, moves: 6, hp: 20, firepower: 2, cost: 100, requires: 'combined_arms', role: 'air', fuel: 30, hpDrain: 2 },
-  { id: 'cruise_missile', name: 'Cruise Missile', domain: 'air', attack: 18, defense: 0, moves: 10, hp: 10, firepower: 3, cost: 60, requires: 'rocketry', role: 'air', fuel: 10, missile: true },
-  { id: 'stealth_fighter', name: 'Stealth Fighter', domain: 'air', attack: 8, defense: 4, moves: 8, hp: 20, firepower: 2, cost: 80, requires: 'stealth', role: 'air', fuel: 8 },
-  { id: 'stealth_bomber', name: 'Stealth Bomber', domain: 'air', attack: 18, defense: 5, moves: 10, hp: 20, firepower: 2, cost: 160, requires: 'stealth', role: 'air', fuel: 10, bombard: true },
+  { id: 'cruiser', name: 'Cruiser', domain: 'sea', attack: 6, defense: 6, moves: 5, hp: 30, firepower: 2, cost: 80, requires: 'steel', role: 'naval', obsoleteBy: 'shield_cruiser', vision: 2, detectsSubs: true },
+  { id: 'submarine', name: 'Submarine', domain: 'sea', attack: 10, defense: 2, moves: 3, hp: 30, firepower: 2, cost: 60, requires: 'combustion', role: 'naval', vision: 2, submerged: true, carriesMissiles: 8 },
+  { id: 'battleship', name: 'Battleship', domain: 'sea', attack: 12, defense: 12, moves: 4, hp: 40, firepower: 2, cost: 160, requires: 'automobile', role: 'naval', transport: 0, vision: 2 },
+  { id: 'shield_cruiser', name: 'Shield Cruiser', domain: 'sea', attack: 8, defense: 8, moves: 5, hp: 30, firepower: 2, cost: 100, requires: 'rocketry', role: 'naval', antiAir: 5, vision: 2, detectsSubs: true },
+  { id: 'carrier', name: 'Carrier', domain: 'sea', attack: 1, defense: 9, moves: 5, hp: 40, firepower: 2, cost: 160, requires: 'advanced_flight', role: 'naval', carriesAir: 8, vision: 2 },
+  // Air. `fuel` is the range in move points: moves × turns aloft (Civ II: Fighters 1 turn,
+  // Bombers 2). An aircraft must end its last turn aloft in an own city, airbase or carrier.
+  { id: 'fighter', name: 'Fighter', domain: 'air', attack: 4, defense: 3, moves: 10, hp: 20, firepower: 2, cost: 60, requires: 'flight', role: 'air', fuel: 10, interceptor: true, obsoleteBy: 'stealth_fighter' },
+  { id: 'bomber', name: 'Bomber', domain: 'air', attack: 12, defense: 1, moves: 8, hp: 20, firepower: 2, cost: 120, requires: 'advanced_flight', role: 'air', fuel: 16, bombard: true, obsoleteBy: 'stealth_bomber' },
+  { id: 'helicopter', name: 'Helicopter', domain: 'air', attack: 10, defense: 3, moves: 6, hp: 20, firepower: 2, cost: 100, requires: 'combined_arms', role: 'air', hpDrain: 2, detectsSubs: true },
+  { id: 'cruise_missile', name: 'Cruise Missile', domain: 'air', attack: 18, defense: 0, moves: 12, hp: 10, firepower: 3, cost: 60, requires: 'rocketry', role: 'air', fuel: 12, missile: true },
+  { id: 'nuclear_msl', name: 'Nuclear Missile', domain: 'air', attack: 99, defense: 0, moves: 16, hp: 10, firepower: 1, cost: 160, requires: 'rocketry', role: 'air', fuel: 16, missile: true, nuclear: true },
+  { id: 'stealth_fighter', name: 'Stealth Fighter', domain: 'air', attack: 8, defense: 4, moves: 14, hp: 20, firepower: 2, cost: 80, requires: 'stealth', role: 'air', fuel: 14, interceptor: true },
+  { id: 'stealth_bomber', name: 'Stealth Bomber', domain: 'air', attack: 14, defense: 5, moves: 12, hp: 20, firepower: 2, cost: 160, requires: 'stealth', role: 'air', fuel: 24, bombard: true },
   // Espionage & trade
   { id: 'envoy', name: 'Envoy', domain: 'land', attack: 0, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'writing', role: 'spy', spy: true, ignoreZoc: true, obsoleteBy: 'agent' },
-  { id: 'agent', name: 'Agent', domain: 'land', attack: 0, defense: 1, moves: 3, hp: 10, firepower: 1, cost: 60, requires: 'espionage', role: 'spy', spy: true, ignoreZoc: true },
+  { id: 'agent', name: 'Agent', domain: 'land', attack: 0, defense: 0, moves: 3, hp: 10, firepower: 1, cost: 30, requires: 'espionage', role: 'spy', spy: true, ignoreZoc: true, vision: 2 },
   { id: 'marines', name: 'Landing Corps', domain: 'land', attack: 8, defense: 5, moves: 1, hp: 20, firepower: 1, cost: 60, requires: 'amphibious_warfare', role: 'military', amphibious: true },
-  { id: 'caravan', name: 'Caravan', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'trade', role: 'trade', caravan: true, ignoreZoc: true, obsoleteBy: 'freight' },
-  { id: 'freight', name: 'Freight', domain: 'land', attack: 0, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 50, requires: 'industrialization', role: 'trade', caravan: true, ignoreZoc: true },
+  { id: 'caravan', name: 'Caravan', domain: 'land', attack: 0, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 50, requires: 'trade', role: 'trade', caravan: true, ignoreZoc: true, obsoleteBy: 'freight' },
+  { id: 'freight', name: 'Freight', domain: 'land', attack: 0, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 50, requires: 'the_corporation', role: 'trade', caravan: true, ignoreZoc: true },
+  // Barbarian-only (Civ II): travels with raiders, captured alone for a ransom. Never built.
+  { id: 'barbarian_leader', name: 'Barbarian Leader', domain: 'land', attack: 0, defense: 0, moves: 1, hp: 10, firepower: 1, cost: 0, role: 'civilian', unbuildable: true },
 ];
 
 export const BUILDINGS: BuildingType[] = [
@@ -631,6 +673,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'police', name: 'Police Station', cost: 70, maintenance: 1, requires: 'communism', effect: 'Unit unrest −1 (Senate) / −2 (Commonwealth); −2 unhappy under Collective' },
   { id: 'coastal_defense', name: 'Coastal Battery', cost: 60, maintenance: 1, requires: 'metallurgy', effect: 'Doubles defense vs ships', requiresCoast: true },
   { id: 'sam_battery', name: 'Flak Battery', cost: 70, maintenance: 2, requires: 'rocketry', effect: 'Doubles defense vs air' },
+  { id: 'sdi', name: 'SDI Defense', cost: 200, maintenance: 4, requires: 'laser', effect: 'Destroys nuclear missiles aimed within 3 tiles; doubles defense vs missiles' },
   { id: 'courthouse', name: 'Courthouse', cost: 60, maintenance: 1, requires: 'code_of_laws', effect: 'Halves corruption' },
   { id: 'coinage', name: 'Coinage', cost: 0, maintenance: 0, coinage: true, effect: 'Converts the city\'s shields into gold every turn (never completes)' },
   { id: 'palace', name: 'Palace', cost: 100, maintenance: 0, effect: 'Capital; +1 science; +2 free shields; reduces corruption' },
@@ -653,6 +696,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'sun_temple', name: 'Sun Temple', cost: 220, maintenance: 0, requires: 'theology', effect: 'Wonder: temples calm 2 unhappy', wonder: true },
   { id: 'ironworks', name: 'Ironworks', cost: 280, maintenance: 0, requires: 'industrialization', effect: 'Wonder: +50% shields in host city', wonder: true },
   { id: 'apollo', name: 'Epoch Spire', cost: 600, maintenance: 0, requires: 'space_flight', effect: 'Wonder: opens the space race for every civ with Space Flight; you see every city', wonder: true },
+  { id: 'manhattan', name: 'Manhattan Project', cost: 600, maintenance: 0, requires: 'nuclear_fission', effect: 'Wonder: every civ with Rocketry may build Nuclear Missiles', wonder: true },
   { id: 'pyramids', name: 'Terraces of Toil', cost: 220, maintenance: 0, requires: 'masonry', effect: 'Wonder: +25% shields in host city', wonder: true },
   { id: 'great_wall', name: 'Rampart of Ages', cost: 260, maintenance: 0, requires: 'construction', effect: 'Wonder: acts as Walls in all your cities; ×2 defense vs barbarians', wonder: true, obsoleteBy: 'metallurgy' },
   { id: 'lighthouse', name: 'Beacon of the Straits', cost: 200, maintenance: 0, requires: 'map_making', effect: 'Wonder: Triremes sail open ocean; new ships veteran; +1 move for ships', wonder: true, obsoleteBy: 'magnetism' },
@@ -929,4 +973,4 @@ export const OVERFLOW_CITY_NAMES: string[] = [
   'Uxmal', 'Copan', 'Cahokia', 'Mesa Verde', 'Samarra', 'Baghdad', 'Constantinople', 'Venice', 'Genoa', 'Trebizond',
 ];
 
-export const VETERAN_LABELS = ['Recruit', 'Veteran', 'Hardened', 'Elite'] as const;
+export const VETERAN_LABELS = ['Recruit', 'Veteran'] as const;

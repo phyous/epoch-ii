@@ -31,15 +31,36 @@ export interface PediaEntry {
   lines: string[];
 }
 
+function techName(id: string): string {
+  return ALL_TECHS.find((t) => t.id === id)?.name ?? id.replace(/_/g, ' ');
+}
 
 function unitEntry(u: UnitType): PediaEntry {
-  const req = u.requires ? `Requires ${u.requires.replace(/_/g, ' ')}` : 'No tech requirement';
+  const req = u.unbuildable
+    ? u.id === 'barbarian_leader'
+      ? 'Barbarians only: never built'
+      : 'No longer built (kept from older games)'
+    : u.nuclear
+      ? `Requires ${techName(u.requires ?? '')} and the Manhattan Project built by any civilization`
+      : u.requires
+        ? `Requires ${techName(u.requires)}`
+        : 'No tech requirement';
   const extras: string[] = [];
   if (u.settler) extras.push('Can found cities and improve tiles');
   if (u.transport) extras.push(`Transport capacity: ${u.transport} (tap land next to the ship to unload there)`);
-  if (u.fuel) extras.push(`Fuel / range: ${u.fuel}`);
-  if (u.coastalOnly) extras.push('Coastal waters only');
-  if (u.spy) extras.push('Espionage actions');
+  if (u.fuel) {
+    const turns = Math.max(1, Math.round(u.fuel / Math.max(1, u.moves)));
+    extras.push(`Range: ${turns} turn${turns > 1 ? 's' : ''} aloft (${u.fuel} moves); must end ${turns > 1 ? 'its second' : 'each'} turn in a city, airbase or carrier or it crashes`);
+  }
+  if (u.domain === 'air' && !u.interceptor && !u.hpDrain) extras.push('Only Fighters can attack it in flight');
+  if (u.interceptor) extras.push('Can attack aircraft in flight; catches Helicopters at FP 1; defends ×2 against Bombers');
+  if (u.coastalOnly) extras.push('Must stay next to land (Seafaring or the Beacon of the Straits lifts this); may be lost ending a turn at sea');
+  if (u.vision && u.vision > 1) extras.push(`Sees ${u.vision} tiles`);
+  if (u.submerged) extras.push('Submerged: hidden unless a unit is next to it; attacks ships only');
+  if (u.detectsSubs) extras.push('Spots submarines next to it');
+  if (u.carriesMissiles) extras.push(`Carries up to ${u.carriesMissiles} missiles`);
+  if (u.nuclear) extras.push('Nuclear warhead: destroys every unit within 1 tile, halves city populations and leaves fallout; SDI Defense shoots it down within 3 tiles');
+  if (u.spy) extras.push(u.id === 'agent' ? 'Espionage: all missions; may escape home and become a veteran' : 'Espionage: consumed by each mission');
   if (u.caravan) extras.push('Establishes trade routes');
   if (u.popCost) extras.push(`Costs ${u.popCost} population; a size-${u.popCost} city cannot finish it`);
   if (u.antiMounted) extras.push('Defense ×2 against mounted units');
@@ -48,7 +69,7 @@ function unitEntry(u: UnitType): PediaEntry {
   if (u.amphibious) extras.push('May attack straight from a ship');
   if (u.allTerrainAsRoad) extras.push('Treats all land as road (1/3 move per tile)');
   if (u.ignoreWalls) extras.push('Ignores City Walls');
-  if (u.bombard) extras.push('Bombards: damages defenders or halves city production');
+  if (u.bombard) extras.push('Bomber: an attack ends its turn; it stays aloft');
   if (u.missile) extras.push('One-shot: destroyed after it strikes');
   if (u.carriesAir) extras.push(`Carrier deck: carries up to ${u.carriesAir} aircraft, which sail with it, refuel aboard and launch from it`);
   if (u.paradropRange) extras.push(`Paradrop from a city up to ${u.paradropRange} tiles (full moves)`);
@@ -70,7 +91,7 @@ function unitEntry(u: UnitType): PediaEntry {
     lines: [
       `Domain: ${u.domain} · Role: ${u.role}`,
       `Attack ${u.attack} · Defense ${u.defense} · Moves ${u.moves}`,
-      `Hit points ${hp} · Firepower ${fp} (each won combat round deals ${fp * 10} damage)`,
+      `Hit points ${hp} · Firepower ${fp} (each won combat round deals ${fp} damage)`,
       `Production cost: ${u.cost} shields`,
       req,
       ...extras,
@@ -78,9 +99,6 @@ function unitEntry(u: UnitType): PediaEntry {
   };
 }
 
-function techName(id: string): string {
-  return ALL_TECHS.find((t) => t.id === id)?.name ?? id.replace(/_/g, ' ');
-}
 
 function buildingEntry(b: BuildingType): PediaEntry {
   const req = b.requires ? `Requires ${techName(b.requires)}` : 'No tech requirement';
@@ -222,11 +240,14 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
     name: 'Combat',
     blurb: 'Rounds of attack vs defense; firepower sets the damage',
     lines: [
-      'Each round the attacker wins with chance Attack ÷ (Attack + Defense). The loser of the round loses 10 HP per point of the winner\'s firepower. Fights continue until one unit dies; the winner keeps its wounds.',
+      'Each round the attacker wins with chance Attack ÷ (Attack + Defense). The loser of the round loses HP equal to the winner\'s firepower (units have 10, 20, 30 or 40 HP). Fights continue until one unit dies; the winner keeps its wounds.',
       'Defense multipliers: hills ×1.5, mountains ×2, forest/swamp ×1.25, river ×1.25; fortified or inside a city ×1.5; fortress ×2.',
-      'City Walls triple defense against land attacks; a Coastal Battery doubles it against ships; a Flak Battery doubles it against aircraft.',
-      'Veterans fight at +50%. Pikemen defend at ×2 against mounted units. Howitzers ignore City Walls; Shield Cruisers defend ×5 against aircraft. Ships bombarding land fight at firepower 1 on both sides.',
-      'The strongest defender on a tile always answers the attack. If it loses outside a city or fortress, every unit on that tile is destroyed.',
+      'City Walls triple defense against land attacks; a Coastal Battery doubles it against ships; a Flak Battery doubles it against aircraft; SDI Defense doubles it against missiles.',
+      'Veterans fight at +50% (one veteran level). A winner becomes a veteran half the time. Barracks, Port Facility and Airport build veterans. Pikemen defend at ×2 against mounted units. Howitzers ignore City Walls; Shield Cruisers defend ×5 against aircraft. Ships bombarding land fight at firepower 1 on both sides.',
+      'A unit with less than one full move left attacks at that fraction of its strength (1/3 move = 1/3 attack).',
+      'Only Fighters can attack aircraft in flight (anyone may attack a Helicopter). Submarines attack ships only.',
+      'The best defender on a tile (defense × HP × firepower; combat units before civilians) answers the attack. If it loses outside a city or fortress, every unit on that tile is destroyed.',
+      'Barbarians attack at ×0.25 (Chieftain), ×0.5 (Warlord), ×0.75 (Prince) or ×1 (King) strength.',
       'Units with 0 attack cannot attack. An attack costs one move point.',
     ],
   },
@@ -236,8 +257,11 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
     blurb: 'Terrain costs, roads, rail, and enemy zones of control',
     lines: [
       'Grassland/plains/desert cost 1 move, hills/forest/swamp 2, mountains 3. Moving road to road (cities count as roads) or along a river costs 1/3; rail to rail is free.',
-      'A unit with full moves, or at least one whole move left, may always enter an adjacent tile.',
+      'A unit with full moves, or enough moves for the terrain, always enters an adjacent tile. With fewer moves left than the tile costs it may still try: it gets in with chance moves left ÷ cost, and otherwise stops for the turn.',
       'Damaged land units move in proportion to their remaining HP (at least 1).',
+      'Most units see 1 tile; aircraft, Agents and big warships see 2. Submarines are hidden unless a unit is next to them.',
+      'Allied units may enter each other\'s cities, share them and heal there.',
+      'Aircraft must end their turn in a city, airbase or carrier (Bombers: within two turns) or they crash. Airports airlift one land unit per turn to another Airport city.',
       'Zone of control: a land unit may not move directly from one tile next to an enemy land unit to another such tile, unless it enters its own city or a tile holding its own units. Envoys, Agents, Caravans and Freight ignore zones of control.',
       'Healing: resting units recover 10% (25% in a fortress); units in their own city recover a third, or fully with Barracks / Port Facility / Airport.',
     ],
@@ -284,10 +308,48 @@ RULES.push(
   {
     id: 'rules_upgrades',
     name: 'Unit Upgrades',
-    blurb: 'Replace obsolete units for gold',
+    blurb: 'Obsolete units and Tinker\'s Workshop',
     lines: [
-      'A unit is obsolete once its successor can be built. In one of your cities it can be upgraded to the newest unit in its line for gold: twice the shield difference plus a premium.',
-      'Tinker\'s Workshop upgrades one obsolete unit for free every turn.',
+      'A unit is obsolete once its successor can be built; existing units stay in service.',
+      'Units are never upgraded for gold. Tinker\'s Workshop (Leonardo) upgrades one obsolete unit for free every turn.',
+    ],
+  },
+  {
+    id: 'rules_espionage',
+    name: 'Espionage',
+    blurb: 'Envoys, Agents, missions and incidents',
+    lines: [
+      'Move an Envoy or Agent into a foreign city to choose a mission: establish an embassy (always succeeds), investigate the city, steal a technology, sabotage production or an improvement, or incite a revolt for gold. Agents may also poison the water supply, subvert a treaty partner\'s city at double price, and plant a nuclear device once the Manhattan Project exists.',
+      'Envoys are used up by every mission and may rob each city only once. Agents may pick what to steal or sabotage (at more risk), may escape to the nearest city afterwards and may become veterans.',
+      'Incite cost grows with the owner\'s treasury and the city\'s size and falls with distance from the capital; it halves for cities in disorder or without defenders and doubles with a Courthouse. Capitals and Commonwealth cities cannot be incited. The city\'s units and the units it supports change sides.',
+      'An Envoy or Agent next to a lone foreign unit may bribe it (Agents may also sabotage it, halving its hit points). A bribed Barbarian Leader becomes an Envoy.',
+      'Envoys and Agents inside a city defend it: each catches intruders 20% (Envoy), 40% (Agent) or 60% (veteran Agent) of the time, up to three. A mission that is exposed causes an international incident.',
+    ],
+  },
+  {
+    id: 'rules_nuclear',
+    name: 'Nuclear Weapons',
+    blurb: 'Manhattan Project, Nuclear Missiles, SDI, fallout',
+    lines: [
+      'Once any civilization completes the Manhattan Project, every civilization with Rocketry may build Nuclear Missiles.',
+      'A nuclear blast destroys every unit within one tile of the target, halves the population of cities there and scatters fallout. Every nation condemns the attacker, and the victim declares war.',
+      'SDI Defense destroys any nuclear missile aimed within three tiles of the city.',
+      'Fallout must be cleaned like pollution (p). Too much fallout brings nuclear winter, which freezes land into tundra.',
+      'A city with a Nuclear Plant may melt down while in civil disorder, unless its owner knows Fusion Power.',
+    ],
+  },
+  {
+    id: 'rules_keys',
+    name: 'Keyboard',
+    blurb: 'Civ II keys for units and the map',
+    lines: [
+      'Move the selected unit: numeric keypad 1–9, the arrow keys, or Home / End / Page Up / Page Down for the diagonals.',
+      'Pan the map: Shift + arrow keys, drag with the mouse (left or middle button), move the mouse to the screen edge, or drag with a finger.',
+      'Space: no orders this turn · w: wait (next unit) · Tab / .: next unit · c: centre on the unit · Enter or Ctrl+N: end the turn.',
+      'f: fortify (Settlers: build a fortress) · s: sentry · u: unload a ship / wake a unit · g: go to · h: go home (in a city: make it home) · x: explore · k: automate Settlers.',
+      'b: found a city · j: join a city · r: road (railroad on a road) · i: irrigate (farmland on irrigation) · m: mine · o: transform (Engineers) · e: airbase.',
+      'p: clean pollution or fallout (Settlers), paradrop (Paratroopers), pillage (other units, asks first) · Shift+P: pillage · l: airlift from an Airport · Shift+D: disband.',
+      '+ / −: zoom · Esc: close a dialog or open the game menu.',
     ],
   },
   {

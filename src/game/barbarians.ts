@@ -24,6 +24,9 @@ export function barbarianSpawnProfile(level: BarbarianLevel): {
   switch (level) {
     case 'off':
       return { chance: 0, minTurn: 9999, minCount: 0, maxCount: 0, aggression: 0, cap: 0 };
+    case 'villages':
+      // Civ II "Villages Only": no uprisings; only villages release (small) bands.
+      return { chance: 0, minTurn: 60, minCount: 1, maxCount: 1, aggression: 0.6, cap: 4 };
     case 'sedentary':
       return { chance: 0.05, minTurn: 60, minCount: 1, maxCount: 2, aggression: 0.6, cap: 4 };
     case 'restless':
@@ -171,7 +174,7 @@ function spawnBand(game: Game, level: BarbarianLevel, count: number, x: number, 
     u.veteran = level === 'raging' && game.rng.chance(0.25) ? 1 : 0;
     out.push(u);
   }
-  const leader = game.spawnUnit(BARBARIAN_CIV_ID, 'explorer', x, y);
+  const leader = game.spawnUnit(BARBARIAN_CIV_ID, 'barbarian_leader', x, y);
   leader.barbLeader = true;
   out.push(leader);
   return out;
@@ -421,6 +424,44 @@ function runBarbarianLeaders(game: Game): void {
   }
 }
 
+/** Ransom the raiders ask to spare an undefended city (Civ II: scales with the treasury). */
+export function ransomQuote(game: Game, civId: number): number {
+  const gold = game.civs[civId]?.gold ?? 0;
+  return Math.max(50, Math.min(1000, Math.round((gold * 0.5) / 10) * 10));
+}
+
+/** Barbarian raiders within `r` tiles of (x, y). */
+export function raidersNear(game: Game, x: number, y: number, r = 2): Unit[] {
+  return game.units.filter(
+    (u) => u.civId === BARBARIAN_CIV_ID && u.embarkedOn === null && cheb(u.x, u.y, x, y) <= r
+  );
+}
+
+/**
+ * Offer ransoms: a barbarian band (with its leader) next to an undefended city asks
+ * for gold. AI civs pay when they can afford it (the band disperses); the player is
+ * asked through `game.pendingRansom` (Game.payBarbarianRansom). Once per city per 10 turns.
+ */
+function offerRansoms(game: Game): void {
+  for (const city of game.cities) {
+    if (city.civId === BARBARIAN_CIV_ID) continue;
+    const civ = game.civs[city.civId];
+    if (!civ || !civ.alive) continue;
+    if (game.unitsAt(city.x, city.y).some((u) => u.civId === city.civId && isMilitary(u))) continue;
+    const band = raidersNear(game, city.x, city.y, 1).filter((u) => !u.barbLeader);
+    if (!band.length || !raidersNear(game, city.x, city.y, 2).some((u) => u.barbLeader)) continue;
+    const offers = (game.ransomOffers ??= {});
+    if ((offers[city.id] ?? -99) > game.turn - 10) continue;
+    offers[city.id] = game.turn;
+    const quote = ransomQuote(game, city.civId);
+    if (city.civId === game.config.playerCivId) {
+      game.pendingRansom = { cityId: city.id, gold: quote, turn: game.turn };
+      continue;
+    }
+    if (civ.gold >= quote) game.barbarianRansom(city.id, true);
+  }
+}
+
 function isMilitary(u: Unit): boolean {
   const t = UNIT_TYPES.find((x) => x.id === u.typeId);
   return !!t && t.role === 'military';
@@ -434,15 +475,20 @@ export function runBarbarians(game: Game): void {
   const barbCiv = game.civs[BARBARIAN_CIV_ID]!;
 
   // Barbarian-held cities slowly raise a garrison so they are not free real estate.
+  // Civ II: a barbarian city builds only the unit type that captured it (captorType).
   for (const city of game.cities) {
     if (city.civId !== BARBARIAN_CIV_ID) continue;
     const garrison = game.unitsAt(city.x, city.y).filter((u) => u.civId === BARBARIAN_CIV_ID);
     const want = level === 'raging' ? 2 : 1;
     if (garrison.length < want && game.rng.chance(level === 'raging' ? 0.15 : 0.08)) {
       const pool = barbarianUnitPool(game);
-      game.spawnUnit(BARBARIAN_CIV_ID, pool[pool.length - 1]!, city.x, city.y).movesLeft = 0;
+      const captorType = city.captorType && UNIT_TYPES.some((t) => t.id === city.captorType) ? city.captorType : null;
+      game.spawnUnit(BARBARIAN_CIV_ID, captorType ?? pool[pool.length - 1]!, city.x, city.y).movesLeft = 0;
     }
   }
+
+  // Civ II ransom: raiders next to an undefended city offer to spare it for gold.
+  offerRansoms(game);
 
   // Raging hordes throw themselves at walls; calmer bands pick fights they can win.
   const minOdds = level === 'raging' ? 0.1 : level === 'restless' ? 0.35 : 0.45;
@@ -455,8 +501,11 @@ export function runBarbarians(game: Game): void {
       !u.barbLeader &&
       UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'land'
   );
+  const ransomCity = game.pendingRansom ? game.cities.find((c) => c.id === game.pendingRansom!.cityId) : undefined;
   for (const unit of barbs) {
     if (!game.units.includes(unit)) continue;
+    // Waiting for the player's answer to a ransom demand.
+    if (ransomCity && cheb(unit.x, unit.y, ransomCity.x, ransomCity.y) <= 2) continue;
     // Hold one defender in each barbarian city.
     const home = game.cityAt(unit.x, unit.y);
     if (home && home.civId === BARBARIAN_CIV_ID) {
