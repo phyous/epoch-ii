@@ -5,6 +5,7 @@
 import { Game } from '../../src/game/game';
 import { runAI } from '../../src/game/ai';
 import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../../src/game/types';
+import * as aiNaval from '../../src/game/aiNaval';
 import { aiAnswerEvent, ensureDiplo, pendingEvents, resolveDiploEvent, personalityOf, traitLabels } from '../../src/game/diplomacy';
 
 const totals: Record<string, number> = {};
@@ -154,10 +155,22 @@ for (let seed = from; seed <= to; seed++) {
       const msg = resolveDiploEvent(g, ev, ok);
       if (process.env.DIPLO) console.log(`  T${g.turn} ${name(ev.from)} ${ev.kind}${ev.gold ? ' ' + ev.gold : ''} -> ${ok ? 'accept' : 'decline'} ${msg}`);
     }
+    // Cities per civ; "+N" = N of them overseas (not on the capital's landmass).
+    const overseas = (civId: number) => {
+      const own = g.cities.filter((x) => x.civId === civId);
+      const cap = own.find((x) => x.buildings.includes('palace')) ?? own[0];
+      if (!cap) return 0;
+      const home = aiNaval.landId(g, cap.x, cap.y);
+      return own.filter((x) => aiNaval.landId(g, x.x, x.y) !== home).length;
+    };
     const snap = () =>
       g.civs
         .filter((c) => c.inGame)
-        .map((c) => `${name(c.id)}${c.alive ? '' : 'X'}:${g.cities.filter((x) => x.civId === c.id).length}`)
+        .map((c) => {
+          const n = g.cities.filter((x) => x.civId === c.id).length;
+          const o = c.isBarbarian ? 0 : overseas(c.id);
+          return `${name(c.id)}${c.alive ? '' : 'X'}:${n}${o ? '+' + o : ''}`;
+        })
         .join(' ') + ` barb:${g.cities.filter((x) => x.civId === BARBARIAN_CIV_ID).length}`;
     if ([50, 80, 100, 150, 200, 300].includes(g.turn)) snaps[g.turn] = snap();
     if (g.turn === 150) {
@@ -206,6 +219,16 @@ for (let seed = from; seed <= to; seed++) {
   console.log(
     `  naval: ships ${st.shipsBuilt} invasions launched ${st.invasionsLaunched} landed ${st.invasionsLanded} captures ${st.invasionCaptures} bombard ${st.bombardments} | contacts ${st.contacts} [${ev}]`
   );
+  const col = (aiNaval as unknown as { colonyStats?: (g: Game) => Record<number, Record<string, number>> }).colonyStats?.(g);
+  if (col) {
+    console.log(
+      '  convoys (launched/landed/lost/founded): ' +
+        Object.entries(col)
+          .map(([id, s]) => `${name(Number(id))} ${s.launched}/${s.landed}/${s.lost}/${s.founded}`)
+          .join(' | ')
+    );
+    for (const s of Object.values(col)) for (const [k, v] of Object.entries(s)) totals['convoy_' + k] = (totals['convoy_' + k] ?? 0) + v;
+  }
   const towardSeat0 = (eventKinds['declare-war'] ?? 0) + (eventKinds['demand-tribute'] ?? 0);
   console.log(
     `  wars: AI-AI ${aiAiWars}, with seat 0 ${seat0Wars}, involving seat-0 neighbour (${neighbour >= 0 ? name(neighbour) : '-'}) ${neighbourWars} | AI-AI captures ${aiAiCaptures} | demands/declarations to seat 0 ${towardSeat0} | ${pers}`
