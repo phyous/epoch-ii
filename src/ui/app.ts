@@ -2981,10 +2981,10 @@ export class App {
       }
       // SP-03: Esc blocked while Science picker gate is active
       if (this.sciencePickerGate && this.needsSciencePicker()) {
-        this.showToast('You must choose an advance.');
         if (this.screen !== 'science-picker') {
           this.showSciencePicker(this.sciencePickerDiscovered);
         }
+        this.flashSciencePickerHint();
         return;
       }
       // PROD-MODAL-CLOSE-BLOCKED-DISORDER: Esc defers production (leave Idle) —
@@ -5074,6 +5074,7 @@ export class App {
         const warn = !civ.researching ? ' hud-science-warn' : '';
         // HUD-RESEARCH-ETA: show turns ETA (matches tech modal / empire glance), not raw beakers
         let prog = '';
+        let noSci = '';
         if (civ.researching) {
           const techDef = TECHS.find((t) => t.id === civ.researching);
           if (techDef) {
@@ -5082,9 +5083,11 @@ export class App {
               beakers > 0 ? estimateResearchTurns(civ, techDef, beakers, g.researchCost(civ, techDef.id)) : Infinity;
             prog =
               turns === Infinity ? ' (∞ turns)' : ` (~${turns} turns)`;
+            // '∞' alone is cryptic — say why research is stalled.
+            if (turns === Infinity) noSci = this.noScienceReason(civ);
           }
         }
-        const fullLabel = `${techFull}${prog}`;
+        const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}`;
         const etaShort = prog ? prog.replace(/[()\s~]|turns/g, '') + 't' : '';
         sciEl.setAttribute('title', fullLabel);
         const pct = (() => {
@@ -5095,7 +5098,7 @@ export class App {
         })();
         const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
         if (goalTech) sciEl.setAttribute('title', `${fullLabel} · Goal: ${goalTech.name}`);
-        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta">${prog}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
+        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta" data-testid="hud-science-eta"${noSci ? ` title="${escAttr(noSci)}"` : ''}>${prog}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
       }
     }
     this.syncStatusTicker(g);
@@ -7298,7 +7301,17 @@ export class App {
       }
       wrap.focus({ preventScroll: true });
     });
-    this.bindModalClose(overlay);
+    this.bindModalClose(overlay, () => {
+      // Opened from the Science picker ("Open full tree…") with research still unset:
+      // closing the tree goes back to the picker, not past the gate onto the map.
+      if (this.sciencePickerGate && this.needsSciencePicker()) {
+        this.showSciencePicker(this.sciencePickerDiscovered);
+        return;
+      }
+      this.hideOverlay();
+      if (this.game) this.game.screen = 'playing';
+      this.screen = 'playing';
+    });
   }
 
   /** In-game war confirm — no window.confirm (DIPLO-WAR-CRASH). On accept: declare war, return to map. */
@@ -7900,6 +7913,24 @@ export class App {
     return beakers;
   }
 
+  /** Why the player's research ETA is ∞ (shown as a tooltip / hint next to '∞'). */
+  noScienceReason(civ: { anarchyTurns: number }): string {
+    return civ.anarchyTurns > 0 ? 'No science during anarchy' : 'No science output';
+  }
+
+  /**
+   * SCIENCE-ADVISOR-CLOSE-DEAD: the picker is a forced gate (SP-03/04 — every entry,
+   * including End Turn, routes here while research is unset), so it has no ✕.
+   * Esc highlights the inline hint instead of a toast (toasts sit under the overlay).
+   */
+  flashSciencePickerHint(): void {
+    const hint = this.root.querySelector('[data-testid="science-picker-hint"]') as HTMLElement | null;
+    if (!hint) return;
+    hint.classList.remove('is-flash');
+    void hint.offsetWidth; // restart the CSS animation
+    hint.classList.add('is-flash');
+  }
+
   needsSciencePicker(): boolean {
     const g = this.game;
     if (!g) return false;
@@ -7984,6 +8015,7 @@ export class App {
         const turns =
           beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : Infinity;
         const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `~${turns} turns`;
+        const etaTitle = !Number.isFinite(turns) ? ` title="${escAttr(this.noScienceReason(civ))}"` : '';
         const blurb = effectBlurb(tech);
         const short =
           blurb.length > 60 ? `${blurb.slice(0, 57).trimEnd()}…` : blurb;
@@ -7991,7 +8023,7 @@ export class App {
         return `<button type="button" class="science-pick-row${selected}" data-testid="science-pick-${tech.id}" data-tech="${tech.id}">
           <span class="science-pick-main">
             <span class="science-pick-name">${escAttr(tech.name)}</span>
-            <span class="science-pick-meta">${g.researchCost(civ, tech.id)} · ${turnsLabel}</span>
+            <span class="science-pick-meta">${g.researchCost(civ, tech.id)} · <span class="science-pick-eta" data-testid="science-pick-eta"${etaTitle}>${turnsLabel}</span></span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
         </button>`;
@@ -8003,11 +8035,12 @@ export class App {
       <div class="modal science-picker-modal" data-testid="science-picker" role="dialog" aria-modal="true" aria-labelledby="science-picker-title">
         <div class="civ2-titlebar">
           <span class="title-text" id="science-picker-title">Science Advisor</span>
-          <button type="button" class="modal-x" data-testid="science-picker-x" aria-label="Close" title="Choose an advance">✕</button>
         </div>
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="science-picker-lead">${escAttr(lead)}</p>
+          ${beakers <= 0 ? `<p class="science-picker-nosci muted" data-testid="science-picker-nosci">${escAttr(this.noScienceReason(civ))} — turn counts show ∞ until beakers flow again.</p>` : ''}
           <div class="science-pick-list" data-testid="science-pick-list">${rows}</div>
+          <p class="science-picker-hint" data-testid="science-picker-hint" role="status">Choose a research goal to continue.</p>
           <div class="btn-row science-picker-actions">
             <button type="button" class="advisor-deep-link" data-testid="science-open-tree">Open full tree…</button>
             <button type="button" class="menu-btn-primary" data-testid="science-begin"${canBegin ? '' : ' disabled'}>Begin Research</button>
@@ -8015,14 +8048,6 @@ export class App {
         </div>
       </div>`;
 
-    const blockDismiss = () => {
-      this.showToast('You must choose an advance.');
-    };
-    overlay.querySelector('[data-testid="science-picker-x"]')?.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      blockDismiss();
-    });
     overlay.querySelectorAll('.science-pick-row').forEach((el) => {
       el.addEventListener('click', () => {
         sfxUiClick();
