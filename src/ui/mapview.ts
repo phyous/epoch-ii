@@ -4,6 +4,7 @@
  *   Show Hidden Terrain (t), zoom presets (z / Shift+Z / Ctrl+Z / Shift+X / Ctrl+X),
  *   unit slide animation (own + visible AI moves), and a better phone opening zoom.
  */
+import { tileAt, wrapX, cheb, adx } from '../game/geo';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { Unit } from '../game/types';
@@ -107,7 +108,7 @@ export function toggleViewPieces(app: App): void {
 export function tileSummary(app: App, x: number, y: number): string {
   const g = app.game!;
   const pid = g.config.playerCivId;
-  const t = g.map.tiles[y]?.[x];
+  const t = tileAt(g.map, x, y);
   if (!t) return '';
   if (!t.explored[pid]) return `<strong>Unexplored</strong> <span class="muted">(${x}, ${y})</span>`;
   const yl = tileBaseYield(t, g.playerCiv);
@@ -186,11 +187,12 @@ export function viewKey(app: App, e: KeyboardEvent): boolean {
     }
     return false;
   }
-  const nx = Math.max(0, Math.min(g.map.width - 1, view.cursor.x + step[0]));
+  // Round worlds: the cursor wraps across the east–west seam.
+  const nx = g.map.wrap ? wrapX(g.map, view.cursor.x + step[0]) : Math.max(0, Math.min(g.map.width - 1, view.cursor.x + step[0]));
   const ny = Math.max(0, Math.min(g.map.height - 1, view.cursor.y + step[1]));
   viewHover(app, nx, ny);
   // Keep the cursor on screen.
-  if (Math.abs(nx - g.cameraX) + Math.abs(ny - g.cameraY) > 6 / g.zoom) {
+  if (adx(g.map, g.cameraX, nx) + Math.abs(ny - g.cameraY) > 6 / g.zoom) {
     g.cameraX = nx;
     g.cameraY = ny;
   }
@@ -213,7 +215,7 @@ export function showFindCity(app: App, query = ''): void {
   const overlay = app.root.querySelector('[data-testid="overlay"]') as HTMLElement;
   overlay.classList.remove('hidden');
   // Own cities plus every foreign city whose tile we have seen.
-  const known = g.cities.filter((c) => c.civId === pid || g.map.tiles[c.y]?.[c.x]?.explored[pid]);
+  const known = g.cities.filter((c) => c.civId === pid || tileAt(g.map, c.x, c.y)?.explored[pid]);
   const render = (q: string) => {
     const qq = q.trim().toLowerCase();
     const list = known
@@ -379,9 +381,9 @@ function noteStep(app: App, game: Game, unit: Unit, ox: number, oy: number, burs
   if (!own && pref !== 'all') return;
   if (unit.embarkedOn !== null) return;
   // Only adjacent steps slide; teleports (airlifts, rebases) just appear.
-  if (Math.max(Math.abs(unit.x - ox), Math.abs(unit.y - oy)) !== 1) return;
-  const from = game.map.tiles[oy]?.[ox];
-  const to = game.map.tiles[unit.y]?.[unit.x];
+  if (cheb(game.map, unit.x, unit.y, ox, oy) !== 1) return;
+  const from = tileAt(game.map, ox, oy);
+  const to = tileAt(game.map, unit.x, unit.y);
   if (!own && !(from?.visible[pid] || to?.visible[pid])) return;
   const cur = r.slides.get(unit.id);
   const now = performance.now();

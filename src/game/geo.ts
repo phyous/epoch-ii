@@ -187,3 +187,13 @@ export function step(map: GeoMap, x: number, y: number, dx: number, dy: number):
 export function sameXY(map: GeoMap, ax: number, ay: number, bx: number, by: number): boolean {
   return ay === by && wrapX(map, ax) === wrapX(map, bx);
 }
+
+/**
+ * Camera column after a pan: round worlds wrap it into [0, width) (panning across the
+ * seam is seamless); flat worlds clamp it to the map.
+ */
+export function wrapCamX(map: GeoMap, x: number): number {
+  const w = map.width;
+  if (map.wrap) return ((x % w) + w) % w;
+  return Math.max(0, Math.min(w - 1, x));
+}

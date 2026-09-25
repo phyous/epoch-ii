@@ -69,7 +69,7 @@ import {
   type GameMap,
 } from './map';
 import { findPath, landStepCost } from './pathfinding';
-import { tileAt, wrapX, cheb, dist, inMap, dxw, forEachInRadius } from './geo';
+import { tileAt, wrapX, cheb, dist, inMap, dxw, wrapCamX } from './geo';
 import {
   resolveCombat,
   resolveBombard,
@@ -6956,7 +6956,7 @@ export class Game {
     for (const c of g.cities) g.refreshCityMood(c);
     if (!hasCam) g.centerOnPlayer();
     else {
-      g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
+      g.cameraX = wrapCamX(g.map, g.cameraX);
       g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
     }
     return g;

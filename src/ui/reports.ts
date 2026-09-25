@@ -5,6 +5,7 @@
  *   World:    Wonders of the World (F7), Top 5 Cities (F8), Demographics (F11).
  * Everything renders into the shared overlay and reads live game state.
  */
+import { tileAt } from '../game/geo';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { City } from '../game/types';
@@ -52,7 +53,7 @@ function ordinal(n: number): string {
 }
 
 function tileKnown(g: Game, x: number, y: number): boolean {
-  return !!g.map.tiles[y]?.[x]?.explored[g.config.playerCivId];
+  return !!tileAt(g.map, x, y)?.explored[g.config.playerCivId];
 }
 
 // ---------------------------------------------------------------------------

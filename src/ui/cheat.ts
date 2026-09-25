@@ -4,6 +4,7 @@
  * One compact panel: reveal map, gold, advances, units, cities, government, year,
  * change / kill civilization, and a terrain editor for the cursor tile.
  */
+import { tileAt, adx } from '../game/geo';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { Unit } from '../game/types';
@@ -200,7 +201,7 @@ export function cheatKillCiv(app: App, civId: number): void {
 
 export function cheatTerrain(app: App, x: number, y: number, patch: { terrain?: Terrain; road?: boolean; improvement?: string | null; pollution?: boolean; river?: boolean }): void {
   const g = app.game!;
-  const t = g.map.tiles[y]?.[x];
+  const t = tileAt(g.map, x, y);
   if (!t) return;
   if (patch.terrain) t.terrain = patch.terrain;
   if (patch.road !== undefined) {
@@ -210,7 +211,7 @@ export function cheatTerrain(app: App, x: number, y: number, patch: { terrain?: 
   if (patch.improvement !== undefined) t.improvement = patch.improvement as typeof t.improvement;
   if (patch.pollution !== undefined) t.pollution = patch.pollution;
   if (patch.river !== undefined) t.river = patch.river;
-  const c = g.cityAt(x, y) ?? g.cities.find((cc) => Math.abs(cc.x - x) <= 2 && Math.abs(cc.y - y) <= 2);
+  const c = g.cityAt(x, y) ?? g.cities.find((cc) => adx(g.map, cc.x, x) <= 2 && Math.abs(cc.y - y) <= 2);
   if (c) ensureWorkedTiles(c, g.map);
   app.renderer?.clearTerrainCache();
   app.requestRender();
@@ -235,7 +236,7 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
   (app as unknown as { screen: string }).screen = 'cheat';
   const pid = g.config.playerCivId;
   const cur = cursorTile(app);
-  const tile = g.map.tiles[cur.y]![cur.x]!;
+  const tile = tileAt(g.map, cur.x, cur.y)!;
   const civs = g.civs.filter((c) => c.alive && !c.isBarbarian && c.inGame !== false);
   const civOpts = (sel: number, withBarb = false) =>
     [...civs, ...(withBarb ? g.civs.filter((c) => c.id === BARBARIAN_CIV_ID) : [])]
