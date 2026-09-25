@@ -1443,7 +1443,7 @@ export class App {
     g.cameraY = u.y;
     this.renderActionBar();
     // Civ II arrival pop-ups (only when the unit reached a foreign city / its target).
-    if (pa.kind === 'spy') this.showSpyDialog(u.id);
+    if (pa.kind === 'spy') this.showSpyDialog(u.id, 'missions', pa.from);
     else if (pa.kind === 'spy-unit' && pa.targetUnitId != null) this.showSpyUnitDialog(u.id, pa.targetUnitId);
     else if (pa.kind === 'caravan') this.showCaravanDialog(u.id);
   }
@@ -4494,7 +4494,7 @@ export class App {
    * advance to steal or the target to sabotage. Works as a modal (desktop) and a
    * bottom sheet (phones).
    */
-  showSpyDialog(unitId: number, step: 'missions' | 'steal' | 'sabotage' = 'missions'): void {
+  showSpyDialog(unitId: number, step: 'missions' | 'steal' | 'sabotage' = 'missions', from?: { x: number; y: number; moves: number }): void {
     const g = this.game;
     if (!g) return;
     const u = g.units.find((x) => x.id === unitId && x.civId === g.config.playerCivId);
@@ -4556,8 +4556,13 @@ export class App {
         </div>
       </div>`;
     this.screen = 'playing';
+    // Keep moving (Civ II): the unit stays outside — back to where it stepped in from.
     const close = () => {
       this.hideOverlay();
+      if (from && g.withdrawSpy(u.id, from)) {
+        g.cameraX = u.x;
+        g.cameraY = u.y;
+      }
       this.updateHUD();
       this.focusPlayShell();
     };
@@ -4577,7 +4582,7 @@ export class App {
     };
     overlay.querySelector('[data-testid="spy-dialog-x"]')!.addEventListener('click', close);
     overlay.querySelector('[data-testid="spy-cancel"]')!.addEventListener('click', close);
-    overlay.querySelector('[data-testid="spy-back"]')?.addEventListener('click', () => this.showSpyDialog(unitId));
+    overlay.querySelector('[data-testid="spy-back"]')?.addEventListener('click', () => this.showSpyDialog(unitId, 'missions', from));
     overlay.querySelectorAll<HTMLElement>('[data-spy-mission]').forEach((b) =>
       b.addEventListener('click', () => {
         if (b.getAttribute('aria-disabled') === 'true') {
@@ -4585,8 +4590,8 @@ export class App {
           return;
         }
         const id = b.dataset.spyMission as SpyActionId;
-        if (id === 'steal_tech' && u.typeId === 'agent' && menu.techChoices.length > 1) return this.showSpyDialog(unitId, 'steal');
-        if (id === 'sabotage' && u.typeId === 'agent' && menu.sabotageTargets.length > 1) return this.showSpyDialog(unitId, 'sabotage');
+        if (id === 'steal_tech' && u.typeId === 'agent' && menu.techChoices.length > 1) return this.showSpyDialog(unitId, 'steal', from);
+        if (id === 'sabotage' && u.typeId === 'agent' && menu.sabotageTargets.length > 1) return this.showSpyDialog(unitId, 'sabotage', from);
         if (id === 'plant_nuke') {
           this.showConfirmDialog(
             {

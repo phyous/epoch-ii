@@ -1340,7 +1340,31 @@ export class Game {
    * foreign city (open the spy menu) or a Caravan/Freight in a city (trade route /
    * help wonder). The UI reads and clears it. Not persisted.
    */
-  pendingArrival: { unitId: number; cityId: number; kind: 'spy' | 'caravan' | 'spy-unit'; targetUnitId?: number } | null = null;
+  pendingArrival: {
+    unitId: number;
+    cityId: number;
+    kind: 'spy' | 'caravan' | 'spy-unit';
+    targetUnitId?: number;
+    /** Spy only: where it stood before stepping in (Keep moving puts it back). */
+    from?: { x: number; y: number; moves: number };
+  } | null = null;
+
+  /**
+   * "Keep moving" in the mission dialog (Civ II): the Envoy/Agent does not enter the
+   * city after all — it goes back to the tile it came from with the moves it had.
+   */
+  withdrawSpy(unitId: number, from: { x: number; y: number; moves: number }): boolean {
+    const u = this.units.find((x) => x.id === unitId);
+    const city = u ? this.cityAt(u.x, u.y) : undefined;
+    if (!u || !city || city.civId === u.civId) return false;
+    if (Math.max(Math.abs(u.x - from.x), Math.abs(u.y - from.y)) !== 1) return false;
+    if (this.unitsAt(from.x, from.y).some((o) => o.civId !== u.civId)) return false;
+    u.x = from.x;
+    u.y = from.y;
+    u.movesLeft = from.moves;
+    this.refreshVision(u.civId);
+    return true;
+  }
 
   tryMoveOrAttack(unit: Unit, x: number, y: number): boolean {
     const ut = this.getUnitType(unit.typeId);
@@ -1369,13 +1393,14 @@ export class Game {
       const enemyCity = foreignCity;
       if (unit.movesLeft <= 0) return false;
       this.clearGoto(unit);
+      const from = { x: unit.x, y: unit.y, moves: unit.movesLeft };
       unit.x = x;
       unit.y = y;
       unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
       unit.fortified = false;
       this.refreshVision(unit.civId);
       this.checkContacts(unit);
-      this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy' };
+      this.pendingArrival = { unitId: unit.id, cityId: enemyCity.id, kind: 'spy', from };
       return true;
     }
 

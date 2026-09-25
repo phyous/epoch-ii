@@ -204,6 +204,17 @@ test.describe('Build 2: Civ II keys and military dialogs', () => {
     expect(res).toBe(true);
   });
 
+  test('Keep moving closes the mission dialog and leaves the spy outside the city', async ({ page }) => {
+    await tiny(page);
+    const s = await spyNextToCity(page, 'envoy');
+    const c = await tileClient(page, s.cx, s.cy);
+    await page.mouse.click(c.x, c.y);
+    await expect(page.getByTestId('spy-dialog')).toBeVisible();
+    await page.getByTestId('spy-cancel').click();
+    await expect(page.getByTestId('spy-dialog')).toBeHidden();
+    expect(await unitPos(page, s.id)).toMatchObject({ x: s.cx - 1, y: s.cy, moves: 2 });
+  });
+
   test('the mission button is disabled outside a foreign city (no stray menu)', async ({ page }) => {
     await tiny(page);
     await soloUnit(page, 9, 9, 'envoy');
