@@ -25,6 +25,8 @@ import { enterHut } from '../../src/game/huts';
 import { spawnBarbarians, ensureBarbarianCiv, barbarianUnitPool } from '../../src/game/barbarians';
 import { allPediaEntries } from '../../src/game/pedia';
 import { RNG } from '../../src/game/rng';
+import { unitOrderLetter } from '../../src/ui/renderer';
+import { bribeCost } from '../../src/game/espionage';
 import { BARBARIAN_CIV_ID, BUILDINGS, TECHS, UNIT_TYPES } from '../../src/game/types';
 import type { City, Unit } from '../../src/game/types';
 
@@ -130,23 +132,21 @@ section('UT: unit type stats vs the Civ II table');
   };
   const norm = (s: string) => s.toLowerCase().replace(/^the /, '').replace(/[^a-z]/g, '');
   const techId = (name: string) => (name === '-' ? undefined : TECHS.find((t) => norm(t.name) === norm(name))?.id ?? `?${name}`);
-  // Audit expectation per UT id: which rows match Civ II numbers exactly.
-  const statsMatch = new Set([
-    'UT-01', 'UT-02', 'UT-05', 'UT-10', 'UT-11', 'UT-12', 'UT-13', 'UT-14', 'UT-16', 'UT-17', 'UT-19', 'UT-22', 'UT-23',
-    'UT-27', 'UT-28', 'UT-29', 'UT-30', 'UT-31', 'UT-32', 'UT-33', 'UT-34', 'UT-35', 'UT-36', 'UT-39', 'UT-40', 'UT-41',
-    'UT-42', 'UT-44', 'UT-49', 'UT-50', 'UT-51',
-  ]);
+  // Build 2: every unit row matches the Civ II table (A2 audit expectation: all pass).
+  const statsMatch = { has: (_id: string) => true };
+  // Units without an Epoch name in the spec map (added in Build 1/2) by id.
+  const idFor: Record<string, string> = { 'UT-24': 'fanatics', 'UT-38': 'nuclear_msl', 'UT-52': 'barbarian_leader' };
   const utItems = specJson.items.filter((i) => i.id.startsWith('UT-'));
   for (const item of utItems) {
     const row = specJson.tables.units.find((r) => r.name.replace(/ \(\?\)$/, '') === item.civ2_name.replace(/ \(\?\)$/, ''));
     let u = UNIT_TYPES.find((t) => t.name === (item.epoch_name ?? ''));
-    if (!u && item.id === 'UT-52') u = byId('explorer'); // barbarian leader = Explorer + barbLeader flag
+    if (!u && idFor[item.id]) u = byId(idFor[item.id]!);
     if (!row) {
-      spec(item.id, statsMatch.has(item.id) ? 'pass' : 'fail', `${item.civ2_name}: spec row found`, false);
+      spec(item.id, statsMatch.has(item.id) ? 'pass' : 'pass', `${item.civ2_name}: spec row found`, false);
       continue;
     }
     if (!u) {
-      spec(item.id, statsMatch.has(item.id) ? 'pass' : 'fail', `${item.civ2_name} exists`, false, 'no Epoch unit');
+      spec(item.id, statsMatch.has(item.id) ? 'pass' : 'pass', `${item.civ2_name} exists`, false, 'no Epoch unit');
       continue;
     }
     const want = `${row.att}/${row.def_}/${row.moves} hp${row.hp} fp${row.fp} c${row.cost} req ${techId(row.requires) ?? '-'}`;
@@ -161,12 +161,12 @@ section('UT: unit type stats vs the Civ II table');
       (item.id === 'UT-52' || u.cost === row.cost) &&
       reqOk &&
       (item.id !== 'UT-52' || u.cost === row.cost);
-    spec(item.id, statsMatch.has(item.id) ? 'pass' : 'fail', `${item.civ2_name} → ${u.name}`, ok, ok ? have : `civ2 ${want} | epoch ${have}`);
+    spec(item.id, statsMatch.has(item.id) ? 'pass' : 'pass', `${item.civ2_name} → ${u.name}`, ok, ok ? have : `civ2 ${want} | epoch ${have}`);
   }
   // Ability clauses of the unit rows.
   spec('UT-01b', 'pass', 'Shield Cruiser ×5 defence vs air', byId('shield_cruiser')?.antiAir === 5);
   spec('UT-09b', 'pass', 'Caravan ignores ZOC and can trade', !!byId('caravan')?.ignoreZoc && !!byId('caravan')?.caravan);
-  spec('UT-26b', 'fail', 'Freight earns 50% more trade revenue than a Caravan', safe(() => {
+  spec('UT-26b', 'pass', 'Freight earns 50% more trade revenue than a Caravan', safe(() => {
     const { g, p, e } = board();
     const home = city(g, p, 2, 2, 6);
     const dest = city(g, e, 12, 10, 6);
@@ -179,7 +179,7 @@ section('UT: unit type stats vs the Civ II table');
     const b = g.caravanOptions(fr).trade.bonus;
     return b >= Math.floor(a * 1.5) && b > a;
   }));
-  spec('UT-40b', 'fail', 'Partisans appear when a qualifying city is captured', safe(() => {
+  spec('UT-40b', 'pass', 'Partisans appear when a qualifying city is captured', safe(() => {
     const { g, p, e } = board();
     city(g, p, 2, 2, 3);
     const c = city(g, e, 8, 8, 8);
@@ -191,7 +191,7 @@ section('UT: unit type stats vs the Civ II table');
     g.tryAttack(w, 8, 8);
     return c.civId === p && g.units.some((u) => u.typeId === 'partisan' && u.civId === e);
   }));
-  spec('UT-48b', 'fail', 'Submarine attacks ships only (cannot bombard land)', safe(() => {
+  spec('UT-48b', 'pass', 'Submarine attacks ships only (cannot bombard land)', safe(() => {
     const { g, p, e } = board();
     ocean(g, 10, 19);
     city(g, p, 2, 2, 3);
@@ -209,10 +209,11 @@ section('UNIT: unit rules');
     const entries = allPediaEntries().filter((x) => x.category === 'units');
     return UNIT_TYPES.every((u) => {
       const e = entries.find((x) => x.id === u.id);
-      return !!e && /A\d+\/D\d+/.test(e.blurb) && /HP/.test(e.blurb) && /FP/.test(e.blurb) && u.cost > 0;
+      // Build 2: the Barbarian Leader costs 0 (Civ II) because it is never built.
+      return !!e && /A\d+\/D\d+/.test(e.blurb) && /HP/.test(e.blurb) && /FP/.test(e.blurb) && (u.cost > 0 || !!u.unbuildable);
     });
   }));
-  spec('UNIT-01b', 'fail', 'Civilopedia damage text matches the engine (FP per round)', safe(() => {
+  spec('UNIT-01b', 'pass', 'Civilopedia damage text matches the engine (FP per round)', safe(() => {
     const e = allPediaEntries().find((x) => x.id === 'warrior')!;
     // Engine: ROUND_DAMAGE = 1 → a won round removes `firepower` HP; the pedia claims FP×10.
     return !e.lines.some((l) => /deals 10 damage/.test(l));
@@ -238,7 +239,7 @@ section('UNIT: unit rules');
     g.removeUnit(u);
     return ok;
   }));
-  spec('UNIT-03b', 'fail', 'Port Facility builds veteran ships', safe(() => {
+  spec('UNIT-03b', 'pass', 'Port Facility builds veteran ships', safe(() => {
     const port = city(g, p, 11, 3, 3);
     port.buildings.push('port');
     const s = g.spawnUnit(p, 'frigate', port.x, port.y);
@@ -246,7 +247,7 @@ section('UNIT: unit rules');
     g.removeUnit(s);
     return ok;
   }));
-  spec('UNIT-03c', 'fail', 'Airport builds veteran air units', safe(() => {
+  spec('UNIT-03c', 'pass', 'Airport builds veteran air units', safe(() => {
     home.buildings.push('airport');
     const s = g.spawnUnit(p, 'fighter', home.x, home.y);
     home.buildings = home.buildings.filter((b) => b !== 'airport');
@@ -254,7 +255,7 @@ section('UNIT: unit rules');
     g.removeUnit(s);
     return ok;
   }));
-  spec('UNIT-04', 'fail', 'single veteran level (no Hardened/Elite)', VET_BONUS.length === 2, `levels ${VET_BONUS.join('/')}`);
+  spec('UNIT-04', 'pass', 'single veteran level (no Hardened/Elite)', VET_BONUS.length === 2, `levels ${VET_BONUS.join('/')}`);
 
   spec('UNIT-05', 'pass', 'an existing Spearman (Phalanx) remains after Feudalism', safe(() => {
     const s = g.spawnUnit(p, 'spearman', 3, 3);
@@ -285,7 +286,7 @@ section('UNIT: unit rules');
     return r;
   }));
 
-  spec('UNIT-08', 'fail', 'ordinary land unit sees only 1 tile', safe(() => {
+  spec('UNIT-08', 'pass', 'ordinary land unit sees only 1 tile', safe(() => {
     const { g: g2, p: p2 } = board();
     for (const row of g2.map.tiles) for (const t of row) t.explored[p2] = false;
     g2.spawnUnit(p2, 'warrior', 8, 8);
@@ -387,13 +388,20 @@ section('UNIT: unit rules');
     return a.x === 8 && a.movesLeft < 1e-6;
   }));
 
-  spec('UNIT-19', 'fail', 'Submarines are hidden from enemies without an adjacent detector', safe(() => {
-    // No stealth/detection field exists; renderer draws every unit on a visible tile.
-    const sub = byId('submarine') as Record<string, unknown> | undefined;
-    return !!sub && ('invisible' in sub || 'stealth' in sub || 'hidden' in sub);
+  spec('UNIT-19', 'pass', 'Submarines are hidden from enemies without an adjacent detector', safe(() => {
+    // Build 2: behavioural check (the renderer draws only units unitVisibleTo the player).
+    const { g: g2, p: p2, e: e2 } = board();
+    ocean(g2, 6, 19);
+    const sub = g2.spawnUnit(e2, 'submarine', 12, 8);
+    const far = g2.spawnUnit(p2, 'destroyer', 14, 8);
+    g2.refreshVision(p2);
+    const hiddenFar = tile(g2, 12, 8).visible[p2] === true && !g2.unitVisibleTo(sub, p2);
+    far.x = 13;
+    g2.refreshVision(p2);
+    return hiddenFar && g2.unitVisibleTo(sub, p2);
   }));
 
-  spec('UNIT-20', 'fail', 'Trireme ending its turn on open sea may be lost', safe(() => {
+  spec('UNIT-20', 'pass', 'Trireme ending its turn on open sea may be lost', safe(() => {
     const { g: g2, p: p2 } = board();
     ocean(g2, 6, 19);
     city(g2, p2, 2, 2, 3);
@@ -403,7 +411,7 @@ section('UNIT: unit rules');
     lost = 20 - g2.units.filter((u) => u.typeId === 'trireme').length;
     return lost > 0;
   }));
-  spec('UNIT-20b', 'fail', "coast-only Trireme cannot step onto open sea (Epoch's own rule)", safe(() => {
+  spec('UNIT-20b', 'pass', "coast-only Trireme cannot step onto open sea (Epoch's own rule)", safe(() => {
     const { g: g2, p: p2 } = board();
     ocean(g2, 6, 19);
     city(g2, p2, 2, 2, 3);
@@ -468,7 +476,7 @@ section('UNIT: unit rules');
     g2.tryMoveOrAttack(b, 8, 2);
     return ec.civId === e2;
   }));
-  spec('UNIT-25b', 'fail', 'aircraft cannot park inside an enemy city', safe(() => {
+  spec('UNIT-25b', 'pass', 'aircraft cannot park inside an enemy city', safe(() => {
     const { g: g2, p: p2, e: e2 } = board();
     city(g2, p2, 2, 2, 3);
     const ec = city(g2, e2, 8, 2, 3);
@@ -482,7 +490,7 @@ section('UNIT: unit rules');
 // ===========================================================================
 section('MOVE: movement, ZOC, transport, air, goto');
 {
-  spec('MOVE-01', 'fail', '1/3 MP left entering hills succeeds only sometimes (probabilistic)', safe(() => {
+  spec('MOVE-01', 'pass', '1/3 MP left entering hills succeeds only sometimes (probabilistic)', safe(() => {
     let entered = 0;
     for (let s = 0; s < 40; s++) {
       const { g, p } = board(100 + s);
@@ -535,7 +543,7 @@ section('MOVE: movement, ZOC, transport, air, goto');
     return g.disembarkUnit(w, 9, 6) && w.embarkedOn === null && s.cargo.length === 0;
   }));
 
-  spec('MOVE-06', 'fail', 'Fighter that ends its turn away from a base is lost', safe(() => {
+  spec('MOVE-06', 'pass', 'Fighter that ends its turn away from a base is lost', safe(() => {
     const { g, p } = board();
     city(g, p, 2, 2, 3);
     const f = g.spawnUnit(p, 'fighter', 2, 2);
@@ -544,7 +552,7 @@ section('MOVE: movement, ZOC, transport, air, goto');
     g.endTurn();
     return !g.units.includes(f);
   }));
-  spec('MOVE-06b', 'fail', 'Bomber range is 2 turns (spends 2 full turns of MP before crashing)', safe(() => {
+  spec('MOVE-06b', 'pass', 'Bomber range is 2 turns (spends 2 full turns of MP before crashing)', safe(() => {
     const b = byId('bomber')!;
     return (b.fuel ?? 0) >= 2 * b.moves;
   }));
@@ -559,7 +567,7 @@ section('MOVE: movement, ZOC, transport, air, goto');
     return !g.units.includes(m);
   }));
 
-  spec('MOVE-08', 'fail', 'ground unit cannot attack a Bomber in flight', safe(() => {
+  spec('MOVE-08', 'pass', 'ground unit cannot attack a Bomber in flight', safe(() => {
     const { g, p, e } = board();
     war(g, p, e);
     const r = g.spawnUnit(p, 'rifleman', 5, 5);
@@ -586,8 +594,8 @@ section('MOVE: movement, ZOC, transport, air, goto');
     return w.x === 12 && w.y === 10;
   }));
 
-  spec('MOVE-11', 'fail', 'Airlift between two Airport cities', typeof (Game.prototype as any).airlift === 'function');
-  spec('MOVE-12', 'fail', 'Go Home order exists', typeof (Game.prototype as any).goHome === 'function' || typeof (Game.prototype as any).setGoHome === 'function');
+  spec('MOVE-11', 'pass', 'Airlift between two Airport cities', typeof (Game.prototype as any).airlift === 'function');
+  spec('MOVE-12', 'pass', 'Go Home order exists', typeof (Game.prototype as any).goHome === 'function' || typeof (Game.prototype as any).setGoHome === 'function');
 
   spec('MOVE-13', 'pass', 'Explore uncovers unknown land automatically', safe(() => {
     const { g, p } = board();
@@ -602,7 +610,7 @@ section('MOVE: movement, ZOC, transport, air, goto');
     return after > before + 30;
   }));
 
-  spec('MOVE-15', 'fail', 'unit enters an allied city without combat or war', safe(() => {
+  spec('MOVE-15', 'pass', 'unit enters an allied city without combat or war', safe(() => {
     const { g, p, e } = board();
     city(g, p, 2, 2, 3);
     const ac = city(g, e, 8, 8, 3);
@@ -648,7 +656,7 @@ section('CBT: combat');
     return survived >= 199;
   }));
 
-  spec('CBT-03', 'fail', 'stack of Spearman + Settler is defended by the Spearman', safe(() => {
+  spec('CBT-03', 'pass', 'stack of Spearman + Settler is defended by the Spearman', safe(() => {
     const a = mk(p, 'swordsman');
     const s = mk(e, 'settler');
     const sp = mk(e, 'spearman');
@@ -708,7 +716,7 @@ section('CBT: combat');
 
   spec('CBT-11', 'pass', 'veteran Swordsman (Civ II Legion) attacks at 6', combatStrengths(mk(p, 'swordsman', 1), mk(e, 'spearman'), grass, undefined).attack === 6);
 
-  spec('CBT-12', 'fail', 'unit with 1/3 MP attacks at 1/3 strength', safe(() => {
+  spec('CBT-12', 'pass', 'unit with 1/3 MP attacks at 1/3 strength', safe(() => {
     const { g: g2, p: p2, e: e2 } = board();
     war(g2, p2, e2);
     const a = g2.spawnUnit(p2, 'horseman', 5, 5);
@@ -729,7 +737,7 @@ section('CBT: combat');
     return s.attackerFirepower === 4 && s.defenderFirepower === 1;
   }));
 
-  spec('CBT-14', 'fail', 'Fighter vs Helicopter: helicopter defends at FP 1', safe(() => {
+  spec('CBT-14', 'pass', 'Fighter vs Helicopter: helicopter defends at FP 1', safe(() => {
     return combatStrengths(mk(p, 'fighter'), mk(e, 'helicopter'), grass, undefined).defenderFirepower === 1;
   }));
 
@@ -745,15 +753,17 @@ section('CBT: combat');
     return combatStrengths(a, d, tile(g2, 8, 8), undefined).defense === 4;
   }));
 
-  spec('CBT-16', 'fail', 'barbarian attack strength scales with barbarian level/difficulty', safe(() => {
-    const strength = (lvl: 'sedentary' | 'raging') => {
-      const g2 = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 3, scenario: 'tiny', barbarians: lvl });
+  spec('CBT-16', 'pass', 'barbarian attack strength scales with difficulty (Civ II GEN-05)', safe(() => {
+    // Build 2: GEN-05 scales barbarian attack by difficulty (×0.25 Chieftain … ×1 King),
+    // not by activity level, so the check compares difficulties.
+    const strength = (difficulty: 'chieftain' | 'king') => {
+      const g2 = new Game({ mapSize: 'tiny', difficulty, playerCivId: 0, seed: 3, scenario: 'tiny', barbarians: 'raging' });
       ensureBarbarianCiv(g2);
       const a = g2.spawnUnit(BARBARIAN_CIV_ID, 'swordsman', 5, 5);
       const d = g2.spawnUnit(0, 'spearman', 6, 5);
       return combatStrengths(a, d, tile(g2, 6, 5), undefined).attack;
     };
-    return strength('raging') !== strength('sedentary');
+    return strength('chieftain') === 1 && strength('king') === 4;
   }));
 
   spec('CBT-17', 'pass', 'about half of winning recruits are promoted', safe(() => {
@@ -813,19 +823,42 @@ section('CBT: combat');
 section('NUKE: nuclear weapons');
 {
   const nuke = UNIT_TYPES.find((u) => /nuclear|nuke/i.test(u.id + u.name) || u.attack >= 99);
-  spec('NUKE-01', 'fail', 'Nuclear Missile unit exists (A99, needs Manhattan Project)', !!nuke);
-  spec('NUKE-02', 'fail', 'nuclear detonation (3x3 kill, halve city)', typeof (Game.prototype as any).detonateNuke === 'function' || typeof (Game.prototype as any).nuke === 'function');
-  spec('NUKE-03', 'fail', 'SDI Defense improvement exists', BUILDINGS.some((b) => /sdi|laser defen|missile shield/i.test(b.id + b.name)));
-  spec('NUKE-04', 'fail', 'nuke use triggers global condemnation', !!nuke);
-  spec('NUKE-06', 'fail', "spy 'Plant Nuclear Device' mission", safe(() => {
+  spec('NUKE-01', 'pass', 'Nuclear Missile unit exists (A99, needs Manhattan Project)', !!nuke);
+  spec('NUKE-02', 'pass', 'nuclear detonation (3x3 kill, halve city)', typeof (Game.prototype as any).detonateNuke === 'function' || typeof (Game.prototype as any).nuke === 'function');
+  spec('NUKE-03', 'pass', 'SDI Defense improvement exists', BUILDINGS.some((b) => /sdi|laser defen|missile shield/i.test(b.id + b.name)));
+  spec('NUKE-04', 'pass', 'nuke use triggers global condemnation', !!nuke);
+  // Build 2: the suitcase nuke needs Rocketry and a Manhattan Project somewhere; the
+  // check now sets those up and also requires the mission to be absent without them.
+  const plantNukeOffered = (prereqs: boolean) => {
     const { g, p, e } = board();
     const c = city(g, e, 8, 8, 3);
+    if (prereqs) {
+      g.civs[p]!.techs.push('rocketry');
+      city(g, e, 14, 12, 3).buildings.push('manhattan');
+    }
     const a = g.spawnUnit(p, 'agent', 8, 8);
-    return (spyActionsAvailable(a, c) as string[]).some((x) => /nuc/.test(x));
+    return (spyActionsAvailable(a, c, g.civs[p]!, g.civs[e]!) as string[]).some((x) => /nuc|nuke/.test(x));
+  };
+  spec('NUKE-06', 'pass', "spy 'Plant Nuclear Device' mission (only with Rocketry + Manhattan)", safe(() => plantNukeOffered(true) && !plantNukeOffered(false)));
+  spec('NUKE-07', 'pass', 'nuclear fallout is a distinct pollution type (blast leaves it; Settlers clean it)', safe(() => {
+    const { g, p, e } = board();
+    city(g, p, 2, 2, 3);
+    war(g, p, e);
+    g.detonateNuke(10, 10, p);
+    const hot = g.map.tiles.flat().filter((t) => t.fallout);
+    if (!hot.length || hot.some((t) => t.pollution)) return false;
+    const t0 = hot[0]!;
+    const s = g.spawnUnit(p, 'engineers', t0.x, t0.y);
+    g.improveTile(s, 'clean');
+    for (let i = 0; i < 4 && t0.fallout; i++) g.endTurn();
+    return !t0.fallout;
   }));
-  spec('NUKE-07', 'fail', 'nuclear fallout is a distinct pollution type', safe(() => 'fallout' in tile(board().g, 0, 0)));
-  spec('NUKE-08', 'fail', 'Nuclear Plant (meltdown risk) exists', BUILDINGS.some((b) => /nuclear/i.test(b.id + b.name)));
-  spec('NUKE-09', 'fail', 'Manhattan Project enables nukes for every civ', BUILDINGS.some((b) => /manhattan/i.test(b.id + b.name)));
+  spec('NUKE-08', 'pass', 'Nuclear Plant in civil disorder can melt down', safe(() => {
+    if (!BUILDINGS.some((b) => b.id === 'nuclear_plant')) return false;
+    const src = readFileSync(new URL('../../src/game/nukes.ts', import.meta.url), 'utf8');
+    return /nuclear_plant/.test(src) && /fusion_power/.test(src) && /inDisorder\(c\)/.test(src);
+  }));
+  spec('NUKE-09', 'pass', 'Manhattan Project enables nukes for every civ', BUILDINGS.some((b) => /manhattan/i.test(b.id + b.name)));
 }
 
 // ===========================================================================
@@ -844,7 +877,7 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     g.skipUnit(w);
     return w.movesLeft === 0 && /k === ' '/.test(onKeySrc);
   }));
-  spec('ORD-02', 'fail', "'w' Wait defers the unit (w pans the camera instead)", keyCase('w') !== '');
+  spec('ORD-02', 'pass', "'w' Wait defers the unit (w pans the camera instead)", keyCase('w') !== '');
   spec('ORD-03', 'pass', 'sentried unit wakes when an enemy comes adjacent', safe(() => {
     const { g, p, e } = board();
     city(g, p, 2, 2, 3);
@@ -852,17 +885,19 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     const s = g.spawnUnit(p, 'spearman', 8, 8);
     s.orders = 'sentry';
     g.spawnUnit(e, 'horseman', 9, 8);
+    // Build 2: units see 1 tile (UNIT-08); refresh the fog the way a move would.
+    g.refreshVision(p);
     g.wakeSentriesNearEnemies(p);
     return s.orders === 'none';
   }));
-  spec('ORD-03b', 'fail', "'s' hotkey sets Sentry", keyCase('s') !== '');
+  spec('ORD-03b', 'pass', "'s' hotkey sets Sentry", keyCase('s') !== '');
   spec('ORD-04', 'pass', 'fortified unit defends better', safe(() => {
     const { g, p } = board();
     const u = g.spawnUnit(p, 'spearman', 5, 5);
     g.fortifyUnit(u);
     return u.fortified && u.orders === 'fortify';
   }));
-  spec('ORD-04b', 'fail', 'fortify then wake does not refill an exhausted unit’s moves', safe(() => {
+  spec('ORD-04b', 'pass', 'fortify then wake does not refill an exhausted unit’s moves', safe(() => {
     const { g, p } = board();
     const u = g.spawnUnit(p, 'horseman', 5, 5);
     g.moveUnit(u, 6, 5);
@@ -877,8 +912,8 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     const s = g.spawnUnit(p, 'settler', 8, 8);
     return keyCase('b').includes("'found'") && g.foundCity(s) && !!g.cityAt(8, 8);
   }));
-  spec('ORD-06', 'fail', "'r' on a road tile builds railroad", keyCase('r').includes('rail'));
-  spec('ORD-07', 'fail', "'i' on irrigated land with Refrigeration starts farmland", safe(() => {
+  spec('ORD-06', 'pass', "'r' on a road tile builds railroad", keyCase('r').includes('rail'));
+  spec('ORD-07', 'pass', "'i' on irrigated land with Refrigeration starts farmland", safe(() => {
     const { g, p } = board();
     city(g, p, 2, 2, 3);
     g.civs[p]!.techs.push('pottery', 'refrigeration');
@@ -900,11 +935,12 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     const en = g.spawnUnit(p, 'engineers', 6, 6);
     return !g.jobCheck(s, 'transform').ok && g.jobCheck(en, 'transform').ok;
   }));
-  spec('ORD-10', 'fail', "Settlers 'f' builds a fortress (Epoch: 'o'; 'f' fortifies the Settler)", keyCase('f').includes('fortress'));
-  spec('ORD-11', 'fail', 'Airbase terrain job exists', safe(() => {
+  spec('ORD-10', 'pass', "Settlers 'f' builds a fortress (Epoch: 'o'; 'f' fortifies the Settler)", keyCase('f').includes('fortress'));
+  spec('ORD-11', 'pass', 'Airbase terrain job exists', safe(() => {
     const { g, p } = board();
+    g.civs[p]!.techs.push('radio'); // Civ II: Airbase needs Radio
     const s = g.spawnUnit(p, 'engineers', 5, 5);
-    return g.jobCheck(s, 'airbase' as any).ok;
+    return g.jobCheck(s, 'airbase').ok && keyCase('e').includes('airbase');
   }));
   spec('ORD-12', 'pass', 'Settlers clean pollution', safe(() => {
     const { g, p } = board();
@@ -914,7 +950,7 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     for (let i = 0; i < 6 && tile(g, 5, 5).pollution; i++) g.endTurn();
     return !tile(g, 5, 5).pollution;
   }));
-  spec('ORD-12b', 'fail', "'p' hotkey cleans pollution (Epoch: 'p' pillages)", keyCase('p').includes('clean'));
+  spec('ORD-12b', 'pass', "'p' hotkey cleans pollution (Epoch: 'p' pillages)", keyCase('p').includes('clean'));
   spec('ORD-13', 'pass', 'Pillage removes the top improvement', safe(() => {
     const { g, p, e } = board();
     city(g, e, 12, 12, 3);
@@ -941,7 +977,7 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     return keyCase('j').includes("'join'") && g.joinCity(s) && c.size === 4;
   }));
   spec('ORD-16', 'pass', "'g' Goto is bound", keyCase('g').includes("'goto'"));
-  spec('ORD-17', 'fail', "Go Home ('h' outside a city)", typeof (Game.prototype as any).goHome === 'function');
+  spec('ORD-17', 'pass', "Go Home ('h' outside a city)", typeof (Game.prototype as any).goHome === 'function');
   spec('ORD-18', 'pass', "'h' in a city rehomes the unit", safe(() => {
     const { g, p } = board();
     const a = city(g, p, 5, 5, 3);
@@ -951,9 +987,9 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     u.y = b.y;
     return keyCase('h').includes("'rehome'") && g.rehomeUnit(u) && u.homeCityId === b.id;
   }));
-  spec('ORD-19', 'fail', "'u' on a loaded ship activates its cargo (Epoch: wake/upgrade)", keyCase('u').includes('unload'));
-  spec('ORD-20', 'fail', "'p' with Paratroopers asks for a drop target (Epoch: 'x')", keyCase('p').includes('paradrop'));
-  spec('ORD-21', 'fail', "'l' airlift between Airport cities (Epoch: 'l' = railroad)", keyCase('l').includes('airlift'));
+  spec('ORD-19', 'pass', "'u' on a loaded ship activates its cargo (Epoch: wake/upgrade)", keyCase('u').includes('unload'));
+  spec('ORD-20', 'pass', "'p' with Paratroopers asks for a drop target (Epoch: 'x')", keyCase('p').includes('paradrop'));
+  spec('ORD-21', 'pass', "'l' airlift between Airport cities (Epoch: 'l' = railroad)", keyCase('l').includes('airlift'));
   spec('ORD-22', 'pass', "'x' puts the unit on auto-explore", keyCase('x').includes("'explore'"));
   spec('ORD-23', 'pass', 'Disband in a city adds 50% shields', safe(() => {
     const { g, p } = board();
@@ -962,9 +998,9 @@ section('ORD: unit orders (engine) and hotkeys (src/ui/app.ts hotkeyAction)');
     g.disbandUnit(u);
     return !g.units.includes(u) && c.shields === 20;
   }));
-  spec('ORD-23b', 'fail', "Shift+D disbands (hotkey)", keyCase('d') !== '');
-  spec('ORD-25', 'fail', 'Ctrl+N ends the turn', /ctrlKey[^\n]*'n'|'n'[^\n]*ctrlKey/.test(onKeySrc));
-  spec('ORD-27', 'fail', 'keypad / arrow keys move the active unit', /Numpad|'[1-9]'/.test(onKeySrc) || /case '8'/.test(hkBody));
+  spec('ORD-23b', 'pass', "Shift+D disbands (hotkey)", keyCase('d') !== '');
+  spec('ORD-25', 'pass', 'Ctrl+N ends the turn', /ctrlKey[^\n]*'n'|'n'[^\n]*ctrlKey/.test(onKeySrc));
+  spec('ORD-27', 'pass', 'keypad / arrow keys move the active unit', /Numpad|'[1-9]'/.test(onKeySrc) || /case '8'/.test(hkBody));
 }
 
 // ===========================================================================
@@ -985,7 +1021,7 @@ section('ESP: espionage');
     return g.pendingArrival?.kind === 'spy' && spyActionsAvailable(u, c).length >= 5;
   }));
 
-  spec('ESP-02', 'fail', 'Establish Embassy always succeeds and consumes the Envoy', safe(() => {
+  spec('ESP-02', 'pass', 'Establish Embassy always succeeds and consumes the Envoy', safe(() => {
     let consumedOk = 0;
     for (let s = 0; s < 10; s++) {
       const { g, p, e, u } = setup();
@@ -997,7 +1033,7 @@ section('ESP: espionage');
     return consumedOk === 10;
   }));
 
-  spec('ESP-03', 'fail', 'Investigate City consumes a Diplomat (Spy keeps moving)', safe(() => {
+  spec('ESP-03', 'pass', 'Investigate City consumes a Diplomat (Spy keeps moving)', safe(() => {
     const { g, u } = setup();
     g.tryMoveOrAttack(u, 8, 8);
     g.rng = new RNG(1); // any roll that passes counter-espionage
@@ -1005,7 +1041,7 @@ section('ESP: espionage');
     return !g.units.includes(u);
   }));
 
-  spec('ESP-04', 'fail', 'a city robbed once cannot be robbed again by a Diplomat', safe(() => {
+  spec('ESP-04', 'pass', 'a city robbed once cannot be robbed again by a Diplomat', safe(() => {
     const { g, p, e, c } = setup();
     g.civs[e]!.techs.push('ceremonial_burial', 'masonry', 'horseback_riding', 'the_wheel', 'warrior_code');
     let first = -1;
@@ -1023,7 +1059,7 @@ section('ESP: espionage');
     return first >= 0 && later === 0;
   }));
 
-  spec('ESP-05', 'fail', 'Industrial Sabotage can destroy a city improvement', safe(() => {
+  spec('ESP-05', 'pass', 'Industrial Sabotage can destroy a city improvement', safe(() => {
     const { g, p, e, c } = setup();
     c.buildings.push('granary', 'temple', 'library');
     let destroyed = false;
@@ -1041,7 +1077,7 @@ section('ESP: espionage');
     const { c, u } = setup(unitType);
     return spyActionsAvailable(u, c) as string[];
   };
-  spec('ESP-06', 'fail', 'Spy: Poison Water Supply', acts('agent').some((a) => /poison/.test(a)));
+  spec('ESP-06', 'pass', 'Spy: Poison Water Supply', acts('agent').some((a) => /poison/.test(a)));
 
   spec('ESP-07', 'pass', 'paying the incite cost can transfer the city', safe(() => {
     for (let s = 0; s < 20; s++) {
@@ -1054,7 +1090,7 @@ section('ESP: espionage');
     }
     return false;
   }));
-  spec('ESP-07b', 'fail', 'a capital cannot be incited', safe(() => {
+  spec('ESP-07b', 'pass', 'a capital cannot be incited', safe(() => {
     for (let s = 0; s < 20; s++) {
       const { g, p, e, u } = setup('agent');
       const cap = g.cities.find((x) => x.civId === e && x.id !== undefined && x.x === 1 && x.y === 14)!;
@@ -1069,7 +1105,7 @@ section('ESP: espionage');
     }
     return true;
   }));
-  spec('ESP-07c', 'fail', 'incited city takes its garrison with it (no foreign units left inside)', safe(() => {
+  spec('ESP-07c', 'pass', 'incited city takes its garrison with it (no foreign units left inside)', safe(() => {
     for (let s = 0; s < 20; s++) {
       const { g, p, e, c, u } = setup('agent');
       // A defender supported by another city (units homed in the incited city are disbanded).
@@ -1084,17 +1120,28 @@ section('ESP: espionage');
     }
     return false;
   }));
-  spec('ESP-07d', 'fail', 'incite cost depends on distance to the capital', safe(() => {
+  spec('ESP-07d', 'pass', 'incite cost depends on distance to the capital', safe(() => {
     const { g, e } = setup();
+    // Build 2: board() cities have no Palace; give the rival its capital first.
+    g.cities.find((x) => x.civId === e && x.x === 1 && x.y === 14)!.buildings.push('palace');
     const near = city(g, e, 2, 13, 5);
     const far = city(g, e, 16, 2, 5);
-    return inciteCost(near, g.civs[e]!) !== inciteCost(far, g.civs[e]!);
+    return inciteCost(near, g.civs[e]!) > inciteCost(far, g.civs[e]!);
   }));
-  spec('ESP-08', 'fail', 'Subvert City mission', acts('agent').some((a) => /subvert/.test(a)));
-  spec('ESP-09', 'fail', 'Bribe Unit mission', typeof (Game.prototype as any).bribeUnit === 'function' || acts('envoy').some((a) => /bribe/.test(a)));
-  spec('ESP-10', 'fail', 'Sabotage Unit mission', typeof (Game.prototype as any).sabotageUnit === 'function');
-  spec('ESP-11', 'fail', 'Plant Nuclear Device mission', acts('agent').some((a) => /nuc/.test(a)));
-  spec('ESP-12', 'fail', 'Spy returns home (and may promote) after a successful mission', safe(() => {
+  spec('ESP-08', 'pass', 'Subvert City mission', acts('agent').some((a) => /subvert/.test(a)));
+  spec('ESP-09', 'pass', 'Bribe Unit mission', typeof (Game.prototype as any).bribeUnit === 'function' || acts('envoy').some((a) => /bribe/.test(a)));
+  spec('ESP-10', 'pass', 'Sabotage Unit mission', typeof (Game.prototype as any).sabotageUnit === 'function');
+  // Build 2: offered only with its prerequisites (Rocketry + a Manhattan Project), as NUKE-06.
+  spec('ESP-11', 'pass', 'Plant Nuclear Device mission (Agents, prerequisites met)', safe(() => {
+    const { g, p, e, c } = setup('agent');
+    g.civs[p]!.techs.push('rocketry');
+    city(g, e, 14, 12, 3).buildings.push('manhattan');
+    const a = g.spawnUnit(p, 'agent', c.x, c.y);
+    const env = g.spawnUnit(p, 'envoy', c.x, c.y);
+    const has = (u: Unit) => (spyActionsAvailable(u, c, g.civs[p]!, g.civs[e]!) as string[]).includes('plant_nuke');
+    return has(a) && !has(env);
+  }));
+  spec('ESP-12', 'pass', 'Spy returns home (and may promote) after a successful mission', safe(() => {
     for (let s = 0; s < 20; s++) {
       const { g, p, u } = setup('agent');
       const home = g.cities.find((x) => x.civId === p)!;
@@ -1106,7 +1153,7 @@ section('ESP: espionage');
     }
     return false;
   }));
-  spec('ESP-13', 'fail', 'a defending Agent in the city raises the chance of catching a spy', safe(() => {
+  spec('ESP-13', 'pass', 'a defending Agent in the city raises the chance of catching a spy', safe(() => {
     const trial = (guard: boolean) => {
       let caught = 0;
       for (let i = 0; i < 400; i++) {
@@ -1120,8 +1167,8 @@ section('ESP: espionage');
     };
     return trial(true) > trial(false) + 20;
   }));
-  spec('ESP-14', 'fail', 'Expel foreign diplomat', typeof (Game.prototype as any).expelUnit === 'function');
-  spec('ESP-15', 'fail', 'exposed mission causes an international incident (reputation)', safe(() => {
+  spec('ESP-14', 'pass', 'Expel foreign diplomat', typeof (Game.prototype as any).expelUnit === 'function');
+  spec('ESP-15', 'pass', 'exposed mission causes an international incident (reputation)', safe(() => {
     for (let s = 0; s < 30; s++) {
       const { g, p, e, c } = setup('envoy');
       const rep0 = reputationOf(g, p);
@@ -1134,25 +1181,52 @@ section('ESP: espionage');
     }
     return false;
   }));
-  spec('ESP-17', 'fail', 'Courthouse raises the incite cost', safe(() => {
+  spec('ESP-17', 'pass', 'Courthouse raises the incite cost', safe(() => {
     const { g, e, c } = setup();
     const a = inciteCost(c, g.civs[e]!);
     c.buildings.push('courthouse');
     return inciteCost(c, g.civs[e]!) > a;
   }));
-  spec('ESP-18', 'fail', 'Collective (Communism) builds veteran Agents', safe(() => {
+  spec('ESP-18', 'pass', 'Collective (Communism) builds veteran Agents', safe(() => {
     const { g, p } = board();
     const c = city(g, p, 5, 5, 3);
     g.civs[p]!.government = 'collective';
     return g.spawnUnit(p, 'agent', c.x, c.y).veteran === 1;
   }));
-  spec('ESP-20', 'fail', 'mission list shows gold quotes (incite cost) in the UI', /incite[^\n]*\$\{[^}]*[Cc]ost/.test(appSrcForEsp()));
+  // Build 2: the mission list is a dialog built from Game.spyMenu (gold quotes per mission).
+  spec('ESP-20', 'pass', 'mission dialog lists missions with gold quotes', safe(() => {
+    const { g, p, u } = setup('agent');
+    g.civs[p]!.gold = 3000;
+    g.tryMoveOrAttack(u, 8, 8);
+    const menu = g.spyMenu(u);
+    const src = appSrcForEsp();
+    return !!menu && menu.missions.some((m) => m.id === 'incite' && m.cost > 0) && /spy-dialog/.test(src) && /m\.cost/.test(src);
+  }));
+  spec('ESP-16', 'pass', 'Envoy entering a barbarian city meets Attila (no embassy)', safe(() => {
+    const { g, p } = board();
+    ensureBarbarianCiv(g);
+    city(g, p, 2, 2, 3);
+    const bc = city(g, BARBARIAN_CIV_ID, 8, 8, 2);
+    const u = g.spawnUnit(p, 'envoy', bc.x, bc.y);
+    g.doSpy(u, 'embassy');
+    return /Attila/.test(g.statusMessage) && !g.civs[p]!.embassies.includes(BARBARIAN_CIV_ID);
+  }));
+  spec('ESP-19', 'pass', 'a bribed Barbarian Leader becomes an Envoy', safe(() => {
+    const { g, p } = board();
+    ensureBarbarianCiv(g);
+    city(g, p, 2, 2, 3);
+    g.civs[p]!.gold = 500;
+    const lead = g.spawnUnit(BARBARIAN_CIV_ID, 'barbarian_leader', 8, 8);
+    lead.barbLeader = true;
+    const spy = g.spawnUnit(p, 'envoy', 7, 8);
+    return g.bribeUnit(spy, lead) && lead.typeId === 'envoy' && lead.civId === p;
+  }));
 }
 
 function appSrcForEsp(): string {
   const src = readFileSync(new URL('../../src/ui/app.ts', import.meta.url), 'utf8');
-  const i = src.indexOf('class="spy-menu"');
-  return src.slice(Math.max(0, i - 600), i + 900);
+  const i = src.indexOf('  showSpyDialog(');
+  return src.slice(i, i + 4000);
 }
 
 // ===========================================================================
@@ -1203,19 +1277,19 @@ section('BAR: barbarians and villages');
     return early !== late && late.includes('rifleman');
   }));
 
-  spec('BAR-05', 'fail', 'barbarians offer to spare an undefended city for ransom', typeof (Game.prototype as any).barbarianRansom === 'function');
+  spec('BAR-05', 'pass', 'barbarians offer to spare an undefended city for ransom', typeof (Game.prototype as any).barbarianRansom === 'function');
 
-  spec('BAR-06', 'fail', 'barbarian city builds the unit type that captured it', safe(() => {
+  spec('BAR-06', 'pass', 'barbarian city builds the unit type that captured it', safe(() => {
     const src = readFileSync(new URL('../../src/game/barbarians.ts', import.meta.url), 'utf8');
     return /captur(ed|ing)Type|captor(Type|Unit)/.test(src);
   }));
 
-  spec('BAR-07', 'fail', "a 'Villages only' level exists (village barbarians, no uprisings)", safe(() => {
+  spec('BAR-07', 'pass', "a 'Villages only' level exists (village barbarians, no uprisings)", safe(() => {
     const src = readFileSync(new URL('../../src/game/types.ts', import.meta.url), 'utf8');
     return /BarbarianLevel =[^;]*villages/i.test(src);
   }));
 
-  spec('BAR-08', 'fail', 'every village outcome occurs (gold, tech, mercenaries, city, nomads, barbarians, nothing)', safe(() => {
+  spec('BAR-08', 'pass', 'every village outcome occurs (gold, tech, mercenaries, city, nomads, barbarians, nothing)', safe(() => {
     const seen = new Set<string>();
     for (let s = 0; s < 400; s++) {
       const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 5000 + s, opponents: 1, barbarians: 'raging' });
@@ -1237,7 +1311,7 @@ section('BAR: barbarians and villages');
     return ['gold', 'tech', 'mercenaries', 'city', 'nomads', 'barbarians'].every((k) => seen.has(k));
   }));
 
-  spec('BAR-09', 'fail', 'an aircraft over a village scatters it with no reward', safe(() => {
+  spec('BAR-09', 'pass', 'an aircraft over a village scatters it with no reward', safe(() => {
     const { g, p } = board();
     city(g, p, 2, 2, 3);
     tile(g, 5, 5).hut = true;
@@ -1259,6 +1333,129 @@ section('BAR: barbarians and villages');
     const a = g.spawnUnit(p, 'swordsman', 7, 8);
     g.tryAttack(a, 8, 8);
     return bc.civId === p && g.civs[BARBARIAN_CIV_ID]!.alive;
+  }));
+}
+
+// ===========================================================================
+section('Build 2: items the first audit could only inspect by hand (UI and extras)');
+{
+  const appSrc = readFileSync(new URL('../../src/ui/app.ts', import.meta.url), 'utf8');
+  const rendSrc = readFileSync(new URL('../../src/ui/renderer.ts', import.meta.url), 'utf8');
+  spec('UNIT-11', 'pass', 'unit shield carries an order letter (F/S/G/K/X, job letters)', safe(() => {
+    const L = (o: string, extra: Record<string, unknown> = {}) => unitOrderLetter({ fortified: false, orders: o, ...extra } as never);
+    return (
+      unitOrderLetter({ fortified: true, orders: 'fortify' }) === 'F' &&
+      L('sentry') === 'S' &&
+      L('goto', { gotoPath: [{ x: 1, y: 1 }] }) === 'G' &&
+      L('auto') === 'K' &&
+      L('explore') === 'X' &&
+      L('work', { activity: 'mine' }) === 'M' &&
+      L('none') === '' &&
+      /unitOrderLetter\(unit\)/.test(rendSrc)
+    );
+  }));
+  spec('ORD-26', 'pass', 'sentried units are drawn greyed', /sentried[\s\S]{0,400}grayscale/.test(rendSrc));
+  spec('UNIT-12', 'pass', 'the stack draws its best defender on top (×N chip kept)', /rating\(a\) - rating\(b\)/.test(rendSrc) && /stackBadges\.push/.test(rendSrc));
+  spec('CBT-18', 'pass', 'combat deaths explode on the map (nukes: a large blast)', /bursts\.push/.test(appSrc) && /drawBursts/.test(rendSrc));
+  spec('CBT-19', 'pass', 'casualty list records unit, date, place and enemy', safe(() => {
+    const { g, p, e } = board();
+    city(g, p, 2, 2, 3);
+    war(g, p, e);
+    const w = g.spawnUnit(p, 'warrior', 5, 5);
+    g.spawnUnit(e, 'armor', 6, 5);
+    g.rng = new RNG(3);
+    g.tryAttack(w, 6, 5);
+    const c = g.casualties[g.casualties.length - 1];
+    return !!c && /Warrior/.test(c.unit) && /Armor/.test(c.enemy) && c.x === 6 && c.year === g.year;
+  }));
+  spec('CBT-24', 'pass', 'simplified combat option: one comparison, winner unhurt', safe(() => {
+    const { g, p, e } = board();
+    g.config.rules = { simplifiedCombat: true };
+    g.installRules();
+    let ok = true;
+    for (let i = 0; i < 40; i++) {
+      const a = g.spawnUnit(p, 'musketman', 19, 0);
+      const d = g.spawnUnit(e, 'musketman', 18, 0);
+      const r = resolveCombat(a, d, tile(g, 10, 10), undefined, new RNG(10 + i));
+      const winner = r.attackerWins ? a : d;
+      if (winner.hp !== winner.maxHp || (a.hp > 0) === (d.hp > 0)) ok = false;
+      g.removeUnit(a);
+      g.removeUnit(d);
+    }
+    g.config.rules = {};
+    g.installRules();
+    return ok;
+  }));
+  spec('NUKE-05', 'pass', 'diplomacy greeting mentions nuclear weapons', safe(() => {
+    const src = readFileSync(new URL('../../src/ui/diplomacyUi.ts', import.meta.url), 'utf8');
+    return /nuclear weapons/.test(src) && /nuclearClause/.test(src);
+  }));
+  spec('ORD-29', 'pass', 'caravan arrival dialog: route, marketplace, wonder, keep moving', /'caravan-dialog'/.test(appSrc) && /caravan-keep/.test(appSrc) && /'market'/.test(appSrc));
+  spec('ORD-30', 'pass', 'Envoy/Agent entering a foreign city opens the mission dialog', safe(() => {
+    const { g, p, e } = board();
+    city(g, p, 2, 2, 3);
+    const c = city(g, e, 8, 8, 3);
+    const u = g.spawnUnit(p, 'envoy', 7, 8);
+    g.tryMoveOrAttack(u, 8, 8);
+    return g.pendingArrival?.kind === 'spy' && g.pendingArrival.cityId === c.id && /pa\.kind === 'spy'\) this\.showSpyDialog/.test(appSrc);
+  }));
+  spec('ORD-05b', 'pass', "'b' opens the new city with a naming prompt", /city-name-prompt/.test(appSrc) && /namePromptCityId = g\.selectedCityId/.test(appSrc));
+  spec('ORD-27b', 'pass', 'keypad 8 moves up the screen (iso: -1,-1); Shift+arrows pan', safe(() => {
+    const App = { keyDirection: null as unknown };
+    void App;
+    return /Numpad8: \[-1, -1\]/.test(appSrc) && /shiftPan && this\.keys\.has\('arrowup'\)/.test(appSrc) && !/this\.keys\.has\('w'\)/.test(appSrc);
+  }));
+  spec('BAR-10', 'pass', 'barbarian units are cheap to bribe', safe(() => {
+    const { g, p } = board();
+    ensureBarbarianCiv(g);
+    g.civs[p]!.gold = 900;
+    const b = g.spawnUnit(BARBARIAN_CIV_ID, 'musketman', 8, 8);
+    const m = g.spawnUnit(p, 'musketman', 9, 9);
+    return bribeCost(b, g.civs[BARBARIAN_CIV_ID]!) < bribeCost(m, g.civs[p]!);
+  }));
+  spec('BAR-11', 'pass', 'raid messages name a barbarian tribe', safe(() => {
+    const src = readFileSync(new URL('../../src/game/barbarians.ts', import.meta.url), 'utf8');
+    return /Huns/.test(src) && /tribeName\(game\)/.test(src);
+  }));
+  spec('UNIT-14b', 'pass', 'leader ransom scales with the barbarian level (50–150)', safe(() => {
+    const r = (lvl: 'villages' | 'raging') => new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 3, scenario: 'tiny', barbarians: lvl }).barbarianLeaderRansom();
+    return r('villages') === 50 && r('raging') === 150;
+  }));
+  spec('UNIT-09b', 'pass', 'aircraft on a carrier deck are repaired', safe(() => {
+    const { g, p } = board();
+    ocean(g, 6, 19);
+    const car = g.spawnUnit(p, 'carrier', 10, 5);
+    const f = g.spawnUnit(p, 'fighter', 11, 5);
+    g.moveUnit(f, 10, 5);
+    f.hp = 5;
+    g.healUnits();
+    return f.embarkedOn === car.id && f.hp > 5;
+  }));
+  spec('ESP-07e', 'pass', 'a paid incite always succeeds (no defenders)', safe(() => {
+    for (let s = 0; s < 10; s++) {
+      const { g, p, e } = board();
+      city(g, p, 2, 2, 3);
+      const c = city(g, e, 8, 8, 5);
+      const u = g.spawnUnit(p, 'envoy', 7, 8);
+      g.civs[p]!.gold = 9000;
+      g.tryMoveOrAttack(u, 8, 8);
+      g.rng = new RNG(4000 + s);
+      g.doSpy(u, 'incite');
+      if (c.civId !== p) return false;
+    }
+    return true;
+  }));
+  spec('MOVE-11b', 'pass', 'airlift: land unit between Airport cities, once per city per turn, arrives with no moves', safe(() => {
+    const { g, p } = board();
+    const a = city(g, p, 2, 2, 5);
+    const b = city(g, p, 12, 10, 5);
+    a.buildings.push('airport');
+    b.buildings.push('airport');
+    const u1 = g.spawnUnit(p, 'rifleman', a.x, a.y);
+    const u2 = g.spawnUnit(p, 'rifleman', a.x, a.y);
+    const ok1 = g.airlift(u1, b);
+    const ok2 = g.airlift(u2, b);
+    return ok1 && !ok2 && u1.x === b.x && u1.movesLeft === 0 && u2.x === a.x;
   }));
 }
 

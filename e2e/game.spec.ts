@@ -890,7 +890,8 @@ test.describe('Epoch II', () => {
     const barbSelect = page.getByTestId('sel-barbarians');
     await expect(barbSelect).toBeVisible();
     const barbLabels = await barbSelect.locator('option').allTextContents();
-    expect(barbLabels.map((t) => t.trim())).toEqual(['Off', 'Sedentary', 'Restless', 'Raging']);
+    // Build 2 (Civ II): the "Villages only" level (village barbarians, no uprisings) joins the list.
+    expect(barbLabels.map((t) => t.trim())).toEqual(['Off', 'Villages only', 'Sedentary', 'Restless', 'Raging']);
 
     await barbSelect.selectOption('raging');
     await page.getByTestId('sel-civ').selectOption('4'); // Americans — Lincoln
@@ -1198,7 +1199,7 @@ test.describe('Epoch II', () => {
       city.size = 8;
       city.shields = 0;
       city.food = 5;
-      city.production = 'tank'; // costly — will not complete in one turn
+      city.production = 'armor'; // costly — will not complete in one turn (Build 2: Tank is legacy)
       city.disorderTurns = 0;
       city.happy = 0;
       city.content = 2;
@@ -6549,8 +6550,9 @@ test.describe('Epoch II', () => {
       const app = (window as unknown as { __epochApp: any }).__epochApp;
       const p = g.config.playerCivId;
       const player = g.civs[p];
-      // Strip Bronze Working from player; grant it only to a rival.
-      player.techs = (player.techs as string[]).filter((t: string) => t !== 'bronze_working');
+      // Strip Bronze Working from player; grant it only to a rival. Build 2 (Civ II): Warriors
+      // go obsolete with Pikemen (Feudalism), so Feudalism goes too to keep the Warrior row.
+      player.techs = (player.techs as string[]).filter((t: string) => t !== 'bronze_working' && t !== 'feudalism');
       const rival = g.civs.find((c: any) => c.id !== p && c.alive && !c.isBarbarian);
       if (!rival) return { ok: false as const, reason: 'no rival' };
       if (!rival.techs.includes('bronze_working')) rival.techs.push('bronze_working');

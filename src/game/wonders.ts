@@ -6,7 +6,7 @@
  * wonder's `obsoleteBy` tech. Captured wonders move with their city.
  */
 import type { City, CivState, Tile } from './types';
-import { BUILDINGS } from './types';
+import { BUILDINGS, ART_ALIAS } from './types';
 
 export const WONDERS = BUILDINGS.filter((b) => b.wonder);
 const WONDER_SET = new Set(WONDERS.map((w) => w.id));
@@ -49,7 +49,9 @@ export const WONDER_SPRITE_ORDER: string[] = [
 
 /** X offset (px) of a wonder in wonders.png; unknown ids use frame 0. */
 export function wonderSpriteX(id: string, frame = 32): number {
-  const i = WONDER_SPRITE_ORDER.indexOf(id);
+  // Wonders without art yet borrow a placeholder frame (ART_ALIAS, TODO(art)).
+  const own = WONDER_SPRITE_ORDER.indexOf(id);
+  const i = own >= 0 ? own : WONDER_SPRITE_ORDER.indexOf(ART_ALIAS[id] ?? '');
   return (i >= 0 ? i : 0) * frame;
 }
 

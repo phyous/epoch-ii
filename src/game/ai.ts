@@ -314,7 +314,8 @@ function buildCtx(game: Game, civ: CivState): Ctx {
     }
     threat.set(c.id, t);
   }
-  const uu = new Set(unlockedUnits(civ));
+  // Build 2: legacy / barbarian-only types (Tank, Legion, Barbarian Leader) are never built.
+  const uu = new Set(unlockedUnits(civ).filter((id) => !UNIT_TYPES.find((t) => t.id === id)?.unbuildable));
   const land = UNIT_TYPES.filter(
     (u) => uu.has(u.id) && u.domain === 'land' && u.role === 'military' && u.id !== 'marines'
   );
@@ -1350,6 +1351,9 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       const o = estimateAttackOdds(game, u, target.x, target.y);
       const empty = !game.unitsAt(target.x, target.y).some((x) => x.civId !== ctx.civId);
       const stack = adjacent.filter((a) => alive(game, a) && a.movesLeft > 0).length;
+      // Civ II: an attack with less than a full move point is proportionally weaker —
+      // units that just arrived wait for next turn unless the odds are already good.
+      if (!empty && u.movesLeft < 1 - 1e-6 && o < 0.55) continue;
       // A full stack accepts losses to wear the garrison down (multi-round combat:
       // a lost fight still costs the defender HP).
       if (empty || o >= 0.55 || (stack >= needed && o >= 0.05)) {

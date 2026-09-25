@@ -30,6 +30,7 @@ import {
   TECH_NODE_H,
 } from '../game/tech';
 import { hasSave, latestSave } from '../game/save';
+import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
   showSaves,
@@ -85,7 +86,21 @@ import {
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 2.5;
-type SpyActionId = 'investigate' | 'steal_tech' | 'sabotage' | 'incite' | 'embassy';
+type SpyActionId = import('../game/espionage').SpyAction;
+
+/** Name of what Pillage would destroy (pillageInfo target id). */
+function pillageLabel(target: string | null): string {
+  const names: Record<string, string> = {
+    farmland: 'farmland',
+    irrigation: 'irrigation',
+    mine: 'mine',
+    fortress: 'fortress',
+    airbase: 'airbase',
+    rail: 'railroad',
+    road: 'road',
+  };
+  return target ? names[target] ?? target : 'improvement';
+}
 type AdvisorTab = 'overview' | 'cities' | 'military' | 'log' | 'score';
 
 /** Original one-line civ flavor (not Civ wiki text). */
@@ -449,7 +464,7 @@ export class App {
   improveMenuOpen = false;
   /** Map target mode for paradrop / air rebase (next tap picks the tile). */
   /** Map targeting: paradrop zone, airbase, or landing tile for cargo (`unitId` = the ship). */
-  targetMode: null | { kind: 'paradrop' | 'rebase' | 'unload'; unitId: number; targets: { x: number; y: number }[]; cargoId?: number } = null;
+  targetMode: null | { kind: 'paradrop' | 'rebase' | 'unload' | 'airlift'; unitId: number; targets: { x: number; y: number }[]; cargoId?: number } = null;
   /** Touch combat preview: first tap shows odds, second tap on the same tile attacks. */
   pendingAttack: null | { unitId: number; x: number; y: number } = null;
   /** Upgrade needs a confirming second press (shows the gold cost). */
@@ -1235,6 +1250,13 @@ export class App {
     canvas.addEventListener('pointerdown', (e) => this.onMapPointerDown(e));
     canvas.addEventListener('pointermove', (e) => this.onMapPointerMove(e));
     canvas.addEventListener('pointerup', (e) => this.onMapPointerUp(e));
+    canvas.addEventListener('pointerleave', () => {
+      this.edgeMouse = null;
+    });
+    // Middle-click must not start the browser's autoscroll over the map.
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
     canvas.addEventListener('pointercancel', (e) => this.onMapPointerCancel(e));
     canvas.addEventListener('mousemove', (e) => {
       if (!this.mapDrag) this.onMapHover(e);
@@ -1377,16 +1399,12 @@ export class App {
     // Unit orders: one delegated handler for the action bar (desktop panel + phone bar)
     const actionBar = this.root.querySelector('[data-testid="action-bar"]') as HTMLElement;
     actionBar.addEventListener('click', (ev) => {
-      const btn = (ev.target as HTMLElement).closest('[data-action],[data-spy-action]') as HTMLElement | null;
+      const btn = (ev.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
       if (!btn || (btn as HTMLButtonElement).disabled) return;
       if (btn.getAttribute('aria-disabled') === 'true') {
         // Disabled-with-reason: explain instead of silently ignoring the tap.
         this.showToast(btn.dataset.reason || 'Not available.');
         this.afterOrdersUi(ev);
-        return;
-      }
-      if (btn.dataset.spyAction) {
-        this.runSpyAction(btn.dataset.spyAction as SpyActionId, btn, ev);
         return;
       }
       this.runUnitAction(btn.dataset.action!, ev, btn);
@@ -1586,16 +1604,35 @@ export class App {
     g.selectedUnitId = u.id;
     g.cameraX = u.x;
     g.cameraY = u.y;
-    if (pa.kind === 'spy') this.spyMenuOpen = true;
     this.renderActionBar();
+    // Civ II arrival pop-ups (only when the unit reached a foreign city / its target).
+    if (pa.kind === 'spy') this.showSpyDialog(u.id, 'missions', pa.from);
+    else if (pa.kind === 'spy-unit' && pa.targetUnitId != null) this.showSpyUnitDialog(u.id, pa.targetUnitId);
+    else if (pa.kind === 'caravan') this.showCaravanDialog(u.id);
   }
 
   /** Cycle to the next player unit that still needs orders. */
+  /** City just founded with 'b': its screen opens with a naming field (Civ II prompt). */
+  namePromptCityId: number | null = null;
+
+  /** Last nuclear blast drawn (Game.lastNuke.seq). */
+  shownNukeSeq = 0;
+
+  /** Units put off with Wait ('w') this turn: the queue offers them again last (Civ II). */
+  waitedUnits: { turn: number; ids: number[] } = { turn: 0, ids: [] };
+
   selectNextMovableUnit(): boolean {
     const g = this.game;
     if (!g) return false;
-    const movable = this.playerMovableUnits();
-    if (!movable.length) return false;
+    if (this.waitedUnits.turn !== g.turn) this.waitedUnits = { turn: g.turn, ids: [] };
+    const waited = this.waitedUnits.ids;
+    const all = this.playerMovableUnits();
+    if (!all.length) return false;
+    // Waiting units go to the back of the queue, in the order they waited.
+    const movable = [
+      ...all.filter((u) => !waited.includes(u.id)),
+      ...waited.map((id) => all.find((u) => u.id === id)).filter((u): u is (typeof all)[number] => !!u),
+    ];
     const cur = g.selectedUnitId;
     const idx = movable.findIndex((u) => u.id === cur);
     const next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
@@ -1722,11 +1759,47 @@ export class App {
     this.focusPlayShell();
   }
 
+  /** Mouse position over the map for edge scrolling (null when the pointer left it). */
+  edgeMouse: { x: number; y: number; since: number } | null = null;
+
+  /**
+   * Edge scrolling (Civ II / desktop): with the mouse resting within 6 px of the map's
+   * edge for a moment, the map pans that way. Off under automation (navigator.webdriver)
+   * unless a test opts in with window.__epochEdgeScroll = true.
+   */
+  edgeScrollDir(): { x: number; y: number } {
+    const m = this.edgeMouse;
+    const canvas = this.renderer?.canvas;
+    if (!m || !canvas || this.mapDrag || this.pointers.size) return { x: 0, y: 0 };
+    const w = window as unknown as { __epochEdgeScroll?: boolean };
+    if (navigator.webdriver && !w.__epochEdgeScroll) return { x: 0, y: 0 };
+    if (performance.now() - m.since < 300) return { x: 0, y: 0 };
+    const r = canvas.getBoundingClientRect();
+    const M = 6;
+    return {
+      x: m.x <= r.left + M ? -1 : m.x >= r.right - M ? 1 : 0,
+      y: m.y <= r.top + M ? -1 : m.y >= r.bottom - M ? 1 : 0,
+    };
+  }
+
   onMapPointerDown(e: PointerEvent): void {
     const canvas = this.renderer?.canvas;
     if (!canvas || this.screen !== 'playing') return;
     this.lastPointerType = e.pointerType;
     this.sawPointer = true;
+    // Middle-button drag pans the map (never a tap); other non-left buttons are ignored.
+    if (e.pointerType === 'mouse' && e.button === 1) {
+      e.preventDefault();
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        /* synthetic events */
+      }
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.mapDrag = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY, startX: e.clientX, startY: e.clientY, moved: true, touch: false };
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -1779,6 +1852,16 @@ export class App {
   onMapPointerMove(e: PointerEvent): void {
     const g = this.game;
     if (!g) return;
+    if (e.pointerType === 'mouse' && !e.buttons) {
+      const r = this.renderer?.canvas.getBoundingClientRect();
+      const nearEdge = !!r && (e.clientX <= r.left + 6 || e.clientX >= r.right - 6 || e.clientY <= r.top + 6 || e.clientY >= r.bottom - 6);
+      if (!nearEdge) this.edgeMouse = null;
+      else if (!this.edgeMouse) this.edgeMouse = { x: e.clientX, y: e.clientY, since: performance.now() };
+      else {
+        this.edgeMouse.x = e.clientX;
+        this.edgeMouse.y = e.clientY;
+      }
+    }
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pinch) {
       this.updatePinch();
@@ -2069,7 +2152,7 @@ export class App {
     const pid = g.config.playerCivId;
     if (!u || u.civId !== pid) return false;
     const city = g.cityAt(x, y);
-    const foes = g.unitsAt(x, y).filter((o) => o.civId !== pid && g.map.tiles[y]?.[x]?.visible[pid]);
+    const foes = g.unitsAt(x, y).filter((o) => o.civId !== pid && !g.alliedWith(pid, o.civId) && g.unitVisibleTo(o, pid));
     const foreignCity = city && city.civId !== pid ? city : null;
     if (!foes.length && !foreignCity) {
       // Caravans may also open routes to our own other cities.
@@ -2078,26 +2161,56 @@ export class App {
     }
     const ut = g.getUnitType(u.typeId);
     const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
-    const reach = ut.domain === 'air' ? Math.min(ut.moves, u.fuel) : 1;
+    const reach = ut.domain === 'air' ? Math.max(1, Math.floor(Math.min(u.movesLeft, u.maxFuel ? u.fuel : 99))) : 1;
     if (dist > reach) return false; // far: Goto (touch) / path move (mouse)
     if (u.movesLeft <= 0) {
       this.showToast(`${ut.name} has no moves left this turn.`);
       return true;
     }
-    // Caravan: establish a route with the city (Civ II: enter the marketplace).
+    // Caravan: step into the city; the arrival dialog offers route / market / wonder.
     if (ut.caravan && city) {
-      g.finishTradeRoute(u, city);
-      this.showToast(g.statusMessage);
+      if (dist > 1) return false;
+      g.tryMoveOrAttack(u, x, y);
+      this.updateHUD();
+      this.handlePendingArrival();
+      this.maybeAutoAdvance();
+      return true;
+    }
+    // Envoy / agent: step into the foreign city (or next to a lone unit) and choose a mission.
+    if (ut.spy && (foreignCity || foes.length)) {
+      g.tryMoveOrAttack(u, x, y);
+      this.updateHUD();
+      if (g.pendingArrival) this.handlePendingArrival();
+      else if (g.statusMessage) this.showToast(g.statusMessage);
+      return true;
+    }
+    // Allied city: walk in (no attack, no war).
+    if (foreignCity && !foes.length && g.alliedWith(pid, foreignCity.civId)) {
+      g.tryMoveOrAttack(u, x, y);
       this.updateHUD();
       this.maybeAutoAdvance();
       return true;
     }
-    // Envoy / agent: step into the foreign city and open the espionage menu.
-    if (ut.spy && foreignCity) {
-      g.tryMoveOrAttack(u, x, y);
-      this.spyMenuOpen = true;
-      this.updateHUD();
-      this.showToast(`${ut.name} entered ${foreignCity.name} — choose an operation.`);
+    // Nuclear Missile: always ask first (Civ II).
+    if (ut.nuclear) {
+      this.confirmNuke(u, x, y);
+      return true;
+    }
+    // A foreign Envoy/Agent inside our borders while at peace: offer to expel it.
+    if (foes.length && foes.every((f) => g.getUnitType(f.typeId).spy) && !g.playerCiv.atWar.includes(foes[0]!.civId) && g.tileOwner(x, y) === pid) {
+      const f = foes[0]!;
+      this.showConfirmDialog(
+        {
+          testid: 'expel-confirm',
+          title: 'Expel foreign agent?',
+          body: `<p>Send the ${escAttr(CIVS[f.civId]?.adjective ?? '')} ${escAttr(g.getUnitType(f.typeId).name)} back to its capital?</p>`,
+          confirm: 'Expel',
+        },
+        () => {
+          g.expelUnit(f);
+          this.showToast(g.statusMessage);
+        }
+      );
       return true;
     }
     const pv = this.attackPreviewAt(x, y);
@@ -2124,7 +2237,7 @@ export class App {
   /** Hostile target the selected unit could strike at (x, y) this turn, with odds. */
   attackPreviewAt(x: number, y: number): null | {
     unitId: number;
-    kind: 'fight' | 'capture' | 'bombard' | 'blocked';
+    kind: 'fight' | 'capture' | 'bombard' | 'blocked' | 'nuke';
     pct: number;
     label: string;
     reason: string;
@@ -2138,7 +2251,7 @@ export class App {
     if (!tile || !tile.explored[g.config.playerCivId]) return null;
     const ut = g.getUnitType(u.typeId);
     const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
-    const reach = ut.domain === 'air' ? Math.min(ut.moves, u.fuel) : 1;
+    const reach = ut.domain === 'air' ? Math.max(1, Math.floor(Math.min(u.movesLeft, u.maxFuel ? u.fuel : 99))) : 1;
     if (dist < 1 || dist > reach) return null;
     const odds = g.attackOdds(u, x, y);
     if (!odds) return null;
@@ -2924,7 +3037,7 @@ export class App {
       const city = g.cityAt(x, y);
       const units = g
         .unitsAt(x, y)
-        .filter((u) => u.embarkedOn === null && (u.civId === pid || tile.visible[pid]));
+        .filter((u) => u.embarkedOn === null && (u.civId === pid || (tile.visible[pid] && g.unitVisibleTo(u, pid))));
       const hut = (tile as { hut?: boolean }).hut;
       const ownFirst = [...units].sort((a, b) => (a.civId === pid ? 0 : 1) - (b.civId === pid ? 0 : 1) || a.id - b.id);
       const unitLines = ownFirst
@@ -3241,8 +3354,27 @@ export class App {
       this.focusPlayShell();
       return;
     }
+    // Civ II: Ctrl+N ends the turn even with units still unmoved.
+    if (e.ctrlKey && k === 'n') {
+      e.preventDefault();
+      e.stopPropagation();
+      const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
+      if (overlayOpen || this.syncEndGameUi()) return;
+      if (this.maybeShowSciencePicker()) return;
+      if (this.maybeShowProductionPicker()) return;
+      this.doEndTurn();
+      this.focusPlayShell();
+      return;
+    }
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Civ II keypad / arrow keys move the selected unit (Shift+arrows pan the map).
+    const dir = e.shiftKey && k.startsWith('arrow') ? null : App.keyDirection(e);
+    if (dir) {
+      e.preventDefault();
+      this.keyMoveSelected(dir[0], dir[1]);
+      return;
+    }
     if (k === 'c') {
       this.centerOnSelection();
       return;
@@ -3259,42 +3391,128 @@ export class App {
   }
 
   /**
-   * Unit hotkeys (context-aware). U wakes a sleeping/fortified unit and otherwise
-   * upgrades; Shift+U always upgrades. O is Transform for Engineers, Fortress for Settlers.
+   * Map direction for a movement key (Civ II keypad on the isometric map: 8 = up the
+   * screen), or null. Numeric keypad (by code, NumLock on or off), arrow keys, and
+   * Home / End / Page Up / Page Down for the diagonals.
+   */
+  static keyDirection(e: { key: string; code?: string }): [number, number] | null {
+    // Screen directions on the iso map: up = (-1,-1), right = (+1,-1), down = (+1,+1), left = (-1,+1).
+    const byCode: Record<string, [number, number]> = {
+      Numpad8: [-1, -1],
+      Numpad2: [1, 1],
+      Numpad4: [-1, 1],
+      Numpad6: [1, -1],
+      Numpad7: [-1, 0],
+      Numpad9: [0, -1],
+      Numpad1: [0, 1],
+      Numpad3: [1, 0],
+    };
+    const byKey: Record<string, [number, number]> = {
+      ArrowUp: [-1, -1],
+      ArrowDown: [1, 1],
+      ArrowLeft: [-1, 1],
+      ArrowRight: [1, -1],
+      Home: [-1, 0],
+      PageUp: [0, -1],
+      End: [0, 1],
+      PageDown: [1, 0],
+    };
+    if (e.code && byCode[e.code]) return byCode[e.code]!;
+    return byKey[e.key] ?? null;
+  }
+
+  /**
+   * Keypad / arrow move for the selected unit (Civ II): step (or attack, enter a city,
+   * board, land) one tile in that direction, through the same handlers as a tap.
+   */
+  keyMoveSelected(dx: number, dy: number): void {
+    const g = this.game;
+    if (!g || this.screen !== 'playing') return;
+    const u = g.selectedUnit();
+    if (!u || u.civId !== g.config.playerCivId) return;
+    if (this.targetMode) this.cancelTargetMode(false);
+    if (this.gotoMode) {
+      this.gotoMode = false;
+      this.clearGotoPreview();
+    }
+    const x = u.x + dx;
+    const y = u.y + dy;
+    if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) return;
+    const ut = g.getUnitType(u.typeId);
+    if (u.movesLeft <= 0) {
+      this.showToast(`${ut.name} has no moves left this turn.`);
+      return;
+    }
+    this.clearAttackPreview();
+    if (this.handleUnloadTap(x, y) || this.handleForeignTap(x, y, false)) {
+      this.handlePendingArrival();
+      this.updateHUD();
+      return;
+    }
+    if (u.fortified || u.orders === 'sentry' || u.orders === 'sleep') g.wakeUnit(u);
+    const before = { x: u.x, y: u.y };
+    const ok = g.tryMoveOrAttack(u, x, y);
+    if (!ok && g.units.includes(u) && before.x === u.x && before.y === u.y && g.statusMessage) this.showToast(g.statusMessage);
+    if (g.units.includes(u)) {
+      g.cameraX = u.x;
+      g.cameraY = u.y;
+    }
+    this.handlePendingArrival();
+    this.updateHUD();
+    this.maybeAutoAdvance();
+    this.requestRender();
+  }
+
+  /**
+   * Unit hotkeys (Civ II letters, context-aware). f: fortify (Settlers: fortress);
+   * s: sentry; w: wait; u: unload a ship / land a passenger / wake; p: clean pollution
+   * (Settlers), paradrop (Paratroopers) or pillage (asks first; Shift+P pillages at
+   * once); l: airlift; h: go home (in a city: rehome); e: airbase; Shift+D: disband.
    */
   hotkeyAction(k: string, shift: boolean, u: import('../game/types').Unit): string | null {
     const g = this.game!;
     const ut = g.getUnitType(u.typeId);
     const asleep = u.fortified || u.orders === 'sleep' || u.orders === 'sentry' || g.hasActiveGoto(u);
+    const tile = g.map.tiles[u.y]?.[u.x];
+    const ownCity = g.cityAt(u.x, u.y)?.civId === u.civId;
     switch (k) {
       case 'u':
-        if (shift) return g.upgradeInfo(u).to ? 'upgrade' : null;
-        if (asleep) return 'wake';
-        return g.upgradeInfo(u).to ? 'upgrade' : null;
+        if (!(u.cargo?.length || u.embarkedOn !== null) && !asleep) return null;
+        return u.cargo?.length || u.embarkedOn !== null ? 'unload' : 'wake';
+      case 'w':
+        return 'wait';
+      case 's':
+        return shift ? null : 'sentry';
       case 'b':
         return ut.domain === 'air' ? 'rebase' : 'found';
       case 'f':
-        return 'fortify';
+        return ut.settler ? 'fortress' : 'fortify';
       case 'i':
         return 'irrigate';
       case 'm':
         return shift ? null : 'mine';
       case 'r':
-        return 'road';
+        return tile?.road || ownCity ? 'rail' : 'road';
+      case 'e':
+        return ut.settler ? 'airbase' : null;
       case 'l':
-        return 'rail';
+        return 'airlift';
       case 'o':
-        return ut.engineer ? (shift ? 'fortress' : 'transform') : 'fortress';
+        return ut.engineer ? 'transform' : null;
       case 'g':
         return 'goto';
       case 'p':
-        return 'pillage';
+        if (ut.settler && !(tile?.pollution || tile?.fallout)) return null;
+        return ut.paradropRange ? 'paradrop' : ut.settler ? 'clean' : shift ? 'pillage' : 'pillage-ask';
       case 'h':
-        return 'rehome';
+        return ownCity ? 'rehome' : 'gohome';
       case 'j':
         return ut.popCost ? 'join' : null;
+      case 'd':
+        if (!shift) return null;
+        return 'disband';
       case 'x':
-        return ut.paradropRange ? 'paradrop' : ut.settler || ut.domain === 'air' ? null : 'explore';
+        return ut.settler || ut.domain === 'air' ? null : 'explore';
       case 'k':
         return ut.settler ? 'auto' : null;
       default:
@@ -3323,12 +3541,16 @@ export class App {
     if (this.showDiploEvents(() => this.afterTurn())) return;
     // Engine prompts (Civ II pop-ups): "Start a revolution to adopt Monarchy?"
     if (this.maybeShowEnginePrompt(() => this.afterTurn())) return;
+    // Barbarian ransom demand for an undefended city.
+    if (this.maybeShowRansom(() => this.afterTurn())) return;
     const discovered = g.playerJustDiscovered;
     g.playerJustDiscovered = null;
     if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
     this.autoChooseProduction();
     if (this.maybeShowProductionPicker()) return;
     this.checkGotoIntents();
+    // A Goto that ended in a foreign city (Envoy/Agent) or trade city (Caravan) asks now.
+    this.handlePendingArrival();
   }
 
   /**
@@ -3496,13 +3718,26 @@ export class App {
   loop = (): void => {
     const g = this.game;
     if (g && this.renderer && (this.screen === 'playing' || this.screen === 'city') && !document.hidden) {
-      // pan
+      // Pan: Shift + arrow keys (plain arrows / keypad move the selected unit, Civ II),
+      // plus edge scrolling with the mouse. Screen directions on the iso map.
       const speed = 0.25 / g.zoom;
       let panning = false;
-      if (this.keys.has('w') || this.keys.has('arrowup')) { g.cameraY -= speed; panning = true; }
-      if (this.keys.has('s') || this.keys.has('arrowdown')) { g.cameraY += speed; panning = true; }
-      if (this.keys.has('a') || this.keys.has('arrowleft')) { g.cameraX -= speed; panning = true; }
-      if (this.keys.has('d') || this.keys.has('arrowright')) { g.cameraX += speed; panning = true; }
+      const shiftPan = this.keys.has('shift');
+      let sx = 0;
+      let sy = 0;
+      if (shiftPan && this.keys.has('arrowup')) sy -= 1;
+      if (shiftPan && this.keys.has('arrowdown')) sy += 1;
+      if (shiftPan && this.keys.has('arrowleft')) sx -= 1;
+      if (shiftPan && this.keys.has('arrowright')) sx += 1;
+      const edge = this.edgeScrollDir();
+      sx += edge.x;
+      sy += edge.y;
+      if (sx || sy) {
+        // Screen right = (+1,-1), down = (+1,+1) in map coordinates.
+        g.cameraX += (sx + sy) * speed * 0.7;
+        g.cameraY += (sy - sx) * speed * 0.7;
+        panning = true;
+      }
       g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
       g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
 
@@ -3516,7 +3751,7 @@ export class App {
       const since = now - this.lastRenderAt;
       const pulse =
         (!!sel && sel.civId === g.config.playerCivId && since > 80) ||
-        (this.renderer.floaters.length > 0 && since > 33);
+        ((this.renderer.floaters.length > 0 || this.renderer.bursts.length > 0) && since > 33);
       if (this.renderDirty || panning || pulse || since > 500) {
         this.renderDirty = false;
         this.lastRenderAt = now;
@@ -3940,8 +4175,7 @@ export class App {
       this.gotoMode = false;
       this.clearGotoPreview();
     }
-    if (action !== 'paradrop' && action !== 'rebase' && action !== 'unload' && this.targetMode) this.cancelTargetMode(false);
-    if (action !== 'upgrade') this.upgradeArmedId = null;
+    if (action !== 'paradrop' && action !== 'rebase' && action !== 'unload' && action !== 'airlift' && this.targetMode) this.cancelTargetMode(false);
     switch (action) {
       case 'next':
         this.selectNextMovableUnit();
@@ -3957,8 +4191,7 @@ export class App {
         this.updateHUD();
         return;
       case 'spy-menu':
-        this.spyMenuOpen = !this.spyMenuOpen;
-        this.updateHUD();
+        if (u) this.showSpyDialog(u.id);
         return;
     }
     if (!u || !mine) return;
@@ -3970,6 +4203,7 @@ export class App {
           (c) => c.civId === g.config.playerCivId
         ).length;
         const ok = g.foundCity(u);
+        if (ok) this.namePromptCityId = g.selectedCityId;
         if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
         if (ok) sfxUiConfirm();
         // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
@@ -4001,12 +4235,52 @@ export class App {
         break;
       }
       case 'sentry':
-        g.clearGoto(u);
-        u.fortified = false;
-        u.orders = 'sentry';
-        g.log(`${ut?.name ?? 'Unit'} on sentry duty.`, 'info');
+        g.sentryUnit(u);
         this.selectNextMovableUnit();
         break;
+      case 'wait': {
+        // Civ II 'w': this unit waits; the next one takes the orders and it comes back last.
+        if (this.waitedUnits.turn !== g.turn) this.waitedUnits = { turn: g.turn, ids: [] };
+        this.waitedUnits.ids = [...this.waitedUnits.ids.filter((id) => id !== u.id), u.id];
+        if (!this.selectNextMovableUnit()) this.showToast('No other unit needs orders.');
+        break;
+      }
+      case 'gohome':
+        if (g.goHome(u)) this.selectNextMovableUnit();
+        else this.showToast(g.statusMessage || 'This unit has no home city.');
+        break;
+      case 'airlift': {
+        if (this.targetMode?.kind === 'airlift' && this.targetMode.unitId === u.id) this.cancelTargetMode();
+        else {
+          const info = g.airliftInfo(u);
+          if (!info.ok) this.showToast(info.reason);
+          else this.beginTargetMode('airlift', u);
+        }
+        if (ev) this.afterOrdersUi(ev);
+        return;
+      }
+      case 'pillage-ask': {
+        const pi = g.pillageInfo(u);
+        if (!pi.ok) {
+          this.showToast(pi.reason || 'Cannot pillage here.');
+          break;
+        }
+        this.showConfirmDialog(
+          {
+            testid: 'pillage-confirm',
+            title: 'Pillage?',
+            body: `<p>Destroy the ${escAttr(pillageLabel(pi.target))} on this tile? This ends the unit's turn.</p>`,
+            confirm: 'Pillage',
+            danger: true,
+          },
+          () => {
+            if (g.pillage(u)) sfxUiConfirm();
+            this.updateHUD();
+            this.maybeAutoAdvance();
+          }
+        );
+        return;
+      }
       case 'skip':
         g.skipUnit(u);
         this.selectNextMovableUnit();
@@ -4031,7 +4305,7 @@ export class App {
             this.renderActionBar();
           }, 3500);
           this.renderActionBar();
-          this.showToast(`Tap Disband again to dismiss ${ut?.name ?? 'the unit'}.`);
+          this.showToast(`Disband again (tap, or Shift+D) to dismiss ${ut?.name ?? 'the unit'}.`);
           return;
         }
         this.disbandArmedId = null;
@@ -4049,6 +4323,7 @@ export class App {
       case 'fortress':
       case 'farmland':
       case 'clean':
+      case 'airbase':
       case 'transform': {
         // Multi-turn Civ II job: the unit is busy, move on to the next unit.
         const kind = action === 'irrigate' ? 'irrigation' : action;
@@ -4104,28 +4379,6 @@ export class App {
           if (city) this.showToast(`${city.name} grows to size ${city.size}.`);
         } else {
           this.showToast(g.statusMessage || 'Cannot join this city.');
-        }
-        break;
-      }
-      case 'upgrade': {
-        const info = g.upgradeInfo(u);
-        if (!info.ok) {
-          this.showToast(info.reason || 'No upgrade available.');
-          this.upgradeArmedId = null;
-          break;
-        }
-        if (this.upgradeArmedId !== u.id) {
-          // Two-step confirm: first press shows the cost.
-          this.upgradeArmedId = u.id;
-          this.showToast(`Upgrade to ${info.toName} for ${info.cost} gold? Press again to confirm.`);
-          this.renderActionBar();
-          if (ev) this.afterOrdersUi(ev);
-          return;
-        }
-        this.upgradeArmedId = null;
-        if (g.upgradeUnit(u)) {
-          sfxUiConfirm();
-          this.showToast(`Upgraded to ${info.toName} (−${info.cost} gold).`);
         }
         break;
       }
@@ -4249,15 +4502,24 @@ export class App {
   }
 
   /** Enter paradrop / rebase targeting: highlight valid tiles; the next map tap picks one. */
-  beginTargetMode(kind: 'paradrop' | 'rebase' | 'unload', u: import('../game/types').Unit, cargoId?: number): void {
-    const targets = kind === 'paradrop' ? this.paradropTargets(u) : kind === 'unload' ? g0(this).unloadTargets(u) : this.rebaseTargets(u);
+  beginTargetMode(kind: 'paradrop' | 'rebase' | 'unload' | 'airlift', u: import('../game/types').Unit, cargoId?: number): void {
+    const targets =
+      kind === 'paradrop'
+        ? this.paradropTargets(u)
+        : kind === 'unload'
+          ? g0(this).unloadTargets(u)
+          : kind === 'airlift'
+            ? g0(this).airliftInfo(u).targets.map((c) => ({ x: c.x, y: c.y }))
+            : this.rebaseTargets(u);
     if (!targets.length) {
       this.showToast(
         kind === 'paradrop'
           ? g0(this).paradropInfo(u, u.x, u.y).reason || 'No valid drop zone in range.'
           : kind === 'unload'
             ? 'No free land next to the ship.'
-            : 'No city or carrier in range.'
+            : kind === 'airlift'
+              ? g0(this).airliftInfo(u).reason || 'No Airport city can receive a unit.'
+              : 'No city or carrier in range.'
       );
       return;
     }
@@ -4272,7 +4534,9 @@ export class App {
           ? `Paradrop: tap a green tile (${targets.length} in range)`
           : kind === 'unload'
             ? `Unload: tap a green tile to land ${cargoId != null ? 'this unit' : 'all cargo'}`
-            : 'Rebase: tap a highlighted city or carrier';
+            : kind === 'airlift'
+              ? `Airlift: tap a highlighted Airport city (${targets.length})`
+              : 'Rebase: tap a highlighted city or carrier';
       hint.classList.remove('odds-mode');
       hint.innerHTML = `<span class="goto-hint-text">${text}</span>
         <button type="button" data-testid="btn-target-cancel" class="goto-cancel" aria-label="Cancel">${glyph('close')}</button>`;
@@ -4312,7 +4576,9 @@ export class App {
           ? g.paradropInfo(u, x, y).reason
           : tm.kind === 'unload'
             ? g.unloadBlock(u, x, y) || 'Pick a highlighted tile next to the ship.'
-            : 'Pick a highlighted city or carrier.';
+            : tm.kind === 'airlift'
+              ? 'Pick a highlighted Airport city.'
+              : 'Pick a highlighted city or carrier.';
       this.showToast(why || 'Not a valid target.');
       return true;
     }
@@ -4323,7 +4589,11 @@ export class App {
       this.updateHUD();
       return true;
     }
-    if (tm.kind === 'paradrop') {
+    if (tm.kind === 'airlift') {
+      const dest = g.cityAt(x, y);
+      if (dest) g.airlift(u, dest);
+      this.showToast(g.statusMessage);
+    } else if (tm.kind === 'paradrop') {
       g.paradrop(u, x, y);
     } else {
       const city = g.cityAt(x, y);
@@ -4340,30 +4610,396 @@ export class App {
     return true;
   }
 
-  runSpyAction(action: SpyActionId, btn: HTMLElement, ev: Event): void {
+  /**
+   * Design-system window (DIRECTION.md §5.2): brass-framed window with an oak title bar,
+   * parchment body and a footer dock; a bottom sheet below 700 px (style.css `.ds.win`).
+   * `foot` holds the buttons in the spec order: destructive far left, spacer, secondary,
+   * primary rightmost.
+   */
+  dsWindow(o: { testid: string; title: string; meta?: string; size?: 'sm' | 'md'; body: string; foot: string; closeId: string; alert?: boolean }): string {
+    return `<div class="ds win${o.size === 'sm' ? ' win--sm' : ''}" data-testid="${o.testid}" role="${o.alert ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-labelledby="${o.testid}-title">
+        <div class="win__grab" aria-hidden="true"></div>
+        <div class="win__head">
+          <h2 class="win__title" id="${o.testid}-title">${o.title}</h2>
+          ${o.meta ? `<span class="win__meta">${o.meta}</span>` : ''}
+          <button type="button" class="btn btn--icon" data-testid="${o.closeId}" aria-label="Close" title="Close (Esc)"${o.meta ? '' : ' style="margin-left:auto"'}>${glyph('close')}</button>
+        </div>
+        <div class="win__body">${o.body}</div>
+        <div class="win__foot">${o.foot}</div>
+      </div>`;
+  }
+
+  /**
+   * Generic yes/no dialog (pillage, nuke, expel, ransom): a small design-system window
+   * (bottom sheet on phones). A destructive confirm sits far left in madder; otherwise
+   * the confirm is the brass primary on the right. Esc or Cancel closes it without acting.
+   */
+  showConfirmDialog(
+    opts: { testid: string; title: string; body: string; confirm: string; cancel?: string; danger?: boolean },
+    onYes: () => void,
+    onNo?: () => void
+  ): void {
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    if (!overlay) return;
+    overlay.classList.remove('hidden');
+    sfxUiOpenModal();
+    const yes = `<button type="button" class="btn ${opts.danger ? 'btn--danger' : 'btn--primary'}" data-testid="${opts.testid}-yes">${escAttr(opts.confirm)}</button>`;
+    const no = `<button type="button" class="btn btn--secondary" data-testid="${opts.testid}-no">${escAttr(opts.cancel ?? 'Cancel')}</button>`;
+    overlay.innerHTML = this.dsWindow({
+      testid: opts.testid,
+      title: escAttr(opts.title),
+      size: 'sm',
+      alert: true,
+      closeId: `${opts.testid}-x`,
+      body: opts.body,
+      foot: opts.danger ? `${yes}<span class="spacer"></span>${no}` : `${no}${yes}`,
+    });
+    this.screen = 'playing';
+    const close = (yes: boolean) => {
+      this.hideOverlay();
+      if (yes) onYes();
+      else {
+        sfxUiCancel();
+        onNo?.();
+      }
+      this.updateHUD();
+      this.focusPlayShell();
+    };
+    overlay.querySelector(`[data-testid="${opts.testid}-yes"]`)!.addEventListener('click', () => close(true));
+    overlay.querySelector(`[data-testid="${opts.testid}-no"]`)!.addEventListener('click', () => close(false));
+    overlay.querySelector(`[data-testid="${opts.testid}-x"]`)!.addEventListener('click', () => close(false));
+    (overlay.querySelector(`[data-testid="${opts.testid}-yes"]`) as HTMLElement | null)?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Civ II mission dialog for an Envoy/Agent that entered a foreign city: every
+   * applicable mission with its gold quote, and for Agents a second step to pick the
+   * advance to steal or the target to sabotage. Works as a modal (desktop) and a
+   * bottom sheet (phones).
+   */
+  showSpyDialog(unitId: number, step: 'missions' | 'steal' | 'sabotage' = 'missions', from?: { x: number; y: number; moves: number }): void {
     const g = this.game;
-    const u = g?.selectedUnit();
-    if (!g || !u) return;
-    if (['steal_tech', 'sabotage', 'incite'].includes(action) && btn.dataset.armed !== '1') {
-      // Hostile ops: second tap confirms (touch-friendly replacement for confirm()).
-      btn.dataset.armed = '1';
-      btn.classList.add('armed');
-      const label = btn.querySelector('.act-label');
-      if (label) label.textContent = 'Confirm?';
-      window.setTimeout(() => {
-        if (!btn.isConnected) return;
-        btn.dataset.armed = '';
-        btn.classList.remove('armed');
-        this.renderActionBar();
-      }, 3500);
+    if (!g) return;
+    const u = g.units.find((x) => x.id === unitId && x.civId === g.config.playerCivId);
+    const menu = u ? g.spyMenu(u) : null;
+    if (!u || !menu) {
+      this.showToast('Move an Envoy or Agent into a foreign city to choose a mission.');
       return;
     }
-    this.afterOrdersUi(ev);
-    sfxUiConfirm();
-    g.doSpy(u, action);
-    this.spyMenuOpen = false;
-    this.updateHUD();
-    this.focusPlayShell();
+    const ut = g.getUnitType(u.typeId);
+    const city = menu.city;
+    const owner = CIVS[city.civId];
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    if (!overlay) return;
+    overlay.classList.remove('hidden');
+    const notes: Record<string, string> = {
+      embassy: 'Always succeeds.',
+      investigate: ut.id === 'agent' ? 'See the city; the Agent keeps its cover.' : 'See the city; the Envoy is used up.',
+      steal_tech: ut.id === 'agent' ? 'Pick the advance (riskier) or take one at random.' : 'One theft per city for Envoys.',
+      sabotage: ut.id === 'agent' ? 'Pick the target (riskier) or strike at random.' : 'Destroys production or an improvement.',
+      incite: 'The city and its units join us.',
+      subvert: 'Treaty partner: double price, buildings kept, no incident.',
+      poison: 'The city shrinks by 1.',
+      plant_nuke: 'Detonates a nuclear device here. If caught, every nation declares war.',
+    };
+    let body = '';
+    if (step === 'missions') {
+      const rows = menu.missions
+        .map((m) => {
+          // Gold quotes (incite / subvert) sit in the trailing caption of each row.
+          const quote = m.cost ? `<span class="choice__cost" data-testid="spy-cost-${m.id}">${m.cost} gold</span>` : '';
+          return `<li><button type="button" class="choice" data-spy-mission="${m.id}" data-testid="spy-mission-${m.id}"${m.ok ? '' : ` aria-disabled="true" data-reason="${escAttr(m.reason)}"`}>
+              <span class="choice__name">${escAttr(m.label)}</span>${quote}
+              <span class="choice__note">${escAttr(m.ok ? notes[m.id] ?? '' : m.reason)}</span></button></li>`;
+        })
+        .join('');
+      body = `<p class="win__lead">${escAttr(ut.name)} in ${escAttr(city.name)} (${escAttr(owner?.adjective ?? '')}, size ${city.size}). Treasury: ${g.playerCiv.gold} gold.</p>
+        <ul class="choice-list" data-testid="spy-menu">${rows}</ul>`;
+    } else if (step === 'steal') {
+      body = `<p class="win__lead">Which advance should the Agent steal? A chosen advance is harder to get.</p>
+        <ul class="choice-list" data-testid="spy-tech-list">
+          <li><button type="button" class="choice" data-spy-steal="" data-testid="spy-tech-random"><span class="choice__name">Any advance</span><span class="choice__note">Safest</span></button></li>
+          ${menu.techChoices.map((t) => `<li><button type="button" class="choice" data-spy-steal="${t.id}" data-testid="spy-tech-${t.id}"><span class="choice__name">${escAttr(t.name)}</span></button></li>`).join('')}
+        </ul>`;
+    } else {
+      body = `<p class="win__lead">What should the Agent sabotage? A chosen target is harder to hit (Walls hardest).</p>
+        <ul class="choice-list" data-testid="spy-target-list">
+          <li><button type="button" class="choice" data-spy-target="" data-testid="spy-target-random"><span class="choice__name">Anything</span><span class="choice__note">Safest</span></button></li>
+          ${menu.sabotageTargets.map((t) => `<li><button type="button" class="choice" data-spy-target="${t.id}" data-testid="spy-target-${t.id}"><span class="choice__name">${escAttr(t.name)}</span></button></li>`).join('')}
+        </ul>`;
+    }
+    overlay.innerHTML = this.dsWindow({
+      testid: 'spy-dialog',
+      title: step === 'missions' ? 'Espionage' : step === 'steal' ? 'Steal Technology' : 'Industrial Sabotage',
+      meta: escAttr(city.name),
+      closeId: 'spy-dialog-x',
+      body,
+      foot: `${step === 'missions' ? '' : '<button type="button" class="btn btn--secondary" data-testid="spy-back">Back</button><span class="spacer"></span>'}<button type="button" class="btn btn--secondary" data-testid="spy-cancel">Keep moving</button>`,
+    });
+    this.screen = 'playing';
+    // Keep moving (Civ II): the unit stays outside — back to where it stepped in from.
+    const close = () => {
+      this.hideOverlay();
+      if (from && g.withdrawSpy(u.id, from)) {
+        g.cameraX = u.x;
+        g.cameraY = u.y;
+      }
+      this.updateHUD();
+      this.focusPlayShell();
+    };
+    const run = (action: SpyActionId, opts: { techId?: string; target?: string } = {}) => {
+      this.hideOverlay();
+      sfxUiConfirm();
+      g.doSpy(u, action, opts);
+      const report = action === 'investigate' ? g.lastInvestigation : null;
+      g.lastInvestigation = null;
+      this.showToast(g.statusMessage);
+      this.updateHUD();
+      if (report) this.showInvestigation(report);
+      else {
+        this.maybeAutoAdvance();
+        this.focusPlayShell();
+      }
+    };
+    overlay.querySelector('[data-testid="spy-dialog-x"]')!.addEventListener('click', close);
+    overlay.querySelector('[data-testid="spy-cancel"]')!.addEventListener('click', close);
+    overlay.querySelector('[data-testid="spy-back"]')?.addEventListener('click', () => this.showSpyDialog(unitId, 'missions', from));
+    overlay.querySelectorAll<HTMLElement>('[data-spy-mission]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (b.getAttribute('aria-disabled') === 'true') {
+          this.showToast(b.dataset.reason || 'Not available.');
+          return;
+        }
+        const id = b.dataset.spyMission as SpyActionId;
+        if (id === 'steal_tech' && u.typeId === 'agent' && menu.techChoices.length > 1) return this.showSpyDialog(unitId, 'steal', from);
+        if (id === 'sabotage' && u.typeId === 'agent' && menu.sabotageTargets.length > 1) return this.showSpyDialog(unitId, 'sabotage', from);
+        if (id === 'plant_nuke') {
+          this.showConfirmDialog(
+            {
+              testid: 'nuke-confirm',
+              title: 'Plant Nuclear Device?',
+              body: `<p>Detonate a nuclear device in <strong>${escAttr(city.name)}</strong>? Every unit within one tile dies, the city loses half its people, and the world condemns us. If the Agent is caught, every nation declares war.</p>`,
+              confirm: 'Detonate',
+              danger: true,
+            },
+            () => run('plant_nuke')
+          );
+          return;
+        }
+        run(id);
+      })
+    );
+    overlay.querySelectorAll<HTMLElement>('[data-spy-steal]').forEach((b) =>
+      b.addEventListener('click', () => run('steal_tech', b.dataset.spySteal ? { techId: b.dataset.spySteal } : {}))
+    );
+    overlay.querySelectorAll<HTMLElement>('[data-spy-target]').forEach((b) =>
+      b.addEventListener('click', () => run('sabotage', b.dataset.spyTarget ? { target: b.dataset.spyTarget } : {}))
+    );
+  }
+
+  /** Read-only report from Investigate City (Civ II shows the city screen). */
+  showInvestigation(r: NonNullable<Game['lastInvestigation']>): void {
+    const g = this.game;
+    if (!g) return;
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    if (!overlay) return;
+    overlay.classList.remove('hidden');
+    const prod = r.production ? UNIT_TYPES.find((t) => t.id === r.production)?.name ?? BUILDINGS.find((b) => b.id === r.production)?.name ?? r.production : 'Nothing';
+    const blds = r.buildings.map((b) => BUILDINGS.find((x) => x.id === b)?.name ?? b);
+    overlay.innerHTML = this.dsWindow({
+      testid: 'spy-report',
+      title: `Report: ${escAttr(r.name)}`,
+      meta: `size ${r.size}`,
+      closeId: 'spy-report-x',
+      body: `<p><strong>Building:</strong> ${escAttr(prod)} (${r.shields} shields stored)</p>
+          <p><strong>Improvements:</strong> ${blds.length ? escAttr(blds.join(', ')) : 'none'}</p>
+          <p><strong>Units inside:</strong> ${r.units.length ? escAttr(r.units.join(', ')) : 'none'}</p>
+          <p><strong>Treasury:</strong> ${r.gold} gold</p>`,
+      foot: '<button type="button" class="btn btn--primary" data-testid="spy-report-ok">Close</button>',
+    });
+    const close = () => {
+      this.hideOverlay();
+      this.maybeAutoAdvance();
+      this.focusPlayShell();
+    };
+    overlay.querySelector('[data-testid="spy-report-ok"]')!.addEventListener('click', close);
+    overlay.querySelector('[data-testid="spy-report-x"]')!.addEventListener('click', close);
+  }
+
+  /** Envoy/Agent next to a lone foreign unit: bribe it (gold quote) or, for Agents, sabotage it. */
+  showSpyUnitDialog(unitId: number, targetId: number): void {
+    const g = this.game;
+    if (!g) return;
+    const u = g.units.find((x) => x.id === unitId);
+    const t = g.units.find((x) => x.id === targetId);
+    if (!u || !t) return;
+    const info = g.unitMissionInfo(u, t);
+    const tname = t.barbLeader ? 'Barbarian Leader' : g.getUnitType(t.typeId).name;
+    const owner = CIVS[t.civId];
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    if (!overlay) return;
+    overlay.classList.remove('hidden');
+    const row = (id: string, label: string, ok: boolean, note: string, cost?: number) =>
+      `<li><button type="button" class="choice" data-unit-mission="${id}" data-testid="spy-unit-${id}"${ok ? '' : ` aria-disabled="true" data-reason="${escAttr(note)}"`}>
+        <span class="choice__name">${label}</span>${cost ? `<span class="choice__cost">${cost} gold</span>` : ''}<span class="choice__note">${escAttr(note)}</span></button></li>`;
+    overlay.innerHTML = this.dsWindow({
+      testid: 'spy-unit-dialog',
+      title: 'Espionage',
+      meta: `${escAttr(owner?.adjective ?? '')} ${escAttr(tname)}`,
+      closeId: 'spy-unit-x',
+      body: `<p class="win__lead">Our ${escAttr(g.getUnitType(u.typeId).name)} approaches a lone ${escAttr(owner?.adjective ?? '')} ${escAttr(tname)}. Treasury: ${g.playerCiv.gold} gold.</p>
+          <ul class="choice-list">
+            ${row('bribe', 'Bribe Unit', info.bribe.ok, info.bribe.ok ? 'The unit defects to us.' : info.bribe.reason, info.bribe.cost)}
+            ${u.typeId === 'agent' ? row('sabotage', 'Sabotage Unit', info.sabotage.ok, info.sabotage.ok ? 'Halves its hit points.' : info.sabotage.reason) : ''}
+          </ul>`,
+      foot: '<button type="button" class="btn btn--secondary" data-testid="spy-unit-cancel">Cancel</button>',
+    });
+    const close = () => {
+      this.hideOverlay();
+      this.updateHUD();
+      this.focusPlayShell();
+    };
+    overlay.querySelector('[data-testid="spy-unit-x"]')!.addEventListener('click', close);
+    overlay.querySelector('[data-testid="spy-unit-cancel"]')!.addEventListener('click', close);
+    overlay.querySelectorAll<HTMLElement>('[data-unit-mission]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (b.getAttribute('aria-disabled') === 'true') {
+          this.showToast(b.dataset.reason || 'Not available.');
+          return;
+        }
+        this.hideOverlay();
+        sfxUiConfirm();
+        if (b.dataset.unitMission === 'bribe') g.bribeUnit(u, t);
+        else g.sabotageUnit(u, t);
+        this.showToast(g.statusMessage);
+        this.updateHUD();
+        this.maybeAutoAdvance();
+        this.focusPlayShell();
+      })
+    );
+  }
+
+  /**
+   * Civ II caravan arrival: Establish Trade Route, Enter Marketplace, Help build Wonder
+   * or Keep moving, each with what it yields.
+   */
+  showCaravanDialog(unitId: number): void {
+    const g = this.game;
+    if (!g) return;
+    const u = g.units.find((x) => x.id === unitId && x.civId === g.config.playerCivId);
+    if (!u) return;
+    const co = g.caravanOptions(u);
+    const city = co.city;
+    if (!city || (!co.trade.ok && !co.market.ok && !co.wonder.ok)) return;
+    const ut = g.getUnitType(u.typeId);
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    if (!overlay) return;
+    overlay.classList.remove('hidden');
+    const wName = co.wonder.wonderId ? BUILDINGS.find((b) => b.id === co.wonder.wonderId)?.name ?? 'wonder' : '';
+    const row = (id: string, label: string, ok: boolean, gain: string, note: string) =>
+      ok
+        ? `<li><button type="button" class="choice" data-caravan="${id}" data-testid="caravan-${id}"><span class="choice__name">${label}</span><span class="choice__cost">${gain}</span><span class="choice__note">${escAttr(note)}</span></button></li>`
+        : '';
+    overlay.innerHTML = this.dsWindow({
+      testid: 'caravan-dialog',
+      title: `${escAttr(ut.name)} arrives`,
+      meta: escAttr(city.name),
+      closeId: 'caravan-x',
+      body: `<p class="win__lead">Our ${escAttr(ut.name)} has reached ${escAttr(city.name)}.</p>
+          <ul class="choice-list">
+            ${row('trade', 'Establish Trade Route', co.trade.ok, `+${co.trade.bonus} gold`, 'Gold and science now, trade every turn')}
+            ${row('market', 'Enter Marketplace', co.market.ok, `+${co.market.bonus} gold`, `Sell the ${co.market.commodity}${co.market.demanded ? ' (in demand)' : ''}`)}
+            ${row('wonder', `Help build ${escAttr(wName)}`, co.wonder.ok, `+${co.wonder.shields} shields`, 'The caravan joins the work')}
+          </ul>`,
+      foot: '<button type="button" class="btn btn--secondary" data-testid="caravan-keep">Keep moving</button>',
+    });
+    const close = () => {
+      this.hideOverlay();
+      this.updateHUD();
+      this.focusPlayShell();
+    };
+    overlay.querySelector('[data-testid="caravan-x"]')!.addEventListener('click', close);
+    overlay.querySelector('[data-testid="caravan-keep"]')!.addEventListener('click', close);
+    overlay.querySelectorAll<HTMLElement>('[data-caravan]').forEach((b) =>
+      b.addEventListener('click', () => {
+        this.hideOverlay();
+        const what = b.dataset.caravan;
+        if (what === 'trade') g.establishTradeRoute(u);
+        else if (what === 'market') g.enterMarketplace(u);
+        else g.helpWonder(u);
+        sfxUiConfirm();
+        this.showToast(g.statusMessage);
+        this.updateHUD();
+        this.maybeAutoAdvance();
+        this.focusPlayShell();
+      })
+    );
+  }
+
+  /**
+   * Nuclear strike confirmation (Civ II asks before every launch): what the blast does,
+   * the diplomatic cost, and whether SDI Defense will shoot the missile down.
+   */
+  confirmNuke(u: import('../game/types').Unit, x: number, y: number): void {
+    const g = this.game;
+    if (!g) return;
+    const city = g.cityAt(x, y);
+    const target = city ? city.name : `(${x}, ${y})`;
+    const guard = sdiGuard(g, u.civId, x, y);
+    const victim = nukeVictim(g, x, y);
+    const peace = victim !== null && victim !== BARBARIAN_CIV_ID && !g.playerCiv.atWar.includes(victim);
+    this.showConfirmDialog(
+      {
+        testid: 'nuke-confirm',
+        title: 'Launch nuclear strike?',
+        body: `<p>Detonate a nuclear warhead on <strong>${escAttr(target)}</strong>?</p>
+          <ul class="nuke-effects">
+            <li>Every unit within one tile is destroyed, ours included.</li>
+            <li>Cities in the blast lose half their people; fallout covers the land.</li>
+            <li>Every nation condemns us${peace ? `, and this declares war on the ${escAttr(CIVS[victim!]?.name ?? 'target')}` : ''}.</li>
+          </ul>
+          ${guard ? `<p class="win__warn" data-testid="nuke-sdi-warning">SDI Defense in ${escAttr(guard.name)} will destroy the missile.</p>` : ''}`,
+        confirm: 'Launch',
+        danger: true,
+      },
+      () => {
+        g.tryAirAction(u, x, y);
+        this.showToast(g.statusMessage);
+        this.maybeAutoAdvance();
+      }
+    );
+  }
+
+  /** Barbarian ransom demand (Civ II): pay to make the raiders withdraw, or refuse. */
+  maybeShowRansom(onDone: () => void): boolean {
+    const g = this.game;
+    const pr = g?.pendingRansom;
+    if (!g || !pr) return false;
+    const city = g.cities.find((c) => c.id === pr.cityId);
+    if (!city || city.civId !== g.config.playerCivId) {
+      g.pendingRansom = null;
+      return false;
+    }
+    g.cameraX = city.x;
+    g.cameraY = city.y;
+    this.showConfirmDialog(
+      {
+        testid: 'ransom-dialog',
+        title: 'Barbarian ultimatum',
+        body: `<p>Barbarians stand before undefended <strong>${escAttr(city.name)}</strong>. Their leader demands <strong>${pr.gold} gold</strong> to spare the city.</p><p class="win__lead">Treasury: ${g.playerCiv.gold} gold.</p>`,
+        confirm: `Pay ${pr.gold} gold`,
+        cancel: 'Refuse',
+      },
+      () => {
+        this.showToast(g.barbarianRansom(pr.cityId, true));
+        onDone();
+      },
+      () => {
+        this.showToast(g.barbarianRansom(pr.cityId, false));
+        onDone();
+      }
+    );
+    return true;
   }
 
   /** Build the context action bar (sidebar panel on desktop, bottom bar on phones). */
@@ -4435,7 +5071,9 @@ export class App {
           ? 'Pick drop zone'
           : this.targetMode.kind === 'unload'
             ? 'Pick landing tile'
-            : 'Pick airbase'
+            : this.targetMode.kind === 'airlift'
+              ? 'Pick Airport city'
+              : 'Pick airbase'
         : ship && this.targetMode?.kind === 'unload' && this.targetMode.cargoId === u.id
           ? 'Pick landing tile'
         : ship
@@ -4490,13 +5128,14 @@ export class App {
         P[P.length] = btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
       } else {
         const FT = ut.role === 'military' || ut.role === 'naval' ? P : S;
+        S[S.length] = btn('wait', 'Wait', glyph('next'), { key: 'W', title: 'Wait — handle the other units first; this one comes back later' });
         FT[FT.length] = btn('fortify', 'Fortify', glyph('fortify'), {
           key: 'F',
           disabled: ut.domain === 'air',
           reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
         });
         P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
-        S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
+        S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
       }
       if (ownCityHere && ut.domain === 'land' && u.embarkedOn === null && !(u as { awaitShip?: boolean }).awaitShip && this.isCoastal(u.x, u.y)) {
         S[S.length] = btn('await-ship', 'Wait for ship', glyph('sentry'), {
@@ -4528,27 +5167,28 @@ export class App {
         const what = pi.target ? { farmland: 'Farmland', irrigation: 'Irrigation', mine: 'Mine', fortress: 'Fortress', rail: 'Railroad', road: 'Road' }[pi.target] ?? pi.target : '';
         const PB = pi.ok ? P : S;
         PB[PB.length] = btn('pillage', 'Pillage', glyph('pillage'), {
-          key: 'P',
+          key: 'Shift+P',
           sub: pi.ok ? what : undefined,
           title: pi.ok ? `Pillage the ${what.toLowerCase()} here (ends turn)` : 'Pillage',
           disabled: !pi.ok,
           reason: pi.reason || 'Nothing to pillage.',
         });
       }
-      // Upgrade (obsolete unit with a newer model available)
-      const up = g.upgradeInfo(u);
-      if (up.to) {
-        const armed = this.upgradeArmedId === u.id && up.ok;
-        const upKey = idle ? 'Shift+U' : 'U';
-        const UB = up.ok ? P : S;
-        UB[UB.length] = btn('upgrade', armed ? `Confirm ${up.cost}g?` : `Upgrade`, glyph('upgrade'), {
-          key: upKey,
-          sub: armed ? up.toName ?? '' : `${up.toName} · ${up.cost}g`,
-          title: `Upgrade to ${up.toName} for ${up.cost} gold`,
-          disabled: !up.ok,
-          reason: up.reason,
-          cls: armed ? 'armed' : '',
+      // Airlift (land unit in an Airport city; Civ II 'l')
+      if (ut.domain === 'land' && ownCityHere?.buildings.includes('airport')) {
+        const al = g.airliftInfo(u);
+        const active = this.targetMode?.kind === 'airlift' && this.targetMode.unitId === u.id;
+        S[S.length] = btn('airlift', active ? 'Cancel' : 'Airlift', glyph('rebase'), {
+          key: 'L',
+          title: 'Airlift to another Airport city (one per Airport per turn)',
+          disabled: !al.ok,
+          reason: al.reason,
+          cls: active ? 'active' : '',
         });
+      }
+      // Go home (outside a city: Goto the home city; Civ II 'h')
+      if (!ownCityHere && u.embarkedOn === null && ut.domain === 'land' && g.cities.some((c) => c.civId === pid)) {
+        S[S.length] = btn('gohome', 'Go Home', glyph('home'), { title: 'Go to this unit\'s home city (H)' });
       }
       // Rehome (in an own city that is not this unit's home)
       if (ownCityHere && u.homeCityId !== ownCityHere.id && !ut.settler) {
@@ -4564,12 +5204,13 @@ export class App {
         const inCity = !!ownCityHere;
         const full = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
         const active = this.targetMode?.kind === 'paradrop' && this.targetMode.unitId === u.id;
+        const onBase = inCity || g.map.tiles[u.y]?.[u.x]?.improvement === 'airbase';
         P[P.length] = btn('paradrop', active ? 'Cancel Drop' : 'Paradrop', glyph('paradrop'), {
-          key: 'X',
+          key: 'P',
           sub: `range ${ut.paradropRange}`,
           title: 'Paradrop onto explored land within range',
-          disabled: !inCity || !full,
-          reason: !inCity ? 'Paradrop from one of your cities.' : 'Paradrop needs full moves.',
+          disabled: !onBase || !full,
+          reason: !onBase ? 'Paradrop from one of your cities or an airbase.' : 'Paradrop needs full moves.',
           cls: active ? 'active' : '',
         });
       }
@@ -4607,10 +5248,11 @@ export class App {
           ${btn('irrigate', irrLabel, '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig || !tf.irrigate, title: !canIrrig ? 'Irrigate — needs Pottery' : tf.irrigate ? `Irrigate (${tf.irrigate})${jt('irrigation')}` : 'Cannot irrigate this terrain' })}
           ${btn('mine', mineLabel, '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine || !tf.mine, title: !canMine ? 'Mine — needs Bronze Working' : tf.mine ? `Mine (${tf.mine})${jt('mine')}` : 'Cannot mine this terrain' })}
           ${btn('road', 'Road', '', { key: 'R', cls: 'imp-icon-btn', style: impStyle(192), title: `Road${jt('road')}` })}
-          ${btn('rail', 'Rail', '', { key: 'L', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? `Railroad${jt('rail')}` : 'Needs Railroad tech' })}
-          ${btn('fortress', 'Fort', '', { key: ut.engineer ? '' : 'O', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? `Fortress${jt('fortress')}` : 'Fortress — needs Masonry/Construction' })}
-          ${btn('farmland', 'Farm', '', { cls: 'imp-icon-btn', style: impStyle(320), disabled: !canFarm, title: canFarm ? `Farmland${jt('farmland')}` : 'Needs Refrigeration' })}
-          ${btn('clean', 'Clean', '', { cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution, title: tile?.pollution ? `Clean pollution${jt('clean')}` : 'No pollution here' })}`;
+          ${btn('rail', 'Rail', '', { key: tile?.road ? 'R' : '', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? `Railroad${jt('rail')} (R on a road)` : 'Needs Railroad tech' })}
+          ${btn('fortress', 'Fort', '', { key: 'F', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? `Fortress${jt('fortress')}` : 'Fortress — needs Masonry/Construction' })}
+          ${btn('farmland', 'Farm', '', { key: tile?.improvement === 'irrigation' ? 'I' : '', cls: 'imp-icon-btn', style: impStyle(320), disabled: !canFarm, title: canFarm ? `Farmland${jt('farmland')} (I on irrigation)` : 'Needs Refrigeration' })}
+          ${btn('airbase', 'Airbase', '', { key: 'E', cls: 'imp-icon-btn', style: impStyle(128), disabled: !techs.includes('radio'), title: techs.includes('radio') ? 'Airbase: aircraft refuel here' : 'Airbase — needs Radio' })}
+          ${btn('clean', 'Clean', '', { key: 'P', cls: 'imp-icon-btn', style: impStyle(384), disabled: !tile?.pollution && !tile?.fallout, title: tile?.pollution || tile?.fallout ? `Clean ${tile?.pollution ? 'pollution' : 'fallout'}${jt('clean')}` : 'No pollution here' })}`;
         if (compact) {
           B[B.length] = gridInner;
         } else {
@@ -4635,20 +5277,13 @@ export class App {
         }
       }
       if (ut.spy) {
-        P[P.length] = btn('spy-menu', this.spyMenuOpen ? 'Espionage ▴' : 'Espionage…', glyph('spy'), {
-          title: 'Open espionage operations',
+        // Missions open as a dialog once the unit stands in a foreign city (Civ II pop-up).
+        const inForeign = !!cityHere && cityHere.civId !== pid;
+        P[P.length] = btn('spy-menu', 'Missions…', glyph('spy'), {
+          title: inForeign ? `Espionage missions in ${cityHere!.name}` : 'Espionage missions',
+          disabled: !inForeign,
+          reason: 'Move into a foreign city (or next to a lone foreign unit) to choose a mission.',
         });
-        if (this.spyMenuOpen) {
-          const spy = (a: SpyActionId, label: string) =>
-            `<button type="button" class="act-btn spy-act" data-spy-action="${a}"><span class="act-label">${label}</span></button>`;
-          P[P.length] = `<div class="spy-menu" data-testid="spy-menu">
-            ${spy('investigate', 'Investigate City')}
-            ${spy('steal_tech', 'Steal Tech')}
-            ${spy('sabotage', 'Sabotage')}
-            ${spy('incite', 'Incite Revolt')}
-            ${spy('embassy', 'Establish Embassy')}
-          </div>`;
-        }
       }
       if (ut.caravan) {
         const co = g.caravanOptions(u);
@@ -4715,7 +5350,7 @@ export class App {
       }
       S[S.length] = btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
-        title: 'Disband this unit',
+        title: 'Disband this unit (Shift+D)',
       });
       if (!compact) {
         html += P.join('') + S.join('');
@@ -5392,12 +6027,15 @@ export class App {
               <summary class="cheat-title">Keyboard shortcuts</summary>
               <dl class="cheat-keys">
                 <dt><kbd>Click</kbd></dt><dd>Select / move</dd>
+                <dt><kbd>Keypad</kbd> <kbd>←↑→↓</kbd></dt><dd>Move unit (Home/End/PgUp/PgDn: diagonals)</dd>
+                <dt><kbd>Shift</kbd>+<kbd>←↑→↓</kbd></dt><dd>Pan · drag · screen edge · wheel zoom</dd>
                 <dt><kbd>RMB</kbd> <kbd>G</kbd></dt><dd>Goto</dd>
-                <dt><kbd>Tab</kbd></dt><dd>Next unit</dd>
+                <dt><kbd>Tab</kbd> <kbd>W</kbd></dt><dd>Next unit · wait</dd>
                 <dt><kbd>Space</kbd></dt><dd>Skip</dd>
-                <dt><kbd>Enter</kbd></dt><dd>End turn</dd>
-                <dt><kbd>WASD</kbd></dt><dd>Pan · wheel zoom</dd>
+                <dt><kbd>F</kbd> <kbd>S</kbd> <kbd>U</kbd></dt><dd>Fortify · sentry · unload/wake</dd>
+                <dt><kbd>Enter</kbd> <kbd>Ctrl+N</kbd></dt><dd>End turn</dd>
               </dl>
+              <p class="muted cheat-more">Full list: Civilopedia → Rules → Keyboard.</p>
             </details>`;
         }
       }
@@ -5508,6 +6146,12 @@ export class App {
     const panel = this.root.querySelector('[data-testid="combat-feedback"]') as HTMLElement | null;
     if (!panel) return;
     const g = this.game;
+    // Nuclear blasts: a big burst where the warhead fell.
+    if (g?.lastNuke && g.lastNuke.seq !== this.shownNukeSeq && this.renderer) {
+      this.shownNukeSeq = g.lastNuke.seq;
+      this.renderer.bursts.push({ x: g.lastNuke.x, y: g.lastNuke.y, born: performance.now(), big: true });
+      this.requestRender();
+    }
     const fb = g?.lastCombatFeedback ?? null;
     if (!fb || fb.seq === this.shownCombatFeedbackSeq) return;
     this.shownCombatFeedbackSeq = fb.seq;
@@ -5521,6 +6165,8 @@ export class App {
         `${fb.attackerName} −${fb.damageToAttacker}`,
         `${fb.defenderName} −${fb.damageToDefender}`,
       ].join(' · ');
+      // Civ II: the losing unit explodes on the map.
+      if (fb.defenderDied || fb.attackerDied) this.renderer.bursts.push({ x: g.lastCombatAt.x, y: g.lastCombatAt.y, born: performance.now() });
       this.renderer.floaters.push({
         x: g.lastCombatAt.x,
         y: g.lastCombatAt.y,
@@ -6363,6 +7009,7 @@ export class App {
       <div class="modal city-modal" data-testid="city-modal">
         ${this.modalTitlebar(city.name, `Size ${city.size}`)}
         <div class="modal-body city-body">
+          ${this.namePromptCityId === city.id ? `<form class="city-name-prompt" data-testid="city-name-prompt"><label>Name this city: <input type="text" maxlength="24" value="${escAttr(city.name)}" data-testid="city-name-input" /></label> <button type="submit" class="primary" data-testid="city-name-ok">OK</button></form>` : ''}
           <div class="city-top">
             <div class="yield-ledger" data-testid="yield-ledger">
               <div class="ledger-title">City yields</div>
@@ -6814,6 +7461,15 @@ export class App {
         this.updateHUD();
       });
     });
+    // Civ II 'b': name the new city (defaults to the next name on the civ's list).
+    overlay.querySelector('[data-testid="city-name-prompt"]')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const input = overlay.querySelector('[data-testid="city-name-input"]') as HTMLInputElement | null;
+      const name = input?.value.trim() ?? '';
+      this.namePromptCityId = null;
+      if (name && name !== city.name) this.showToast(g.renameCity(city.id, name));
+      this.showCity();
+    });
     overlay.querySelector('[data-testid="city-rename-form"]')?.addEventListener('submit', (ev) => {
       ev.preventDefault();
       const input = overlay.querySelector('[data-testid="city-rename-input"]') as HTMLInputElement | null;
@@ -6823,6 +7479,7 @@ export class App {
       this.updateHUD();
     });
     this.bindModalClose(overlay, () => {
+      this.namePromptCityId = null;
       this.hideOverlay();
       if (this.game) this.game.screen = 'playing';
       this.screen = 'playing';

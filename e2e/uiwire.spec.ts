@@ -62,41 +62,10 @@ async function duelSetup(page: Page) {
 }
 
 test.describe('UI wiring (desktop)', () => {
-  test('upgrade: button shows target + cost, confirms, then upgrades for gold', async ({ page }) => {
-    await tiny(page);
-    const info = await page.evaluate(() => {
-      const w = window as unknown as W;
-      const g = w.__epochGame;
-      const p = g.config.playerCivId;
-      const city = g.cities.find((c: any) => c.civId === p);
-      const u = g.spawnUnit(p, 'warrior', city.x, city.y);
-      g.playerCiv.gold = 500;
-      g.selectedUnitId = u.id;
-      w.__epochApp.updateHUD();
-      const up = g.upgradeInfo(u);
-      return { id: u.id, to: up.toName, cost: up.cost, ok: up.ok };
-    });
-    expect(info.ok).toBe(true);
-    const btn = page.getByTestId('btn-upgrade');
-    await expect(btn).toBeVisible();
-    await expect(btn).toContainText(info.to);
-    await expect(btn).toContainText(`${info.cost}g`);
-    await btn.click();
-    // First press arms the confirm with the cost; nothing spent yet.
-    await expect(page.getByTestId('btn-upgrade')).toContainText(/Confirm/);
-    expect(await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold)).toBe(500);
-    await page.getByTestId('btn-upgrade').click();
-    const after = await page.evaluate((id) => {
-      const g = (window as unknown as W).__epochGame;
-      const u = g.units.find((x: any) => x.id === id);
-      return { type: u.typeId, gold: g.playerCiv.gold };
-    }, info.id);
-    expect(after.type).not.toBe('warrior');
-    expect(after.gold).toBe(500 - info.cost);
-    await expect(page.getByTestId('ui-toast')).toContainText(/Upgraded/);
-  });
-
-  test('upgrade: Shift+U hotkey when U is taken by Wake', async ({ page }) => {
+  // Build 2 (Civ II parity): units are no longer upgraded for gold — only Leonardo's
+  // (Tinker's) Workshop upgrades them — so the Upgrade button and the U / Shift+U
+  // upgrade hotkeys are gone. These replace the old paid-upgrade tests.
+  test('no paid upgrade: no Upgrade button, and U wakes instead of upgrading', async ({ page }) => {
     await tiny(page);
     const id = await page.evaluate(() => {
       const w = window as unknown as W;
@@ -110,12 +79,16 @@ test.describe('UI wiring (desktop)', () => {
       w.__epochApp.updateHUD();
       return u.id;
     });
-    await expect(page.getByTestId('btn-upgrade')).toContainText(/Shift\+U/);
+    await expect(page.getByTestId('btn-upgrade')).toHaveCount(0);
     await page.getByTestId('play-screen').focus();
     await page.keyboard.press('Shift+U');
-    await page.keyboard.press('Shift+U');
-    const type = await page.evaluate((uid) => (window as unknown as W).__epochGame.units.find((x: any) => x.id === uid).typeId, id);
-    expect(type).not.toBe('warrior');
+    await page.keyboard.press('u');
+    const after = await page.evaluate((uid) => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.units.find((x: any) => x.id === uid);
+      return { type: u.typeId, fortified: u.fortified, gold: g.playerCiv.gold };
+    }, id);
+    expect(after).toEqual({ type: 'warrior', fortified: false, gold: 500 });
   });
 
   test('pillage: destroys the road and ends the turn; disabled button explains why', async ({ page }) => {
@@ -557,7 +530,8 @@ test.describe('UI wiring (desktop)', () => {
       g.refreshVision();
       const woken0 = g.wakeSentriesNearEnemies(p).length;
       const e = g.cities.find((c: any) => c.civId !== p).civId;
-      g.spawnUnit(e, 'warrior', 9, 12);
+      // Build 2 (Civ II): units see 1 tile, so the raider must step into view (next to it).
+      g.spawnUnit(e, 'warrior', 8, 12);
       g.refreshVision();
       const woken = g.wakeSentriesNearEnemies(p).map((u: any) => u.id);
       return { woken0, woken, s: s.id, far: far.id, orders: s.orders, log: g.logEntries.at(-1) };
