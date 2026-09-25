@@ -251,9 +251,10 @@ section('6. Buying and production switching');
   c.production = 'warrior';
   g.reconcileProductionSwitch(c);
   c.shields = 0;
-  check('buy cost: doubled from 0 shields (10 remaining → 50)', g.hurryInfo(c).cost === (20 + 5) * 2, `${g.hurryInfo(c).cost}`);
+  // Build 1 (Civ II): units cost twice as much per shield as improvements.
+  check('buy cost: doubled from 0 shields (10 remaining → 100 for a unit)', g.hurryInfo(c).cost === (20 + 5) * 2 * 2, `${g.hurryInfo(c).cost}`);
   c.shields = 5;
-  check('buy cost: 2r + r²/20 (5 remaining → 11)', g.hurryInfo(c).cost === 10 + 1, `${g.hurryInfo(c).cost}`);
+  check('buy cost: 2r + r²/20, ×2 for units (5 remaining → 22)', g.hurryInfo(c).cost === (10 + 1) * 2, `${g.hurryInfo(c).cost}`);
   civ.techs.push('bronze_working');
   const w = g.spawnCity(p, 9, 9, 4);
   w.production = 'colossus';
@@ -287,6 +288,8 @@ section('6. Buying and production switching');
   o.production = 'warrior';
   o.shields = 9;
   o.shieldCat = 'unit';
+  // Build 1: no free Epoch shields — work forest so the city makes more than 1 shield.
+  for (const w of o.worked) g.map.tiles[o.y + w.dy]![o.x + w.dx]!.terrain = 'forest';
   const before = o.shields;
   g.endTurn();
   check('overflow shields carry into the next item', o.shields > 0 && o.shields < before + 10, `${o.shields}`);
@@ -305,7 +308,8 @@ section('7. Rate limits by government');
 {
   const { g, p } = board();
   const civ = g.civs[p]!;
-  const expect: Record<string, number> = { autocracy: 6, monarchy: 7, collective: 8, senate: 8, commonwealth: 9, creed: 8 };
+  // Build 1: Civ II Democracy (Commonwealth) allows 100% (was 90%).
+  const expect: Record<string, number> = { autocracy: 6, monarchy: 7, collective: 8, senate: 8, commonwealth: 10, creed: 8 };
   for (const [gov, max] of Object.entries(expect)) {
     civ.government = gov as any;
     civ.anarchyTurns = 0;
@@ -391,10 +395,13 @@ section('10. Calendar, time limit, food box');
     t++;
     at[y] = t;
   }
-  check('50 years/turn to 1000 BC (T61)', at[-1000] === 61, `${at[-1000]}`);
+  // build3 (A3 MAP-17/18): the default calendar is now Civ II's 570-turn one — 20 years a
+  // turn to 1000 AD (was 50 years a turn to 1000 BC, 446 turns). Shorter calendars by
+  // difficulty/map size are checked in scripts/audit/A3.check.ts.
+  check('20 years/turn to 1000 AD (T251)', at[1000] === 251 && at[-3980] === 2, `${at[1000]}`);
   check('no year 0; 1 AD reached', at[1] !== undefined && at[0] === undefined);
-  check('1000 AD, 1500 AD, 1750 AD, 1900 AD reached exactly', [1000, 1500, 1750, 1900].every((k) => at[k] !== undefined));
-  check('2020 AD around turn 450', at[2020]! > 400 && at[2020]! <= 500, `T${at[2020]}`);
+  check('1000 AD, 1500 AD, 1750 AD, 1850 AD reached exactly', [1000, 1500, 1750, 1850].every((k) => at[k] !== undefined));
+  check('2020 AD on turn ~570 (Civ II default calendar)', at[2020]! >= 565 && at[2020]! <= 575, `T${at[2020]}`);
   const { g } = board();
   city(g, 0, 3, 3, 3);
   g.year = 2019;

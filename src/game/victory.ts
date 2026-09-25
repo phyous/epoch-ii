@@ -45,6 +45,11 @@ function hostContext(cities: City[]): ScoreContext | null {
   }
 }
 
+/** Future Technology levels a civ has learned (kept for callers of the old helper). */
+export function futureTechLevel(civ: CivState): number {
+  return futureTechCount(civ);
+}
+
 /** Civ II score points (VIC-05..11). */
 export const SCORE_RULES = {
   happy: 2,
