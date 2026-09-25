@@ -14,6 +14,7 @@ import type {
   Screen,
   GovernmentId,
   VeteranLevel,
+  CasualtyRecord,
 } from './types';
 import {
   CIVS,
@@ -366,6 +367,11 @@ export class Game {
     seq: number;
   }) | null = null;
   combatFeedbackSeq = 0;
+  /**
+   * Units lost in combat, all civs (Defense Minister casualties / casualty timeline).
+   * `n` > 1 when a whole stack died with its defender. Capped to the latest 400.
+   */
+  casualties: CasualtyRecord[] = [];
   /** Tile of the most recent combat (UI floating result). Not persisted. */
   lastCombatAt: { x: number; y: number } | null = null;
   /** Set when the player completes a tech this end-turn; UI opens Science picker. Not persisted. */
@@ -945,18 +951,7 @@ export class Game {
     this.lastCombatAt = at ? { x: at.x, y: at.y } : null;
     if (detail?.attacker && detail.defender) result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0);
     const civIds = [attackerCivId, defenderCivId];
-    if (playerInvolved && detail?.attacker && detail.defender && (result.attackerDied || result.defenderDied)) {
-      const lost = result.attackerDied ? detail.attacker : detail.defender;
-      const foe = result.attackerDied ? detail.defender : detail.attacker;
-      if (lost.civId === player && at) {
-        if (!Array.isArray(this.casualties)) this.casualties = [];
-        const n = 1 + (result.defenderDied && lost === detail.defender ? detail.stackLost ?? 0 : 0);
-        for (let i = 0; i < n; i++) {
-          this.casualties.push({ turn: this.turn, year: this.year, unit: this.unitLabel(lost), x: at.x, y: at.y, enemy: this.unitLabel(foe) });
-        }
-        if (this.casualties.length > 200) this.casualties.splice(0, this.casualties.length - 200);
-      }
-    }
+    this.noteCasualties(result, attackerCivId, defenderCivId, at, detail);
     if (playerInvolved) {
       // COMBAT-STATUS-MISMATCH: status ticker + combat panel share the same resolution string
       this.log(result.log, 'combat', at, civIds);
@@ -972,6 +967,41 @@ export class Game {
     } else {
       // Keep history without stomping HUD / player combat-feedback readout
       this.logQuiet(result.log, 'combat', at, civIds);
+    }
+  }
+
+  /** Tally combat deaths, all civs, for the Defense Minister and casualty timeline (never throws). */
+  noteCasualties(
+    result: CombatResult,
+    attackerCivId: number,
+    defenderCivId: number,
+    at?: LogAt,
+    detail?: { attacker?: Unit; defender?: Unit; stackLost?: number }
+  ): void {
+    try {
+      if (!Array.isArray(this.casualties)) this.casualties = [];
+      const x = at?.x ?? detail?.defender?.x ?? -1;
+      const y = at?.y ?? detail?.defender?.y ?? -1;
+      const push = (civId: number, lost: Unit | undefined, foe: Unit | undefined, byCivId: number, n: number) => {
+        if (!lost || n <= 0) return;
+        this.casualties.push({
+          turn: this.turn,
+          year: this.year,
+          civId,
+          typeId: lost.typeId,
+          x,
+          y,
+          byCivId,
+          n,
+          unit: this.unitLabel(lost),
+          enemy: foe ? this.unitLabel(foe) : '',
+        });
+      };
+      if (result.defenderDied) push(defenderCivId, detail?.defender, detail?.attacker, attackerCivId, 1 + (detail?.stackLost ?? 0));
+      if (result.attackerDied) push(attackerCivId, detail?.attacker, detail?.defender, defenderCivId, 1);
+      if (this.casualties.length > 400) this.casualties.splice(0, this.casualties.length - 400);
+    } catch {
+      /* reports only */
     }
   }
 
@@ -4123,11 +4153,6 @@ export class Game {
     this.log(msg, 'info');
   }
 
-  /**
-   * The player's combat losses (Civ II casualty list): unit, date, place and enemy.
-   * Persisted; the last 200 are kept.
-   */
-  casualties: { turn: number; year: number; unit: string; x: number; y: number; enemy: string }[] = [];
 
   /** Most recent nuclear blast (UI draws the explosion once per seq). Not persisted. */
   lastNuke: { x: number; y: number; seq: number } | null = null;

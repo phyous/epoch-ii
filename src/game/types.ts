@@ -551,6 +551,11 @@ export interface GameConfig {
   /** Custom map size (MAP-04): width × height when mapSize is 'custom'. */
   customDims?: { w: number; h: number };
   scenario?: string;
+  /**
+   * Cheat mode was switched on at some point (Civ II Ctrl+K). Sticky: the game is
+   * marked "cheated" for scoring/Hall of Fame even after cheats are turned off.
+   */
+  cheated?: boolean;
   rules?: { simplifiedCombat?: boolean; [k: string]: boolean | undefined };
 }
 
@@ -1281,3 +1286,21 @@ export const ART_ALIAS: Record<string, string> = {
 };
 
 export const VETERAN_LABELS = ['Recruit', 'Veteran'] as const;
+
+/**
+ * One combat loss (Defense Minister casualties, casualty timeline). `n` > 1 when a whole
+ * stack died with its defender. `unit` / `enemy` are nation-named labels. Old saves may
+ * hold player-only records without civId / typeId (treat as the player's losses).
+ */
+export interface CasualtyRecord {
+  turn: number;
+  year: number;
+  civId: number;
+  typeId: string;
+  x: number;
+  y: number;
+  byCivId: number;
+  n: number;
+  unit: string;
+  enemy: string;
+}

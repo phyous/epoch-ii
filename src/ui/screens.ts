@@ -14,6 +14,7 @@ import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp } fro
 import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE } from '../game/government';
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
+import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
 
 export function esc(s: string): string {
   return String(s)
@@ -298,7 +299,8 @@ export function showSpaceship(app: App): void {
 // Save / Load slots
 // ---------------------------------------------------------------------------
 
-function slotTitle(key: string): string {
+function slotTitle(key: string, meta?: SaveMeta): string {
+  if (meta?.name) return meta.name;
   if (key === QUICK_SLOT) return 'Quick save';
   const m = MANUAL_SLOTS.indexOf(key as (typeof MANUAL_SLOTS)[number]);
   if (m >= 0) return `Slot ${m + 1}`;
@@ -317,7 +319,7 @@ function metaLine(m: SaveMeta | undefined): string {
 }
 
 /** Save / Load screen. `fromTitle` hides saving (no game) and loads straight into play. */
-export function showSaves(app: App, opts: { fromTitle?: boolean } = {}): void {
+export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boolean } = {}): void {
   const g = app.game;
   const canSave = !!g && !opts.fromTitle && !g.gameOver;
   const host = opts.fromTitle
@@ -328,27 +330,50 @@ export function showSaves(app: App, opts: { fromTitle?: boolean } = {}): void {
   host.hidden = false;
   const saves = new Map(listSaves().map((m) => [m.key, m]));
   const armed = app.saveArmed;
-  const row = (key: string, kind: 'quick' | 'manual' | 'auto') => {
+  const row = (key: string, kind: 'quick' | 'manual' | 'auto' | 'named') => {
     const m = saves.get(key);
     const saveBtn =
       canSave && kind !== 'auto'
         ? `<button type="button" data-save-to="${key}" data-testid="save-to-${key}" class="${armed === `save:${key}` ? 'armed' : ''}">${m ? (armed === `save:${key}` ? 'Overwrite?' : 'Save here') : 'Save'}</button>`
         : '';
     const loadBtn = m ? `<button type="button" class="primary" data-load="${key}" data-testid="load-${key}">Load</button>` : '';
-    const delBtn = m && kind !== 'quick' ? `<button type="button" class="danger" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${esc(slotTitle(key))}">${armed === `del:${key}` ? 'Delete?' : glyph('disband')}</button>` : '';
-    return `<li class="save-row${m ? '' : ' empty'}" data-testid="save-row-${key}">
-      <div class="save-slot-name">${glyph(kind === 'auto' ? 'load' : 'save')} ${esc(slotTitle(key))}</div>
+    const delBtn = m && kind !== 'quick' ? `<button type="button" class="danger" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${esc(slotTitle(key, m))}">${armed === `del:${key}` ? 'Delete?' : glyph('disband')}</button>` : '';
+    const expBtn = m ? `<button type="button" class="save-export" data-export="${key}" data-testid="export-${key}" title="Download this save as a file" aria-label="Export ${esc(slotTitle(key, m))} to a file">${glyph('unload')}</button>` : '';
+    return `<li class="save-row${m ? '' : ' empty'}${kind === 'named' ? ' named' : ''}" data-testid="save-row-${key}">
+      <div class="save-slot-name">${glyph(kind === 'auto' ? 'load' : 'save')} ${esc(slotTitle(key, m))}</div>
       <div class="save-meta">${metaLine(m)}</div>
-      <div class="save-actions">${saveBtn}${loadBtn}${delBtn}</div>
+      <div class="save-actions">${saveBtn}${loadBtn}${expBtn}${delBtn}</div>
     </li>`;
   };
+  const named = [...saves.values()].filter((m) => m.kind === 'named').sort((a, b) => b.date - a.date);
   const used = [...saves.values()].reduce((a, m) => a + (m.size || 0), 0);
   const body = `
     ${opts.fromTitle ? '<div class="title-modal-backdrop" data-testid="title-saves-backdrop">' : ''}
     <div class="modal saves-modal${opts.fromTitle ? ' title-saves' : ''}" data-testid="saves-modal">
       ${app.modalTitlebar(opts.fromTitle ? 'Load Game' : 'Save / Load', `${saves.size} saved`)}
       <div class="modal-body saves-body">
-        <div class="section-title">Manual saves</div>
+        ${
+          canSave
+            ? `<form class="save-named-form" data-testid="save-named-form">
+            <label class="section-title" for="save-name-input">Save game as</label>
+            <div class="save-named-row">
+              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" maxlength="48" value="${esc(defaultSaveName(app))}" autocomplete="off" />
+              <button type="submit" class="primary" data-testid="save-named-btn">Save</button>
+            </div>
+          </form>`
+            : ''
+        }
+        <div class="save-file-row">
+          ${canSave ? `<button type="button" data-testid="export-current" title="Download the game in progress as a JSON file">${glyph('unload')} Export game to file</button>` : ''}
+          <button type="button" data-testid="import-save" title="Load a save file (.json) exported from Epoch II">${glyph('load')} Import from file…</button>
+        </div>
+        ${
+          named.length
+            ? `<div class="section-title">Named saves <span class="muted">(${named.length})</span></div>
+        <ul class="save-list" data-testid="named-saves">${named.map((m) => row(m.key, 'named')).join('')}</ul>`
+            : ''
+        }
+        <div class="section-title">Slots</div>
         <ul class="save-list">
           ${row(QUICK_SLOT, 'quick')}
           ${MANUAL_SLOTS.map((k) => row(k, 'manual')).join('')}
@@ -381,7 +406,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean } = {}): void {
       app.saveArmed = null;
       const r = key === QUICK_SLOT ? (g!.save(), { ok: true, error: '' }) : g!.saveToSlot(key);
       sfxUiConfirm();
-      app.showToast(r.ok ? `Saved to ${slotTitle(key)}` : r.error || 'Save failed');
+      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}` : r.error || 'Save failed');
       showSaves(app, opts);
     })
   );
@@ -394,6 +419,24 @@ export function showSaves(app: App, opts: { fromTitle?: boolean } = {}): void {
       else app.requestLoad(key);
     })
   );
+  const form = host.querySelector('[data-testid="save-named-form"]') as HTMLFormElement | null;
+  const nameInput = host.querySelector('[data-testid="save-name-input"]') as HTMLInputElement | null;
+  form?.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const r = saveNamed(app, nameInput?.value ?? '');
+    app.showToast(r.ok ? `Saved “${(nameInput?.value ?? '').trim() || defaultSaveName(app)}”` : r.error || 'Save failed');
+    app.saveArmed = null;
+    showSaves(app, opts);
+  });
+  if (opts.focusName && nameInput) {
+    window.setTimeout(() => {
+      nameInput.focus();
+      nameInput.select();
+    }, 30);
+  }
+  host.querySelector('[data-testid="export-current"]')?.addEventListener('click', () => exportSave(app, null));
+  host.querySelector('[data-testid="import-save"]')?.addEventListener('click', () => pickImportFile(app, !!opts.fromTitle, () => showSaves(app, opts)));
+  host.querySelectorAll('[data-export]').forEach((b) => b.addEventListener('click', () => exportSave(app, (b as HTMLElement).dataset.export!)));
   host.querySelectorAll('[data-del]').forEach((b) =>
     b.addEventListener('click', () => {
       const key = (b as HTMLElement).dataset.del!;
@@ -675,6 +718,12 @@ export function renderMilitaryTab(app: App): string {
   for (const c of g.cities.filter((x) => x.civId === pid)) {
     for (const r of citySupportRows(g, c)) shieldCost.set(r.unit.id, r.shield);
   }
+  // Defense Minister: units in production per type (ADV-12), including types not yet fielded.
+  const building = new Map<string, number>();
+  for (const c of g.cities.filter((x) => x.civId === pid)) {
+    if (c.production && UNIT_TYPES.some((t) => t.id === c.production)) building.set(c.production, (building.get(c.production) ?? 0) + 1);
+  }
+  for (const id of building.keys()) if (!byType.has(id)) byType.set(id, []);
   const typeRows = [...byType.entries()]
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
     .map(([typeId, list]) => {
@@ -693,6 +742,7 @@ export function renderMilitaryTab(app: App): string {
         <td data-label="Veteran" class="num">${vets || '—'}</td>
         <td data-label="Wounded" class="num">${hurt || '—'}</td>
         <td data-label="Upkeep" class="num">${upkeep ? `${upkeep}⛨` : 'free'}</td>
+        <td data-label="In production" class="num" data-testid="mil-building-${typeId}">${building.get(typeId) ?? '—'}</td>
       </tr>`;
     })
     .join('');
@@ -741,8 +791,8 @@ export function renderMilitaryTab(app: App): string {
   return `<div class="mil-view" data-testid="military-view">
     <p class="mil-sum">${units.length} units · upkeep <strong>${totalSh}</strong> shields/turn · ${free} free per city under ${esc(getGovernment(civ.government).name)}${atWar.length ? ` · <span class="neg">At war: ${esc(atWar.join(', '))}</span>` : ''}</p>
     <table class="city-table mil-table">
-      <thead><tr><th>Unit</th><th class="num">Count</th><th class="num">In cities</th><th class="num">Field</th><th class="num">Vet</th><th class="num">Hurt</th><th class="num">Upkeep</th></tr></thead>
-      <tbody>${typeRows || '<tr><td colspan="7" class="muted">No units.</td></tr>'}</tbody>
+      <thead><tr><th>Unit</th><th class="num">Count</th><th class="num">In cities</th><th class="num">Field</th><th class="num">Vet</th><th class="num">Hurt</th><th class="num">Upkeep</th><th class="num" title="Cities building this unit">Building</th></tr></thead>
+      <tbody>${typeRows || '<tr><td colspan="8" class="muted">No units.</td></tr>'}</tbody>
     </table>
     <div class="mil-cols">
       <div>

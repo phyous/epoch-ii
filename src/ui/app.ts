@@ -53,6 +53,13 @@ import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudePar
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { confirmAction, confirmDialog } from './confirm';
+import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
+import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
+import { installMenus, toggleMenuPanel } from './menus';
+import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
+import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
+import { quitFlow } from './saves2';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
@@ -101,7 +108,7 @@ function pillageLabel(target: string | null): string {
   };
   return target ? names[target] ?? target : 'improvement';
 }
-type AdvisorTab = 'overview' | 'cities' | 'military' | 'log' | 'score';
+type AdvisorTab = 'overview' | 'cities' | 'military' | 'casualties' | 'attitude' | 'trade' | 'intel' | 'score' | 'log';
 
 /** Original one-line civ flavor (not Civ wiki text). */
 const CIV_TRAIT_BLURBS: Record<number, string> = {
@@ -711,13 +718,7 @@ export class App {
         <div class="civ2-frame title-modal-frame" role="dialog" aria-labelledby="credits-title">
           ${this.modalTitlebar('Credits', '', 'btn-credits-close')}
           <div class="title-modal-body credits-body">
-            <p><strong>Epoch II</strong> — original empire-builder homage.</p>
-            <ul class="credits-list">
-              <li>Design &amp; code — Epoch II team</li>
-              <li>Pixel art &amp; chrome — original assets only</li>
-              <li>Audio — original loops &amp; stingers</li>
-            </ul>
-            <p class="ip-note credits-disclaimer">Not affiliated with Civilization, MicroProse, or any related trademarks. All art and design are original.</p>
+            ${aboutHtml()}
             <div class="title-menu horizontal-menu">
               <button type="button" data-testid="btn-credits-done" class="menu-btn">Close</button>
             </div>
@@ -1108,6 +1109,8 @@ export class App {
       this.forceScienceVictory();
     }
     this.screen = game.screen === 'victory' || game.screen === 'defeat' ? game.screen : 'playing';
+    installMoveTracking(this, game);
+    applyOpeningZoom(this, game);
     this.mountPlayUI();
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
@@ -1565,6 +1568,7 @@ export class App {
     });
 
     this.updateHUD();
+    installMenus(this);
     requestAnimationFrame(() => this.focusPlayShell());
   }
 
@@ -1742,7 +1746,15 @@ export class App {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
     const u = g.selectedUnit();
-    if (!u || u.civId !== g.config.playerCivId) return;
+    // View Pieces mode, or no unit of ours selected: right-click inspects the tile (PRES-25).
+    if (view.pieces || !u || u.civId !== g.config.playerCivId) {
+      const t = this.tileFromClient(e.clientX, e.clientY);
+      if (t) {
+        if (view.pieces) viewHover(this, t.x, t.y);
+        this.showTileInfo(t.x, t.y, e.clientX, e.clientY);
+      }
+      return;
+    }
     // Optional: Shift+right-click still toggles fortify
     if (e.shiftKey) {
       if (u.fortified) g.wakeUnit(u);
@@ -2033,6 +2045,7 @@ export class App {
       this.handleTargetTap(t.x, t.y);
       return;
     }
+    if (viewTap(this, t.x, t.y, e.clientX, e.clientY)) return;
     const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
     // Pending two-tap attack on another tile: a tap elsewhere cancels it.
     if (this.pendingAttack && (this.pendingAttack.x !== t.x || this.pendingAttack.y !== t.y)) this.clearAttackPreview();
@@ -3159,6 +3172,10 @@ export class App {
       canvas.style.cursor = 'default';
       return;
     }
+    if (viewHover(this, tile.x, tile.y)) {
+      canvas.style.cursor = 'help';
+      return;
+    }
     if (this.gotoMode || this.targetMode) {
       canvas.style.cursor = 'crosshair';
       return;
@@ -3221,6 +3238,11 @@ export class App {
   }
 
   toggleDrawer(): void {
+    // Desktop: the same button opens the Civ II menu panel.
+    if (!this.isCompact()) {
+      toggleMenuPanel(this);
+      return;
+    }
     if (this.drawerOpen) this.closeDrawer();
     else this.openDrawer();
   }
@@ -3242,6 +3264,8 @@ export class App {
 
   onKeyDown(e: KeyboardEvent): void {
     if (this.isTypingTarget(e.target)) return;
+    // Civ II menu hotkeys, view mode and city ←/→ (src/ui/commands.ts).
+    if (handleHotkey(this, e)) return;
     const k = e.key.toLowerCase();
     this.keys.add(k);
     const g = this.game;
@@ -3751,7 +3775,8 @@ export class App {
       const since = now - this.lastRenderAt;
       const pulse =
         (!!sel && sel.civId === g.config.playerCivId && since > 80) ||
-        ((this.renderer.floaters.length > 0 || this.renderer.bursts.length > 0) && since > 33);
+        ((this.renderer.floaters.length > 0 || this.renderer.bursts.length > 0) && since > 33) ||
+        (this.renderer.slides.size > 0 && since > 15);
       if (this.renderDirty || panning || pulse || since > 500) {
         this.renderDirty = false;
         this.lastRenderAt = now;
@@ -5628,6 +5653,7 @@ export class App {
               <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
+            ${optionsExtrasHtml(this)}
           </div>
           <div class="btn-row">
             <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
@@ -5716,18 +5742,9 @@ export class App {
       tipsBtn.setAttribute('aria-pressed', String(on));
       sfxUiClick();
     });
-    const quit = overlay.querySelector('[data-testid="opt-quit"]') as HTMLButtonElement;
-    quit.addEventListener('click', () => {
-      if (quit.dataset.armed !== '1') {
-        quit.dataset.armed = '1';
-        quit.textContent = 'Tap again to quit (unsaved progress lost)';
-        return;
-      }
-      cancelAnimationFrame(this.raf);
-      this.hideOverlay();
-      this.game = null;
-      this.showTitle();
-    });
+    bindOptionsExtras(this, overlay);
+    // Quit asks: Keep playing / Save & Quit / Quit without saving (SAVE-05).
+    overlay.querySelector('[data-testid="opt-quit"]')!.addEventListener('click', () => quitFlow(this));
   }
 
   playerMovableUnits() {
@@ -6682,7 +6699,7 @@ export class App {
         let tipAction: 'work' | 'unwork' | 'swap' | 'none' = 'none';
         let confirmLabel = '';
         if (state === 'center') {
-          actionHtml = 'Always worked — the city tile needs no citizen.';
+          actionHtml = 'Always worked — the city tile needs no citizen. Click it to auto-arrange your citizens.';
           actionText = 'City centre, always worked';
         } else if (state === 'fog') {
           actionHtml = 'Nobody has explored this tile yet.';
@@ -7064,6 +7081,7 @@ export class App {
               </div>
             </div>
             <div class="city-view-panel">
+              ${cityNavHtml(this, city)}
               <div class="city-sprite" style="${citySpriteStyle}" title="${civDef.name} city"></div>
               <div class="city-view-meta">
                 <div data-testid="city-coast-label">${
@@ -7084,6 +7102,7 @@ export class App {
                 ${city.celebrating ? `<div class="celeb" data-testid="city-wltkd">${escAttr(celebTitle)}!</div>` : ''}
                 ${isInDisorder(city) ? `<div class="disorder" data-testid="city-disorder">Civil Disorder${city.disorderTurns ? ` (${city.disorderTurns}t)` : ''} — production frozen</div>` : ''}
               </div>
+              ${unitsPresentHtml(this, city)}
             </div>
             <div class="city-radius-wrap" data-testid="citygrid" style="--cg-w:${gridW}px;--cg-h:${gridH}px${this.cityGridFit?.key === gridKey && this.cityGridFit.twoCol ? `;width:${gridW + 2}px;min-width:${gridW + 2}px` : ''}">
               ${gridSummary}
@@ -7112,13 +7131,7 @@ export class App {
           </div>
 
           <div class="city-mid">
-            <div class="storage-box food-box">
-              <div class="box-title">Food Storage</div>
-              <div class="prog-track">
-                <div class="prog-fill food-fill" style="width:${foodPct}%"></div>
-              </div>
-              <div class="box-nums">${city.food} / ${needed}</div>
-            </div>
+            ${foodBoxHtml(city, foodPerTurn, needed)}
             <div class="storage-box prod-box">
               <div class="box-title" data-testid="city-prod-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</div>
               <div class="prog-track">
@@ -7192,7 +7205,7 @@ export class App {
                       </span>
                       <span class="prod-cost cost">(${cost})</span>
                       <span class="prod-eta" data-testid="prod-eta-${id}">${etaForCost(cost)}</span>
-                    </button><button type="button" class="prod-queue-add${queued ? ' queued' : ''}" data-enqueue="${id}" data-testid="enqueue-${id}" title="Add ${escAttr(name)} to the build queue" aria-label="Queue ${escAttr(name)}">+</button></div>`;
+                    </button><button type="button" class="pedia-help prod-help" data-pedia-open="${id}" data-testid="prod-help-${id}" title="${escAttr(name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(name)}">?</button><button type="button" class="prod-queue-add${queued ? ' queued' : ''}" data-enqueue="${id}" data-testid="enqueue-${id}" title="Add ${escAttr(name)} to the build queue" aria-label="Queue ${escAttr(name)}">+</button></div>`;
                   };
                   const unitBtns = units
                     .map((id) => {
@@ -7416,7 +7429,24 @@ export class App {
         sfxUiClick();
       })
     );
-    overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', () => {
+    overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', (ev) => {
+      // CSC-08: Buy asks first (dialog on desktop, second tap on touch) and names the cost.
+      const btn = ev.currentTarget as HTMLElement;
+      confirmAction(
+        this,
+        btn,
+        {
+          title: `Buy ${escAttr(prodName)}?`,
+          body: `Spend <strong data-testid="buy-cost">${hurry.cost} gold</strong> to finish ${escAttr(prodName)} in ${escAttr(city.name)} next turn. Treasury: ${g.playerCiv.gold} gold → ${g.playerCiv.gold - hurry.cost}.`,
+          confirmLabel: `Buy for ${hurry.cost}g`,
+          testId: 'buy-confirm',
+          armedLabel: `Tap again: spend ${hurry.cost} gold`,
+        },
+        () => doBuy(),
+        ev
+      );
+    });
+    const doBuy = () => {
       const msg = g.hurryProduction(city.id);
       // Belt-and-suspenders: never leave a phantom 0/N queue after rush
       const c = g.cities.find((x) => x.id === city.id);
@@ -7429,7 +7459,7 @@ export class App {
       // CITY-PROD-IDLE-NO-PROMPT: rush-complete leaves Idle — prompt next build
       if (c && !c.production && this.maybeShowProductionPicker()) return;
       this.showCity();
-    });
+    };
     const refreshCity = () => {
       this.showCity();
       this.updateHUD();
@@ -7454,11 +7484,29 @@ export class App {
       });
     });
     overlay.querySelectorAll('[data-sell]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (ev) => {
+        // CSC-09: selling is irreversible, so it asks first.
         const id = (btn as HTMLElement).dataset.sell!;
-        g.statusMessage = g.sellBuilding(city.id, id);
-        this.showCity();
-        this.updateHUD();
+        const name = BUILDINGS.find((b) => b.id === id)?.name ?? id;
+        const refund = sellBuildingRefund(id);
+        confirmAction(
+          this,
+          btn as HTMLElement,
+          {
+            title: `Sell ${escAttr(name)}?`,
+            body: `Sell the ${escAttr(name)} in ${escAttr(city.name)} for <strong data-testid="sell-refund">${refund} gold</strong>? It is gone for good; rebuilding costs full price.`,
+            confirmLabel: `Sell for ${refund}g`,
+            danger: true,
+            testId: 'sell-confirm',
+            armedLabel: `Sell? ${refund}g`,
+          },
+          () => {
+            g.statusMessage = g.sellBuilding(city.id, id);
+            this.showCity();
+            this.updateHUD();
+          },
+          ev
+        );
       });
     });
     // Civ II 'b': name the new city (defaults to the next name on the civ's list).
@@ -7478,6 +7526,8 @@ export class App {
       this.showCity();
       this.updateHUD();
     });
+    bindCityExtras(this, overlay, city);
+    bindPediaLinks(this, overlay);
     this.bindModalClose(overlay, () => {
       this.namePromptCityId = null;
       this.hideOverlay();
@@ -7703,6 +7753,7 @@ export class App {
                 <div class="tech-sheet-title">
                   <div class="tech-detail-head">
                     <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
+                    <button type="button" class="pedia-help" data-pedia-open="${selectedTech.id}" data-testid="tech-pedia-btn" title="Open ${escAttr(selectedTech.name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(selectedTech.name)}">?</button>
                     <span class="tech-detail-era">${selectedTech.era}</span>
                   </div>
                   <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
@@ -8023,6 +8074,7 @@ export class App {
       this.updateHUD();
     });
 
+    bindPediaLinks(this, overlay);
     overlay.querySelector('[data-testid="tech-goal-btn"]')?.addEventListener('click', () => {
       if (!this.techSelectedId) return;
       sfxUiConfirm();
@@ -8717,10 +8769,10 @@ export class App {
               {
                 const ico = this.pediaIconHtml(e, 40);
                 return ico
-                  ? `<button type="button" class="pedia-item${selected?.id === e.id ? ' active' : ''}" data-pedia-id="${e.id}" data-testid="pedia-item-${e.id}" style="display:grid;grid-template-columns:40px 1fr;column-gap:8px;align-items:center">
-                <span style="grid-row:1 / span 2;display:flex;align-items:center;justify-content:center;width:40px">${ico}</span>
-                <strong style="grid-column:2">${e.name}</strong>
-                <span class="muted" style="grid-column:2">${e.blurb}</span>
+                  ? `<button type="button" class="pedia-item pedia-item-ico${selected?.id === e.id ? ' active' : ''}" data-pedia-id="${e.id}" data-testid="pedia-item-${e.id}">
+                <span class="pedia-item-art">${ico}</span>
+                <strong class="pedia-item-name">${e.name}</strong>
+                <span class="muted pedia-item-blurb">${e.blurb}</span>
               </button>`
                   : `<button type="button" class="pedia-item${selected?.id === e.id ? ' active' : ''}" data-pedia-id="${e.id}" data-testid="pedia-item-${e.id}">
                 <strong>${e.name}</strong>
@@ -8734,7 +8786,7 @@ export class App {
       ? `${this.pediaIconHtml(selected, 80) ? `<div class="pedia-art" data-testid="pedia-art" style="margin:0 0 0.4rem">${this.pediaIconHtml(selected, 80)}</div>` : ''}<h3 data-testid="pedia-detail-title">${selected.name}</h3>
          <p class="muted pedia-cat-label">${selected.category}</p>
          <ul class="pedia-detail-lines" data-testid="pedia-detail-lines">
-           ${selected.lines.map((l) => `<li>${l}</li>`).join('')}
+           ${selected.lines.map((l) => `<li>${pediaLineHtml(l)}</li>`).join('')}
          </ul>`
       : '<p class="muted">Select an entry.</p>';
     overlay.innerHTML = `
@@ -8765,6 +8817,7 @@ export class App {
         this.showPedia();
       });
     });
+    bindPediaLinks(this, overlay);
     const search = overlay.querySelector('[data-testid="pedia-search"]') as HTMLInputElement | null;
     search?.addEventListener('input', () => {
       this.pediaQuery = search.value;
@@ -8824,46 +8877,46 @@ export class App {
     this.screen = 'advisors';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
-    const reports = buildAdvisorReports(g);
-    const renderLine = (l: AdvisorLine): string => {
-      const tone = l.tone ? ` advisor-tone-${l.tone}` : '';
-      if (l.link) {
-        const cityAttr =
-          l.link.panel === 'city' && l.link.cityId != null
-            ? ` data-city-id="${l.link.cityId}"`
-            : '';
-        return `<button type="button" class="advisor-tip${tone}" data-advisor-link data-panel="${l.link.panel}"${cityAttr} data-testid="advisor-tip">${escAttr(l.text)}</button>`;
-      }
-      return `<p class="advisor-line${tone}">${escAttr(l.text)}</p>`;
-    };
-    const renderLinkBtn = (link: AdvisorLink, idx: number): string => {
-      const cityAttr =
-        link.panel === 'city' && link.cityId != null ? ` data-city-id="${link.cityId}"` : '';
-      return `<button type="button" class="advisor-deep-link" data-advisor-link data-panel="${link.panel}"${cityAttr} data-testid="advisor-link-${link.panel}-${idx}">${escAttr(link.label)}</button>`;
-    };
-    const urgencyLabel = (u: string) => (u === 'war' ? 'Urgent' : u === 'warn' ? 'Attention' : 'Stable');
-    const tabs: { id: AdvisorTab; label: string; icon: string }[] = [
+    const tabs: { id: AdvisorTab; label: string; icon: string; key?: string }[] = [
       { id: 'overview', label: 'Overview', icon: 'advisors' },
-      { id: 'cities', label: 'Cities', icon: 'cities' },
-      { id: 'military', label: 'Military', icon: 'military' },
+      { id: 'cities', label: 'Cities', icon: 'cities', key: 'F1' },
+      { id: 'military', label: 'Military', icon: 'military', key: 'F2' },
+      { id: 'attitude', label: 'Attitude', icon: 'advisors', key: 'F4' },
+      { id: 'trade', label: 'Trade', icon: 'trade', key: 'F5' },
+      { id: 'intel', label: 'Intelligence', icon: 'spy' },
       { id: 'log', label: 'Log', icon: 'log' },
       { id: 'score', label: 'Civ Score', icon: 'advisors' },
     ];
+    const tabOn = (id: AdvisorTab) => this.advisorTab === id || (id === 'military' && this.advisorTab === 'casualties');
     const tabBar = `<div class="advisor-tabs" role="tablist" data-testid="advisor-tabs">${tabs
       .map(
         (t) =>
-          `<button type="button" role="tab" class="advisor-tab${this.advisorTab === t.id ? ' active' : ''}" aria-selected="${this.advisorTab === t.id}" data-advisor-tab="${t.id}" data-testid="advisor-tab-${t.id}">${glyph(t.icon)}<span>${t.label}</span></button>`
+          `<button type="button" role="tab" class="advisor-tab${tabOn(t.id) ? ' active' : ''}" aria-selected="${tabOn(t.id)}" data-advisor-tab="${t.id}" data-testid="advisor-tab-${t.id}"${t.key ? ` title="${t.label} (${t.key})"` : ''}>${glyph(t.icon)}<span>${t.label}</span></button>`
       )
       .join('')}</div>`;
+    // Defense Minister: Units / Casualties page toggle (Civ II ADV-13).
+    const milToggle =
+      this.advisorTab === 'military' || this.advisorTab === 'casualties'
+        ? `<div class="tabs page-tabs" role="tablist" aria-label="Defense Minister page"><button type="button" role="tab" class="tab" data-advisor-tab="military" data-testid="mil-page-units" aria-selected="${this.advisorTab === 'military'}">Units</button><button type="button" role="tab" class="tab" data-advisor-tab="casualties" data-testid="mil-page-casualties" aria-selected="${this.advisorTab === 'casualties'}">Casualties</button></div>`
+        : '';
     if (this.advisorTab !== 'overview') {
       const body =
-        this.advisorTab === 'cities'
+        milToggle +
+        (this.advisorTab === 'cities'
           ? renderCitiesTab(this)
           : this.advisorTab === 'military'
             ? renderMilitaryTab(this)
-            : this.advisorTab === 'score'
-              ? this.renderScoreTab()
-              : renderLogTab(this);
+            : this.advisorTab === 'casualties'
+              ? renderCasualties(this)
+              : this.advisorTab === 'attitude'
+                ? renderAttitudeTab(this)
+                : this.advisorTab === 'trade'
+                  ? renderTradeTab(this)
+                  : this.advisorTab === 'intel'
+                    ? renderIntelTab(this)
+                    : this.advisorTab === 'score'
+                      ? this.renderScoreTab()
+                      : renderLogTab(this));
       overlay.innerHTML = `
       <div class="modal advisors-modal advisors-wide" data-testid="advisors-modal">
         ${this.modalTitlebar('Advisors')}
@@ -8883,30 +8936,21 @@ export class App {
           sfxUiClick();
           this.showRetire();
         });
-      } else bindLogTab(this, overlay);
+        bindReportCommon(this, overlay);
+      } else if (this.advisorTab === 'log') bindLogTab(this, overlay);
+      else bindReportCommon(this, overlay);
       return;
     }
     overlay.innerHTML = `
-      <div class="modal advisors-modal" data-testid="advisors-modal">
+      <div class="modal advisors-modal advisors-wide advisors-overview" data-testid="advisors-modal">
         ${this.modalTitlebar('Advisors')}
         <div class="modal-body">
         ${tabBar}
-        <div class="advisor-grid">
-          ${reports
-            .map(
-              (r) => `<div class="advisor-card advisor-urgency-${r.urgency}" data-urgency="${r.urgency}" data-testid="advisor-${r.id}">
-                <h3><span class="advisor-urgency-pip" data-testid="advisor-urgency-${r.id}" title="${urgencyLabel(r.urgency)}" aria-label="${urgencyLabel(r.urgency)}"></span>${escAttr(r.title)}</h3>
-                ${r.lines.map((l) => renderLine(l)).join('')}
-                <div class="advisor-links" data-testid="advisor-links-${r.id}">
-                  ${r.links.map((link, i) => renderLinkBtn(link, i)).join('')}
-                </div>
-              </div>`
-            )
-            .join('')}
-        </div>
+        ${renderOverview(this)}
         </div>
       </div>`;
     this.bindModalClose(overlay);
+    bindReportCommon(this, overlay);
     overlay.querySelectorAll('[data-advisor-tab]').forEach((b) =>
       b.addEventListener('click', () => {
         sfxUiClick();
@@ -9089,6 +9133,7 @@ export class App {
         </div>
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="science-picker-lead">${escAttr(lead)}</p>
+          ${discoveryPediaHtml(this.sciencePickerDiscovered)}
           ${discTech ? `<p class="science-picker-unlocks" data-testid="science-picker-unlocks">${discTech.category ? `<span class="tech-cat tech-cat-${discTech.category}">${TECH_CATEGORY_LABEL[discTech.category]!.badge}</span> ` : ''}${escAttr(effectBlurb(discTech))} <button type="button" class="advisor-deep-link" data-testid="science-disc-pedia">Civilopedia…</button></p>` : ''}
           ${beakers <= 0 ? `<p class="science-picker-nosci muted" data-testid="science-picker-nosci">${escAttr(this.noScienceReason(civ))} — turn counts show ∞ until beakers flow again.</p>` : ''}
           <div class="science-pick-list" data-testid="science-pick-list">${rows}</div>
@@ -9394,6 +9439,8 @@ export class App {
     if (!g || !tipsOn() || this.screen !== 'playing' || g.turn > 80) return null;
     if (g.config.scenario) return null; // scripted / test scenarios
     if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return null;
+    // Phones: one teaching surface at a time; tips wait until the controls strip is dismissed.
+    if (this.isCompact() && this.root.querySelector('[data-testid="coach-strip"]:not([hidden])')) return null;
     const pid = g.config.playerCivId;
     const civ = g.playerCiv;
     const cities = g.cities.filter((c) => c.civId === pid);

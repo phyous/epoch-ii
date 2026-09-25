@@ -1799,6 +1799,9 @@ test.describe('Epoch II', () => {
     await expect(hurryBtn).toBeEnabled();
     await expect(hurryBtn).toContainText(/Buy for \d+ gold/);
     await hurryBtn.click();
+    // CSC-08: Buy asks for confirmation and names the cost.
+    await expect(page.getByTestId('buy-confirm-body')).toContainText(/gold/);
+    await page.getByTestId('buy-confirm-yes').click();
     // rules2 (Civ II): the bought Granary completes at turn end, not at once.
     await page.evaluate(() => {
       const w = window as unknown as { __epochGame: { endTurn: () => void } };
@@ -2322,6 +2325,7 @@ test.describe('Epoch II', () => {
     });
     await expect(page.getByTestId('btn-hurry')).toBeEnabled();
     await page.getByTestId('btn-hurry').click();
+    await page.getByTestId('buy-confirm-yes').click();
     // rules2 (Civ II): buying fills the shield box and the Warrior completes at turn end.
     const logs = await page.evaluate(() => {
       const g = (window as unknown as { __epochGame: { logEntries: { text: string }[]; cities: { civId: number; production: string | null; shields: number }[]; config: { playerCivId: number } } }).__epochGame;
@@ -3815,6 +3819,10 @@ test.describe('Epoch II', () => {
       (window as unknown as { __epochApp: { showCity: () => void } }).__epochApp.showCity();
     }, before.cityId);
     await page.getByTestId('btn-sell-temple').click();
+    // CSC-09: selling asks first; nothing is sold until confirmed.
+    await expect(page.getByTestId('sell-confirm')).toBeVisible();
+    await expect(page.getByTestId('btn-sell-temple')).toBeVisible();
+    await page.getByTestId('sell-confirm-yes').click();
     await expect(page.getByTestId('btn-sell-temple')).toHaveCount(0);
     await expect(page.getByTestId('bld-list').locator('[data-bld="temple"]')).toHaveCount(0);
   });
