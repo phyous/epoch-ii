@@ -5,6 +5,7 @@ import './ui/screens.css';
 import './ui/ui3.css';
 import './ui/theme.css';
 import { loadAssets } from './ui/assets';
+import { loadCanvasFonts } from './ui/canvasFont';
 import { App } from './ui/app';
 
 const STATUS_ROTATION = [
@@ -105,10 +106,14 @@ async function main(): Promise<void> {
   }, 1400);
 
   try {
-    const assets = await loadAssets((label, ratio) => {
-      setStatus(root, label);
-      if (typeof ratio === 'number') setProgress(root, ratio);
-    });
+    // The first map frame waits for the canvas UI font (loaded alongside the sprites).
+    const [assets] = await Promise.all([
+      loadAssets((label, ratio) => {
+        setStatus(root, label);
+        if (typeof ratio === 'number') setProgress(root, ratio);
+      }),
+      loadCanvasFonts(),
+    ]);
     window.clearInterval(rotateId);
     const app = new App(root, assets);
     app.start();
