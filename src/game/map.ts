@@ -1094,7 +1094,7 @@ export function placeSpecials(map: GameMap, rng: RNG): void {
     let n = 0;
     for (const t of pool) {
       if (n >= target) break;
-      const opts = SPECIALS.filter((s) => s.terrains.includes(t.terrain));
+      const opts = SPECIALS.filter((s) => !s.patterned && s.terrains.includes(t.terrain));
       if (!opts.length || blocked(t)) continue;
       // Fish school in the shallows next to land; whales roam a tile further out.
       // Deserts mostly get oases (the odd oil field); other terrains pick evenly.
@@ -1338,7 +1338,7 @@ export function findStartPositions(
     };
     for (const st of starts) {
       let guard = 0;
-      while (radiusScore(st) < target && guard++ < 20) {
+      while (radiusScore(st) < target && guard++ < 40) {
         let worst: Tile | null = null;
         for (let dy = -2; dy <= 2; dy++) {
           for (let dx = -2; dx <= 2; dx++) {

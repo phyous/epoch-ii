@@ -1,10 +1,9 @@
 import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialists } from './types';
 import type { GameMap } from './map';
-import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial } from './types';
+import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial, grassShieldAt, GRASS_SHIELD } from './types';
 import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonderCity } from './wonders';
 import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } from './government';
 import { tradeRouteBonus, routeTradeValue } from './trade';
-import { pollutionPenalty } from './pollution';
 import { techMineBonus, techTempleRelief } from './techBonuses';
 
 export interface CityYield {
@@ -364,6 +363,7 @@ export function tileWorkScore(t: Tile): number {
   let score = yld.food * 3 + yld.shields * 2 + yld.trade;
   const sp = activeSpecial(t);
   if (sp) score += sp.food * 3 + sp.shields * 2 + sp.trade;
+  else if (grassShieldAt(t)) score += 2;
   if (t.river) score += 2;
   if (t.improvement === 'irrigation') score += 2;
   if (t.improvement === 'farmland') score += 4;
@@ -677,6 +677,27 @@ export interface TileYieldFlags {
   offshore?: boolean;
   /** City centre: counts as having a road (Civ II) and always yields at least 1 shield. */
   cityCenter?: boolean;
+  /** Supermarket: farmland gives +50% food (TIMP-05 / BLD-41). */
+  supermarket?: boolean;
+  /** Superhighways: +50% trade on road/rail tiles without farmland (BLD-40). */
+  superhighways?: boolean;
+}
+
+/**
+ * Tile flags from the city working the tile (shared by calcCityYield, cityTileTrade
+ * and the city-screen previews so they cannot drift). The Colossus only helps the
+ * city it stands in (WON-08 / WON-12).
+ */
+export function cityTileFlags(city: City, civ: CivState): TileYieldFlags {
+  const b = coerceCityArray(city, 'buildings');
+  return {
+    hasColossus: b.includes('colossus') && cityHasActiveWonder(city, civ, 'colossus'),
+    celebrating: !!city.celebrating && !(civ.anarchyTurns > 0),
+    harbor: b.includes('harbor'),
+    offshore: b.includes('offshore_platform'),
+    supermarket: b.includes('supermarket'),
+    superhighways: b.includes('superhighways'),
+  };
 }
 
 /** Food added by irrigation on this terrain (0 if the terrain converts instead). */
@@ -709,9 +730,10 @@ export function tileBaseYield(
     f += sp.food;
     s += sp.shields;
     tr += sp.trade;
-  }
-  if (tile.improvement === 'irrigation') f += irrigationBonus(tile);
-  if (tile.improvement === 'farmland') f += 2;
+  } else if (grassShieldAt(tile)) s += GRASS_SHIELD.shields;
+  // Farmland is irrigation plus, with a Supermarket, +50% food (Civ II, TIMP-05).
+  if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') f += irrigationBonus(tile);
+  if (tile.improvement === 'farmland' && flags.supermarket) f = Math.floor(f * 1.5);
   if (tile.improvement === 'mine') s += mineBonus(tile) + techMineBonus(civ);
   if (tile.terrain === 'ocean') {
     if (flags.harbor) f += 1;
@@ -721,10 +743,14 @@ export function tileBaseYield(
   // grassland, plains and desert only.
   const roadTrade = tile.terrain === 'grassland' || tile.terrain === 'plains' || tile.terrain === 'desert' || tile.terrain === 'river';
   if ((tile.road || flags.cityCenter) && roadTrade) tr += 1;
-  if (tile.rail && roadTrade) tr += 1;
+  // Civ II railroad: +50% shields on the tile, rounded down (TIMP-02); no extra trade.
+  if (tile.rail) s = Math.floor(s * 1.5);
   if (flags.cityCenter && s < 1) s = 1;
   if (tile.river && tile.terrain !== 'river') tr += 1;
-  if (flags.hasColossus && tile.terrain === 'ocean') tr += 1;
+  // Superhighways: +50% trade on road/rail tiles, except farmland (BLD-40).
+  if (flags.superhighways && (tile.road || tile.rail || flags.cityCenter) && tile.improvement !== 'farmland') tr = Math.floor(tr * 1.5);
+  // Colossus (host city only): +1 trade on every tile already producing trade (WON-12).
+  if (flags.hasColossus && tr >= 1) tr += 1;
   // Government tile rules (Civ II): Republic/Democracy +1 trade on trade tiles;
   // celebrating Monarchy/Communism/Fundamentalism cities +1 trade on trade tiles;
   // Despotism −1 on yields > 2 (lifted while celebrating; never under Anarchy).
@@ -736,9 +762,12 @@ export function tileBaseYield(
     if (s > 2) s -= 1;
     if (tr > 2) tr -= 1;
   }
-  const pen = pollutionPenalty(tile);
-  f += pen.food;
-  s += pen.shields;
+  // Civ II (TER-12): a polluted tile loses half its food, shields and trade.
+  if (tile.pollution) {
+    f = Math.floor(f / 2);
+    s = Math.floor(s / 2);
+    tr = Math.floor(tr / 2);
+  }
   return {
     food: Math.max(0, f),
     shields: Math.max(0, s),
@@ -756,17 +785,17 @@ export function tileImprovementAdds(tile: Tile, civ: CivState): string[] {
     if (sp.shields) bits.push(`+${sp.shields} shields`);
     if (sp.trade) bits.push(`+${sp.trade} trade`);
     lines.push(`${sp.name} ${bits.join(' ')}`);
-  }
+  } else if (grassShieldAt(tile)) lines.push('Shield grassland +1 shield');
   if (tile.improvement === 'irrigation') lines.push(`Irrigation +${irrigationBonus(tile)} food`);
-  if (tile.improvement === 'farmland') lines.push('Farmland +2 food');
+  if (tile.improvement === 'farmland') lines.push(`Farmland +${irrigationBonus(tile)} food (+50% with a Supermarket)`);
   if (tile.improvement === 'mine') {
     lines.push(`Mine +${mineBonus(tile) + techMineBonus(civ)} shields`);
   }
   if (tile.improvement === 'fortress') lines.push('Fortress');
   const roadTrade = tile.terrain === 'grassland' || tile.terrain === 'plains' || tile.terrain === 'desert' || tile.terrain === 'river';
   if (tile.road) lines.push(roadTrade ? 'Road +1 trade' : 'Road');
-  if (tile.rail) lines.push(roadTrade ? 'Rail +1 trade' : 'Rail');
-  if (tile.pollution) lines.push('Pollution −1 food · −1 shields');
+  if (tile.rail) lines.push('Rail +50% shields');
+  if (tile.pollution) lines.push('Pollution −50% food, shields and trade');
   return lines;
 }
 
@@ -799,16 +828,9 @@ export function previewYieldIfToggle(
   dx: number,
   dy: number
 ): YieldTogglePreview {
-  const hasColossus = allCities.some(
-    (c) => c.civId === civ.id && c.buildings.includes('colossus')
-  );
   const tile = tileAtOffset(city, map, dx, dy);
   const tileYield = tile
-    ? tileBaseYield(tile, civ, {
-        hasColossus,
-        harbor: city.buildings.includes('harbor'),
-        offshore: city.buildings.includes('offshore_platform'),
-      })
+    ? tileBaseYield(tile, civ, { ...cityTileFlags(city, civ), cityCenter: dx === 0 && dy === 0 })
     : { food: 0, shields: 0, trade: 0 };
 
   const before = calcCityYield(city, map, civ, capitalDist, allCities);
@@ -940,12 +962,12 @@ export function shieldBonusPct(city: City, powered: boolean): number {
 
 /** Sum of trade from the tiles a city works (before routes and corruption). */
 export function cityTileTrade(city: City, map: GameMap, civ: CivState, cities: City[] = []): number {
-  const hasColossus = cities.some((c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('colossus'))
-    && civHasWonder(civ, cities, 'colossus');
+  void cities;
+  const flags = cityTileFlags(city, civ);
   const tiles = workedTiles(city, map);
   let trade = 0;
   tiles.forEach((t, i) => {
-    trade += tileBaseYield(t, civ, { hasColossus, celebrating: !!city.celebrating, cityCenter: i === 0 }).trade;
+    trade += tileBaseYield(t, civ, { ...flags, cityCenter: i === 0 }).trade;
   });
   return trade;
 }
@@ -971,32 +993,30 @@ export function calcCityYield(
   const anarchy = civ.anarchyTurns > 0;
   // Local buildings refs — poison hydrate must not leave .includes on undefined
   const cityBuildings = coerceCityArray(city, 'buildings');
-  const hasColossus = cities.some(
-    (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('colossus')
-  ) && civHasWonder(civ, cities, 'colossus');
-  const hasArchive = cities.some(
-    (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('great_library')
-  ) && civHasWonder(civ, cities, 'great_library');
+  // Ironworks = Civ II King Richard's Crusade: +1 shield on every tile the city works
+  // (centre included) until the owner learns Industrialization (WON-18).
   const hasIronworks = cityBuildings.includes('ironworks') && cityHasActiveWonder(city, civ, 'ironworks');
   const has = (id: string) => cityBuildings.includes(id);
   const wonderHere = (id: string) => cityHasActiveWonder(city, civ, id);
   const civWonder = (id: string) => civHasWonder(civ, cities, id);
   const isCapital = cityBuildings.includes('palace');
 
-  const celebrating = !!city.celebrating && !anarchy;
-  const harbor = has('harbor');
-  const offshore = has('offshore_platform');
+  const flags = cityTileFlags(city, civ);
   let tileTrade = 0;
+  let centreFood = 0;
   tiles.forEach((t, i) => {
-    const y = tileBaseYield(t, civ, { hasColossus, celebrating, harbor, offshore, cityCenter: i === 0 });
+    const y = tileBaseYield(t, civ, { ...flags, cityCenter: i === 0 });
+    if (i === 0) centreFood = y.food;
     food += y.food;
     shields += y.shields;
     trade += y.trade;
   });
   tileTrade = trade;
+  if (hasIronworks) shields += tiles.length;
 
-  // City square: automatic irrigation (+1 food).
+  // City square: automatic irrigation (+1 food); with a Supermarket it counts as farmland.
   food += 1;
+  if (flags.supermarket) food += Math.floor((centreFood + 1) * 1.5) - (centreFood + 1);
 
   // Trade routes (Civ II): both ends earn (tradeA + tradeB + 4) / 8, foreign ×2.
   const rules = rulesByMap.get(map);
@@ -1014,12 +1034,13 @@ export function calcCityYield(
     cities.length ? cities : [city],
     (a, b) => routeTradeValue(a, b, tileTradeOf(a), tileTradeOf(b))
   );
-  const routeTrade = civWonder('crossroads') ? routes * 2 : routes;
+  let routeTrade = civWonder('crossroads') ? routes * 2 : routes;
+  // Superhighways: +50% trade route income (BLD-40).
+  if (flags.superhighways) routeTrade = Math.floor(routeTrade * 1.5);
   trade += routeTrade;
 
   // Factory / Manufacturing Plant / power source (additive), then the host-city wonders.
   shields = Math.floor(shields * (1 + shieldBonusPct(city, hooverPowers(city, civ, map, cities)) / 100));
-  if (hasIronworks) shields = Math.floor(shields * 1.5);
   if (wonderHere('pyramids')) shields = Math.floor(shields * 1.25);
 
   if (cityBuildings.includes('clinic')) food += 1;
@@ -1053,7 +1074,6 @@ export function calcCityYield(
   luxuries = Math.floor(luxuries * (1 + taxPct / 100));
   // Civ II: science bonuses add up (Library +50% and University +50% = +100%).
   science = Math.floor(science * (1 + scienceBonusPct(city, civ, cities) / 100));
-  if (hasArchive) science += 1;
   if (cityBuildings.includes('atomics_lab')) science += 2;
 
   science = Math.floor(science * mods.science);

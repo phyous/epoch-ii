@@ -227,6 +227,9 @@ export function prodCategory(id: string): 'unit' | 'improvement' | 'wonder' {
   return BUILDINGS.find((b) => b.id === id)?.wonder ? 'wonder' : 'improvement';
 }
 
+/** Opening advances every civ knows with Accelerated Startup (GEN-14). */
+export const ACCELERATED_TECHS = ['alphabet', 'bronze_working', 'ceremonial_burial', 'pottery'];
+
 /** Content citizens per city before empire-size penalties, by player difficulty (AI uses 4). */
 const CONTENT_BASE: Record<string, number> = Object.fromEntries(
   Object.entries(DIFFICULTY_PROFILES).map(([k, v]) => [k, v.contentBase])
@@ -648,8 +651,15 @@ export class Game {
       // an immediate garrison. Adjacent spawn left capitals empty after T1 found.
       const extra =
         civId === this.config.playerCivId ? diff.humanExtraSettlers : diff.aiExtraSettlers;
-      for (let k = 0; k < 1 + extra; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
+      // Accelerated Startup (GEN-14): the civ starts as if a few centuries in — two more
+      // Settlers and the four cheapest opening advances (Bronze Working, Alphabet…).
+      const accel = this.config.rules?.accelerated ? 2 : 0;
+      for (let k = 0; k < 1 + extra + accel; k++) this.spawnUnit(civId, 'settler', s.x, s.y);
       this.spawnUnit(civId, 'warrior', s.x, s.y);
+      if (accel) {
+        const civ = this.civs[civId]!;
+        for (const t of ACCELERATED_TECHS) if (!civ.techs.includes(t)) civ.techs.push(t);
+      }
     }
     placeHuts(this, starts);
   }
@@ -966,6 +976,8 @@ export class Game {
     let extra = civ ? techExtraMoves(civ, typeId) : 0;
     // Beacon of the Straits: +1 move for ships.
     if (ut.domain === 'sea' && this.hasWonder(civId, 'lighthouse')) extra += 1;
+    // Horizon Fleet (Magellan's Expedition): +2 moves for ships (WON-22).
+    if (ut.domain === 'sea' && this.hasWonder(civId, 'magellan')) extra += 2;
     return ut.moves + extra;
   }
 
@@ -3923,6 +3935,12 @@ export class Game {
       wonderSteps.push({ name: wname('hanging_gardens'), calm: city.buildings.includes('hanging_gardens') ? 3 : 1 });
     }
     if (has('cure')) wonderSteps.push({ name: wname('cure'), cheer: 1 });
+    // Sun Temple = Civ II J. S. Bach's Cathedral: 2 unhappy become content in every city
+    // on its continent (WON-25; the Civ II manual's continent reading, like the Dam).
+    const bach = has('sun_temple') ? wonderCity(this.cities, 'sun_temple') : undefined;
+    if (bach && continentId(this.map.tiles, bach.x, bach.y) === continentId(this.map.tiles, city.x, city.y)) {
+      wonderSteps.push({ name: wname('sun_temple'), calm: 2 });
+    }
     return {
       contentBase,
       empirePenalty,
@@ -4738,6 +4756,11 @@ export class Game {
         const got = this.grantFreeTech(civ);
         if (got) this.log(`${b.name}: the ${civName} learned ${got}.`, 'tech');
       }
+    }
+    if (id === 'eiffel') {
+      // Civ II Eiffel Tower: past misdeeds are forgiven (DIP-20: back to Spotless).
+      const d = ensureDiplo(this);
+      d.reputation[civ.id] = Math.max(d.reputation[civ.id] ?? 0, 90);
     }
     if (id === 'apollo') {
       this.log('The Epoch Spire opens the space race: any civ with Space Flight may now build spaceship parts.', 'victory');

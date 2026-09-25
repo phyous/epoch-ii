@@ -50,7 +50,7 @@ import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle } from '../game/economy';
+import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
 import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
@@ -5721,16 +5721,9 @@ export class App {
     ensureWorkedTiles(city, g.map);
     const worked = workedTiles(city, g.map);
     const workedSet = new Set(worked.map((t) => `${t.x},${t.y}`));
-    const hasColossus = g.cities.some(
-      (c) => c.civId === civ.id && c.buildings.includes('colossus')
-    );
     const cityBuildingsNow = coerceCityArray(city, 'buildings');
-    const yieldFlags = {
-      hasColossus,
-      celebrating: city.celebrating,
-      harbor: cityBuildingsNow.includes('harbor'),
-      offshore: cityBuildingsNow.includes('offshore_platform'),
-    };
+    // Same flags as calcCityYield (Colossus host city only, Supermarket, Superhighways).
+    const yieldFlags = cityTileFlags(city, civ);
     const pid = g.config.playerCivId;
     const ico = (kind: string, cls = 'cg-ico') =>
       `<img class="pix-icon ${cls}" src="./assets/city-ui/${kind}.png" alt="" width="16" height="16" />`;

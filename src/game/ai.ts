@@ -57,6 +57,7 @@ import {
   civBuildingMaintenance,
   isWorkableOffset,
   tileBaseYield,
+  cityTileFlags,
   irrigationBonus,
 } from './economy';
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
@@ -2228,11 +2229,11 @@ function evalDisorder(ctx: Ctx, city: City): boolean {
 
 function assignTiles(ctx: Ctx, city: City, workers: number): void {
   const { game, civ } = ctx;
-  const hasColossus = ctx.cities.some((c) => c.buildings.includes('colossus'));
+  const flags = cityTileFlags(city, civ);
   const center = game.map.tiles[city.y]![city.x]!;
-  const cy = tileBaseYield(center, civ, { hasColossus });
+  const cy = tileBaseYield(center, civ, { ...flags, cityCenter: true });
   const scored = listWorkCandidates(city, game.map).map((c) => {
-    const y = tileBaseYield(c.tile, civ, { hasColossus });
+    const y = tileBaseYield(c.tile, civ, flags);
     return { dx: c.dx, dy: c.dy, f: y.food, s: y.shields, t: y.trade };
   });
   const pick: typeof scored = [];
