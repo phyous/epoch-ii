@@ -1082,7 +1082,7 @@ button.turn-report-more {
 }
 
 /* ——— build3: spaceship diagram and a Launch button that reads as live ——— */
-.ss-diagram { display: block; width: 100%; height: auto; max-height: 180px; border: 1px solid rgba(180, 148, 64, 0.45); image-rendering: auto; }
+.ss-diagram { display: block; width: 100%; height: auto; aspect-ratio: 360 / 150; max-height: 200px; flex: 0 0 auto; border: 1px solid rgba(180, 148, 64, 0.45); }
 .space-modal .ss-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ss-launch-row { justify-content: flex-start; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0 0 0.2rem; }
 .ss-launch-why { font-size: 0.8rem; }

@@ -73,16 +73,22 @@ export function shipDiagramSvg(layout: SpacePartSlot[], structure: number, launc
   const W = 360;
   const H = 150;
   const cy = H / 2;
-  const trussW = Math.min(300, 30 + structure * 7);
-  const x0 = 20;
   const fill: Record<string, string> = { thrust: '#e08a3a', fuel: '#4a8ad8', habitation: '#58b060', life: '#3aa8a0', solar: '#e0c040' };
+  const modules = layout.filter((p) => p.kind !== 'thrust' && p.kind !== 'fuel').length;
+  const x0 = 20;
+  // The spine reaches the last module; trusses still missing are drawn as a dashed red frame.
+  const spineEnd = Math.max(x0 + 60, x0 + 8 * 13 + Math.ceil(modules / 2) * 34);
+  const need = Math.max(structure, layout.length ? Math.max(...layout.map((p) => p.needs)) : 0, 1);
+  const segW = (spineEnd - x0) / need;
   let out = '';
-  // Spine: one segment per truss, with cross-bracing.
-  for (let i = 0; i < structure; i++) {
-    const x = x0 + (i * trussW) / Math.max(1, structure);
-    const w = trussW / Math.max(1, structure);
-    out += `<rect x="${x.toFixed(1)}" y="${cy - 5}" width="${Math.max(2, w - 1).toFixed(1)}" height="10" fill="#8a94a8" stroke="#2a3040" stroke-width="1"/>`;
-    out += `<line x1="${x.toFixed(1)}" y1="${cy - 5}" x2="${(x + w - 1).toFixed(1)}" y2="${cy + 5}" stroke="#4a5468" stroke-width="1"/>`;
+  for (let i = 0; i < need; i++) {
+    const x = x0 + i * segW;
+    if (i < structure) {
+      out += `<rect x="${x.toFixed(1)}" y="${cy - 5}" width="${Math.max(2, segW - 1).toFixed(1)}" height="10" fill="#8a94a8" stroke="#2a3040" stroke-width="1"/>`;
+      out += `<line x1="${x.toFixed(1)}" y1="${cy - 5}" x2="${(x + segW - 1).toFixed(1)}" y2="${cy + 5}" stroke="#4a5468" stroke-width="1"/>`;
+    } else {
+      out += `<rect x="${x.toFixed(1)}" y="${cy - 5}" width="${Math.max(2, segW - 1).toFixed(1)}" height="10" fill="none" stroke="#ff4040" stroke-width="1" stroke-dasharray="2 2"/>`;
+    }
   }
   // Parts: drives stack at the stern (left), modules alternate above / below the spine.
   let drive = 0;
@@ -119,7 +125,7 @@ export function shipDiagramSvg(layout: SpacePartSlot[], structure: number, launc
     }
   });
   const empty = !structure && !layout.length ? `<text x="${W / 2}" y="${cy + 4}" text-anchor="middle" fill="#8090a8" font-size="12">No parts built yet</text>` : '';
-  return `<svg class="ss-diagram" data-testid="ss-diagram" viewBox="0 0 ${W} ${H}" role="img" aria-label="Spaceship layout"><rect width="${W}" height="${H}" fill="#070c18"/>${Array.from({ length: 24 }, (_, i) => `<circle cx="${(i * 97) % W}" cy="${(i * 53) % H}" r="0.8" fill="#9ab"/>`).join('')}${out}${empty}</svg>`;
+  return `<svg class="ss-diagram" data-testid="ss-diagram" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Spaceship layout"><rect width="${W}" height="${H}" fill="#070c18"/>${Array.from({ length: 24 }, (_, i) => `<circle cx="${(i * 97) % W}" cy="${(i * 53) % H}" r="0.8" fill="#9ab"/>`).join('')}${out}${empty}</svg>`;
 }
 
 export function showSpaceship(app: App): void {

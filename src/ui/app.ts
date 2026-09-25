@@ -7937,6 +7937,7 @@ export class App {
   renderScoreTab(): string {
     const g = this.game!;
     const pid = g.config.playerCivId;
+    g.updateCivScores();
     const b = g.victory?.final ? g.victory.final.breakdown : g.scoreBreakdownFor(pid);
     const total = g.victory?.final ? g.victory.final.score : Math.max(0, b.total);
     const rating = civilizationRating(total, g.config.difficulty);

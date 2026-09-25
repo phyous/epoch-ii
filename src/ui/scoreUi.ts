@@ -51,7 +51,7 @@ export function scoreTableHtml(b: Breakdown, opts: { total?: number; conquestBon
   const total = opts.total ?? b.total;
   return `<table class="score-table" data-testid="score-table">
     <tbody>${rows}${bonus}</tbody>
-    <tfoot><tr><th scope="row">Total</th><td></td><td class="score-pts" data-testid="score-total">${total}</td></tr></tfoot>
+    <tfoot><tr><th scope="row">Total</th><td class="score-detail"></td><td class="score-pts" data-testid="score-total">${total}</td></tr></tfoot>
   </table>`;
 }
 

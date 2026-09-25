@@ -103,15 +103,20 @@
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: 0.45rem 0.75rem;
 }
+.form-grid label.rule-field,
 .rule-field {
   display: grid;
+  text-align: left;
+  align-items: start;
+  row-gap: 0.1rem;
   grid-template-columns: auto 1fr;
   align-items: center;
   column-gap: 0.45rem;
   min-height: 44px;
   cursor: pointer;
 }
-.rule-field input { width: 1.15rem; height: 1.15rem; margin: 0; }
+.rule-field input { width: 1.25rem; height: 1.25rem; margin: 0.1rem 0 0; grid-row: 1 / span 2; accent-color: var(--chrome-brass, #a8844a); }
+.rule-field .rule-label { grid-column: 2; color: var(--ink); }
 .rule-field .rule-label { font-weight: 700; }
 .rule-field .world-hint { grid-column: 2; min-height: 0; }
 .rule-field.is-disabled { opacity: 0.6; cursor: not-allowed; }
@@ -126,4 +131,13 @@
   .civ-portrait-col { width: min(100%, 22rem); align-items: center; }
   .civ-profile { width: 100%; box-sizing: border-box; }
   .leader-row { grid-template-columns: 1fr; }
+}
+.form-grid .rule-field input[type='checkbox'] {
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  min-height: 0;
+  padding: 0;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none;
 }
