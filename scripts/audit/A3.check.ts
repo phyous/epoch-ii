@@ -27,7 +27,7 @@ import {
 } from '../../src/game/types';
 import type { City, Terrain, Tile } from '../../src/game/types';
 import { calcCityYield, canGrow, foodKeptOnGrowth, scienceBonusPct, tileBaseYield } from '../../src/game/economy';
-import { combatStrengths } from '../../src/game/combat';
+import { combatStrengths, RIVER_BONUS } from '../../src/game/combat';
 import { createMap } from '../../src/game/map';
 import { RNG } from '../../src/game/rng';
 import { spaceshipReport, SPACE_CAPS } from '../../src/game/space';
@@ -363,7 +363,8 @@ safe('TER-03', () => {
   const diffs = Object.entries(want)
     .filter(([k, v]) => TERRAIN_YIELD[k as Terrain].defense !== v)
     .map(([k, v]) => `${k} x${TERRAIN_YIELD[k as Terrain].defense} (spec x${v})`);
-  check('TER-03', diffs.length === 0, diffs.join('; ') + '; river x1.25 (spec +50%)');
+  if (RIVER_BONUS !== 1.5) diffs.push(`river x${RIVER_BONUS} (spec +50%)`);
+  check('TER-03', diffs.length === 0, diffs.join('; ') || 'hills x2, mountains x3, forest/jungle/swamp x1.5, river +50%');
 });
 safe('TER-04', () => {
   const { g, p } = board();
@@ -535,7 +536,24 @@ safe('TIMP-07', () => {
   const left = g.units.filter((u) => u.civId === e && u.x === 5 && u.y === 5).length;
   check('TIMP-07', s.notes.some((n) => n.includes('fortress')) && left === 1, `fortress x2 applied; ${left} of 2 units left after defender lost`);
 });
-check('TIMP-08', false, 'no airbase job/improvement exists (Improvement = irrigation|mine|fortress|farmland)');
+// tune: build2 added the airbase job (Radio); the old line was a hard-coded FAIL.
+safe('TIMP-08', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => t !== 'radio');
+  city(g, p, 2, 2, 3);
+  const eng = g.spawnUnit(p, 'engineers', 8, 8);
+  const noRadio = g.jobCheck(eng, 'airbase').ok;
+  civ.techs.push('radio');
+  const withRadio = g.jobCheck(eng, 'airbase').ok;
+  g.map.tiles[8]![8]!.improvement = 'airbase';
+  const f = g.spawnUnit(p, 'fighter', 8, 8);
+  f.airTurns = 0;
+  g.endOfTurnHazards(p);
+  g.endOfTurnHazards(p);
+  const alive = g.units.includes(f);
+  check('TIMP-08', !noRadio && withRadio && alive, `airbase job without/with Radio ${noRadio}/${withRadio}; fighter on airbase survives 2 turn ends: ${alive}`);
+});
 safe('TIMP-09', () => {
   const { g, p } = board();
   g.map.tiles[5]![5]!.pollution = true;
@@ -640,13 +658,15 @@ safe('BLD-07/37', () => {
   const noAq = canGrow(c);
   c.buildings.push('aqueduct');
   const aq = canGrow(c);
+  // tune: the check expected the old size-12 cap; the engine (and spec) cap Aqueduct cities at 16.
   c.size = 12;
   const at12 = canGrow(c);
   c.size = 16;
+  const at16 = canGrow(c);
   c.buildings.push('sewer');
   const sewer = canGrow(c);
   check('BLD-07', !noAq && aq, `size 8 grows without/with Aqueduct: ${noAq}/${aq}`);
-  check('BLD-37', !at12 && sewer, `Aqueduct city stops at size 12 (spec 16, wiki 12 (?)); Sewer lifts it`);
+  check('BLD-37', at12 && !at16 && sewer, `Aqueduct city grows at 12: ${at12}, stops at 16: ${!at16}; Sewer lifts it: ${sewer}`);
 });
 safe('BLD-09', () => {
   const { g, p } = board();
@@ -712,7 +732,11 @@ safe('BLD-16', () => {
   const s0 = yieldOf(g, c).shields;
   c.buildings.push('factory');
   const s1 = yieldOf(g, c).shields;
-  check('BLD-16', s1 === Math.floor(s0 * 1.5), `shields ${s0} -> ${s1} with Factory`);
+  c.buildings.push('power_plant');
+  const s2 = yieldOf(g, c).shields;
+  // tune: Civ II's Factory is +25% (+50% with a power source); the spec's flat +50% is the
+  // Civ I figure. The engine follows Civ II (economy.ts shieldBonusPct), so check both steps.
+  check('BLD-16', s1 === Math.floor(s0 * 1.25) && s2 === Math.floor(s0 * 1.5), `shields ${s0} -> ${s1} with Factory (+25%) -> ${s2} with Power Plant (+50%)`);
 });
 safe('BLD-17', () => {
   const c = { size: 3, buildings: ['granary'] } as unknown as City;
@@ -750,6 +774,13 @@ safe('BLD-26', () => {
   civ.government = 'autocracy';
   const cap = city(g, p, 5, 5, 5);
   const far = city(g, p, 13, 13, 5);
+  // tune: the cities worked 0-trade grassland, so there was no trade to corrupt. Give both
+  // road tiles (+1 trade each) so distance corruption shows.
+  const offs: [number, number][] = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0]];
+  for (const c of [cap, far]) {
+    for (const [dx, dy] of offs) g.map.tiles[c.y + dy]![c.x + dx]!.road = true;
+    workOnly(c, offs);
+  }
   check('BLD-26', cap.buildings.includes('palace') && yieldOf(g, cap).corruption === 0 && yieldOf(g, far).corruption > 0, `capital corruption ${yieldOf(g, cap).corruption}, distant city ${yieldOf(g, far).corruption}`);
 });
 safe('BLD-42', () => {

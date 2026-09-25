@@ -2317,7 +2317,7 @@ export class App {
 
   /**
    * Two-line odds card: win chance and target, then both sides' strength, HP and
-   * firepower, with the modifiers that explain them (walls ×3, hills ×1.5…).
+   * firepower, with the modifiers that explain them (walls ×3, hills ×2…).
    */
   oddsCardHtml(x: number, y: number, pv: NonNullable<ReturnType<App['attackPreviewAt']>>): string {
     const g = this.game!;

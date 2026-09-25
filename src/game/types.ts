@@ -1095,6 +1095,7 @@ for (const t of TECHS) {
   if (m) [t.category, t.aiValue, t.civMod] = m;
 }
 
+// TER-03 (tune): Civ II terrain defence — Hills x2, Mountains x3, Forest/Jungle/Swamp x1.5, River +50%.
 export const TERRAIN_YIELD: Record<
   Terrain,
   { food: number; shields: number; trade: number; moveCost: number; defense: number }
@@ -1102,15 +1103,15 @@ export const TERRAIN_YIELD: Record<
   ocean: { food: 1, shields: 0, trade: 2, moveCost: 99, defense: 1 },
   grassland: { food: 2, shields: 0, trade: 0, moveCost: 1, defense: 1 },
   plains: { food: 1, shields: 1, trade: 0, moveCost: 1, defense: 1 },
-  forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.25 },
-  hills: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
-  mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 2 },
+  forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.5 },
+  hills: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 2 },
+  mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 3 },
   desert: { food: 0, shields: 1, trade: 0, moveCost: 1, defense: 1 },
-  swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
+  swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
   tundra: { food: 1, shields: 0, trade: 0, moveCost: 1, defense: 1 },
   glacier: { food: 0, shields: 0, trade: 0, moveCost: 2, defense: 1 },
-  jungle: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
-  river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.25 },
+  jungle: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
+  river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.5 },
 };
 
 /** Human-readable terrain names (pedia, tile info). */

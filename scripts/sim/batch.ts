@@ -6,6 +6,7 @@ import { Game } from '../../src/game/game';
 import { runAI } from '../../src/game/ai';
 import { CIVS, BARBARIAN_CIV_ID, TECHS, BUILDINGS } from '../../src/game/types';
 const WONDER_IDS = new Set(BUILDINGS.filter((b) => b.wonder).map((b) => b.id));
+const BUILDING_NAMES = new Set(BUILDINGS.filter((b) => !b.wonder && !b.spacePart).map((b) => b.name));
 import * as aiNaval from '../../src/game/aiNaval';
 import { aiAnswerEvent, ensureDiplo, pendingEvents, resolveDiploEvent, personalityOf, traitLabels } from '../../src/game/diplomacy';
 
@@ -99,6 +100,9 @@ for (let seed = from; seed <= to; seed++) {
     if (/declare war/i.test(text)) wars++;
     if (/village|nomads|mercenaries|stirred up/.test(text)) huts++;
     if (/sold its/.test(text)) sold++;
+    // tune: buildings completed (non-wonder), for the sold-for-upkeep share.
+    const bm = / built (.+)\.$/.exec(text);
+    if (bm && BUILDING_NAMES.has(bm[1]!)) built++;
     if (process.env.LOG) console.log(g.turn, kind, text);
     origLog(text, kind);
   };
@@ -106,6 +110,7 @@ for (let seed = from; seed <= to; seed++) {
   let improv = '';
   let huts = 0;
   let sold = 0;
+  let built = 0;
   const startUnits = g.units.filter((u) => u.typeId === 'settler');
   const edge = Math.min(...startUnits.map((u) => Math.min(u.x, u.y, g.map.width - 1 - u.x, g.map.height - 1 - u.y)));
   const hutsAtStart = g.map.tiles.flat().filter((t) => t.hut).length;
@@ -209,7 +214,7 @@ for (let seed = from; seed <= to; seed++) {
     `seed ${seed} ${size} end T${g.turn} ${ms}ms victory=${g.victory ? g.victory.type + ':' + name(g.victory.winnerCivId) : 'none'} captures=${captures} (barb ${barbCaptures}, barbCapital<T100 ${barbCapitalLossesBefore100}) wars=${wars}`
   );
   for (const k of [50, 80, 100, 150, 200, 300]) if (snaps[k]) console.log(`  T${k}: ${snaps[k]}`);
-  console.log(`  start edge-dist ${edge}, huts ${hutsAtStart} (popped ${huts}), T150 ${improv}, buildings sold ${sold}`);
+  console.log(`  start edge-dist ${edge}, huts ${hutsAtStart} (popped ${huts}), T150 ${improv}, buildings sold ${sold} of ${built} built`);
   console.log(`  techs@T200: ${techs200}`);
   // build3: end-of-game empire summary (cities / techs / wonders / spaceship / score) and
   // the calendar year, for the A3 sim tables.
@@ -266,6 +271,11 @@ for (let seed = from; seed <= to; seed++) {
     invCaptures: st.invasionCaptures,
     bombard: st.bombardments,
     contacts: st.contacts,
+    launched: g.civs.some((c) => c.space?.launchedTurn != null) ? 1 : 0,
+    spaceWin: g.victory?.type === 'science' ? 1 : 0,
+    conquestWin: g.victory?.type === 'conquest' ? 1 : 0,
+    built,
+    sold,
     ms,
   };
   for (const [k, v] of Object.entries(rec)) totals[k] = (totals[k] ?? 0) + v;
@@ -278,6 +288,9 @@ if (rows.length > 1 || process.env.TABLE) {
   console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) console.log(r);
   const n = totals.games ?? 1;
+  console.log(
+    `\nTUNE ${size} ${n} games: civ captures/game ${((totals.civCaptures ?? 0) / n).toFixed(1)}, wars/game ${((totals.wars ?? 0) / n).toFixed(1)}, launch ${totals.launched ?? 0}/${n}, wins space ${totals.spaceWin ?? 0} conquest ${totals.conquestWin ?? 0}, buildings sold ${totals.sold ?? 0}/${totals.built ?? 0} (${(((totals.sold ?? 0) / Math.max(1, totals.built ?? 0)) * 100).toFixed(1)}%)`
+  );
   console.log(
     `\navg/game: ${Object.entries(totals)
       .filter(([k]) => k !== 'games')

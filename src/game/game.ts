@@ -1834,9 +1834,8 @@ export class Game {
     if (!this.canUnitEnter(unit, x, y)) return false;
 
     const tile = this.map.tiles[y]![x]!;
-    // Foreign units block the tile, except allied units inside an allied city (Civ II).
-    const inAlliedCity = !!this.cityAt(x, y) && this.alliedWith(unit.civId, this.cityAt(x, y)!.civId);
-    const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId && !(inAlliedCity && this.alliedWith(unit.civId, u.civId)));
+    // Foreign units block the tile, except allied units (DIP-10: allies stack, Civ II).
+    const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId && !this.alliedWith(unit.civId, u.civId));
     if (blocker) return false;
     // Non-adjacent hops (air rebase/fly) cost 1 and skip land rules.
     const adjacent = Math.max(Math.abs(x - unit.x), Math.abs(y - unit.y)) === 1;
@@ -2457,8 +2456,10 @@ export class Game {
 
     const defCity = city?.civId === defCiv.id ? city : undefined;
     const defenderCivOf = (d: Unit) => this.civs[d.civId]!;
+    // A stack may mix allies (DIP-10): only units at war with the attacker defend.
+    const atWarDefs = defenders.filter((d) => areAtWar(this.civs[unit.civId]!, defenderCivOf(d)));
     const defender =
-      pickDefender(unit, defenders, tile, defCity, (d) =>
+      pickDefender(unit, atWarDefs.length ? atWarDefs : defenders, tile, defCity, (d) =>
         techDefenseBonus(defenderCivOf(d), d, !!defCity)
       ) ?? defenders[0]!;
     this.clearGoto(defender);
