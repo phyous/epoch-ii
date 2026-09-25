@@ -1,0 +1,1222 @@
+// Spec audit A3 (world & endgame): executable checks for BLD, WON, MAP, TER, TIMP,
+// SPC, VIC, GEN, AI and DIP items of docs/spec/CIV2_SPEC.md.
+//
+//   npx tsx scripts/audit/A3.check.ts          # prints PASS/FAIL per spec ID, exits 0
+//   STRICT=1 npx tsx scripts/audit/A3.check.ts # exits 1 if any check FAILs
+//
+// A FAIL means the game does not meet the spec's acceptance line (a gap recorded in
+// docs/spec/audit/A3.md), not that this script is broken. Deterministic: every Game is
+// seeded and nothing here calls Math.random.
+(globalThis as any).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+(globalThis as any).Audio = class { play() { return Promise.resolve(); } pause() {} addEventListener() {} cloneNode() { return this; } };
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { Game } from '../../src/game/game';
+import {
+  BUILDINGS,
+  TECHS,
+  TERRAIN_YIELD,
+  SPECIALS,
+  MAP_DIMS,
+  PLAYABLE_CIVS,
+  CIVS,
+  TERRAFORM,
+  activeSpecial,
+} from '../../src/game/types';
+import type { City, Terrain, Tile } from '../../src/game/types';
+import { calcCityYield, canGrow, foodKeptOnGrowth, scienceBonusPct, tileBaseYield } from '../../src/game/economy';
+import { combatStrengths } from '../../src/game/combat';
+import { createMap } from '../../src/game/map';
+import { RNG } from '../../src/game/rng';
+import { spaceshipReport } from '../../src/game/space';
+import { computeCivScore } from '../../src/game/victory';
+import {
+  declareWar,
+  makeCeasefire,
+  tickCeasefires,
+  treatyState,
+  giftGold,
+  ensureAttitude,
+  executeProposal,
+  evaluateProposal,
+  playerSneakAttack,
+  reputationOf,
+  formAlliance,
+  ensureDiplo,
+  pairKey,
+} from '../../src/game/diplomacy';
+import { DIFFICULTY_PROFILES } from '../../src/game/difficulty';
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+let pass = 0;
+let fail = 0;
+function check(id: string, ok: boolean, detail = ''): void {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${id.padEnd(16)} ${detail}`);
+  if (ok) pass++;
+  else fail++;
+}
+function section(t: string): void {
+  console.log(`\n-- ${t}`);
+}
+function safe(id: string, fn: () => void): void {
+  try {
+    fn();
+  } catch (err) {
+    check(id, false, `threw: ${(err as Error).message}`);
+  }
+}
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const spec = JSON.parse(fs.readFileSync(path.join(here, '../../docs/spec/civ2_spec.json'), 'utf8'));
+const specItems: { id: string; civ2_name: string }[] = spec.items;
+const idFor = (prefix: string, civ2: string) => specItems.find((i) => i.id.startsWith(prefix) && i.civ2_name === civ2)?.id ?? `${prefix}-?`;
+
+const techName = (id?: string) => (id ? TECHS.find((t) => t.id === id)?.name ?? id : '-');
+const bld = (id: string) => BUILDINGS.find((b) => b.id === id)!;
+
+/**
+ * Two-civ grassland board (Tiny Duel fixture wiped clean). p = 0, e = 1. Both civs start
+ * with no advances; the rival keeps a far-corner capital at (1,14) unless `rival` is false
+ * (so a turn can end without a conquest victory). Ocean from x=16 east.
+ */
+function board(seed = 7, rival = true): { g: Game; p: number; e: number } {
+  const g = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed, scenario: 'tiny' });
+  const p = 0;
+  const e = g.cities.find((c) => c.civId !== p)!.civId;
+  g.units = [];
+  g.cities = [];
+  // First city a civ founds gets the Palace again.
+  g.cityNameIdx = g.cityNameIdx.map(() => 0);
+  for (const row of g.map.tiles) {
+    for (const t of row) {
+      t.terrain = t.x >= 16 ? 'ocean' : 'grassland';
+      t.river = false;
+      t.riverMask = 0;
+      t.road = false;
+      t.rail = false;
+      t.improvement = null;
+      t.pollution = false;
+      t.hut = false;
+      t.special = null;
+      t.explored[p] = true;
+      t.explored[e] = true;
+    }
+  }
+  for (const c of g.civs) {
+    c.atWar = [];
+    c.ceasefires = [];
+    c.alliances = [];
+    c.techs = [];
+    c.researching = null;
+  }
+  g.config.barbarians = 'off';
+  if (rival) {
+    const rc = g.spawnCity(e, 1, 14, 1);
+    rc.production = null;
+  }
+  g.civs[p]!.government = 'monarchy';
+  g.civs[e]!.government = 'monarchy';
+  g.civs[p]!.scienceRate = 5;
+  g.civs[p]!.luxRate = 0;
+  return { g, p, e };
+}
+function city(g: Game, civ: number, x: number, y: number, size: number): City {
+  const c = g.spawnCity(civ, x, y, size);
+  c.production = null;
+  c.food = 0;
+  c.shields = 0;
+  return c;
+}
+function yieldOf(g: Game, c: City) {
+  return calcCityYield(c, g.map, g.civs[c.civId]!, g.capitalDistance(c), g.cities);
+}
+/** Work exactly these offsets (dx,dy) and nothing else. */
+function workOnly(c: City, offs: [number, number][]): void {
+  c.worked = offs.map(([dx, dy]) => ({ dx, dy }));
+  c.specialists = { entertainer: Math.max(0, c.size - offs.length), taxman: 0, scientist: 0 };
+}
+function mood(g: Game, c: City): { happy: number; content: number; unhappy: number } {
+  g.refreshCityMood(c);
+  return { happy: c.happy, content: c.content, unhappy: c.unhappy };
+}
+
+// ---------------------------------------------------------------------------
+section('MAP: world generation, calendar, visibility');
+// ---------------------------------------------------------------------------
+safe('MAP-02', () => {
+  const { g, p } = board();
+  const w = g.map.width;
+  const u = g.spawnUnit(p, 'warrior', w - 1, 5);
+  g.map.tiles[5]![w - 1]!.terrain = 'grassland';
+  g.map.tiles[5]![0]!.terrain = 'grassland';
+  g.map.tiles[5]![w - 2]!.terrain = 'grassland';
+  g.tryMoveOrAttack(u, 0, 5);
+  check('MAP-02', u.x === 0, `1-MP warrior on the east edge ordered east to x=0 ends at x=${u.x} (flat map, no wrap)`);
+});
+safe('MAP-04', () => {
+  const areas = Object.entries(MAP_DIMS).map(([k, d]) => `${k} ${d.w}x${d.h}=${d.w * d.h}`);
+  const small = MAP_DIMS.small.w * MAP_DIMS.small.h;
+  check('MAP-04', small >= 2000 && MAP_DIMS.large.w * MAP_DIMS.large.h >= 9000, `sizes ${areas.join(', ')}; Civ II Small 2000 / Normal 4000 / Large 9000, Custom 1000-10000`);
+});
+function count(tiles: Tile[][], pred: (t: Tile) => boolean): number {
+  let n = 0;
+  for (const row of tiles) for (const t of row) if (pred(t)) n++;
+  return n;
+}
+function landmasses(tiles: Tile[][]): number {
+  const h = tiles.length;
+  const w = tiles[0]!.length;
+  const seen = new Set<number>();
+  let n = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      if (tiles[y]![x]!.terrain === 'ocean' || seen.has(y * w + x)) continue;
+      n++;
+      const st = [y * w + x];
+      seen.add(y * w + x);
+      while (st.length) {
+        const k = st.pop()!;
+        const cx = k % w;
+        const cy = (k - cx) / w;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            const nk = ny * w + nx;
+            if (seen.has(nk) || tiles[ny]![nx]!.terrain === 'ocean') continue;
+            seen.add(nk);
+            st.push(nk);
+          }
+      }
+    }
+  return n;
+}
+/** Sum a statistic over several seeds so one odd world does not decide the check. */
+function worldStat(opts: Record<string, unknown>, stat: (tiles: Tile[][]) => number): number {
+  let s = 0;
+  for (const seed of [11, 12, 13, 14]) s += stat(createMap('medium', new RNG(seed), 20, opts as never).tiles);
+  return s;
+}
+const isLandT = (t: Tile) => t.terrain !== 'ocean';
+safe('MAP-05', () => {
+  const small = worldStat({ landmass: 'small' }, (t) => count(t, isLandT));
+  const large = worldStat({ landmass: 'large' }, (t) => count(t, isLandT));
+  check('MAP-05', large > small, `land tiles (4 seeds, medium): small ${small} vs large ${large}`);
+});
+safe('MAP-06', () => {
+  const arch = worldStat({ landform: 'archipelago' }, landmasses);
+  const cont = worldStat({ landform: 'continents' }, landmasses);
+  check('MAP-06', arch > cont, `landmasses: archipelago ${arch} vs continents ${cont}`);
+});
+safe('MAP-07', () => {
+  const wetSet = (t: Tile) => t.terrain === 'forest' || t.terrain === 'jungle' || t.terrain === 'swamp';
+  const wet = worldStat({ climate: 'wet' }, (t) => count(t, wetSet));
+  const arid = worldStat({ climate: 'arid' }, (t) => count(t, wetSet));
+  check('MAP-07', wet > arid, `forest+jungle+swamp: wet ${wet} vs arid ${arid}`);
+});
+safe('MAP-08', () => {
+  const cold = (t: Tile) => t.terrain === 'tundra' || t.terrain === 'glacier';
+  const cool = worldStat({ temperature: 'cool' }, (t) => count(t, cold));
+  const warm = worldStat({ temperature: 'warm' }, (t) => count(t, cold));
+  check('MAP-08', cool > warm, `tundra+glacier: cool ${cool} vs warm ${warm}`);
+});
+safe('MAP-09', () => {
+  const rough = (t: Tile) => t.terrain === 'hills' || t.terrain === 'mountains';
+  const a3 = worldStat({ age: 3 }, (t) => count(t, rough));
+  const a5 = worldStat({ age: 5 }, (t) => count(t, rough));
+  check('MAP-09', a3 > a5, `hills+mountains: age 3 ${a3} vs age 5 ${a5}`);
+});
+safe('MAP-10', () => {
+  const m = createMap('medium', new RNG(11), 20);
+  const top = m.tiles[0]!.map((t) => t.terrain);
+  const glacierRow = top.every((t) => t === 'glacier');
+  check('MAP-10', glacierRow, `row 0 terrains: ${[...new Set(top)].join('/')} (spec: glacier)`);
+});
+safe('MAP-11', () => {
+  const m = createMap('medium', new RNG(11), 20);
+  let rivers = 0;
+  let mouths = 0;
+  for (const row of m.tiles)
+    for (const t of row) {
+      if (!t.river) continue;
+      rivers++;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+        if (m.tiles[t.y + dy!]?.[t.x + dx!]?.terrain === 'ocean') {
+          mouths++;
+          break;
+        }
+    }
+  check('MAP-11', rivers > 0 && mouths > 0, `${rivers} river tiles, ${mouths} touch water`);
+});
+safe('MAP-12', () => {
+  const m = createMap('medium', new RNG(11), 20);
+  const land = count(m.tiles, isLandT);
+  const sp = count(m.tiles, (t) => !!t.special);
+  check('MAP-12', sp > 0 && sp >= land / 20, `${sp} specials on ${land} land tiles`);
+});
+safe('MAP-13/14/15', () => {
+  const g = new Game({ mapSize: 'medium', difficulty: 'prince', playerCivId: 0, seed: 21, opponents: 5 });
+  const huts = count(g.map.tiles, (t) => t.hut);
+  const oceanHuts = count(g.map.tiles, (t) => t.hut && t.terrain === 'ocean');
+  check('MAP-13', huts > 0 && oceanHuts === 0, `${huts} villages, ${oceanHuts} on ocean`);
+  const starts = g.civs.filter((c) => c.inGame && !c.isBarbarian).map((c) => g.units.find((u) => u.civId === c.id && u.typeId === 'settler')!);
+  let minD = Infinity;
+  for (let i = 0; i < starts.length; i++)
+    for (let j = i + 1; j < starts.length; j++)
+      minD = Math.min(minD, Math.max(Math.abs(starts[i]!.x - starts[j]!.x), Math.abs(starts[i]!.y - starts[j]!.y)));
+  const polar = starts.some((s) => ['glacier', 'tundra', 'ocean'].includes(g.map.tiles[s.y]![s.x]!.terrain));
+  check('MAP-14', minD >= 5 && !polar, `${starts.length} starts, min spacing ${minD}, polar/ocean start ${polar}`);
+  const settlers = g.units.filter((u) => u.civId === 0 && u.typeId === 'settler').length;
+  check('MAP-15', settlers >= 1, `player starts with ${settlers} settler(s)`);
+});
+safe('MAP-17/18', () => {
+  const g = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 3 });
+  const step = Game.nextYear(-4000) - -4000;
+  check('MAP-17', g.year === -4000 && step === 20 && Game.yearStep(2000) === 1, `turn 1 = ${g.year}, first step ${step} years (spec 20), step at 2000 AD = ${Game.yearStep(2000)}`);
+  let y = -4000;
+  let turns = 1;
+  while (y < Game.END_YEAR) {
+    y = Game.nextYear(y);
+    turns++;
+  }
+  // Game length is fixed by the calendar: it cannot vary by difficulty or map size.
+  const varies = false;
+  check('MAP-18', varies && turns >= 420 && turns <= 570, `4000 BC..2020 AD = ${turns} turns on every difficulty/map (spec 570 Chieftain .. 420 Deity)`);
+});
+safe('MAP-22', () => {
+  const { g, p } = board();
+  const c = city(g, p, 4, 4, 3);
+  c.production = 'warrior';
+  c.shields = 9;
+  g.endTurn();
+  const built = g.units.some((u) => u.civId === p && u.typeId === 'warrior' && u.x === 4 && u.y === 4);
+  const ready = g.units.find((u) => u.civId === p && u.typeId === 'warrior');
+  check('MAP-22', built && !!ready && ready.movesLeft > 0, `unit completed in end-turn is ready to move at start of player turn`);
+});
+safe('MAP-25', () => {
+  const { g, p, e } = board();
+  for (const row of g.map.tiles) for (const t of row) t.explored[p] = false;
+  city(g, e, 12, 10, 1);
+  const scout = g.spawnUnit(p, 'warrior', 10, 10);
+  const foe = g.spawnUnit(e, 'warrior', 11, 11);
+  g.refreshVision();
+  const sawFoe = g.map.tiles[foe.y]![foe.x]!.visible[p];
+  scout.x = 2;
+  scout.y = 2;
+  g.refreshVision();
+  const stillExplored = g.map.tiles[10]![10]!.explored[p];
+  const foeHidden = !g.map.tiles[foe.y]![foe.x]!.visible[p];
+  check('MAP-25', sawFoe && stillExplored && foeHidden, `explored stays (${stillExplored}); enemy seen then hidden (${sawFoe}/${foeHidden})`);
+});
+
+// ---------------------------------------------------------------------------
+section('TER: terrain, rivers, specials');
+// ---------------------------------------------------------------------------
+const terrainKey: Record<string, Terrain> = {
+  Desert: 'desert', Forest: 'forest', Glacier: 'glacier', Grassland: 'grassland', Hills: 'hills', Jungle: 'jungle',
+  Mountains: 'mountains', Ocean: 'ocean', Plains: 'plains', Swamp: 'swamp', Tundra: 'tundra',
+};
+safe('TER-01', () => {
+  const have = Object.values(terrainKey).every((t) => TERRAIN_YIELD[t]);
+  check('TER-01', have, `all 11 base terrains defined (+ river overlay)`);
+});
+safe('TER-02', () => {
+  const diffs: string[] = [];
+  for (const row of spec.tables.terrain as { name: string; food: number; shields: number; trade: number; move: number }[]) {
+    const k = terrainKey[row.name];
+    if (!k) continue;
+    const y = TERRAIN_YIELD[k];
+    const mv = k === 'ocean' ? 1 : y.moveCost;
+    if (y.food !== row.food || y.shields !== row.shields || y.trade !== row.trade || mv !== row.move)
+      diffs.push(`${row.name} ${y.food}/${y.shields}/${y.trade} mv${mv} (spec ${row.food}/${row.shields}/${row.trade} mv${row.move})`);
+  }
+  check('TER-02', diffs.length === 0, diffs.join('; ') || 'all match');
+});
+safe('TER-03', () => {
+  const want: Record<string, number> = { hills: 2, mountains: 3, forest: 1.5, jungle: 1.5, swamp: 1.5, grassland: 1 };
+  const diffs = Object.entries(want)
+    .filter(([k, v]) => TERRAIN_YIELD[k as Terrain].defense !== v)
+    .map(([k, v]) => `${k} x${TERRAIN_YIELD[k as Terrain].defense} (spec x${v})`);
+  check('TER-03', diffs.length === 0, diffs.join('; ') + '; river x1.25 (spec +50%)');
+});
+safe('TER-04', () => {
+  const { g, p } = board();
+  g.map.tiles[5]![6]!.terrain = 'hills';
+  const u = g.spawnUnit(p, 'warrior', 5, 5);
+  const ok = g.moveUnit(u, 6, 5);
+  const mc = (t: Terrain) => TERRAIN_YIELD[t].moveCost;
+  const table = mc('grassland') === 1 && mc('forest') === 2 && mc('hills') === 2 && mc('jungle') === 2 && mc('swamp') === 2 && mc('glacier') === 2 && mc('mountains') === 3;
+  check('TER-04', ok && u.movesLeft === 0 && table, `1-MP warrior enters hills with full MP, ends with ${u.movesLeft}; cost table ok=${table}`);
+});
+safe('TER-05', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => t !== 'bridge_building');
+  const t = g.map.tiles[5]![5]!;
+  t.river = true;
+  const s = g.spawnUnit(p, 'settler', 5, 5);
+  const refused = !g.jobCheck(s, 'road').ok;
+  const base = tileBaseYield({ ...t, river: false }, civ).trade;
+  const withR = tileBaseYield(t, civ).trade;
+  check('TER-05', refused && withR === base + 1, `road on river refused w/o Bridge Building: ${refused}; river trade +${withR - base}; defence x1.25 not x1.5`);
+});
+safe('TER-06', () => {
+  const grassSpecials = SPECIALS.filter((s) => s.terrains.includes('grassland')).map((s) => s.name);
+  check('TER-06', grassSpecials.some((n) => /shield/i.test(n)), `grassland specials: ${grassSpecials.join(', ')} (spec: 'shield' grassland 2/1/0)`);
+});
+safe('TER-07', () => {
+  const nameMap: Record<string, string> = { Buffalo: 'bison' };
+  const diffs: string[] = [];
+  for (const row of spec.tables.specials as { name: string; terrain: string; food: number; shields: number; trade: number }[]) {
+    if (row.name.startsWith('Shield')) continue;
+    const id = nameMap[row.name] ?? row.name.toLowerCase();
+    const sp = SPECIALS.find((s) => s.id === id);
+    if (!sp) {
+      diffs.push(`${row.name} missing`);
+      continue;
+    }
+    const k = terrainKey[row.terrain.split('/')[0]!]!;
+    const y = TERRAIN_YIELD[k];
+    const tot = [y.food + sp.food, y.shields + sp.shields, y.trade + sp.trade];
+    if (tot[0] !== row.food || tot[1] !== row.shields || tot[2] !== row.trade)
+      diffs.push(`${row.name} ${tot.join('/')} (spec ${row.food}/${row.shields}/${row.trade})`);
+  }
+  check('TER-07', diffs.length === 0, diffs.join('; '));
+});
+safe('TER-08', () => {
+  const { g, p } = board();
+  const c = city(g, p, 15, 5, 1);
+  c.buildings.push('harbor');
+  const ocean = g.map.tiles[5]![16]!;
+  const f = tileBaseYield(ocean, g.civs[p]!, { harbor: true }).food;
+  check('TER-08', f === 2 && TERRAIN_YIELD.ocean.food === 1 && TERRAIN_YIELD.ocean.trade === 2, `harbour ocean tile food ${f}`);
+});
+safe('TER-10', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 1);
+  c.buildings = c.buildings.filter((b) => b !== 'palace');
+  workOnly(c, []);
+  const y = yieldOf(g, c);
+  // size-1 city with its one citizen as entertainer: food = centre - 2 eaten
+  const centreFood = y.food + 2;
+  const centreShields = y.shields + (y.upkeepShields ?? 0);
+  check('TER-10', centreFood === 3 && centreShields === 1, `grassland city centre ${centreFood} food / ${centreShields} shield (spec 3/1)`);
+});
+safe('TER-11', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.government = 'autocracy';
+  const t: Tile = { ...g.map.tiles[5]![5]!, terrain: 'plains', special: 'wheat', improvement: 'irrigation' };
+  const f = tileBaseYield(t, civ).food;
+  check('TER-11', f === 3, `irrigated wheat plains under Despotism: ${f} food (spec 3)`);
+});
+safe('TER-12', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const t: Tile = { ...g.map.tiles[5]![5]!, improvement: 'irrigation', special: 'cattle' };
+  const clean = tileBaseYield(t, civ);
+  const dirty = tileBaseYield({ ...t, pollution: true }, civ);
+  const half = dirty.food === Math.ceil(clean.food / 2) || dirty.food === Math.floor(clean.food / 2);
+  check('TER-12', dirty.food < clean.food && half && dirty.trade <= Math.ceil(clean.trade / 2), `clean ${clean.food}/${clean.shields}/${clean.trade} polluted ${dirty.food}/${dirty.shields}/${dirty.trade} (spec -50% each)`);
+});
+safe('TER-13', () => {
+  const t = { terrain: 'plains' as Terrain, special: 'wheat' };
+  const before = !!activeSpecial(t);
+  t.terrain = 'grassland';
+  check('TER-13', before && !activeSpecial(t), `wheat stops working after plains -> grassland`);
+});
+safe('TER-14', () => {
+  const y = TERRAIN_YIELD.glacier;
+  const tf = TERRAFORM.glacier;
+  const sp = SPECIALS.filter((s) => s.terrains.includes('glacier')).map((s) => s.id).sort().join(',');
+  check('TER-14', y.food + y.shields + y.trade === 0 && y.moveCost === 2 && tf.mine === 1 && tf.transform === 'tundra' && sp === 'ivory,oil', `glacier 0/0/0 mv2 mine+${tf.mine} ->${tf.transform} specials ${sp}`);
+});
+
+// ---------------------------------------------------------------------------
+section('TIMP: terrain improvements and settler work');
+// ---------------------------------------------------------------------------
+safe('TIMP-01', () => {
+  const { g, p } = board();
+  for (let x = 2; x <= 6; x++) g.map.tiles[5]![x]!.road = true;
+  const u = g.spawnUnit(p, 'warrior', 2, 5);
+  g.moveUnit(u, 3, 5);
+  g.moveUnit(u, 4, 5);
+  g.moveUnit(u, 5, 5);
+  const civ = g.civs[p]!;
+  const plains: Tile = { ...g.map.tiles[5]![5]!, terrain: 'plains', road: false };
+  const forest: Tile = { ...plains, terrain: 'forest' };
+  const dP = tileBaseYield({ ...plains, road: true }, civ).trade - tileBaseYield(plains, civ).trade;
+  const dF = tileBaseYield({ ...forest, road: true }, civ).trade - tileBaseYield(forest, civ).trade;
+  check('TIMP-01', u.x === 5 && dP === 1 && dF === 0, `3 road steps on 1 MP -> x=${u.x}; road trade plains +${dP}, forest +${dF} (spec +1 only on desert/grass/plains)`);
+});
+safe('TIMP-02', () => {
+  const { g, p } = board();
+  for (let x = 2; x <= 9; x++) Object.assign(g.map.tiles[5]![x]!, { road: true, rail: true });
+  const u = g.spawnUnit(p, 'warrior', 2, 5);
+  for (let x = 3; x <= 9; x++) g.moveUnit(u, x, 5);
+  const civ = g.civs[p]!;
+  civ.government = 'monarchy';
+  const forest: Tile = { ...g.map.tiles[6]![6]!, terrain: 'forest', road: true, rail: false };
+  const s0 = tileBaseYield(forest, civ).shields;
+  const s1 = tileBaseYield({ ...forest, rail: true }, civ).shields;
+  check('TIMP-02', u.x === 9 && u.movesLeft === 1 && s1 === 3, `rail move free (x=${u.x}, MP ${u.movesLeft}); forest 2 shields -> ${s1} with rail (spec 3)`);
+});
+safe('TIMP-03', () => {
+  const { g, p } = board();
+  const s = g.spawnUnit(p, 'settler', 8, 8);
+  const refused = !g.jobCheck(s, 'irrigation').ok;
+  const t = g.map.tiles[8]![8]!;
+  const irrigated = tileBaseYield({ ...t, improvement: 'irrigation' }, g.civs[p]!).food;
+  check('TIMP-03', refused && irrigated === 3, `no water: refused=${refused}; irrigated grassland food ${irrigated}`);
+});
+safe('TIMP-04', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => t !== 'explosives');
+  const hills: Tile = { ...g.map.tiles[5]![5]!, terrain: 'hills' };
+  const add = tileBaseYield({ ...hills, improvement: 'mine' }, civ).shields - tileBaseYield(hills, civ).shields;
+  check('TIMP-04', add === 3, `mined hills +${add} shields (spec +3); mine/irrigation share one slot`);
+});
+safe('TIMP-05', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const t: Tile = { ...g.map.tiles[5]![5]!, terrain: 'grassland' };
+  const irr = tileBaseYield({ ...t, improvement: 'irrigation' }, civ).food;
+  const farm = tileBaseYield({ ...t, improvement: 'farmland' }, civ).food;
+  check('TIMP-05', !BUILDINGS.some((b) => b.id === 'supermarket') ? false : farm > irr, `farmland ${farm} vs irrigation ${irr} food with no Supermarket in game (spec: +50% only with Supermarket)`);
+});
+safe('TIMP-06', () => {
+  const { g, p } = board();
+  const s = g.spawnUnit(p, 'settler', 5, 5);
+  const e = g.spawnUnit(p, 'engineers', 6, 6);
+  check('TIMP-06', !g.jobCheck(s, 'transform').ok && g.jobCheck(e, 'transform').ok, `settlers cannot transform, engineers can`);
+});
+safe('TIMP-07', () => {
+  const { g, p, e } = board();
+  declareWar(g.civs[p]!, g.civs[e]!);
+  g.map.tiles[5]![5]!.improvement = 'fortress';
+  const d1 = g.spawnUnit(e, 'spearman', 5, 5);
+  const d2 = g.spawnUnit(e, 'warrior', 5, 5);
+  d1.hp = 1;
+  d2.hp = 1;
+  const a = g.spawnUnit(p, 'tank', 4, 5);
+  const tile = g.map.tiles[5]![5]!;
+  const s = combatStrengths(a, d1, tile, undefined);
+  g.tryAttack(a, 5, 5);
+  const left = g.units.filter((u) => u.civId === e && u.x === 5 && u.y === 5).length;
+  check('TIMP-07', s.notes.some((n) => n.includes('fortress')) && left === 1, `fortress x2 applied; ${left} of 2 units left after defender lost`);
+});
+check('TIMP-08', false, 'no airbase job/improvement exists (Improvement = irrigation|mine|fortress|farmland)');
+safe('TIMP-09', () => {
+  const { g, p } = board();
+  g.map.tiles[5]![5]!.pollution = true;
+  const s = g.spawnUnit(p, 'settler', 5, 5);
+  g.improveTile(s, 'clean');
+  for (let i = 0; i < 3; i++) g.endTurn();
+  check('TIMP-09', !g.map.tiles[5]![5]!.pollution, `pollution cleaned after 3 turns`);
+});
+safe('TIMP-10', () => {
+  const { g, p } = board();
+  Object.assign(g.map.tiles[5]![5]!, { improvement: 'farmland', road: true, rail: true });
+  const u = g.spawnUnit(p, 'warrior', 5, 5);
+  let n = 0;
+  for (let i = 0; i < 6; i++) {
+    u.movesLeft = 1;
+    if (g.pillage(u)) n++;
+  }
+  const t = g.map.tiles[5]![5]!;
+  check('TIMP-10', n === 4 && !t.improvement && !t.road && !t.rail, `${n} pillages cleared farmland+rail tile`);
+});
+safe('TIMP-11/12/13', () => {
+  const { g, p } = board();
+  const s = g.spawnUnit(p, 'settler', 5, 5);
+  const e = g.spawnUnit(p, 'engineers', 5, 5);
+  check('TIMP-11', g.jobTurns(s, 'road') === 2 && g.jobBaseTurns({ terrain: 'hills' }, 'mine') === 10, `road on grassland ${g.jobTurns(s, 'road')} turns; rail ${g.jobBaseTurns({ terrain: 'grassland' }, 'rail')} (spec = road); no river doubling`);
+  check('TIMP-12', g.jobTurns(e, 'mine') * 2 === g.jobTurns(s, 'mine') || g.jobTurns(e, 'irrigation') < g.jobTurns(s, 'irrigation'), `irrigation settlers ${g.jobTurns(s, 'irrigation')}t, engineers ${g.jobTurns(e, 'irrigation')}t`);
+  const s2 = g.spawnUnit(p, 'settler', 7, 7);
+  const s3 = g.spawnUnit(p, 'settler', 7, 7);
+  g.improveTile(s2, 'road');
+  g.improveTile(s3, 'road');
+  g.endTurn();
+  check('TIMP-13', g.map.tiles[7]![7]!.road, `two settlers finish a 2-turn road in 1 turn`);
+});
+safe('TIMP-15', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 3);
+  const s = g.spawnUnit(p, 'settler', 5, 5);
+  const ok = g.joinCity(s);
+  check('TIMP-15', ok && c.size === 4 && !g.units.includes(s), `join city: size ${c.size}`);
+});
+safe('TIMP-17', () => {
+  const { g, p } = board();
+  city(g, p, 5, 5, 1);
+  const s = g.spawnUnit(p, 'settler', 6, 5);
+  check('TIMP-17', g.jobCheck(s, 'irrigation').ok, `tile next to a city (no river/ocean) can be irrigated`);
+});
+
+// ---------------------------------------------------------------------------
+section('BLD: city improvements (stats from the spec table, then effects)');
+// ---------------------------------------------------------------------------
+{
+  const map: Record<string, string | null> = spec.mapping.improvements;
+  for (const row of spec.tables.improvements as { name: string; cost: string; upkeep: string; requires: string; needs_building: string }[]) {
+    const id = idFor('BLD', row.name);
+    const epochName = map[row.name];
+    const b = epochName ? BUILDINGS.find((x) => x.name === epochName) : undefined;
+    if (!b) {
+      check(`${id} stats`, false, `${row.name}: not in the game`);
+      continue;
+    }
+    const cost = Number(row.cost);
+    const up = Number(row.upkeep);
+    const bad: string[] = [];
+    if (Number.isFinite(cost) && b.cost !== cost) bad.push(`cost ${b.cost}≠${cost}`);
+    if (Number.isFinite(up) && b.maintenance !== up) bad.push(`upkeep ${b.maintenance}≠${up}`);
+    const req = row.requires === '-' ? '-' : row.requires;
+    const have = techName(b.requires);
+    const normal = (s: string) => s.toLowerCase().replace(/^the /, '');
+    if (normal(have) !== normal(req)) bad.push(`tech ${have}≠${req}`);
+    check(`${id} stats`, bad.length === 0, `${row.name} (${b.name}): ${bad.join(', ') || 'cost/upkeep/tech match'}`);
+  }
+}
+safe('BLD-01', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const c = city(g, p, 5, 5, 3);
+  c.buildings.push('temple', 'library', 'aqueduct');
+  civ.gold = 100;
+  g.applyBuildingMaintenance(civ);
+  const paid = 100 - civ.gold;
+  civ.gold = 0;
+  const before = c.buildings.length;
+  g.applyBuildingMaintenance(civ);
+  check('BLD-01', paid === 4 && c.buildings.length < before, `paid ${paid} gold for temple+library+aqueduct; unpaid upkeep sold a building (${before}->${c.buildings.length})`);
+});
+safe('BLD-02', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs.push('university', 'banking', 'sanitation', 'robotics', 'computers', 'electronics', 'the_corporation');
+  const c = city(g, p, 5, 5, 3);
+  const leaks = ['university', 'bank', 'sewer', 'mfg_plant', 'research_lab', 'power_plant', 'stock_exchange'].filter((b) => g.cityCanProduce(c, b));
+  check('BLD-02', leaks.length === 0, `buildable without prerequisite building: ${leaks.join(', ') || 'none'}`);
+});
+safe('BLD-03', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 3);
+  const inland = ['harbor', 'offshore_platform', 'coastal_defense', 'port'].filter((b) => g.cityCanProduce(c, b));
+  check('BLD-03', inland.length === 0, `inland city can build: ${inland.join(', ') || 'none'}`);
+});
+safe('BLD-07/37', () => {
+  const c = { size: 8, buildings: [] as string[] } as unknown as City;
+  const noAq = canGrow(c);
+  c.buildings.push('aqueduct');
+  const aq = canGrow(c);
+  c.size = 12;
+  const at12 = canGrow(c);
+  c.size = 16;
+  c.buildings.push('sewer');
+  const sewer = canGrow(c);
+  check('BLD-07', !noAq && aq, `size 8 grows without/with Aqueduct: ${noAq}/${aq}`);
+  check('BLD-37', !at12 && sewer, `Aqueduct city stops at size 12 (spec 16, wiki 12 (?)); Sewer lifts it`);
+});
+safe('BLD-09', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 3);
+  c.buildings.push('barracks');
+  const u = g.spawnUnit(p, 'spearman', 5, 5);
+  u.hp = 3;
+  g.endTurn();
+  check('BLD-09', u.veteran === 1 && u.hp === u.maxHp, `built veteran ${u.veteran}; healed to ${u.hp}/${u.maxHp} in one turn`);
+});
+function unhappyDelta(buildingId: string, techs: string[] = [], size = 8): number {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => !['mysticism', 'theology', 'communism', 'electricity', 'electronics', 'polytheism', 'monotheism', 'radio'].includes(t)).concat(techs);
+  civ.luxRate = 0;
+  const c = city(g, p, 5, 5, size);
+  c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  const a = mood(g, c).unhappy;
+  c.buildings.push(buildingId);
+  const b = mood(g, c).unhappy;
+  return a - b;
+}
+safe('BLD-11', () => {
+  const d = unhappyDelta('cathedral');
+  const dTheo = unhappyDelta('cathedral', ['theology']);
+  check('BLD-11', d === 3 && dTheo === 4, `cathedral calms ${d}; with Theology ${dTheo} (spec 3 / 4)`);
+});
+safe('BLD-12', () => {
+  const { g, p, e } = board();
+  const c = city(g, e, 5, 5, 3);
+  const d = g.spawnUnit(e, 'spearman', 5, 5);
+  const a = g.spawnUnit(p, 'warrior', 4, 5);
+  const s0 = combatStrengths(a, d, g.map.tiles[5]![5]!, c).defense;
+  c.buildings.push('walls');
+  const s1 = combatStrengths(a, d, g.map.tiles[5]![5]!, c).defense;
+  check('BLD-12', Math.abs(s1 / s0 - 3) < 0.01, `walls multiply defence by ${(s1 / s0).toFixed(2)}`);
+});
+safe('BLD-14', () => {
+  const d = unhappyDelta('colosseum');
+  const dE = unhappyDelta('colosseum', ['electronics']);
+  check('BLD-14', d === 3 && dE === 4, `colosseum calms ${d}; with Electronics ${dE} (spec 3 / 4)`);
+});
+safe('BLD-15', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.government = 'autocracy';
+  city(g, p, 1, 1, 3);
+  const c = city(g, p, 12, 12, 6);
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, -1]]) g.map.tiles[12 + dy!]![12 + dx!]!.road = true;
+  const c0 = yieldOf(g, c).corruption;
+  c.buildings.push('courthouse');
+  const c1 = yieldOf(g, c).corruption;
+  check('BLD-15', c0 > 0 && c1 <= Math.ceil(c0 / 2), `corruption ${c0} -> ${c1} with courthouse`);
+});
+safe('BLD-16', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => !['invention', 'steam_engine', 'robotics', 'machine_tools'].includes(t));
+  const c = city(g, p, 5, 5, 4);
+  for (let dx = 4; dx <= 6; dx++) g.map.tiles[4]![dx]!.terrain = 'forest';
+  g.map.tiles[6]![5]!.terrain = 'forest';
+  workOnly(c, [[-1, -1], [0, -1], [1, -1], [0, 1]]);
+  const s0 = yieldOf(g, c).shields;
+  c.buildings.push('factory');
+  const s1 = yieldOf(g, c).shields;
+  check('BLD-16', s1 === Math.floor(s0 * 1.5), `shields ${s0} -> ${s1} with Factory`);
+});
+safe('BLD-17', () => {
+  const c = { size: 3, buildings: ['granary'] } as unknown as City;
+  check('BLD-17', foodKeptOnGrowth(c, 40) === 20, `granary keeps ${foodKeptOnGrowth(c, 40)} of 40`);
+});
+safe('BLD-20/43', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => t !== 'computers');
+  const c = city(g, p, 5, 5, 3);
+  c.buildings.push('library');
+  const lib = scienceBonusPct(c, civ, g.cities);
+  c.buildings.push('university');
+  const uni = scienceBonusPct(c, civ, g.cities);
+  check('BLD-20', lib === 50, `library +${lib}%`);
+  check('BLD-43', uni === 100, `library+university +${uni}%`);
+});
+safe('BLD-22', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.scienceRate = 0;
+  civ.luxRate = 5;
+  const c = city(g, p, 12, 12, 6);
+  c.buildings = ['palace'];
+  for (let dx = -2; dx <= 2; dx++) Object.assign(g.map.tiles[11]![12 + dx]!, { road: true });
+  workOnly(c, [[-2, -1], [-1, -1], [0, -1], [1, -1], [2, -1], [0, 1]]);
+  const y0 = yieldOf(g, c);
+  c.buildings.push('marketplace');
+  const y1 = yieldOf(g, c);
+  check('BLD-22', y1.gold > y0.gold && y1.luxuries > y0.luxuries, `gold ${y0.gold}->${y1.gold}, luxuries ${y0.luxuries}->${y1.luxuries} (spec: both +50%)`);
+});
+safe('BLD-26', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.government = 'autocracy';
+  const cap = city(g, p, 5, 5, 5);
+  const far = city(g, p, 13, 13, 5);
+  check('BLD-26', cap.buildings.includes('palace') && yieldOf(g, cap).corruption === 0 && yieldOf(g, far).corruption > 0, `capital corruption ${yieldOf(g, cap).corruption}, distant city ${yieldOf(g, far).corruption}`);
+});
+safe('BLD-42', () => {
+  const d = unhappyDelta('temple');
+  const dM = unhappyDelta('temple', ['mysticism']);
+  check('BLD-42', d === 1 && dM === 2, `temple calms ${d}; with Mysticism ${dM} (spec 1 / 2; Epoch uses Polytheism)`);
+});
+safe('BLD-05', () => {
+  const { g, p, e } = board(9);
+  declareWar(g.civs[p]!, g.civs[e]!);
+  const c = city(g, e, 6, 6, 4);
+  c.buildings.push('temple', 'library', 'granary', 'marketplace', 'walls', 'barracks', 'courthouse', 'aqueduct');
+  const before = c.buildings.length;
+  const u = g.spawnUnit(p, 'tank', 5, 6);
+  g.tryAttack(u, 6, 6);
+  check('BLD-05', c.civId === p && c.buildings.length < before, `captured city keeps ${c.buildings.length} of ${before} buildings (palace always gone)`);
+});
+
+// ---------------------------------------------------------------------------
+section('WON: wonders');
+// ---------------------------------------------------------------------------
+{
+  const map: Record<string, string | null> = spec.mapping.wonders;
+  for (const row of spec.tables.wonders as { name: string; cost: string; requires: string; obsolete: string }[]) {
+    const id = idFor('WON', row.name);
+    const epochName = map[row.name];
+    const b = epochName ? BUILDINGS.find((x) => x.name === epochName && x.wonder) : undefined;
+    if (!b) {
+      check(`${id} stats`, false, `${row.name}: no such wonder in the game`);
+      continue;
+    }
+    const bad: string[] = [];
+    if (b.cost !== Number(row.cost)) bad.push(`cost ${b.cost}≠${row.cost}`);
+    if (techName(b.requires).toLowerCase() !== row.requires.toLowerCase()) bad.push(`tech ${techName(b.requires)}≠${row.requires}`);
+    const obs = b.obsoleteBy ? techName(b.obsoleteBy) : '-';
+    if (obs.toLowerCase() !== row.obsolete.toLowerCase()) bad.push(`obsolete ${obs}≠${row.obsolete}`);
+    check(`${id} stats`, bad.length === 0, `${row.name} (${b.name}): ${bad.join(', ') || 'cost/tech/obsolete match'}`);
+  }
+}
+safe('WON-01', () => {
+  const { g, p, e } = board();
+  const a = city(g, p, 5, 5, 3);
+  const b = city(g, e, 12, 12, 3);
+  a.buildings.push('pyramids');
+  g.civs[e]!.techs.push('masonry');
+  check('WON-01', !g.cityCanProduce(b, 'pyramids') && bld('pyramids').maintenance === 0, `rival cannot start a built wonder; upkeep 0`);
+});
+safe('WON-02', () => {
+  const { g, p, e } = board();
+  const a = city(g, e, 12, 12, 3);
+  const b = city(g, p, 5, 5, 3);
+  a.production = 'pyramids';
+  b.production = 'pyramids';
+  b.shields = 100;
+  a.shields = 500;
+  a.buildings.push('pyramids');
+  g.onWonderCompleted(a, 'pyramids');
+  const prev = g.productionSwitchPreview(b, 'colossus');
+  check('WON-02', b.production === null && b.shields === 100 && prev.shields === 100 && !prev.penalty, `loser told to switch, keeps ${b.shields} shields, wonder->wonder penalty ${prev.penalty}`);
+});
+safe('WON-04', () => {
+  const { g, p, e } = board();
+  const c = city(g, p, 5, 5, 3);
+  c.buildings.push('great_wall');
+  g.installRules();
+  const d = g.spawnUnit(p, 'spearman', 5, 5);
+  const a = g.spawnUnit(e, 'warrior', 4, 5);
+  const s0 = combatStrengths(a, d, g.map.tiles[5]![5]!, c);
+  g.civs[p]!.techs.push('metallurgy');
+  const s1 = combatStrengths(a, d, g.map.tiles[5]![5]!, c);
+  check('WON-04', s0.notes.some((n) => n.includes('walls')) && !s1.notes.some((n) => n.includes('walls')), `Great Wall walls before/after owner learns Metallurgy: ${s0.notes.includes('walls ×3')}/${s1.notes.includes('walls ×3')}`);
+});
+safe('WON-06', () => {
+  const { g, p } = board();
+  g.civs[p]!.techs.push('trade');
+  const c = city(g, p, 5, 5, 3);
+  c.production = 'pyramids';
+  const car = g.spawnUnit(p, 'caravan', 5, 5);
+  const ok = g.helpWonder(car);
+  check('WON-06', ok && c.shields === UNIT_TYPE_COST('caravan'), `caravan adds its full cost: ${c.shields} shields (Civ II caravan 50; Epoch caravan costs ${UNIT_TYPE_COST('caravan')})`);
+});
+function UNIT_TYPE_COST(id: string): number {
+  return new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 1, scenario: 'tiny' }).prodCost(id);
+}
+safe('WON-07', () => {
+  const { g, p } = board();
+  g.civs[p]!.techs.push('masonry', 'currency');
+  g.civs[p]!.techs.push('industrialization');
+  const c = city(g, p, 5, 5, 3);
+  c.production = 'pyramids';
+  c.shields = bld('pyramids').cost - 100;
+  const w = g.buyCost(c);
+  const rem = g.remainingProduction(c);
+  c.production = 'factory';
+  c.shields = bld('factory').cost - rem;
+  const m = g.buyCost(c);
+  check('WON-07', w === 2 * m, `wonder buy ${w} vs building ${m} for ${rem} remaining shields`);
+});
+safe('WON-08', () => {
+  const { g, p } = board();
+  const a = city(g, p, 15, 3, 3);
+  const b = city(g, p, 15, 10, 3);
+  a.buildings.push('colossus');
+  workOnly(b, [[1, 0]]);
+  b.specialists = { entertainer: 2, taxman: 0, scientist: 0 };
+  // Gross trade (before corruption) so rounding cannot hide the +1.
+  const gross = () => {
+    const y = yieldOf(g, b);
+    return y.trade + y.corruption;
+  };
+  const withC = gross();
+  a.buildings = a.buildings.filter((x) => x !== 'colossus');
+  const without = gross();
+  check('WON-08', withC === without, `Colossus in city A changes city B's trade ${without} -> ${withC} (spec: host city only)`);
+});
+safe('WON-09/VIC-06', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 3);
+  const s0 = computeCivScore(g.civs[p]!, g.cities);
+  c.buildings.push('pyramids');
+  const s1 = computeCivScore(g.civs[p]!, g.cities);
+  check('WON-09', s1 - s0 === 20, `wonder adds ${s1 - s0} score (spec 20)`);
+  check('VIC-06', s1 - s0 === 20, `wonder adds ${s1 - s0} score (spec 20)`);
+});
+safe('WON-15', () => {
+  const d = unhappyDelta('temple');
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.luxRate = 0;
+  const c = city(g, p, 5, 5, 8);
+  c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  c.buildings.push('temple');
+  const a = mood(g, c).unhappy;
+  c.buildings.push('oracle');
+  const b = mood(g, c);
+  check('WON-15', a - b.unhappy === d && b.happy === 0, `Oracle: unhappy ${a}->${b.unhappy}, happy ${b.happy} (spec: doubles temple, no free happy)`);
+});
+safe('WON-16', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 3);
+  c.buildings.push('great_wall');
+  g.installRules();
+  const d = g.spawnUnit(p, 'spearman', 5, 5);
+  const barb = g.spawnUnit(19, 'warrior', 4, 5);
+  const s = combatStrengths(barb, d, g.map.tiles[5]![5]!, c);
+  check('WON-16', s.notes.some((n) => n.includes('walls')) && s.notes.some((n) => n.includes('barbarian')), `vs barbarians: ${s.notes.join(', ')}`);
+});
+safe('WON-17', () => {
+  const { g, p } = board();
+  city(g, p, 5, 5, 3).buildings.push('sun_tzu');
+  const u = g.spawnUnit(p, 'spearman', 5, 5);
+  check('WON-17', u.veteran === 1, `new land unit veteran ${u.veteran} with Sun Tzu`);
+});
+safe('WON-19', () => {
+  const { g, p, e } = board();
+  city(g, p, 5, 5, 3).buildings.push('marco_polo');
+  city(g, e, 12, 12, 3);
+  g.civs[p]!.techs = g.civs[p]!.techs.filter((t) => t !== 'communism');
+  g.applyWonderUpkeep(g.civs[p]!);
+  check('WON-19', g.civs[p]!.embassies.includes(e), `Marco Polo grants embassy with every civ`);
+});
+safe('WON-20', () => {
+  const d = unhappyDelta('michelangelo');
+  check('WON-20', d === unhappyDelta('cathedral'), `Michelangelo calms ${d} like a Cathedral`);
+});
+safe('WON-23', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 8);
+  c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  g.civs[p]!.luxRate = 0;
+  c.buildings.push('shakespeare');
+  check('WON-23', mood(g, c).unhappy === 0, `no unhappy with Shakespeare`);
+});
+safe('WON-27', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const c = city(g, p, 5, 5, 3);
+  c.buildings.push('temple', 'library', 'aqueduct', 'adam_smith');
+  civ.gold = 100;
+  g.applyBuildingMaintenance(civ);
+  check('WON-27', 100 - civ.gold === 2, `upkeep with Adam Smith ${100 - civ.gold} (only the 2-gold Aqueduct)`);
+});
+safe('WON-28', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const c = city(g, p, 5, 5, 3);
+  const n = civ.techs.length;
+  c.buildings.push('darwin');
+  g.onWonderCompleted(c, 'darwin');
+  check('WON-28', civ.techs.length - n === 2, `Darwin grants ${civ.techs.length - n} advances`);
+});
+safe('WON-35', () => {
+  const { g, p, e } = board();
+  declareWar(g.civs[p]!, g.civs[e]!);
+  const spire = city(g, e, 6, 6, 4);
+  spire.buildings.push('apollo');
+  const other = city(g, p, 12, 12, 3);
+  const pc = g.civs[p]!;
+  pc.techs.push('space_flight');
+  const before = g.cityCanProduce(other, 'ss_structure');
+  const u = g.spawnUnit(p, 'tank', 5, 6);
+  g.tryAttack(u, 6, 6);
+  const after = g.cityCanProduce(other, 'ss_structure');
+  check('WON-35', before && after, `space parts buildable before/after the Apollo city is captured: ${before}/${after} (capture razes Apollo and closes the race for everyone)`);
+});
+safe('WON-36', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => t !== 'computers');
+  const c = city(g, p, 5, 5, 3);
+  city(g, p, 12, 12, 3).buildings.push('seti');
+  check('WON-36', scienceBonusPct(c, civ, g.cities) === 50, `SETI adds ${scienceBonusPct(c, civ, g.cities)}% in another city`);
+});
+safe('WON-37', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 4);
+  c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  g.civs[p]!.luxRate = 0;
+  const h0 = mood(g, c).happy;
+  city(g, p, 12, 12, 3).buildings.push('cure');
+  const h1 = mood(g, c).happy;
+  check('WON-37', h1 - h0 === 1, `Cure for Cancer: happy ${h0} -> ${h1}`);
+});
+
+// ---------------------------------------------------------------------------
+section('SPC: spaceship');
+// ---------------------------------------------------------------------------
+function spaceBoard() {
+  const { g, p, e } = board();
+  const cap = city(g, p, 5, 5, 8);
+  const civ = g.civs[p]!;
+  civ.techs.push('space_flight', 'plastics', 'superconductor');
+  return { g, p, e, cap, civ };
+}
+safe('SPC-01', () => {
+  const { g, cap } = spaceBoard();
+  const before = g.cityCanProduce(cap, 'ss_structure');
+  cap.buildings.push('apollo');
+  check('SPC-01', !before && g.cityCanProduce(cap, 'ss_structure'), `SS Structural blocked until Apollo exists`);
+});
+safe('SPC-02/03/04', () => {
+  const r = (c: number, m: number, s: number) => spaceshipReport({ structure: s, component: c, module: m, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 });
+  check('SPC-02', r(2, 1, 7).structure === 7, `structurals counted (no grid); caps truss/drive/habitat ${[32, 8, 6].join('/')} vs Civ II 39/16/12`);
+  check('SPC-03', r(4, 3, 20).flightTurns < r(2, 3, 20).flightTurns, `flight turns 2 drives ${r(2, 3, 20).flightTurns} -> 4 drives ${r(4, 3, 20).flightTurns}`);
+  check('SPC-04', r(2, 1, 20).success < r(2, 3, 20).success, `success 1 module ${r(2, 1, 20).success} -> 3 modules ${r(2, 3, 20).success} (one module type; no habitation/life-support/solar split)`);
+});
+safe('SPC-06/07', () => {
+  const { g, p, cap, civ } = spaceBoard();
+  cap.buildings.push('apollo');
+  civ.space = { structure: 12, component: 2, module: 3, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 };
+  const msg = g.launchSpaceship(p);
+  const sp = civ.space!;
+  check('SPC-06', msg === 'Launched.' && sp.arrivalTurn! > g.turn && g.launchSpaceship(p) !== 'Launched.', `launch -> arrival turn ${sp.arrivalTurn} (now ${g.turn}); second launch refused`);
+  sp.successAtLaunch = 1;
+  sp.arrivalTurn = g.turn + 1;
+  g.endTurn();
+  check('SPC-07', g.victory?.type === 'science' && g.victory.winnerCivId === p, `arrival -> ${g.victory?.type ?? 'no'} victory`);
+});
+safe('SPC-08', () => {
+  const { g, p, e, cap, civ } = spaceBoard();
+  cap.buildings.push('apollo');
+  city(g, p, 1, 14, 1);
+  civ.space = { structure: 5, component: 1, module: 1, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 };
+  declareWar(g.civs[e]!, civ);
+  g.units = g.units.filter((u) => !(u.x === 5 && u.y === 5));
+  const t = g.spawnUnit(e, 'tank', 4, 5);
+  g.tryAttack(t, 5, 5);
+  g.endTurn();
+  check('SPC-08', cap.civId === e && (civ.space!.lost === true || civ.space!.structure === 0), `unlaunched ship after capital capture: lost=${!!civ.space!.lost} parts ${civ.space!.structure}/${civ.space!.component}/${civ.space!.module}`);
+});
+safe('SPC-11', () => {
+  const { g, p, e, cap } = spaceBoard();
+  const rival = city(g, e, 13, 13, 3);
+  for (const row of g.map.tiles) for (const t of row) t.explored[e] = false;
+  cap.buildings.push('apollo');
+  g.applyWonderUpkeep(g.civs[p]!);
+  g.applyWonderUpkeep(g.civs[e]!);
+  const ownerSees = g.map.tiles[rival.y]![rival.x]!.explored[p];
+  const rivalSees = g.map.tiles[cap.y]![cap.x]!.explored[e];
+  check('SPC-11', ownerSees && rivalSees, `after Apollo: owner sees rival cities ${ownerSees}; rival sees owner's cities ${rivalSees}`);
+});
+check('SPC-15', false, 'no Bloodlust option exists (GEN-15)');
+
+// ---------------------------------------------------------------------------
+section('VIC: victory and score');
+// ---------------------------------------------------------------------------
+safe('VIC-01', () => {
+  const { g, p, e } = board(7, false);
+  declareWar(g.civs[p]!, g.civs[e]!);
+  city(g, p, 2, 2, 3);
+  city(g, e, 6, 6, 1);
+  const t = g.spawnUnit(p, 'tank', 5, 6);
+  g.tryAttack(t, 6, 6);
+  check('VIC-01', g.victory?.type === 'conquest' && g.victory.winnerCivId === p, `last rival city taken -> ${g.victory?.type}`);
+});
+safe('VIC-03', () => {
+  const { g, p } = board();
+  city(g, p, 2, 2, 3);
+  g.year = 2019;
+  g.endTurn();
+  check('VIC-03', g.victory?.type === 'score', `2020 AD -> ${g.victory?.type} (no Retire command; see VIC-20)`);
+});
+safe('VIC-04/18', () => {
+  const { g, p, e } = board();
+  declareWar(g.civs[p]!, g.civs[e]!);
+  city(g, p, 6, 6, 1);
+  const t = g.spawnUnit(e, 'tank', 5, 6);
+  g.tryAttack(t, 6, 6);
+  const msg = g.logEntries.some((l) => /eliminated|has fallen/.test(l.text));
+  check('VIC-04', !g.civs[p]!.alive && msg, `destroyed civ notice logged`);
+  check('VIC-18', g.screen === 'defeat', `player wiped out -> screen ${g.screen}`);
+});
+safe('VIC-05', () => {
+  const { g, p } = board();
+  const c = city(g, p, 5, 5, 6);
+  c.happy = 0;
+  c.content = 6;
+  c.unhappy = 0;
+  const s0 = computeCivScore(g.civs[p]!, g.cities);
+  c.happy = 6;
+  c.content = 0;
+  const s1 = computeCivScore(g.civs[p]!, g.cities);
+  check('VIC-05', s1 - s0 === 6, `6 content -> 6 happy changes score by ${s1 - s0} (spec +6; Epoch scores 10/citizen + 20/city + 5/tech)`);
+});
+safe('VIC-08', () => {
+  const { g, p } = board();
+  city(g, p, 5, 5, 3);
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => t !== 'future_tech');
+  const s0 = computeCivScore(civ, g.cities);
+  civ.techs.push('future_tech');
+  const s1 = computeCivScore(civ, g.cities);
+  check('VIC-08', s1 - s0 === 5, `Future Tech adds ${s1 - s0} (spec 5 each; Epoch flat 50 once + 5 as a tech)`);
+});
+safe('VIC-10', () => {
+  const { g, p } = board();
+  city(g, p, 5, 5, 3);
+  const s0 = computeCivScore(g.civs[p]!, g.cities);
+  for (let x = 1; x < 5; x++) g.map.tiles[1]![x]!.pollution = true;
+  const s1 = computeCivScore(g.civs[p]!, g.cities);
+  check('VIC-10', s1 < s0, `4 polluted tiles change score by ${s1 - s0} (spec -40)`);
+});
+
+// ---------------------------------------------------------------------------
+section('GEN: game setup and difficulty');
+// ---------------------------------------------------------------------------
+safe('GEN-02', () => {
+  const levels = Object.keys(DIFFICULTY_PROFILES);
+  check('GEN-02', levels.length === 6, `levels: ${levels.join(', ')} (spec: + Emperor, Deity)`);
+});
+safe('GEN-03', () => {
+  const g = new Game({ mapSize: 'tiny', difficulty: 'king', playerCivId: 0, seed: 7, scenario: 'tiny' });
+  g.cities = [];
+  g.units = [];
+  const civ = g.civs[0]!;
+  civ.government = 'monarchy';
+  civ.luxRate = 0;
+  const c = g.spawnCity(0, 6, 7, 5);
+  c.buildings = ['palace'];
+  c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  civ.techs = civ.techs.filter((t) => !['radio', 'monotheism'].includes(t));
+  const m = mood(g, c);
+  check('GEN-03', m.unhappy === 2, `King size-5 city: ${m.content} content / ${m.unhappy} unhappy (spec 2 unhappy)`);
+});
+safe('GEN-06', () => {
+  const g = new Game({ mapSize: 'tiny', difficulty: 'chieftain', playerCivId: 0, seed: 3 });
+  const g2 = new Game({ mapSize: 'tiny', difficulty: 'king', playerCivId: 0, seed: 3 });
+  check('GEN-06', g.civs[0]!.gold === 50 && g2.civs[0]!.gold === 0, `start gold Chieftain ${g.civs[0]!.gold}, King ${g2.civs[0]!.gold} (spec 50 / 0)`);
+});
+safe('GEN-07', () => {
+  const mk = (d: string) => new Game({ mapSize: 'small', difficulty: d as never, playerCivId: 0, seed: 3 });
+  const lo = mk('chieftain');
+  const hi = mk('king');
+  check('GEN-07', hi.researchCost(hi.civs[0]!) > lo.researchCost(lo.civs[0]!), `first advance: Chieftain ${lo.researchCost(lo.civs[0]!)} vs King ${hi.researchCost(hi.civs[0]!)} beakers`);
+});
+safe('GEN-09', () => {
+  const g = new Game({ mapSize: 'large', difficulty: 'prince', playerCivId: 0, seed: 3, opponents: 7 });
+  const seated = g.civs.filter((c) => c.inGame && !c.isBarbarian).length;
+  const g1 = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 3, opponents: 1 });
+  const seated1 = g1.civs.filter((c) => c.inGame && !c.isBarbarian).length;
+  check('GEN-09', seated <= 7 && seated1 >= 3, `seated civs: max ${seated}, min ${seated1} (spec 3..7)`);
+});
+safe('GEN-18/26', () => {
+  check('GEN-18', PLAYABLE_CIVS.length === 21, `${PLAYABLE_CIVS.length} playable civs (spec 21)`);
+  const want = ['Carthaginians', 'Sioux'];
+  const missing = want.filter((n) => !CIVS.some((c) => c.name === n));
+  check('GEN-26', missing.length === 0, `missing: ${missing.join(', ')}; no colour-group exclusivity`);
+});
+
+// ---------------------------------------------------------------------------
+section('AI: behaviour hooks (sim evidence lives in the audit doc)');
+// ---------------------------------------------------------------------------
+safe('AI-03', () => {
+  const { g, p, e } = board();
+  const civ = g.civs[p]!;
+  civ.gold = 200;
+  const a0 = ensureAttitude(g.civs[e]!, p);
+  giftGold(civ, g.civs[e]!, 100);
+  check('AI-03', ensureAttitude(g.civs[e]!, p) > a0, `gift raises remembered attitude ${a0} -> ${ensureAttitude(g.civs[e]!, p)}`);
+});
+safe('AI-09', () => {
+  const d = DIFFICULTY_PROFILES as Record<string, { aiProduction: number }>;
+  check('AI-09', !!d.emperor && !!d.deity, `AI production mult by level: ${Object.entries(d).map(([k, v]) => `${k} ${v.aiProduction}`).join(', ')} (no Emperor/Deity)`);
+});
+
+// ---------------------------------------------------------------------------
+section('DIP: diplomacy');
+// ---------------------------------------------------------------------------
+safe('DIP-02', () => {
+  const { g, p, e } = board();
+  const a = g.civs[p]!;
+  const b = g.civs[e]!;
+  declareWar(a, b);
+  makeCeasefire(a, b);
+  const logs = g.logEntries.length;
+  for (let i = 0; i < 16; i++) {
+    tickCeasefires(a);
+    tickCeasefires(b);
+  }
+  const st = treatyState(g, a, e);
+  check('DIP-02', st === 'none' && g.logEntries.length > logs, `after 16 turns: ${st}; expiry notice logged ${g.logEntries.length > logs}`);
+});
+safe('DIP-03', () => {
+  const { g, p, e } = board();
+  const r0 = reputationOf(g, p);
+  playerSneakAttack(g, e);
+  check('DIP-03', reputationOf(g, p) === r0, `attacking a civ with no treaty: reputation ${r0} -> ${reputationOf(g, p)} (spec: no black mark)`);
+});
+safe('DIP-06', () => {
+  const { g, p, e } = board();
+  const a = g.civs[p]!;
+  const b = g.civs[e]!;
+  a.techs = a.techs.filter((t) => t !== 'mysticism');
+  b.techs = b.techs.filter((t) => t !== 'pottery');
+  if (!a.techs.includes('pottery')) a.techs.push('pottery');
+  if (!b.techs.includes('mysticism')) b.techs.push('mysticism');
+  executeProposal(g, p, e, { kind: 'tech-swap', give: 'pottery', take: 'mysticism' });
+  check('DIP-06', a.techs.includes('mysticism') && b.techs.includes('pottery'), `tech swap adds one advance to each side`);
+});
+safe('DIP-09', () => {
+  const { g, p, e } = board();
+  declareWar(g.civs[p]!, g.civs[e]!);
+  executeProposal(g, p, e, { kind: 'ceasefire' });
+  const s1 = treatyState(g, g.civs[p]!, e);
+  executeProposal(g, p, e, { kind: 'peace' });
+  check('DIP-09', s1 === 'ceasefire' && treatyState(g, g.civs[p]!, e) === 'peace', `war -> ${s1} -> ${treatyState(g, g.civs[p]!, e)}`);
+});
+safe('DIP-10', () => {
+  const { g, p, e } = board();
+  formAlliance(g.civs[p]!, g.civs[e]!);
+  const ally = g.spawnUnit(e, 'spearman', 6, 5);
+  const mine = g.spawnUnit(p, 'warrior', 5, 5);
+  const ok = g.tryMoveOrAttack(mine, 6, 5);
+  const stacked = mine.x === 6 && g.units.includes(ally);
+  const war = g.civs[p]!.atWar.includes(e);
+  check('DIP-10', stacked && !war, `stepping onto an allied unit: stacked=${stacked}, moved=${ok}, now at war=${war}, ally alive=${g.units.includes(ally)}`);
+});
+safe('DIP-17', () => {
+  const { g, p, e } = board();
+  ensureDiplo(g).treaties[pairKey(p, e)] = 'peace';
+  g.civs[p]!.government = 'monarchy';
+  const r0 = reputationOf(g, p);
+  const ok = playerSneakAttack(g, e).ok;
+  check('DIP-17', ok && reputationOf(g, p) < r0, `attack under peace: reputation ${r0} -> ${reputationOf(g, p)}`);
+});
+safe('DIP-18', () => {
+  const { g, p, e } = board();
+  ensureDiplo(g).treaties[pairKey(p, e)] = 'peace';
+  g.civs[p]!.government = 'commonwealth';
+  const blocked = !playerSneakAttack(g, e).ok;
+  declareWar(g.civs[p]!, g.civs[e]!);
+  const v = evaluateProposal(g, e, p, { kind: 'ceasefire' });
+  check('DIP-18', blocked && v.accept, `Commonwealth: war on treaty partner blocked ${blocked}; cease-fire offer forced ${v.accept}`);
+});
+safe('DIP-21', () => {
+  const { g, p, e } = board();
+  ensureDiplo(g).treaties[pairKey(p, e)] = 'peace';
+  ensureDiplo(g).reputation[p] = 20; // "Poor"
+  g.civs[e]!.attitudes[p] = 100;
+  const v = evaluateProposal(g, p, e, { kind: 'alliance' });
+  check('DIP-21', !v.accept, `Poor reputation alliance refused: ${!v.accept} ("${v.reason}")`);
+});
+safe('DIP-28', () => {
+  const { g, p, e } = board();
+  formAlliance(g.civs[p]!, g.civs[e]!);
+  const c = city(g, e, 6, 5, 3);
+  const mine = g.spawnUnit(p, 'warrior', 5, 5);
+  mine.hp = 5;
+  g.tryMoveOrAttack(mine, 6, 5);
+  check('DIP-28', mine.x === 6 && c.civId === e, `unit entering allied city: at x=${mine.x}, city owner ${CIVS[c.civId]!.name}, at war=${g.civs[p]!.atWar.includes(e)}`);
+});
+
+// ---------------------------------------------------------------------------
+console.log(`\nA3 checks: ${pass} PASS, ${fail} FAIL (FAIL = spec gap, see docs/spec/audit/A3.md)`);
+if (process.env.STRICT && fail > 0) process.exit(1);
