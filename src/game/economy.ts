@@ -1367,7 +1367,7 @@ export function updateHappiness(
       if (w.calm) calm(w.calm);
       if (w.cheer) cheer(w.cheer);
       const bits = [w.calm ? `−${w.calm} unhappy` : '', w.cheer ? `+${w.cheer} happy` : ''].filter(Boolean).join(', ');
-      step('wonders', `${w.name}: ${bits}`);
+      step('wonders', `${w.name}: ${bits}`, true);
     }
   } else {
     calm(c.wonderCalm ?? 0);

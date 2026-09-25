@@ -293,7 +293,8 @@ section('5. Pollution: shields over 20 and industrial population; rare global wa
   aiCity.size = 14;
   aiCity.pollutionLocal = 10;
   aiCity.production = null;
-  aiCity.buildings.push('temple', 'granary', 'library', 'marketplace', 'aqueduct', 'sewer', 'colosseum', 'university', 'bank', 'cathedral', 'walls', 'courthouse', 'harbor');
+  // Build 1 (Civ II): a civ without a Palace rebuilds one first, so give the AI its capital.
+  aiCity.buildings.push('palace', 'temple', 'granary', 'library', 'marketplace', 'aqueduct', 'sewer', 'colosseum', 'university', 'bank', 'cathedral', 'walls', 'courthouse', 'harbor');
   // Enough garrison and strike units that war production is satisfied.
   for (let i = 0; i < 3; i++) b.g.spawnUnit(b.e, 'alpine', 6, 6);
   for (let i = 0; i < 6; i++) b.g.spawnUnit(b.e, 'tank', 6, 6);

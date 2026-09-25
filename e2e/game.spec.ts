@@ -1150,7 +1150,9 @@ test.describe('Epoch II', () => {
     await page.getByTestId('btn-modal-close').click();
   });
 
-  test('disorder freezes production; WLTKD adds food growth', async ({ page }) => {
+  // Build 1 (Civ II): celebrations no longer add +1 food (Commonwealth celebrations grow by
+  // rapture instead) and there is no war weariness — only units abroad cause unrest.
+  test('disorder freezes production; WLTKD celebrates under Commonwealth', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -1219,8 +1221,8 @@ test.describe('Epoch II', () => {
       city.buildings.push('temple', 'colosseum', 'cathedral', 'hanging_gardens');
       civ.government = 'commonwealth';
       civ.atWar = []; // peace so war unrest does not cancel WLTKD
-      civ.luxRate = 6;
-      civ.scienceRate = 2;
+      civ.luxRate = 10; // Civ II Commonwealth allows 100% (grassland trade now comes from roads)
+      civ.scienceRate = 0;
       city.size = 3;
       city.disorderTurns = 0;
       city.food = 10;
@@ -1249,7 +1251,7 @@ test.describe('Epoch II', () => {
     expect(baseline.afterWltkd.disorderTurns).toBe(0);
     expect(baseline.afterWltkd.celebrating).toBeTruthy();
     expect(baseline.afterWltkd.shields).toBeGreaterThan(0);
-    // With celebration +1, net food should exceed the non-celebrating case; at least not freeze
+    // No celebration food bonus in Civ II; the food box simply keeps moving.
     expect(baseline.afterWltkd.food).toBeGreaterThanOrEqual(0);
 
     // Commonwealth war unrest: under commonwealth + at war, extra unhappy vs peace
@@ -1326,7 +1328,8 @@ test.describe('Epoch II', () => {
     });
 
     expect(unrest.gov).toBe('commonwealth');
-    expect(unrest.unhappyAtWar).toBeGreaterThan(unrest.unhappyAtPeace);
+    // Civ II: being at war alone makes nobody unhappy (Epoch's war weariness was removed).
+    expect(unrest.unhappyAtWar).toBe(unrest.unhappyAtPeace);
 
     // UI: open city in disorder and see banner
     await page.evaluate(() => {

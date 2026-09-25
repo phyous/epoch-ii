@@ -2235,8 +2235,12 @@ export class Game {
     }
   }
 
-  /** Ensure civ has exactly one palace in its largest city (if any cities remain). */
-  ensurePalace(civId: number): void {
+  /**
+   * Ensure a civ has at most one palace. With `grant` (civil-war seats, legacy callers) a
+   * civ without one also gets a free palace in its largest city; Civ II gives no free
+   * palace to a civ whose capital fell — it must build a new one.
+   */
+  ensurePalace(civId: number, grant = true): void {
     if (civId === BARBARIAN_CIV_ID) return;
     const cities = this.cities.filter((c) => c.civId === civId);
     if (!cities.length) return;
@@ -2246,7 +2250,7 @@ export class Game {
     for (const c of withPalace.slice(1)) {
       c.buildings = c.buildings.filter((b) => b !== 'palace');
     }
-    if (withPalace.length >= 1) return;
+    if (withPalace.length >= 1 || !grant) return;
     cities.sort((a, b) => b.size - a.size || a.id - b.id);
     const cap = cities[0]!;
     if (!cap.buildings.includes('palace')) cap.buildings.push('palace');
@@ -2375,12 +2379,13 @@ export class Game {
     if (city.size <= 0) {
       // Civ II: a size-1 city that loses its last citizen is destroyed.
       this.destroyCity(city, `${city.name} was destroyed by the ${CIVS[newCiv]?.name ?? 'invaders'}!${spoils}`, civIds);
-      this.ensurePalace(oldCiv);
+      this.ensurePalace(oldCiv, false);
       this.checkCivFallen(oldCiv);
       this.evaluateVictory();
       return;
     }
     const partisans = this.spawnPartisans(city, oldCiv, newCiv);
+    const wasCapital = city.buildings.includes('palace');
     this.applyCaptureBuildingRules(city);
     city.civId = newCiv;
     city.production = 'warrior';
@@ -2404,9 +2409,10 @@ export class Game {
       this.logFor(`${partisans} ${CIVS[oldCiv]?.adjective ?? ''} Partisan${partisans > 1 ? 's' : ''} rise around ${city.name}!`, 'combat', city, civIds);
     }
 
-    // Reassign capitals: loser needs a new palace; winner must not lack one
-    this.ensurePalace(oldCiv);
-    this.ensurePalace(newCiv);
+    // Civ II: the loser gets no free palace (it must build one); strip duplicates only.
+    this.ensurePalace(oldCiv, false);
+    this.ensurePalace(newCiv, false);
+    if (wasCapital) this.maybeCivilWar(oldCiv, newCiv);
 
     if (
       !this.cities.some((c) => c.civId === oldCiv) &&
@@ -2434,6 +2440,80 @@ export class Game {
       this.logFor(message, 'combat', city, civIds);
     }
     if (this.selectedCityId === city.id) this.selectedCityId = null;
+  }
+
+  /**
+   * Civ II civil war: a large empire (6+ cities left) that loses its capital to a weaker
+   * captor or to barbarians, while fewer than 7 civilizations are in play, may split in
+   * two — the cities farthest from its new capital form a new civilization in a free
+   * roster slot, at war with the old one. Returns the new civ id, or null.
+   */
+  maybeCivilWar(victimId: number, captorId: number): number | null {
+    const victim = this.civs[victimId];
+    if (!victim || victim.isBarbarian || victimId === BARBARIAN_CIV_ID || !victim.alive) return null;
+    const mine = this.cities.filter((c) => c.civId === victimId);
+    if (mine.length < 6) return null;
+    const seated = this.civs.filter((c) => c.alive && !c.isBarbarian && c.inGame !== false);
+    if (seated.length >= 7) return null;
+    const captor = this.civs[captorId];
+    const weaker = captorId === BARBARIAN_CIV_ID || !captor || captor.isBarbarian || computeCivScore(captor, this.cities) < computeCivScore(victim, this.cities);
+    if (!weaker) return null;
+    if (!this.rng.chance(0.5)) return null;
+    const slot = this.civs.find(
+      (c) => c.id !== BARBARIAN_CIV_ID && !c.isBarbarian && !c.alive && c.inGame !== true && c.id !== this.config.playerCivId && CIVS[c.id]
+    );
+    if (!slot) return null;
+    const cap = mine.find((c) => c.buildings.includes('palace')) ?? [...mine].sort((a, b) => b.size - a.size || a.id - b.id)[0]!;
+    const rebels = [...mine]
+      .filter((c) => c.id !== cap.id)
+      .sort((a, b) => Math.hypot(b.x - cap.x, b.y - cap.y) - Math.hypot(a.x - cap.x, a.y - cap.y) || a.id - b.id)
+      .slice(0, Math.floor(mine.length / 2));
+    if (!rebels.length) return null;
+    // Seat the new civilization with the old one's knowledge and a share of its treasury.
+    slot.alive = true;
+    slot.inGame = true;
+    slot.techs = [...victim.techs];
+    slot.futureTechs = victim.futureTechs;
+    slot.government = victim.anarchyTurns > 0 ? 'autocracy' : victim.government;
+    slot.anarchyTurns = 0;
+    slot.pendingGovernment = null;
+    slot.gold = Math.floor(victim.gold / 2);
+    victim.gold -= slot.gold;
+    slot.scienceRate = victim.scienceRate;
+    slot.luxRate = victim.luxRate;
+    slot.researching = null;
+    slot.researchProgress = 0;
+    slot.met = [slot.id];
+    slot.atWar = [];
+    slot.alliances = [];
+    slot.ceasefires = [];
+    slot.embassies = [];
+    slot.attitudes = {};
+    for (const id of victim.met) {
+      const o = this.civs[id];
+      if (o && o.id !== victimId && o.id !== slot.id && o.alive && !o.isBarbarian) meet(slot, o);
+    }
+    declareWar(slot, victim);
+    const ids = new Set(rebels.map((c) => c.id));
+    for (const c of rebels) {
+      c.civId = slot.id;
+      c.buildings = c.buildings.filter((b) => b !== 'palace');
+      c.production = null;
+      c.disorderTurns = 0;
+      c.celebrating = false;
+    }
+    for (const u of this.units) {
+      if (u.civId !== victimId) continue;
+      const here = this.cityAt(u.x, u.y);
+      if ((u.homeCityId != null && ids.has(u.homeCityId)) || (here && ids.has(here.id))) u.civId = slot.id;
+    }
+    for (const row of this.map.tiles) for (const t of row) t.explored[slot.id] = t.explored[slot.id] || t.explored[victimId]!;
+    this.ensurePalace(slot.id);
+    const msg = `Civil war! ${rebels.length} ${CIVS[victimId]!.adjective} cities break away to form the ${CIVS[slot.id]!.name}.`;
+    this.logFor(msg, 'victory', rebels[0], [victimId, slot.id, captorId]);
+    if (victimId === this.config.playerCivId) this.playerCityLossAlerts.push(msg);
+    this.refreshVision();
+    return slot.id;
   }
 
   /** Mark a civ with no cities and no settlers as eliminated. */
@@ -4575,8 +4655,8 @@ export class Game {
     } else {
       this.log(revoltMsg, 'city', city);
     }
-    this.ensurePalace(oldCiv);
-    this.ensurePalace(dest);
+    this.ensurePalace(oldCiv, false);
+    this.ensurePalace(dest, false);
     if (
       !this.cities.some((c) => Number(c.civId) === oldCiv) &&
       !this.units.some((u) => Number(u.civId) === oldCiv && u.typeId === 'settler')

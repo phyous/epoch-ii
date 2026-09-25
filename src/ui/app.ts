@@ -6,10 +6,11 @@ import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
 import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
-import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle } from '../game/victory';
+import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
 import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, type HallEntry } from './scoreUi';
 import {
   unlockedUnits,
+  TECH_CATEGORY_LABEL,
   unlockedBuildings,
   canProduce,
   getTechLayout,
@@ -51,9 +52,11 @@ import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags } from '../game/economy';
+import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
-import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest } from '../game/government';
+import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate } from '../game/government';
+import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
+import { cityPollution, warmingRisk } from '../game/pollution';
 import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
 import * as combatMod from '../game/combat';
 import { buildAdvisorReports, ownedCities, ownedUnits, type AdvisorLink, type AdvisorLine } from '../game/advisors';
@@ -336,7 +339,7 @@ export class App {
   assets: AssetPack;
   game: Game | null = null;
   renderer: MapRenderer | null = null;
-  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' | 'production-picker' | 'space' | 'saves' =
+  screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' | 'production-picker' | 'space' | 'saves' | 'tax' =
     'title';
   /** Spaceship launch needs a confirming second press. */
   launchArmed = false;
@@ -1117,7 +1120,8 @@ export class App {
           <div class="hud-civ" data-testid="hud-civ"></div>
           <div class="hud-stats">
             <span class="hud-stat-well" data-testid="hud-year"></span>
-            <span class="hud-stat-well" data-testid="hud-gold"></span>
+            <span class="hud-stat-well hud-gold-btn" data-testid="hud-gold" role="button" tabindex="0" aria-label="Tax rates"></span>
+            <span class="hud-stat-well hud-warming hidden" data-testid="hud-warming"></span>
             <span class="hud-stat-well hud-science-btn" data-testid="hud-science" role="button" tabindex="0"></span>
             <span class="hud-stat-well" data-testid="hud-turn"></span>
             <span class="hud-space hidden" data-testid="hud-space" role="button" tabindex="0"></span>
@@ -1129,6 +1133,7 @@ export class App {
               <button type="button" class="drawer-close" data-testid="btn-drawer-close" aria-label="Close menu">${glyph('close')}</button>
             </div>
             ${navBtn('btn-tech', 'tech', 'Science', 'Science — research, rates and tech tree', '', 'Science')}
+            ${navBtn('btn-tax', 'report', 'Tax Rates', 'Tax Rates — tax, luxury and science sliders', '', 'Tax')}
             ${navBtn('btn-diplo', 'diplo', 'Diplomacy', 'Diplomacy — treaties and gifts', '', 'Diplo')}
             ${navBtn('btn-gov', 'gov', 'Government', 'Government — change civic order', '', 'Gov')}
             ${navBtn('btn-advisors', 'advisors', 'Advisors', 'Advisors — empire reports', '', 'Advisors')}
@@ -1337,6 +1342,23 @@ export class App {
       this.showTech();
     };
     sci?.addEventListener('click', openSci);
+    const goldWell = this.root.querySelector('[data-testid="hud-gold"]') as HTMLElement | null;
+    const openTax = () => {
+      sfxUiClick();
+      this.showTaxRates();
+    };
+    goldWell?.addEventListener('click', openTax);
+    goldWell?.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter' || (e as KeyboardEvent).key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        openTax();
+      }
+    });
+    this.root.querySelector('[data-testid="btn-tax"]')?.addEventListener('click', () => {
+      this.closeDrawer?.();
+      openTax();
+    });
     sci?.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter' || (e as KeyboardEvent).key === ' ') {
         e.preventDefault();
@@ -4037,6 +4059,13 @@ export class App {
           this.selectNextMovableUnit();
         }
         break;
+      case 'market':
+        g.enterMarketplace(u);
+        if (!g.units.includes(u)) {
+          sfxUiConfirm();
+          this.selectNextMovableUnit();
+        }
+        break;
       case 'explore': {
         const fn = (g as unknown as { setExplore?: (x: typeof u) => unknown }).setExplore;
         if (typeof fn === 'function') {
@@ -4626,11 +4655,18 @@ export class App {
           });
         }
         P[P.length] = btn('trade', co.trade.ok ? 'Open Route' : 'Trade Route', glyph('trade'), {
-          sub: co.trade.ok ? `+${co.trade.bonus} gold` : undefined,
+          sub: co.trade.ok ? `+${co.trade.bonus} gold` : commodityName(u.commodity),
           title: co.trade.ok
-            ? `Open a trade route to ${co.city?.name} (delivery bonus ${co.trade.bonus} gold)`
-            : 'Pick a destination city; the caravan travels there and opens the route',
+            ? `Open a trade route to ${co.city?.name} carrying ${commodityName(u.commodity)} (delivery bonus ${co.trade.bonus} gold)`
+            : `Carrying ${commodityName(u.commodity)}. Pick a destination city; the caravan travels there and opens the route`,
         });
+        if (co.market.ok) {
+          P[P.length] = btn('market', 'Enter Marketplace', glyph('trade'), {
+            testid: 'btn-enter-market',
+            sub: `+${co.market.bonus} gold`,
+            title: `Sell the ${commodityName(co.market.commodity)}${co.market.demanded ? ' (in demand here)' : ''} in ${co.city?.name} for ${co.market.bonus} gold and beakers, without opening a route`,
+          });
+        }
       }
       // Ships: cargo (land units / air wing) — tap one to command it; Unload picks a landing tile.
       if (Array.isArray(u.cargo) && u.cargo.length) {
@@ -5219,8 +5255,21 @@ export class App {
           `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${ng.net >= 0 ? '+' : ''}${ng.net}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
         );
       }
+      // Civ II global-warming "sun": hidden until pollution builds pressure; yellow → orange → red.
+      const warmEl = this.root.querySelector('[data-testid="hud-warming"]') as HTMLElement | null;
+      if (warmEl) {
+        const risk = warmingRisk(g.map, g.warming);
+        const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
+        const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
+        warmEl.classList.toggle('hidden', !level);
+        warmEl.dataset.level = level;
+        warmEl.innerHTML = level ? `<span class="hud-sun hud-sun-${level}" aria-hidden="true">☀</span><span class="hud-sun-num">${Math.round(risk * 100)}%</span>` : '';
+        warmEl.setAttribute('title', `Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world. Clean pollution and build Mass Transit, Recycling and Solar Plants.`);
+      }
       const techFull = civ.researching
-        ? TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
+        ? civ.researching === 'future_tech'
+          ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
+          : TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
         : 'No research';
       // Belt-and-suspenders: truncate stem so a crushed flex layout still shows a name
       const techStem =
@@ -6134,14 +6183,14 @@ export class App {
     }
     for (let i = 0; i < specs.taxman; i++) {
       specFaces.push(
-        `<button type="button" class="citizen-face specialist" data-testid="spec-taxman" data-spec="taxman" title="Taxman (+1 gold) — click to cycle" aria-label="Taxman">
+        `<button type="button" class="citizen-face specialist" data-testid="spec-taxman" data-spec="taxman" title="Taxman (+3 gold) — click to cycle" aria-label="Taxman">
           <img src="./assets/city-ui/taxman.png" alt="taxman" width="16" height="16" />
         </button>`
       );
     }
     for (let i = 0; i < specs.scientist; i++) {
       specFaces.push(
-        `<button type="button" class="citizen-face specialist" data-testid="spec-scientist" data-spec="scientist" title="Scientist (+1 science) — click to cycle" aria-label="Scientist">
+        `<button type="button" class="citizen-face specialist" data-testid="spec-scientist" data-spec="scientist" title="Scientist (+3 science) — click to cycle" aria-label="Scientist">
           <img src="./assets/city-ui/scientist.png" alt="scientist" width="16" height="16" />
         </button>`
       );
@@ -6153,10 +6202,10 @@ export class App {
           <button type="button" data-testid="btn-add-entertainer" ${idle <= 0 ? 'disabled' : ''} title="Assign entertainer (+1 happy)">
             <img class="pix-icon" src="./assets/city-ui/entertainer.png" alt="" width="16" height="16" /> Ent
           </button>
-          <button type="button" data-testid="btn-add-taxman" ${idle <= 0 ? 'disabled' : ''} title="Assign taxman (+1 gold)">
+          <button type="button" data-testid="btn-add-taxman" ${idle <= 0 || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Taxmen need a city of size 5+' : 'Assign taxman (+3 gold)'}">
             <img class="pix-icon" src="./assets/city-ui/taxman.png" alt="" width="16" height="16" /> Tax
           </button>
-          <button type="button" data-testid="btn-add-scientist" ${idle <= 0 ? 'disabled' : ''} title="Assign scientist (+1 science)">
+          <button type="button" data-testid="btn-add-scientist" ${idle <= 0 || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Scientists need a city of size 5+' : 'Assign scientist (+3 science)'}">
             <img class="pix-icon" src="./assets/city-ui/scientist.png" alt="" width="16" height="16" /> Sci
           </button>
         </span>
@@ -6164,7 +6213,8 @@ export class App {
       </div>`;
 
     const uniqueBldIds = [...new Set(cityBuildings)];
-    const maintCost = cityBuildingMaintenance(city);
+    const maintCost = cityBuildingMaintenance(city, false, civ);
+    const soldToday = city.soldTurn === g.turn;
     const bldList = uniqueBldIds.length
       ? uniqueBldIds
           .map((id) => {
@@ -6179,7 +6229,7 @@ export class App {
             const sellable = canSellBuilding(id);
             const refund = sellBuildingRefund(id);
             const sellBtn = sellable
-              ? `<button type="button" class="bld-sell" data-sell="${id}" data-testid="btn-sell-${id}" title="Sell for ${refund} gold">Sell</button>`
+              ? `<button type="button" class="bld-sell" data-sell="${id}" data-testid="btn-sell-${id}" ${soldToday ? 'disabled' : ''} title="${soldToday ? 'One improvement per city may be sold each turn' : `Sell for ${refund} gold`}">Sell</button>`
               : '';
             const maintHint = maint > 0 ? `<span class="bld-maint" title="Maintenance">−${maint}</span>` : '';
             const tipParts = [name];
@@ -6207,32 +6257,50 @@ export class App {
     };
     const foodProducedPct = grossFood > 0 ? Math.min(100, Math.floor((grossFood / Math.max(grossFood, eaten, 1)) * 100)) : 0;
     const foodEatenPct = grossFood > 0 ? Math.min(100, Math.floor((foodConsumed / Math.max(grossFood, eaten, 1)) * 100)) : 0;
-    const foodChips = [
-      city.celebrating ? '<span class="yield-chip yield-chip-good" data-testid="food-chip-wltkd">+1 celeb</span>' : '',
-    ].filter(Boolean).join('');
+    const foodChips = '';
     const shieldChips = disorder
       ? '<span class="yield-chip yield-chip-bad" data-testid="shield-chip-disorder">frozen</span>'
       : '';
     const corruptionLine =
-      yld.corruption > 0
+      (yld.corruption > 0
         ? `<div class="ledger-sub muted" data-testid="yield-corruption">Trade lost to corruption −${yld.corruption}</div>`
-        : '';
+        : '') +
+      ((yld.routeTrade ?? 0) > 0
+        ? `<div class="ledger-sub muted" data-testid="yield-route-trade">Trade routes +${yld.routeTrade}</div>`
+        : '');
+    const wasteLine =
+      (yld.waste ?? 0) > 0 ? `<span class="muted" data-testid="yield-waste">· waste −${yld.waste}</span>` : '';
 
+    // Pollution chance, commodities and trade routes (Civ II city screen readouts).
+    const pollutionPct = cityPollution(city, Math.max(0, yld.shields + (yld.upkeepShields ?? 0)), civ, {
+      verdant: g.hasWonder(civ.id, 'verdant'),
+      cleanPower: city.buildings.includes('factory') && hooverPowers(city, civ, g.map, g.cities),
+    }).total;
+    const supplies = citySupplies(city, g.map).map(commodityName).join(', ');
+    const demands = cityDemands(city, g.map).map(commodityName).join(', ');
+    const routeList = routesOf(city, g.cities)
+      .map((r) => {
+        const other = g.cities.find((c) => c.id === r.partnerId);
+        return other ? `${other.name} (+${g.routeValue(city, other)})` : '';
+      })
+      .filter(Boolean)
+      .join(', ');
     // Celebration indicator + happiness breakdown (why citizens are unhappy)
     const govNow = civ.anarchyTurns > 0 ? null : getGovernment(civ.government);
     const celebEffect = !govNow
-      ? '+1 food'
+      ? 'none under Anarchy'
       : govNow.raptureGrow
-        ? '+1 food · grows +1 each turn (rapture)'
+        ? 'grows +1 each turn (rapture)'
         : govNow.celebrationTrade
-          ? '+1 food · +1 trade on trade tiles'
-          : govNow.tilePenalty
-            ? '+1 food · no tile penalty'
-            : '+1 food';
-    const needHappy = Math.floor(city.size / 2) + 1 - city.happy;
+          ? '+1 trade on trade tiles'
+          : govNow.celebrationLiftsPenalty
+            ? 'no tile penalty'
+            : 'no bonus';
+    const celebTitle = celebrationName(civ);
+    const needHappy = Math.ceil(city.size / 2) - city.happy;
     const celebHtml = city.celebrating
-      ? `<div class="celeb-banner" data-testid="city-celebration">${glyph('star')}<span><strong>We Love the Leader Day!</strong> ${celebEffect}</span></div>`
-      : city.size >= 3
+      ? `<div class="celeb-banner" data-testid="city-celebration">${glyph('star')}<span><strong>${celebTitle}!</strong> ${celebEffect}</span></div>`
+      : city.size >= 3 && govNow
         ? `<div class="celeb-hint muted" data-testid="city-celebration-hint">Celebration: ${needHappy > 0 ? `${needHappy} more happy` : 'enough happy'}${city.unhappy > 0 ? ` and ${city.unhappy} fewer unhappy` : ''} needed (${celebEffect}).</div>`
         : '';
     const mood = g.cityMoodBreakdown(city);
@@ -6243,7 +6311,7 @@ export class App {
     const ctxBits: string[] = [];
     ctxBits.push(`Content limit ${mood.ctx.contentBase}${mood.ctx.empirePenalty ? ` − ${mood.ctx.empirePenalty} (empire of ${cities.filter((c) => c.civId === civ.id).length} cities)` : ''}`);
     if (mood.luxuries > 0) ctxBits.push(`${mood.luxuries} luxuries`);
-    if (mood.warUnrest > 0) ctxBits.push(`war weariness ${mood.warUnrest}`);
+    if ((city.angry ?? 0) > 0) ctxBits.push(`${city.angry} angry`);
     if (mood.ctx.militaryUnhappy > 0) ctxBits.push(`${mood.ctx.militaryUnhappy} unhappy from units abroad`);
     if (mood.ctx.martialLaw > 0) ctxBits.push(`martial law −${mood.ctx.martialLaw}`);
     const moodRows = mood.steps
@@ -6318,6 +6386,7 @@ export class App {
                     <div class="ledger-bar inline"><div class="ledger-bar-fill shield-prod" style="width:${shieldPct}%"></div></div>
                     <span data-testid="yield-shield-rate">+${shieldPerTurn}</span> /turn
                     <span class="muted">· ${shields}/${prodCost || '—'} · ${turnsLeft}t</span>
+                    ${wasteLine}
                     ${shieldChips}
                   </div>
                 </div>
@@ -6353,7 +6422,14 @@ export class App {
                       : 'Inland'
                 }</div>
                 <div class="muted">${civDef.name}</div>
-                ${city.celebrating ? '<div class="celeb" data-testid="city-wltkd">We Love the Leader Day!</div>' : ''}
+                <details class="city-rename" data-testid="city-rename">
+                  <summary data-testid="btn-city-rename">Rename</summary>
+                  <form data-testid="city-rename-form"><input data-testid="city-rename-input" maxlength="24" value="${escAttr(city.name)}" aria-label="City name" /><button type="submit" data-testid="btn-city-rename-ok">OK</button></form>
+                </details>
+                <div data-testid="city-pollution" title="Chance each turn that a tile near the city is polluted">Pollution ${pollutionPct}%</div>
+                <div class="muted city-commodities" data-testid="city-commodities" title="Commodities this city supplies to caravans, and those it pays extra for">Supplies ${escAttr(supplies)} · Demands ${escAttr(demands)}</div>
+                ${routeList ? `<div class="muted city-routes" data-testid="city-routes">Routes: ${escAttr(routeList)}</div>` : ''}
+                ${city.celebrating ? `<div class="celeb" data-testid="city-wltkd">${escAttr(celebTitle)}!</div>` : ''}
                 ${isInDisorder(city) ? `<div class="disorder" data-testid="city-disorder">Civil Disorder${city.disorderTurns ? ` (${city.disorderTurns}t)` : ''} — production frozen</div>` : ''}
               </div>
             </div>
@@ -6733,6 +6809,14 @@ export class App {
         this.updateHUD();
       });
     });
+    overlay.querySelector('[data-testid="city-rename-form"]')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const input = overlay.querySelector('[data-testid="city-rename-input"]') as HTMLInputElement | null;
+      const msg = g.renameCity(city.id, input?.value ?? '');
+      this.showToast(msg);
+      this.showCity();
+      this.updateHUD();
+    });
     this.bindModalClose(overlay, () => {
       this.hideOverlay();
       if (this.game) this.game.screen = 'playing';
@@ -6823,7 +6907,7 @@ export class App {
         return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
-          <span class="tech-node-name">${isGoal ? '⚑ ' : ''}${tech.name}</span>
+          <span class="tech-node-name">${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}${isGoal ? '⚑ ' : ''}${tech.name}</span>
           <span class="tech-node-meta">${g.researchCost(civ, tech.id)}${turnsLabel}</span>
         </button>`;
       })
@@ -6986,11 +7070,11 @@ export class App {
           </summary>
           <div class="tech-toolbar">
             <label class="tech-rate">Science
-              <input data-testid="sci-rate" type="range" min="0" max="10" value="${civ.scienceRate}" />
+              <input data-testid="sci-rate" type="range" min="0" max="${g.maxRate(civ)}" value="${civ.scienceRate}" />
               <span data-testid="sci-val">${civ.scienceRate * 10}%</span>
             </label>
             <label class="tech-rate">Luxury
-              <input data-testid="lux-rate" type="range" min="0" max="10" value="${civ.luxRate}" />
+              <input data-testid="lux-rate" type="range" min="0" max="${g.maxRate(civ)}" value="${civ.luxRate}" />
               <span data-testid="lux-val">${civ.luxRate * 10}%</span>
             </label>
             <span class="tech-rate tax-rate" data-testid="tax-rate">Tax <strong data-testid="tax-val">${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
@@ -7165,31 +7249,8 @@ export class App {
     };
 
     const refreshCityHappiness = () => {
-      const hasOracle = g.cities.some(
-        (c) => c.civId === civ.id && c.buildings.includes('oracle')
-      );
-      const hasSun = g.cities.some(
-        (c) => c.civId === civ.id && c.buildings.includes('sun_temple')
-      );
-      const gov = getGovernment(civ.government);
-      const warCount = civ.atWar.filter(
-        (id) => id !== BARBARIAN_CIV_ID && g.civs[id]?.alive
-      ).length;
-      const warUnrest = commonwealthWarUnrest(civ, warCount);
       for (const city of coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter((c) => c.civId === civ.id)) {
-        const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
-        const cy = calcCityYield(city, g.map, civ, dist, g.cities);
-        updateHappiness(
-          city,
-          cy.luxuries,
-          hasOracle,
-          gov.happiness,
-          hasSun,
-          civ.government,
-          warUnrest,
-          hasSun ? 2 : techTempleRelief(civ),
-          techHappyFlat(civ)
-        );
+        g.refreshCityMood(city);
       }
     };
 
@@ -7725,6 +7786,129 @@ export class App {
     return this.showDiploEvents();
   }
 
+  /** Locked sliders in the Tax Rates dialog (Civ II Lock toggles); persists while the game runs. */
+  taxLocks: { tax: boolean; lux: boolean; sci: boolean } = { tax: false, lux: false, sci: false };
+
+  /**
+   * Civ II Tax Rate dialog: tax / luxury / science sliders (each capped live by the
+   * government's maximum), Lock toggles, and the treasury picture (income, building
+   * upkeep, net, beakers and turns to the next advance).
+   */
+  showTaxRates(): void {
+    const g = this.game!;
+    const civ = g.playerCiv;
+    if (this.screen !== 'tax') sfxUiOpenModal();
+    this.screen = 'tax';
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    normalizedRates(civ);
+    const max = g.maxRate(civ);
+    const anarchy = civ.anarchyTurns > 0;
+    const locks = this.taxLocks;
+    const tax = 10 - civ.scienceRate - civ.luxRate;
+    const totals = () => {
+      let beakers = 0;
+      let lux = 0;
+      for (const c of g.cities) {
+        if (c.civId !== civ.id || isInDisorder(c)) continue;
+        const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
+        beakers += Math.max(0, y.science);
+        lux += Math.max(0, y.luxuries);
+      }
+      const ng = this.netGold();
+      const cur = civ.researching ? getTech(civ.researching) : undefined;
+      const turns = cur && beakers > 0 ? estimateResearchTurns(civ, cur, beakers, g.researchCost(civ, cur.id)) : null;
+      return { ...ng, beakers, lux, cur, turns };
+    };
+    const t = totals();
+    const slider = (key: 'tax' | 'lux' | 'sci', label: string, value: number) => `
+      <div class="tax-row" data-testid="tax-row-${key}">
+        <label class="tax-label" for="tax-${key}">${label}</label>
+        <input id="tax-${key}" data-testid="tax-slider-${key}" type="range" min="0" max="${max}" value="${value}" ${locks[key] || (anarchy && key !== 'lux') ? 'disabled' : ''} />
+        <span class="tax-val" data-testid="tax-val-${key}">${value * 10}%</span>
+        <label class="tax-lock"><input type="checkbox" data-testid="tax-lock-${key}" data-lock="${key}" ${locks[key] ? 'checked' : ''} /> Lock</label>
+      </div>`;
+    overlay.innerHTML = `
+      <div class="modal tax-modal" data-testid="tax-modal">
+        ${this.modalTitlebar('Tax Rates', `${governmentLabel(civ)} · max ${max * 10}%`)}
+        <div class="modal-body tax-body">
+          <p class="muted" data-testid="tax-gov">Government: <strong>${governmentLabel(civ)}</strong> — each rate may be at most ${max * 10}%.${anarchy ? ' Anarchy: no taxes or science; all trade becomes luxuries.' : ''}</p>
+          ${slider('tax', 'Tax', anarchy ? 0 : tax)}
+          ${slider('lux', 'Luxury', anarchy ? 10 : civ.luxRate)}
+          ${slider('sci', 'Science', anarchy ? 0 : civ.scienceRate)}
+          <dl class="tax-ledger" data-testid="tax-ledger">
+            <div><dt>Income</dt><dd data-testid="tax-income">+${t.income} gold</dd></div>
+            <div><dt>Building upkeep</dt><dd data-testid="tax-upkeep">−${t.upkeep} gold</dd></div>
+            <div><dt>Net</dt><dd data-testid="tax-net">${t.net >= 0 ? '+' : '−'}${Math.abs(t.net)} gold / turn (treasury ${civ.gold})</dd></div>
+            <div><dt>Science</dt><dd data-testid="tax-beakers">${t.beakers} beakers / turn${t.cur ? ` → ${escAttr(t.cur.name)}${t.turns != null && Number.isFinite(t.turns) ? ` in ~${t.turns} turns` : ''}` : ''}</dd></div>
+            <div><dt>Luxuries</dt><dd data-testid="tax-lux">${t.lux} / turn</dd></div>
+          </dl>
+          <div class="btn-row"><button type="button" data-testid="btn-tax-done">Done</button></div>
+        </div>
+      </div>`;
+    const apply = (key: 'tax' | 'lux' | 'sci', raw: number) => {
+      // Civ II: a moved slider takes its share from the unlocked one(s); nothing may exceed the cap.
+      let v = Math.max(0, Math.min(max, Math.round(raw)));
+      const cur = { tax: 10 - civ.scienceRate - civ.luxRate, lux: civ.luxRate, sci: civ.scienceRate };
+      const others = (['tax', 'lux', 'sci'] as const).filter((k) => k !== key);
+      const free = others.filter((k) => !locks[k]);
+      let rest = 10 - v;
+      const fixed = others.filter((k) => locks[k]).reduce((a, k) => a + cur[k], 0);
+      if (!free.length) return; // both others locked: nothing can move
+      rest -= fixed;
+      if (rest < 0) {
+        v += rest;
+        rest = 0;
+      }
+      const next = { ...cur, [key]: v };
+      // One free slider absorbs everything; with two, the smaller keeps its value where it
+      // can and the larger absorbs the change, spilling over the cap into the other.
+      if (free.length === 1) {
+        next[free[0]!] = rest;
+      } else {
+        const [big, small] = [...free].sort((a, b) => cur[b] - cur[a]) as ['tax' | 'lux' | 'sci', 'tax' | 'lux' | 'sci'];
+        next[small] = Math.min(cur[small], rest);
+        next[big] = rest - next[small];
+        if (next[big] > max) {
+          next[small] += next[big] - max;
+          next[big] = max;
+        }
+      }
+      if (next.tax > max || next.lux > max || next.sci > max) return;
+      civ.scienceRate = next.sci;
+      civ.luxRate = next.lux;
+      normalizedRates(civ);
+      for (const c of g.cities) if (c.civId === civ.id) g.refreshCityMood(c);
+      this.updateHUD();
+      this.showTaxRates();
+    };
+    overlay.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach((el) => {
+      const key = el.id.replace('tax-', '') as 'tax' | 'lux' | 'sci';
+      el.addEventListener('input', () => {
+        const v = Math.min(max, Number(el.value));
+        el.value = String(v); // clamp live: the thumb never passes the government cap
+        const lab = overlay.querySelector(`[data-testid="tax-val-${key}"]`);
+        if (lab) lab.textContent = `${v * 10}%`;
+      });
+      el.addEventListener('change', () => apply(key, Number(el.value)));
+    });
+    overlay.querySelectorAll<HTMLInputElement>('[data-lock]').forEach((el) => {
+      el.addEventListener('change', () => {
+        const key = el.dataset.lock as 'tax' | 'lux' | 'sci';
+        this.taxLocks = { ...this.taxLocks, [key]: el.checked };
+        this.showTaxRates();
+      });
+    });
+    const close = () => {
+      this.hideOverlay();
+      if (this.game) this.game.screen = 'playing';
+      this.screen = 'playing';
+      this.updateHUD();
+    };
+    overlay.querySelector('[data-testid="btn-tax-done"]')?.addEventListener('click', close);
+    this.bindModalClose(overlay, close);
+  }
+
   showGov(): void {
     const g = this.game!;
     const civ = g.playerCiv;
@@ -7736,7 +7920,8 @@ export class App {
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     const cur = getGovernment(civ.government);
-    const avail = availableGovernments(civ);
+    // Hall of Free Assembly (Civ II Statue of Liberty): every government is selectable.
+    const avail = selectableGovernments(civ);
     const inAnarchy = civ.anarchyTurns > 0;
     const curLabel = governmentLabel(civ);
     const anarchyNote = inAnarchy
@@ -7950,7 +8135,7 @@ export class App {
       )
       .join('');
     return `<div class="score-tab" data-testid="score-tab">
-      <p class="score-headline"><strong>${esc(g.leaderOf(pid))} ${esc(rulerTitle(rating))}</strong> · Civilization Rating <strong data-testid="score-rating">${rating}%</strong> (${esc(DIFFICULTY_OPTIONS.find((d) => d.id === g.config.difficulty)?.label ?? g.config.difficulty)})</p>
+      <p class="score-headline"><strong>${esc(g.leaderOf(pid))} ${esc(ratingTitle(rating))}</strong> · Civilization Rating <strong data-testid="score-rating">${rating}%</strong> (${esc(DIFFICULTY_OPTIONS.find((d) => d.id === g.config.difficulty)?.label ?? g.config.difficulty)})</p>
       ${scoreTableHtml(b, { total })}
       <h4>Known civilizations</h4>
       <ul class="score-rivals" data-testid="score-rivals">${rivals}</ul>
@@ -8203,6 +8388,7 @@ export class App {
       ? TECHS.find((t) => t.id === this.sciencePickerDiscovered)?.name ??
         this.sciencePickerDiscovered.replace(/_/g, ' ')
       : null;
+    const discTech = this.sciencePickerDiscovered ? getTech(this.sciencePickerDiscovered) : undefined;
     const lead = discName
       ? `We have discovered ${discName}. What next?`
       : 'Sire, what shall we research?';
@@ -8235,6 +8421,7 @@ export class App {
         </div>
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="science-picker-lead">${escAttr(lead)}</p>
+          ${discTech ? `<p class="science-picker-unlocks" data-testid="science-picker-unlocks">${discTech.category ? `<span class="tech-cat tech-cat-${discTech.category}">${TECH_CATEGORY_LABEL[discTech.category]!.badge}</span> ` : ''}${escAttr(effectBlurb(discTech))} <button type="button" class="advisor-deep-link" data-testid="science-disc-pedia">Civilopedia…</button></p>` : ''}
           ${beakers <= 0 ? `<p class="science-picker-nosci muted" data-testid="science-picker-nosci">${escAttr(this.noScienceReason(civ))} — turn counts show ∞ until beakers flow again.</p>` : ''}
           <div class="science-pick-list" data-testid="science-pick-list">${rows}</div>
           <p class="science-picker-hint" data-testid="science-picker-hint" role="status">Choose a research goal to continue.</p>
@@ -8265,6 +8452,13 @@ export class App {
       sfxUiClick();
       // Keep gate active — Research this in tree confirms the pick
       this.showTech();
+    });
+    overlay.querySelector('[data-testid="science-disc-pedia"]')?.addEventListener('click', () => {
+      sfxUiClick();
+      this.pediaCategory = 'techs';
+      this.pediaQuery = '';
+      this.pediaSelectedId = discTech?.id ?? null;
+      this.showPedia();
     });
   }
 

@@ -201,7 +201,8 @@ interface Ctx {
  * empire not to be in deficit already (Temples always pass: they keep order).
  */
 function affordableUpkeep(ctx: Ctx, maintenance: number, id = ''): boolean {
-  if (maintenance <= 0 || id === 'temple') return true;
+  // Order and clean air come first: Temples and the pollution fixes always pass.
+  if (maintenance <= 0 || id === 'temple' || id === 'mass_transit' || id === 'recycling') return true;
   if (ctx.upkeepHeadroom === undefined) {
     let trade = 0;
     for (const c of ctx.cities) trade += Math.max(0, calcCityYield(c, ctx.game.map, ctx.civ, capitalDist(ctx, c), ctx.game.cities).trade);
@@ -2015,6 +2016,11 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     // A cargo ship for colonists waiting in this port.
     const hull = colonyUrgentProduction(ctx, city);
     if (hull) return hull;
+  }
+  // Civ II: a civ that lost its capital rebuilds the Palace in its largest city.
+  if (!ctx.cities.some((c) => c.buildings.includes('palace')) && can('palace')) {
+    const largest = [...ctx.cities].sort((a, b) => b.size - a.size || a.id - b.id)[0];
+    if (largest?.id === city.id) return 'palace';
   }
   // Walls against raiders or enemy armies (×3 defense).
   if (threat >= 3 && can('walls') && (city.size >= 3 || hasPalace)) {
