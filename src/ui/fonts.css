@@ -1,0 +1,26 @@
+/*
+ * Epoch II type pairing, self-hosted (DIRECTION.md §1.1). All three families are SIL OFL 1.1;
+ * see ./fonts/OFL.txt. Latin subset only (civ and city names are ASCII/Latin-1).
+ * Files come from scripts/fetch-fonts.mjs. Imported first in src/main.ts so Vite fingerprints
+ * the files and every later stylesheet can rely on the families.
+ *
+ * font-display: swap everywhere. The first-paint faces (Cinzel 700, Alegreya Sans 700) are
+ * preloaded in index.html so the swap normally happens before first paint; the canvas waits on
+ * document.fonts.load() before its first frame (renderer.ts / app.ts).
+ */
+@font-face { font-family: 'Cinzel'; font-weight: 600; font-style: normal; font-display: swap; src: url('./fonts/cinzel-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Cinzel'; font-weight: 700; font-style: normal; font-display: swap; src: url('./fonts/cinzel-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 400; font-style: normal; font-display: swap; src: url('./fonts/alegreya-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 400; font-style: italic; font-display: swap; src: url('./fonts/alegreya-latin-400-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 500; font-style: italic; font-display: swap; src: url('./fonts/alegreya-latin-500-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya'; font-weight: 700; font-style: normal; font-display: swap; src: url('./fonts/alegreya-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 400; font-style: normal; font-display: swap; src: url('./fonts/alegreya-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 500; font-style: normal; font-display: swap; src: url('./fonts/alegreya-sans-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 700; font-style: normal; font-display: swap; src: url('./fonts/alegreya-sans-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; font-weight: 800; font-style: normal; font-display: swap; src: url('./fonts/alegreya-sans-latin-800-normal.woff2') format('woff2'); }
+
+:root {
+  --font-display: 'Cinzel', 'Trajan Pro', Georgia, serif;
+  --font-serif: 'Alegreya', Georgia, 'Times New Roman', serif;
+  --font-ui: 'Alegreya Sans', 'Gill Sans', 'Segoe UI', system-ui, sans-serif;
+}

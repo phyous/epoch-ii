@@ -336,7 +336,7 @@ button.hud-audio {
 }
 .act-key {
   flex: 0 0 auto;
-  font: 600 0.65rem/1 "Segoe UI", system-ui, sans-serif;
+  font: 600 0.65rem/1 var(--font-ui);
   padding: 0.12rem 0.28rem;
   color: var(--chrome-brass-hi);
   background: var(--chrome-ink);

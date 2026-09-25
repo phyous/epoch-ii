@@ -667,6 +667,7 @@ export class App {
               <li>Design &amp; code — Epoch II team</li>
               <li>Pixel art &amp; chrome — original assets only</li>
               <li>Audio — original loops &amp; stingers</li>
+              <li data-testid="credits-fonts">Type — Cinzel (The Cinzel Project Authors), Alegreya and Alegreya Sans (Huerta Tipográfica), used under the SIL Open Font License 1.1</li>
             </ul>
             <p class="ip-note credits-disclaimer">Not affiliated with Civilization, MicroProse, or any related trademarks. All art and design are original.</p>
             <div class="title-menu horizontal-menu">

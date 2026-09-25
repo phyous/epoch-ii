@@ -48,7 +48,7 @@
   --btn-hover: var(--chrome-oak-hi);
   --titlebar: linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 42%, var(--chrome-oak-lo) 100%);
   --parchment: var(--chrome-parchment-body);
-  font-family: "Segoe UI", "Geneva", system-ui, sans-serif;
+  font-family: var(--font-ui);
 }
 
 * { box-sizing: border-box; }

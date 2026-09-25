@@ -164,7 +164,7 @@
 .cg-face { position: absolute; }
 .cg-n {
   margin-left: 1px;
-  font: 800 12px/1 'Segoe UI', system-ui, sans-serif;
+  font: 800 12px/1 var(--font-ui);
   color: #fff8e0;
   text-shadow: 1px 0 0 #120c04, -1px 0 0 #120c04, 0 1px 0 #120c04, 0 -1px 0 #120c04;
 }

@@ -1,3 +1,4 @@
+import './ui/fonts.css';
 import './style.css';
 import './ui/responsive.css';
 import './ui/screens.css';
