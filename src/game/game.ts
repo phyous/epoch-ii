@@ -1107,8 +1107,12 @@ export class Game {
       // Perf: dead / unseated roster slots have nothing to reveal (called on every move).
       if (civ.isBarbarian || (!civ.alive && civ.id !== this.config.playerCivId)) continue;
       clearVisibility(this.map, civ.id);
+      // Civ II's AI plays with a wider view than the human (it effectively knows the map);
+      // AI units keep a 2-tile sight so its scouting and war planning keep their pace.
+      const aiSight = civ.id !== this.config.playerCivId;
       for (const u of this.units.filter((x) => x.civId === civ.id && x.embarkedOn === null)) {
-        revealAround(this.map, civ.id, u.x, u.y, this.unitVision(u.typeId));
+        const r = this.unitVision(u.typeId);
+        revealAround(this.map, civ.id, u.x, u.y, aiSight ? Math.max(2, r) : r);
       }
       for (const c of this.cities.filter((x) => x.civId === civ.id)) {
         revealAround(this.map, civ.id, c.x, c.y, 2);
