@@ -527,7 +527,8 @@ test.describe('UI wiring (desktop)', () => {
       g.refreshVision();
       const woken0 = g.wakeSentriesNearEnemies(p).length;
       const e = g.cities.find((c: any) => c.civId !== p).civId;
-      g.spawnUnit(e, 'warrior', 9, 12);
+      // Build 2 (Civ II): units see 1 tile, so the raider must step into view (next to it).
+      g.spawnUnit(e, 'warrior', 8, 12);
       g.refreshVision();
       const woken = g.wakeSentriesNearEnemies(p).map((u: any) => u.id);
       return { woken0, woken, s: s.id, far: far.id, orders: s.orders, log: g.logEntries.at(-1) };

@@ -1472,8 +1472,10 @@ export class Game {
           !techOpenOcean(this.civs[unit.civId]!) &&
           !this.hasWonder(unit.civId, 'lighthouse')
         ) {
-          // stay near coast unless Seafaring (the goal too: strict coast rule)
-          if (isOcean(t) && !this.nearLand(t.x, t.y)) {
+          // Stay near coast unless Seafaring. The player's goal too (strict coast rule);
+          // AI planners may still aim a Trireme at an open-sea tile.
+          const goalOk = unit.civId !== this.config.playerCivId && t.x === gx && t.y === gy;
+          if (isOcean(t) && !this.nearLand(t.x, t.y) && !goalOk) {
             return false;
           }
         }
@@ -1674,10 +1676,14 @@ export class Game {
   /**
    * Strict coast rule: a coast-only ship (Trireme) may not sail onto open sea (no land
    * next to it) unless its civ knows Seafaring or owns the Lighthouse (Beacon).
+   * Applies to the player's ships (see below).
    */
   coastBlocked(unit: Unit, x: number, y: number): boolean {
     const ut = this.getUnitType(unit.typeId);
     if (ut.domain !== 'sea' || !ut.coastalOnly) return false;
+    // Like Civ II's Trireme risk (human only), the rule binds the player; the AI's naval
+    // planner keeps its own coast logic (aiNaval) and its Triremes never sink.
+    if (unit.civId !== this.config.playerCivId) return false;
     const civ = this.civs[unit.civId];
     if (!civ || techOpenOcean(civ) || this.hasWonder(unit.civId, 'lighthouse')) return false;
     const t = this.map.tiles[y]?.[x];
@@ -1915,6 +1921,7 @@ export class Game {
         : this.landCargo(transport)[0];
     if (!u) return false;
     this.detachFromTransport(u);
+    transport.cargo = (Array.isArray(transport.cargo) ? transport.cargo : []).filter((id) => Number(id) !== Number(u.id));
     u.x = landX;
     u.y = landY;
     u.movesLeft = 0;

@@ -287,7 +287,8 @@ function buildCtx(game: Game, civ: CivState): Ctx {
     }
     threat.set(c.id, t);
   }
-  const uu = new Set(unlockedUnits(civ));
+  // Build 2: legacy / barbarian-only types (Tank, Legion, Barbarian Leader) are never built.
+  const uu = new Set(unlockedUnits(civ).filter((id) => !UNIT_TYPES.find((t) => t.id === id)?.unbuildable));
   const land = UNIT_TYPES.filter(
     (u) => uu.has(u.id) && u.domain === 'land' && u.role === 'military' && u.id !== 'marines'
   );

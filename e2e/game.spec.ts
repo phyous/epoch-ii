@@ -887,7 +887,8 @@ test.describe('Epoch II', () => {
     const barbSelect = page.getByTestId('sel-barbarians');
     await expect(barbSelect).toBeVisible();
     const barbLabels = await barbSelect.locator('option').allTextContents();
-    expect(barbLabels.map((t) => t.trim())).toEqual(['Off', 'Sedentary', 'Restless', 'Raging']);
+    // Build 2 (Civ II): the "Villages only" level (village barbarians, no uprisings) joins the list.
+    expect(barbLabels.map((t) => t.trim())).toEqual(['Off', 'Villages only', 'Sedentary', 'Restless', 'Raging']);
 
     await barbSelect.selectOption('raging');
     await page.getByTestId('sel-civ').selectOption('4'); // Americans — Lincoln

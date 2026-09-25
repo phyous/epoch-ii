@@ -452,6 +452,8 @@ export function raidersNear(game: Game, x: number, y: number, r = 2): Unit[] {
  * asked through `game.pendingRansom` (Game.payBarbarianRansom). Once per city per 10 turns.
  */
 function offerRansoms(game: Game): void {
+  // An unanswered demand from an earlier turn counts as refused (the raiders move on).
+  if (game.pendingRansom && game.pendingRansom.turn < game.turn) game.pendingRansom = null;
   for (const city of game.cities) {
     if (city.civId === BARBARIAN_CIV_ID) continue;
     const civ = game.civs[city.civId];

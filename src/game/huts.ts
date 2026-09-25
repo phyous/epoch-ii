@@ -211,7 +211,7 @@ export function enterHut(game: Game, unit: Unit): string | null {
 
 function mercenaryType(game: Game, civId: number): string {
   const civ = game.civs[civId]!;
-  const avail = new Set(unlockedUnits(civ));
+  const avail = new Set(unlockedUnits(civ).filter((id) => !UNIT_TYPES.find((t) => t.id === id)?.unbuildable));
   const land = UNIT_TYPES.filter(
     (u) => u.domain === 'land' && u.role === 'military' && avail.has(u.id) && u.id !== 'marines'
   ).sort((a, b) => b.attack + b.defense - (a.attack + a.defense) || a.cost - b.cost);
