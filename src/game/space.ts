@@ -230,19 +230,39 @@ export function spacePartRoom(s: SpaceshipState | undefined, part: 'structure' |
   return sp[part] < SPACE_CAPS[part];
 }
 
-/** Next part an AI (or auto-builder) should add; null when the ship is complete. */
-export function nextSpacePart(civ: CivState): 'structure' | 'component' | 'module' | null {
+/**
+ * Next part an AI (or auto-builder) should add; null when the ship is complete.
+ * `inProgress` counts parts already being built in the civ's cities, so several
+ * cities split the work instead of all building the same part.
+ * Plan: a first flyable ship (1 drive pair + habitation / life support / solar and
+ * the trusses to connect them), then a faster, bigger one (6 drives, 6 modules).
+ */
+export function nextSpacePart(
+  civ: CivState,
+  inProgress: { structure: number; component: number; module: number } = { structure: 0, component: 0, module: 0 }
+): 'structure' | 'component' | 'module' | null {
   const s = civ.space ?? emptySpaceship();
   if (s.launchedTurn != null || s.lost || s.arrived) return null;
   const has = (t: string) => civ.techs.includes(t);
-  if (s.structure < trussesNeeded(s.component, s.module) + 1 && s.structure < SPACE_CAPS.structure) return 'structure';
-  // A first flyable ship: 1 pair of drives and 3 modules (habitation, life support, solar)…
-  if (has('superconductor') && s.module < 3) return 'module';
-  if (has('plastics') && s.component < 2) return 'component';
-  // …then a faster, bigger one.
-  if (has('plastics') && s.component < 6) return 'component';
-  if (has('superconductor') && s.module < 6) return 'module';
-  if (has('plastics') && s.component < 8) return 'component';
+  const c = s.component + inProgress.component;
+  const m = s.module + inProgress.module;
+  const st = s.structure + inProgress.structure;
+  const plans: [number, number][] = [
+    [2, 3],
+    [4, 3],
+    [6, 6],
+    [8, 6],
+  ];
+  for (const [wc, wm] of plans) {
+    if (has('superconductor') && m < wm) return 'module';
+    if (has('plastics') && c < wc) return 'component';
+    const need = trussesNeeded(Math.min(c, wc), Math.min(m, wm));
+    if (st < need && st < SPACE_CAPS.structure) return 'structure';
+    if (!has('superconductor') || !has('plastics')) {
+      // Frame ahead of the parts we cannot build yet (up to the first ship's needs).
+      return st < trussesNeeded(2, 3) && st < SPACE_CAPS.structure ? 'structure' : null;
+    }
+  }
   return null;
 }
 
@@ -254,5 +274,7 @@ export function aiShouldLaunch(civ: CivState, rivalArrival: number | null, turn:
   if (year != null && year + r.flightTurns >= 2008 && r.success >= 0.5) return true;
   if (rivalArrival != null && turn + r.flightTurns < rivalArrival && r.success >= 0.5) return true;
   if (r.success >= 0.99 && r.component >= 6) return true;
+  // Late in the century a sound small ship flies rather than waiting for a bigger one.
+  if (year != null && year >= 1980 && r.success >= 0.99) return true;
   return nextSpacePart(civ) === null && r.success >= 0.6;
 }

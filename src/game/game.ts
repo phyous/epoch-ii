@@ -5140,7 +5140,14 @@ export class Game {
   aiSpecialProduction(city: City): string | null {
     const civ = this.civs[city.civId];
     if (!civ) return null;
-    const part = nextSpacePart(civ);
+    // Parts already under way in our other cities count, so cities split the ship.
+    const inProgress = { structure: 0, component: 0, module: 0 };
+    for (const c of this.cities) {
+      if (c.civId !== civ.id || c.id === city.id || !c.production) continue;
+      const sp = BUILDINGS.find((b) => b.id === c.production)?.spacePart;
+      if (sp) inProgress[sp]++;
+    }
+    const part = nextSpacePart(civ, inProgress);
     if (part && wonderCity(this.cities, 'apollo') && this.cityCanProduce(city, SPACE_PART_IDS[part])) {
       return SPACE_PART_IDS[part];
     }

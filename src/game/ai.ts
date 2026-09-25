@@ -205,12 +205,12 @@ function affordableUpkeep(ctx: Ctx, maintenance: number, id = ''): boolean {
   if (ctx.upkeepHeadroom === undefined) {
     let trade = 0;
     for (const c of ctx.cities) trade += Math.max(0, calcCityYield(c, ctx.game.map, ctx.civ, capitalDist(ctx, c), ctx.game.cities).trade);
-    // Full tax pays roughly the whole trade in gold; keep a margin for science.
-    ctx.upkeepHeadroom = Math.floor(trade * 0.6) - civBuildingMaintenance(ctx.game.cities, ctx.civId, ctx.civ);
+    // Keep upkeep under ~45% of trade so the AI can still run a real science rate.
+    ctx.upkeepHeadroom = Math.floor(trade * 0.45) - civBuildingMaintenance(ctx.game.cities, ctx.civId, ctx.civ);
   }
   const rich = ctx.civ.gold >= 150 + ctx.cities.length * 20;
   if (rich) return true;
-  return maintenance >= 3 ? ctx.upkeepHeadroom - maintenance >= 0 : ctx.upkeepHeadroom >= 0;
+  return maintenance >= 3 ? ctx.upkeepHeadroom - maintenance >= 0 : true;
 }
 
 const alive = (game: Game, u: Unit) => game.units.includes(u);
@@ -2040,7 +2040,9 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
     const special = (game as unknown as { aiSpecialProduction?: (c: City) => string | null }).aiSpecialProduction?.call(game, city);
     if (special && (special === 'apollo' || special.startsWith('ss_')) && !info.wonderInProgress.has(special) && game.cityCanProduce(city, special)) {
       const y0 = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
-      if (y0.shields >= 6 || hasPalace) return special;
+      // Civ II parts are dear (a first flyable ship is ~2,000 shields): every city with
+      // modest production pitches in once the race is open.
+      if (y0.shields >= (special === 'apollo' ? 6 : 4) || hasPalace) return special;
     }
   }
 
