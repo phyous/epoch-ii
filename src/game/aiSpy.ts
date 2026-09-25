@@ -13,6 +13,7 @@ import type { Game } from './game';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
 import { adjustAttitude, areAtWar, effectiveAttitude, treatyState } from './diplomacy';
 import { landPath } from './aiNav';
+import { sharesLandmass } from './aiNaval';
 
 const SPY_TYPES = new Set(UNIT_TYPES.filter((u) => u.spy).map((u) => u.id));
 
@@ -38,8 +39,10 @@ export function aiSpyMission(game: Game, civ: CivState, city: City): SpyAction |
 /** Wanted Envoys/Agents: one while embassies are missing, one more in wartime. */
 export function aiWantedSpies(game: Game, civ: CivState): number {
   const known = civ.met.filter((id) => id !== civ.id && game.civs[id]?.alive && !game.civs[id]?.isBarbarian);
-  const missing = known.filter((id) => !civ.embassies.includes(id)).length;
-  const war = civ.atWar.some((id) => game.civs[id]?.alive && !game.civs[id]?.isBarbarian);
+  // tune: only embassies an Envoy can walk to (spies do not sail alone); an overseas
+  // gap kept one idle spy at home, on upkeep, all game.
+  const missing = known.filter((id) => !civ.embassies.includes(id) && sharesLandmass(game, civ.id, id)).length;
+  const war = civ.atWar.some((id) => game.civs[id]?.alive && !game.civs[id]?.isBarbarian && sharesLandmass(game, civ.id, id));
   return Math.min(2, (missing > 0 ? 1 : 0) + (war && civ.techs.includes('writing') ? 1 : 0));
 }
 
@@ -124,6 +127,11 @@ export function runAiSpies(game: Game, civ: CivState, spies: Unit[]): void {
       if (!best || d < best.d || (d === best.d && c.id < best.city.id)) best = { city: c, d, act };
     }
     if (!best) {
+      // tune: nothing to do and no war on our land: disband rather than idle on upkeep.
+      if (aiWantedSpies(game, civ) === 0) {
+        game.removeUnit(u);
+        continue;
+      }
       const home = own.sort((a, b) => cheb(a.x, a.y, u.x, u.y) - cheb(b.x, b.y, u.x, u.y) || a.id - b.id)[0];
       if (home && (home.x !== u.x || home.y !== u.y)) stepAlong(game, u, home.x, home.y);
       continue;
