@@ -9,7 +9,7 @@ import {
   TERRAIN_NAMES,
   TERRAFORM,
   SPECIALS,
-  TECHS as ALL_TECHS,
+
   type SpecialDef,
   type Terrain,
   type UnitType,
@@ -31,9 +31,50 @@ export interface PediaEntry {
   lines: string[];
 }
 
+/**
+ * Cross-reference token: `[[id]]` in a detail line renders as a link to that entry
+ * (the UI swaps in the entry's name; search sees the name too).
+ */
+export function ref(id: string): string {
+  return `[[${id}]]`;
+}
+
+const REF_RE = /\[\[([a-z0-9_]+)\]\]/g;
+
+/** Display name for an entry id (techs, units, buildings, governments, terrain). */
+export function pediaName(id: string): string {
+  return (
+    TECHS.find((t) => t.id === id)?.name ??
+    UNIT_TYPES.find((u) => u.id === id)?.name ??
+    BUILDINGS.find((b) => b.id === id)?.name ??
+    GOVERNMENTS.find((g) => g.id === id)?.name ??
+    (TERRAIN_NAMES as Record<string, string>)[id] ??
+    id.replace(/_/g, ' ')
+  );
+}
+
+/** A line with its `[[id]]` tokens replaced by names (plain text). */
+export function plainLine(line: string): string {
+  return line.replace(REF_RE, (_, id: string) => pediaName(id));
+}
+
+/** Split a line into text and link parts for rendering. */
+export function lineParts(line: string): ({ text: string } | { id: string; name: string })[] {
+  const out: ({ text: string } | { id: string; name: string })[] = [];
+  let last = 0;
+  for (const m of line.matchAll(REF_RE)) {
+    if (m.index! > last) out.push({ text: line.slice(last, m.index) });
+    out.push({ id: m[1]!, name: pediaName(m[1]!) });
+    last = m.index! + m[0].length;
+  }
+  if (last < line.length) out.push({ text: line.slice(last) });
+  return out;
+}
+
+const refList = (ids: string[]) => ids.map(ref).join(', ');
 
 function unitEntry(u: UnitType): PediaEntry {
-  const req = u.requires ? `Requires ${u.requires.replace(/_/g, ' ')}` : 'No tech requirement';
+  const req = u.requires ? `Requires ${ref(u.requires)}` : 'No tech requirement';
   const extras: string[] = [];
   if (u.settler) extras.push('Can found cities and improve tiles');
   if (u.transport) extras.push(`Transport capacity: ${u.transport} (tap land next to the ship to unload there)`);
@@ -58,7 +99,7 @@ function unitEntry(u: UnitType): PediaEntry {
   if (u.attack <= 0) extras.push('Cannot attack');
   if (u.obsoleteBy) {
     const next = UNIT_TYPES.find((x) => x.id === u.obsoleteBy);
-    extras.push(`Obsolete once ${next?.name ?? u.obsoleteBy} is available`);
+    extras.push(`Obsolete once ${next ? ref(next.id) : u.obsoleteBy} is available`);
   }
   const hp = u.hp ?? 10;
   const fp = u.firepower ?? 1;
@@ -78,16 +119,15 @@ function unitEntry(u: UnitType): PediaEntry {
   };
 }
 
-function techName(id: string): string {
-  return ALL_TECHS.find((t) => t.id === id)?.name ?? id.replace(/_/g, ' ');
-}
-
 function buildingEntry(b: BuildingType): PediaEntry {
-  const req = b.requires ? `Requires ${techName(b.requires)}` : 'No tech requirement';
+  const req = b.requires ? `Requires ${ref(b.requires)}` : 'No tech requirement';
   const kind = b.wonder ? 'Wonder' : b.spacePart ? 'Spaceship part' : 'Improvement';
   const extra: string[] = [];
-  if (b.wonder) extra.push('Only one civilization may build it; rivals racing for it lose half their shields when switching.');
-  if (b.obsoleteBy) extra.push(`Effect ends once its owner learns ${techName(b.obsoleteBy)}.`);
+  if (b.wonder)
+    extra.push(
+      'Only one civilization may build it. If a rival finishes it first, cities racing for it keep their shields: they switch free to another wonder (to a unit or improvement at half).'
+    );
+  if (b.obsoleteBy) extra.push(`Effect ends once its owner learns ${ref(b.obsoleteBy)}.`);
   if (b.spacePart) extra.push('Needs the Epoch Spire standing somewhere in the world. Adds to your spaceship (launch from the capital).');
   if (b.requiresCoast) extra.push('Coastal cities only.');
   return {
@@ -110,10 +150,12 @@ function buildingEntry(b: BuildingType): PediaEntry {
 }
 
 function techEntry(t: TechDef): PediaEntry {
-  const prereq =
-    t.requires.length === 0
-      ? 'No prerequisites'
-      : `Requires: ${t.requires.map((r) => r.replace(/_/g, ' ')).join(', ')}`;
+  const prereq = t.requires.length === 0 ? 'No prerequisites' : `Requires: ${refList(t.requires)}`;
+  const leads = TECHS.filter((x) => x.requires.includes(t.id)).map((x) => x.id);
+  const units = UNIT_TYPES.filter((u) => u.requires === t.id).map((u) => u.id);
+  const blds = BUILDINGS.filter((b) => b.requires === t.id).map((b) => b.id);
+  const govs = GOVERNMENTS.filter((g) => g.requires === t.id).map((g) => g.id);
+  const allows = [...units, ...blds, ...govs];
   return {
     id: t.id,
     category: 'techs',
@@ -124,6 +166,8 @@ function techEntry(t: TechDef): PediaEntry {
       `Base research cost: ${t.cost} beakers (scaled in-game by map size, difficulty, and techs known)`,
       `Unlocks: ${t.unlocks}`,
       prereq,
+      ...(allows.length ? [`Allows: ${refList(allows)}`] : []),
+      ...(leads.length ? [`Leads to: ${refList(leads)}`] : []),
     ],
   };
 }
@@ -133,7 +177,7 @@ function pct(n: number): string {
 }
 
 function govEntry(g: GovernmentDef): PediaEntry {
-  const req = g.requires ? `Requires ${g.requires.replace(/_/g, ' ')}` : 'Available from start';
+  const req = g.requires ? `Requires ${ref(g.requires)}` : 'Available from start';
   return {
     id: g.id,
     category: 'governments',
@@ -308,6 +352,13 @@ function rulesEntries(): PediaEntry[] {
 }
 
 let _cache: PediaEntry[] | null = null;
+const EXTRA: PediaEntry[] = [];
+
+/** Add entries built elsewhere (e.g. the UI's keyboard-shortcut article). */
+export function addPediaEntries(entries: PediaEntry[]): void {
+  for (const e of entries) if (!EXTRA.some((x) => x.id === e.id)) EXTRA.push(e);
+  _cache = null;
+}
 
 export function allPediaEntries(): PediaEntry[] {
   if (_cache) return _cache;
@@ -319,6 +370,7 @@ export function allPediaEntries(): PediaEntry[] {
     ...(Object.keys(TERRAIN_YIELD) as Terrain[]).map(terrainEntry),
     ...SPECIALS.map(specialEntry),
     ...rulesEntries(),
+    ...EXTRA,
   ];
   return _cache;
 }
@@ -344,7 +396,7 @@ export function filterPediaEntries(
   // Every word must appear somewhere in the entry: title, subtitle or body text
   // ("carrier aircraft" finds the Carrier by its description). Title hits first.
   const words = q.split(/\s+/).filter(Boolean);
-  const plain = (t: string) => t.replace(/<[^>]*>/g, ' ').toLowerCase();
+  const plain = (t: string) => plainLine(t).replace(/<[^>]*>/g, ' ').toLowerCase();
   const scored: { e: PediaEntry; rank: number; i: number }[] = [];
   inCat.forEach((e, i) => {
     const name = e.name.toLowerCase();

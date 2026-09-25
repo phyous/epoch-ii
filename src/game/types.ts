@@ -434,6 +434,11 @@ export interface GameConfig {
    */
   world?: Partial<WorldChoice>;
   scenario?: string;
+  /**
+   * Cheat mode was switched on at some point (Civ II Ctrl+K). Sticky: the game is
+   * marked "cheated" for scoring/Hall of Fame even after cheats are turned off.
+   */
+  cheated?: boolean;
 }
 
 export interface GameLogEntry {

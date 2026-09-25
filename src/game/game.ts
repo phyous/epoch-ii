@@ -308,6 +308,11 @@ export class Game {
     seq: number;
   }) | null = null;
   combatFeedbackSeq = 0;
+  /**
+   * Units lost in combat, all civs (Defense Minister casualties / casualty timeline).
+   * `n` > 1 when a whole stack died with its defender. Capped to the latest 400.
+   */
+  casualties: { turn: number; year: number; civId: number; typeId: string; x: number; y: number; byCivId: number; n: number }[] = [];
   /** Tile of the most recent combat (UI floating result). Not persisted. */
   lastCombatAt: { x: number; y: number } | null = null;
   /** Set when the player completes a tech this end-turn; UI opens Science picker. Not persisted. */
@@ -723,6 +728,7 @@ export class Game {
     this.lastCombatAt = at ? { x: at.x, y: at.y } : null;
     if (detail?.attacker && detail.defender) result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0);
     const civIds = [attackerCivId, defenderCivId];
+    this.noteCasualties(result, attackerCivId, defenderCivId, at, detail);
     if (playerInvolved) {
       // COMBAT-STATUS-MISMATCH: status ticker + combat panel share the same resolution string
       this.log(result.log, 'combat', at, civIds);
@@ -738,6 +744,30 @@ export class Game {
     } else {
       // Keep history without stomping HUD / player combat-feedback readout
       this.logQuiet(result.log, 'combat', at, civIds);
+    }
+  }
+
+  /** Tally combat deaths for the casualty reports (never throws). */
+  noteCasualties(
+    result: CombatResult,
+    attackerCivId: number,
+    defenderCivId: number,
+    at?: LogAt,
+    detail?: { attacker?: Unit; defender?: Unit; stackLost?: number }
+  ): void {
+    try {
+      if (!Array.isArray(this.casualties)) this.casualties = [];
+      const x = at?.x ?? detail?.defender?.x ?? -1;
+      const y = at?.y ?? detail?.defender?.y ?? -1;
+      const push = (civId: number, typeId: string | undefined, byCivId: number, n: number) => {
+        if (!typeId || n <= 0) return;
+        this.casualties.push({ turn: this.turn, year: this.year, civId, typeId, x, y, byCivId, n });
+      };
+      if (result.defenderDied) push(defenderCivId, detail?.defender?.typeId, attackerCivId, 1 + (detail?.stackLost ?? 0));
+      if (result.attackerDied) push(attackerCivId, detail?.attacker?.typeId, defenderCivId, 1);
+      if (this.casualties.length > 400) this.casualties.splice(0, this.casualties.length - 400);
+    } catch {
+      /* reports only */
     }
   }
 
@@ -5206,6 +5236,7 @@ export class Game {
       warming: this.warming,
       knownGovernments: this.knownGovernments,
       nextPromptId: this.nextPromptId,
+      casualties: Array.isArray(this.casualties) ? this.casualties : [],
     };
   }
 

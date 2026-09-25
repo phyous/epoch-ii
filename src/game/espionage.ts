@@ -1,5 +1,5 @@
 import type { City, CivState, Unit } from './types';
-import { UNIT_TYPES, CIVS, TECHS } from './types';
+import { UNIT_TYPES, CIVS, TECHS, BUILDINGS } from './types';
 import type { RNG } from './rng';
 import { availableTechs } from './tech';
 
@@ -72,12 +72,14 @@ export function performSpyAction(
 
   switch (action) {
     case 'investigate': {
-      const prod = city.production ?? 'idle';
-      const blds = city.buildings.join(', ') || 'none';
+      // Readable names, never raw ids (A4 CSC-24).
+      const nameOf = (id: string) => UNIT_TYPES.find((u) => u.id === id)?.name ?? BUILDINGS.find((b) => b.id === id)?.name ?? id.replace(/_/g, ' ');
+      const prod = city.production ? nameOf(city.production) : 'nothing';
+      const blds = city.buildings.map(nameOf).join(', ') || 'none';
       return {
         success: true,
         consumed: false,
-        message: `Report on ${city.name}: size ${city.size}, building ${prod}, improvements [${blds}], gold≈${target.gold}.`,
+        message: `Report on ${city.name}: size ${city.size}, building ${prod}, improvements: ${blds}. Treasury about ${target.gold} gold.`,
       };
     }
     case 'embassy': {
