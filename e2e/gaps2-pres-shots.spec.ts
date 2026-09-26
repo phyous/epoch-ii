@@ -76,7 +76,7 @@ for (const s of SIZES) {
         g.playerCiv.space = { structure: 9, component: 2, module: 3, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 };
         w.__epochApp.updateHUD();
       });
-      await page.getByTestId('btn-space').click();
+      await page.evaluate(() => (window as unknown as W).__epochApp.showSpaceship());
       await page.getByTestId('btn-launch').click();
       for (const [t, name] of [
         [900, 'launch-pad'],

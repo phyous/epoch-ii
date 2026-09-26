@@ -16,7 +16,7 @@
  *
  * Hook (end of app.ts showEndScreen): `animateEndScreen(overlay, g.scoreHistory, hall.place);`
  */
-import { presAnimOn, reduceMotion, presLog, easeOut, easeInOut, span } from './presShared';
+import { presAnimOn, reduceMotion, presLog, easeOut, easeInOut, span, pushKeys } from './presShared';
 import { formatYear } from '../game/year';
 
 type Hist = { t: number; y: number; s: Record<number, number> }[];
@@ -72,7 +72,7 @@ export function animateEndScreen(overlay: HTMLElement, history: Hist, place: num
     if (finished) return;
     finished = true;
     cancelAnimationFrame(raf);
-    window.removeEventListener('keydown', onKey, true);
+    popKeys();
     eg.removeEventListener('pointerdown', onPointer, true);
     for (const c of counters) c.el.textContent = c.el.dataset.final ?? `${c.to}${c.suffix}`;
     sweep?.(1);
@@ -92,12 +92,12 @@ export function animateEndScreen(overlay: HTMLElement, history: Hist, place: num
     if ((e.target as HTMLElement | null)?.closest('button, a, summary, input, select')) return;
     finish();
   };
-  window.addEventListener('keydown', onKey, true);
+  const popKeys = pushKeys(onKey);
   eg.addEventListener('pointerdown', onPointer, true);
   let scrolled = false;
   const tick = () => {
     if (finished || !eg.isConnected) {
-      window.removeEventListener('keydown', onKey, true);
+      popKeys();
       return;
     }
     const t = performance.now() - start;

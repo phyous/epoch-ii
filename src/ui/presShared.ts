@@ -58,6 +58,33 @@ export interface PrerollOpts {
 
 let active: PrerollHandle | null = null;
 
+/*
+ * Keyboard: one window capture listener installed when this module loads, i.e. before the
+ * App registers its own window capture handler, so a pre-roll sees Esc / Enter first and
+ * can stop it (Esc on the end screen would otherwise leave for the title).
+ */
+type KeyFn = (e: KeyboardEvent) => void;
+const keyStack: KeyFn[] = [];
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const top = keyStack[keyStack.length - 1];
+      top?.(e);
+    },
+    true
+  );
+}
+
+/** Route keydown to `fn` (topmost wins) until the returned function is called. */
+export function pushKeys(fn: KeyFn): () => void {
+  keyStack.push(fn);
+  return () => {
+    const i = keyStack.lastIndexOf(fn);
+    if (i >= 0) keyStack.splice(i, 1);
+  };
+}
+
 export function prerollActive(): boolean {
   return !!active && !active.closed;
 }
@@ -101,7 +128,7 @@ export function playPreroll(o: PrerollOpts): PrerollHandle {
       closed = true;
       cancelAnimationFrame(raf);
       clearTimeout(timer);
-      window.removeEventListener('keydown', onKey, true);
+      popKeys();
       layer.dataset.state = 'done';
       layer.removeAttribute('data-testid');
       layer.classList.add('pres-out');
@@ -121,7 +148,7 @@ export function playPreroll(o: PrerollOpts): PrerollHandle {
     e.stopPropagation();
     h.finish();
   });
-  window.addEventListener('keydown', onKey, true);
+  const popKeys = pushKeys(onKey);
   document.body.appendChild(layer);
   active = h;
   presLog(o.kind);
