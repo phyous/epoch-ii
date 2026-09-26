@@ -9021,7 +9021,7 @@ export class App {
     ]
       .map(
         (c) =>
-          `<button type="button" class="pedia-cat${this.pediaCategory === c.id ? ' active' : ''}" data-pedia-cat="${c.id}" data-testid="pedia-cat-${c.id}">${c.label}</button>`
+          `<button type="button" role="tab" class="tab s2-tab${this.pediaCategory === c.id ? ' active' : ''}" aria-selected="${this.pediaCategory === c.id}" data-pedia-cat="${c.id}" data-testid="pedia-cat-${c.id}">${c.label}</button>`
       )
       .join('');
     const listHtml = entries.length
@@ -9055,19 +9055,19 @@ export class App {
          <ul class="pedia-detail-lines" data-testid="pedia-detail-lines">
            ${selected.lines.map((l) => `<li>${pediaLineHtml(l)}</li>`).join('')}
          </ul>`
-      : '<p class="muted">Select an entry.</p>';
+      : '';
     overlay.innerHTML = `
       <div class="modal pedia-modal" data-testid="pedia-modal">
         ${this.modalTitlebar('Civilopedia', `${entries.length} entries`)}
         <div class="modal-body pedia-body">
           <div class="pedia-toolbar">
-            <div class="pedia-cats" data-testid="pedia-cats">${catBtns}</div>
+            <div class="tabs pedia-cats s2-tabs" role="tablist" aria-label="Civilopedia sections" data-testid="pedia-cats">${catBtns}</div>
             <input type="search" class="pedia-search" data-testid="pedia-search"
               placeholder="Search…" value="${this.pediaQuery.replace(/"/g, '&quot;')}" />
           </div>
           <div class="pedia-split">
             <div class="pedia-list" data-testid="pedia-list">${listHtml}</div>
-            <div class="pedia-detail" data-testid="pedia-detail">${detailHtml}</div>
+            <div class="pedia-detail" data-testid="pedia-detail"${selected ? '' : ' hidden'}>${detailHtml}</div>
           </div>
         </div>
       </div>`;
@@ -9161,10 +9161,11 @@ export class App {
       { id: 'score', label: 'Civ Score', icon: 'advisors' },
     ];
     const tabOn = (id: AdvisorTab) => this.advisorTab === id || (id === 'military' && this.advisorTab === 'casualties');
-    const tabBar = `<div class="advisor-tabs" role="tablist" data-testid="advisor-tabs">${tabs
+    // Text tabs (DIRECTION §5.3): views of one thing, never chunky plates.
+    const tabBar = `<div class="tabs advisor-tabs s2-tabs" role="tablist" data-testid="advisor-tabs">${tabs
       .map(
         (t) =>
-          `<button type="button" role="tab" class="advisor-tab${tabOn(t.id) ? ' active' : ''}" aria-selected="${tabOn(t.id)}" data-advisor-tab="${t.id}" data-testid="advisor-tab-${t.id}"${t.key ? ` title="${t.label} (${t.key})"` : ''}>${glyph(t.icon)}<span>${t.label}</span></button>`
+          `<button type="button" role="tab" class="tab s2-tab${tabOn(t.id) ? ' active' : ''}" aria-selected="${tabOn(t.id)}" data-advisor-tab="${t.id}" data-testid="advisor-tab-${t.id}"${t.key ? ` title="${t.label} (${t.key})"` : ''}>${glyph(t.icon)}<span>${t.label}</span></button>`
       )
       .join('')}</div>`;
     // Defense Minister: Units / Casualties page toggle (Civ II ADV-13).

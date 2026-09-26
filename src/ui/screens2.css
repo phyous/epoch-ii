@@ -861,3 +861,93 @@ button.sv-empty:active { transform: translateY(1px); }
 /* Log: an empty chronicle centred in the list */
 .log-list > .empty-state { background: transparent; }
 .present-list > .empty-state { list-style: none; }
+
+/* Empty table rows keep their layout on phones (tables become card grids there) */
+.city-table tr.empty-state-row { display: table-row; }
+@media (max-width: 700px) {
+  .city-table tr.empty-state-row,
+  .city-table tr.empty-state-row > td { display: block !important; width: auto !important; grid-column: 1 / -1; }
+  .city-table tr.empty-state-row { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+  .city-table tr.empty-state-row > td::before { content: none !important; display: none !important; }
+}
+
+/* ═══════════════════════════════ Text tabs (DIRECTION §5.3) ═══════════════════════════════ */
+.modal .tabs.s2-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--sp-5);
+  margin: 0 0 var(--sp-4);
+  padding: 0 2px;
+  border-bottom: var(--hairline-parch);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.modal .tabs.s2-tabs::-webkit-scrollbar { display: none; }
+.modal .tabs.s2-tabs > button.tab {
+  flex: none;
+  white-space: nowrap;
+  min-height: 44px;
+  opacity: 1;
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: var(--fs-body) !important;
+  letter-spacing: 0;
+}
+.modal .tabs.s2-tabs > button.tab:hover:not([aria-selected='true']) { color: var(--ink-700) !important; }
+.modal .tabs.s2-tabs > button.tab .glyph { width: 18px; height: 18px; flex: none; color: var(--brass-700); opacity: 0.85; }
+.modal .tabs.s2-tabs > button.tab[aria-selected='true'] .glyph { color: var(--brass-600); opacity: 1; }
+@media (min-width: 901px) {
+  .advisors-modal .tabs.s2-tabs { gap: var(--sp-5); }
+}
+@media (max-width: 1000px) {
+  .modal .tabs.s2-tabs { gap: var(--sp-4); }
+}
+@media (max-width: 700px) {
+  .modal .tabs.s2-tabs { margin-left: calc(-1 * var(--sp-4)); margin-right: calc(-1 * var(--sp-4)); padding: 0 var(--sp-4); scroll-padding: 0 var(--sp-4); }
+  .advisors-modal .tabs.s2-tabs > button.tab .glyph { display: none; }
+}
+/* Pedia: tabs above the search field */
+.pedia-toolbar:has(.s2-tabs) { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-3); }
+.pedia-toolbar .tabs.s2-tabs { margin-bottom: 0; }
+
+/* Log filters: chips, not plates */
+.advisors-modal .log-chips { gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.advisors-modal button.log-chip {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px !important;
+  border-radius: var(--r-pill) !important;
+  border: 0 !important;
+  font-weight: 700;
+  font-size: var(--fs-caption) !important;
+  color: var(--ink-700) !important;
+  background: rgba(90, 65, 15, 0.08) !important;
+  box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.28) !important;
+  text-shadow: none !important;
+  opacity: 1;
+}
+.advisors-modal button.log-chip.active {
+  color: var(--oak-900) !important;
+  background: rgba(212, 169, 74, 0.32) !important;
+  box-shadow: inset 0 0 0 1.5px var(--brass-600) !important;
+}
+.advisors-modal .log-chip .log-chip-n { color: var(--ink-500) !important; font-weight: 800; margin-left: 2px; }
+@media (pointer: coarse) {
+  .advisors-modal button.log-chip { height: 44px; min-height: 44px; }
+}
+.pedia-toolbar .pedia-search { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px; }
+/* Civilopedia, landscape phones: list and article side by side, each scrolling */
+@media (max-height: 500px) and (min-width: 600px) {
+  .pedia-modal .pedia-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) !important; flex: 1 1 auto; min-height: 0; }
+  .pedia-modal .pedia-list,
+  .pedia-modal .pedia-detail { max-height: none !important; height: 100%; min-height: 0; overflow: auto; }
+  .pedia-modal .pedia-toolbar { gap: var(--sp-2); }
+  .pedia-modal .tabs.s2-tabs > button.tab { min-height: 40px; }
+}
+.pedia-modal .pedia-detail[hidden] { display: none !important; }
+.pedia-modal .pedia-split:has(> .pedia-detail[hidden]) { grid-template-columns: 1fr !important; }
+/* Civilopedia article: Cinzel title, serif prose */
+.pedia-modal .pedia-detail h3 { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-h3); letter-spacing: 0.03em; color: var(--ink-900) !important; text-transform: none; }
+.pedia-modal .pedia-cat-label { font-weight: 800; font-size: var(--fs-micro); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-500); }
+.pedia-modal .pedia-detail-lines { font-family: var(--font-serif); font-size: var(--fs-body); line-height: 1.5; color: var(--ink-900); }

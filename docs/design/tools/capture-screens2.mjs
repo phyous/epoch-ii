@@ -29,11 +29,12 @@ async function shot(page, vp, name) {
   console.log('  shot', name, vp.name);
 }
 const ev = (page, f, a) => page.evaluate(f, a);
-const toMap = (page) => ev(page, () => { try { window.__epochApp.closeOverlayToMap(); } catch {} });
+const toMap = (page) => ev(page, () => { try { window.__epochApp.moments?.reset(); } catch {} try { window.__epochApp.closeOverlayToMap(); } catch {} });
 
 async function ctxFor(vp, { storage = stage, init } = {}) {
   const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr, hasTouch: vp.touch, isMobile: vp.touch && vp.width < 1000 });
   await ctx.addInitScript((s) => {
+    window.__epochMoments = 'full';
     if (!sessionStorage.getItem('seeded')) {
       localStorage.clear();
       for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v);
@@ -69,7 +70,6 @@ const SCENES = {
   tech: (p) => ev(p, () => window.__epochApp.showTech()),
   'tech-locked': (p) => ev(p, () => { const a = window.__epochApp; const g = window.__epochGame; const t = document.querySelector('.tech-node.tech-locked'); a.showTech(); const n = document.querySelector('.tech-node.tech-locked'); a.techSelectedId = n?.dataset.tech; a.techSheetOpen = true; a.showTech(); }),
   saves: (p) => ev(p, () => { const g = window.__epochGame; g.saveToSlot('epoch-ii-slot-2'); g.saveToSlot('epoch-ii-auto-0'); window.__epochApp.showSaves(); }),
-  'saves-title': async (p) => { await ev(p, () => { window.__epochApp.game = null; window.__epochApp.showTitle(); }); await p.waitForTimeout(300); await ev(p, () => window.__epochApp.showSaves(true)); },
   'adv-overview': (p) => ev(p, () => window.__epochApp.showAdvisors('overview')),
   'adv-trade': (p) => ev(p, () => window.__epochApp.showAdvisors('trade')),
   'adv-military': (p) => ev(p, () => window.__epochApp.showAdvisors('military')),
@@ -78,7 +78,13 @@ const SCENES = {
   pedia: (p) => ev(p, () => window.__epochApp.showPedia()),
   'pedia-empty': (p) => ev(p, () => { const a = window.__epochApp; a.pediaQuery = 'zzzz'; a.showPedia(); a.pediaQuery = ''; }),
   space: (p) => ev(p, () => window.__epochApp.showSpaceship()),
-  palace: (p) => ev(p, () => { const a = window.__epochApp; a.showThroneRoom ? a.showThroneRoom() : null; }),
+  palace: async (p) => { await ev(p, () => { const g = window.__epochGame; g.presentation = { palace: { tiers: { throne: 2, floor: 1, pillars: 3, walls: 1, windows: 0, hangings: 2 }, points: 0 } }; window.__epochApp.moments.demo('throne'); }); await p.waitForTimeout(700); },
+  'palace-points': async (p) => { await ev(p, () => { const g = window.__epochGame; g.presentation.palace.points = 2; window.__epochApp.moments.demo('throne'); }); await p.waitForTimeout(500); },
+  'moment-tech': async (p) => { await ev(p, () => void window.__epochApp.moments.demo('tech')); await p.waitForTimeout(2200); },
+  'moment-wonder': async (p) => { await ev(p, () => void window.__epochApp.moments.demo('wonder')); await p.waitForTimeout(3200); },
+  'moment-palace': async (p) => { await ev(p, () => void window.__epochApp.moments.demo('palace')); await p.waitForTimeout(1600); },
+  'moment-historians': async (p) => { await ev(p, () => void window.__epochApp.moments.demo('historians')); await p.waitForTimeout(1800); },
+  'saves-title': async (p) => { await ev(p, () => { window.__epochApp.game = null; window.__epochApp.showTitle(); }); await p.waitForTimeout(300); await ev(p, () => window.__epochApp.showSaves(true)); },
 };
 
 for (const vp of VPS) {
