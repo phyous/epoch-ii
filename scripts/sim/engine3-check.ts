@@ -122,12 +122,14 @@ section('1. Multi-round combat (damage = firepower per round), exact DP odds, he
   check('veterans matter', attackWinChance(vet as Unit, spear, hills, undefined) > exact + 0.15);
   const hurt = { ...spear, hp: 5 };
   check('damaged defenders are weaker', attackWinChance(archer() as Unit, hurt as Unit, hills, undefined) > exact + 0.3);
-  check('stack attrition: 3 archers crack it', stackKillChance(archer() as Unit, spear, hills, undefined, 3) > 0.9);
+  // tune (TER-03): hills now x2 (Civ II), so a fortified spearman there takes 4 archers.
+  check('stack attrition: 4 archers crack it', stackKillChance(archer() as Unit, spear, hills, undefined, 4) > 0.9);
   const dist = fightDistribution(0.4, 10, 10, 1, 1);
   const mass = dist.win + [...dist.defLeft].reduce((s, v) => s + v, 0);
   check('fight distribution sums to 1', Math.abs(mass - 1) < 1e-9, mass.toFixed(12));
   const s = combatStrengths(archer() as Unit, spear, hills, undefined);
-  check('strengths unchanged by the round rule (A3 vs D4.5)', s.attack === 3 && Math.abs(s.defense - 4.5) < 1e-9);
+  // tune (TER-03): D = 2 x hills 2 x fortified 1.5 = 6 (was 4.5 with hills x1.5).
+  check('strengths unchanged by the round rule (A3 vs D6)', s.attack === 3 && Math.abs(s.defense - 6) < 1e-9);
   // Healing: field 10%, city a third, barracks full.
   const c = city(g, p, 2, 2, 3);
   const inCity = g.spawnUnit(p, 'musketman', 2, 2);

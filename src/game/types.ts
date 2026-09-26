@@ -448,6 +448,12 @@ export interface AttitudeMap {
 
 export interface CivState {
   id: number;
+  /** MAP-20: this revolution ends on an Oedo year (missing: fixed length, old saves). */
+  anarchyOedo?: boolean;
+  /** Leader is a woman (GEN-17 titles). Missing (old saves) = the civ's default leader. */
+  leaderFemale?: boolean;
+  /** Player's own government titles (GEN-19), by government id ('anarchy' too). */
+  customTitles?: Partial<Record<string, string>>;
   gold: number;
   science: number;
   /** 0–10 tenths of trade to science. scienceRate + luxRate ≤ 10; remainder is tax (gold). */
@@ -543,6 +549,17 @@ export interface GameConfig {
   leaderName?: string;
   /** Player leads as a woman (Civ II gender choice: female leader and titles). */
   leaderFemale?: boolean;
+  /** Custom tribe name and adjective for the player's civ (GEN-19; blank = the civ's own). */
+  tribeName?: string;
+  tribeAdjective?: string;
+  /** Custom government titles for the player (GEN-19), by government id. */
+  customTitles?: Partial<Record<string, string>>;
+  /** GEN-01 / MAP-16: start on this premade world (dropped once the map is built). */
+  premade?: import('./premade').PremadeWorld;
+  /** Name of the premade world this game started on. */
+  premadeName?: string;
+  /** Player's city art style (GEN-20); missing = the civ's Civ II default. */
+  cityStyle?: 'bronze' | 'classical' | 'fareast' | 'medieval';
   /**
    * Opponents picked on New Game (GEN-13). Seats not listed are filled at random,
    * one civ per colour group. Missing = all random.
@@ -739,6 +756,35 @@ export const CIVS: CivDef[] = [
 
 /** Playable civilizations (excludes Barbarians). */
 export const PLAYABLE_CIVS: CivDef[] = CIVS.filter((c) => c.id !== BARBARIAN_CIV_ID);
+
+/**
+ * MAP-20: every 4th turn is an "Oedo year" (Civ II): anarchy ends and scheduled
+ * barbarian raids arrive only then.
+ */
+export function isOedoYear(turn: number): boolean {
+  return turn % 4 === 0;
+}
+
+/** Stock tribe names, so a custom tribe (GEN-19) never leaks into the next game. */
+const STOCK_TRIBES = CIVS.map((c) => ({ name: c.name, adjective: c.adjective }));
+
+/**
+ * GEN-19: the player's custom tribe name / adjective replace the civ's own for this game
+ * (every screen reads CIVS[id].name). Resets all other civs to stock first.
+ */
+export function applyTribeNames(config: { playerCivId: number; tribeName?: string; tribeAdjective?: string }): void {
+  CIVS.forEach((c, i) => {
+    c.name = STOCK_TRIBES[i]!.name;
+    c.adjective = STOCK_TRIBES[i]!.adjective;
+  });
+  const c = CIVS[config.playerCivId];
+  if (!c) return;
+  const name = config.tribeName?.trim().slice(0, 24);
+  const adj = config.tribeAdjective?.trim().slice(0, 24);
+  if (name) c.name = name;
+  if (adj) c.adjective = adj;
+  else if (name) c.adjective = name;
+}
 
 export const PLAYABLE_CIV_COUNT = PLAYABLE_CIVS.length;
 
@@ -1100,6 +1146,7 @@ for (const t of TECHS) {
   if (m) [t.category, t.aiValue, t.civMod] = m;
 }
 
+// TER-03 (tune): Civ II terrain defence — Hills x2, Mountains x3, Forest/Jungle/Swamp x1.5, River +50%.
 export const TERRAIN_YIELD: Record<
   Terrain,
   { food: number; shields: number; trade: number; moveCost: number; defense: number }
@@ -1107,15 +1154,15 @@ export const TERRAIN_YIELD: Record<
   ocean: { food: 1, shields: 0, trade: 2, moveCost: 99, defense: 1 },
   grassland: { food: 2, shields: 0, trade: 0, moveCost: 1, defense: 1 },
   plains: { food: 1, shields: 1, trade: 0, moveCost: 1, defense: 1 },
-  forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.25 },
-  hills: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
-  mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 2 },
+  forest: { food: 1, shields: 2, trade: 0, moveCost: 2, defense: 1.5 },
+  hills: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 2 },
+  mountains: { food: 0, shields: 1, trade: 0, moveCost: 3, defense: 3 },
   desert: { food: 0, shields: 1, trade: 0, moveCost: 1, defense: 1 },
-  swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
+  swamp: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
   tundra: { food: 1, shields: 0, trade: 0, moveCost: 1, defense: 1 },
   glacier: { food: 0, shields: 0, trade: 0, moveCost: 2, defense: 1 },
-  jungle: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.25 },
-  river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.25 },
+  jungle: { food: 1, shields: 0, trade: 0, moveCost: 2, defense: 1.5 },
+  river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.5 },
 };
 
 /** Human-readable terrain names (pedia, tile info). */

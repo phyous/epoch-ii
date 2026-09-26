@@ -1,13 +1,17 @@
 import { tileAt, wrapX, cheb, dist as tileDist, wrapCamX, adx } from '../game/geo';
 import './ds-screens.css';
 import './newgame-world.css';
-import { wonderSpriteX } from '../game/wonders';
+import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
-import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
+import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
+import { CITY_STYLE_LABELS, defaultCityStyle } from '../game/cityStyle';
+import { pickWorldFile } from './premadeUi';
+import type { PremadeWorld } from '../game/premade';
+import { applyTribeNames, CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
 import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
 import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, historyChartSvg, wonderLedgerHtml, timelineHtml, type HallEntry } from './scoreUi';
 import {
@@ -213,6 +217,7 @@ const RULE_OPTIONS: { key: string; label: string; hint: string; disabled?: boole
   { key: 'bloodlust', label: 'Bloodlust', hint: 'No spaceships: conquest is the only victory.' },
   { key: 'simplifiedCombat', label: 'Simplified Combat', hint: 'No hit points or firepower: one roll decides each fight.' },
   { key: 'accelerated', label: 'Accelerated Startup', hint: 'Every civ starts with 3 Settlers and 4 early advances.' },
+  { key: 'noRestart', label: "Don't Restart Eliminated Players", hint: 'A destroyed civilization stays gone (by default a new one of its colour may rise before 1000 AD).' },
   { key: 'flatWorld', label: 'Flat World', hint: 'Map edges are hard. Off: the world is round and wraps east–west.' },
 ];
 
@@ -358,6 +363,17 @@ function govPips(level: 'Low' | 'Med' | 'High'): string {
   return `<span class="gov-pips" data-level="${level.toLowerCase()}" aria-label="${level}">${'●'.repeat(n)}<span class="gov-pips-empty">${'○'.repeat(3 - n)}</span></span>`;
 }
 
+/** Government titles the player may rename on New Game (GEN-19): id, label, default. */
+const TITLE_GOVS: [string, string, string][] = [
+  ['anarchy', 'Anarchy', 'Mr.'],
+  ['autocracy', 'Despotism', 'Emperor'],
+  ['monarchy', 'Monarchy', 'King'],
+  ['collective', 'Communism', 'Premier'],
+  ['creed', 'Fundamentalism', 'High Priest'],
+  ['senate', 'Republic', 'Consul'],
+  ['commonwealth', 'Democracy', 'President'],
+];
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -403,6 +419,8 @@ export class App {
   /** After a node tap: scroll it clear of the sheet. */
   techRevealSelected = false;
   techTreeCentered = false;
+  /** GEN-01 / MAP-16: world picked by "Start on Premade World" (used by the next New Game). */
+  premadeWorld: PremadeWorld | null = null;
   newGameOpts = {
     mapSize: 'small' as MapSize,
     difficulty: 'warlord' as Difficulty,
@@ -413,6 +431,10 @@ export class App {
     world: { ...DEFAULT_WORLD } as WorldChoice,
     leaderName: '',
     leaderFemale: false,
+    tribeName: '',
+    tribeAdjective: '',
+    cityStyle: '' as '' | 'bronze' | 'classical' | 'fareast' | 'medieval',
+    customTitles: {} as Record<string, string>,
     opponentCivs: [] as number[],
     rules: {} as Record<string, boolean>,
     customDims: { w: 60, h: 40 },
@@ -565,6 +587,7 @@ export class App {
               })()}</button>
               <button type="button" data-testid="btn-title-load" class="menu-btn secondary" ${hasSave() ? '' : 'disabled'}>Load Game</button>
               <button type="button" data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel</button>
+              <button type="button" data-testid="btn-premade" class="menu-btn secondary" title="A world file or an exported saved game">Start on Premade World</button>
               <div class="title-menu-row">
                 <button type="button" data-testid="btn-options" class="menu-btn secondary">Options</button>
                 <button type="button" data-testid="btn-credits" class="menu-btn secondary">Credits</button>
@@ -603,6 +626,14 @@ export class App {
         playerCivId: 0,
         seed: 42,
         scenario: 'tiny',
+      });
+    });
+    this.root.querySelector('[data-testid="btn-premade"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiClick();
+      pickWorldFile(this, (w) => {
+        this.premadeWorld = w;
+        this.showNewGame();
       });
     });
     this.root.querySelector('[data-testid="btn-options"]')!.addEventListener('click', () => {
@@ -768,6 +799,8 @@ export class App {
 
   showNewGame(): void {
     this.screen = 'newgame';
+    // A custom tribe (GEN-19) from the last game must not rename the civ list.
+    applyTribeNames({ playerCivId: -1 });
     const o = this.newGameOpts;
     const civOptions = PLAYABLE_CIVS;
     const selected = CIVS[o.civId] ?? civOptions[0]!;
@@ -820,13 +853,34 @@ export class App {
                     <option value="f" ${o.leaderFemale ? 'selected' : ''}>Female</option>
                   </select>
                 </label>
+                <label class="field">City style
+                  <select data-testid="sel-city-style">
+                    <option value="" ${o.cityStyle ? '' : 'selected'}>${CITY_STYLE_LABELS[defaultCityStyle(selected.id)]} (civ default)</option>
+                    ${(['bronze', 'classical', 'fareast', 'medieval'] as const).map((st) => `<option value="${st}" ${o.cityStyle === st ? 'selected' : ''}>${CITY_STYLE_LABELS[st]}</option>`).join('')}
+                  </select>
+                </label>
+                <details class="field full ng2__tribe" data-testid="ng-tribe">
+                  <summary>Tribe name and titles</summary>
+                  <div class="form-grid">
+                    <label class="field">Tribe name
+                      <input data-testid="input-tribe" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeName)}" placeholder="${esc(selected.name)}" />
+                    </label>
+                    <label class="field">Adjective
+                      <input data-testid="input-tribe-adj" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeAdjective)}" placeholder="${esc(selected.adjective)}" />
+                    </label>
+                    ${TITLE_GOVS.map(([id, , def]) => `<label class="field">${id === 'anarchy' ? 'Anarchy' : getGovernment(id as GovernmentId).name} title
+                      <input data-testid="input-title-${id}" data-title="${id}" type="text" maxlength="16" autocomplete="off" value="${esc(o.customTitles[id] ?? '')}" placeholder="${def}" />
+                    </label>`).join('')}
+                  </div>
+                </details>
+                ${this.premadeWorld ? `<div class="field full ng2__premade" data-testid="ng-premade">Premade world: <strong>${esc(this.premadeWorld.name ?? 'Untitled')}</strong> (${this.premadeWorld.width}×${this.premadeWorld.height}${this.premadeWorld.wrap ? ', round' : ', flat'}) <button type="button" class="btn btn--ghost btn--sm" data-testid="btn-premade-clear">Random world instead</button></div>` : ''}
                 <label class="field">Difficulty
                   <select data-testid="sel-diff">
                     ${DIFFICULTY_OPTIONS.map((d) => `<option value="${d.id}" ${sel(d.id, o.difficulty)}>${d.label} — ${d.hint}</option>`).join('')}
                   </select>
                 </label>
                 <label class="field">Map size
-                  <select data-testid="sel-size">
+                  <select data-testid="sel-size" ${this.premadeWorld ? 'disabled title="The premade world sets the size"' : ''}>
                     ${MAP_SIZE_OPTIONS.map((m) => `<option value="${m.id}" ${sel(m.id, o.mapSize)}>${m.label} — ${m.hint}</option>`).join('')}
                   </select>
                 </label>
@@ -923,6 +977,12 @@ export class App {
     const refreshPortrait = () => {
       const c = CIVS[Number(civSel.value)]!;
       const leader = leaderShown();
+      const styleDef = this.root.querySelector('[data-testid="sel-city-style"] option[value=""]');
+      if (styleDef) styleDef.textContent = `${CITY_STYLE_LABELS[defaultCityStyle(c.id)]} (civ default)`;
+      const tribeIn = this.root.querySelector('[data-testid="input-tribe"]') as HTMLInputElement | null;
+      if (tribeIn) tribeIn.placeholder = c.name;
+      const adjIn = this.root.querySelector('[data-testid="input-tribe-adj"]') as HTMLInputElement | null;
+      if (adjIn) adjIn.placeholder = c.adjective;
       portrait.style.setProperty('--civ-color', c.color);
       portrait.style.setProperty('--civ-dark', c.colorDark);
       portrait.dataset.civ = String(c.id);
@@ -1042,6 +1102,11 @@ export class App {
       sfxUiCancel();
       this.showTitle();
     });
+    this.root.querySelector('[data-testid="btn-premade-clear"]')?.addEventListener('click', () => {
+      this.premadeWorld = null;
+      sfxUiClick();
+      this.showNewGame();
+    });
     this.root.querySelector('[data-testid="btn-start"]')!.addEventListener('click', () => {
       unlockAudio();
       sfxUiConfirm();
@@ -1068,6 +1133,13 @@ export class App {
       const worldChoice = world as unknown as WorldChoice;
       const leaderName = leaderInput.value.trim();
       const leaderFemale = genderSel.value === 'f';
+      const tribeName = (this.root.querySelector('[data-testid="input-tribe"]') as HTMLInputElement | null)?.value.trim() ?? '';
+      const tribeAdjective = (this.root.querySelector('[data-testid="input-tribe-adj"]') as HTMLInputElement | null)?.value.trim() ?? '';
+      const cityStyle = ((this.root.querySelector('[data-testid="sel-city-style"]') as HTMLSelectElement | null)?.value ?? '') as '' | 'bronze' | 'classical' | 'fareast' | 'medieval';
+      const customTitles: Record<string, string> = {};
+      this.root.querySelectorAll<HTMLInputElement>('input[data-title]').forEach((inp) => {
+        if (inp.value.trim()) customTitles[inp.dataset.title!] = inp.value.trim();
+      });
       const rules: Record<string, boolean> = {};
       this.root.querySelectorAll<HTMLInputElement>('input[data-rule]').forEach((cb) => {
         if (cb.checked) rules[cb.dataset.rule!] = true;
@@ -1075,7 +1147,7 @@ export class App {
       const opponentCivs = oppPicks.slice(0, opponents).filter((x) => Number.isInteger(x));
       const customDims = { w: Number(mapW.value) || 60, h: Number(mapH.value) || 40 };
       if (mapSize === 'custom' && customMapError(customDims.w, customDims.h)) return;
-      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, opponentCivs: [...oppPicks], rules, customDims };
+      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, tribeName, tribeAdjective, cityStyle, customTitles, opponentCivs: [...oppPicks], rules, customDims };
       this.startGame({
         mapSize,
         difficulty,
@@ -1086,10 +1158,16 @@ export class App {
         world: worldChoice,
         leaderName: leaderName || undefined,
         leaderFemale,
+        tribeName: tribeName || undefined,
+        tribeAdjective: tribeAdjective || undefined,
+        customTitles: Object.keys(customTitles).length ? customTitles : undefined,
+        cityStyle: cityStyle || undefined,
+        premade: this.premadeWorld ?? undefined,
         opponentCivs: opponentCivs.length ? opponentCivs : undefined,
         rules: Object.keys(rules).length ? rules : undefined,
         customDims: mapSize === 'custom' ? customDims : undefined,
       });
+      this.premadeWorld = null;
     });
   }
 
@@ -2331,7 +2409,7 @@ export class App {
 
   /**
    * Two-line odds card: win chance and target, then both sides' strength, HP and
-   * firepower, with the modifiers that explain them (walls ×3, hills ×1.5…).
+   * firepower, with the modifiers that explain them (walls ×3, hills ×2…).
    */
   oddsCardHtml(x: number, y: number, pv: NonNullable<ReturnType<App['attackPreviewAt']>>): string {
     const g = this.game!;
@@ -3088,6 +3166,10 @@ export class App {
         </div>
         ${adds.length ? `<div class="tile-info-adds muted">${adds.join(' · ')}</div>` : ''}
         ${hut ? `<div class="tile-info-adds">Tribal village — enter with a unit to explore it.</div>` : ''}
+        ${(() => {
+          const lm = landmassLabel(g.map, x, y);
+          return lm ? `<div class="tile-info-adds muted" data-testid="tile-landmass">${lm}</div>` : '';
+        })()}
         ${!tile.visible[pid] ? `<div class="tile-info-adds muted">Fogged — last seen terrain.</div>` : ''}
         ${cityLine}
         ${stackHtml}
@@ -3271,6 +3353,17 @@ export class App {
     this.keys.add(k);
     const g = this.game;
     if (!g) return;
+
+    // GEN-21: "Enter key closes city screen".
+    if (k === 'enter' && this.screen === 'city' && gamePref('enterClosesCity')) {
+      const x = this.root.querySelector('[data-testid="city-modal"] [data-testid="btn-modal-close"]') as HTMLElement | null;
+      if (x) {
+        e.preventDefault();
+        e.stopPropagation();
+        x.click();
+        return;
+      }
+    }
 
     if (k === 'enter' && this.screen === 'playing') {
       e.preventDefault();
@@ -3890,6 +3983,8 @@ export class App {
       const civIds = (e as { civIds?: unknown }).civIds;
       const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
       const eAt = logTarget(g, e);
+      // GEN-23: City Report Options mute whole kinds of city notices.
+      if ((e.kind === 'city' || e.kind === 'info' || e.kind === 'pollution') && !cityReportAllows(text)) continue;
       // Combat already summarised as a battle card at this tile: skip the raw line.
       if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur/i.test(text)) continue;
       if (taggedMe) {
@@ -5657,6 +5752,7 @@ export class App {
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
             ${optionsExtrasHtml(this)}
+            ${moreOptionsHtml()}
           </div>
           <div class="btn-row">
             <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
@@ -5746,6 +5842,10 @@ export class App {
       sfxUiClick();
     });
     bindOptionsExtras(this, overlay);
+    bindMoreOptions(overlay, (key, on) => {
+      if (key === 'diploPortraits') this.root.classList.toggle('no-diplo-portraits', !on);
+      sfxUiClick();
+    });
     // Quit asks: Keep playing / Save & Quit / Quit without saving (SAVE-05).
     overlay.querySelector('[data-testid="opt-quit"]')!.addEventListener('click', () => quitFlow(this));
   }
@@ -10294,6 +10394,8 @@ export class App {
   runAutosave(): void {
     const g = this.game;
     if (!g || g.gameOver) return;
+    // GEN-21: "Autosave each turn" can be switched off.
+    if (!gamePref('autosave')) return;
     const r = g.autosave();
     if (!r.ok) this.showToast(`Autosave skipped — ${r.error ?? 'storage unavailable'}`);
     else if (r.evicted?.length) this.showToast('Storage nearly full — an old autosave was removed.');

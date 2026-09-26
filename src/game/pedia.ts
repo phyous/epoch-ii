@@ -277,7 +277,7 @@ function terrainEntry(terrain: Terrain): PediaEntry {
     lines: [
       `Food ${y.food} · Shields ${y.shields} · Trade ${y.trade}`,
       `Move cost: ${y.moveCost === 99 ? 'impassable (land units)' : String(y.moveCost)} (roads and rivers 1/3, rail free)`,
-      `Defense multiplier: ×${y.defense}${terrain === 'ocean' ? '' : ' (rivers ×1.25 more)'}`,
+      `Defense multiplier: ×${y.defense}${terrain === 'ocean' ? '' : ' (rivers ×1.5 more)'}`,
       terrain === 'river' ? 'River is an overlay on land biomes in play.' : '',
       terrain === 'glacier' || terrain === 'tundra' ? 'Found near the poles.' : '',
       terrain === 'jungle' ? 'Found near the equator.' : '',
@@ -295,7 +295,7 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
     blurb: 'Rounds of attack vs defense; firepower sets the damage',
     lines: [
       'Each round the attacker wins with chance Attack ÷ (Attack + Defense). The loser of the round loses HP equal to the winner\'s firepower (units have 10, 20, 30 or 40 HP). Fights continue until one unit dies; the winner keeps its wounds.',
-      'Defense multipliers: hills ×1.5, mountains ×2, forest/swamp ×1.25, river ×1.25; fortified or inside a city ×1.5; fortress ×2.',
+      'Defense multipliers: hills ×2, mountains ×3, forest/jungle/swamp ×1.5, river ×1.5; fortified or inside a city ×1.5; fortress ×2.',
       'City Walls triple defense against land attacks; a Coastal Battery doubles it against ships; a Flak Battery doubles it against aircraft; SDI Defense doubles it against missiles.',
       'Veterans fight at +50% (one veteran level). A winner becomes a veteran half the time. Barracks, Port Facility and Airport build veterans. Pikemen defend at ×2 against mounted units. Howitzers ignore City Walls; Shield Cruisers defend ×5 against aircraft. Ships bombarding land fight at firepower 1 on both sides.',
       'A unit with less than one full move left attacks at that fraction of its strength (1/3 move = 1/3 attack).',

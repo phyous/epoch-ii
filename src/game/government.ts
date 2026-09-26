@@ -1,4 +1,5 @@
 import type { CivState, GovernmentId, GovernmentDef } from './types';
+import { isOedoYear } from './types';
 
 /**
  * Original-named governments with Civ II semantics (homage balance, not Civ IP).
@@ -293,21 +294,32 @@ export function startRevolution(civ: CivState, next: GovernmentId): string {
   }
   civ.pendingGovernment = next;
   civ.anarchyTurns = liberty ? 1 : 3;
+  // MAP-20: a real revolution (not the Statue of Liberty's) ends on an Oedo year.
+  civ.anarchyOedo = !liberty;
   civ.government = 'autocracy'; // interim chaos modeled as autocracy penalties
   const name = getGovernment(next).name;
   return `Revolution! Anarchy begins — ${name} in ${civ.anarchyTurns} turns.`;
 }
 
-export function tickAnarchy(civ: CivState): string | null {
+export function tickAnarchy(civ: CivState, turn?: number): string | null {
   if (civ.anarchyTurns <= 0) return null;
   civ.anarchyTurns -= 1;
+  // MAP-20 (Civ II): anarchy lasts 1-4 turns and ends on the first Oedo year after
+  // at least one turn of chaos.
+  if (civ.anarchyOedo && turn !== undefined) {
+    if (isOedoYear(turn)) civ.anarchyTurns = 0;
+    else if (civ.anarchyTurns <= 0) civ.anarchyTurns = 1;
+  }
+  if (civ.anarchyTurns <= 0) civ.anarchyOedo = undefined;
   if (civ.anarchyTurns <= 0 && civ.pendingGovernment) {
     civ.government = civ.pendingGovernment;
     const name = getGovernment(civ.government).name;
     civ.pendingGovernment = null;
     return `Order restored: now under ${name}.`;
   }
-  return `Anarchy continues (${civ.anarchyTurns} turns left).`;
+  return civ.anarchyOedo && turn !== undefined
+    ? `Anarchy continues until the next Oedo year (${4 - (turn % 4)} turn${4 - (turn % 4) === 1 ? '' : 's'}).`
+    : `Anarchy continues (${civ.anarchyTurns} turns left).`;
 }
 
 /**
@@ -333,9 +345,53 @@ export function freeUnitsPerCity(civ: CivState): number {
   return activeGovernment(civ).unitSupportPerCity;
 }
 
-/** Ruler title for dialogs ("King Caesar") and celebrations ("We Love the King Day"). */
+/** Female forms of the government titles (GEN-17). */
+const FEMALE_TITLE: Record<string, string> = {
+  Emperor: 'Empress',
+  King: 'Queen',
+  'High Priest': 'High Priestess',
+  'Mr.': 'Ms.',
+  Kaiser: 'Kaiserin',
+  Czar: 'Czarina',
+  Khan: 'Khatun',
+  Shogun: 'Shogun',
+  Pharaoh: 'Pharaoh',
+  Chancellor: 'Chancellor',
+};
+
+/**
+ * Civ-specific titles (GEN-28, Civ II @LEADERS): civ id → government id → male title.
+ * Japanese Monarchy "Shogun", Egyptian Pharaohs, Russian Czars, German Kaisers and
+ * Chancellors, Mongol Khans.
+ */
+const CIV_TITLES: Record<number, Partial<Record<string, string>>> = {
+  1: { autocracy: 'Pharaoh', monarchy: 'Pharaoh' },
+  9: { monarchy: 'Kaiser', commonwealth: 'Chancellor' },
+  11: { monarchy: 'Shogun' },
+  12: { autocracy: 'Khan', monarchy: 'Khan' },
+  14: { monarchy: 'Czar' },
+};
+
+/** Default leader gender of a civ (its stock leader is its female one). */
+let femaleDefault: (civId: number) => boolean = () => false;
+/** Wired by types-aware callers (game.ts) so this module stays free of CIVS. */
+export function setFemaleDefault(fn: (civId: number) => boolean): void {
+  femaleDefault = fn;
+}
+
+/**
+ * Ruler title for dialogs ("King Caesar") and celebrations ("We Love the King Day"):
+ * by government, gender (GEN-17), civ (GEN-28) and the player's own titles (GEN-19).
+ */
 export function rulerTitle(civ: CivState): string {
-  return activeGovernment(civ).rulerTitle;
+  const gov = activeGovernment(civ);
+  // Anarchy reuses Despotism's id; titles key it as 'anarchy'.
+  const key = civ.anarchyTurns > 0 ? 'anarchy' : gov.id;
+  const custom = civ.customTitles?.[key]?.trim();
+  if (custom) return custom;
+  const male = CIV_TITLES[civ.id]?.[key] ?? gov.rulerTitle;
+  const female = civ.leaderFemale ?? femaleDefault(civ.id);
+  return female ? FEMALE_TITLE[male] ?? male : male;
 }
 
 /** Civ II celebration name: "We Love the King Day", "We Love the President Day", … */

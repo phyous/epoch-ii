@@ -21,7 +21,9 @@ function section(t: string): void {
 
 /** Tiny duel with every unit/city cleared on a flat, fully explored grassland board. */
 function board(): { g: Game; p: number; e: number } {
-  const g = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 7, scenario: 'tiny' });
+  // tune (MAP-20): barbarians off — the tiny scenario starts at T200 and Oedo-year raids
+  // (T204) now land on these boards, which test other rules.
+  const g = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 7, scenario: 'tiny', barbarians: 'off' });
   const p = 0;
   const e = g.cities.find((c) => c.civId !== p)!.civId;
   g.units = [];
@@ -344,9 +346,10 @@ section('8. Barbarians');
     g.spawnCity(civ, t.x, t.y, 2);
   }
   for (const c of g.civs) if (!c.isBarbarian && c.alive) c.techs.push('map_making');
-  g.turn = 150;
+  // tune (MAP-20): raids arrive on Oedo years (every 4th turn) at 4x the chance.
+  g.turn = 152;
   const orig = g.rng.chance.bind(g.rng);
-  g.rng.chance = (p: number) => (p < 0.5 && p > 0.001 ? true : orig(p));
+  g.rng.chance = (p: number) => (p < 0.99 && p > 0.001 ? true : orig(p));
   const msgs: string[] = [];
   for (let i = 0; i < 12; i++) {
     const m = spawnBarbarians(g);

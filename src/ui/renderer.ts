@@ -3,7 +3,8 @@ import { dxw, tileAt, wrapX } from '../game/geo';
 import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, grassShieldAt, type Tile, type City } from '../game/types';
 import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
-import { unitFrameIndex, tintedSheet, cityFrame, artId } from './assets';
+import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './assets';
+import { cityStyleOf } from '../game/cityStyle';
 
 /** Atlas source rect [x, y, w, h]. */
 type Rect = [number, number, number, number];
@@ -461,7 +462,7 @@ export class MapRenderer {
         const sx = base.x + off.x;
         const sy = base.y + off.y;
         if (off.x && (sx < -tw * 2 || sx > w + tw * 2 || sy < -th * 4 || sy > h + th * 2)) continue;
-        this.drawCitySprite(ctx, city, sx, sy, zoom);
+        this.drawCitySprite(ctx, city, sx, sy, zoom, game);
       }
     }
 
@@ -1785,12 +1786,15 @@ export class MapRenderer {
   }
 
   /** City sprite: tier by size, walled variant when the city has walls, roofs in the owner's colour. */
-  private drawCitySprite(ctx: CanvasRenderingContext2D, city: City, x: number, y: number, zoom: number): void {
+  private drawCitySprite(ctx: CanvasRenderingContext2D, city: City, x: number, y: number, zoom: number, game?: Game): void {
     const m = this.assets.cityMeta;
     const { sx, sy } = cityFrame(m, city.size, Array.isArray(city.buildings) && city.buildings.includes('walls'));
     const r = this.cityRect(x, y, zoom);
     const color = CIVS[city.civId]?.color ?? '#888888';
-    ctx.drawImage(tintedSheet(this.assets.cities, m.teamKeys, color), sx, sy, m.frameW, m.frameH, r.x, r.y, r.w, r.h);
+    // GEN-20: the owner's city style (Bronze Age … Modern).
+    const owner = game?.civs[city.civId];
+    const style = game && owner ? cityStyleOf(game.config, owner) : undefined;
+    ctx.drawImage(styledSheet(this.assets.cities, m.teamKeys, color, style), sx, sy, m.frameW, m.frameH, r.x, r.y, r.w, r.h);
   }
 
   /** City-improvement icon from buildings.png; false when the id has no icon. */
@@ -2125,7 +2129,7 @@ export class MapRenderer {
     }
     // 5. City sprite on the centre tile.
     const pc = at(0, 0);
-    this.drawCitySprite(ctx, city, pc.x, pc.y, zoom);
+    this.drawCitySprite(ctx, city, pc.x, pc.y, zoom, game);
   }
 
   /** Worked-tile citizen token: dark-cased brass disc with a head-and-shoulders figure. */

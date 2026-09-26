@@ -5,6 +5,7 @@ import {
   UNIT_TYPES,
   type BarbarianLevel,
   type Unit,
+  isOedoYear,
 } from './types';
 import { isLand, isOcean, isCoastal } from './map';
 import { areAtWar, declareWar } from './diplomacy';
@@ -302,7 +303,10 @@ export function spawnBarbarians(game: Game): string | null {
   if (live >= Math.round(profile.cap * scale)) return null;
   // Ramp up over ~50 turns after the first possible raid.
   const ramp = Math.min(1, (game.turn - first + 10) / 50);
-  const chance = profile.chance * diff.barbarianChance * Math.max(0.75, scale) * ramp;
+  // MAP-20: raids and uprisings arrive on Oedo years (every 4th turn) at four times
+  // the per-turn chance, so the long-run rate is unchanged.
+  if (!isOedoYear(game.turn)) return null;
+  const chance = Math.min(0.95, 4 * profile.chance * diff.barbarianChance * Math.max(0.75, scale) * ramp);
   if (!game.rng.chance(chance)) return null;
 
   // Sea raids once the world sails (Civ II); otherwise land bands, then uprisings.

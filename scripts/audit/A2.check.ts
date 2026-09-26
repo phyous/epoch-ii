@@ -1391,7 +1391,8 @@ section('Build 2: items the first audit could only inspect by hand (UI and extra
     return ok;
   }));
   spec('NUKE-05', 'pass', 'diplomacy greeting mentions nuclear weapons', safe(() => {
-    const src = readFileSync(new URL('../../src/ui/diplomacyUi.ts', import.meta.url), 'utf8');
+    // tune: the greeting (nuclearClause) moved to src/game/aiDiplo.ts (meetingGreeting).
+    const src = readFileSync(new URL('../../src/game/aiDiplo.ts', import.meta.url), 'utf8');
     return /nuclear weapons/.test(src) && /nuclearClause/.test(src);
   }));
   spec('ORD-29', 'pass', 'caravan arrival dialog: route, marketplace, wonder, keep moving', /'caravan-dialog'/.test(appSrc) && /caravan-keep/.test(appSrc) && /'market'/.test(appSrc));

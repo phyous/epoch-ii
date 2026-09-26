@@ -7,7 +7,8 @@
 import './diplomacy.css';
 import type { Game } from '../game/game';
 import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../game/types';
-import { rulerTitle } from '../game/government';
+import { rulerTitle, governmentLabel } from '../game/government';
+import { meetingGreeting } from '../game/aiDiplo';
 import {
   attitudeLabel,
   civPower,
@@ -103,33 +104,26 @@ function bindPortraits(host: DiploUiHost, scope: HTMLElement): void {
   });
 }
 
-/**
- * Civ II "nuclear club" talk: a leader with Nuclear Missiles reminds us of it; one
- * without them, facing our arsenal, answers it. Empty when nobody has the bomb.
- */
-function nuclearClause(game: Game, civId: number): string {
-  const pid = game.config.playerCivId;
-  const has = (id: number) => game.units.some((u) => u.civId === id && u.typeId === 'nuclear_msl');
-  if (has(civId)) return ' Do not forget that we, too, hold nuclear weapons.';
-  if (has(pid)) return ' Your nuclear arsenal does not frighten us.';
-  return '';
-}
-
 function greeting(game: Game, civId: number): string {
-  return baseGreeting(game, civId) + nuclearClause(game, civId);
+  return meetingGreeting(game, civId);
 }
 
-function baseGreeting(game: Game, civId: number): string {
-  const pid = game.config.playerCivId;
-  const me = CIVS[pid]!.leader;
-  const st = treatyState(game, game.civs[civId]!, pid);
-  const att = effectiveAttitude(game, civId, pid);
-  if (st === 'war') return att < -40 ? `What do you want, ${me}? Speak quickly.` : `We are at war, ${me}. Have you come to talk terms?`;
-  if (att >= 50) return `Welcome, friend ${me}! Our house is yours.`;
-  if (att >= 20) return `Greetings, ${me}. What brings your envoy to our court?`;
-  if (att >= -10) return `${me}. We are listening.`;
-  if (att >= -40) return `Your envoy is tolerated, ${me}. Be brief.`;
-  return `You try our patience, ${me}.`;
+/**
+ * DIP-23: up to six of the leader's most advanced discoveries (Civ II shows advance
+ * icons). Needs an embassy, like the treasury.
+ */
+function advancesHtml(game: Game, civId: number, embassy: boolean): string {
+  if (!embassy) return '';
+  const ai = game.civs[civId]!;
+  const top = [...ai.techs]
+    .map((id) => TECHS.find((t) => t.id === id))
+    .filter((t): t is (typeof TECHS)[number] => !!t)
+    .sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name))
+    .slice(0, 6);
+  if (!top.length) return '';
+  return `<div class="dm-advances" data-testid="dm-advances" aria-label="Their leading advances">${top
+    .map((t) => `<span class="dm-adv" title="${esc(t.name)}"><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="12" height="12" />${esc(t.name)}</span>`)
+    .join('')}</div>`;
 }
 
 function powerWord(game: Game, civId: number): string {
@@ -221,6 +215,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
             <div class="dm-name"><span class="civ-swatch" style="background:${c.color}"></span><strong data-testid="dm-ruler">${esc(rulerTitle(ai))} ${esc(c.leader)}</strong> of the ${esc(c.name)}</div>
             <div class="dm-traits">${traits.map((t, i) => `<span class="dm-trait ${traitCls(i)}">${t}</span>`).join('')}</div>
             <dl class="dm-facts">
+              <div><dt>Government</dt><dd data-testid="dm-government"><span class="dm-gov-badge" data-gov="${esc(ai.anarchyTurns > 0 ? 'anarchy' : ai.government)}" aria-hidden="true">${esc(governmentLabel(ai).slice(0, 1))}</span> ${esc(governmentLabel(ai))}</dd></div>
               <div><dt>Treaty</dt><dd data-testid="dm-treaty">${treatyLabel(st)}</dd></div>
               <div><dt>Attitude</dt><dd data-testid="dm-attitude">${attitudeLabel(att)} <span class="dm-num">(${att > 0 ? '+' : ''}${att})</span></dd></div>
               <div><dt>Military</dt><dd>${powerWord(g, civId)}</dd></div>
@@ -229,6 +224,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
               <div><dt>Treasury</dt><dd data-testid="dm-treasury">${embassy ? `${Math.floor(ai.gold)} gold` : '<span class="dm-hidden" title="Establish an embassy to see their treasury">Unknown — no embassy</span>'}</dd></div>
               <div><dt>Patience</dt><dd data-testid="dm-patience">${exhausted ? '<span class="dm-exhausted">Exhausted</span>' : `${patience} of ${PATIENCE_LIMIT} proposals`}</dd></div>
             </dl>
+            ${advancesHtml(g, civId, embassy)}
             ${attitudeWhyHtml(g, civId)}
           </div>
         </section>
@@ -416,6 +412,12 @@ function eventDetails(g: Game, ev: DiploEvent): string {
         : '';
     case 'senate-ceasefire':
       return `<p class="de-detail">A cease-fire is now in force for 16 turns.</p>`;
+    case 'request-war':
+      return `<p class="de-detail">Their enemy: <b>${esc(CIVS[ev.enemyId ?? -1]?.name ?? '?')}</b></p>`;
+    case 'offer-surrender': {
+      const techs = (ev.techs ?? []).map((t) => TECHS.find((x) => x.id === t)?.name ?? t);
+      return `<p class="de-detail" data-testid="de-terms">Terms: cease-fire, <b>${ev.gold ?? 0} gold</b>${techs.length ? `, and <b>${esc(techs.join(', '))}</b>` : ''}</p>`;
+    }
     default:
       return '';
   }

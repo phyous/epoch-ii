@@ -18,6 +18,7 @@ import type {
 } from './types';
 import {
   CIVS,
+  applyTribeNames,
   CITY_NAMES,
   OVERFLOW_CITY_NAMES,
   UNIT_TYPES,
@@ -134,6 +135,8 @@ import {
   meet,
   tickCeasefires,
   adjustAttitude,
+  noteCityGain,
+  markVendetta,
   adjustReputation,
   ensureDiplo,
   createDiploState,
@@ -165,7 +168,8 @@ import {
   type ScoreContext,
   type ScoreBreakdown,
 } from './victory';
-import { runAI, autoWorkUnit } from './ai';
+import { runAI, autoWorkUnit, siteScore } from './ai';
+import { importWorld, premadeError } from './premade';
 import { saveGame, loadGame, writeSlot, nextAutoSlot, type SaveMetaInput, type WriteResult } from './save';
 import {
   startRevolution,
@@ -177,6 +181,7 @@ import {
   maxRate as govMaxRate,
   registerCivWonderHook,
   celebrationName,
+  setFemaleDefault,
 } from './government';
 import {
   performSpyAction,
@@ -330,6 +335,12 @@ function unpackTiles(tiles: Tile[][]): void {
   );
 }
 
+// GEN-17: a civ whose stock leader is its female leader gets female titles.
+setFemaleDefault((civId: number) => {
+  const d = CIVS[civId];
+  return !!d && d.leader === d.leaderFemale;
+});
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -434,6 +445,7 @@ export class Game {
       opponents: config.opponents ?? 3,
       barbarians: config.barbarians ?? 'restless',
     };
+    applyTribeNames(this.config);
     this.rng = new RNG(config.seed);
     this.cityNameIdx = Array.from({ length: CIVS.length }, () => 0);
     const civCount = CIVS.length; // visibility slots for every civ id incl. barbarians
@@ -443,7 +455,17 @@ export class Game {
       // World options: 'random' picks resolve with game.rng; the resolved values are saved.
       const world = resolveWorld(config.world, this.rng);
       this.config.world = world;
-      this.map = createMap(config.mapSize, this.rng, civCount, world, config.customDims, this.roundWorld);
+      // GEN-01 / MAP-16: start on a premade world (its terrain, rivers and specials).
+      const premade = config.premade && !premadeError(config.premade) ? config.premade : null;
+      this.map = premade ? importWorld(premade, civCount) : createMap(config.mapSize, this.rng, civCount, world, config.customDims, this.roundWorld);
+      if (premade) {
+        // Research scale and calendar follow the world's real size.
+        this.config.mapSize = 'custom';
+        this.config.customDims = { w: premade.width, h: premade.height };
+        // Saves keep only the world's name; the terrain lives in the map itself.
+        delete this.config.premade;
+        this.config.premadeName = premade.name ?? `${premade.width}×${premade.height} world`;
+      }
       this.initCivs(BARBARIAN_CIV_ID);
       ensureBarbarianCiv(this);
       this.ensureLateCivs(true);
@@ -638,6 +660,13 @@ export class Game {
     this.civs = [];
     for (let i = 0; i < count; i++) {
       this.civs.push(this.blankCiv(i));
+    }
+    // GEN-17 / GEN-19: the player's gender and own government titles.
+    const me = this.civs[this.config.playerCivId];
+    if (me) {
+      if (typeof this.config.leaderFemale === 'boolean') me.leaderFemale = this.config.leaderFemale;
+      const titles = Object.fromEntries(Object.entries(this.config.customTitles ?? {}).filter(([, v]) => typeof v === 'string' && v.trim()));
+      if (Object.keys(titles).length) me.customTitles = titles;
     }
   }
 
@@ -1886,9 +1915,8 @@ export class Game {
     if (!this.canUnitEnter(unit, x, y)) return false;
 
     const tile = tileAt(this.map, x, y)!;
-    // Foreign units block the tile, except allied units inside an allied city (Civ II).
-    const inAlliedCity = !!this.cityAt(x, y) && this.alliedWith(unit.civId, this.cityAt(x, y)!.civId);
-    const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId && !(inAlliedCity && this.alliedWith(unit.civId, u.civId)));
+    // Foreign units block the tile, except allied units (DIP-10: allies stack, Civ II).
+    const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId && !this.alliedWith(unit.civId, u.civId));
     if (blocker) return false;
     // Non-adjacent hops (air rebase/fly) cost 1 and skip land rules.
     const adjacent = cheb(this.map, x, y, unit.x, unit.y) === 1;
@@ -2520,8 +2548,10 @@ export class Game {
 
     const defCity = city?.civId === defCiv.id ? city : undefined;
     const defenderCivOf = (d: Unit) => this.civs[d.civId]!;
+    // A stack may mix allies (DIP-10): only units at war with the attacker defend.
+    const atWarDefs = defenders.filter((d) => areAtWar(this.civs[unit.civId]!, defenderCivOf(d)));
     const defender =
-      pickDefender(unit, defenders, tile, defCity, (d) =>
+      pickDefender(unit, atWarDefs.length ? atWarDefs : defenders, tile, defCity, (d) =>
         techDefenseBonus(defenderCivOf(d), d, !!defCity)
       ) ?? defenders[0]!;
     this.clearGoto(defender);
@@ -2837,6 +2867,7 @@ export class Game {
     const oldCiv = city.civId;
     const newCiv = by.civId;
     if (this.civs[oldCiv] && oldCiv !== BARBARIAN_CIV_ID) adjustAttitude(this.civs[oldCiv]!, newCiv, -15);
+    if (oldCiv !== BARBARIAN_CIV_ID && newCiv !== BARBARIAN_CIV_ID) noteCityGain(this, newCiv, oldCiv);
     const spoils = this.captureSpoils(city, oldCiv, newCiv);
     this.disbandHomedUnits(city, oldCiv);
     if (city.buildings.includes('palace')) this.loseSpaceshipWithCapital(oldCiv, city);
@@ -3000,6 +3031,61 @@ export class Game {
     this.units = this.units.filter((u) => u.civId !== civId);
     this.log(`${CIVS[civId]!.name} eliminated!`, 'victory');
     this.addMilestone('fall', `The ${CIVS[civId]!.name} were eliminated`, [civId]);
+    this.restartEliminated(civId);
+  }
+
+  /**
+   * GEN-16 (Civ II): before 1000 AD an eliminated AI civilization is replaced by a new
+   * one of the same colour group, landing with settlers on free land — unless the
+   * "Don't Restart Eliminated Players" rule is set. Returns the new civ id or null.
+   */
+  restartEliminated(fallenId: number): number | null {
+    if (this.config.rules?.noRestart || fallenId === this.config.playerCivId || this.victory) return null;
+    if (this.year >= 1000) return null;
+    const fallen = CIVS[fallenId];
+    if (!fallen) return null;
+    const seated = this.civs.filter((c) => c.alive && !c.isBarbarian && c.inGame !== false);
+    if (seated.length >= 7) return null;
+    const unused = (c: CivState) =>
+      c.id !== BARBARIAN_CIV_ID && !c.isBarbarian && !c.alive && c.inGame !== true && c.id !== this.config.playerCivId && !!CIVS[c.id];
+    const slot =
+      this.civs.find((c) => unused(c) && CIVS[c.id]!.group === fallen.group) ??
+      null;
+    if (!slot) return null;
+    // Free land far from every city (the civ must be able to grow).
+    let best: { x: number; y: number } | null = null;
+    let bs = -Infinity;
+    for (const row of this.map.tiles) {
+      for (const t of row) {
+        if (!isLand(t) || t.terrain === 'glacier' || this.cityAt(t.x, t.y) || this.unitsAt(t.x, t.y).length) continue;
+        let near = Infinity;
+        for (const c of this.cities) near = Math.min(near, cheb(this.map, c.x, c.y, t.x, t.y));
+        if (near < 6) continue;
+        const score = siteScore(this, slot.id, t.x, t.y) + Math.min(near, 12);
+        if (score > bs) {
+          bs = score;
+          best = { x: t.x, y: t.y };
+        }
+      }
+    }
+    if (!best) return null;
+    // The newcomers know what most of the world knows.
+    const alive = this.civs.filter((c) => c.alive && !c.isBarbarian && c.id !== slot.id);
+    const count = new Map<string, number>();
+    for (const c of alive) for (const t of c.techs) count.set(t, (count.get(t) ?? 0) + 1);
+    const fresh = this.blankCiv(slot.id);
+    Object.assign(slot, fresh, {
+      alive: true,
+      inGame: true,
+      techs: [...count.entries()].filter(([, n]) => n * 2 > alive.length).map(([t]) => t),
+      met: [slot.id],
+    });
+    for (const u of ['settler', 'settler', 'warrior']) this.spawnUnit(slot.id, u, best.x, best.y);
+    this.refreshVision(slot.id);
+    const msg = `The ${CIVS[slot.id]!.name} rise to take the place of the fallen ${CIVS[fallenId]!.name}.`;
+    this.logFor(msg, 'victory', best, [slot.id]);
+    this.addMilestone('city', msg, [slot.id]);
+    return slot.id;
   }
 
   /**
@@ -4252,6 +4338,9 @@ export class Game {
       const flipped = this.revoltCity(city, result.inciteToCivId, { incite: true, keepBuildings: !!result.keepBuildings });
       if (!flipped) {
         this.log('Incite revolt failed to transfer ownership.', 'spy');
+      } else {
+        // DIP-22: a civ whose city was incited away swears a vendetta.
+        markVendetta(this, target.id, actor.id);
       }
     } else {
       const incident = result.incident ? this.spyIncident(actor.id, target.id, !!result.nuclearOutrage, true) : '';
@@ -5050,7 +5139,7 @@ export class Game {
 
   /** Per-civ taxes, maintenance, research, pollution and wonder upkeep for one turn. */
   processCivEconomy(civ: CivState): void {
-    const anarch = tickAnarchy(civ);
+    const anarch = tickAnarchy(civ, this.turn);
     if (anarch) {
       if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
       else this.logQuiet(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
@@ -6858,6 +6947,7 @@ export class Game {
     Game.migrateSave(data as unknown as Record<string, unknown>);
     const g = Object.create(Game.prototype) as Game;
     Object.assign(g, data);
+    applyTribeNames(g.config);
     // NEXTIDLE follow-up: strip own props that shadow Game.prototype methods
     // (corrupt saves / bad merges can leave non-function own props that break dispatch)
     {
