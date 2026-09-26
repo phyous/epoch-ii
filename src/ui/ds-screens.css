@@ -321,4 +321,4 @@
 .ss-viewport__legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
 .ss-odds { display: grid; grid-template-columns: auto 1fr auto; gap: var(--sp-3); align-items: center; }
 .ss-odds .bar { --c: var(--go-400); }
-.ss-odds .t-eyebrow { color: var(--ink-500); }
+.ss-odds .t-eyebrow { color: var(--ink-700); }

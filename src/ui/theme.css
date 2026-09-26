@@ -521,23 +521,44 @@ button.science-pick-row * {
 }
 
 /* ——— Disabled = the same button, quieter (DIRECTION §5.1): same shape and plate family,
- *     60% opacity with desaturation. Still >= 3:1 (visual-audit). ——— */
+ *     desaturated, with the label at ~60% strength. The plate itself stays opaque so the
+ *     label keeps >= 3:1 on parchment too (a 60%-opacity plate washed out to 2.1:1 there;
+ *     measured by e2e/tools/visual-audit.mjs). ——— */
 .menu-btn:disabled,
 button:disabled,
 .act-btn.act-disabled,
 .act-btn[aria-disabled="true"],
 button[data-testid="btn-found"].btn-found-blocked {
-  opacity: 0.6 !important;
-  filter: saturate(0.25) !important;
+  opacity: 1 !important;
+  filter: saturate(0.3) brightness(0.92) !important;
   cursor: not-allowed;
   transform: none !important;
+}
+button:disabled:not(.menu-btn-primary):not(.btn--primary):not(.tech-research-btn):not(.science-pick-row):not(.gov-pick):not(.prod-row):not(.tech-node):not(.tech-chip):not(.title-item):not(.pedia-item):not(.choice):not(.uh-pick):not(.stack-pick):not(.save-slot-main),
+.act-btn.act-disabled,
+.act-btn[aria-disabled="true"] {
+  color: rgba(244, 232, 200, 0.62) !important;
+  text-shadow: none !important;
+}
+.menu-btn-primary:disabled,
+.btn--primary:disabled,
+.tech-research-btn:disabled,
+.end-turn:disabled {
+  color: rgba(21, 15, 10, 0.72) !important;
 }
 .menu-btn:disabled *,
 button:disabled *,
 .act-btn.act-disabled * {
+  color: inherit !important;
   opacity: 1 !important;
 }
-.act-btn.act-disabled:hover { opacity: 0.6 !important; }
+.title-item:disabled { filter: none !important; }
+.title-item:disabled .title-item-label { color: var(--ink-on-oak-muted); }
+.title-item:disabled .glyph { color: var(--ink-on-oak-muted); }
+.end-turn .action-primary-count,
+.action-primary .action-primary-count { color: #fff6ec !important; }
+button.science-pick-row.selected .science-pick-blurb,
+button.science-pick-row.selected .science-pick-meta { color: var(--ink-900) !important; }
 .act-btn .act-sub { color: var(--ink-on-oak-muted); }
 .act-btn.act-danger { color: var(--war-200); }
 
@@ -1407,3 +1428,11 @@ html.reduce-motion .title-modal-host.is-entering > .title-modal-backdrop > * {
   .city-top > .city-view-panel { grid-column: 1 / -1; order: -1; }
   .city-top > .city-radius-wrap { min-width: 0; max-width: 100%; }
 }
+
+/* Audit follow-ups: disabled proposals keep their dashed edge but an opaque plate; eyebrows
+ * on dark keep brass; the rename OK button keeps its plate. */
+.dm-row .dm-btn:disabled,
+.dm-row .dm-btn[disabled] { opacity: 1 !important; }
+.ng2 .ng2__eyebrow { color: var(--brass-300) !important; }
+.ss-odds .t-eyebrow { color: var(--ink-700) !important; }
+.city-rename form button { background: var(--plate-oak) !important; color: var(--ink-on-oak) !important; }
