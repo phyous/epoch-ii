@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 
 /**
  * gaps2 presentation set pieces: PRES-12 herald (+ GEN-22 "Animated heralds" toggle),
@@ -123,7 +124,7 @@ test.describe('PRES-24 launch and arrival', () => {
   test('launch plays a canvas film over the space screen and can be skipped', async ({ page }) => {
     await boot(page);
     await readyShip(page);
-    await page.getByTestId('btn-space').click();
+    await (await hudItem(page, 'btn-space')).click();
     await page.getByTestId('btn-launch').click();
     await page.getByTestId('btn-launch').click();
     const film = page.getByTestId('launch-anim');
