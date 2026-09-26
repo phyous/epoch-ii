@@ -9,6 +9,8 @@ import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, Ga
 import { DEFAULT_WORLD } from '../game/types';
 import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
 import { CITY_STYLE_LABELS, defaultCityStyle } from '../game/cityStyle';
+import { pickWorldFile } from './premadeUi';
+import type { PremadeWorld } from '../game/premade';
 import { applyTribeNames, CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
 import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
 import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, historyChartSvg, wonderLedgerHtml, timelineHtml, type HallEntry } from './scoreUi';
@@ -417,6 +419,8 @@ export class App {
   /** After a node tap: scroll it clear of the sheet. */
   techRevealSelected = false;
   techTreeCentered = false;
+  /** GEN-01 / MAP-16: world picked by "Start on Premade World" (used by the next New Game). */
+  premadeWorld: PremadeWorld | null = null;
   newGameOpts = {
     mapSize: 'small' as MapSize,
     difficulty: 'warlord' as Difficulty,
@@ -583,6 +587,7 @@ export class App {
               })()}</button>
               <button type="button" data-testid="btn-title-load" class="menu-btn secondary" ${hasSave() ? '' : 'disabled'}>Load Game</button>
               <button type="button" data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel</button>
+              <button type="button" data-testid="btn-premade" class="menu-btn secondary" title="A world file or an exported saved game">Start on Premade World</button>
               <div class="title-menu-row">
                 <button type="button" data-testid="btn-options" class="menu-btn secondary">Options</button>
                 <button type="button" data-testid="btn-credits" class="menu-btn secondary">Credits</button>
@@ -621,6 +626,14 @@ export class App {
         playerCivId: 0,
         seed: 42,
         scenario: 'tiny',
+      });
+    });
+    this.root.querySelector('[data-testid="btn-premade"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiClick();
+      pickWorldFile(this, (w) => {
+        this.premadeWorld = w;
+        this.showNewGame();
       });
     });
     this.root.querySelector('[data-testid="btn-options"]')!.addEventListener('click', () => {
@@ -860,13 +873,14 @@ export class App {
                     </label>`).join('')}
                   </div>
                 </details>
+                ${this.premadeWorld ? `<div class="field full ng2__premade" data-testid="ng-premade">Premade world: <strong>${esc(this.premadeWorld.name ?? 'Untitled')}</strong> (${this.premadeWorld.width}×${this.premadeWorld.height}${this.premadeWorld.wrap ? ', round' : ', flat'}) <button type="button" class="btn btn--ghost btn--sm" data-testid="btn-premade-clear">Random world instead</button></div>` : ''}
                 <label class="field">Difficulty
                   <select data-testid="sel-diff">
                     ${DIFFICULTY_OPTIONS.map((d) => `<option value="${d.id}" ${sel(d.id, o.difficulty)}>${d.label} — ${d.hint}</option>`).join('')}
                   </select>
                 </label>
                 <label class="field">Map size
-                  <select data-testid="sel-size">
+                  <select data-testid="sel-size" ${this.premadeWorld ? 'disabled title="The premade world sets the size"' : ''}>
                     ${MAP_SIZE_OPTIONS.map((m) => `<option value="${m.id}" ${sel(m.id, o.mapSize)}>${m.label} — ${m.hint}</option>`).join('')}
                   </select>
                 </label>
@@ -1088,6 +1102,11 @@ export class App {
       sfxUiCancel();
       this.showTitle();
     });
+    this.root.querySelector('[data-testid="btn-premade-clear"]')?.addEventListener('click', () => {
+      this.premadeWorld = null;
+      sfxUiClick();
+      this.showNewGame();
+    });
     this.root.querySelector('[data-testid="btn-start"]')!.addEventListener('click', () => {
       unlockAudio();
       sfxUiConfirm();
@@ -1143,10 +1162,12 @@ export class App {
         tribeAdjective: tribeAdjective || undefined,
         customTitles: Object.keys(customTitles).length ? customTitles : undefined,
         cityStyle: cityStyle || undefined,
+        premade: this.premadeWorld ?? undefined,
         opponentCivs: opponentCivs.length ? opponentCivs : undefined,
         rules: Object.keys(rules).length ? rules : undefined,
         customDims: mapSize === 'custom' ? customDims : undefined,
       });
+      this.premadeWorld = null;
     });
   }
 

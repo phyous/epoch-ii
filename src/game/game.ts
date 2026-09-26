@@ -169,6 +169,7 @@ import {
   type ScoreBreakdown,
 } from './victory';
 import { runAI, autoWorkUnit, siteScore } from './ai';
+import { importWorld, premadeError } from './premade';
 import { saveGame, loadGame, writeSlot, nextAutoSlot, type SaveMetaInput, type WriteResult } from './save';
 import {
   startRevolution,
@@ -454,7 +455,17 @@ export class Game {
       // World options: 'random' picks resolve with game.rng; the resolved values are saved.
       const world = resolveWorld(config.world, this.rng);
       this.config.world = world;
-      this.map = createMap(config.mapSize, this.rng, civCount, world, config.customDims, this.roundWorld);
+      // GEN-01 / MAP-16: start on a premade world (its terrain, rivers and specials).
+      const premade = config.premade && !premadeError(config.premade) ? config.premade : null;
+      this.map = premade ? importWorld(premade, civCount) : createMap(config.mapSize, this.rng, civCount, world, config.customDims, this.roundWorld);
+      if (premade) {
+        // Research scale and calendar follow the world's real size.
+        this.config.mapSize = 'custom';
+        this.config.customDims = { w: premade.width, h: premade.height };
+        // Saves keep only the world's name; the terrain lives in the map itself.
+        delete this.config.premade;
+        this.config.premadeName = premade.name ?? `${premade.width}×${premade.height} world`;
+      }
       this.initCivs(BARBARIAN_CIV_ID);
       ensureBarbarianCiv(this);
       this.ensureLateCivs(true);

@@ -554,6 +554,10 @@ export interface GameConfig {
   tribeAdjective?: string;
   /** Custom government titles for the player (GEN-19), by government id. */
   customTitles?: Partial<Record<string, string>>;
+  /** GEN-01 / MAP-16: start on this premade world (dropped once the map is built). */
+  premade?: import('./premade').PremadeWorld;
+  /** Name of the premade world this game started on. */
+  premadeName?: string;
   /** Player's city art style (GEN-20); missing = the civ's Civ II default. */
   cityStyle?: 'bronze' | 'classical' | 'fareast' | 'medieval';
   /**

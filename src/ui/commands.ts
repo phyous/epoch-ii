@@ -28,6 +28,7 @@ import {
 } from './mapview';
 import { cycleCity } from './cityscreen-extras';
 import { quitFlow, exportSave, pickImportFile } from './saves2';
+import { exportWorldFile } from './premadeUi';
 import { cheatActive, toggleCheatMode, showCheatPanel, cheatRevealMap, type CheatSection } from './cheat';
 import { APP_VERSION, BUILD_DATE } from './build-info';
 import { sfxUiClick, sfxUiOpenModal, isSfxMuted, isMusicMuted, MUSIC_TRACKS, pickMusic, pickedMusic } from '../game/sound';
@@ -168,6 +169,7 @@ export const COMMANDS: Command[] = [
   { id: 'load', group: 'game', label: 'Load Game…', keys: [k('l', { ctrl: true })], desktopOnly: true, run: (a) => a.showSaves() },
   { id: 'quicksave', group: 'game', label: 'Quick Save', existing: 'btn-save', run: (a) => click(a, 'btn-save') },
   { id: 'quickload', group: 'game', label: 'Quick Load', existing: 'btn-load', run: (a) => click(a, 'btn-load') },
+  { id: 'exportworld', group: 'game', label: 'Export World…', run: (a) => exportWorldFile(a), hint: 'Save this terrain for Start on Premade World' },
   { id: 'export', group: 'game', label: 'Export Game to File', run: (a) => exportSave(a, null) },
   { id: 'import', group: 'game', label: 'Import Save File…', run: (a) => pickImportFile(a, false) },
   { id: 'sfx', group: 'game', label: 'Sound Effects', existing: 'btn-mute-sfx', sep: true, run: (a) => click(a, 'btn-mute-sfx'), checked: () => !sfxMutedNow() },

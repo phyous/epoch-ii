@@ -65,6 +65,8 @@ import { rulerTitle as govTitle, startRevolution, tickAnarchy } from '../../src/
 import { spawnBarbarians } from '../../src/game/barbarians';
 import { landmassLabel } from '../../src/game/wonders';
 import { cityStyleOf } from '../../src/game/cityStyle';
+import { exportWorld } from '../../src/game/premade';
+import { tileAt } from '../../src/game/geo';
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -1416,6 +1418,22 @@ safe('GEN-20', () => {
   const mod = { id: 7, techs: ['industrialization', 'automobile'] };
   const s = [cityStyleOf(cfg, rome), cityStyleOf({ playerCivId: 0 }, rome), cityStyleOf(cfg, japan), cityStyleOf(cfg, eng), cityStyleOf(cfg, mod)];
   check('GEN-20', s.join(',') === 'fareast,classical,fareast,industrial,modern', `player pick / Roman default / Japanese / industrial era / modern era: ${s.join(', ')}`);
+});
+// tune: MAP-16 / GEN-01 start on a premade world.
+safe('MAP-16', () => {
+  const a = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 9, opponents: 3 });
+  const w = JSON.parse(JSON.stringify(exportWorld(a.map, 'Test world')));
+  const b = new Game({ mapSize: 'medium', difficulty: 'prince', playerCivId: 0, seed: 77, opponents: 3, premade: w });
+  let diff = 0;
+  for (let y = 0; y < a.map.height; y++) {
+    for (let x = 0; x < a.map.width; x++) {
+      const p = tileAt(a.map, x, y)!;
+      const q = tileAt(b.map, x, y)!;
+      if (p.terrain !== q.terrain || p.river !== q.river || (p.special ?? null) !== (q.special ?? null)) diff++;
+    }
+  }
+  const settlers = b.units.filter((u) => u.typeId === 'settler').length;
+  check('MAP-16', diff === 0 && b.map.width === a.map.width && settlers >= 4 && !b.config.premade && b.config.premadeName === 'Test world', `premade ${w.width}x${w.height}: ${diff} tiles differ; ${settlers} settlers placed; saved as "${b.config.premadeName}"`);
 });
 safe('DIP-17', () => {
   const { g, p, e } = board();
