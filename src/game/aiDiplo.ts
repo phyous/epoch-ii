@@ -224,7 +224,8 @@ export function aiDealWithAIs(game: Game, civ: CivState, canStartWar: boolean): 
     if (areAtWar(civ, o)) continue;
     const att = effectiveAttitude(game, civ.id, o.id);
     // Tech swap (occasional).
-    if (att >= -5 && dealReady(game, `t${key}`, 12) && game.rng.chance(0.06)) {
+    // tune: Civ II AIs swap advances freely with friends (0.06 per 12 turns -> 0.15 per 8).
+    if (att >= -5 && dealReady(game, `t${key}`, 8) && game.rng.chance(0.15)) {
       markDeal(game, `t${key}`);
       const swap = pickSwap(game, civ, o);
       if (swap) {

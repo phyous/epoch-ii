@@ -214,6 +214,8 @@ function affordableUpkeep(ctx: Ctx, maintenance: number, id = ''): boolean {
   if (maintenance <= 0 || id === 'temple' || id === 'mass_transit' || id === 'recycling') return true;
   // tune: buildings that pay for themselves (trade, science, growth) pass on the cheap tier.
   const earns = id === 'library' || id === 'marketplace' || id === 'harbor' || id === 'aqueduct' || id === 'sewer';
+  // A University pays for itself once half the trade goes to science.
+  if (id === 'university' && ctx.civ.scienceRate >= 5) return true;
   if (ctx.upkeepHeadroom === undefined) {
     let trade = 0;
     for (const c of ctx.cities) trade += Math.max(0, calcCityYield(c, ctx.game.map, ctx.civ, capitalDist(ctx, c), ctx.game.cities).trade);
