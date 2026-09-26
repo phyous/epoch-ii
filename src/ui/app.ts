@@ -54,7 +54,7 @@ import {
   type CitySortKey,
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
-import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts } from './diplomacyUi';
+import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
@@ -8420,23 +8420,32 @@ export class App {
     const g = this.game!;
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
     if (!overlay) return;
+    overlay.querySelector('.au-confirm-host')?.remove();
     const host = document.createElement('div');
-    host.className = 'diplo-confirm-host';
+    host.className = 'au-confirm-host';
     host.setAttribute('data-testid', 'diplo-war-confirm');
     host.innerHTML = `
-      <div class="diplo-confirm-card" role="dialog" aria-labelledby="diplo-war-title">
-        <h3 id="diplo-war-title">Declare War</h3>
-        <p>Declare war on the ${name}?</p>
-        <div class="btn-row diplo-confirm-actions">
-          <button type="button" class="menu-btn secondary" data-testid="diplo-war-cancel">Cancel</button>
-          <button type="button" class="menu-btn danger" data-testid="diplo-war-yes">Declare War</button>
+      <div class="au-confirm" role="alertdialog" aria-modal="true" aria-labelledby="diplo-war-title" aria-describedby="diplo-war-desc">
+        <header class="au-confirm__head">${glyph('sword')}<h3 class="au-confirm__title" id="diplo-war-title">Declare war?</h3></header>
+        <div class="au-confirm__body" id="diplo-war-desc">
+          <p class="au-confirm__lead">Declare war on the ${escAttr(name)}?</p>
+          <p class="au-confirm__warn">${escAttr(warConsequence(g, tid))}</p>
         </div>
+        <footer class="au-confirm__foot">
+          <button type="button" class="btn btn--danger" data-testid="diplo-war-yes">${glyph('sword')}Declare war</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn--secondary" data-testid="diplo-war-cancel">Cancel</button>
+        </footer>
       </div>`;
     overlay.appendChild(host);
     const cleanup = () => host.remove();
-    host.querySelector('[data-testid="diplo-war-cancel"]')!.addEventListener('click', () => {
+    const cancel = () => {
       sfxUiCancel();
       cleanup();
+    };
+    host.querySelector('[data-testid="diplo-war-cancel"]')!.addEventListener('click', cancel);
+    host.addEventListener('click', (ev) => {
+      if (ev.target === host) cancel();
     });
     host.querySelector('[data-testid="diplo-war-yes"]')!.addEventListener('click', () => {
       cleanup();
@@ -8459,8 +8468,10 @@ export class App {
         }
       });
     });
+    (host.querySelector('[data-testid="diplo-war-cancel"]') as HTMLButtonElement | null)?.focus();
   }
 
+  /** Diplomacy list: one leader medallion per contacted civ (DIRECTION §10). */
   showDiplo(): void {
     const g = this.game!;
     const civ = g.playerCiv;
@@ -8469,6 +8480,15 @@ export class App {
     g.screen = 'diplomacy';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
+    const bust = (c: (typeof CIVS)[number]) =>
+      `<div class="diplo-bust dl-bust" data-testid="diplo-bust-${c.id}" data-civ="${c.id}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
+        <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${escAttr(c.leader)}">
+          <img class="civ-portrait-img" alt="" decoding="async" />
+          <span class="leader-hair" aria-hidden="true"></span>
+        </div>
+      </div>`;
+    const pillFor = (rel: string) =>
+      /war/i.test(rel) ? 'dl-pill--war' : /alliance|peace/i.test(rel) ? 'dl-pill--peace' : /cease/i.test(rel) ? 'dl-pill--cease' : '';
     const rows = PLAYABLE_CIVS.filter((c) => {
       if (c.id === civ.id) return false;
       const st = g.civs[c.id];
@@ -8477,108 +8497,75 @@ export class App {
     })
       .map((c) => {
         const st = g.civs[c.id];
+        const style = `--civ:${c.color}; --civ-dark:${c.colorDark}`;
         if (!st || !st.alive) {
-          return `<div class="diplo-row muted diplo-row-elim" data-testid="diplo-${c.id}">
-            <div class="diplo-bust" data-testid="diplo-bust-${c.id}" data-civ="${c.id}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
-              <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${c.leader}">
-                <img class="civ-portrait-img" alt="" decoding="async" />
-                <span class="leader-hair" aria-hidden="true"></span>
-              </div>
+          return `<article class="diplo-row dl-card diplo-row-elim" data-testid="diplo-${c.id}" style="${style}">
+            <div class="dl-medal">${bust(c)}<span class="dl-att">Gone</span></div>
+            <div class="dl-body">
+              <h3 class="dl-name">${escAttr(c.leader)}</h3>
+              <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill">Eliminated</span></div>
             </div>
-            <div class="diplo-row-main"><strong>${c.leader}</strong> (${c.name}): Eliminated</div>
-          </div>`;
+          </article>`;
         }
         const rel = relationLabel(civ, c.id);
         // What they think of us (memory + situation).
         const att = effectiveAttitude(g, c.id, civ.id);
         const hasEmbassy = civ.embassies.includes(c.id);
         const atWar = civ.atWar.includes(c.id);
-        const traits = traitLabels(c.id).join(' · ');
-        return `<div class="diplo-row" data-testid="diplo-${c.id}">
-          <div class="diplo-bust" data-testid="diplo-bust-${c.id}" data-civ="${c.id}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
-            <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${c.leader}">
-              <img class="civ-portrait-img" alt="" decoding="async" />
-              <span class="leader-hair" aria-hidden="true"></span>
-            </div>
+        const parts = attitudeParts(g, c.id).slice(0, 3);
+        const treasury = Math.max(0, Math.floor(civ.gold));
+        // DIPLO-GIFT-DEFAULT: only offer amounts ≤ treasury; default ≤ available.
+        const defaultAmt = treasury > 0 ? Math.min(50, treasury) : 0;
+        const amounts = [10, 50, 100].filter((n) => n <= treasury);
+        if (treasury > 0 && !amounts.includes(defaultAmt)) amounts.unshift(defaultAmt);
+        if (treasury > 0 && !amounts.includes(treasury) && treasury !== defaultAmt) amounts.push(treasury);
+        const giftOpts = treasury > 0
+          ? amounts.map((n) => `<option value="${n}"${n === defaultAmt ? ' selected' : ''}>${n}</option>`).join('') + `<option value="all">All (${treasury})</option>`
+          : '<option value="0" selected>0</option>';
+        const canSend = treasury > 0;
+        const sendTitle = canSend ? `Send gift (treasury ${treasury})` : 'Treasury empty — cannot send gift';
+        // Quick treaty buttons only show when they can act (the audience has the full terms).
+        return `<article class="diplo-row dl-card dl-tone--${attitudeTone(att)}" data-testid="diplo-${c.id}" style="${style}">
+          <div class="dl-medal" data-medal="${c.id}" role="button" tabindex="0" aria-label="Meet ${escAttr(c.leader)}">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
+          <div class="dl-body">
+            <h3 class="dl-name">${escAttr(c.leader)}</h3>
+            <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}">${rel}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
+            <div class="dl-traits">${traitLabels(c.id).join(' · ')}</div>
+            ${
+              parts.length
+                ? `<div class="diplo-row-why" data-testid="diplo-why-${c.id}">${parts
+                    .map((p) => `<span class="dl-why"><span class="dl-why__v ${p.value > 0 ? 'is-pos' : 'is-neg'}">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)}</span><span>${escAttr(p.label)}</span></span>`)
+                    .join('')}</div>`
+                : ''
+            }
           </div>
-          <div class="diplo-row-main">
-            <div class="diplo-row-head">
-              <span class="civ-swatch" style="background:${c.color}"></span>
-              <strong>${c.leader}</strong> (${c.name}) — ${rel}
-              · ${attitudeLabel(att)}
-              ${hasEmbassy ? ' · Embassy' : ''}
-            </div>
-            <div class="diplo-row-traits muted">${traits}</div>
-            ${(() => {
-              const parts = attitudeParts(g, c.id).slice(0, 3);
-              return parts.length
-                ? `<div class="diplo-row-why" data-testid="diplo-why-${c.id}">${parts.map((p) => `<span class="${p.value > 0 ? 'att-pos' : 'att-neg'}">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)} ${escAttr(p.label)}</span>`).join(' · ')}</div>`
-                : '';
-            })()}
-            <div class="btn-row">
-              <button class="diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">Meet</button>
-              ${atWar ? '' : `<button class="danger" data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
-              <button data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled title="Already at peace"'}>Peace</button>
-              <button data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled title="Not at war"'}>Cease-fire</button>
-              ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}
-              ${(() => {
-                const treasury = Math.max(0, Math.floor(civ.gold));
-                // DIPLO-GIFT-DEFAULT: only offer amounts ≤ treasury; default ≤ available.
-                const defaultAmt = treasury > 0 ? Math.min(50, treasury) : 0;
-                const amounts = [10, 50, 100].filter((n) => n <= treasury);
-                if (treasury > 0 && !amounts.includes(defaultAmt)) amounts.unshift(defaultAmt);
-                if (treasury > 0 && !amounts.includes(treasury) && treasury !== defaultAmt) {
-                  amounts.push(treasury);
-                }
-                const opts = amounts
-                  .map(
-                    (n) =>
-                      `<option value="${n}"${n === defaultAmt ? ' selected' : ''}>${n}</option>`
-                  )
-                  .join('');
-                const allOpt = `<option value="all">All (${treasury})</option>`;
-                const canSend = treasury > 0;
-                const sendTitle = canSend
-                  ? `Send gift (treasury ${treasury})`
-                  : 'Treasury empty — cannot send gift';
-                return `<label class="gift-wrap">Gift
-                <select data-gift-amt="${c.id}" data-testid="gift-amt-${c.id}" ${canSend ? '' : 'disabled'}>
-                  ${canSend ? opts + allOpt : '<option value="0" selected>0</option>'}
-                </select>
-                <button data-gift="${c.id}" data-testid="gift-send-${c.id}" ${canSend ? '' : 'disabled'} title="${sendTitle}">Send</button>
-              </label>`;
-              })()}
-            </div>
+          <div class="dl-actions">
+            <button type="button" class="btn btn--secondary btn--sm dl-meet diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">${glyph('diplo')}Meet</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled hidden title="Already at peace"'}>Peace</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled hidden title="Not at war"'}>Cease-fire</button>
+            ${hasEmbassy && !atWar ? `<button type="button" class="btn btn--secondary btn--sm" data-ally="${c.id}">Alliance</button>` : ''}
+            ${atWar ? '' : `<button type="button" class="btn btn--danger btn--sm" data-war="${c.id}" data-testid="diplo-war-${c.id}">${glyph('sword')}War</button>`}
           </div>
-        </div>`;
+          <label class="dl-gift gift-wrap"><span>Gift</span>
+            <select data-gift-amt="${c.id}" data-testid="gift-amt-${c.id}" ${canSend ? '' : 'disabled'}>${giftOpts}</select>
+            <button type="button" class="btn btn--secondary btn--sm" data-gift="${c.id}" data-testid="gift-send-${c.id}" ${canSend ? '' : 'disabled'} title="${sendTitle}">Send</button>
+          </label>
+        </article>`;
       })
-      .join('') || '<p class="muted diplo-unmet">Not contacted.</p>';
+      .join('');
     overlay.innerHTML = `
       <div class="modal diplo-modal" data-testid="diplo-modal">
         ${this.modalTitlebar('Diplomacy', `Our reputation: ${reputationLabel(reputationOf(g, civ.id))}`)}
         <div class="modal-body">
-        ${rows}
+        ${rows ? `<div class="dl-grid">${rows}</div>` : `<p class="dl-empty diplo-unmet">${glyph('explore')}<span>Not contacted. Our explorers have yet to meet another leader.</span></p>`}
         </div>
       </div>`;
     overlay.querySelectorAll('.diplo-bust').forEach((el) => {
-      const bust = el as HTMLElement;
-      const civId = Number(bust.dataset.civ);
+      const bustEl = el as HTMLElement;
+      const civId = Number(bustEl.dataset.civ);
       const leader = CIVS[civId]?.leader ?? 'Leader';
-      this.bindLeaderPortrait(bust, civId, leader);
+      this.bindLeaderPortrait(bustEl, civId, leader);
     });
-    const bind = (sel: string, action: 'war' | 'peace' | 'alliance' | 'ceasefire' | 'gift') => {
-      overlay.querySelectorAll(sel).forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = Number((btn as HTMLElement).dataset[sel.replace(/[\[\]data-]/g, '')] ?? (btn as HTMLElement).getAttribute(sel.slice(1, -1)));
-          // dataset from attribute
-          const raw = (btn as HTMLElement).getAttributeNames().find((n) => n.startsWith('data-'));
-          const tid = Number((btn as HTMLElement).getAttribute(raw!));
-          g.playerDiplo(tid, action);
-          this.showDiplo();
-          this.updateHUD();
-        });
-      });
-    };
     overlay.querySelectorAll('[data-war]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tid = Number((btn as HTMLElement).dataset.war);
@@ -8596,10 +8583,22 @@ export class App {
       this.updateHUD();
       this.showToast(`${CIVS[tid]?.leader ?? 'They'}: “${r.reason}”`);
     };
+    const meet = (id: number) => {
+      sfxUiOpenModal();
+      this.showDiploMeeting(id);
+    };
     overlay.querySelectorAll('[data-meet]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        sfxUiOpenModal();
-        this.showDiploMeeting(Number((btn as HTMLElement).dataset.meet));
+      btn.addEventListener('click', () => meet(Number((btn as HTMLElement).dataset.meet)));
+    });
+    overlay.querySelectorAll('[data-medal]').forEach((el) => {
+      const id = Number((el as HTMLElement).dataset.medal);
+      el.addEventListener('click', () => meet(id));
+      el.addEventListener('keydown', (e) => {
+        const k = (e as KeyboardEvent).key;
+        if (k === 'Enter' || k === ' ') {
+          e.preventDefault();
+          meet(id);
+        }
       });
     });
     overlay.querySelectorAll('[data-peace]').forEach((btn) => {
@@ -8612,7 +8611,8 @@ export class App {
       btn.addEventListener('click', () => proposeFromRow(Number((btn as HTMLElement).dataset.ally), 'alliance'));
     });
     overlay.querySelectorAll('[data-gift]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
         const tid = Number((btn as HTMLElement).dataset.gift);
         const sel = overlay.querySelector(`[data-gift-amt="${tid}"]`) as HTMLSelectElement | null;
         const treasury = Math.max(0, civ.gold | 0);
@@ -8636,7 +8636,6 @@ export class App {
         this.updateHUD();
       });
     });
-    void bind;
     this.bindModalClose(overlay);
   }
 

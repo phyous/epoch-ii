@@ -1,19 +1,26 @@
 /**
- * Diplomacy meeting screen (player → AI proposals) and AI contact modal
- * (AI → player events drained from game.pendingDiplomacy).
- * Mobile: both render as `.overlay > .modal`, which responsive.css turns into
- * full-screen sheets with a sticky footer action row.
+ * Diplomacy audience (player → AI proposals) and AI contact modal (AI → player events
+ * drained from game.pendingDiplomacy).
+ *
+ * The audience is a *scene* (DIRECTION §10, task 22): the leader's portrait in a brass arch
+ * between drapes in the civ's colour, a name plaque, the leader's words on a parchment card,
+ * and a parchment "Audience" window with the relationship facts, an attitude meter with its
+ * reasons, tabbed proposals with acceptance odds, and a war / leave / primary footer.
+ * Phone: portrait header, speech, then the terms as a sheet with a sticky dock.
  */
 import './diplomacy.css';
 import type { Game } from '../game/game';
 import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../game/types';
 import { rulerTitle, governmentLabel } from '../game/government';
 import { meetingGreeting } from '../game/aiDiplo';
+import { formatYear } from '../game/year';
+import { glyph } from './glyphs';
 import {
   attitudeLabel,
   civPower,
   effectiveAttitude,
   ensureDiplo,
+  evaluateProposal,
   eventChoices,
   eventTitle,
   hasSenate,
@@ -23,12 +30,17 @@ import {
   reputationLabel,
   reputationOf,
   resolveDiploEvent,
+  senateActs,
+  senateBlocksWar,
   techAskPrice,
   techBidPrice,
   techName,
+  techValue,
   tradeableTechs,
   traitLabels,
   troopsInTerritory,
+  turnsAtWar,
+  warPressure,
   patienceLeft,
   patienceExhausted,
   PATIENCE_LIMIT,
@@ -77,13 +89,39 @@ export function attitudeParts(g: Game, civId: number): { label: string; value: n
   }
 }
 
-function attitudeWhyHtml(g: Game, civId: number): string {
-  const parts = attitudeParts(g, civId);
-  if (!parts.length) return '';
-  const rows = parts
-    .map((p) => `<li class="${p.value > 0 ? 'att-pos' : 'att-neg'}"><span class="att-val">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)}</span> ${esc(p.label)}</li>`)
-    .join('');
-  return `<details class="att-why" data-testid="dm-attitude-why"><summary>Why they feel this way</summary><ul>${rows}</ul></details>`;
+/** Signed value with a real minus sign ("+5", "−12"). */
+function signed(n: number): string {
+  return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`;
+}
+
+/**
+ * Attitude bands (engine `attitudeLabel` thresholds) laid out as five equal segments of the
+ * meter, so the marker sits inside the segment its label names.
+ */
+const ATT_BANDS: { label: string; lo: number; hi: number }[] = [
+  { label: 'Furious', lo: -100, hi: -40 },
+  { label: 'Icy', lo: -40, hi: -10 },
+  { label: 'Neutral', lo: -10, hi: 20 },
+  { label: 'Cordial', lo: 20, hi: 50 },
+  { label: 'Enthusiastic', lo: 50, hi: 100 },
+];
+
+/** 0..100: where `att` sits on the five-band meter. */
+export function attitudeMeterPos(att: number): number {
+  const a = Math.max(-100, Math.min(100, att));
+  const i = Math.max(0, ATT_BANDS.findIndex((b) => a < b.hi || b.hi === 100));
+  const b = ATT_BANDS[i]!;
+  const f = (a - b.lo) / (b.hi - b.lo);
+  return Math.round((i + Math.max(0, Math.min(1, f))) * 20 * 10) / 10;
+}
+
+/** Attitude ring / tone key: war (furious), cold (icy), neutral, warm (cordial), glad (enthusiastic). */
+export function attitudeTone(att: number): 'war' | 'cold' | 'neutral' | 'warm' | 'glad' {
+  if (att >= 50) return 'glad';
+  if (att >= 20) return 'warm';
+  if (att >= -10) return 'neutral';
+  if (att >= -40) return 'cold';
+  return 'war';
 }
 
 export function portraitHtml(civId: number, cls: string, testId: string): string {
@@ -121,9 +159,12 @@ function advancesHtml(game: Game, civId: number, embassy: boolean): string {
     .sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name))
     .slice(0, 6);
   if (!top.length) return '';
-  return `<div class="dm-advances" data-testid="dm-advances" aria-label="Their leading advances">${top
-    .map((t) => `<span class="dm-adv" title="${esc(t.name)}"><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="12" height="12" />${esc(t.name)}</span>`)
-    .join('')}</div>`;
+  return `<div class="au-advances" data-testid="dm-advances" aria-label="Their leading advances">
+      <span class="au-eyebrow">Their leading advances</span>
+      <div class="au-advances__list">${top
+        .map((t) => `<span class="au-adv" title="${esc(t.name)}"><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="16" height="16" />${esc(t.name)}</span>`)
+        .join('')}</div>
+    </div>`;
 }
 
 function powerWord(game: Game, civId: number): string {
@@ -137,16 +178,166 @@ function powerWord(game: Game, civId: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Meeting screen
+// Acceptance odds
 // ---------------------------------------------------------------------------
+
+export type OddsBand = 'Certain' | 'Likely' | 'Possible' | 'Unlikely';
+export interface Odds {
+  pct: number;
+  band: OddsBand;
+}
+
+function explored(game: Game, civId: number): number {
+  let n = 0;
+  for (const row of game.map.tiles) for (const t of row) if (t.explored[civId]) n++;
+  return n;
+}
+
+/**
+ * How comfortably the AI clears (> 0) or misses (< 0) its bar for `p`, in rough "steps"
+ * of the evaluator's own units. Mirrors the terms `evaluateProposal` weighs; null when the
+ * answer is a flat rule (senate insists, too soon, not trusted, fixed price…).
+ */
+function proposalMargin(g: Game, civId: number, p: Proposal): number | null {
+  const pid = g.config.playerCivId;
+  const me = g.civs[pid]!;
+  const ai = g.civs[civId]!;
+  const att = effectiveAttitude(g, civId, pid);
+  const rep = reputationOf(g, pid);
+  const pers = personalityOf(civId);
+  const ratio = civPower(g, pid) / Math.max(1, civPower(g, civId));
+  const st = treatyState(g, ai, pid);
+  const senate = hasSenate(ai.government);
+  switch (p.kind) {
+    case 'ceasefire': {
+      if (senate && senateActs(g, ai, 1000 + pid)) return null;
+      if (turnsAtWar(g, civId, pid) < 5) return null;
+      return (warPressure(g, civId, pid) + att / 3 + (rep - 50) / 5) / 15;
+    }
+    case 'peace': {
+      if (rep < 30) return null;
+      const need = 5 + pers.aggression * 12 - (senate ? 15 : 0) - (st === 'ceasefire' ? 10 : 0);
+      return (att + (rep - 60) / 3 - need) / 12;
+    }
+    case 'alliance': {
+      if (rep < 50 || ai.alliances.length >= 2) return null;
+      const common = me.atWar.some((e) => e !== BARBARIAN_CIV_ID && ai.atWar.includes(e));
+      const run = ensureDiplo(g).runaway;
+      const vsLeader = run !== null && run !== pid && run !== civId;
+      const need = 45 - (common ? 25 : 0) - (vsLeader ? 15 : 0) - (st === 'peace' ? 5 : 0) + pers.aggression * 5;
+      return (att - need) / 12;
+    }
+    case 'withdraw': {
+      if (ai.alliances.includes(pid)) return null;
+      return Math.max((att + (rep - 60) / 4 + 15) / 10, (ratio - 1.25) / 0.25);
+    }
+    case 'tech-swap': {
+      if (att < -25) return null;
+      const gain = techValue(p.give);
+      const loss = techValue(p.take) * (ratio > 1.5 ? 1.15 : 1);
+      const margin = 0.9 + (att < 20 ? 0.2 : 0) - (att > 50 ? 0.15 : 0) + pers.militarism * 0.05;
+      return (gain / Math.max(1, loss * margin) - 1) / 0.2;
+    }
+    case 'tribute': {
+      const fear =
+        ratio - 1.8 + (pers.aggression < 0 ? 0.25 : 0) - pers.aggression * 0.15 - pers.militarism * 0.15 - (att < -30 ? 0.3 : 0) + (senate ? 0.1 : 0);
+      return fear / 0.35;
+    }
+    case 'share-maps': {
+      if (att < 5) return null;
+      const mine = explored(g, civId);
+      const theirs = explored(g, pid);
+      return Math.max((theirs / Math.max(1, mine * 0.6) - 1) / 0.3, (att - 35) / 10);
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Acceptance odds for a proposal, derived from the AI's own decision (`evaluateProposal`)
+ * without changing it: the engine's verdict sets the side of 50% (accepted ⇔ ≥ 55%), and the
+ * margin by which the leader clears or misses its bar sets how far from even the odds sit.
+ * Patience spent: they refuse everything but gifts.
+ */
+export function acceptanceOdds(g: Game, civId: number, p: Proposal): Odds {
+  if (p.kind === 'gift-gold' || p.kind === 'gift-tech') return { pct: 100, band: 'Certain' };
+  const pid = g.config.playerCivId;
+  let pct: number;
+  if (patienceExhausted(g, civId)) pct = 2;
+  else {
+    const v = evaluateProposal(g, pid, civId, p);
+    const raw = proposalMargin(g, civId, p);
+    if (raw === null || !Number.isFinite(raw)) pct = v.accept ? 95 : 4;
+    else {
+      const m = v.accept ? Math.max(0, raw) : Math.min(0, raw);
+      pct = v.accept ? 55 + 40 * (1 - Math.exp(-m * 1.4)) : 45 * Math.exp(m * 1.4);
+      pct = Math.round(Math.max(3, Math.min(95, pct)));
+    }
+  }
+  const band: OddsBand = pct >= 65 ? 'Likely' : pct >= 35 ? 'Possible' : 'Unlikely';
+  return { pct, band };
+}
+
+function oddsHtml(o: Odds): string {
+  const tone = o.band === 'Certain' || o.band === 'Likely' ? 'go' : o.band === 'Possible' ? 'mid' : 'war';
+  return `<span class="au-odds__band">${o.band}</span><b class="au-odds__pct au-odds--${tone}">${o.pct}%</b>`;
+}
+
+/** One line on what declaring war on `tid` costs (for the war confirmation). */
+export function warConsequence(g: Game, tid: number): string {
+  const me = g.civs[g.config.playerCivId]!;
+  const name = CIVS[tid]?.name ?? 'them';
+  if (senateBlocksWar(g, me, tid)) return 'Our Senate will refuse to break the treaty.';
+  switch (treatyState(g, me, tid)) {
+    case 'alliance':
+      return `This betrays our alliance. Our word will be worth far less, and the ${name} will swear a vendetta.`;
+    case 'peace':
+      return `This breaks our peace treaty. Our word will suffer, and the ${name} will swear a vendetta.`;
+    case 'ceasefire':
+      return 'This breaks the cease-fire. Every leader will think less of our word.';
+    case 'war':
+      return `We are already at war with the ${name}.`;
+    default:
+      return 'No treaty stands between us, so our word is not broken.';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Audience scene
+// ---------------------------------------------------------------------------
+
+type AudienceTab = 'treaties' | 'knowledge' | 'envoys';
 
 interface MeetingState {
   civId: number;
   speech: string;
   mood: 'neutral' | 'yes' | 'no';
+  tab: AudienceTab;
 }
 
 let meeting: MeetingState | null = null;
+
+interface OptRow {
+  kind: string;
+  tab: AudienceTab;
+  glyph: string;
+  title: string;
+  desc: string;
+  enabled: boolean;
+  /** Why the option is unavailable (shown instead of the odds). */
+  why?: string;
+  proposal?: Proposal;
+  /** Inline controls (selects); the row then has its own action button. */
+  controls?: string;
+  action?: string;
+}
+
+const TAB_LABEL: Record<AudienceTab, string> = {
+  treaties: 'Treaties',
+  knowledge: 'Knowledge',
+  envoys: 'Envoys &amp; gifts',
+};
 
 export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: string, mood: MeetingState['mood'] = 'neutral'): void {
   const g = host.game;
@@ -161,7 +352,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   // Keep an already-loaded portrait across re-renders (no flash of the fallback bust).
   const prevBust = overlay.querySelector('[data-testid="dm-portrait"]') as HTMLElement | null;
   const keepBust = prevBust && prevBust.dataset.civ === String(civId) && prevBust.classList.contains('has-art') ? prevBust : null;
-  meeting = { civId, speech: speech ?? greeting(g, civId), mood };
+  const sameLeader = !!meeting && meeting.civId === civId;
+  const tab: AudienceTab = sameLeader ? meeting!.tab : 'treaties';
+  meeting = { civId, speech: speech ?? greeting(g, civId), mood, tab };
   host.screen = 'diplomacy';
   g.screen = 'diplomacy';
   overlay.classList.remove('hidden');
@@ -171,11 +364,6 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const rep = reputationOf(g, pid);
   const theirRep = reputationOf(g, civId);
   const traits = traitLabels(civId);
-  const pers = personalityOf(civId);
-  const traitCls = (i: number) => {
-    const v = i === 0 ? pers.aggression : i === 1 ? pers.expansion : pers.militarism;
-    return v > 0 ? 'hot' : v < 0 ? 'cool' : 'mid';
-  };
   const giveList = tradeableTechs(me, ai);
   const takeList = tradeableTechs(ai, me);
   // DIP-27 / DIP-29: without an embassy their treasury and the advances they could
@@ -201,99 +389,281 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const ask = buyFirst ? techAskPrice(g, civId, pid, buyFirst) : 0;
   const bid = sellFirst ? techBidPrice(g, civId, pid, sellFirst) : 0;
   const senate = hasSenate(me.government);
+  const cities = g.cities.filter((x) => x.civId === civId).length;
+  const leader = c.leader;
+  const title = rulerTitle(ai);
+  const gov = ai.anarchyTurns > 0 ? 'anarchy' : ai.government;
 
-  const btn = (kind: string, label: string, enabled: boolean, title = '', cls = '') =>
-    `<button type="button" class="dm-btn ${cls}" data-dm="${kind}" data-testid="dm-${kind}" ${enabled ? '' : 'disabled'} ${title ? `title="${esc(title)}"` : ''}>${label}</button>`;
+  // ——— Proposals, grouped by tab ———
+  const rows: OptRow[] = [
+    {
+      kind: 'ceasefire',
+      tab: 'treaties',
+      glyph: 'scroll',
+      title: 'Cease-fire',
+      desc: '16 turns without fighting.',
+      enabled: atWar,
+      why: 'Only while at war',
+      proposal: { kind: 'ceasefire' },
+    },
+    {
+      kind: 'peace',
+      tab: 'treaties',
+      glyph: 'diplo',
+      title: 'Peace treaty',
+      desc: 'A lasting peace. Troops must leave each other’s lands.',
+      enabled: st === 'ceasefire' || st === 'none',
+      why: atWar ? 'Agree a cease-fire first' : 'Already at peace',
+      proposal: { kind: 'peace' },
+    },
+    {
+      kind: 'alliance',
+      tab: 'treaties',
+      glyph: 'crown',
+      title: 'Alliance',
+      desc: 'Fight side by side against common enemies.',
+      enabled: st === 'peace' || st === 'none',
+      why: st === 'alliance' ? 'Already allied' : 'Make peace first',
+      proposal: { kind: 'alliance' },
+    },
+  ];
+  if (giveList.length && takeList.length) {
+    rows.push({
+      kind: 'swap',
+      tab: 'knowledge',
+      glyph: 'swap',
+      title: 'Exchange knowledge',
+      desc: 'Trade one of our advances for one of theirs.',
+      enabled: !atWar,
+      why: 'Not while at war',
+      proposal: { kind: 'tech-swap', give: giveList[0]!, take: takeList[0]! },
+      controls: `<label class="au-field"><span>We give</span><select class="au-select" data-testid="dm-swap-give">${opt(giveList)}</select></label>
+        <label class="au-field"><span>We receive</span><select class="au-select" data-testid="dm-swap-take">${opt(takeList, true)}</select></label>`,
+      action: 'Propose',
+    });
+  }
+  if (takeList.length) {
+    rows.push({
+      kind: 'buy',
+      tab: 'knowledge',
+      glyph: 'tech',
+      title: 'Buy an advance',
+      desc: 'Pay their asking price in gold.',
+      enabled: !atWar && treasury >= ask,
+      why: atWar ? 'Not while at war' : 'Not enough gold',
+      proposal: { kind: 'buy-tech', take: buyFirst!, gold: ask },
+      controls: `<label class="au-field"><span>Buy</span><select class="au-select" data-testid="dm-buy-tech">${opt(takeList, true)}</select></label>`,
+      action: `Offer <b data-testid="dm-buy-price">${ask}</b> gold`,
+    });
+  }
+  if (giveList.length) {
+    rows.push({
+      kind: 'sell',
+      tab: 'knowledge',
+      glyph: 'quill',
+      title: 'Sell an advance',
+      desc: 'Teach them one of ours for gold.',
+      enabled: !atWar && bid > 0,
+      why: atWar ? 'Not while at war' : 'They cannot pay',
+      proposal: { kind: 'sell-tech', give: sellFirst!, gold: bid },
+      controls: `<label class="au-field"><span>Sell</span><select class="au-select" data-testid="dm-sell-tech">${opt(giveList)}</select></label>`,
+      action: `Ask <b data-testid="dm-sell-price">${bid}</b> gold`,
+    });
+  }
+  rows.push(
+    {
+      kind: 'embassy',
+      tab: 'envoys',
+      glyph: 'city',
+      title: 'Exchange embassies',
+      desc: 'See their treasury and advances; they see ours.',
+      enabled: !atWar && !embassy,
+      why: embassy ? 'Embassy already open' : 'Not while at war',
+      proposal: { kind: 'embassy' },
+    },
+    {
+      kind: 'maps',
+      tab: 'envoys',
+      glyph: 'map',
+      title: 'Share maps',
+      desc: 'Our cartographers copy each other’s charts.',
+      enabled: !atWar,
+      why: 'Not while at war',
+      proposal: { kind: 'share-maps' },
+    },
+    {
+      kind: 'tribute',
+      tab: 'envoys',
+      glyph: 'military',
+      title: `Demand ${tribute} gold`,
+      desc: 'Tribute, backed by our armies. A refusal sours the mood.',
+      enabled: !atWar && tribute > 0,
+      why: atWar ? 'Not while at war' : 'Their coffers are empty',
+      proposal: { kind: 'tribute', gold: tribute },
+    },
+    {
+      kind: 'withdraw',
+      tab: 'envoys',
+      glyph: 'home',
+      title: intrusions ? `Withdraw troops (${intrusions})` : 'Withdraw troops',
+      desc: intrusions ? `Demand they pull ${intrusions} unit${intrusions === 1 ? '' : 's'} out of our lands.` : 'None of their troops are in our lands.',
+      enabled: !atWar && intrusions > 0,
+      why: atWar ? 'Not while at war' : 'No troops to withdraw',
+      proposal: { kind: 'withdraw' },
+    },
+    {
+      kind: 'gift',
+      tab: 'envoys',
+      glyph: 'star',
+      title: 'Send a gift',
+      desc: 'Gold warms any court.',
+      enabled: treasury > 0,
+      why: 'Our treasury is empty',
+      proposal: { kind: 'gift-gold', gold: Math.min(treasury, giftAmts[0] ?? treasury) },
+      controls: `<label class="au-field au-field--inline"><span>Gold</span>
+          <select class="au-select" data-testid="dm-gift-amt" ${treasury > 0 ? '' : 'disabled'}>
+            ${giftAmts.map((n) => `<option value="${n}">${n}</option>`).join('')}
+            ${treasury > 0 ? `<option value="${treasury}">All (${treasury})</option>` : '<option value="0">0</option>'}
+          </select></label>`,
+      action: 'Send gift',
+    }
+  );
+
+  // The one primary: the next rung of the treaty ladder, else an easy envoy.
+  const ladder = atWar ? 'ceasefire' : st === 'ceasefire' || st === 'none' ? 'peace' : st === 'peace' ? 'alliance' : null;
+  const byKind = new Map(rows.map((r) => [r.kind, r]));
+  const primaryKind = [ladder, 'embassy', 'swap'].find((k) => k && byKind.get(k)?.enabled) ?? null;
+  const primaryLabel: Record<string, string> = {
+    ceasefire: 'Propose cease-fire',
+    peace: 'Propose peace',
+    alliance: 'Propose alliance',
+    embassy: 'Exchange embassies',
+    swap: 'Propose exchange',
+  };
+
+  const rowHtml = (r: OptRow): string => {
+    const odds = r.enabled && r.proposal ? acceptanceOdds(g, civId, r.proposal) : null;
+    const side = odds ? `<span class="au-odds" data-odds="${r.kind}">${oddsHtml(odds)}</span>` : `<span class="au-odds au-odds--na">${esc(r.why ?? '')}</span>`;
+    const disc = `<span class="au-disc" aria-hidden="true">${glyph(r.glyph)}</span>`;
+    const sel = r.kind === primaryKind ? ' is-suggested' : '';
+    const titleAttr = !r.enabled && r.why ? ` title="${esc(r.why)}"` : '';
+    if (r.controls) {
+      return `<div class="au-opt au-opt--form${sel}${r.enabled ? '' : ' is-off'}" data-row="${r.kind}">
+          ${disc}
+          <div class="au-opt__text"><span class="au-opt__title">${esc(r.title)}</span><span class="au-opt__desc">${esc(r.desc)}</span>
+            <div class="au-opt__controls">${r.controls}</div></div>
+          <div class="au-opt__side">${side}
+            <button type="button" class="btn btn--secondary btn--sm au-opt__go" data-dm="${r.kind}" data-testid="dm-${r.kind}" ${r.enabled ? '' : 'disabled'}${titleAttr}>${r.action}</button></div>
+        </div>`;
+    }
+    return `<button type="button" class="au-opt${sel}" data-dm="${r.kind}" data-testid="dm-${r.kind}" ${r.enabled ? '' : 'disabled'}${titleAttr}>
+        ${disc}
+        <span class="au-opt__text"><span class="au-opt__title">${esc(r.title)}</span><span class="au-opt__desc">${esc(r.desc)}</span></span>
+        <span class="au-opt__side">${side}</span>
+      </button>`;
+  };
+  const tabs: AudienceTab[] = ['treaties', 'knowledge', 'envoys'];
+  const knowledgeEmpty = !giveList.length && !takeList.length;
+  const panelHtml = (t: AudienceTab): string => {
+    const list = rows.filter((r) => r.tab === t);
+    let body = list.map(rowHtml).join('');
+    if (t === 'knowledge') {
+      const note = knowledgeEmpty
+        ? 'Our scholars know the same things.'
+        : !takeList.length
+          ? 'We know nothing they lack.'
+          : !giveList.length
+            ? 'They know nothing we lack.'
+            : '';
+      body = `${advancesHtml(g, civId, embassy)}${body}${note ? `<p class="au-empty">${glyph('tech')}<span>${note}</span></p>` : ''}`;
+    }
+    return `<div class="au-panel" role="tabpanel" id="au-panel-${t}" aria-labelledby="au-tab-${t}" data-panel="${t}" ${t === tab ? '' : 'hidden'}>${body}</div>`;
+  };
+
+  // ——— Attitude ———
+  const parts = attitudeParts(g, civId);
+  const why = parts.length
+    ? `<ul class="au-why" data-testid="dm-attitude-why">${parts
+        .map((p) => `<li><span class="au-why__v ${p.value > 0 ? 'is-pos' : 'is-neg'}">${signed(p.value)}</span><span>${esc(p.label)}</span></li>`)
+        .join('')}</ul>`
+    : '';
+  const tone = attitudeTone(att);
+
+  const moodLine =
+    meeting.mood === 'yes'
+      ? `<span class="au-verdict is-yes">${glyph('check')}Agreed</span>`
+      : meeting.mood === 'no'
+        ? `<span class="au-verdict is-no">${glyph('close')}Refused</span>`
+        : '';
 
   overlay.innerHTML = `
-    <div class="modal diplo-meet-modal" data-testid="diplo-meeting" role="dialog" aria-label="Meeting with ${esc(c.leader)}">
-      ${host.modalTitlebar(`Audience with ${esc(rulerTitle(ai))} ${esc(c.leader)}`, esc(c.name))}
-      <div class="modal-body dm-body">
-        <section class="dm-head">
-          ${portraitHtml(civId, 'dm-portrait', 'dm-portrait')}
-          <div class="dm-id">
-            <div class="dm-name"><span class="civ-swatch" style="background:${c.color}"></span><strong data-testid="dm-ruler">${esc(rulerTitle(ai))} ${esc(c.leader)}</strong> of the ${esc(c.name)}</div>
-            <div class="dm-traits">${traits.map((t, i) => `<span class="dm-trait ${traitCls(i)}">${t}</span>`).join('')}</div>
-            <dl class="dm-facts">
-              <div><dt>Government</dt><dd data-testid="dm-government"><span class="dm-gov-badge" data-gov="${esc(ai.anarchyTurns > 0 ? 'anarchy' : ai.government)}" aria-hidden="true">${esc(governmentLabel(ai).slice(0, 1))}</span> ${esc(governmentLabel(ai))}</dd></div>
-              <div><dt>Treaty</dt><dd data-testid="dm-treaty">${treatyLabel(st)}</dd></div>
-              <div><dt>Attitude</dt><dd data-testid="dm-attitude">${attitudeLabel(att)} <span class="dm-num">(${att > 0 ? '+' : ''}${att})</span></dd></div>
-              <div><dt>Military</dt><dd>${powerWord(g, civId)}</dd></div>
-              <div><dt>Their word</dt><dd>${reputationLabel(theirRep)}</dd></div>
-              <div><dt>Our word</dt><dd data-testid="dm-reputation">${reputationLabel(rep)}</dd></div>
-              <div><dt>Treasury</dt><dd data-testid="dm-treasury">${embassy ? `${Math.floor(ai.gold)} gold` : '<span class="dm-hidden" title="Establish an embassy to see their treasury">Unknown — no embassy</span>'}</dd></div>
-              <div><dt>Patience</dt><dd data-testid="dm-patience">${exhausted ? '<span class="dm-exhausted">Exhausted</span>' : `${patience} of ${PATIENCE_LIMIT} proposals`}</dd></div>
-            </dl>
-            ${advancesHtml(g, civId, embassy)}
-            ${attitudeWhyHtml(g, civId)}
+    <div class="au-scene" data-testid="diplo-meeting" role="dialog" aria-modal="true" aria-labelledby="au-leader-name"
+      data-civ="${civId}" style="--civ:${c.color}; --civ-dark:${c.colorDark}">
+      <section class="au-stage" aria-label="${esc(title)} ${esc(leader)}">
+        <div class="au-drape au-drape--l" aria-hidden="true"></div>
+        <div class="au-drape au-drape--r" aria-hidden="true"></div>
+        <div class="au-arch au-tone--${tone}">
+          ${portraitHtml(civId, 'au-portrait dm-portrait', 'dm-portrait')}
+        </div>
+        <div class="au-plate">
+          <h2 class="au-plate__name" id="au-leader-name" data-testid="dm-ruler">${esc(leader)}</h2>
+          <div class="au-plate__meta">${esc(title)} of the ${esc(c.name)} · ${cities} ${cities === 1 ? 'city' : 'cities'}</div>
+          <div class="au-chips">${traits.map((t) => `<span class="au-chip">${esc(t)}</span>`).join('')}</div>
+        </div>
+        <div class="au-speech au-speech--${meeting.mood}" data-testid="dm-speech" aria-live="polite">
+          <div class="au-speech__who"><span>${esc(leader)}</span>${moodLine}</div>
+          <p class="au-speech__text">“${esc(meeting.speech)}”</p>
+        </div>
+      </section>
+
+      <section class="au-terms" aria-label="Terms">
+        <header class="au-head">
+          <button type="button" class="btn btn--icon au-head__back" data-testid="dm-back" aria-label="All leaders" title="All leaders">${glyph('chevleft')}</button>
+          <span class="au-head__title">Audience</span>
+          <span class="au-head__meta"><span data-testid="dm-treaty">${treatyLabel(st)}</span> · ${formatYear(g.year)}</span>
+          <button type="button" class="btn btn--icon au-head__x" data-testid="btn-modal-close" aria-label="Close" title="Close (Esc)">${glyph('close')}</button>
+        </header>
+        <div class="au-body">
+          <dl class="au-facts">
+            <div><dt>Military</dt><dd>${powerWord(g, civId)}</dd></div>
+            <div><dt>Their word</dt><dd>${reputationLabel(theirRep)}</dd></div>
+            <div><dt>Treasury</dt><dd data-testid="dm-treasury">${
+              embassy
+                ? `<img class="pix-icon" src="./assets/city-ui/gold.png" alt="" width="16" height="16" /> ${Math.floor(ai.gold)}`
+                : '<span class="au-muted" title="Establish an embassy to see their treasury">Unknown</span>'
+            }</dd></div>
+            <div><dt>Government</dt><dd data-testid="dm-government">${esc(governmentLabel(ai))}</dd></div>
+            <div><dt>Our word</dt><dd data-testid="dm-reputation">${reputationLabel(rep)}</dd></div>
+            <div><dt>Patience</dt><dd data-testid="dm-patience">${exhausted ? '<span class="au-warn">Exhausted</span>' : `${patience} of ${PATIENCE_LIMIT} proposals`}</dd></div>
+          </dl>
+          <div class="au-mood">
+            <div class="au-eyebrow">Attitude · <span data-testid="dm-attitude">${attitudeLabel(att)} <span class="au-num">(${signed(att) || '0'})</span></span></div>
+            <div class="au-meter" role="meter" aria-label="Attitude" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="${att}" aria-valuetext="${attitudeLabel(att)}">
+              <span class="au-meter__pin" style="left:${attitudeMeterPos(att)}%"></span>
+            </div>
+            <div class="au-meter__labels" aria-hidden="true">${ATT_BANDS.map((b) => `<span${b.label === attitudeLabel(att) ? ' class="is-now"' : ''}>${b.label}</span>`).join('')}</div>
+            ${why}
           </div>
-        </section>
-        <div class="dm-speech dm-mood-${meeting.mood}" data-testid="dm-speech" aria-live="polite">
-          <span class="dm-speaker">${esc(c.leader)}:</span> “${esc(meeting.speech)}”
+          ${exhausted ? `<p class="au-banner">${glyph('info')}<span>Their patience is exhausted. They will hear no proposals for a few turns, though gifts are still welcome.</span></p>` : ''}
+          <div class="au-tabs" role="tablist" aria-label="Proposals">${tabs
+            .map(
+              (t) =>
+                `<button type="button" role="tab" class="au-tab" id="au-tab-${t}" data-tab="${t}" data-testid="dm-tab-${t}" aria-controls="au-panel-${t}" aria-selected="${t === tab}" tabindex="${t === tab ? 0 : -1}">${TAB_LABEL[t]}</button>`
+            )
+            .join('')}</div>
+          ${tabs.map(panelHtml).join('')}
         </div>
-        <div class="dm-grid">
-          <section class="dm-card">
-            <h4>Treaties</h4>
-            <div class="dm-row">
-              ${btn('ceasefire', 'Cease-fire', st === 'war', st === 'war' ? 'Propose a cease-fire' : 'Only when at war')}
-              ${btn('peace', 'Peace treaty', st === 'ceasefire' || st === 'none', st === 'war' ? 'Agree a cease-fire first' : st === 'peace' || st === 'alliance' ? 'Already at peace' : 'Propose a lasting peace')}
-              ${btn('alliance', 'Alliance', st === 'peace' || st === 'none', st === 'alliance' ? 'Already allied' : 'Propose an alliance')}
-              ${btn('war', 'Declare war', !atWar, senate && (st === 'peace' || st === 'alliance' || st === 'ceasefire') ? 'The Senate will refuse to break a treaty' : 'Declare war', 'danger')}
-            </div>
-          </section>
-          <section class="dm-card">
-            <h4>Exchange knowledge</h4>
-            ${
-              giveList.length && takeList.length
-                ? `<label class="dm-field"><span>We give</span><select data-testid="dm-swap-give">${opt(giveList)}</select></label>
-                   <label class="dm-field"><span>We receive</span><select data-testid="dm-swap-take">${opt(takeList, true)}</select></label>
-                   <div class="dm-row">${btn('swap', 'Propose exchange', !atWar)}</div>`
-                : `<p class="dm-empty">${takeList.length ? 'We know nothing they lack.' : giveList.length ? 'They know nothing we lack.' : 'Our scholars know the same things.'}</p>`
-            }
-          </section>
-          <section class="dm-card">
-            <h4>Gold for knowledge</h4>
-            ${
-              takeList.length
-                ? `<label class="dm-field"><span>Buy</span><select data-testid="dm-buy-tech">${opt(takeList, true)}</select></label>
-                   <div class="dm-row">${btn('buy', `Offer <b data-testid="dm-buy-price">${ask}</b> gold`, !atWar && treasury >= ask, treasury >= ask ? '' : 'Not enough gold')}</div>`
-                : ''
-            }
-            ${
-              giveList.length
-                ? `<label class="dm-field"><span>Sell</span><select data-testid="dm-sell-tech">${opt(giveList)}</select></label>
-                   <div class="dm-row">${btn('sell', `Ask <b data-testid="dm-sell-price">${bid}</b> gold`, !atWar && bid > 0, bid > 0 ? '' : 'They cannot pay')}</div>`
-                : ''
-            }
-            ${!takeList.length && !giveList.length ? '<p class="dm-empty">Nothing to trade.</p>' : ''}
-          </section>
-          <section class="dm-card">
-            <h4>Envoys &amp; demands</h4>
-            <div class="dm-row">
-              ${btn('embassy', 'Exchange embassies', !atWar && !me.embassies.includes(civId), me.embassies.includes(civId) ? 'Embassy already open' : '')}
-              ${btn('maps', 'Share maps', !atWar)}
-              ${btn('tribute', `Demand ${tribute} gold`, !atWar && tribute > 0, tribute > 0 ? 'Demand tribute' : 'Their coffers are empty')}
-              ${btn('withdraw', intrusions ? `Withdraw troops (${intrusions})` : 'Withdraw troops', !atWar && intrusions > 0, atWar ? 'Not while at war' : intrusions ? `Demand they pull ${intrusions} unit${intrusions === 1 ? '' : 's'} out of our lands` : 'None of their troops are in our lands')}
-            </div>
-            <div class="dm-row dm-gift">
-              <label class="dm-field dm-inline"><span>Gift</span>
-                <select data-testid="dm-gift-amt" ${treasury > 0 ? '' : 'disabled'}>
-                  ${giftAmts.map((n) => `<option value="${n}">${n}</option>`).join('')}
-                  ${treasury > 0 ? `<option value="${treasury}">All (${treasury})</option>` : '<option value="0">0</option>'}
-                </select>
-              </label>
-              ${btn('gift', 'Send gift', treasury > 0)}
-            </div>
-          </section>
-        </div>
-        <div class="btn-row dm-footer">
-          <button type="button" class="menu-btn secondary" data-testid="dm-back">All leaders</button>
-          <button type="button" class="menu-btn" data-testid="dm-close">Take leave</button>
-        </div>
-      </div>
+        <footer class="au-foot">
+          <button type="button" class="btn btn--danger au-foot__war" data-dm="war" data-testid="dm-war" ${atWar ? 'disabled title="Already at war"' : senate && (st === 'peace' || st === 'alliance' || st === 'ceasefire') ? 'title="The Senate will refuse to break a treaty"' : ''}>${glyph('sword')}<span class="au-lbl-long">Declare war</span><span class="au-lbl-short">War</span></button>
+          <span class="au-foot__spacer"></span>
+          <button type="button" class="btn ${primaryKind ? 'btn--secondary' : 'btn--primary'}" data-testid="dm-close">Take leave</button>
+          ${primaryKind ? `<button type="button" class="btn btn--primary au-foot__primary" data-dm="${primaryKind}" data-testid="dm-primary">${primaryLabel[primaryKind]}</button>` : ''}
+        </footer>
+      </section>
     </div>`;
   if (keepBust) overlay.querySelector('[data-testid="dm-portrait"]')?.replaceWith(keepBust);
   else bindPortraits(host, overlay);
+  const scene = overlay.querySelector('.au-scene') as HTMLElement;
   const close = () => {
     meeting = null;
     host.hideOverlay();
@@ -307,7 +677,42 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     meeting = null;
     host.showDiplo();
   });
+
+  // Tabs: views of one list; switching keeps the chosen selects (no re-render).
+  const tabEls = [...scene.querySelectorAll<HTMLButtonElement>('.au-tab')];
+  const selectTab = (t: AudienceTab, focus = false) => {
+    if (meeting) meeting.tab = t;
+    for (const el of tabEls) {
+      const on = el.dataset.tab === t;
+      el.setAttribute('aria-selected', String(on));
+      el.tabIndex = on ? 0 : -1;
+      if (on && focus) el.focus();
+    }
+    scene.querySelectorAll<HTMLElement>('.au-panel').forEach((p) => (p.hidden = p.dataset.panel !== t));
+  };
+  tabEls.forEach((el, i) => {
+    el.addEventListener('click', () => selectTab(el.dataset.tab as AudienceTab));
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const next = tabEls[(i + (e.key === 'ArrowRight' ? 1 : tabEls.length - 1)) % tabEls.length]!;
+      selectTab(next.dataset.tab as AudienceTab, true);
+    });
+  });
+
   const sel = (id: string) => overlay.querySelector(`[data-testid="${id}"]`) as HTMLSelectElement | null;
+  const setOdds = (kind: string, p: Proposal | null) => {
+    const el = scene.querySelector(`[data-odds="${kind}"]`);
+    if (el && p) el.innerHTML = oddsHtml(acceptanceOdds(g, civId, p));
+  };
+  const swapChanged = () => {
+    const give = sel('dm-swap-give')?.value;
+    const take = sel('dm-swap-take')?.value;
+    if (give && take) setOdds('swap', { kind: 'tech-swap', give, take });
+  };
+  sel('dm-swap-give')?.addEventListener('change', swapChanged);
+  sel('dm-swap-take')?.addEventListener('change', swapChanged);
   sel('dm-buy-tech')?.addEventListener('change', (e) => {
     const t = (e.target as HTMLSelectElement).value;
     const p = techAskPrice(g, civId, pid, t);
@@ -315,6 +720,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     if (b) b.textContent = String(p);
     const button = overlay.querySelector('[data-dm="buy"]') as HTMLButtonElement | null;
     if (button) button.disabled = atWar || me.gold < p;
+    setOdds('buy', { kind: 'buy-tech', take: t, gold: p });
   });
   sel('dm-sell-tech')?.addEventListener('change', (e) => {
     const t = (e.target as HTMLSelectElement).value;
@@ -323,15 +729,17 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     if (b) b.textContent = String(p);
     const button = overlay.querySelector('[data-dm="sell"]') as HTMLButtonElement | null;
     if (button) button.disabled = atWar || p <= 0;
+    setOdds('sell', { kind: 'sell-tech', give: t, gold: p });
   });
   const propose = (p: Proposal) => {
     const r = g.playerPropose(civId, p);
     host.updateHUD();
-    showDiploMeeting(host, civId, r.accepted ? `${r.reason}` : r.reason, r.accepted ? 'yes' : 'no');
+    showDiploMeeting(host, civId, r.reason, r.accepted ? 'yes' : 'no');
     if (r.accepted && r.message) host.showToast(r.message);
   };
   overlay.querySelectorAll('[data-dm]').forEach((el) => {
     el.addEventListener('click', () => {
+      if ((el as HTMLButtonElement).disabled) return;
       const kind = (el as HTMLElement).dataset.dm!;
       switch (kind) {
         case 'ceasefire':
