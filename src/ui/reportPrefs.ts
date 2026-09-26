@@ -7,8 +7,11 @@ import { BUILDINGS, UNIT_TYPES } from '../game/types';
 const KEY = 'epoch-ii-options2';
 
 /** Game and graphic toggles (all default on except the fast slide). */
-export type GamePrefKey = 'autosave' | 'enterClosesCity' | 'fastSlide' | 'diploPortraits';
+export type GamePrefKey = 'autosave' | 'enterClosesCity' | 'fastSlide' | 'diploPortraits' | 'alwaysWait' | 'instantAdvice' | 'tutorial';
 const GAME_DEFAULTS: Record<GamePrefKey, boolean> = {
+  alwaysWait: true,
+  instantAdvice: true,
+  tutorial: true,
   autosave: true,
   enterClosesCity: true,
   fastSlide: false,
@@ -16,6 +19,9 @@ const GAME_DEFAULTS: Record<GamePrefKey, boolean> = {
 };
 
 export const GAME_OPTIONS: [GamePrefKey, string][] = [
+  ['alwaysWait', 'Always wait at end of turn'],
+  ['instantAdvice', 'Instant advice'],
+  ['tutorial', 'Tutorial help'],
   ['autosave', 'Autosave each turn'],
   ['enterClosesCity', 'Enter key closes city screen'],
   ['fastSlide', 'Fast piece slide'],

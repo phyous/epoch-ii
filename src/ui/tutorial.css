@@ -1,0 +1,27 @@
+/* Tutorial help cards (GEN-24): a small parchment note under the HUD; never blocks the map. */
+.tutorial-card {
+  position: fixed;
+  z-index: 60;
+  top: calc(env(safe-area-inset-top, 0px) + 76px);
+  right: var(--sp-3);
+  width: min(340px, calc(100vw - 2 * var(--sp-3)));
+  padding: var(--sp-3) var(--sp-4) var(--sp-3);
+  background: var(--parch-100);
+  color: var(--ink-900);
+  border-radius: var(--r-3);
+  box-shadow: var(--frame-brass), var(--e3);
+  animation: tutorial-in var(--t-slow) var(--ease-out) both;
+}
+.tutorial-card.is-leaving { animation: tutorial-out var(--t-exit) var(--ease-in) both; pointer-events: none; }
+.tutorial-head { display: flex; align-items: center; justify-content: space-between; color: var(--brass-700); }
+.tutorial-x { --h: 32px; width: 32px; color: var(--ink-700); }
+.tutorial-title { margin: var(--sp-1) 0 var(--sp-1); color: var(--ink-900); }
+.tutorial-body { margin: 0 0 var(--sp-3); font-size: var(--fs-small); line-height: 1.45; color: var(--ink-700); }
+.tutorial-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); justify-content: flex-end; }
+.tutorial-actions .btn--ghost { color: var(--ink-700); }
+@media (max-width: 700px) {
+  .tutorial-card { top: calc(env(safe-area-inset-top, 0px) + 64px); left: var(--sp-2); right: var(--sp-2); width: auto; }
+}
+@keyframes tutorial-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes tutorial-out { to { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .tutorial-card, .tutorial-card.is-leaving { animation-duration: 1ms; } }

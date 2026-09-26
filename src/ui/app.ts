@@ -68,6 +68,10 @@ import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow } from './saves2';
+import { checkTutorial } from './tutorial';
+import { decorateAdvice } from './advice';
+import { maybeAutoEndTurn } from './autoEnd';
+import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
@@ -6153,6 +6157,7 @@ export class App {
             return `<p class="muted">Home: ${home ? home.name : 'none (free)'}</p>`;
           })()}
           <p class="muted" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
+        mountUnitStack(this, up as HTMLElement, u.x, u.y);
       } else {
         const selCity = g.selectedCity();
         if (selCity && selCity.civId === g.config.playerCivId) {
@@ -7539,6 +7544,7 @@ export class App {
     overlay.querySelector('[data-testid="mood-breakdown"]')?.addEventListener('toggle', (ev) => {
       this.moodOpen = (ev.currentTarget as HTMLDetailsElement).open;
     });
+    decorateAdvice(this, overlay, city);
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
         // NEXTIDLE follow-up3: never let city-panel prod clicks throw .length
@@ -9582,6 +9588,8 @@ export class App {
       this.tipQueued = false;
       try {
         this.updateTip();
+        if (!this.game?.config.scenario) checkTutorial(this);
+        maybeAutoEndTurn(this);
       } catch {
         /* tips are best-effort */
       }
@@ -10039,6 +10047,7 @@ export class App {
         }
       });
     });
+    decorateAdvice(this, overlay, city);
     overlay.querySelectorAll('[data-prod]').forEach((el) => {
       el.addEventListener('click', () => {
         sfxUiClick();
