@@ -55,6 +55,9 @@ import {
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts } from './diplomacyUi';
+import { heraldPreroll } from './herald';
+import { playArrivalOnce, noticeAiLaunches } from './launchUi';
+import { animateEndScreen } from './endAnim';
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
@@ -6026,6 +6029,7 @@ export class App {
   updateHUD(): void {
     const g = this.game;
     if (!g) return;
+    noticeAiLaunches(this);
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     {
@@ -8653,7 +8657,7 @@ export class App {
    * opened; `onDone` runs after the last one is answered.
    */
   showDiploEvents(onDone?: () => void): boolean {
-    return showNextDiploEvent(this, onDone);
+    return heraldPreroll(this, () => showNextDiploEvent(this, onDone));
   }
 
   /** Debug / e2e: force an AI contact event and show it. */
@@ -10121,6 +10125,7 @@ export class App {
   }
 
   showEndScreen(): void {
+    if (playArrivalOnce(this, () => this.showEndScreen())) return;
     const g = this.game!;
     const v = g.victory!;
     const win = v.winnerCivId === g.config.playerCivId;
@@ -10274,6 +10279,7 @@ export class App {
     const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
     toast?.classList.add('hidden');
     this.syncEndTurnToast();
+    animateEndScreen(overlay, g.scoreHistory, hall.place);
   }
 
   /** World > Civilization Score (Civ II F9): the score breakdown advisor tab. */

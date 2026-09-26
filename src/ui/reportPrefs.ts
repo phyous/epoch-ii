@@ -7,12 +7,13 @@ import { BUILDINGS, UNIT_TYPES } from '../game/types';
 const KEY = 'epoch-ii-options2';
 
 /** Game and graphic toggles (all default on except the fast slide). */
-export type GamePrefKey = 'autosave' | 'enterClosesCity' | 'fastSlide' | 'diploPortraits';
+export type GamePrefKey = 'autosave' | 'enterClosesCity' | 'fastSlide' | 'diploPortraits' | 'heralds';
 const GAME_DEFAULTS: Record<GamePrefKey, boolean> = {
   autosave: true,
   enterClosesCity: true,
   fastSlide: false,
   diploPortraits: true,
+  heralds: true,
 };
 
 export const GAME_OPTIONS: [GamePrefKey, string][] = [
@@ -20,7 +21,10 @@ export const GAME_OPTIONS: [GamePrefKey, string][] = [
   ['enterClosesCity', 'Enter key closes city screen'],
   ['fastSlide', 'Fast piece slide'],
 ];
-export const GRAPHIC_OPTIONS: [GamePrefKey, string][] = [['diploPortraits', 'Diplomacy screen portraits']];
+export const GRAPHIC_OPTIONS: [GamePrefKey, string][] = [
+  ['diploPortraits', 'Diplomacy screen portraits'],
+  ['heralds', 'Animated heralds'],
+];
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const improvementNames = BUILDINGS.filter((b) => !b.wonder && !b.spacePart).map((b) => esc(b.name));

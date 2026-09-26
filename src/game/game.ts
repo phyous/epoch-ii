@@ -3169,11 +3169,12 @@ export class Game {
     this.sampleScoreHistory();
   }
 
-  /** Every 5 turns (and turn 1), remember each seated civ's score for the history chart. */
+  /** Every 5 turns (and turn 1, and the final turn), remember each seated civ's score for the history chart. */
   sampleScoreHistory(): void {
     if (!Array.isArray(this.scoreHistory)) this.scoreHistory = [];
     const last = this.scoreHistory[this.scoreHistory.length - 1];
-    if (last && (last.t === this.turn || this.turn - last.t < 5)) return;
+    // The finished game always ends on its final turn (the end screen replays up to it).
+    if (last && (last.t === this.turn || (this.turn - last.t < 5 && !this.gameOver))) return;
     const row: Record<number, number> = {};
     for (const c of this.civs) {
       if (c.isBarbarian || c.id === BARBARIAN_CIV_ID || c.inGame === false) continue;
