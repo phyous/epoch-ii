@@ -326,3 +326,37 @@
     font-size: var(--fs-caption);
   }
 }
+
+/* tune: DIP-23 government badge and leading advances in the meeting dialog. */
+.dm-gov-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 1.3em;
+  height: 1.3em;
+  border-radius: 50%;
+  font-size: var(--fs-small);
+  font-weight: 700;
+  background: var(--civ-color, #8a6a3a);
+  color: #fff;
+  vertical-align: middle;
+}
+.dm-advances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 2px;
+}
+.dm-adv {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: var(--fs-small);
+  background: rgba(0, 0, 0, 0.08);
+}
+
+/* tune: GEN-22 Graphic Options — diplomacy portraits off. */
+.no-diplo-portraits .diplo-bust {
+  display: none;
+}

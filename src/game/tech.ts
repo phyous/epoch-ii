@@ -132,7 +132,9 @@ export const RESEARCH_COST = { base: 30, perTech: 10, curve: 40, scale: 0.4 };
  * Map-size research scale (Civ II makes advances dearer on bigger worlds): larger maps
  * hold more and bigger cities, so without this medium/large games outran the calendar.
  */
-export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.9, medium: 1.9, large: 2.4 };
+// tune: medium 1.9 -> 1.4. Under the Civ II economy medium games stalled around 70 of 89
+// advances by 2020 (no launches); 1.4 still costs more than small per the 2.25x area.
+export const MAP_RESEARCH_SCALE: Record<string, number> = { tiny: 1, small: 0.9, medium: 1.4, large: 2.4 };
 
 export function mapResearchScale(mapSize: string | undefined, area?: number): number {
   const fixed = MAP_RESEARCH_SCALE[mapSize ?? 'small'];

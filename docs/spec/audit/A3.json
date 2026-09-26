@@ -107,9 +107,9 @@
   {
     "id": "MAP-16",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/ui/app.ts:506",
-    "gap": "No premade-world / map-file start."
+    "status": "PASS",
+    "evidence": "src/game/premade.ts; src/ui/premadeUi.ts; scripts/audit/A3.check.ts MAP-16",
+    "gap": "Tune: Game > Export World and Start on Premade World: same terrain, rivers and specials; villages re-seeded, starts placed."
   },
   {
     "id": "MAP-17",
@@ -135,9 +135,9 @@
   {
     "id": "MAP-20",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/game/barbarians.ts:284",
-    "gap": "No 4-turn \"Oedo year\" cadence; anarchy length and barbarian timing use their own counters."
+    "status": "PASS",
+    "evidence": "src/game/government.ts tickAnarchy; src/game/barbarians.ts spawnBarbarians; scripts/audit/A3.check.ts MAP-20",
+    "gap": "Tune: anarchy (1-4 turns) ends on Oedo years; barbarian raids arrive only on Oedo years (4x chance)."
   },
   {
     "id": "MAP-21",
@@ -177,16 +177,16 @@
   {
     "id": "MAP-26",
     "pri": "P3",
-    "status": "PARTIAL",
-    "evidence": "src/game/wonders.ts:129",
-    "gap": "Continent ids exist (used by Great Turbine Dam) but tile info does not report them."
+    "status": "PASS",
+    "evidence": "src/game/wonders.ts landmassLabel; src/ui/app.ts tile-landmass; scripts/audit/A3.check.ts MAP-26",
+    "gap": "Tune: tile info shows \"Landmass N\"."
   },
   {
     "id": "GEN-01",
     "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/ui/app.ts showTitle / showHallOfFame",
-    "gap": "Build 3: Hall of Fame added to the title menu. Still no Start on Premade World (MAP-16)."
+    "status": "PASS",
+    "evidence": "src/ui/app.ts showTitle btn-premade; src/ui/premadeUi.ts",
+    "gap": "Tune: title menu has Start on Premade World (world file or exported save). No scenarios (out of scope)."
   },
   {
     "id": "GEN-02",
@@ -289,16 +289,16 @@
   {
     "id": "GEN-16",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/game/game.ts:3415",
-    "gap": "Eliminated civs never respawn and there is no option for it."
+    "status": "PASS",
+    "evidence": "src/game/game.ts restartEliminated; scripts/audit/A3.check.ts GEN-16",
+    "gap": "Tune: before 1000 AD an eliminated AI civ is replaced by one of its colour group (2 Settlers + Warrior on free land); New Game rule \"Don't Restart Eliminated Players\"."
   },
   {
     "id": "GEN-17",
     "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/game/game.ts leaderOf; scripts/audit/A3.check.ts GEN-17",
-    "gap": "Build 3: Gender picks the male/female leader shown everywhere; there are still no gendered government titles (GEN-28)."
+    "status": "PASS",
+    "evidence": "src/game/government.ts rulerTitle; scripts/audit/A3.check.ts GEN-17",
+    "gap": "Tune: female titles (Queen, Empress, High Priestess, Ms.)."
   },
   {
     "id": "GEN-18",
@@ -310,37 +310,37 @@
   {
     "id": "GEN-19",
     "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/ui/app.ts input-leader",
-    "gap": "Build 3: Custom leader name; tribe name and titles are not editable."
+    "status": "PASS",
+    "evidence": "src/ui/app.ts ng-tribe; src/game/types.ts applyTribeNames; scripts/audit/A3.check.ts GEN-19",
+    "gap": "Tune: New Game \"Tribe name and titles\": tribe name, adjective and the seven government titles."
   },
   {
     "id": "GEN-20",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/ui/renderer.ts:1518",
-    "gap": "One city sprite set chosen by size and walls, tinted by civ colour. No style choice, no era change."
+    "status": "PASS",
+    "evidence": "src/game/cityStyle.ts; src/ui/assets.ts styledSheet; src/ui/renderer.ts drawCitySprite; scripts/audit/A3.check.ts GEN-20",
+    "gap": "Tune: Bronze Age / Classical / Far East / Medieval (New Game pick, Civ II defaults for AIs), Industrial and Modern by era. Styles recolour one sprite set (no separate art per style)."
   },
   {
     "id": "GEN-21",
     "pri": "P1",
     "status": "PARTIAL",
-    "evidence": "src/ui/app.ts:4794",
-    "gap": "In-game Options: music/SFX on-off and volume, \"ask for production\", tips, grid, show coach again. Missing: autosave toggle, always-wait, show enemy moves, piece slide, Enter-closes-city, etc."
+    "evidence": "src/ui/reportPrefs.ts; src/ui/app.ts showGameOptions",
+    "gap": "Tune: adds Autosave each turn, Enter closes city screen, Fast piece slide (plus build4's animate moves = show enemy moves, tips, cheat mode). No \"Always wait at end of turn\" (the game never auto-ends turns) and no Move-units-with-mouse toggle."
   },
   {
     "id": "GEN-22",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/ui/app.ts:4794",
-    "gap": "No Graphic Options (no throne room, council, wonder movies to toggle)."
+    "status": "PARTIAL",
+    "evidence": "src/ui/reportPrefs.ts GRAPHIC_OPTIONS; src/ui/commands.ts graphics",
+    "gap": "Tune: Diplomacy portraits and Civilopedia-on-discovery toggles. No throne room, High Council, heralds or wonder movies exist to toggle."
   },
   {
     "id": "GEN-23",
     "pri": "P1",
-    "status": "MISSING",
-    "evidence": "src/ui/app.ts:4794",
-    "gap": "No City Report Options; disorder/growth notices cannot be muted."
+    "status": "PASS",
+    "evidence": "src/ui/reportPrefs.ts CITY_REPORT_OPTIONS; src/ui/app.ts turn report filter",
+    "gap": "Tune: nine City Report toggles (growth halted, improvements, non-combat units, invalid builds, disorder, order restored, celebrations, food, pollution) mute those notices. No zoom-to-city option."
   },
   {
     "id": "GEN-24",
@@ -373,9 +373,9 @@
   {
     "id": "GEN-28",
     "pri": "P3",
-    "status": "MISSING",
-    "evidence": "src/game/types.ts:516",
-    "gap": "No government or civ-specific titles."
+    "status": "PASS",
+    "evidence": "src/game/government.ts CIV_TITLES; scripts/audit/A3.check.ts GEN-28",
+    "gap": "Tune: Japanese Shogun, Egyptian Pharaoh, Russian Czar, German Kaiser/Chancellor, Mongol Khan."
   },
   {
     "id": "TER-01",
@@ -394,9 +394,9 @@
   {
     "id": "TER-03",
     "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:783; src/game/combat.ts:90; scripts/audit/A3.check.ts TER-03",
-    "gap": "Hills x1.5 (spec x2), Mountains x2 (x3), Forest/Jungle/Swamp x1.25 (x1.5), River x1.25 (+50%). The ordering holds (hills beat grassland)."
+    "status": "PASS",
+    "evidence": "src/game/types.ts TERRAIN_YIELD; src/game/combat.ts RIVER_BONUS; scripts/audit/A3.check.ts TER-03",
+    "gap": "Tune: Hills x2, Mountains x3, Forest/Jungle/Swamp x1.5, River +50% (Civ II)."
   },
   {
     "id": "TER-04",
@@ -534,9 +534,9 @@
   {
     "id": "TIMP-08",
     "pri": "P1",
-    "status": "MISSING",
-    "evidence": "src/game/types.ts:98; scripts/audit/A3.check.ts TIMP-08",
-    "gap": "No airbase improvement. Air units refuel only in cities or on carriers."
+    "status": "PASS",
+    "evidence": "src/game/game.ts jobCheck airbase / airBaseAt; scripts/audit/A3.check.ts TIMP-08",
+    "gap": "Tune: build2 added the airbase (Radio); the check now tests it (a fighter on an airbase survives turn ends)."
   },
   {
     "id": "TIMP-09",
@@ -709,9 +709,9 @@
   {
     "id": "BLD-16",
     "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:626; src/game/economy.ts:851; scripts/audit/A3.check.ts BLD-16",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (200/4); the effect is build1's (engine core). Audit text: +50% shields and pollution work. Cost 120/3 (spec 200/4)."
+    "status": "PASS",
+    "evidence": "src/game/economy.ts shieldBonusPct; scripts/audit/A3.check.ts BLD-16",
+    "gap": "Tune: Civ II Factory +25%, +50% with a power source (the spec's flat +50% is the Civ I figure); check fixed."
   },
   {
     "id": "BLD-17",
@@ -779,9 +779,9 @@
   {
     "id": "BLD-26",
     "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:636; src/game/government.ts:342; scripts/audit/A3.check.ts BLD-26",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (Masonry); the effect is build1's (engine core). Audit text: Capital has 0 corruption; distance-scaled elsewhere; moves the capital. Also gives +1 science and +2 shields (not Civ II). Available without Masonry."
+    "status": "PASS",
+    "evidence": "src/game/government.ts corruptionRate; scripts/audit/A3.check.ts BLD-26",
+    "gap": "Tune: the check worked 0-trade tiles; with road tiles the capital has 0 corruption and a distant city 3."
   },
   {
     "id": "BLD-27",
@@ -856,9 +856,9 @@
   {
     "id": "BLD-37",
     "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:619; src/game/economy.ts:1179; scripts/audit/A3.check.ts BLD-37",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (120/2); the effect is build1's (engine core). Audit text: Growth cap at 12 matches the wiki reading (?). Cost 100 (spec 120). No Aqueduct prerequisite."
+    "status": "PASS",
+    "evidence": "src/game/economy.ts canGrow (AQUEDUCT_CAP 8, SEWER_CAP 16); scripts/audit/A3.check.ts BLD-37",
+    "gap": "Tune: engine caps Aqueduct cities at 16 (spec); the check expected the old 12."
   },
   {
     "id": "BLD-38",
@@ -1556,16 +1556,16 @@
   {
     "id": "DIP-10",
     "pri": "P1",
-    "status": "BUG",
-    "evidence": "src/game/game.ts:1194; src/game/game.ts:1788; scripts/audit/A3.check.ts DIP-10",
-    "gap": "Repro: form an alliance, then order a unit onto the ally's unit. The UI offers only a \"Declare war\" odds card. Confirming calls tryMoveOrAttack, which treats any foreign unit as an enemy: playerAutoDeclareWar breaks the alliance (sneak attack, reputation loss) and combat starts. Allied units can never stack. AI allies joining wars works."
+    "status": "PASS",
+    "evidence": "src/game/game.ts moveUnit blocker, tryAttack at-war defenders; scripts/audit/A3.check.ts DIP-10",
+    "gap": "Tune: allied units stack anywhere; a mixed stack defends only with units at war with the attacker."
   },
   {
     "id": "DIP-11",
     "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/aiDiplo.ts:226; src/game/aiDiplo.ts:268",
-    "gap": "Allies join each other's wars and the AI proposes alliances against a common foe. The AI never asks \"declare war on X\"."
+    "status": "PASS",
+    "evidence": "src/game/aiDiplo.ts aiContactHuman request-war; src/game/diplomacy.ts resolveDiploEvent; scripts/audit/A3.check.ts DIP-11",
+    "gap": "Tune: a friendly AI at war asks the player to declare war on its enemy (\"A call to arms\")."
   },
   {
     "id": "DIP-12",
@@ -1591,9 +1591,9 @@
   {
     "id": "DIP-15",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/game/aiDiplo.ts:84",
-    "gap": "A losing AI offers a cease-fire but never surrenders treasury or advances."
+    "status": "PASS",
+    "evidence": "src/game/aiDiplo.ts aiConsiderPeace beaten; src/game/diplomacy.ts surrenderTo; scripts/audit/A3.check.ts DIP-15",
+    "gap": "Tune: a beaten AI offers a cease-fire plus half its treasury and up to two advances."
   },
   {
     "id": "DIP-16",
@@ -1640,30 +1640,30 @@
   {
     "id": "DIP-22",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/game/diplomacy.ts:816",
-    "gap": "No vendetta: all remembered attitude decays ~3%/turn."
+    "status": "PASS",
+    "evidence": "src/game/diplomacy.ts markVendetta / hasVendetta; scripts/audit/A3.check.ts DIP-22",
+    "gap": "Tune: an incited city or a broken peace/alliance gives a 150-turn vendetta (-50 attitude, not decayed)."
   },
   {
     "id": "DIP-23",
     "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/ui/diplomacyUi.ts:136",
-    "gap": "Portrait, treaty, attitude, military, reputation and treasury shown. No government icon, no advance icons, no herald."
+    "status": "PASS",
+    "evidence": "src/ui/diplomacyUi.ts dm-government / advancesHtml",
+    "gap": "Tune: meetings show the government badge and up to six leading advances (with an embassy). No animated herald."
   },
   {
     "id": "DIP-24",
     "pri": "P2",
-    "status": "MISSING",
-    "evidence": "src/ui/diplomacyUi.ts:101",
-    "gap": "No nuclear weapons, so no nuclear rhetoric."
+    "status": "PASS",
+    "evidence": "src/game/aiDiplo.ts nuclearClause (build2); scripts/audit/A3.check.ts DIP-24",
+    "gap": "Nuclear-armed leaders mention their weapons; now covered by a check."
   },
   {
     "id": "DIP-25",
     "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/ui/diplomacyUi.ts:101; src/game/aiDiplo.ts:349",
-    "gap": "Greetings vary with attitude and treaty. They never mention reputation or past betrayals."
+    "status": "PASS",
+    "evidence": "src/game/aiDiplo.ts reputationClause; scripts/audit/A3.check.ts DIP-25",
+    "gap": "Tune: greetings comment on the player's reputation and vendettas."
   },
   {
     "id": "DIP-26",
@@ -1682,9 +1682,9 @@
   {
     "id": "DIP-28",
     "pri": "P3",
-    "status": "BUG",
-    "evidence": "src/game/game.ts:1194; scripts/audit/A3.check.ts DIP-28",
-    "gap": "Repro: allied with civ B, move a unit into an empty B city. tryAttack -> authorizeCityCapture -> playerAutoDeclareWar: the alliance breaks and the city is captured. Allied cities cannot be entered, let alone used for healing."
+    "status": "PASS",
+    "evidence": "src/game/game.ts tryAttack (allied cities open); scripts/audit/A3.check.ts DIP-28",
+    "gap": "Allied cities are open to allied units (check passes)."
   },
   {
     "id": "DIP-29",

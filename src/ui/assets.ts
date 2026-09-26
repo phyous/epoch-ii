@@ -351,6 +351,61 @@ export function tintedSheet(img: HTMLImageElement, keys: RGB[] | undefined, colo
   return c;
 }
 
+/**
+ * GEN-20 city styles: a palette pass over the city sheet's stone, wood and roof pixels
+ * (team-colour pixels were already recoloured). Multipliers per channel plus a mix
+ * toward grey (0 = none, 1 = fully grey) and a lift.
+ */
+const STYLE_MATRIX: Record<string, { mul: [number, number, number]; grey: number; lift: number }> = {
+  bronze: { mul: [1.18, 1.02, 0.72], grey: 0, lift: 8 },
+  classical: { mul: [1.02, 1.02, 1.0], grey: 0.35, lift: 26 },
+  fareast: { mul: [1.25, 0.85, 0.78], grey: 0, lift: 0 },
+  medieval: { mul: [0.95, 0.97, 1.0], grey: 0.55, lift: -6 },
+  industrial: { mul: [1.12, 0.82, 0.72], grey: 0.15, lift: -10 },
+  modern: { mul: [0.9, 0.98, 1.12], grey: 0.45, lift: 10 },
+};
+const styleCache = new Map<string, HTMLCanvasElement>();
+
+/** A tinted city sheet in a city style (falls back to the plain tinted sheet). */
+export function styledSheet(img: HTMLImageElement, keys: RGB[] | undefined, color: string, style: string | undefined): CanvasImageSource {
+  const base = tintedSheet(img, keys, color);
+  const m = style ? STYLE_MATRIX[style] : undefined;
+  if (!m || !(base instanceof HTMLCanvasElement || base instanceof HTMLImageElement)) return base;
+  const cacheKey = `${img.src}|${color}|${style}`;
+  const hit = styleCache.get(cacheKey);
+  if (hit) return hit;
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (!w || !h) return base;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return base;
+  ctx.drawImage(base, 0, 0);
+  try {
+    const tint = teamRamp(color);
+    const isTeam = (r: number, g: number, b: number) => tint.some((t) => t[0] === r && t[1] === g && t[2] === b);
+    const data = ctx.getImageData(0, 0, w, h);
+    const d = data.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      const r = d[i]!, g = d[i + 1]!, b = d[i + 2]!;
+      if (isTeam(r, g, b)) continue;
+      const y = 0.3 * r + 0.59 * g + 0.11 * b;
+      const px = [r, g, b].map((v, k) => (v * (1 - m.grey) + y * m.grey) * m.mul[k]! + m.lift);
+      d[i] = Math.max(0, Math.min(255, px[0]!));
+      d[i + 1] = Math.max(0, Math.min(255, px[1]!));
+      d[i + 2] = Math.max(0, Math.min(255, px[2]!));
+    }
+    ctx.putImageData(data, 0, 0);
+  } catch {
+    return base;
+  }
+  styleCache.set(cacheKey, c);
+  return c;
+}
+
 /** Data URL of a tinted sheet (for CSS background-image in HTML panels). */
 export function tintedSheetURL(img: HTMLImageElement, keys: RGB[] | undefined, color: string, fallback: string): string {
   const cacheKey = `${img.src}|${color}`;

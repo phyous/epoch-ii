@@ -14,7 +14,8 @@ The human seat answers AI envoys like an AI would. `DIPLO=1` prints every envoy 
 second table then lists each game's rolled AI temperaments, AI-vs-AI wars, wars with seat 0, wars
 involving seat 0's nearest neighbour, AI-vs-AI captures and war declarations / tribute demands
 sent to seat 0. `WORLD="landform=archipelago,climate=wet,age=3"` sets the New Game world options
-(landmass, landform, climate, temperature, age).
+(landmass, landform, climate, temperature, age). `FLAT=1` plays on a Flat World map (the default
+is a round world that wraps east–west, MAP-02).
 
 Maps: `node scripts/check-map.mjs` checks the generator's invariants. `npx tsx scripts/map-preview.ts
 <outDir> <sizes> <seeds> [k=v,...]` writes coloured PNG + ASCII previews (see docs/mapgen/).
@@ -37,5 +38,12 @@ windows ending at T100/T200/T300), the slowest turn, seat-0 AI time and the cost
 With `profileFromTurn` it also writes `/tmp/epoch-perf-<size>-<seed>.cpuprofile` (open in Chrome
 DevTools or speedscope).
 
-Checks: `rules-check.ts`, `rules2-check.ts`, `content-check.ts`, `gaps-check.ts` and
-`engine3-check.ts` exit non-zero on failure.
+Checks: `rules-check.ts`, `rules2-check.ts`, `content-check.ts`, `gaps-check.ts`,
+`engine3-check.ts`, `wrap-check.ts` (moves, paths, vision, ZOC, city radius, continents, trade,
+nukes and saves across the east–west seam) and `geo-check.ts` exit non-zero on failure.
+
+Round worlds: all map geometry goes through `src/game/geo.ts`. `geo-check.ts` greps `src/` for raw
+`tiles[y±d][x±d]` / `tiles[y]?.[x]` lookups, `Math.abs` x-deltas, tile `hypot`, `x >= width`
+bounds checks and camera clamps, and fails unless the line is allowlisted (its ALLOW list, or a
+`// geo-ok: reason` comment). `seam-ai.ts <from> <to> <turns> <size>` counts AI unit steps, attacks
+and cities across the seam.

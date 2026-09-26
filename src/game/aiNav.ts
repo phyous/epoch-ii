@@ -9,6 +9,9 @@ import { attackWinChance, pickDefender, stackKillChance } from './combat';
 import { isLand } from './map';
 import { MinHeap, landStepCost, type PathNode } from './pathfinding';
 import { techAttackBonus, techDefenseBonus } from './techBonuses';
+import { tileAt } from './geo';
+/** Chebyshev distance (map-aware: wraps east–west on round worlds). */
+export { cheb } from './geo';
 
 const TYPE_BY_ID = new Map<string, UnitType>(UNIT_TYPES.map((u) => [u.id, u]));
 
@@ -25,7 +28,7 @@ export function isMilitaryLand(u: Unit): boolean {
 export function topDefender(game: Game, attacker: Unit, x: number, y: number): Unit | null {
   const defs = game.unitsAt(x, y).filter((u) => u.civId !== attacker.civId);
   if (!defs.length) return null;
-  const tile = game.map.tiles[y]![x]!;
+  const tile = tileAt(game.map, x, y)!;
   const city = game.cityAt(x, y);
   const defCity = city && city.civId === defs[0]!.civId ? city : undefined;
   return (
@@ -39,7 +42,7 @@ export function topDefender(game: Game, attacker: Unit, x: number, y: number): U
 export function estimateAttackOdds(game: Game, attacker: Unit, x: number, y: number): number {
   const d = topDefender(game, attacker, x, y);
   if (!d) return 1;
-  const tile = game.map.tiles[y]![x]!;
+  const tile = tileAt(game.map, x, y)!;
   const city = game.cityAt(x, y);
   const defCity = city && city.civId === d.civId ? city : undefined;
   return attackWinChance(
@@ -60,7 +63,7 @@ export function estimateAttackOdds(game: Game, attacker: Unit, x: number, y: num
 export function estimateStackOdds(game: Game, attacker: Unit, x: number, y: number, n: number): number {
   const d = topDefender(game, attacker, x, y);
   if (!d) return 1;
-  const tile = game.map.tiles[y]![x]!;
+  const tile = tileAt(game.map, x, y)!;
   const city = game.cityAt(x, y);
   const defCity = city && city.civId === d.civId ? city : undefined;
   return stackKillChance(
@@ -93,10 +96,6 @@ export function attackersNeededVs(game: Game, attacker: Unit, x: number, y: numb
   return Math.min(8, n1 + Math.min(2, defs.length - 1));
 }
 
-/** Chebyshev distance. */
-export function cheb(ax: number, ay: number, bx: number, by: number): number {
-  return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
-}
 
 /**
  * Dijkstra move-cost field for a land unit of `civId` from (sx,sy).
@@ -140,12 +139,10 @@ export function landDistanceField(
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
-        const nx = cx + dx;
-        const ny = cy + dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        const ni = ny * width + nx;
+        const t = tileAt(game.map, cx + dx, cy + dy);
+        if (!t) continue;
+        const ni = t.y * width + t.x;
         if (blocked[ni]) continue;
-        const t = tiles[ny]![nx]!;
         if (!isLand(t)) continue;
         const nd = cd + Math.max(0.05, landStepCost(tiles[cy]![cx]!, t, !!cityIdx[cur], !!cityIdx[ni]));
         if (closed[ni] || nd > maxCost || nd >= dist[ni]! - 1e-4) continue;

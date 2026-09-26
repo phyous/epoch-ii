@@ -11005,8 +11005,8 @@ test.describe('Epoch II', () => {
     // Listed Settler DEF is 1; mountains must NOT inflate civilians to 3
     expect(result.settlerDef).toBe(1);
     expect(result.warriorName).toMatch(/Warrior/i);
-    // Military still gets the terrain bonus. Civ II rules (great/overhaul): mountains ×2 → DEF 2.
-    expect(result.warriorDef).toBe(2);
+    // Military still gets the terrain bonus. tune (TER-03): Civ II mountains ×3 → DEF 3.
+    expect(result.warriorDef).toBe(3);
   });
 
   test('WONDER-ORDERS-INTERNAL-ID: Orders shows Sky Gardens not hanging_gardens', async ({

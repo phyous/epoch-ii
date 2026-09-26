@@ -4,6 +4,7 @@ import { isLand } from './map';
 import type { RNG } from './rng';
 import { UNIT_TYPES } from './types';
 import { techPollutionFactor } from './techBonuses';
+import { tileAt, wrapX } from './geo';
 
 /** Shields a city may produce before industry pollutes (Civ II: 20). */
 export const POLLUTION_SHIELD_THRESHOLD = 20;
@@ -78,10 +79,10 @@ export function placePollution(
   const candidates: Tile[] = [];
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
-      const x = city.x + dx;
+      const x = wrapX(map, city.x + dx);
       const y = city.y + dy;
       if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;
-      const t = map.tiles[y]![x]!;
+      const t = tileAt(map, x, y)!;
       if (!isLand(t) || t.pollution) continue;
       candidates.push(t);
     }
@@ -99,10 +100,10 @@ export function countCivPollution(map: GameMap, cities: City[], civId: number): 
     if (c.civId !== civId) continue;
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
-        const x = c.x + dx;
+        const x = wrapX(map, c.x + dx);
         const y = c.y + dy;
         if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;
-        if (map.tiles[y]![x]!.pollution) seen.add(y * map.width + x);
+        if (tileAt(map, x, y)!.pollution) seen.add(y * map.width + x);
       }
     }
   }
@@ -113,7 +114,7 @@ export function countGlobalPollution(map: GameMap): number {
   let n = 0;
   for (let y = 0; y < map.height; y++) {
     for (let x = 0; x < map.width; x++) {
-      if (map.tiles[y]![x]!.pollution) n++;
+      if (tileAt(map, x, y)!.pollution) n++;
     }
   }
   return n;
@@ -135,7 +136,7 @@ export interface WarmingState {
 export function warmingRisk(map: GameMap, state?: WarmingState | null): number {
   if (!state) return 0;
   let land = 0;
-  for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) if (isLand(map.tiles[y]![x]!)) land++;
+  for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) if (isLand(tileAt(map, x, y)!)) land++;
   const limit = Math.max(400, land * 2.5);
   return Math.max(0, Math.min(1, state.pressure / limit));
 }
@@ -151,7 +152,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
   let total = 0;
   for (let y = 0; y < map.height; y++) {
     for (let x = 0; x < map.width; x++) {
-      const t = map.tiles[y]![x]!;
+      const t = tileAt(map, x, y)!;
       if (!isLand(t)) continue;
       land++;
       // Pollution and nuclear fallout both feed climate change.
@@ -179,7 +180,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
   for (let i = 0; i < flips * 4 && desert + flooded < flips; i++) {
     const x = rng.int(map.width);
     const y = rng.int(map.height);
-    const t = map.tiles[y]![x]!;
+    const t = tileAt(map, x, y)!;
     if (!isLand(t)) continue;
     if (t.terrain === 'grassland' || t.terrain === 'plains' || t.terrain === 'forest') {
       t.terrain = rng.chance(0.7) ? 'desert' : 'swamp';
@@ -193,7 +194,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
         [0, 1],
         [0, -1],
       ]) {
-        const n = map.tiles[y + dy]?.[x + dx];
+        const n = tileAt(map, x + dx, y + dy);
         if (n?.terrain === 'ocean') nearOcean = true;
       }
       if (nearOcean) {

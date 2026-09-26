@@ -51,7 +51,8 @@ export function vetMult(level: number): number {
 /** Terrain / structure multipliers (Civ II values). */
 export const FORTIFY_BONUS = 1.5;
 export const FORTRESS_BONUS = 2;
-export const RIVER_BONUS = 1.25;
+/** River overlay: Civ II +50% defence (TER-03). */
+export const RIVER_BONUS = 1.5;
 export const WALLS_BONUS = 3;
 export const COASTAL_BONUS = 2;
 export const SAM_BONUS = 2;

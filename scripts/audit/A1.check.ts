@@ -126,7 +126,8 @@ type Adv = { name: string; requires: string; enables: string; obsoletes: string;
 const advances: Adv[] = spec.tables.advances;
 const civ2ToEpochTech = new Map<string, string | null>(advances.map((a) => [a.name, a.epoch]));
 // Build 1 added Civ II content the spec maps to null (Epoch had none): same names.
-const mapUnits: Record<string, string | null> = { ...spec.mapping.units, Fanatics: 'Fanatics' };
+// tune: build2 added the Nuclear Missile (nuclear_msl, Rocketry); the spec mapping still says null.
+const mapUnits: Record<string, string | null> = { ...spec.mapping.units, Fanatics: 'Fanatics', 'Nuclear Msl': 'Nuclear Missile' };
 const mapImpr: Record<string, string | null> = {
   ...spec.mapping.improvements,
   'Hydro Plant': 'Hydro Plant',

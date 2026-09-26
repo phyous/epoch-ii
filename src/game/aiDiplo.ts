@@ -34,6 +34,9 @@ import {
   turnsAtWar,
   warPressure,
   type Proposal,
+  surrenderTerms,
+  surrenderTo,
+  hasVendetta,
 } from './diplomacy';
 
 const leader = (id: number) => CIVS[id]!.leader;
@@ -92,6 +95,19 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
   const peacemaker = game.hasWonder(other.id, 'great_wall') || game.hasWonder(other.id, 'united_nations');
   if (other.id === pid) {
     if (since < (peacemaker ? 8 : 15) || !canContactPlayer(game, civ.id)) return false;
+    // DIP-15: beaten badly, the AI offers surrender terms rather than a bare cease-fire.
+    if (beaten(game, civ.id, pid, pressure) && dealReady(game, `sr${civ.id}`, 16) && game.rng.chance(0.5)) {
+      markDeal(game, `sr${civ.id}`);
+      const terms = surrenderTerms(game, civ, other);
+      queueDiploEvent(game, {
+        from: civ.id,
+        kind: 'offer-surrender',
+        gold: terms.gold,
+        techs: terms.techs,
+        text: `We cannot win this war, ${game.leaderOf(pid)}. Take our gold${terms.techs.length ? ' and our learning' : ''}, and let the killing end.`,
+      });
+      return false;
+    }
     // Once turned down, do not beg every few turns.
     if (!dealReady(game, `cf${civ.id}`, peacemaker ? 10 : 16)) return false;
     if (pressure < (peacemaker ? -15 : 0) && !(since > 40 && game.rng.chance(0.15))) return false;
@@ -121,6 +137,18 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
     return false;
   }
   if (since < (peacemaker ? 8 : 12)) return false;
+  // DIP-15: a badly beaten AI surrenders gold and advances for a cease-fire.
+  if (beaten(game, civ.id, other.id, pressure) && dealReady(game, `sr${pairKey(civ.id, other.id)}`, 10) && game.rng.chance(0.35)) {
+    markDeal(game, `sr${pairKey(civ.id, other.id)}`);
+    const terms = surrenderTerms(game, civ, other);
+    // The winner takes the terms unless its armies are still taking cities.
+    const gain = ensureDiplo(game).lastGain?.[`${other.id}>${civ.id}`];
+    const rolling = gain !== undefined && game.turn - gain <= 20;
+    if (!rolling && warPressure(game, other.id, civ.id) + 25 >= 0) {
+      logIfKnown(game, surrenderTo(game, civ, other, terms.gold, terms.techs), civ.id, other.id);
+      return true;
+    }
+  }
   if (campaign && pressure < (peacemaker ? 0 : 10)) return false;
   const p = (pressure > 0 ? 0.12 + Math.min(0.2, pressure / 200) : 0.015) * (peacemaker ? 2 : 1);
   if (!game.rng.chance(p)) return false;
@@ -129,6 +157,12 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
   const msg = executeProposal(game, civ.id, other.id, { kind: 'ceasefire' });
   logIfKnown(game, msg, civ.id, other.id);
   return true;
+}
+
+/** Losing badly: far weaker than the enemy and eager for peace (DIP-15). */
+function beaten(game: Game, civId: number, otherId: number, pressure: number): boolean {
+  const mine = game.cities.filter((c) => c.civId === civId).length;
+  return pressure >= 35 && civPower(game, otherId) >= civPower(game, civId) * 2 && mine >= 1;
 }
 
 /** During a cease-fire (or with no treaty), propose lasting peace. */
@@ -190,7 +224,8 @@ export function aiDealWithAIs(game: Game, civ: CivState, canStartWar: boolean): 
     if (areAtWar(civ, o)) continue;
     const att = effectiveAttitude(game, civ.id, o.id);
     // Tech swap (occasional).
-    if (att >= -5 && dealReady(game, `t${key}`, 12) && game.rng.chance(0.06)) {
+    // tune: Civ II AIs swap advances freely with friends (0.06 per 12 turns -> 0.15 per 8).
+    if (att >= -5 && dealReady(game, `t${key}`, 8) && game.rng.chance(0.15)) {
       markDeal(game, `t${key}`);
       const swap = pickSwap(game, civ, o);
       if (swap) {
@@ -296,6 +331,24 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
       return;
     }
   }
+  // DIP-11: a friend at war asks the player to join in against its enemy.
+  if ((st === 'peace' || st === 'alliance' || att >= 20) && dealReady(game, `rw${civ.id}`, 30)) {
+    const foes = civ.atWar.filter((e) => {
+      const f = game.civs[e];
+      return !!f && f.alive && !f.isBarbarian && e !== pid && me.met.includes(e) && !areAtWar(me, f) && !me.alliances.includes(e);
+    });
+    if (foes.length && game.rng.chance(st === 'alliance' ? 0.5 : 0.25)) {
+      markDeal(game, `rw${civ.id}`);
+      const foe = foes[0]!;
+      queueDiploEvent(game, {
+        from: civ.id,
+        kind: 'request-war',
+        enemyId: foe,
+        text: `The ${civName(foe)} threaten us both, ${game.leaderOf(pid)}. Declare war on them and you will have our friendship.`,
+      });
+      return;
+    }
+  }
   // Tribute: a much stronger, unfriendly neighbour leans on the player.
   if (
     st !== 'alliance' &&
@@ -372,4 +425,51 @@ export function warSpeech(game: Game, civ: CivState, brokeTreaty: boolean): stri
   if (brokeTreaty) return `Treaties are for the weak, ${game.leaderOf(pid)}. Our armies march!`;
   if (pers.aggression > 0) return `Your lands will make a fine addition to our empire, ${game.leaderOf(pid)}. We declare war!`;
   return `You leave us no choice, ${game.leaderOf(pid)}. We declare war.`;
+}
+
+// ---------------------------------------------------------------------------
+// Meeting greetings (tune: moved from diplomacyUi so checks can read them)
+// ---------------------------------------------------------------------------
+
+/**
+ * Civ II "nuclear club" talk: a leader with Nuclear Missiles reminds us of it; one
+ * without them, facing our arsenal, answers it. Empty when nobody has the bomb.
+ */
+export function nuclearClause(game: Game, civId: number): string {
+  const pid = game.config.playerCivId;
+  const has = (id: number) => game.units.some((u) => u.civId === id && u.typeId === 'nuclear_msl');
+  if (has(civId)) return ' Do not forget that we, too, hold nuclear weapons.';
+  if (has(pid)) return ' Your nuclear arsenal does not frighten us.';
+  return '';
+}
+
+export function meetingGreeting(game: Game, civId: number): string {
+  return baseGreeting(game, civId) + reputationClause(game, civId) + nuclearClause(game, civId);
+}
+
+/**
+ * DIP-25: leaders comment on the player's word: a vendetta or a broken treaty is
+ * remembered, a spotless name is praised.
+ */
+export function reputationClause(game: Game, civId: number): string {
+  const pid = game.config.playerCivId;
+  if (hasVendetta(game, civId, pid)) return ' We have not forgotten your treachery, and we never will.';
+  const rep = reputationOf(game, pid);
+  if (rep < 30) return ' Your word is worthless; the whole world knows it.';
+  if (rep < 45) return ' We hear your promises are not always kept.';
+  if (rep >= 90) return ' Your honour is spoken of in every court.';
+  return '';
+}
+
+function baseGreeting(game: Game, civId: number): string {
+  const pid = game.config.playerCivId;
+  const me = game.leaderOf(pid);
+  const st = treatyState(game, game.civs[civId]!, pid);
+  const att = effectiveAttitude(game, civId, pid);
+  if (st === 'war') return att < -40 ? `What do you want, ${me}? Speak quickly.` : `We are at war, ${me}. Have you come to talk terms?`;
+  if (att >= 50) return `Welcome, friend ${me}! Our house is yours.`;
+  if (att >= 20) return `Greetings, ${me}. What brings your envoy to our court?`;
+  if (att >= -10) return `${me}. We are listening.`;
+  if (att >= -40) return `Your envoy is tolerated, ${me}. Be brief.`;
+  return `You try our patience, ${me}.`;
 }

@@ -558,7 +558,8 @@ for (const vp of [PHONES[0]!, PHONES[2]!]) {
       await expect(page.getByTestId('attack-odds')).toHaveText(/^\d+%$/);
       await expect(card).toContainText(/to win vs .*Archer/);
       await expect(card).toContainText('Walls ×3');
-      await expect(card).toContainText('Hills ×1.5');
+      // tune (TER-03): Civ II hills defend ×2.
+      await expect(card).toContainText('Hills ×2');
       await expect(card).toContainText(/Fortified ×1.5/);
       await expect(card).toContainText(/Veteran ×1.5/);
       await expect(card.locator('.odds-hp')).toHaveCount(2);

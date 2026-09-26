@@ -1,12 +1,17 @@
+import { tileAt, wrapX, cheb, dist as tileDist, wrapCamX, adx } from '../game/geo';
 import './ds-screens.css';
 import './newgame-world.css';
-import { wonderSpriteX } from '../game/wonders';
+import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
-import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
+import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
+import { CITY_STYLE_LABELS, defaultCityStyle } from '../game/cityStyle';
+import { pickWorldFile } from './premadeUi';
+import type { PremadeWorld } from '../game/premade';
+import { applyTribeNames, CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
 import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
 import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, historyChartSvg, wonderLedgerHtml, timelineHtml, type HallEntry } from './scoreUi';
 import {
@@ -213,7 +218,8 @@ const RULE_OPTIONS: { key: string; label: string; hint: string; disabled?: boole
   { key: 'bloodlust', label: 'Bloodlust', hint: 'No spaceships: conquest is the only victory.' },
   { key: 'simplifiedCombat', label: 'Simplified Combat', hint: 'No hit points or firepower: one roll decides each fight.' },
   { key: 'accelerated', label: 'Accelerated Startup', hint: 'Every civ starts with 3 Settlers and 4 early advances.' },
-  { key: 'flatWorld', label: 'Flat World', hint: 'Map edges are hard. Round (east–west wrapping) worlds are not available yet.', disabled: true, checked: true },
+  { key: 'noRestart', label: "Don't Restart Eliminated Players", hint: 'A destroyed civilization stays gone (by default a new one of its colour may rise before 1000 AD).' },
+  { key: 'flatWorld', label: 'Flat World', hint: 'Map edges are hard. Off: the world is round and wraps east–west.' },
 ];
 
 const GROUP_LABEL: Record<string, string> = {
@@ -358,6 +364,17 @@ function govPips(level: 'Low' | 'Med' | 'High'): string {
   return `<span class="gov-pips" data-level="${level.toLowerCase()}" aria-label="${level}">${'●'.repeat(n)}<span class="gov-pips-empty">${'○'.repeat(3 - n)}</span></span>`;
 }
 
+/** Government titles the player may rename on New Game (GEN-19): id, label, default. */
+const TITLE_GOVS: [string, string, string][] = [
+  ['anarchy', 'Anarchy', 'Mr.'],
+  ['autocracy', 'Despotism', 'Emperor'],
+  ['monarchy', 'Monarchy', 'King'],
+  ['collective', 'Communism', 'Premier'],
+  ['creed', 'Fundamentalism', 'High Priest'],
+  ['senate', 'Republic', 'Consul'],
+  ['commonwealth', 'Democracy', 'President'],
+];
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -403,6 +420,8 @@ export class App {
   /** After a node tap: scroll it clear of the sheet. */
   techRevealSelected = false;
   techTreeCentered = false;
+  /** GEN-01 / MAP-16: world picked by "Start on Premade World" (used by the next New Game). */
+  premadeWorld: PremadeWorld | null = null;
   newGameOpts = {
     mapSize: 'small' as MapSize,
     difficulty: 'warlord' as Difficulty,
@@ -413,6 +432,10 @@ export class App {
     world: { ...DEFAULT_WORLD } as WorldChoice,
     leaderName: '',
     leaderFemale: false,
+    tribeName: '',
+    tribeAdjective: '',
+    cityStyle: '' as '' | 'bronze' | 'classical' | 'fareast' | 'medieval',
+    customTitles: {} as Record<string, string>,
     opponentCivs: [] as number[],
     rules: {} as Record<string, boolean>,
     customDims: { w: 60, h: 40 },
@@ -588,6 +611,7 @@ export class App {
               ${item('btn-title-load', 'scroll', 'Load Game', saves ? `${saves} save${saves === 1 ? '' : 's'}` : 'no saves yet', m ? '' : ' disabled')}
               ${item('btn-tiny', 'sword', 'Tiny Duel', 'a 30-minute skirmish')}
               ${item('btn-hof', 'crown', 'Hall of Fame', 'the great rulers')}
+              ${item('btn-premade', 'map', 'Premade World', 'a world or saved-game file', ' title="A world file or an exported saved game"')}
               <div class="title-menu-row">
                 ${item('btn-options', 'settings', 'Options', '')}
                 ${item('btn-credits', 'pedia', 'Credits', '')}
@@ -626,6 +650,14 @@ export class App {
         playerCivId: 0,
         seed: 42,
         scenario: 'tiny',
+      });
+    });
+    this.root.querySelector('[data-testid="btn-premade"]')!.addEventListener('click', () => {
+      unlockAudio();
+      sfxUiClick();
+      pickWorldFile(this, (w) => {
+        this.premadeWorld = w;
+        this.showNewGame();
       });
     });
     this.root.querySelector('[data-testid="btn-options"]')!.addEventListener('click', () => {
@@ -792,6 +824,8 @@ export class App {
 
   showNewGame(): void {
     this.screen = 'newgame';
+    // A custom tribe (GEN-19) from the last game must not rename the civ list.
+    applyTribeNames({ playerCivId: -1 });
     const o = this.newGameOpts;
     const civOptions = PLAYABLE_CIVS;
     const selected = CIVS[o.civId] ?? civOptions[0]!;
@@ -844,13 +878,34 @@ export class App {
                     <option value="f" ${o.leaderFemale ? 'selected' : ''}>Female</option>
                   </select>
                 </label>
+                <label class="field">City style
+                  <select data-testid="sel-city-style">
+                    <option value="" ${o.cityStyle ? '' : 'selected'}>${CITY_STYLE_LABELS[defaultCityStyle(selected.id)]} (civ default)</option>
+                    ${(['bronze', 'classical', 'fareast', 'medieval'] as const).map((st) => `<option value="${st}" ${o.cityStyle === st ? 'selected' : ''}>${CITY_STYLE_LABELS[st]}</option>`).join('')}
+                  </select>
+                </label>
+                <details class="field full ng2__tribe" data-testid="ng-tribe">
+                  <summary>Tribe name and titles</summary>
+                  <div class="form-grid">
+                    <label class="field">Tribe name
+                      <input data-testid="input-tribe" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeName)}" placeholder="${esc(selected.name)}" />
+                    </label>
+                    <label class="field">Adjective
+                      <input data-testid="input-tribe-adj" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeAdjective)}" placeholder="${esc(selected.adjective)}" />
+                    </label>
+                    ${TITLE_GOVS.map(([id, , def]) => `<label class="field">${id === 'anarchy' ? 'Anarchy' : getGovernment(id as GovernmentId).name} title
+                      <input data-testid="input-title-${id}" data-title="${id}" type="text" maxlength="16" autocomplete="off" value="${esc(o.customTitles[id] ?? '')}" placeholder="${def}" />
+                    </label>`).join('')}
+                  </div>
+                </details>
+                ${this.premadeWorld ? `<div class="field full ng2__premade" data-testid="ng-premade">Premade world: <strong>${esc(this.premadeWorld.name ?? 'Untitled')}</strong> (${this.premadeWorld.width}×${this.premadeWorld.height}${this.premadeWorld.wrap ? ', round' : ', flat'}) <button type="button" class="btn btn--ghost btn--sm" data-testid="btn-premade-clear">Random world instead</button></div>` : ''}
                 <label class="field">Difficulty
                   <select data-testid="sel-diff">
                     ${DIFFICULTY_OPTIONS.map((d) => `<option value="${d.id}" ${sel(d.id, o.difficulty)}>${d.label} — ${d.hint}</option>`).join('')}
                   </select>
                 </label>
                 <label class="field">Map size
-                  <select data-testid="sel-size">
+                  <select data-testid="sel-size" ${this.premadeWorld ? 'disabled title="The premade world sets the size"' : ''}>
                     ${MAP_SIZE_OPTIONS.map((m) => `<option value="${m.id}" ${sel(m.id, o.mapSize)}>${m.label} — ${m.hint}</option>`).join('')}
                   </select>
                 </label>
@@ -947,6 +1002,12 @@ export class App {
     const refreshPortrait = () => {
       const c = CIVS[Number(civSel.value)]!;
       const leader = leaderShown();
+      const styleDef = this.root.querySelector('[data-testid="sel-city-style"] option[value=""]');
+      if (styleDef) styleDef.textContent = `${CITY_STYLE_LABELS[defaultCityStyle(c.id)]} (civ default)`;
+      const tribeIn = this.root.querySelector('[data-testid="input-tribe"]') as HTMLInputElement | null;
+      if (tribeIn) tribeIn.placeholder = c.name;
+      const adjIn = this.root.querySelector('[data-testid="input-tribe-adj"]') as HTMLInputElement | null;
+      if (adjIn) adjIn.placeholder = c.adjective;
       portrait.style.setProperty('--civ-color', c.color);
       portrait.style.setProperty('--civ-dark', c.colorDark);
       portrait.dataset.civ = String(c.id);
@@ -1066,6 +1127,11 @@ export class App {
       sfxUiCancel();
       this.showTitle();
     });
+    this.root.querySelector('[data-testid="btn-premade-clear"]')?.addEventListener('click', () => {
+      this.premadeWorld = null;
+      sfxUiClick();
+      this.showNewGame();
+    });
     this.root.querySelector('[data-testid="btn-start"]')!.addEventListener('click', () => {
       unlockAudio();
       sfxUiConfirm();
@@ -1092,6 +1158,13 @@ export class App {
       const worldChoice = world as unknown as WorldChoice;
       const leaderName = leaderInput.value.trim();
       const leaderFemale = genderSel.value === 'f';
+      const tribeName = (this.root.querySelector('[data-testid="input-tribe"]') as HTMLInputElement | null)?.value.trim() ?? '';
+      const tribeAdjective = (this.root.querySelector('[data-testid="input-tribe-adj"]') as HTMLInputElement | null)?.value.trim() ?? '';
+      const cityStyle = ((this.root.querySelector('[data-testid="sel-city-style"]') as HTMLSelectElement | null)?.value ?? '') as '' | 'bronze' | 'classical' | 'fareast' | 'medieval';
+      const customTitles: Record<string, string> = {};
+      this.root.querySelectorAll<HTMLInputElement>('input[data-title]').forEach((inp) => {
+        if (inp.value.trim()) customTitles[inp.dataset.title!] = inp.value.trim();
+      });
       const rules: Record<string, boolean> = {};
       this.root.querySelectorAll<HTMLInputElement>('input[data-rule]').forEach((cb) => {
         if (cb.checked) rules[cb.dataset.rule!] = true;
@@ -1099,7 +1172,7 @@ export class App {
       const opponentCivs = oppPicks.slice(0, opponents).filter((x) => Number.isInteger(x));
       const customDims = { w: Number(mapW.value) || 60, h: Number(mapH.value) || 40 };
       if (mapSize === 'custom' && customMapError(customDims.w, customDims.h)) return;
-      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, opponentCivs: [...oppPicks], rules, customDims };
+      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, tribeName, tribeAdjective, cityStyle, customTitles, opponentCivs: [...oppPicks], rules, customDims };
       this.startGame({
         mapSize,
         difficulty,
@@ -1110,10 +1183,16 @@ export class App {
         world: worldChoice,
         leaderName: leaderName || undefined,
         leaderFemale,
+        tribeName: tribeName || undefined,
+        tribeAdjective: tribeAdjective || undefined,
+        customTitles: Object.keys(customTitles).length ? customTitles : undefined,
+        cityStyle: cityStyle || undefined,
+        premade: this.premadeWorld ?? undefined,
         opponentCivs: opponentCivs.length ? opponentCivs : undefined,
         rules: Object.keys(rules).length ? rules : undefined,
         customDims: mapSize === 'custom' ? customDims : undefined,
       });
+      this.premadeWorld = null;
     });
   }
 
@@ -1932,7 +2011,7 @@ export class App {
     const b = (TILE_H / 2) * g.zoom;
     const dCamX = -(dx / a + dy / b) / 2;
     const dCamY = (dx / a - dy / b) / 2;
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX + dCamX));
+    g.cameraX = wrapCamX(g.map, g.cameraX + dCamX);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY + dCamY));
     this.requestRender();
   }
@@ -2027,7 +2106,7 @@ export class App {
     const before = worldAt(g.zoom);
     const after = worldAt(next);
     g.zoom = next;
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX + before.x - after.x));
+    g.cameraX = wrapCamX(g.map, g.cameraX + before.x - after.x);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY + before.y - after.y));
     this.requestRender();
   }
@@ -2099,7 +2178,7 @@ export class App {
   pressOwnTile(x: number, y: number, clientX: number, clientY: number): void {
     const g = this.game!;
     const pid = g.config.playerCivId;
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile?.explored[pid] && !g.selectedUnit()) return;
     const sel = g.selectedUnit();
     const mine = sel && sel.civId === pid ? sel : null;
@@ -2107,7 +2186,7 @@ export class App {
     if (city && city.civId === pid) {
       // Adjacent selected unit with moves steps into its own city; otherwise the
       // units-here sheet (city first) — or the city itself when nobody is home.
-      if (mine && mine.movesLeft > 0 && Math.max(Math.abs(mine.x - x), Math.abs(mine.y - y)) === 1) {
+      if (mine && mine.movesLeft > 0 && cheb(g.map, mine.x, mine.y, x, y) === 1) {
         g.tryMoveOrAttack(mine, x, y);
         this.updateHUD();
         this.maybeAutoAdvance();
@@ -2149,7 +2228,7 @@ export class App {
     const u = g.selectedUnit();
     const pid = g.config.playerCivId;
     if (!u || u.civId !== pid) return false;
-    if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) !== 1) return false;
+    if (cheb(g.map, x, y, u.x, u.y) !== 1) return false;
     const ut = g.getUnitType(u.typeId);
     if (u.embarkedOn !== null && ut.domain === 'land') {
       const ship = g.units.find((o) => o.id === u.embarkedOn);
@@ -2201,10 +2280,10 @@ export class App {
     if (!foes.length && !foreignCity) {
       // Caravans may also open routes to our own other cities.
       const ut0 = g.getUnitType(u.typeId);
-      if (!(ut0.caravan && city && Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1 && city.id !== u.homeCityId)) return false;
+      if (!(ut0.caravan && city && cheb(g.map, u.x, u.y, x, y) <= 1 && city.id !== u.homeCityId)) return false;
     }
     const ut = g.getUnitType(u.typeId);
-    const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
+    const dist = cheb(g.map, x, y, u.x, u.y);
     const reach = ut.domain === 'air' ? Math.max(1, Math.floor(Math.min(u.movesLeft, u.maxFuel ? u.fuel : 99))) : 1;
     if (dist > reach) return false; // far: Goto (touch) / path move (mouse)
     if (u.movesLeft <= 0) {
@@ -2291,10 +2370,10 @@ export class App {
     if (!g) return null;
     const u = g.selectedUnit();
     if (!u || u.civId !== g.config.playerCivId || u.movesLeft <= 0) return null;
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile || !tile.explored[g.config.playerCivId]) return null;
     const ut = g.getUnitType(u.typeId);
-    const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
+    const dist = cheb(g.map, x, y, u.x, u.y);
     const reach = ut.domain === 'air' ? Math.max(1, Math.floor(Math.min(u.movesLeft, u.maxFuel ? u.fuel : 99))) : 1;
     if (dist < 1 || dist > reach) return null;
     const odds = g.attackOdds(u, x, y);
@@ -2361,7 +2440,7 @@ export class App {
 
   /**
    * Two-line odds card: win chance and target, then both sides' strength, HP and
-   * firepower, with the modifiers that explain them (walls ×3, hills ×1.5…).
+   * firepower, with the modifiers that explain them (walls ×3, hills ×2…).
    */
   oddsCardHtml(x: number, y: number, pv: NonNullable<ReturnType<App['attackPreviewAt']>>): string {
     const g = this.game!;
@@ -2372,7 +2451,7 @@ export class App {
       return `<div class="odds-top"><span class="odds-label">${escAttr(pv.label.replace(/ — declares war.*$/, ''))}</span></div>${war}`;
     }
     const d = odds.defender;
-    const tile = g.map.tiles[y]![x]!;
+    const tile = tileAt(g.map, x, y)!;
     const city = g.cityAt(x, y);
     const defCity = city && city.civId === d.civId ? city : undefined;
     type ModsFn = (a: typeof u, b: typeof d, t: typeof tile, c?: typeof city, ab?: number, db?: number) => {
@@ -2496,7 +2575,7 @@ export class App {
         continue;
       }
       if (g.hasActiveGoto(u)) continue;
-      const dist = Math.max(Math.abs(u.x - t.x), Math.abs(u.y - t.y));
+      const dist = cheb(g.map, u.x, u.y, t.x, t.y);
       if (dist > 1) {
         this.gotoIntents.delete(id);
         continue;
@@ -2540,7 +2619,7 @@ export class App {
     if (!this.gotoMode) {
       // Selecting own stuff and adjacent moves/attacks keep the classic single-tap flow.
       if (ownUnitHere || (cityHere && cityHere.civId === pid)) return false;
-      if (Math.max(Math.abs(hit.x - u.x), Math.abs(hit.y - u.y)) <= 1) return false;
+      if (cheb(g.map, hit.x, hit.y, u.x, u.y) <= 1) return false;
       if (u.movesLeft <= 0) return false;
     }
     return this.previewGotoTo(hit.x, hit.y);
@@ -2557,7 +2636,7 @@ export class App {
       this.clearGotoPreview();
       return true;
     }
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile) return false;
     // Foreign city / enemy unit: route to the best tile beside it, then act on arrival.
     const enemy = g.unitsAt(x, y).some((o) => o.civId !== u.civId);
@@ -2566,20 +2645,20 @@ export class App {
     let gx = x;
     let gy = y;
     if (enemy || (enemyCity && enemyCity.civId !== u.civId)) {
-      if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) <= 1) {
+      if (cheb(g.map, x, y, u.x, u.y) <= 1) {
         this.clearGotoPreview();
         this.gotoMode = false;
         return this.handleForeignTap(x, y, true);
       }
       let best: { x: number; y: number; len: number } | null = null;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
-        const ax = x + dx;
+        const ax = wrapX(g.map, x + dx);
         const ay = y + dy;
         if (ax === u.x && ay === u.y) {
           best = { x: ax, y: ay, len: 0 };
           break;
         }
-        if (!g.map.tiles[ay]?.[ax] || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
+        if (!tileAt(g.map, ax, ay) || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
         const c = g.cityAt(ax, ay);
         if (c && c.civId !== u.civId) continue;
         const p = g.findUnitPath(u, ax, ay);
@@ -2605,7 +2684,7 @@ export class App {
     let left = u.movesLeft;
     let turns = 1;
     for (const step of path) {
-      const t = g.map.tiles[step.y]?.[step.x];
+      const t = tileAt(g.map, step.x, step.y);
       const cost = ut.domain !== 'land' ? 1 : t?.rail ? 0.1 : t?.road ? 1 / 3 : 1;
       if (left <= 0) {
         turns++;
@@ -2749,8 +2828,8 @@ export class App {
     if (!g) return false;
     const ut = g.getUnitType(u.typeId);
     if (ut.domain !== 'land' || u.embarkedOn !== null) return false;
-    if (Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) !== 1) return false;
-    const tile = g.map.tiles[y]?.[x];
+    if (cheb(g.map, u.x, u.y, x, y) !== 1) return false;
+    const tile = tileAt(g.map, x, y);
     if (!tile || tile.terrain !== 'ocean' || g.cityAt(x, y)) return false;
     const ship = this.transportWithRoom(x, y);
     if (!ship) {
@@ -2777,7 +2856,7 @@ export class App {
   isCoastal(x: number, y: number): boolean {
     const g = this.game;
     if (!g) return false;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && g.map.tiles[y + dy]?.[x + dx]?.terrain === 'ocean') return true;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && tileAt(g.map, x + dx, y + dy)?.terrain === 'ocean') return true;
     return false;
   }
 
@@ -3066,7 +3145,7 @@ export class App {
     const box = this.root.querySelector('[data-testid="tile-info"]') as HTMLElement | null;
     if (!g || !r || !box) return;
     const pid = g.config.playerCivId;
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile) return;
     r.inspectX = x;
     r.inspectY = y;
@@ -3118,6 +3197,10 @@ export class App {
         </div>
         ${adds.length ? `<div class="tile-info-adds muted">${adds.join(' · ')}</div>` : ''}
         ${hut ? `<div class="tile-info-adds">Tribal village — enter with a unit to explore it.</div>` : ''}
+        ${(() => {
+          const lm = landmassLabel(g.map, x, y);
+          return lm ? `<div class="tile-info-adds muted" data-testid="tile-landmass">${lm}</div>` : '';
+        })()}
         ${!tile.visible[pid] ? `<div class="tile-info-adds muted">Fogged — last seen terrain.</div>` : ''}
         ${cityLine}
         ${stackHtml}
@@ -3253,7 +3336,7 @@ export class App {
     if (!g) return;
     const rect = mini.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, ((e.clientX - rect.left) / rect.width) * g.map.width));
+    g.cameraX = wrapCamX(g.map, ((e.clientX - rect.left) / rect.width) * g.map.width);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, ((e.clientY - rect.top) / rect.height) * g.map.height));
     this.requestRender();
   }
@@ -3301,6 +3384,17 @@ export class App {
     this.keys.add(k);
     const g = this.game;
     if (!g) return;
+
+    // GEN-21: "Enter key closes city screen".
+    if (k === 'enter' && this.screen === 'city' && gamePref('enterClosesCity')) {
+      const x = this.root.querySelector('[data-testid="city-modal"] [data-testid="btn-modal-close"]') as HTMLElement | null;
+      if (x) {
+        e.preventDefault();
+        e.stopPropagation();
+        x.click();
+        return;
+      }
+    }
 
     if (k === 'enter' && this.screen === 'playing') {
       e.preventDefault();
@@ -3490,7 +3584,7 @@ export class App {
       this.gotoMode = false;
       this.clearGotoPreview();
     }
-    const x = u.x + dx;
+    const x = wrapX(g.map, u.x + dx);
     const y = u.y + dy;
     if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) return;
     const ut = g.getUnitType(u.typeId);
@@ -3528,7 +3622,7 @@ export class App {
     const g = this.game!;
     const ut = g.getUnitType(u.typeId);
     const asleep = u.fortified || u.orders === 'sleep' || u.orders === 'sentry' || g.hasActiveGoto(u);
-    const tile = g.map.tiles[u.y]?.[u.x];
+    const tile = tileAt(g.map, u.x, u.y);
     const ownCity = g.cityAt(u.x, u.y)?.civId === u.civId;
     switch (k) {
       case 'u':
@@ -3793,7 +3887,7 @@ export class App {
         g.cameraY += (sy - sx) * speed * 0.7;
         panning = true;
       }
-      g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
+      g.cameraX = wrapCamX(g.map, g.cameraX);
       g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
 
       const sel = g.selectedUnit();
@@ -3901,7 +3995,7 @@ export class App {
     // Tiles where the player had a unit or city before the turn ended (±1): events there concern us.
     const nearMine = (x?: number, y?: number): boolean => {
       if (x === undefined || y === undefined || !diff) return false;
-      return diff.snap.units.some((u) => Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1) || myCities.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) <= 1);
+      return diff.snap.units.some((u) => cheb(g.map, u.x, u.y, x, y) <= 1) || myCities.some((c) => cheb(g.map, c.x, c.y, x, y) <= 1);
     };
     const battleTiles = new Set<string>();
     const lead: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; card?: boolean }[] = [];
@@ -3920,6 +4014,8 @@ export class App {
       const civIds = (e as { civIds?: unknown }).civIds;
       const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
       const eAt = logTarget(g, e);
+      // GEN-23: City Report Options mute whole kinds of city notices.
+      if ((e.kind === 'city' || e.kind === 'info' || e.kind === 'pollution') && !cityReportAllows(text)) continue;
       // Combat already summarised as a battle card at this tile: skip the raw line.
       if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur/i.test(text)) continue;
       if (taggedMe) {
@@ -4084,7 +4180,7 @@ export class App {
       if (c.civId !== pid) continue;
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {
-          const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+          const t = tileAt(g.map, c.x + dx, c.y + dy);
           if (!t || (!t.improvement && !t.road && !t.rail)) continue;
           land.set(`${t.x},${t.y}`, { imp: t.improvement, road: t.road, rail: t.rail });
         }
@@ -4130,7 +4226,7 @@ export class App {
       const city = g.cityAt(x, y);
       // Units in a city we still own, or that simply were disbanded/joined, are not battle losses.
       if (city && city.civId === pid) continue;
-      const foes = g.units.some((o) => o.civId !== pid && Math.max(Math.abs(o.x - x), Math.abs(o.y - y)) <= 1);
+      const foes = g.units.some((o) => o.civId !== pid && cheb(g.map, o.x, o.y, x, y) <= 1);
       if (!foes && !(city && city.civId !== pid)) continue;
       const names = us.map((u) => g.getUnitType(u.typeId).name);
       out.push({
@@ -4144,7 +4240,7 @@ export class App {
     const pil: { x: number; y: number; what: string }[] = [];
     for (const [k, before] of diff.snap.land) {
       const [x, y] = k.split(',').map(Number) as [number, number];
-      const t = g.map.tiles[y]?.[x];
+      const t = tileAt(g.map, x, y);
       if (!t) continue;
       const what = before.imp && t.improvement !== before.imp && !(before.imp === 'irrigation' && t.improvement === 'farmland')
         ? before.imp
@@ -4528,7 +4624,7 @@ export class App {
     const add = (x: number, y: number) => {
       const k = `${x},${y}`;
       if (seen.has(k) || (x === u.x && y === u.y)) return;
-      if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) > range) return;
+      if (cheb(g.map, x, y, u.x, u.y) > range) return;
       seen.add(k);
       out.push({ x, y });
     };
@@ -4548,9 +4644,11 @@ export class App {
     const r = g.getUnitType(u.typeId).paradropRange ?? 0;
     const out: { x: number; y: number }[] = [];
     for (let y = u.y - r; y <= u.y + r; y++) {
-      for (let x = u.x - r; x <= u.x + r; x++) {
+      for (let vx = u.x - r; vx <= u.x + r; vx++) {
+        const x = wrapX(g.map, vx);
         if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) continue;
         if (x === u.x && y === u.y) continue;
+        if (out.some((o) => o.x === x && o.y === y)) continue;
         if (g.paradropInfo(u, x, y).ok) out.push({ x, y });
       }
     }
@@ -5260,7 +5358,7 @@ export class App {
         const inCity = !!ownCityHere;
         const full = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
         const active = this.targetMode?.kind === 'paradrop' && this.targetMode.unitId === u.id;
-        const onBase = inCity || g.map.tiles[u.y]?.[u.x]?.improvement === 'airbase';
+        const onBase = inCity || tileAt(g.map, u.x, u.y)?.improvement === 'airbase';
         P[P.length] = btn('paradrop', active ? 'Cancel Drop' : 'Paradrop', glyph('paradrop'), {
           key: 'P',
           sub: `range ${ut.paradropRange}`,
@@ -5285,7 +5383,7 @@ export class App {
       }
       if (ut.settler) {
         const techs = coerceArrayProp<string>(civ, 'techs');
-        const tile = g.map.tiles[u.y]?.[u.x];
+        const tile = tileAt(g.map, u.x, u.y);
         const tf = g.terraformOptions(u);
         const canRail = techs.includes('railroad');
         const canFarm = techs.includes('refrigeration');
@@ -5685,6 +5783,7 @@ export class App {
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
             ${optionsExtrasHtml(this)}
+            ${moreOptionsHtml()}
           </div>
           <div class="btn-row">
             <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
@@ -5774,6 +5873,10 @@ export class App {
       sfxUiClick();
     });
     bindOptionsExtras(this, overlay);
+    bindMoreOptions(overlay, (key, on) => {
+      if (key === 'diploPortraits') this.root.classList.toggle('no-diplo-portraits', !on);
+      sfxUiClick();
+    });
     // Quit asks: Keep playing / Save & Quit / Quit without saving (SAVE-05).
     overlay.querySelector('[data-testid="opt-quit"]')!.addEventListener('click', () => quitFlow(this));
   }
@@ -6045,7 +6148,7 @@ export class App {
             (Array.isArray(c.buildings) ? c.buildings : []).includes('palace')
           );
           for (const city of cities) {
-            const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
+            const dist = cap ? tileDist(g.map, cap.x, cap.y, city.x, city.y) : 0;
             const yld = calcCityYield(city, g.map, civ, dist, Array.isArray(g.cities) ? g.cities : cities);
             beakers += yld.science;
             happy += city.happy;
@@ -6544,7 +6647,7 @@ export class App {
     const cap = cities.find(
       (c) => c.civId === city.civId && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
+    const dist = cap ? tileDist(g.map, cap.x, cap.y, city.x, city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);
     // Refresh mood with the engine's full context (martial law, empire size, units abroad…)
     g.refreshCityMood(city, yld);
@@ -6669,7 +6772,7 @@ export class App {
     const otherWorker = new Map<string, City>();
     for (const c of g.cities) {
       if (c.id === city.id) continue;
-      if (Math.abs(c.x - city.x) > 4 || Math.abs(c.y - city.y) > 4) continue;
+      if (adx(g.map, c.x, city.x) > 4 || Math.abs(c.y - city.y) > 4) continue;
       for (const t of workedTiles(c, g.map)) if (!(t.x === c.x && t.y === c.y)) otherWorker.set(`${t.x},${t.y}`, c);
     }
     type GridState = 'center' | 'worked' | 'free' | 'locked' | 'blocked' | 'fog';
@@ -6682,14 +6785,14 @@ export class App {
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-        const x = city.x + dx;
+        const x = wrapX(g.map, city.x + dx);
         const y = city.y + dy;
         const inMap = x >= 0 && y >= 0 && x < g.map.width && y < g.map.height;
         if (!inMap) continue;
         const px = (dx - dy) * (radiusTw / 2) + gridW / 2;
         const py = (dx + dy) * (radiusTh / 2) + radiusTh * 2;
         const cellStyle = `left:${px - radiusTw / 2}px;top:${py - radiusTh / 2}px;width:${radiusTw}px;height:${radiusTh}px`;
-        const t = g.map.tiles[y]![x]!;
+        const t = tileAt(g.map, x, y)!;
         const key = `${x},${y}`;
         const isCity = dx === 0 && dy === 0;
         const isWorked = workedSet.has(key);
@@ -6754,7 +6857,7 @@ export class App {
             let tail = '';
             let tailText = '';
             if (preview.action === 'swap' && preview.dropped) {
-              const dt = g.map.tiles[city.y + preview.dropped.dy]?.[city.x + preview.dropped.dx];
+              const dt = tileAt(g.map, city.x + preview.dropped.dx, city.y + preview.dropped.dy);
               if (dt) {
                 const dy2 = tileBaseYield(dt, civ, yieldFlags);
                 tail = `, replaces ${escAttr(capitalizeTerrain(dt.terrain))} (${yieldPhrase(dy2, false)})`;
@@ -7297,7 +7400,7 @@ export class App {
                   const builtKnown = BUILDINGS.filter((b) => b.wonder && worldWonders.has(b.id))
                     .map((b) => {
                       const holder = g.cities.find((c) => c.buildings.includes(b.id));
-                      const known = holder && (holder.civId === pid || g.map.tiles[holder.y]?.[holder.x]?.explored[pid]);
+                      const known = holder && (holder.civId === pid || tileAt(g.map, holder.x, holder.y)?.explored[pid]);
                       return `<li><strong>${b.name}</strong> <span class="muted">${known ? `${holder!.name} · ${CIVS[holder!.civId]?.name ?? ''}` : 'somewhere in the world'}</span></li>`;
                     })
                     .join('');
@@ -7320,7 +7423,7 @@ export class App {
                           const ut = UNIT_TYPES.find((x) => x.id === u.typeId);
                           const name = ut?.name ?? u.typeId;
                           const here = u.x === city.x && u.y === city.y;
-                          const where = here ? 'in city' : `${Math.max(Math.abs(u.x - city.x), Math.abs(u.y - city.y))} tiles away`;
+                          const where = here ? 'in city' : `${cheb(g.map, u.x, u.y, city.x, city.y)} tiles away`;
                           const cost = [shield ? `${shield}⛨` : '', food ? `${food} food` : ''].filter(Boolean).join(' · ') || 'free';
                           return `<li class="support-unit-row" title="${escAttr(`${name} — ${where} — upkeep ${cost}`)}" data-testid="support-unit">
                             <span class="prod-unit-sprite support-unit-ico" style="${unitIconStyle(u.typeId)}"></span>
@@ -7590,7 +7693,7 @@ export class App {
       .filter((c) => c.civId === civ.id)
       .reduce(
         (acc, c) => {
-          const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+          const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
           const yld = calcCityYield(c, g.map, civ, dist, g.cities);
           acc.science += yld.science;
           acc.gold += yld.gold;
@@ -7883,7 +7986,7 @@ export class App {
         .filter((c) => c.civId === civ.id)
         .reduce(
           (acc, c) => {
-            const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+            const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
             const cy = calcCityYield(c, g.map, civ, dist, g.cities);
             acc.science += cy.science;
             acc.gold += cy.gold;
@@ -9032,7 +9135,7 @@ export class App {
     const capital = cities.find((c) => c.civId === civ.id && c.buildings.includes('palace'));
     let beakers = 0;
     for (const c of cities.filter((x) => x.civId === civ.id)) {
-      const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+      const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
       beakers += calcCityYield(c, g.map, civ, dist, cities).science;
     }
     return beakers;
@@ -9493,7 +9596,7 @@ export class App {
         g.units.some((u) => {
           if (u.civId !== pid) return false;
           for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-            const t = g.map.tiles[u.y + dy]?.[u.x + dx] as (Tile & { hut?: boolean }) | undefined;
+            const t = tileAt(g.map, u.x + dx, u.y + dy) as (Tile & { hut?: boolean }) | undefined;
             if (t?.hut && t.explored[pid]) return true;
           }
           return false;
@@ -9793,7 +9896,7 @@ export class App {
     const capital = cities.find(
       (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
+    const dist = capital ? tileDist(g.map, capital.x, capital.y, city.x, city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);
     const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
     const etaForCost = (cost: number): string => {
@@ -10236,7 +10339,7 @@ export class App {
     this.hideOverlay();
     g.screen = 'playing';
     this.screen = 'playing';
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, x));
+    g.cameraX = wrapCamX(g.map, x);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, y));
     if (this.renderer) {
       this.renderer.inspectX = x;
@@ -10323,6 +10426,8 @@ export class App {
   runAutosave(): void {
     const g = this.game;
     if (!g || g.gameOver) return;
+    // GEN-21: "Autosave each turn" can be switched off.
+    if (!gamePref('autosave')) return;
     const r = g.autosave();
     if (!r.ok) this.showToast(`Autosave skipped — ${r.error ?? 'storage unavailable'}`);
     else if (r.evicted?.length) this.showToast('Storage nearly full — an old autosave was removed.');
