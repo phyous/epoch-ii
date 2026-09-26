@@ -65,7 +65,8 @@ import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
 import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
 import { installMenus, toggleMenuPanel } from './menus';
-import { Moments } from './moments';
+import { Moments, reduceMotion } from './moments';
+import { Notifications, notifKindFor } from './notify';
 import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
@@ -512,7 +513,7 @@ export class App {
 
   /** Phone / small-tablet layout (matches the compact CSS breakpoint). */
   isCompact(): boolean {
-    return typeof matchMedia === 'function' && matchMedia('(max-width: 900px), (max-height: 500px)').matches;
+    return typeof matchMedia === 'function' && matchMedia('(max-width: 699px), (max-height: 500px)').matches;
   }
   coachDismissed = false;
   cityProdTab: 'units' | 'buildings' | 'wonders' = 'units';
@@ -522,6 +523,8 @@ export class App {
   spyMenuOpen = false;
   toastTimer: number | null = null;
   combatFeedbackTimer: number | null = null;
+  /** Right-edge notification stack (task 25). */
+  notifs: Notifications | null = null;
   shownCombatFeedbackSeq = 0;
   /** Blocking Science picker gate while researching is null and techs are available. */
   sciencePickerGate = false;
@@ -1259,15 +1262,26 @@ export class App {
     const navBtn = (id: string, g: string, label: string, title: string, extra = '', short = label) =>
       `<button type="button" data-testid="${id}" class="hud-nav-btn${extra}" title="${title}" aria-label="${label}"><span class="hud-btn-ico">${glyph(g)}</span><span class="hud-btn-label">${label}</span><span class="hud-btn-short" aria-hidden="true">${short}</span></button>`;
     this.root.innerHTML = `
-      <div id="game" class="play-root game-shell" data-testid="play-screen" tabindex="0">
+      <div id="game" class="play-root game-shell hud2" data-testid="play-screen" tabindex="0">
+        <div class="game-main">
+          <div class="map-stage">
+            <canvas id="map-canvas" data-testid="map-canvas" width="1280" height="720"></canvas>
+            <div class="goto-hint hidden" data-testid="goto-hint" role="status"></div>
+            <div class="tile-info hidden" data-testid="tile-info" role="dialog" aria-label="Tile information"></div>
+            <div class="units-sheet hidden" data-testid="units-here" role="dialog" aria-label="Units here"></div>
+          </div>
+        </div>
         <header class="hud-top" data-testid="hud">
           <button type="button" class="hud-menu-btn" data-testid="btn-menu" aria-label="Open menu" aria-expanded="false" aria-controls="hud-drawer" title="Menu">${glyph('menu')}</button>
           <div class="hud-civ" data-testid="hud-civ"></div>
           <div class="hud-stats">
-            <span class="hud-stat-well" data-testid="hud-year"></span>
+            <span class="hud-stat-well hud-when-well">
+              <span class="hud-year" data-testid="hud-year"></span>
+              <span class="hud-turn" data-testid="hud-turn"></span>
+            </span>
             <span class="hud-stat-well hud-gold-btn" data-testid="hud-gold" role="button" tabindex="0" aria-label="Tax rates"></span>
             <span class="hud-stat-well hud-science-btn" data-testid="hud-science" role="button" tabindex="0"></span>
-            <span class="hud-stat-well" data-testid="hud-turn"></span>
+            <span class="hud-stat-well hud-mood-well" data-testid="hud-mood" role="button" tabindex="0" aria-label="City moods"></span>
             <span class="hud-space hidden" data-testid="hud-space" role="button" tabindex="0"></span>
           </div>
           <div class="drawer-scrim" data-testid="drawer-scrim"></div>
@@ -1276,69 +1290,62 @@ export class App {
               <span class="drawer-title">Epoch II</span>
               <button type="button" class="drawer-close" data-testid="btn-drawer-close" aria-label="Close menu">${glyph('close')}</button>
             </div>
-            ${navBtn('btn-tech', 'tech', 'Science', 'Science — research, rates and tech tree', '', 'Science')}
-            ${navBtn('btn-tax', 'report', 'Tax Rates', 'Tax Rates — tax, luxury and science sliders', '', 'Tax')}
-            ${navBtn('btn-diplo', 'diplo', 'Diplomacy', 'Diplomacy — treaties and gifts', '', 'Diplo')}
-            ${navBtn('btn-gov', 'gov', 'Government', 'Government — change civic order', '', 'Gov')}
-            ${navBtn('btn-advisors', 'advisors', 'Advisors', 'Advisors — empire reports', '', 'Advisors')}
-            ${navBtn('btn-space', 'space', 'Space Race', 'Space Race — spaceship parts, launch and rival ships', '', 'Space')}
-            ${navBtn('btn-pedia', 'pedia', 'Civilopedia', 'Civilopedia — units, buildings, techs, governments', '', 'Pedia')}
-            <span class="hud-nav-sep" aria-hidden="true"></span>
-            ${navBtn('btn-save', 'save', 'Quick Save', 'Quick Save — overwrite your quick-save slot', ' hud-nav-compact')}
-            ${navBtn('btn-load', 'load', 'Quick Load', 'Quick Load — return to your last quick save', ' hud-nav-compact')}
-            ${navBtn('btn-saves', 'saves', 'Save / Load…', 'Save / Load — slots and autosaves', ' hud-nav-compact')}
-            ${navBtn('btn-options', 'options', 'Options', 'Options — sound, music, hints', ' hud-nav-compact')}
-            <button type="button" data-testid="btn-mute-sfx" class="hud-audio" title="Toggle sound effects"></button>
-            <button type="button" data-testid="btn-mute-music" class="hud-audio" title="Toggle music"></button>
-            <button data-testid="btn-endturn" class="end-turn" title="End Turn (Enter)">End Turn</button>
+            ${navBtn('btn-tech', 'tech', 'Science', 'Science — research, rates and tech tree', ' hud-nav-main', 'Science')}
+            ${navBtn('btn-diplo', 'diplo', 'Diplomacy', 'Diplomacy — treaties and gifts', ' hud-nav-main', 'Diplomacy')}
+            ${navBtn('btn-gov', 'gov', 'Government', 'Government — change civic order', ' hud-nav-main', 'Government')}
+            ${navBtn('btn-advisors', 'advisors', 'Advisors', 'Advisors — empire reports', ' hud-nav-main', 'Advisors')}
+            ${navBtn('btn-pedia', 'pedia', 'Pedia', 'Civilopedia — units, buildings, techs, governments', ' hud-nav-main', 'Pedia')}
+            <div class="hud-file" data-testid="hud-file" role="group" aria-label="Game">
+              ${navBtn('btn-save', 'save', 'Quick Save', 'Quick Save — overwrite your quick-save slot', ' hud-nav-compact')}
+              ${navBtn('btn-load', 'load', 'Quick Load', 'Quick Load — return to your last quick save', ' hud-nav-compact')}
+              ${navBtn('btn-saves', 'saves', 'Save / Load…', 'Save / Load — slots and autosaves', ' hud-nav-compact')}
+              ${navBtn('btn-options', 'options', 'Options', 'Options — sound, music, hints', ' hud-nav-compact')}
+              ${navBtn('btn-tax', 'trade', 'Tax Rates', 'Tax Rates — tax, luxury and science sliders', ' hud-nav-compact', 'Tax')}
+              ${navBtn('btn-space', 'space', 'Space Race', 'Space Race — spaceship parts, launch and rival ships', ' hud-nav-compact', 'Space')}
+              <button type="button" data-testid="btn-mute-sfx" class="hud-audio" title="Toggle sound effects"></button>
+              <button type="button" data-testid="btn-mute-music" class="hud-audio" title="Toggle music"></button>
+            </div>
           </nav>
         </header>
         <div class="coach-strip" data-testid="coach-strip" hidden>
-          <span class="coach-text coach-text-desk">Select · Move · RMB Goto · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> end</span>
+          <span class="coach-text coach-text-desk">Select · Move · RMB Goto · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> next</span>
           <span class="coach-text coach-text-touch">Tap a unit, then tap next to it to move · tap far away to preview a route, tap again to go · pinch to zoom · long-press for tile info</span>
           <button type="button" data-testid="btn-coach-dismiss" class="coach-dismiss" title="Dismiss">Got it</button>
         </div>
-        <div class="game-main">
-          <div class="map-stage">
-            <canvas id="map-canvas" data-testid="map-canvas" width="1280" height="720"></canvas>
-            <div class="map-controls" data-testid="map-controls">
-              <button type="button" data-testid="btn-zoom-in" title="Zoom in (+)" aria-label="Zoom in">${glyph('zoomin')}</button>
-              <button type="button" data-testid="btn-zoom-out" title="Zoom out (−)" aria-label="Zoom out">${glyph('zoomout')}</button>
-              <button type="button" data-testid="btn-center" title="Center on selection (C)" aria-label="Center on selection">${glyph('center')}</button>
-              <button type="button" data-testid="btn-minimap-toggle" class="map-ctl-minimap" title="Toggle world map" aria-label="Toggle world map" aria-pressed="false">${glyph('map')}</button>
-            </div>
-            <div class="goto-hint hidden" data-testid="goto-hint" role="status"></div>
-            <div class="tile-info hidden" data-testid="tile-info" role="dialog" aria-label="Tile information"></div>
-            <div class="units-sheet hidden" data-testid="units-here" role="dialog" aria-label="Units here"></div>
-          </div>
-          <aside class="hud-side" id="hud-side" data-testid="hud-side">
-            <div class="side-label side-label-map">World Map</div>
-            <div class="minimap-wrap">
-              <div class="minimap-frame" data-testid="minimap-frame">
-                <canvas id="minimap" data-testid="minimap" width="240" height="160"></canvas>
-              </div>
-            </div>
-            <div class="side-label side-label-orders">Orders</div>
-            <div class="panel unit-panel" data-testid="unit-panel"></div>
-            <div class="action-bar" data-testid="action-bar">
-              <div class="action-sheet-host hidden" data-testid="action-sheet-host"></div>
-              <div class="action-summary" data-testid="action-summary"></div>
-              <div class="action-row">
-                <div class="action-scroll" data-testid="action-buttons" role="toolbar" aria-label="Unit orders"></div>
-                <div class="action-more-slot" data-testid="action-more-slot"></div>
-                <button type="button" class="action-primary end-turn" data-testid="btn-endturn-bar" title="End Turn">
-                  ${glyph('endturn')}<span class="action-primary-label">End Turn</span>
-                </button>
-              </div>
-            </div>
-          </aside>
+        <div class="map-controls" data-testid="map-controls">
+          <button type="button" class="map-ctl-zoom" data-testid="btn-zoom-in" title="Zoom in (+)" aria-label="Zoom in">${glyph('zoomin')}</button>
+          <button type="button" class="map-ctl-zoom" data-testid="btn-zoom-out" title="Zoom out (−)" aria-label="Zoom out">${glyph('zoomout')}</button>
+          <button type="button" data-testid="btn-center" title="Center on selection (C)" aria-label="Center on selection">${glyph('center')}</button>
+          <button type="button" data-testid="btn-minimap-toggle" class="map-ctl-minimap" title="World map" aria-label="Toggle world map" aria-pressed="false">${glyph('map')}</button>
         </div>
-        <footer class="status-bar" data-testid="status-bar">
-          <span class="status-ticker" data-testid="log-panel"></span>
-        </footer>
+        <div class="notif-stack hidden" data-testid="notif-stack" aria-label="Notifications" role="region"></div>
+        <section class="hud-unit" data-testid="hud-unit-card" aria-label="Selection">
+          <div class="unit-panel" data-testid="unit-panel"></div>
+          <div class="action-bar" data-testid="action-bar">
+            <div class="action-sheet-host hidden" data-testid="action-sheet-host"></div>
+            <div class="action-summary" data-testid="action-summary"></div>
+            <div class="action-row">
+              <div class="action-scroll" data-testid="action-buttons" role="toolbar" aria-label="Unit orders"></div>
+              <div class="action-more-slot" data-testid="action-more-slot"></div>
+            </div>
+          </div>
+        </section>
+        <button type="button" class="next-disc" data-testid="btn-endturn" data-state="endturn" title="End Turn (Enter)">
+          <span class="next-disc-face">${glyph('endturn', 'glyph next-disc-glyph')}<span class="next-disc-label">End turn</span><span class="next-disc-sub"></span></span>
+          <span class="next-disc-badge hidden" aria-hidden="true"></span>
+        </button>
+        <aside class="hud-mini" id="hud-side" data-testid="hud-side" aria-label="World map">
+          <div class="hud-mini-head">
+            <span class="hud-mini-title">World</span>
+            <button type="button" class="hud-mini-x" data-testid="btn-minimap-collapse" aria-label="Hide world map" title="Hide world map">${glyph('chevdown')}</button>
+          </div>
+          <div class="minimap-frame" data-testid="minimap-frame">
+            <canvas id="minimap" data-testid="minimap" width="300" height="180"></canvas>
+          </div>
+        </aside>
+        <div class="sr-only status-live" data-testid="status-bar"><span class="status-ticker" data-testid="log-panel" role="status" aria-live="polite"></span></div>
         <div class="turn-report hidden" data-testid="turn-report" role="status" aria-live="polite"></div>
         <div class="ui-toast hidden" data-testid="ui-toast" role="status"></div>
-        <div class="prod-toasts hidden" data-testid="prod-toasts" role="status" aria-live="polite"></div>
         <div class="coach-mark hidden" data-testid="coach-mark" role="note"><span class="coach-mark-text" data-testid="coach-mark-text"></span><button type="button" class="coach-mark-x" data-testid="coach-mark-x" aria-label="Dismiss tip">${glyph('close')}</button></div>
         <div class="combat-feedback hidden" data-testid="combat-feedback" role="status" aria-live="polite">
           <div class="combat-feedback-inner">
@@ -1347,13 +1354,6 @@ export class App {
             <div class="combat-feedback-powers" data-testid="combat-feedback-powers"></div>
             <div class="combat-feedback-outcome" data-testid="combat-feedback-outcome"></div>
             <div class="combat-feedback-dmg muted" data-testid="combat-feedback-dmg"></div>
-          </div>
-        </div>
-        <div class="end-turn-toast hidden" data-testid="end-turn-toast" role="status">
-          <div class="end-turn-toast-inner">
-            <strong>End of Turn</strong>
-            <span class="muted">No units left to move</span>
-            <button type="button" data-testid="btn-endturn-toast" class="end-turn">End Turn (Enter)</button>
           </div>
         </div>
         <div class="overlay hidden" data-testid="overlay"></div>
@@ -1440,11 +1440,11 @@ export class App {
     this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', (ev) => {
       this.onEndTurnPressed(ev, 'header');
     });
-    this.root.querySelector('[data-testid="btn-endturn-bar"]')!.addEventListener('click', (ev) => {
-      this.onEndTurnPressed(ev, 'bar');
-    });
-    this.root.querySelector('[data-testid="btn-endturn-toast"]')?.addEventListener('click', (ev) => {
-      this.onEndTurnPressed(ev, 'toast');
+    this.notifs = new Notifications(this);
+    this.notifs.bind();
+    this.root.querySelector('[data-testid="btn-minimap-collapse"]')?.addEventListener('click', (ev) => {
+      this.setMinimapOpen(false, true);
+      this.afterOrdersUi(ev);
     });
 
     // Drawer (phones / small tablets): the HUD nav doubles as a slide-in menu.
@@ -1482,7 +1482,7 @@ export class App {
       this.afterOrdersUi(ev);
     });
     this.root.querySelector('[data-testid="btn-minimap-toggle"]')!.addEventListener('click', (ev) => {
-      this.setMinimapOpen(!this.minimapOpen);
+      this.setMinimapOpen(!this.minimapOpen, true);
       this.afterOrdersUi(ev);
     });
     const mini = this.root.querySelector('#minimap') as HTMLCanvasElement | null;
@@ -1586,15 +1586,6 @@ export class App {
       this.hideTip();
       this.afterOrdersUi(ev);
     });
-    this.root.querySelector('[data-testid="prod-toasts"]')!.addEventListener('click', (ev) => {
-      const b = (ev.target as HTMLElement).closest('[data-prod-change]') as HTMLElement | null;
-      if (b) {
-        this.hideProdToasts();
-        this.openCityById(Number(b.dataset.prodChange));
-        return;
-      }
-      if ((ev.target as HTMLElement).closest('[data-prod-toast-x]')) this.hideProdToasts();
-    });
     this.root.querySelector('[data-testid="btn-tech"]')!.addEventListener('click', () => {
       sfxUiClick();
       if (this.maybeShowSciencePicker()) return;
@@ -1623,6 +1614,19 @@ export class App {
     this.root.querySelector('[data-testid="btn-saves"]')!.addEventListener('click', () => {
       sfxUiClick();
       this.showSaves();
+    });
+    const mood = this.root.querySelector('[data-testid="hud-mood"]') as HTMLElement | null;
+    const openMood = () => {
+      sfxUiClick();
+      this.showAdvisors('attitude');
+    };
+    mood?.addEventListener('click', openMood);
+    mood?.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter' || (e as KeyboardEvent).key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        openMood();
+      }
     });
     const hudSpace = this.root.querySelector('[data-testid="hud-space"]') as HTMLElement | null;
     hudSpace?.addEventListener('click', () => {
@@ -1687,6 +1691,21 @@ export class App {
       this.focusPlayShell();
     });
 
+    // Phone: the disc and map controls sit on the panel's top edge (--panel-h).
+    const card = this.root.querySelector('[data-testid="hud-unit-card"]') as HTMLElement | null;
+    if (card && shell && typeof ResizeObserver !== 'undefined') {
+      const syncPanelH = () => shell.style.setProperty('--panel-h', `${card.offsetParent ? card.offsetHeight : 0}px`);
+      new ResizeObserver(syncPanelH).observe(card);
+      syncPanelH();
+    }
+    // Desktop: the world map is open unless the player folded it; phones open it on demand.
+    let miniPref = '1';
+    try {
+      miniPref = localStorage.getItem('epoch-ii-minimap') ?? '1';
+    } catch {
+      /* ignore */
+    }
+    this.setMinimapOpen(!this.isCompact() && miniPref !== '0');
     this.updateHUD();
     installMenus(this);
     requestAnimationFrame(() => this.focusPlayShell());
@@ -1769,7 +1788,7 @@ export class App {
 
   /** Flash ticker + pulse Unit Needs Orders when Enter is pressed while units remain. */
   flashUnitsNeedOrdersHint(): void {
-    const msg = 'Units need orders — Tab to cycle · Space to skip · Enter ends when idle';
+    const msg = 'Units need orders — Tab to cycle · Space to skip · Enter selects the next one';
     const g = this.game;
     if (g) g.statusMessage = msg;
     const ticker = this.root.querySelector('[data-testid="log-panel"]');
@@ -3351,8 +3370,15 @@ export class App {
     this.requestRender();
   }
 
-  setMinimapOpen(open: boolean): void {
+  setMinimapOpen(open: boolean, persist = false): void {
     this.minimapOpen = open;
+    if (persist && !this.isCompact()) {
+      try {
+        localStorage.setItem('epoch-ii-minimap', open ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+    }
     const shell = this.root.querySelector('#game');
     shell?.classList.toggle('minimap-open', open);
     this.root.querySelector('[data-testid="btn-minimap-toggle"]')?.setAttribute('aria-pressed', open ? 'true' : 'false');
@@ -3415,17 +3441,8 @@ export class App {
         this.focusPlayShell();
         return;
       }
-      // Enter ends turn only when idle. With units needing orders: hint + cycle (like header).
-      if (this.playerMovableUnits().length > 0) {
-        this.selectNextMovableUnit();
-        this.updateHUD();
-        this.flashUnitsNeedOrdersHint();
-        this.focusPlayShell();
-        return;
-      }
-      if (this.maybeShowSciencePicker()) return;
-      if (this.maybeShowProductionPicker()) return;
-      this.doEndTurn();
+      // Enter performs the next-action disc (research → production → next unit → end turn).
+      this.onEndTurnPressed(null, 'key');
       this.focusPlayShell();
       return;
     }
@@ -3931,24 +3948,36 @@ export class App {
     this.raf = requestAnimationFrame(this.loop);
   };
 
-  /** Shared End Turn / Next Unit press (header, phone bar, idle toast). */
-  onEndTurnPressed(ev: Event, source: 'header' | 'bar' | 'toast'): void {
+  /** The next-action disc (click / tap / Enter): perform whatever it currently says. */
+  onEndTurnPressed(ev: Event | null, source: 'header' | 'bar' | 'toast' | 'key' = 'header'): void {
     unlockAudio();
-    const btn = ev.currentTarget as HTMLElement | null;
+    const btn = (ev?.currentTarget as HTMLElement | null) ?? null;
     if (this.syncEndGameUi()) {
       btn?.blur();
       return;
     }
-    // One primary End Turn: header/bar cycle units while any still need orders.
-    if (source !== 'toast' && this.playerMovableUnits().length > 0) {
+    void source;
+    const na = this.nextAction();
+    if (na.state === 'waiting' || na.state === 'over') return;
+    if (na.state === 'research') {
+      sfxUiClick();
+      this.maybeShowSciencePicker();
+      btn?.blur();
+      return;
+    }
+    if (na.state === 'production') {
+      sfxUiClick();
+      this.maybeShowProductionPicker();
+      btn?.blur();
+      return;
+    }
+    if (na.state === 'unit') {
       this.clearGotoPreview();
       this.selectNextMovableUnit();
       this.updateHUD();
-      this.afterOrdersUi(ev);
-      return;
-    }
-    if (this.maybeShowSciencePicker()) {
-      btn?.blur();
+      if (source === 'key') this.flashUnitsNeedOrdersHint();
+      if (ev) this.afterOrdersUi(ev);
+      else this.focusPlayShell();
       return;
     }
     this.autoChooseProduction();
@@ -4092,6 +4121,24 @@ export class App {
     }
     // Attacks on us, stack losses and pillage always lead (never trimmed away).
     picks.unshift(...lead);
+    // World events also land on the right-edge notification stack (task 25).
+    if (this.notifs) {
+      this.notifs.newTurn(g.turn);
+      const worth = picks.filter((p) => p.kind !== 'tech' || p.x !== undefined).slice(0, 12);
+      for (let i = worth.length - 1; i >= 0; i--) {
+        const p = worth[i]!;
+        const text = p.text.replace(/^⚠\s*/, '');
+        const cityAt = p.cityId === undefined && p.x !== undefined ? g.cityAt(p.x, p.y!) : undefined;
+        this.notifs.push({
+          id: `t${g.turn}-${text.slice(0, 60)}`,
+          kind: p.kind === 'warn' && /starv|famine/i.test(text) ? 'food' : notifKindFor(text, p.kind),
+          text,
+          x: p.x,
+          y: p.y,
+          cityId: p.cityId ?? cityAt?.id,
+        });
+      }
+    }
     if (!picks.length) {
       // A quiet turn still gets a beat: a short, non-blocking note that fades by itself.
       el.innerHTML = `
@@ -5550,11 +5597,9 @@ export class App {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
         title: 'Disband this unit (Shift+D)',
       });
-      if (!compact) {
-        html += P.join('') + S.join('');
-      } else {
-        // Phone bar: a fixed number of primary slots, then More (own slot), then
-        // Next/End (own slot). Nothing scrolls or overlaps: overflow goes to More.
+      {
+        // One tile row on every layout (DIRECTION §6.1–6.2): the best orders as tiles, the
+        // rest behind More. Desktop keeps its Build ▾ grid; phones use the Build sheet.
         const slots = this.actionSlots();
         const buildBtn = B.length
           ? btn('sheet-build', `Build${glyph(this.actionSheet === 'build' ? 'chevdown' : 'chevron', 'glyph act-chev')}`, glyph('build'), {
@@ -5563,7 +5608,7 @@ export class App {
               title: 'Terrain work',
             })
           : '';
-        // Inline menus (spy ops) never sit in the bar: they open as a sheet.
+        // Inline menus (spy ops, the desktop improve grid) never sit in the row: they open as a sheet.
         const inline = P.filter((h) => h.startsWith('<div'));
         const buttons = P.filter((h) => !h.startsWith('<div'));
         const room = Math.max(1, slots - (buildBtn ? 1 : 0));
@@ -5576,15 +5621,20 @@ export class App {
         if (buildBtn) shown.splice(Math.min(shown.length, 2), 0, buildBtn);
         html += shown.join('');
         const more = [...overflow, ...S];
-        moreHtml = btn('sheet-more', `More${glyph(this.actionSheet === 'more' ? 'chevdown' : 'chevron', 'glyph act-chev')}`, glyph('more'), {
-          testid: 'btn-sheet-more',
-          cls: `act-sheet-toggle act-more-btn${this.actionSheet === 'more' ? ' active' : ''}`,
-          title: 'More orders',
-          sub: overflow.length ? `+${overflow.length}` : undefined,
-        });
-        if (inline.length && this.spyMenuOpen) {
-          sheetHtml = `<div class="act-sheet" data-testid="action-sheet-spy"><div class="act-sheet-title">Espionage</div><div class="act-sheet-grid">${inline.join('')}</div></div>`;
+        if (more.length) {
+          moreHtml = btn('sheet-more', 'More', glyph('more'), {
+            testid: 'btn-sheet-more',
+            cls: `act-sheet-toggle act-more-btn${this.actionSheet === 'more' ? ' active' : ''}`,
+            title: 'More orders',
+            sub: overflow.length ? `+${overflow.length}` : undefined,
+          });
         }
+        const improve = inline.find((h) => h.includes('data-testid="improve-grid"'));
+        const spyInline = inline.filter((h) => h !== improve);
+        if (spyInline.length && this.spyMenuOpen) {
+          sheetHtml = `<div class="act-sheet" data-testid="action-sheet-spy"><div class="act-sheet-title">Espionage</div><div class="act-sheet-grid">${spyInline.join('')}</div></div>`;
+        }
+        if (improve && this.improveMenuOpen) sheetHtml = `<div class="act-sheet act-sheet-improve"><div class="act-sheet-title">Terrain work</div>${improve}</div>`;
         if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
         if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
       }
@@ -5605,7 +5655,6 @@ export class App {
           n ? 'Tap Next to select one' : 'End the turn when ready'
         }</span></span>`;
       }
-      html += btn('next', 'Next Unit', glyph('next'), { key: 'Tab', disabled: !this.playerMovableUnits().length });
     }
     wrap.innerHTML = html;
     wrap.style.setProperty('--act-slots', String(this.actionSlots()));
@@ -5630,9 +5679,9 @@ export class App {
   actionSlots(): number {
     const w = typeof innerWidth === 'number' ? innerWidth : 390;
     const h = typeof innerHeight === 'number' ? innerHeight : 844;
-    if (h <= 500) return 4; // landscape: the summary moves to the left column
-    if (w < 330) return 2;
-    return w < 480 ? 3 : 4;
+    if (h <= 500) return 5; // landscape phone: a 2×3 grid in the left rail
+    if (w < 330) return 3;
+    return w < 700 ? 4 : 5;
   }
 
   /** Priority of a bar button (lower = keep in the bar; the rest go to More). */
@@ -5945,56 +5994,66 @@ export class App {
     );
   }
 
-  syncEndTurnToast(): void {
+  /**
+   * The next-action disc (DIRECTION §5.6, task 8): one control that always says what
+   * happens next. Priority: Choose research → Choose production → Next unit (N) →
+   * End turn; "Waiting…" while the other civilizations move (moments.setWaiting).
+   */
+  nextAction(): { state: 'research' | 'production' | 'unit' | 'endturn' | 'waiting' | 'over'; label: string; sub: string; glyph: string; count: number; cityName?: string } {
     const g = this.game;
-    const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
-    const headerBtn = this.root.querySelector('[data-testid="btn-endturn"]');
-    const barBtn = this.root.querySelector('[data-testid="btn-endturn-bar"]') as HTMLButtonElement | null;
     const endgame =
-      !!g?.gameOver ||
-      g?.screen === 'victory' ||
-      g?.screen === 'defeat' ||
-      this.screen === 'victory' ||
-      this.screen === 'defeat';
-    if (!toast || !g || this.screen !== 'playing' || endgame) {
-      toast?.classList.add('hidden');
-      headerBtn?.classList.remove('end-turn-secondary', 'end-turn-needs-orders');
-      barBtn?.classList.remove('end-turn-ready', 'end-turn-needs-orders');
-      return;
+      !g || !!g.gameOver || g.screen === 'victory' || g.screen === 'defeat' || this.screen === 'victory' || this.screen === 'defeat';
+    if (endgame) return { state: 'over', label: 'Game over', sub: '', glyph: 'goal', count: 0 };
+    if (this.root.querySelector('[data-testid="btn-endturn"].is-waiting')) return { state: 'waiting', label: 'Waiting…', sub: 'other civilizations', glyph: 'endturn', count: 0 };
+    if (this.needsSciencePicker()) return { state: 'research', label: 'Choose research', sub: 'scholars wait', glyph: 'tech', count: 0 };
+    const idle = this.needsProductionPicker() ? this.nextIdleProductionTarget() : null;
+    if (idle) {
+      const c = g!.cities.find((o) => o.id === idle.cityId);
+      return { state: 'production', label: 'Choose production', sub: c?.name ?? '', glyph: 'build', count: 0, cityName: c?.name };
     }
-    const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
-    const movable = this.playerMovableUnits();
-    const needsOrders = movable.length > 0;
-    const show = !needsOrders && !overlayOpen && !g.gameOver;
-    toast.classList.toggle('hidden', !show);
-    this.root.querySelector('#game')?.classList.toggle('turn-idle', !needsOrders);
-    // One primary CTA: toast when idle; header is Unit Needs Orders (cycle) or compact secondary End
-    headerBtn?.classList.toggle('end-turn-secondary', show);
-    headerBtn?.classList.toggle('end-turn-needs-orders', needsOrders);
-    if (headerBtn) {
-      if (show) {
-        headerBtn.innerHTML = `${this.sheetIcon('endturn', 'End Turn')}<span class="end-label">End</span>`;
-        (headerBtn as HTMLButtonElement).title = 'End Turn — banner or Enter (idle)';
-      } else if (needsOrders) {
-        headerBtn.textContent = 'Unit Needs Orders';
-        (headerBtn as HTMLButtonElement).title =
-          'Unit Needs Orders — click / Tab / Enter cycle · Space skip · Enter ends when idle';
-      } else {
-        headerBtn.innerHTML = `${this.sheetIcon('endturn', 'End Turn')} End Turn`;
-        (headerBtn as HTMLButtonElement).title = 'End Turn (Enter)';
-      }
+    const n = this.playerMovableUnits().length;
+    if (n > 0) return { state: 'unit', label: 'Next unit', sub: `${n} need${n === 1 ? 's' : ''} orders`, glyph: 'next', count: n };
+    return { state: 'endturn', label: 'End turn', sub: fmtYear(g!.year), glyph: 'endturn', count: 0 };
+  }
+
+  /** Paint the next-action disc (kept under its historical name: many callers). */
+  syncEndTurnToast(): void {
+    const disc = this.root.querySelector('[data-testid="btn-endturn"]') as HTMLButtonElement | null;
+    if (!disc) return;
+    const na = this.nextAction();
+    const waiting = disc.classList.contains('is-waiting');
+    const state = waiting ? 'waiting' : na.state;
+    this.root.querySelector('#game')?.classList.toggle('turn-idle', state === 'endturn');
+    if (disc.dataset.state === state && disc.dataset.count === String(na.count) && disc.dataset.sub === na.sub) return;
+    const prev = disc.dataset.state;
+    disc.dataset.state = state;
+    disc.dataset.count = String(na.count);
+    disc.dataset.sub = na.sub;
+    const label = waiting ? 'Waiting…' : na.label;
+    const sub = waiting ? 'other civilizations' : na.sub;
+    const face = disc.querySelector('.next-disc-face') as HTMLElement | null;
+    if (face) face.innerHTML = `${glyph(waiting ? 'endturn' : na.glyph, 'glyph next-disc-glyph')}<span class="next-disc-label">${escAttr(label)}</span>${sub ? `<span class="next-disc-sub">${escAttr(sub)}</span>` : ''}`;
+    const badge = disc.querySelector('.next-disc-badge') as HTMLElement | null;
+    if (badge) {
+      badge.textContent = na.count > 0 ? String(na.count) : '';
+      badge.classList.toggle('hidden', !(na.count > 0) || waiting);
     }
-    if (barBtn) {
-      // Phone primary: cycles units while any need orders, then pulses as End Turn.
-      barBtn.classList.toggle('end-turn-needs-orders', needsOrders);
-      barBtn.classList.toggle('end-turn-ready', !needsOrders);
-      barBtn.innerHTML = needsOrders
-        ? `${glyph('next')}<span class="action-primary-label">Next Unit</span><span class="action-primary-count">${movable.length}</span>`
-        : `${glyph('endturn')}<span class="action-primary-label">End Turn</span>`;
-      barBtn.title = needsOrders
-        ? `${movable.length} unit${movable.length === 1 ? '' : 's'} need orders — select next`
-        : 'End Turn';
-      barBtn.setAttribute('aria-label', needsOrders ? `Next unit (${movable.length} need orders)` : 'End Turn');
+    const tips: Record<string, string> = {
+      research: 'Choose what your scholars study next (Enter)',
+      production: `${na.cityName ?? 'A city'} needs something to build (Enter)`,
+      unit: `${na.sub} — select the next unit (Enter · Tab cycles · Space skips)`,
+      endturn: 'End Turn (Enter)',
+      waiting: 'The other civilizations are moving…',
+      over: 'The game is over',
+    };
+    disc.title = tips[state] ?? label;
+    disc.setAttribute('aria-label', `${label}${sub ? ` — ${sub}` : ''}`);
+    disc.disabled = state === 'over';
+    // A state change pops the face (never during the AI turn; reduced motion: none).
+    if (prev && prev !== state && state !== 'waiting' && !reduceMotion()) {
+      disc.classList.remove('is-popping');
+      void disc.offsetWidth;
+      disc.classList.add('is-popping');
     }
   }
 
@@ -6051,7 +6110,7 @@ export class App {
       const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
       const turnEl = this.root.querySelector('[data-testid="hud-turn"]');
       if (turnEl) {
-        turnEl.innerHTML = `<span class="hud-turn-lbl">Turn </span><span class="hud-turn-num">${g.turn}</span><span class="hud-turn-barbs"> · Barbs: ${barbLabel}</span>`;
+        turnEl.innerHTML = `<span class="hud-turn-lbl">Turn </span><span class="hud-turn-num">${g.turn}</span><span class="hud-turn-barbs sr-only"> · Barbs: ${barbLabel}</span>`;
         turnEl.setAttribute('title', `Turn ${g.turn} · Barbarians: ${barbLabel}`);
       }
     }
@@ -6072,10 +6131,30 @@ export class App {
     const def = CIVS[g.config.playerCivId]!;
     const civEl = this.root.querySelector('[data-testid="hud-civ"]');
     if (civEl) {
-      civEl.innerHTML = `<span class="civ-swatch" style="background:${def.color}"></span> ${def.name} — ${def.leader}`;
-      civEl.setAttribute('title', `${def.name} — ${def.leader}`);
+      const crest = `<span class="hud-crest" style="--civ:${def.color}" aria-hidden="true">${glyph('crown', 'glyph hud-crest-glyph')}</span>`;
+      const html = `${crest}<span class="hud-civ-copy"><span class="hud-civ-name">${escAttr(def.name)}</span><span class="hud-civ-sub">${escAttr(def.leader)} · ${escAttr(governmentLabel(civ))}</span></span>`;
+      if (civEl.innerHTML !== html) civEl.innerHTML = html;
+      civEl.setAttribute('title', `${def.name} — ${def.leader} · ${governmentLabel(civ)}`);
       const dt = this.root.querySelector('.drawer-title');
       if (dt) dt.innerHTML = `<span class="civ-swatch" style="background:${def.color}"></span> ${def.name} <span class="drawer-leader">— ${def.leader}</span>`;
+    }
+    {
+      // Empire mood well: happy vs unhappy citizens across our cities.
+      const moodEl = this.root.querySelector('[data-testid="hud-mood"]') as HTMLElement | null;
+      if (moodEl) {
+        let happy = 0;
+        let unhappy = 0;
+        let riot = 0;
+        for (const c of g.cities) {
+          if (c.civId !== g.config.playerCivId) continue;
+          happy += c.happy ?? 0;
+          unhappy += c.unhappy ?? 0;
+          if (isInDisorder(c)) riot++;
+        }
+        moodEl.innerHTML = `${this.sheetIcon('happy', 'Happy')}<span class="hud-num">${happy}</span>${this.sheetIcon('unhappy', 'Unhappy')}<span class="hud-num">${unhappy}</span>`;
+        moodEl.classList.toggle('hud-mood-riot', riot > 0);
+        moodEl.title = `${happy} happy · ${unhappy} unhappy citizens${riot ? ` · ${riot} cit${riot === 1 ? 'y' : 'ies'} in disorder` : ''} — open the Domestic advisor`;
+      }
     }
     const set = (sel: string, t: string) => {
       const el = this.root.querySelector(sel);
@@ -6146,103 +6225,89 @@ export class App {
     this.syncStatusTicker(g);
     this.syncSpaceChip(g);
 
-    // Unit / selection panel (docked side — never mid-map). Orders live in the action bar.
+    // Selection card (bottom-left; DIRECTION §6.1): the unit, else the selected city, else
+    // the empire glance (kept in the DOM for reports; the card itself collapses).
     const up = this.root.querySelector('[data-testid="unit-panel"]');
+    const card = this.root.querySelector('[data-testid="hud-unit-card"]') as HTMLElement | null;
     if (up) {
       const u = g.selectedUnit();
       if (u && u.civId === g.config.playerCivId) {
         const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
+        const home = g.cities.find((c) => c.id === u.homeCityId);
+        const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : undefined;
+        const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / Math.max(1, u.maxHp)) * 100)));
+        const hpTone = hpPct > 60 ? 'go' : hpPct > 30 ? 'ochre' : 'war';
+        const state = [
+          u.fortified ? 'Fortified' : '',
+          u.orders === 'sleep' ? 'Skipped' : '',
+          u.orders === 'sentry' ? 'Sentry' : '',
+          g.hasActiveGoto(u) ? `Goto (${u.gotoPath!.length})` : '',
+        ].filter(Boolean);
         up.innerHTML = `
-          <h3 data-testid="unit-name">${ut.name}</h3>
-          <p>ATK ${ut.attack} DEF ${ut.defense} MOV <span data-testid="unit-moves">${fmtMoves(u.movesLeft)}</span>/${g.unitMaxMoves(u.civId, u.typeId)}</p>
-          <p>HP ${u.hp}/${u.maxHp} · ${vet}${u.fortified ? ' · Fortified' : ''}${u.orders === 'sleep' ? ' · Skipped' : ''}${u.orders === 'sentry' ? ' · Sentry' : ''}${g.hasActiveGoto(u) ? ` · Goto (${u.gotoPath!.length})` : ''}</p>
-          ${ut.domain === 'air' ? `<p>Fuel ${u.fuel}/${u.maxFuel}</p>` : ''}
-          ${ut.transport ? `<p>Cargo ${(Array.isArray(u.cargo) ? u.cargo : (u.cargo = [])).length}/${ut.transport}</p>` : ''}
-          ${ut.carriesAir ? `<p data-testid="air-wing">Air wing ${g.airCargo(u).length}/${ut.carriesAir}</p>` : ''}
-          ${(() => {
-            const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : undefined;
-            return ship ? `<p class="muted" data-testid="unit-aboard">Aboard ${g.getUnitType(ship.typeId).name}</p>` : '';
-          })()}
-          ${(() => {
-            const home = g.cities.find((c) => c.id === u.homeCityId);
-            return `<p class="muted">Home: ${home ? home.name : 'none (free)'}</p>`;
-          })()}
-          <p class="muted" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
+          <div class="uc-head">
+            <span class="uc-port" aria-hidden="true"><span class="uc-sprite" style="${this.unitSpriteStyle(u.typeId, 80)}"></span></span>
+            <div class="uc-main">
+              <div class="uc-titlerow">
+                <h3 class="uc-name" data-testid="unit-name">${ut.name}</h3>
+                ${u.veteran > 0 ? `<span class="uc-chip">${vet}</span>` : ''}
+                ${state.map((t) => `<span class="uc-chip uc-chip-state">${t}</span>`).join('')}
+                <span class="uc-home" title="Home city">${home ? escAttr(home.name) : 'No home'}</span>
+              </div>
+              <div class="uc-stats">
+                <span>ATK <b>${ut.attack}</b></span><span>DEF <b>${ut.defense}</b></span>
+                <span>MOVES <b><span data-testid="unit-moves">${fmtMoves(u.movesLeft)}</span>/${g.unitMaxMoves(u.civId, u.typeId)}</b></span>
+                ${ut.firepower && ut.firepower > 1 ? `<span>FP <b>${ut.firepower}</b></span>` : ''}
+                ${ut.domain === 'air' ? `<span>FUEL <b>${u.fuel}/${u.maxFuel}</b></span>` : ''}
+              </div>
+              <div class="uc-hp"><span class="uc-hp-lbl">HP</span><span class="uc-bar uc-bar--${hpTone}" aria-hidden="true"><i style="width:${hpPct}%"></i></span><span class="uc-hp-num">${u.hp}/${u.maxHp}</span></div>
+              ${ut.transport ? `<p class="uc-line">Cargo ${(Array.isArray(u.cargo) ? u.cargo : (u.cargo = [])).length}/${ut.transport}</p>` : ''}
+              ${ut.carriesAir ? `<p class="uc-line" data-testid="air-wing">Air wing ${g.airCargo(u).length}/${ut.carriesAir}</p>` : ''}
+              ${ship ? `<p class="uc-line" data-testid="unit-aboard">Aboard ${g.getUnitType(ship.typeId).name}</p>` : ''}
+            </div>
+          </div>
+          <p class="sr-only">HP ${u.hp}/${u.maxHp} · ${vet} · Home: ${home ? home.name : 'none (free)'}</p>
+          <p class="sr-only" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
+        card?.setAttribute('data-kind', 'unit');
       } else {
         const selCity = g.selectedCity();
         if (selCity && selCity.civId === g.config.playerCivId) {
+          const cdef = CIVS[selCity.civId]!;
           up.innerHTML = `
-            <h3 data-testid="unit-name">${selCity.name}</h3>
-            <p data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}</p>
-            <p data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
-            <p class="muted">Double-click the city tile, or use Open City below.</p>`;
+            <div class="uc-head uc-head--city">
+              <span class="uc-port uc-port--city" aria-hidden="true"><span class="uc-size" style="--civ:${cdef.color}">${selCity.size}</span></span>
+              <div class="uc-main">
+                <div class="uc-titlerow"><h3 class="uc-name" data-testid="unit-name">${escAttr(selCity.name)}</h3></div>
+                <p class="uc-line" data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}</p>
+                <p class="uc-line uc-line-muted" data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
+              </div>
+            </div>`;
+          card?.setAttribute('data-kind', 'city');
         } else {
           // EMPIRE-PANEL-CITY-COUNT-MISMATCH: same Number()-coerced ownership as Advisors.
           const cities = ownedCities(g);
           const units = ownedUnits(g);
-          const movable = this.playerMovableUnits();
-          const nextU = movable[0];
-          const nextName = nextU
-            ? UNIT_TYPES.find((t) => t.id === nextU.typeId)?.name ?? nextU.typeId
-            : 'None';
-          let beakers = 0;
           let happy = 0;
           let unhappy = 0;
-          for (const city of cities) hydrateCity(city);
-          const cap = cities.find((c) =>
-            (Array.isArray(c.buildings) ? c.buildings : []).includes('palace')
-          );
           for (const city of cities) {
-            const dist = cap ? tileDist(g.map, cap.x, cap.y, city.x, city.y) : 0;
-            const yld = calcCityYield(city, g.map, civ, dist, Array.isArray(g.cities) ? g.cities : cities);
-            beakers += yld.science;
+            hydrateCity(city);
             happy += city.happy;
             unhappy += city.unhappy;
           }
-          const tech = civ.researching ? TECHS.find((t) => t.id === civ.researching) : undefined;
-          const turns =
-            tech && beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : null;
-          const turnsTxt =
-            turns === null ? '—' : turns === Infinity ? '∞' : `${turns} turns`;
           up.innerHTML = `
-            <h3 data-testid="empire-glance">Empire</h3>
-            <div class="empire-row">${this.sheetIcon('gold', 'Gold')} <strong>${civ.gold}</strong>
-              <span class="muted" data-testid="empire-gov">${governmentLabel(civ)}</span></div>
-            <div class="empire-row">${this.sheetIcon('science', 'Science')} ${tech?.name ?? 'No research'}
-              <span class="muted">(${turnsTxt})</span></div>
-            <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy}
-              ${this.sheetIcon('unhappy', 'Unhappy')} ${unhappy}
-              <span class="muted" data-testid="empire-counts">${cities.length} cities · ${units.length} units</span></div>
-            <button type="button" class="empire-rates" data-testid="empire-rates" title="Open science and treasury rates">
-              <span>Sci <strong>${civ.scienceRate * 10}%</strong></span>
-              <span>Lux <strong>${civ.luxRate * 10}%</strong></span>
-              <span>Tax <strong>${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
-            </button>
-            <div class="empire-row">${this.sheetIcon('move', 'Next unit')} Next: <strong>${nextName}</strong></div>
-            <details class="cheat-sheet" data-testid="control-cheatsheet">
-              <summary class="cheat-title">Keyboard shortcuts</summary>
-              <dl class="cheat-keys">
-                <dt><kbd>Click</kbd></dt><dd>Select / move</dd>
-                <dt><kbd>Keypad</kbd> <kbd>←↑→↓</kbd></dt><dd>Move unit (Home/End/PgUp/PgDn: diagonals)</dd>
-                <dt><kbd>Shift</kbd>+<kbd>←↑→↓</kbd></dt><dd>Pan · drag · screen edge · wheel zoom</dd>
-                <dt><kbd>RMB</kbd> <kbd>G</kbd></dt><dd>Goto</dd>
-                <dt><kbd>Tab</kbd> <kbd>W</kbd></dt><dd>Next unit · wait</dd>
-                <dt><kbd>Space</kbd></dt><dd>Skip</dd>
-                <dt><kbd>F</kbd> <kbd>S</kbd> <kbd>U</kbd></dt><dd>Fortify · sentry · unload/wake</dd>
-                <dt><kbd>Enter</kbd> <kbd>Ctrl+N</kbd></dt><dd>End turn</dd>
-              </dl>
-              <p class="muted cheat-more">Full list: Civilopedia → Rules → Keyboard.</p>
-            </details>`;
+            <div class="uc-empire">
+              <h3 data-testid="empire-glance">Empire</h3>
+              <div class="empire-row">${this.sheetIcon('gold', 'Gold')} <strong>${civ.gold}</strong> <span class="muted" data-testid="empire-gov">${governmentLabel(civ)}</span></div>
+              <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy} ${this.sheetIcon('unhappy', 'Unhappy')} ${unhappy}
+                <span class="muted" data-testid="empire-counts">${cities.length} cities · ${units.length} units</span></div>
+              <details class="cheat-sheet" data-testid="control-cheatsheet"><summary class="cheat-title">Keyboard shortcuts</summary>
+                <p class="muted cheat-more">Full list: Civilopedia → Rules → Keyboard.</p></details>
+            </div>`;
+          card?.setAttribute('data-kind', 'empire');
         }
       }
     }
     this.renderActionBar();
-    this.root.querySelector('[data-testid="empire-rates"]')?.addEventListener('click', () => {
-      sfxUiClick();
-      if (this.maybeShowSciencePicker()) return;
-      this.showTech();
-    });
     this.syncEndTurnToast();
     this.syncCombatFeedback();
   }
@@ -9526,6 +9591,11 @@ export class App {
    */
   deferProductionPicker(): void {
     sfxUiCancel();
+    {
+      const g = this.game;
+      const c = g && this.productionPickerCityId !== null ? g.cities.find((o) => o.id === this.productionPickerCityId) : undefined;
+      if (c) this.notifs?.push({ id: `needprod-${c.id}`, kind: 'shield', text: `${c.name} needs production`, cityId: c.id, x: c.x, y: c.y });
+    }
     this.dismissProductionPickerGate();
     this.hideOverlay();
     if (this.game) this.game.screen = 'playing';
@@ -9678,7 +9748,7 @@ export class App {
         'map',
       ],
       ['city', cities.length > 0 && g.turn >= 3, 'map'],
-      ['endturn', cities.length > 0 && movable === 0, visible('btn-endturn-bar') ? 'btn-endturn-bar' : 'btn-endturn'],
+      ['endturn', cities.length > 0 && movable === 0, 'btn-endturn'],
     ];
     for (const [id, ok, anchor] of cands) if (ok && !tipSeen(id)) return { id, anchor };
     return null;
@@ -9861,30 +9931,22 @@ export class App {
     return done.length;
   }
 
-  prodToastTimer: number | null = null;
-
   showProdToasts(items: { city: import('../game/types').City; name: string; lead?: string }[]): void {
-    const el = this.root.querySelector('[data-testid="prod-toasts"]') as HTMLElement | null;
-    if (!el) return;
-    const rows = items.slice(0, 4).map(
-      (it) => `<div class="prod-toast-row" data-testid="prod-toast">
-        <span class="prod-toast-text">${it.lead ? `<span class="prod-toast-lead">${escAttr(it.lead)}</span> ` : ''}<strong>${escAttr(it.city.name)}</strong> → ${escAttr(it.name)}</span>
-        <button type="button" class="prod-toast-change" data-prod-change="${it.city.id}" data-testid="prod-toast-change">Change</button>
-      </div>`
-    );
-    const more = items.length > 4 ? `<div class="prod-toast-more muted">+${items.length - 4} more cities chose their next build</div>` : '';
-    el.innerHTML = `${rows.join('')}${more}<button type="button" class="prod-toast-x" data-prod-toast-x aria-label="Dismiss">${glyph('close')}</button>`;
-    el.classList.remove('hidden');
-    if (this.prodToastTimer !== null) window.clearTimeout(this.prodToastTimer);
-    this.prodToastTimer = window.setTimeout(() => this.hideProdToasts(), 7000);
+    // Auto-chosen builds are world events: they join the notification stack (task 25).
+    for (const it of items.slice().reverse()) {
+      this.notifs?.push({
+        id: `prod-${it.city.id}-${this.game?.turn ?? 0}`,
+        kind: 'shield',
+        text: `${it.lead ? `${it.lead} ` : ''}${it.city.name} builds ${it.name}`,
+        cityId: it.city.id,
+        x: it.city.x,
+        y: it.city.y,
+      });
+    }
   }
 
   hideProdToasts(): void {
-    this.root.querySelector('[data-testid="prod-toasts"]')?.classList.add('hidden');
-    if (this.prodToastTimer !== null) {
-      window.clearTimeout(this.prodToastTimer);
-      this.prodToastTimer = null;
-    }
+    /* Production notices live in the notification stack now. */
   }
 
   /** Who else is building wonder `id`: our other cities (with shields) and rivals we have an embassy with. */
@@ -10314,9 +10376,7 @@ export class App {
         ? `<h3 data-testid="endgame-orders">Victory</h3><p class="muted">The campaign is over.</p>`
         : `<h3 data-testid="endgame-orders">Defeat</h3><p class="muted">Your civilization has fallen.</p>`;
     }
-    // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: force-hide toast under victory/defeat
-    const toast = this.root.querySelector('[data-testid="end-turn-toast"]');
-    toast?.classList.add('hidden');
+    // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: the disc goes quiet under victory/defeat
     this.syncEndTurnToast();
   }
 
