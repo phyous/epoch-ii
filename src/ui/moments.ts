@@ -18,6 +18,7 @@
  * stay synchronous; tests opt in with `window.__epochMoments = 'full' | 'brief'`.
  */
 import './moments.css';
+import { formatYear } from '../game/year';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { City } from '../game/types';
@@ -99,7 +100,7 @@ export function reduceMotion(): boolean {
 }
 
 export function yearLabel(y: number): string {
-  return y < 0 ? `${-y} BC` : `AD ${y}`;
+  return formatYear(y);
 }
 
 export function escHtml(s: string): string {
