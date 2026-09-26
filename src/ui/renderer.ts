@@ -5,6 +5,7 @@ import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './assets';
 import { cityStyleOf } from '../game/cityStyle';
+import { cityStyleFrame } from './cityStyleSprites';
 import { canvasFont } from './canvasFont';
 
 /** Atlas source rect [x, y, w, h]. */
@@ -1789,12 +1790,20 @@ export class MapRenderer {
   /** City sprite: tier by size, walled variant when the city has walls, roofs in the owner's colour. */
   private drawCitySprite(ctx: CanvasRenderingContext2D, city: City, x: number, y: number, zoom: number, game?: Game): void {
     const m = this.assets.cityMeta;
-    const { sx, sy } = cityFrame(m, city.size, Array.isArray(city.buildings) && city.buildings.includes('walls'));
+    const walled = Array.isArray(city.buildings) && city.buildings.includes('walls');
+    const { sx, sy } = cityFrame(m, city.size, walled);
     const r = this.cityRect(x, y, zoom);
     const color = CIVS[city.civId]?.color ?? '#888888';
     // GEN-20: the owner's city style (Bronze Age … Modern).
     const owner = game?.civs[city.civId];
     const style = game && owner ? cityStyleOf(game.config, owner) : undefined;
+    // MV-06: era / culture sprite sheet when loaded; else the recoloured base sheet.
+    const sm = this.assets.cityStylesMeta;
+    const alt = this.assets.cityStyles && sm ? cityStyleFrame(sm, style, city.size, walled) : null;
+    if (alt && sm) {
+      ctx.drawImage(tintedSheet(this.assets.cityStyles!, sm.teamKeys ?? m.teamKeys, color), alt.sx, alt.sy, sm.frameW, sm.frameH, r.x, r.y, r.w, r.h);
+      return;
+    }
     ctx.drawImage(styledSheet(this.assets.cities, m.teamKeys, color, style), sx, sy, m.frameW, m.frameH, r.x, r.y, r.w, r.h);
   }
 
