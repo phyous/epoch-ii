@@ -16,6 +16,8 @@ import { confirmDialog } from './confirm';
 import { refreshMenus } from './menus';
 import { esc, fmtYear } from './screens';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
+import { showEditKing, showScenarioParams, showRulesEditor } from './editorsUi';
+import { openMapEditor } from './mapEditor';
 
 let cheatOn = false;
 let lastGame: Game | null = null;
@@ -146,6 +148,58 @@ export function cheatAddBuilding(app: App, cityId: number, bldId: string): void 
   g.refreshCityMood(c);
 }
 
+export function cheatRemoveBuilding(app: App, cityId: number, bldId: string): void {
+  const g = app.game!;
+  const c = g.cities.find((x) => x.id === cityId);
+  if (!c || !c.buildings.includes(bldId)) return;
+  c.buildings = c.buildings.filter((b) => b !== bldId);
+  g.refreshCityMood(c);
+}
+
+/** CHT-14: rename a city (any civ). */
+export function cheatRenameCity(app: App, cityId: number, name: string): boolean {
+  const c = app.game!.cities.find((x) => x.id === cityId);
+  const n = name.trim().slice(0, 24);
+  if (!c || !n) return false;
+  c.name = n;
+  app.requestRender();
+  return true;
+}
+
+/** CHT-14: set what a city builds and the shields in its box (no tech gate, no switch penalty). */
+export function cheatCityProduction(app: App, cityId: number, prodId: string, shields: number): void {
+  const g = app.game!;
+  const c = g.cities.find((x) => x.id === cityId);
+  if (!c) return;
+  hydrateCity(c);
+  if (prodId && (UNIT_TYPES.some((u) => u.id === prodId) || BUILDINGS.some((b) => b.id === prodId))) {
+    c.production = prodId;
+    c.shieldCat = null;
+    c.preSwitchShields = null;
+    g.reconcileProductionSwitch(c);
+    g.clearPlayerProductionIdle(c.id);
+  }
+  if (Number.isFinite(shields)) c.shields = Math.max(0, Math.min(9999, Math.round(shields)));
+  app.requestRender();
+}
+
+/** CHT-13: veteran, hit points, moves left and home city of one unit. */
+export function cheatEditUnit(app: App, unitId: number, p: { veteran?: boolean; hp?: number; moves?: number; homeCityId?: number | null }): void {
+  const g = app.game!;
+  const u = g.units.find((x) => x.id === unitId);
+  if (!u) return;
+  if (p.veteran !== undefined) u.veteran = (p.veteran ? 1 : 0) as typeof u.veteran;
+  if (p.hp !== undefined && Number.isFinite(p.hp)) u.hp = Math.max(1, Math.min(u.maxHp, Math.round(p.hp)));
+  if (p.moves !== undefined && Number.isFinite(p.moves)) u.movesLeft = Math.max(0, Math.min(99, Math.round(p.moves)));
+  if (p.homeCityId !== undefined) {
+    const home = p.homeCityId === null ? null : g.cities.find((c) => c.id === p.homeCityId && c.civId === u.civId);
+    if (p.homeCityId === null || home) u.homeCityId = home ? home.id : null;
+    for (const c of g.cities) if (c.civId === u.civId) g.refreshCityMood(c);
+  }
+  app.requestRender();
+  app.updateHUD();
+}
+
 export function cheatGovernment(app: App, civId: number, gov: string): void {
   const civ = app.game!.civs[civId];
   if (!civ) return;
@@ -221,7 +275,11 @@ export function cheatTerrain(app: App, x: number, y: number, patch: { terrain?: 
 // Panel
 // ---------------------------------------------------------------------------
 
-export type CheatSection = 'all' | 'unit' | 'unitedit' | 'reveal' | 'civ' | 'kill' | 'tech' | 'gov' | 'terrain' | 'gold' | 'city' | 'year';
+export type CheatSection = 'all' | 'editors' | 'unit' | 'unitedit' | 'reveal' | 'civ' | 'kill' | 'tech' | 'gov' | 'terrain' | 'gold' | 'city' | 'year';
+
+/** Unit / city the editors last picked (kept while the panel re-renders). */
+let editUnitId: number | null = null;
+let editCityId: number | null = null;
 
 export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
   const g = app.game;
@@ -246,7 +304,18 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
   const cityHere = g.cityAt(cur.x, cur.y);
   const unitsHere = g.units.filter((u) => u.x === cur.x && u.y === cur.y && u.embarkedOn === null);
   const ownCities = g.cities.filter((c) => c.civId === pid);
-  const citySel = cityHere ?? ownCities[0];
+  const citySel = g.cities.find((c) => c.id === editCityId) ?? cityHere ?? ownCities[0];
+  const unitSel = unitsHere.find((u) => u.id === editUnitId) ?? unitsHere[0];
+  const homeOpts = unitSel
+    ? `<option value="">None (no upkeep)</option>` +
+      g.cities
+        .filter((c) => c.civId === unitSel.civId)
+        .map((c) => `<option value="${c.id}"${c.id === unitSel.homeCityId ? ' selected' : ''}>${esc(c.name)}</option>`)
+        .join('')
+    : '';
+  const prodOpts = (cur: string | null) =>
+    `<optgroup label="Units">${UNIT_TYPES.map((u) => `<option value="${u.id}"${u.id === cur ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</optgroup>` +
+    `<optgroup label="Improvements and wonders">${BUILDINGS.map((b) => `<option value="${b.id}"${b.id === cur ? ' selected' : ''}>${esc(b.name)}${b.wonder ? ' (wonder)' : ''}</option>`).join('')}</optgroup>`;
   const terrains = Object.keys(TERRAIN_NAMES) as Terrain[];
   const overlay = app.root.querySelector('[data-testid="overlay"]') as HTMLElement;
   overlay.classList.remove('hidden');
@@ -261,12 +330,13 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
         ${sec('gold', 'Treasury', 'Shift+F9', `<div class="cheat-row"><select data-testid="cheat-gold-civ">${civOpts(pid)}</select><input type="number" data-testid="cheat-gold-amt" value="500" step="100" /><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-gold">Add gold</button></div>`)}
         ${sec('tech', 'Advances', 'Shift+F6', `<div class="cheat-row"><select data-testid="cheat-tech-id">${[...missing, ...TECHS.filter((t) => g.playerCiv.techs.includes(t.id))].map((t) => `<option value="${t.id}">${esc(t.name)}${g.playerCiv.techs.includes(t.id) ? ' (known)' : ''}</option>`).join('')}</select><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-tech">Give</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-tech-remove">Remove</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-tech-all"${missing.length ? '' : ' disabled'}>All</button></div>`)}
         ${sec('unit', 'Create unit at cursor', 'Shift+F1', `<div class="cheat-row"><select data-testid="cheat-unit-type">${UNIT_TYPES.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select><select data-testid="cheat-unit-civ">${civOpts(pid, true)}</select><label class="cheat-chk"><input type="checkbox" data-testid="cheat-unit-vet" />Veteran</label><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-unit">Create</button></div><div class="cheat-row"><button type="button" class="btn btn--sm btn--danger" data-testid="cheat-destroy-units">Destroy all units at cursor</button></div>`)}
-        ${sec('unitedit', 'Edit unit at cursor', 'Ctrl+Shift+U', unitsHere.length ? `<div class="cheat-row"><select data-testid="cheat-edit-unit">${unitsHere.map((u) => `<option value="${u.id}">${esc(UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? u.typeId)} (${esc(CIVS[u.civId]?.adjective ?? 'Barbarian')}${u.veteran ? ', veteran' : ''}, ${u.hp}/${u.maxHp} HP)</option>`).join('')}</select></div><div class="cheat-row"><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-unit-vet-toggle">Toggle veteran</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-unit-heal">Full HP</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-unit-moves">Restore moves</button></div>` : '<p class="muted">No units on the cursor tile.</p>')}
-        ${sec('city', 'Edit city', 'Ctrl+Shift+C', citySel ? `<div class="cheat-row"><select data-testid="cheat-city-id">${g.cities.map((c) => `<option value="${c.id}"${c.id === citySel.id ? ' selected' : ''}>${esc(c.name)} (${esc(CIVS[c.civId]?.adjective ?? '')}, ${c.size})</option>`).join('')}</select><input type="number" min="1" max="40" data-testid="cheat-city-size" value="${citySel.size}" /><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-city-apply">Set size</button></div><div class="cheat-row"><select data-testid="cheat-city-bld">${BUILDINGS.filter((b) => !b.spacePart).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-city-add">Add improvement</button></div>` : '<p class="muted">No cities yet.</p>')}
+        ${sec('unitedit', 'Edit unit at cursor', 'Ctrl+Shift+U', unitSel ? `<div class="cheat-row"><select data-testid="cheat-edit-unit">${unitsHere.map((u) => `<option value="${u.id}"${u.id === unitSel.id ? ' selected' : ''}>${esc(UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? u.typeId)} (${esc(CIVS[u.civId]?.adjective ?? 'Barbarian')}${u.veteran ? ', veteran' : ''}, ${u.hp}/${u.maxHp} HP)</option>`).join('')}</select></div><div class="cheat-row"><label class="cheat-chk"><input type="checkbox" data-testid="cheat-unit-edit-vet"${unitSel.veteran ? ' checked' : ''} />Veteran</label><label class="cheat-lbl">HP <input type="number" min="1" max="${unitSel.maxHp}" data-testid="cheat-unit-hp" value="${unitSel.hp}" /></label><label class="cheat-lbl">Moves <input type="number" min="0" max="99" data-testid="cheat-unit-mv" value="${unitSel.movesLeft}" /></label></div><div class="cheat-row"><label class="cheat-lbl">Home city <select data-testid="cheat-unit-home">${homeOpts}</select></label><button type="button" class="btn btn--sm btn--primary" data-testid="cheat-unit-apply">Apply</button></div><div class="cheat-row"><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-unit-vet-toggle">Toggle veteran</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-unit-heal">Full HP</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-unit-moves">Restore moves</button></div>` : '<p class="muted">No units on the cursor tile.</p>')}
+        ${sec('city', 'Edit city', 'Ctrl+Shift+C', citySel ? `<div class="cheat-row"><select data-testid="cheat-city-id">${g.cities.map((c) => `<option value="${c.id}"${c.id === citySel.id ? ' selected' : ''}>${esc(c.name)} (${esc(CIVS[c.civId]?.adjective ?? '')}, ${c.size})</option>`).join('')}</select><input type="number" min="1" max="40" data-testid="cheat-city-size" value="${citySel.size}" /><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-city-apply">Set size</button></div><div class="cheat-row"><input type="text" maxlength="24" data-testid="cheat-city-name" value="${esc(citySel.name)}" aria-label="City name" /><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-city-rename">Rename</button></div><div class="cheat-row"><select data-testid="cheat-city-prod" aria-label="Production">${prodOpts(citySel.production)}</select><label class="cheat-lbl">Shields <input type="number" min="0" max="9999" data-testid="cheat-city-shields" value="${citySel.shields}" /></label><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-city-prod-set">Set production</button></div><div class="cheat-row"><select data-testid="cheat-city-bld">${BUILDINGS.filter((b) => !b.spacePart && !citySel.buildings.includes(b.id)).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-city-add">Add improvement</button></div><div class="cheat-row"><select data-testid="cheat-city-rm-bld"${citySel.buildings.length ? '' : ' disabled'}>${citySel.buildings.map((id) => `<option value="${id}">${esc(BUILDINGS.find((b) => b.id === id)?.name ?? id)}</option>`).join('') || '<option value="">No improvements</option>'}</select><button type="button" class="btn btn--sm btn--danger" data-testid="cheat-city-remove"${citySel.buildings.length ? '' : ' disabled'}>Remove</button></div>` : '<p class="muted">No cities yet.</p>')}
         ${sec('gov', 'Force government', 'Shift+F7', `<div class="cheat-row"><select data-testid="cheat-gov-civ">${civOpts(pid)}</select><select data-testid="cheat-gov-id">${GOVERNMENTS.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-gov">Set</button></div>`)}
         ${sec('year', 'Game year', 'Shift+F4', `<div class="cheat-row"><input type="number" data-testid="cheat-year" value="${g.year}" step="10" /><span class="muted">${fmtYear(g.year)} (negative = BC)</span><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-year-set">Set</button></div>`)}
         ${sec('civ', 'Play as another civilization', 'Shift+F3', `<div class="cheat-row"><select data-testid="cheat-civ-id">${civOpts(pid)}</select><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-civ">Switch</button></div>`)}
         ${sec('kill', 'Destroy civilization', 'Shift+F5', `<div class="cheat-row"><select data-testid="cheat-kill-id">${civs.filter((c) => c.id !== pid).map((c) => `<option value="${c.id}">${esc(CIVS[c.id]?.name ?? '')}</option>`).join('')}</select><button type="button" class="btn btn--sm btn--danger" data-testid="cheat-kill"${civs.length > 1 ? '' : ' disabled'}>Destroy</button></div>`)}
+        ${sec('editors', 'Editors', 'Ctrl+Shift+K / P', `<div class="cheat-editors"><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-open-king">Edit King</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-open-scenario">Scenario Parameters</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-open-mapedit">Map Editor</button><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-open-rules">Rules Editor</button></div>`)}
         ${sec('terrain', 'Terrain at cursor', 'Shift+F8', `<div class="cheat-row"><select data-testid="cheat-terrain">${terrains.map((t) => `<option value="${t}"${t === tile.terrain ? ' selected' : ''}>${esc(TERRAIN_NAMES[t])}</option>`).join('')}</select><select data-testid="cheat-terrain-imp"><option value="">No improvement</option>${['irrigation', 'farmland', 'mine', 'fortress'].map((i) => `<option value="${i}"${tile.improvement === i ? ' selected' : ''}>${i}</option>`).join('')}</select></div><div class="cheat-row"><label class="cheat-chk"><input type="checkbox" data-testid="cheat-terrain-road"${tile.road ? ' checked' : ''} />Road</label><label class="cheat-chk"><input type="checkbox" data-testid="cheat-terrain-river"${tile.river ? ' checked' : ''} />River</label><label class="cheat-chk"><input type="checkbox" data-testid="cheat-terrain-poll"${tile.pollution ? ' checked' : ''} />Pollution</label><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-terrain-apply">Apply</button></div>`)}
       </div>
       <div class="win__foot"><button type="button" class="btn btn--secondary" data-testid="cheat-off">Turn cheats off</button><span class="spacer"></span><button type="button" class="btn btn--primary" data-testid="cheat-done">Done</button></div>
@@ -313,6 +383,40 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
     app.updateHUD();
     again(msg);
   };
+  q<HTMLSelectElement>('cheat-edit-unit')?.addEventListener('change', () => {
+    editUnitId = Number(val('cheat-edit-unit'));
+    showCheatPanel(app, focus);
+  });
+  q<HTMLSelectElement>('cheat-city-id')?.addEventListener('change', () => {
+    editCityId = Number(val('cheat-city-id'));
+    showCheatPanel(app, focus);
+  });
+  on('cheat-unit-apply', () => {
+    const id = Number(val('cheat-edit-unit'));
+    editUnitId = id;
+    const home = val('cheat-unit-home');
+    cheatEditUnit(app, id, {
+      veteran: !!q<HTMLInputElement>('cheat-unit-edit-vet')?.checked,
+      hp: Number(val('cheat-unit-hp')),
+      moves: Number(val('cheat-unit-mv')),
+      homeCityId: home === '' ? null : Number(home),
+    });
+    again('Unit updated');
+  });
+  on('cheat-city-rename', () => {
+    editCityId = Number(val('cheat-city-id'));
+    again(cheatRenameCity(app, editCityId, val('cheat-city-name')) ? 'City renamed' : 'Enter a name');
+  });
+  on('cheat-city-prod-set', () => {
+    editCityId = Number(val('cheat-city-id'));
+    cheatCityProduction(app, editCityId, val('cheat-city-prod'), Number(val('cheat-city-shields')));
+    again('Production set');
+  });
+  on('cheat-city-remove', () => {
+    editCityId = Number(val('cheat-city-id'));
+    cheatRemoveBuilding(app, editCityId, val('cheat-city-rm-bld'));
+    again('Improvement removed');
+  });
   on('cheat-unit-vet-toggle', () => editUnit((u) => (u.veteran = (u.veteran ? 0 : 1) as typeof u.veteran), 'Veteran status toggled'));
   on('cheat-unit-heal', () => editUnit((u) => (u.hp = u.maxHp), 'Unit healed'));
   on('cheat-unit-moves', () => editUnit((u) => (u.movesLeft = g.getUnitType(u.typeId).moves), 'Moves restored'));
@@ -323,10 +427,12 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
   on('cheat-unit', () => again(cheatCreateUnit(app, Number(val('cheat-unit-civ')), val('cheat-unit-type'), cur.x, cur.y, !!q<HTMLInputElement>('cheat-unit-vet')?.checked)));
   on('cheat-destroy-units', () => again(`${cheatDestroyUnitsAt(app, cur.x, cur.y)} unit(s) destroyed`));
   on('cheat-city-apply', () => {
+    editCityId = Number(val('cheat-city-id'));
     cheatCitySize(app, Number(val('cheat-city-id')), Number(val('cheat-city-size')));
     again('City size set');
   });
   on('cheat-city-add', () => {
+    editCityId = Number(val('cheat-city-id'));
     cheatAddBuilding(app, Number(val('cheat-city-id')), val('cheat-city-bld'));
     again('Improvement added');
   });
@@ -359,5 +465,9 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
     app.closeOverlayToMap();
   });
   on('cheat-done', () => app.closeOverlayToMap());
+  on('cheat-open-king', () => showEditKing(app));
+  on('cheat-open-scenario', () => showScenarioParams(app));
+  on('cheat-open-mapedit', () => openMapEditor(app));
+  on('cheat-open-rules', () => showRulesEditor(app));
   overlay.querySelector('.cheat-sec.focus')?.scrollIntoView({ block: 'nearest' });
 }

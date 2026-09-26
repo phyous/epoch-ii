@@ -1,5 +1,6 @@
 import { ART_ALIAS } from '../game/types';
 import type { Terrain } from '../game/types';
+import type { CityStylesMeta } from './cityStyleSprites';
 
 export interface RiverSheetMeta {
   frameW: number;
@@ -44,6 +45,9 @@ export interface AssetPack {
   unitMeta: UnitSheetMeta;
   cities: HTMLImageElement;
   cityMeta: CitySheetMeta;
+  /** Era / culture city sprites (cities_styles.png; MV-06). Optional: cities.png is the fallback. */
+  cityStyles?: HTMLImageElement;
+  cityStylesMeta?: CityStylesMeta;
   fog: HTMLImageElement;
   unexplored: HTMLImageElement;
   improvements: HTMLImageElement;
@@ -245,6 +249,16 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     specials = undefined;
   }
 
+  // Era / culture city sprites (optional: the renderer falls back to cities.png).
+  let cityStyles: HTMLImageElement | undefined;
+  let cityStylesMeta: CityStylesMeta | undefined;
+  try {
+    [cityStyles, cityStylesMeta] = await Promise.all([loadImage('./assets/cities_styles.png'), loadJSON<CityStylesMeta>('./assets/cities_styles.json')]);
+  } catch {
+    cityStyles = undefined;
+    cityStylesMeta = undefined;
+  }
+
   report('Ready…', total, total);
 
   return {
@@ -259,6 +273,8 @@ export async function loadAssets(onProgress?: AssetProgress): Promise<AssetPack>
     unitMeta,
     cities,
     cityMeta,
+    cityStyles,
+    cityStylesMeta,
     fog,
     unexplored,
     improvements,

@@ -23,7 +23,8 @@ import type { City, CivState, GovernmentId } from '../../src/game/types';
 import {
   availableTechs, advanceResearch, researchCostFor, unlockedUnits, canResearch, canProduce, advanceResearchGoal,
 } from '../../src/game/tech';
-import { cityPollution, tickGlobalWarming } from '../../src/game/pollution';
+import { cityPollution, tickGlobalWarming, warmingRisk } from '../../src/game/pollution';
+import { triremeLossRisk } from '../../src/game/techBonuses';
 import { declareWar, playerSneakAttack } from '../../src/game/diplomacy';
 import { performSpyAction } from '../../src/game/espionage';
 import { RNG } from '../../src/game/rng';
@@ -262,7 +263,11 @@ guard('TECH-EFFECTS', () => {
   civ.techs.push('nuclear_power');
   rec('TECH-62', g.unitMaxMoves(p, 'destroyer') === m0 + 1, `Destroyer moves ${m0} -> ${g.unitMaxMoves(p, 'destroyer')} with Nuclear Power`);
   const jobsSrc = readFileSync(new URL('../../src/game/types.ts', import.meta.url), 'utf8');
-  rec('TECH-68', /'airbase'/.test(jobsSrc), 'no Airbase terrain job');
+  const airbaseJob = /'airbase'/.test(jobsSrc);
+  rec('TECH-68', airbaseJob, airbaseJob ? 'Airbase terrain job present' : 'no Airbase terrain job');
+  // Navigation (and Seafaring) cut the chance a Trireme is lost out of sight of land.
+  const risk = (techs: string[]) => triremeLossRisk({ techs } as unknown as CivState);
+  rec('TECH-60', risk([]) > risk(['seafaring']) && risk(['seafaring']) > risk(['seafaring', 'navigation']), `trireme loss risk ${risk([])} -> ${risk(['seafaring'])} -> ${risk(['seafaring', 'navigation'])} with Navigation`);
   const s = g.spawnUnit(p, 'settler', 9, 9);
   civ.techs = civ.techs.filter((t) => !['railroad', 'refrigeration', 'bridge_building'].includes(t));
   g.map.tiles[9]![9]!.road = true;
@@ -272,7 +277,7 @@ guard('TECH-EFFECTS', () => {
   g.map.tiles[9]![9]!.improvement = 'irrigation';
   const farmNo = g.jobCheck(s, 'farmland').ok;
   civ.techs.push('refrigeration');
-  rec('TECH-72', !farmNo && g.jobCheck(s, 'farmland').ok, 'Refrigeration gates farmland');
+  rec('TECH-72', !farmNo && g.jobCheck(s, 'farmland').ok, 'Refrigeration gates farmland (Supermarket +50% on farmland: A3 BLD-41)');
   g.map.tiles[9]![9]!.road = false;
   g.map.tiles[9]![9]!.river = true;
   const bridgeNo = g.jobCheck(s, 'road').ok;
@@ -1310,6 +1315,16 @@ guard('POL-08', () => {
     hit = /Pollution near/.test(logs(g));
   }
   rec('POL-08', hit, 'Pollution near <city> notice');
+});
+
+guard('POL-09', () => {
+  // Fallout (nukes) counts in the climate check exactly like pollution; the HUD sun gauge shows it.
+  const { g } = board();
+  const land = g.map.tiles.flat().filter((t) => t.terrain !== 'ocean');
+  const st = { pressure: 0, events: 0 };
+  for (const t of land.slice(0, Math.ceil(land.length * 0.2))) (t as { fallout?: boolean }).fallout = true;
+  tickGlobalWarming(g.map, new RNG(3), st, 0);
+  rec('POL-09', st.pressure > 0 && warmingRisk(g.map, st) > 0, `fallout on 20% of land: warming pressure ${st.pressure}, gauge ${warmingRisk(g.map, st).toFixed(2)}; nuclear winter: nukes.ts tickNuclearWinter`);
 });
 
 // ---------------------------------------------------------------------------

@@ -461,6 +461,10 @@ function renderWonders(app: App): string {
           : `<span class="muted">Built somewhere in the world</span>`;
         if (obsolete) status += ` <span class="chip chip--war" data-testid="wonder-obsolete">Obsolete</span>`;
         cls = own ? 'wonder-ours' : 'wonder-theirs';
+      } else if (g.lostWonders?.includes(b.id)) {
+        // Civ II: the wonder's city was destroyed; it is gone for good (WON-05).
+        status = `<span class="chip chip--war" data-testid="wonder-lost">Lost</span> <span class="muted">destroyed with its city</span>`;
+        cls = 'wonder-lost';
       } else {
         const ownBuilders = g.cities.filter((c) => c.civId === pid && c.production === b.id);
         const rivals = g.cities.filter((c) => c.civId !== pid && c.production === b.id && pc.embassies.includes(c.civId));

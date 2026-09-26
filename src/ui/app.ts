@@ -56,6 +56,9 @@ import {
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
+import { heraldPreroll } from './herald';
+import { playArrivalOnce, noticeAiLaunches } from './launchUi';
+import { animateEndScreen } from './endAnim';
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
@@ -63,6 +66,7 @@ import { emptyState } from './emptyState';
 import { playExit, watchEnter } from './motion';
 import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
+import { cityViewButtonHtml, bindCityViewButton } from './cityView';
 import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
 import { installMenus, toggleMenuPanel } from './menus';
 import { Moments, reduceMotion } from './moments';
@@ -74,6 +78,10 @@ import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from 
 import { startCombatBeat } from './combatBeat';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow, saveThumbnail } from './saves2';
+import { checkTutorial } from './tutorial';
+import { decorateAdvice } from './advice';
+import { maybeAutoEndTurn } from './autoEnd';
+import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
@@ -1246,7 +1254,7 @@ export class App {
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
     } else {
-      playEraBed(game.playerInWar());
+      playEraBed(game.playerInWar(), game.musicEra());
     }
     this.loop();
   }
@@ -6135,6 +6143,7 @@ export class App {
   updateHUD(): void {
     const g = this.game;
     if (!g) return;
+    noticeAiLaunches(this);
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     {
@@ -6303,6 +6312,7 @@ export class App {
           <p class="sr-only">HP ${u.hp}/${u.maxHp} · ${vet} · Home: ${home ? home.name : 'none (free)'}</p>
           <p class="sr-only" data-testid="unit-gov">Gov: ${governmentLabel(civ)}</p>`;
         card?.setAttribute('data-kind', 'unit');
+        mountUnitStack(this, up as HTMLElement, u.x, u.y);
       } else {
         const selCity = g.selectedCity();
         if (selCity && selCity.civId === g.config.playerCivId) {
@@ -7501,7 +7511,10 @@ export class App {
           </div>
         </div>
         <div class="city-land-wells" aria-hidden="true">${wells}</div>
-        <button type="button" class="city-autoassign" data-testid="btn-city-autoassign" title="Put every citizen on the best tiles (or click the city centre)">Auto-assign</button>
+        <div class="city-land-tools">
+          ${cityViewButtonHtml()}
+          <button type="button" class="city-autoassign" data-testid="btn-city-autoassign" title="Put every citizen on the best tiles (or click the city centre)">Auto-assign</button>
+        </div>
         ${gridSummary}
         <div class="city-tile-detail" data-testid="city-tile-detail" aria-live="polite">${focusTip || detailDefault}</div>
       </div>`;
@@ -7742,6 +7755,7 @@ export class App {
     overlay.querySelector('[data-testid="mood-breakdown"]')?.addEventListener('toggle', (ev) => {
       this.moodOpen = (ev.currentTarget as HTMLDetailsElement).open;
     });
+    decorateAdvice(this, overlay, city);
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
         // NEXTIDLE follow-up3: never let city-panel prod clicks throw .length
@@ -7895,6 +7909,7 @@ export class App {
       this.updateHUD();
     });
     bindCityExtras(this, overlay, city);
+    bindCityViewButton(this, overlay, city);
     bindPediaLinks(this, overlay);
     this.bindModalClose(overlay, () => {
       this.namePromptCityId = null;
@@ -8873,7 +8888,7 @@ export class App {
    * opened; `onDone` runs after the last one is answered.
    */
   showDiploEvents(onDone?: () => void): boolean {
-    return showNextDiploEvent(this, onDone);
+    return heraldPreroll(this, () => showNextDiploEvent(this, onDone));
   }
 
   /** Debug / e2e: force an AI contact event and show it. */
@@ -9818,6 +9833,12 @@ export class App {
     requestAnimationFrame(() => {
       this.tipQueued = false;
       try {
+        checkTutorial(this);
+        maybeAutoEndTurn(this);
+      } catch (e) {
+        console.warn('tutorial/auto-end', e);
+      }
+      try {
         this.updateTip();
       } catch {
         /* tips are best-effort */
@@ -10277,6 +10298,7 @@ export class App {
         }
       });
     });
+    decorateAdvice(this, overlay, city);
     overlay.querySelectorAll('[data-prod]').forEach((el) => {
       el.addEventListener('click', () => {
         sfxUiClick();
@@ -10359,6 +10381,7 @@ export class App {
   }
 
   showEndScreen(): void {
+    if (playArrivalOnce(this, () => this.showEndScreen())) return;
     const g = this.game!;
     const v = g.victory!;
     const win = v.winnerCivId === g.config.playerCivId;
@@ -10510,6 +10533,7 @@ export class App {
     }
     // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: the disc goes quiet under victory/defeat
     this.syncEndTurnToast();
+    animateEndScreen(overlay, g.scoreHistory, hall.place);
   }
 
   /** World > Civilization Score (Civ II F9): the score breakdown advisor tab. */

@@ -871,3 +871,6 @@
 .city-v2 .cg-head > :not(button) { pointer-events: none; }
 .city-v2 .city-facts .city-yield-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 var(--sp-3); font-size: var(--fs-caption); color: var(--ink-500); }
 .city-v2 .city-facts .yield-leg-item { display: inline-flex; align-items: center; gap: 4px; }
+.city-v2 .city-land-tools { position: absolute; top: var(--sp-3); right: var(--sp-3); z-index: 4; display: flex; gap: var(--sp-2); }
+.city-v2 .city-land-tools .city-autoassign { position: static; }
+.city-v2 .city-land-tools .cv-open { min-height: 36px; }

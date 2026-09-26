@@ -1,0 +1,183 @@
+/*
+ * Cheat-mode editors (A4 CHT-13…18): Edit King, Scenario Parameters, Rules Editor
+ * (parchment windows in the overlay) and the Map Editor floating palette.
+ */
+
+/* ---------- Editor windows ---------- */
+.overlay > .modal.ed-modal { width: min(640px, 96vw); max-width: min(640px, 96vw); }
+.overlay > .modal.ed-modal--rules { width: min(760px, 96vw); max-width: min(760px, 96vw); }
+.ed-body { overflow-y: auto; font-size: var(--fs-small); }
+.ed-lead { margin: 0 0 var(--sp-2); }
+.ed-muted { color: var(--ink-500); font-weight: 400; font-size: var(--fs-caption); }
+.ed-h {
+  margin: var(--sp-4) 0 var(--sp-2);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-700);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: baseline;
+}
+.ed-h .ed-muted { letter-spacing: 0; text-transform: none; }
+.ed-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
+.ed-field { display: flex; flex-direction: column; gap: var(--sp-1); font-weight: 700; color: var(--ink-700); min-width: 0; }
+.ed-field--wide { grid-column: 1 / -1; }
+.ed-field > span.ed-muted { display: inline; }
+.ed-field input, .ed-field select, .ed-row select, .ed-filter,
+.ed-table input[type='number'] {
+  min-height: 36px;
+  font: inherit;
+  font-weight: 400;
+  font-size: var(--fs-small);
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--ink-900);
+  background: var(--parch-50);
+  border: 1px solid var(--parch-400);
+  border-radius: var(--r-2);
+  padding: 0 var(--sp-2);
+  min-width: 0;
+}
+.ed-field input:focus-visible, .ed-field select:focus-visible, .ed-table input:focus-visible, .ed-filter:focus-visible {
+  outline: 2px solid var(--brass-500);
+  outline-offset: 1px;
+}
+.ed-chk { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 36px; font-weight: 500; color: var(--ink-900); cursor: pointer; }
+.ed-chk input { width: 18px; height: 18px; accent-color: var(--brass-600); }
+.ed-checks { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-5); }
+.ed-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.ed-row .spacer { flex: 1; }
+.ed-scroll { overflow: auto; border: var(--hairline-parch); border-radius: var(--r-2); background: rgba(255, 250, 235, 0.35); }
+.ed-scroll--rules { max-height: min(52vh, 460px); margin-top: var(--sp-2); }
+.ed-table { width: 100%; border-collapse: collapse; }
+.ed-table th, .ed-table td { padding: var(--sp-1) var(--sp-2); text-align: left; border-bottom: var(--hairline-parch); white-space: nowrap; }
+.ed-table tbody tr:last-child > * { border-bottom: 0; }
+.ed-table th[scope='row'] { font-weight: 700; color: var(--ink-900); }
+.ed-table--king td input { width: 5.5rem; }
+.ed-table--rules thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--parch-200);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-700);
+}
+.ed-table--rules th[scope='row'] { position: sticky; left: 0; z-index: 1; background: var(--parch-100); }
+.ed-table--rules thead th:first-child { left: 0; z-index: 3; }
+.ed-table--rules td input { width: 4.25rem; text-align: right; }
+.ed-table input.is-edited { border-color: var(--ochre-600); background: var(--ochre-200); font-weight: 700; }
+.ed-tabs { display: inline-flex; border: 1px solid var(--parch-400); border-radius: var(--r-2); overflow: hidden; }
+.ed-tab {
+  min-height: 36px;
+  padding: 0 var(--sp-4);
+  font: inherit;
+  font-weight: 700;
+  color: var(--ink-700);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.ed-tab + .ed-tab { border-left: 1px solid var(--parch-400); }
+.ed-tab.is-on { background: var(--oak-700); color: var(--brass-200); }
+.ed-filter { flex: 1; min-width: 8rem; max-width: 16rem; margin-left: auto; }
+@media (max-width: 560px) {
+  .ed-grid { grid-template-columns: 1fr; }
+  .ed-table--rules td input { width: 3.4rem; }
+  .ed-table--rules th, .ed-table--rules td { padding: var(--sp-1); }
+  .ed-filter { max-width: none; }
+}
+
+/* ---------- Cheat panel additions ---------- */
+.cheat-lbl { display: inline-flex; align-items: center; gap: 0.25rem; font-size: var(--fs-small); }
+.cheat-row input[type='text'] { min-height: 32px; font-size: var(--fs-small); max-width: 190px; }
+.cheat-editors { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+
+/* ---------- Map editor palette ---------- */
+.med.modal {
+  position: absolute;
+  z-index: 45;
+  left: 12px;
+  top: calc(var(--hud-top-height, 2.625rem) + 12px);
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100% - var(--hud-top-height, 2.625rem) - 24px);
+  pointer-events: auto;
+}
+.med__body { padding: var(--sp-2) var(--sp-3) var(--sp-3); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-small); }
+.med__tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-1); }
+.med__tool, .med__segbtn {
+  min-height: 34px;
+  padding: 0 var(--sp-2);
+  font: inherit;
+  font-weight: 700;
+  font-size: var(--fs-small);
+  color: var(--ink-700);
+  background: var(--parch-50);
+  border: 1px solid var(--parch-400);
+  border-radius: var(--r-2);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+}
+.med__tool:hover, .med__segbtn:hover { border-color: var(--brass-500); }
+.med__tool.is-on, .med__segbtn.is-on { background: var(--oak-700); color: var(--brass-200); border-color: var(--oak-950); }
+.med__tool:focus-visible, .med__segbtn:focus-visible { outline: 2px solid var(--brass-500); outline-offset: 1px; }
+.med__segbtn svg, .med .btn svg { width: 16px; height: 16px; }
+.med__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.med__row select {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--ink-900);
+  background: var(--parch-50);
+  border: 1px solid var(--parch-400);
+  border-radius: var(--r-2);
+}
+.med__seg { display: inline-flex; }
+.med__seg .med__segbtn { border-radius: 0; }
+.med__seg .med__segbtn:first-child { border-radius: var(--r-2) 0 0 var(--r-2); }
+.med__seg .med__segbtn:last-child { border-radius: 0 var(--r-2) var(--r-2) 0; border-left: 0; }
+.med__meta { margin-left: auto; color: var(--ink-500); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.med__status {
+  margin: 0;
+  min-height: 2.6em;
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-caption);
+  color: var(--ink-700);
+  background: rgba(90, 65, 15, 0.07);
+  border-radius: var(--r-2);
+  font-variant-numeric: tabular-nums;
+}
+.med__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.med__foot .spacer { flex: 1; }
+#game.med-on #map-canvas { cursor: crosshair !important; }
+@media (max-width: 700px) {
+  .med.modal {
+    left: 6px;
+    right: 6px;
+    top: auto;
+    bottom: 6px;
+    width: auto;
+    max-width: none;
+    max-height: 46vh;
+  }
+  .med__tools { grid-template-columns: repeat(5, 1fr); }
+  .med__tool { padding: 0 var(--sp-1); font-size: var(--fs-caption); }
+}
+
+/* Parchment windows use light form controls (unchecked boxes were dark). */
+.ed-modal, .med { color-scheme: light; }
+@media (max-width: 560px) {
+  .ed-table--king td.ed-muted { display: none; }
+  .ed-table--king td input { width: 4.5rem; }
+  [data-testid='scenario-params'] .civ2-titlebar .title-meta { display: none; }
+}

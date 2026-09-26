@@ -67,6 +67,12 @@ import { landmassLabel } from '../../src/game/wonders';
 import { cityStyleOf } from '../../src/game/cityStyle';
 import { exportWorld } from '../../src/game/premade';
 import { tileAt } from '../../src/game/geo';
+import { taxBonusPct, shieldBonusPct } from '../../src/game/economy';
+import { cityPollution } from '../../src/game/pollution';
+import { inciteCost } from '../../src/game/espionage';
+import { sdiGuard, checkMeltdowns } from '../../src/game/nukes';
+import { HILL_CITY_BONUS } from '../../src/game/combat';
+import { saveGame } from '../../src/game/save';
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -416,7 +422,7 @@ safe('TER-05', () => {
   const refused = !g.jobCheck(s, 'road').ok;
   const base = tileBaseYield({ ...t, river: false }, civ).trade;
   const withR = tileBaseYield(t, civ).trade;
-  check('TER-05', refused && withR === base + 1, `road on river refused w/o Bridge Building: ${refused}; river trade +${withR - base}; defence x1.25 not x1.5`);
+  check('TER-05', refused && withR === base + 1 && RIVER_BONUS === 1.5, `road on river refused w/o Bridge Building: ${refused}; river trade +${withR - base}; river defence x${RIVER_BONUS}`);
 });
 safe('TER-06', () => {
   const grassSpecials = SPECIALS.filter((s) => s.terrains.includes('grassland')).map((s) => s.name);
@@ -1696,6 +1702,197 @@ safe('GEN-14', () => {
   const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 2, rules: { accelerated: true } });
   const settlers = g.units.filter((u) => u.civId === 0 && u.typeId === 'settler').length;
   check('GEN-14', settlers >= 3 && g.civs[0]!.techs.length >= 4, `Accelerated Startup: ${settlers} settlers, ${g.civs[0]!.techs.length} advances`);
+});
+
+// ---------------------------------------------------------------------------
+section('gaps2 re-audit: effects of rows once PARTIAL/MISSING');
+// ---------------------------------------------------------------------------
+safe('BLD-06/28', () => {
+  const { g, p } = board();
+  const c = city(g, p, 15, 5, 4);
+  c.buildings.push('airport', 'port');
+  const f = g.spawnUnit(p, 'fighter', 15, 5);
+  const s = g.spawnUnit(p, 'destroyer', 15, 5);
+  f.hp = 3;
+  s.hp = 3;
+  g.endTurn();
+  check('BLD-06', f.veteran === 1 && f.hp === f.maxHp && bld('airport').cost === 160, `Airport: fighter veteran ${f.veteran}, repaired to ${f.hp}/${f.maxHp} in one turn (airlift: A2 MOVE-11b)`);
+  check('BLD-28', s.veteran === 1 && s.hp === s.maxHp && !!bld('port').requiresCoast, `Port Facility: destroyer veteran ${s.veteran}, repaired to ${s.hp}/${s.maxHp}; coastal only`);
+});
+safe('BLD-08/39', () => {
+  const c = { buildings: ['marketplace'] } as unknown as City;
+  const m = taxBonusPct(c);
+  c.buildings.push('bank');
+  const b = taxBonusPct(c);
+  c.buildings.push('stock_exchange');
+  const x = taxBonusPct(c);
+  const bankNoMkt = taxBonusPct({ buildings: ['bank', 'stock_exchange'] } as unknown as City);
+  check('BLD-08', m === 50 && b === 100 && bld('bank').needs === 'marketplace', `tax+lux bonus: Marketplace +${m}%, +Bank +${b}% (Bank needs Marketplace; alone +${bankNoMkt}%)`);
+  check('BLD-39', x === 150 && bld('stock_exchange').needs === 'bank', `+Stock Exchange +${x}% (needs Bank)`);
+});
+safe('BLD-15b', () => {
+  const { g, p, e } = board();
+  const c = city(g, e, 8, 8, 5);
+  g.spawnUnit(e, 'warrior', 8, 8);
+  const civ = g.civs[e]!;
+  const c0 = inciteCost(c, civ);
+  c.buildings.push('courthouse');
+  const c1 = inciteCost(c, civ);
+  civ.government = 'commonwealth';
+  civ.anarchyTurns = 0;
+  const pc = city(g, p, 4, 4, 6);
+  g.civs[p]!.government = 'commonwealth';
+  g.civs[p]!.luxRate = 0;
+  pc.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  const u0 = mood(g, pc);
+  pc.buildings.push('courthouse');
+  const u1 = mood(g, pc);
+  const better = u1.happy > u0.happy || u1.unhappy < u0.unhappy;
+  check('BLD-15', c1 >= c0 * 2 - 1 && better, `incite cost ${c0} -> ${c1} with courthouse; Democracy mood better with courthouse: ${better}`);
+});
+safe('BLD-19/24/29/38', () => {
+  const plant = (id: string) => shieldBonusPct({ buildings: ['factory', id] } as unknown as City, false);
+  const noFactory = shieldBonusPct({ buildings: ['power_plant'] } as unknown as City, false);
+  const pol = (b: string[]) => cityPollution({ buildings: ['factory', ...b], size: 1 } as unknown as City, 60).industry;
+  const base = pol([]);
+  check('BLD-29', plant('power_plant') === 50 && noFactory === 0 && bld('power_plant').needs === 'factory', `Factory+Power Plant +${plant('power_plant')}% (needs Factory; without +${noFactory}%)`);
+  check('BLD-19', plant('hydro_plant') === 50 && pol(['hydro_plant']) === Math.floor(base / 2), `Hydro +${plant('hydro_plant')}%; factory pollution ${base} -> ${pol(['hydro_plant'])}`);
+  check('BLD-38', plant('solar_plant') === 50 && pol(['solar_plant']) === 0, `Solar +${plant('solar_plant')}%; factory pollution ${base} -> ${pol(['solar_plant'])} (and slows warming: game.ts solar count)`);
+  // Nuclear Plant: as Hydro, but melts down in disorder until Fusion Power.
+  const { g, p } = board();
+  const c = city(g, p, 6, 6, 8);
+  c.buildings.push('factory', 'nuclear_plant');
+  let melted = 0;
+  for (let i = 0; i < 12 && c.buildings.includes('nuclear_plant'); i++) melted += checkMeltdowns(g, g.civs[p]!, () => true).length;
+  const c2 = city(g, p, 10, 10, 8);
+  c2.buildings.push('factory', 'nuclear_plant');
+  g.civs[p]!.techs.push('fusion_power');
+  const safeFusion = checkMeltdowns(g, g.civs[p]!, () => true).length === 0;
+  check('BLD-24', plant('nuclear_plant') === 50 && pol(['nuclear_plant']) === Math.floor(base / 2) && melted === 1 && safeFusion, `Nuclear +${plant('nuclear_plant')}%; meltdown in disorder: ${melted === 1}; none after Fusion Power: ${safeFusion}`);
+});
+safe('BLD-21', () => {
+  const f = shieldBonusPct({ buildings: ['factory'] } as unknown as City, false);
+  const m = shieldBonusPct({ buildings: ['factory', 'mfg_plant'] } as unknown as City, false);
+  const mp = shieldBonusPct({ buildings: ['factory', 'mfg_plant', 'power_plant'] } as unknown as City, false);
+  const alone = shieldBonusPct({ buildings: ['mfg_plant'] } as unknown as City, false);
+  check('BLD-21', m > f && mp === 100 && alone === 0 && bld('mfg_plant').needs === 'factory', `Factory +${f}%, +Mfg Plant +${m}%, +plant +${mp}% (Civ II rules.txt: 25/25 + 25/25); Mfg alone +${alone}%`);
+});
+safe('BLD-31/43', () => {
+  check('BLD-31', bld('research_lab').needs === 'university' && bld('university').needs === 'library', `Research Lab needs University; University needs Library (+50% each: BLD-20/43 above)`);
+  check('BLD-43b', bld('university').cost === 160, `University cost ${bld('university').cost}`);
+});
+safe('BLD-33', () => {
+  const { g, p, e } = board();
+  const c = city(g, e, 8, 8, 5);
+  c.buildings.push('sdi');
+  const near = sdiGuard(g, p, 10, 10);
+  const far = sdiGuard(g, p, 12, 12);
+  const d = g.spawnUnit(e, 'musketman', 8, 8);
+  const m = g.spawnUnit(p, 'cruise_missile', 9, 9);
+  const s1 = combatStrengths(m, d, g.map.tiles[8]![8]!, c).defense;
+  c.buildings = c.buildings.filter((b) => b !== 'sdi');
+  const s0 = combatStrengths(m, d, g.map.tiles[8]![8]!, c).defense;
+  check('BLD-33', !!near && !far && Math.abs(s1 / s0 - 2) < 0.01, `SDI guards 3 tiles (2 away ${!!near}, 4 away ${!!far}); missile defence x${(s1 / s0).toFixed(2)}`);
+});
+safe('BLD-42b', () => {
+  const d = unhappyDelta('temple', ['mysticism']);
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  civ.techs = civ.techs.filter((t) => !['mysticism', 'polytheism'].includes(t));
+  civ.luxRate = 0;
+  const c = city(g, p, 5, 5, 8);
+  c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+  const a = mood(g, c).unhappy;
+  c.buildings.push('temple');
+  const t = a - mood(g, c).unhappy;
+  const o = city(g, p, 10, 10, 1);
+  o.buildings.push('oracle');
+  const withOracle = a - mood(g, c).unhappy;
+  check('BLD-42', d === 2 && withOracle === t * 2, `temple calms ${t}; with Mysticism ${d}; with the Oracle ${withOracle} (doubled)`);
+});
+safe('WON-05', () => {
+  const { g, p, e } = board();
+  const c = city(g, e, 8, 8, 1);
+  c.buildings.push('pyramids');
+  const mine = city(g, p, 4, 4, 3);
+  g.civs[p]!.techs.push('bronze_working', 'masonry');
+  g.destroyCity(c, `${c.name} was destroyed.`, [p, e]);
+  const lost = g.lostWonders.includes('pyramids');
+  const refuse = g.worldProductionBlock(mine, 'pyramids');
+  const store = new Map<string, string>();
+  const prevLs = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k), key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; } };
+  let back: Game | null = null;
+  let old: Game | null = null;
+  try {
+    g.save();
+    back = Game.tryLoad();
+    const data = g.serialize() as Record<string, unknown>;
+    delete data.lostWonders;
+    store.clear();
+    saveGame(data);
+    old = Game.tryLoad();
+  } finally {
+    (globalThis as any).localStorage = prevLs;
+  }
+  if (!back || !old) throw new Error('save round-trip failed');
+  check('WON-05', lost && !!refuse && back.lostWonders.includes('pyramids') && Array.isArray(old.lostWonders) && old.lostWonders.length === 0, `destroyed city's wonder lost: ${lost}; rebuild refused: "${refuse}"; persisted: ${back.lostWonders.join(',')}; old save loads: ${Array.isArray(old.lostWonders)}`);
+});
+safe('WON-33', () => {
+  const { g, p, e } = board();
+  const c = city(g, p, 4, 4, 5);
+  g.civs[p]!.techs.push('rocketry');
+  const before = g.worldProductionBlock(c, 'nuclear_msl');
+  const r = city(g, e, 10, 10, 3);
+  r.buildings.push('manhattan');
+  const after = g.worldProductionBlock(c, 'nuclear_msl');
+  check('WON-33', !!before && !after && bld('manhattan').cost === 600, `Nuclear Missile before Manhattan (rival's): "${before}"; after: ${after ?? 'allowed'}`);
+});
+safe('TER-15', () => {
+  const { g, p, e } = board();
+  const t = g.map.tiles[8]![8]!;
+  t.terrain = 'hills';
+  const c = city(g, e, 8, 8, 3);
+  const d = g.spawnUnit(e, 'spearman', 8, 8);
+  const a = g.spawnUnit(p, 'legion', 7, 8);
+  const inCity = combatStrengths(a, d, t, c);
+  const field = combatStrengths(a, d, t, undefined);
+  const ratio = inCity.defense / field.defense;
+  check('TER-15', HILL_CITY_BONUS === 1.5 && Math.abs(ratio - 1.5 * 1.5) < 0.05 && inCity.notes.some((n) => n.startsWith('hill city')), `hill city defence x${ratio.toFixed(2)} vs fortified-free field x1 (fortified x1.5, hill city x1.5); hills terrain x${TERRAIN_YIELD.hills.defense}`);
+});
+safe('GEN-08', () => {
+  const run = (difficulty: 'chieftain' | 'prince') => {
+    const g = new Game({ mapSize: 'tiny', difficulty, playerCivId: 0, seed: 7, scenario: 'tiny' });
+    const e = g.civs.find((c) => c.id !== 0 && !c.isBarbarian && c.alive)!.id;
+    const r0 = reputationOf(g, 0);
+    g.spyIncident(0, e);
+    return reputationOf(g, 0) - r0;
+  };
+  const chief = run('chieftain');
+  const prince = run('prince');
+  check('GEN-08', chief === 0 && prince < 0, `incident reputation change: Chieftain ${chief}, Prince ${prince}`);
+});
+safe('TECH-60', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  const risk = () => {
+    let lost = 0;
+    for (let i = 0; i < 400; i++) {
+      const u = g.spawnUnit(p, 'trireme', 17, 10);
+      g.endOfTurnHazards(p);
+      if (!g.units.includes(u)) lost++;
+      else g.removeUnit(u);
+    }
+    return lost / 400;
+  };
+  // Open ocean far from land (x >= 16 is ocean on the board).
+  civ.techs = civ.techs.filter((t) => t !== 'seafaring' && t !== 'navigation');
+  const r0 = risk();
+  civ.techs.push('seafaring');
+  const r1 = risk();
+  civ.techs.push('navigation');
+  const r2 = risk();
+  check('TECH-60', r0 > r1 && r1 > r2 && r2 > 0, `trireme loss out of sight of land: ${r0.toFixed(2)} -> Seafaring ${r1.toFixed(2)} -> Navigation ${r2.toFixed(2)}`);
 });
 
 // ---------------------------------------------------------------------------

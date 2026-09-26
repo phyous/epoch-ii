@@ -38,14 +38,15 @@
  {
   "id": "UI-04",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); probe UI-04",
-  "gap": "No City Report Options; Ctrl+E unbound.",
+  "status": "PASS",
+  "evidence": "src/ui/commands.ts cityreport (Ctrl+E); src/ui/reportPrefs.ts CITY_REPORT_OPTIONS; probe UI-04",
+  "gap": "gaps2 re-audit: Ctrl+E (drawer ▸ City Report Options on phone) opens Options at the City Report section (tune's nine filters). (Stale: build4 had bound it.)",
   "build4": {
    "from": "MISSING",
    "evidence": "src/ui/commands.ts (cityreport); probe UI-04",
    "note": "Ctrl+E opens Options at the production-prompt settings (the nearest equivalent). There is no separate City Report Options dialog."
-  }
+  },
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "UI-05",
@@ -93,9 +94,10 @@
  {
   "id": "UI-09",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/ui/app.ts:2945-3078 (onKeyDown); src/ui/app.ts:8821 showEndScreen; probe UI-09",
-  "gap": "No Retire command. The final score is shown only on victory/defeat."
+  "status": "PASS",
+  "evidence": "src/ui/commands.ts retire (Ctrl+R); src/ui/app.ts showRetire; probe UI-09",
+  "gap": "gaps2 re-audit: build3's Game ▸ Retire (Ctrl+R, drawer on phone) confirms, ends the game with the final score and enters the Hall of Fame.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "UI-10",
@@ -409,9 +411,10 @@
  {
   "id": "UI-37",
   "pri": "P1",
-  "status": "MISSING",
-  "evidence": "src/ui/app.ts:8832-8866 (end screen score only); probe UI-37",
-  "gap": "No in-game score or Civilization Rating screen. The end screen shows score, cities, techs and units only."
+  "status": "PASS",
+  "evidence": "src/ui/commands.ts score (F9); src/ui/scoreUi.ts scoreTable; probe UI-37",
+  "gap": "gaps2 re-audit: World ▸ Civilization Score (F9) shows the Civ II score lines (citizens, wonders, peace, future techs, pollution, spaceship, barbarians) and the Civilization Rating (build3).",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "UI-38",
@@ -492,9 +495,10 @@
  {
   "id": "UI-46",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/ui/app.ts:2479 showUnitsHere, 2721 showTileInfo (stack-pick); probe UI-46",
-  "gap": "The side panel shows only the selected unit. Stacks are picked from a map sheet (Units-here / stack picker), not the status panel."
+  "status": "PASS",
+  "evidence": "src/ui/unitStack.ts (mountUnitStack, activateUnit); src/ui/app.ts updateHUD unit panel; probe UI-46; e2e/gaps2-ui.spec.ts",
+  "gap": "gaps2: the status panel lists every own unit on the selected unit's tile; clicking one activates it (selects it and wakes it from sentry). A self-contained component the layout wave can place anywhere.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "UI-47",
@@ -619,8 +623,8 @@
   "id": "ADV-08",
   "pri": "P2",
   "status": "PARTIAL",
-  "evidence": "probe ADV-08",
-  "gap": "Advisors have no portraits; only a coloured urgency pip.",
+  "evidence": "public/assets/advisors.png; src/ui/councilUi.ts; probe ADV-08",
+  "gap": "Five original pixel-bust advisers with three moods each; no era costumes (each era would need five new busts × 3 moods).",
   "moments": {
    "from": "MISSING",
    "evidence": "public/assets/advisors.png; scripts/art/moments/advisors.mjs; probe ADV-08",
@@ -832,14 +836,15 @@
  {
   "id": "CSC-16",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/ui/app.ts:6215-6222 (static sprite)",
-  "gap": "No City View; only a 96 px city sprite in an otherwise empty panel.",
+  "status": "PASS",
+  "evidence": "src/ui/cityView.ts showCityView, cityViewButtonHtml; probe CSC-16; e2e/gaps2-cityview.spec.ts",
+  "gap": "gaps2: a View button on the city screen opens City View: an isometric diorama of the city's terrain, houses (by size), every improvement, walls, harbour and river, with wonders as landmarks, in the civ's era style. Tap or hover names a building.",
   "build4": {
    "from": "MISSING",
    "evidence": "design wave",
    "note": "City View is part of the design-led presentation wave."
-  }
+  },
+  "gaps2_from": "MISSING"
  },
  {
   "id": "CSC-17",
@@ -955,9 +960,10 @@
  {
   "id": "MV-06",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "public/assets/cities.json (4 tiers x open/walled)",
-  "gap": "Size and walls change the sprite; era and culture do not."
+  "status": "PASS",
+  "evidence": "scripts/art/build-city-styles.mjs; public/assets/cities_styles.png; src/ui/cityStyleSprites.ts; src/ui/renderer.ts drawCitySprite; probe MV-06",
+  "gap": "gaps2: map city sprites come in six styles (Bronze Age, Classical, Far East, Medieval, then Industrial and Modern for everyone) × 4 sizes × open/walled, each with its own materials and landmark; roofs keep the owner's colour.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "MV-07",
@@ -1160,8 +1166,8 @@
   "id": "PRES-05",
   "pri": "P2",
   "status": "PARTIAL",
-  "evidence": "",
-  "gap": "No High Council.",
+  "evidence": "src/ui/councilUi.ts showHighCouncil; probe PRES-05",
+  "gap": "High Council (moments wave): five advisers with moods from game state, and a Graphic Options toggle (gaps2). No era costumes, and they do not argue.",
   "moments": {
    "from": "MISSING",
    "evidence": "src/ui/councilUi.ts; src/game/council.ts; probe PRES-05",
@@ -1202,9 +1208,10 @@
  {
   "id": "PRES-09",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "",
-  "gap": "No City View."
+  "status": "PASS",
+  "evidence": "src/ui/cityViewArt.ts animateCityView; src/ui/cityViewLayout.ts; probe PRES-09; e2e/gaps2-cityview.spec.ts",
+  "gap": "gaps2: City View is animated (smoke, steam, lighthouse, water, people on the roads, twinkling wonders; still under reduced motion) and reflects the city's improvements. No separate festival scene for celebrating cities.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "PRES-10",
@@ -1223,9 +1230,10 @@
  {
   "id": "PRES-12",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "",
-  "gap": "No herald."
+  "status": "PASS",
+  "evidence": "src/ui/herald.ts heraldPreroll; src/ui/app.ts showDiploEvents; probe PRES-12; e2e/gaps2-pres.spec.ts",
+  "gap": "gaps2: an animated herald in the foreign civ's livery sounds a fanfare before each AI audience (a darker call for war or tribute), names the civ and the reason, then the audience opens (about 1.6 s; skippable; Graphic Options ▸ Animated heralds). It does not react to deals in the audience itself.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "PRES-13",
@@ -1249,30 +1257,34 @@
  {
   "id": "PRES-15",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/game/sound.ts:350-355; src/game/game.ts:2336, 4249, 4265",
-  "gap": "One generic cue (the ui-confirm sample) for founding and building; nothing for growth."
+  "status": "PASS",
+  "evidence": "src/game/sound.ts sfxCityFounded / sfxCityGrowth / sfxBuildingComplete / sfxUnitBuilt; src/game/game.ts hooks; probe PRES-15; scripts/sim/gaps2-sound-check.ts",
+  "gap": "gaps2: distinct synthesised cues for city founded, growth, improvement completed and unit completed (player cities only).",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "PRES-16",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/sound.ts:330-348",
-  "gap": "Only 2 combat samples (melee/ranged); no gun, cannon, missile or nuke variants."
+  "status": "PASS",
+  "evidence": "src/game/soundClass.ts combatClassOf; src/game/soundSynth.ts; scripts/sim/gaps2-sound-check.ts; probe PRES-16",
+  "gap": "gaps2: combat sounds by attacker class: melee, gun, cannon/artillery, naval guns, aircraft, missile and nuke, classified from the unit table (every unit type maps to a class).",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "PRES-17",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/game/sound.ts:387; src/game/game.ts:1298-1354",
-  "gap": "One move sample for all unit types."
+  "status": "PASS",
+  "evidence": "src/game/soundClass.ts moveClassOf; src/game/sound.ts sfxUnitMove; probe PRES-17; e2e/gaps2-sound.spec.ts",
+  "gap": "gaps2: move sounds by kind: foot, mounted, wheeled, ship and aircraft.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "PRES-18",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/game/sound.ts:6-8, 220-240",
-  "gap": "Title loop plus antiquity peace/war beds (3 tracks) that swap on war. No era progression; one track for the whole game."
+  "status": "PASS",
+  "evidence": "src/game/soundClass.ts eraTrack; src/game/soundSynth.ts era beds; src/ui/commands.ts music-pick; probe PRES-18; e2e/gaps2-sound.spec.ts",
+  "gap": "gaps2: the music follows the player's era: the antiquity peace/war tracks, then quiet synthesised, looping medieval, industrial and modern beds (peace and war each). All are in Pick Music and honour the music volume and mute.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "PRES-19",
@@ -1284,9 +1296,10 @@
  {
   "id": "PRES-20",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/ui/app.ts:8821-8890",
-  "gap": "The end screen is a static modal (banner plus 4 stats); no animation or retirement/Hall of Fame."
+  "status": "PASS",
+  "evidence": "src/ui/endAnim.ts animateEndScreen; src/ui/launchUi.ts playArrivalOnce; src/ui/app.ts showEndScreen / showRetire; e2e/gaps2-pres.spec.ts; probe PRES-20",
+  "gap": "gaps2: the end screen (victory, defeat or retirement) animates: the score and rating count up, the score history redraws with a year cursor, and the Hall of Fame row is marked as a new entry. A space win plays the arrival film first. There is no separate conquest scroll.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "PRES-21",
@@ -1310,16 +1323,18 @@
  {
   "id": "PRES-23",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "",
-  "gap": "Cities, citizens and advisers have no era art."
+  "status": "PARTIAL",
+  "evidence": "public/assets/cities_styles.png; src/ui/cityViewArt.ts; probe PRES-23",
+  "gap": "gaps2: cities change with era and culture (map sprites and City View). Citizens and advisers keep one look.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "PRES-24",
   "pri": "P2",
-  "status": "MISSING",
-  "evidence": "src/ui/screens.ts:65-210",
-  "gap": "No launch animation; the spaceship screen is text/pips."
+  "status": "PASS",
+  "evidence": "src/ui/launchUi.ts playLaunch, playArrival, noticeAiLaunches; src/ui/screens.ts launch hook; e2e/gaps2-pres.spec.ts; probe PRES-24",
+  "gap": "gaps2: launching plays a film at the capital's pad (countdown, ignition, ascent into space); arrival plays an approach and landing before the end screen. A rival's launch gets a small notice.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "PRES-25",
@@ -1357,9 +1372,10 @@
  {
   "id": "SAVE-04",
   "pri": "P3",
-  "status": "MISSING",
-  "evidence": "",
-  "gap": "No map save."
+  "status": "PASS",
+  "evidence": "src/ui/commands.ts savemap; src/ui/premadeUi.ts exportWorldFile; src/game/premade.ts (starts); e2e/gaps2-editors.spec.ts; probe SAVE-04",
+  "gap": "gaps2: Game ▸ Save Map… (and the map editor's Save Map) writes a map file (terrain, rivers, resources, start positions) that Start on Premade World reloads.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "SAVE-05",
@@ -1532,58 +1548,64 @@
  {
   "id": "CHT-13",
   "pri": "P3",
-  "status": "PARTIAL",
-  "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor.",
+  "status": "PASS",
+  "evidence": "src/ui/cheat.ts cheatEditUnit; probe CHT-13; e2e/gaps2-editors.spec.ts",
+  "gap": "gaps2: Edit Unit sets veteran, HP, moves and home city.",
   "build4": {
    "from": "MISSING",
    "evidence": "probe CHT-13",
    "note": "Edit unit: veteran, full HP, restore moves. No home-city edit."
-  }
+  },
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "CHT-14",
   "pri": "P3",
-  "status": "PARTIAL",
-  "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor.",
+  "status": "PASS",
+  "evidence": "src/ui/cheat.ts cheatRenameCity, cheatCityProduction, cheatRemoveBuilding; probe CHT-14; e2e/gaps2-editors.spec.ts",
+  "gap": "gaps2: Edit City sets size, name, production (any item, with shields) and adds or removes improvements.",
   "build4": {
    "from": "MISSING",
    "evidence": "probe CHT-14",
    "note": "Edit city: size and improvements. Rename is in the city screen; no production edit here."
-  }
+  },
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "CHT-15",
   "pri": "P3",
-  "status": "MISSING",
-  "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "status": "PASS",
+  "evidence": "src/game/editors.ts editKing; src/ui/editorsUi.ts showEditKing; probe CHT-15",
+  "gap": "gaps2: Edit King (Ctrl+Shift+K) edits leader name and gender, treasury, reputation, attitude and vendetta toward each civ; saved with the game.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "CHT-16",
   "pri": "P3",
-  "status": "MISSING",
-  "evidence": "no cheat/editor code in src",
-  "gap": "No cheat mode or editor."
+  "status": "PASS",
+  "evidence": "src/ui/editorsUi.ts showScenarioParams; src/game/editors.ts; src/game/game.ts checkTimeLimit / advanceYear / researchCost; probe CHT-16; scripts/sim/gaps2-editors-check.ts",
+  "gap": "gaps2: Scenario Parameters (Ctrl+Shift+P): name, end year, turn limit, years per turn, research cost, victory flags (space race, time-limit score) and goody-hut wipe/restore. The engine honours each one.",
+  "gaps2_from": "MISSING"
  },
  {
   "id": "CHT-17",
   "pri": "P3",
-  "status": "PARTIAL",
-  "evidence": "no cheat/editor code in src",
-  "gap": "No map editor.",
+  "status": "PASS",
+  "evidence": "src/ui/mapEditor.ts; src/game/editors.ts paintTiles, brushTiles, setStart; probe CHT-17; e2e/gaps2-editors.spec.ts",
+  "gap": "gaps2: Map Editor (Ctrl+Shift+M): paint terrain, rivers, resources, improvements, roads, rail, pollution, villages and start positions (1 tile or 3×3, drag to paint, seam-aware), then Save Map.",
   "build4": {
    "from": "MISSING",
    "evidence": "probe CHT-17",
    "note": "Terrain at cursor paints single tiles; no map file save."
-  }
+  },
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "CHT-18",
   "pri": "P3",
-  "status": "MISSING",
-  "evidence": "no cheat/editor code in src",
-  "gap": "No rules/unit editor."
+  "status": "PASS",
+  "evidence": "src/game/editors.ts applyRuleOverrides; src/ui/editorsUi.ts showRulesEditor; probe CHT-18; scripts/sim/gaps2-editors-check.ts",
+  "gap": "gaps2: the Rules Editor edits unit attack, defence, moves, HP, firepower and cost, and improvement cost and upkeep, for this game only. Overrides are saved and re-applied on load, reset for other games, and mark the game as cheated. Advances, civs and terrain are not editable.",
+  "gaps2_from": "MISSING"
  }
 ]

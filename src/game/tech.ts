@@ -439,8 +439,12 @@ export function unlockedUnits(civ: CivState): string[] {
     const u = id ? UNIT_TYPES.find((x) => x.id === id) : undefined;
     return !!u && (!u.requires || hasTech(civ, u.requires));
   };
+  // Unbuildable types (Barbarian Leader, legacy Tank/Legion) never appear in build lists.
   return UNIT_TYPES.filter(
-    (u) => (!u.requires || hasTech(civ, u.requires)) && !(u.obsoleteBy && available(u.obsoleteBy))
+    (u) =>
+      !u.unbuildable &&
+      (!u.requires || hasTech(civ, u.requires)) &&
+      !(u.obsoleteBy && available(u.obsoleteBy))
   ).map((u) => u.id);
 }
 

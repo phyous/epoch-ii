@@ -1,0 +1,199 @@
+/* City View (A4 CSC-16 / PRES-09): src/ui/cityView.ts.
+ * A parchment window holding an abyss viewport (DIRECTION §0 rule 2) with the pixel diorama,
+ * and a legend of the city's wonders and improvements. Phone: a full-width sheet, legend below. */
+
+.cv-layer.hidden { display: none; }
+.cv-layer { z-index: 9100; padding: var(--sp-4); }
+.cv-layer.is-entering { animation: win-backdrop-in var(--t-base) var(--ease-out) both; }
+.cv-layer.is-entering > .cv-win { animation: win-in var(--t-base) var(--ease-out) both; }
+.cv-layer.motion-ghost > .cv-win { animation: win-out var(--t-exit) var(--ease-in) both; }
+
+.confirm-layer .modal.cv-win {
+  width: auto;
+  max-width: min(1180px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+
+.cv-body {
+  display: grid;
+  grid-template-columns: auto minmax(220px, 280px);
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  min-height: 0;
+  overflow: auto;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+/* Viewport: a night-blue abyss with a warm lamp glow behind the town */
+.cv-stage {
+  --surface: var(--abyss-900);
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  border-radius: var(--r-2);
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 58%, rgba(232, 197, 106, 0.2), rgba(232, 197, 106, 0) 70%),
+    linear-gradient(180deg, #1b2533 0%, #121a25 55%, #0a0f16 100%);
+  box-shadow: var(--frame-brass), inset 0 0 40px rgba(0, 0, 0, 0.55);
+  padding: var(--sp-2);
+}
+.cv-stage[data-style='industrial'],
+.cv-win[data-style='industrial'] .cv-stage {
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 58%, rgba(214, 147, 35, 0.18), rgba(214, 147, 35, 0) 70%),
+    linear-gradient(180deg, #2a2724 0%, #1a1816 60%, #0e0c0a 100%);
+}
+.cv-win[data-style='modern'] .cv-stage {
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 58%, rgba(156, 198, 240, 0.2), rgba(156, 198, 240, 0) 70%),
+    linear-gradient(180deg, #1c2a3c 0%, #122033 55%, #0a0f16 100%);
+}
+.cv-canvas-wrap {
+  position: relative;
+  max-width: 100%;
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.cv-stage.is-zoomed .cv-canvas-wrap {
+  width: var(--cv-w);
+  height: var(--cv-h);
+  max-width: 100%;
+}
+.cv-canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  touch-action: manipulation;
+}
+.cv-zoom {
+  position: absolute;
+  right: var(--sp-2);
+  bottom: var(--sp-2);
+  gap: var(--sp-1);
+}
+
+/* Building name tip, anchored over the building */
+.cv-tip {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  display: grid;
+  gap: 1px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-2);
+  background: var(--oak-900);
+  color: var(--ink-on-oak);
+  box-shadow: 0 0 0 1px var(--brass-500), var(--e2);
+  font-size: var(--fs-small);
+  line-height: 1.25;
+  white-space: nowrap;
+  text-align: center;
+}
+.cv-tip b { font-weight: 800; color: var(--brass-200); }
+.cv-tip span { font-size: var(--fs-caption); color: var(--ink-on-oak-muted); }
+.cv-tip[hidden] { display: none; }
+
+/* Legend */
+.cv-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+}
+.cv-caption {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--ink-muted);
+}
+.cv-group { display: grid; gap: var(--sp-2); }
+.cv-h {
+  margin: 0;
+  padding-bottom: var(--sp-1);
+  border-bottom: var(--hairline-parch);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.cv-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.cv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 32px;
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid rgba(90, 65, 15, 0.35);
+  background: var(--parch-50, #fbf4e0);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-small);
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+.cv-chip .glyph { width: 14px; height: 14px; color: var(--brass-600); }
+.cv-chip--wonder {
+  background: linear-gradient(180deg, var(--brass-100), var(--brass-200));
+  border-color: var(--brass-500);
+}
+.cv-chip:hover,
+.cv-chip.is-on {
+  border-color: var(--brass-600);
+  box-shadow: 0 0 0 2px var(--brass-300);
+}
+.cv-empty,
+.cv-hint {
+  margin: 0;
+  font-size: var(--fs-caption);
+  color: var(--ink-muted);
+}
+.cv-hint { margin-top: auto; }
+
+/* City screen hook: the View button sits under the city sprite */
+.cv-open { margin-top: var(--sp-1); }
+
+/* Narrow windows and phones: stack the legend under the viewport */
+@media (max-width: 899px) {
+  .cv-body {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--sp-3);
+    gap: var(--sp-3);
+  }
+  .cv-side { max-height: none; overflow: visible; }
+  .cv-canvas-wrap { max-height: 60vh; }
+}
+@media (max-width: 699px) {
+  .cv-layer { padding: 0; align-items: flex-end; }
+  .confirm-layer .modal.cv-win {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 100vh;
+    max-height: 100dvh;
+    height: 100dvh;
+  }
+  .cv-layer.is-entering > .cv-win { animation-name: sheet-in; }
+  .cv-layer.motion-ghost > .cv-win { animation-name: sheet-out; }
+  .cv-stage { padding: var(--sp-1); }
+  .cv-chip { min-height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-layer.is-entering,
+  .cv-layer.is-entering > .cv-win { animation: fade-in 150ms linear both; }
+}

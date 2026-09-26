@@ -83,6 +83,11 @@ export function techOpenOcean(civ: CivState): boolean {
   return has(civ, 'seafaring');
 }
 
+/** Chance a Trireme ending its turn out of sight of land is lost (Civ II): 1/2, halved by Seafaring and again by Navigation. */
+export function triremeLossRisk(civ: CivState): number {
+  return 0.5 * (has(civ, 'seafaring') ? 0.5 : 1) * (has(civ, 'navigation') ? 0.5 : 1);
+}
+
 /** Bonus moves for a unit type (Civ II: Nuclear Power gives every ship +1 move). */
 export function techExtraMoves(civ: CivState, typeId: string): number {
   const ut = UNIT_TYPES.find((u) => u.id === typeId);

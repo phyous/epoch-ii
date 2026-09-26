@@ -23,15 +23,21 @@ function download(filename: string, text: string): void {
   }, 500);
 }
 
-/** Game ▸ Export World: download the running game's terrain as a premade world. */
-export function exportWorldFile(app: App): void {
+/**
+ * Game ▸ Save Map (SAVE-04 / CHT-17; formerly Export World): download the running game's
+ * terrain, rivers, resources and map-editor start positions as a premade world file.
+ * Title ▸ Start on Premade World loads it. Returns the file name.
+ */
+export function exportWorldFile(app: App, opts: { map?: boolean } = {}): string {
   const g = app.game;
-  if (!g) return;
-  const name = `${CIVS[g.config.playerCivId]?.adjective ?? 'Epoch'} world (${g.map.width}×${g.map.height})`;
-  const w = exportWorld(g.map, name);
-  const file = `epoch2-world-${g.map.width}x${g.map.height}-seed${g.config.seed}.json`;
+  if (!g) return '';
+  const scen = g.config.scenarioParams?.name;
+  const name = scen || `${CIVS[g.config.playerCivId]?.adjective ?? 'Epoch'} world (${g.map.width}×${g.map.height})`;
+  const w = exportWorld(g.map, name, g.config.mapStarts);
+  const file = `epoch2-map-${g.map.width}x${g.map.height}-seed${g.config.seed}-t${g.turn}.json`;
   download(file, JSON.stringify(w));
-  app.showToast(`Exported ${file}`);
+  app.showToast(`${opts.map ? 'Map saved' : 'Saved map'}: ${file}`);
+  return file;
 }
 
 /** Parse a world file — or take the world of an exported saved game. */

@@ -20,13 +20,15 @@ export interface PremadeWorld {
   rivers: string;
   /** Special resources: [tile index, special id]. */
   specials: [number, string][];
+  /** CHT-17: start positions painted in the map editor, [x, y] (optional; used first). */
+  starts?: [number, number][];
 }
 
 const TERRAINS: Terrain[] = ['ocean', 'grassland', 'plains', 'forest', 'hills', 'mountains', 'desert', 'swamp', 'tundra', 'glacier', 'jungle', 'river'];
 const CODES = 'ogpfhmdstlja';
 
 /** Export a map's terrain, rivers and specials (improvements, cities and units are not kept). */
-export function exportWorld(map: GameMap, name?: string): PremadeWorld {
+export function exportWorld(map: GameMap, name?: string, starts?: { x: number; y: number }[]): PremadeWorld {
   let terrain = '';
   let rivers = '';
   const specials: [number, string][] = [];
@@ -39,7 +41,8 @@ export function exportWorld(map: GameMap, name?: string): PremadeWorld {
       if (t.special) specials.push([y * map.width + x, t.special]);
     }
   }
-  return { kind: 'epoch-world', v: 1, ...(name ? { name } : {}), width: map.width, height: map.height, ...(map.wrap ? { wrap: true } : {}), terrain, rivers, specials };
+  const st = (starts ?? []).filter((s) => tileAt(map, s.x, s.y)).map((s) => [s.x, s.y] as [number, number]);
+  return { kind: 'epoch-world', v: 1, ...(name ? { name } : {}), width: map.width, height: map.height, ...(map.wrap ? { wrap: true } : {}), terrain, rivers, specials, ...(st.length ? { starts: st } : {}) };
 }
 
 /** Why a file cannot be used as a premade world (null = fine). */
@@ -51,6 +54,7 @@ export function premadeError(w: unknown): string | null {
   if (typeof p.terrain !== 'string' || p.terrain.length !== n || typeof p.rivers !== 'string' || p.rivers.length !== n) return 'The world file is damaged.';
   if ([...p.terrain].some((c) => !CODES.includes(c))) return 'The world file has unknown terrain.';
   if (![...p.terrain].some((c) => c !== 'o')) return 'The world has no land.';
+  if (p.starts !== undefined && (!Array.isArray(p.starts) || p.starts.some((s) => !Array.isArray(s) || !Number.isInteger(s[0]) || !Number.isInteger(s[1]) || s[0] < 0 || s[1] < 0 || s[0] >= p.width! || s[1] >= p.height!))) return 'The world file has bad start positions.';
   return null;
 }
 
