@@ -1800,7 +1800,8 @@ test.describe('Epoch II', () => {
     const hurryBtn = page.getByTestId('btn-hurry');
     await expect(hurryBtn).toBeVisible();
     await expect(hurryBtn).toBeEnabled();
-    await expect(hurryBtn).toContainText(/Buy for \d+ gold/);
+    // City v2 (design wave 2): the Buy button reads "Buy · cost" (mock city-desktop).
+    await expect(hurryBtn).toContainText(/Buy · \d+/);
     await hurryBtn.click();
     // CSC-08: Buy asks for confirmation and names the cost.
     await expect(page.getByTestId('buy-confirm-body')).toContainText(/gold/);

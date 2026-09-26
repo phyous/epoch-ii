@@ -6640,10 +6640,10 @@ export class App {
     // City v2: the grid fills the land well (4 tiles wide, 2 tall), leaving room for the chips.
     const land = overlay.querySelector('.city-land') as HTMLElement | null;
     if (!land) return { avail: 0, twoCol: false };
-    const w = land.clientWidth - 24;
-    if (w <= 0) return { avail: 0, twoCol: false };
     const short = window.innerHeight <= 500;
     const narrow = window.innerWidth <= 1163 || short;
+    const w = land.clientWidth - (narrow && !short ? 0 : 24);
+    if (w <= 0) return { avail: 0, twoCol: false };
     // Wide: the well has a fixed height (the column); narrow portrait: width only; landscape: the viewport.
     const h = short ? window.innerHeight - 44 - 56 : narrow ? Infinity : land.clientHeight - 96;
     const fromH = Number.isFinite(h) ? h * 2 : w;
@@ -6787,7 +6787,9 @@ export class App {
       this.cityOpenId = city.id;
       this.cityCatalogPref = false;
     }
-    this.cityCatalog = this.cityCatalogPref || !city.production;
+    // Wide windows have room for the catalogue under the build column; narrow ones open it with Change.
+    const cityWide = window.innerWidth >= 1164 && window.innerHeight > 500;
+    this.cityCatalog = this.cityCatalogPref || !city.production || cityWide;
     this.screen = 'city';
     // TECH-GATE: production list must use the *owning* civ's techs (never rivals).
     const civ = g.civs[city.civId]!;
@@ -6917,7 +6919,8 @@ export class App {
       const t = (TILE_W * s) / dpr;
       if (t * 4 <= gridAvail + 8) radiusTw = t;
     }
-    if (radiusTw < 84) radiusTw = Math.max(84, Math.floor(gridAvail / 4));
+    // Too small for 42px-tall targets: take the next whole-pixel scale up (the well may clip a sliver).
+    if (radiusTw < 84) radiusTw = (TILE_W * Math.ceil((84 * dpr) / TILE_W)) / dpr;
     const radiusTh = radiusTw / 2;
     const gridW = radiusTw * 4;
     const gridH = radiusTh * 4 + 6;
@@ -7445,7 +7448,8 @@ export class App {
         <span class="city-well city-well-mood" title="${city.happy} happy · ${city.content} content · ${city.unhappy} unhappy">${faceIco('happy')}<b>${city.happy}</b>${faceIco('content')}<b>${city.content}</b>${faceIco('unhappy')}<b>${city.unhappy}</b></span>
       </div>`;
     const head = `<div class="civ2-titlebar city-head">
-        <span class="city-size-disc" style="--civ:${civDef.color}" title="Size ${city.size}" aria-label="Size ${city.size}">${city.size}</span>
+        <span class="city-size-disc" style="--civ:${civDef.color}" title="Size ${city.size}" aria-hidden="true">${city.size}</span>
+        <span class="title-meta sr-only">Size ${city.size}</span>
         <div class="city-id">
           <span class="title-text city-title">${escAttr(city.name)}</span>
           <span class="city-sub"><span class="city-sub-wide"><span data-testid="city-coast-label">${coastWord}</span> · ${metaBits.join(' · ')}</span><span class="city-sub-phone">${moodWord}${growTurns ? ` · grows in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : ''}</span></span>
@@ -7535,8 +7539,8 @@ export class App {
         ${spaceLink}
       </section>`;
     const actionsHtml = `<div class="city-actions" data-testid="city-actions">
-        <button type="button" class="btn btn--secondary btn--lg city-change" data-testid="btn-city-change" aria-expanded="${this.cityCatalog}">${this.cityCatalog ? 'Done' : 'Change'}</button>
-        <button type="button" class="btn btn--primary btn--lg hurry-btn" data-testid="btn-hurry" ${hurry.ok ? '' : 'disabled'} title="${hurry.ok ? `Spend ${hurry.cost} gold to finish ${escAttr(prodName)}` : escAttr(hurryLabel)}">${this.sheetIcon('gold', 'Gold')}<span>${hurry.ok ? `Buy · ${hurry.cost}` : hurry.cost > 0 ? `Buy · ${hurry.cost}` : 'Buy'}</span></button>
+        <button type="button" class="btn btn--secondary btn--lg city-change" data-testid="btn-city-change" aria-expanded="${this.cityCatalog}">${this.cityCatalog && !cityWide ? 'Done' : 'Change'}</button>
+        <button type="button" class="btn btn--primary btn--lg hurry-btn" data-testid="btn-hurry" ${hurry.ok ? '' : 'disabled'} title="${hurry.ok ? `Spend ${hurry.cost} gold to finish ${escAttr(prodName)}` : escAttr(hurryLabel)}">${this.sheetIcon('gold', 'Gold')}<span>${hurry.cost > 0 ? `Buy · ${hurry.cost}` : 'Buy'}</span></button>
         <span class="city-actions-why">${hurry.ok ? '' : escAttr(hurryLabel)}</span>
       </div>`;
     const turnsFor = (cost: number, ahead: number): string => {
@@ -7601,6 +7605,7 @@ export class App {
       </section>`;
     const factsSec = `<section class="city-sec city-facts" data-tab="buildings">
         <div class="city-eyebrow"><span>About ${escAttr(city.name)}</span></div>
+        ${this.cityYieldLegend()}
         <div class="city-line" data-testid="city-pollution" title="Chance each turn that a tile near the city is polluted"><span>Pollution</span><span>${pollutionPct}%</span></div>
         <div class="city-line city-commodities" data-testid="city-commodities" title="Commodities this city supplies to caravans, and those it pays extra for"><span>Supplies ${escAttr(supplies)}</span><span>Demands ${escAttr(demands)}</span></div>
         ${routeList ? `<div class="city-line city-routes" data-testid="city-routes"><span>Routes</span><span>${escAttr(routeList)}</span></div>` : ''}
@@ -7658,6 +7663,13 @@ export class App {
       });
     });
     const openCatalog = (open: boolean) => {
+      if (window.innerWidth >= 1164 && window.innerHeight > 500) {
+        // Wide: the catalogue is always there; Change just brings it into view.
+        const cat = overlay.querySelector('[data-testid="city-catalog"]') as HTMLElement | null;
+        cat?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        (cat?.querySelector('.prod-row.active, .prod-row') as HTMLElement | null)?.focus({ preventScroll: true });
+        return;
+      }
       this.cityCatalogPref = open;
       if (open) this.cityTab = 'production';
       sfxUiClick();

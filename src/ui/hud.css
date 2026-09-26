@@ -880,7 +880,7 @@
   .hud2 .act-key { display: none; }
 }
 .hud2 .combat-feedback { top: 38%; }
-.hud2 .goto-hint { top: calc(var(--hud-h) + var(--hud-edge)); }
+.hud2 .goto-hint { top: calc(var(--hud-h) + var(--hud-edge)); bottom: auto; z-index: 28; }
 
 /* ═══════════════════════════ Menu panel (desktop ☰) ═══════════════════════════ */
 .hud2 > .menu-panel { top: calc(var(--hud-h) + 6px); right: var(--hud-edge); left: auto; }
@@ -1123,7 +1123,7 @@
     from { opacity: 0; transform: translate(-50%, -8px); }
     to { opacity: 1; transform: translate(-50%, 0); }
   }
-  .hud2 .goto-hint { top: calc(var(--hud-h) + 10px); }
+  .hud2 .goto-hint { top: calc(var(--hud-h) + 10px); bottom: auto; }
   .hud2 > .menu-panel { display: none; }
 }
 
@@ -1279,4 +1279,8 @@
 @media (max-width: 699px) and (min-height: 501px) {
   .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif { width: 44px; padding: 0; border-radius: 50%; }
   .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif-text { display: none; }
+}
+@media (max-height: 500px) {
+  .hud2 .goto-hint,
+  .hud2 .goto-hint.odds-mode { top: calc(var(--hud-h) + 8px); bottom: auto; left: calc(var(--rail) + 24px); transform: none; width: min(460px, calc(100% - var(--rail) - 150px)); }
 }

@@ -168,6 +168,8 @@ for (const vp of VIEWPORTS) {
       // Sheet: fills the viewport width, body scrolls vertically.
       const sheet = (await modal.boundingBox())!;
       expect(sheet.width).toBeGreaterThanOrEqual(vp.width - 2);
+      // City v2 (design wave 2): on phones the catalogue opens from the dock's Change button.
+      if (!(await page.locator('[data-prod-tab="units"]').isVisible())) await page.getByTestId('btn-city-change').click();
       await page.locator('[data-prod-tab="units"]').click();
       const row = page.getByTestId('prod-row-warrior');
       await row.scrollIntoViewIfNeeded();
