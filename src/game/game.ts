@@ -167,7 +167,8 @@ import {
   type ScoreContext,
   type ScoreBreakdown,
 } from './victory';
-import { runAI, autoWorkUnit } from './ai';
+import { runAI, autoWorkUnit, siteScore } from './ai';
+import { cheb } from './aiNav';
 import { saveGame, loadGame, writeSlot, nextAutoSlot, type SaveMetaInput, type WriteResult } from './save';
 import {
   startRevolution,
@@ -2987,6 +2988,61 @@ export class Game {
     this.units = this.units.filter((u) => u.civId !== civId);
     this.log(`${CIVS[civId]!.name} eliminated!`, 'victory');
     this.addMilestone('fall', `The ${CIVS[civId]!.name} were eliminated`, [civId]);
+    this.restartEliminated(civId);
+  }
+
+  /**
+   * GEN-16 (Civ II): before 1000 AD an eliminated AI civilization is replaced by a new
+   * one of the same colour group, landing with settlers on free land — unless the
+   * "Don't Restart Eliminated Players" rule is set. Returns the new civ id or null.
+   */
+  restartEliminated(fallenId: number): number | null {
+    if (this.config.rules?.noRestart || fallenId === this.config.playerCivId || this.victory) return null;
+    if (this.year >= 1000) return null;
+    const fallen = CIVS[fallenId];
+    if (!fallen) return null;
+    const seated = this.civs.filter((c) => c.alive && !c.isBarbarian && c.inGame !== false);
+    if (seated.length >= 7) return null;
+    const unused = (c: CivState) =>
+      c.id !== BARBARIAN_CIV_ID && !c.isBarbarian && !c.alive && c.inGame !== true && c.id !== this.config.playerCivId && !!CIVS[c.id];
+    const slot =
+      this.civs.find((c) => unused(c) && CIVS[c.id]!.group === fallen.group) ??
+      null;
+    if (!slot) return null;
+    // Free land far from every city (the civ must be able to grow).
+    let best: { x: number; y: number } | null = null;
+    let bs = -Infinity;
+    for (const row of this.map.tiles) {
+      for (const t of row) {
+        if (!isLand(t) || t.terrain === 'glacier' || this.cityAt(t.x, t.y) || this.unitsAt(t.x, t.y).length) continue;
+        let near = Infinity;
+        for (const c of this.cities) near = Math.min(near, cheb(c.x, c.y, t.x, t.y));
+        if (near < 6) continue;
+        const score = siteScore(this, slot.id, t.x, t.y) + Math.min(near, 12);
+        if (score > bs) {
+          bs = score;
+          best = { x: t.x, y: t.y };
+        }
+      }
+    }
+    if (!best) return null;
+    // The newcomers know what most of the world knows.
+    const alive = this.civs.filter((c) => c.alive && !c.isBarbarian && c.id !== slot.id);
+    const count = new Map<string, number>();
+    for (const c of alive) for (const t of c.techs) count.set(t, (count.get(t) ?? 0) + 1);
+    const fresh = this.blankCiv(slot.id);
+    Object.assign(slot, fresh, {
+      alive: true,
+      inGame: true,
+      techs: [...count.entries()].filter(([, n]) => n * 2 > alive.length).map(([t]) => t),
+      met: [slot.id],
+    });
+    for (const u of ['settler', 'settler', 'warrior']) this.spawnUnit(slot.id, u, best.x, best.y);
+    this.refreshVision(slot.id);
+    const msg = `The ${CIVS[slot.id]!.name} rise to take the place of the fallen ${CIVS[fallenId]!.name}.`;
+    this.logFor(msg, 'victory', best, [slot.id]);
+    this.addMilestone('city', msg, [slot.id]);
+    return slot.id;
   }
 
   /**

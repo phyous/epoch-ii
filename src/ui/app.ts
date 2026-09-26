@@ -212,6 +212,7 @@ const RULE_OPTIONS: { key: string; label: string; hint: string; disabled?: boole
   { key: 'bloodlust', label: 'Bloodlust', hint: 'No spaceships: conquest is the only victory.' },
   { key: 'simplifiedCombat', label: 'Simplified Combat', hint: 'No hit points or firepower: one roll decides each fight.' },
   { key: 'accelerated', label: 'Accelerated Startup', hint: 'Every civ starts with 3 Settlers and 4 early advances.' },
+  { key: 'noRestart', label: "Don't Restart Eliminated Players", hint: 'A destroyed civilization stays gone (by default a new one of its colour may rise before 1000 AD).' },
   { key: 'flatWorld', label: 'Flat World', hint: 'Map edges are hard. Round (east–west wrapping) worlds are not available yet.', disabled: true, checked: true },
 ];
 

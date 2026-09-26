@@ -1370,6 +1370,23 @@ safe('MAP-26', () => {
   const lm = landmassLabel(g.map.tiles, c.x, c.y);
   check('MAP-26', !!lm && /^Landmass \d+$/.test(lm) && landmassLabel(g.map.tiles, sea.x, sea.y) === null, `start tile (${c.x},${c.y}): ${lm}; ocean: ${landmassLabel(g.map.tiles, sea.x, sea.y)}`);
 });
+// tune: GEN-16 restart of eliminated players.
+safe('GEN-16', () => {
+  const run = (noRestart: boolean) => {
+    const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 3, rules: noRestart ? { noRestart: true } : undefined });
+    for (let i = 0; i < 20; i++) g.endTurn();
+    const victim = g.civs.find((c) => c.alive && !c.isBarbarian && c.id !== 0)!;
+    g.cities = g.cities.filter((c) => c.civId !== victim.id);
+    g.units = g.units.filter((u) => u.civId !== victim.id);
+    const before = new Set(g.civs.filter((c) => c.alive).map((c) => c.id));
+    g.checkCivFallen(victim.id);
+    const born = g.civs.find((c) => c.alive && !before.has(c.id));
+    return { victim, born, settlers: born ? g.units.filter((u) => u.civId === born.id && u.typeId === 'settler').length : 0 };
+  };
+  const a = run(false);
+  const b = run(true);
+  check('GEN-16', !!a.born && CIVS[a.born.id]!.group === CIVS[a.victim.id]!.group && a.settlers === 2 && !b.born, `default: ${a.born ? CIVS[a.born.id]!.name + ' rise (' + a.settlers + ' settlers) for the ' + CIVS[a.victim.id]!.name : 'no restart'}; with the rule: ${b.born ? 'restarted' : 'stays gone'}`);
+});
 safe('DIP-17', () => {
   const { g, p, e } = board();
   ensureDiplo(g).treaties[pairKey(p, e)] = 'peace';
