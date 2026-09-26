@@ -1,3 +1,4 @@
+import { formatYear } from './year';
 import type { Game } from './game';
 import type { City, Unit } from './types';
 import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_LABELS } from './types';
@@ -47,7 +48,7 @@ function casualtyLines(game: Game): AdvisorLine[] {
   if (!total) return [line('Casualties: none so far.', { tone: 'ok' })];
   const out = [line(`Casualties: ${total} unit${total === 1 ? '' : 's'} lost`, { tone: 'warn' })];
   for (const c of list.slice(-3).reverse()) {
-    const when = c.year < 0 ? `${-c.year} BC` : `AD ${c.year}`;
+    const when = formatYear(c.year);
     out.push(line(`${when}: ${c.unit} lost at (${c.x},${c.y}) to ${c.enemy}`));
   }
   return out;

@@ -1,7 +1,7 @@
 /* Diplomacy meeting + AI envoy modals (Oak & Brass on parchment). */
 
 .diplo-row-traits {
-  font-size: 0.72rem;
+  font-size: var(--fs-caption);
   letter-spacing: 0.02em;
   margin: 0.1rem 0 0.25rem;
 }
@@ -57,7 +57,7 @@
   gap: 0.35rem;
 }
 .dm-name {
-  font-size: 1.05rem;
+  font-size: var(--fs-h3);
   color: var(--chrome-oak-lo);
   display: flex;
   align-items: center;
@@ -65,7 +65,7 @@
   flex-wrap: wrap;
 }
 .dm-name strong {
-  font-size: 1.2rem;
+  font-size: var(--fs-h2);
 }
 .dm-traits {
   display: flex;
@@ -73,7 +73,7 @@
   gap: 0.3rem;
 }
 .dm-trait {
-  font-size: 0.7rem;
+  font-size: var(--fs-caption);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -88,8 +88,8 @@
   background: #f1d6c8;
 }
 .dm-trait.cool {
-  border-color: #2e5a6a;
-  color: #1e4a5a;
+  border-color: #6e5238;
+  color: #523d29;
   background: #d6e6e8;
 }
 .dm-facts {
@@ -97,7 +97,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.25rem 0.7rem;
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-small);
 }
 .dm-facts div {
   display: flex;
@@ -105,7 +105,7 @@
   min-width: 0;
 }
 .dm-facts dt {
-  font-size: 0.66rem;
+  font-size: var(--fs-caption);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--chrome-oak);
@@ -131,7 +131,7 @@
   border: 2px solid var(--chrome-oak);
   box-shadow: inset 0 0 0 1px #fff8, 0 2px 0 var(--chrome-oak-lo);
   font-style: italic;
-  font-size: 0.95rem;
+  font-size: var(--fs-body);
   line-height: 1.4;
   color: var(--chrome-ink);
 }
@@ -168,7 +168,7 @@
 }
 .dm-card h4 {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--fs-small);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--chrome-brass-hi);
@@ -180,7 +180,7 @@
 }
 .dm-row .dm-btn {
   flex: 1 1 auto;
-  font-size: 0.8rem;
+  font-size: var(--fs-small);
   padding: 0.35rem 0.55rem;
   min-height: 34px;
 }
@@ -210,13 +210,13 @@
   grid-template-columns: 5.2rem minmax(0, 1fr);
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.78rem;
+  font-size: var(--fs-small);
   color: var(--chrome-oak-hi);
 }
 .dm-field select {
   min-width: 0;
   width: 100%;
-  font-size: 0.8rem;
+  font-size: var(--fs-small);
   min-height: 32px;
 }
 .dm-field.dm-inline {
@@ -228,7 +228,7 @@
 }
 .dm-empty {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-small);
   color: var(--chrome-oak-hi);
   font-style: italic;
 }
@@ -259,11 +259,11 @@
   color: var(--chrome-oak-lo);
 }
 .de-who strong {
-  font-size: 1.35rem;
+  font-size: var(--fs-h2);
 }
 .de-detail {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
 }
 .de-actions {
   justify-content: flex-end;
@@ -323,7 +323,7 @@
     gap: 0.6rem;
   }
   .dm-facts {
-    font-size: 0.74rem;
+    font-size: var(--fs-caption);
   }
 }
 
@@ -334,7 +334,7 @@
   width: 1.3em;
   height: 1.3em;
   border-radius: 50%;
-  font-size: 0.8em;
+  font-size: var(--fs-small);
   font-weight: 700;
   background: var(--civ-color, #8a6a3a);
   color: #fff;
@@ -352,7 +352,7 @@
   gap: 3px;
   padding: 1px 6px;
   border-radius: 8px;
-  font-size: 0.78em;
+  font-size: var(--fs-small);
   background: rgba(0, 0, 0, 0.08);
 }
 

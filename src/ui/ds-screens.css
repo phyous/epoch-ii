@@ -8,18 +8,14 @@
 .ds {
   --font-display: 'Cinzel', 'Trajan Pro', Georgia, serif;
   --font-serif: 'Alegreya', Georgia, 'Times New Roman', serif;
-  /* Alegreya Sans once the Foundation fonts land; system UI meanwhile (Gill Sans Heavy
-     reads as a poster face at 800). */
-  --font-ui: 'Alegreya Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --fs-micro: 11px; --fs-caption: 13px; --fs-small: 14px; --fs-body: 16px; --fs-lead: 18px;
-  --fs-h3: 20px; --fs-h2: 24px; --fs-h1: 32px; --fs-display: 44px; --fs-hero: 64px;
+  /* Type families and the --fs-* scale come from fonts.css / theme.css (design Foundation). */
   --sp-0: 2px; --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px;
   --r-1: 2px; --r-2: 4px; --r-3: 8px; --r-pill: 999px;
   --oak-950: #0d0906; --oak-900: #150f0a; --oak-800: #1e160f; --oak-700: #2a1f15; --oak-600: #3a2b1d; --oak-500: #523d29; --oak-400: #6e5238;
   --brass-100: #fbeec4; --brass-200: #f3d98b; --brass-300: #e8c56a; --brass-400: #d4a94a; --brass-500: #b08632; --brass-600: #86631f; --brass-700: #5a410f;
   --parch-50: #fbf4e0; --parch-100: #f4e8c8; --parch-200: #eadaaf; --parch-300: #dcc690; --parch-400: #c4a86f;
   --ink-900: #1f170f; --ink-700: #4b3a27; --ink-500: #6e5a41; --ink-on-oak: #f4e8c8; --ink-on-oak-muted: #c7b08a;
-  --abyss-900: #0a0f16; --abyss-700: #131c27;
+  --abyss-900: #0a0f16; --abyss-700: #1e160f;
   --go-600: #2f6b3a; --go-400: #4f9a5b; --go-200: #bfe2b4;
   --war-600: #8e2419; --war-400: #c2493a; --war-200: #f1c1b6;
   --lapis-600: #24497f; --lapis-400: #4a78b8; --lapis-200: #c3d6ef;
@@ -64,7 +60,7 @@
 }
 .ds .s-abyss, .ds.s-abyss {
   background:
-    radial-gradient(60% 50% at 30% 30%, rgba(40, 60, 80, 0.35), transparent 70%),
+    radial-gradient(60% 50% at 30% 30%, rgba(82, 61, 41, 0.35), transparent 70%),
     repeating-linear-gradient(30deg, rgba(232, 197, 106, 0.05) 0 1px, transparent 1px 28px),
     repeating-linear-gradient(-30deg, rgba(232, 197, 106, 0.05) 0 1px, transparent 1px 28px),
     var(--abyss-900);
@@ -99,7 +95,7 @@
 .ds .btn--ghost { color: inherit; background: transparent; box-shadow: none; text-decoration: underline; text-decoration-color: rgba(176, 134, 50, 0.6); text-underline-offset: 4px; padding: 0 var(--sp-2); }
 .ds .s-parch .btn--ghost { color: var(--brass-700); }
 .ds .s-oak .btn--ghost { color: var(--brass-200); }
-.ds .btn--icon { --h: 44px; width: var(--h); padding: 0; color: var(--brass-200); font-size: 24px; }
+.ds .btn--icon { --h: 44px; width: var(--h); padding: 0; color: var(--brass-200); font-size: var(--fs-h2); }
 .ds .btn[disabled] { filter: saturate(0.2) brightness(0.8); opacity: 0.6; cursor: not-allowed; }
 
 /* ── Chips, rules, cards, lists, bars ── */
@@ -122,7 +118,7 @@
 /* ── Window (desktop) → sheet (below 700 px) ── */
 .ds .win { position: relative; display: flex; flex-direction: column; border-radius: var(--r-2); overflow: hidden; box-shadow: var(--frame-brass), var(--e3); }
 .ds .win__head { display: flex; align-items: center; gap: var(--sp-3); min-height: 56px; padding: 0 var(--sp-2) 0 var(--sp-5); border-bottom: 1px solid var(--oak-950); box-shadow: inset 0 -1px 0 rgba(232, 197, 106, 0.25); }
-.ds .win__title { font: 700 22px/1.2 var(--font-display); letter-spacing: 0.06em; color: var(--brass-200); text-shadow: 0 1px 0 #000; margin: 0; }
+.ds .win__title { font: 700 var(--fs-h2)/1.2 var(--font-display); letter-spacing: 0.06em; color: var(--brass-200); text-shadow: 0 1px 0 #000; margin: 0; }
 .ds .win__meta { margin-left: auto; color: var(--ink-on-oak-muted); font-size: var(--fs-small); }
 .ds .win__body { padding: var(--sp-5); flex: 1; min-height: 0; overflow: auto; }
 .ds .win__foot { display: flex; gap: var(--sp-3); justify-content: flex-end; align-items: center; padding: var(--sp-4) var(--sp-5); border-top: var(--hairline-parch); background: rgba(90, 65, 15, 0.06); }
@@ -163,7 +159,7 @@
 .ng2 .ng2__profile { width: 100%; max-width: 340px; text-align: left; margin: 0; padding: 0; background: none !important; border: 0 !important; box-shadow: none !important; display: block; }
 .ng2 .ng2__leader .chip { background: rgba(13, 9, 6, 0.55); color: var(--ink-on-oak); box-shadow: inset 0 0 0 1px rgba(232, 197, 106, 0.35); }
 .ng2 .ng2__leader .chip--lapis { color: #d8e6f8; box-shadow: inset 0 0 0 1px rgba(127, 182, 234, 0.55); }
-.ng2 .ng2__carousel .btn--icon { background: rgba(13, 9, 6, 0.6); box-shadow: 0 0 0 1px var(--brass-600); color: var(--brass-200); font-size: 30px; line-height: 1; border-radius: 50%; }
+.ng2 .ng2__carousel .btn--icon { background: rgba(13, 9, 6, 0.6); box-shadow: 0 0 0 1px var(--brass-600); color: var(--brass-200); font-size: var(--fs-h1); line-height: 1; border-radius: 50%; }
 .ng2 details.advanced-options { background: none !important; border: 0 !important; border-top: var(--hairline-parch) !important; box-shadow: none !important; padding: var(--sp-3) 0 0 !important; margin: 0 !important; }
 .ng2__profile div { display: grid; grid-template-columns: 92px 1fr; gap: var(--sp-2); padding: var(--sp-1) 0; border-bottom: var(--hairline-oak); }
 .ng2__profile dt { color: var(--ink-on-oak-muted); }
@@ -307,7 +303,7 @@
 @media (max-width: 899px) {
   .eg__grid { grid-template-columns: 1fr; }
   .eg__inner { padding: var(--sp-6) var(--sp-4) 140px; }
-  .eg__title.t-hero { font-size: 44px; }
+  .eg__title.t-hero { font-size: var(--fs-display); }
   .eg__dock { padding: var(--sp-3) var(--sp-4); flex-wrap: wrap; }
   .eg__dock .btn { flex: 1 1 40%; --h: 52px; }
   .eg__dock .spacer { display: none; }
@@ -325,4 +321,4 @@
 .ss-viewport__legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
 .ss-odds { display: grid; grid-template-columns: auto 1fr auto; gap: var(--sp-3); align-items: center; }
 .ss-odds .bar { --c: var(--go-400); }
-.ss-odds .t-eyebrow { color: var(--ink-500); }
+.ss-odds .t-eyebrow { color: var(--ink-700); }

@@ -1,3 +1,4 @@
+import { formatYear } from './year';
 import type { City, CivState, Unit, VictoryInfo, BarbarianLevel, Difficulty } from './types';
 import { CIVS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
 import { FUTURE_TECH_SCORE } from './techBonuses';
@@ -336,7 +337,7 @@ export function scoreVictory(civs: CivState[], cities: City[], year: number, ctx
     .sort((a, b) => b.score - a.score || a.civId - b.civId);
   const top = scores[0]!;
   const def = CIVS[top.civId]!;
-  const when = year > 0 ? `${year} AD` : `${-year} BC`;
+  const when = formatYear(year);
   const table = scores.map((s) => `${CIVS[s.civId]!.name} ${s.score}`).join(', ');
   return {
     type: 'score',

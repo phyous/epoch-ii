@@ -485,6 +485,7 @@ export function aboutHtml(): string {
       <dt>Audio</dt><dd>Original music beds and sound stingers</dd>
       <dt>Built with</dt><dd>TypeScript, HTML5 Canvas and Vite; tested with Playwright</dd>
       <dt>Save compression</dt><dd>LZ-String encoding scheme (pieroxy)</dd>
+      <dt>Type</dt><dd data-testid="credits-fonts">Cinzel (The Cinzel Project Authors), Alegreya and Alegreya Sans (Huerta Tipográfica), used under the SIL Open Font License 1.1</dd>
     </dl>
     <p class="ip-note credits-disclaimer">Not affiliated with Civilization, MicroProse, Firaxis or Take-Two. All names, art and code are original.</p>
   </div>`;

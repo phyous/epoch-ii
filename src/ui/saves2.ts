@@ -2,6 +2,7 @@
  * Save extras (A4 SAVE-05/06, UI-07/10): named saves (any number), export to and
  * import from a JSON file, and the Quit flow with Save & Quit.
  */
+import { formatYear } from '../game/year';
 import type { App } from './app';
 import { CIVS } from '../game/types';
 import { writeSlot, readSlot, newNamedSlotKey, listSaves, type SaveMeta } from '../game/save';
@@ -26,7 +27,7 @@ export function defaultSaveName(app: App): string {
   const g = app.game;
   if (!g) return 'My game';
   const civ = CIVS[g.config.playerCivId]?.name ?? 'Civ';
-  const y = g.year < 0 ? `${-g.year} BC` : `${g.year} AD`;
+  const y = formatYear(g.year);
   return `${civ} ${y}`;
 }
 

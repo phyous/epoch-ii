@@ -5,6 +5,7 @@ import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './assets';
 import { cityStyleOf } from '../game/cityStyle';
+import { canvasFont } from './canvasFont';
 
 /** Atlas source rect [x, y, w, h]. */
 type Rect = [number, number, number, number];
@@ -705,7 +706,7 @@ export class MapRenderer {
       const badge = formatStackBadge(item.count);
       if (!badge) continue;
       const fs = Math.round(Math.max(10, Math.min(12, 9.5 * zoom)));
-      ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+      ctx.font = canvasFont(800, fs);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const bw = Math.ceil(ctx.measureText(badge).width) + 6;
@@ -792,7 +793,7 @@ export class MapRenderer {
       const letter = unit.civId === pid ? unitOrderLetter(unit) : '';
       if (letter) {
         const fs = Math.round(Math.max(7, Math.min(11, 7.5 * zoom)));
-        ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+        ctx.font = canvasFont(800, fs);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 2.5;
@@ -841,7 +842,7 @@ export class MapRenderer {
     const aboard = Array.isArray(unit.cargo) ? unit.cargo.length : 0;
     if (aboard > 0 && (unit.civId === pid || tileAt(game.map, unit.x, unit.y)?.visible[pid])) {
       const fs = Math.round(Math.max(9, Math.min(12, 9 * zoom)));
-      ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+      ctx.font = canvasFont(800, fs);
       const label = `+${aboard}`;
       const cw = Math.ceil(ctx.measureText(label).width) + 6;
       const chh = fs + 3;
@@ -980,7 +981,7 @@ export class MapRenderer {
     this.strokeIsoDiamond(ctx, d.x, d.y, tw, th, '#F4EAD0', 2.5, 1);
     // Turn badge
     const label = this.previewTurns > 1 ? `${this.previewTurns} turns` : '1 turn';
-    ctx.font = `bold ${Math.max(11, 12 * zoom)}px "Segoe UI", sans-serif`;
+    ctx.font = canvasFont(800, Math.max(11, 12 * zoom));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const bw = ctx.measureText(label).width + 12;
@@ -1829,7 +1830,7 @@ export class MapRenderer {
     const fs = Math.round(Math.max(11, Math.min(15, 11 * zoom)));
     const rowH = fs + 5;
     ctx.save();
-    ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+    ctx.font = canvasFont(800, fs);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     const sizeTxt = String(city.size);
@@ -1855,7 +1856,7 @@ export class MapRenderer {
           : status.growTurns < 0
             ? `${status.foodNet ?? -1}`.replace('-', '−')
             : `${status.growTurns}`;
-      ctx.font = `bold ${fs2}px "Segoe UI", sans-serif`;
+      ctx.font = canvasFont(800, fs2);
       const sw = icon + 3 + ctx.measureText(prodTxt).width + 8 + icon + 3 + ctx.measureText(growTxt).width + 10;
       w = Math.max(w, Math.ceil(sw));
     }
@@ -1880,7 +1881,7 @@ export class MapRenderer {
     ctx.fillStyle = civ.color;
     ctx.fillRect(x + 1, y + 1, boxW, rowH - 2);
     const lum = luminance(civ.color);
-    ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+    ctx.font = canvasFont(800, fs);
     ctx.fillStyle = lum > 0.5 ? '#14100C' : '#FFF6DC';
     ctx.textAlign = 'center';
     ctx.fillText(sizeTxt, x + 1 + boxW / 2, y + rowH / 2);
@@ -1890,7 +1891,7 @@ export class MapRenderer {
     if (own && status) {
       const ry = y + rowH + (fs2 + 6) / 2;
       let tx = x + 5;
-      ctx.font = `bold ${fs2}px "Segoe UI", sans-serif`;
+      ctx.font = canvasFont(800, fs2);
       // Production: unit sprite or shield icon
       const ut = city.production ? UNIT_TYPES.find((u) => u.id === city.production) : undefined;
       if (ut) {
@@ -1935,9 +1936,9 @@ export class MapRenderer {
     this.strokeIsoDiamond(ctx, scr.x, scr.y, TILE_W * zoom, th, '#FF6A4D', 2.5, 1);
     const pct = `${o.pct}%`;
     ctx.save();
-    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    ctx.font = canvasFont(800, 15);
     const w1 = ctx.measureText(pct).width;
-    ctx.font = '600 11px "Segoe UI", sans-serif';
+    ctx.font = canvasFont(700, 11);
     const w2 = ctx.measureText(o.label).width;
     const bw = Math.ceil(Math.max(w1, w2)) + 14;
     const bh = 34;
@@ -1952,10 +1953,10 @@ export class MapRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = col;
-    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    ctx.font = canvasFont(800, 15);
     ctx.fillText(pct, scr.x, by + 12);
     ctx.fillStyle = '#E4D09E';
-    ctx.font = '600 11px "Segoe UI", sans-serif';
+    ctx.font = canvasFont(700, 11);
     ctx.fillText(o.label, scr.x, by + 26);
     ctx.restore();
   }
@@ -2010,9 +2011,9 @@ export class MapRenderer {
       const scr = this.tileToScreen(f.x, f.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const y = scr.y - th - 18 * zoom - age * 34;
       ctx.globalAlpha = age < 0.7 ? 1 : Math.max(0, 1 - (age - 0.7) / 0.3);
-      ctx.font = 'bold 15px "Segoe UI", sans-serif';
+      ctx.font = canvasFont(800, 15);
       const w1 = ctx.measureText(f.text).width;
-      ctx.font = '600 11px "Segoe UI", sans-serif';
+      ctx.font = canvasFont(700, 11);
       const w2 = f.sub ? ctx.measureText(f.sub).width : 0;
       const bw = Math.max(w1, w2) + 14;
       const bh = f.sub ? 34 : 22;
@@ -2021,11 +2022,11 @@ export class MapRenderer {
       ctx.strokeStyle = f.color;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(scr.x - bw / 2 + 0.5, y - bh / 2 + 0.5, bw - 1, bh - 1);
-      ctx.font = 'bold 15px "Segoe UI", sans-serif';
+      ctx.font = canvasFont(800, 15);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, scr.x, f.sub ? y - 7 : y + 1);
       if (f.sub) {
-        ctx.font = '600 11px "Segoe UI", sans-serif';
+        ctx.font = canvasFont(700, 11);
         ctx.fillStyle = '#E4D09E';
         ctx.fillText(f.sub, scr.x, y + 9);
       }
@@ -2444,7 +2445,7 @@ export class MapRenderer {
       if (!tile.explored[pid]) continue;
       if (!(tile.visible[pid] || city.civId === pid)) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      this.ctx.font = `bold ${Math.max(10, 11 * zoom)}px "Segoe UI", sans-serif`;
+      this.ctx.font = canvasFont(800, Math.max(10, 11 * zoom));
       const label = formatCitySizeLabel(city.name, city.size);
       const twm = this.ctx.measureText(label).width;
       const left = scr.x - twm / 2 - 4;

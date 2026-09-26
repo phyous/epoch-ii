@@ -405,7 +405,8 @@ test.describe('UI wiring (desktop)', () => {
     await page.goto('/');
     const cont = page.getByTestId('btn-continue');
     await expect(cont).toBeEnabled();
-    await expect(cont).toContainText(/T201/);
+    // Title v2 spells the turn out ("Romans · Turn 201 · …"), design task 15.
+    await expect(cont).toContainText(/Turn 201/);
     await cont.click();
     await expect(page.getByTestId('play-screen')).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as W).__epochGame.turn)).toBe(201);

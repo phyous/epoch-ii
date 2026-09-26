@@ -3,12 +3,14 @@
  * city list and military summary (Advisors tabs), government comparison helpers.
  * Each takes the App and renders into the shared overlay.
  */
+import { formatYear } from '../game/year';
 import { cheb } from '../game/geo';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { City, GameLogEntry, GovernmentDef, Unit } from '../game/types';
 import { CIVS, UNIT_TYPES, BUILDINGS } from '../game/types';
 import { glyph } from './glyphs';
+import { playExit } from './motion';
 import { SPACE_CAPS, SPACE_PART_IDS, MODULE_LABEL, MODULE_KINDS, MODULE_KIND_CAP, nextModuleKind, type SpacePartSlot } from '../game/space';
 import type { SpaceModuleKind } from '../game/types';
 import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp } from '../game/economy';
@@ -25,9 +27,8 @@ export function esc(s: string): string {
     .replace(/>/g, '&gt;');
 }
 
-export function fmtYear(y: number): string {
-  return y < 0 ? `${Math.abs(y)} BC` : `${y} AD`;
-}
+/** Year label: see formatYear (game/year.ts). */
+export const fmtYear = formatYear;
 
 function overlayEl(app: App): HTMLElement {
   const overlay = app.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -390,6 +391,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   const close = () => {
     app.saveArmed = null;
     if (opts.fromTitle) {
+      playExit(host);
       host.hidden = true;
       host.innerHTML = '';
     } else app.closeOverlayToMap();
@@ -607,7 +609,7 @@ export function renderCitiesTab(app: App): string {
     return (dir === 'asc' ? c : -c) || a.city.id - b.city.id;
   });
   const th = (k: CitySortKey, label: string, cls = '') =>
-    `<th class="${cls}"><button type="button" class="sort-btn${key === k ? ` sorted ${dir}` : ''}" data-city-sort="${k}" data-testid="city-sort-${k}">${label}${key === k ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>`;
+    `<th class="${cls}"><button type="button" class="sort-btn${key === k ? ` sorted ${dir}` : ''}" data-city-sort="${k}" data-testid="city-sort-${k}">${label}${key === k ? glyph(dir === 'asc' ? 'chevup' : 'chevdown', 'glyph glyph-inline') : ''}</button></th>`;
   const totals = rows.reduce(
     (a, r) => ({ size: a.size + r.city.size, food: a.food + r.food, shields: a.shields + r.shields, trade: a.trade + r.trade }),
     { size: 0, food: 0, shields: 0, trade: 0 }
@@ -654,7 +656,7 @@ export function renderCitiesTab(app: App): string {
   )
     .map(
       ([k, l]) =>
-        `<button type="button" class="log-chip${key === k ? ' active' : ''}" data-city-sort="${k}">${l}${key === k ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}</button>`
+        `<button type="button" class="log-chip${key === k ? ' active' : ''}" data-city-sort="${k}">${l}${key === k ? glyph(dir === 'asc' ? 'chevup' : 'chevdown', 'glyph glyph-inline') : ''}</button>`
     )
     .join('')}</div>`;
   return `<div class="city-list-wrap" data-testid="city-list">

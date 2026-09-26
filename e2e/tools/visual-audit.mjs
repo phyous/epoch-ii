@@ -449,6 +449,8 @@ async function collectText(page) {
       if (!el) continue;
       const cs = getComputedStyle(el);
       if (cs.visibility !== 'visible' || cs.display === 'none') continue;
+      // Content of a closed <details> (and other unrendered subtrees) is not on screen.
+      if (el.checkVisibility && !el.checkVisibility()) continue;
       const r = document.createRange();
       r.selectNodeContents(n);
       const rect = r.getBoundingClientRect();

@@ -1,4 +1,5 @@
 import { defaultPresentation, ensurePresentation, type PresentationState } from './presentation';
+import { formatYear } from './year';
 import type {
   City,
   Tile,
@@ -487,7 +488,7 @@ export class Game {
     this.knownGovernments = availableGovernments(this.playerCiv).map((g) => g.id);
     this.refreshVision();
     this.centerOnPlayer();
-    this.log(`${this.year < 0 ? `${-this.year} BC` : `${this.year} AD`}. ${this.leaderOf(config.playerCivId)} rises.`, 'info');
+    this.log(`${formatYear(this.year)}. ${this.leaderOf(config.playerCivId)} rises.`, 'info');
   }
 
   /**
@@ -3261,7 +3262,7 @@ export class Game {
     this.updateCivScores();
     const v = scoreVictory(this.civs, this.cities, this.year, this.scoreContext());
     if (!v) return;
-    const when = this.year < 0 ? `${-this.year} BC` : `${this.year} AD`;
+    const when = formatYear(this.year);
     v.type = 'retired';
     v.message = `${this.leaderOf(this.config.playerCivId)} retires in ${when}. ${v.message.replace(/^Time has run out \([^)]*\)\. /, '')}`;
     this.victory = v;

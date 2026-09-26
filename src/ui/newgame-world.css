@@ -9,7 +9,7 @@
 }
 .world-legend {
   padding: 0 0.35rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-small);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--ink, var(--accent-brass));
@@ -22,7 +22,7 @@
 .form-grid .world-field { min-width: 0; }
 .form-grid .world-field select { min-height: 44px; width: 100%; }
 .world-hint {
-  font-size: 0.72rem;
+  font-size: var(--fs-caption);
   font-weight: 500;
   line-height: 1.3;
   letter-spacing: 0;
@@ -60,7 +60,7 @@
 .civ-profile {
   margin: 0;
   padding: 0.5rem 0.55rem;
-  font-size: 0.74rem;
+  font-size: var(--fs-caption);
   line-height: 1.3;
   border: 1px solid color-mix(in srgb, var(--chrome-brass, #a8844a) 45%, transparent);
   background: color-mix(in srgb, var(--surface-raised, #f4e6c4) 70%, transparent);
@@ -70,7 +70,7 @@
 .civ-profile div { display: grid; gap: 0.05rem; }
 .civ-profile dt {
   font-weight: 700;
-  font-size: 0.66rem;
+  font-size: var(--fs-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-muted);

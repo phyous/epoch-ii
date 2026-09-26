@@ -34,7 +34,7 @@ import {
   TECH_NODE_W,
   TECH_NODE_H,
 } from '../game/tech';
-import { hasSave, latestSave } from '../game/save';
+import { hasSave, latestSave, listSaves } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
@@ -58,6 +58,7 @@ import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudePar
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { playExit, watchEnter } from './motion';
 import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
 import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
@@ -566,43 +567,66 @@ export class App {
 
   showTitle(): void {
     this.screen = 'title';
+    // Title v2 (DIRECTION §10, mock title-desktop): full-bleed splash, left scrim, logo plate,
+    // Continue as the one brass primary (with save details), everything else as quiet rows.
+    const m = hasSave() ? latestSave() : null;
+    const saves = m ? listSaves().length : 0;
+    const ago = (t: number): string => {
+      if (!t) return '';
+      const min = Math.max(0, Math.round((Date.now() - t) / 60000));
+      if (min < 1) return 'saved just now';
+      if (min < 60) return `saved ${min} min ago`;
+      const h = Math.round(min / 60);
+      if (h < 24) return `saved ${h} h ago`;
+      const d = Math.round(h / 24);
+      return `saved ${d} day${d === 1 ? '' : 's'} ago`;
+    };
+    const crest = m ? CIVS[m.civId]?.color ?? '#4a78b8' : '#4a78b8';
+    const contMeta = m
+      ? [m.civName, `Turn ${m.turn}`, fmtYear(m.year), ago(m.date)].filter(Boolean).map((x) => escAttr(String(x))).join(' · ')
+      : '';
+    const item = (testid: string, g: string, label: string, hint: string, extra = '') =>
+      `<button type="button" data-testid="${testid}" class="title-item"${extra}>${glyph(g)}<span class="title-item-label">${label}</span>${hint ? `<span class="title-item-hint">${hint}</span>` : ''}</button>`;
     this.root.innerHTML = `
       <div class="screen title-screen" data-testid="title-screen">
         <div class="title-vista" aria-hidden="true">
-          <div class="title-parallax title-layer-sky"></div>
           <div class="title-parallax title-layer-splash"></div>
-          <div class="title-parallax title-layer-map"></div>
-          <div class="title-parallax title-layer-near"></div>
           <div class="title-vista-vignette"></div>
         </div>
-        <div class="civ2-frame title-frame">
+        <div class="title-frame">
           <div class="title-frame-body">
             <div class="title-logo-stack">
               <img class="title-banner" data-testid="title-banner" src="./assets/title_banner.png" alt="" width="732" height="160" />
               <h1 class="game-title game-title--quiet">EPOCH II</h1>
-              <div class="title-logo-rule" aria-hidden="true"></div>
             </div>
-            <p class="subtitle">An original homage to classic turn-based empire building</p>
-            <div class="title-menu">
-              <button type="button" data-testid="btn-new" class="menu-btn menu-btn-primary">New Game</button>
-              <button type="button" data-testid="btn-continue" class="menu-btn" ${hasSave() ? '' : 'disabled'}>${(() => {
-                const m = hasSave() ? latestSave() : null;
-                return m ? `Continue <span class="menu-sub">${m.civName ? `${m.civName} · ` : ''}T${m.turn} · ${fmtYear(m.year)}</span>` : 'Continue';
-              })()}</button>
-              <button type="button" data-testid="btn-title-load" class="menu-btn secondary" ${hasSave() ? '' : 'disabled'}>Load Game</button>
-              <button type="button" data-testid="btn-tiny" class="menu-btn secondary">Tiny Duel</button>
-              <button type="button" data-testid="btn-premade" class="menu-btn secondary" title="A world file or an exported saved game">Start on Premade World</button>
+            <p class="subtitle">Build an empire to stand the test of time.</p>
+            <div class="title-logo-rule" aria-hidden="true"></div>
+            <nav class="title-menu" aria-label="Main menu">
+              <button type="button" data-testid="btn-continue" class="btn btn--primary btn--lg title-continue"${m ? '' : ' disabled hidden'}>
+                <span class="title-crest" style="--crest:${crest}" aria-hidden="true">${glyph('crown')}</span>
+                <span class="title-continue-lines"><span class="title-continue-label">Continue</span><span class="menu-sub">${contMeta}</span></span>
+                ${glyph('chevron', 'glyph title-continue-go')}
+              </button>
+              ${
+                m
+                  ? item('btn-new', 'plus', 'New Game', 'choose a civilization')
+                  : `<button type="button" data-testid="btn-new" class="btn btn--primary btn--lg title-continue title-new-primary">${glyph('plus')}<span class="title-continue-lines"><span class="title-continue-label">New Game</span><span class="menu-sub">choose a civilization</span></span>${glyph('chevron', 'glyph title-continue-go')}</button>`
+              }
+              ${item('btn-title-load', 'scroll', 'Load Game', saves ? `${saves} save${saves === 1 ? '' : 's'}` : 'no saves yet', m ? '' : ' disabled')}
+              ${item('btn-tiny', 'sword', 'Tiny Duel', 'a 30-minute skirmish')}
+              ${item('btn-hof', 'crown', 'Hall of Fame', 'the great rulers')}
+              ${item('btn-premade', 'map', 'Premade World', 'a world or saved-game file', ' title="A world file or an exported saved game"')}
               <div class="title-menu-row">
-                <button type="button" data-testid="btn-options" class="menu-btn secondary">Options</button>
-                <button type="button" data-testid="btn-credits" class="menu-btn secondary">Credits</button>
-                <button type="button" data-testid="btn-hof" class="menu-btn secondary">Hall of Fame</button>
+                ${item('btn-options', 'settings', 'Options', '')}
+                ${item('btn-credits', 'pedia', 'Credits', '')}
               </div>
-            </div>
-            <p class="ip-note">Original pixel art &amp; design. Not affiliated with Civilization or MicroProse.</p>
+            </nav>
           </div>
         </div>
+        <p class="ip-note title-foot">Original art and design. Not affiliated with Civilization or MicroProse.</p>
         <div class="title-modal-host" data-testid="title-modal-host" hidden></div>
       </div>`;
+    watchEnter(this.root.querySelector('[data-testid="title-modal-host"]'));
     this.restoreAudioPrefs();
     playTitleMusic();
     this.root.querySelector('[data-testid="btn-new"]')!.addEventListener('click', () => {
@@ -659,6 +683,7 @@ export class App {
   closeTitleModal(): void {
     const host = this.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null;
     if (!host) return;
+    playExit(host);
     host.hidden = true;
     host.innerHTML = '';
   }
@@ -695,7 +720,7 @@ export class App {
               </label>
             </div>
             <div class="title-menu horizontal-menu">
-              <button type="button" data-testid="btn-options-done" class="menu-btn">Done</button>
+              <button type="button" data-testid="btn-options-done" class="menu-btn menu-btn-primary">Done</button>
             </div>
           </div>
         </div>
@@ -820,7 +845,7 @@ export class App {
           <section class="ng2__leader" aria-label="Your civilization">
             <div class="t-eyebrow ng2__eyebrow">Choose your people</div>
             <div class="ng2__carousel">
-              <button type="button" class="btn btn--icon" data-testid="btn-civ-prev" aria-label="Previous civilization" title="Previous civilization">‹</button>
+              <button type="button" class="btn btn--icon" data-testid="btn-civ-prev" aria-label="Previous civilization" title="Previous civilization">${glyph('chevleft')}</button>
               <div class="ng2__arch" data-testid="civ-arch" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
                 <div class="civ-portrait" data-testid="civ-portrait" data-civ="${selected.id}" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
                   <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${selected.leader}">
@@ -831,7 +856,7 @@ export class App {
                   <div class="civ-portrait-civ">${selected.name}</div>
                 </div>
               </div>
-              <button type="button" class="btn btn--icon" data-testid="btn-civ-next" aria-label="Next civilization" title="Next civilization">›</button>
+              <button type="button" class="btn btn--icon" data-testid="btn-civ-next" aria-label="Next civilization" title="Next civilization">${glyph('chevron')}</button>
             </div>
             <h2 class="t-h1 ng2__name" data-testid="ng-civ-name">${esc(selected.name)}</h2>
             <p class="t-h3 ng2__leadername" data-testid="ng-leader-name">${esc(leaderFor(selected, o.leaderFemale))}</p>
@@ -1197,6 +1222,11 @@ export class App {
     this.moments.reset();
     this.mountPlayUI();
     this.moments.attach(game);
+    // The first HUD render can change the map stage height (fonts, action bar); size the
+    // canvas to it now so taps map to the right tile from the first frame, not one frame later
+    // when the ResizeObserver catches up.
+    const mapCanvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement | null;
+    if (mapCanvas) this.fitCanvas(mapCanvas);
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
     } else {
@@ -1325,6 +1355,7 @@ export class App {
         <div class="overlay hidden" data-testid="overlay"></div>
       </div>`;
 
+    watchEnter(this.root.querySelector('[data-testid="overlay"]'));
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
     this.renderer = new MapRenderer(canvas, this.assets);
     this.renderer.showGrid = this.prefs().showGrid;
@@ -4063,7 +4094,7 @@ export class App {
     }
     const shown = picks.slice(0, Math.max(6, lead.length + 3));
     const more = picks.length - shown.length;
-    const year = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
+    const year = fmtYear(g.year);
     el.innerHTML = `
       <div class="turn-report-head">
         <span class="turn-report-title">${glyph('report')} Turn ${turn} report</span>
@@ -5407,7 +5438,7 @@ export class App {
         if (compact) {
           B[B.length] = gridInner;
         } else {
-          P[P.length] = btn('improve-toggle', this.improveMenuOpen ? 'Build ▴' : 'Build ▾', glyph('build'), {
+          P[P.length] = btn('improve-toggle', `Build${glyph(this.improveMenuOpen ? 'chevup' : 'chevdown', 'glyph act-chev')}`, glyph('build'), {
             testid: 'btn-improve-toggle',
             cls: 'act-improve-toggle',
             title: 'Terrain improvements',
@@ -5510,7 +5541,7 @@ export class App {
         // Next/End (own slot). Nothing scrolls or overlaps: overflow goes to More.
         const slots = this.actionSlots();
         const buildBtn = B.length
-          ? btn('sheet-build', this.actionSheet === 'build' ? 'Build ▾' : 'Build ▸', glyph('build'), {
+          ? btn('sheet-build', `Build${glyph(this.actionSheet === 'build' ? 'chevdown' : 'chevron', 'glyph act-chev')}`, glyph('build'), {
               testid: 'btn-sheet-build',
               cls: `act-sheet-toggle${this.actionSheet === 'build' ? ' active' : ''}`,
               title: 'Terrain work',
@@ -5529,7 +5560,7 @@ export class App {
         if (buildBtn) shown.splice(Math.min(shown.length, 2), 0, buildBtn);
         html += shown.join('');
         const more = [...overflow, ...S];
-        moreHtml = btn('sheet-more', this.actionSheet === 'more' ? 'More ▾' : 'More ▸', glyph('more'), {
+        moreHtml = btn('sheet-more', `More${glyph(this.actionSheet === 'more' ? 'chevdown' : 'chevron', 'glyph act-chev')}`, glyph('more'), {
           testid: 'btn-sheet-more',
           cls: `act-sheet-toggle act-more-btn${this.actionSheet === 'more' ? ' active' : ''}`,
           title: 'More orders',
@@ -5998,7 +6029,7 @@ export class App {
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     {
-      const y = g.year < 0 ? `${Math.abs(g.year)} BC` : `${g.year} AD`;
+      const y = fmtYear(g.year);
       const yearEl = this.root.querySelector('[data-testid="hud-year"]');
       if (yearEl) yearEl.textContent = y;
       const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
@@ -6372,7 +6403,7 @@ export class App {
     return `<div class="civ2-titlebar">
         <span class="title-text">${title}</span>
         ${meta ? `<span class="title-meta">${meta}</span>` : ''}
-        <button type="button" class="modal-x" data-testid="${testId}" aria-label="Close" title="Close (Esc)">✕</button>
+        <button type="button" class="modal-x" data-testid="${testId}" aria-label="Close" title="Close (Esc)">${glyph('close')}</button>
       </div>`;
   }
 
@@ -7137,8 +7168,8 @@ export class App {
                   (id, i) => `<li data-testid="queue-item">
                     <span class="queue-name">${escAttr(UNIT_TYPES.find((u) => u.id === id)?.name ?? BUILDINGS.find((b) => b.id === id)?.name ?? id)}</span>
                     <span class="muted queue-cost">${g.prodCost(id)}</span>
-                    <button type="button" data-queue-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>▲</button>
-                    <button type="button" data-queue-del="${i}" aria-label="Remove">✕</button>
+                    <button type="button" data-queue-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>${glyph('up')}</button>
+                    <button type="button" data-queue-del="${i}" aria-label="Remove">${glyph('close')}</button>
                   </li>`
                 )
                 .join('')}</ol>`
@@ -7882,7 +7913,7 @@ export class App {
           return `
             <div class="tech-detail${open ? ' sheet-open' : ''}" data-testid="tech-detail">
               <div class="tech-sheet-head">
-                <button type="button" class="tech-sheet-grip" data-testid="tech-sheet-toggle" aria-expanded="${open}" aria-label="${open ? 'Collapse details' : 'Expand details'}"><span aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+                <button type="button" class="tech-sheet-grip" data-testid="tech-sheet-toggle" aria-expanded="${open}" aria-label="${open ? 'Collapse details' : 'Expand details'}">${glyph(open ? 'chevdown' : 'chevup')}</button>
                 <div class="tech-sheet-title">
                   <div class="tech-detail-head">
                     <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
@@ -7912,7 +7943,7 @@ export class App {
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
             <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ~${currentTurns}t` : ''}</span>
             <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ⚑ ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
-            <span class="tech-settings-more" aria-hidden="true">Rates ▾</span>
+            <span class="tech-settings-more" aria-hidden="true">Rates ${glyph('chevdown', 'glyph glyph-inline')}</span>
           </summary>
           <div class="tech-toolbar">
             <label class="tech-rate">Science
@@ -8142,7 +8173,7 @@ export class App {
       const t = overlay.querySelector('[data-testid="tech-sheet-toggle"]');
       if (t) {
         t.setAttribute('aria-expanded', String(this.techSheetOpen));
-        t.innerHTML = `<span aria-hidden="true">${this.techSheetOpen ? '▾' : '▴'}</span>`;
+        t.innerHTML = glyph(this.techSheetOpen ? 'chevdown' : 'chevup');
       }
     });
     overlay.querySelector('[data-testid="tech-settings"]')?.addEventListener('toggle', (ev) => {
@@ -8486,7 +8517,7 @@ export class App {
             })()}
             <div class="btn-row">
               <button class="diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">Meet</button>
-              ${atWar ? '' : `<button data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
+              ${atWar ? '' : `<button class="danger" data-war="${c.id}" data-testid="diplo-war-${c.id}">War</button>`}
               <button data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled title="Already at peace"'}>Peace</button>
               <button data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled title="Not at war"'}>Cease-fire</button>
               ${hasEmbassy && !atWar ? `<button data-ally="${c.id}">Alliance</button>` : ''}
@@ -9971,7 +10002,7 @@ export class App {
       <div class="modal science-picker-modal production-picker-modal" data-testid="production-picker" role="dialog" aria-modal="true" aria-labelledby="production-picker-title">
         <div class="civ2-titlebar">
           <span class="title-text" id="production-picker-title">City Production</span>
-          <button type="button" class="modal-x" data-testid="production-picker-x" aria-label="Close" title="Defer production (Esc)">✕</button>
+          <button type="button" class="modal-x" data-testid="production-picker-x" aria-label="Close" title="Defer production (Esc)">${glyph('close')}</button>
         </div>
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="production-picker-lead">${escAttr(lead)}</p>
@@ -10136,7 +10167,7 @@ export class App {
     };
     const heading = v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
     const leader = g.leaderOf(g.config.playerCivId);
-    const fy = (y: number) => (y < 0 ? `${-y} BC` : `${y} AD`);
+    const fy = fmtYear;
     const kindLabel: Record<string, string> = { conquest: 'A conquest', science: 'A science', score: 'A time', retired: 'A retirement', wonder: 'A wonder' };
     // History chart (score per civ over time), top 5 cities, wonders ledger, milestones.
     const pid = g.config.playerCivId;
@@ -10290,7 +10321,7 @@ export class App {
       <div class="title-modal-backdrop">
         <div class="win s-parch ds hof-win" data-testid="hof-modal" role="dialog" aria-label="Hall of Fame">
           <header class="win__head s-oak"><h2 class="win__title">Hall of Fame</h2><span class="win__meta">top 5 by rating</span>
-            <button type="button" class="btn btn--icon" data-testid="btn-hof-close" aria-label="Close">×</button></header>
+            <button type="button" class="btn btn--icon" data-testid="btn-hof-close" aria-label="Close">${glyph('close')}</button></header>
           <div class="win__body">${hallOfFameHtml(loadHallOfFame())}</div>
           <footer class="win__foot"><button type="button" class="btn btn--primary" data-testid="btn-hof-done">Done</button></footer>
         </div>
@@ -10309,6 +10340,7 @@ export class App {
   hideOverlay(): void {
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
     if (overlay) {
+      playExit(overlay);
       overlay.classList.remove('endgame-host');
       overlay.classList.add('hidden');
       overlay.innerHTML = '';
@@ -10368,7 +10400,7 @@ export class App {
     const layer = document.createElement('div');
     layer.className = 'confirm-layer';
     layer.dataset.testid = 'load-confirm';
-    const year = g.year < 0 ? `${-g.year} BC` : `${g.year} AD`;
+    const year = fmtYear(g.year);
     layer.innerHTML = `
       <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="load-confirm-title">
         <div class="civ2-titlebar"><span class="title-text" id="load-confirm-title">Load saved game?</span></div>
