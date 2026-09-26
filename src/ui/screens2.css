@@ -1032,3 +1032,12 @@ button.sv-empty:active { transform: translateY(1px); }
   .pl-chooser .pl-next b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pl-chooser .pl-next { min-width: 0; }
 }
+/* A soft pool of shadow behind the loading stack keeps the tip legible over the busy painting */
+.loading-panel--v2::before {
+  content: '';
+  position: absolute;
+  inset: -18% -22%;
+  z-index: -1;
+  background: radial-gradient(closest-side, rgba(13, 9, 6, 0.72), rgba(13, 9, 6, 0.45) 60%, transparent);
+  pointer-events: none;
+}

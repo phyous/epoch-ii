@@ -84,6 +84,8 @@ const SCENES = {
   'moment-wonder': async (p) => { await ev(p, () => void window.__epochApp.moments.demo('wonder')); await p.waitForTimeout(3200); },
   'moment-palace': async (p) => { await ev(p, () => void window.__epochApp.moments.demo('palace')); await p.waitForTimeout(1600); },
   'moment-historians': async (p) => { await ev(p, () => void window.__epochApp.moments.demo('historians')); await p.waitForTimeout(1800); },
+  'adv-trade-empty': async (p) => { await ev(p, () => { window.__epochApp.showAdvisors('trade'); const el = document.querySelector('[data-testid="trade-routes-empty"]'); el?.scrollIntoView({ block: 'center' }); }); },
+  'report-quiet': async (p) => { await ev(p, () => { const a = window.__epochApp; a.foresightWarnings = () => []; a.lastTurnDiff = null; a.showTurnReport([], window.__epochGame.turn); }); await p.waitForTimeout(300); },
   'saves-title': async (p) => { await ev(p, () => { window.__epochApp.game = null; window.__epochApp.showTitle(); }); await p.waitForTimeout(300); await ev(p, () => window.__epochApp.showSaves(true)); },
 };
 
