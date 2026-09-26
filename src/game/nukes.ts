@@ -9,6 +9,7 @@ import type { City, CivState, Unit } from './types';
 import { BARBARIAN_CIV_ID, CIVS, UNIT_TYPES } from './types';
 import { isLand } from './map';
 import { adjustAttitude, adjustReputation, areAtWar, declareWar } from './diplomacy';
+import { tileAt, wrapX, cheb } from './geo';
 
 /** SDI Defense protects every tile within this many tiles of the city (Civ II: 3). */
 export const SDI_RADIUS = 3;
@@ -17,7 +18,6 @@ const FALLOUT_CHANCE = 0.5;
 /** Fallout tiles on the map needed before nuclear winter can strike. */
 export const NUCLEAR_WINTER_THRESHOLD = 6;
 
-const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 /** Nuclear weapons are available to everyone once any civ has built the Manhattan Project. */
 export function manhattanBuilt(game: Game): boolean {
@@ -29,7 +29,7 @@ export function sdiGuard(game: Game, attackerCivId: number, x: number, y: number
   for (const c of game.cities) {
     if (c.civId === attackerCivId || game.alliedWith(attackerCivId, c.civId)) continue;
     if (!c.buildings.includes('sdi')) continue;
-    if (cheb(c.x, c.y, x, y) <= SDI_RADIUS) return c;
+    if (cheb(game.map, c.x, c.y, x, y) <= SDI_RADIUS) return c;
   }
   return null;
 }
@@ -53,9 +53,9 @@ export function detonate(game: Game, x: number, y: number, byCivId: number): str
   const victims = new Set<number>();
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const tx = x + dx;
+      const tx = wrapX(game.map, x + dx);
       const ty = y + dy;
-      const t = game.map.tiles[ty]?.[tx];
+      const t = tileAt(game.map, tx, ty);
       if (!t) continue;
       for (const u of game.units.filter((o) => o.x === tx && o.y === ty)) {
         if (!game.units.includes(u)) continue;
@@ -149,7 +149,7 @@ export function checkMeltdowns(game: Game, civ: CivState, inDisorder: (c: City) 
     c.buildings = c.buildings.filter((b) => b !== 'nuclear_plant');
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
-        const t = game.map.tiles[c.y + dy]?.[c.x + dx];
+        const t = tileAt(game.map, c.x + dx, c.y + dy);
         if (t && isLand(t) && !(dx === 0 && dy === 0) && game.rng.chance(0.3)) t.fallout = true;
       }
     }
@@ -179,19 +179,19 @@ export function aiNuclearStrike(game: Game, civId: number): void {
   const capital = mine.find((c) => c.buildings.includes('palace')) ?? mine[0]!;
   const enemyIds = new Set(enemyCities.map((c) => c.civId));
   const strongest = Math.max(...[...enemyIds].map((id) => game.cities.filter((c) => c.civId === id).length));
-  const threatened = game.units.some((u) => enemyIds.has(u.civId) && cheb(u.x, u.y, capital.x, capital.y) <= 3);
+  const threatened = game.units.some((u) => enemyIds.has(u.civId) && cheb(game.map, u.x, u.y, capital.x, capital.y) <= 3);
   if (mine.length >= strongest && !threatened) return;
   for (const n of nukes) {
     const reach = Math.min(n.movesLeft, n.fuel) + 1;
     let best: City | null = null;
     let bs = 0;
     for (const c of enemyCities) {
-      if (cheb(c.x, c.y, n.x, n.y) > reach) continue;
+      if (cheb(game.map, c.x, c.y, n.x, n.y) > reach) continue;
       if (sdiGuard(game, civId, c.x, c.y)) continue;
       // Never nuke next to our own cities or units.
       const ownNear =
-        game.cities.some((o) => o.civId === civId && cheb(o.x, o.y, c.x, c.y) <= 1) ||
-        game.units.some((u) => u.civId === civId && u.id !== n.id && cheb(u.x, u.y, c.x, c.y) <= 1);
+        game.cities.some((o) => o.civId === civId && cheb(game.map, o.x, o.y, c.x, c.y) <= 1) ||
+        game.units.some((u) => u.civId === civId && u.id !== n.id && cheb(game.map, u.x, u.y, c.x, c.y) <= 1);
       if (ownNear) continue;
       const garrison = game.unitsAt(c.x, c.y).length;
       if (c.size < 8 && garrison < 4) continue;

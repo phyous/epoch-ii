@@ -7,6 +7,7 @@ import { countGlobalPollution, countCivPollution } from './pollution';
 import { COMMODITIES, citySupplies, cityDemands, routesOf } from './trade';
 import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
+import { dist } from './geo';
 
 /** Card / tip severity — war=danger, warn=attention, ok=all clear. */
 export type AdvisorUrgency = 'war' | 'warn' | 'ok';
@@ -88,8 +89,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   let shieldNet = 0;
   for (const city of cities) {
     const cap = cities.find((c) => hasBld(c, 'palace'));
-    const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
-    const y = calcCityYield(city, game.map, civ, dist, game.cities);
+    const capD = cap ? dist(game.map, cap.x, cap.y, city.x, city.y) : 0;
+    const y = calcCityYield(city, game.map, civ, capD, game.cities);
     game.refreshCityMood(city, y);
     foodNet += y.food;
     shieldNet += y.shields;

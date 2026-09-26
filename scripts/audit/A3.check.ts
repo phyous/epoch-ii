@@ -155,14 +155,28 @@ function mood(g: Game, c: City): { happy: number; content: number; unhappy: numb
 section('MAP: world generation, calendar, visibility');
 // ---------------------------------------------------------------------------
 safe('MAP-02', () => {
-  const { g, p } = board();
+  // Round world (default): east edge → x=0. Flat World rule: the edge is hard.
+  const g = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 7, scenario: 'tiny', rules: { flatWorld: false } });
+  const p = 0;
+  g.units = g.units.filter((o) => o.civId === p || (o.x > 2 && o.x < g.map.width - 3));
   const w = g.map.width;
   const u = g.spawnUnit(p, 'warrior', w - 1, 5);
   g.map.tiles[5]![w - 1]!.terrain = 'grassland';
   g.map.tiles[5]![0]!.terrain = 'grassland';
   g.map.tiles[5]![w - 2]!.terrain = 'grassland';
-  g.tryMoveOrAttack(u, 0, 5);
-  check('MAP-02', u.x === 0, `1-MP warrior on the east edge ordered east to x=0 ends at x=${u.x} (flat map, no wrap)`);
+  g.tryMoveOrAttack(u, w, 5);
+  const flat = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 7, scenario: 'tiny', rules: { flatWorld: true } });
+  const fu = flat.spawnUnit(0, 'warrior', flat.map.width - 1, 5);
+  flat.map.tiles[5]![flat.map.width - 1]!.terrain = 'grassland';
+  flat.map.tiles[5]![0]!.terrain = 'grassland';
+  flat.units = flat.units.filter((o) => o === fu || o.x > 2);
+  flat.tryMoveOrAttack(fu, flat.map.width, 5);
+  const fresh = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 3 });
+  check(
+    'MAP-02',
+    u.x === 0 && u.y === 5 && !!g.map.wrap && fu.x === flat.map.width - 1 && !flat.map.wrap && !!fresh.map.wrap,
+    `round world: warrior on x=${w - 1} ordered east ends at x=${u.x}; Flat World rule: stays at x=${fu.x}; new games wrap: ${!!fresh.map.wrap}`
+  );
 });
 safe('MAP-04', () => {
   // build3: Epoch keeps its quick tiny..large maps and adds the Civ II presets
@@ -246,10 +260,15 @@ safe('MAP-09', () => {
   check('MAP-09', a3 > a5, `hills+mountains: age 3 ${a3} vs age 5 ${a5}`);
 });
 safe('MAP-10', () => {
-  const m = createMap('medium', new RNG(11), 20);
+  const g = new Game({ mapSize: 'medium', difficulty: 'prince', playerCivId: 0, seed: 11 });
+  const m = g.map;
   const top = m.tiles[0]!.map((t) => t.terrain);
-  const glacierRow = top.every((t) => t === 'glacier');
-  check('MAP-10', glacierRow, `row 0 terrains: ${[...new Set(top)].join('/')} (spec: glacier)`);
+  const bottom = m.tiles[m.height - 1]!.map((t) => t.terrain);
+  const glacier = [...top, ...bottom].every((t) => t === 'glacier');
+  let tundra = 0;
+  for (const y of [2, 3, 4, m.height - 5, m.height - 4, m.height - 3])
+    for (const t of m.tiles[y]!) if (t.terrain === 'tundra' || t.terrain === 'glacier') tundra++;
+  check('MAP-10', glacier && tundra > 0, `rows 0 and ${m.height - 1}: ${[...new Set([...top, ...bottom])].join('/')}; ${tundra} tundra/glacier tiles in the near-polar bands`);
 });
 safe('MAP-11', () => {
   const m = createMap('medium', new RNG(11), 20);

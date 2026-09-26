@@ -74,6 +74,7 @@ import {
   cheb,
   topDefender,
 } from './aiNav';
+import { tileAt, wrapX, dist, adx } from './geo';
 
 // ---------------------------------------------------------------------------
 // Memory & context
@@ -308,7 +309,7 @@ function buildCtx(game: Game, civ: CivState): Ctx {
   for (const c of cities) {
     let t = 0;
     for (const u of hostile) {
-      const d = cheb(u.x, u.y, c.x, c.y);
+      const d = cheb(game.map, u.x, u.y, c.x, c.y);
       if (d <= 3) t += utype(u.typeId).attack;
       else if (d <= 5) t += utype(u.typeId).attack * 0.4;
     }
@@ -558,8 +559,8 @@ function manageDiplomacy(ctx: Ctx): void {
     if (!civ.met.includes(other.id)) {
       const theirUnits = game.units.filter((u) => u.civId === other.id);
       const close =
-        myUnits.some((a) => theirUnits.some((b) => cheb(a.x, a.y, b.x, b.y) <= 2)) ||
-        ctx.cities.some((a) => theirCities.some((b) => cheb(a.x, a.y, b.x, b.y) <= 5));
+        myUnits.some((a) => theirUnits.some((b) => cheb(game.map, a.x, a.y, b.x, b.y) <= 2)) ||
+        ctx.cities.some((a) => theirCities.some((b) => cheb(game.map, a.x, a.y, b.x, b.y) <= 5));
       if (close) game.log(meet(civ, other), 'diplomacy');
       else continue;
     }
@@ -587,7 +588,7 @@ function manageDiplomacy(ctx: Ctx): void {
     // One war at a time, except piling onto a runaway leader.
     if (ctx.warCivs.length && !runaway) continue;
     const neighbor = ctx.cities.some((a) =>
-      theirCities.some((b) => cheb(a.x, a.y, b.x, b.y) <= 10)
+      theirCities.some((b) => cheb(game.map, a.x, a.y, b.x, b.y) <= 10)
     );
     const overland = neighbor && sharesLandmass(game, civ.id, other.id);
     const bySea = !overland && reachableBySea(game, civ.id, other.id) && game.turn >= diff.aiFirstWarTurn + 10;
@@ -601,7 +602,7 @@ function manageDiplomacy(ctx: Ctx): void {
     // attacker against their few nearest cities (coastal ones if overseas).
     const near = theirCities
       .filter((c) => overland || isCoastal(game.map, c.x, c.y))
-      .map((c) => ({ c, d: Math.min(...ctx.cities.map((m) => cheb(m.x, m.y, c.x, c.y))) }))
+      .map((c) => ({ c, d: Math.min(...ctx.cities.map((m) => cheb(game.map, m.x, m.y, c.x, c.y))) }))
       .sort((a, b) => a.d - b.d || a.c.id - b.c.id)
       .slice(0, 3);
     // Multi-round combat: judge by whether a 3-unit strike wears their garrison down
@@ -690,7 +691,7 @@ function garrisonNeed(ctx: Ctx, city: City): number {
   if (
     ctx.warCivs.length &&
     game.cities.some(
-      (c) => ctx.warCivs.includes(c.civId) && cheb(c.x, c.y, city.x, city.y) <= 8
+      (c) => ctx.warCivs.includes(c.civId) && cheb(game.map, c.x, c.y, city.x, city.y) <= 8
     )
   ) {
     need++;
@@ -728,9 +729,9 @@ function quietly<T>(game: Game, fn: () => T): T {
  */
 function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): boolean {
   const { game } = ctx;
-  if (cheb(unit.x, unit.y, gx, gy) <= stopAt) return false;
+  if (cheb(game.map, unit.x, unit.y, gx, gy) <= stopAt) return false;
   // Never search the whole map for a goal at sea or on another landmass.
-  const goal = game.map.tiles[gy]?.[gx];
+  const goal = tileAt(game.map, gx, gy);
   if (!goal || !isLand(goal)) return false;
   if (!sameLand(game, unit.x, unit.y, gx, gy, stopAt)) return false;
   // An occupied goal can never be a path end: aim for the best free tile next to it.
@@ -740,14 +741,14 @@ function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): b
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
-        const nx = gx + dx;
+        const nx = wrapX(game.map, gx + dx);
         const ny = gy + dy;
-        const t = game.map.tiles[ny]?.[nx];
+        const t = tileAt(game.map, nx, ny);
         if (!t || !isLand(t)) continue;
         if (game.unitsAt(nx, ny).some((o) => o.civId !== unit.civId)) continue;
         const c = game.cityAt(nx, ny);
         if (c && c.civId !== unit.civId) continue;
-        const d = cheb(nx, ny, unit.x, unit.y);
+        const d = cheb(game.map, nx, ny, unit.x, unit.y);
         if (d < bd) {
           bd = d;
           best = { x: nx, y: ny };
@@ -765,7 +766,7 @@ function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): b
   let moved = false;
   for (const step of path) {
     if (unit.movesLeft <= 0 || !alive(game, unit)) break;
-    if (cheb(unit.x, unit.y, gx, gy) <= stopAt) break;
+    if (cheb(game.map, unit.x, unit.y, gx, gy) <= stopAt) break;
     if (game.unitsAt(step.x, step.y).some((u) => u.civId !== unit.civId)) break;
     const c = game.cityAt(step.x, step.y);
     if (c && c.civId !== unit.civId) break;
@@ -786,7 +787,7 @@ function sameLand(game: Game, x: number, y: number, gx: number, gy: number, stop
   if (stopAt < 1) return false;
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const nx = gx + dx;
+      const nx = wrapX(game.map, gx + dx);
       const ny = gy + dy;
       if (nx < 0 || ny < 0 || nx >= game.map.width || ny >= game.map.height) continue;
       if (landId(game, nx, ny) === here) return true;
@@ -807,9 +808,7 @@ function forceAdvance(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt: numb
   const w = game.map.width;
   for (const u of game.units) if (u.civId !== unit.civId) blocked.add(u.y * w + u.x);
   const path = findPath(
-    game.map.tiles,
-    w,
-    game.map.height,
+    game.map,
     unit.x,
     unit.y,
     gx,
@@ -818,7 +817,7 @@ function forceAdvance(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt: numb
     (t, from) => Math.max(0.05, landStepCost(from, t))
   );
   const step = path[0];
-  if (step && cheb(step.x, step.y, gx, gy) >= stopAt && game.moveUnit(unit, step.x, step.y)) return;
+  if (step && cheb(game.map, step.x, step.y, gx, gy) >= stopAt && game.moveUnit(unit, step.x, step.y)) return;
   strikeAdjacent(ctx, unit, 0.45);
 }
 
@@ -898,7 +897,7 @@ function manageUnits(ctx: Ctx): void {
       aiCaravan(ctx, u);
     } else if (t.domain === 'air') {
       ctx.busy.add(u.id);
-      const home = nearestCity(ctx.cities, u.x, u.y);
+      const home = nearestCity(game, ctx.cities, u.x, u.y);
       if (home && (u.x !== home.x || u.y !== home.y)) game.tryAirAction(u, home.x, home.y);
     }
   }
@@ -942,7 +941,7 @@ function aiCaravan(ctx: Ctx, u: Unit): void {
   }
   const target = pickCaravanTarget(ctx, u);
   if (!target) {
-    const from = nearestCity(ctx.cities, u.x, u.y);
+    const from = nearestCity(game, ctx.cities, u.x, u.y);
     if (from && (u.x !== from.x || u.y !== from.y)) walkToward(ctx, u, from.x, from.y);
     else game.removeUnit(u); // nowhere to go: disband
     return;
@@ -951,7 +950,7 @@ function aiCaravan(ctx: Ctx, u: Unit): void {
     walkToward(ctx, u, target.x, target.y);
   } else {
     walkToward(ctx, u, target.x, target.y, 1);
-    if (alive(game, u) && u.movesLeft > 0 && cheb(u.x, u.y, target.x, target.y) === 1) {
+    if (alive(game, u) && u.movesLeft > 0 && cheb(game.map, u.x, u.y, target.x, target.y) === 1) {
       quietly(game, () => game.tryMoveOrAttack(u, target.x, target.y));
       if (alive(game, u) && game.caravanOptions(u).trade.ok) game.establishTradeRoute(u);
       else if (alive(game, u) && game.caravanOptions(u).market.ok) game.enterMarketplace(u);
@@ -972,7 +971,7 @@ function pickCaravanTarget(ctx: Ctx, u: Unit): City | null {
   let wd = Infinity;
   for (const c of ctx.cities) {
     if (!c.production || !BUILDINGS.find((b) => b.id === c.production)?.wonder) continue;
-    const d = cheb(c.x, c.y, u.x, u.y);
+    const d = cheb(game.map, c.x, c.y, u.x, u.y);
     if (d <= 16 && d < wd) {
       wd = d;
       wonder = c;
@@ -980,7 +979,7 @@ function pickCaravanTarget(ctx: Ctx, u: Unit): City | null {
   }
   if (wonder) return wonder;
   const from =
-    ctx.cities.find((c) => c.id === u.homeCityId) ?? nearestCity(ctx.cities, u.x, u.y);
+    ctx.cities.find((c) => c.id === u.homeCityId) ?? nearestCity(game, ctx.cities, u.x, u.y);
   if (!from) return null;
   let best: City | null = null;
   let bs = -Infinity;
@@ -989,10 +988,10 @@ function pickCaravanTarget(ctx: Ctx, u: Unit): City | null {
     if (c.civId !== ctx.civId && (ctx.enemies.has(c.civId) || !ctx.civ.met.includes(c.civId))) continue;
     if (from.tradeRoutes.some((r) => r.toCityId === c.id)) continue;
     // Civ II: domestic routes (and marketplace sales) need 10+ tiles between the cities.
-    const d = cheb(from.x, from.y, c.x, c.y);
+    const d = cheb(game.map, from.x, from.y, c.x, c.y);
     if (c.civId === ctx.civId && d < 10) continue;
     // Worth more far away, abroad and where our cargo is in demand; avoid endless treks.
-    const trek = cheb(u.x, u.y, c.x, c.y);
+    const trek = cheb(game.map, u.x, u.y, c.x, c.y);
     if (trek > 20) continue;
     const demand = demandMultiplier(c, game.map, u.commodity);
     const s = (d + 10) * (c.civId !== ctx.civId ? 2 : 1) * demand * (1 + c.size / 8) - trek * 0.8;
@@ -1004,11 +1003,11 @@ function pickCaravanTarget(ctx: Ctx, u: Unit): City | null {
   return best;
 }
 
-function nearestCity(cities: City[], x: number, y: number): City | null {
+function nearestCity(game: Game, cities: City[], x: number, y: number): City | null {
   let best: City | null = null;
   let bd = Infinity;
   for (const c of cities) {
-    const d = cheb(c.x, c.y, x, y);
+    const d = cheb(game.map, c.x, c.y, x, y);
     if (d < bd) {
       bd = d;
       best = c;
@@ -1070,7 +1069,7 @@ function planGarrisons(ctx: Ctx, military: Unit[]): void {
         // Strike units only plug a hole when the city is empty.
         const have = ctx.garrisonPlan.get(d.city.id) ?? 0;
         if (have > 0 && isAttacker(u) && utype(u.typeId).attack > utype(u.typeId).defense) continue;
-        const dist = cheb(u.x, u.y, d.city.x, d.city.y);
+        const dist = cheb(game.map, u.x, u.y, d.city.x, d.city.y);
         if (dist > 12) continue;
         // A unit on another island cannot walk there (overseas colonies).
         if (landId(game, u.x, u.y) !== landId(game, d.city.x, d.city.y)) continue;
@@ -1101,9 +1100,9 @@ function strikeAdjacent(ctx: Ctx, u: Unit, minOdds: number): boolean {
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
-      const x = u.x + dx;
+      const x = wrapX(game.map, u.x + dx);
       const y = u.y + dy;
-      const t = game.map.tiles[y]?.[x];
+      const t = tileAt(game.map, x, y);
       if (!t || !isLand(t)) continue;
       const foes = game.unitsAt(x, y).filter((o) => o.civId !== u.civId);
       if (!foes.length) continue;
@@ -1150,7 +1149,7 @@ function runExplorer(ctx: Ctx, military: Unit[]): void {
   ex.fortified = false;
   // Retreat when hurt.
   if (ex.hp <= ex.maxHp / 2) {
-    const home = nearestCity(ctx.cities, ex.x, ex.y);
+    const home = nearestCity(game, ctx.cities, ex.x, ex.y);
     if (home) walkToward(ctx, ex, home.x, home.y);
     return;
   }
@@ -1266,7 +1265,7 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
       if (army.members.length >= 8) break;
       if (ctx.busy.has(u.id) || army.members.includes(u.id) || !alive(game, u)) continue;
       if (u.id === mem.explorerId || !isAttacker(u)) continue;
-      if (cheb(u.x, u.y, stage.x, stage.y) > 12) continue;
+      if (cheb(game.map, u.x, u.y, stage.x, stage.y) > 12) continue;
       army.members.push(u.id);
     }
   }
@@ -1280,10 +1279,10 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   if (!army.marching) {
     for (const u of members) {
       u.fortified = false;
-      if (cheb(u.x, u.y, stage.x, stage.y) > 1 && u.movesLeft > 0) walkToward(ctx, u, stage.x, stage.y);
+      if (cheb(game.map, u.x, u.y, stage.x, stage.y) > 1 && u.movesLeft > 0) walkToward(ctx, u, stage.x, stage.y);
     }
     const gathered = attackers.filter(
-      (u) => alive(game, u) && cheb(u.x, u.y, stage.x, stage.y) <= 1 && u.hp >= u.maxHp * 0.7
+      (u) => alive(game, u) && cheb(game.map, u.x, u.y, stage.x, stage.y) <= 1 && u.hp >= u.maxHp * 0.7
     ).length;
     if (gathered >= needed) {
       army.marching = true;
@@ -1300,7 +1299,7 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   for (const u of members) {
     if (!alive(game, u)) continue;
     if (u.hp <= u.maxHp * 0.4) {
-      const home = nearestCity(ctx.cities, u.x, u.y);
+      const home = nearestCity(game, ctx.cities, u.x, u.y);
       u.fortified = false;
       if (home && (home.x !== u.x || home.y !== u.y) && u.movesLeft > 0) walkToward(ctx, u, home.x, home.y);
       else fortifyQuiet(u);
@@ -1316,10 +1315,10 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   // March as a group: the front waits for the main body (members within 5 tiles
   // of the lead); stragglers hurry to the lead.
   const lead = [...healthy].sort(
-    (a, b) => cheb(a.x, a.y, target.x, target.y) - cheb(b.x, b.y, target.x, target.y) || a.id - b.id
+    (a, b) => cheb(game.map, a.x, a.y, target.x, target.y) - cheb(game.map, b.x, b.y, target.x, target.y) || a.id - b.id
   )[0]!;
-  const body = healthy.filter((u) => cheb(u.x, u.y, lead.x, lead.y) <= 5);
-  const laggard = Math.max(...body.map((u) => cheb(u.x, u.y, target.x, target.y)));
+  const body = healthy.filter((u) => cheb(game.map, u.x, u.y, lead.x, lead.y) <= 5);
+  const laggard = Math.max(...body.map((u) => cheb(game.map, u.x, u.y, target.x, target.y)));
   const hold = Math.max(1, laggard - 1);
   const order = [...healthy].sort(
     (a, b) => Number(isAttacker(a)) - Number(isAttacker(b)) || a.id - b.id
@@ -1328,10 +1327,10 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
     if (!alive(game, u) || u.movesLeft <= 0) continue;
     u.fortified = false;
     if (!body.includes(u)) walkToward(ctx, u, lead.x, lead.y, 1);
-    else if (cheb(u.x, u.y, target.x, target.y) > hold) forceAdvance(ctx, u, target.x, target.y, hold);
+    else if (cheb(game.map, u.x, u.y, target.x, target.y) > hold) forceAdvance(ctx, u, target.x, target.y, hold);
   }
   // Progress check (ZOC, terrain or blockers can pin an army short of its goal).
-  const nearest = Math.min(...healthy.map((u) => cheb(u.x, u.y, target.x, target.y)));
+  const nearest = Math.min(...healthy.map((u) => cheb(game.map, u.x, u.y, target.x, target.y)));
   if (nearest < army.bestDist) {
     army.bestDist = nearest;
     army.idle = 0;
@@ -1340,7 +1339,7 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   }
   // Assault: adjacent attackers strike when odds are decent or the stack is in place.
   const adjacent = attackers.filter(
-    (u) => alive(game, u) && cheb(u.x, u.y, target.x, target.y) === 1
+    (u) => alive(game, u) && cheb(game.map, u.x, u.y, target.x, target.y) === 1
   );
   let attacked = false;
   if (adjacent.length) {
@@ -1367,7 +1366,7 @@ function runArmy(ctx: Ctx, military: Unit[]): void {
   for (const u of healthy) {
     if (!alive(game, u) || u.movesLeft <= 0) continue;
     if (isAttacker(u)) strikeAdjacent(ctx, u, 0.55);
-    else if (cheb(u.x, u.y, target.x, target.y) <= hold) fortifyQuiet(u);
+    else if (cheb(game.map, u.x, u.y, target.x, target.y) <= hold) fortifyQuiet(u);
   }
   if (target.civId === ctx.civId) ctx.mem.army = null;
 }
@@ -1388,8 +1387,8 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
   let best: { target: City; stage: City; score: number; needed: number } | null = null;
   for (const t of targets) {
     if ((ctx.mem.badTargets.get(t.id) ?? -1) > game.turn) continue;
-    const stage = nearestCity(ctx.cities, t.x, t.y)!;
-    const d = cheb(stage.x, stage.y, t.x, t.y);
+    const stage = nearestCity(game, ctx.cities, t.x, t.y)!;
+    const d = cheb(game.map, stage.x, stage.y, t.x, t.y);
     if (d > 14) continue;
     const odds = bestOddsVs(game, freeAttackers, t);
     const barb = t.civId === BARBARIAN_CIV_ID;
@@ -1411,14 +1410,14 @@ function formArmy(ctx: Ctx, military: Unit[]): Army | null {
   let cost = Infinity;
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const x = best.target.x + dx;
+      const x = wrapX(game.map, best.target.x + dx);
       const y = best.target.y + dy;
       if (x < 0 || y < 0 || x >= w || y >= game.map.height) continue;
       cost = Math.min(cost, dist[y * w + x]!);
     }
   }
   // A long detour around a bay is a job for the navy, not a marching army.
-  const direct = cheb(best.stage.x, best.stage.y, best.target.x, best.target.y);
+  const direct = cheb(game.map, best.stage.x, best.stage.y, best.target.x, best.target.y);
   if (cost > Math.max(12, direct * 2.5 + 4)) {
     ctx.mem.badTargets.set(best.target.id, game.turn + 15);
     return null;
@@ -1454,10 +1453,10 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
     let pd = Infinity;
     for (const o of game.units) {
       if (!ctx.enemies.has(o.civId) || o.embarkedOn !== null) continue;
-      const d = cheb(o.x, o.y, u.x, u.y);
+      const d = cheb(game.map, o.x, o.y, u.x, u.y);
       if (d > 6 || d >= pd) continue;
-      if (!isLand(game.map.tiles[o.y]![o.x]!)) continue; // ships: not our business
-      if (!ctx.cities.some((c) => cheb(c.x, c.y, o.x, o.y) <= 4)) continue;
+      if (!isLand(tileAt(game.map, o.x, o.y)!)) continue; // ships: not our business
+      if (!ctx.cities.some((c) => cheb(game.map, c.x, c.y, o.x, o.y) <= 4)) continue;
       if (game.cityAt(o.x, o.y)) continue;
       if (estimateAttackOdds(game, u, o.x, o.y) < 0.6) continue;
       pd = d;
@@ -1477,7 +1476,7 @@ function runFreeUnits(ctx: Ctx, military: Unit[]): void {
       const s =
         (ctx.threat.get(c.id) ?? 0) * 2 -
         (ctx.garrisonPlan.get(c.id) ?? 0) * 3 -
-        cheb(c.x, c.y, u.x, u.y) * 0.5;
+        cheb(game.map, c.x, c.y, u.x, u.y) * 0.5;
       if (s > hs) {
         hs = s;
         home = c;
@@ -1525,16 +1524,17 @@ function tileValue(t: Tile): number {
 
 /** Score a prospective city site for civId, or -Infinity if not allowed. */
 export function siteScore(game: Game, civId: number, x: number, y: number, overseas = false): number {
-  const t = game.map.tiles[y]?.[x];
+  const t = tileAt(game.map, x, y);
   if (!t || !isLand(t)) return -Infinity;
   if (t.terrain === 'mountains' || t.terrain === 'swamp') return -Infinity;
-  if (x === 0 || y === 0 || x === game.map.width - 1 || y === game.map.height - 1) {
+  // Never on the map rim (a round world's seam is not a rim; its polar rows are).
+  if (y === 0 || y === game.map.height - 1 || (!game.map.wrap && (x === 0 || x === game.map.width - 1))) {
     return -Infinity;
   }
   let nearestOwn = Infinity;
   let hasOwn = false;
   for (const c of game.cities) {
-    const d = cheb(c.x, c.y, x, y);
+    const d = cheb(game.map, c.x, c.y, x, y);
     if (c.civId === civId) {
       hasOwn = true;
       if (d < 3) return -Infinity;
@@ -1546,13 +1546,13 @@ export function siteScore(game: Game, civId: number, x: number, y: number, overs
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
       if (!(dx === 0 && dy === 0) && !isWorkableOffset(dx, dy)) continue;
-      const n = game.map.tiles[y + dy]?.[x + dx];
+      const n = tileAt(game.map, x + dx, y + dy);
       if (!n) continue;
       let v = tileValue(n);
       if (isLand(n)) land++;
       // Tiles shared with an existing city are worth less.
       for (const c of game.cities) {
-        const ddx = Math.abs(c.x - n.x);
+        const ddx = adx(game.map, c.x, n.x);
         const ddy = Math.abs(c.y - n.y);
         if (ddx <= 2 && ddy <= 2 && !(ddx === 2 && ddy === 2)) {
           v *= c.civId === civId ? 0.5 : 0.2;
@@ -1589,7 +1589,7 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
   // Hostile units close by → fall back to a city (a fresh, empty city is a gift).
   const danger = game.units.some(
     (o) =>
-      ctx.enemies.has(o.civId) && utype(o.typeId).attack > 0 && cheb(o.x, o.y, unit.x, unit.y) <= 2
+      ctx.enemies.has(o.civId) && utype(o.typeId).attack > 0 && cheb(game.map, o.x, o.y, unit.x, unit.y) <= 2
   );
   if (danger && !game.cityAt(unit.x, unit.y)) {
     // Standing on its site: a walled-in town beats a settler in the open.
@@ -1599,7 +1599,7 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
       game.foundCity(unit);
       return;
     }
-    const home = nearestCity(own, unit.x, unit.y);
+    const home = nearestCity(game, own, unit.x, unit.y);
     // No town of ours on this island to run to (fresh colonists): press on.
     if (home && walkToward(ctx, unit, home.x, home.y)) return;
     if (home && landId(game, home.x, home.y) === landId(game, unit.x, unit.y)) return;
@@ -1647,7 +1647,7 @@ function aiSettler(ctx: Ctx, unit: Unit): void {
     const ty = Math.floor(target / w);
     if (unit.x !== tx || unit.y !== ty) {
       // No progress for several turns (zones of control, blockers): give the site up.
-      const d = cheb(unit.x, unit.y, tx, ty);
+      const d = cheb(game.map, unit.x, unit.y, tx, ty);
       const pr = mem.settlerProgress.get(unit.id);
       if (!pr || d < pr.d) mem.settlerProgress.set(unit.id, { d, n: 0 });
       else if (++pr.n >= 5) {
@@ -1692,11 +1692,11 @@ function pickSite(ctx: Ctx, unit: Unit, minScore = MIN_SITE_SCORE, markFull = tr
     if (d === Infinity) continue;
     const x = i % w;
     const y = Math.floor(i / w);
-    if (reserved.some((r) => cheb(r.x, r.y, x, y) < 3)) continue;
+    if (reserved.some((r) => cheb(game.map, r.x, r.y, x, y) < 3)) continue;
     const s = siteScore(game, civId, x, y);
     if (s < minScore) continue;
     let v = s - d * 1.5;
-    if (hostile.some((o) => cheb(o.x, o.y, x, y) <= 2)) v -= 15;
+    if (hostile.some((o) => cheb(game.map, o.x, o.y, x, y) <= 2)) v -= 15;
     if (v > bs) {
       bs = v;
       best = i;
@@ -1752,7 +1752,7 @@ function canIrrigate(game: Game, t: Tile): boolean {
     [0, 1],
     [0, -1],
   ] as const) {
-    const n = game.map.tiles[t.y + dy]?.[t.x + dx];
+    const n = tileAt(game.map, t.x + dx, t.y + dy);
     if (!n) continue;
     if (isOcean(n) || n.river || n.improvement === 'irrigation' || n.improvement === 'farmland') {
       return true;
@@ -1808,11 +1808,11 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
       const worked = new Set<number>();
       const rad = new Set<number>();
       for (const c of own) {
-        for (const o of c.worked) worked.add((c.y + o.dy) * w + (c.x + o.dx));
+        for (const o of c.worked) worked.add((c.y + o.dy) * w + wrapX(game.map, c.x + o.dx));
         for (let dy = -2; dy <= 2; dy++) {
           for (let dx = -2; dx <= 2; dx++) {
             if (!isWorkableOffset(dx, dy)) continue;
-            const x = c.x + dx;
+            const x = wrapX(game.map, c.x + dx);
             const y = c.y + dy;
             if (x >= 0 && y >= 0 && x < w && y < game.map.height) rad.add(y * w + x);
           }
@@ -1828,10 +1828,10 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
     for (const idx of radius) {
       const tx0 = idx % w;
       const ty0 = Math.floor(idx / w);
-      const d = cheb(unit.x, unit.y, tx0, ty0);
-      if (d > (game.map.tiles[ty0]![tx0]!.pollution ? 16 : 10)) continue;
+      const d = cheb(game.map, unit.x, unit.y, tx0, ty0);
+      if (d > (tileAt(game.map, tx0, ty0)!.pollution ? 16 : 10)) continue;
       if (taken.has(idx) || (mem.badJobs.get(idx) ?? -1) > game.turn) continue;
-      const t = game.map.tiles[ty0]![tx0]!;
+      const t = tileAt(game.map, tx0, ty0)!;
       if (!isLand(t)) continue;
       const worked = workedSet.has(idx);
       for (const kind of ['clean', 'irrigation', 'mine', 'road'] as ImproveKind[]) {
@@ -1847,7 +1847,7 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
     }
     if (!best) {
       if (hasWheel && buildConnectorRoad(ctx, unit, own)) return;
-      const home = nearestCity(own, unit.x, unit.y);
+      const home = nearestCity(game, own, unit.x, unit.y);
       if (home && (home.x !== unit.x || home.y !== unit.y)) walkToward(ctx, unit, home.x, home.y);
       return;
     }
@@ -1876,16 +1876,14 @@ function buildConnectorRoad(ctx: Ctx, unit: Unit, own: City[]): boolean {
   const { game } = ctx;
   const bridge = ctx.civ.techs.includes('bridge_building');
   const sorted = [...own].sort(
-    (a, b) => cheb(a.x, a.y, unit.x, unit.y) - cheb(b.x, b.y, unit.x, unit.y) || a.id - b.id
+    (a, b) => cheb(game.map, a.x, a.y, unit.x, unit.y) - cheb(game.map, b.x, b.y, unit.x, unit.y) || a.id - b.id
   );
   const from = sorted[0];
   if (!from) return false;
   for (const to of sorted.slice(1, 4)) {
-    if (cheb(to.x, to.y, from.x, from.y) > 8) continue;
+    if (cheb(game.map, to.x, to.y, from.x, from.y) > 8) continue;
     const path = findPath(
-      game.map.tiles,
-      game.map.width,
-      game.map.height,
+      game.map,
       from.x,
       from.y,
       to.x,
@@ -1894,7 +1892,7 @@ function buildConnectorRoad(ctx: Ctx, unit: Unit, own: City[]): boolean {
       () => 1
     );
     const spot = path.find((p) => {
-      const t = game.map.tiles[p.y]![p.x]!;
+      const t = tileAt(game.map, p.x, p.y)!;
       return !t.road && !game.cityAt(p.x, p.y) && (!t.river || bridge);
     });
     if (!spot) continue;
@@ -2171,7 +2169,7 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   const caravanType = can('freight') ? 'freight' : can('caravan') ? 'caravan' : null;
   const caravans = game.units.filter((u) => u.civId === ctx.civId && utype(u.typeId).caravan).length;
   const wonderSite = ctx.cities.find(
-    (c) => c.id !== city.id && c.production && BUILDINGS.find((b) => b.id === c.production)?.wonder && cheb(c.x, c.y, city.x, city.y) <= 12
+    (c) => c.id !== city.id && c.production && BUILDINGS.find((b) => b.id === c.production)?.wonder && cheb(game.map, c.x, c.y, city.x, city.y) <= 12
   );
   if (caravanType && wonderSite && yld.shields >= 3 && caravans < Math.max(2, Math.ceil(ctx.cities.length / 2))) {
     return caravanType;
@@ -2215,7 +2213,7 @@ function wantWorkerCount(ctx: Ctx): number {
   for (const c of ctx.cities) {
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
-        if (map.tiles[c.y + dy]?.[c.x + dx]?.pollution) polluted++;
+        if (tileAt(map, c.x + dx, c.y + dy)?.pollution) polluted++;
       }
     }
   }
@@ -2239,7 +2237,7 @@ function workerChoice(ctx: Ctx, city: City, info: ProdInfo): string | null {
 
 function capitalDist(ctx: Ctx, city: City): number {
   const cap = ctx.cities.find((c) => c.buildings.includes('palace'));
-  return cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 5;
+  return cap ? dist(ctx.game.map, cap.x, cap.y, city.x, city.y) : 5;
 }
 
 /** Buy an emergency defender with gold (Civ II AI does this constantly). */
@@ -2285,7 +2283,7 @@ function evalDisorder(ctx: Ctx, city: City): boolean {
 function assignTiles(ctx: Ctx, city: City, workers: number): void {
   const { game, civ } = ctx;
   const flags = cityTileFlags(city, civ);
-  const center = game.map.tiles[city.y]![city.x]!;
+  const center = tileAt(game.map, city.x, city.y)!;
   const cy = tileBaseYield(center, civ, { ...flags, cityCenter: true });
   const scored = listWorkCandidates(city, game.map).map((c) => {
     const y = tileBaseYield(c.tile, civ, flags);
@@ -2334,7 +2332,7 @@ function manageMood(ctx: Ctx): void {
       let worst = 0;
       let ws = Infinity;
       city.worked.forEach((o, i) => {
-        const t = game.map.tiles[city.y + o.dy]?.[city.x + o.dx];
+        const t = tileAt(game.map, city.x + o.dx, city.y + o.dy);
         const s = t ? tileWorkScore(t) : -1;
         if (s < ws) {
           ws = s;

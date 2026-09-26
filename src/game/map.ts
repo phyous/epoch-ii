@@ -1,11 +1,14 @@
 import type { Tile, Terrain, MapSize, WorldOptions, WorldChoice } from './types';
 import { mapDims, TERRAIN_YIELD, SPECIALS, DEFAULT_WORLD } from './types';
 import type { RNG } from './rng';
+import { tileAt, wrapX, forEachInRadius, cheb as gcheb } from './geo';
 
 export interface GameMap {
   width: number;
   height: number;
   tiles: Tile[][];
+  /** East–west wrap (MAP-02 round world). Missing/false = flat (Flat World rule, old saves). */
+  wrap?: boolean;
 }
 
 /** Cardinal dirs: N E S W matching riverMask bits 1,2,4,8 */
@@ -68,7 +71,9 @@ const PLATE_AREA: Record<WorldOptions['landform'], number> = {
  * along converging plate edges raises mountain ranges flanked by hills, a latitude +
  * elevation temperature field and a prevailing-wind rain model (with rain shadows) pick
  * biomes, and rivers follow a drainage graph from wet highlands to the sea or a lake.
- * The map is flat (no east–west wrap), so its rim is always ocean.
+ * Round worlds (`wrap`, MAP-02) sample plates and noise on a cylinder so the east–west
+ * seam is continuous, have no east/west ocean rim, and cap both poles with a glacier
+ * row (MAP-10) behind a strip of polar sea. Flat worlds keep an ocean rim all round.
  * Everything is drawn from `rng` (game.rng) — same seed + options = same world.
  */
 export function createMap(
@@ -76,11 +81,21 @@ export function createMap(
   rng: RNG,
   civCount: number,
   worldChoice?: Partial<WorldChoice> | null,
-  dims?: { w: number; h: number } | null
+  dims?: { w: number; h: number } | null,
+  wrap = false
 ): GameMap {
   const world = resolveWorld(worldChoice, rng);
   const { w, h } = mapDims(size, dims);
   const N = w * h;
+  /** Noise period in x (0 = none): round worlds sample noise on a cylinder. */
+  const P = wrap ? w : 0;
+  /** Shortest x delta (across the seam on round worlds). */
+  const wdx = (d: number) => (wrap ? d - w * Math.round(d / w) : d);
+  /** Periodic noise: whole lattice cells around the cylinder for frequency f. */
+  const pc = (f: number) => Math.max(1, Math.round(w * f));
+  const pf = (f: number) => pc(f) / w;
+  // forN4/forN8 read this; every createMap call sets it, and only generation uses them.
+  genWrap = wrap;
   const seed = () => (rng.int(1_000_000_000) + 1) | 0;
   const sWarpX = seed();
   const sWarpY = seed();
@@ -108,7 +123,7 @@ export function createMap(
       const cx = rng.next() * w;
       const cy = rng.next() * h;
       let md = Infinity;
-      for (let j = 0; j < i; j++) md = Math.min(md, (px[j]! - cx) ** 2 + (py[j]! - cy) ** 2);
+      for (let j = 0; j < i; j++) md = Math.min(md, wdx(px[j]! - cx) ** 2 + (py[j]! - cy) ** 2);
       if (md > bd) {
         bd = md;
         bx = cx;
@@ -125,12 +140,12 @@ export function createMap(
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      const qx = x + (fbm(x, y, 3, 0.08, sWarpX) - 0.5) * 2 * warpAmp;
-      const qy = y + (fbm(x, y, 3, 0.08, sWarpY) - 0.5) * 2 * warpAmp;
+      const qx = x + (fbm(x, y, 3, 0.08, sWarpX, P) - 0.5) * 2 * warpAmp;
+      const qy = y + (fbm(x, y, 3, 0.08, sWarpY, P) - 0.5) * 2 * warpAmp;
       let best = 0;
       let bestD = Infinity;
       for (let p = 0; p < nPlates; p++) {
-        const d = Math.sqrt((qx - px[p]!) ** 2 + (qy - py[p]!) ** 2);
+        const d = Math.sqrt(wdx(qx - px[p]!) ** 2 + (qy - py[p]!) ** 2);
         dist[i * nPlates + p] = d;
         if (d < bestD) {
           bestD = d;
@@ -147,8 +162,8 @@ export function createMap(
     for (let x = 0; x < w; x++) {
       const a = nearest[y * w + x]!;
       pArea[a]++;
-      if (x + 1 < w) {
-        const b = nearest[y * w + x + 1]!;
+      if (x + 1 < w || wrap) {
+        const b = nearest[y * w + ((x + 1) % w)]!;
         if (b !== a) (adj[a]!.add(b), adj[b]!.add(a));
       }
       if (y + 1 < h) {
@@ -159,7 +174,7 @@ export function createMap(
   }
   // How "interior" a plate centre is (0 at the rim, 1 at the centre).
   const interior = (p: number) => {
-    const ex = Math.min(px[p]!, w - px[p]!) / (w / 2);
+    const ex = wrap ? 1 : Math.min(px[p]!, w - px[p]!) / (w / 2);
     const ey = Math.min(py[p]!, h - py[p]!) / (h / 2);
     return Math.min(ex * 1.15, ey * 1.35, 1);
   };
@@ -221,7 +236,7 @@ export function createMap(
       let md = Infinity;
       for (let q = 0; q < nPlates; q++) {
         if (cont[q]! < 0) continue;
-        md = Math.min(md, Math.hypot(px[p]! - px[q]!, py[p]! - py[q]!));
+        md = Math.min(md, Math.hypot(wdx(px[p]! - px[q]!), py[p]! - py[q]!));
       }
       return (md === Infinity ? 0 : Math.min(md, avoidDist) / avoidDist) * 1.5 + interior(p) * 0.5;
     });
@@ -318,6 +333,8 @@ export function createMap(
   const inlandArr = new Float32Array(N);
   const upliftArr = new Float32Array(N);
   const mx = w >= 32 ? 2 : 1;
+  /** Round worlds: polar sea on rows 1 and h-2 (rows 0 and h-1 become glacier). */
+  const my = wrap ? 2 : 1;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
@@ -350,12 +367,18 @@ export function createMap(
         if (dOther < Infinity) s = Math.min(s, 0.9 * smoothstep(0, 4, dOther) + 0.1 * smoothstep(0, coastW, dCoast));
         dCoast = Math.min(dCoast, dOther);
       } else s = 0.42 - 0.42 * smoothstep(0, coastW, dCoast);
-      let v = s * (1 - noiseAmp) + fbm(x, y, 4, 0.11, sLand) * noiseAmp;
-      // Ocean rim: flat map, so landmasses never hug the border.
-      const ex = Math.min(x, w - 1 - x);
+      let v = s * (1 - noiseAmp) + fbm(x, y, 4, 0.11, sLand, P) * noiseAmp;
+      // Ocean rim: flat maps are ringed by sea so landmasses never hug the border;
+      // round worlds only keep the polar sea (the seam is open water or land alike).
       const ey = Math.min(y, h - 1 - y);
-      if (ex < mx || ey < 1) v = -1;
-      else v -= (1 - smoothstep(mx, mx + 3, ex)) * 0.18 + (1 - smoothstep(1, 3, ey)) * 0.1;
+      if (wrap) {
+        if (ey < my) v = -1;
+        else v -= (1 - smoothstep(my, my + 2, ey)) * 0.1;
+      } else {
+        const ex = Math.min(x, w - 1 - x);
+        if (ex < mx || ey < 1) v = -1;
+        else v -= (1 - smoothstep(mx, mx + 3, ex)) * 0.18 + (1 - smoothstep(1, 3, ey)) * 0.1;
+      }
       landSig[i] = v;
       inlandArr[i] = ca >= 0 ? smoothstep(0, coastW * 1.6, dCoast) : 0;
       let up = dRidge < Infinity ? Math.exp(-((dRidge / 1.25) ** 2)) : 0;
@@ -369,7 +392,7 @@ export function createMap(
   for (let i = 0; i < N; i++) land[i] = landSig[i]! > landThr ? 1 : 0;
 
   // Coast tidy: majority smoothing, drop specks (islands < 3) and 1–2 tile puddles.
-  smoothLand(land, w, h, mx);
+  smoothLand(land, w, h, mx, wrap);
   // Separate landmasses stay separate for 8-way movement: where land of two different
   // continents (or islands) touches, even corner to corner, the lower tile floods.
   {
@@ -404,8 +427,8 @@ export function createMap(
       if (!changed) break;
     }
   }
-  removeSmallComponents(land, w, h, 1, 3, false);
-  removeSmallComponents(land, w, h, 0, 3, true);
+  removeSmallComponents(land, w, h, 1, 3, false, wrap);
+  removeSmallComponents(land, w, h, 0, 3, true, wrap);
 
   const elev = new Float32Array(N);
   for (let y = 0; y < h; y++) {
@@ -415,14 +438,14 @@ export function createMap(
         elev[i] = 0;
         continue;
       }
-      const rn = noise2(x * 0.19, y * 0.19, sRidge);
+      const rn = wrap ? noise2(x * pf(0.19), y * pf(0.19), sRidge, pc(0.19)) : noise2(x * 0.19, y * 0.19, sRidge);
       const ridged = (1 - Math.abs(2 * rn - 1)) ** 2;
       const up = upliftArr[i]!;
       elev[i] =
         0.22 * inlandArr[i]! +
         up * (0.45 + 0.55 * ridged) * ageRugged +
-        0.28 * ridged * fbm(x, y, 2, 0.07, sRidge + 7) * ageRugged +
-        0.2 * fbm(x, y, 4, 0.13, sElev) +
+        0.28 * ridged * fbm(x, y, 2, 0.07, sRidge + 7, P) * ageRugged +
+        0.2 * fbm(x, y, 4, 0.13, sElev, P) +
         0.12 * (landSig[i]! - landThr);
     }
   }
@@ -470,7 +493,7 @@ export function createMap(
       const i = y * w + x;
       const lat = latOf(y);
       const lapse = relief[i] === 2 ? 0.14 : relief[i] === 1 ? 0.06 : 0;
-      temp[i] = 1.02 - lat * 1.12 + tShift - lapse + (fbm(x, y, 2, 0.15, sTemp) - 0.5) * 0.14;
+      temp[i] = 1.02 - lat * 1.12 + tShift - lapse + (fbm(x, y, 2, 0.15, sTemp, P) - 0.5) * 0.14;
     }
   }
   const rain = new Float32Array(N);
@@ -480,7 +503,19 @@ export function createMap(
     const fromWest = lat > 0.3 && lat < 0.72;
     let carry = 1;
     let prevE = 0;
-    for (let k = 0; k < w; k++) {
+    // Round worlds: start the sweep over open sea so the air crossing the seam is moist.
+    let k0 = 0;
+    if (wrap) {
+      for (let k = 0; k < w; k++) {
+        const x = fromWest ? k : w - 1 - k;
+        if (!land[y * w + x]) {
+          k0 = k;
+          break;
+        }
+      }
+    }
+    for (let kk = 0; kk < w; kk++) {
+      const k = (kk + k0) % w;
       const x = fromWest ? k : w - 1 - k;
       const i = y * w + x;
       if (!land[i]) {
@@ -509,7 +544,7 @@ export function createMap(
       let n = 0;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const xx = x + dx;
+          const xx = wrap ? (x + dx + w) % w : x + dx;
           const yy = y + dy;
           if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
           const j = yy * w + xx;
@@ -517,7 +552,7 @@ export function createMap(
           n++;
         }
       }
-      moistRaw[i] = (r / n) * 1.2 + band + (fbm(x, y, 3, 0.12, sMoist) - 0.5) * 0.35;
+      moistRaw[i] = (r / n) * 1.2 + band + (fbm(x, y, 3, 0.12, sMoist, P) - 0.5) * 0.35;
     }
   }
   // Rank-normalize over land so proportions are stable, then shift by climate.
@@ -538,7 +573,7 @@ export function createMap(
     const m = moist[i]!;
     // Deserts respond to climate at half strength, so wet worlds keep a few.
     const md = m - mShift * 0.5;
-    const fnz = (fbm(x, y, 3, 0.16, sForest) - 0.5) * 0.36; // clusters forests
+    const fnz = (fbm(x, y, 3, 0.16, sForest, P) - 0.5) * 0.36; // clusters forests
     let tt: Terrain;
     if (relief[i] === 2) tt = 'mountains';
     else if (t < 0.06) tt = 'glacier';
@@ -581,6 +616,16 @@ export function createMap(
     if (best && bc >= 4) terr[i] = best;
   }
 
+  // MAP-10: round worlds cap both poles with a row of glacier (Civ II arctic).
+  if (wrap) {
+    for (const y of [0, h - 1]) {
+      for (let x = 0; x < w; x++) {
+        land[y * w + x] = 1;
+        terr[y * w + x] = 'glacier';
+      }
+    }
+  }
+
   // --- 7. Lakes: a few inland basins ------------------------------------------
   const oceanDist = distanceToOcean(land, w, h);
   const lakeTarget = Math.round(landIdx.length / 380 + (world.climate === 'wet' ? 1 : 0) - (world.climate === 'arid' ? 1 : 0));
@@ -595,7 +640,7 @@ export function createMap(
       if (!land[c]) continue;
       const cx = c % w;
       const cy = (c - cx) / w;
-      if (lakeTiles.some((j) => Math.max(Math.abs((j % w) - cx), Math.abs(((j - (j % w)) / w) - cy)) < 6)) continue;
+      if (lakeTiles.some((j) => Math.max(Math.abs(wdx((j % w) - cx)), Math.abs(((j - (j % w)) / w) - cy)) < 6)) continue;
       const want = 2 + rng.int(4);
       const cells = [c];
       const seen = new Set([c]);
@@ -646,14 +691,17 @@ export function createMap(
   }
 
   // --- 9. Rivers --------------------------------------------------------------
-  const flowDir = carveRivers(tiles, w, h, land, elev, moist, oceanDist, world, rng, sMeander);
-  const map: GameMap = { width: w, height: h, tiles };
+  const flowDir = carveRivers(tiles, w, h, land, elev, moist, oceanDist, world, rng, sMeander, wrap);
+  const map: GameMap = { width: w, height: h, tiles, wrap };
   computeRiverMasks(map, flowDir);
 
   // --- 10. Specials -----------------------------------------------------------
   placeSpecials(map, rng);
   return map;
 }
+
+/** Grid helpers wrap in x while a round world is being generated (createMap is synchronous). */
+let genWrap = false;
 
 /** Land tiles per special resource (Civ II ≈ 1 in 12). */
 export const LAND_TILES_PER_SPECIAL = 12;
@@ -680,7 +728,8 @@ function carveRivers(
   oceanDist: Int16Array,
   world: WorldOptions,
   rng: RNG,
-  sMeander: number
+  sMeander: number,
+  wrap = false
 ): number[][] {
   const N = w * h;
   const flowDir: number[][] = Array.from({ length: h }, () => Array(w).fill(0));
@@ -698,14 +747,16 @@ function carveRivers(
   const key = (i: number) => {
     const x = i % w;
     const y = (i - x) / w;
-    return elev[i]! + (noise2(x * 0.7, y * 0.7, sMeander) - 0.5) * 0.1;
+    const cells = Math.max(1, Math.round(w * 0.7));
+    const f = wrap ? cells / w : 0.7;
+    return elev[i]! + (noise2(x * f, y * f, sMeander, wrap ? cells : 0) - 0.5) * 0.1;
   };
   while (heap.size) {
     const [pri, i] = heap.pop();
     const x = i % w;
     const y = (i - x) / w;
     for (const { dx, dy, bit } of RIVER_DIRS) {
-      const nx = x + dx;
+      const nx = wrap ? (x + dx + w) % w : x + dx;
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const j = ny * w + nx;
@@ -772,7 +823,7 @@ function carveRivers(
       let crowded = false;
       for (let dy = -3; dy <= 3 && !crowded; dy++) {
         for (let dx = -3; dx <= 3; dx++) {
-          const xx = cx + dx;
+          const xx = wrap ? (cx + dx + w) % w : cx + dx;
           const yy = cy + dy;
           if (xx >= 0 && yy >= 0 && xx < w && yy < h && isRiver[yy * w + xx]) {
             crowded = true;
@@ -826,6 +877,7 @@ function carveRivers(
  */
 export function computeRiverMasks(map: GameMap, flowDir?: number[][]): void {
   const { width: w, height: h, tiles } = map;
+  const nb = (x: number, y: number) => tileAt(map, x, y);
   const opp = (bit: number) => (bit === 1 ? 4 : bit === 4 ? 1 : bit === 2 ? 8 : 2);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -838,20 +890,20 @@ export function computeRiverMasks(map: GameMap, flowDir?: number[][]): void {
       let mask = 0;
       if (flowDir) {
         for (const { dx, dy, bit } of RIVER_DIRS) {
-          const n = tiles[y + dy]?.[x + dx];
+          const n = nb(x + dx, y + dy);
           if (!n) continue;
           if (flowDir[y]![x] === bit && (n.river || n.terrain === 'ocean')) mask |= bit;
-          if (n.river && n.terrain !== 'ocean' && flowDir[y + dy]![x + dx] === opp(bit)) mask |= bit;
+          if (n.river && n.terrain !== 'ocean' && flowDir[n.y]![n.x] === opp(bit)) mask |= bit;
         }
       } else if (t.riverMask) {
         for (const { dx, dy, bit } of RIVER_DIRS) {
-          const n = tiles[y + dy]?.[x + dx];
+          const n = nb(x + dx, y + dy);
           if (n && (t.riverMask & bit) && (n.river || n.terrain === 'ocean')) mask |= bit;
         }
       }
       if (mask === 0 && !flowDir) {
         for (const { dx, dy, bit } of RIVER_DIRS) {
-          const n = tiles[y + dy]?.[x + dx];
+          const n = nb(x + dx, y + dy);
           if (n && (n.river || n.terrain === 'ocean')) mask |= bit;
         }
       }
@@ -868,15 +920,17 @@ export function computeRiverMasks(map: GameMap, flowDir?: number[][]): void {
 function forN4(x: number, y: number, w: number, h: number, fn: (j: number) => void): void {
   if (y > 0) fn((y - 1) * w + x);
   if (x + 1 < w) fn(y * w + x + 1);
+  else if (genWrap) fn(y * w);
   if (y + 1 < h) fn((y + 1) * w + x);
   if (x > 0) fn(y * w + x - 1);
+  else if (genWrap) fn(y * w + w - 1);
 }
 
 function forN8(x: number, y: number, w: number, h: number, fn: (j: number) => void): void {
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
-      const xx = x + dx;
+      const xx = genWrap ? (x + dx + w) % w : x + dx;
       const yy = y + dy;
       if (xx >= 0 && yy >= 0 && xx < w && yy < h) fn(yy * w + xx);
     }
@@ -889,12 +943,14 @@ function percentile(arr: ArrayLike<number>, p: number): number {
   return s[Math.min(s.length - 1, Math.max(0, Math.floor(s.length * p)))]!;
 }
 
-/** Majority smoothing of the land mask (the ocean rim stays ocean). */
-function smoothLand(land: Uint8Array, w: number, h: number, mx: number): void {
+/** Majority smoothing of the land mask (the ocean rim stays ocean; round worlds have no east/west rim). */
+function smoothLand(land: Uint8Array, w: number, h: number, mx: number, wrap = false): void {
+  const x0 = wrap ? 0 : mx;
+  const y0 = wrap ? 2 : 1;
   for (let pass = 0; pass < 2; pass++) {
     const next = land.slice();
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = mx; x < w - mx; x++) {
+    for (let y = y0; y < h - y0; y++) {
+      for (let x = x0; x < w - x0; x++) {
         const i = y * w + x;
         let n = 0;
         forN8(x, y, w, h, (j) => (n += land[j]!));
@@ -910,7 +966,7 @@ function smoothLand(land: Uint8Array, w: number, h: number, mx: number): void {
  * Flip 4-connected components of `value` smaller than `min` tiles. For water
  * (`lakesOnly`), only enclosed pools are touched — never the open sea.
  */
-function removeSmallComponents(land: Uint8Array, w: number, h: number, value: number, min: number, lakesOnly: boolean): void {
+function removeSmallComponents(land: Uint8Array, w: number, h: number, value: number, min: number, lakesOnly: boolean, wrap = false): void {
   const seen = new Uint8Array(w * h);
   for (let s = 0; s < w * h; s++) {
     if (seen[s] || land[s] !== value) continue;
@@ -923,7 +979,7 @@ function removeSmallComponents(land: Uint8Array, w: number, h: number, value: nu
       comp.push(i);
       const x = i % w;
       const y = (i - x) / w;
-      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) rim = true;
+      if (y === 0 || y === h - 1 || (!wrap && (x === 0 || x === w - 1))) rim = true;
       forN4(x, y, w, h, (j) => {
         if (!seen[j] && land[j] === value) {
           seen[j] = 1;
@@ -1014,14 +1070,22 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Fractal gradient noise in [0,1]. */
-function fbm(x: number, y: number, octaves: number, baseFreq: number, seed: number): number {
+/**
+ * Fractal gradient noise in [0,1]. With `period` (a round world's width) each octave's
+ * frequency snaps to a whole number of lattice cells around the cylinder, so the noise
+ * is continuous across the east–west seam.
+ */
+function fbm(x: number, y: number, octaves: number, baseFreq: number, seed: number, period = 0): number {
   let e = 0;
   let amp = 1;
   let freq = baseFreq;
   let norm = 0;
   for (let o = 0; o < octaves; o++) {
-    e += amp * noise2(x * freq, y * freq, seed + o * 97);
+    if (period > 0) {
+      const cells = Math.max(1, Math.round(period * freq));
+      const f = cells / period;
+      e += amp * noise2(x * f, y * f, seed + o * 97, cells);
+    } else e += amp * noise2(x * freq, y * freq, seed + o * 97);
     norm += amp;
     amp *= 0.5;
     freq *= 2;
@@ -1030,12 +1094,14 @@ function fbm(x: number, y: number, octaves: number, baseFreq: number, seed: numb
 }
 
 /** 2D Perlin gradient noise in [0,1] (hashed gradients, quintic fade). */
-function noise2(x: number, y: number, salt: number): number {
+function noise2(x: number, y: number, salt: number, period = 0): number {
   const x0 = Math.floor(x);
   const y0 = Math.floor(y);
   const fx = x - x0;
   const fy = y - y0;
   const g = (ix: number, iy: number, dx: number, dy: number) => {
+    // Periodic lattice in x (round worlds): column `period` is column 0 again.
+    if (period > 0) ix = ((ix % period) + period) % period;
     const a = hash2(ix, iy, salt) * Math.PI * 2;
     return Math.cos(a) * dx + Math.sin(a) * dy;
   };
@@ -1084,7 +1150,7 @@ export function placeSpecials(map: GameMap, rng: RNG): void {
   const blocked = (t: Tile) => {
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
-        if (tiles[t.y + dy]?.[t.x + dx]?.special) return true;
+        if (tileAt(map, t.x + dx, t.y + dy)?.special) return true;
       }
     }
     return false;
@@ -1116,7 +1182,7 @@ export function placeSpecials(map: GameMap, rng: RNG): void {
 function nearLandWithin(map: GameMap, x: number, y: number, r: number): boolean {
   for (let dy = -r; dy <= r; dy++) {
     for (let dx = -r; dx <= r; dx++) {
-      const n = map.tiles[y + dy]?.[x + dx];
+      const n = tileAt(map, x + dx, y + dy);
       if (n && n.terrain !== 'ocean') return true;
     }
   }
@@ -1134,17 +1200,18 @@ export function revealAround(
   cy: number,
   radius: number
 ): void {
-  for (let dy = -radius; dy <= radius; dy++) {
-    for (let dx = -radius; dx <= radius; dx++) {
-      if (dx * dx + dy * dy > radius * radius + 1) continue;
-      const x = cx + dx;
-      const y = cy + dy;
-      if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;
-      const t = map.tiles[y]![x]!;
+  const rr = radius * radius + 1;
+  forEachInRadius(
+    map,
+    cx,
+    cy,
+    radius,
+    (t) => {
       t.visible[civId] = true;
       t.explored[civId] = true;
-    }
-  }
+    },
+    (dx, dy) => dx * dx + dy * dy > rr
+  );
 }
 
 export function clearVisibility(map: GameMap, civId: number): void {
@@ -1171,6 +1238,8 @@ export function findStartPositions(
 ): { x: number; y: number }[] {
   const archipelago = resolveWorld(worldChoice).landform === 'archipelago';
   const { width: w, height: h } = map;
+  const at = (x: number, y: number) => tileAt(map, x, y);
+  const d8 = (a: { x: number; y: number }, b: { x: number; y: number }) => gcheb(map, a.x, a.y, b.x, b.y);
   // Landmass sizes (8-connected)
   const comp = new Int32Array(w * h).fill(-1);
   const compSize: number[] = [];
@@ -1188,7 +1257,7 @@ export function findStartPositions(
         const cy = (i - cx) / w;
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
-            const nx = cx + dx;
+            const nx = wrapX(map, cx + dx);
             const ny = cy + dy;
             if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
             const ni = ny * w + nx;
@@ -1217,8 +1286,10 @@ export function findStartPositions(
 
   const candidates: { x: number; y: number; score: number }[] = [];
   const margin = Math.min(3, Math.floor(Math.min(w, h) / 6));
+  // Round worlds have no east/west edge to keep away from.
+  const xMargin = map.wrap ? 0 : margin;
   for (let y = margin; y < h - margin; y++) {
-    for (let x = margin; x < w - margin; x++) {
+    for (let x = xMargin; x < w - xMargin; x++) {
       const t = map.tiles[y]![x]!;
       if (!isLand(t)) continue;
       if (t.terrain !== 'grassland' && t.terrain !== 'plains' && t.terrain !== 'hills') continue;
@@ -1228,7 +1299,7 @@ export function findStartPositions(
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {
           if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-          const n = map.tiles[y + dy]?.[x + dx];
+          const n = at(x + dx, y + dy);
           if (!n) continue;
           score += yieldOf(n);
           if (isLand(n)) land++;
@@ -1239,7 +1310,7 @@ export function findStartPositions(
       let room = 0;
       for (let dy = -5; dy <= 5; dy++) {
         for (let dx = -5; dx <= 5; dx++) {
-          const n = map.tiles[y + dy]?.[x + dx];
+          const n = at(x + dx, y + dy);
           if (n && isLand(n) && n.terrain !== 'mountains') room++;
         }
       }
@@ -1275,7 +1346,7 @@ export function findStartPositions(
           if (c.score < top * floor) break;
           const ci = comp[c.y * w + c.x]!;
           if (capped && (used.get(ci) ?? 0) >= capOf(ci)) continue;
-          if (starts.every((s) => Math.max(Math.abs(s.x - c.x), Math.abs(s.y - c.y)) >= minDist)) {
+          if (starts.every((s) => d8(s, c) >= minDist)) {
             starts.push({ x: c.x, y: c.y });
             used.set(ci, (used.get(ci) ?? 0) + 1);
             if (starts.length >= count) break;
@@ -1299,10 +1370,10 @@ export function findStartPositions(
       const cur = starts[wi]!;
       let best = cur;
       for (const c of candidates) {
-        if (Math.max(Math.abs(c.x - cur.x), Math.abs(c.y - cur.y)) > 4) continue;
+        if (d8(c, cur) > 4) continue;
         if (c.score <= sc(best)) continue;
         const ok = starts.every(
-          (s, j) => j === wi || Math.max(Math.abs(s.x - c.x), Math.abs(s.y - c.y)) >= Math.max(4, minDist - 1)
+          (s, j) => j === wi || d8(s, c) >= Math.max(4, minDist - 1)
         );
         if (ok) best = { x: c.x, y: c.y };
       }
@@ -1318,7 +1389,7 @@ export function findStartPositions(
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {
           if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-          const n = map.tiles[p.y + dy]?.[p.x + dx];
+          const n = at(p.x + dx, p.y + dy);
           if (n) v += yieldOf(n);
         }
       }
@@ -1343,7 +1414,7 @@ export function findStartPositions(
         for (let dy = -2; dy <= 2; dy++) {
           for (let dx = -2; dx <= 2; dx++) {
             if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-            const n = map.tiles[st.y + dy]?.[st.x + dx];
+            const n = at(st.x + dx, st.y + dy);
             if (!n || !upgrade[n.terrain]) continue;
             if (!worst || yieldOf(n) < yieldOf(worst)) worst = n;
           }
@@ -1400,7 +1471,7 @@ export function isCoastal(map: GameMap, x: number, y: number): boolean {
     [-1, 1],
     [-1, -1],
   ]) {
-    const n = map.tiles[y + dy]?.[x + dx];
+    const n = tileAt(map, x + dx, y + dy);
     if (n && isOcean(n)) return true;
   }
   return false;
@@ -1415,7 +1486,7 @@ export function hasOceanInWorkRadius(map: GameMap, x: number, y: number): boolea
     for (let dx = -2; dx <= 2; dx++) {
       if (dx === 0 && dy === 0) continue;
       if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-      const n = map.tiles[y + dy]?.[x + dx];
+      const n = tileAt(map, x + dx, y + dy);
       if (n && isOcean(n)) return true;
     }
   }
@@ -1457,14 +1528,12 @@ export function mapRiverStats(map: GameMap): {
         const c = q.pop()!;
         const k = key(c.x, c.y);
         if (seen.has(k)) continue;
-        if (!map.tiles[c.y]?.[c.x]?.river) continue;
+        if (!tileAt(map, c.x, c.y)?.river) continue;
         seen.add(k);
         size++;
         for (const { dx, dy } of RIVER_DIRS) {
-          const nx = c.x + dx;
-          const ny = c.y + dy;
-          if (nx < 0 || ny < 0 || nx >= map.width || ny >= map.height) continue;
-          if (map.tiles[ny]![nx]!.river) q.push({ x: nx, y: ny });
+          const n = tileAt(map, c.x + dx, c.y + dy);
+          if (n?.river) q.push({ x: n.x, y: n.y });
         }
       }
       components.push({ size });
