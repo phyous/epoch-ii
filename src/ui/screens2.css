@@ -951,3 +951,84 @@ button.sv-empty:active { transform: translateY(1px); }
 .pedia-modal .pedia-detail h3 { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-h3); letter-spacing: 0.03em; color: var(--ink-900) !important; text-transform: none; }
 .pedia-modal .pedia-cat-label { font-weight: 800; font-size: var(--fs-micro); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-500); }
 .pedia-modal .pedia-detail-lines { font-family: var(--font-serif); font-size: var(--fs-body); line-height: 1.5; color: var(--ink-900); }
+
+/* ═══════════════════════════════ Throne room: a gallery, not a form ═══════════════════════════════ */
+.pl-chooser .pl-areas { gap: var(--sp-2) var(--sp-3); }
+.pl-chooser .pl-area { position: relative; gap: 2px; min-height: 72px; padding: var(--sp-2) var(--sp-3) !important; border-radius: var(--r-2) !important; text-shadow: none !important; opacity: 1 !important; filter: none !important; }
+.pl-chooser .pl-area-name {
+  font-weight: 800;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+/* Gallery label: the piece that stands in the hall, proudly named */
+.pl-chooser .pl-area.is-gallery {
+  cursor: default;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-left: 2px solid rgba(176, 134, 50, 0.55) !important;
+  border-radius: 0 !important;
+  padding-left: var(--sp-3) !important;
+}
+.pl-chooser .pl-area-piece {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: var(--fs-body);
+  line-height: 1.25;
+  color: var(--ink-900);
+}
+.pl-chooser .pl-area-cap { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-caption); color: var(--ink-700); }
+.pl-chooser .pl-area-cap .glyph { width: 14px; height: 14px; color: var(--brass-600); }
+.pl-chooser .pl-area.is-complete { border-left-color: var(--brass-500) !important; }
+.pl-chooser .pl-area.is-complete .pl-area-cap { color: var(--brass-700); font-weight: 700; }
+.pl-chooser .pl-pips { margin-top: 3px; }
+.pl-chooser .pl-pips i { width: 14px; height: 4px; }
+.pl-chooser .pl-pips i.on { background: var(--brass-500); box-shadow: 0 0 0 0.5px var(--brass-700); }
+/* Actionable plates: only while there is an improvement to place */
+.pl-chooser button.pl-area.is-choice {
+  cursor: pointer;
+  color: var(--ink-900) !important;
+  background: rgba(255, 250, 235, 0.7) !important;
+  border: 0 !important;
+  box-shadow: var(--e1), inset 0 0 0 1px rgba(134, 99, 31, 0.5) !important;
+  transition: box-shadow 120ms, background 120ms, transform 120ms;
+}
+.pl-chooser button.pl-area.is-choice:hover { background: rgba(255, 250, 235, 0.95) !important; box-shadow: var(--e1), inset 0 0 0 1.5px var(--brass-600) !important; }
+.pl-chooser button.pl-area.is-choice:active { transform: translateY(1px); }
+.pl-chooser button.pl-area.is-choice.is-sel {
+  background: #fff6dc !important;
+  box-shadow: inset 0 0 0 2px var(--brass-500), 0 0 0 3px rgba(212, 169, 74, 0.3) !important;
+}
+.pl-chooser .pl-area.is-choice .pl-area-now { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: var(--fs-small); color: var(--ink-700); }
+.pl-chooser .pl-area.is-choice .pl-next { display: inline-flex; align-items: center; gap: 2px; }
+.pl-chooser .pl-area.is-choice .pl-next .glyph { width: 14px; height: 14px; color: var(--brass-600); }
+.pl-chooser .pl-area.is-choice .pl-next b { color: var(--ink-900); font-weight: 800; }
+.pl-chooser.can-build .pl-area.is-gallery { opacity: 0.85 !important; }
+.pl-chooser .pl-actions { gap: var(--sp-3); margin-top: var(--sp-4); }
+.pl-chooser .pl-actions .btn--primary { flex: 1 1 auto; }
+@media (max-width: 700px) {
+  .pl-chooser .pl-area { min-height: 64px; }
+}
+@media (max-height: 500px) {
+  .pl-chooser .pl-area { min-height: 48px; padding: 4px var(--sp-2) !important; }
+  .pl-chooser .pl-area-cap { display: none; }
+  .pl-chooser .pl-actions .btn { min-height: 44px; }
+}
+
+/* ═══════════════════════════════ Moments: design-system buttons ═══════════════════════════════ */
+.mo-actions .btn--primary.mo-cta { flex: 1 1 auto; }
+.mo-intro .btn.mo-cta { margin-top: var(--sp-4); min-width: 200px; }
+.mo-wonder-foot .btn.mo-cta { min-width: 200px; }
+@media (max-width: 700px) { .mo-wonder-foot .btn.mo-cta { width: 100%; } }
+.mo-found-form .btn.mo-found-ok { min-height: 36px; height: 36px; padding: 0 var(--sp-3); }
+.pl-chooser .pl-areas { min-width: 0; }
+.pl-chooser .pl-areas > .pl-area { min-width: 0; overflow: hidden; }
+.pl-chooser .pl-area-now,
+.pl-chooser .pl-area-piece { max-width: 100%; }
+@media (max-height: 500px) {
+  .pl-chooser .pl-area.is-choice .pl-area-now { flex-wrap: nowrap; white-space: nowrap; }
+  .pl-chooser .pl-area.is-choice .pl-now { display: none; }
+  .pl-chooser .pl-next b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pl-chooser .pl-next { min-width: 0; }
+}

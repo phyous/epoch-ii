@@ -10,6 +10,7 @@
 import type { App } from './app';
 import type { Game } from '../game/game';
 import { escHtml as esc } from './moments';
+import { glyph } from './glyphs';
 import {
   ensurePresentation,
   upgradePalace,
@@ -55,25 +56,41 @@ export function palaceChooserHtml(game: Game, opts: { moment?: boolean; app?: Ap
   const p = ensurePresentation(game);
   const k = opts.app ? hallScaleFor(opts.app, !!opts.moment) : typeof window !== 'undefined' && window.innerWidth < 700 ? 2 : 3;
   const can = p.palace.points > 0;
+  // Areas that can still be improved are the only actionable plates; everything already
+  // built reads as a gallery label (the hall above is the trophy, not a disabled form).
   const areas = PALACE_AREAS.map((a) => {
     const t = p.palace.tiers[a];
     const info = PALACE_AREA_INFO[a];
     const done = t >= PALACE_MAX_TIER;
     const pips = Array.from({ length: PALACE_MAX_TIER + 1 }, (_, i) => `<i class="${i <= t ? 'on' : ''}"></i>`).join('');
-    return `<button type="button" class="pl-area" data-area="${a}" data-testid="palace-area-${a}" ${done || !can ? 'disabled' : ''} aria-pressed="false">
+    const tierCap = done ? 'Finest · complete' : t === 0 ? 'The first hall' : `Built · tier ${t + 1} of ${PALACE_MAX_TIER + 1}`;
+    if (can && !done) {
+      return `<button type="button" class="pl-area is-choice" data-area="${a}" data-testid="palace-area-${a}" aria-pressed="false">
         <span class="pl-area-name">${esc(info.name)}</span>
+        <span class="pl-area-now"><span class="pl-now">${esc(info.tiers[t]!)}</span><span class="pl-next">${glyph('chevright')}<b>${esc(info.tiers[t + 1]!)}</b></span></span>
         <span class="pl-pips" aria-label="Tier ${t + 1} of ${PALACE_MAX_TIER + 1}">${pips}</span>
-        <span class="pl-area-now">${done ? esc(info.tiers[t]!) : `${esc(info.tiers[t]!)} <span aria-hidden="true">›</span> <b>${esc(info.tiers[t + 1]!)}</b>`}</span>
       </button>`;
+    }
+    return `<div class="pl-area is-gallery${done ? ' is-complete' : ''}" data-area="${a}" data-testid="palace-area-${a}">
+        <span class="pl-area-name">${esc(info.name)}</span>
+        <span class="pl-area-piece">${esc(info.tiers[t]!)}</span>
+        <span class="pl-area-cap">${done ? glyph('star') : ''}${tierCap}</span>
+        <span class="pl-pips" aria-label="Tier ${t + 1} of ${PALACE_MAX_TIER + 1}">${pips}</span>
+      </div>`;
   }).join('');
+  const actions = can
+    ? `<div class="mo-actions pl-actions btn-footer">
+        ${opts.moment ? `<button type="button" class="btn btn--secondary btn--lg" data-testid="palace-later">Later</button>` : ''}
+        <button type="button" class="btn btn--primary btn--lg pl-build" data-mo-primary data-testid="palace-build" disabled>Choose an area</button>
+      </div>`
+    : opts.moment
+      ? `<div class="mo-actions pl-actions btn-footer"><button type="button" class="btn btn--primary btn--lg" data-mo-primary data-testid="palace-later">Continue</button></div>`
+      : '';
   return `
-    <div class="pl-chooser" data-testid="palace-chooser">
+    <div class="pl-chooser${can ? ' can-build' : ' is-gallery'}" data-testid="palace-chooser">
       <div class="pl-hall-wrap">${palaceHallHtml(p.palace.tiers, k)}</div>
-      <div class="pl-areas" role="group" aria-label="Choose an area to improve">${areas}</div>
-      <div class="mo-actions pl-actions">
-        ${opts.moment ? `<button type="button" class="mo-btn mo-btn--secondary" data-testid="palace-later">Later</button>` : ''}
-        <button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="palace-build" disabled>${can ? 'Choose an area' : 'No improvement to place'}</button>
-      </div>
+      <div class="pl-areas" role="group" aria-label="${can ? 'Choose an area to improve' : 'Your palace'}">${areas}</div>
+      ${actions}
     </div>`;
 }
 
@@ -85,11 +102,11 @@ export function bindPalaceChooser(app: App, root: HTMLElement, cb: { onDone?: ()
   const build = root.querySelector('[data-testid="palace-build"]') as HTMLButtonElement | null;
   const hallWrap = root.querySelector('.pl-hall-wrap') as HTMLElement | null;
   const k = Number((root.querySelector('.pl-hall') as HTMLElement | null)?.style.getPropertyValue('--k')) || 3;
-  root.querySelectorAll<HTMLButtonElement>('.pl-area').forEach((b) =>
+  root.querySelectorAll<HTMLButtonElement>('.pl-area.is-choice').forEach((b) =>
     b.addEventListener('click', () => {
       sfxUiClick();
       sel = b.dataset.area as PalaceArea;
-      root.querySelectorAll('.pl-area').forEach((o) => {
+      root.querySelectorAll('.pl-area.is-choice').forEach((o) => {
         o.classList.toggle('is-sel', o === b);
         o.setAttribute('aria-pressed', String(o === b));
       });
