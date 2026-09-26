@@ -1,52 +1,4 @@
-/* ═══ UI round 3: phone-first fixes (action bar, units-here sheet, tech sheet, odds card…) ═══ */
 
-/* ——— Phone action bar: fixed primary slots · More slot · Next/End slot ——— */
-.action-more-slot { display: none; }
-@media (max-width: 900px), (max-height: 500px) {
-  .action-row {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: stretch;
-    gap: 0.3rem;
-  }
-  .action-scroll {
-    display: grid !important;
-    grid-template-columns: repeat(var(--act-slots, 3), minmax(0, 1fr));
-    gap: 0.3rem;
-    overflow: hidden !important;
-    padding: 2px;
-    mask-image: none;
-    touch-action: manipulation;
-  }
-  .action-scroll:empty { display: block !important; }
-  .action-scroll .act-btn {
-    grid-column: auto !important;
-    width: 100%;
-    min-width: 0 !important;
-    max-width: none !important;
-  }
-  .action-more-slot { display: flex; padding: 2px 0; }
-  .action-more-slot.hidden { display: flex; visibility: hidden; }
-  .action-more-slot .act-btn {
-    width: 58px;
-    min-width: 58px !important;
-    max-width: 58px;
-    padding: 0.2rem 0.15rem !important;
-  }
-  .action-more-slot .act-btn .act-label { font-size: var(--fs-micro); }
-  .action-more-slot .act-btn .act-sub { color: var(--chrome-brass-hi); font-size: var(--fs-micro); }
-  .action-primary {
-    min-width: 82px !important;
-    padding: 0.25rem 0.4rem !important;
-  }
-  .action-scroll .act-btn .act-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-@media (max-width: 340px) {
-  .action-primary { min-width: 70px !important; font-size: var(--fs-caption); }
-}
-@media (max-width: 900px), (max-height: 500px) {
-  .act-sheet-grid .act-btn { grid-column: auto !important; }
-}
 
 /* ——— Units-here sheet (own city / own stack) ——— */
 .units-sheet {
@@ -314,20 +266,6 @@
 }
 .odds-outlook { font-size: var(--fs-caption); color: #d8ccb0; }
 
-/* ——— Turn report: battle cards ——— */
-.turn-report-item.turn-report-battle {
-  border-left: 3px solid #d85a4a !important;
-  background: rgba(120, 30, 20, 0.28) !important;
-}
-.turn-report-battle .turn-report-text { font-weight: 700; }
-.turn-report-sub {
-  display: block;
-  margin-top: 0.1rem;
-  font-weight: 400;
-  font-size: var(--fs-caption);
-  color: #d8c8a8;
-}
-
 /* ——— Engine prompts (revolution) ——— */
 .prompt-modal { width: min(480px, 94vw); }
 .prompt-modal .prompt-lead { font-size: var(--fs-body); margin: 0 0 0.5rem; }
@@ -341,43 +279,6 @@
 .prod-race-rival { color: #8c1c12; font-weight: 700; }
 .science-pick-row.selected .prod-race-own { color: #ffd88a; }
 .science-pick-row.selected .prod-race-rival { color: #ffb0a0; }
-
-/* ——— Production auto-choose toasts ——— */
-.prod-toasts {
-  position: absolute;
-  z-index: 66;
-  left: 50%;
-  transform: translateX(-50%);
-  top: calc(var(--hud-top-height, 48px) + 0.5rem);
-  width: min(420px, calc(100% - 1rem));
-  padding: 0.4rem 2.6rem 0.4rem 0.6rem;
-  background: rgba(20, 16, 12, 0.94);
-  color: var(--chrome-parchment);
-  box-shadow: var(--bevel-section), 0 6px 18px #000a;
-  display: grid;
-  gap: 0.25rem;
-  font-size: var(--fs-small);
-}
-.prod-toasts.hidden { display: none; }
-.prod-toast-row { display: flex; align-items: center; gap: 0.5rem; }
-.prod-toast-text { flex: 1 1 auto; min-width: 0; }
-.prod-toast-lead { display: block; color: #ffc898; font-size: var(--fs-caption); }
-.prod-toast-change { flex: 0 0 auto; min-height: 36px; padding: 0.15rem 0.6rem !important; font-size: var(--fs-small) !important; }
-.prod-toast-more { font-size: var(--fs-caption); }
-.prod-toast-x { position: absolute; top: 0.3rem; right: 0.3rem; width: 36px; height: 36px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
-.prod-toast-x .glyph { width: 14px; height: 14px; }
-@media (max-width: 900px), (max-height: 500px) {
-  /* Leave the map's zoom column free. */
-  .prod-toasts {
-    left: calc(0.5rem + var(--safe-left));
-    transform: none;
-    width: min(440px, calc(100% - 4.6rem - var(--safe-left) - var(--safe-right)));
-  }
-}
-@media (max-width: 900px), (max-height: 500px) {
-  .prod-toast-change { min-height: 40px; }
-  .prod-toast-x { width: 40px; height: 40px; }
-}
 
 /* ——— Options: segmented control ——— */
 .options-row-wide { flex-wrap: wrap; }
@@ -473,7 +374,7 @@
 .hud-sun-yellow { color: #e8c400; }
 .hud-sun-orange { color: #f08000; }
 .hud-sun-red { color: #e02020; }
-.hud-gold-btn { cursor: pointer; }
+
 .tax-modal .tax-body { display: flex; flex-direction: column; gap: 8px; min-width: min(420px, 90vw); }
 .tax-row { display: grid; grid-template-columns: 5.5em 1fr 3.5em auto; gap: 8px; align-items: center; }
 .tax-row input[type='range'] { width: 100%; }

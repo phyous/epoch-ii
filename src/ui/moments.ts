@@ -18,6 +18,7 @@
  * stay synchronous; tests opt in with `window.__epochMoments = 'full' | 'brief'`.
  */
 import './moments.css';
+import { formatYear } from '../game/year';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { City } from '../game/types';
@@ -99,7 +100,7 @@ export function reduceMotion(): boolean {
 }
 
 export function yearLabel(y: number): string {
-  return y < 0 ? `${-y} BC` : `AD ${y}`;
+  return formatYear(y);
 }
 
 export function escHtml(s: string): string {
@@ -612,12 +613,13 @@ export class Moments {
 
   setWaiting(on: boolean): void {
     const root = this.app.root;
-    for (const sel of ['[data-testid="btn-endturn"]', '[data-testid="btn-endturn-bar"]', '[data-testid="btn-endturn-toast"]']) {
-      const b = root.querySelector(sel) as HTMLElement | null;
-      if (!b) continue;
+    // The next-action disc shows "Waiting…" with a slow ring (DIRECTION §5.6).
+    const b = root.querySelector('[data-testid="btn-endturn"]') as HTMLElement | null;
+    if (b) {
       b.classList.toggle('is-waiting', on);
       if (on) b.setAttribute('aria-busy', 'true');
       else b.removeAttribute('aria-busy');
+      this.app.syncEndTurnToast();
     }
     let pill = root.querySelector('[data-testid="turn-waiting"]') as HTMLElement | null;
     if (on) {

@@ -34,28 +34,6 @@ kbd.tab-key,
   white-space: nowrap;
 }
 
-/* =========================================================================
- * Menus: desktop ☰ Menu button + panel; phone drawer groups
- * ========================================================================= */
-.hud-menu-label { display: none; }
-@media (min-width: 901px) and (min-height: 501px) {
-  .hud-top > .hud-menu-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex: 0 0 auto;
-    height: 30px;
-    padding: 0 0.6rem 0 0.45rem !important;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-  }
-  .hud-top > .hud-menu-btn .glyph { width: 16px; height: 16px; }
-  .hud-menu-label { display: inline; font-size: var(--fs-small); }
-  .hud-top > .hud-menu-btn[aria-expanded='true'] {
-    background: linear-gradient(180deg, var(--chrome-oak-lo, #3a2614) 0%, var(--chrome-oak, #5a3a1c) 100%) !important;
-    box-shadow: inset 0 2px 4px #0008, 0 0 0 1px var(--chrome-brass-hi, #e8c86a) !important;
-  }
-}
 .menu-panel {
   position: absolute;
   top: calc(var(--hud-top-height, 2.625rem) + 4px);
@@ -170,24 +148,6 @@ kbd.tab-key,
   text-shadow: 1px 1px 0 var(--chrome-ink, #14100c);
 }
 .drawer-group[data-menu-group='cheat'] .drawer-group-title { color: #ff9a86 !important; }
-.hud-actions[data-grouped='1'] > .hud-nav-sep { display: none; }
-@media (max-width: 900px), (max-height: 500px) {
-  .hud-actions .hud-nav-btn.menu-cmd .hud-btn-label { display: inline !important; flex: 1 1 auto; text-align: left; }
-  .hud-actions .hud-nav-btn .menu-on {
-    margin-left: auto;
-    font-size: var(--fs-caption);
-    font-weight: 800;
-    color: var(--positive, #7ed492);
-  }
-  .hud-actions .hud-nav-btn,
-  .hud-actions .hud-nav-btn.hud-nav-compact,
-  .hud-actions button.hud-audio { min-height: 44px; }
-}
-
-/* Toolbar: short labels on the six advisor buttons once there is room. */
-@media (min-width: 1360px) and (min-height: 501px) {
-  .hud-actions .hud-nav-btn:not(.hud-nav-compact) .hud-btn-short { display: inline !important; font-size: var(--fs-caption); }
-}
 
 /* =========================================================================
  * Reports: Overview KPIs, Attitude, Trade, Intelligence, Casualties, World
@@ -588,7 +548,7 @@ b.neg { color: var(--negative); }
 .vs-y { display: inline-flex; align-items: center; gap: 2px; }
 .vs-y .pix-icon { margin-left: 3px; }
 .vm-hint { color: #c2b08a; font-size: var(--fs-caption); white-space: nowrap; }
-.view-pieces #map-canvas { cursor: help; }
+
 @media (max-width: 900px) { .vm-hint { display: none; } .view-mode-chip { bottom: 8px; } }
 
 .overlay > .modal.find-modal { width: min(460px, 96vw) !important; max-width: min(460px, 96vw) !important; }
@@ -676,7 +636,7 @@ b.neg { color: var(--negative); }
 .cheat-row input[type='number'] { width: 5.5rem; }
 .cheat-row button { min-height: 32px; font-size: var(--fs-small) !important; }
 .cheat-chk { display: inline-flex; align-items: center; gap: 0.2rem; font-size: var(--fs-small); }
-.cheat-on .hud-top { box-shadow: inset 0 -2px 0 #8e2020; }
+
 @media (max-width: 480px) { .cheat-grid { grid-template-columns: 1fr; } }
 
 /* Title ▸ Credits: room for the real credits */
@@ -706,17 +666,6 @@ b.neg { color: var(--negative); }
   kbd.tab-key { display: none; }
 }
 
-
-
-/* Desktop first-run controls strip sits at the bottom-left of the map, so the contextual
- * coach mark (which points at the top of the map / the orders panel) never covers it. */
-@media (min-width: 901px) and (min-height: 501px) {
-  .game-shell > .coach-strip {
-    top: auto !important;
-    bottom: 40px;
-  }
-  .game-shell:has(> .coach-strip:not([hidden])) .view-mode-chip { bottom: 64px; }
-}
 .overlay > .modal.music-modal { width: min(380px, 96vw) !important; max-width: min(380px, 96vw) !important; }
 .music-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
 .music-track { width: 100%; min-height: 40px; text-align: left; }
