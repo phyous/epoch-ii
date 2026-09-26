@@ -173,3 +173,11 @@
   .med__tools { grid-template-columns: repeat(5, 1fr); }
   .med__tool { padding: 0 var(--sp-1); font-size: var(--fs-caption); }
 }
+
+/* Parchment windows use light form controls (unchecked boxes were dark). */
+.ed-modal, .med { color-scheme: light; }
+@media (max-width: 560px) {
+  .ed-table--king td.ed-muted { display: none; }
+  .ed-table--king td input { width: 4.5rem; }
+  [data-testid='scenario-params'] .civ2-titlebar .title-meta { display: none; }
+}

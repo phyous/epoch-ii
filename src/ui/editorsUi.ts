@@ -277,8 +277,12 @@ export function showRulesEditor(app: App, tab: 'units' | 'buildings' = rulesTab)
     </div>`
   );
   if (!root) return;
-  root.querySelector('[data-testid="rules-tab-units"]')?.addEventListener('click', () => showRulesEditor(app, 'units'));
-  root.querySelector('[data-testid="rules-tab-buildings"]')?.addEventListener('click', () => showRulesEditor(app, 'buildings'));
+  const toTab = (t: 'units' | 'buildings') => {
+    if (t !== tab) rulesFilter = '';
+    showRulesEditor(app, t);
+  };
+  root.querySelector('[data-testid="rules-tab-units"]')?.addEventListener('click', () => toTab('units'));
+  root.querySelector('[data-testid="rules-tab-buildings"]')?.addEventListener('click', () => toTab('buildings'));
   root.querySelector('[data-testid="rules-done"]')?.addEventListener('click', () => app.closeOverlayToMap());
   const filter = root.querySelector<HTMLInputElement>('[data-testid="rules-filter"]');
   filter?.addEventListener('input', () => {
