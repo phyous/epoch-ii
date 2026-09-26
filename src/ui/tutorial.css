@@ -2,8 +2,8 @@
 .tutorial-card {
   position: fixed;
   z-index: 60;
-  top: calc(env(safe-area-inset-top, 0px) + 76px);
-  right: var(--sp-3);
+  top: calc(env(safe-area-inset-top, 0px) + 60px);
+  left: var(--sp-3);
   width: min(340px, calc(100vw - 2 * var(--sp-3)));
   padding: var(--sp-3) var(--sp-4) var(--sp-3);
   background: var(--parch-100);
@@ -20,7 +20,8 @@
 .tutorial-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); justify-content: flex-end; }
 .tutorial-actions .btn--ghost { color: var(--ink-700); }
 @media (max-width: 700px) {
-  .tutorial-card { top: calc(env(safe-area-inset-top, 0px) + 64px); left: var(--sp-2); right: var(--sp-2); width: auto; }
+  .tutorial-card { top: calc(env(safe-area-inset-top, 0px) + 64px); left: var(--sp-2); right: var(--sp-2); width: auto; padding: var(--sp-2) var(--sp-3); }
+  .tutorial-body { font-size: var(--fs-caption); margin-bottom: var(--sp-2); }
 }
 @keyframes tutorial-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 @keyframes tutorial-out { to { opacity: 0; transform: translateY(-6px); } }

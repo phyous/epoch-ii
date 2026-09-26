@@ -12,6 +12,7 @@ import { glyph } from './glyphs';
 import { showWorldReport } from './reports';
 import { showThroneRoom } from './palaceUi';
 import { showHighCouncil } from './councilUi';
+import { gamePref } from './reportPrefs';
 import { showWondersLedger, showHistorians } from './ledgerUi';
 import {
   showFindCity,
@@ -215,7 +216,7 @@ export const COMMANDS: Command[] = [
   { id: 'science', group: 'advisors', label: 'Science Advisor', keys: [k('F6')], existing: 'btn-tech', run: (a) => click(a, 'btn-tech') },
   { id: 'intel', group: 'advisors', label: 'Intelligence Report', run: (a) => a.showAdvisors('intel') },
   { id: 'casualties', group: 'advisors', label: 'Casualty Timeline', keys: [k('d', { ctrl: true })], run: (a) => a.showAdvisors('casualties') },
-  { id: 'council', group: 'advisors', label: 'Consult High Council', sep: true, run: (a) => showHighCouncil(a) },
+  { id: 'council', group: 'advisors', label: 'Consult High Council', sep: true, run: (a) => (gamePref('highCouncil') ? showHighCouncil(a) : a.showAdvisors()) },
   { id: 'palace', group: 'advisors', label: 'The Palace', run: (a) => showThroneRoom(a) },
   { id: 'overview', group: 'advisors', label: 'Advisors Overview', existing: 'btn-advisors', sep: true, run: (a) => a.showAdvisors('overview') },
   // World

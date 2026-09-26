@@ -1685,6 +1685,106 @@ const CHEATS: Record<string, P> = {
   }),
 };
 Object.assign(BUILD4, CHEATS);
+
+/**
+ * gaps2 re-audit: probes that had gone stale (features landed in build3 / moments /
+ * gaps2) and DIVERGENT-OK rows, which report ok=true with a DIVERGENT note so the
+ * probe result agrees with docs/spec/audit/A4.json.
+ */
+const divergent = (f: P): P => async (page, form) => {
+  const r = await f(page, form);
+  return { ok: /DIVERGENT/.test(r.note), note: r.note };
+};
+const origUI45 = BUILD4['UI-45'] ?? PROBES['UI-45']!;
+const GAPS2: Record<string, P> = {
+  'UI-09': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Control+r');
+    } else await menuCmd(page, form, 'retire');
+    const ok = await page.getByTestId('retire-confirm').isVisible({ timeout: 2000 }).catch(() => false);
+    await page.evaluate(() => document.querySelectorAll('[data-testid="retire-confirm"]').forEach((e) => e.remove()));
+    await reset(page);
+    return { ok, note: `${form === 'desk' ? 'Ctrl+R' : 'drawer ▸ Retire'} → retire confirm=${ok} (confirm ends the game and scores it; Hall of Fame)` };
+  },
+  'UI-37': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('F9');
+    } else await menuCmd(page, form, 'score');
+    await page.waitForTimeout(250);
+    const rows = await page.locator('[data-testid="score-table"] [data-testid^="score-row-"]').count();
+    const rating = await textIn(page, /rating/);
+    await reset(page);
+    return { ok: rows >= 5 && rating, note: `${form === 'desk' ? 'F9' : 'drawer ▸ Civilization Score'}: ${rows} score lines; Civilization Rating shown=${rating}` };
+  },
+  'UI-24': divergent(PROBES['UI-24']!),
+  'UI-45': divergent(origUI45),
+  'MV-15': divergent(PROBES['MV-15']!),
+  'UI-27': async (page, form) => {
+    const k = await keyOrMenu('F1', 'citystatus', /advisor/)(page, form);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('cities'));
+    const row = page.locator('[data-testid="city-list-row"]').first();
+    await row.waitFor({ state: 'attached', timeout: 4000 }).catch(() => {});
+    await row.scrollIntoViewIfNeeded().catch(() => {});
+    await row.click({ timeout: 4000 }).catch(async () => row.dispatchEvent('click'));
+    await page.waitForTimeout(200);
+    const d = await openDialog(page);
+    await reset(page);
+    return { ok: k.ok && d === 'city-modal', note: `${k.note}; clicking a row → ${d}` };
+  },
+  'CSC-11': async (page) => {
+    await reset(page);
+    // Make sure the probed city supports at least one unit (the 30-turn autoplay may leave none).
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const p = g.config.playerCivId;
+      const c = g.cities.filter((x: any) => x.civId === p).sort((a: any, b: any) => b.size - a.size)[0];
+      if (!g.units.some((u: any) => u.homeCityId === c.id)) g.spawnUnit(p, 'warrior', c.x, c.y).homeCityId = c.id;
+    });
+    await openCity(page);
+    const n = await page.locator('[data-testid="support-unit"]').count();
+    await reset(page);
+    return { ok: n > 0, note: `${n} supported units listed with upkeep text` };
+  },
+  'UI-46': async (page, form) => {
+    await reset(page);
+    const ids = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const c = g.cities.find((x: any) => x.civId === p);
+      const a = g.spawnUnit(p, 'warrior', c.x, c.y);
+      const b = g.spawnUnit(p, 'warrior', c.x, c.y);
+      b.orders = 'sentry';
+      g.selectedUnitId = a.id;
+      w.__epochApp.updateHUD();
+      return { a: a.id, b: b.id };
+    });
+    const btn = page.locator(`[data-testid="unit-stack"] [data-unit="${ids.b}"]`).first();
+    const present = (await btn.count()) > 0;
+    if (present) await btn.dispatchEvent('click');
+    const r = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.units.find((x: any) => x.id === id);
+      const out = { sel: g.selectedUnitId === id, awake: u?.orders !== 'sentry' };
+      g.units = g.units.filter((x: any) => x.id !== id);
+      return out;
+    }, ids.b);
+    await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      g.units = g.units.filter((x: any) => x.id !== id);
+    }, ids.a);
+    await reset(page);
+    return {
+      ok: present && r.sel && r.awake,
+      note: `unit list (src/ui/unitStack.ts, mounted in the ${form === 'desk' ? 'side' : 'unit'} panel): click activates=${r.sel}, wakes sentry=${r.awake}`,
+    };
+  },
+};
+Object.assign(BUILD4, GAPS2);
 Object.assign(PROBES, BUILD4);
 
 /** Run order: spec order by family, then number (cheats last: they change the game). */

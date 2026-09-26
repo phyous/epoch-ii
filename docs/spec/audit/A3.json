@@ -1,1696 +1,1723 @@
 [
-  {
-    "id": "MAP-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/ui/renderer.ts:214 (tile→screen diamond projection); tile info lists terrain/river/special/improvements",
-    "gap": ""
-  },
-  {
-    "id": "MAP-02",
-    "pri": "P0",
-    "status": "MISSING",
-    "evidence": "src/game/map.ts:71; scripts/audit/A3.check.ts MAP-02",
-    "gap": "Map is flat by design: a 1-MP unit on the east edge ordered east ends on x=19, not x=0. No E-W wrap anywhere (pathfinding, vision, city radius all clamp to the rectangle). Side note: `Game.moveUnit` accepts non-adjacent targets for land units as a 1-MP \"hop\" (game.ts moveUnit), so an API caller can teleport a warrior across the map; UI goes through tryMoveOrAttack so players cannot."
-  },
-  {
-    "id": "MAP-03",
-    "pri": "P2",
-    "status": "DIVERGENT-OK",
-    "evidence": "src/game/map.ts:71",
-    "gap": "No option, but the world is always flat, so edges are always hard."
-  },
-  {
-    "id": "MAP-04",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts MAP_DIMS / customMapError; scripts/audit/A3.check.ts MAP-04",
-    "gap": "Build 3: Epoch sizes kept; Civ II presets Classic Small 50x40 (2,000), Normal 80x50 (4,000), Large 120x75 (9,000) and a Custom size (each side 20-250, 1,000-10,000 tiles, validated in New Game)."
-  },
-  {
-    "id": "MAP-05",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/map.ts:53; scripts/audit/A3.check.ts MAP-05",
-    "gap": "Large 3425 vs Small 2057 land tiles over 4 seeds."
-  },
-  {
-    "id": "MAP-06",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/map.ts:55; scripts/audit/A3.check.ts MAP-06",
-    "gap": "Archipelago 90 landmasses vs Continents 12 (4 seeds). Adds a Pangaea choice."
-  },
-  {
-    "id": "MAP-07",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/map.ts:523; scripts/audit/A3.check.ts MAP-07",
-    "gap": "Wet 1074 vs Arid 474 forest+jungle+swamp."
-  },
-  {
-    "id": "MAP-08",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/map.ts (temperature field); scripts/audit/A3.check.ts MAP-08",
-    "gap": "Cool 507 vs Warm 178 tundra+glacier."
-  },
-  {
-    "id": "MAP-09",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/map.ts:531; scripts/audit/A3.check.ts MAP-09",
-    "gap": "Age 3: 634 hills+mountains vs age 5: 372."
-  },
-  {
-    "id": "MAP-10",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/map.ts:71; scripts/audit/A3.check.ts MAP-10",
-    "gap": "The map rim is always ocean, so row 0 and the last row are ocean, not glacier. Glacier/tundra appear in cold latitudes but there is no polar cap row."
-  },
-  {
-    "id": "MAP-11",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/map.ts:672; scripts/audit/A3.check.ts MAP-11",
-    "gap": "Rivers are an overlay on land tiles, drain to sea or lakes."
-  },
-  {
-    "id": "MAP-12",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/map.ts:1063; scripts/audit/A3.check.ts MAP-12",
-    "gap": "About 1 per 12 land tiles, no two adjacent. Shuffle-based, not Civ II's regular seed grid; no re-roll."
-  },
-  {
-    "id": "MAP-13",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/huts.ts:18; scripts/audit/A3.check.ts MAP-13",
-    "gap": "27 villages on a medium map, none on ocean; kept >3 tiles from starts."
-  },
-  {
-    "id": "MAP-14",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/map.ts:1165; scripts/audit/A3.check.ts MAP-14",
-    "gap": "6 starts, min Chebyshev spacing 11; only grassland/plains/hills."
-  },
-  {
-    "id": "MAP-15",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:549; scripts/audit/A3.check.ts MAP-15",
-    "gap": "1 Settlers + 1 Warrior (King AI +1 Settlers). No Explorer."
-  },
-  {
-    "id": "MAP-16",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/premade.ts; src/ui/premadeUi.ts; scripts/audit/A3.check.ts MAP-16",
-    "gap": "Tune: Game > Export World and Start on Premade World: same terrain, rivers and specials; villages re-seeded, starts placed."
-  },
-  {
-    "id": "MAP-17",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/difficulty.ts CALENDARS; scripts/audit/A3.check.ts MAP-17",
-    "gap": "Build 3: Civ II 570-turn calendar: 20 yrs/turn to 1000 AD, 10 to 1500, 5 to 1750, 2 to 1850, then 1."
-  },
-  {
-    "id": "MAP-18",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/difficulty.ts gameLengthTurns; scripts/audit/A3.check.ts MAP-18",
-    "gap": "Build 3: 570 (Chieftain) .. 420 (Deity) turns; Warlord-Emperor vary with map area (larger maps longer)."
-  },
-  {
-    "id": "MAP-19",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/game/game.ts advanceYear; scripts/audit/A3.check.ts MAP-19",
-    "gap": "Build 3: While any spaceship flies the calendar runs 1 year a turn; flight time is in years."
-  },
-  {
-    "id": "MAP-20",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/government.ts tickAnarchy; src/game/barbarians.ts spawnBarbarians; scripts/audit/A3.check.ts MAP-20",
-    "gap": "Tune: anarchy (1-4 turns) ends on Oedo years; barbarian raids arrive only on Oedo years (4x chance)."
-  },
-  {
-    "id": "MAP-21",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:3676; src/game/game.ts:3725",
-    "gap": "Cities and economies run for all civs, then AI civs in id order, then Barbarians last. Deterministic."
-  },
-  {
-    "id": "MAP-22",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:3676; scripts/audit/A3.check.ts MAP-22",
-    "gap": "Production finishes in endTurn; the new unit has full moves when the player gets control."
-  },
-  {
-    "id": "MAP-23",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts checkTimeLimit / finalScore; src/ui/app.ts showEndScreen",
-    "gap": "Build 3: 2020 AD ends with a score screen (rating, title, breakdown), a Hall of Fame entry and Continue Playing without further scoring."
-  },
-  {
-    "id": "MAP-24",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/pathfinding.ts:28; src/game/game.ts canUnitEnter",
-    "gap": "Ships can move diagonally between any two ocean tiles; no corner blocking exists."
-  },
-  {
-    "id": "MAP-25",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:948; scripts/audit/A3.check.ts MAP-25",
-    "gap": "Explored stays explored; enemy units vanish when out of sight (radius 2; air 3)."
-  },
-  {
-    "id": "MAP-26",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/game/wonders.ts landmassLabel; src/ui/app.ts tile-landmass; scripts/audit/A3.check.ts MAP-26",
-    "gap": "Tune: tile info shows \"Landmass N\"."
-  },
-  {
-    "id": "GEN-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/ui/app.ts showTitle btn-premade; src/ui/premadeUi.ts",
-    "gap": "Tune: title menu has Start on Premade World (world file or exported save). No scenarios (out of scope)."
-  },
-  {
-    "id": "GEN-02",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/difficulty.ts DIFFICULTY_PROFILES; scripts/audit/A3.check.ts GEN-02",
-    "gap": "Build 3: Six levels: Emperor and Deity added."
-  },
-  {
-    "id": "GEN-03",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/difficulty.ts contentBase; scripts/audit/A3.check.ts GEN-03",
-    "gap": "Build 3: Content base 6/5/4/3/2/1 for the human; AI cities keep 4."
-  },
-  {
-    "id": "GEN-04",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/difficulty.ts aiCostSqueeze/aiProduction",
-    "gap": "Build 3: AI boxes 0% cheaper up to King, 20% Emperor, 40% Deity (applied as a 1/(1-squeeze) shield factor). The old low-level AI handicap is gone."
-  },
-  {
-    "id": "GEN-05",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts installRules attackMult; src/game/difficulty.ts barbarianStrength",
-    "gap": "Build 3 + build2: barbarian attack x0.25..x1.5 by difficulty (Emperor/Deity from the difficulty profile)."
-  },
-  {
-    "id": "GEN-06",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/difficulty.ts startGold; scripts/audit/A3.check.ts GEN-06",
-    "gap": "Build 3: 50 gold on Chieftain, 0 otherwise."
-  },
-  {
-    "id": "GEN-07",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2767; scripts/audit/A3.check.ts GEN-07",
-    "gap": "Human cost multiplier 0.8/0.9/1.0/1.1; first advance 22 vs 30 beakers."
-  },
-  {
-    "id": "GEN-08",
-    "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/game/espionage.ts",
-    "gap": "Espionage never affects reputation on any level, so the Chieftain exemption is moot."
-  },
-  {
-    "id": "GEN-09",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts MIN/MAX_OPPONENTS; src/game/game.ts pickActiveCivs; scripts/audit/A3.check.ts GEN-09",
-    "gap": "Build 3: 3-7 civs, never two from one colour group."
-  },
-  {
-    "id": "GEN-10",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts SCORE_RULES.barbarians; scripts/audit/A3.check.ts VIC-11",
-    "gap": "Build 3: Barbarian level adjusts the score -50/-25/0/+25. \"Off\" still means no barbarians at all."
-  },
-  {
-    "id": "GEN-11",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/ui/app.ts showNewGame (Rules fieldset)",
-    "gap": "Build 3: New Game has a Rules step (Bloodlust, Simplified Combat, Accelerated Startup, Flat World)."
-  },
-  {
-    "id": "GEN-12",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/ui/app.ts RULE_OPTIONS; src/game/combat.ts CombatRules.simplified",
-    "gap": "Build 3 + build2: the New Game Rules step sets rules.simplifiedCombat; combat resolves in one comparison."
-  },
-  {
-    "id": "GEN-13",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts pickActiveCivs; scripts/audit/A3.check.ts GEN-13",
-    "gap": "Build 3: Optional per-seat opponent picker; clashes with a taken colour group fall back to random."
-  },
-  {
-    "id": "GEN-14",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts placeStartsFor; scripts/audit/A3.check.ts GEN-14",
-    "gap": "Build 3: Accelerated Startup: 3 Settlers and 4 opening advances per civ."
-  },
-  {
-    "id": "GEN-15",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts worldProductionBlock; scripts/audit/A3.check.ts SPC-15",
-    "gap": "Build 3: Bloodlust: spaceship parts cannot be built."
-  },
-  {
-    "id": "GEN-16",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts restartEliminated; scripts/audit/A3.check.ts GEN-16",
-    "gap": "Tune: before 1000 AD an eliminated AI civ is replaced by one of its colour group (2 Settlers + Warrior on free land); New Game rule \"Don't Restart Eliminated Players\"."
-  },
-  {
-    "id": "GEN-17",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/government.ts rulerTitle; scripts/audit/A3.check.ts GEN-17",
-    "gap": "Tune: female titles (Queen, Empress, High Priestess, Ms.)."
-  },
-  {
-    "id": "GEN-18",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts CIVS; scripts/audit/A3.check.ts GEN-18",
-    "gap": "Build 3: 21 playable civs (Carthaginians, Sioux added)."
-  },
-  {
-    "id": "GEN-19",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/ui/app.ts ng-tribe; src/game/types.ts applyTribeNames; scripts/audit/A3.check.ts GEN-19",
-    "gap": "Tune: New Game \"Tribe name and titles\": tribe name, adjective and the seven government titles."
-  },
-  {
-    "id": "GEN-20",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/cityStyle.ts; src/ui/assets.ts styledSheet; src/ui/renderer.ts drawCitySprite; scripts/audit/A3.check.ts GEN-20",
-    "gap": "Tune: Bronze Age / Classical / Far East / Medieval (New Game pick, Civ II defaults for AIs), Industrial and Modern by era. Styles recolour one sprite set (no separate art per style)."
-  },
-  {
-    "id": "GEN-21",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/ui/reportPrefs.ts; src/ui/app.ts showGameOptions",
-    "gap": "Tune: adds Autosave each turn, Enter closes city screen, Fast piece slide (plus build4's animate moves = show enemy moves, tips, cheat mode). No \"Always wait at end of turn\" (the game never auto-ends turns) and no Move-units-with-mouse toggle."
-  },
-  {
-    "id": "GEN-22",
-    "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/ui/reportPrefs.ts GRAPHIC_OPTIONS; src/ui/commands.ts graphics",
-    "gap": "Tune: Diplomacy portraits and Civilopedia-on-discovery toggles. No throne room, High Council, heralds or wonder movies exist to toggle."
-  },
-  {
-    "id": "GEN-23",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/reportPrefs.ts CITY_REPORT_OPTIONS; src/ui/app.ts turn report filter",
-    "gap": "Tune: nine City Report toggles (growth halted, improvements, non-combat units, invalid builds, disorder, order restored, celebrations, food, pollution) mute those notices. No zoom-to-city option."
-  },
-  {
-    "id": "GEN-24",
-    "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/ui/app.ts:4794",
-    "gap": "A first-run coach and contextual tips (toggle in Options) exist, but not the per-concept tutorial popups (e.g. first city founded)."
-  },
-  {
-    "id": "GEN-25",
-    "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/ui/app.ts:8456",
-    "gap": "An advisor auto-picks production for idle cities, but the change-production list does not mark adviser recommendations."
-  },
-  {
-    "id": "GEN-26",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts CivDef.group; scripts/audit/A3.check.ts GEN-26/GEN-13",
-    "gap": "Build 3: All 21 civs in 7 colour groups; one per group per game. Colours of the two new civs chosen with scripts/civ-palette.py --only=20,21 (min CVD-aware distance unchanged at 9.2)."
-  },
-  {
-    "id": "GEN-27",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/types.ts leaderMale/leaderFemale",
-    "gap": "Build 3: Male and female leader for every civ."
-  },
-  {
-    "id": "GEN-28",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/game/government.ts CIV_TITLES; scripts/audit/A3.check.ts GEN-28",
-    "gap": "Tune: Japanese Shogun, Egyptian Pharaoh, Russian Czar, German Kaiser/Chancellor, Mongol Khan."
-  },
-  {
-    "id": "TER-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:783; scripts/audit/A3.check.ts TER-01",
-    "gap": "All 11 terrains plus a river overlay (a legacy \"river\" terrain id also exists)."
-  },
-  {
-    "id": "TER-02",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts TERRAIN_YIELD; scripts/audit/A3.check.ts TER-02",
-    "gap": "Build 3: Hills 1/0/0 (grassland/plains trade by build1)."
-  },
-  {
-    "id": "TER-03",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts TERRAIN_YIELD; src/game/combat.ts RIVER_BONUS; scripts/audit/A3.check.ts TER-03",
-    "gap": "Tune: Hills x2, Mountains x3, Forest/Jungle/Swamp x1.5, River +50% (Civ II)."
-  },
-  {
-    "id": "TER-04",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/pathfinding.ts:28; scripts/audit/A3.check.ts TER-04",
-    "gap": "Costs 1/2/3 as specified; full-MP units may always make one move."
-  },
-  {
-    "id": "TER-05",
-    "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/game.ts:2550; src/game/combat.ts:49; src/game/pathfinding.ts:28; scripts/audit/A3.check.ts TER-05",
-    "gap": "+1 trade, irrigation source, 1/3 move along rivers and Bridge Building gate all work. Defence bonus is +25%, not +50%."
-  },
-  {
-    "id": "TER-06",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts grassShieldAt; scripts/audit/A3.check.ts TER-06",
-    "gap": "Build 3: Shield grassland in a fixed checker pattern (half of all grassland), +1 shield, follows terraforming."
-  },
-  {
-    "id": "TER-07",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts SPECIALS; scripts/audit/A3.check.ts TER-07",
-    "gap": "Build 3: All special totals match (Fruit 4/0/1, Whales 2/2/3, Game 3/1/0, Coal/Wine via hills)."
-  },
-  {
-    "id": "TER-08",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts:613; scripts/audit/A3.check.ts TER-08",
-    "gap": "Ocean 1/0/2; Harbour ocean tile 2 food; Offshore +1 shield."
-  },
-  {
-    "id": "TER-09",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:783",
-    "gap": "A single ocean type."
-  },
-  {
-    "id": "TER-10",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts:844; src/game/economy.ts:846; scripts/audit/A3.check.ts TER-10",
-    "gap": "Grassland centre 3F/1S. Note: the +1 food and +1 shield are flat adds on any terrain (e.g. a forest centre gives 3 shields), not \"irrigation if allowed\" and \"at least 1 shield\"."
-  },
-  {
-    "id": "TER-11",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts:625; scripts/audit/A3.check.ts TER-11",
-    "gap": "Irrigated wheat plains 4 -> 3 under Autocracy."
-  },
-  {
-    "id": "TER-12",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TER-12",
-    "gap": "Build 3: A polluted tile loses half its food, shields and trade."
-  },
-  {
-    "id": "TER-13",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:850; scripts/audit/A3.check.ts TER-13",
-    "gap": "An orphaned special stops yielding once its terrain changes."
-  },
-  {
-    "id": "TER-14",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:783; src/game/types.ts:860; scripts/audit/A3.check.ts TER-14",
-    "gap": ""
-  },
-  {
-    "id": "TER-15",
-    "pri": "P2",
-    "status": "PARTIAL",
-    "evidence": "src/game/combat.ts:90",
-    "gap": "A hill city gets the hills terrain multiplier (x1.5) but no extra +50% hill-city bonus; no flooding exists."
-  },
-  {
-    "id": "TIMP-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TIMP-01",
-    "gap": "Build 3: Road trade only on desert/grassland/plains."
-  },
-  {
-    "id": "TIMP-02",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TIMP-02",
-    "gap": "Build 3: Railroad +50% shields (rounded down), no trade."
-  },
-  {
-    "id": "TIMP-03",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2700; scripts/audit/A3.check.ts TIMP-03",
-    "gap": "Refused without water; irrigated grassland 3 food; forest/jungle/swamp convert."
-  },
-  {
-    "id": "TIMP-04",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts TERRAFORM.hills; scripts/audit/A3.check.ts TIMP-04",
-    "gap": "Build 3: Mined hills +3."
-  },
-  {
-    "id": "TIMP-05",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TIMP-05",
-    "gap": "Build 3: Farmland = irrigation, +50% food only with a Supermarket (city tile counts as farmland)."
-  },
-  {
-    "id": "TIMP-06",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2440; scripts/audit/A3.check.ts TIMP-06",
-    "gap": ""
-  },
-  {
-    "id": "TIMP-07",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/combat.ts:48; src/game/game.ts:1943; scripts/audit/A3.check.ts TIMP-07",
-    "gap": "x2 defence, no stack kill, counts as home within 3 tiles of a city. Buildable with Masonry or Construction (spec: Construction)."
-  },
-  {
-    "id": "TIMP-08",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts jobCheck airbase / airBaseAt; scripts/audit/A3.check.ts TIMP-08",
-    "gap": "Tune: build2 added the airbase (Radio); the check now tests it (a fighter on an airbase survives turn ends)."
-  },
-  {
-    "id": "TIMP-09",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2440; scripts/audit/A3.check.ts TIMP-09",
-    "gap": "Clean-up takes 3 turns."
-  },
-  {
-    "id": "TIMP-10",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:3043; scripts/audit/A3.check.ts TIMP-10",
-    "gap": "Farmland -> irrigation -> none -> rail -> road: 4 orders clear the tile. War is needed on foreign land."
-  },
-  {
-    "id": "TIMP-11",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2459; scripts/audit/A3.check.ts TIMP-11",
-    "gap": "Road 2/4/6 turns; mines/irrigation 5–15. Rail is a flat 3 (spec: same as road) and river roads are not doubled."
-  },
-  {
-    "id": "TIMP-12",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2484; scripts/audit/A3.check.ts TIMP-12",
-    "gap": ""
-  },
-  {
-    "id": "TIMP-13",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2652; scripts/audit/A3.check.ts TIMP-13",
-    "gap": ""
-  },
-  {
-    "id": "TIMP-14",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:3003",
-    "gap": ""
-  },
-  {
-    "id": "TIMP-15",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:3126; scripts/audit/A3.check.ts TIMP-15",
-    "gap": "Refused when the city is at its Aqueduct/Sewer cap."
-  },
-  {
-    "id": "TIMP-16",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/renderer.ts:1060",
-    "gap": "Road, rail, irrigation, farmland, mine, fortress, pollution and huts each have an overlay. No airbase (TIMP-08)."
-  },
-  {
-    "id": "TIMP-17",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2700; scripts/audit/A3.check.ts TIMP-17",
-    "gap": ""
-  },
-  {
-    "id": "BLD-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:3630; src/game/economy.ts:1201; scripts/audit/A3.check.ts BLD-01",
-    "gap": "Upkeep deducted each turn; an empty treasury sells a random upkeep building for half cost."
-  },
-  {
-    "id": "BLD-02",
-    "pri": "P0",
-    "status": "MISSING",
-    "evidence": "src/game/tech.ts:427; scripts/audit/A3.check.ts BLD-02",
-    "gap": "No building prerequisites: University, Bank, Sewer, Mfg Plant, Research Lab, Power Plant and Stock Exchange are all buildable in a bare city. Some effects silently need the base (Research Lab needs University, Stock Exchange needs Bank, plants need Factory), so a player can waste shields on a dead building."
-  },
-  {
-    "id": "BLD-03",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4776; scripts/audit/A3.check.ts BLD-03",
-    "gap": "Harbor, Offshore Platform, Coastal Battery and Port Facility are coastal-only."
-  },
-  {
-    "id": "BLD-04",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts:856",
-    "gap": "Power Plant and the Turbine Dam do not stack. Hydro, Nuclear and Solar plants do not exist (BLD-19/24/38)."
-  },
-  {
-    "id": "BLD-05",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:2013; scripts/audit/A3.check.ts BLD-05",
-    "gap": "35% chance to lose each improvement; Palace always removed; wonders kept (Apollo razed, see WON-35)."
-  },
-  {
-    "id": "BLD-06",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts BUILDINGS; scripts/audit/A3.check.ts BLD-06 stats",
-    "gap": "Build 3: 160/3, Radio. Veteran air units and airlift are build2's."
-  },
-  {
-    "id": "BLD-07",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:618; src/game/economy.ts:1179; scripts/audit/A3.check.ts BLD-07",
-    "gap": "80/2, Construction; growth past 8 (up to 12)."
-  },
-  {
-    "id": "BLD-08",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:625; src/game/economy.ts:876; scripts/audit/A3.check.ts BLD-08 stats",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (120/3); the effect is build1's (engine core). Audit text: Cost 90/2 (spec 120/3). +50% tax only, not luxury. No Marketplace prerequisite."
-  },
-  {
-    "id": "BLD-09",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-09 stats",
-    "gap": "Build 3: 40/1."
-  },
-  {
-    "id": "BLD-10",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-10 stats",
-    "gap": "Build 3: Coinage needs The Corporation."
-  },
-  {
-    "id": "BLD-11",
-    "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:623; src/game/economy.ts:1137; scripts/audit/A3.check.ts BLD-11",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (120/3, Monotheism); the effect is build1's (engine core). Audit text: Calms 3, but no +1 with Theology and no -1 with Communism. Requires Theology (spec Monotheism). Cost 100/2 (spec 120/3)."
-  },
-  {
-    "id": "BLD-12",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-12 stats",
-    "gap": "Build 3: 80/0."
-  },
-  {
-    "id": "BLD-13",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-13 stats",
-    "gap": "Build 3: 80/1."
-  },
-  {
-    "id": "BLD-14",
-    "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:622; src/game/economy.ts:1136; scripts/audit/A3.check.ts BLD-14",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (100/4); the effect is build1's (engine core). Audit text: Calms 2 (spec 3; 4 with Electronics). Cost 70/2 (spec 100/4)."
-  },
-  {
-    "id": "BLD-15",
-    "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/economy.ts:867; scripts/audit/A3.check.ts BLD-15",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (80/1); the effect is build1's (engine core). Audit text: Halves trade corruption. No waste to halve, no incite-cost effect, no +1 content under Democracy. Cost 60."
-  },
-  {
-    "id": "BLD-16",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts shieldBonusPct; scripts/audit/A3.check.ts BLD-16",
-    "gap": "Tune: Civ II Factory +25%, +50% with a power source (the spec's flat +50% is the Civ I figure); check fixed."
-  },
-  {
-    "id": "BLD-17",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-17 stats",
-    "gap": "Build 3: 60/1."
-  },
-  {
-    "id": "BLD-18",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:638; src/game/economy.ts:613; scripts/audit/A3.check.ts BLD-18 stats",
-    "gap": "60/1 Seafaring, +1 food on ocean."
-  },
-  {
-    "id": "BLD-19",
-    "pri": "P1",
-    "status": "MISSING",
-    "evidence": "src/game/types.ts:611",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (240/4 (build1 added the plant)); the effect is build1's (engine core). Audit text: No Hydro Plant."
-  },
-  {
-    "id": "BLD-20",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-20 stats",
-    "gap": "Build 3: 80/1."
-  },
-  {
-    "id": "BLD-21",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:643; src/game/economy.ts:851",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (320/6); the effect is build1's (engine core). Audit text: +25% (spec +50%). Cost 220/4 (spec 320/6). Buildable without a Factory."
-  },
-  {
-    "id": "BLD-22",
-    "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:615; src/game/economy.ts:876; scripts/audit/A3.check.ts BLD-22",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (80/1); the effect is build1's (engine core). Audit text: +50% gold only; luxuries are not boosted (6 -> 6 in the check). Cost 50 (spec 80)."
-  },
-  {
-    "id": "BLD-23",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-23 stats",
-    "gap": "Build 3: 160/4."
-  },
-  {
-    "id": "BLD-24",
-    "pri": "P1",
-    "status": "MISSING",
-    "evidence": "src/game/types.ts:611",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (160/2 (build1 added the plant)); the effect is build1's (engine core). Audit text: No Nuclear Plant (and no meltdown)."
-  },
-  {
-    "id": "BLD-25",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-25 stats",
-    "gap": "Build 3: 160/3."
-  },
-  {
-    "id": "BLD-26",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/government.ts corruptionRate; scripts/audit/A3.check.ts BLD-26",
-    "gap": "Tune: the check worked 0-trade tiles; with road tiles the capital has 0 corruption and a distant city 3."
-  },
-  {
-    "id": "BLD-27",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-27 stats",
-    "gap": "Build 3: 60/2."
-  },
-  {
-    "id": "BLD-28",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "scripts/audit/A3.check.ts BLD-28 stats",
-    "gap": "Build 3: 80/3, Amphibious Warfare. Veteran ships (instead of faster ships) is build2/build1."
-  },
-  {
-    "id": "BLD-29",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:627; src/game/economy.ts:856",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (160/4, Refining); the effect is build1's (engine core). Audit text: +50% on factory output works. Requires Electronics (spec Refining); 100/2 (spec 160/4). Buildable without a Factory."
-  },
-  {
-    "id": "BLD-30",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-30 stats",
-    "gap": "Build 3: 200/2."
-  },
-  {
-    "id": "BLD-31",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:640; src/game/economy.ts:781",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (160/3); the effect is build1's (engine core). Audit text: +50% only with a University. Cost 120 (spec 160). Buildable without a University."
-  },
-  {
-    "id": "BLD-32",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts BLD-32 stats",
-    "gap": "Build 3: 100/2."
-  },
-  {
-    "id": "BLD-33",
-    "pri": "P1",
-    "status": "MISSING",
-    "evidence": "src/game/types.ts:611",
-    "gap": "No SDI Defense (no nuclear weapons in the game)."
-  },
-  {
-    "id": "BLD-34",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-03",
-    "gap": "Build 3: Thrust/fuel alternate; max 16."
-  },
-  {
-    "id": "BLD-35",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-04",
-    "gap": "Build 3: Habitation / life support / solar; max 12 (4 each)."
-  },
-  {
-    "id": "BLD-36",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:645; src/game/space.ts:14",
-    "gap": "80, Space Flight, needs Apollo. Max 32 (spec 39)."
-  },
-  {
-    "id": "BLD-37",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts canGrow (AQUEDUCT_CAP 8, SEWER_CAP 16); scripts/audit/A3.check.ts BLD-37",
-    "gap": "Tune: engine caps Aqueduct cities at 16 (spec); the check expected the old 12."
-  },
-  {
-    "id": "BLD-38",
-    "pri": "P1",
-    "status": "MISSING",
-    "evidence": "src/game/types.ts:611",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (320/4 (build1 added the plant)); the effect is build1's (engine core). Audit text: No Solar Plant."
-  },
-  {
-    "id": "BLD-39",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:639; src/game/economy.ts:876",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (160/4, Economics); the effect is build1's (engine core). Audit text: +50% gold with a Bank. Requires The Corporation (spec Economics); 120/3 (spec 160/4); buildable without a Bank."
-  },
-  {
-    "id": "BLD-40",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts; scripts/audit/A3.check.ts BLD-40",
-    "gap": "Build 3: Superhighways 200/5, Automobile: +50% trade on road/rail tiles (not farmland), +50% route income."
-  },
-  {
-    "id": "BLD-41",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts; scripts/audit/A3.check.ts BLD-41",
-    "gap": "Build 3: Supermarket 80/3, Refrigeration."
-  },
-  {
-    "id": "BLD-42",
-    "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:616; src/game/economy.ts:1135; src/game/game.ts:3548; scripts/audit/A3.check.ts BLD-42",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (40/1); the effect is build1's (engine core). Audit text: Calms 1, 2 with Polytheism (spec: Mysticism) or Sun Temple. The Oracle does not double it. Cost 30 (spec 40)."
-  },
-  {
-    "id": "BLD-43",
-    "pri": "P0",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:624; src/game/economy.ts:781; scripts/audit/A3.check.ts BLD-43",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (160/3); the effect is build1's (engine core). Audit text: +50% science. Cost 100/2 (spec 160/3). Buildable without a Library."
-  },
-  {
-    "id": "WON-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4776; scripts/audit/A3.check.ts WON-01",
-    "gap": ""
-  },
-  {
-    "id": "WON-02",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4353; scripts/audit/A3.check.ts WON-02",
-    "gap": "The loser is prompted to re-pick; shields keep the wonder category (free wonder switch)."
-  },
-  {
-    "id": "WON-03",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4261",
-    "gap": "One global log line per completion."
-  },
-  {
-    "id": "WON-04",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/wonders.ts:63; src/game/game.ts:391; scripts/audit/A3.check.ts WON-04",
-    "gap": "Owner-based expiry (the spec's preferred reading). Rampart walls stop after the owner learns Metallurgy."
-  },
-  {
-    "id": "WON-05",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/game.ts applyCaptureBuildingRules",
-    "gap": "Build 3: The Epoch Spire now transfers on capture like every wonder. Destroyed-city wonder loss is build1's."
-  },
-  {
-    "id": "WON-06",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:1223; scripts/audit/A3.check.ts WON-06",
-    "gap": "A Caravan adds its full cost (40 in Epoch; Civ II 50)."
-  },
-  {
-    "id": "WON-07",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4937; scripts/audit/A3.check.ts WON-07",
-    "gap": "A wonder costs 2x a building with the same remaining shields (1400 vs 700)."
-  },
-  {
-    "id": "WON-08",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts cityTileFlags; scripts/audit/A3.check.ts WON-08",
-    "gap": "Build 3: Colossus host city only."
-  },
-  {
-    "id": "WON-09",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts; scripts/audit/A3.check.ts WON-09",
-    "gap": "Build 3: +20 per wonder."
-  },
-  {
-    "id": "WON-10",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-10 stats",
-    "gap": "Build 3: 200 (manual +25% reading kept)."
-  },
-  {
-    "id": "WON-11",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:652; src/game/game.ts:3518; src/game/economy.ts:1150",
-    "gap": "200, Pottery, obsolete with Railroad; +1 content everywhere. The host gets +1 happy rather than the wiki's +3 content (?)."
-  },
-  {
-    "id": "WON-12",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts WON-08/WON-12 stats",
-    "gap": "Build 3: +1 trade on every trade tile of its city; obsolete with Flight."
-  },
-  {
-    "id": "WON-13",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:658; src/game/game.ts:586; src/game/game.ts:566; src/game/game.ts:2934",
-    "gap": "Triremes may leave the coast, new ships are veteran, +1 ship move; obsolete with Magnetism."
-  },
-  {
-    "id": "WON-14",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-14",
-    "gap": "Build 3: 300, obsolete with Electricity, no flat science."
-  },
-  {
-    "id": "WON-15",
-    "pri": "P1",
-    "status": "PARTIAL",
-    "evidence": "src/game/types.ts:649; src/game/economy.ts:1149; scripts/audit/A3.check.ts WON-15",
-    "gap": "Build 3: cost/upkeep/tech now Civ II (300, obsolete with Theology); the effect is build1's (engine core). Audit text: +2 happy in every city instead of doubling temples; never obsolete (spec: Theology). Cost 200 (spec 300)."
-  },
-  {
-    "id": "WON-16",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts aiConsiderPeace; scripts/audit/A3.check.ts DIP-26",
-    "gap": "Build 3: 300, Masonry; enemies offer peace more readily."
-  },
-  {
-    "id": "WON-17",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/combat.ts CombatRules.promoteAlways; scripts/audit/A3.check.ts WON-17 stats",
-    "gap": "Build 3 + build2: 300; land winners promoted with Sun Tzu."
-  },
-  {
-    "id": "WON-18",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/economy.ts calcCityYield; scripts/audit/A3.check.ts WON-18",
-    "gap": "Build 3: Ironworks = King Richard's: 300, Engineering, +1 shield per worked tile, obsolete with Industrialization."
-  },
-  {
-    "id": "WON-19",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-19 stats",
-    "gap": "Build 3: 200."
-  },
-  {
-    "id": "WON-20",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-20 stats",
-    "gap": "Build 3: 400."
-  },
-  {
-    "id": "WON-21",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-21 stats",
-    "gap": "Build 3: 300."
-  },
-  {
-    "id": "WON-22",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts unitMaxMoves; scripts/audit/A3.check.ts WON-22",
-    "gap": "Build 3: Horizon Fleet (Magellan's): 400, Navigation, +2 ship moves."
-  },
-  {
-    "id": "WON-23",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:665; src/game/game.ts:3520; scripts/audit/A3.check.ts WON-23",
-    "gap": ""
-  },
-  {
-    "id": "WON-24",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-24 stats",
-    "gap": "Build 3: 400."
-  },
-  {
-    "id": "WON-25",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts cityMoodContext; scripts/audit/A3.check.ts WON-25",
-    "gap": "Build 3: Sun Temple = J. S. Bach's: 400, Theology, -2 unhappy in every city on its continent (manual reading)."
-  },
-  {
-    "id": "WON-26",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-26 stats",
-    "gap": "Build 3: 400."
-  },
-  {
-    "id": "WON-27",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/types.ts:667; src/game/economy.ts:1203; scripts/audit/A3.check.ts WON-27",
-    "gap": ""
-  },
-  {
-    "id": "WON-28",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-28 stats",
-    "gap": "Build 3: 400."
-  },
-  {
-    "id": "WON-29",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/government.ts startRevolution",
-    "gap": "Build 3: Hall of Free Assembly: any government, even undiscovered, with 1 turn of anarchy (spec 0-1; kept at 1 with build1)."
-  },
-  {
-    "id": "WON-30",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts; scripts/audit/A3.check.ts WON-30",
-    "gap": "Build 3: Iron Lattice Tower (Eiffel): 300, Steam Engine; reputation reset to Spotless, recovers twice as fast and fully, +15 AI attitude."
-  },
-  {
-    "id": "WON-31",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-31 stats",
-    "gap": "Build 3: 600."
-  },
-  {
-    "id": "WON-32",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-32 stats",
-    "gap": "Build 3: 600 (continent reading)."
-  },
-  {
-    "id": "WON-33",
-    "pri": "P1",
-    "status": "MISSING",
-    "evidence": "src/game/types.ts:611",
-    "gap": "No Manhattan Project (no nuclear missiles)."
-  },
-  {
-    "id": "WON-34",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts senateActs; scripts/audit/A3.check.ts WON-34",
-    "gap": "Build 3: Council of Nations (UN): 600, Communism; embassies with all, peace pressure, Assembly 50% binding."
-  },
-  {
-    "id": "WON-35",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts applyCaptureBuildingRules; scripts/audit/A3.check.ts WON-35",
-    "gap": "Build 3: Capturing the Epoch Spire city transfers the wonder; the race stays open. It reveals every city to every civ (SPC-11)."
-  },
-  {
-    "id": "WON-36",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-36 stats",
-    "gap": "Build 3: 600."
-  },
-  {
-    "id": "WON-37",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts WON-37 stats",
-    "gap": "Build 3: 600."
-  },
-  {
-    "id": "SPC-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4776; scripts/audit/A3.check.ts SPC-01",
-    "gap": ""
-  },
-  {
-    "id": "SPC-02",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/space.ts spaceLayout; scripts/audit/A3.check.ts SPC-02",
-    "gap": "Build 3: Trusses connect parts in a fixed layout; unconnected parts do not count. Max 39."
-  },
-  {
-    "id": "SPC-03",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-03",
-    "gap": "Build 3: Thrust/fuel pairs, max 16; more pairs shorten the flight; Fusion +25% thrust."
-  },
-  {
-    "id": "SPC-04",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-04",
-    "gap": "Build 3: Habitation (10,000 colonists), life support, solar; success = support x energy; the player picks the next module kind."
-  },
-  {
-    "id": "SPC-05",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/screens.ts showSpaceship / shipDiagramSvg",
-    "gap": "Build 3: Ship diagram with unconnected parts in red; population, support, energy, fuel, mass, flight, success; Launch button."
-  },
-  {
-    "id": "SPC-06",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4607; scripts/audit/A3.check.ts SPC-06",
-    "gap": "Launches from the capital; arrival turn set; one ship per civ."
-  },
-  {
-    "id": "SPC-07",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4634; scripts/audit/A3.check.ts SPC-07",
-    "gap": "The success roll on arrival ends the game with a Science victory. No score added (VIC-09)."
-  },
-  {
-    "id": "SPC-08",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts loseSpaceshipWithCapital; scripts/audit/A3.check.ts SPC-08",
-    "gap": "Build 3: Capital capture destroys a ship on the pad or in flight."
-  },
-  {
-    "id": "SPC-09",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/screens.ts:125",
-    "gap": "Space Race screen lists rival programmes and flight ETAs; a HUD countdown appears while any ship flies."
-  },
-  {
-    "id": "SPC-10",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4580",
-    "gap": "Fusion Power: -2 flight turns, +10% success."
-  },
-  {
-    "id": "SPC-11",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts applyWonderUpkeep; scripts/audit/A3.check.ts SPC-11",
-    "gap": "Build 3: Every civ sees every city once the Spire stands."
-  },
-  {
-    "id": "SPC-12",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:654",
-    "gap": "A launched ship makes its owner the \"runaway leader\": attitudes drop and AIs target the launch city."
-  },
-  {
-    "id": "SPC-13",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4253",
-    "gap": ""
-  },
-  {
-    "id": "SPC-14",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts advanceYear",
-    "gap": "Build 3: After launch the calendar is 1 yr/turn, so flight turns are years."
-  },
-  {
-    "id": "SPC-15",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts SPC-15",
-    "gap": "Build 3: Bloodlust blocks parts."
-  },
-  {
-    "id": "VIC-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts:83; scripts/audit/A3.check.ts VIC-01",
-    "gap": "Also requires having met every seated rival."
-  },
-  {
-    "id": "VIC-02",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4634; scripts/audit/A3.check.ts SPC-07",
-    "gap": ""
-  },
-  {
-    "id": "VIC-03",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts retire / checkTimeLimit; scripts/audit/A3.check.ts VIC-20",
-    "gap": "Build 3: 2020 AD or Retire tallies the Civ II score with rating and breakdown."
-  },
-  {
-    "id": "VIC-04",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:3415; src/game/game.ts:2186; scripts/audit/A3.check.ts VIC-04",
-    "gap": "A civ keeping only Settlers survives."
-  },
-  {
-    "id": "VIC-05",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts scoreBreakdown; scripts/audit/A3.check.ts VIC-05",
-    "gap": "Build 3: 2 per happy, 1 per content or specialist, 0 per unhappy."
-  },
-  {
-    "id": "VIC-06",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts VIC-06",
-    "gap": "Build 3: +20 per wonder."
-  },
-  {
-    "id": "VIC-07",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts notePeaceTurn; scripts/audit/A3.check.ts VIC-07",
-    "gap": "Build 3: +3 per turn with no fighting anywhere, max 100."
-  },
-  {
-    "id": "VIC-08",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts VIC-08",
-    "gap": "Build 3: +5 per Future Tech (repeatable, counter from build1)."
-  },
-  {
-    "id": "VIC-09",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts VIC-09",
-    "gap": "Build 3: +100 per 10,000 colonists x success on arrival."
-  },
-  {
-    "id": "VIC-10",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts VIC-10",
-    "gap": "Build 3: -10 per polluted tile in the civ's city radii."
-  },
-  {
-    "id": "VIC-11",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "scripts/audit/A3.check.ts VIC-11",
-    "gap": "Build 3: +25/0/-25/-50."
-  },
-  {
-    "id": "VIC-12",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts conquestBonus; scripts/audit/A3.check.ts VIC-12",
-    "gap": "Build 3: 1000 + 175 per rival - 2.5 per turn after 250, when higher."
-  },
-  {
-    "id": "VIC-13",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts civilizationRating; scripts/audit/A3.check.ts VIC-13",
-    "gap": "Build 3: Rating % = score x level factor (Chieftain 0.25 .. Deity 1.5) / 4."
-  },
-  {
-    "id": "VIC-14",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts rulerTitle",
-    "gap": "Build 3: \"the Forgettable\" .. \"the Magnificent\"."
-  },
-  {
-    "id": "VIC-15",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/app.ts showEndScreen; scripts/audit/A3.check.ts VIC-15",
-    "gap": "Build 3: End screens show rating, title, breakdown and Hall of Fame; Continue Playing resumes turns without scoring. No animation."
-  },
-  {
-    "id": "VIC-16",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/scoreUi.ts recordHallOfFame",
-    "gap": "Build 3: Top 5 by rating in localStorage; this game listed even outside the top 5; title menu button."
-  },
-  {
-    "id": "VIC-17",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/ui/scoreUi.ts HALL_KEY",
-    "gap": "Build 3: Stored under its own key, separate from saves."
-  },
-  {
-    "id": "VIC-18",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/victory.ts:83; scripts/audit/A3.check.ts VIC-18",
-    "gap": ""
-  },
-  {
-    "id": "VIC-19",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4642",
-    "gap": "\"The X spaceship was lost when its capital fell\" / \"lost in deep space\"."
-  },
-  {
-    "id": "VIC-20",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/app.ts showRetire; scripts/audit/A3.check.ts VIC-20",
-    "gap": "Build 3: Retire from Advisors > Civ Score (App.showRetire for the Civ II menu / Ctrl+R)."
-  },
-  {
-    "id": "AI-01",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:249; src/game/diplomacy.ts:283",
-    "gap": "Three axes (aggression, expansion, militarism) at -1/0/+1, shown in diplomacy."
-  },
-  {
-    "id": "AI-02",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:214; src/ui/diplomacyUi.ts:136",
-    "gap": "Attitude word per civ (Enthusiastic / Cordial / Neutral / Icy / Furious) plus a \"why\" breakdown. Five words instead of Civ II's nine."
-  },
-  {
-    "id": "AI-03",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:706; src/game/diplomacy.ts:162; scripts/audit/A3.check.ts AI-03",
-    "gap": "Gifts, treaties, common enemies, border crowding, troops, power, reputation and runaway leader all feed attitude."
-  },
-  {
-    "id": "AI-04",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:654; src/game/aiDiplo.ts:349",
-    "gap": "The runaway leader (score/cities, or any launched ship) is ganged up on."
-  },
-  {
-    "id": "AI-05",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:4679; scripts/sim/pacing.ts 1 3 500 small",
-    "gap": "AI builds wonders through production. Pacing sim: Vikings 6 wonders, Aztecs 12, Chinese 7 by game end."
-  },
-  {
-    "id": "AI-06",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "scripts/sim/batch.ts 1 4 250 small",
-    "gap": "Batch sim T50 city counts: 4–8 per AI civ."
-  },
-  {
-    "id": "AI-07",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/aiNaval.ts:61; WORLD=landform=archipelago scripts/sim/batch.ts 1 3 250 medium",
-    "gap": "Archipelago sim: 14.3 invasions launched and 11.3 landed per game (captures rare, 0.3/game). None on the default small map (shared continent)."
-  },
-  {
-    "id": "AI-08",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts:268; src/game/aiDiplo.ts:166; batch.ts DIPLO=1",
-    "gap": "Per game: ~11 contacts to the player (tribute demands, cease-fire and peace offers, alliance offers, tech swaps, war declarations) and 3 AI-AI tech trades."
-  },
-  {
-    "id": "AI-09",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/difficulty.ts; scripts/audit/A3.check.ts AI-09",
-    "gap": "Build 3: AI squeeze only on Emperor/Deity; human research cost rises by level."
-  },
-  {
-    "id": "AI-10",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/space.ts:99; pacing.ts",
-    "gap": "Pacing sim: AI launches (1944 AD, 1980 AD) and wins by space in 2 of 3 games."
-  },
-  {
-    "id": "AI-11",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/aiSpy.ts; sim (3 seeds, small, 300 turns): 8-11 spies, 3-5 embassies, 0-3 thefts, 0-1 sabotage per game",
-    "gap": "Build 3: AI builds Envoys/Agents, opens embassies, steals advances or sabotages at war."
-  },
-  {
-    "id": "AI-12",
-    "pri": "P3",
-    "status": "DIVERGENT-OK",
-    "evidence": "src/game/diplomacy.ts:283",
-    "gap": "Traits are per civ but each axis may drift one step per game (seeded), and at least one AI is forced aggressive. This is intentional variety."
-  },
-  {
-    "id": "DIP-01",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/game.ts:1171; src/game/diplomacy.ts:63",
-    "gap": "Adjacency triggers a \"X meets Y\" notice. The AI does not request an audience on first contact."
-  },
-  {
-    "id": "DIP-02",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts tickCeasefires; scripts/audit/A3.check.ts DIP-02",
-    "gap": "Build 3: Expiry notice."
-  },
-  {
-    "id": "DIP-03",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts recordWarDeclaration; scripts/audit/A3.check.ts DIP-03",
-    "gap": "Build 3: No black mark without a treaty."
-  },
-  {
-    "id": "DIP-04",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/ui/diplomacyUi.ts:136",
-    "gap": "Diplomacy list: Meet button per known civ."
-  },
-  {
-    "id": "DIP-05",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts patienceExhausted; scripts/audit/A3.check.ts DIP-05",
-    "gap": "Build 3: 3 refused proposals in 5 turns exhaust the AI; the meeting shows remaining patience."
-  },
-  {
-    "id": "DIP-06",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:1104; scripts/audit/A3.check.ts DIP-06",
-    "gap": "Swap, buy and sell tech. The player picks both sides; the AI evaluates."
-  },
-  {
-    "id": "DIP-07",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:162; scripts/audit/A3.check.ts AI-03",
-    "gap": "Gold and tech gifts."
-  },
-  {
-    "id": "DIP-08",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts:281; src/game/diplomacy.ts:988",
-    "gap": "AI tribute demand with Pay/Refuse; refusal can mean war. Player can demand too."
-  },
-  {
-    "id": "DIP-09",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:988; scripts/audit/A3.check.ts DIP-09",
-    "gap": "War -> cease-fire -> peace ladder."
-  },
-  {
-    "id": "DIP-10",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/game.ts moveUnit blocker, tryAttack at-war defenders; scripts/audit/A3.check.ts DIP-10",
-    "gap": "Tune: allied units stack anywhere; a mixed stack defends only with units at war with the attacker."
-  },
-  {
-    "id": "DIP-11",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts aiContactHuman request-war; src/game/diplomacy.ts resolveDiploEvent; scripts/audit/A3.check.ts DIP-11",
-    "gap": "Tune: a friendly AI at war asks the player to declare war on its enemy (\"A call to arms\")."
-  },
-  {
-    "id": "DIP-12",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:1104",
-    "gap": "\"Exchange embassies\" in the meeting."
-  },
-  {
-    "id": "DIP-13",
-    "pri": "P3",
-    "status": "DIVERGENT-OK",
-    "evidence": "src/game/diplomacy.ts:1104",
-    "gap": "Epoch adds Share Maps (not in Civ II base); harmless extra."
-  },
-  {
-    "id": "DIP-14",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts troopsInTerritory / withdrawTroops; scripts/audit/A3.check.ts DIP-14",
-    "gap": "Build 3: Withdraw demands both ways; the AI voids the treaty if refused."
-  },
-  {
-    "id": "DIP-15",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts aiConsiderPeace beaten; src/game/diplomacy.ts surrenderTo; scripts/audit/A3.check.ts DIP-15",
-    "gap": "Tune: a beaten AI offers a cease-fire plus half its treasury and up to two advances."
-  },
-  {
-    "id": "DIP-16",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/ui/diplomacyUi.ts:136; src/game/diplomacy.ts:574",
-    "gap": "Declare war (with confirm), cancel alliance, reputation cost for breaking treaties."
-  },
-  {
-    "id": "DIP-17",
-    "pri": "P0",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:535; scripts/audit/A3.check.ts DIP-17",
-    "gap": "Attack under peace: -32 reputation, victim and third parties angered."
-  },
-  {
-    "id": "DIP-18",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts senateActs; scripts/audit/A3.check.ts DIP-18 Senate",
-    "gap": "Build 3: Republic Senate ~50%, Democracy always (50% with the UN); deterministic per turn."
-  },
-  {
-    "id": "DIP-19",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:512; src/game/diplomacy.ts:535",
-    "gap": "0–100 scale with 7 words (Spotless .. Despicable; no \"Atrocious\"). Breaking peace costs 20 (1–2 steps)."
-  },
-  {
-    "id": "DIP-20",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:819",
-    "gap": "+1 every 5 turns, capped at 75 (\"Excellent\"), so it never returns to Spotless."
-  },
-  {
-    "id": "DIP-21",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts:1025; src/game/diplomacy.ts:1016; scripts/audit/A3.check.ts DIP-21",
-    "gap": "Alliance needs reputation 50+ (\"Questionable\"+); peace needs 30+. \"AI ignores treaties when Atrocious\" is not modelled."
-  },
-  {
-    "id": "DIP-22",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/diplomacy.ts markVendetta / hasVendetta; scripts/audit/A3.check.ts DIP-22",
-    "gap": "Tune: an incited city or a broken peace/alliance gives a 150-turn vendetta (-50 attitude, not decayed)."
-  },
-  {
-    "id": "DIP-23",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/diplomacyUi.ts dm-government / advancesHtml",
-    "gap": "Tune: meetings show the government badge and up to six leading advances (with an embassy). No animated herald."
-  },
-  {
-    "id": "DIP-24",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts nuclearClause (build2); scripts/audit/A3.check.ts DIP-24",
-    "gap": "Nuclear-armed leaders mention their weapons; now covered by a check."
-  },
-  {
-    "id": "DIP-25",
-    "pri": "P2",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts reputationClause; scripts/audit/A3.check.ts DIP-25",
-    "gap": "Tune: greetings comment on the player's reputation and vendettas."
-  },
-  {
-    "id": "DIP-26",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/game/aiDiplo.ts aiConsiderPeace; scripts/audit/A3.check.ts DIP-26",
-    "gap": "Build 3: Great Wall / UN owners get earlier and more frequent peace offers."
-  },
-  {
-    "id": "DIP-27",
-    "pri": "P1",
-    "status": "PASS",
-    "evidence": "src/ui/diplomacyUi.ts",
-    "gap": "Build 3: Treasury and tradeable advance names hidden without an embassy."
-  },
-  {
-    "id": "DIP-28",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/game/game.ts tryAttack (allied cities open); scripts/audit/A3.check.ts DIP-28",
-    "gap": "Allied cities are open to allied units (check passes)."
-  },
-  {
-    "id": "DIP-29",
-    "pri": "P3",
-    "status": "PASS",
-    "evidence": "src/ui/diplomacyUi.ts",
-    "gap": "Build 3: Without an embassy advances show only as \"Unknown <era> advance\" (all levels)."
-  }
+ {
+  "id": "MAP-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/ui/renderer.ts:214 (tile→screen diamond projection); tile info lists terrain/river/special/improvements",
+  "gap": ""
+ },
+ {
+  "id": "MAP-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/geo.ts; src/game/map.ts createMap(wrap); scripts/audit/A3.check.ts MAP-02; scripts/sim/wrap-check.ts; e2e/wrap.spec.ts",
+  "gap": "Wrap wave: new games are round. Every lookup, distance and neighbour walk goes through geo.ts (lint: scripts/sim/geo-check.ts). A warrior on x=19 ordered east ends on x=0; poles do not wrap. Paths, goto, vision, ZOC, city radius, continents, trade, nukes, AI and the renderer/minimap all cross the seam. Old saves load flat. Side note (unchanged): `Game.moveUnit` still accepts non-adjacent land \"hops\" from API callers.",
+  "gaps2_from": "MISSING"
+ },
+ {
+  "id": "MAP-03",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts RULE_OPTIONS flatWorld; src/game/game.ts roundWorld; scripts/audit/A3.check.ts MAP-02",
+  "gap": "New Game ▸ Rules ▸ Flat World makes a flat map with hard edges (MAP-02 check covers both).",
+  "gaps2_from": "DIVERGENT-OK"
+ },
+ {
+  "id": "MAP-04",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts MAP_DIMS / customMapError; scripts/audit/A3.check.ts MAP-04",
+  "gap": "Build 3: Epoch sizes kept; Civ II presets Classic Small 50x40 (2,000), Normal 80x50 (4,000), Large 120x75 (9,000) and a Custom size (each side 20-250, 1,000-10,000 tiles, validated in New Game)."
+ },
+ {
+  "id": "MAP-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts:53; scripts/audit/A3.check.ts MAP-05",
+  "gap": "Large 3425 vs Small 2057 land tiles over 4 seeds."
+ },
+ {
+  "id": "MAP-06",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts:55; scripts/audit/A3.check.ts MAP-06",
+  "gap": "Archipelago 90 landmasses vs Continents 12 (4 seeds). Adds a Pangaea choice."
+ },
+ {
+  "id": "MAP-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts:523; scripts/audit/A3.check.ts MAP-07",
+  "gap": "Wet 1074 vs Arid 474 forest+jungle+swamp."
+ },
+ {
+  "id": "MAP-08",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts (temperature field); scripts/audit/A3.check.ts MAP-08",
+  "gap": "Cool 507 vs Warm 178 tundra+glacier."
+ },
+ {
+  "id": "MAP-09",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts:531; scripts/audit/A3.check.ts MAP-09",
+  "gap": "Age 3: 634 hills+mountains vs age 5: 372."
+ },
+ {
+  "id": "MAP-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts createMap (MAP-10 block); scripts/audit/A3.check.ts MAP-10",
+  "gap": "Round worlds: rows 0 and h−1 are glacier behind a row of polar sea; the temperature field gives tundra bands nearby. Flat World maps keep their ocean rim.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "MAP-11",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts:672; scripts/audit/A3.check.ts MAP-11",
+  "gap": "Rivers are an overlay on land tiles, drain to sea or lakes."
+ },
+ {
+  "id": "MAP-12",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/map.ts:1063; scripts/audit/A3.check.ts MAP-12",
+  "gap": "About 1 per 12 land tiles, no two adjacent. Shuffle-based, not Civ II's regular seed grid; no re-roll."
+ },
+ {
+  "id": "MAP-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/huts.ts:18; scripts/audit/A3.check.ts MAP-13",
+  "gap": "27 villages on a medium map, none on ocean; kept >3 tiles from starts."
+ },
+ {
+  "id": "MAP-14",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/map.ts:1165; scripts/audit/A3.check.ts MAP-14",
+  "gap": "6 starts, min Chebyshev spacing 11; only grassland/plains/hills."
+ },
+ {
+  "id": "MAP-15",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:549; scripts/audit/A3.check.ts MAP-15",
+  "gap": "1 Settlers + 1 Warrior (King AI +1 Settlers). No Explorer."
+ },
+ {
+  "id": "MAP-16",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/premade.ts; src/ui/premadeUi.ts; scripts/audit/A3.check.ts MAP-16",
+  "gap": "Tune: Game > Export World and Start on Premade World: same terrain, rivers and specials; villages re-seeded, starts placed."
+ },
+ {
+  "id": "MAP-17",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/difficulty.ts CALENDARS; scripts/audit/A3.check.ts MAP-17",
+  "gap": "Build 3: Civ II 570-turn calendar: 20 yrs/turn to 1000 AD, 10 to 1500, 5 to 1750, 2 to 1850, then 1."
+ },
+ {
+  "id": "MAP-18",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/difficulty.ts gameLengthTurns; scripts/audit/A3.check.ts MAP-18",
+  "gap": "Build 3: 570 (Chieftain) .. 420 (Deity) turns; Warlord-Emperor vary with map area (larger maps longer)."
+ },
+ {
+  "id": "MAP-19",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/game.ts advanceYear; scripts/audit/A3.check.ts MAP-19",
+  "gap": "Build 3: While any spaceship flies the calendar runs 1 year a turn; flight time is in years."
+ },
+ {
+  "id": "MAP-20",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/government.ts tickAnarchy; src/game/barbarians.ts spawnBarbarians; scripts/audit/A3.check.ts MAP-20",
+  "gap": "Tune: anarchy (1-4 turns) ends on Oedo years; barbarian raids arrive only on Oedo years (4x chance)."
+ },
+ {
+  "id": "MAP-21",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3676; src/game/game.ts:3725",
+  "gap": "Cities and economies run for all civs, then AI civs in id order, then Barbarians last. Deterministic."
+ },
+ {
+  "id": "MAP-22",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3676; scripts/audit/A3.check.ts MAP-22",
+  "gap": "Production finishes in endTurn; the new unit has full moves when the player gets control."
+ },
+ {
+  "id": "MAP-23",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts checkTimeLimit / finalScore; src/ui/app.ts showEndScreen",
+  "gap": "Build 3: 2020 AD ends with a score screen (rating, title, breakdown), a Hall of Fame entry and Continue Playing without further scoring."
+ },
+ {
+  "id": "MAP-24",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/pathfinding.ts:28; src/game/game.ts canUnitEnter",
+  "gap": "Ships can move diagonally between any two ocean tiles; no corner blocking exists."
+ },
+ {
+  "id": "MAP-25",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:948; scripts/audit/A3.check.ts MAP-25",
+  "gap": "Explored stays explored; enemy units vanish when out of sight (radius 2; air 3)."
+ },
+ {
+  "id": "MAP-26",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/wonders.ts landmassLabel; src/ui/app.ts tile-landmass; scripts/audit/A3.check.ts MAP-26",
+  "gap": "Tune: tile info shows \"Landmass N\"."
+ },
+ {
+  "id": "GEN-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts showTitle btn-premade; src/ui/premadeUi.ts",
+  "gap": "Tune: title menu has Start on Premade World (world file or exported save). No scenarios (out of scope)."
+ },
+ {
+  "id": "GEN-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/difficulty.ts DIFFICULTY_PROFILES; scripts/audit/A3.check.ts GEN-02",
+  "gap": "Build 3: Six levels: Emperor and Deity added."
+ },
+ {
+  "id": "GEN-03",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/difficulty.ts contentBase; scripts/audit/A3.check.ts GEN-03",
+  "gap": "Build 3: Content base 6/5/4/3/2/1 for the human; AI cities keep 4."
+ },
+ {
+  "id": "GEN-04",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/difficulty.ts aiCostSqueeze/aiProduction",
+  "gap": "Build 3: AI boxes 0% cheaper up to King, 20% Emperor, 40% Deity (applied as a 1/(1-squeeze) shield factor). The old low-level AI handicap is gone."
+ },
+ {
+  "id": "GEN-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts installRules attackMult; src/game/difficulty.ts barbarianStrength",
+  "gap": "Build 3 + build2: barbarian attack x0.25..x1.5 by difficulty (Emperor/Deity from the difficulty profile)."
+ },
+ {
+  "id": "GEN-06",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/difficulty.ts startGold; scripts/audit/A3.check.ts GEN-06",
+  "gap": "Build 3: 50 gold on Chieftain, 0 otherwise."
+ },
+ {
+  "id": "GEN-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2767; scripts/audit/A3.check.ts GEN-07",
+  "gap": "Human cost multiplier 0.8/0.9/1.0/1.1; first advance 22 vs 30 beakers."
+ },
+ {
+  "id": "GEN-08",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts spyIncident (no reputation loss at Chieftain); scripts/audit/A3.check.ts GEN-08",
+  "gap": "gaps2 re-audit: build2's espionage raises international incidents; they cost reputation above Chieftain only (Prince −5, Chieftain 0). Chieftain also has the most generous food box, production and AI handicaps (difficulty.ts).",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "GEN-09",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts MIN/MAX_OPPONENTS; src/game/game.ts pickActiveCivs; scripts/audit/A3.check.ts GEN-09",
+  "gap": "Build 3: 3-7 civs, never two from one colour group."
+ },
+ {
+  "id": "GEN-10",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts SCORE_RULES.barbarians; scripts/audit/A3.check.ts VIC-11",
+  "gap": "Build 3: Barbarian level adjusts the score -50/-25/0/+25. \"Off\" still means no barbarians at all."
+ },
+ {
+  "id": "GEN-11",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts showNewGame (Rules fieldset)",
+  "gap": "Build 3: New Game has a Rules step (Bloodlust, Simplified Combat, Accelerated Startup, Flat World)."
+ },
+ {
+  "id": "GEN-12",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts RULE_OPTIONS; src/game/combat.ts CombatRules.simplified",
+  "gap": "Build 3 + build2: the New Game Rules step sets rules.simplifiedCombat; combat resolves in one comparison."
+ },
+ {
+  "id": "GEN-13",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts pickActiveCivs; scripts/audit/A3.check.ts GEN-13",
+  "gap": "Build 3: Optional per-seat opponent picker; clashes with a taken colour group fall back to random."
+ },
+ {
+  "id": "GEN-14",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts placeStartsFor; scripts/audit/A3.check.ts GEN-14",
+  "gap": "Build 3: Accelerated Startup: 3 Settlers and 4 opening advances per civ."
+ },
+ {
+  "id": "GEN-15",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts worldProductionBlock; scripts/audit/A3.check.ts SPC-15",
+  "gap": "Build 3: Bloodlust: spaceship parts cannot be built."
+ },
+ {
+  "id": "GEN-16",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts restartEliminated; scripts/audit/A3.check.ts GEN-16",
+  "gap": "Tune: before 1000 AD an eliminated AI civ is replaced by one of its colour group (2 Settlers + Warrior on free land); New Game rule \"Don't Restart Eliminated Players\"."
+ },
+ {
+  "id": "GEN-17",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/government.ts rulerTitle; scripts/audit/A3.check.ts GEN-17",
+  "gap": "Tune: female titles (Queen, Empress, High Priestess, Ms.)."
+ },
+ {
+  "id": "GEN-18",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts CIVS; scripts/audit/A3.check.ts GEN-18",
+  "gap": "Build 3: 21 playable civs (Carthaginians, Sioux added)."
+ },
+ {
+  "id": "GEN-19",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts ng-tribe; src/game/types.ts applyTribeNames; scripts/audit/A3.check.ts GEN-19",
+  "gap": "Tune: New Game \"Tribe name and titles\": tribe name, adjective and the seven government titles."
+ },
+ {
+  "id": "GEN-20",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/cityStyle.ts; src/ui/assets.ts styledSheet; src/ui/renderer.ts drawCitySprite; scripts/audit/A3.check.ts GEN-20",
+  "gap": "Tune: Bronze Age / Classical / Far East / Medieval (New Game pick, Civ II defaults for AIs), Industrial and Modern by era. Styles recolour one sprite set (no separate art per style)."
+ },
+ {
+  "id": "GEN-21",
+  "pri": "P1",
+  "status": "PARTIAL",
+  "evidence": "src/ui/reportPrefs.ts; src/ui/app.ts showGameOptions",
+  "gap": "Tune: adds Autosave each turn, Enter closes city screen, Fast piece slide (plus build4's animate moves = show enemy moves, tips, cheat mode). No \"Always wait at end of turn\" (the game never auto-ends turns) and no Move-units-with-mouse toggle."
+ },
+ {
+  "id": "GEN-22",
+  "pri": "P2",
+  "status": "PARTIAL",
+  "evidence": "src/ui/reportPrefs.ts GRAPHIC_OPTIONS; src/ui/commands.ts graphics",
+  "gap": "Tune: Diplomacy portraits and Civilopedia-on-discovery toggles. No throne room, High Council, heralds or wonder movies exist to toggle."
+ },
+ {
+  "id": "GEN-23",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/reportPrefs.ts CITY_REPORT_OPTIONS; src/ui/app.ts turn report filter",
+  "gap": "Tune: nine City Report toggles (growth halted, improvements, non-combat units, invalid builds, disorder, order restored, celebrations, food, pollution) mute those notices. No zoom-to-city option."
+ },
+ {
+  "id": "GEN-24",
+  "pri": "P2",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:4794",
+  "gap": "A first-run coach and contextual tips (toggle in Options) exist, but not the per-concept tutorial popups (e.g. first city founded)."
+ },
+ {
+  "id": "GEN-25",
+  "pri": "P2",
+  "status": "PARTIAL",
+  "evidence": "src/ui/app.ts:8456",
+  "gap": "An advisor auto-picks production for idle cities, but the change-production list does not mark adviser recommendations."
+ },
+ {
+  "id": "GEN-26",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts CivDef.group; scripts/audit/A3.check.ts GEN-26/GEN-13",
+  "gap": "Build 3: All 21 civs in 7 colour groups; one per group per game. Colours of the two new civs chosen with scripts/civ-palette.py --only=20,21 (min CVD-aware distance unchanged at 9.2)."
+ },
+ {
+  "id": "GEN-27",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/types.ts leaderMale/leaderFemale",
+  "gap": "Build 3: Male and female leader for every civ."
+ },
+ {
+  "id": "GEN-28",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/government.ts CIV_TITLES; scripts/audit/A3.check.ts GEN-28",
+  "gap": "Tune: Japanese Shogun, Egyptian Pharaoh, Russian Czar, German Kaiser/Chancellor, Mongol Khan."
+ },
+ {
+  "id": "TER-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:783; scripts/audit/A3.check.ts TER-01",
+  "gap": "All 11 terrains plus a river overlay (a legacy \"river\" terrain id also exists)."
+ },
+ {
+  "id": "TER-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts TERRAIN_YIELD; scripts/audit/A3.check.ts TER-02",
+  "gap": "Build 3: Hills 1/0/0 (grassland/plains trade by build1)."
+ },
+ {
+  "id": "TER-03",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts TERRAIN_YIELD; src/game/combat.ts RIVER_BONUS; scripts/audit/A3.check.ts TER-03",
+  "gap": "Tune: Hills x2, Mountains x3, Forest/Jungle/Swamp x1.5, River +50% (Civ II)."
+ },
+ {
+  "id": "TER-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/pathfinding.ts:28; scripts/audit/A3.check.ts TER-04",
+  "gap": "Costs 1/2/3 as specified; full-MP units may always make one move."
+ },
+ {
+  "id": "TER-05",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts RIVER_BONUS (×1.5) terrainDefense; src/game/game.ts jobCheck (Bridge Building); src/game/pathfinding.ts; scripts/audit/A3.check.ts TER-05",
+  "gap": "gaps2 re-audit: river defence is now +50% (RIVER_BONUS 1.5, build1); +1 trade, irrigation source, 1/3 move along rivers and the Bridge Building road gate all work.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "TER-06",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts grassShieldAt; scripts/audit/A3.check.ts TER-06",
+  "gap": "Build 3: Shield grassland in a fixed checker pattern (half of all grassland), +1 shield, follows terraforming."
+ },
+ {
+  "id": "TER-07",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts SPECIALS; scripts/audit/A3.check.ts TER-07",
+  "gap": "Build 3: All special totals match (Fruit 4/0/1, Whales 2/2/3, Game 3/1/0, Coal/Wine via hills)."
+ },
+ {
+  "id": "TER-08",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts:613; scripts/audit/A3.check.ts TER-08",
+  "gap": "Ocean 1/0/2; Harbour ocean tile 2 food; Offshore +1 shield."
+ },
+ {
+  "id": "TER-09",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:783",
+  "gap": "A single ocean type."
+ },
+ {
+  "id": "TER-10",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts:844; src/game/economy.ts:846; scripts/audit/A3.check.ts TER-10",
+  "gap": "Grassland centre 3F/1S. Note: the +1 food and +1 shield are flat adds on any terrain (e.g. a forest centre gives 3 shields), not \"irrigation if allowed\" and \"at least 1 shield\"."
+ },
+ {
+  "id": "TER-11",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts:625; scripts/audit/A3.check.ts TER-11",
+  "gap": "Irrigated wheat plains 4 -> 3 under Autocracy."
+ },
+ {
+  "id": "TER-12",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TER-12",
+  "gap": "Build 3: A polluted tile loses half its food, shields and trade."
+ },
+ {
+  "id": "TER-13",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:850; scripts/audit/A3.check.ts TER-13",
+  "gap": "An orphaned special stops yielding once its terrain changes."
+ },
+ {
+  "id": "TER-14",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:783; src/game/types.ts:860; scripts/audit/A3.check.ts TER-14",
+  "gap": ""
+ },
+ {
+  "id": "TER-15",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts HILL_CITY_BONUS combatStrengths; scripts/audit/A3.check.ts TER-15",
+  "gap": "gaps2: a city on hills adds +50% defence against land attack on top of the hills ×2 terrain bonus (odds panel line \"Hill city ×1.5\"). Flood-safety is moot: Epoch has no river floods (Civ II disasters are scenario-only).",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "TIMP-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TIMP-01",
+  "gap": "Build 3: Road trade only on desert/grassland/plains."
+ },
+ {
+  "id": "TIMP-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TIMP-02",
+  "gap": "Build 3: Railroad +50% shields (rounded down), no trade."
+ },
+ {
+  "id": "TIMP-03",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2700; scripts/audit/A3.check.ts TIMP-03",
+  "gap": "Refused without water; irrigated grassland 3 food; forest/jungle/swamp convert."
+ },
+ {
+  "id": "TIMP-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts TERRAFORM.hills; scripts/audit/A3.check.ts TIMP-04",
+  "gap": "Build 3: Mined hills +3."
+ },
+ {
+  "id": "TIMP-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts TIMP-05",
+  "gap": "Build 3: Farmland = irrigation, +50% food only with a Supermarket (city tile counts as farmland)."
+ },
+ {
+  "id": "TIMP-06",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2440; scripts/audit/A3.check.ts TIMP-06",
+  "gap": ""
+ },
+ {
+  "id": "TIMP-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts:48; src/game/game.ts:1943; scripts/audit/A3.check.ts TIMP-07",
+  "gap": "x2 defence, no stack kill, counts as home within 3 tiles of a city. Buildable with Masonry or Construction (spec: Construction)."
+ },
+ {
+  "id": "TIMP-08",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts jobCheck airbase / airBaseAt; scripts/audit/A3.check.ts TIMP-08",
+  "gap": "Tune: build2 added the airbase (Radio); the check now tests it (a fighter on an airbase survives turn ends)."
+ },
+ {
+  "id": "TIMP-09",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2440; scripts/audit/A3.check.ts TIMP-09",
+  "gap": "Clean-up takes 3 turns."
+ },
+ {
+  "id": "TIMP-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3043; scripts/audit/A3.check.ts TIMP-10",
+  "gap": "Farmland -> irrigation -> none -> rail -> road: 4 orders clear the tile. War is needed on foreign land."
+ },
+ {
+  "id": "TIMP-11",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2459; scripts/audit/A3.check.ts TIMP-11",
+  "gap": "Road 2/4/6 turns; mines/irrigation 5–15. Rail is a flat 3 (spec: same as road) and river roads are not doubled."
+ },
+ {
+  "id": "TIMP-12",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2484; scripts/audit/A3.check.ts TIMP-12",
+  "gap": ""
+ },
+ {
+  "id": "TIMP-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2652; scripts/audit/A3.check.ts TIMP-13",
+  "gap": ""
+ },
+ {
+  "id": "TIMP-14",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3003",
+  "gap": ""
+ },
+ {
+  "id": "TIMP-15",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3126; scripts/audit/A3.check.ts TIMP-15",
+  "gap": "Refused when the city is at its Aqueduct/Sewer cap."
+ },
+ {
+  "id": "TIMP-16",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/renderer.ts:1060",
+  "gap": "Road, rail, irrigation, farmland, mine, fortress, pollution and huts each have an overlay. No airbase (TIMP-08)."
+ },
+ {
+  "id": "TIMP-17",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2700; scripts/audit/A3.check.ts TIMP-17",
+  "gap": ""
+ },
+ {
+  "id": "BLD-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3630; src/game/economy.ts:1201; scripts/audit/A3.check.ts BLD-01",
+  "gap": "Upkeep deducted each turn; an empty treasury sells a random upkeep building for half cost."
+ },
+ {
+  "id": "BLD-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts BUILDINGS needs; src/game/game.ts worldProductionBlock ('needs a … first'); scripts/audit/A3.check.ts BLD-02",
+  "gap": "gaps2 re-audit: build1 added Civ II prerequisites (University→Library, Bank→Marketplace, Stock Exchange→Bank, Sewer→Aqueduct, Research Lab→University, plants and Mfg Plant→Factory …); none is buildable in a bare city.",
+  "gaps2_from": "MISSING"
+ },
+ {
+  "id": "BLD-03",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4776; scripts/audit/A3.check.ts BLD-03",
+  "gap": "Harbor, Offshore Platform, Coastal Battery and Port Facility are coastal-only."
+ },
+ {
+  "id": "BLD-04",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts:856",
+  "gap": "Power Plant and the Turbine Dam do not stack. Hydro, Nuclear and Solar plants do not exist (BLD-19/24/38)."
+ },
+ {
+  "id": "BLD-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:2013; scripts/audit/A3.check.ts BLD-05",
+  "gap": "35% chance to lose each improvement; Palace always removed; wonders kept (Apollo razed, see WON-35)."
+ },
+ {
+  "id": "BLD-06",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts spawnUnit (Airport veteran aircraft), heal; airlift (A2 MOVE-11b); scripts/audit/A3.check.ts BLD-06",
+  "gap": "gaps2 re-audit: 160/3, Radio; aircraft built there are veterans, aircraft resting a turn are fully repaired, and airlift moves one unit per city per turn (build2).",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-07",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:618; src/game/economy.ts:1179; scripts/audit/A3.check.ts BLD-07",
+  "gap": "80/2, Construction; growth past 8 (up to 12)."
+ },
+ {
+  "id": "BLD-08",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts taxBonusPct; types.ts bank needs marketplace; scripts/audit/A3.check.ts BLD-08",
+  "gap": "gaps2 re-audit: 120/3, Banking, needs a Marketplace; +50% tax and luxury on top of the Marketplace.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-09",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-09 stats",
+  "gap": "Build 3: 40/1."
+ },
+ {
+  "id": "BLD-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-10 stats",
+  "gap": "Build 3: Coinage needs The Corporation."
+ },
+ {
+  "id": "BLD-11",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts buildingCalm; scripts/audit/A3.check.ts BLD-11",
+  "gap": "gaps2 re-audit: 120/3, Monotheism; calms 3, 4 with Theology, one fewer with Communism.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-12",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-12 stats",
+  "gap": "Build 3: 80/0."
+ },
+ {
+  "id": "BLD-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-13 stats",
+  "gap": "Build 3: 80/1."
+ },
+ {
+  "id": "BLD-14",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts buildingCalm; scripts/audit/A3.check.ts BLD-14",
+  "gap": "gaps2 re-audit: 100/4; calms 3, 4 with Electricity/Electronics.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-15",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts (courthouse halves corruption and waste; courthouseHappy); src/game/espionage.ts inciteCost ×2; scripts/audit/A3.check.ts BLD-15",
+  "gap": "gaps2 re-audit: 80/1; halves corruption and waste, doubles the incite cost, and +1 content→happy under Democracy (Commonwealth).",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-16",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts shieldBonusPct; scripts/audit/A3.check.ts BLD-16",
+  "gap": "Tune: Civ II Factory +25%, +50% with a power source (the spec's flat +50% is the Civ I figure); check fixed."
+ },
+ {
+  "id": "BLD-17",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-17 stats",
+  "gap": "Build 3: 60/1."
+ },
+ {
+  "id": "BLD-18",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:638; src/game/economy.ts:613; scripts/audit/A3.check.ts BLD-18 stats",
+  "gap": "60/1 Seafaring, +1 food on ocean."
+ },
+ {
+  "id": "BLD-19",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts shieldBonusPct; src/game/pollution.ts cityPollution; scripts/audit/A3.check.ts BLD-19",
+  "gap": "gaps2 re-audit: 240/4, Electronics, needs a Factory; powers the Factory/Mfg Plant like a Power Plant, halves factory pollution, never melts down.",
+  "gaps2_from": "MISSING"
+ },
+ {
+  "id": "BLD-20",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-20 stats",
+  "gap": "Build 3: 80/1."
+ },
+ {
+  "id": "BLD-21",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts shieldBonusPct; scripts/audit/A3.check.ts BLD-21",
+  "gap": "gaps2 re-audit: 320/6, Robotics, needs a Factory. Epoch uses the Civ II rules.txt steps (Factory +25%, Mfg Plant +25%, a power source +25% for each), so Factory+Mfg+power = +100%; pollution follows shields.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-22",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts taxBonusPct; scripts/audit/A3.check.ts BLD-22",
+  "gap": "gaps2 re-audit: 80/1; +50% gold and luxuries.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-23",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-23 stats",
+  "gap": "Build 3: 160/4."
+ },
+ {
+  "id": "BLD-24",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/nukes.ts checkMeltdowns; src/game/pollution.ts; scripts/audit/A3.check.ts BLD-24",
+  "gap": "gaps2 re-audit: 160/2, Nuclear Power, needs a Factory; as Hydro Plant, but a city in disorder may melt down (half the city dies, fallout) until Fusion Power.",
+  "gaps2_from": "MISSING"
+ },
+ {
+  "id": "BLD-25",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-25 stats",
+  "gap": "Build 3: 160/3."
+ },
+ {
+  "id": "BLD-26",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/government.ts corruptionRate; scripts/audit/A3.check.ts BLD-26",
+  "gap": "Tune: the check worked 0-trade tiles; with road tiles the capital has 0 corruption and a distant city 3."
+ },
+ {
+  "id": "BLD-27",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-27 stats",
+  "gap": "Build 3: 60/2."
+ },
+ {
+  "id": "BLD-28",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts spawnUnit (Port Facility veteran ships), heal; types.ts port requiresCoast; scripts/audit/A3.check.ts BLD-28",
+  "gap": "gaps2 re-audit: 80/3, Amphibious Warfare, coastal only; ships built there are veterans and ships resting a turn are fully repaired.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-29",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts shieldBonusPct; types.ts power_plant needs factory; scripts/audit/A3.check.ts BLD-29",
+  "gap": "gaps2 re-audit: 160/4, Refining, needs a Factory; Factory +25% → +50% with power (Mfg Plant likewise); pollutes.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-30",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-30 stats",
+  "gap": "Build 3: 200/2."
+ },
+ {
+  "id": "BLD-31",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts scienceBonusPct; types.ts research_lab needs university; scripts/audit/A3.check.ts BLD-31",
+  "gap": "gaps2 re-audit: 160/3, Computers, needs a University; another +50% science.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-32",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts BLD-32 stats",
+  "gap": "Build 3: 100/2."
+ },
+ {
+  "id": "BLD-33",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/nukes.ts sdiGuard (radius 3); src/game/combat.ts (SDI ×2 vs missiles); scripts/audit/A3.check.ts BLD-33",
+  "gap": "gaps2 re-audit: 200/4, Laser; destroys nukes aimed within 3 tiles and doubles defence against missiles (build2).",
+  "gaps2_from": "MISSING"
+ },
+ {
+  "id": "BLD-34",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-03",
+  "gap": "Build 3: Thrust/fuel alternate; max 16."
+ },
+ {
+  "id": "BLD-35",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-04",
+  "gap": "Build 3: Habitation / life support / solar; max 12 (4 each)."
+ },
+ {
+  "id": "BLD-36",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:645; src/game/space.ts:14",
+  "gap": "80, Space Flight, needs Apollo. Max 32 (spec 39)."
+ },
+ {
+  "id": "BLD-37",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts canGrow (AQUEDUCT_CAP 8, SEWER_CAP 16); scripts/audit/A3.check.ts BLD-37",
+  "gap": "Tune: engine caps Aqueduct cities at 16 (spec); the check expected the old 12."
+ },
+ {
+  "id": "BLD-38",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/pollution.ts cityPollution (solar: no factory pollution); game.ts tickGlobalWarming(solar count); scripts/audit/A3.check.ts BLD-38",
+  "gap": "gaps2 re-audit: 320/4, Environmentalism, needs a Factory; powers like a Power Plant with no factory pollution, and each Solar Plant lowers the warming pressure.",
+  "gaps2_from": "MISSING"
+ },
+ {
+  "id": "BLD-39",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts taxBonusPct; types.ts stock_exchange needs bank; scripts/audit/A3.check.ts BLD-39",
+  "gap": "gaps2 re-audit: 160/4, Economics, needs a Bank; another +50% tax and luxury.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-40",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts; scripts/audit/A3.check.ts BLD-40",
+  "gap": "Build 3: Superhighways 200/5, Automobile: +50% trade on road/rail tiles (not farmland), +50% route income."
+ },
+ {
+  "id": "BLD-41",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts; scripts/audit/A3.check.ts BLD-41",
+  "gap": "Build 3: Supermarket 80/3, Refrigeration."
+ },
+ {
+  "id": "BLD-42",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts updateHappiness (templeCalm, Oracle ×2); scripts/audit/A3.check.ts BLD-42",
+  "gap": "gaps2 re-audit: 40/1; calms 1, 2 with Mysticism, doubled by the Oracle.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "BLD-43",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts scienceBonusPct; types.ts university needs library; scripts/audit/A3.check.ts BLD-43",
+  "gap": "gaps2 re-audit: 160/3, needs a Library; Library + University = +100% science.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "WON-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4776; scripts/audit/A3.check.ts WON-01",
+  "gap": ""
+ },
+ {
+  "id": "WON-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4353; scripts/audit/A3.check.ts WON-02",
+  "gap": "The loser is prompted to re-pick; shields keep the wonder category (free wonder switch)."
+ },
+ {
+  "id": "WON-03",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4261",
+  "gap": "One global log line per completion."
+ },
+ {
+  "id": "WON-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/wonders.ts:63; src/game/game.ts:391; scripts/audit/A3.check.ts WON-04",
+  "gap": "Owner-based expiry (the spec's preferred reading). Rampart walls stop after the owner learns Metallurgy."
+ },
+ {
+  "id": "WON-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts destroyCity (lostWonders), worldProductionBlock, scrubIllegalProduction; src/ui/reports.ts (Lost); scripts/audit/A3.check.ts WON-05; e2e/gaps2-ui.spec.ts",
+  "gap": "gaps2: a wonder in a destroyed city is lost for ever (Game.lostWonders, persisted; old saves load with none). It can never be rebuilt (cities building it keep their shields) and the Wonders of the World report shows it as Lost. Capture still transfers wonders (build3).",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "WON-06",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1223; scripts/audit/A3.check.ts WON-06",
+  "gap": "A Caravan adds its full cost (40 in Epoch; Civ II 50)."
+ },
+ {
+  "id": "WON-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4937; scripts/audit/A3.check.ts WON-07",
+  "gap": "A wonder costs 2x a building with the same remaining shields (1400 vs 700)."
+ },
+ {
+  "id": "WON-08",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts cityTileFlags; scripts/audit/A3.check.ts WON-08",
+  "gap": "Build 3: Colossus host city only."
+ },
+ {
+  "id": "WON-09",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts; scripts/audit/A3.check.ts WON-09",
+  "gap": "Build 3: +20 per wonder."
+ },
+ {
+  "id": "WON-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-10 stats",
+  "gap": "Build 3: 200 (manual +25% reading kept)."
+ },
+ {
+  "id": "WON-11",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:652; src/game/game.ts:3518; src/game/economy.ts:1150",
+  "gap": "200, Pottery, obsolete with Railroad; +1 content everywhere. The host gets +1 happy rather than the wiki's +3 content (?)."
+ },
+ {
+  "id": "WON-12",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts tileBaseYield; scripts/audit/A3.check.ts WON-08/WON-12 stats",
+  "gap": "Build 3: +1 trade on every trade tile of its city; obsolete with Flight."
+ },
+ {
+  "id": "WON-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:658; src/game/game.ts:586; src/game/game.ts:566; src/game/game.ts:2934",
+  "gap": "Triremes may leave the coast, new ships are veteran, +1 ship move; obsolete with Magnetism."
+ },
+ {
+  "id": "WON-14",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-14",
+  "gap": "Build 3: 300, obsolete with Electricity, no flat science."
+ },
+ {
+  "id": "WON-15",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts (oracle doubles temples); types.ts oracle (300, obsolete Theology); scripts/audit/A3.check.ts WON-15",
+  "gap": "gaps2 re-audit: 300, Mysticism, obsolete with Theology; doubles the effect of Temples, no free happy faces.",
+  "gaps2_from": "PARTIAL"
+ },
+ {
+  "id": "WON-16",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts aiConsiderPeace; scripts/audit/A3.check.ts DIP-26",
+  "gap": "Build 3: 300, Masonry; enemies offer peace more readily."
+ },
+ {
+  "id": "WON-17",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/combat.ts CombatRules.promoteAlways; scripts/audit/A3.check.ts WON-17 stats",
+  "gap": "Build 3 + build2: 300; land winners promoted with Sun Tzu."
+ },
+ {
+  "id": "WON-18",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/economy.ts calcCityYield; scripts/audit/A3.check.ts WON-18",
+  "gap": "Build 3: Ironworks = King Richard's: 300, Engineering, +1 shield per worked tile, obsolete with Industrialization."
+ },
+ {
+  "id": "WON-19",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-19 stats",
+  "gap": "Build 3: 200."
+ },
+ {
+  "id": "WON-20",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-20 stats",
+  "gap": "Build 3: 400."
+ },
+ {
+  "id": "WON-21",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-21 stats",
+  "gap": "Build 3: 300."
+ },
+ {
+  "id": "WON-22",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts unitMaxMoves; scripts/audit/A3.check.ts WON-22",
+  "gap": "Build 3: Horizon Fleet (Magellan's): 400, Navigation, +2 ship moves."
+ },
+ {
+  "id": "WON-23",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:665; src/game/game.ts:3520; scripts/audit/A3.check.ts WON-23",
+  "gap": ""
+ },
+ {
+  "id": "WON-24",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-24 stats",
+  "gap": "Build 3: 400."
+ },
+ {
+  "id": "WON-25",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts cityMoodContext; scripts/audit/A3.check.ts WON-25",
+  "gap": "Build 3: Sun Temple = J. S. Bach's: 400, Theology, -2 unhappy in every city on its continent (manual reading)."
+ },
+ {
+  "id": "WON-26",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-26 stats",
+  "gap": "Build 3: 400."
+ },
+ {
+  "id": "WON-27",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/types.ts:667; src/game/economy.ts:1203; scripts/audit/A3.check.ts WON-27",
+  "gap": ""
+ },
+ {
+  "id": "WON-28",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-28 stats",
+  "gap": "Build 3: 400."
+ },
+ {
+  "id": "WON-29",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/government.ts startRevolution",
+  "gap": "Build 3: Hall of Free Assembly: any government, even undiscovered, with 1 turn of anarchy (spec 0-1; kept at 1 with build1)."
+ },
+ {
+  "id": "WON-30",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts; scripts/audit/A3.check.ts WON-30",
+  "gap": "Build 3: Iron Lattice Tower (Eiffel): 300, Steam Engine; reputation reset to Spotless, recovers twice as fast and fully, +15 AI attitude."
+ },
+ {
+  "id": "WON-31",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-31 stats",
+  "gap": "Build 3: 600."
+ },
+ {
+  "id": "WON-32",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-32 stats",
+  "gap": "Build 3: 600 (continent reading)."
+ },
+ {
+  "id": "WON-33",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/nukes.ts manhattanBuilt; src/game/game.ts worldProductionBlock; scripts/audit/A3.check.ts WON-33",
+  "gap": "gaps2 re-audit: 600, Nuclear Fission; once anyone completes it, every civ with Rocketry may build Nuclear Missiles (build2).",
+  "gaps2_from": "MISSING"
+ },
+ {
+  "id": "WON-34",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts senateActs; scripts/audit/A3.check.ts WON-34",
+  "gap": "Build 3: Council of Nations (UN): 600, Communism; embassies with all, peace pressure, Assembly 50% binding."
+ },
+ {
+  "id": "WON-35",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts applyCaptureBuildingRules; scripts/audit/A3.check.ts WON-35",
+  "gap": "Build 3: Capturing the Epoch Spire city transfers the wonder; the race stays open. It reveals every city to every civ (SPC-11)."
+ },
+ {
+  "id": "WON-36",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-36 stats",
+  "gap": "Build 3: 600."
+ },
+ {
+  "id": "WON-37",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts WON-37 stats",
+  "gap": "Build 3: 600."
+ },
+ {
+  "id": "SPC-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4776; scripts/audit/A3.check.ts SPC-01",
+  "gap": ""
+ },
+ {
+  "id": "SPC-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/space.ts spaceLayout; scripts/audit/A3.check.ts SPC-02",
+  "gap": "Build 3: Trusses connect parts in a fixed layout; unconnected parts do not count. Max 39."
+ },
+ {
+  "id": "SPC-03",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-03",
+  "gap": "Build 3: Thrust/fuel pairs, max 16; more pairs shorten the flight; Fusion +25% thrust."
+ },
+ {
+  "id": "SPC-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/space.ts; scripts/audit/A3.check.ts SPC-04",
+  "gap": "Build 3: Habitation (10,000 colonists), life support, solar; success = support x energy; the player picks the next module kind."
+ },
+ {
+  "id": "SPC-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/screens.ts showSpaceship / shipDiagramSvg",
+  "gap": "Build 3: Ship diagram with unconnected parts in red; population, support, energy, fuel, mass, flight, success; Launch button."
+ },
+ {
+  "id": "SPC-06",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4607; scripts/audit/A3.check.ts SPC-06",
+  "gap": "Launches from the capital; arrival turn set; one ship per civ."
+ },
+ {
+  "id": "SPC-07",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4634; scripts/audit/A3.check.ts SPC-07",
+  "gap": "The success roll on arrival ends the game with a Science victory. No score added (VIC-09)."
+ },
+ {
+  "id": "SPC-08",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts loseSpaceshipWithCapital; scripts/audit/A3.check.ts SPC-08",
+  "gap": "Build 3: Capital capture destroys a ship on the pad or in flight."
+ },
+ {
+  "id": "SPC-09",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/screens.ts:125",
+  "gap": "Space Race screen lists rival programmes and flight ETAs; a HUD countdown appears while any ship flies."
+ },
+ {
+  "id": "SPC-10",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4580",
+  "gap": "Fusion Power: -2 flight turns, +10% success."
+ },
+ {
+  "id": "SPC-11",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts applyWonderUpkeep; scripts/audit/A3.check.ts SPC-11",
+  "gap": "Build 3: Every civ sees every city once the Spire stands."
+ },
+ {
+  "id": "SPC-12",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:654",
+  "gap": "A launched ship makes its owner the \"runaway leader\": attitudes drop and AIs target the launch city."
+ },
+ {
+  "id": "SPC-13",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4253",
+  "gap": ""
+ },
+ {
+  "id": "SPC-14",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts advanceYear",
+  "gap": "Build 3: After launch the calendar is 1 yr/turn, so flight turns are years."
+ },
+ {
+  "id": "SPC-15",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts SPC-15",
+  "gap": "Build 3: Bloodlust blocks parts."
+ },
+ {
+  "id": "VIC-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts:83; scripts/audit/A3.check.ts VIC-01",
+  "gap": "Also requires having met every seated rival."
+ },
+ {
+  "id": "VIC-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4634; scripts/audit/A3.check.ts SPC-07",
+  "gap": ""
+ },
+ {
+  "id": "VIC-03",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts retire / checkTimeLimit; scripts/audit/A3.check.ts VIC-20",
+  "gap": "Build 3: 2020 AD or Retire tallies the Civ II score with rating and breakdown."
+ },
+ {
+  "id": "VIC-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:3415; src/game/game.ts:2186; scripts/audit/A3.check.ts VIC-04",
+  "gap": "A civ keeping only Settlers survives."
+ },
+ {
+  "id": "VIC-05",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts scoreBreakdown; scripts/audit/A3.check.ts VIC-05",
+  "gap": "Build 3: 2 per happy, 1 per content or specialist, 0 per unhappy."
+ },
+ {
+  "id": "VIC-06",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts VIC-06",
+  "gap": "Build 3: +20 per wonder."
+ },
+ {
+  "id": "VIC-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts notePeaceTurn; scripts/audit/A3.check.ts VIC-07",
+  "gap": "Build 3: +3 per turn with no fighting anywhere, max 100."
+ },
+ {
+  "id": "VIC-08",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts VIC-08",
+  "gap": "Build 3: +5 per Future Tech (repeatable, counter from build1)."
+ },
+ {
+  "id": "VIC-09",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts VIC-09",
+  "gap": "Build 3: +100 per 10,000 colonists x success on arrival."
+ },
+ {
+  "id": "VIC-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts VIC-10",
+  "gap": "Build 3: -10 per polluted tile in the civ's city radii."
+ },
+ {
+  "id": "VIC-11",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "scripts/audit/A3.check.ts VIC-11",
+  "gap": "Build 3: +25/0/-25/-50."
+ },
+ {
+  "id": "VIC-12",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts conquestBonus; scripts/audit/A3.check.ts VIC-12",
+  "gap": "Build 3: 1000 + 175 per rival - 2.5 per turn after 250, when higher."
+ },
+ {
+  "id": "VIC-13",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts civilizationRating; scripts/audit/A3.check.ts VIC-13",
+  "gap": "Build 3: Rating % = score x level factor (Chieftain 0.25 .. Deity 1.5) / 4."
+ },
+ {
+  "id": "VIC-14",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts rulerTitle",
+  "gap": "Build 3: \"the Forgettable\" .. \"the Magnificent\"."
+ },
+ {
+  "id": "VIC-15",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts showEndScreen; scripts/audit/A3.check.ts VIC-15",
+  "gap": "Build 3: End screens show rating, title, breakdown and Hall of Fame; Continue Playing resumes turns without scoring. No animation."
+ },
+ {
+  "id": "VIC-16",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/scoreUi.ts recordHallOfFame",
+  "gap": "Build 3: Top 5 by rating in localStorage; this game listed even outside the top 5; title menu button."
+ },
+ {
+  "id": "VIC-17",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/ui/scoreUi.ts HALL_KEY",
+  "gap": "Build 3: Stored under its own key, separate from saves."
+ },
+ {
+  "id": "VIC-18",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/victory.ts:83; scripts/audit/A3.check.ts VIC-18",
+  "gap": ""
+ },
+ {
+  "id": "VIC-19",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4642",
+  "gap": "\"The X spaceship was lost when its capital fell\" / \"lost in deep space\"."
+ },
+ {
+  "id": "VIC-20",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/app.ts showRetire; scripts/audit/A3.check.ts VIC-20",
+  "gap": "Build 3: Retire from Advisors > Civ Score (App.showRetire for the Civ II menu / Ctrl+R)."
+ },
+ {
+  "id": "AI-01",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:249; src/game/diplomacy.ts:283",
+  "gap": "Three axes (aggression, expansion, militarism) at -1/0/+1, shown in diplomacy."
+ },
+ {
+  "id": "AI-02",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:214; src/ui/diplomacyUi.ts:136",
+  "gap": "Attitude word per civ (Enthusiastic / Cordial / Neutral / Icy / Furious) plus a \"why\" breakdown. Five words instead of Civ II's nine."
+ },
+ {
+  "id": "AI-03",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:706; src/game/diplomacy.ts:162; scripts/audit/A3.check.ts AI-03",
+  "gap": "Gifts, treaties, common enemies, border crowding, troops, power, reputation and runaway leader all feed attitude."
+ },
+ {
+  "id": "AI-04",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:654; src/game/aiDiplo.ts:349",
+  "gap": "The runaway leader (score/cities, or any launched ship) is ganged up on."
+ },
+ {
+  "id": "AI-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:4679; scripts/sim/pacing.ts 1 3 500 small",
+  "gap": "AI builds wonders through production. Pacing sim: Vikings 6 wonders, Aztecs 12, Chinese 7 by game end."
+ },
+ {
+  "id": "AI-06",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "scripts/sim/batch.ts 1 4 250 small",
+  "gap": "Batch sim T50 city counts: 4–8 per AI civ."
+ },
+ {
+  "id": "AI-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/aiNaval.ts:61; WORLD=landform=archipelago scripts/sim/batch.ts 1 3 250 medium",
+  "gap": "Archipelago sim: 14.3 invasions launched and 11.3 landed per game (captures rare, 0.3/game). None on the default small map (shared continent)."
+ },
+ {
+  "id": "AI-08",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts:268; src/game/aiDiplo.ts:166; batch.ts DIPLO=1",
+  "gap": "Per game: ~11 contacts to the player (tribute demands, cease-fire and peace offers, alliance offers, tech swaps, war declarations) and 3 AI-AI tech trades."
+ },
+ {
+  "id": "AI-09",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/difficulty.ts; scripts/audit/A3.check.ts AI-09",
+  "gap": "Build 3: AI squeeze only on Emperor/Deity; human research cost rises by level."
+ },
+ {
+  "id": "AI-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/space.ts:99; pacing.ts",
+  "gap": "Pacing sim: AI launches (1944 AD, 1980 AD) and wins by space in 2 of 3 games."
+ },
+ {
+  "id": "AI-11",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/aiSpy.ts; sim (3 seeds, small, 300 turns): 8-11 spies, 3-5 embassies, 0-3 thefts, 0-1 sabotage per game",
+  "gap": "Build 3: AI builds Envoys/Agents, opens embassies, steals advances or sabotages at war."
+ },
+ {
+  "id": "AI-12",
+  "pri": "P3",
+  "status": "DIVERGENT-OK",
+  "evidence": "src/game/diplomacy.ts:283",
+  "gap": "Traits are per civ but each axis may drift one step per game (seeded), and at least one AI is forced aggressive. This is intentional variety."
+ },
+ {
+  "id": "DIP-01",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/game.ts:1171; src/game/diplomacy.ts:63",
+  "gap": "Adjacency triggers a \"X meets Y\" notice. The AI does not request an audience on first contact."
+ },
+ {
+  "id": "DIP-02",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts tickCeasefires; scripts/audit/A3.check.ts DIP-02",
+  "gap": "Build 3: Expiry notice."
+ },
+ {
+  "id": "DIP-03",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts recordWarDeclaration; scripts/audit/A3.check.ts DIP-03",
+  "gap": "Build 3: No black mark without a treaty."
+ },
+ {
+  "id": "DIP-04",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/ui/diplomacyUi.ts:136",
+  "gap": "Diplomacy list: Meet button per known civ."
+ },
+ {
+  "id": "DIP-05",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts patienceExhausted; scripts/audit/A3.check.ts DIP-05",
+  "gap": "Build 3: 3 refused proposals in 5 turns exhaust the AI; the meeting shows remaining patience."
+ },
+ {
+  "id": "DIP-06",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:1104; scripts/audit/A3.check.ts DIP-06",
+  "gap": "Swap, buy and sell tech. The player picks both sides; the AI evaluates."
+ },
+ {
+  "id": "DIP-07",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:162; scripts/audit/A3.check.ts AI-03",
+  "gap": "Gold and tech gifts."
+ },
+ {
+  "id": "DIP-08",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts:281; src/game/diplomacy.ts:988",
+  "gap": "AI tribute demand with Pay/Refuse; refusal can mean war. Player can demand too."
+ },
+ {
+  "id": "DIP-09",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:988; scripts/audit/A3.check.ts DIP-09",
+  "gap": "War -> cease-fire -> peace ladder."
+ },
+ {
+  "id": "DIP-10",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/game.ts moveUnit blocker, tryAttack at-war defenders; scripts/audit/A3.check.ts DIP-10",
+  "gap": "Tune: allied units stack anywhere; a mixed stack defends only with units at war with the attacker."
+ },
+ {
+  "id": "DIP-11",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts aiContactHuman request-war; src/game/diplomacy.ts resolveDiploEvent; scripts/audit/A3.check.ts DIP-11",
+  "gap": "Tune: a friendly AI at war asks the player to declare war on its enemy (\"A call to arms\")."
+ },
+ {
+  "id": "DIP-12",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:1104",
+  "gap": "\"Exchange embassies\" in the meeting."
+ },
+ {
+  "id": "DIP-13",
+  "pri": "P3",
+  "status": "DIVERGENT-OK",
+  "evidence": "src/game/diplomacy.ts:1104",
+  "gap": "Epoch adds Share Maps (not in Civ II base); harmless extra."
+ },
+ {
+  "id": "DIP-14",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts troopsInTerritory / withdrawTroops; scripts/audit/A3.check.ts DIP-14",
+  "gap": "Build 3: Withdraw demands both ways; the AI voids the treaty if refused."
+ },
+ {
+  "id": "DIP-15",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts aiConsiderPeace beaten; src/game/diplomacy.ts surrenderTo; scripts/audit/A3.check.ts DIP-15",
+  "gap": "Tune: a beaten AI offers a cease-fire plus half its treasury and up to two advances."
+ },
+ {
+  "id": "DIP-16",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/ui/diplomacyUi.ts:136; src/game/diplomacy.ts:574",
+  "gap": "Declare war (with confirm), cancel alliance, reputation cost for breaking treaties."
+ },
+ {
+  "id": "DIP-17",
+  "pri": "P0",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:535; scripts/audit/A3.check.ts DIP-17",
+  "gap": "Attack under peace: -32 reputation, victim and third parties angered."
+ },
+ {
+  "id": "DIP-18",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts senateActs; scripts/audit/A3.check.ts DIP-18 Senate",
+  "gap": "Build 3: Republic Senate ~50%, Democracy always (50% with the UN); deterministic per turn."
+ },
+ {
+  "id": "DIP-19",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:512; src/game/diplomacy.ts:535",
+  "gap": "0–100 scale with 7 words (Spotless .. Despicable; no \"Atrocious\"). Breaking peace costs 20 (1–2 steps)."
+ },
+ {
+  "id": "DIP-20",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:819",
+  "gap": "+1 every 5 turns, capped at 75 (\"Excellent\"), so it never returns to Spotless."
+ },
+ {
+  "id": "DIP-21",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts:1025; src/game/diplomacy.ts:1016; scripts/audit/A3.check.ts DIP-21",
+  "gap": "Alliance needs reputation 50+ (\"Questionable\"+); peace needs 30+. \"AI ignores treaties when Atrocious\" is not modelled."
+ },
+ {
+  "id": "DIP-22",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/diplomacy.ts markVendetta / hasVendetta; scripts/audit/A3.check.ts DIP-22",
+  "gap": "Tune: an incited city or a broken peace/alliance gives a 150-turn vendetta (-50 attitude, not decayed)."
+ },
+ {
+  "id": "DIP-23",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/diplomacyUi.ts dm-government / advancesHtml",
+  "gap": "Tune: meetings show the government badge and up to six leading advances (with an embassy). No animated herald."
+ },
+ {
+  "id": "DIP-24",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts nuclearClause (build2); scripts/audit/A3.check.ts DIP-24",
+  "gap": "Nuclear-armed leaders mention their weapons; now covered by a check."
+ },
+ {
+  "id": "DIP-25",
+  "pri": "P2",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts reputationClause; scripts/audit/A3.check.ts DIP-25",
+  "gap": "Tune: greetings comment on the player's reputation and vendettas."
+ },
+ {
+  "id": "DIP-26",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/game/aiDiplo.ts aiConsiderPeace; scripts/audit/A3.check.ts DIP-26",
+  "gap": "Build 3: Great Wall / UN owners get earlier and more frequent peace offers."
+ },
+ {
+  "id": "DIP-27",
+  "pri": "P1",
+  "status": "PASS",
+  "evidence": "src/ui/diplomacyUi.ts",
+  "gap": "Build 3: Treasury and tradeable advance names hidden without an embassy."
+ },
+ {
+  "id": "DIP-28",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/game/game.ts tryAttack (allied cities open); scripts/audit/A3.check.ts DIP-28",
+  "gap": "Allied cities are open to allied units (check passes)."
+ },
+ {
+  "id": "DIP-29",
+  "pri": "P3",
+  "status": "PASS",
+  "evidence": "src/ui/diplomacyUi.ts",
+  "gap": "Build 3: Without an embassy advances show only as \"Unknown <era> advance\" (all levels)."
+ }
 ]

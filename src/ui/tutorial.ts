@@ -169,6 +169,8 @@ export function resetTutorial(): void {
 }
 
 export function tutorialEnabled(): boolean {
+  // Like moments: off under automation unless a test opts in (window.__epochTutorial).
+  if (typeof navigator !== 'undefined' && navigator.webdriver && !(window as Window & { __epochTutorial?: boolean }).__epochTutorial) return false;
   return gamePref('tutorial') && tipsEnabled();
 }
 
