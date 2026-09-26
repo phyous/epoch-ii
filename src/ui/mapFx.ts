@@ -17,67 +17,71 @@ const HATCH_W = 56;
 const HATCH_H = 32;
 const HATCH_INK = 'rgba(232, 197, 106, 0.065)';
 
-let lightCache: { key: string; canvas: HTMLCanvasElement } | null = null;
-let hatchCache: { dpr: number; canvas: HTMLCanvasElement; pattern: CanvasPattern | null } | null = null;
+let abyssCache: { key: string; canvas: HTMLCanvasElement } | null = null;
 
-function canvas(w: number, h: number): HTMLCanvasElement {
+function canvas(w: number, h: number, opaque = false): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.ceil(w));
   c.height = Math.max(1, Math.ceil(h));
+  if (opaque) c.getContext('2d', { alpha: false });
   return c;
 }
 
-/** Abyss ground with a soft radial light (quarter resolution; it is a smooth gradient). */
-function abyssLight(w: number, h: number): HTMLCanvasElement {
-  const key = `${Math.round(w)}x${Math.round(h)}`;
-  if (lightCache?.key === key) return lightCache.canvas;
-  const s = 0.25;
-  const c = canvas(w * s, h * s);
-  const x = c.getContext('2d')!;
-  const cw = c.width;
-  const ch = c.height;
+/**
+ * The whole terra incognita ground for a view, pre-composed once at device resolution:
+ * abyss-900, a soft abyss-700 radial light and the brass hatch. It is one hatch cell larger
+ * than the view each way so it can slide with the map by less than a cell (the light moves
+ * by the same few pixels, which a gradient this broad does not show).
+ */
+function abyssGround(w: number, h: number, dpr: number): HTMLCanvasElement {
+  const key = `${Math.round(w)}x${Math.round(h)}@${dpr}`;
+  if (abyssCache?.key === key) return abyssCache.canvas;
+  if (abyssCache) {
+    abyssCache.canvas.width = 0;
+    abyssCache.canvas.height = 0;
+  }
+  const W = Math.ceil((w + HATCH_W) * dpr);
+  const H = Math.ceil((h + HATCH_H) * dpr);
+  const c = canvas(W, H, true);
+  const x = c.getContext('2d', { alpha: false })!;
   x.fillStyle = ABYSS_900;
-  x.fillRect(0, 0, cw, ch);
-  const r = Math.max(cw, ch) * 0.8;
-  const g = x.createRadialGradient(cw * 0.36, ch * 0.34, 0, cw * 0.36, ch * 0.34, r);
+  x.fillRect(0, 0, W, H);
+  // Light centred up and left of the view centre, like a lamp over the chart table.
+  const lx = (w * 0.36 + HATCH_W / 2) * dpr;
+  const ly = (h * 0.34 + HATCH_H / 2) * dpr;
+  const r = Math.max(w, h) * 0.8 * dpr;
+  const g = x.createRadialGradient(lx, ly, 0, lx, ly, r);
   g.addColorStop(0, 'rgba(30, 44, 60, 0.95)');
   g.addColorStop(0.35, 'rgba(19, 28, 39, 0.85)');
   g.addColorStop(0.7, 'rgba(19, 28, 39, 0.25)');
   g.addColorStop(1, 'rgba(19, 28, 39, 0)');
   x.fillStyle = g;
-  x.fillRect(0, 0, cw, ch);
-  lightCache = { key, canvas: c };
-  return c;
-}
-
-/** One hatch cell at device resolution, as a repeating pattern. */
-function hatchPattern(ctx: CanvasRenderingContext2D, dpr: number): CanvasPattern | null {
-  if (hatchCache?.dpr === dpr) return hatchCache.pattern;
-  const c = canvas(HATCH_W * dpr, HATCH_H * dpr);
-  const x = c.getContext('2d')!;
-  x.scale(c.width / HATCH_W, c.height / HATCH_H);
+  x.fillRect(0, 0, W, H);
+  // Hatch: both diagonals of a 56 × 32 cell (about ±30°, 28 px apart), 1 CSS px, ~6.5% brass.
+  x.save();
+  x.scale(dpr, dpr);
   x.strokeStyle = HATCH_INK;
   x.lineWidth = 1;
   x.beginPath();
-  // Both diagonals, repeated one cell around so the tile edges join without seams.
-  for (const ox of [-HATCH_W, 0, HATCH_W]) {
-    for (const oy of [-HATCH_H, 0, HATCH_H]) {
-      x.moveTo(ox, oy);
-      x.lineTo(ox + HATCH_W, oy + HATCH_H);
-      x.moveTo(ox, oy + HATCH_H);
-      x.lineTo(ox + HATCH_W, oy);
-    }
+  const cw = W / dpr;
+  const ch = H / dpr;
+  for (let k = -Math.ceil(ch / HATCH_H) - 1; k <= Math.ceil(cw / HATCH_W) + 1; k++) {
+    // Both families through (k·56, 0) / (k·56, ch), slope 32/56: periodic in 56 × 32.
+    x.moveTo(k * HATCH_W, 0);
+    x.lineTo(k * HATCH_W + (ch * HATCH_W) / HATCH_H, ch);
+    x.moveTo(k * HATCH_W, ch);
+    x.lineTo(k * HATCH_W + (ch * HATCH_W) / HATCH_H, 0);
   }
   x.stroke();
-  const pattern = ctx.createPattern(c, 'repeat');
-  hatchCache = { dpr, canvas: c, pattern };
-  return pattern;
+  x.restore();
+  abyssCache = { key, canvas: c };
+  return c;
 }
 
 /**
- * Paint terra incognita over the whole view (CSS px w × h): abyss, radial light, then the
- * brass hatch anchored to the map (`ox`, `oy` = screen position of the map origin) so it
- * pans with the land. Two full-view blits; nothing per tile.
+ * Paint terra incognita over the whole view (CSS px w × h), anchored to the map
+ * (`ox`, `oy` = screen position of the map origin) so the hatch pans with the land.
+ * One unscaled, opaque blit per frame; nothing per tile.
  */
 export function drawAbyss(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, ox: number, oy: number): void {
   if (typeof document === 'undefined') {
@@ -85,25 +89,14 @@ export function drawAbyss(ctx: CanvasRenderingContext2D, w: number, h: number, d
     ctx.fillRect(0, 0, w, h);
     return;
   }
-  const light = abyssLight(w, h);
+  const img = abyssGround(w, h, dpr);
+  const cw = HATCH_W * dpr;
+  const ch = HATCH_H * dpr;
+  const px = Math.round((((ox * dpr) % cw) + cw) % cw);
+  const py = Math.round((((oy * dpr) % ch) + ch) % ch);
   ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(light, 0, 0, w, h);
-  const pat = hatchPattern(ctx, dpr);
-  if (pat) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const px = ((((ox * dpr) % (HATCH_W * dpr)) + HATCH_W * dpr) % (HATCH_W * dpr));
-    const py = ((((oy * dpr) % (HATCH_H * dpr)) + HATCH_H * dpr) % (HATCH_H * dpr));
-    if (typeof pat.setTransform === 'function' && typeof DOMMatrix !== 'undefined') {
-      pat.setTransform(new DOMMatrix([1, 0, 0, 1, Math.round(px), Math.round(py)]));
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    } else {
-      ctx.translate(Math.round(px) - HATCH_W * dpr, Math.round(py) - HATCH_H * dpr);
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, ctx.canvas.width + HATCH_W * dpr, ctx.canvas.height + HATCH_H * dpr);
-    }
-  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(img, px - cw, py - ch);
   ctx.restore();
 }
 
