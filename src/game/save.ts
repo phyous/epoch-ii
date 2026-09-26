@@ -35,6 +35,8 @@ export interface SaveMeta {
   size: number;
   /** Player-given name (named saves and imports). */
   name?: string;
+  /** Minimap thumbnail as a small image data URL (Save/Load cards); absent on older saves. */
+  thumb?: string;
 }
 
 export type SaveMetaInput = Omit<SaveMeta, 'key' | 'kind' | 'size' | 'date'>;
@@ -45,6 +47,18 @@ export interface WriteResult {
   /** Autosave keys evicted to make room. */
   evicted?: string[];
 }
+
+/**
+ * Supplies a minimap thumbnail for the save being written (set by the UI; the engine has
+ * no DOM). Called only when the caller's meta has no `thumb` of its own, so imports keep
+ * theirs. Returning undefined simply stores no thumbnail.
+ */
+let thumbProvider: (() => string | undefined) | null = null;
+export function setSaveThumbProvider(fn: (() => string | undefined) | null): void {
+  thumbProvider = fn;
+}
+/** Thumbnails above this many characters are dropped rather than bloating the index. */
+export const THUMB_MAX_CHARS = 12000;
 
 export function slotKind(key: string): SaveKind {
   if (key === QUICK_SLOT) return 'quick';
@@ -118,14 +132,26 @@ export function writeSlot(key: string, data: unknown, meta?: SaveMetaInput): Wri
   } catch (e) {
     return { ok: false, error: `Could not encode save (${(e as Error)?.message ?? e}).` };
   }
+  let thumb = meta?.thumb;
+  if (meta && thumb === undefined && thumbProvider) {
+    try {
+      thumb = thumbProvider();
+    } catch {
+      thumb = undefined;
+    }
+  }
   const evicted: string[] = [];
   for (let attempt = 0; attempt < AUTO_SLOTS.length + 1; attempt++) {
     try {
       ls.setItem(key, payload);
       const idx = readIndex();
       for (const k of evicted) delete idx[k];
-      if (meta) idx[key] = { ...meta, key, kind: slotKind(key), date: Date.now(), size: payload.length };
-      else delete idx[key];
+      if (meta) {
+        const entry: SaveMeta = { ...meta, key, kind: slotKind(key), date: Date.now(), size: payload.length };
+        if (thumb && thumb.length <= THUMB_MAX_CHARS) entry.thumb = thumb;
+        else delete entry.thumb;
+        idx[key] = entry;
+      } else delete idx[key];
       writeIndex(idx);
       return { ok: true, evicted };
     } catch (e) {
