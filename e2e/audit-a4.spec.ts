@@ -188,6 +188,27 @@ const noKeysOnPhone = (f: P): P => async (page, form) =>
 
 const MISSING = (what: string): P => async () => ({ ok: false, note: `not implemented: ${what}` });
 
+/** Presentation wave: play one moment / screen on demand (moments are Off under automation). */
+async function momentShows(page: Page, kind: string, testId: string): Promise<boolean> {
+  await reset(page);
+  await page.evaluate((k) => {
+    const w = window as unknown as W & { __epochMoments?: string };
+    w.__epochMoments = 'full';
+    void w.__epochApp.moments.demo(k);
+  }, kind);
+  const ok = await page.getByTestId(testId).first().isVisible({ timeout: 4000 }).catch(() => false);
+  await page.waitForTimeout(ok ? 0 : 1500);
+  const ok2 = ok || (await page.getByTestId(testId).first().isVisible().catch(() => false));
+  await page.evaluate(() => {
+    const w = window as unknown as W & { __epochMoments?: string };
+    w.__epochApp.moments.reset();
+    document.querySelectorAll('[data-testid="advisor-popup"]').forEach((e) => e.remove());
+    delete w.__epochMoments;
+  });
+  await reset(page);
+  return ok2;
+}
+
 const PROBES: Record<string, P> = {
   // ---------------- UI: menus & hotkeys ----------------
   'UI-06': async (page) => {
@@ -208,7 +229,10 @@ const PROBES: Record<string, P> = {
     const r = await keyOpens(p, 'Control+r', /victory|defeat|end/);
     return { ...r, note: `${r.note}; no Retire command anywhere` };
   }),
-  'UI-12': noKeysOnPhone(async (p) => ({ ...(await keyOpens(p, 'Shift+H', /throne/)), note: 'no throne room (Shift+H does nothing)' })),
+  'UI-12': async (p, form) =>
+    form === 'phone'
+      ? { ok: await momentShows(p, 'throne', 'throne-room'), note: 'drawer ▸ Kingdom ▸ View Throne Room' }
+      : { ...(await keyOpens(p, 'Shift+H', /throne/)), note: 'Shift+H opens the Throne Room (Kingdom ▸ View Throne Room)' },
   'UI-23': async (page, form) => {
     await reset(page);
     await page.keyboard.press('Tab');
@@ -247,7 +271,7 @@ const PROBES: Record<string, P> = {
     const distinct = new Set(sets).size;
     return { ok: distinct > 1, note: `context orders per unit type: ${JSON.stringify(r).slice(0, 220)}` };
   },
-  'UI-34': MISSING('High Council'),
+  'UI-34': async (page) => ({ ok: await momentShows(page, 'council', 'high-council'), note: 'Advisors ▸ Consult High Council: five advisors with pixel busts, a mood and one line each' }),
   'UI-37': MISSING('in-game Civilization Score screen (score only on end screen)'),
   'UI-40': async (page, form) => {
     await viaNav(page, form, 'btn-pedia');
@@ -375,8 +399,8 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok, note: 'Diplomacy header "Our reputation: …" + per-civ reputation lines' };
   },
-  'ADV-08': MISSING('advisor portraits'),
-  'ADV-09': async () => ({ ok: false, note: 'no volunteered advisor popups; 7 one-off tutorial coach marks + end-turn foresight warnings' }),
+  'ADV-08': async (page) => ({ ok: await momentShows(page, 'council', 'council-science'), note: 'five original pixel-bust advisors × 3 moods (public/assets/advisors.png); no era costumes' }),
+  'ADV-09': async (page) => ({ ok: await momentShows(page, 'advice', 'advisor-popup'), note: 'volunteered advisor popup after the turn report (urgent only, rate-limited, dismissible, "Don\'t advise me")' }),
   'ADV-10': async (page) => {
     const r = await page.evaluate(() => {
       const w = window as unknown as W;
@@ -386,7 +410,7 @@ const PROBES: Record<string, P> = {
     });
     return { ok: !!r, note: `production advisor suggestion exists (${r.slice(0, 40)}); "Advisor" auto-pick in city` };
   },
-  'ADV-11': MISSING('historian reports'),
+  'ADV-11': async (page) => ({ ok: await momentShows(page, 'historians-screen', 'historians-report'), note: "Historians' report every 50 turns (moment) and World ▸ Historians' Report, six rankings" }),
   'ADV-14': async () => ({ ok: true, note: 'sfxUiOpenModal on every advisor open (generic cue)' }),
 
   // ---------------- CSC: city screen ----------------
@@ -623,7 +647,7 @@ const PROBES: Record<string, P> = {
     return { ok: n > 0, note: `Rules category with ${n} articles` };
   },
   // ---------------- PRES ----------------
-  'PRES-01': MISSING('intro sequence'),
+  'PRES-01': async (page) => ({ ok: await momentShows(page, 'intro', 'moment-intro'), note: 'skippable new-game intro: year, two lines, civ and leader over the title art' }),
   'PRES-02': async (page, form) => {
     const ok = await page.evaluate(async () => {
       const r = await fetch('./assets/title_splash.png');
@@ -631,10 +655,10 @@ const PROBES: Record<string, P> = {
     });
     return { ok, note: 'parallax illustrated title vista + banner (see title shots)' };
   },
-  'PRES-03': MISSING('throne room'),
-  'PRES-04': MISSING('throne room reward prompt'),
-  'PRES-05': MISSING('High Council'),
-  'PRES-06': async () => ({ ok: false, note: 'wonder completion: stinger audio + log line; no movie/animation' }),
+  'PRES-03': async (page) => ({ ok: await momentShows(page, 'throne', 'throne-room'), note: 'Throne Room: pixel hall, 6 areas × 4 tiers, player picks the area; persists in saves; Shift+H' }),
+  'PRES-04': async (page) => ({ ok: await momentShows(page, 'palace', 'moment-palace'), note: '"The people honour you" palace moment on milestones (cities, advances, wonders, eras, peace); Later keeps the point' }),
+  'PRES-05': async (page) => ({ ok: await momentShows(page, 'council', 'high-council'), note: 'High Council: five advisors, moods from game state; no era costumes or arguing' }),
+  'PRES-06': async (page) => ({ ok: await momentShows(page, 'wonder', 'moment-wonder'), note: 'wonder ceremony: 10× sprite in an arch, name, city, year, quote, effect and ledger; stinger in sync' }),
   'PRES-07': async (page) => {
     const r = await page.evaluate(() => {
       const g = (window as unknown as W).__epochGame;
@@ -648,7 +672,7 @@ const PROBES: Record<string, P> = {
     });
     return { ok: /completed/i.test(r), note: `rival wonder → "${r}"` };
   },
-  'PRES-08': async () => ({ ok: false, note: 'no "rival began wonder" notice; racers only listed in city Wonders tab when embassy exists' }),
+  'PRES-08': async (page) => ({ ok: await momentShows(page, 'rival-start', 'moment-rival-start'), note: 'notice when a rival with an embassy starts a wonder we are building (once per city and wonder)' }),
   'PRES-09': MISSING('City View illustration'),
   'PRES-10': async () => ({ ok: true, note: 'WLtKD banner in city + gold dot on map plate' }),
   'PRES-11': async () => ({ ok: true, note: 'disorder banner + red riot text; red dot on map plate; no riot picture' }),
@@ -657,7 +681,7 @@ const PROBES: Record<string, P> = {
     const ok = await page.evaluate(async () => (await fetch('./assets/leaders/1.png')).ok);
     return { ok, note: 'leader portraits in Diplomacy rows + meeting' };
   },
-  'PRES-14': async () => ({ ok: false, note: 'science picker says "We have discovered X" — text only, no picture' }),
+  'PRES-14': async (page) => ({ ok: await momentShows(page, 'tech', 'moment-tech'), note: 'discovery moment: unlock art on a diamond plate, the Scholar, flavour quote, unlock chips, inline next research' }),
   'PRES-15': async () => ({ ok: false, note: 'one sfxCity cue (ui-confirm sample) for founding/completion; no growth sound' }),
   'PRES-16': async () => ({ ok: false, note: 'two combat samples (melee, ranged); no gun/cannon/missile/nuke' }),
   'PRES-17': async () => ({ ok: false, note: 'single move sample for all unit types' }),

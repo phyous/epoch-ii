@@ -124,9 +124,14 @@
  {
   "id": "UI-12",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe UI-12; no throne code in src",
-  "gap": "No throne room."
+  "gap": "No throne room.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/ui/palaceUi.ts showThroneRoom; src/ui/commands.ts throne; probe UI-12",
+   "note": "Kingdom ▸ View Throne Room (Shift+H) opens the palace hall; phone drawer ▸ Kingdom."
+  }
  },
  {
   "id": "UI-13",
@@ -368,9 +373,14 @@
  {
   "id": "UI-34",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no council code",
-  "gap": "No High Council."
+  "gap": "No High Council.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/ui/councilUi.ts showHighCouncil; probe UI-34",
+   "note": "Advisors ▸ Consult High Council: five advisors, each with a pixel bust, a mood and one line of advice from game state."
+  }
  },
  {
   "id": "UI-35",
@@ -608,16 +618,26 @@
  {
   "id": "ADV-08",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PARTIAL",
   "evidence": "probe ADV-08",
-  "gap": "Advisors have no portraits; only a coloured urgency pip."
+  "gap": "Advisors have no portraits; only a coloured urgency pip.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "public/assets/advisors.png; scripts/art/moments/advisors.mjs; probe ADV-08",
+   "note": "Five original pixel-bust advisors × 3 moods (neutral, pleased, worried) in the council, popups and the discovery moment. No era costumes."
+  }
  },
  {
   "id": "ADV-09",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/tips.ts:17-25; src/ui/app.ts:3280 foresightWarnings; probe ADV-09",
-  "gap": "No volunteered adviser popups. There are 7 one-shot tutorial coach marks and end-turn foresight warnings."
+  "gap": "No volunteered adviser popups. There are 7 one-shot tutorial coach marks and end-turn foresight warnings.",
+  "moments": {
+   "from": "PARTIAL",
+   "evidence": "src/game/council.ts volunteeredAdvice; src/ui/councilUi.ts; probe ADV-09",
+   "note": "An urgent advisor volunteers one line after the turn report (at most every 6 turns, a topic every 25), with Show me, Thank you and \"Don't advise me\"."
+  }
  },
  {
   "id": "ADV-10",
@@ -629,9 +649,14 @@
  {
   "id": "ADV-11",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "probe ADV-11",
-  "gap": "No historian reports."
+  "gap": "No historian reports.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/game/presentation.ts historiansReport; src/ui/momentCards.ts; src/ui/ledgerUi.ts; probe ADV-11",
+   "note": "Historians' report moment every 50 turns (six rotating rankings) and World ▸ Historians' Report on demand."
+  }
  },
  {
   "id": "ADV-12",
@@ -1091,9 +1116,14 @@
  {
   "id": "PRES-01",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "no intro code",
-  "gap": "No intro sequence. The title appears after a loading splash."
+  "gap": "No intro sequence. The title appears after a loading splash.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/ui/momentCards.ts introMoment; probe PRES-01",
+   "note": "Skippable new-game intro over the title art: year, two serif lines, civ name and leader, Begin."
+  }
  },
  {
   "id": "PRES-02",
@@ -1105,30 +1135,50 @@
  {
   "id": "PRES-03",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "",
-  "gap": "No throne room."
+  "gap": "No throne room.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/ui/palaceUi.ts; src/game/presentation.ts; public/assets/palace.png; probe PRES-03",
+   "note": "Pixel palace hall: 6 areas × 4 tiers (throne, floor, pillars, walls, windows, hangings). The player picks the area, previews it, builds; saved with the game."
+  }
  },
  {
   "id": "PRES-04",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "",
-  "gap": "No reward prompt."
+  "gap": "No reward prompt.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/game/presentation.ts checkPalaceMilestones; src/ui/momentCards.ts palaceMoment; probe PRES-04",
+   "note": "\"The people honour you\" moment at 3/6/10/15/20 cities, 10–75 advances, each wonder, each era and every 40 turns of peace. Later keeps the point."
+  }
  },
  {
   "id": "PRES-05",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PARTIAL",
   "evidence": "",
-  "gap": "No High Council."
+  "gap": "No High Council.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/ui/councilUi.ts; src/game/council.ts; probe PRES-05",
+   "note": "Five fictional advisors (Steward, Merchant, Scholar, Marshal, Envoy) with moods from game state. No era costumes, video or arguing."
+  }
  },
  {
   "id": "PRES-06",
   "pri": "P2",
-  "status": "MISSING",
+  "status": "PASS",
   "evidence": "src/game/game.ts:4262 stingerWonder",
-  "gap": "Wonder completion plays a stinger and logs a line only; there is no movie or animation."
+  "gap": "Wonder completion plays a stinger and logs a line only; there is no movie or animation.",
+  "moments": {
+   "from": "MISSING",
+   "evidence": "src/ui/momentCards.ts wonderMoment; probe PRES-06",
+   "note": "Wonder ceremony: night sky and rays, 10× sprite in an arch, name, city, year, quote, effect, world ledger; the stinger plays with it. Rival wonders get a brief notice."
+  }
  },
  {
   "id": "PRES-07",
@@ -1140,9 +1190,14 @@
  {
   "id": "PRES-08",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:6340-6353",
-  "gap": "There is no rival-began-wonder notice. Racers show only in the city Wonders tab, and only for civs you have an embassy with."
+  "gap": "There is no rival-began-wonder notice. Racers show only in the city Wonders tab, and only for civs you have an embassy with.",
+  "moments": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/moments.ts rivalStarts; probe PRES-08",
+   "note": "Notice when a rival with an embassy begins a wonder we are building (once per city and wonder)."
+  }
  },
  {
   "id": "PRES-09",
@@ -1182,9 +1237,14 @@
  {
   "id": "PRES-14",
   "pri": "P2",
-  "status": "PARTIAL",
+  "status": "PASS",
   "evidence": "src/ui/app.ts:7980-8010",
-  "gap": "The discovery is announced in the science picker as text (\"We have discovered X. What next?\") with a stinger; no picture."
+  "gap": "The discovery is announced in the science picker as text (\"We have discovered X. What next?\") with a stinger; no picture.",
+  "moments": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/momentCards.ts techMoment; probe PRES-14",
+   "note": "Discovery moment: the most exciting unlock's art (or a category emblem) on a diamond plate, the Scholar, an original flavour line, unlock chips and an inline next-research choice."
+  }
  },
  {
   "id": "PRES-15",
