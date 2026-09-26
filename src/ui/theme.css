@@ -486,22 +486,22 @@ button.science-pick-row * {
 /* ——— Tabs / chips on oak plates: bright ink; inactive = same ink, flatter plate ——— */
 .advisor-tab,
 .log-chip,
-.prod-tabs button,
+.prod-tabs:not(.city-subtabs):not(.production-picker-modal *) button,
 .advisor-deep-link,
-.hurry-btn {
+.hurry-btn:not(.btn) {
   color: var(--btn-ink) !important;
   opacity: 1 !important;
   text-shadow: var(--btn-ink-shadow);
 }
 .advisor-tab:not(.active),
-.prod-tabs button:not(.active) {
+.prod-tabs:not(.city-subtabs):not(.production-picker-modal *) button:not(.active) {
   filter: saturate(0.75) brightness(0.9);
 }
 .log-chip-n,
 .log-chip .log-chip-n {
   color: #ffe08a !important;
 }
-.prod-tabs button.active {
+.prod-tabs:not(.city-subtabs):not(.production-picker-modal *) button.active {
   color: #fff6d8 !important;
 }
 

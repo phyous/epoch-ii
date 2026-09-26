@@ -7644,18 +7644,18 @@ export class App {
         ${head}
         <div class="modal-body city-body" data-city-tab="${this.cityTab}" data-catalog="${this.cityCatalog ? 'open' : 'closed'}">
           ${this.namePromptCityId === city.id ? `<form class="city-name-prompt" data-testid="city-name-prompt"><label>Name this city: <input type="text" maxlength="24" value="${escAttr(city.name)}" data-testid="city-name-input" /></label> <button type="submit" class="btn btn--primary" data-testid="city-name-ok">OK</button></form>` : ''}
-          <div class="city-col city-col-left yield-ledger" data-testid="yield-ledger">
+          <div class="city2-col city-col-left" data-testid="yield-ledger">
             ${growthSec}
             ${tradeSec}
             ${citizensSec}
             ${garrisonSec}
           </div>
-          <div class="city-col city-col-mid">
+          <div class="city2-col city-col-mid">
             ${landWell}
             <nav class="city-tabs" role="tablist" aria-label="City">${tabs}</nav>
             ${townSec}
           </div>
-          <div class="city-col city-col-right">
+          <div class="city2-col city-col-right">
             ${buildSec}
             ${actionsHtml}
             ${catalogSec}
