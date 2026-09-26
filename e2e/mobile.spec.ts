@@ -83,8 +83,9 @@ for (const vp of VIEWPORTS) {
     test('phone chrome: strip, full-bleed map, bar with big targets, crisp canvas', async ({ page }) => {
       await startNewGame(page);
       await noHorizontalOverflow(page, 'play');
-      // Desktop sidebar pieces are gone; the phone bar is present.
-      await expect(page.getByTestId('unit-panel')).toBeHidden();
+      // Design wave 2: the unit panel is the bottom unit card, and a new game opens with the
+      // first unit active (Civ II; ergonomics fix 2026-09-26), so the card is on screen.
+      await expect(page.getByTestId('unit-panel')).toBeVisible();
       await expect(page.getByTestId('btn-menu')).toBeVisible();
       // Design wave 2: one next-action disc (btn-endturn) replaced the phone bar's Next/End button.
       const bar = page.getByTestId('btn-endturn');

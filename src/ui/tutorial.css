@@ -26,3 +26,8 @@
 @keyframes tutorial-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 @keyframes tutorial-out { to { opacity: 0; transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .tutorial-card, .tutorial-card.is-leaving { animation-duration: 1ms; } }
+
+/* Held back while a window or moment is open (see checkTutorial). */
+.tutorial-card.is-deferred {
+  display: none;
+}

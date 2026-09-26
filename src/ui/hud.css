@@ -1266,7 +1266,14 @@
 }
 .hud2 .coach-strip .coach-dismiss { min-height: 36px; padding: 0 var(--sp-3); flex: none; }
 @media (max-width: 699px) and (min-height: 501px) {
-  .hud2 .coach-strip { top: calc(var(--hud-h) + 10px); max-width: calc(100% - 20px); width: calc(100% - 20px); }
+  /* Leave the right-edge notification discs (≈56px + gap) uncovered. */
+  .hud2 .coach-strip {
+    top: calc(var(--hud-h) + 10px);
+    left: 10px;
+    transform: none;
+    max-width: calc(100% - 20px - 68px);
+    width: calc(100% - 20px - 68px);
+  }
 }
 @media (max-height: 500px) {
   .hud2 .coach-strip { top: calc(var(--hud-h) + 8px); max-width: calc(100% - 140px); }

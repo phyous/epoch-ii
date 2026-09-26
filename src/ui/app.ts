@@ -1252,6 +1252,13 @@ export class App {
     // when the ResizeObserver catches up.
     const mapCanvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement | null;
     if (mapCanvas) this.fitCanvas(mapCanvas);
+    // Civ II opens with your first unit active: select it so its orders (Found City, …) are
+    // on screen from the first frame instead of behind a "Next unit" tap.
+    // New games only (turn 1, no scenario): loads and scenarios keep their saved selection.
+    if (this.screen === 'playing' && game.turn <= 1 && !game.config.scenario && !game.selectedUnit() && !game.selectedCity()) {
+      this.selectNextMovableUnit();
+      this.updateHUD();
+    }
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
     } else {

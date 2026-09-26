@@ -207,7 +207,20 @@ export function checkTutorial(app: App): void {
     if (shown && (!g || !tutorialEnabled())) close(app, false);
     return;
   }
-  if (shown) return;
+  // Never stack a tutorial card on a window or moment (e.g. the forced first-city research
+  // picker): hold it back, paused, and bring it out once the window closes (this runs on
+  // every HUD refresh).
+  const blocked = !!app.root.querySelector('[data-testid="overlay"]:not(.hidden), [data-testid="moment-layer"]');
+  if (shown) {
+    shown.el.classList.toggle('is-deferred', blocked);
+    window.clearTimeout(shown.timer);
+    if (!blocked) {
+      const cur = shown;
+      cur.timer = window.setTimeout(() => close(app), 16000);
+    }
+    return;
+  }
+  if (blocked) return;
   const t = nextTutorial(g);
   if (!t) return;
   const host = (app.root.querySelector('#game') as HTMLElement | null) ?? app.root;
@@ -231,6 +244,17 @@ export function checkTutorial(app: App): void {
   host.appendChild(el);
   const timer = window.setTimeout(() => close(app), 16000);
   shown = { id: t.id, el, timer };
+  // A window can open without a HUD refresh (e.g. the forced research picker 1.6 s after the
+  // first city): watch for it and step aside until the next checkTutorial.
+  const watch = new MutationObserver(() => {
+    if (!shown || shown.el !== el) return watch.disconnect();
+    const blocked = !!app.root.querySelector('[data-testid="overlay"]:not(.hidden), [data-testid="moment-layer"]');
+    if (blocked && !el.classList.contains('is-deferred')) {
+      el.classList.add('is-deferred');
+      window.clearTimeout(shown.timer);
+    }
+  });
+  watch.observe(app.root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
   el.querySelector('[data-testid="tutorial-close"]')?.addEventListener('click', () => close(app));
   el.querySelector('[data-testid="tutorial-ok"]')?.addEventListener('click', () => close(app));
   el.querySelector('[data-testid="tutorial-off"]')?.addEventListener('click', () => {
