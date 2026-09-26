@@ -33,7 +33,7 @@ import { createMap } from '../../src/game/map';
 import { RNG } from '../../src/game/rng';
 import { spaceshipReport, SPACE_CAPS } from '../../src/game/space';
 import { computeCivScore, conquestBonus, civilizationRating, rulerTitle } from '../../src/game/victory';
-import { aiConsiderPeace } from '../../src/game/aiDiplo';
+import { aiConsiderPeace, aiContactHuman, meetingGreeting } from '../../src/game/aiDiplo';
 import {
   declareWar,
   makeCeasefire,
@@ -54,6 +54,11 @@ import {
   withdrawTroops,
   pendingEvents,
   invalidateDiploCache,
+  meet,
+  resolveDiploEvent,
+  hasVendetta,
+  effectiveAttitude,
+  recordWarDeclaration as recordWarDeclarationFn,
 } from '../../src/game/diplomacy';
 import { DIFFICULTY_PROFILES } from '../../src/game/difficulty';
 import { rulerTitle as govTitle } from '../../src/game/government';
@@ -1254,6 +1259,76 @@ safe('DIP-10', () => {
   const stacked = mine.x === 6 && g.units.includes(ally);
   const war = g.civs[p]!.atWar.includes(e);
   check('DIP-10', stacked && !war, `stepping onto an allied unit: stacked=${stacked}, moved=${ok}, now at war=${war}, ally alive=${g.units.includes(ally)}`);
+});
+// tune: DIP-11 call to arms, DIP-15 surrender, DIP-22 vendetta, DIP-24/25 greetings.
+safe('DIP-11', () => {
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 3 });
+  const [a, c] = g.civs.filter((x) => x.inGame && !x.isBarbarian && x.id !== 0).map((x) => x.id);
+  const me = g.civs[0]!;
+  const ai = g.civs[a!]!;
+  for (const id of [a!, c!]) meet(me, g.civs[id]!);
+  meet(ai, g.civs[c!]!);
+  executeProposal(g, a!, 0, { kind: 'peace' });
+  declareWar(ai, g.civs[c!]!);
+  let ev;
+  for (let i = 0; i < 40 && !ev; i++) {
+    ensureDiplo(g).lastContact[a!] = -100;
+    ensureDiplo(g).lastDeal = {};
+    aiContactHuman(g, ai, 0);
+    ev = pendingEvents(g).find((e) => e.kind === 'request-war');
+    pendingEvents(g).length = 0;
+  }
+  if (ev) pendingEvents(g).push(ev);
+  const msg = ev ? resolveDiploEvent(g, ev, true) : '';
+  check('DIP-11', !!ev && me.atWar.includes(c!), `request-war from ${ev ? CIVS[ev.from]!.name : '-'} against ${ev ? CIVS[ev.enemyId!]!.name : '-'}; accepted: ${msg.slice(0, 60)}`);
+});
+safe('DIP-15', () => {
+  const { g, p, e } = board();
+  const me = g.civs[p]!;
+  const ai = g.civs[e]!;
+  city(g, p, 3, 3, 8);
+  city(g, e, 12, 12, 2);
+  for (let i = 0; i < 6; i++) g.spawnUnit(p, 'musketman', 3, 3);
+  declareWar(me, ai);
+  ensureDiplo(g).warSince[pairKey(p, e)] = g.turn - 80;
+  ai.gold = 200;
+  ai.techs = [...new Set([...ai.techs, 'astronomy'])];
+  me.techs = me.techs.filter((t) => t !== 'astronomy');
+  let ev;
+  for (let i = 0; i < 60 && !ev; i++) {
+    ensureDiplo(g).lastContact[e] = -100;
+    ensureDiplo(g).lastDeal = {};
+    aiConsiderPeace(g, ai, me, false);
+    ev = pendingEvents(g).find((x) => x.kind === 'offer-surrender');
+    pendingEvents(g).length = 0;
+  }
+  const g0 = me.gold;
+  if (ev) pendingEvents(g).push(ev);
+  if (ev) resolveDiploEvent(g, ev, true);
+  check('DIP-15', !!ev && treatyState(g, me, e) === 'ceasefire' && me.gold > g0, `surrender: ${ev ? `${ev.gold} gold + ${(ev.techs ?? []).join(',') || 'no advances'}` : 'none offered'}; now ${treatyState(g, me, e)}, gold ${g0} -> ${me.gold}`);
+});
+safe('DIP-22', () => {
+  const { g, p, e } = board();
+  executeProposal(g, e, p, { kind: 'peace' });
+  playerSneakAttack(g, e);
+  recordWarDeclarationFn(g, p, e, true);
+  declareWar(g.civs[p]!, g.civs[e]!);
+  const vend = hasVendetta(g, e, p);
+  for (let i = 0; i < 60; i++) g.civs[e]!.attitudes[p] = (g.civs[e]!.attitudes[p] ?? 0) * 0.97;
+  invalidateDiploCache(g);
+  const att = effectiveAttitude(g, e, p);
+  check('DIP-22', vend && att <= -40, `treaty broken: vendetta ${vend}; attitude after 60 turns of decay ${att}`);
+});
+safe('DIP-24/25', () => {
+  const { g, p, e } = board();
+  meet(g.civs[p]!, g.civs[e]!);
+  g.spawnUnit(e, 'nuclear_msl', 10, 10);
+  const nuke = meetingGreeting(g, e);
+  ensureDiplo(g).reputation[p] = 20;
+  invalidateDiploCache(g);
+  const rep = meetingGreeting(g, e);
+  check('DIP-24', /nuclear weapons/.test(nuke), `greeting: "${nuke}"`);
+  check('DIP-25', /word is worthless/.test(rep), `poor-reputation greeting: "${rep}"`);
 });
 safe('DIP-17', () => {
   const { g, p, e } = board();

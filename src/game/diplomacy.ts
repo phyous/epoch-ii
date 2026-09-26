@@ -135,7 +135,13 @@ export function makeCeasefire(a: CivState, b: CivState, turns = 16): string {
   adjustAttitude(a, b.id, 5);
   adjustAttitude(b, a.id, 5);
   const g = gameOf(a, b);
-  if (g) ensureDiplo(g).stats.ceasefires++;
+  if (g) {
+    const d = ensureDiplo(g);
+    d.stats.ceasefires++;
+    // tune: when this pair last stopped fighting (AI war cool-down).
+    if (!d.lastCeasefire) d.lastCeasefire = {};
+    d.lastCeasefire[pairKey(a.id, b.id)] = g.turn;
+  }
   return `Cease-fire between ${CIVS[a.id]!.name} and ${CIVS[b.id]!.name} (${turns} turns).`;
 }
 
@@ -381,6 +387,30 @@ export interface DiploState {
   patience?: Record<number, { refused: number; since: number }>;
   /** Turn civ a last took a city from civ b, keyed "a>b" (tune; absent in old saves). */
   lastGain?: Record<string, number>;
+  /**
+   * DIP-22 vendetta: civ a stays hostile to civ b until this turn, keyed "a>b". Set when b
+   * incites a's city or breaks a treaty with a; remembered attitude decay cannot lift it.
+   */
+  vendetta?: Record<string, number>;
+  /** Turn of each pair's last cease-fire, by pair key (tune; AI war cool-down). */
+  lastCeasefire?: Record<string, number>;
+}
+
+/** Vendetta length (turns) after an incited city or a broken treaty. */
+export const VENDETTA_TURNS = 150;
+
+/** DIP-22: `holder` swears a vendetta against `target`. */
+export function markVendetta(game: Game, holder: number, target: number): void {
+  if (holder === BARBARIAN_CIV_ID || target === BARBARIAN_CIV_ID || holder === target) return;
+  const d = ensureDiplo(game);
+  if (!d.vendetta) d.vendetta = {};
+  d.vendetta[`${holder}>${target}`] = game.turn + VENDETTA_TURNS;
+}
+
+/** Does `holder` hold a vendetta against `target` right now? */
+export function hasVendetta(game: Game, holder: number, target: number): boolean {
+  const until = ensureDiplo(game).vendetta?.[`${holder}>${target}`];
+  return until !== undefined && game.turn < until;
 }
 
 /** Record a city taken in war (feeds warPressure: momentum vs stalemate). */
@@ -398,7 +428,11 @@ export type DiploEventKind =
   | 'propose-alliance'
   | 'declare-war'
   | 'senate-ceasefire'
-  | 'demand-withdraw';
+  | 'demand-withdraw'
+  /** DIP-11: an AI asks the player to declare war on its enemy (`enemyId`). */
+  | 'request-war'
+  /** DIP-15: a beaten AI offers a cease-fire plus gold and advances (`gold`, `techs`). */
+  | 'offer-surrender';
 
 /** An AI leader contacting the human; the UI drains `game.pendingDiplomacy`. */
 export interface DiploEvent {
@@ -414,6 +448,8 @@ export interface DiploEvent {
   /** Tech the AI wants from the player. */
   takeTech?: string;
   enemyId?: number;
+  /** Advances handed over (surrender terms). */
+  techs?: string[];
 }
 
 const EMPTY_STATS = (): DiploStats => ({
@@ -471,6 +507,8 @@ export function hydrateDiploState(raw: unknown): DiploState {
   if (r.personality && typeof r.personality === 'object') d.personality = { ...r.personality };
   if (r.patience && typeof r.patience === 'object') d.patience = { ...r.patience };
   if (r.lastGain && typeof r.lastGain === 'object') d.lastGain = { ...r.lastGain };
+  if (r.vendetta && typeof r.vendetta === 'object') d.vendetta = { ...r.vendetta };
+  if (r.lastCeasefire && typeof r.lastCeasefire === 'object') d.lastCeasefire = { ...r.lastCeasefire };
   return d;
 }
 
@@ -590,6 +628,8 @@ export function recordWarDeclaration(game: Game, aId: number, bId: number, sneak
   if (rep) adjustReputation(game, aId, -rep);
   if (st !== 'none') adjustAttitude(b, aId, -25);
   if (sneak && st !== 'none') adjustAttitude(b, aId, -15);
+  // DIP-22: betraying a peace treaty or an alliance earns a lasting vendetta.
+  if (st === 'peace' || st === 'alliance') markVendetta(game, bId, aId);
   // Third parties dislike treaty-breakers.
   if (rep >= 15) {
     for (const o of game.civs) {
@@ -831,6 +871,8 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
   if (a.embassies.includes(bId)) add('embassy', 'Embassy', 3);
   // Iron Lattice Tower (Eiffel Tower, WON-30): the world thinks better of its owner.
   if (game.hasWonder?.(bId, 'eiffel')) add('wonder', 'Admires your Iron Lattice Tower', 15);
+  // DIP-22: a vendetta outlasts every other grievance.
+  if (hasVendetta(game, aId, bId)) add('vendetta', 'Vendetta: they will not forget your treachery', -50);
   return parts;
 }
 
@@ -970,6 +1012,30 @@ function grantTechRaw(civ: CivState, id: string): void {
 }
 
 /** Give a tech to a civ, keeping research state and the player's picker consistent. */
+/**
+ * DIP-15: `loser` surrenders to `winner`: a cease-fire, `gold` from its treasury and the
+ * listed advances. Returns the log line.
+ */
+export function surrenderTo(game: Game, loser: CivState, winner: CivState, gold: number, techs: string[]): string {
+  const paid = Math.max(0, Math.min(Math.floor(gold), Math.floor(loser.gold)));
+  loser.gold -= paid;
+  winner.gold += paid;
+  const given = techs.filter((t) => loser.techs.includes(t) && !winner.techs.includes(t));
+  for (const t of given) grantTech(game, winner, t);
+  const cf = makeCeasefire(loser, winner);
+  const names = given.map((t) => TECHS.find((x) => x.id === t)?.name ?? t);
+  return `The ${CIVS[loser.id]!.name} surrender to the ${CIVS[winner.id]!.name}${paid ? `, paying ${paid} gold` : ''}${names.length ? ` and handing over ${names.join(' and ')}` : ''}. ${cf}`;
+}
+
+/** Surrender terms a beaten civ offers: half its treasury and up to two advances. */
+export function surrenderTerms(game: Game, loser: CivState, winner: CivState): { gold: number; techs: string[] } {
+  const techs = loser.techs
+    .filter((t) => !winner.techs.includes(t))
+    .sort((a, b) => (TECHS.find((x) => x.id === b)?.cost ?? 0) - (TECHS.find((x) => x.id === a)?.cost ?? 0) || a.localeCompare(b))
+    .slice(0, 2);
+  return { gold: Math.floor(loser.gold / 2), techs };
+}
+
 export function grantTech(game: Game, civ: CivState, id: string): void {
   const wasResearching = civ.researching === id;
   grantTechRaw(civ, id);
@@ -1035,7 +1101,7 @@ export function warPressure(game: Game, evalId: number, otherId: number): number
   const warStart = game.turn - since;
   const lastProgress = gain !== undefined && gain >= warStart ? gain : warStart;
   const stale = game.turn - lastProgress;
-  if (stale > 35) s += Math.min(35, stale - 35);
+  if (stale > 50) s += Math.min(35, stale - 50);
   if (gain !== undefined && game.turn - gain <= 12 && gain >= warStart) s -= 15;
   s -= p.aggression * 12;
   s -= p.militarism * 5;
@@ -1419,6 +1485,10 @@ export function eventChoices(ev: DiploEvent): { accept: string; decline: string 
       return { accept: 'Very well', decline: null };
     case 'demand-withdraw':
       return { accept: 'Withdraw our troops', decline: 'Refuse' };
+    case 'request-war':
+      return { accept: `Declare war on the ${CIVS[ev.enemyId ?? -1]?.name ?? 'enemy'}`, decline: 'Refuse' };
+    case 'offer-surrender':
+      return { accept: 'Accept their surrender', decline: 'Fight on' };
     default:
       return { accept: 'Accept', decline: 'Decline' };
   }
@@ -1442,6 +1512,10 @@ export function eventTitle(ev: DiploEvent): string {
       return 'The Senate intervenes';
     case 'demand-withdraw':
       return 'Withdraw your troops';
+    case 'request-war':
+      return 'A call to arms';
+    case 'offer-surrender':
+      return 'Terms of surrender';
   }
 }
 
@@ -1472,6 +1546,12 @@ export function eventStillValid(game: Game, ev: DiploEvent): boolean {
       return st === 'peace' || st === 'none';
     case 'demand-withdraw':
       return (st === 'peace' || st === 'ceasefire') && troopsInTerritory(game, me.id, ev.from).length > 0;
+    case 'request-war': {
+      const foe = ev.enemyId !== undefined ? game.civs[ev.enemyId] : undefined;
+      return !!foe && foe.alive && st !== 'war' && areAtWar(ai, foe) && !areAtWar(me, foe) && !me.alliances.includes(foe.id);
+    }
+    case 'offer-surrender':
+      return st === 'war';
     default:
       return true;
   }
@@ -1557,6 +1637,31 @@ export function resolveDiploEvent(game: Game, ev: DiploEvent, accept: boolean): 
         msg = `${leader}: "Then our treaty is void." The ${CIVS[ev.from]!.name} cancel their treaty with us.`;
       }
       break;
+    case 'request-war': {
+      const foe = game.civs[ev.enemyId!]!;
+      if (accept && senateBlocksWar(game, me, foe.id)) {
+        adjustAttitude(ai, pid, -3);
+        msg = `Our ${senateName(me.government)} forbids a war on the ${CIVS[foe.id]!.name}.`;
+      } else if (accept) {
+        recordWarDeclaration(game, pid, foe.id, false);
+        msg = `${declareWar(me, foe)} ${leader} is grateful.`;
+        adjustAttitude(ai, pid, 15);
+        game.notifyDiplomacyAudio('war');
+      } else {
+        adjustAttitude(ai, pid, -8);
+        msg = `You refuse to join the ${CIVS[ev.from]!.name} against the ${CIVS[foe.id]!.name}.`;
+      }
+      break;
+    }
+    case 'offer-surrender':
+      if (accept) {
+        msg = surrenderTo(game, ai, me, ev.gold ?? 0, ev.techs ?? []);
+        game.notifyDiplomacyAudio('peace');
+      } else {
+        adjustAttitude(ai, pid, -5);
+        msg = `You reject the ${CIVS[ev.from]!.name} surrender. The war goes on.`;
+      }
+      break;
   }
   invalidateDiploCache(game);
   if (msg) game.log(msg, 'diplomacy');
@@ -1573,6 +1678,15 @@ export function aiAnswerEvent(game: Game, ev: DiploEvent): boolean {
       return evaluateProposal(game, ev.from, pid, { kind: 'peace' }).accept;
     case 'demand-tribute':
       return evaluateProposal(game, ev.from, pid, { kind: 'tribute', gold: ev.gold ?? 0 }).accept;
+    case 'request-war': {
+      const me = game.civs[pid]!;
+      const foe = ev.enemyId;
+      if (foe === undefined || senateBlocksWar(game, me, foe)) return false;
+      const st = treatyState(game, me, foe);
+      return (st === 'none' || st === 'ceasefire') && effectiveAttitude(game, pid, foe) < -20 && civPower(game, pid) >= civPower(game, foe) * 1.2;
+    }
+    case 'offer-surrender':
+      return true;
     case 'propose-tech-swap':
       return evaluateProposal(game, ev.from, pid, { kind: 'tech-swap', give: ev.giveTech!, take: ev.takeTech! }).accept;
     case 'propose-alliance':

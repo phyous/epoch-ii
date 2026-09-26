@@ -25,6 +25,7 @@ import {
   senateBlocksWar,
   spaceTargetCity,
   treatyState,
+  pairKey,
   type Personality,
 } from './diplomacy';
 import { aiConsiderPeace, aiConsiderTreaty, aiContactHuman, aiDealWithAIs, warSpeech } from './aiDiplo';
@@ -219,8 +220,8 @@ function affordableUpkeep(ctx: Ctx, maintenance: number, id = ''): boolean {
     ctx.upkeepHeadroom = Math.floor(trade * 0.45) - civBuildingMaintenance(ctx.game.cities, ctx.civId, ctx.civ);
     ctx.tradeTotal = trade;
   }
-  const rich = ctx.civ.gold >= 150 + ctx.cities.length * 20;
-  if (rich) return true;
+  // tune: no "rich" bypass any more. A treasury fat from a low science rate bought
+  // upkeep that then kept the science rate low (70% of trade went to upkeep).
   // tune: every other building must fit the upkeep budget too. Cheap ones (Granary,
   // Courthouse, Barracks) passing freely let upkeep climb to ~90% of trade, pinning
   // late Republics at a 20-30% science rate.
@@ -366,10 +367,12 @@ function pruneUpkeep(ctx: Ctx): void {
   const armyIds = new Set(mem.army?.members ?? []);
   for (const city of ctx.cities) {
     const sup = game.citySupportCost(city);
-    if (sup.shields <= 1) continue;
+    if (sup.shields <= (ctx.civ.techs.includes('space_flight') ? 0 : 1)) continue;
     const y = calcCityYield(city, game.map, ctx.civ, capitalDist(ctx, city), game.cities);
     const gross = y.shields + (y.upkeepShields ?? 0);
-    let excess = sup.shields - Math.max(1, Math.floor(gross / 4));
+    // tune: in the space age every idle shield goes to the ship.
+    const spaceAge = ctx.civ.techs.includes('space_flight');
+    let excess = spaceAge ? sup.shields : sup.shields - Math.max(1, Math.floor(gross / 4));
     if (excess <= 0) continue;
     const extras = mine
       .filter(
@@ -551,6 +554,9 @@ const RESEARCH_GOALS = [
   'superconductor',
 ];
 
+/** Late-game research plan: the spaceship's advances (tune). */
+const SPACE_GOALS = ['computers', 'space_flight', 'plastics', 'superconductor'];
+
 const MILITARY_GOALS = ['bronze_working', 'warrior_code', 'iron_working', 'feudalism', 'gunpowder', 'conscription'];
 
 /** First not-yet-known prerequisite of `goal` that is researchable now. */
@@ -616,7 +622,10 @@ function manageResearch(ctx: Ctx): void {
     // rules.txt AI value and its civilized(+)/militaristic(−) modifier for this leader.
     const lean = ctx.pers.militarism > 0 ? -1 : ctx.pers.militarism < 0 ? 1 : 0;
     const cands: string[] = [];
-    for (const g of RESEARCH_GOALS) {
+    // tune: from Electricity on, the space race is the research plan (Civ II AIs
+    // beeline Space Flight); other advances fill in only when that path is blocked.
+    const goals = civ.techs.includes('electricity') ? [...SPACE_GOALS, ...RESEARCH_GOALS] : RESEARCH_GOALS;
+    for (const g of goals) {
       const step = stepTowardTech(civ, g, ids);
       if (step && !cands.includes(step)) cands.push(step);
       if (cands.length >= 3) break;
@@ -698,8 +707,11 @@ function manageDiplomacy(ctx: Ctx): void {
     if (senateBlocksWar(game, civ, other.id)) continue;
     // tune: 30 -> 50 turns before re-opening a war on a recent foe (fewer, longer wars).
     if (game.turn - (mem.lastPeace[other.id] ?? -100) < 50) continue;
+    if (game.turn - (d.lastCeasefire?.[pairKey(civ.id, other.id)] ?? -100) < 50) continue;
     if (!theirCities.length) continue;
     const runaway = d.runaway === other.id;
+    // tune: one war of opportunity per 40 turns (Civ II AIs consolidate between wars).
+    if (!runaway && game.turn - Math.max(-100, ...Object.values(mem.warStart)) < 40) continue;
     // tune: in the space age a civ builds its ship rather than opening new wars,
     // except against the runaway leader (whose capital holds its ship).
     if (civ.techs.includes('space_flight') && !runaway) continue;
@@ -2139,7 +2151,9 @@ function manageCities(ctx: Ctx): void {
     military: military.length,
     attackers: military.filter((u) => isAttacker(u) && !ctx.garrisonIds.has(u.id)).length,
     wantAttackers: ctx.warCivs.length || mem.warPlan
-      ? Math.max(6, Math.ceil(cityCount * (1 + ctx.pers.militarism * 0.2)))
+      ? // tune: war appetite by personality — militaristic and aggressive leaders field
+        // half again as many strike units; peaceful ones one per city.
+        Math.max(6, Math.ceil(cityCount * (1 + Math.max(0, ctx.pers.militarism) * 0.5 + Math.max(0, ctx.pers.aggression) * 0.25)))
       : game.cities.some((c) => c.civId === BARBARIAN_CIV_ID)
         ? 2
         : ctx.pers.militarism > 0 && game.turn >= ctx.diff.aiFirstWarTurn - 20
@@ -2147,7 +2161,9 @@ function manageCities(ctx: Ctx): void {
           : 0,
     wonderInProgress: new Set(),
     // Units beyond each city's free allowance cost a shield a turn.
-    unitRoom: Math.max(cityCount, cityCount * freeUnitsPerCity(ctx.civ)) + (ctx.warCivs.length ? cityCount : 0),
+    // tune: at war (or massing for one) a civ carries a strike force beyond its
+    // garrisons — under the Republic (no free units) the old +1 per city left no room.
+    unitRoom: Math.max(cityCount, cityCount * freeUnitsPerCity(ctx.civ)) + (ctx.warCivs.length || mem.warPlan ? Math.ceil(cityCount * 1.5) + 2 : 0),
   };
   // Capital first: it drives early expansion.
   const ordered = [...ctx.cities].sort(
@@ -2665,7 +2681,9 @@ function manageRates(ctx: Ctx): void {
   for (let sci = top; sci > 0; sci--) {
     const net = netAt(sci);
     const reserve = 25 + ctx.cities.length * 3;
-    if (net >= 1 || civ.gold + net * 20 >= reserve || (floorNet < 0 && net >= floorNet - 1 && civ.gold > reserve)) {
+    // tune: a big treasury is spent on research over ~12 turns (was 20), not hoarded.
+    const runway = civ.gold > reserve * 3 ? 12 : 20;
+    if (net >= 1 || civ.gold + net * runway >= reserve || (floorNet < 0 && net >= floorNet - 1 && civ.gold > reserve)) {
       chosen = sci;
       break;
     }

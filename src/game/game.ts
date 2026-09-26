@@ -135,6 +135,7 @@ import {
   tickCeasefires,
   adjustAttitude,
   noteCityGain,
+  markVendetta,
   adjustReputation,
   ensureDiplo,
   createDiploState,
@@ -4238,6 +4239,9 @@ export class Game {
       const flipped = this.revoltCity(city, result.inciteToCivId, { incite: true, keepBuildings: !!result.keepBuildings });
       if (!flipped) {
         this.log('Incite revolt failed to transfer ownership.', 'spy');
+      } else {
+        // DIP-22: a civ whose city was incited away swears a vendetta.
+        markVendetta(this, target.id, actor.id);
       }
     } else {
       const incident = result.incident ? this.spyIncident(actor.id, target.id, !!result.nuclearOutrage, true) : '';
