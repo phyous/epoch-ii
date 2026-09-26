@@ -99,6 +99,8 @@ test.describe('gaps2: tutorial, advice, unit list, options', () => {
       w.__epochApp.openCityById(cid);
     }, id);
     await expect(page.locator('[data-testid^="prod-advice-"]').first()).toBeVisible({ timeout: 5000 });
+    await page.locator('[data-testid^="prod-advice-"]').first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(700);
     await page.screenshot({ path: `${SHOTS}/advice-1440.jpg`, type: 'jpeg', quality: 55 });
     // Off in Game Options: no chips.
     await page.evaluate(() => {
