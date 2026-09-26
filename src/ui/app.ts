@@ -5696,6 +5696,10 @@ export class App {
       this.root.querySelector('#game')?.classList.toggle('act-sheet-open', !!sheetHtml);
     }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
+    // Phone: the disc rides on the panel's top edge; measure now (not a frame late).
+    const shell = this.root.querySelector('#game') as HTMLElement | null;
+    const card = this.root.querySelector('[data-testid="hud-unit-card"]') as HTMLElement | null;
+    if (shell && card) shell.style.setProperty('--panel-h', `${card.offsetParent ? card.offsetHeight : 0}px`);
   }
 
   /**
@@ -5735,7 +5739,7 @@ export class App {
       'to-ship': 6,
       goto: 7,
       transform: 7,
-      'cargo-pick': 9,
+      'cargo-pick': 3,
     };
     return R[a] ?? 8;
   }
@@ -7599,10 +7603,10 @@ export class App {
       </section>`;
     const catalogSec = `<section class="city-sec city-catalog" data-tab="production" data-testid="city-catalog"${this.cityCatalog ? '' : ' hidden'}>
         <div class="city-eyebrow"><span>Change production</span><span class="city-eyebrow-r">+ queues after ${escAttr(prodName)}</span></div>
-        <div class="prod-tabs city-subtabs" data-testid="prod-tabs" role="tablist">
-          <button type="button" role="tab" data-prod-tab="units" aria-selected="${this.cityProdTab === 'units'}" class="${this.cityProdTab === 'units' ? 'active' : ''}">Units</button>
-          <button type="button" role="tab" data-prod-tab="buildings" aria-selected="${this.cityProdTab === 'buildings'}" class="${this.cityProdTab === 'buildings' ? 'active' : ''}">Buildings</button>
-          <button type="button" role="tab" data-prod-tab="wonders" aria-selected="${this.cityProdTab === 'wonders'}" class="${this.cityProdTab === 'wonders' ? 'active' : ''}">Wonders</button>
+        <div class="prod-tabs city-subtabs" data-testid="prod-tabs" role="group" aria-label="Catalogue">
+          <button type="button" data-prod-tab="units" aria-pressed="${this.cityProdTab === 'units'}" class="${this.cityProdTab === 'units' ? 'active' : ''}">Units</button>
+          <button type="button" data-prod-tab="buildings" aria-pressed="${this.cityProdTab === 'buildings'}" class="${this.cityProdTab === 'buildings' ? 'active' : ''}">Buildings</button>
+          <button type="button" data-prod-tab="wonders" aria-pressed="${this.cityProdTab === 'wonders'}" class="${this.cityProdTab === 'wonders' ? 'active' : ''}">Wonders</button>
         </div>
         <div class="prod-list" data-testid="prod-list">${catalogList}</div>
       </section>`;

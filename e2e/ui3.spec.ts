@@ -115,8 +115,11 @@ for (const vp of PHONES) {
               if (sheet) {
                 const sr = rect(sheet);
                 for (const bx of boxes) {
+                  // Design wave 2: on landscape phones the sheet opens beside the left rail, so
+                  // test real overlap (both axes), not just vertical stacking.
+                  const ix = Math.min(sr.right, bx.r.right) - Math.max(sr.left, bx.r.left);
                   const iy = Math.min(sr.bottom, bx.r.bottom) - Math.max(sr.top, bx.r.top);
-                  if (iy > 0.5) problems.push(`${id}@${s.where}: More sheet covers ${bx.id}`);
+                  if (ix > 0.5 && iy > 0.5) problems.push(`${id}@${s.where}: More sheet covers ${bx.id}`);
                 }
               }
               checked++;

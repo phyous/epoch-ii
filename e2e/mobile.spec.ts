@@ -93,9 +93,12 @@ for (const vp of VIEWPORTS) {
       expect(barBox.height).toBeGreaterThanOrEqual(44);
       expect(barBox.x + barBox.width).toBeLessThanOrEqual(vp.width);
       expect(barBox.y + barBox.height).toBeLessThanOrEqual(vp.height);
-      for (const id of ['hud-year', 'hud-gold', 'hud-science', 'hud-turn']) {
+      for (const id of ['hud-year', 'hud-gold', 'hud-science']) {
         await expect(page.getByTestId(id)).toBeVisible();
       }
+      // Design wave 2 (mock hud-phone): the floating bar shows the year only; the turn number
+      // stays in the DOM for the drawer title and screen readers.
+      await expect(page.getByTestId('hud-turn')).toBeAttached();
       // Map canvas: full width, backing store scaled by devicePixelRatio.
       const canvas = await page.evaluate(() => {
         const c = document.querySelector('#map-canvas') as HTMLCanvasElement;

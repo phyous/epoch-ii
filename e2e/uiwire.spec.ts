@@ -813,7 +813,8 @@ test.describe('UI wiring (phone 390x844)', () => {
     });
     await expect(page.getByTestId('btn-sheet-build')).toBeVisible();
     await expect(page.getByTestId('btn-sheet-more')).toBeVisible();
-    await expect(page.getByTestId('btn-disband')).toHaveCount(0);
+    // Design wave 2: closed, the More orders stay in the DOM (hidden) so the ☰ Orders menu can list them.
+    await expect(page.getByTestId('btn-disband')).toBeHidden();
     await page.getByTestId('btn-sheet-more').click();
     await expect(page.getByTestId('action-sheet-more')).toBeVisible();
     await expect(page.getByTestId('btn-disband')).toBeVisible();

@@ -957,9 +957,7 @@ html.reduce-motion .au-confirm { animation: au-open 150ms linear both; }
 /* ——————————————————————————————————————————————————————————————
  * Diplomacy list: leader medallions
  * —————————————————————————————————————————————————————————————— */
-@media (min-width: 700px) {
-  .overlay > .modal.diplo-modal { width: min(960px, calc(100vw - 64px)); max-width: min(960px, calc(100vw - 64px)); }
-}
+/* The list is an lg window (windows.ts); on landscape phones it fills the screen like every lg window. */
 .dl-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(256px, 288px));

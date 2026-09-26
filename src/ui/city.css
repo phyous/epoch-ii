@@ -580,8 +580,8 @@
   box-shadow: none;
   text-shadow: none;
 }
-.city-v2 .city-subtabs > button[aria-selected='true'] { color: var(--ink-900); }
-.city-v2 .city-subtabs > button[aria-selected='true']::after {
+.city-v2 .city-subtabs > button[aria-pressed='true'] { color: var(--ink-900); }
+.city-v2 .city-subtabs > button[aria-pressed='true']::after {
   content: '';
   position: absolute;
   left: 0;
