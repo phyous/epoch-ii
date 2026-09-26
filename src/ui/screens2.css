@@ -1041,3 +1041,11 @@ button.sv-empty:active { transform: translateY(1px); }
   background: radial-gradient(closest-side, rgba(13, 9, 6, 0.72), rgba(13, 9, 6, 0.45) 60%, transparent);
   pointer-events: none;
 }
+/* Phone sheet head: the name ellipsises before the ? button instead of running under it */
+.tech-tree-modal .tech-sheet-title { min-width: 0; }
+.tech-tree-modal .tech-detail-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.tech-tree-modal .tech-detail-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tech-tree-modal .tech-sheet-title .tech-detail-head h3 { overflow: hidden !important; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 699px) {
+  .tech-tree-modal .tech-sheet-cta .tech-research-btn { padding: 0 var(--sp-3); }
+}
