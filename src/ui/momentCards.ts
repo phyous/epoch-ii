@@ -297,7 +297,7 @@ export function rivalWonderMoment(m: Moments, id: string, city: City): MomentSpe
         <span class="mo-notice-art">${wonderSpriteHtml(id, 2)}</span>
         <span class="mo-notice-text">
           <span class="mo-label">A wonder of the world</span>
-          <b data-testid="moment-rival-wonder">${esc(who)} completed ${esc(b.name)}${esc(where)}.</b>
+          <b data-testid="moment-rival-wonder-text">${esc(who)} completed ${esc(b.name)}${esc(where)}.</b>
           <span class="mo-notice-sub">${yearLabel(g.year)} · ${esc(String(b.effect).replace(/^Wonder:\s*/i, ''))}</span>
         </span>
       </div>`,
@@ -322,7 +322,7 @@ export function rivalStartMoment(m: Moments, rival: City, mine: City): MomentSpe
         <span class="mo-notice-art">${wonderSpriteHtml(b.id, 2)}</span>
         <span class="mo-notice-text">
           <span class="mo-label">Word from our embassy</span>
-          <b data-testid="moment-rival-start">The ${esc(civ?.name ?? 'rivals')} have begun ${esc(b.name)} in ${esc(rival.name)}.</b>
+          <b data-testid="moment-rival-start-text">The ${esc(civ?.name ?? 'rivals')} have begun ${esc(b.name)} in ${esc(rival.name)}.</b>
           <span class="mo-notice-sub">${esc(mine.name)} is building it too. Only one city in the world can finish it.</span>
         </span>
       </div>`,

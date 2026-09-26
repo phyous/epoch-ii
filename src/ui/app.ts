@@ -4260,8 +4260,9 @@ export class App {
           this.namePromptCityId = null;
           this.updateHUD();
           this.requestRender();
-          this.afterFoundCityUi();
           if (this.screen === 'playing') this.focusPlayShell();
+          // Let the banner beat land before the first city's science picker.
+          window.setTimeout(() => this.afterFoundCityUi(), 1600);
         } else if (g.screen === 'city') this.showCity();
         else if (ok) {
           this.afterFoundCityUi();

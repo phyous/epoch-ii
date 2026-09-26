@@ -296,7 +296,8 @@ export class Moments {
     return out;
   }
 
-  private rivalStarts(): MomentSpec[] {
+  /** Rival wonder starts not yet announced (checked after every End Turn; public for tests). */
+  rivalStarts(): MomentSpec[] {
     const g = this.game!;
     const pid = g.config.playerCivId;
     const me = g.playerCiv;
