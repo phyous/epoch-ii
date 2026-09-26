@@ -69,6 +69,7 @@ import { townStripHtml, bindTownStrip } from './townStrip';
 import { watchWindows } from './windows';
 import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
+import { startCombatBeat } from './combatBeat';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow } from './saves2';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
@@ -3316,6 +3317,8 @@ export class App {
     if (tile.x !== r.hoverX || tile.y !== r.hoverY) this.requestRender();
     r.hoverX = tile.x;
     r.hoverY = tile.y;
+    r.hoverSX = sx;
+    r.hoverSY = sy;
     if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) {
       canvas.style.cursor = 'default';
       return;
@@ -3933,7 +3936,8 @@ export class App {
       const pulse =
         (!!sel && sel.civId === g.config.playerCivId && since > 80) ||
         ((this.renderer.floaters.length > 0 || this.renderer.bursts.length > 0) && since > 33) ||
-        (this.renderer.slides.size > 0 && since > 15);
+        (this.renderer.slides.size > 0 && since > 15) ||
+        this.renderer.wantsFrame(now, since);
       if (this.renderDirty || panning || pulse || since > 500) {
         this.renderDirty = false;
         this.lastRenderAt = now;
@@ -6430,6 +6434,8 @@ export class App {
         color: won ? '#6CD07A' : '#F06A58',
         born: performance.now(),
       });
+      // Combat beat on the map (lunge, hit flashes, HP drain, loser fades); retimes the two above.
+      startCombatBeat(this, g, fb.seq);
       void pid;
       this.requestRender();
     }
