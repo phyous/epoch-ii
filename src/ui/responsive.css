@@ -440,3 +440,36 @@ button.science-pick-row > * { max-width: 100%; }
   .title-frame-body { padding: 0.8rem 1rem 1rem; }
   .title-banner { max-height: 72px; width: auto; }
 }
+
+/*
+ * Touch targets (iOS sweep 2026-09): controls that measured under 44px on an iPhone in the
+ * city sheet, production catalogue, advisors, pedia, options, tech tree and HUD. Scoped to
+ * coarse pointers so desktop density is unchanged.
+ */
+@media (pointer: coarse) {
+  [data-testid^='auto-prod-'],
+  [data-testid='btn-add-entertainer'], [data-testid='btn-add-taxman'], [data-testid='btn-add-scientist'],
+  [data-testid^='present-'],
+  [data-testid='btn-city-view'], [data-testid='btn-city-autoassign'],
+  [data-testid='trade-open-rates'], [data-testid^='advisor-link-'],
+  [data-testid='btn-coach-dismiss'], [data-testid^='unit-stack-'],
+  [data-testid^='opt-'][type='button'], .options-modal .options-row button,
+  .production-picker-modal .prod-tabs > button, .city-v2 [data-prod-tab] {
+    min-height: 44px !important;
+  }
+  [data-testid^='prod-help-'], [data-testid^='enqueue-'], [data-testid^='present-sentry'], [data-testid^='present-fortify'],
+  [data-testid='tech-pedia-btn'], [data-testid^='auto-prod-'] {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  [data-testid='advisor-tip'] { min-height: 44px !important; align-items: center; }
+  /* Text tabs: the label can be short ("All", "Units"); pad the hit area, not the look. */
+  [data-testid^='pedia-cat-'], [data-testid^='advisor-tab-'], [data-testid^='mil-page-'], .city-v2 .city-tab {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  .city-v2 .city-rename > summary { display: flex; align-items: center; min-height: 44px !important; }
+}
+@media (pointer: coarse) {
+  .city-v2 .prod-help, .city-v2 .prod-queue-add, .prod-help { width: 44px !important; max-width: none !important; }
+}
