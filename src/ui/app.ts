@@ -61,6 +61,7 @@ import { glyph } from './glyphs';
 import { playExit, watchEnter } from './motion';
 import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
+import { cityViewButtonHtml, bindCityViewButton } from './cityView';
 import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
 import { installMenus, toggleMenuPanel } from './menus';
 import { Moments } from './moments';
@@ -7247,6 +7248,7 @@ export class App {
             <div class="city-view-panel">
               ${cityNavHtml(this, city)}
               <div class="city-sprite" style="${citySpriteStyle}" title="${civDef.name} city"></div>
+              ${cityViewButtonHtml()}
               <div class="city-view-meta">
                 <div data-testid="city-coast-label">${
                   isCoastal(g.map, city.x, city.y)
@@ -7691,6 +7693,7 @@ export class App {
       this.updateHUD();
     });
     bindCityExtras(this, overlay, city);
+    bindCityViewButton(this, overlay, city);
     bindPediaLinks(this, overlay);
     this.bindModalClose(overlay, () => {
       this.namePromptCityId = null;

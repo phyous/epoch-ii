@@ -30,6 +30,7 @@ import {
   type AnimPref,
 } from './mapview';
 import { cycleCity } from './cityscreen-extras';
+import { showCityView, cityViewTarget } from './cityView';
 import { quitFlow, exportSave, pickImportFile } from './saves2';
 import { exportWorldFile } from './premadeUi';
 import { cheatActive, toggleCheatMode, showCheatPanel, cheatRevealMap, type CheatSection } from './cheat';
@@ -200,6 +201,7 @@ export const COMMANDS: Command[] = [
   { id: 'zoommax', group: 'view', label: 'Max Zoom In', keys: [k('z', { ctrl: true })], run: (a) => zoomMaxIn(a) },
   { id: 'zoommed', group: 'view', label: 'Medium Zoom Out', keys: [k('x', { shift: true })], run: (a) => zoomMediumOut(a) },
   { id: 'zoommin', group: 'view', label: 'Max Zoom Out', keys: [k('x', { ctrl: true })], run: (a) => zoomMaxOut(a) },
+  { id: 'cityview', group: 'view', label: 'City View', sep: true, run: (a) => showCityView(a), enabled: (a) => !!cityViewTarget(a), hint: 'The selected city as a little town' },
   { id: 'anim', group: 'view', label: 'Animate Unit Moves', sep: true, run: (a) => cycleAnim(a), checked: () => animPref() !== 'off', hint: 'All · Own only · Off' },
   // Orders (static entries; the unit's own orders are added live from the order panel)
   { id: 'nextunit', group: 'orders', label: 'Next Unit', keys: [k('Tab')], mapOnly: true, run: (a) => a.selectNextMovableUnit() && a.updateHUD(), hint: 'handled by the map' },

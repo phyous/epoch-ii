@@ -19,10 +19,10 @@ import path from 'path';
 import fs from 'fs';
 import { Frame, PAL, outline, blit, writePNG, contactSheet, tint, gameZoomSheet, OUT, ROOT, TEAM_KEYS, OUTLINE } from './lib.mjs';
 
-const FW = 64;
-const FH = 64;
-const CX = 32;
-const CY = 48;
+export const FW = 64;
+export const FH = 64;
+export const CX = 32;
+export const CY = 48;
 
 /* ---------- raster helpers ---------- */
 function inPoly(px, py, pts) {
@@ -55,7 +55,7 @@ const C = (ch) => PAL[ch];
  * ('flat' | 'hip' | 'gable' | 'spire' | 'dome' | 'none'), roof ramp chars [hi, mid, dark], roofH,
  * windows: { ch, every, rows } simple window grid, door: true.
  */
-function prism(city, bx, by, a, b, h, opts = {}) {
+export function prism(city, bx, by, a, b, h, opts = {}) {
   const f = new Frame(FW, FH);
   const [wl, wr] = opts.wall ?? ['k', 'l'];
   const B = [bx, by];
@@ -142,7 +142,7 @@ function prism(city, bx, by, a, b, h, opts = {}) {
   outline(f);
   blit(city, f, 0, 0);
 }
-function lineTo(f, p, q, c) {
+export function lineTo(f, p, q, c) {
   const n = Math.max(Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1]));
   for (let i = 0; i <= n; i++) f.set(Math.round(p[0] + ((q[0] - p[0]) * i) / n), Math.round(p[1] + ((q[1] - p[1]) * i) / n), c);
 }
@@ -151,7 +151,7 @@ function lineIso(f, p, q, c) {
 }
 
 /* ---------- props ---------- */
-function tree(city, x, y, big = false) {
+export function tree(city, x, y, big = false) {
   const f = new Frame(FW, FH);
   const r = big ? 4 : 3;
   for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
@@ -161,7 +161,7 @@ function tree(city, x, y, big = false) {
   outline(f);
   blit(city, f, 0, 0);
 }
-function well(city, x, y) {
+export function well(city, x, y) {
   const f = new Frame(FW, FH);
   for (let dx = -2; dx <= 2; dx++) { f.set(x + dx, y, C('N')); f.set(x + dx, y - 1, C(dx < 0 ? 'M' : 'N')); }
   f.set(x - 1, y - 1, C('I')); f.set(x, y - 1, C('I')); f.set(x + 1, y - 1, C('H'));
@@ -170,7 +170,7 @@ function well(city, x, y) {
   outline(f);
   blit(city, f, 0, 0);
 }
-function banner(city, x, y, h = 10) {
+export function banner(city, x, y, h = 10) {
   const f = new Frame(FW, FH);
   for (let k = 0; k <= h; k++) f.set(x, y - k, C('i'));
   for (let yy = 0; yy < 4; yy++) for (let xx = 1; xx <= 5 - (yy % 2); xx++) f.set(x + xx, y - h + yy, C(yy === 0 ? '1' : yy === 3 ? '3' : '2'));
@@ -178,7 +178,7 @@ function banner(city, x, y, h = 10) {
   outline(f);
   blit(city, f, 0, 0);
 }
-function fire(city, x, y) {
+export function fire(city, x, y) {
   const f = new Frame(FW, FH);
   f.set(x - 1, y, C('h')); f.set(x, y, C('i')); f.set(x + 1, y, C('h'));
   f.set(x, y - 1, C('W')); f.set(x - 1, y - 1, C('X')); f.set(x + 1, y - 1, C('X')); f.set(x, y - 2, C('V'));
@@ -187,7 +187,7 @@ function fire(city, x, y) {
 }
 
 /* ---------- walls (variant) ---------- */
-function wallRing(city, part) {
+export function wallRing(city, part) {
   // diamond ring around the tile centre; `part` 'back' draws the two rear edges, 'front' the two front edges + towers
   const a = 14; // ring spans 56 px wide, centred on the tile
   const Bp = [CX, CY + 11];
@@ -276,7 +276,7 @@ function tier3(city) {
   tree(city, 14, 56);
 }
 
-const TIERS = [tier0, tier1, tier2, tier3];
+export const TIERS = [tier0, tier1, tier2, tier3];
 
 export function renderCity(tier, walled) {
   const city = new Frame(FW, FH);
