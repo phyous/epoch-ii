@@ -616,12 +616,13 @@ export class Moments {
 
   setWaiting(on: boolean): void {
     const root = this.app.root;
-    for (const sel of ['[data-testid="btn-endturn"]', '[data-testid="btn-endturn-bar"]', '[data-testid="btn-endturn-toast"]']) {
-      const b = root.querySelector(sel) as HTMLElement | null;
-      if (!b) continue;
+    // The next-action disc shows "Waiting…" with a slow ring (DIRECTION §5.6).
+    const b = root.querySelector('[data-testid="btn-endturn"]') as HTMLElement | null;
+    if (b) {
       b.classList.toggle('is-waiting', on);
       if (on) b.setAttribute('aria-busy', 'true');
       else b.removeAttribute('aria-busy');
+      this.app.syncEndTurnToast();
     }
     let pill = root.querySelector('[data-testid="turn-waiting"]') as HTMLElement | null;
     if (on) {
@@ -778,7 +779,7 @@ export class Moments {
         <span class="mo-found-eyebrow">Name this city</span>
         <form class="mo-found-form" data-testid="beat-city-rename-form">
           <input type="text" maxlength="24" value="${escHtml(c.name)}" aria-label="City name" data-testid="beat-city-rename-input" />
-          <button type="submit" class="mo-found-ok" data-testid="beat-city-rename-ok">OK</button>
+          <button type="submit" class="btn btn--primary btn--sm mo-found-ok" data-testid="beat-city-rename-ok">OK</button>
         </form>`;
       const input = ribbon.querySelector('input') as HTMLInputElement;
       input.focus();

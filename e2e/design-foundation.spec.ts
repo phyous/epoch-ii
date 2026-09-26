@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -91,7 +92,7 @@ test.describe('Design foundation', () => {
       [...document.querySelectorAll('button')].map((b) => b.textContent ?? '').filter((t) => /[✕✓▸▾▴▲▼→]/.test(t))
     );
     expect(bad).toEqual([]);
-    await page.getByTestId('btn-options').click();
+    await (await hudItem(page, 'btn-options')).click();
     await expect(page.getByTestId('options-modal')).toBeVisible();
     await expect(page.locator('[data-testid="btn-options-close"] svg')).toHaveCount(1);
     const title = page.locator('[data-testid="options-modal"] .title-text');
@@ -101,7 +102,7 @@ test.describe('Design foundation', () => {
   test('window motion: enter animates on open; exit leaves no trace in the DOM', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('btn-options').click();
+    await (await hudItem(page, 'btn-options')).click();
     const anim = await page.evaluate(() => {
       const f = document.querySelector('[data-testid="options-modal"] .civ2-frame') as HTMLElement;
       const a = getComputedStyle(f);

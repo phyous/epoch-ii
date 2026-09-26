@@ -92,7 +92,7 @@ for (const vp of PHONES) {
               app.updateHUD();
               const btns = [
                 ...document.querySelectorAll(
-                  '[data-testid="action-buttons"] > button, [data-testid="action-more-slot"] button, [data-testid="btn-endturn-bar"]'
+                  '[data-testid="action-buttons"] > button, [data-testid="action-more-slot"] button, [data-testid="btn-endturn"]' // wave 2: the disc replaced btn-endturn-bar
                 ),
               ].filter((b) => (b as HTMLElement).offsetParent !== null && rect(b).width > 0);
               const boxes = btns.map((b) => ({ id: (b as HTMLElement).dataset.testid ?? (b as HTMLElement).dataset.action, r: rect(b) }));
@@ -115,8 +115,11 @@ for (const vp of PHONES) {
               if (sheet) {
                 const sr = rect(sheet);
                 for (const bx of boxes) {
+                  // Design wave 2: on landscape phones the sheet opens beside the left rail, so
+                  // test real overlap (both axes), not just vertical stacking.
+                  const ix = Math.min(sr.right, bx.r.right) - Math.max(sr.left, bx.r.left);
                   const iy = Math.min(sr.bottom, bx.r.bottom) - Math.max(sr.top, bx.r.top);
-                  if (iy > 0.5) problems.push(`${id}@${s.where}: More sheet covers ${bx.id}`);
+                  if (ix > 0.5 && iy > 0.5) problems.push(`${id}@${s.where}: More sheet covers ${bx.id}`);
                 }
               }
               checked++;
@@ -363,6 +366,9 @@ test.describe('ui3 units here + naval (phone 390x844)', () => {
       g.cameraX = bx + 1;
       g.cameraY = by + 1;
       g.screen = 'playing';
+      // Design wave 2: world-event notifications float on the right edge; clear them so the
+      // beach taps below land on the map.
+      w.__epochApp.notifs?.clear();
       w.__epochApp.closeOverlayToMap();
       w.__epochApp.updateHUD();
       w.__epochApp.renderer.render(g);
@@ -400,6 +406,14 @@ test.describe('ui3 units here + naval (phone 390x844)', () => {
     }, d.ship);
     taps++;
     await page.getByTestId('btn-disembark').tap();
+    // Design wave 2: the next-action disc floats bottom-right on phones; centre the beach so the
+    // landing tap reaches the map (a player pans the same way).
+    await page.evaluate(({ bx, by }) => {
+      const w = window as unknown as W;
+      w.__epochGame.cameraX = bx + 4;
+      w.__epochGame.cameraY = by + 1;
+      w.__epochApp.renderer.render(w.__epochGame);
+    }, { bx, by });
     const beach = await tileClient(page, bx + 4, by + 1);
     await tap(beach.x, beach.y + 4);
     const landed = await page.evaluate((d) => {
@@ -712,10 +726,12 @@ test.describe('ui3 production (phone 390x844)', () => {
     });
     expect(d.prod).toBeTruthy();
     await expect(page.getByTestId('production-picker')).toHaveCount(0);
-    const toast = page.getByTestId('prod-toast').first();
+    // Design wave 2 (task 25): auto-chosen builds land in the right-edge notification stack;
+    // tapping the notification opens the city.
+    const toast = page.getByTestId('notif').first();
     await expect(toast).toBeVisible();
-    await expect(toast).toContainText(`${d.name} →`);
-    await page.getByTestId('prod-toast-change').first().tap();
+    await expect(toast.locator('.notif')).toHaveAttribute('aria-label', new RegExp(`${d.name} builds`));
+    await toast.locator('.notif').tap();
     await expect(page.getByTestId('city-modal')).toBeVisible();
     // Per-city Repeat: the finished unit is queued again.
     await page.getByTestId('auto-prod-repeat').tap();
@@ -821,7 +837,7 @@ test.describe('ui3 tips (phone 390x844, new game)', () => {
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
     for (let i = 0; i < 8; i++) {
       if (await page.getByTestId('btn-found').isVisible()) break;
-      await page.getByTestId('btn-endturn-bar').click();
+      await page.getByTestId('btn-endturn').click(); // wave 2: the next-action disc
     }
     const tip = page.getByTestId('coach-mark');
     await expect(tip).toBeVisible();

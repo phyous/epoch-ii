@@ -24,6 +24,26 @@ export const TIPS: TipDef[] = [
   { id: 'endturn', touch: 'Everyone has orders. Tap End Turn to let the world move.', desk: 'Everyone has orders. Press End Turn (Enter) to let the world move.' },
 ];
 
+/**
+ * Loading-screen tips (DIRECTION §10 "Loading"): one short line of historical flavour
+ * with a grain of strategy, shown in the serif while the sprites load.
+ */
+export const LOADING_TIPS: string[] = [
+  'Wonders completed early echo through the ages.',
+  'Rivers carry trade: a city on the water grows rich.',
+  'A walled city shrugs off a siege that would break an open town.',
+  'A caravan that reaches a distant city opens a trade route that pays for generations.',
+  'Every great library began with a single scroll. Writing leads to Libraries.',
+  'A temple costs less than a riot.',
+  'Rome was not built in a day, but its roads were laid first.',
+  'An embassy tells you more than a spy: treasury, advances and the mood of the court.',
+  'Veterans fight half again as hard. Barracks remember every battle.',
+  'The sea is a road. Map Making puts settlers aboard for new shores.',
+  'Under Despotism the land gives grudgingly. A better government feeds more mouths.',
+  'Celebrating cities in a Republic grow of their own accord.',
+  'Hills make the stoutest city sites: they see farther and hold longer.',
+];
+
 const KEY = 'epoch-ii-tips';
 
 interface TipState {

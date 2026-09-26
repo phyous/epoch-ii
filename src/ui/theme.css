@@ -84,14 +84,14 @@ button, input, select, textarea { font-family: inherit; }
   --parch-400: #c4a86f;
   --ink-900: #1f170f;
   --ink-700: #4b3a27;
-  --ink-500: #6e5a41;
+  --ink-500: #624f37;
   --ink-on-oak: #f4e8c8;
   --ink-on-oak-muted: #c7b08a;
   --abyss-900: #0a0f16;
   --abyss-700: #1e160f;
 
   /* Semantic: one hue, one meaning. 600 = on parchment, 400 = fills on oak, 200 = ink on oak */
-  --go-600: #2f6b3a;   --go-400: #4f9a5b;   --go-200: #bfe2b4;
+  --go-600: #2a6033;   --go-400: #4f9a5b;   --go-200: #bfe2b4;
   --war-600: #8e2419;  --war-400: #c2493a;  --war-200: #f1c1b6;
   --lapis-600: #24497f; --lapis-400: #4a78b8; --lapis-200: #c3d6ef;
   --ochre-600: #8a5a0e; --ochre-400: #d49323; --ochre-200: #f4dca8;
@@ -173,8 +173,6 @@ button, input, select, textarea { font-family: inherit; }
 .civ2-frame,
 .units-sheet,
 .title-modal-frame,
-.unit-panel,
-.status-bar,
 .tile-info,
 .coach-mark,
 .diplo-confirm-card {
@@ -209,13 +207,7 @@ button, input, select, textarea { font-family: inherit; }
 .city-sprite,
 .city-radius-mini,
 .hud,
-.hud-side,
-.action-bar,
-.turn-report,
-.ui-toast,
 .tile-tip,
-.prod-toasts,
-.end-turn-toast-inner,
 .combat-feedback {
   --surface: var(--oak-800);
   --surface-raised: var(--oak-700);
@@ -278,19 +270,18 @@ button:focus-visible,
 .modal-body .gov-pick,
 .gov-card,
 .resource-panel,
-.yield-ledger,
+.yield-ledger:not(.city-v2 *),
 .city-view-panel,
 .citizen-block,
-.storage-box,
-.city-col,
-.city-tile-detail,
+.storage-box:not(.city-v2 *),
+.city-col:not(.city-v2 *),
+.city-tile-detail:not(.city-v2 *),
 .pedia-list,
 .modal-body .pedia-list,
 .pedia-detail,
 .tech-detail,
 .tech-toolbar,
 .tech-settings > .tech-settings-sum,
-.empire-rates,
 .spy-menu,
 .end-stats > div,
 .ss-stat,
@@ -495,29 +486,23 @@ button.science-pick-row * {
 /* ——— Tabs / chips on oak plates: bright ink; inactive = same ink, flatter plate ——— */
 .advisor-tab,
 .log-chip,
-.prod-tabs button,
+.prod-tabs:not(.city-subtabs):not(.production-picker-modal *) button,
 .advisor-deep-link,
-.end-turn,
-.end-turn-needs-orders,
-.end-turn-secondary,
-.hurry-btn {
+.hurry-btn:not(.btn) {
   color: var(--btn-ink) !important;
   opacity: 1 !important;
   text-shadow: var(--btn-ink-shadow);
 }
 .advisor-tab:not(.active),
-.prod-tabs button:not(.active) {
+.prod-tabs:not(.city-subtabs):not(.production-picker-modal *) button:not(.active) {
   filter: saturate(0.75) brightness(0.9);
 }
 .log-chip-n,
 .log-chip .log-chip-n {
   color: #ffe08a !important;
 }
-.prod-tabs button.active {
+.prod-tabs:not(.city-subtabs):not(.production-picker-modal *) button.active {
   color: #fff6d8 !important;
-}
-.end-turn-needs-orders {
-  background: linear-gradient(180deg, #7a5a34 0%, #5e3e1e 100%) !important;
 }
 
 /* ——— Disabled = the same button, quieter (DIRECTION §5.1): same shape and plate family,
@@ -526,41 +511,32 @@ button.science-pick-row * {
  *     measured by e2e/tools/visual-audit.mjs). ——— */
 .menu-btn:disabled,
 button:disabled,
-.act-btn.act-disabled,
-.act-btn[aria-disabled="true"],
 button[data-testid="btn-found"].btn-found-blocked {
   opacity: 1 !important;
   filter: saturate(0.3) brightness(0.92) !important;
   cursor: not-allowed;
   transform: none !important;
 }
-button:disabled:not(.menu-btn-primary):not(.btn--primary):not(.tech-research-btn):not(.science-pick-row):not(.gov-pick):not(.prod-row):not(.tech-node):not(.tech-chip):not(.title-item):not(.pedia-item):not(.choice):not(.uh-pick):not(.stack-pick):not(.save-slot-main),
-.act-btn.act-disabled,
-.act-btn[aria-disabled="true"] {
+button:disabled:not(.menu-btn-primary):not(.btn--primary):not(.tech-research-btn):not(.science-pick-row):not(.gov-pick):not(.prod-row):not(.tech-node):not(.tech-chip):not(.title-item):not(.pedia-item):not(.choice):not(.uh-pick):not(.stack-pick):not(.save-slot-main) {
   color: rgba(244, 232, 200, 0.62) !important;
   text-shadow: none !important;
 }
 .menu-btn-primary:disabled,
 .btn--primary:disabled,
-.tech-research-btn:disabled,
-.end-turn:disabled {
+.tech-research-btn:disabled {
   color: rgba(21, 15, 10, 0.72) !important;
 }
 .menu-btn:disabled *,
-button:disabled *,
-.act-btn.act-disabled * {
+button:disabled * {
   color: inherit !important;
   opacity: 1 !important;
 }
 .title-item:disabled { filter: none !important; }
 .title-item:disabled .title-item-label { color: var(--ink-on-oak-muted); }
 .title-item:disabled .glyph { color: var(--ink-on-oak-muted); }
-.end-turn .action-primary-count,
-.action-primary .action-primary-count { color: #fff6ec !important; }
+
 button.science-pick-row.selected .science-pick-blurb,
 button.science-pick-row.selected .science-pick-meta { color: var(--ink-900) !important; }
-.act-btn .act-sub { color: var(--ink-on-oak-muted); }
-.act-btn.act-danger { color: var(--war-200); }
 
 /* ——— Government: locked cards stay readable (lock label + dashed edge, no fade) ——— */
 .gov-card.locked {
@@ -655,10 +631,6 @@ button.science-pick-row.selected .science-pick-meta { color: var(--ink-900) !imp
 /* ——— Saves ——— */
 .save-row.empty { opacity: 1; border-style: dashed !important; }
 
-/* ——— Turn report (dark chrome panel with an oak head) ——— */
-.turn-report-head .turn-report-year,
-.turn-report-head .muted { color: #efdfb8 !important; }
-
 /* Government picks are cards: parchment hover, not the oak plate */
 .gov-pick.available:hover:not(:disabled) {
   background: #f8eed2 !important;
@@ -736,23 +708,6 @@ img.pix-icon,
   image-rendering: pixelated;
 }
 
-/* ——— Desktop coach strip: a floating first-run chip over the map, not a full-width row
- *     (it duplicated the tips and cost ~40px of map height). Mobile keeps its strip. ——— */
-@media (min-width: 901px) and (min-height: 501px) {
-  .game-shell > .coach-strip {
-    position: absolute;
-    top: calc(var(--hud-top-height, 2.625rem) + 10px);
-    left: 12px;
-    max-width: min(760px, calc(100% - 360px));
-    padding: 0.3rem 0.4rem 0.3rem 0.7rem;
-    background: rgba(20, 16, 12, 0.9);
-    border: 1px solid var(--line-strong);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-    font-size: var(--fs-small);
-    color: var(--ink);
-    z-index: 30;
-  }
-}
 .coach-strip kbd {
   color: #fff3d6;
   border-color: #b49440;
@@ -812,14 +767,6 @@ img.pix-icon,
 .title-banner { max-height: none; margin: 4px auto 0.5rem; }
 .end-banner { max-width: 512px; max-height: none; }
 
-/* Empire rate cells sit on the parchment card now — the old navy cells left dark ink on navy. */
-.empire-rates span {
-  background: var(--surface-sunken);
-  color: var(--ink);
-  border: 1px solid var(--line);
-}
-.empire-rates strong { color: var(--accent-brass); }
-
 /* Top-bar tooltip (installHudTips) */
 .hud-tip {
   position: fixed;
@@ -877,35 +824,17 @@ img.pix-icon,
 
 .btn--primary,
 .menu-btn-primary,
-button.primary:not(.act-btn),
-.goto-hint .goto-go,
-.end-turn {
+.goto-hint .goto-go {
   color: var(--oak-900) !important;
   text-shadow: 0 1px 0 rgba(255, 240, 200, 0.5) !important;
   background: var(--plate-brass) !important;
   border-color: var(--brass-700) !important;
   box-shadow: var(--shadow-brass) !important;
 }
-.btn--primary *, .menu-btn-primary *, .end-turn * { color: inherit !important; text-shadow: none; }
-.end-turn .act-key {
-  color: var(--brass-100) !important;
-  background: rgba(40, 28, 12, 0.85);
-}
-
-/* The unit's suggested order (Found City, Open City) is a secondary plate with a brass edge:
- * the one brass-filled primary stays the next-action control (Next Unit / End Turn). */
-.act-btn.primary:not(:disabled):not(.act-disabled),
-.act-btn.act-primary-soft:not(:disabled):not(.act-disabled) {
-  color: var(--brass-100) !important;
-  background: var(--plate-oak-hi) !important;
-  border-color: var(--oak-950) !important;
-  box-shadow: inset 0 0 0 1px var(--brass-400), inset 0 1px 0 rgba(255, 230, 180, 0.2), 0 2px 0 rgba(0, 0, 0, 0.3) !important;
-}
-.act-btn.primary .act-ico,
-.act-btn.act-primary-soft .act-ico { color: var(--brass-300); }
+.btn--primary *,
+.menu-btn-primary * { color: inherit !important; text-shadow: none; }
 
 /* Disclosure chevrons inside labels */
-.glyph.act-chev,
 .glyph.glyph-inline {
   display: inline-block;
   width: 14px;
@@ -923,8 +852,6 @@ button.primary:not(.act-btn),
 .btn--danger,
 button.danger,
 button.war,
-.act-btn.armed,
-.act-btn.act-danger.armed,
 .diplo-row button[data-action="war"] {
   color: #fff1e8 !important;
   text-shadow: 0 1px 0 rgba(0, 0, 0, 0.5) !important;
@@ -980,8 +907,7 @@ button.btn--ghost {
 .btn-footer > .btn--primary,
 .btn-footer > .menu-btn-primary { order: 9; }
 
-.kbd,
-.act-key {
+.kbd {
   font: 800 var(--fs-micro)/1 var(--font-ui);
   letter-spacing: 0.04em;
 }
@@ -991,55 +917,220 @@ button.btn--ghost {
 .menu-btn-primary:focus-visible,
 .btn--primary:focus-visible { outline-color: var(--focus-ring); }
 
-/* ——— Windows: brass triple-ring frame, oak title bar in Cinzel, parchment body ——— */
+/* ——— Windows and sheets (DIRECTION §5.2; design task 7) ———
+ * Anatomy: brass triple-ring frame → oak title bar (56 px, Cinzel, meta on the right, 44 px
+ * close) → parchment body (24 px padding; the only part that scrolls) → optional footer dock
+ * (hairline top, sticky). Four sizes, tagged by src/ui/windows.ts: sm 440 · md 640 · lg 960 ·
+ * full (viewport − 64). Below 700 px every window is a sheet: sm/md rise from the bottom
+ * (grabber, at most 88% tall), lg/full fill the screen with a back chevron. Landscape phones:
+ * sm/md become 420 px panels on the right edge. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-6);
+  background: rgba(8, 6, 4, 0.62);
+  pointer-events: auto;
+}
+.overlay.hidden { display: none; }
 .modal,
 .civ2-frame {
-  border: 0 !important;
-  border-image: none !important;
-  border-radius: var(--r-2) !important;
-  background: var(--parch-surface) !important;
-  box-shadow: var(--frame-brass), var(--e3) !important;
+  --win-w: 640px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink-900);
+  border: 0;
+  border-image: none;
+  border-radius: var(--r-2);
+  background: var(--parch-surface);
+  box-shadow: var(--frame-brass), var(--e3);
 }
-.modal-body,
-.title-modal-body,
-.title-frame-body {
-  background: transparent !important;
+.overlay > .modal,
+.overlay > .ds.win {
+  width: min(var(--win-w), 100%);
+  max-width: 100%;
+  max-height: 100%;
 }
+.win--sm, .confirm-modal { --win-w: 440px; }
+.win--md { --win-w: 640px; }
+.win--lg { --win-w: 960px; }
+.win--full { --win-w: 100%; }
+.overlay > .win--full { height: 100%; }
+.confirm-layer .confirm-modal { width: min(var(--win-w), calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+
 .civ2-titlebar {
-  background: var(--oak-bar) !important;
-  border: 0 !important;
-  border-bottom: 1px solid var(--oak-950) !important;
-  box-shadow: inset 0 -1px 0 rgba(232, 197, 106, 0.25) !important;
-  min-height: 48px;
-  padding: 0 var(--sp-1) 0 var(--sp-4) !important;
-  color: var(--brass-200) !important;
-  text-shadow: 0 1px 0 #000 !important;
+  flex: none;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 56px;
+  height: auto;
+  padding: 0 var(--sp-1) 0 var(--sp-5);
+  color: var(--brass-200);
+  text-shadow: 0 1px 0 #000;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  letter-spacing: 0;
+  background: var(--oak-bar);
+  border: 0;
+  border-bottom: 1px solid var(--oak-950);
+  box-shadow: inset 0 -1px 0 rgba(232, 197, 106, 0.25);
+  image-rendering: auto;
 }
 .civ2-titlebar .title-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: var(--fs-h3);
+  font-size: var(--fs-h2);
   letter-spacing: 0.06em;
   line-height: 1.2;
   color: var(--brass-200);
 }
 .civ2-titlebar .title-meta {
+  margin-left: auto;
+  white-space: nowrap;
   font-family: var(--font-ui);
-  font-weight: 500 !important;
+  font-weight: 500;
   font-size: var(--fs-small);
   letter-spacing: 0;
-  color: var(--ink-on-oak-muted) !important;
+  color: var(--ink-on-oak-muted);
 }
 .civ2-titlebar .modal-x {
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
+  --h: 44px;
+  flex: none;
+  margin-left: auto;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  color: var(--brass-200);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-1);
+  box-shadow: none;
   text-shadow: none;
 }
-.civ2-titlebar .modal-x:hover { background: rgba(232, 197, 106, 0.12) !important; filter: none; }
-@media (min-width: 900px) {
-  .civ2-titlebar { min-height: 52px; }
-  .civ2-titlebar .title-text { font-size: var(--fs-h2); }
+.civ2-titlebar .title-meta ~ .modal-x { margin-left: 0; }
+.civ2-titlebar .modal-x:hover { background: rgba(232, 197, 106, 0.12); filter: none; }
+
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-5);
+  color: var(--ink-900);
+  background: transparent;
+}
+.title-modal-body,
+.title-frame-body { background: transparent; }
+
+/* ——— Sheets: phones in portrait ——— */
+@media (max-width: 699px) and (min-height: 501px) {
+  .overlay {
+    padding: 0;
+    align-items: flex-end;
+    justify-content: stretch;
+  }
+  .overlay > .modal,
+  .overlay > .ds.win {
+    width: 100%;
+    max-height: 88%;
+    border-radius: var(--r-3) var(--r-3) 0 0;
+    box-shadow: 0 -1px 0 var(--brass-500), 0 -2px 0 var(--oak-950), var(--e4);
+  }
+  /* Grabber on bottom sheets */
+  .overlay > .win--sm > .civ2-titlebar::before,
+  .overlay > .win--md > .civ2-titlebar::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 5px;
+    width: 40px;
+    height: 4px;
+    margin-left: -20px;
+    border-radius: 2px;
+    background: rgba(232, 197, 106, 0.4);
+  }
+  .overlay > .win--lg,
+  .overlay > .win--full {
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+  .civ2-titlebar {
+    min-height: 52px;
+    padding: env(safe-area-inset-top, 0px) var(--sp-1) 0 var(--sp-4);
+  }
+  .overlay > .win--sm > .civ2-titlebar,
+  .overlay > .win--md > .civ2-titlebar { padding-top: 6px; }
+  .civ2-titlebar .title-text { font-size: var(--fs-h3); }
+  /* Full-screen sheets: the close becomes a back chevron on the left */
+  .overlay > .win--lg > .civ2-titlebar,
+  .overlay > .win--full > .civ2-titlebar { padding-left: var(--sp-1); }
+  .overlay > .win--lg > .civ2-titlebar .modal-x,
+  .overlay > .win--full > .civ2-titlebar .modal-x {
+    order: -1;
+    margin-left: 0;
+  }
+  .overlay > .win--lg > .civ2-titlebar .modal-x .glyph,
+  .overlay > .win--full > .civ2-titlebar .modal-x .glyph { display: none; }
+  .overlay > .win--lg > .civ2-titlebar .modal-x::before,
+  .overlay > .win--full > .civ2-titlebar .modal-x::before {
+    content: '';
+    width: 24px;
+    height: 24px;
+    background: currentColor;
+    -webkit-mask: var(--chev-left) center / 24px 24px no-repeat;
+    mask: var(--chev-left) center / 24px 24px no-repeat;
+  }
+  .overlay > .win--lg > .civ2-titlebar .title-meta,
+  .overlay > .win--full > .civ2-titlebar .title-meta { margin-right: var(--sp-3); }
+  .modal-body {
+    padding: var(--sp-4) var(--sp-4) calc(var(--sp-4) + env(safe-area-inset-bottom, 0px));
+  }
+}
+/* ——— Landscape phones: side panels (sm/md) and full screens (lg/full) ——— */
+@media (max-height: 500px) {
+  .overlay {
+    padding: 0;
+    align-items: stretch;
+    justify-content: flex-end;
+  }
+  .overlay > .modal,
+  .overlay > .ds.win {
+    width: min(420px, 100%);
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+    box-shadow: -1px 0 0 var(--brass-500), -2px 0 0 var(--oak-950), var(--e4);
+  }
+  .overlay > .win--lg,
+  .overlay > .win--full { width: 100%; box-shadow: none; }
+  .civ2-titlebar { min-height: 44px; padding: 0 calc(var(--sp-1) + env(safe-area-inset-right, 0px)) 0 var(--sp-4); }
+  .civ2-titlebar .title-text { font-size: var(--fs-h3); }
+  .modal-body { padding: var(--sp-3) calc(var(--sp-4) + env(safe-area-inset-right, 0px)) var(--sp-4) var(--sp-4); }
+}
+:root {
+  --chev-left: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M15 5l-7 7 7 7' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'/></svg>");
 }
 
 /* Display type: headings, city and leader names */
@@ -1047,7 +1138,6 @@ button.btn--ghost {
 .end-modal h1,
 .dm-name strong,
 .de-who strong,
-.unit-panel h3[data-testid="unit-name"],
 .city-view-meta strong {
   font-family: var(--font-display);
   font-weight: 700;
@@ -1069,7 +1159,6 @@ button.btn--ghost {
 .box-title,
 .section-title,
 .ledger-title,
-.side-label,
 .queue-head,
 .dm-card h4 {
   font-family: var(--font-ui);
@@ -1096,10 +1185,6 @@ button.btn--ghost {
 }
 
 /* ——— Oak chrome surfaces (no navy): toasts, turn report, notifications ——— */
-.end-turn-toast-inner,
-.ui-toast,
-.turn-report,
-.prod-toasts,
 .hud-tip,
 .tile-tip {
   background: var(--woodgrain), var(--oak-800) !important;

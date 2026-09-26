@@ -19,6 +19,7 @@ import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } fr
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
+import { emptyState, emptyRow } from './emptyState';
 import { playLaunch } from './launchUi';
 
 export function esc(s: string): string {
@@ -256,7 +257,7 @@ export function showSpaceship(app: App): void {
           </div>
           <div class="ss-col">
             <div class="section-title">Rival programmes</div>
-            <ul class="ss-rivals" data-testid="ss-rivals">${rivals || '<li class="muted">No rival ship parts reported.</li>'}</ul>
+            <ul class="ss-rivals" data-testid="ss-rivals">${rivals || emptyState({ tag: 'li', compact: true, icon: 'space', line: 'No rival ship parts reported.', sub: 'Embassies would tell you if anyone began building.' })}</ul>
           </div>
         </div>
       </div>
@@ -313,14 +314,32 @@ function slotTitle(key: string, meta?: SaveMeta): string {
   return `Autosave ${a + 1}`;
 }
 
-function metaLine(m: SaveMeta | undefined): string {
-  if (!m) return '<span class="muted">Empty</span>';
-  const def = CIVS[m.civId];
-  const when = m.date ? new Date(m.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'earlier';
-  return `<span class="civ-swatch" style="background:${def?.color ?? '#888'}"></span>
-    <strong>${esc(m.civName || def?.name || 'Unknown')}</strong>
-    <span class="save-meta-bits">Turn ${m.turn} · ${fmtYear(m.year)}${m.mapSize ? ` · ${esc(m.mapSize)}` : ''}</span>
-    <span class="muted save-date">${esc(when)}</span>`;
+/** "just now", "2 min ago", "3 h ago", "yesterday", "4 days ago", then a date. */
+export function relativeTime(ms: number, now = Date.now()): string {
+  if (!ms) return 'Some time ago';
+  const min = Math.max(0, Math.round((now - ms) / 60000));
+  if (min < 1) return 'Just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  if (d === 1) return 'Yesterday';
+  if (d < 7) return `${d} days ago`;
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d > 300 ? 'numeric' : undefined });
+}
+
+/** Civ crest: a shield in the civ colour with an engraved crown. */
+function crest(civId: number, cls = ''): string {
+  const c = CIVS[civId]?.color ?? '#8a7a5a';
+  return `<span class="sv-crest${cls ? ` ${cls}` : ''}" style="--crest:${c}" aria-hidden="true">${glyph('crown')}</span>`;
+}
+
+/** Card art: the stored minimap thumbnail, or an abyss plate with the crest (older saves). */
+function thumbHtml(m: SaveMeta): string {
+  if (m.thumb && /^data:image\/(webp|jpeg|png);base64,/.test(m.thumb)) {
+    return `<span class="sv-thumb"><img src="${m.thumb}" alt="" width="120" height="80" loading="lazy" decoding="async" /></span>`;
+  }
+  return `<span class="sv-thumb sv-thumb--none">${crest(m.civId, 'sv-crest--lg')}</span>`;
 }
 
 /** Save / Load screen. `fromTitle` hides saving (no game) and loads straight into play. */
@@ -335,59 +354,109 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   host.hidden = false;
   const saves = new Map(listSaves().map((m) => [m.key, m]));
   const armed = app.saveArmed;
+  // One primary per view: Save (named form) in game; from the title, Load on the newest save.
+  const newest = [...saves.values()].sort((a, b) => b.date - a.date || b.turn - a.turn)[0]?.key ?? null;
+  const primaryLoad = !canSave ? newest : null;
   const row = (key: string, kind: 'quick' | 'manual' | 'auto' | 'named') => {
     const m = saves.get(key);
+    const title = esc(slotTitle(key, m));
+    if (!m) {
+      if (canSave && kind !== 'auto') {
+        return `<li class="sv-card is-empty" data-testid="save-row-${key}">
+          <button type="button" class="sv-empty" data-save-to="${key}" data-testid="save-to-${key}">
+            <span class="sv-empty-ico" aria-hidden="true">${glyph('plus')}</span>
+            <span class="sv-empty-text"><span class="sv-empty-title">${title}</span><span class="sv-empty-line">Empty slot · Save here</span></span>
+          </button>
+        </li>`;
+      }
+      const why = kind === 'auto' ? 'Written for you at the end of each turn.' : 'Nothing saved here yet.';
+      return `<li class="sv-card is-empty" data-testid="save-row-${key}">
+        <div class="sv-empty is-static">
+          <span class="sv-empty-ico" aria-hidden="true">${glyph(kind === 'auto' ? 'load' : 'save')}</span>
+          <span class="sv-empty-text"><span class="sv-empty-title">${title}</span><span class="sv-empty-line">Empty slot · ${why}</span></span>
+        </div>
+      </li>`;
+    }
+    const def = CIVS[m.civId];
+    const civName = esc(m.civName || def?.name || 'Unknown');
+    const leader = esc(m.leader || def?.leader || '');
+    const isArmedSave = armed === `save:${key}`;
+    const isArmedDel = armed === `del:${key}`;
     const saveBtn =
       canSave && kind !== 'auto'
-        ? `<button type="button" data-save-to="${key}" data-testid="save-to-${key}" class="${armed === `save:${key}` ? 'armed' : ''}">${m ? (armed === `save:${key}` ? 'Overwrite?' : 'Save here') : 'Save'}</button>`
+        ? `<button type="button" data-save-to="${key}" data-testid="save-to-${key}" class="btn btn--sm ${isArmedSave ? 'btn--danger armed' : 'btn--secondary'}">${isArmedSave ? 'Overwrite?' : 'Save here'}</button>`
         : '';
-    const loadBtn = m ? `<button type="button" class="primary" data-load="${key}" data-testid="load-${key}">Load</button>` : '';
-    const delBtn = m && kind !== 'quick' ? `<button type="button" class="danger" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${esc(slotTitle(key, m))}">${armed === `del:${key}` ? 'Delete?' : glyph('disband')}</button>` : '';
-    const expBtn = m ? `<button type="button" class="save-export" data-export="${key}" data-testid="export-${key}" title="Download this save as a file" aria-label="Export ${esc(slotTitle(key, m))} to a file">${glyph('unload')}</button>` : '';
-    return `<li class="save-row${m ? '' : ' empty'}${kind === 'named' ? ' named' : ''}" data-testid="save-row-${key}">
-      <div class="save-slot-name">${glyph(kind === 'auto' ? 'load' : 'save')} ${esc(slotTitle(key, m))}</div>
-      <div class="save-meta">${metaLine(m)}</div>
-      <div class="save-actions">${saveBtn}${loadBtn}${expBtn}${delBtn}</div>
+    const loadBtn = `<button type="button" class="btn btn--sm ${primaryLoad === key ? 'btn--primary' : 'btn--secondary'}" data-load="${key}" data-testid="load-${key}">${glyph('load')}Load</button>`;
+    const delBtn =
+      kind !== 'quick'
+        ? isArmedDel
+          ? `<button type="button" class="btn btn--sm btn--danger armed" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${title}">Delete?</button>`
+          : `<button type="button" class="btn btn--icon btn--sm btn--ghost sv-icon" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${title}" title="Delete this save">${glyph('disband')}</button>`
+        : '';
+    const expBtn = `<button type="button" class="btn btn--icon btn--sm btn--ghost sv-icon save-export" data-export="${key}" data-testid="export-${key}" title="Download this save as a file" aria-label="Export ${title} to a file">${glyph('unload')}</button>`;
+    const kindLabel = kind === 'named' ? 'Named save' : kind === 'auto' ? 'Autosave' : kind === 'quick' ? 'Quick save' : 'Slot';
+    return `<li class="sv-card${kind === 'named' ? ' named' : ''}${primaryLoad === key ? ' is-newest' : ''}" data-testid="save-row-${key}" style="--crest:${def?.color ?? '#8a7a5a'}">
+      ${thumbHtml(m)}
+      <div class="sv-info">
+        <div class="sv-eyebrow">${kind === 'named' ? kindLabel : title}</div>
+        <div class="sv-title">${kind === 'named' ? `<span class="sv-name">${title}</span>` : `${crest(m.civId)}<span class="sv-name">${civName}</span>${leader ? `<span class="sv-leader">${leader}</span>` : ''}`}</div>
+        ${kind === 'named' ? `<div class="sv-civ">${crest(m.civId)}<span>${civName}${leader ? ` · ${leader}` : ''}</span></div>` : ''}
+        <div class="sv-meta"><span class="num">Turn ${m.turn}</span> · <span>${fmtYear(m.year)}</span>${m.mapSize ? ` · <span class="sv-size">${esc(m.mapSize)} map</span>` : ''}</div>
+        <div class="sv-when">${esc(relativeTime(m.date))}</div>
+      </div>
+      <div class="sv-actions">${delBtn}${expBtn}${saveBtn}${loadBtn}</div>
     </li>`;
   };
   const named = [...saves.values()].filter((m) => m.kind === 'named').sort((a, b) => b.date - a.date);
   const used = [...saves.values()].reduce((a, m) => a + (m.size || 0), 0);
+  const nothing = !saves.size;
   const body = `
     ${opts.fromTitle ? '<div class="title-modal-backdrop" data-testid="title-saves-backdrop">' : ''}
-    <div class="modal saves-modal${opts.fromTitle ? ' title-saves' : ''}" data-testid="saves-modal">
+    <div class="modal saves-modal sv-modal${opts.fromTitle ? ' title-saves' : ''}" data-testid="saves-modal">
       ${app.modalTitlebar(opts.fromTitle ? 'Load Game' : 'Save / Load', `${saves.size} saved`)}
-      <div class="modal-body saves-body">
+      <div class="modal-body saves-body sv-body">
         ${
           canSave
-            ? `<form class="save-named-form" data-testid="save-named-form">
-            <label class="section-title" for="save-name-input">Save game as</label>
-            <div class="save-named-row">
+            ? `<form class="save-named-form sv-form" data-testid="save-named-form">
+            <label class="sv-section" for="save-name-input">Save game as</label>
+            <div class="save-named-row sv-form-row">
               <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" maxlength="48" value="${esc(defaultSaveName(app))}" autocomplete="off" />
-              <button type="submit" class="primary" data-testid="save-named-btn">Save</button>
+              <button type="submit" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
           </form>`
             : ''
         }
-        <div class="save-file-row">
-          ${canSave ? `<button type="button" data-testid="export-current" title="Download the game in progress as a JSON file">${glyph('unload')} Export game to file</button>` : ''}
-          <button type="button" data-testid="import-save" title="Load a save file (.json) exported from Epoch II">${glyph('load')} Import from file…</button>
-        </div>
         ${
-          named.length
-            ? `<div class="section-title">Named saves <span class="muted">(${named.length})</span></div>
-        <ul class="save-list" data-testid="named-saves">${named.map((m) => row(m.key, 'named')).join('')}</ul>`
+          nothing
+            ? emptyState({
+                icon: 'scroll',
+                line: 'No saved games yet.',
+                sub: 'Autosaves appear here after your first turn. You can also bring in a save file.',
+                testId: 'saves-empty',
+              })
             : ''
         }
-        <div class="section-title">Slots</div>
-        <ul class="save-list">
+        ${
+          named.length
+            ? `<div class="sv-section">Named saves <span class="sv-count">${named.length}</span></div>
+        <ul class="sv-list save-list" data-testid="named-saves">${named.map((m) => row(m.key, 'named')).join('')}</ul>`
+            : ''
+        }
+        <div class="sv-section">Slots</div>
+        <ul class="sv-list save-list">
           ${row(QUICK_SLOT, 'quick')}
           ${MANUAL_SLOTS.map((k) => row(k, 'manual')).join('')}
         </ul>
-        <div class="section-title">Autosaves <span class="muted">(every turn, newest 3 kept)</span></div>
-        <ul class="save-list">
+        <div class="sv-section">Autosaves <span class="sv-count">every turn · newest 3 kept</span></div>
+        <ul class="sv-list save-list">
           ${AUTO_SLOTS.map((k) => row(k, 'auto')).join('')}
         </ul>
-        <p class="muted save-note" data-testid="save-storage">Browser storage used by saves: ${(used / 1024).toFixed(0)} KB. Autosaves are removed first if storage fills up.</p>
+        <div class="save-file-row sv-files">
+          ${canSave ? `<button type="button" class="btn btn--sm btn--ghost" data-testid="export-current" title="Download the game in progress as a JSON file">${glyph('unload')}Export game to file</button>` : ''}
+          <button type="button" class="btn btn--sm btn--ghost" data-testid="import-save" title="Load a save file (.json) exported from Epoch II">${glyph('load')}Import from file…</button>
+          <span class="sv-spacer"></span>
+          <span class="save-note sv-note" data-testid="save-storage">${(used / 1024).toFixed(0)} KB of browser storage · autosaves are cleared first when it fills</span>
+        </div>
       </div>
     </div>${opts.fromTitle ? '</div>' : ''}`;
   host.innerHTML = body;
@@ -515,7 +584,14 @@ export function renderLogTab(app: App): string {
           </button></li>`;
         })
         .join('')
-    : '<li class="muted">No entries.</li>';
+    : emptyState({
+        tag: 'li',
+        icon: 'log',
+        line: f === 'all' ? 'The chronicle is still blank.' : 'Nothing of this kind has been recorded yet.',
+        sub: f === 'all' ? 'Events are written here as the turns pass.' : undefined,
+        action: f === 'all' ? undefined : { label: 'Show every entry', attrs: 'data-log-filter="all"', testId: 'log-empty-all' },
+        testId: 'log-empty',
+      });
   return `<div class="log-view" data-testid="log-view">
     <div class="log-chips" role="toolbar" aria-label="Filter log">${chips}</div>
     <ul class="log-list">${rows}</ul>
@@ -667,7 +743,7 @@ export function renderCitiesTab(app: App): string {
     <p class="muted city-list-sum">${rows.length} cities · ${totals.size} citizens · ${icon('food')}${totals.food} ${icon('shield')}${totals.shields} ${icon('trade')}${totals.trade} per turn</p>
     <table class="city-table">
       <thead><tr>${th('name', 'City')}${th('size', 'Size', 'num')}${th('food', 'Food', 'num')}${th('shields', 'Shields', 'num')}${th('trade', 'Trade', 'num')}${th('prod', 'Building')}${th('turns', 'Done', 'num')}${th('grow', 'Grow', 'num')}${th('mood', 'Mood', 'num')}</tr></thead>
-      <tbody>${body || '<tr><td colspan="9" class="muted">No cities yet.</td></tr>'}</tbody>
+      <tbody>${body || emptyRow(9, { icon: 'found', line: 'No cities yet.', sub: 'Found your first city with a Settler to fill this ledger.' })}</tbody>
     </table>
   </div>`;
 }
@@ -798,12 +874,12 @@ export function renderMilitaryTab(app: App): string {
     <p class="mil-sum">${units.length} units · upkeep <strong>${totalSh}</strong> shields/turn · ${free} free per city under ${esc(getGovernment(civ.government).name)}${atWar.length ? ` · <span class="neg">At war: ${esc(atWar.join(', '))}</span>` : ''}</p>
     <table class="city-table mil-table">
       <thead><tr><th>Unit</th><th class="num">Count</th><th class="num">In cities</th><th class="num">Field</th><th class="num">Vet</th><th class="num">Hurt</th><th class="num">Upkeep</th><th class="num" title="Cities building this unit">Building</th></tr></thead>
-      <tbody>${typeRows || '<tr><td colspan="8" class="muted">No units.</td></tr>'}</tbody>
+      <tbody>${typeRows || emptyRow(8, { icon: `<span class="es-sprite" style="${app.unitSpriteStyle('warrior', 32, pid)}"></span>`, line: 'No units under arms.', sub: 'Any city can train defenders from its production list.', testId: 'mil-empty' })}</tbody>
     </table>
     <div class="mil-cols">
       <div>
         <div class="section-title">In the field</div>
-        <ul class="mil-list">${deploy || '<li class="muted">All units are home.</li>'}</ul>
+        <ul class="mil-list">${deploy || emptyState({ tag: 'li', compact: true, icon: 'home', line: units.length ? 'Every unit is home.' : 'No units in the field.' })}</ul>
       </div>
       <div>
         <div class="section-title">Upkeep by city</div>
@@ -812,7 +888,7 @@ export function renderMilitaryTab(app: App): string {
             .map(
               (r) => `<li><button type="button" class="mil-deploy" data-city-open="${r.c.id}"><span><strong>${esc(r.c.name)}</strong> supports ${r.n}</span><span class="muted">${r.sh ? `${r.sh}⛨` : 'free'}${r.fd ? ` · ${r.fd} food` : ''}</span></button></li>`
             )
-            .join('') || '<li class="muted">No supported units.</li>'
+            .join('') || emptyState({ tag: 'li', compact: true, icon: 'cities', line: 'No city supports any units.' })
         }</ul>
       </div>
     </div>

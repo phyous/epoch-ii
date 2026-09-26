@@ -171,9 +171,13 @@ test.describe('Diplomacy desktop 1280x800', () => {
     await expect(page.getByTestId('dm-treaty')).toHaveText('No treaty');
     await page.screenshot({ path: path.join(SHOTS, 'meeting-1280x800.png') });
     // Embassy exchange is readily accepted.
+    // design2 audience scene: proposals are grouped under text tabs (Treaties · Knowledge ·
+    // Envoys & gifts); open the tab that holds the proposal before clicking it.
+    await page.getByTestId('dm-tab-envoys').click();
     await page.getByTestId('dm-embassy').click();
     await expect(page.getByTestId('dm-speech')).toContainText(/envoys/i);
     // A tech swap gets a verdict line either way.
+    await page.getByTestId('dm-tab-knowledge').click();
     await page.getByTestId('dm-swap').click();
     await expect(page.getByTestId('dm-speech')).not.toHaveText('');
     await expect(page.locator('[data-testid="dm-portrait"] .civ-portrait-img.is-loaded')).toHaveCount(1);
@@ -201,6 +205,8 @@ test.describe('Diplomacy phone 390x844', () => {
     expect(box!.width).toBeGreaterThanOrEqual(385);
     await noHorizontalOverflow(page, 'meeting');
     await page.screenshot({ path: path.join(SHOTS, 'meeting-390x844.png') });
+    // design2 audience scene: tribute lives under the "Envoys & gifts" tab.
+    await page.getByTestId('dm-tab-envoys').tap();
     await page.getByTestId('dm-tribute').tap();
     await expect(page.getByTestId('dm-speech')).not.toHaveText('');
     await expect(page.locator('[data-testid="dm-portrait"] .civ-portrait-img.is-loaded')).toHaveCount(1);

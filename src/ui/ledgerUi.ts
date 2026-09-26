@@ -9,6 +9,7 @@ import { wonderSpriteHtml, historiansHtml } from './momentCards';
 import { BUILDINGS, CIVS, TECHS } from '../game/types';
 import { historiansReport, HISTORY_TOPICS, type HistoryMetric } from '../game/presentation';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
+import { emptyState } from './emptyState';
 
 export function showWondersLedger(app: App): void {
   const g = app.game;
@@ -54,6 +55,17 @@ export function showWondersLedger(app: App): void {
     <div class="modal ldg-modal" data-testid="wonders-ledger" role="dialog" aria-modal="true" aria-label="Wonders Ledger">
       ${app.modalTitlebar('Wonders Ledger', `${built.length} / ${rows.length} built · ${mine} yours`)}
       <div class="modal-body ldg-body">
+        ${
+          built.length
+            ? ''
+            : emptyState({
+                compact: true,
+                icon: 'star',
+                line: 'No wonder of the world has been raised yet.',
+                sub: 'The first civilization to finish one will be remembered for ages.',
+                testId: 'ledger-empty',
+              })
+        }
         <ul class="ldg-grid">${cards}</ul>
       </div>
     </div>`;

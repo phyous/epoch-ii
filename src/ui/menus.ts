@@ -43,7 +43,7 @@ function groupCommands(app: App, group: MenuGroupId, phone: boolean): Command[] 
 function liveOrders(app: App): string {
   const btns = [...app.root.querySelectorAll('[data-testid="action-bar"] [data-action]')] as HTMLElement[];
   return btns
-    .filter((b) => !['next', 'endturn'].includes(b.dataset.action ?? ''))
+    .filter((b) => !['next', 'endturn', 'sheet-more', 'sheet-build', 'improve-toggle'].includes(b.dataset.action ?? ''))
     .slice(0, 16)
     .map((b) => {
       const label = b.querySelector('.act-label')?.textContent?.trim() || b.textContent?.trim() || b.dataset.action!;
@@ -78,8 +78,19 @@ function panelHtml(app: App): string {
 export function renderMenuPanel(app: App): void {
   const panel = app.root.querySelector('[data-testid="menu-panel"]') as HTMLElement | null;
   if (!panel) return;
-  panel.innerHTML = `<div class="menu-panel-inner">${panelHtml(app)}</div>
+  // The quick strip (file, audio, tax, space: the real HUD buttons) survives re-renders.
+  let quick = panel.querySelector('.menu-quick') as HTMLElement | null;
+  if (!quick) {
+    quick = document.createElement('div');
+    quick.className = 'menu-quick';
+    quick.dataset.testid = 'menu-quick';
+  }
+  const body = document.createElement('div');
+  body.className = 'menu-panel-body';
+  body.innerHTML = `<div class="menu-panel-inner">${panelHtml(app)}</div>
     <div class="menu-panel-foot"><span>Press a menu's key from the map at any time.</span><button type="button" class="linkish" data-menu-cmd="keys">All keyboard shortcuts <kbd>?</kbd></button></div>`;
+  panel.replaceChildren(quick, body);
+  syncQuickStrip(app);
   panel.querySelectorAll('[data-menu-cmd]').forEach((b) =>
     b.addEventListener('click', () => {
       const c = COMMANDS.find((x) => x.id === (b as HTMLElement).dataset.menuCmd);
@@ -132,7 +143,20 @@ function drawerButton(app: App, c: Command): HTMLElement {
   return b;
 }
 
+/** Desktop: the file/audio buttons live in the ☰ panel's quick strip; phone: in the drawer. */
+function syncQuickStrip(app: App): void {
+  const file = app.root.querySelector('[data-testid="hud-file"]') as HTMLElement | null;
+  const nav = app.root.querySelector('[data-testid="hud-drawer"]') as HTMLElement | null;
+  if (!file || !nav) return;
+  const quick = app.root.querySelector('[data-testid="menu-panel"] .menu-quick') as HTMLElement | null;
+  const want = !app.isCompact() && quick ? quick : nav;
+  if (file.parentElement !== want) want.appendChild(file);
+}
+
 function groupDrawer(app: App, nav: NavEl): void {
+  syncQuickStrip(app);
+  // Remember where every nested button lived (the file group is a nested container).
+  (nav as NavEl & { __homes?: [Element, Element][] }).__homes = [...nav.querySelectorAll('[data-testid]')].map((el) => [el, el.parentElement!] as [Element, Element]);
   nav.__orig = [...nav.children];
   const head = nav.querySelector('.drawer-head');
   const frag = document.createDocumentFragment();
@@ -160,6 +184,8 @@ function groupDrawer(app: App, nav: NavEl): void {
 
 function ungroupDrawer(nav: NavEl): void {
   if (!nav.__orig) return;
+  const homes = (nav as NavEl & { __homes?: [Element, Element][] }).__homes ?? [];
+  for (const [el, home] of homes) if (home !== nav && el.parentElement !== home) home.appendChild(el);
   for (const el of nav.__orig) nav.appendChild(el);
   nav.querySelectorAll('.drawer-group').forEach((s) => s.remove());
   delete nav.dataset.grouped;
@@ -174,6 +200,8 @@ export function syncNavLayout(app: App): void {
   if (compact && nav.dataset.grouped !== '1') groupDrawer(app, nav);
   else if (!compact && nav.dataset.grouped === '1') ungroupDrawer(nav);
   if (!compact) closeMenuPanel(app);
+  else app.closeDrawer?.();
+  syncQuickStrip(app);
 }
 
 /** Cheat mode / Retire availability changed: rebuild whatever menu is showing. */
@@ -210,6 +238,20 @@ export function installMenus(app: App): void {
     panel.setAttribute('role', 'menu');
     panel.setAttribute('aria-label', 'Game menus');
     panel.hidden = true;
+    const quick = document.createElement('div');
+    quick.className = 'menu-quick';
+    quick.dataset.testid = 'menu-quick';
+    panel.appendChild(quick);
+    // A quick-strip action closes the panel after firing (the audio toggles stay open).
+    quick.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest('button');
+      const id = b?.getAttribute('data-testid') ?? '';
+      if (!b || id === 'btn-mute-sfx' || id === 'btn-mute-music') {
+        if (b) window.setTimeout(() => refreshMenus(app), 0);
+        return;
+      }
+      closeMenuPanel(app);
+    });
     header.appendChild(panel);
     // Click outside closes it.
     document.addEventListener(

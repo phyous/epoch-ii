@@ -169,11 +169,11 @@ export function techMoment(m: Moments, learned: string[]): MomentSpec {
                 .join('')}
             </div>
             <div class="mo-actions mo-in" ${at(1060)}>
-              <button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-research">Research ${esc(opts[0]!.tech.name)}</button>
+              <button type="button" class="btn btn--primary btn--lg mo-cta" data-mo-primary data-testid="moment-research">Research ${esc(opts[0]!.tech.name)}</button>
             </div>`
           : `<div class="mo-actions mo-in" ${at(1000)}>
               ${current ? `<span class="mo-continues">Research continues: <b>${esc(current.name)}</b>${Number.isFinite(curTurns) ? ` · ${curTurns} turn${curTurns === 1 ? '' : 's'}` : ''}</span>` : ''}
-              <button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-continue">Continue</button>
+              <button type="button" class="btn btn--primary btn--lg mo-cta" data-mo-primary data-testid="moment-continue">Continue</button>
             </div>`
       }
     </section>`;
@@ -266,7 +266,7 @@ export function wonderMoment(m: Moments, id: string, city: City): MomentSpec {
     <p class="mo-effect-chip mo-in" ${at(1900)}>${esc(effect)}</p>
     <div class="mo-wonder-foot mo-in" ${at(2200)}>
       ${ledgerStripHtml(g, id)}
-      <button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-continue">Continue</button>
+      <button type="button" class="btn btn--primary btn--lg mo-cta" data-mo-primary data-testid="moment-continue">Continue</button>
     </div>`;
   return {
     kind: 'wonder',
@@ -441,7 +441,7 @@ export function historiansMoment(m: Moments): MomentSpec {
     html: `
       <section class="mo-card mo-hist-card s-parch" data-mo-interactive>
         ${historiansHtml(g)}
-        <div class="mo-actions"><button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-continue">Continue</button></div>
+        <div class="mo-actions"><button type="button" class="btn btn--primary btn--lg mo-cta" data-mo-primary data-testid="moment-continue">Continue</button></div>
       </section>`,
     bind: (layer, api) => layer.querySelector('[data-testid="moment-continue"]')?.addEventListener('click', () => api.advance()),
   };
@@ -469,7 +469,7 @@ export function introMoment(m: Moments, game: Game): MomentSpec {
         <p class="mo-intro-line mo-in" ${at(2200)}>One of them will build a civilization to stand the test of time.</p>
         <h1 class="mo-intro-civ mo-track" ${at(3400)} data-testid="moment-intro-civ">The ${esc(civ?.name ?? '')}</h1>
         <p class="mo-intro-leader mo-in" ${at(4100)}>led by ${esc(leader)}</p>
-        <button type="button" class="mo-btn mo-btn--primary mo-in" ${at(4600)} data-mo-primary data-testid="moment-begin">Begin</button>
+        <button type="button" class="btn btn--primary btn--lg mo-cta mo-in" ${at(4600)} data-mo-primary data-testid="moment-begin">Begin</button>
       </div>`,
     bind: (layer, api) => layer.querySelector('[data-testid="moment-begin"]')?.addEventListener('click', () => {
       sfxUiConfirm();

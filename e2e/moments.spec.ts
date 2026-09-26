@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 
 /**
  * Presentation wave (DIRECTION.md §7, tasks 11/14/23/24/26/33/34/35): moments play after
@@ -337,7 +338,7 @@ test.describe('Moments', () => {
       g.save();
       g.presentation.palace.tiers.throne = 0;
     });
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
     const after = await page.evaluate(() => (window as unknown as W).__epochGame.presentation.palace);

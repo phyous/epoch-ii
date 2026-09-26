@@ -441,9 +441,10 @@ const PROBES: Record<string, P> = {
       return g.turn;
     });
     await page.waitForTimeout(200);
-    const toast = (await page.getByTestId('end-turn-toast').isVisible()) || (form === 'phone' && (await page.locator('[data-testid="btn-endturn-bar"].end-turn-ready').isVisible()));
+    // Design wave 2: the next-action disc (btn-endturn) says End turn when nothing needs orders.
+    const toast = await page.locator('[data-testid="btn-endturn"][data-state="endturn"]').isVisible();
     if (form === 'desk') await page.keyboard.press('Enter');
-    else await page.getByTestId('btn-endturn-bar').click();
+    else await page.getByTestId('btn-endturn').click();
     await page.waitForTimeout(800);
     const t1 = await page.evaluate(() => (window as unknown as W).__epochGame.turn);
     await settle(page);
@@ -728,6 +729,8 @@ const PROBES: Record<string, P> = {
     await reset(page);
     const zs: number[] = [];
     await page.evaluate(() => ((window as unknown as W).__epochGame.zoom = 0.5));
+    // Design wave 2: zoom buttons are opt-in on touch (Options → Zoom buttons); pinch always works.
+    await page.evaluate(() => document.querySelector('#game')?.classList.add('show-zoom'));
     for (let i = 0; i < 12; i++) {
       await page.getByTestId('btn-zoom-in').click();
       zs.push(await zoom(page));
@@ -1065,6 +1068,8 @@ const BUILD4: Record<string, P> = {
     if (form === 'phone') {
       await reset(page);
       const b = await zoom(page);
+      // Design wave 2: zoom buttons are opt-in on touch (Options → Zoom buttons).
+      await page.evaluate(() => document.querySelector('#game')?.classList.add('show-zoom'));
       await page.getByTestId('btn-zoom-in').click();
       const a = await zoom(page);
       return { ok: a > b, note: `zoom-in button ${b} → ${a} (pinch; drawer ▸ View has every zoom preset)` };

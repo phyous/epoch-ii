@@ -551,32 +551,7 @@ button[data-testid="btn-found"]:disabled {
   max-width: min(560px, 94vw);
   width: 100%;
 }
-.civ2-titlebar {
-  background: url('/assets/chrome_titlebar.png') repeat-x;
-  background-size: auto 28px;
-  image-rendering: pixelated;
-  color: var(--chrome-parchment);
-  font-weight: 700;
-  font-size: var(--fs-body);
-  letter-spacing: 0.06em;
-  padding: 0.28rem 0.4rem 0.28rem 0.75rem;
-  border-bottom: none;
-  box-shadow: none;
-  text-shadow: 1px 1px 0 var(--chrome-ink);
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 28px;
-  height: auto;
-  position: relative;
-}
-.civ2-titlebar .title-text { flex: 0 1 auto; }
-.civ2-titlebar .title-meta {
-  margin-left: auto;
-  font-weight: 500;
-  color: color-mix(in srgb, var(--chrome-parchment) 70%, var(--chrome-oak-hi));
-  font-size: var(--fs-small);
-}
+
 /* RESEARCH-HEADER: keep Known N/M fully visible (no flex clip / washout) */
 .tech-tree-modal .civ2-titlebar .title-meta {
   flex: 0 0 auto;
@@ -587,29 +562,6 @@ button[data-testid="btn-found"]:disabled {
   text-shadow: 1px 1px 0 var(--chrome-ink);
   letter-spacing: 0.04em;
 }
-.civ2-titlebar .modal-x {
-  margin-left: 0.35rem;
-  flex: 0 0 auto;
-  width: 1.55rem;
-  height: 1.4rem;
-  padding: 0;
-  font-size: var(--fs-lead);
-  line-height: 1;
-  font-weight: 800;
-  color: var(--chrome-brass-hi);
-  background: linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak-lo) 100%);
-  border: 1px solid var(--chrome-brass);
-  border-radius: 1px;
-  box-shadow: var(--bevel-control-inset);
-}
-.civ2-titlebar .modal-x:hover {
-  background: linear-gradient(180deg, var(--chrome-brass) 0%, var(--chrome-oak) 100%);
-  color: var(--chrome-parchment);
-  border-color: var(--chrome-brass-hi);
-  transform: none;
-}
-.civ2-titlebar:has(.title-meta) .title-meta { margin-left: auto; }
-.civ2-titlebar:not(:has(.title-meta)) .modal-x { margin-left: auto; }
 
 /* Setup wizard — wider cabinet panel */
 .newgame-screen { padding: 0.75rem; }
@@ -814,91 +766,6 @@ button[data-testid="btn-found"]:disabled {
   pointer-events: none;
 }
 
-/* ——— In-game Civ II shell ——— */
-.game-shell {
-  display: grid;
-  /* hud | coach | map | status — overlays pinned so they never steal the 1fr row.
-   * HUD-RESEARCH-WRAP follow-up: lock row 1 to single-line titlebar height so long
-   * research names cannot grow the banner or shove map/orders (PR #23 nowrap alone
-   * still left height:auto and crushed the science chip under a full action row). */
-  grid-template-rows: var(--hud-top-height, 2.625rem) auto 1fr auto;
-  grid-template-columns: 1fr;
-  width: 100%;
-  max-width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  position: relative;
-  background: var(--chrome-ink);
-  overflow-x: hidden; /* HUD-RESEARCH-WRAP: never grow past viewport / shift sidebar */
-}
-.game-shell > .hud-top { grid-row: 1; grid-column: 1; }
-.game-shell > .coach-strip { grid-row: 2; grid-column: 1; }
-.game-shell > .game-main { grid-row: 3; grid-column: 1; min-height: 0; }
-.game-shell > .status-bar { grid-row: 4; grid-column: 1; }
-.game-shell > .overlay,
-.game-shell > .end-turn-toast,
-.game-shell > .ui-toast,
-.game-shell > .combat-feedback {
-  grid-row: 1 / -1;
-  grid-column: 1;
-}
-.game-shell:focus {
-  outline: none;
-}
-
-.hud-top {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.28rem 0.6rem;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  /* Fixed single-row banner — overflow clips; do not grow with research text */
-  height: 100%;
-  max-height: 100%;
-  overflow: hidden;
-  /* Wood coach rail + brass bottom bevel */
-  background-color: var(--chrome-oak);
-  background-image:
-    repeating-linear-gradient(
-      90deg,
-      transparent 0,
-      transparent 3px,
-      rgba(20, 16, 12, 0.07) 3px,
-      rgba(20, 16, 12, 0.07) 4px
-    ),
-    linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 48%, var(--chrome-oak-lo) 100%);
-  border-bottom: none;
-  /* HUD-RESEARCH-WRAP: keep titlebar single-row; long tech names ellipsis in science well */
-  flex-wrap: nowrap;
-  z-index: 5;
-  box-shadow:
-    inset 0 1px 0 rgba(220, 188, 96, 0.4),
-    inset 0 -1px 0 var(--chrome-ink),
-    0 2px 0 var(--chrome-brass),
-    0 3px 0 var(--chrome-brass-hi),
-    0 4px 0 var(--chrome-ink),
-    0 5px 10px #0008;
-}
-
-.hud-civ {
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  white-space: nowrap;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 11rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--fs-body);
-  color: var(--chrome-parchment);
-  text-shadow: 1px 1px 0 var(--chrome-ink);
-}
 .civ-swatch {
   display: inline-block;
   width: 12px;
@@ -910,288 +777,8 @@ button[data-testid="btn-found"]:disabled {
     inset 0 0 0 1px rgba(228, 208, 158, 0.25);
 }
 
-.hud-stats {
-  display: flex;
-  gap: 0.5rem; /* 8px rhythm */
-  flex: 1 1 auto;
-  font-size: var(--fs-small);
-  color: var(--muted);
-  flex-wrap: nowrap;
-  min-width: 0;
-  overflow: hidden;
-  align-items: center;
-  align-self: stretch;
-}
-/*
- * H-01 HUD-WELL — resource clusters as Oak & Brass inset wells.
- * Uses chrome_resource_well.png (20×20).
- */
-.hud-stats .hud-stat-well {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem; /* 4px */
-  color: var(--chrome-parchment);
-  background: var(--chrome-ink);
-  border: none;
-  border-radius: 1px;
-  padding: 0.25rem 0.5rem; /* 4 / 8 */
-  white-space: nowrap;
-  /* Allow gold/turn to yield width so science keeps a readable ellipsis chip */
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  box-shadow:
-    var(--bevel-section),
-    inset 0 2px 4px rgba(0, 0, 0, 0.55),
-    inset 0 -1px 0 rgba(220, 188, 96, 0.12);
-}
-.hud-stats .hud-stat-well[data-testid="hud-year"] {
-  flex: 0 0 auto; /* short — never crush the year chip */
-}
-/* Long research names must not grow HUD height / shove map+orders.
- * HUD-RESEARCH-WRAP follow-up: real ellipsis on the label span (nested text does
- * not honor text-overflow on the parent). Keep chip shrinkable so the titlebar
- * never expands past the viewport and shifts the sidebar. */
-.hud-stats .hud-stat-well[data-testid="hud-science"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  /* Non-shrinkable reserved chip — must not lose the flex fight to needs-orders */
-  flex: 0 0 auto;
-  min-width: 10rem;
-  max-width: min(16rem, 28vw);
-  overflow: hidden;
-}
-.hud-stats .hud-stat-well[data-testid="hud-gold"],
-.hud-stats .hud-stat-well[data-testid="hud-turn"] {
-  /* Yield width so science keeps its reserved stem */
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 8.5rem;
-}
-.hud-science-copy {
-  display: flex;
-  align-items: baseline;
-  gap: 0.15rem;
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.hud-science-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hud-science-eta {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-/* 20×20 icon nest — chrome_resource_well.png */
-.hud-resource-well {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-  box-sizing: border-box;
-  border-radius: 1px;
-  background: url('/assets/chrome_resource_well.png') center / 20px 20px no-repeat;
-  image-rendering: pixelated;
-  box-shadow: none;
-}
-.hud-resource-well .sheet-icon {
-  display: block;
-}
-
-.hud-actions {
-  display: flex;
-  gap: 0.22rem;
-  flex-wrap: nowrap;
-  /* Yield to science — never crush the research chip under needs-orders */
-  flex: 0 1 auto;
-  margin-left: auto;
-  align-items: center;
-  max-width: 48%;
-  min-width: 0;
-  overflow: hidden;
-}
-.hud-actions button {
-  padding: 0.22rem 0.42rem;
-  font-size: var(--fs-caption);
-  border-width: 1px;
-  letter-spacing: 0.01em;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hud-actions .end-turn-needs-orders {
-  max-width: 9.5rem;
-}
-.end-turn {
-  /* Brass plate + clothGreen go-fill (locked #2A803E) */
-  background: linear-gradient(180deg, #347C30 0%, var(--chrome-go) 48%, #16381A 100%) !important;
-  border-color: var(--chrome-brass) !important;
-  color: var(--chrome-parchment) !important;
-  font-weight: 700;
-  margin-left: 0.35rem;
-  box-shadow:
-    inset 0 1px 0 rgba(128, 178, 72, 0.35),
-    inset 0 -1px 0 rgba(20, 16, 12, 0.45),
-    0 0 0 1px var(--chrome-ink),
-    0 0 0 2px var(--chrome-brass) !important;
-}
-
-.game-main {
-  display: grid;
-  grid-template-columns: 1fr 260px;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.map-stage {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  /* Night-steel letterbox around map hero */
-  background: var(--chrome-steel);
-  box-shadow: inset 0 0 0 1px var(--chrome-ink);
-}
-
-#map-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  cursor: default;
-  image-rendering: pixelated;
-  background: var(--chrome-steel);
-}
-
-/* Docked right panel — never floats over map center */
-.hud-side {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  width: 260px;
-  background-color: var(--chrome-steel);
-  background-image:
-    linear-gradient(180deg, var(--chrome-steel-hi) 0%, var(--chrome-steel) 38%, var(--panel-deep) 100%);
-  border-left: none;
-  box-shadow:
-    -1px 0 0 var(--chrome-ink),
-    -2px 0 0 var(--chrome-brass),
-    -3px 0 0 var(--chrome-brass-hi),
-    -4px 0 0 var(--chrome-oak),
-    -5px 0 0 var(--chrome-ink),
-    -8px 0 16px #000a,
-    inset 1px 0 0 rgba(220, 188, 96, 0.12);
-  z-index: 4;
-}
-
-.minimap-wrap {
-  flex-shrink: 0;
-  padding: 0.5rem;
-  border-bottom: none;
-  background:
-    linear-gradient(180deg, var(--chrome-oak-lo) 0%, rgba(20, 16, 12, 0.65) 100%);
-  box-shadow:
-    inset 0 -1px 0 var(--chrome-ink),
-    0 2px 0 var(--chrome-brass),
-    0 3px 0 var(--chrome-ink);
-}
-
-.minimap-frame {
-  position: relative;
-  padding: 10px 12px;
-  background: var(--chrome-ink) url('/assets/minimap_frame.png') center / 100% 100% no-repeat;
-  image-rendering: pixelated;
-  box-sizing: border-box;
-  /* Brass mini frame polish over existing PNG */
-  box-shadow:
-    var(--bevel-section),
-    inset 0 0 0 1px rgba(220, 188, 96, 0.15);
-}
-
-#minimap {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: none;
-  image-rendering: pixelated;
-  background: var(--chrome-ink);
-  box-shadow: inset 0 0 0 1px rgba(20, 16, 12, 0.8);
-}
-
-button.hud-audio {
-  min-width: 2rem;
-  padding: 0.25rem 0.35rem;
-}
-
-.unit-panel {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 0.55rem 0.65rem;
-  font-size: var(--fs-small);
-  /* Orders card — parchment 9-slice + ink */
-  color: var(--chrome-ink);
-  background: var(--chrome-parchment-body);
-  border: 12px solid transparent;
-  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
-  border-radius: 0;
-  max-width: none;
-  max-height: none;
-  margin: 0.4rem;
-  box-shadow: none;
-}
-.unit-panel h3 {
-  margin: 0 0 0.35rem;
-  color: var(--ink);
-  font-size: var(--fs-h3);
-  border-bottom: none;
-  padding-bottom: 0.25rem;
-  box-shadow: 0 1px 0 var(--chrome-brass), 0 2px 0 var(--chrome-ink);
-}
-.unit-panel p { margin: 0.22rem 0; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.45rem; }
 .btn-row button { padding: 0.22rem 0.45rem; font-size: var(--fs-caption); }
-
-/* Bottom ticker only — no mid-screen log duplicate */
-.status-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.28rem 0.65rem;
-  min-height: 1.6rem;
-  /* Status parchment strip — solid parchment + ink */
-  background: var(--chrome-parchment-body);
-  border-top: 1px solid var(--chrome-brass);
-  box-shadow:
-    0 -1px 0 var(--chrome-ink),
-    0 -2px 0 var(--chrome-brass);
-  font-size: var(--fs-small);
-  color: var(--chrome-ink);
-  z-index: 5;
-  overflow: hidden;
-}
-.status-bar .muted { color: var(--chrome-oak); opacity: 1; }
-.status-ticker {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--chrome-ink);
-  flex: 1;
-  min-width: 0;
-}
 
 .log-combat { color: var(--negative); }
 .log-tech { color: var(--science); }
@@ -1201,51 +788,14 @@ button.hud-audio {
 
 .muted { opacity: 0.75; font-size: var(--fs-small); }
 
-/* Modals — classic dialog windows */
-.overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: auto;
-  /* Above end-turn toast (40) so victory/defeat covers it (VICTORY-EOT-OVERLAY) */
-  z-index: 100;
-}
-.overlay.hidden { display: none; }
-
-/* Shared modal shell — Diplo/Gov/Tech/Pedia/Advisors (+ city/end) */
-.modal {
-  background: var(--chrome-parchment-body);
-  color: var(--chrome-ink);
-  border: 12px solid transparent;
-  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
-  border-radius: 0;
-  padding: 0;
-  max-width: min(640px, 92vw);
-  max-height: 85vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  box-shadow: 0 16px 48px #000c;
-}
 .city-modal {
-  max-width: min(920px, 96vw);
-  width: min(920px, 96vw);
   overflow-x: hidden;
 }
 .city-modal .modal-body {
   overflow-x: hidden;
   min-width: 0;
 }
-.modal-body {
-  padding: 0.9rem 1.15rem 1.15rem;
-  overflow: auto;
-  max-height: calc(85vh - 2rem);
-  color: var(--chrome-ink);
-  background: var(--chrome-parchment-body);
-}
+
 .modal-body .muted {
   color: var(--ink-muted);
   opacity: 1;
@@ -1407,7 +957,7 @@ button.hud-audio {
   font-size: var(--fs-body);
 }
 
-.end-modal { text-align: center; min-width: min(420px, 90vw); }
+.end-modal { text-align: center; }
 .end-modal h1 { font-size: var(--fs-display); color: var(--chrome-oak-lo); margin: 0.4rem 0 0.8rem; }
 
 .advisor-grid {
@@ -1932,9 +1482,6 @@ button.hud-audio {
   color: var(--chrome-parchment);
 }
 .pedia-modal {
-  min-width: min(720px, 94vw);
-  max-width: 900px;
-  max-height: 88vh;
 }
 .pedia-body {
   display: flex;
@@ -2094,57 +1641,13 @@ button.hud-audio {
   .city-radius-wrap { justify-self: start; }
 }
 
-
 @media (max-width: 900px) {
-  .game-main { grid-template-columns: 1fr 220px; }
+  
   .advisor-grid { grid-template-columns: 1fr; }
-}
-
-@media (max-width: 700px) {
-  .game-main {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr auto;
-  }
-  .hud-side {
-    border-left: none;
-    border-top: none;
-    box-shadow:
-      0 -1px 0 var(--chrome-ink),
-      0 -2px 0 var(--chrome-brass),
-      0 -3px 0 var(--chrome-brass-hi),
-      0 -4px 0 var(--chrome-ink),
-      0 -6px 12px #0008;
-    max-height: 220px;
-    flex-direction: row;
-  }
-  .minimap-wrap {
-    width: 160px;
-    border-bottom: none;
-    border-right: none;
-    box-shadow:
-      1px 0 0 var(--chrome-ink),
-      2px 0 0 var(--chrome-brass),
-      3px 0 0 var(--chrome-ink);
-  }
-  .unit-panel { flex: 1; }
-}
-
-.side-label {
-  font-size: var(--fs-micro);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--chrome-brass-hi);
-  padding: 0.35rem 0.65rem 0;
-  font-weight: 700;
-  opacity: 0.95;
-  text-shadow: 1px 1px 0 var(--chrome-ink);
 }
 
 /* ——— Civ II–style technology tree ——— */
 .tech-tree-modal {
-  max-width: min(1280px, 98vw);
-  width: min(1280px, 98vw);
-  max-height: 92vh;
 }
 .tech-body {
   display: flex;
@@ -2581,7 +2084,6 @@ button.hud-audio {
   }
 }
 
-
 /* Visual P0 — empire glance + sheet icons */
 .sheet-icon {
   display: inline-block;
@@ -2590,26 +2092,7 @@ button.hud-audio {
   background-repeat: no-repeat;
   flex-shrink: 0;
 }
-.empire-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0.35rem 0;
-  font-size: var(--fs-small);
-}
-.cheat-sheet {
-  margin-top: 0.75rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid rgba(220, 188, 96, 0.35);
-}
-.cheat-title {
-  font-size: var(--fs-caption);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #DCBC60;
-  margin-bottom: 0.35rem;
-}
+
 .cheat-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2623,77 +2106,17 @@ button.hud-audio {
 }
 .cheat-hint { margin-top: 0.45rem; }
 
-
-/* Art P1 — HUD / coach / settler improve */
-/* .hud-stats .hud-stat-well display/gap owned by H-01 block above */
-.end-turn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.28rem;
-}
-.end-turn .end-label { white-space: nowrap; }
-.end-turn-secondary {
-  background: linear-gradient(180deg, var(--chrome-steel-hi) 0%, var(--chrome-steel) 100%) !important;
-  border-color: var(--chrome-oak-hi) !important;
-  color: var(--chrome-parchment) !important;
-  font-weight: 600;
-  opacity: 0.9;
-  box-shadow:
-    inset 0 1px 0 rgba(220, 188, 96, 0.15),
-    0 0 0 1px var(--chrome-ink) !important;
-}
-.end-turn-needs-orders {
-  background: linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 100%) !important;
-  border-color: var(--chrome-brass-hi) !important;
-  font-weight: 600;
-  color: var(--chrome-parchment) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(220, 188, 96, 0.35),
-    0 0 0 1px var(--chrome-ink),
-    0 0 0 2px var(--chrome-brass) !important;
-}
 @keyframes end-turn-pulse {
   0% { box-shadow: 0 0 0 0 #dcbc6033; border-color: #c8b870; }
   40% { box-shadow: 0 0 0 3px #dcbc6066; border-color: #dcbc60; }
   100% { box-shadow: 0 0 0 0 transparent; border-color: #8a9aaa; }
 }
-.end-turn-pulse {
-  animation: end-turn-pulse 0.7s ease-out 1;
-}
+
 @keyframes status-flash {
   0% { color: #dcbc60; }
   100% { color: var(--text); }
 }
-.status-ticker.status-flash {
-  animation: status-flash 0.85s ease-out 1;
-}
-.end-turn-toast {
-  position: absolute;
-  left: 50%;
-  bottom: 2.6rem;
-  transform: translateX(-50%);
-  z-index: 40;
-  pointer-events: auto;
-}
-.end-turn-toast.hidden {
-  display: none !important;
-}
-.end-turn-toast-inner {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.55rem 0.85rem;
-  background: linear-gradient(180deg, #1c2a18 0%, #101810 100%);
-  border: 2px solid #4a8a40;
-  border-radius: 4px;
-  box-shadow: 0 4px 16px #000a;
-  color: #d8ecd0;
-  font-size: var(--fs-body);
-}
-.end-turn-toast-inner .muted {
-  color: #8aa088;
-  font-size: var(--fs-small);
-}
+
 .coach-strip {
   display: flex;
   align-items: center;
@@ -2726,29 +2149,8 @@ button.hud-audio {
   font-size: var(--fs-caption);
 }
 .improve-wrap { margin-top: 0.45rem; }
-.improve-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0.28rem;
-  margin-top: 0.3rem;
-}
-.improve-grid.hidden { display: none; }
-.imp-icon-btn {
-  position: relative;
-  min-height: 40px;
-  padding: 22px 2px 2px;
-  background-color: #1a1810 !important;
-  background-size: 448px 32px !important;
-  background-repeat: no-repeat !important;
-  image-rendering: pixelated;
-  font-size: var(--fs-micro);
-  line-height: 1.1;
-}
-.imp-icon-btn:disabled { opacity: 0.4; }
-.imp-label { display: block; text-align: center; }
 
-/* Batch 2–5 high-impact UX polish */
-#map-canvas { cursor: default; }
+.imp-label { display: block; text-align: center; }
 
 .civ-trait {
   margin: 0.35rem 0 0;
@@ -2786,23 +2188,6 @@ button.hud-audio {
   image-rendering: pixelated;
   border: 1px solid #705c32;
 }
-
-.empire-rates {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.3rem;
-  width: 100%;
-  margin: 0.45rem 0;
-  padding: 0.35rem;
-  background: #1e160f;
-  border: 1px solid #594b2c;
-}
-.empire-rates span {
-  padding: 0.2rem;
-  color: var(--ink);
-  background: #2a1f15;
-}
-.empire-rates strong { display: block; color: var(--accent-brass); }
 
 .spy-menu {
   display: grid;
@@ -2961,23 +2346,6 @@ button.hud-audio {
 }
 .gift-wrap select { width: 4.2rem; padding: 0.18rem; }
 
-.ui-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 2.6rem;
-  z-index: 30;
-  transform: translateX(-50%);
-  min-width: 150px;
-  padding: 0.55rem 0.9rem;
-  border: 2px solid #dcba60;
-  background: #1e160f;
-  color: #fff0bc;
-  box-shadow: 0 5px 18px #000b;
-  text-align: center;
-  pointer-events: none;
-}
-.ui-toast.hidden { display: none; }
-
 .end-body { text-align: center; }
 .end-banner {
   display: block;
@@ -3077,8 +2445,6 @@ button.hud-audio {
   color: var(--chrome-ink);
   /* Tall enough for 2×2 cards + deep-links; body flex-scrolls inside */
   max-height: 92vh;
-  max-width: min(720px, 94vw);
-  width: min(720px, 94vw);
 }
 /* Modal max-height + titlebar used to clip modal-body bottom (overflow:hidden on .modal)
    even when the body scrollbar sat at the end — flex fill + no body max-height fixes it. */
@@ -3104,8 +2470,6 @@ button.hud-audio {
   color: var(--chrome-ink);
 }
 
-
-.hud-actions button.danger,
 button.war,
 .diplo-row button[data-action="war"] {
   border-color: var(--chrome-war) !important;
@@ -3119,15 +2483,6 @@ button.war,
   background: color-mix(in srgb, var(--chrome-parchment) 8%, var(--chrome-steel));
   border: none;
   box-shadow: var(--bevel-section);
-}
-
-.ui-toast {
-  border: none;
-  background: var(--chrome-steel);
-  color: var(--chrome-parchment);
-  box-shadow:
-    var(--bevel-section),
-    0 5px 18px #000b;
 }
 
 /* ——— COMBAT-FEEDBACK (P0) — brief Oak & Brass ATK→DEF panel ——— */
@@ -3209,17 +2564,6 @@ button.war,
 }
 .combat-feedback.combat-feedback-out {
   animation: combat-feedback-out 0.28s ease-in both;
-}
-
-
-.end-turn-toast-inner {
-  background: linear-gradient(180deg, #225824 0%, var(--chrome-go) 45%, #16381A 100%);
-  border: none;
-  border-radius: 1px;
-  box-shadow:
-    var(--bevel-section),
-    0 4px 16px #000a;
-  color: var(--chrome-parchment);
 }
 
 /* Section panels (2px brass) inside modals */
@@ -3490,7 +2834,6 @@ button.war,
 
 .bld-item[title] { cursor: help; }
 
-
 /* DIPLO-WAR-CRASH — in-game war confirm (replaces window.confirm) */
 .diplo-confirm-host {
   position: absolute;
@@ -3531,8 +2874,6 @@ button.danger {
 
 /* —— Science Advisor picker (SP-03 / SP-06) —— */
 .science-picker-modal {
-  min-width: min(420px, 92vw);
-  max-width: min(520px, 94vw);
 }
 .science-picker-body {
   display: flex;
@@ -3644,12 +2985,6 @@ button.science-pick-row.selected:hover:not(:disabled) {
   margin: 0;
   font-size: var(--fs-caption);
 }
-.hud-science-warn {
-  color: var(--chrome-brass-hi);
-  font-weight: 700;
-
-}
-
 
 /* —— City production picker (CITY-PROD-IDLE-NO-PROMPT) —— */
 /* Reuses science-picker row chrome; tabs match city modal */
@@ -3675,7 +3010,7 @@ button.science-pick-row.selected:hover:not(:disabled) {
   --oak-950: #0d0906; --oak-900: #150f0a; --oak-800: #1e160f; --oak-700: #2a1f15; --oak-600: #3a2b1d; --oak-500: #523d29;
   --brass-200: #f3d98b; --brass-400: #d4a94a; --brass-500: #b08632; --brass-600: #86631f; --brass-700: #5a410f;
   --parch-50: #fbf4e0; --parch-100: #f4e8c8; --parch-200: #eadaaf;
-  --ink-900: #1f170f; --ink-700: #4b3a27; --ink-500: #6e5a41; --ink-on-oak: #f4e8c8; --ink-on-oak-muted: #c7b08a;
+  --ink-900: #1f170f; --ink-700: #4b3a27; --ink-500: #624f37; --ink-on-oak: #f4e8c8; --ink-on-oak-muted: #c7b08a;
   --war-600: #8e2419; --ochre-600: #8a5a0e;
   --hairline-parch: 1px solid rgba(90, 65, 15, 0.28);
   --frame-brass: 0 0 0 1px var(--oak-950), 0 0 0 2px var(--brass-500), 0 0 0 3px var(--oak-950);

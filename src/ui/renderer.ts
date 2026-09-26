@@ -7,6 +7,8 @@ import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './as
 import { cityStyleOf } from '../game/cityStyle';
 import { cityStyleFrame } from './cityStyleSprites';
 import { canvasFont } from './canvasFont';
+import { ABYSS_900, drawAbyss, featherMasks, whiteSheet, mapReducedMotion, drawAbyssThrough, placeAbyssLayer } from './mapFx';
+import { type CombatBeat, type BeatUnit, attackerOffset, flashAt, hpAt, fadeAt } from './combatBeat';
 
 /** Atlas source rect [x, y, w, h]. */
 type Rect = [number, number, number, number];
@@ -53,6 +55,13 @@ function fogCopy(img: HTMLImageElement | HTMLCanvasElement): CanvasImageSource {
   x.globalCompositeOperation = 'source-atop';
   x.fillStyle = FOG_FILL;
   x.fillRect(0, 0, w, h);
+  // "Remembered" ground is also ~10% desaturated (same pass as the fog path on the ground),
+  // then re-masked to the sheet's own alpha so transparent pixels stay transparent.
+  x.globalCompositeOperation = 'saturation';
+  x.fillStyle = FOG_DESAT;
+  x.fillRect(0, 0, w, h);
+  x.globalCompositeOperation = 'destination-in';
+  x.drawImage(img, 0, 0);
   fogCopies.set(img, c);
   return c;
 }
@@ -60,10 +69,17 @@ import { tileHasHut } from '../game/huts';
 import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow } from '../game/economy';
 
 export const TILE_W = 64;
-/** Void / unexplored colour (matches unexplored.png). */
-const MAP_VOID = '#0E0D0C';
+/** Diamond edges in tile-half units [x0, y0, x1, y1]: E (right→bottom), S (bottom→left), W (left→top), N (top→right). */
+const FOAM_EDGES: [number, number, number, number][] = [[1, 0, 0, 1], [0, 1, -1, 0], [-1, 0, 0, -1], [0, -1, 1, 0]];
+/** Foam spots along an edge, alternating every 800 ms. */
+const FOAM_A = [0.25, 0.55, 0.85];
+const FOAM_B = [0.15, 0.4, 0.7];
+/** Terra incognita (unexplored and off-map): abyss-900, see mapFx.drawAbyss. */
+const MAP_VOID = ABYSS_900;
 /** Remembered (fogged) ground: cool dark tint, same as fog.png. */
 const FOG_FILL = 'rgba(14, 18, 30, 0.5)';
+/** Fog desaturation: a 'saturation' blend of neutral grey at 10% (grey has no saturation). */
+const FOG_DESAT = 'rgba(16, 16, 16, 0.1)';
 /** Base tiles bleed ~1.25 px (of 16) past their diamond; the fog fill grows to match. */
 const FOG_GROW = 1.5 / 16;
 /** Below this zoom the ×N stack chips are hidden (fans still show stacks). */
@@ -182,6 +198,22 @@ export class MapRenderer {
    * TODO(art): sprite-sheet explosion frames; this is a drawn placeholder.
    */
   bursts: { x: number; y: number; born: number; big?: boolean }[] = [];
+  /** Ambient map life (water shimmer, coast foam, city smoke); still off with reduced motion. */
+  ambientLife = true;
+  /** Ambient things drawn last frame (0 = nothing to animate, the map may sleep). */
+  private ambientCount = 0;
+  /** Combat beats in flight (combatBeat.ts; started from App.syncCombatFeedback). */
+  combatBeats: CombatBeat[] = [];
+  /**
+   * Touch long-press: show this city's stats card under its banner (the app sets it; null
+   * = none). Desktop hover shows the hovered city's card on its own.
+   */
+  cityStatsFor: number | null = null;
+  /** Pointer position in CSS px over the map (-1 = none), for hovering a banner. */
+  hoverSX = -1;
+  hoverSY = -1;
+  /** Terra incognita is a DOM layer under the canvas this frame (the canvas is cleared). */
+  private abyssLayer = false;
   /** Screen rects of city plates from the last render (hit-testing). */
   private cityPlateRects = new Map<number, { x: number; y: number; w: number; h: number; tx: number; ty: number }>();
   private ownerCache: { sig: string; w: number; owner: Int16Array } | null = null;
@@ -390,10 +422,6 @@ export class MapRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
-    // Void beyond the known world — same near-black as unexplored tiles, so unexplored
-    // ground never reads as sea (the ocean is a distinct, lighter blue).
-    ctx.fillStyle = MAP_VOID;
-    ctx.fillRect(0, 0, w, h);
     this.mapRef = game.map;
 
     const cx = w / 2;
@@ -402,6 +430,16 @@ export class MapRenderer {
     const pid = game.config.playerCivId;
     const tw = TILE_W * zoom;
     const th = TILE_H * zoom;
+    // Terra incognita behind everything: unexplored tiles are left transparent in the
+    // terrain layer, so the abyss (radial light + brass chart hatch, anchored to the map
+    // origin so it pans with the land) shows through, with a feathered chart edge.
+    {
+      const o = this.vToScreen(0, 0, game.cameraX, game.cameraY, zoom, cx, cy);
+      // Preferred: a DOM layer under a cleared (transparent) canvas — no full-view blit.
+      this.abyssLayer = placeAbyssLayer(this.canvas, w, h, this.dpr, o.x, o.y);
+      if (this.abyssLayer) ctx.clearRect(0, 0, w, h);
+      else drawAbyss(ctx, w, h, this.dpr, o.x, o.y);
+    }
 
     // Visible range
     const margin = 3;
@@ -426,14 +464,17 @@ export class MapRenderer {
 
     if (!this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h)) {
       const items: { t: Tile; x: number; y: number }[] = [];
+      // Lay tiles out exactly as the chunks would (each chunk's origin snapped to the device
+      // grid), so a directly drawn frame samples the art at the same phase as a cached one.
+      const at = this.chunkPlacer(game, zoom, tw, th, cx, cy);
       for (const { x, y } of order) {
-        const scr = this.vToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+        const scr = at(x, y);
         const dx = scr.x - tw / 2;
         const dy = scr.y - th / 2;
         if (dx > w || dy - th / 2 > h || dx + tw < 0 || dy + th * 3 < 0) continue;
         items.push({ t: game.map.tiles[y]![wrapX(game.map, x)]!, x: scr.x, y: scr.y });
       }
-      this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
+      this.drawStaticTiles(ctx, items, pid, tw, th, zoom, false);
     }
     // Hover: thin light outline on a dark casing (reads on glacier and desert too);
     // long-press inspect: heavier parchment outline.
@@ -446,6 +487,12 @@ export class MapRenderer {
       this.strokeIsoDiamond(ctx, scr.x, scr.y, tw * 0.94, th * 0.94, '#0B0908', lw + 2, 0.55);
       this.strokeIsoDiamond(ctx, scr.x, scr.y, tw * 0.94, th * 0.94, col, lw, a);
     }
+
+    // Ambient map life (tasks 30/31): off with reduced motion; the app's frame pump only
+    // asks for these frames on a low-rate timer (wantsFrame) and never while hidden.
+    const ambNow = performance.now();
+    const ambient = this.ambientLife && !mapReducedMotion(ambNow);
+    this.ambientCount = ambient ? this.drawAmbientWater(game, order, cx, cy, zoom, tw, th, w, h, ambNow) : 0;
 
     // National borders over terrain, under cities and units
     if (this.showBorders) this.drawBorders(game, order, cx, cy, zoom, tw, th);
@@ -467,9 +514,14 @@ export class MapRenderer {
         this.drawCitySprite(ctx, city, sx, sy, zoom, game);
       }
     }
+    if (ambient && !this.hideUnitsAndCities) this.ambientCount += this.drawCitySmoke(game, cx, cy, zoom, w, h, ambNow);
 
     // Units — fan-out stacks; badge ×N
     const unitGroups = new Map<string, typeof game.units>();
+    /** Units per tile (drawn + garrisoned) for the ×N chip; fortified units per city tile. */
+    const tileCount = new Map<string, number>();
+    const garrison = new Map<string, number>();
+    const cityTiles = this.cityTileSet(game);
     const slideNow = performance.now();
     // Drop slides for units that died, embarked or already finished off screen.
     if (this.slides.size) {
@@ -487,15 +539,26 @@ export class MapRenderer {
       // Civ II: a submerged Submarine shows only when one of our units is next to it.
       if (unit.civId !== pid && !game.unitVisibleTo(unit, pid)) continue;
       const k = `${unit.x},${unit.y}`;
+      tileCount.set(k, (tileCount.get(k) ?? 0) + 1);
+      // Fortified units in a city become a shield badge on its banner (Civ II), so the
+      // city sprite stays visible. The selected unit always stands on the map.
+      if (this.inGarrison(game, unit, cityTiles)) {
+        garrison.set(k, (garrison.get(k) ?? 0) + 1);
+        continue;
+      }
       const list = unitGroups.get(k) ?? [];
       list.push(unit);
       unitGroups.set(k, list);
     }
 
+    // City banners go under the units ("never over a unit"); hover stats go on top later.
+    const plates = this.drawCityBanners(game, cx, cy, zoom, w, h, garrison);
+
     const GOLD = '#DCBC60';
     const GOLD_DIM = 'rgba(220, 188, 96, 0.55)';
     const OUTLINE = '#14100C';
-    const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 280);
+    // Selection: brass-200 diamond with an 18% fill, pulsing .6 → 1 over 1.2 s (static when reduced).
+    const selAlpha = mapReducedMotion(ambNow) ? 1 : 0.8 + 0.2 * Math.sin((ambNow / 1200) * Math.PI * 2);
     const stackBadges: { x: number; leftX: number; y: number; count: number; tileX: number; tileY: number }[] = [];
     const fortifyIdx = assets.iconMeta.icons.indexOf('fortify');
     const iconSize = assets.iconMeta.size;
@@ -545,6 +608,15 @@ export class MapRenderer {
         ctx.restore();
       }
 
+      if (stack.some((u) => u.id === game.selectedUnitId)) {
+        // Under the sprites: fill, dark casing (reads on snow and sand), then the brass line.
+        ctx.save();
+        ctx.globalAlpha = selAlpha;
+        this.fillIsoDiamond(ctx, scr0.x, scr0.y, tw * 0.96, th * 0.96, 'rgba(243, 217, 139, 0.18)');
+        ctx.restore();
+        this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw * 0.96, th * 0.96, OUTLINE, 4, 0.7);
+        this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw * 0.96, th * 0.96, '#F3D98B', 2, selAlpha);
+      }
       stack.forEach((unit, i) => {
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
@@ -552,6 +624,12 @@ export class MapRenderer {
         if (slide) {
           scr.x += slide.x;
           scr.y += slide.y;
+        }
+        // Combat beat: lunge, hit flash, HP drain, loser fade (task 17).
+        const fx = this.combatBeats.length ? this.beatFx(unit, zoom, slideNow) : null;
+        if (fx) {
+          scr.x += fx.dx;
+          scr.y += fx.dy + fx.sink;
         }
         const idx = unitFrameIndex(unit.barbLeader ? 'barbarian_leader' : unit.typeId, assets.unitMeta);
         const col = idx % assets.unitMeta.cols;
@@ -566,6 +644,7 @@ export class MapRenderer {
         const sentried = unit.orders === 'sentry';
         ctx.globalAlpha = n > 1 && unit.id !== game.selectedUnitId ? 0.7 : 1;
         if (sentried) ctx.globalAlpha *= 0.75;
+        if (fx) ctx.globalAlpha *= fx.alpha;
         const civ = CIVS[unit.civId]!;
         // Civ-coloured ground ring (the sprite's own team-colour region carries ownership too)
         ctx.save();
@@ -591,13 +670,11 @@ export class MapRenderer {
           ur.h
         );
         if (greyFilter) ctx.filter = 'none';
-        ctx.globalAlpha = 1;
-
-        if (unit.id === game.selectedUnitId) {
-          // Dark casing + bright gold (never below 0.6 alpha) so it reads on snow and sand.
-          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, OUTLINE, 4.5, 0.8);
-          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, '#FFD75A', 2.5, 0.6 + 0.4 * pulse);
+        if (fx && fx.flash > 0) {
+          ctx.globalAlpha *= fx.flash;
+          ctx.drawImage(whiteSheet(assets.units), col * fw, row * fh, fw, fh, ur.x, ur.y, ur.w, ur.h);
         }
+        ctx.globalAlpha = 1;
 
         // Fortify pip from icons.png (not soft blue rect)
         if (unit.fortified && fortifyIdx >= 0) {
@@ -617,10 +694,15 @@ export class MapRenderer {
 
         // HP bar + owner shield + veteran pips + cargo (map overlay, not sprite art).
         // Front unit of a stack only — the ×N chip and units-here sheet cover the rest.
-        if (i === n - 1) this.drawUnitOverlay(ctx, game, unit, scr, zoom, pid);
+        if (i === n - 1) {
+          if (fx && fx.alpha < 1) ctx.globalAlpha = fx.alpha;
+          this.drawUnitOverlay(ctx, game, unit, scr, zoom, pid, fx?.hp);
+          ctx.globalAlpha = 1;
+        }
       });
 
-      if (n > 1) {
+      const total = tileCount.get(`${base.x},${base.y}`) ?? n;
+      if (total > 1) {
         const fanHalf = ((n - 1) / 2) * (6.5 * zoom);
         const unitTop = this.unitRect(scr0.x, scr0.y, zoom).y + 8 * zoom;
         // Default: top-right of fan, clearly above sprite tops (never under name plate)
@@ -628,77 +710,19 @@ export class MapRenderer {
           leftX: scr0.x - fanHalf - 4 * zoom,
           x: scr0.x + fanHalf + 4 * zoom,
           y: unitTop - 16,
-          count: n,
+          count: total,
           tileX: base.x,
           tileY: base.y,
         });
       }
     }
 
-    // City name plates ON TOP (readable + hit-test target; never bury stack badge under these)
-    // Plate: [size] Name (civ colors); own cities add a status row: production + turns, growth turns.
-    const cityLabelAnchor = new Map<string, { right: number; top: number }>();
-    this.lastCityLabels = [];
-    this.lastCityStatus = [];
-    this.cityPlateRects.clear();
-    // Zoomed out: compact plates (no status row, short foreign names) and collision
-    // avoidance — higher-priority plates (selected, own, bigger) win; a plate that would
-    // overlap one already placed shrinks to its size chip, or is dropped.
-    const compactLabels = zoom < 0.8;
-    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    // Fallen units of a combat beat still on screen: fade and sink where they stood.
+    if (this.combatBeats.length) this.drawCombatGhosts(game, cx, cy, zoom, slideNow);
+
+    const placed = plates.placed;
     const hits = (r: { x: number; y: number; w: number; h: number }) =>
       placed.some((p) => r.x < p.x + p.w + 2 && r.x + r.w + 2 > p.x && r.y < p.y + p.h + 1 && r.y + r.h + 1 > p.y);
-    const labelCities = (this.hideUnitsAndCities ? [] : game.cities)
-      .filter((city) => {
-        const tile = game.map.tiles[city.y]![city.x]!;
-        return tile.explored[pid] && (tile.visible[pid] || city.civId === pid);
-      })
-      .sort(
-        (a, b) =>
-          Number(b.id === game.selectedCityId) - Number(a.id === game.selectedCityId) ||
-          Number(b.civId === pid) - Number(a.civId === pid) ||
-          b.size - a.size ||
-          a.id - b.id
-      );
-    this.lastLabelStats = { full: 0, chip: 0, hidden: 0 };
-    const labelItems: { city: City; off: { x: number; y: number } }[] = [];
-    for (const off of this.copies) for (const city of labelCities) labelItems.push({ city, off });
-    for (const { city, off } of labelItems) {
-      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      scr.x += off.x;
-      scr.y += off.y;
-      if (scr.x < -200 || scr.x > w + 200 || scr.y < -80 || scr.y > h + 80) continue;
-      // Below the units' HP bars / veteran pips (bar sits at y + 7·zoom … 11·zoom).
-      const top = scr.y + Math.max(8, 12.5 * zoom);
-      const own = city.civId === pid;
-      let mode: 'full' | 'compact' | 'chip' = compactLabels && !own ? 'compact' : 'full';
-      let probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
-      if (hits(probe) && mode === 'full') {
-        mode = 'compact';
-        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
-      }
-      if (hits(probe)) {
-        mode = 'chip';
-        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
-        if (hits(probe)) {
-          this.lastLabelStats.hidden++;
-          continue;
-        }
-      }
-      if (mode === 'chip') this.lastLabelStats.chip++;
-      else this.lastLabelStats.full++;
-      const rect = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode);
-      placed.push(rect);
-      if (!this.cityPlateRects.has(city.id) || !off.x) this.cityPlateRects.set(city.id, rect);
-      cityLabelAnchor.set(`${city.x},${city.y}`, { right: rect.x + rect.w, top: rect.y });
-      this.lastCityLabels.push({
-        name: city.name,
-        size: city.size,
-        label: formatCitySizeLabel(city.name, city.size),
-        x: rect.x,
-        y: rect.y,
-      });
-    }
 
     // Stack badges: a small dark count chip at the top-right of the unit fan. Hidden when
     // zoomed out (the fan itself shows a stack) and never clamped in from off-screen.
@@ -730,7 +754,8 @@ export class MapRenderer {
       ctx.textBaseline = 'alphabetic';
       this.lastStackBadges.push({ count: item.count, label: badge, x: bx, y: by });
     }
-    void cityLabelAnchor;
+    // Hover / long-press: the city's stats card over everything else on the map.
+    this.drawCityStats(game, plates.rects);
 
     // FEAT-GOTO: path preview + destination marker (canvas only, original palette)
     this.drawGotoOverlays(game, pid, cx, cy, zoom, tw, th, GOLD, GOLD_DIM, OUTLINE);
@@ -754,10 +779,12 @@ export class MapRenderer {
     unit: Game['units'][number],
     scr: { x: number; y: number },
     zoom: number,
-    pid: number
+    pid: number,
+    /** HP to show instead of unit.hp (combat beat drain). */
+    hpShown?: number
   ): void {
     const civ = CIVS[unit.civId];
-    const pct = unit.maxHp > 0 ? unit.hp / unit.maxHp : 0;
+    const pct = unit.maxHp > 0 ? (hpShown ?? unit.hp) / unit.maxHp : 0;
     const barW = Math.max(16, 20 * zoom);
     const barH = Math.max(3, 3.5 * zoom);
     const shW = Math.max(7, 7.5 * zoom);
@@ -1019,16 +1046,16 @@ export class MapRenderer {
     pid: number,
     tw: number,
     th: number,
-    zoom: number
+    zoom: number,
+    /** true: drawing into a transparent chunk (feather by erasing); false: onto the map. */
+    erase = true
   ): void {
     const L = this.terrainLookup();
     let fogged = 0;
     for (const it of items) {
       const tile = it.t;
-      if (!tile.explored[pid]) {
-        ctx.drawImage(this.assets.unexplored, it.x - tw / 2, it.y - th / 2, tw, th);
-        continue;
-      }
+      // Unexplored: left transparent (the abyss is painted behind the terrain layer).
+      if (!tile.explored[pid]) continue;
       if (L) this.drawGround(ctx, L, tile, it.x, it.y, tw, th, pid);
       else this.drawTileArt(ctx, tile, it.x, it.y, tw, th, zoom, pid);
       if (!tile.visible[pid]) fogged++;
@@ -1056,12 +1083,68 @@ export class MapRenderer {
         ctx.closePath();
       }
       ctx.fill();
+      // ~10% desaturation so fog reads as "remembered" (grey carries no saturation). On
+      // transparent margins this blend paints 10% of near-black: invisible on the abyss.
+      ctx.globalCompositeOperation = 'saturation';
+      ctx.fillStyle = FOG_DESAT;
+      ctx.fill();
       ctx.restore();
     }
     for (const it of items) {
       if (!it.t.explored[pid]) continue;
       this.drawStanding(ctx, L, it.t, it.x, it.y, tw, th, zoom, pid, !it.t.visible[pid]);
     }
+    this.drawChartEdge(ctx, items, pid, tw, th, erase);
+  }
+
+  /**
+   * Chart edge: explored tiles fade into terra incognita over one tile (edges and lone
+   * corners that touch unexplored or off-map ground). In a chunk the land is erased
+   * (destination-out) so the abyss hatch shows through; drawn straight onto the map it is
+   * painted over in abyss colour instead.
+   */
+  private drawChartEdge(
+    ctx: CanvasRenderingContext2D,
+    items: { t: Tile; x: number; y: number }[],
+    pid: number,
+    tw: number,
+    th: number,
+    erase: boolean
+  ): void {
+    const map = this.mapRef;
+    if (!map || pid < 0 || typeof document === 'undefined') return;
+    // Over the abyss layer the map canvas itself is transparent: erase there too.
+    if (this.abyssLayer && ctx === this.ctx) erase = true;
+    let masks: ReturnType<typeof featherMasks> | null = null;
+    for (const it of items) {
+      const tile = it.t;
+      if (!tile.explored[pid]) continue;
+      let bits = 0;
+      for (let i = 0; i < 8; i++) {
+        const d = NEIGHBOUR_D[i]!;
+        const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
+        if (!n || !n.explored[pid]) bits |= 1 << i;
+      }
+      if (!bits) continue;
+      if (!masks) {
+        masks = featherMasks(tw, th, this.dpr);
+        ctx.save();
+        ctx.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
+      }
+      const set = erase ? masks.erase : masks.tint;
+      for (let i = 0; i < 8; i++) {
+        if (!(bits & (1 << i))) continue;
+        if (i >= 4) {
+          const [a, b] = CORNER_EDGES[i - 4]!;
+          if (bits & ((1 << a) | (1 << b))) continue;
+        }
+        // Direct: paint the abyss ground itself through the mask (same pixels as erasing).
+        if (erase || !drawAbyssThrough(ctx, masks.erase[i]!, it.x - tw / 2, it.y - th / 2, tw, th, this.dpr)) {
+          ctx.drawImage(set[i]!, it.x - tw / 2, it.y - th / 2, tw, th);
+        }
+      }
+    }
+    if (masks) ctx.restore();
   }
 
   /**
@@ -1261,22 +1344,7 @@ export class MapRenderer {
       if (assets.improvementMeta?.frames.includes('hut')) ov('hut');
       else this.drawHut(ctx, x, y, zoom);
     }
-    // Soft, dithered edge where known ground meets the unexplored void.
-    if (L && map && pid >= 0) {
-      const unknown = (i: number) => {
-        const d = NEIGHBOUR_D[i]!;
-        const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
-        return !!n && !n.explored[pid];
-      };
-      for (let i = 0; i < 8; i++) {
-        if (!unknown(i)) continue;
-        if (i >= 4) {
-          const [a, b] = CORNER_EDGES[i - 4]!;
-          if (unknown(a) || unknown(b)) continue;
-        }
-        this.atlasDraw(ctx, L.img, L.feather[i]!, x, y, tw, th);
-      }
-    }
+    // (The chart edge towards unexplored ground is drawn by drawChartEdge.)
   }
 
   /**
@@ -1433,7 +1501,7 @@ export class MapRenderer {
     }
     const dpr = this.dpr;
     // Chunks ≈1024 device px wide: fewer at low zoom, smaller at high zoom.
-    const CH = Math.max(2, Math.min(16, Math.floor(1024 / Math.max(1, tw * dpr))));
+    const CH = this.chunkTiles(tw);
     const scaleKey = `${zoom}|${dpr}|${CH}|${this.showGrid ? 1 : 0}`;
     if (scaleKey !== this.chunkScale) {
       this.clearTerrainCache();
@@ -1510,8 +1578,12 @@ export class MapRenderer {
       if (!ch || ch.sig !== sig) {
         if (rebuilt >= BUDGET) {
           // Over budget: draw this chunk's tiles straight onto the map this frame.
-          const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => this.vToScreen(vx0 + x - x0, y, game.cameraX, game.cameraY, zoom, cx, cy));
-          this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
+          // Same layout as the chunk would have (snapped origin), straight onto the map.
+          const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => ({
+            x: px + offX + (x - x0 - (y - y0)) * (tw / 2),
+            y: py + offY + (x - x0 + (y - y0)) * (th / 2),
+          }));
+          this.drawStaticTiles(ctx, items, pid, tw, th, zoom, false);
           continue;
         }
         ch = build(key, x0, y0, x1, y1, sig);
@@ -1556,6 +1628,34 @@ export class MapRenderer {
     }
     this.lastChunkStats = { drawn: rebuilt + cached, rebuilt, cached, direct: false };
     return true;
+  }
+
+  /** Chunk size in tiles for a zoom (≈1024 device px wide; see drawTerrainChunks). */
+  private chunkTiles(tw: number): number {
+    return Math.max(2, Math.min(16, Math.floor(1024 / Math.max(1, tw * this.dpr))));
+  }
+
+  /**
+   * Screen centre of virtual tile (vx, y) as its terrain chunk places it: the chunk origin
+   * snapped to device pixels plus the tile's offset inside the chunk. Direct drawing uses
+   * this so it matches the cached chunks pixel for pixel.
+   */
+  private chunkPlacer(game: Game, zoom: number, tw: number, th: number, cx: number, cy: number): (vx: number, y: number) => { x: number; y: number } {
+    const CH = this.chunkTiles(tw);
+    const dpr = this.dpr;
+    const pad = Math.ceil(th * 0.75);
+    const offX = (CH * tw) / 2;
+    const offY = th / 2 + pad;
+    const map = game.map;
+    return (vx, y) => {
+      const x = map.wrap ? wrapX(map, vx) : vx;
+      const x0 = Math.floor(x / CH) * CH;
+      const y0 = Math.floor(y / CH) * CH;
+      const s0 = this.vToScreen(vx - (x - x0), y0, game.cameraX, game.cameraY, zoom, cx, cy);
+      const px = Math.round((s0.x - offX) * dpr) / dpr;
+      const py = Math.round((s0.y - offY) * dpr) / dpr;
+      return { x: px + offX + (x - x0 - (y - y0)) * (tw / 2), y: py + offY + (x - x0 + (y - y0)) * (th / 2) };
+    };
   }
 
   /** Drop every cached terrain chunk (asset reload, new game). */
@@ -1823,7 +1923,122 @@ export class MapRenderer {
     ctx.drawImage(this.assets.icons, i * s, 0, s, s, x, y, size, size);
   }
 
-  /** City plate: [size] Name, plus a status row (production + turns, growth) for own cities. */
+  /** A fortified unit inside a city: drawn as a shield on the city's banner, not on the sprite. */
+  private inGarrison(game: Game, unit: Game['units'][number], cityTiles: Set<number>): boolean {
+    if (unit.id === game.selectedUnitId) return false;
+    if (!(unit.fortified || unit.orders === 'fortify')) return false;
+    if (this.slides.has(unit.id)) return false;
+    return cityTiles.has(unit.y * game.map.width + unit.x);
+  }
+
+  /** City tiles as y·W + x (garrison lookups). */
+  private cityTileSet(game: Game): Set<number> {
+    const W = game.map.width;
+    const set = new Set<number>();
+    for (const c of game.cities) set.add(c.y * W + c.x);
+    return set;
+  }
+
+  /**
+   * City banners v2 (DIRECTION §5.6): lay out and draw every visible city's banner below
+   * its sprite, before the units, so a unit is never covered. Zoomed out, plates degrade by
+   * priority (selected, own, bigger first): full → compact (short foreign names) → size
+   * chip → hidden, so plates never overlap. Fills lastCityLabels / lastCityStatus /
+   * cityPlateRects / lastLabelStats.
+   */
+  private drawCityBanners(
+    game: Game,
+    cx: number,
+    cy: number,
+    zoom: number,
+    w: number,
+    h: number,
+    garrison: Map<string, number>
+  ): { placed: { x: number; y: number; w: number; h: number }[]; rects: Map<number, { x: number; y: number; w: number; h: number }> } {
+    const { ctx } = this;
+    const pid = game.config.playerCivId;
+    this.lastCityLabels = [];
+    this.lastCityStatus = [];
+    this.cityPlateRects.clear();
+    const rects = new Map<number, { x: number; y: number; w: number; h: number }>();
+    const compactLabels = zoom < 0.8;
+    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    const hits = (r: { x: number; y: number; w: number; h: number }) =>
+      placed.some((p) => r.x < p.x + p.w + 2 && r.x + r.w + 2 > p.x && r.y < p.y + p.h + 1 && r.y + r.h + 1 > p.y);
+    const labelCities = (this.hideUnitsAndCities ? [] : game.cities)
+      .filter((city) => {
+        const tile = game.map.tiles[city.y]![city.x]!;
+        return tile.explored[pid] && (tile.visible[pid] || city.civId === pid);
+      })
+      .sort(
+        (a, b) =>
+          Number(b.id === game.selectedCityId) - Number(a.id === game.selectedCityId) ||
+          Number(b.civId === pid) - Number(a.civId === pid) ||
+          b.size - a.size ||
+          a.id - b.id
+      );
+    this.lastLabelStats = { full: 0, chip: 0, hidden: 0 };
+    for (const off of this.copies) for (const city of labelCities) {
+      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      scr.x += off.x;
+      scr.y += off.y;
+      if (scr.x < -200 || scr.x > w + 200 || scr.y < -80 || scr.y > h + 80) continue;
+      // Below the sprite and below the HP bars of units in the city (bar: y + 7·zoom … 11·zoom).
+      const top = scr.y + Math.max(8, 12.5 * zoom);
+      const own = city.civId === pid;
+      const gar = garrison.get(`${city.x},${city.y}`) ?? 0;
+      let mode: 'full' | 'compact' | 'chip' = compactLabels && !own ? 'compact' : 'full';
+      let probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true, gar);
+      if (hits(probe) && mode === 'full') {
+        mode = 'compact';
+        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true, gar);
+      }
+      if (hits(probe)) {
+        mode = 'chip';
+        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true, gar);
+        if (hits(probe)) {
+          this.lastLabelStats.hidden++;
+          continue;
+        }
+      }
+      if (mode === 'chip') this.lastLabelStats.chip++;
+      else this.lastLabelStats.full++;
+      const rect = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, false, gar);
+      placed.push(rect);
+      if (!this.cityPlateRects.has(city.id) || !off.x) {
+        this.cityPlateRects.set(city.id, rect);
+        rects.set(city.id, rect);
+      }
+      if (off.x && this.lastCityLabels.some((l) => l.name === city.name)) continue;
+      this.lastCityLabels.push({
+        name: city.name,
+        size: city.size,
+        label: formatCitySizeLabel(city.name, city.size),
+        x: rect.x,
+        y: rect.y,
+      });
+    }
+    return { placed, rects };
+  }
+
+  /** Banner font size: 13 px (12 on phones) at standard zoom, a little larger close up. */
+  private bannerFont(zoom: number): number {
+    const base = this.viewW < 600 ? 12 : 13;
+    return Math.round(Math.max(11, Math.min(16, base * (0.85 + 0.15 * zoom))));
+  }
+
+  /** Snap a CSS coordinate to the device pixel grid (crisp plates at any DPR). */
+  private snap(v: number): number {
+    return Math.round(v * this.dpr) / this.dpr;
+  }
+
+  /**
+   * City banner (DIRECTION §5.6): a size square in the civ colour, then the name plate on
+   * 92% oak-950, 22 px tall at 13/800 (scaled gently with zoom). Own cities add a 3 px
+   * copper production bar under the plate. Fortified units in the city show as a shield
+   * (with a count when more than one) at the right end of the plate. Stats are not drawn
+   * here: they appear on hover or long-press (drawCityStats).
+   */
   private drawCityPlate(
     ctx: CanvasRenderingContext2D,
     game: Game,
@@ -1833,106 +2048,212 @@ export class MapRenderer {
     zoom: number,
     own: boolean,
     mode: 'full' | 'compact' | 'chip' = 'full',
-    measureOnly = false
+    measureOnly = false,
+    garrisonN = 0
   ): { x: number; y: number; w: number; h: number; tx: number; ty: number } {
     const civ = CIVS[city.civId]!;
-    const fs = Math.round(Math.max(11, Math.min(15, 11 * zoom)));
-    const rowH = fs + 5;
+    const fs = this.bannerFont(zoom);
+    const H = Math.round((fs * 22) / 13);
     ctx.save();
     ctx.font = canvasFont(800, fs);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     const sizeTxt = String(city.size);
-    const boxW = Math.max(rowH, Math.ceil(ctx.measureText(sizeTxt).width) + 8);
-    // Compact (zoomed out): foreign names shortened; chip: size box only.
+    const boxW = Math.max(H, Math.ceil(ctx.measureText(sizeTxt).width) + 10);
+    // Compact (zoomed out): foreign names shortened; chip: size square only.
     const name =
       mode === 'chip' ? '' : mode === 'compact' && !own && city.name.length > 7 ? `${city.name.slice(0, 6)}…` : city.name;
-    const nameW = name ? Math.ceil(ctx.measureText(name).width) : 0;
-    let w = mode === 'chip' ? boxW + 2 : boxW + 6 + nameW + 6;
-    // Status row (own cities only, full plates)
-    const fs2 = Math.max(10, fs - 2);
-    const icon = fs2 + 1;
+    if (!own) ctx.font = canvasFont(700, fs);
+    const nameW = name ? Math.ceil(ctx.measureText(name).width) + 16 : 0;
+    const visibleTile = !!tileAt(game.map, city.x, city.y)?.visible[game.config.playerCivId];
+    const gar = mode !== 'chip' && (own || visibleTile) ? garrisonN : 0;
+    const shW = Math.round(H * 0.46);
+    ctx.font = canvasFont(800, Math.max(9, fs - 3));
+    const garTxt = gar > 1 ? String(gar) : '';
+    const garW = gar ? shW + (garTxt ? Math.ceil(ctx.measureText(garTxt).width) + 3 : 0) + 8 : 0;
+    const w = boxW + nameW + garW;
+    const bar = own && mode !== 'chip' ? 4 : 0;
+    const x = this.snap(cx - w / 2);
+    const y = this.snap(top);
     let status: CityStatusInfo | null = null;
-    let prodTxt = '';
-    let growTxt = '';
-    if (own && mode === 'full') {
+    if (own && !measureOnly) {
       status = this.cityStatus(game, city);
-      if (!measureOnly) this.lastCityStatus.push(status);
-      prodTxt = city.production ? (status.prodTurns == null ? '∞' : `${status.prodTurns}`) : 'Idle';
-      growTxt =
-        status.growTurns == null
-          ? '–'
-          : status.growTurns < 0
-            ? `${status.foodNet ?? -1}`.replace('-', '−')
-            : `${status.growTurns}`;
-      ctx.font = canvasFont(800, fs2);
-      const sw = icon + 3 + ctx.measureText(prodTxt).width + 8 + icon + 3 + ctx.measureText(growTxt).width + 10;
-      w = Math.max(w, Math.ceil(sw));
+      this.lastCityStatus.push(status);
     }
-    const h = own && mode === 'full' ? rowH + fs2 + 6 : rowH;
-    const x = Math.round(cx - w / 2);
-    const y = Math.round(top);
     if (measureOnly) {
       ctx.restore();
-      return { x, y, w, h: h + Math.max(2, Math.round(2.5 * Math.min(1.4, zoom))), tx: x, ty: y };
+      return { x, y, w, h: H + bar, tx: x, ty: y };
     }
-    // Plate: solid ink banner with a civ-colour edge along the bottom (reads on any
-    // terrain, including a same-colour sea); brass rim = ours, dark rim = foreign.
-    const band = Math.max(2, Math.round(2.5 * Math.min(1.4, zoom)));
-    ctx.fillStyle = 'rgba(16, 13, 10, 0.95)';
-    ctx.fillRect(x, y, w, h + band);
+    // Hairline dark outline + drop line (reads on snow, desert and a same-colour sea).
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillRect(x - 1, y - 1, w + 2, H + 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(x, y + H + 1, w, 1);
+    // Size square in the civ colour with a light top bevel.
     ctx.fillStyle = civ.color;
-    ctx.fillRect(x + 1, y + h, w - 2, band);
-    ctx.strokeStyle = own ? '#DCBC60' : 'rgba(0, 0, 0, 0.9)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h + band - 1);
-    // Size box in civ colour
-    ctx.fillStyle = civ.color;
-    ctx.fillRect(x + 1, y + 1, boxW, rowH - 2);
-    const lum = luminance(civ.color);
+    ctx.fillRect(x, y, boxW, H);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillRect(x, y, boxW, 1);
+    const light = luminance(civ.color) > 0.5;
     ctx.font = canvasFont(800, fs);
-    ctx.fillStyle = lum > 0.5 ? '#14100C' : '#FFF6DC';
     ctx.textAlign = 'center';
-    ctx.fillText(sizeTxt, x + 1 + boxW / 2, y + rowH / 2);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#F4EAD0';
-    if (name) ctx.fillText(name, x + boxW + 6, y + rowH / 2);
-    if (own && status) {
-      const ry = y + rowH + (fs2 + 6) / 2;
-      let tx = x + 5;
-      ctx.font = canvasFont(800, fs2);
-      // Production: unit sprite or shield icon
-      const ut = city.production ? UNIT_TYPES.find((u) => u.id === city.production) : undefined;
-      if (ut) {
-        const m = this.assets.unitMeta;
-        const idx = unitFrameIndex(ut.id, m);
-        // crop the frame's central 36×36 so the figure fills the chip
-        const c = Math.round(m.frameW * 0.125);
-        ctx.drawImage(tintedSheet(this.assets.units, m.teamKeys, CIVS[city.civId]?.color ?? '#888888'), (idx % m.cols) * m.frameW + c, ((idx / m.cols) | 0) * m.frameH + c * 1.5, m.frameW - 2 * c, m.frameH - 2 * c, tx - 2, ry - icon / 2 - 2, icon + 4, icon + 4);
-      } else {
-        const b = city.production ? BUILDINGS.find((x2) => x2.id === city.production) : undefined;
-        if (b?.wonder && this.assets.wonders) ctx.drawImage(this.assets.wonders, wonderSpriteX(b.id), 0, 32, 32, tx - 1, ry - icon / 2 - 1, icon + 2, icon + 2);
-        else if (b && this.drawBuildingIcon(ctx, b.id, tx - 1, ry - icon / 2 - 1, icon + 2)) { /* drawn */ }
-        else this.drawYieldIcon(ctx, 'shield', tx, ry - icon / 2, icon);
+    if (!light) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+      ctx.fillText(sizeTxt, x + boxW / 2, y + H / 2 + 1.5);
+    }
+    ctx.fillStyle = light ? '#14100C' : '#FFF8E6';
+    ctx.fillText(sizeTxt, x + boxW / 2, y + H / 2 + 0.5);
+    // Name plate: 92% oak-950, a whisper of warm light along the top.
+    if (nameW || garW) {
+      const px = x + boxW;
+      const pw = w - boxW;
+      ctx.fillStyle = 'rgba(13, 9, 6, 0.92)';
+      ctx.fillRect(px, y, pw, H);
+      ctx.fillStyle = 'rgba(255, 236, 190, 0.07)';
+      ctx.fillRect(px, y, pw, 1);
+      if (game.selectedCityId === city.id) {
+        ctx.strokeStyle = '#D4A94A';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 0.5, y - 0.5, w + 1, H + 1);
       }
-      tx += icon + 3;
-      ctx.fillStyle = city.production ? (isInDisorder(city) ? '#F08070' : '#E8D8A8') : '#F0A060';
-      ctx.fillText(prodTxt, tx, ry);
-      tx += ctx.measureText(prodTxt).width + 8;
-      this.drawYieldIcon(ctx, 'food', tx, ry - icon / 2, icon);
-      tx += icon + 3;
-      ctx.fillStyle = status.growTurns != null && status.growTurns < 0 ? '#F08070' : '#A8E090';
-      ctx.fillText(growTxt, tx, ry);
+      if (name) {
+        ctx.font = canvasFont(own ? 800 : 700, fs);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.fillText(name, px + 8, y + H / 2 + 1.5);
+        ctx.fillStyle = own ? '#FFF8E6' : '#EFE3C6';
+        ctx.fillText(name, px + 8, y + H / 2 + 0.5);
+      }
+      if (gar) {
+        // Garrison shield (Civ II): owner colour, dark casing, brass rim for ours.
+        const sx = x + w - garW + 2;
+        const sh = Math.round(H * 0.62);
+        const sy = y + (H - sh) / 2;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + shW, sy);
+        ctx.lineTo(sx + shW, sy + sh * 0.55);
+        ctx.lineTo(sx + shW / 2, sy + sh);
+        ctx.lineTo(sx, sy + sh * 0.55);
+        ctx.closePath();
+        ctx.fillStyle = civ.color;
+        ctx.fill();
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#0B0908';
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = own ? '#E8C56A' : 'rgba(11, 9, 8, 0.9)';
+        ctx.stroke();
+        // Fortify bar across the shield (reads as "dug in" at 10 px).
+        ctx.fillStyle = light ? 'rgba(20, 16, 12, 0.85)' : 'rgba(255, 248, 230, 0.9)';
+        ctx.fillRect(sx + 2, sy + sh * 0.3, shW - 4, Math.max(1, Math.round(sh * 0.14)));
+        if (garTxt) {
+          ctx.font = canvasFont(800, Math.max(9, fs - 3));
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#E8D8A8';
+          ctx.fillText(garTxt, sx + shW + 3, y + H / 2 + 0.5);
+        }
+      }
+    }
+    if (bar) {
+      // Production bar: copper on 70% black, one pixel under the plate.
+      const cost = city.production ? game.prodCost(city.production) : 0;
+      const pct = cost > 0 ? Math.max(0, Math.min(1, city.shields / cost)) : 0;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillRect(x, y + H + 1, w, 3);
+      ctx.fillStyle = city.production ? (isInDisorder(city) ? '#C2493A' : '#D68A45') : '#6E5238';
+      ctx.fillRect(x, y + H + 1, Math.round(w * (city.production ? pct : 1)), 3);
     }
     if (city.celebrating || isInDisorder(city)) {
-      // Corner flag: gold star (celebrating) / red bar (disorder)
+      // Corner flag: gold star (celebrating) / red dot (disorder)
+      ctx.fillStyle = '#0B0908';
+      ctx.beginPath();
+      ctx.arc(x + w, y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = city.celebrating ? '#FFD84A' : '#E04A3A';
       ctx.beginPath();
-      ctx.arc(x + w - 1, y + 1, 4, 0, Math.PI * 2);
+      ctx.arc(x + w, y, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    void status;
     ctx.restore();
-    return { x, y, w, h: h + band, tx: x, ty: y };
+    return { x, y, w, h: H + bar, tx: x, ty: y };
+  }
+
+  /**
+   * Hover (desktop) or long-press (touch, `cityStatsFor` / the inspect tile) stats card for
+   * one city, under its banner: production (item art + turns) and growth (turns, or the
+   * food deficit when starving). Foreign cities show nothing more than their banner.
+   */
+  private drawCityStats(game: Game, rects: Map<number, { x: number; y: number; w: number; h: number }>): void {
+    const pid = game.config.playerCivId;
+    let city: City | undefined;
+    if (this.cityStatsFor != null) city = game.cities.find((c) => c.id === this.cityStatsFor);
+    if (!city && this.inspectX >= 0) city = game.cities.find((c) => c.x === this.inspectX && c.y === this.inspectY);
+    if (!city && this.hoverX >= 0) {
+      city = game.cities.find((c) => c.x === this.hoverX && c.y === this.hoverY);
+      if (!city && this.hoverSX >= 0) {
+        for (const [id, r] of rects) {
+          if (this.hoverSX >= r.x && this.hoverSX <= r.x + r.w && this.hoverSY >= r.y && this.hoverSY <= r.y + r.h) {
+            city = game.cities.find((c) => c.id === id);
+            break;
+          }
+        }
+      }
+    }
+    if (!city || city.civId !== pid) return;
+    const r = rects.get(city.id);
+    if (!r) return;
+    const status = this.cityStatus(game, city);
+    const { ctx } = this;
+    const fs = Math.max(11, this.bannerFont(game.zoom) - 1);
+    const icon = fs + 2;
+    const prodTxt = city.production ? (status.prodTurns == null ? '∞' : `${status.prodTurns}t`) : 'Idle';
+    const growTxt =
+      status.growTurns == null
+        ? '–'
+        : status.growTurns < 0
+          ? `${status.foodNet ?? -1}`.replace('-', '−')
+          : `${status.growTurns}t`;
+    ctx.save();
+    ctx.font = canvasFont(800, fs);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const cw = Math.ceil(10 + icon + 4 + ctx.measureText(prodTxt).width + 12 + icon + 4 + ctx.measureText(growTxt).width + 10);
+    const ch = icon + 8;
+    const x = this.snap(r.x + r.w / 2 - cw / 2);
+    const y = this.snap(r.y + r.h + 3);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.fillRect(x - 1, y - 1, cw + 2, ch + 2);
+    ctx.fillStyle = 'rgba(21, 15, 10, 0.96)';
+    ctx.fillRect(x, y, cw, ch);
+    ctx.strokeStyle = '#86631F';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+    const ry = y + ch / 2;
+    let tx = x + 8;
+    const ut = city.production ? UNIT_TYPES.find((u) => u.id === city!.production) : undefined;
+    if (ut) {
+      const m = this.assets.unitMeta;
+      const idx = unitFrameIndex(ut.id, m);
+      const c = Math.round(m.frameW * 0.125);
+      ctx.drawImage(tintedSheet(this.assets.units, m.teamKeys, CIVS[city.civId]?.color ?? '#888888'), (idx % m.cols) * m.frameW + c, ((idx / m.cols) | 0) * m.frameH + c * 1.5, m.frameW - 2 * c, m.frameH - 2 * c, tx - 2, ry - icon / 2 - 2, icon + 4, icon + 4);
+    } else {
+      const b = city.production ? BUILDINGS.find((x2) => x2.id === city!.production) : undefined;
+      if (b?.wonder && this.assets.wonders) ctx.drawImage(this.assets.wonders, wonderSpriteX(b.id), 0, 32, 32, tx - 1, ry - icon / 2 - 1, icon + 2, icon + 2);
+      else if (b && this.drawBuildingIcon(ctx, b.id, tx - 1, ry - icon / 2 - 1, icon + 2)) { /* drawn */ }
+      else this.drawYieldIcon(ctx, 'shield', tx, ry - icon / 2, icon);
+    }
+    tx += icon + 4;
+    ctx.fillStyle = city.production ? (isInDisorder(city) ? '#F1C1B6' : '#F4E8C8') : '#F4DCA8';
+    ctx.fillText(prodTxt, tx, ry + 0.5);
+    tx += ctx.measureText(prodTxt).width + 12;
+    this.drawYieldIcon(ctx, 'food', tx, ry - icon / 2, icon);
+    tx += icon + 4;
+    ctx.fillStyle = status.growTurns != null && status.growTurns < 0 ? '#F1C1B6' : '#BFE2B4';
+    ctx.fillText(growTxt, tx, ry + 0.5);
+    ctx.restore();
   }
 
   /** "72%" win-odds badge over a hostile tile. */
@@ -1980,6 +2301,8 @@ export class MapRenderer {
     for (const b of this.bursts) {
       const life = b.big ? 1600 : 700;
       const t = (now - b.born) / life;
+      // Timed to a combat beat: not yet.
+      if (t < 0) continue;
       const scr = this.tileToScreen(b.x, b.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const R = (b.big ? 90 : 26) * zoom * (0.3 + t);
       ctx.globalAlpha = Math.max(0, 1 - t);
@@ -2004,9 +2327,237 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  /**
+   * Ambient water (tasks 30): a 4-frame sparkle over visible ocean (450 ms per frame) and a
+   * 2-frame coast-foam alternation (800 ms) on the sea side of shorelines. Drawn as one
+   * overlay pass over the visible ocean tiles (two batched fills), never into the cached
+   * terrain chunks. Returns the number of ocean tiles touched (0 = nothing to animate).
+   */
+  private drawAmbientWater(game: Game, order: { x: number; y: number }[], cx: number, cy: number, zoom: number, tw: number, th: number, w: number, h: number, now: number): number {
+    const { ctx } = this;
+    const map = game.map;
+    const pid = game.config.playerCivId;
+    const f = Math.floor(now / 450) & 3;
+    const g = Math.floor(now / 800) & 1;
+    const px = Math.max(1, zoom); // one art pixel
+    const sp = Math.max(1.5, 2 * zoom); // sparkle: 2 art px
+    const sparkle = new Path2D();
+    const foam = new Path2D();
+    let n = 0;
+    const halfW = tw / 2;
+    const halfH = th / 2;
+    for (const { x: vx, y } of order) {
+      const s = this.vToScreen(vx, y, game.cameraX, game.cameraY, zoom, cx, cy);
+      if (s.x < -halfW || s.x > w + halfW || s.y < -halfH || s.y > h + halfH) continue;
+      const row = map.tiles[y];
+      const t = row?.[map.wrap ? wrapX(map, vx) : vx];
+      if (!t || t.terrain !== 'ocean' || !t.visible[pid]) continue;
+      n++;
+      // Sparkle: about half the tiles glint on each frame, at a hashed spot in the diamond.
+      const hv = tileVariant(t.x * 7 + f * 131, t.y * 13 + f * 71, 1024);
+      if (hv < 512) {
+        const u = ((hv & 31) / 31 - 0.5) * 0.6;
+        const v = (((hv >> 5) & 15) / 15 - 0.5) * 0.6;
+        const ox = (u - v) * halfW;
+        const oy = (u + v) * halfH;
+        sparkle.rect(Math.round(s.x + ox), Math.round(s.y + oy), sp, px);
+        if (hv & 1) sparkle.rect(Math.round(s.x + ox + sp), Math.round(s.y + oy - px), px, px);
+      }
+      // Foam: dashes along each edge that meets land, alternating between two sets of spots.
+      const m = this.coastMask(t, pid) & 15;
+      if (!m) continue;
+      // Edge vertex pairs: bit0 E (right→bottom), bit1 S (bottom→left), bit2 W (left→top), bit3 N (top→right).
+      for (let e = 0; e < 4; e++) {
+        if (!(m & (1 << e))) continue;
+        const a = FOAM_EDGES[e]!;
+        for (const k of g ? FOAM_B : FOAM_A) {
+          const ex = (a[0] + (a[2] - a[0]) * k) * 0.82;
+          const ey = (a[1] + (a[3] - a[1]) * k) * 0.82;
+          foam.rect(Math.round(s.x + ex * halfW - px), Math.round(s.y + ey * halfH), 2 * px, px);
+        }
+      }
+    }
+    if (!n) return 0;
+    ctx.save();
+    ctx.fillStyle = 'rgba(228, 246, 255, 0.8)';
+    ctx.fill(sparkle);
+    ctx.fillStyle = 'rgba(244, 250, 255, 0.62)';
+    ctx.fill(foam);
+    ctx.restore();
+    return n;
+  }
+
+  /**
+   * City smoke (task 31): tier-2+ cities (size 4+) send up one or two grey pixel puffs that
+   * rise 10 px and fade over 2.5 s; industrial and modern cities burn darker.
+   */
+  private drawCitySmoke(game: Game, cx: number, cy: number, zoom: number, w: number, h: number, now: number): number {
+    const { ctx } = this;
+    const pid = game.config.playerCivId;
+    let n = 0;
+    ctx.save();
+    for (const city of game.cities) {
+      if (city.size < 4) continue;
+      const tile = tileAt(game.map, city.x, city.y);
+      if (!tile?.visible[pid]) continue;
+      const s = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      if (s.x < -60 || s.x > w + 60 || s.y < -80 || s.y > h + 40) continue;
+      n++;
+      const owner = game.civs[city.civId];
+      const style = owner ? cityStyleOf(game.config, owner) : 'classical';
+      const dark = style === 'industrial' || style === 'modern';
+      const rgb = dark ? '72, 70, 68' : '188, 186, 180';
+      const r = this.cityRect(s.x, s.y, zoom);
+      // Two puffs, 1.25 s apart: one or two are always in the air.
+      const puffs = 2;
+      for (let i = 0; i < puffs; i++) {
+        const hv = tileVariant(city.id * 3 + i, city.x + city.y, 997);
+        const age = ((now + hv * 7 + i * 1250) % 2500) / 2500;
+        const x0 = r.x + r.w * (0.38 + (hv % 5) * 0.06);
+        const y0 = r.y + r.h * 0.3;
+        const size = Math.max(3, Math.round((3 + age * 3) * Math.max(0.8, zoom * 0.85)));
+        const x = x0 + age * 3 * zoom;
+        const y = y0 - age * 10 * zoom;
+        ctx.fillStyle = `rgba(${rgb}, ${(0.72 * (1 - age * age)).toFixed(3)})`;
+        ctx.fillRect(Math.round(x), Math.round(y), size, size);
+        if (age < 0.6) ctx.fillRect(Math.round(x + size), Math.round(y + size * 0.5), Math.max(1, size >> 1), Math.max(1, size >> 1));
+      }
+    }
+    ctx.restore();
+    return n;
+  }
+
+  /** Beat effects on a live unit this frame (null when it is in no beat). */
+  private beatFx(
+    unit: Game['units'][number],
+    zoom: number,
+    now: number
+  ): { dx: number; dy: number; sink: number; alpha: number; flash: number; hp: number | undefined } | null {
+    for (const b of this.combatBeats) {
+      const t = now - b.start;
+      if (t < 0 || t > b.end) continue;
+      const side = b.a.id === unit.id ? 'a' : b.d.id === unit.id ? 'd' : null;
+      if (!side) continue;
+      const bu = side === 'a' ? b.a : b.d;
+      let dx = 0;
+      let dy = 0;
+      if (side === 'a' && b.lunge) {
+        const advanced = unit.x === b.d.x && unit.y === b.d.y && !!b.advance;
+        if (advanced || (unit.x === b.a.x && unit.y === b.a.y)) {
+          const o = attackerOffset(b, t, advanced);
+          dx = (o.x - o.y) * (TILE_W / 2) * zoom;
+          dy = (o.x + o.y) * (TILE_H / 2) * zoom;
+        }
+      }
+      const f = b.loser === side ? fadeAt(b, t) : { alpha: 1, sink: 0 };
+      return { dx, dy, sink: f.sink, alpha: f.alpha, flash: flashAt(b, side, t), hp: hpAt(b, bu, t) };
+    }
+    return null;
+  }
+
+  /**
+   * Units that died in a beat are gone from the game: draw them where they stood (the
+   * attacker lunging, flashing on each hit, HP draining) until they fade and sink.
+   */
+  private drawCombatGhosts(game: Game, cx: number, cy: number, zoom: number, now: number): void {
+    const { ctx, assets } = this;
+    const pid = game.config.playerCivId;
+    this.combatBeats = this.combatBeats.filter((b) => now - b.start <= b.end + 50);
+    if (!this.combatBeats.length) return;
+    const alive = new Set(game.units.map((u) => u.id));
+    for (const b of this.combatBeats) {
+      const t = now - b.start;
+      if (t < 0) continue;
+      for (const side of ['a', 'd'] as const) {
+        const u: BeatUnit = side === 'a' ? b.a : b.d;
+        if (!u.died || alive.has(u.id)) continue;
+        const f = fadeAt(b, t);
+        if (f.alpha <= 0) continue;
+        const scr = this.tileToScreen(u.x, u.y, game.cameraX, game.cameraY, zoom, cx, cy);
+        if (side === 'a' && b.lunge) {
+          const o = attackerOffset(b, t, false);
+          scr.x += (o.x - o.y) * (TILE_W / 2) * zoom;
+          scr.y += (o.x + o.y) * (TILE_H / 2) * zoom;
+        }
+        scr.y += f.sink;
+        const m = assets.unitMeta;
+        const idx = unitFrameIndex(u.barbLeader ? 'barbarian_leader' : u.typeId, m);
+        const col = idx % m.cols;
+        const row = (idx / m.cols) | 0;
+        const ur = this.unitRect(scr.x, scr.y, zoom);
+        const civ = CIVS[u.civId];
+        ctx.save();
+        ctx.globalAlpha = f.alpha;
+        if (civ) {
+          ctx.save();
+          ctx.globalAlpha *= 0.55;
+          ctx.fillStyle = civ.color;
+          ctx.beginPath();
+          ctx.ellipse(scr.x, scr.y + 4 * zoom, 10 * zoom, 4.5 * zoom, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.drawImage(tintedSheet(assets.units, m.teamKeys, civ?.color ?? '#888888'), col * m.frameW, row * m.frameH, m.frameW, m.frameH, ur.x, ur.y, ur.w, ur.h);
+        const fl = flashAt(b, side, t);
+        if (fl > 0) {
+          ctx.globalAlpha = f.alpha * fl;
+          ctx.drawImage(whiteSheet(assets.units), col * m.frameW, row * m.frameH, m.frameW, m.frameH, ur.x, ur.y, ur.w, ur.h);
+          ctx.globalAlpha = f.alpha;
+        }
+        const ghost = { ...u, hp: u.hpAfter, fortified: false, orders: 'none', cargo: [], embarkedOn: null } as unknown as Game['units'][number];
+        this.drawUnitOverlay(ctx, game, ghost, scr, zoom, pid, hpAt(b, u, t));
+        ctx.restore();
+      }
+    }
+  }
+
+  /** Damage numbers of a beat ("−3"), rising from each unit that was hurt. */
+  private drawBeatNumbers(game: Game, cx: number, cy: number, zoom: number): void {
+    const now = performance.now();
+    const { ctx } = this;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = canvasFont(800, Math.round(Math.max(12, Math.min(16, 13 * zoom))));
+    for (const b of this.combatBeats) {
+      const fl = b.floaters;
+      if (!fl) continue;
+      const k = (now - b.start - fl.start) / fl.dur;
+      if (k < 0 || k > 1) continue;
+      for (const u of [b.a, b.d]) {
+        if (!u.dmg) continue;
+        const scr = this.tileToScreen(u.x, u.y, game.cameraX, game.cameraY, zoom, cx, cy);
+        const x = scr.x + (u === b.a ? -10 : 10) * zoom;
+        const y = scr.y - 30 * zoom - (1 - Math.pow(1 - k, 2)) * fl.rise;
+        ctx.globalAlpha = k < 0.6 ? 1 : Math.max(0, 1 - (k - 0.6) / 0.4);
+        const txt = `−${u.dmg}`;
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(11, 9, 8, 0.9)';
+        ctx.strokeText(txt, x, y);
+        ctx.fillStyle = '#F1C1B6';
+        ctx.fillText(txt, x, y);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * True when a frame is due for renderer-owned animation (combat beats every frame;
+   * ambient life on its own low-rate timer). The app's frame pump asks this so the map
+   * keeps sleeping when nothing moves.
+   */
+  wantsFrame(now: number, sinceLast: number): boolean {
+    if (this.combatBeats.length) return sinceLast > 15;
+    // Ambient life: ~7 fps is plenty for a 450 ms shimmer step and slow smoke.
+    if (this.ambientCount > 0 && sinceLast > 140 && !mapReducedMotion(now)) return true;
+    return false;
+  }
+
   /** Rising, fading combat results. */
   private drawFloaters(game: Game, cx: number, cy: number, zoom: number, th: number): void {
     this.drawBursts(game, cx, cy, zoom);
+    if (this.combatBeats.length) this.drawBeatNumbers(game, cx, cy, zoom);
     if (!this.floaters.length) return;
     const now = performance.now();
     const LIFE = 2200;
@@ -2017,6 +2568,8 @@ export class MapRenderer {
     ctx.textBaseline = 'middle';
     for (const f of this.floaters) {
       const age = (now - f.born) / LIFE;
+      // Timed to a combat beat: not yet.
+      if (age < 0) continue;
       const scr = this.tileToScreen(f.x, f.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const y = scr.y - th - 18 * zoom - age * 34;
       ctx.globalAlpha = age < 0.7 ? 1 : Math.max(0, 1 - (age - 0.7) / 0.3);
@@ -2466,8 +3019,11 @@ export class MapRenderer {
 
     // 2) Unit sprites (fan-out)
     const byTile = new Map<string, typeof game.units>();
+    const cityTiles = this.cityTileSet(game);
     for (const unit of game.units) {
       if (unit.embarkedOn !== null) continue;
+      // Garrisoned (fortified in a city) units are a banner badge, not a sprite.
+      if (this.inGarrison(game, unit, cityTiles)) continue;
       const tile = tileAt(game.map, unit.x, unit.y);
       if (!tile) continue;
       if (!tile.visible[pid] && unit.civId !== pid) continue;
@@ -2525,7 +3081,8 @@ export class MapRenderer {
 
   renderMinimap(
     game: Game,
-    canvas: HTMLCanvasElement
+    canvas: HTMLCanvasElement,
+    opts: { thumb?: boolean } = {}
   ): void {
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
@@ -2596,6 +3153,8 @@ export class MapRenderer {
       ctx.lineWidth = 1.25;
       ctx.stroke();
     }
+    // Save thumbnails (saves2.ts) stop here: no camera rect, and the live rects stay intact.
+    if (opts.thumb) return;
     // Viewport rect (camera) — thicker gold so it reads on near-black fog
     // Approximate the iso viewport footprint in map tiles at the current zoom.
     const span = 0.6 * (this.viewW / (TILE_W * game.zoom) + this.viewH / (TILE_H * game.zoom));

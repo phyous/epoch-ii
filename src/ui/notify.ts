@@ -1,0 +1,244 @@
+/**
+ * Notifications stack (DIRECTION §5.4, §12 task 25). World events (growth, disorder,
+ * completed builds, audiences, raids) collect on the right edge of the map instead of
+ * the old status bar and production toasts.
+ *   Desktop: 44 px pills (icon disc, text, time). Phone: 44 px discs with an unread dot;
+ *   a fresh item shows its text for a few seconds, then folds to the disc.
+ *   Tap jumps the camera (or opens the item). Swipe right (or the × on hover) dismisses.
+ *   At most 5 show; the rest collapse into "+N", which opens the full list.
+ */
+import { glyph } from './glyphs';
+
+export type NotifKind = 'food' | 'shield' | 'gold' | 'science' | 'unhappy' | 'happy' | 'trade' | 'war' | 'diplo' | 'leader' | 'info';
+
+export interface Notif {
+  id: string;
+  kind: NotifKind;
+  text: string;
+  turn: number;
+  x?: number;
+  y?: number;
+  cityId?: number;
+  /** Leader portrait (civ id) for audience requests. */
+  civId?: number;
+  unread?: boolean;
+  born?: number;
+}
+
+export interface NotifHost {
+  root: HTMLElement;
+  sheetIcon(name: string, title?: string): string;
+  leaderPortraitSrc(civId: number): string;
+  jumpTo(x: number, y: number, cityId?: number): void;
+  openCityById(id: number): void;
+  isCompact(): boolean;
+  game: { turn: number } | null;
+}
+
+const MAX_SHOWN = 5;
+const PIXEL: Partial<Record<NotifKind, string>> = {
+  food: 'food', shield: 'shield', gold: 'gold', science: 'science', unhappy: 'unhappy', happy: 'happy', trade: 'trade',
+};
+
+/** Pick an icon from the wording of a report line. */
+export function notifKindFor(text: string, kind = ''): NotifKind {
+  const t = text.toLowerCase();
+  if (/\b(built|builds|completed?|finished|produced)\b/.test(t) && !/captur|destroy/.test(t)) return 'shield';
+  if (kind === 'diplomacy' || /treaty|peace|alliance|embassy|audience|envoy|ceasefire|cease-fire/.test(t)) return 'diplo';
+  if (/captur|destroy|lost|attack|barbarian|raid|pillag|war\b|defeat|killed|sunk/.test(t)) return 'war';
+  if (/disorder|riot|unhappy|revolt/.test(t)) return 'unhappy';
+  if (/celebrat|we love/.test(t)) return 'happy';
+  if (/grew|growth|starv|famine|food/.test(t)) return 'food';
+  if (/built|complete|produc|build|wonder/.test(t)) return 'shield';
+  if (/treasury|gold|sold|tax/.test(t)) return 'gold';
+  if (/discover|learn|research|advance/.test(t) || kind === 'tech') return 'science';
+  if (/trade route|caravan|market/.test(t)) return 'trade';
+  return 'info';
+}
+
+export class Notifications {
+  items: Notif[] = [];
+  private host: NotifHost;
+  private foldTimer: number | null = null;
+  private listOpen = false;
+
+  constructor(host: NotifHost) {
+    this.host = host;
+  }
+
+  private el(): HTMLElement | null {
+    return this.host.root.querySelector('[data-testid="notif-stack"]');
+  }
+
+  /** Add (or refresh) a notification; newest first. */
+  push(n: Omit<Notif, 'turn' | 'born' | 'unread'> & { turn?: number }): void {
+    const turn = n.turn ?? this.host.game?.turn ?? 0;
+    this.items = this.items.filter((o) => o.id !== n.id);
+    this.items.unshift({ ...n, turn, unread: true, born: performance.now() });
+    if (this.items.length > 30) this.items.length = 30;
+    this.render(true);
+  }
+
+  /** A new turn: last turn's items that were never opened stay, older ones go. */
+  newTurn(turn: number): void {
+    this.items = this.items.filter((o) => o.turn >= turn - 1 && o.unread);
+    this.listOpen = false;
+    this.render();
+  }
+
+  dismiss(id: string): void {
+    this.items = this.items.filter((o) => o.id !== id);
+    this.render();
+  }
+
+  clear(): void {
+    this.items = [];
+    this.listOpen = false;
+    this.render();
+  }
+
+  private icon(n: Notif): string {
+    if (n.kind === 'leader' && n.civId !== undefined) {
+      return `<img class="notif-lead" src="${this.host.leaderPortraitSrc(n.civId)}" alt="" onerror="this.remove()">`;
+    }
+    const px = PIXEL[n.kind];
+    if (px) return `<span class="notif-px">${this.host.sheetIcon(px, '')}</span>`;
+    const g = n.kind === 'war' ? 'sword' : n.kind === 'diplo' ? 'diplo' : 'info';
+    return glyph(g, 'glyph notif-glyph');
+  }
+
+  private when(n: Notif): string {
+    const t = this.host.game?.turn ?? n.turn;
+    return n.turn >= t ? 'now' : `T${n.turn}`;
+  }
+
+  private row(n: Notif): string {
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const jump = n.x !== undefined || n.cityId !== undefined;
+    return `<li class="notif-item notif--${n.kind}${n.unread ? ' is-unread' : ''}" data-notif="${esc(n.id)}" data-testid="notif">
+      <button type="button" class="notif" data-notif-open="${esc(n.id)}" title="${esc(n.text)}${jump ? ' — show' : ''}" aria-label="${esc(n.text)}">
+        <span class="notif-ico" aria-hidden="true">${this.icon(n)}</span>
+        <span class="notif-text">${esc(n.text)}</span>
+        <span class="notif-when">${this.when(n)}</span>
+      </button>
+      <button type="button" class="notif-x" data-notif-x="${esc(n.id)}" aria-label="Dismiss" title="Dismiss">${glyph('close')}</button>
+    </li>`;
+  }
+
+  render(fresh = false): void {
+    const el = this.el();
+    if (!el) return;
+    const shown = this.listOpen ? this.items : this.items.slice(0, MAX_SHOWN);
+    const extra = this.items.length - shown.length;
+    el.innerHTML = shown.length
+      ? `<ul class="notif-list">${shown.map((n) => this.row(n)).join('')}</ul>${
+          extra > 0
+            ? `<button type="button" class="notif-more" data-notif-more data-testid="notif-more" aria-label="${extra} more notifications">+${extra}</button>`
+            : this.listOpen && this.items.length > MAX_SHOWN
+              ? `<button type="button" class="notif-more" data-notif-less aria-label="Fewer notifications">${glyph('chevup')}</button>`
+              : ''
+        }`
+      : '';
+    el.classList.toggle('hidden', !shown.length);
+    el.classList.toggle('is-list', this.listOpen);
+    if (fresh) {
+      // Phone: the newest item unfolds its text for a moment.
+      el.classList.add('is-fresh');
+      if (this.foldTimer !== null) window.clearTimeout(this.foldTimer);
+      this.foldTimer = window.setTimeout(() => {
+        this.el()?.classList.remove('is-fresh');
+        this.foldTimer = null;
+      }, 3200);
+    }
+  }
+
+  /** Wire click, keyboard and swipe on the stack host (once per HUD mount). */
+  bind(): void {
+    const el = this.el();
+    if (!el) return;
+    el.addEventListener('click', (ev) => {
+      const t = ev.target as HTMLElement;
+      const x = t.closest('[data-notif-x]') as HTMLElement | null;
+      if (x) {
+        this.dismissAnimated(x.dataset.notifX!);
+        return;
+      }
+      if (t.closest('[data-notif-more]')) {
+        this.listOpen = true;
+        this.render();
+        return;
+      }
+      if (t.closest('[data-notif-less]')) {
+        this.listOpen = false;
+        this.render();
+        return;
+      }
+      const open = t.closest('[data-notif-open]') as HTMLElement | null;
+      if (!open) return;
+      if (open.dataset.swiped === '1') return;
+      this.open(open.dataset.notifOpen!);
+    });
+    // Swipe right to dismiss (touch and mouse drag).
+    let drag: { id: string; x0: number; y0: number; li: HTMLElement; pid: number; moved: boolean } | null = null;
+    el.addEventListener('pointerdown', (ev) => {
+      const li = (ev.target as HTMLElement).closest('.notif-item') as HTMLElement | null;
+      if (!li || (ev.target as HTMLElement).closest('[data-notif-x]')) return;
+      drag = { id: li.dataset.notif!, x0: ev.clientX, y0: ev.clientY, li, pid: ev.pointerId, moved: false };
+    });
+    el.addEventListener('pointermove', (ev) => {
+      if (!drag || ev.pointerId !== drag.pid) return;
+      const dx = ev.clientX - drag.x0;
+      const dy = ev.clientY - drag.y0;
+      if (!drag.moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+        drag.moved = true;
+        try {
+          drag.li.setPointerCapture(ev.pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (drag.moved) {
+        const d = Math.max(0, dx);
+        drag.li.style.transform = `translateX(${d}px)`;
+        drag.li.style.opacity = String(Math.max(0.2, 1 - d / 160));
+      }
+    });
+    const end = (ev: PointerEvent) => {
+      if (!drag || ev.pointerId !== drag.pid) return;
+      const d = drag;
+      drag = null;
+      if (!d.moved) return;
+      const btn = d.li.querySelector('[data-notif-open]') as HTMLElement | null;
+      if (btn) {
+        btn.dataset.swiped = '1';
+        window.setTimeout(() => delete btn.dataset.swiped, 50);
+      }
+      if (ev.clientX - d.x0 > 60) this.dismissAnimated(d.id);
+      else {
+        d.li.style.transform = '';
+        d.li.style.opacity = '';
+      }
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  private dismissAnimated(id: string): void {
+    const li = this.el()?.querySelector(`[data-notif="${CSS.escape(id)}"]`) as HTMLElement | null;
+    if (!li || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.dismiss(id);
+      return;
+    }
+    li.classList.add('is-leaving');
+    window.setTimeout(() => this.dismiss(id), 160);
+  }
+
+  open(id: string): void {
+    const n = this.items.find((o) => o.id === id);
+    if (!n) return;
+    n.unread = false;
+    if (n.cityId !== undefined && n.x === undefined) this.host.openCityById(n.cityId);
+    else if (n.x !== undefined && n.y !== undefined) this.host.jumpTo(n.x, n.y, n.cityId);
+    this.render();
+  }
+}
