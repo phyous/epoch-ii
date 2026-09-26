@@ -1,0 +1,16 @@
+{
+  "frameW": 48,
+  "frameH": 48,
+  "advisors": [
+    "domestic",
+    "trade",
+    "science",
+    "military",
+    "foreign"
+  ],
+  "moods": [
+    "neutral",
+    "pleased",
+    "worried"
+  ]
+}

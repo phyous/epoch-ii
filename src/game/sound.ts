@@ -312,7 +312,23 @@ function playStinger(rel: string, fallback: () => void): void {
   }
 }
 
+/**
+ * Moments (src/ui/moments.ts) hold the tech and wonder stingers raised during End Turn
+ * and play them in sync with their moment. `holdStingers(true)` starts holding;
+ * `holdStingers(false)` stops and returns what was held.
+ */
+let heldStingers: Set<'tech' | 'wonder'> | null = null;
+export function holdStingers(on: boolean): Set<'tech' | 'wonder'> {
+  const prev = heldStingers ?? new Set<'tech' | 'wonder'>();
+  heldStingers = on ? new Set() : null;
+  return prev;
+}
+
 export function stingerWonder(): void {
+  if (heldStingers) {
+    heldStingers.add('wonder');
+    return;
+  }
   playStinger(PATHS.stingerWonder, () => {
     beep(523, 0.12, 'triangle', 0.05);
     setTimeout(() => beep(784, 0.18, 'triangle', 0.05), 100);
@@ -376,6 +392,10 @@ export function sfxCity(): void {
 }
 
 export function sfxTech(): void {
+  if (heldStingers) {
+    heldStingers.add('tech');
+    return;
+  }
   playStinger(PATHS.stingerTech, () => {
     beep(660, 0.08, 'sine', 0.04 * STINGER_GAIN);
     setTimeout(() => beep(880, 0.12, 'sine', 0.04 * STINGER_GAIN), 100);

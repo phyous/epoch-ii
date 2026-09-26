@@ -62,6 +62,8 @@ import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
 import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
 import { installMenus, toggleMenuPanel } from './menus';
+import { Moments } from './moments';
+import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow } from './saves2';
@@ -379,6 +381,8 @@ export class App {
   assets: AssetPack;
   game: Game | null = null;
   renderer: MapRenderer | null = null;
+  /** Ceremonies, the turn transition and map beats (moments.ts). */
+  moments: Moments = new Moments(this);
   screen: 'title' | 'newgame' | 'playing' | 'city' | 'tech' | 'diplomacy' | 'victory' | 'defeat' | 'gov' | 'advisors' | 'pedia' | 'science-picker' | 'production-picker' | 'space' | 'saves' | 'tax' =
     'title';
   /** Spaceship launch needs a confirming second press. */
@@ -1190,7 +1194,9 @@ export class App {
     this.screen = game.screen === 'victory' || game.screen === 'defeat' ? game.screen : 'playing';
     installMoveTracking(this, game);
     applyOpeningZoom(this, game);
+    this.moments.reset();
     this.mountPlayUI();
+    this.moments.attach(game);
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
     } else {
@@ -3922,8 +3928,16 @@ export class App {
 
   /** End the turn and surface a compact report of what happened. */
   doEndTurn(): void {
+    if (!this.game) return;
+    // Moments on: "Waiting…" paints first, then the turn runs (moments.ts, task 23).
+    if (this.moments.beginEndTurn(() => this.doEndTurnNow())) return;
+    this.doEndTurnNow();
+  }
+
+  doEndTurnNow(): void {
     const g = this.game;
     if (!g) return;
+    const momentSnap = this.moments.snapshot();
     const logs = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     const lastBefore = logs.length ? logs[logs.length - 1] : undefined;
     const turnBefore = g.turn;
@@ -3946,9 +3960,12 @@ export class App {
     this.lastTurnDiff = { snap, battles: this.combatHistory.filter((b) => b.seq > since) };
     this.reportBattleSeq = this.battleSeq;
     this.runAutosave();
-    this.afterTurn();
-    this.handlePendingArrival();
-    if (!g.gameOver) this.showTurnReport(fresh, turnBefore);
+    // Year ribbon and queued moments (tech, wonder, era, palace…) play before the report.
+    this.moments.afterEndTurn(momentSnap, () => {
+      this.afterTurn();
+      this.handlePendingArrival();
+      if (!g.gameOver) this.showTurnReport(fresh, turnBefore);
+    });
   }
 
   /** Pick report-worthy lines from this turn's log and show a tappable summary. */
@@ -4330,7 +4347,18 @@ export class App {
         // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
         // cannot linger as a ghost selection under the city / science modals.
         this.updateHUD();
-        if (g.screen === 'city') this.showCity();
+        // Moments on: a banner-and-ribbon beat on the map instead of the City window (task 24).
+        const founded = ok && g.screen === 'city' ? g.cities.find((c) => c.id === g.selectedCityId) : undefined;
+        if (founded && this.moments.cityFounded(founded)) {
+          g.screen = 'playing';
+          this.screen = 'playing';
+          this.namePromptCityId = null;
+          this.updateHUD();
+          this.requestRender();
+          if (this.screen === 'playing') this.focusPlayShell();
+          // Let the banner beat land before the first city's science picker.
+          window.setTimeout(() => this.afterFoundCityUi(), 1600);
+        } else if (g.screen === 'city') this.showCity();
         else if (ok) {
           this.afterFoundCityUi();
           if (this.screen === 'playing') this.focusPlayShell();
@@ -5751,6 +5779,7 @@ export class App {
               <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
+            ${momentsOptionsHtml()}
             ${optionsExtrasHtml(this)}
             ${moreOptionsHtml()}
           </div>
@@ -5846,6 +5875,7 @@ export class App {
       if (key === 'diploPortraits') this.root.classList.toggle('no-diplo-portraits', !on);
       sfxUiClick();
     });
+    bindMomentsOptions(overlay);
     // Quit asks: Keep playing / Save & Quit / Quit without saving (SAVE-05).
     overlay.querySelector('[data-testid="opt-quit"]')!.addEventListener('click', () => quitFlow(this));
   }
