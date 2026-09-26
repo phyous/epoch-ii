@@ -612,12 +612,13 @@ export class Moments {
 
   setWaiting(on: boolean): void {
     const root = this.app.root;
-    for (const sel of ['[data-testid="btn-endturn"]', '[data-testid="btn-endturn-bar"]', '[data-testid="btn-endturn-toast"]']) {
-      const b = root.querySelector(sel) as HTMLElement | null;
-      if (!b) continue;
+    // The next-action disc shows "Waiting…" with a slow ring (DIRECTION §5.6).
+    const b = root.querySelector('[data-testid="btn-endturn"]') as HTMLElement | null;
+    if (b) {
       b.classList.toggle('is-waiting', on);
       if (on) b.setAttribute('aria-busy', 'true');
       else b.removeAttribute('aria-busy');
+      this.app.syncEndTurnToast();
     }
     let pill = root.querySelector('[data-testid="turn-waiting"]') as HTMLElement | null;
     if (on) {

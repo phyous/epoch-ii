@@ -93,7 +93,7 @@ for (const vp of VPS) {
       await ev(page, () => { const g = window.__epochGame; const a = window.__epochApp; const u = g.units.find((u) => u.civId === g.config.playerCivId && !['settlers','workers'].includes(u.typeId)) || g.units.find((u) => u.civId === g.config.playerCivId); if (u) { g.selectedUnitId = u.id; g.cameraX = u.x; g.cameraY = u.y; } a.updateHUD(); a.requestRender && a.requestRender(); });
       await shot(page, vp, '11-unit');
     });
-    await safe('drawer', async () => { if (!want('12-menu')) return; await ev(page, () => window.__epochApp.openDrawer()); await shot(page, vp, '12-menu'); await toMap(page); await ev(page, () => { document.querySelector('[data-testid="btn-drawer-close"]')?.click(); }); });
+    await safe('drawer', async () => { if (!want('12-menu')) return; await page.getByTestId('btn-menu').click(); await shot(page, vp, '12-menu'); await page.keyboard.press('Escape'); await ev(page, () => { const a = window.__epochApp; a.closeDrawer(); document.querySelector('[data-testid="menu-panel"]')?.setAttribute('hidden', ''); }); await toMap(page); });
     await safe('city', async () => {
       await ev(page, () => { const g = window.__epochGame; const c = g.cities.filter((c) => c.civId === g.config.playerCivId).sort((a, b) => b.size - a.size)[0]; window.__epochApp.openCityById(c.id); });
       await shot(page, vp, '13-city');
