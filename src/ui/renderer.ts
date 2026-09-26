@@ -7,7 +7,7 @@ import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './as
 import { cityStyleOf } from '../game/cityStyle';
 import { cityStyleFrame } from './cityStyleSprites';
 import { canvasFont } from './canvasFont';
-import { ABYSS_900, drawAbyss, featherMasks, whiteSheet, mapReducedMotion, drawAbyssThrough } from './mapFx';
+import { ABYSS_900, drawAbyss, featherMasks, whiteSheet, mapReducedMotion, drawAbyssThrough, placeAbyssLayer } from './mapFx';
 import { type CombatBeat, type BeatUnit, attackerOffset, flashAt, hpAt, fadeAt } from './combatBeat';
 
 /** Atlas source rect [x, y, w, h]. */
@@ -212,6 +212,8 @@ export class MapRenderer {
   /** Pointer position in CSS px over the map (-1 = none), for hovering a banner. */
   hoverSX = -1;
   hoverSY = -1;
+  /** Terra incognita is a DOM layer under the canvas this frame (the canvas is cleared). */
+  private abyssLayer = false;
   /** Screen rects of city plates from the last render (hit-testing). */
   private cityPlateRects = new Map<number, { x: number; y: number; w: number; h: number; tx: number; ty: number }>();
   private ownerCache: { sig: string; w: number; owner: Int16Array } | null = null;
@@ -433,7 +435,10 @@ export class MapRenderer {
     // origin so it pans with the land) shows through, with a feathered chart edge.
     {
       const o = this.vToScreen(0, 0, game.cameraX, game.cameraY, zoom, cx, cy);
-      drawAbyss(ctx, w, h, this.dpr, o.x, o.y);
+      // Preferred: a DOM layer under a cleared (transparent) canvas — no full-view blit.
+      this.abyssLayer = placeAbyssLayer(this.canvas, w, h, this.dpr, o.x, o.y);
+      if (this.abyssLayer) ctx.clearRect(0, 0, w, h);
+      else drawAbyss(ctx, w, h, this.dpr, o.x, o.y);
     }
 
     // Visible range
@@ -1108,6 +1113,8 @@ export class MapRenderer {
   ): void {
     const map = this.mapRef;
     if (!map || pid < 0 || typeof document === 'undefined') return;
+    // Over the abyss layer the map canvas itself is transparent: erase there too.
+    if (this.abyssLayer && ctx === this.ctx) erase = true;
     let masks: ReturnType<typeof featherMasks> | null = null;
     for (const it of items) {
       const tile = it.t;
