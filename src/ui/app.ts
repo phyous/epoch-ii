@@ -9587,9 +9587,13 @@ export class App {
     requestAnimationFrame(() => {
       this.tipQueued = false;
       try {
-        this.updateTip();
-        if (!this.game?.config.scenario) checkTutorial(this);
+        checkTutorial(this);
         maybeAutoEndTurn(this);
+      } catch (e) {
+        console.warn('tutorial/auto-end', e);
+      }
+      try {
+        this.updateTip();
       } catch {
         /* tips are best-effort */
       }

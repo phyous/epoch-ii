@@ -188,7 +188,6 @@ export function nextTutorial(g: Game, seen: readonly TutorialId[] = readSeen()):
 }
 
 let shown: { id: TutorialId; el: HTMLElement; timer: number } | null = null;
-let lastCheck = 0;
 
 function close(app: App, markRead = true): void {
   const cur = shown;
@@ -209,9 +208,6 @@ export function checkTutorial(app: App): void {
     return;
   }
   if (shown) return;
-  const now = performance.now();
-  if (now - lastCheck < 400) return;
-  lastCheck = now;
   const t = nextTutorial(g);
   if (!t) return;
   const host = (app.root.querySelector('#game') as HTMLElement | null) ?? app.root;

@@ -170,7 +170,8 @@ test.describe('gaps2: tutorial, advice, unit list, options', () => {
     await page.evaluate(() => {
       const w = window as unknown as W;
       const g = w.__epochGame;
-      const rival = g.cities.find((c: any) => c.civId !== g.config.playerCivId);
+      const ru = g.units.find((u: any) => u.civId !== g.config.playerCivId && !g.civs[u.civId].isBarbarian);
+      const rival = g.cities.find((c: any) => c.civId !== g.config.playerCivId) ?? g.spawnCity(ru.civId, ru.x, ru.y, 1);
       rival.buildings.push('pyramids');
       g.destroyCity(rival, `${rival.name} was destroyed.`, [rival.civId]);
       w.__epochApp.showToast?.('x');
