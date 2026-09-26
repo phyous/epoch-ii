@@ -47,7 +47,7 @@ function hallScaleFor(app: App, moment: boolean): number {
   if (landscapePhone) return palaceScale(vw * 0.5 - 24, vh - 150);
   // Phones: 2× even if the outer pillars are cropped (the hall is centred in a clipping frame).
   if (app.isCompact()) return vw >= 340 ? 2 : 1;
-  return palaceScale(Math.min(vw - 120, 960), moment ? vh * 0.42 : vh * 0.5);
+  return palaceScale(Math.min(vw - 120, 960), moment ? vh * 0.4 : vh * 0.42);
 }
 
 /** Area buttons + preview + Build / Later (shared by the moment and the screen). */
