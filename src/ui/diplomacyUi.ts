@@ -5,6 +5,7 @@
  * full-screen sheets with a sticky footer action row.
  */
 import './diplomacy.css';
+import { emptyState } from './emptyState';
 import type { Game } from '../game/game';
 import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../game/types';
 import { rulerTitle, governmentLabel } from '../game/government';
@@ -265,7 +266,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
                    <div class="dm-row">${btn('sell', `Ask <b data-testid="dm-sell-price">${bid}</b> gold`, !atWar && bid > 0, bid > 0 ? '' : 'They cannot pay')}</div>`
                 : ''
             }
-            ${!takeList.length && !giveList.length ? '<p class="dm-empty">Nothing to trade.</p>' : ''}
+            ${!takeList.length && !giveList.length ? emptyState({ compact: true, icon: 'swap', line: 'Nothing to trade.', sub: 'Neither of you knows an advance the other lacks.' }).replace('class="empty-state', 'class="dm-empty empty-state') : ''}
           </section>
           <section class="dm-card">
             <h4>Envoys &amp; demands</h4>

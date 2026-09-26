@@ -18,7 +18,7 @@ import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } fr
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
-import { emptyState } from './emptyState';
+import { emptyState, emptyRow } from './emptyState';
 
 export function esc(s: string): string {
   return String(s)
@@ -255,7 +255,7 @@ export function showSpaceship(app: App): void {
           </div>
           <div class="ss-col">
             <div class="section-title">Rival programmes</div>
-            <ul class="ss-rivals" data-testid="ss-rivals">${rivals || '<li class="muted">No rival ship parts reported.</li>'}</ul>
+            <ul class="ss-rivals" data-testid="ss-rivals">${rivals || emptyState({ tag: 'li', compact: true, icon: 'space', line: 'No rival ship parts reported.', sub: 'Embassies would tell you if anyone began building.' })}</ul>
           </div>
         </div>
       </div>
@@ -581,7 +581,14 @@ export function renderLogTab(app: App): string {
           </button></li>`;
         })
         .join('')
-    : '<li class="muted">No entries.</li>';
+    : emptyState({
+        tag: 'li',
+        icon: 'log',
+        line: f === 'all' ? 'The chronicle is still blank.' : 'Nothing of this kind has been recorded yet.',
+        sub: f === 'all' ? 'Events are written here as the turns pass.' : undefined,
+        action: f === 'all' ? undefined : { label: 'Show every entry', attrs: 'data-log-filter="all"', testId: 'log-empty-all' },
+        testId: 'log-empty',
+      });
   return `<div class="log-view" data-testid="log-view">
     <div class="log-chips" role="toolbar" aria-label="Filter log">${chips}</div>
     <ul class="log-list">${rows}</ul>
@@ -733,7 +740,7 @@ export function renderCitiesTab(app: App): string {
     <p class="muted city-list-sum">${rows.length} cities · ${totals.size} citizens · ${icon('food')}${totals.food} ${icon('shield')}${totals.shields} ${icon('trade')}${totals.trade} per turn</p>
     <table class="city-table">
       <thead><tr>${th('name', 'City')}${th('size', 'Size', 'num')}${th('food', 'Food', 'num')}${th('shields', 'Shields', 'num')}${th('trade', 'Trade', 'num')}${th('prod', 'Building')}${th('turns', 'Done', 'num')}${th('grow', 'Grow', 'num')}${th('mood', 'Mood', 'num')}</tr></thead>
-      <tbody>${body || '<tr><td colspan="9" class="muted">No cities yet.</td></tr>'}</tbody>
+      <tbody>${body || emptyRow(9, { icon: 'found', line: 'No cities yet.', sub: 'Found your first city with a Settler to fill this ledger.' })}</tbody>
     </table>
   </div>`;
 }
@@ -864,12 +871,12 @@ export function renderMilitaryTab(app: App): string {
     <p class="mil-sum">${units.length} units · upkeep <strong>${totalSh}</strong> shields/turn · ${free} free per city under ${esc(getGovernment(civ.government).name)}${atWar.length ? ` · <span class="neg">At war: ${esc(atWar.join(', '))}</span>` : ''}</p>
     <table class="city-table mil-table">
       <thead><tr><th>Unit</th><th class="num">Count</th><th class="num">In cities</th><th class="num">Field</th><th class="num">Vet</th><th class="num">Hurt</th><th class="num">Upkeep</th><th class="num" title="Cities building this unit">Building</th></tr></thead>
-      <tbody>${typeRows || '<tr><td colspan="8" class="muted">No units.</td></tr>'}</tbody>
+      <tbody>${typeRows || emptyRow(8, { icon: `<span class="es-sprite" style="${app.unitSpriteStyle('warrior', 32, pid)}"></span>`, line: 'No units under arms.', sub: 'Any city can train defenders from its production list.', testId: 'mil-empty' })}</tbody>
     </table>
     <div class="mil-cols">
       <div>
         <div class="section-title">In the field</div>
-        <ul class="mil-list">${deploy || '<li class="muted">All units are home.</li>'}</ul>
+        <ul class="mil-list">${deploy || emptyState({ tag: 'li', compact: true, icon: 'home', line: units.length ? 'Every unit is home.' : 'No units in the field.' })}</ul>
       </div>
       <div>
         <div class="section-title">Upkeep by city</div>
@@ -878,7 +885,7 @@ export function renderMilitaryTab(app: App): string {
             .map(
               (r) => `<li><button type="button" class="mil-deploy" data-city-open="${r.c.id}"><span><strong>${esc(r.c.name)}</strong> supports ${r.n}</span><span class="muted">${r.sh ? `${r.sh}⛨` : 'free'}${r.fd ? ` · ${r.fd} food` : ''}</span></button></li>`
             )
-            .join('') || '<li class="muted">No supported units.</li>'
+            .join('') || emptyState({ tag: 'li', compact: true, icon: 'cities', line: 'No city supports any units.' })
         }</ul>
       </div>
     </div>

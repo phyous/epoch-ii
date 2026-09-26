@@ -755,3 +755,109 @@ button.sv-empty:active { transform: translateY(1px); }
   .sv-note { flex: 1 1 100%; }
   .sv-spacer { display: none; }
 }
+
+/* ═══════════════════════════════ Loading (task 29) ═══════════════════════════════ */
+/* No window: the plaque, a brass bar and a serif tip float over the drifting splash. */
+.loading-panel.loading-panel--v2 {
+  max-width: min(520px, 92vw);
+  background: none;
+  box-shadow: none;
+  border: 0;
+}
+.loading-panel--v2 .loading-panel-body { gap: var(--sp-5); padding: 0; }
+.loading-panel--v2 .loading-banner { max-width: 470px; max-height: none; margin: 0 auto; }
+.loading-meter { width: min(360px, 100%); display: flex; flex-direction: column; gap: var(--sp-2); }
+.loading-panel--v2 .loading-track {
+  height: 10px;
+  border-radius: var(--r-1);
+  background: rgba(13, 9, 6, 0.8);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--oak-950), 0 0 0 2px var(--brass-600), 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.loading-panel--v2 .loading-bar {
+  inset: 0 auto 0 0;
+  border-radius: var(--r-1);
+  background: linear-gradient(180deg, rgba(255, 250, 225, 0.55), transparent 55%), linear-gradient(90deg, var(--brass-600), var(--brass-400) 60%, var(--brass-200));
+  box-shadow: 0 0 10px rgba(232, 197, 106, 0.45);
+}
+.loading-status-row { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: 20px; }
+.loading-panel--v2 .loading-spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-width: 2px;
+  border-color: rgba(232, 197, 106, 0.22);
+  border-top-color: var(--brass-300);
+  border-right-color: var(--brass-500);
+}
+.loading-panel--v2 .loading-status {
+  min-height: 0;
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-on-oak-muted);
+  text-shadow: 0 1px 2px #000;
+}
+.loading-tip {
+  margin: 0;
+  max-width: 30em;
+  min-height: 3em;
+  text-align: center;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 500;
+  font-size: var(--fs-lead);
+  line-height: 1.45;
+  color: var(--brass-100);
+  text-shadow: 0 1px 2px #000, 0 0 18px rgba(0, 0, 0, 0.85);
+}
+.loading-tip::before {
+  content: '';
+  display: block;
+  width: 72px;
+  height: 1px;
+  margin: 0 auto var(--sp-3);
+  background: linear-gradient(90deg, transparent, var(--brass-400), transparent);
+}
+.loading-tip-text { display: inline-block; transition: opacity 300ms var(--ease-out), transform 300ms var(--ease-out); }
+.loading-tip-text.is-out { opacity: 0; transform: translateY(4px); }
+.loading:has(.loading-panel--v2) .loading-vignette {
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(13, 9, 6, 0.25) 0%, rgba(13, 9, 6, 0.55) 55%, rgba(13, 9, 6, 0.9) 100%);
+}
+.loading:has(.loading-panel--v2) .loading-splash { opacity: 0.9; }
+@media (max-width: 600px) {
+  .loading-panel--v2 .loading-panel-body { gap: var(--sp-4); }
+  .loading-tip { font-size: var(--fs-body); }
+}
+@media (max-height: 480px) {
+  .loading { min-height: 0; }
+  .loading-panel--v2 .loading-banner { max-width: 340px; }
+  .loading-panel--v2 .loading-panel-body { gap: var(--sp-3); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-tip-text { transition: none; }
+}
+
+/* Turn report: a quiet year is a short, non-blocking note */
+.turn-report.turn-report--quiet { pointer-events: none; }
+.turn-report--quiet .empty-state { padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+.turn-report--quiet .empty-state__icon { width: 36px; height: 36px; }
+.turn-report--quiet .empty-state__line { font-size: var(--fs-body); }
+
+/* Empty-state sprites (units) at native 32 px */
+.es-sprite { display: inline-block; }
+.empty-state__icon .es-sprite { transform: translateY(1px); }
+/* Diplomacy "Nothing to trade." inside its card */
+.dm-card .empty-state--compact { padding: var(--sp-2) 0; }
+/* Wonders ledger: the note sits above the grid */
+.ldg-body > .empty-state { margin: 0 0 var(--sp-3); padding-top: 0; }
+/* Trade routes list */
+.trade-routes { list-style: none; margin: 0; padding: 0; }
+.trade-route { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; }
+.trade-route-ico { color: var(--brass-700); display: inline-grid; place-items: center; }
+.trade-route-ico .glyph { width: 18px; height: 18px; }
+.trade-route-when { font-size: var(--fs-caption); }
+/* Log: an empty chronicle centred in the list */
+.log-list > .empty-state { background: transparent; }
+.present-list > .empty-state { list-style: none; }

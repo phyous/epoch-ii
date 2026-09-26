@@ -99,18 +99,21 @@ for (const vp of VPS) {
   if (want('loading')) {
     // Freeze the loader: hold every sprite request so the splash, tip and bar stay up.
     const { ctx, page } = await ctxFor(vp);
-    await ctx.route('**/assets/**/*.png', async (route) => { await new Promise((r) => setTimeout(r, 6000)); await route.fallback().catch(() => {}); });
-    await page.goto(BASE + '/').catch(() => {});
+    let release;
+    const held = new Promise((r) => (release = r));
+    await ctx.route('**/assets/**/*.png', async (route) => { if (/title_(splash|banner)/.test(route.request().url())) return route.fallback(); await held; await route.fallback().catch(() => {}); });
+    await page.goto(BASE + '/', { waitUntil: 'commit' }).catch(() => {});
     await page.getByTestId('loading').waitFor();
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(1500);
     await shot(page, vp, 'loading');
+    release();
     await ctx.close();
   }
   if (want('hof-empty')) {
     const { ctx, page } = await ctxFor(vp, { storage: {} });
     await page.goto(BASE + '/');
     await page.getByTestId('title-screen').waitFor();
-    await ev(page, () => window.__epochApp.showHallOfFame());
+    await page.getByTestId('btn-hof').click();
     await shot(page, vp, 'hof-empty');
     await ctx.close();
   }

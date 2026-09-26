@@ -59,6 +59,7 @@ import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudePar
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { emptyState } from './emptyState';
 import { playExit, watchEnter } from './motion';
 import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
@@ -4092,9 +4093,21 @@ export class App {
     // Attacks on us, stack losses and pillage always lead (never trimmed away).
     picks.unshift(...lead);
     if (!picks.length) {
-      el.classList.add('hidden');
+      // A quiet turn still gets a beat: a short, non-blocking note that fades by itself.
+      el.innerHTML = `
+        <div class="turn-report-head">
+          <span class="turn-report-title">${glyph('report')} Turn ${turn} report</span>
+          <span class="turn-report-year muted">${fmtYear(g.year)}</span>
+        </div>
+        ${emptyState({ compact: true, surface: 'oak', icon: 'quill', line: 'A quiet year. Nothing needs your attention.', testId: 'turn-report-quiet' })}`;
+      this.turnReportItems = [];
+      el.classList.add('turn-report--quiet');
+      el.classList.remove('hidden');
+      if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
+      this.turnReportTimer = window.setTimeout(() => this.hideTurnReport(), 3500);
       return;
     }
+    el.classList.remove('turn-report--quiet');
     const shown = picks.slice(0, Math.max(6, lead.length + 3));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
@@ -8965,7 +8978,12 @@ export class App {
               }
           )
           .join('')
-      : '<p class="muted" data-testid="pedia-empty">No entries match.</p>';
+      : emptyState({
+          icon: 'pedia',
+          line: this.pediaQuery.trim() ? `No entries match “${escAttr(this.pediaQuery.trim())}”.` : 'No entries in this section.',
+          action: this.pediaQuery.trim() || this.pediaCategory !== 'all' ? { label: 'Show all entries', attrs: 'data-pedia-clear', testId: 'pedia-clear' } : undefined,
+          testId: 'pedia-empty',
+        });
     const detailHtml = selected
       ? `${this.pediaIconHtml(selected, 80) ? `<div class="pedia-art" data-testid="pedia-art" style="margin:0 0 0.4rem">${this.pediaIconHtml(selected, 80)}</div>` : ''}<h3 data-testid="pedia-detail-title">${selected.name}</h3>
          <p class="muted pedia-cat-label">${selected.category}</p>
@@ -9002,6 +9020,12 @@ export class App {
       });
     });
     bindPediaLinks(this, overlay);
+    overlay.querySelector('[data-pedia-clear]')?.addEventListener('click', () => {
+      this.pediaQuery = '';
+      this.pediaCategory = 'all';
+      this.pediaSelectedId = null;
+      this.showPedia();
+    });
     const search = overlay.querySelector('[data-testid="pedia-search"]') as HTMLInputElement | null;
     search?.addEventListener('input', () => {
       this.pediaQuery = search.value;

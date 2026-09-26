@@ -10,6 +10,7 @@ import { UNIT_TYPES } from '../game/types';
 import { autoAssignWorkedTiles, canGrow, foodKeptOnGrowth, emptySpecialists, ensureWorkedTiles } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
+import { emptyState } from './emptyState';
 import { sfxUiClick, sfxUnitSelect } from '../game/sound';
 
 /** Own cities in a stable order (capital first, then founding order). */
@@ -86,7 +87,7 @@ export function unitsPresentHtml(app: App, city: City): string {
     .join('');
   return `<div class="units-present" data-testid="units-present">
     <div class="section-title">Units present <span class="muted">${units.length || ''}</span></div>
-    <ul class="present-list">${rows || '<li class="muted present-empty">No units in the city. It is undefended.</li>'}</ul>
+    <ul class="present-list">${rows || emptyState({ tag: 'li', compact: true, icon: 'fortify', line: 'No units in the city. It is undefended.', testId: 'present-empty' }).replace('class="empty-state', 'class="present-empty empty-state')}</ul>
   </div>`;
 }
 
