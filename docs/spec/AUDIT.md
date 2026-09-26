@@ -93,3 +93,16 @@ Parity: 802 of 805 items (99.6%) pass or intentionally diverge.
 - **ADV-08 and PRES-05:** the advisers and the High Council have no era costumes. This needs five busts × three moods redrawn for each era; the High Council advisers also do not argue.
 - **PRES-23:** cities change with era and culture (map sprites and City View), but citizens and advisers do not.
 
+## Era art (great/eraart, 2026-09-25)
+
+The last three PARTIAL rows are closed: advisers in four era costumes (ADV-08), a High Council that argues from game state (PRES-05), and citizens that change with the era (PRES-23). Details are in `docs/spec/audit/A4.md` ("Era art").
+
+| Group | Items | PASS | PARTIAL | MISSING | BUG | DIVERGENT-OK |
+|---|---|---|---|---|---|---|
+| A1 | 213 | 210 | 0 | 0 | 0 | 3 |
+| A2 | 189 | 187 | 0 | 0 | 0 | 2 |
+| A3 | 242 | 239 | 0 | 0 | 0 | 3 |
+| A4 | 161 | 157 | 0 | 0 | 0 | 4 |
+| **Total** | **805** | **793** | **0** | **0** | **0** | **12** |
+
+Parity: 805 of 805 items (100%) pass or intentionally diverge.
