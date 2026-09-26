@@ -84,14 +84,14 @@ button, input, select, textarea { font-family: inherit; }
   --parch-400: #c4a86f;
   --ink-900: #1f170f;
   --ink-700: #4b3a27;
-  --ink-500: #6e5a41;
+  --ink-500: #624f37;
   --ink-on-oak: #f4e8c8;
   --ink-on-oak-muted: #c7b08a;
   --abyss-900: #0a0f16;
   --abyss-700: #1e160f;
 
   /* Semantic: one hue, one meaning. 600 = on parchment, 400 = fills on oak, 200 = ink on oak */
-  --go-600: #2f6b3a;   --go-400: #4f9a5b;   --go-200: #bfe2b4;
+  --go-600: #2a6033;   --go-400: #4f9a5b;   --go-200: #bfe2b4;
   --war-600: #8e2419;  --war-400: #c2493a;  --war-200: #f1c1b6;
   --lapis-600: #24497f; --lapis-400: #4a78b8; --lapis-200: #c3d6ef;
   --ochre-600: #8a5a0e; --ochre-400: #d49323; --ochre-200: #f4dca8;

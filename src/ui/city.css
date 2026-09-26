@@ -27,7 +27,7 @@
   font-weight: 800;
   color: #fff8e6;
   text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8);
-  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--civ) 55%, #fff), var(--civ) 60%, color-mix(in srgb, var(--civ) 60%, #000));
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--civ) 70%, #0d0906), color-mix(in srgb, var(--civ) 50%, #0d0906) 70%);
   box-shadow: 0 0 0 2px var(--oak-950), 0 0 0 4px var(--brass-400), 0 0 0 5px var(--oak-950), inset 0 -3px 6px rgba(0, 0, 0, 0.35);
 }
 .city-id { display: flex; flex-direction: column; min-width: 0; flex: 0 0 auto; max-width: 42%; }

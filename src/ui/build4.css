@@ -676,8 +676,8 @@ b.neg { color: var(--negative); }
   --oak-950: #0d0906; --oak-900: #150f0a; --oak-800: #1e160f; --oak-700: #2a1f15; --oak-600: #3a2b1d; --oak-500: #523d29; --oak-400: #6e5238;
   --brass-100: #fbeec4; --brass-200: #f3d98b; --brass-300: #e8c56a; --brass-400: #d4a94a; --brass-500: #b08632; --brass-600: #86631f; --brass-700: #5a410f;
   --parch-50: #fbf4e0; --parch-100: #f4e8c8; --parch-200: #eadaaf; --parch-300: #dcc690; --parch-400: #c4a86f;
-  --ink-900: #1f170f; --ink-700: #4b3a27; --ink-500: #6e5a41; --ink-on-oak: #f4e8c8; --ink-on-oak-muted: #c7b08a;
-  --go-600: #2f6b3a; --go-400: #4f9a5b; --go-200: #bfe2b4;
+  --ink-900: #1f170f; --ink-700: #4b3a27; --ink-500: #624f37; --ink-on-oak: #f4e8c8; --ink-on-oak-muted: #c7b08a;
+  --go-600: #2a6033; --go-400: #4f9a5b; --go-200: #bfe2b4;
   --war-600: #8e2419; --war-400: #c2493a; --war-200: #f1c1b6;
   --lapis-600: #24497f; --lapis-400: #4a78b8; --lapis-200: #c3d6ef;
   --ochre-600: #8a5a0e; --ochre-400: #d49323; --ochre-200: #f4dca8;

@@ -211,7 +211,7 @@
   border-style: solid !important;
 }
 .tech-tree-modal .tech-node.tech-locked .tech-node-name { color: #b8a684 !important; font-weight: 700; }
-.tech-tree-modal .tech-node.tech-locked .tech-node-meta { color: #948463 !important; }
+.tech-tree-modal .tech-node.tech-locked .tech-node-meta { color: #a3937a !important; }
 .tech-tree-modal .tech-node.tech-locked > .tech-cat { opacity: 0.6; }
 .tech-tree-modal button.tech-node.tech-locked:hover:not(:disabled) { filter: brightness(1.3); }
 

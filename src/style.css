@@ -3010,7 +3010,7 @@ button.science-pick-row.selected:hover:not(:disabled) {
   --oak-950: #0d0906; --oak-900: #150f0a; --oak-800: #1e160f; --oak-700: #2a1f15; --oak-600: #3a2b1d; --oak-500: #523d29;
   --brass-200: #f3d98b; --brass-400: #d4a94a; --brass-500: #b08632; --brass-600: #86631f; --brass-700: #5a410f;
   --parch-50: #fbf4e0; --parch-100: #f4e8c8; --parch-200: #eadaaf;
-  --ink-900: #1f170f; --ink-700: #4b3a27; --ink-500: #6e5a41; --ink-on-oak: #f4e8c8; --ink-on-oak-muted: #c7b08a;
+  --ink-900: #1f170f; --ink-700: #4b3a27; --ink-500: #624f37; --ink-on-oak: #f4e8c8; --ink-on-oak-muted: #c7b08a;
   --war-600: #8e2419; --ochre-600: #8a5a0e;
   --hairline-parch: 1px solid rgba(90, 65, 15, 0.28);
   --frame-brass: 0 0 0 1px var(--oak-950), 0 0 0 2px var(--brass-500), 0 0 0 3px var(--oak-950);
