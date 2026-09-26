@@ -168,6 +168,35 @@ export function resetTutorial(): void {
   }
 }
 
+/** True when first-run help (tutorial cards + coach-mark tips) is switched on. */
+export function firstRunHelpOn(): boolean {
+  return gamePref('tutorial') && tipsEnabled();
+}
+
+/**
+ * One switch for all first-run help: tutorial cards, coach-mark tips and the controls strip.
+ * "Turn off tutorial" on a card and the Options toggles all go through here, so off means
+ * off everywhere and on brings every kind back.
+ */
+export function setFirstRunHelp(app: App, on: boolean): void {
+  setGamePref('tutorial', on);
+  setTipsEnabled(on);
+  try {
+    if (on) localStorage.removeItem('epoch-ii-coach-dismissed');
+    else localStorage.setItem('epoch-ii-coach-dismissed', '1');
+  } catch {
+    /* storage blocked */
+  }
+  app.coachDismissed = !on;
+  app.root.querySelectorAll<HTMLElement>('[data-testid="coach-strip"]').forEach((e) => (e.hidden = !on));
+  if (!on) {
+    close(app, false);
+    app.root.querySelectorAll('[data-testid="coach-mark"]').forEach((e) => e.classList.add('hidden'));
+  }
+  // Hide any coach mark now showing / queue the next check.
+  app.setTipsEnabled(on);
+}
+
 export function tutorialEnabled(): boolean {
   // Like moments: off under automation unless a test opts in (window.__epochTutorial).
   if (typeof navigator !== 'undefined' && navigator.webdriver && !(window as Window & { __epochTutorial?: boolean }).__epochTutorial) return false;
@@ -258,18 +287,8 @@ export function checkTutorial(app: App): void {
   el.querySelector('[data-testid="tutorial-close"]')?.addEventListener('click', () => close(app));
   el.querySelector('[data-testid="tutorial-ok"]')?.addEventListener('click', () => close(app));
   el.querySelector('[data-testid="tutorial-off"]')?.addEventListener('click', () => {
-    // One switch for all first-run help: tutorial cards, coach-mark tips and the controls strip.
-    setGamePref('tutorial', false);
-    setTipsEnabled(false);
-    try {
-      localStorage.setItem('epoch-ii-coach-dismissed', '1');
-    } catch {
-      /* storage blocked */
-    }
-    (app as unknown as { coachDismissed: boolean }).coachDismissed = true;
     close(app);
-    app.root.querySelectorAll('[data-testid="coach-strip"]').forEach((e) => ((e as HTMLElement).hidden = true));
-    app.root.querySelectorAll('[data-testid="coach-mark"]').forEach((e) => e.classList.add('hidden'));
+    setFirstRunHelp(app, false);
     app.showToast('Tutorial help off (Game Options to turn it back on)');
   });
   el.querySelector('[data-testid="tutorial-more"]')?.addEventListener('click', () => {

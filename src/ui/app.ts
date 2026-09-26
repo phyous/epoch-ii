@@ -79,7 +79,7 @@ import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from 
 import { startCombatBeat } from './combatBeat';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow, saveThumbnail } from './saves2';
-import { checkTutorial } from './tutorial';
+import { checkTutorial, firstRunHelpOn, setFirstRunHelp } from './tutorial';
 import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
@@ -5935,8 +5935,8 @@ export class App {
                   .map(([v, l]) => `<button type="button" role="radio" data-prod-ask="${v}" data-testid="opt-prod-ask-${v}" aria-checked="${this.prefs().prodAsk === v}" class="${this.prefs().prodAsk === v ? 'active' : ''}">${l}</button>`)
                   .join('')}
               </span></div>
-            <div class="options-row"><span>Tutorial tips</span>
-              <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
+            <div class="options-row"><span>Tutorial tips <span class="muted">(cards, tips and the controls strip)</span></span>
+              <button type="button" data-testid="opt-tips" aria-pressed="${firstRunHelpOn()}">${firstRunHelpOn() ? 'On' : 'Off'}</button></div>
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
             <div class="options-row"><span>Zoom buttons <span class="muted">(touch screens; pinch always works)</span></span>
@@ -6038,15 +6038,28 @@ export class App {
       sfxUiClick();
     });
     const tipsBtn = overlay.querySelector('[data-testid="opt-tips"]') as HTMLButtonElement | null;
+    // Tutorial tips and the "Tutorial help" row below are the same switch (all first-run help).
+    const syncHelpButtons = (on: boolean) => {
+      for (const id of ['opt-tips', 'opt-tutorial']) {
+        const b = overlay.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
+        if (!b) continue;
+        b.textContent = on ? 'On' : 'Off';
+        b.setAttribute('aria-pressed', String(on));
+      }
+    };
+    syncHelpButtons(firstRunHelpOn());
     tipsBtn?.addEventListener('click', () => {
-      const on = !this.tipsEnabled();
-      this.setTipsEnabled(on);
-      tipsBtn.textContent = on ? 'On' : 'Off';
-      tipsBtn.setAttribute('aria-pressed', String(on));
+      const on = !firstRunHelpOn();
+      setFirstRunHelp(this, on);
+      syncHelpButtons(on);
       sfxUiClick();
     });
     bindOptionsExtras(this, overlay);
     bindMoreOptions(overlay, (key, on) => {
+      if (key === 'tutorial') {
+        setFirstRunHelp(this, on);
+        syncHelpButtons(on);
+      }
       if (key === 'diploPortraits') this.root.classList.toggle('no-diplo-portraits', !on);
       sfxUiClick();
     });
