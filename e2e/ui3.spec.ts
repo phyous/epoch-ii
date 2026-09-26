@@ -366,6 +366,9 @@ test.describe('ui3 units here + naval (phone 390x844)', () => {
       g.cameraX = bx + 1;
       g.cameraY = by + 1;
       g.screen = 'playing';
+      // Design wave 2: world-event notifications float on the right edge; clear them so the
+      // beach taps below land on the map.
+      w.__epochApp.notifs?.clear();
       w.__epochApp.closeOverlayToMap();
       w.__epochApp.updateHUD();
       w.__epochApp.renderer.render(g);
