@@ -17,6 +17,7 @@ import { sfxTech, stingerWonder, sfxUiConfirm, sfxUiClick, playEraBed } from '..
 import { wonderSpriteX } from '../game/wonders';
 import { palaceChooserHtml, bindPalaceChooser, palaceHallHtml } from './palaceUi';
 import { portraitHtml } from './councilUi';
+import { playerArtEra } from './eraArt';
 
 export interface MomentApi {
   advance: () => void;
@@ -147,7 +148,7 @@ export function techMoment(m: Moments, learned: string[]): MomentSpec {
     </header>
     <div class="mo-plate-wrap mo-pop" ${at(250)}>
       <div class="mo-plate">${techPlateArt(m, main, compact)}</div>
-      <span class="mo-scholar" title="The Scholar">${portraitHtml('science', 'pleased', 1)}</span>
+      <span class="mo-scholar" title="The Scholar">${portraitHtml('science', 'pleased', 1, '', playerArtEra(g))}</span>
     </div>
     <section class="mo-card mo-tech-card s-parch" data-mo-interactive>
       <h1 class="mo-title mo-in" ${at(550)} data-testid="moment-tech-name">${esc(name)}</h1>
