@@ -191,6 +191,14 @@ export class MapRenderer {
    * TODO(art): sprite-sheet explosion frames; this is a drawn placeholder.
    */
   bursts: { x: number; y: number; born: number; big?: boolean }[] = [];
+  /**
+   * Touch long-press: show this city's stats card under its banner (the app sets it; null
+   * = none). Desktop hover shows the hovered city's card on its own.
+   */
+  cityStatsFor: number | null = null;
+  /** Pointer position in CSS px over the map (-1 = none), for hovering a banner. */
+  hoverSX = -1;
+  hoverSY = -1;
   /** Screen rects of city plates from the last render (hit-testing). */
   private cityPlateRects = new Map<number, { x: number; y: number; w: number; h: number; tx: number; ty: number }>();
   private ownerCache: { sig: string; w: number; owner: Int16Array } | null = null;
@@ -482,6 +490,10 @@ export class MapRenderer {
 
     // Units — fan-out stacks; badge ×N
     const unitGroups = new Map<string, typeof game.units>();
+    /** Units per tile (drawn + garrisoned) for the ×N chip; fortified units per city tile. */
+    const tileCount = new Map<string, number>();
+    const garrison = new Map<string, number>();
+    const cityTiles = this.cityTileSet(game);
     const slideNow = performance.now();
     // Drop slides for units that died, embarked or already finished off screen.
     if (this.slides.size) {
@@ -499,10 +511,20 @@ export class MapRenderer {
       // Civ II: a submerged Submarine shows only when one of our units is next to it.
       if (unit.civId !== pid && !game.unitVisibleTo(unit, pid)) continue;
       const k = `${unit.x},${unit.y}`;
+      tileCount.set(k, (tileCount.get(k) ?? 0) + 1);
+      // Fortified units in a city become a shield badge on its banner (Civ II), so the
+      // city sprite stays visible. The selected unit always stands on the map.
+      if (this.inGarrison(game, unit, cityTiles)) {
+        garrison.set(k, (garrison.get(k) ?? 0) + 1);
+        continue;
+      }
       const list = unitGroups.get(k) ?? [];
       list.push(unit);
       unitGroups.set(k, list);
     }
+
+    // City banners go under the units ("never over a unit"); hover stats go on top later.
+    const plates = this.drawCityBanners(game, cx, cy, zoom, w, h, garrison);
 
     const GOLD = '#DCBC60';
     const GOLD_DIM = 'rgba(220, 188, 96, 0.55)';
@@ -632,7 +654,8 @@ export class MapRenderer {
         if (i === n - 1) this.drawUnitOverlay(ctx, game, unit, scr, zoom, pid);
       });
 
-      if (n > 1) {
+      const total = tileCount.get(`${base.x},${base.y}`) ?? n;
+      if (total > 1) {
         const fanHalf = ((n - 1) / 2) * (6.5 * zoom);
         const unitTop = this.unitRect(scr0.x, scr0.y, zoom).y + 8 * zoom;
         // Default: top-right of fan, clearly above sprite tops (never under name plate)
@@ -640,77 +663,16 @@ export class MapRenderer {
           leftX: scr0.x - fanHalf - 4 * zoom,
           x: scr0.x + fanHalf + 4 * zoom,
           y: unitTop - 16,
-          count: n,
+          count: total,
           tileX: base.x,
           tileY: base.y,
         });
       }
     }
 
-    // City name plates ON TOP (readable + hit-test target; never bury stack badge under these)
-    // Plate: [size] Name (civ colors); own cities add a status row: production + turns, growth turns.
-    const cityLabelAnchor = new Map<string, { right: number; top: number }>();
-    this.lastCityLabels = [];
-    this.lastCityStatus = [];
-    this.cityPlateRects.clear();
-    // Zoomed out: compact plates (no status row, short foreign names) and collision
-    // avoidance — higher-priority plates (selected, own, bigger) win; a plate that would
-    // overlap one already placed shrinks to its size chip, or is dropped.
-    const compactLabels = zoom < 0.8;
-    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    const placed = plates.placed;
     const hits = (r: { x: number; y: number; w: number; h: number }) =>
       placed.some((p) => r.x < p.x + p.w + 2 && r.x + r.w + 2 > p.x && r.y < p.y + p.h + 1 && r.y + r.h + 1 > p.y);
-    const labelCities = (this.hideUnitsAndCities ? [] : game.cities)
-      .filter((city) => {
-        const tile = game.map.tiles[city.y]![city.x]!;
-        return tile.explored[pid] && (tile.visible[pid] || city.civId === pid);
-      })
-      .sort(
-        (a, b) =>
-          Number(b.id === game.selectedCityId) - Number(a.id === game.selectedCityId) ||
-          Number(b.civId === pid) - Number(a.civId === pid) ||
-          b.size - a.size ||
-          a.id - b.id
-      );
-    this.lastLabelStats = { full: 0, chip: 0, hidden: 0 };
-    const labelItems: { city: City; off: { x: number; y: number } }[] = [];
-    for (const off of this.copies) for (const city of labelCities) labelItems.push({ city, off });
-    for (const { city, off } of labelItems) {
-      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      scr.x += off.x;
-      scr.y += off.y;
-      if (scr.x < -200 || scr.x > w + 200 || scr.y < -80 || scr.y > h + 80) continue;
-      // Below the units' HP bars / veteran pips (bar sits at y + 7·zoom … 11·zoom).
-      const top = scr.y + Math.max(8, 12.5 * zoom);
-      const own = city.civId === pid;
-      let mode: 'full' | 'compact' | 'chip' = compactLabels && !own ? 'compact' : 'full';
-      let probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
-      if (hits(probe) && mode === 'full') {
-        mode = 'compact';
-        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
-      }
-      if (hits(probe)) {
-        mode = 'chip';
-        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true);
-        if (hits(probe)) {
-          this.lastLabelStats.hidden++;
-          continue;
-        }
-      }
-      if (mode === 'chip') this.lastLabelStats.chip++;
-      else this.lastLabelStats.full++;
-      const rect = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode);
-      placed.push(rect);
-      if (!this.cityPlateRects.has(city.id) || !off.x) this.cityPlateRects.set(city.id, rect);
-      cityLabelAnchor.set(`${city.x},${city.y}`, { right: rect.x + rect.w, top: rect.y });
-      this.lastCityLabels.push({
-        name: city.name,
-        size: city.size,
-        label: formatCitySizeLabel(city.name, city.size),
-        x: rect.x,
-        y: rect.y,
-      });
-    }
 
     // Stack badges: a small dark count chip at the top-right of the unit fan. Hidden when
     // zoomed out (the fan itself shows a stack) and never clamped in from off-screen.
@@ -742,7 +704,8 @@ export class MapRenderer {
       ctx.textBaseline = 'alphabetic';
       this.lastStackBadges.push({ count: item.count, label: badge, x: bx, y: by });
     }
-    void cityLabelAnchor;
+    // Hover / long-press: the city's stats card over everything else on the map.
+    this.drawCityStats(game, plates.rects);
 
     // FEAT-GOTO: path preview + destination marker (canvas only, original palette)
     this.drawGotoOverlays(game, pid, cx, cy, zoom, tw, th, GOLD, GOLD_DIM, OUTLINE);
@@ -1863,7 +1826,122 @@ export class MapRenderer {
     ctx.drawImage(this.assets.icons, i * s, 0, s, s, x, y, size, size);
   }
 
-  /** City plate: [size] Name, plus a status row (production + turns, growth) for own cities. */
+  /** A fortified unit inside a city: drawn as a shield on the city's banner, not on the sprite. */
+  private inGarrison(game: Game, unit: Game['units'][number], cityTiles: Set<number>): boolean {
+    if (unit.id === game.selectedUnitId) return false;
+    if (!(unit.fortified || unit.orders === 'fortify')) return false;
+    if (this.slides.has(unit.id)) return false;
+    return cityTiles.has(unit.y * game.map.width + unit.x);
+  }
+
+  /** City tiles as y·W + x (garrison lookups). */
+  private cityTileSet(game: Game): Set<number> {
+    const W = game.map.width;
+    const set = new Set<number>();
+    for (const c of game.cities) set.add(c.y * W + c.x);
+    return set;
+  }
+
+  /**
+   * City banners v2 (DIRECTION §5.6): lay out and draw every visible city's banner below
+   * its sprite, before the units, so a unit is never covered. Zoomed out, plates degrade by
+   * priority (selected, own, bigger first): full → compact (short foreign names) → size
+   * chip → hidden, so plates never overlap. Fills lastCityLabels / lastCityStatus /
+   * cityPlateRects / lastLabelStats.
+   */
+  private drawCityBanners(
+    game: Game,
+    cx: number,
+    cy: number,
+    zoom: number,
+    w: number,
+    h: number,
+    garrison: Map<string, number>
+  ): { placed: { x: number; y: number; w: number; h: number }[]; rects: Map<number, { x: number; y: number; w: number; h: number }> } {
+    const { ctx } = this;
+    const pid = game.config.playerCivId;
+    this.lastCityLabels = [];
+    this.lastCityStatus = [];
+    this.cityPlateRects.clear();
+    const rects = new Map<number, { x: number; y: number; w: number; h: number }>();
+    const compactLabels = zoom < 0.8;
+    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    const hits = (r: { x: number; y: number; w: number; h: number }) =>
+      placed.some((p) => r.x < p.x + p.w + 2 && r.x + r.w + 2 > p.x && r.y < p.y + p.h + 1 && r.y + r.h + 1 > p.y);
+    const labelCities = (this.hideUnitsAndCities ? [] : game.cities)
+      .filter((city) => {
+        const tile = game.map.tiles[city.y]![city.x]!;
+        return tile.explored[pid] && (tile.visible[pid] || city.civId === pid);
+      })
+      .sort(
+        (a, b) =>
+          Number(b.id === game.selectedCityId) - Number(a.id === game.selectedCityId) ||
+          Number(b.civId === pid) - Number(a.civId === pid) ||
+          b.size - a.size ||
+          a.id - b.id
+      );
+    this.lastLabelStats = { full: 0, chip: 0, hidden: 0 };
+    for (const off of this.copies) for (const city of labelCities) {
+      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      scr.x += off.x;
+      scr.y += off.y;
+      if (scr.x < -200 || scr.x > w + 200 || scr.y < -80 || scr.y > h + 80) continue;
+      // Below the sprite and below the HP bars of units in the city (bar: y + 7·zoom … 11·zoom).
+      const top = scr.y + Math.max(8, 12.5 * zoom);
+      const own = city.civId === pid;
+      const gar = garrison.get(`${city.x},${city.y}`) ?? 0;
+      let mode: 'full' | 'compact' | 'chip' = compactLabels && !own ? 'compact' : 'full';
+      let probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true, gar);
+      if (hits(probe) && mode === 'full') {
+        mode = 'compact';
+        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true, gar);
+      }
+      if (hits(probe)) {
+        mode = 'chip';
+        probe = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, true, gar);
+        if (hits(probe)) {
+          this.lastLabelStats.hidden++;
+          continue;
+        }
+      }
+      if (mode === 'chip') this.lastLabelStats.chip++;
+      else this.lastLabelStats.full++;
+      const rect = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, false, gar);
+      placed.push(rect);
+      if (!this.cityPlateRects.has(city.id) || !off.x) {
+        this.cityPlateRects.set(city.id, rect);
+        rects.set(city.id, rect);
+      }
+      if (off.x && this.lastCityLabels.some((l) => l.name === city.name)) continue;
+      this.lastCityLabels.push({
+        name: city.name,
+        size: city.size,
+        label: formatCitySizeLabel(city.name, city.size),
+        x: rect.x,
+        y: rect.y,
+      });
+    }
+    return { placed, rects };
+  }
+
+  /** Banner font size: 13 px (12 on phones) at standard zoom, a little larger close up. */
+  private bannerFont(zoom: number): number {
+    const base = this.viewW < 600 ? 12 : 13;
+    return Math.round(Math.max(11, Math.min(16, base * (0.85 + 0.15 * zoom))));
+  }
+
+  /** Snap a CSS coordinate to the device pixel grid (crisp plates at any DPR). */
+  private snap(v: number): number {
+    return Math.round(v * this.dpr) / this.dpr;
+  }
+
+  /**
+   * City banner (DIRECTION §5.6): a size square in the civ colour, then the name plate on
+   * 92% oak-950, 22 px tall at 13/800 (scaled gently with zoom). Own cities add a 3 px
+   * copper production bar under the plate. Fortified units in the city show as a shield
+   * (with a count when more than one) at the right end of the plate. Stats are not drawn
+   * here: they appear on hover or long-press (drawCityStats).
+   */
   private drawCityPlate(
     ctx: CanvasRenderingContext2D,
     game: Game,
@@ -1873,106 +1951,212 @@ export class MapRenderer {
     zoom: number,
     own: boolean,
     mode: 'full' | 'compact' | 'chip' = 'full',
-    measureOnly = false
+    measureOnly = false,
+    garrisonN = 0
   ): { x: number; y: number; w: number; h: number; tx: number; ty: number } {
     const civ = CIVS[city.civId]!;
-    const fs = Math.round(Math.max(11, Math.min(15, 11 * zoom)));
-    const rowH = fs + 5;
+    const fs = this.bannerFont(zoom);
+    const H = Math.round((fs * 22) / 13);
     ctx.save();
     ctx.font = canvasFont(800, fs);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     const sizeTxt = String(city.size);
-    const boxW = Math.max(rowH, Math.ceil(ctx.measureText(sizeTxt).width) + 8);
-    // Compact (zoomed out): foreign names shortened; chip: size box only.
+    const boxW = Math.max(H, Math.ceil(ctx.measureText(sizeTxt).width) + 10);
+    // Compact (zoomed out): foreign names shortened; chip: size square only.
     const name =
       mode === 'chip' ? '' : mode === 'compact' && !own && city.name.length > 7 ? `${city.name.slice(0, 6)}…` : city.name;
-    const nameW = name ? Math.ceil(ctx.measureText(name).width) : 0;
-    let w = mode === 'chip' ? boxW + 2 : boxW + 6 + nameW + 6;
-    // Status row (own cities only, full plates)
-    const fs2 = Math.max(10, fs - 2);
-    const icon = fs2 + 1;
+    if (!own) ctx.font = canvasFont(700, fs);
+    const nameW = name ? Math.ceil(ctx.measureText(name).width) + 16 : 0;
+    const visibleTile = !!game.map.tiles[city.y]?.[city.x]?.visible[game.config.playerCivId];
+    const gar = mode !== 'chip' && (own || visibleTile) ? garrisonN : 0;
+    const shW = Math.round(H * 0.46);
+    ctx.font = canvasFont(800, Math.max(9, fs - 3));
+    const garTxt = gar > 1 ? String(gar) : '';
+    const garW = gar ? shW + (garTxt ? Math.ceil(ctx.measureText(garTxt).width) + 3 : 0) + 8 : 0;
+    const w = boxW + nameW + garW;
+    const bar = own && mode !== 'chip' ? 4 : 0;
+    const x = this.snap(cx - w / 2);
+    const y = this.snap(top);
     let status: CityStatusInfo | null = null;
-    let prodTxt = '';
-    let growTxt = '';
-    if (own && mode === 'full') {
+    if (own && !measureOnly) {
       status = this.cityStatus(game, city);
-      if (!measureOnly) this.lastCityStatus.push(status);
-      prodTxt = city.production ? (status.prodTurns == null ? '∞' : `${status.prodTurns}`) : 'Idle';
-      growTxt =
-        status.growTurns == null
-          ? '–'
-          : status.growTurns < 0
-            ? `${status.foodNet ?? -1}`.replace('-', '−')
-            : `${status.growTurns}`;
-      ctx.font = canvasFont(800, fs2);
-      const sw = icon + 3 + ctx.measureText(prodTxt).width + 8 + icon + 3 + ctx.measureText(growTxt).width + 10;
-      w = Math.max(w, Math.ceil(sw));
+      this.lastCityStatus.push(status);
     }
-    const h = own && mode === 'full' ? rowH + fs2 + 6 : rowH;
-    const x = Math.round(cx - w / 2);
-    const y = Math.round(top);
     if (measureOnly) {
       ctx.restore();
-      return { x, y, w, h: h + Math.max(2, Math.round(2.5 * Math.min(1.4, zoom))), tx: x, ty: y };
+      return { x, y, w, h: H + bar, tx: x, ty: y };
     }
-    // Plate: solid ink banner with a civ-colour edge along the bottom (reads on any
-    // terrain, including a same-colour sea); brass rim = ours, dark rim = foreign.
-    const band = Math.max(2, Math.round(2.5 * Math.min(1.4, zoom)));
-    ctx.fillStyle = 'rgba(16, 13, 10, 0.95)';
-    ctx.fillRect(x, y, w, h + band);
+    // Hairline dark outline + drop line (reads on snow, desert and a same-colour sea).
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillRect(x - 1, y - 1, w + 2, H + 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(x, y + H + 1, w, 1);
+    // Size square in the civ colour with a light top bevel.
     ctx.fillStyle = civ.color;
-    ctx.fillRect(x + 1, y + h, w - 2, band);
-    ctx.strokeStyle = own ? '#DCBC60' : 'rgba(0, 0, 0, 0.9)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h + band - 1);
-    // Size box in civ colour
-    ctx.fillStyle = civ.color;
-    ctx.fillRect(x + 1, y + 1, boxW, rowH - 2);
-    const lum = luminance(civ.color);
+    ctx.fillRect(x, y, boxW, H);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillRect(x, y, boxW, 1);
+    const light = luminance(civ.color) > 0.5;
     ctx.font = canvasFont(800, fs);
-    ctx.fillStyle = lum > 0.5 ? '#14100C' : '#FFF6DC';
     ctx.textAlign = 'center';
-    ctx.fillText(sizeTxt, x + 1 + boxW / 2, y + rowH / 2);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#F4EAD0';
-    if (name) ctx.fillText(name, x + boxW + 6, y + rowH / 2);
-    if (own && status) {
-      const ry = y + rowH + (fs2 + 6) / 2;
-      let tx = x + 5;
-      ctx.font = canvasFont(800, fs2);
-      // Production: unit sprite or shield icon
-      const ut = city.production ? UNIT_TYPES.find((u) => u.id === city.production) : undefined;
-      if (ut) {
-        const m = this.assets.unitMeta;
-        const idx = unitFrameIndex(ut.id, m);
-        // crop the frame's central 36×36 so the figure fills the chip
-        const c = Math.round(m.frameW * 0.125);
-        ctx.drawImage(tintedSheet(this.assets.units, m.teamKeys, CIVS[city.civId]?.color ?? '#888888'), (idx % m.cols) * m.frameW + c, ((idx / m.cols) | 0) * m.frameH + c * 1.5, m.frameW - 2 * c, m.frameH - 2 * c, tx - 2, ry - icon / 2 - 2, icon + 4, icon + 4);
-      } else {
-        const b = city.production ? BUILDINGS.find((x2) => x2.id === city.production) : undefined;
-        if (b?.wonder && this.assets.wonders) ctx.drawImage(this.assets.wonders, wonderSpriteX(b.id), 0, 32, 32, tx - 1, ry - icon / 2 - 1, icon + 2, icon + 2);
-        else if (b && this.drawBuildingIcon(ctx, b.id, tx - 1, ry - icon / 2 - 1, icon + 2)) { /* drawn */ }
-        else this.drawYieldIcon(ctx, 'shield', tx, ry - icon / 2, icon);
+    if (!light) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+      ctx.fillText(sizeTxt, x + boxW / 2, y + H / 2 + 1.5);
+    }
+    ctx.fillStyle = light ? '#14100C' : '#FFF8E6';
+    ctx.fillText(sizeTxt, x + boxW / 2, y + H / 2 + 0.5);
+    // Name plate: 92% oak-950, a whisper of warm light along the top.
+    if (nameW || garW) {
+      const px = x + boxW;
+      const pw = w - boxW;
+      ctx.fillStyle = 'rgba(13, 9, 6, 0.92)';
+      ctx.fillRect(px, y, pw, H);
+      ctx.fillStyle = 'rgba(255, 236, 190, 0.07)';
+      ctx.fillRect(px, y, pw, 1);
+      if (game.selectedCityId === city.id) {
+        ctx.strokeStyle = '#D4A94A';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 0.5, y - 0.5, w + 1, H + 1);
       }
-      tx += icon + 3;
-      ctx.fillStyle = city.production ? (isInDisorder(city) ? '#F08070' : '#E8D8A8') : '#F0A060';
-      ctx.fillText(prodTxt, tx, ry);
-      tx += ctx.measureText(prodTxt).width + 8;
-      this.drawYieldIcon(ctx, 'food', tx, ry - icon / 2, icon);
-      tx += icon + 3;
-      ctx.fillStyle = status.growTurns != null && status.growTurns < 0 ? '#F08070' : '#A8E090';
-      ctx.fillText(growTxt, tx, ry);
+      if (name) {
+        ctx.font = canvasFont(own ? 800 : 700, fs);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.fillText(name, px + 8, y + H / 2 + 1.5);
+        ctx.fillStyle = own ? '#FFF8E6' : '#EFE3C6';
+        ctx.fillText(name, px + 8, y + H / 2 + 0.5);
+      }
+      if (gar) {
+        // Garrison shield (Civ II): owner colour, dark casing, brass rim for ours.
+        const sx = x + w - garW + 2;
+        const sh = Math.round(H * 0.62);
+        const sy = y + (H - sh) / 2;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + shW, sy);
+        ctx.lineTo(sx + shW, sy + sh * 0.55);
+        ctx.lineTo(sx + shW / 2, sy + sh);
+        ctx.lineTo(sx, sy + sh * 0.55);
+        ctx.closePath();
+        ctx.fillStyle = civ.color;
+        ctx.fill();
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#0B0908';
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = own ? '#E8C56A' : 'rgba(11, 9, 8, 0.9)';
+        ctx.stroke();
+        // Fortify bar across the shield (reads as "dug in" at 10 px).
+        ctx.fillStyle = light ? 'rgba(20, 16, 12, 0.85)' : 'rgba(255, 248, 230, 0.9)';
+        ctx.fillRect(sx + 2, sy + sh * 0.3, shW - 4, Math.max(1, Math.round(sh * 0.14)));
+        if (garTxt) {
+          ctx.font = canvasFont(800, Math.max(9, fs - 3));
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#E8D8A8';
+          ctx.fillText(garTxt, sx + shW + 3, y + H / 2 + 0.5);
+        }
+      }
+    }
+    if (bar) {
+      // Production bar: copper on 70% black, one pixel under the plate.
+      const cost = city.production ? game.prodCost(city.production) : 0;
+      const pct = cost > 0 ? Math.max(0, Math.min(1, city.shields / cost)) : 0;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillRect(x, y + H + 1, w, 3);
+      ctx.fillStyle = city.production ? (isInDisorder(city) ? '#C2493A' : '#D68A45') : '#6E5238';
+      ctx.fillRect(x, y + H + 1, Math.round(w * (city.production ? pct : 1)), 3);
     }
     if (city.celebrating || isInDisorder(city)) {
-      // Corner flag: gold star (celebrating) / red bar (disorder)
+      // Corner flag: gold star (celebrating) / red dot (disorder)
+      ctx.fillStyle = '#0B0908';
+      ctx.beginPath();
+      ctx.arc(x + w, y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = city.celebrating ? '#FFD84A' : '#E04A3A';
       ctx.beginPath();
-      ctx.arc(x + w - 1, y + 1, 4, 0, Math.PI * 2);
+      ctx.arc(x + w, y, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    void status;
     ctx.restore();
-    return { x, y, w, h: h + band, tx: x, ty: y };
+    return { x, y, w, h: H + bar, tx: x, ty: y };
+  }
+
+  /**
+   * Hover (desktop) or long-press (touch, `cityStatsFor` / the inspect tile) stats card for
+   * one city, under its banner: production (item art + turns) and growth (turns, or the
+   * food deficit when starving). Foreign cities show nothing more than their banner.
+   */
+  private drawCityStats(game: Game, rects: Map<number, { x: number; y: number; w: number; h: number }>): void {
+    const pid = game.config.playerCivId;
+    let city: City | undefined;
+    if (this.cityStatsFor != null) city = game.cities.find((c) => c.id === this.cityStatsFor);
+    if (!city && this.inspectX >= 0) city = game.cities.find((c) => c.x === this.inspectX && c.y === this.inspectY);
+    if (!city && this.hoverX >= 0) {
+      city = game.cities.find((c) => c.x === this.hoverX && c.y === this.hoverY);
+      if (!city && this.hoverSX >= 0) {
+        for (const [id, r] of rects) {
+          if (this.hoverSX >= r.x && this.hoverSX <= r.x + r.w && this.hoverSY >= r.y && this.hoverSY <= r.y + r.h) {
+            city = game.cities.find((c) => c.id === id);
+            break;
+          }
+        }
+      }
+    }
+    if (!city || city.civId !== pid) return;
+    const r = rects.get(city.id);
+    if (!r) return;
+    const status = this.cityStatus(game, city);
+    const { ctx } = this;
+    const fs = Math.max(11, this.bannerFont(game.zoom) - 1);
+    const icon = fs + 2;
+    const prodTxt = city.production ? (status.prodTurns == null ? '∞' : `${status.prodTurns}t`) : 'Idle';
+    const growTxt =
+      status.growTurns == null
+        ? '–'
+        : status.growTurns < 0
+          ? `${status.foodNet ?? -1}`.replace('-', '−')
+          : `${status.growTurns}t`;
+    ctx.save();
+    ctx.font = canvasFont(800, fs);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const cw = Math.ceil(10 + icon + 4 + ctx.measureText(prodTxt).width + 12 + icon + 4 + ctx.measureText(growTxt).width + 10);
+    const ch = icon + 8;
+    const x = this.snap(r.x + r.w / 2 - cw / 2);
+    const y = this.snap(r.y + r.h + 3);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.fillRect(x - 1, y - 1, cw + 2, ch + 2);
+    ctx.fillStyle = 'rgba(21, 15, 10, 0.96)';
+    ctx.fillRect(x, y, cw, ch);
+    ctx.strokeStyle = '#86631F';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+    const ry = y + ch / 2;
+    let tx = x + 8;
+    const ut = city.production ? UNIT_TYPES.find((u) => u.id === city!.production) : undefined;
+    if (ut) {
+      const m = this.assets.unitMeta;
+      const idx = unitFrameIndex(ut.id, m);
+      const c = Math.round(m.frameW * 0.125);
+      ctx.drawImage(tintedSheet(this.assets.units, m.teamKeys, CIVS[city.civId]?.color ?? '#888888'), (idx % m.cols) * m.frameW + c, ((idx / m.cols) | 0) * m.frameH + c * 1.5, m.frameW - 2 * c, m.frameH - 2 * c, tx - 2, ry - icon / 2 - 2, icon + 4, icon + 4);
+    } else {
+      const b = city.production ? BUILDINGS.find((x2) => x2.id === city!.production) : undefined;
+      if (b?.wonder && this.assets.wonders) ctx.drawImage(this.assets.wonders, wonderSpriteX(b.id), 0, 32, 32, tx - 1, ry - icon / 2 - 1, icon + 2, icon + 2);
+      else if (b && this.drawBuildingIcon(ctx, b.id, tx - 1, ry - icon / 2 - 1, icon + 2)) { /* drawn */ }
+      else this.drawYieldIcon(ctx, 'shield', tx, ry - icon / 2, icon);
+    }
+    tx += icon + 4;
+    ctx.fillStyle = city.production ? (isInDisorder(city) ? '#F1C1B6' : '#F4E8C8') : '#F4DCA8';
+    ctx.fillText(prodTxt, tx, ry + 0.5);
+    tx += ctx.measureText(prodTxt).width + 12;
+    this.drawYieldIcon(ctx, 'food', tx, ry - icon / 2, icon);
+    tx += icon + 4;
+    ctx.fillStyle = status.growTurns != null && status.growTurns < 0 ? '#F1C1B6' : '#BFE2B4';
+    ctx.fillText(growTxt, tx, ry + 0.5);
+    ctx.restore();
   }
 
   /** "72%" win-odds badge over a hostile tile. */
@@ -2506,8 +2690,11 @@ export class MapRenderer {
 
     // 2) Unit sprites (fan-out)
     const byTile = new Map<string, typeof game.units>();
+    const cityTiles = this.cityTileSet(game);
     for (const unit of game.units) {
       if (unit.embarkedOn !== null) continue;
+      // Garrisoned (fortified in a city) units are a banner badge, not a sprite.
+      if (this.inGarrison(game, unit, cityTiles)) continue;
       const tile = tileAt(game.map, unit.x, unit.y);
       if (!tile) continue;
       if (!tile.visible[pid] && unit.civId !== pid) continue;

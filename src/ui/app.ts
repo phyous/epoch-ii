@@ -3288,6 +3288,8 @@ export class App {
     if (tile.x !== r.hoverX || tile.y !== r.hoverY) this.requestRender();
     r.hoverX = tile.x;
     r.hoverY = tile.y;
+    r.hoverSX = sx;
+    r.hoverSY = sy;
     if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) {
       canvas.style.cursor = 'default';
       return;
