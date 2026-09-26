@@ -12,6 +12,7 @@ import { calcCityYield, isInDisorder, civBuildingMaintenance, foodNeeded } from 
 import { estimateResearchTurns } from './tech';
 import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
+import { cheb } from './geo';
 
 export type AdvisorId = 'domestic' | 'trade' | 'science' | 'military' | 'foreign';
 export type AdvisorMood = 'neutral' | 'pleased' | 'worried';
@@ -187,7 +188,7 @@ export function militaryAdvice(game: Game): CouncilLine {
   const units = game.units.filter((u) => u.civId === pid);
   const facts = [`${units.length} unit${units.length === 1 ? '' : 's'} under arms`];
   const enemies = game.units.filter((u) => u.civId !== pid && (u.civId === BARBARIAN_CIV_ID || civ.atWar.includes(u.civId)) && game.getUnitType(u.typeId).attack > 0);
-  const threatened = cities.find((c) => enemies.some((e) => Math.max(Math.abs(e.x - c.x), Math.abs(e.y - c.y)) <= 3));
+  const threatened = cities.find((c) => enemies.some((e) => cheb(game.map, e.x, e.y, c.x, c.y) <= 3));
   const empty = cities.filter((c) => !units.some((u) => u.x === c.x && u.y === c.y && isDefender(game, u.typeId)));
   if (threatened) {
     const bare = empty.includes(threatened);
