@@ -6,6 +6,7 @@ import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './assets';
 import { cityStyleOf } from '../game/cityStyle';
 import { canvasFont } from './canvasFont';
+import { ABYSS_900, drawAbyss, featherMasks } from './mapFx';
 
 /** Atlas source rect [x, y, w, h]. */
 type Rect = [number, number, number, number];
@@ -52,6 +53,13 @@ function fogCopy(img: HTMLImageElement | HTMLCanvasElement): CanvasImageSource {
   x.globalCompositeOperation = 'source-atop';
   x.fillStyle = FOG_FILL;
   x.fillRect(0, 0, w, h);
+  // "Remembered" ground is also ~10% desaturated (same pass as the fog path on the ground),
+  // then re-masked to the sheet's own alpha so transparent pixels stay transparent.
+  x.globalCompositeOperation = 'saturation';
+  x.fillStyle = FOG_DESAT;
+  x.fillRect(0, 0, w, h);
+  x.globalCompositeOperation = 'destination-in';
+  x.drawImage(img, 0, 0);
   fogCopies.set(img, c);
   return c;
 }
@@ -59,10 +67,12 @@ import { tileHasHut } from '../game/huts';
 import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow } from '../game/economy';
 
 export const TILE_W = 64;
-/** Void / unexplored colour (matches unexplored.png). */
-const MAP_VOID = '#0E0D0C';
+/** Terra incognita (unexplored and off-map): abyss-900, see mapFx.drawAbyss. */
+const MAP_VOID = ABYSS_900;
 /** Remembered (fogged) ground: cool dark tint, same as fog.png. */
 const FOG_FILL = 'rgba(14, 18, 30, 0.5)';
+/** Fog desaturation: a 'saturation' blend of neutral grey at 10% (grey has no saturation). */
+const FOG_DESAT = 'rgba(16, 16, 16, 0.1)';
 /** Base tiles bleed ~1.25 px (of 16) past their diamond; the fog fill grows to match. */
 const FOG_GROW = 1.5 / 16;
 /** Below this zoom the ×N stack chips are hidden (fans still show stacks). */
@@ -389,10 +399,6 @@ export class MapRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
-    // Void beyond the known world — same near-black as unexplored tiles, so unexplored
-    // ground never reads as sea (the ocean is a distinct, lighter blue).
-    ctx.fillStyle = MAP_VOID;
-    ctx.fillRect(0, 0, w, h);
     this.mapRef = game.map;
 
     const cx = w / 2;
@@ -401,6 +407,13 @@ export class MapRenderer {
     const pid = game.config.playerCivId;
     const tw = TILE_W * zoom;
     const th = TILE_H * zoom;
+    // Terra incognita behind everything: unexplored tiles are left transparent in the
+    // terrain layer, so the abyss (radial light + brass chart hatch, anchored to the map
+    // origin so it pans with the land) shows through, with a feathered chart edge.
+    {
+      const o = this.vToScreen(0, 0, game.cameraX, game.cameraY, zoom, cx, cy);
+      drawAbyss(ctx, w, h, this.dpr, o.x, o.y);
+    }
 
     // Visible range
     const margin = 3;
@@ -432,7 +445,7 @@ export class MapRenderer {
         if (dx > w || dy - th / 2 > h || dx + tw < 0 || dy + th * 3 < 0) continue;
         items.push({ t: game.map.tiles[y]![wrapX(game.map, x)]!, x: scr.x, y: scr.y });
       }
-      this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
+      this.drawStaticTiles(ctx, items, pid, tw, th, zoom, false);
     }
     // Hover: thin light outline on a dark casing (reads on glacier and desert too);
     // long-press inspect: heavier parchment outline.
@@ -1018,16 +1031,16 @@ export class MapRenderer {
     pid: number,
     tw: number,
     th: number,
-    zoom: number
+    zoom: number,
+    /** true: drawing into a transparent chunk (feather by erasing); false: onto the map. */
+    erase = true
   ): void {
     const L = this.terrainLookup();
     let fogged = 0;
     for (const it of items) {
       const tile = it.t;
-      if (!tile.explored[pid]) {
-        ctx.drawImage(this.assets.unexplored, it.x - tw / 2, it.y - th / 2, tw, th);
-        continue;
-      }
+      // Unexplored: left transparent (the abyss is painted behind the terrain layer).
+      if (!tile.explored[pid]) continue;
       if (L) this.drawGround(ctx, L, tile, it.x, it.y, tw, th, pid);
       else this.drawTileArt(ctx, tile, it.x, it.y, tw, th, zoom, pid);
       if (!tile.visible[pid]) fogged++;
@@ -1055,12 +1068,63 @@ export class MapRenderer {
         ctx.closePath();
       }
       ctx.fill();
+      // ~10% desaturation so fog reads as "remembered" (grey carries no saturation). On
+      // transparent margins this blend paints 10% of near-black: invisible on the abyss.
+      ctx.globalCompositeOperation = 'saturation';
+      ctx.fillStyle = FOG_DESAT;
+      ctx.fill();
       ctx.restore();
     }
     for (const it of items) {
       if (!it.t.explored[pid]) continue;
       this.drawStanding(ctx, L, it.t, it.x, it.y, tw, th, zoom, pid, !it.t.visible[pid]);
     }
+    this.drawChartEdge(ctx, items, pid, tw, th, erase);
+  }
+
+  /**
+   * Chart edge: explored tiles fade into terra incognita over one tile (edges and lone
+   * corners that touch unexplored or off-map ground). In a chunk the land is erased
+   * (destination-out) so the abyss hatch shows through; drawn straight onto the map it is
+   * painted over in abyss colour instead.
+   */
+  private drawChartEdge(
+    ctx: CanvasRenderingContext2D,
+    items: { t: Tile; x: number; y: number }[],
+    pid: number,
+    tw: number,
+    th: number,
+    erase: boolean
+  ): void {
+    const map = this.mapRef;
+    if (!map || pid < 0 || typeof document === 'undefined') return;
+    let masks: ReturnType<typeof featherMasks> | null = null;
+    for (const it of items) {
+      const tile = it.t;
+      if (!tile.explored[pid]) continue;
+      let bits = 0;
+      for (let i = 0; i < 8; i++) {
+        const d = NEIGHBOUR_D[i]!;
+        const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
+        if (!n || !n.explored[pid]) bits |= 1 << i;
+      }
+      if (!bits) continue;
+      if (!masks) {
+        masks = featherMasks(tw, th, this.dpr);
+        ctx.save();
+        ctx.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
+      }
+      const set = erase ? masks.erase : masks.tint;
+      for (let i = 0; i < 8; i++) {
+        if (!(bits & (1 << i))) continue;
+        if (i >= 4) {
+          const [a, b] = CORNER_EDGES[i - 4]!;
+          if (bits & ((1 << a) | (1 << b))) continue;
+        }
+        ctx.drawImage(set[i]!, it.x - tw / 2, it.y - th / 2, tw, th);
+      }
+    }
+    if (masks) ctx.restore();
   }
 
   /**
@@ -1260,22 +1324,7 @@ export class MapRenderer {
       if (assets.improvementMeta?.frames.includes('hut')) ov('hut');
       else this.drawHut(ctx, x, y, zoom);
     }
-    // Soft, dithered edge where known ground meets the unexplored void.
-    if (L && map && pid >= 0) {
-      const unknown = (i: number) => {
-        const d = NEIGHBOUR_D[i]!;
-        const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
-        return !!n && !n.explored[pid];
-      };
-      for (let i = 0; i < 8; i++) {
-        if (!unknown(i)) continue;
-        if (i >= 4) {
-          const [a, b] = CORNER_EDGES[i - 4]!;
-          if (unknown(a) || unknown(b)) continue;
-        }
-        this.atlasDraw(ctx, L.img, L.feather[i]!, x, y, tw, th);
-      }
-    }
+    // (The chart edge towards unexplored ground is drawn by drawChartEdge.)
   }
 
   /**
@@ -1510,7 +1559,7 @@ export class MapRenderer {
         if (rebuilt >= BUDGET) {
           // Over budget: draw this chunk's tiles straight onto the map this frame.
           const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => this.vToScreen(vx0 + x - x0, y, game.cameraX, game.cameraY, zoom, cx, cy));
-          this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
+          this.drawStaticTiles(ctx, items, pid, tw, th, zoom, false);
           continue;
         }
         ch = build(key, x0, y0, x1, y1, sig);
