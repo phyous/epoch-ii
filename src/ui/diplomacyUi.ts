@@ -83,7 +83,10 @@ export function attitudeParts(g: Game, civId: number): { label: string; value: n
   if (typeof fn !== 'function') return [];
   try {
     const parts = fn.call(g, civId)?.parts ?? [];
-    return parts.filter((p) => p && p.value).sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+    // The engine's 'clamp' part (rounding / the ±100 bounds) is bookkeeping, not a reason.
+    return parts
+      .filter((p) => p && p.value && (p as { key?: string }).key !== 'clamp')
+      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
   } catch {
     return [];
   }
