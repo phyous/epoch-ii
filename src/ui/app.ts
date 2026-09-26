@@ -5429,7 +5429,7 @@ export class App {
         P[P.length] = btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
       } else {
         const FT = ut.role === 'military' || ut.role === 'naval' ? P : S;
-        S[S.length] = btn('wait', 'Wait', glyph('next'), { key: 'W', title: 'Wait — handle the other units first; this one comes back later' });
+        S[S.length] = btn('wait', 'Wait', glyph('wait'), { key: 'W', title: 'Wait — handle the other units first; this one comes back later' });
         FT[FT.length] = btn('fortify', 'Fortify', glyph('fortify'), {
           key: 'F',
           disabled: ut.domain === 'air',
