@@ -74,6 +74,11 @@ const FOAM_EDGES: [number, number, number, number][] = [[1, 0, 0, 1], [0, 1, -1,
 /** Foam spots along an edge, alternating every 800 ms. */
 const FOAM_A = [0.25, 0.55, 0.85];
 const FOAM_B = [0.15, 0.4, 0.7];
+/** Ambient water timing (calm: a slow shimmer and a slow foam breath, no hard frame cuts). */
+const SHIMMER_PERIOD_MS = 7000;
+const FOAM_PERIOD_MS = 5200;
+/** Glint alpha per brightness bucket (faint, mid, peak). */
+const GLINT_ALPHA = [0.22, 0.4, 0.62];
 /** Terra incognita (unexplored and off-map): abyss-900, see mapFx.drawAbyss. */
 const MAP_VOID = ABYSS_900;
 /** Remembered (fogged) ground: cool dark tint, same as fog.png. */
@@ -2328,21 +2333,26 @@ export class MapRenderer {
   }
 
   /**
-   * Ambient water (tasks 30): a 4-frame sparkle over visible ocean (450 ms per frame) and a
-   * 2-frame coast-foam alternation (800 ms) on the sea side of shorelines. Drawn as one
-   * overlay pass over the visible ocean tiles (two batched fills), never into the cached
-   * terrain chunks. Returns the number of ocean tiles touched (0 = nothing to animate).
+   * Ambient water (tasks 30, calmed for phones): a slow shimmer and a slow foam breath.
+   * - Shimmer: about a third of the visible ocean tiles own one glint at a fixed, hashed spot.
+   *   Each glint fades in and out on its own phase of a 7 s cycle (sin³, so it rests dark most
+   *   of the time) instead of jumping to new spots, which read as twinkling.
+   * - Foam: the two dash sets along each shore crossfade over a 5.2 s breath, like a gentle
+   *   lap, instead of flipping every 800 ms.
+   * Alphas are quantised into a few buckets so the pass stays a handful of batched fills over
+   * the visible ocean, drawn over (never into) the cached terrain chunks. Returns the number of
+   * ocean tiles touched (0 = nothing to animate).
    */
   private drawAmbientWater(game: Game, order: { x: number; y: number }[], cx: number, cy: number, zoom: number, tw: number, th: number, w: number, h: number, now: number): number {
     const { ctx } = this;
     const map = game.map;
     const pid = game.config.playerCivId;
-    const f = Math.floor(now / 450) & 3;
-    const g = Math.floor(now / 800) & 1;
     const px = Math.max(1, zoom); // one art pixel
-    const sp = Math.max(1.5, 2 * zoom); // sparkle: 2 art px
-    const sparkle = new Path2D();
-    const foam = new Path2D();
+    const sp = Math.max(1.5, 2 * zoom); // glint: 2 art px
+    const glints = [new Path2D(), new Path2D(), new Path2D()];
+    const foamA = new Path2D();
+    const foamB = new Path2D();
+    const t0 = now / SHIMMER_PERIOD_MS;
     let n = 0;
     const halfW = tw / 2;
     const halfH = th / 2;
@@ -2353,36 +2363,48 @@ export class MapRenderer {
       const t = row?.[map.wrap ? wrapX(map, vx) : vx];
       if (!t || t.terrain !== 'ocean' || !t.visible[pid]) continue;
       n++;
-      // Sparkle: about half the tiles glint on each frame, at a hashed spot in the diamond.
-      const hv = tileVariant(t.x * 7 + f * 131, t.y * 13 + f * 71, 1024);
-      if (hv < 512) {
-        const u = ((hv & 31) / 31 - 0.5) * 0.6;
-        const v = (((hv >> 5) & 15) / 15 - 0.5) * 0.6;
-        const ox = (u - v) * halfW;
-        const oy = (u + v) * halfH;
-        sparkle.rect(Math.round(s.x + ox), Math.round(s.y + oy), sp, px);
-        if (hv & 1) sparkle.rect(Math.round(s.x + ox + sp), Math.round(s.y + oy - px), px, px);
+      const hv = tileVariant(t.x * 7, t.y * 13, 1024);
+      if (hv < 340) {
+        const phase = (hv * 0.6180339887) % 1;
+        const wave = Math.sin((t0 + phase) * Math.PI * 2);
+        const a = wave > 0 ? wave * wave * wave : 0;
+        const bucket = a > 0.66 ? 2 : a > 0.33 ? 1 : a > 0.08 ? 0 : -1;
+        if (bucket >= 0) {
+          const u = ((hv & 31) / 31 - 0.5) * 0.6;
+          const v = (((hv >> 5) & 15) / 15 - 0.5) * 0.6;
+          const gx = Math.round(s.x + (u - v) * halfW);
+          const gy = Math.round(s.y + (u + v) * halfH);
+          glints[bucket]!.rect(gx, gy, sp, px);
+          if (bucket === 2 && hv & 1) glints[bucket]!.rect(gx + sp, gy - px, px, px);
+        }
       }
-      // Foam: dashes along each edge that meets land, alternating between two sets of spots.
+      // Foam: dashes along each edge that meets land; set A and set B trade places slowly.
       const m = this.coastMask(t, pid) & 15;
       if (!m) continue;
       // Edge vertex pairs: bit0 E (right→bottom), bit1 S (bottom→left), bit2 W (left→top), bit3 N (top→right).
       for (let e = 0; e < 4; e++) {
         if (!(m & (1 << e))) continue;
-        const a = FOAM_EDGES[e]!;
-        for (const k of g ? FOAM_B : FOAM_A) {
-          const ex = (a[0] + (a[2] - a[0]) * k) * 0.82;
-          const ey = (a[1] + (a[3] - a[1]) * k) * 0.82;
-          foam.rect(Math.round(s.x + ex * halfW - px), Math.round(s.y + ey * halfH), 2 * px, px);
+        const ed = FOAM_EDGES[e]!;
+        for (const [set, ks] of [[foamA, FOAM_A], [foamB, FOAM_B]] as const) {
+          for (const k of ks) {
+            const ex = (ed[0] + (ed[2] - ed[0]) * k) * 0.82;
+            const ey = (ed[1] + (ed[3] - ed[1]) * k) * 0.82;
+            set.rect(Math.round(s.x + ex * halfW - px), Math.round(s.y + ey * halfH), 2 * px, px);
+          }
         }
       }
     }
     if (!n) return 0;
     ctx.save();
-    ctx.fillStyle = 'rgba(228, 246, 255, 0.8)';
-    ctx.fill(sparkle);
-    ctx.fillStyle = 'rgba(244, 250, 255, 0.62)';
-    ctx.fill(foam);
+    for (let i = 0; i < glints.length; i++) {
+      ctx.fillStyle = `rgba(228, 246, 255, ${GLINT_ALPHA[i]})`;
+      ctx.fill(glints[i]!);
+    }
+    const breath = 0.5 + 0.5 * Math.sin((now / FOAM_PERIOD_MS) * Math.PI * 2);
+    ctx.fillStyle = `rgba(244, 250, 255, ${(0.2 + 0.36 * breath).toFixed(3)})`;
+    ctx.fill(foamA);
+    ctx.fillStyle = `rgba(244, 250, 255, ${(0.2 + 0.36 * (1 - breath)).toFixed(3)})`;
+    ctx.fill(foamB);
     ctx.restore();
     return n;
   }
@@ -2549,8 +2571,8 @@ export class MapRenderer {
    */
   wantsFrame(now: number, sinceLast: number): boolean {
     if (this.combatBeats.length) return sinceLast > 15;
-    // Ambient life: ~7 fps is plenty for a 450 ms shimmer step and slow smoke.
-    if (this.ambientCount > 0 && sinceLast > 140 && !mapReducedMotion(now)) return true;
+    // Ambient life: ~5-6 fps is plenty for a 7 s shimmer, a 5 s foam breath and slow smoke.
+    if (this.ambientCount > 0 && sinceLast > 170 && !mapReducedMotion(now)) return true;
     return false;
   }
 
