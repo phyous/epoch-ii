@@ -11,6 +11,83 @@ import { sfxUiConfirm } from '../game/sound';
 
 const FILE_FORMAT = 'epoch-ii-save';
 
+/** Thumbnail size in CSS px (stored at 2x for sharp cards on HiDPI screens). */
+export const THUMB_W = 120;
+export const THUMB_H = 80;
+
+/**
+ * Minimap thumbnail of the running game for the Save/Load cards: the explored part of the
+ * world, framed at 3:2 on abyss, as a small webp (jpeg where webp is unavailable) data URL
+ * of at most ~8 kB. Registered with save.ts by the App so every save path gets one.
+ */
+export function saveThumbnail(app: App): string | undefined {
+  const g = app.game;
+  const r = app.renderer;
+  if (!g || !r || typeof document === 'undefined') return undefined;
+  const W = g.map.width;
+  const H = g.map.height;
+  const pid = g.config.playerCivId;
+  let x0 = W;
+  let y0 = H;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < H; y++) {
+    const row = g.map.tiles[y];
+    if (!row) continue;
+    for (let x = 0; x < W; x++) {
+      if (!row[x]?.explored[pid]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) return undefined;
+  // Pad the explored box, then grow it to the card's 3:2 aspect (clamped to the map).
+  const pad = 2;
+  let sx = Math.max(0, x0 - pad);
+  let sy = Math.max(0, y0 - pad);
+  let sw = Math.min(W, x1 + pad + 1) - sx;
+  let sh = Math.min(H, y1 + pad + 1) - sy;
+  const aspect = THUMB_W / THUMB_H;
+  if (sw / sh < aspect) {
+    const want = Math.min(W, Math.ceil(sh * aspect));
+    sx = Math.max(0, Math.min(W - want, sx - Math.floor((want - sw) / 2)));
+    sw = want;
+  } else {
+    const want = Math.min(H, Math.ceil(sw / aspect));
+    sy = Math.max(0, Math.min(H - want, sy - Math.floor((want - sh) / 2)));
+    sh = want;
+  }
+  const px = 4;
+  const full = document.createElement('canvas');
+  full.width = W * px;
+  full.height = H * px;
+  try {
+    r.renderMinimap(g, full, { thumb: true });
+  } catch {
+    return undefined;
+  }
+  const out = document.createElement('canvas');
+  out.width = THUMB_W * 2;
+  out.height = THUMB_H * 2;
+  const ctx = out.getContext('2d');
+  if (!ctx) return undefined;
+  ctx.fillStyle = '#0a0f16';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.imageSmoothingEnabled = false;
+  const k = Math.min(out.width / sw, out.height / sh);
+  const dw = sw * k;
+  const dh = sh * k;
+  ctx.drawImage(full, sx * px, sy * px, sw * px, sh * px, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh);
+  for (const q of [0.72, 0.6, 0.48, 0.36]) {
+    let url = out.toDataURL('image/webp', q);
+    if (!url.startsWith('data:image/webp')) url = out.toDataURL('image/jpeg', q);
+    if (url.length <= 8 * 1024 * 1.37) return url;
+  }
+  return undefined;
+}
+
 /** Save the running game under a player-chosen name. Same name = overwrite that save. */
 export function saveNamed(app: App, rawName: string): { ok: boolean; key?: string; error?: string } {
   const g = app.game;
@@ -113,6 +190,8 @@ export function importSaveText(text: string, filename = 'save.json'): { ok: bool
     year: data.year ?? 0,
     mapSize: data.config.mapSize ?? '',
     name: `Imported: ${name}`,
+    // Keep the exported thumbnail; never stamp the running game's map onto an import.
+    thumb: typeof wrap?.meta?.thumb === 'string' ? wrap.meta.thumb : '',
   });
   return r.ok ? { ok: true, key } : { ok: false, error: r.error ?? 'Could not store the save.' };
 }

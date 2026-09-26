@@ -6,6 +6,7 @@
 import { formatYear } from '../game/year';
 import type { FinalScore } from '../game/types';
 import { SCORE_RULES } from '../game/victory';
+import { emptyState } from './emptyState';
 
 type Breakdown = FinalScore['breakdown'];
 
@@ -124,7 +125,13 @@ const fmtYear = formatYear;
 export function hallOfFameHtml(entries: HallEntry[], current?: HallEntry | null): string {
   const row = (e: HallEntry, i: number | string, cls = '') =>
     `<tr class="${cls}" data-testid="hof-row"><td>${i}</td><td><strong>${esc(e.leader)}</strong> ${esc(e.title)}<br><small>${esc(e.civ)} · ${esc(e.difficulty)}</small></td><td>${e.rating}%${e.cheated ? ' <small>(cheated)</small>' : ''}</td><td>${e.score}</td><td><small>${esc(e.outcome)}, ${fmtYear(e.year)}</small></td></tr>`;
-  if (!entries.length && !current) return `<p class="muted" data-testid="hof-empty">No games recorded yet. Finish or retire a game to enter the Hall of Fame.</p>`;
+  if (!entries.length && !current)
+    return emptyState({
+      icon: 'crown',
+      line: 'No ruler has entered the Hall of Fame yet.',
+      sub: 'Finish or retire a game to take your place among the great.',
+      testId: 'hof-empty',
+    });
   const inTop = current ? entries.some((e) => e.id === current.id) : true;
   return `<table class="hof-table" data-testid="hof-table">
     <thead><tr><th>#</th><th>Ruler</th><th>Rating</th><th>Score</th><th>Game</th></tr></thead>

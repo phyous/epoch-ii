@@ -3027,7 +3027,8 @@ export class MapRenderer {
 
   renderMinimap(
     game: Game,
-    canvas: HTMLCanvasElement
+    canvas: HTMLCanvasElement,
+    opts: { thumb?: boolean } = {}
   ): void {
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
@@ -3098,6 +3099,8 @@ export class MapRenderer {
       ctx.lineWidth = 1.25;
       ctx.stroke();
     }
+    // Save thumbnails (saves2.ts) stop here: no camera rect, and the live rects stay intact.
+    if (opts.thumb) return;
     // Viewport rect (camera) — thicker gold so it reads on near-black fog
     // Approximate the iso viewport footprint in map tiles at the current zoom.
     const span = 0.6 * (this.viewW / (TILE_W * game.zoom) + this.viewH / (TILE_H * game.zoom));

@@ -1,6 +1,7 @@
 import { tileAt, wrapX, cheb, dist as tileDist, wrapCamX, adx } from '../game/geo';
 import './ds-screens.css';
 import './newgame-world.css';
+import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
@@ -34,7 +35,7 @@ import {
   TECH_NODE_W,
   TECH_NODE_H,
 } from '../game/tech';
-import { hasSave, latestSave, listSaves } from '../game/save';
+import { hasSave, latestSave, listSaves, setSaveThumbProvider } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
@@ -58,6 +59,7 @@ import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudePar
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { emptyState } from './emptyState';
 import { playExit, watchEnter } from './motion';
 import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
@@ -71,7 +73,7 @@ import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
 import { startCombatBeat } from './combatBeat';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
-import { quitFlow } from './saves2';
+import { quitFlow, saveThumbnail } from './saves2';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
@@ -559,6 +561,8 @@ export class App {
     }
     window.addEventListener('keydown', (e) => this.onKeyDown(e), true);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    // Every save (quick, slot, autosave, named) carries a minimap thumbnail for its card.
+    setSaveThumbProvider(() => saveThumbnail(this));
   }
 
   start(): void {
@@ -4149,9 +4153,21 @@ export class App {
       }
     }
     if (!picks.length) {
-      el.classList.add('hidden');
+      // A quiet turn still gets a beat: a short, non-blocking note that fades by itself.
+      el.innerHTML = `
+        <div class="turn-report-head">
+          <span class="turn-report-title">${glyph('report')} Turn ${turn} report</span>
+          <span class="turn-report-year muted">${fmtYear(g.year)}</span>
+        </div>
+        ${emptyState({ compact: true, surface: 'oak', icon: 'quill', line: 'A quiet year. Nothing needs your attention.', testId: 'turn-report-quiet' })}`;
+      this.turnReportItems = [];
+      el.classList.add('turn-report--quiet');
+      el.classList.remove('hidden');
+      if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
+      this.turnReportTimer = window.setTimeout(() => this.hideTurnReport(), 3500);
       return;
     }
+    el.classList.remove('turn-report--quiet');
     const shown = picks.slice(0, Math.max(6, lead.length + 3));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
@@ -7935,11 +7951,23 @@ export class App {
         const selected = tech.id === selectedId ? ' selected' : '';
         const onPath = goalPath.has(tech.id) ? ' on-path' : '';
         const isGoal = tech.id === goalId ? ' is-goal' : '';
-        return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
+        // Leading mark: brass check (discovered) or the goal flag; researching nodes carry a progress rail.
+        const mark =
+          state === 'discovered'
+            ? `<span class="tech-node-mark" aria-hidden="true">${glyph('check')}</span>`
+            : isGoal
+              ? `<span class="tech-node-mark is-goal" aria-hidden="true">${glyph('goal')}</span>`
+              : '';
+        const cost = g.researchCost(civ, tech.id);
+        const prog =
+          state === 'researching'
+            ? `<span class="tech-node-prog" aria-hidden="true"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, cost))) * 100)}%"></i></span>`
+            : '';
+        return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal}${mark ? ' has-mark' : ''} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
-          ${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${isGoal ? '⚑ ' : ''}${tech.name}</span>
-          <span class="tech-node-meta">${g.researchCost(civ, tech.id)}${turnsLabel}</span>
+          ${mark}${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${tech.name}</span>
+          <span class="tech-node-meta">${cost}${turnsLabel}</span>${prog}
         </button>`;
       })
       .join('');
@@ -7966,7 +7994,7 @@ export class App {
     const bandsHtml = bands
       .map(
         (b) =>
-          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${b.era}</span></div>`
+          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${b.era} age</span></div>`
       )
       .join('');
 
@@ -8047,9 +8075,9 @@ export class App {
           let cta = '';
           let goalBox = '';
           if (canPick) {
-            cta = `<button type="button" class="tech-research-btn" data-testid="tech-research-btn"${
+            cta = `<button type="button" class="tech-research-btn btn btn--primary" data-testid="tech-research-btn"${
               selectedState === 'researching' ? ' disabled' : ''
-            }>${selectedState === 'researching' ? 'Researching' : 'Research this'}</button>`;
+            }>${selectedState === 'researching' ? `${glyph('tech')} Researching` : `Research<span class="tech-cta-name"> ${escAttr(selectedTech.name)}</span>`}</button>`;
           } else if (selectedState === 'discovered') {
             cta = '';
           } else {
@@ -8059,9 +8087,9 @@ export class App {
             const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
             const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
             const isGoal = goalId === selectedTech.id;
-            cta = `<button type="button" class="tech-research-btn tech-goal-btn" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set goal'}</button>`;
+            cta = `<button type="button" class="tech-research-btn tech-goal-btn btn btn--primary" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set as goal'}</button>`;
             goalBox = `<div class="tech-goal-box" data-testid="tech-goal-box">
-              <p class="tech-goal-path"><span class="lbl">Path (${path.length} advances · ${eta})</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(' → ')}</p>
+              <p class="tech-goal-path"><span class="lbl">Path · ${path.length} advance${path.length === 1 ? '' : 's'} · ${eta}</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(`<span class="tech-path-sep" aria-hidden="true">${glyph('chevright')}</span>`)}</p>
             </div>`;
           }
           const open = this.techSheetOpen;
@@ -8080,6 +8108,11 @@ export class App {
                 <div class="tech-sheet-cta">${cta}</div>
               </div>
               <div class="tech-sheet-body">
+                ${
+                  selectedState === 'researching'
+                    ? `<div class="tech-detail-prog" data-testid="tech-detail-prog"><div class="tech-detail-prog-bar"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, g.researchCost(civ, selectedTech.id)))) * 100)}%"></i></div><div class="tech-detail-prog-lbl"><span class="num">${civ.researchProgress} / ${g.researchCost(civ, selectedTech.id)}</span><span>${turns != null && Number.isFinite(turns) ? `${turns} turn${turns === 1 ? '' : 's'}` : 'no progress'}</span></div></div>`
+                    : ''
+                }
                 ${goalBox}
                 <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
                 <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
@@ -8097,7 +8130,7 @@ export class App {
           <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen ? '' : ' open'}>
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
             <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ~${currentTurns}t` : ''}</span>
-            <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ⚑ ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
+            <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ${glyph('goal', 'glyph glyph-inline')} ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
             <span class="tech-settings-more" aria-hidden="true">Rates ${glyph('chevdown', 'glyph glyph-inline')}</span>
           </summary>
           <div class="tech-toolbar">
@@ -9077,7 +9110,7 @@ export class App {
     ]
       .map(
         (c) =>
-          `<button type="button" class="pedia-cat${this.pediaCategory === c.id ? ' active' : ''}" data-pedia-cat="${c.id}" data-testid="pedia-cat-${c.id}">${c.label}</button>`
+          `<button type="button" role="tab" class="tab s2-tab${this.pediaCategory === c.id ? ' active' : ''}" aria-selected="${this.pediaCategory === c.id}" data-pedia-cat="${c.id}" data-testid="pedia-cat-${c.id}">${c.label}</button>`
       )
       .join('');
     const listHtml = entries.length
@@ -9099,26 +9132,31 @@ export class App {
               }
           )
           .join('')
-      : '<p class="muted" data-testid="pedia-empty">No entries match.</p>';
+      : emptyState({
+          icon: 'pedia',
+          line: this.pediaQuery.trim() ? `No entries match “${escAttr(this.pediaQuery.trim())}”.` : 'No entries in this section.',
+          action: this.pediaQuery.trim() || this.pediaCategory !== 'all' ? { label: 'Show all entries', attrs: 'data-pedia-clear', testId: 'pedia-clear' } : undefined,
+          testId: 'pedia-empty',
+        });
     const detailHtml = selected
       ? `${this.pediaIconHtml(selected, 80) ? `<div class="pedia-art" data-testid="pedia-art" style="margin:0 0 0.4rem">${this.pediaIconHtml(selected, 80)}</div>` : ''}<h3 data-testid="pedia-detail-title">${selected.name}</h3>
          <p class="muted pedia-cat-label">${selected.category}</p>
          <ul class="pedia-detail-lines" data-testid="pedia-detail-lines">
            ${selected.lines.map((l) => `<li>${pediaLineHtml(l)}</li>`).join('')}
          </ul>`
-      : '<p class="muted">Select an entry.</p>';
+      : '';
     overlay.innerHTML = `
       <div class="modal pedia-modal" data-testid="pedia-modal">
         ${this.modalTitlebar('Civilopedia', `${entries.length} entries`)}
         <div class="modal-body pedia-body">
           <div class="pedia-toolbar">
-            <div class="pedia-cats" data-testid="pedia-cats">${catBtns}</div>
+            <div class="tabs pedia-cats s2-tabs" role="tablist" aria-label="Civilopedia sections" data-testid="pedia-cats">${catBtns}</div>
             <input type="search" class="pedia-search" data-testid="pedia-search"
               placeholder="Search…" value="${this.pediaQuery.replace(/"/g, '&quot;')}" />
           </div>
           <div class="pedia-split">
             <div class="pedia-list" data-testid="pedia-list">${listHtml}</div>
-            <div class="pedia-detail" data-testid="pedia-detail">${detailHtml}</div>
+            <div class="pedia-detail" data-testid="pedia-detail"${selected ? '' : ' hidden'}>${detailHtml}</div>
           </div>
         </div>
       </div>`;
@@ -9136,6 +9174,12 @@ export class App {
       });
     });
     bindPediaLinks(this, overlay);
+    overlay.querySelector('[data-pedia-clear]')?.addEventListener('click', () => {
+      this.pediaQuery = '';
+      this.pediaCategory = 'all';
+      this.pediaSelectedId = null;
+      this.showPedia();
+    });
     const search = overlay.querySelector('[data-testid="pedia-search"]') as HTMLInputElement | null;
     search?.addEventListener('input', () => {
       this.pediaQuery = search.value;
@@ -9206,10 +9250,11 @@ export class App {
       { id: 'score', label: 'Civ Score', icon: 'advisors' },
     ];
     const tabOn = (id: AdvisorTab) => this.advisorTab === id || (id === 'military' && this.advisorTab === 'casualties');
-    const tabBar = `<div class="advisor-tabs" role="tablist" data-testid="advisor-tabs">${tabs
+    // Text tabs (DIRECTION §5.3): views of one thing, never chunky plates.
+    const tabBar = `<div class="tabs advisor-tabs s2-tabs" role="tablist" data-testid="advisor-tabs">${tabs
       .map(
         (t) =>
-          `<button type="button" role="tab" class="advisor-tab${tabOn(t.id) ? ' active' : ''}" aria-selected="${tabOn(t.id)}" data-advisor-tab="${t.id}" data-testid="advisor-tab-${t.id}"${t.key ? ` title="${t.label} (${t.key})"` : ''}>${glyph(t.icon)}<span>${t.label}</span></button>`
+          `<button type="button" role="tab" class="tab s2-tab${tabOn(t.id) ? ' active' : ''}" aria-selected="${tabOn(t.id)}" data-advisor-tab="${t.id}" data-testid="advisor-tab-${t.id}"${t.key ? ` title="${t.label} (${t.key})"` : ''}>${glyph(t.icon)}<span>${t.label}</span></button>`
       )
       .join('')}</div>`;
     // Defense Minister: Units / Casualties page toggle (Civ II ADV-13).

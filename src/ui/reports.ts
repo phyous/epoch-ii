@@ -17,6 +17,7 @@ import { buildAdvisorReports, type AdvisorLine, type AdvisorLink, type AdvisorRe
 import { estimateResearchTurns } from '../game/tech';
 import { countCivPollution } from '../game/pollution';
 import { glyph } from './glyphs';
+import { emptyState, emptyRow } from './emptyState';
 import { esc, fmtYear } from './screens';
 import { openPediaEntry, openTaxRates } from './commands';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
@@ -220,10 +221,10 @@ export function renderAttitudeTab(app: App): string {
     </div>
     <table class="city-table att-table">
       <thead><tr><th>City</th><th class="num">Size</th><th>Citizens</th><th>Mood</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="4" class="muted">No cities yet.</td></tr>'}</tbody>
+      <tbody>${rows || emptyRow(4, { icon: 'found', line: 'No cities yet.', sub: 'Found a city and its people will speak their mind here.' })}</tbody>
     </table>
     <div class="section-title">Foreign attitudes</div>
-    <div class="card att-civs">${foreign || '<p class="muted">You have not met any other civilization yet.</p>'}</div>
+    <div class="card att-civs">${foreign || emptyState({ icon: 'diplo', line: 'You have not met any other civilization yet.', sub: 'Explorers and ships find neighbours; their leaders\' feelings appear here.', testId: 'att-empty' })}</div>
   </div>`;
 }
 
@@ -279,6 +280,16 @@ export function renderTradeTab(app: App): string {
     eta = '';
   }
   const caravans = g.units.filter((u) => u.civId === pid && UNIT_TYPES.find((x) => x.id === u.typeId)?.caravan).length;
+  // Trade routes (from our cities), or an empty state pointing at the best caravan builder.
+  const routes = cities.flatMap((c) => (Array.isArray(c.tradeRoutes) ? c.tradeRoutes : []).map((r) => ({ c, r })));
+  const routeCount = routes.length;
+  const routeRows = routes
+    .map(({ c, r }) => {
+      const to = g.cities.find((x) => x.id === r.toCityId);
+      return `<li class="list__row trade-route"><span class="trade-route-ico" aria-hidden="true">${glyph('trade')}</span><span><strong>${esc(c.name)}</strong> to <strong>${esc(to?.name ?? 'a distant city')}</strong>${to && to.civId !== pid ? ` <span class="muted">(${esc(CIVS[to.civId]?.adjective ?? '')})</span>` : ''}</span><span class="muted trade-route-when">since turn ${r.establishedTurn}</span></li>`;
+    })
+    .join('');
+  const routeHome = [...cities].sort((a, b) => Number(b.buildings.includes('palace')) - Number(a.buildings.includes('palace')) || b.size - a.size)[0];
   return `<div class="rpt" data-testid="trade-view">
     <div class="ledger-grid" data-testid="trade-ledger">
       <div class="card ledger-card">
@@ -305,14 +316,26 @@ export function renderTradeTab(app: App): string {
     <div class="section-title">Upkeep by improvement</div>
     <table class="city-table rpt-table" data-testid="upkeep-table">
       <thead><tr><th>Improvement</th><th class="num">Count</th><th class="num">Each</th><th class="num">Total</th></tr></thead>
-      <tbody>${bldRows || '<tr><td colspan="4" class="muted">No improvements yet.</td></tr>'}</tbody>
+      <tbody>${bldRows || emptyRow(4, { icon: 'build', line: 'No improvements yet, so no upkeep to pay.' })}</tbody>
       ${bldRows ? `<tfoot><tr><td>Total</td><td></td><td></td><td class="num"><strong>${upkeep}</strong></td></tr></tfoot>` : ''}
     </table>
     <div class="section-title">Cities <span class="muted">(${caravans} caravan${caravans === 1 ? '' : 's'} in the field)</span></div>
     <table class="city-table rpt-table">
       <thead><tr><th>City</th><th class="num">Trade</th><th class="num">Tax</th><th class="num">Lux</th><th class="num">Sci</th><th class="num">Upkeep</th><th class="num">Routes</th></tr></thead>
-      <tbody>${cityRows || '<tr><td colspan="7" class="muted">No cities yet.</td></tr>'}</tbody>
+      <tbody>${cityRows || emptyRow(7, { icon: 'found', line: 'No cities yet.' })}</tbody>
     </table>
+    <div class="section-title">Trade routes${routeCount ? ` <span class="muted">(${routeCount})</span>` : ''}</div>
+    ${
+      routeCount
+        ? `<ul class="list trade-routes" data-testid="trade-routes">${routeRows}</ul>`
+        : emptyState({
+            icon: `<span class="es-sprite" style="${app.unitSpriteStyle('caravan', 32, pid)}"></span>`,
+            line: caravans ? `${caravans === 1 ? 'A caravan is' : `${caravans} caravans are`} on the road; no route is open yet.` : 'No caravans on the road yet.',
+            sub: 'A caravan that reaches a distant city opens a lasting trade route and pays a bonus on arrival.',
+            action: routeHome ? { label: `Open ${esc(routeHome.name)}`, attrs: `data-city-open="${routeHome.id}"`, testId: 'trade-routes-open-city', glyph: 'cities' } : undefined,
+            testId: 'trade-routes-empty',
+          })
+    }
   </div>`;
 }
 
@@ -356,7 +379,7 @@ export function renderIntelTab(app: App): string {
     .join('');
   return `<div class="rpt" data-testid="intel-view">
     <p class="rpt-lead">Foreign Minister's intelligence. Embassies reveal a civilization's government, treasury, cities and advances.</p>
-    <div class="intel-grid">${cards || '<p class="muted">You have not met any other civilization yet.</p>'}</div>
+    <div class="intel-grid">${cards || emptyState({ icon: 'spy', line: 'You have not met any other civilization yet.', sub: 'Once you have, an embassy reveals their government, treasury and advances.', testId: 'intel-empty' })}</div>
   </div>`;
 }
 
@@ -402,10 +425,10 @@ export function renderCasualties(app: App): string {
     <div class="section-title">Casualties by civilization</div>
     <table class="city-table rpt-table" data-testid="casualty-table">
       <thead><tr><th>Civilization</th><th class="num">Units lost</th><th class="num">Enemy units destroyed</th></tr></thead>
-      <tbody>${totals || '<tr><td colspan="3" class="muted">No battles recorded yet.</td></tr>'}</tbody>
+      <tbody>${totals || emptyRow(3, { icon: 'sword', line: 'No battles recorded yet.', sub: 'Long may the peace last.' })}</tbody>
     </table>
     <div class="section-title">Casualty timeline <span class="muted">(Ctrl+D)</span></div>
-    <ol class="list cas-timeline" data-testid="casualty-timeline">${timeline || '<li class="muted">No casualties yet.</li>'}</ol>
+    <ol class="list cas-timeline" data-testid="casualty-timeline">${timeline || emptyState({ tag: 'li', compact: true, icon: 'scroll', line: 'No casualties yet.' })}</ol>
   </div>`;
 }
 
@@ -478,7 +501,7 @@ function renderTop5(app: App): string {
       </li>`;
     })
     .join('');
-  return `<div class="rpt" data-testid="top5-report"><p class="rpt-lead">The five greatest cities in the world, by size and wonders.</p><ol class="list top5-list">${rows || '<li class="muted">No cities yet.</li>'}</ol></div>`;
+  return `<div class="rpt" data-testid="top5-report"><p class="rpt-lead">The five greatest cities in the world, by size and wonders.</p><ol class="list top5-list">${rows || emptyState({ tag: 'li', compact: true, icon: 'cities', line: 'No cities are known yet.' })}</ol></div>`;
 }
 
 type Demo = { id: string; label: string; unit: (v: number) => string; value: (civId: number) => number; lowIsGood?: boolean };
