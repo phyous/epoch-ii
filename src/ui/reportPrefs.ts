@@ -17,7 +17,8 @@ export type GamePrefKey =
   | 'tutorial'
   | 'throneRoom'
   | 'highCouncil'
-  | 'wonderMovies';
+  | 'wonderMovies'
+  | 'heralds';
 const GAME_DEFAULTS: Record<GamePrefKey, boolean> = {
   throneRoom: true,
   highCouncil: true,
@@ -29,6 +30,7 @@ const GAME_DEFAULTS: Record<GamePrefKey, boolean> = {
   enterClosesCity: true,
   fastSlide: false,
   diploPortraits: true,
+  heralds: true,
 };
 
 export const GAME_OPTIONS: [GamePrefKey, string][] = [
@@ -42,6 +44,7 @@ export const GAME_OPTIONS: [GamePrefKey, string][] = [
 export const GRAPHIC_OPTIONS: [GamePrefKey, string][] = [
   ['throneRoom', 'Throne Room'],
   ['diploPortraits', 'Diplomacy screen portraits'],
+  ['heralds', 'Animated heralds'],
   ['highCouncil', 'High Council'],
   ['wonderMovies', 'Wonder movies'],
 ];
