@@ -14,10 +14,10 @@ import { performSpyAction, inciteCost, type SpyAction } from './espionage';
 import { adjustAttitude, areAtWar, effectiveAttitude, treatyState } from './diplomacy';
 import { landPath } from './aiNav';
 import { sharesLandmass } from './aiNaval';
+import { tileAt, cheb } from './geo';
 
 const SPY_TYPES = new Set(UNIT_TYPES.filter((u) => u.spy).map((u) => u.id));
 
-const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 export function isSpyUnit(u: Unit): boolean {
   return SPY_TYPES.has(u.typeId);
@@ -118,11 +118,11 @@ export function runAiSpies(game: Game, civ: CivState, spies: Unit[]): void {
     let best: { city: City; d: number; act: SpyAction } | null = null;
     for (const c of game.cities) {
       if (c.civId === civ.id) continue;
-      const t = game.map.tiles[c.y]?.[c.x];
+      const t = tileAt(game.map, c.x, c.y);
       if (!t || !t.explored[civ.id]) continue;
       const act = aiSpyMission(game, civ, c);
       if (!act) continue;
-      const d = cheb(u.x, u.y, c.x, c.y) + (act === 'embassy' ? 0 : 4);
+      const d = cheb(game.map, u.x, u.y, c.x, c.y) + (act === 'embassy' ? 0 : 4);
       if (d > 30) continue;
       if (!best || d < best.d || (d === best.d && c.id < best.city.id)) best = { city: c, d, act };
     }
@@ -132,15 +132,15 @@ export function runAiSpies(game: Game, civ: CivState, spies: Unit[]): void {
         game.removeUnit(u);
         continue;
       }
-      const home = own.sort((a, b) => cheb(a.x, a.y, u.x, u.y) - cheb(b.x, b.y, u.x, u.y) || a.id - b.id)[0];
+      const home = own.sort((a, b) => cheb(game.map, a.x, a.y, u.x, u.y) - cheb(game.map, b.x, b.y, u.x, u.y) || a.id - b.id)[0];
       if (home && (home.x !== u.x || home.y !== u.y)) stepAlong(game, u, home.x, home.y);
       continue;
     }
     const target = best.city;
     // Walk to the tile next to the city, then step in (costs a move) and act.
-    if (cheb(u.x, u.y, target.x, target.y) > 1) stepAlong(game, u, target.x, target.y);
+    if (cheb(game.map, u.x, u.y, target.x, target.y) > 1) stepAlong(game, u, target.x, target.y);
     if (!game.units.includes(u) || u.movesLeft <= 0) continue;
-    if (cheb(u.x, u.y, target.x, target.y) === 1) {
+    if (cheb(game.map, u.x, u.y, target.x, target.y) === 1) {
       u.x = target.x;
       u.y = target.y;
       u.movesLeft = Math.max(0, Math.round((u.movesLeft - 1) * 3) / 3);

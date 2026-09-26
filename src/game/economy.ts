@@ -5,6 +5,7 @@ import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonde
 import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } from './government';
 import { tradeRouteBonus, routeTradeValue } from './trade';
 import { techMineBonus, techTempleRelief } from './techBonuses';
+import { tileAt, wrapX } from './geo';
 
 export interface CityYield {
   food: number;
@@ -379,10 +380,10 @@ function offsetKey(o: WorkedOffset): string {
 }
 
 function tileAtOffset(city: City, map: GameMap, dx: number, dy: number): Tile | null {
-  const x = city.x + dx;
+  const x = wrapX(map, city.x + dx);
   const y = city.y + dy;
   if (x < 0 || y < 0 || x >= map.width || y >= map.height) return null;
-  return map.tiles[y]![x]!;
+  return tileAt(map, x, y)!;
 }
 
 function blockedFor(city: City, map: GameMap): BlockedTiles | null {
@@ -403,7 +404,7 @@ function blockedFor(city: City, map: GameMap): BlockedTiles | null {
 export function tileBlockReason(city: City, map: GameMap, dx: number, dy: number, keeping = false, b?: BlockedTiles | null): string | null {
   const blocked = b === undefined ? blockedFor(city, map) : b;
   if (!blocked) return null;
-  const k = `${city.x + dx},${city.y + dy}`;
+  const k = `${wrapX(map, city.x + dx)},${city.y + dy}`;
   if (blocked.units.has(k)) return 'A foreign unit stands on that tile.';
   const other = blocked.others.get(k);
   if (other !== undefined && (!keeping || other < city.id)) return 'Another city works that tile.';
@@ -581,7 +582,7 @@ export function onCityShrinkAssign(city: City, map: GameMap): void {
 export function workedTiles(city: City, map: GameMap): Tile[] {
   hydrateCity(city);
   ensureWorkedTiles(city, map);
-  const tiles: Tile[] = [map.tiles[city.y]![city.x]!];
+  const tiles: Tile[] = [tileAt(map, city.x, city.y)!];
   const worked = Array.isArray(city.worked) ? city.worked : [];
   for (const o of worked) {
     const t = tileAtOffset(city, map, o.dx, o.dy);
@@ -1130,7 +1131,7 @@ export function calcCityYield(
 export function hooverPowers(city: City, civ: CivState, map: GameMap, cities: City[]): boolean {
   const dam = activeWonderCity(civ, cities, 'hoover');
   if (!dam) return false;
-  return continentId(map.tiles, dam.x, dam.y) === continentId(map.tiles, city.x, city.y);
+  return continentId(map, dam.x, dam.y) === continentId(map, city.x, city.y);
 }
 
 /** Food box: grows with city size (Civ II: (size + 1) rows of 10; here size×10 + 20). */

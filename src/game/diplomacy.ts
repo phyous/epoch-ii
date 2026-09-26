@@ -11,6 +11,7 @@ import { CIVS, BARBARIAN_CIV_ID, TECHS, UNIT_TYPES } from './types';
 import type { Game } from './game';
 import { scoreBreakdown } from './victory';
 import { advanceResearchGoal } from './tech';
+import { cheb } from './geo';
 
 export type DiploAction =
   | 'peace'
@@ -803,9 +804,6 @@ export function spaceTargetCity(game: Game, civId: number): number | null {
   return null;
 }
 
-function cheb(ax: number, ay: number, bx: number, by: number): number {
-  return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
-}
 
 /** One labelled reason behind an AI's attitude (see attitudeBreakdown). */
 export interface AttitudePart {
@@ -833,7 +831,7 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
   const theirs = game.cities.filter((c) => c.civId === bId);
   // Shared borders.
   let minD = Infinity;
-  for (const x of mine) for (const y of theirs) minD = Math.min(minD, cheb(x.x, x.y, y.x, y.y));
+  for (const x of mine) for (const y of theirs) minD = Math.min(minD, cheb(game.map, x.x, x.y, y.x, y.y));
   const borderW = 1 + Math.max(0, pa.expansion) * 0.5;
   if (minD <= 5) add('borders', 'Crowded borders', -12 * borderW);
   else if (minD <= 8) add('borders', 'Close borders', -6 * borderW);
@@ -844,7 +842,7 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
       if (u.civId !== bId || u.embarkedOn !== null) continue;
       const t = UNIT_BY_ID.get(u.typeId);
       if (!t || t.attack < 2 || t.role === 'civilian') continue;
-      if (mine.some((c) => cheb(c.x, c.y, u.x, u.y) <= 3)) near++;
+      if (mine.some((c) => cheb(game.map, c.x, c.y, u.x, u.y) <= 3)) near++;
     }
   }
   add('troops', `Your troops near their cities (${near})`, -Math.min(25, near * 4));
@@ -1369,7 +1367,7 @@ export function troopsInTerritory(game: Game, civId: number, hostId: number): Un
     const t = UNIT_BY_ID.get(u.typeId);
     if (!t || t.domain !== 'land' || t.attack <= 0 || (t.role !== 'military' && t.role !== 'spy')) return false;
     if (game.cities.some((c) => c.civId === civId && c.x === u.x && c.y === u.y)) return false;
-    return hostCities.some((c) => cheb(c.x, c.y, u.x, u.y) <= 2);
+    return hostCities.some((c) => cheb(game.map, c.x, c.y, u.x, u.y) <= 2);
   });
 }
 
@@ -1382,7 +1380,7 @@ export function withdrawTroops(game: Game, civId: number, hostId: number): numbe
   if (!own.length) return 0;
   let n = 0;
   for (const u of troopsInTerritory(game, civId, hostId)) {
-    const home = [...own].sort((a, b) => cheb(a.x, a.y, u.x, u.y) - cheb(b.x, b.y, u.x, u.y) || a.id - b.id)[0]!;
+    const home = [...own].sort((a, b) => cheb(game.map, a.x, a.y, u.x, u.y) - cheb(game.map, b.x, b.y, u.x, u.y) || a.id - b.id)[0]!;
     u.x = home.x;
     u.y = home.y;
     u.movesLeft = 0;

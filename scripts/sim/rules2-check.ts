@@ -8,6 +8,7 @@ import { declareWar } from '../../src/game/diplomacy';
 import { spawnBarbarians } from '../../src/game/barbarians';
 import { BARBARIAN_CIV_ID, TECHS } from '../../src/game/types';
 import type { City } from '../../src/game/types';
+import { cheb } from '../../src/game/geo';
 
 let failed = 0;
 function check(name: string, cond: boolean, detail = ''): void {
@@ -386,7 +387,7 @@ section('9. Huts near the player start');
   for (const seed of seeds) {
     const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed, opponents: 3 });
     const s = g.units.find((u) => u.civId === 0)!;
-    const n = g.map.tiles.flat().filter((t) => t.hut && Math.max(Math.abs(t.x - s.x), Math.abs(t.y - s.y)) <= 6).length;
+    const n = g.map.tiles.flat().filter((t) => t.hut && cheb(g.map, t.x, t.y, s.x, s.y) <= 6).length;
     if (n >= 1) ok++;
   }
   check('player start has huts within 6 tiles', ok === seeds.length, `${ok}/${seeds.length}`);

@@ -7,6 +7,7 @@
  */
 import type { City, CivState, Tile } from './types';
 import { BUILDINGS, ART_ALIAS } from './types';
+import { tileAt, wrapX, type TileMap } from './geo';
 
 export const WONDERS = BUILDINGS.filter((b) => b.wonder);
 const WONDER_SET = new Set(WONDERS.map((w) => w.id));
@@ -98,7 +99,8 @@ export function invalidateContinents(tiles: Tile[][]): void {
   continentCache.delete(tiles);
 }
 
-function buildContinents(tiles: Tile[][]): Int32Array {
+function buildContinents(map: TileMap): Int32Array {
+  const tiles = map.tiles;
   const h = tiles.length;
   const w = tiles[0]?.length ?? 0;
   const ids = new Int32Array(w * h).fill(-1);
@@ -114,7 +116,7 @@ function buildContinents(tiles: Tile[][]): Int32Array {
         const cy = (k / w) | 0;
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
-            const nx = cx + dx;
+            const nx = wrapX(map, cx + dx);
             const ny = cy + dy;
             if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
             const nk = ny * w + nx;
@@ -130,18 +132,20 @@ function buildContinents(tiles: Tile[][]): Int32Array {
   return ids;
 }
 
-/** Land-mass id for a tile (−1 for ocean). */
-export function continentId(tiles: Tile[][], x: number, y: number): number {
+/** Land-mass id for a tile (−1 for ocean); a landmass across the seam is one id. */
+export function continentId(map: TileMap, x: number, y: number): number {
+  const tiles = map.tiles;
   let ids = continentCache.get(tiles);
   const w = tiles[0]?.length ?? 0;
   if (!ids || ids.length !== w * tiles.length) {
-    ids = buildContinents(tiles);
+    ids = buildContinents(map);
     continentCache.set(tiles, ids);
   }
   const v = ids[y * w + x];
   // Stale cache (land where we recorded ocean): rebuild once.
-  if (v === -1 && tiles[y]?.[x] && tiles[y]![x]!.terrain !== 'ocean') {
-    ids = buildContinents(tiles);
+  const here = tileAt(map, x, y);
+  if (v === -1 && here && here.terrain !== 'ocean') {
+    ids = buildContinents(map);
     continentCache.set(tiles, ids);
     return ids[y * w + x]!;
   }
@@ -149,7 +153,7 @@ export function continentId(tiles: Tile[][], x: number, y: number): number {
 }
 
 /** MAP-26: tile-info label for the landmass under (x, y): "Landmass 3", or null at sea. */
-export function landmassLabel(tiles: Tile[][], x: number, y: number): string | null {
-  const id = continentId(tiles, x, y);
+export function landmassLabel(map: TileMap, x: number, y: number): string | null {
+  const id = continentId(map, x, y);
   return id >= 0 ? `Landmass ${id + 1}` : null;
 }

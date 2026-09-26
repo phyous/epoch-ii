@@ -1,6 +1,10 @@
 /**
- * Self-check for the world generator (src/game/map.ts):
- *  - land fraction matches the Land mass setting; the map rim is ocean (flat map)
+ * Self-check for the world generator (src/game/map.ts), on flat and round (MAP-02) maps:
+ *  - land fraction matches the Land mass setting; the map rim is ocean (flat map);
+ *    round maps: rows 0 / h-1 glacier (MAP-10) behind polar sea, no east/west rim
+ *  - seam invariants (round): neighbours / tileAt / A* across x = w-1 ↔ 0, a landmass
+ *    across the seam is one continent (counted once), river masks match across the
+ *    seam, and the land/sea edge is no rougher at the seam than between other columns
  *  - no 1–2 tile noise islands or 1-tile puddles
  *  - rivers: never on ocean, masks symmetric (N=1 E=2 S=4 W=8), every river reaches
  *    the sea or a lake, sensible count (medium default ≈ 6–12 rivers)
@@ -27,6 +31,9 @@ import { createMap, findStartPositions, mapRiverStats, resolveWorld } from '${jo
 import { RNG } from '${join(root, 'src/game/rng.ts')}';
 import { TERRAIN_YIELD, DEFAULT_WORLD } from '${join(root, 'src/game/types.ts')}';
 import { Game } from '${join(root, 'src/game/game.ts')}';
+import { tileAt, neighbors, cheb } from '${join(root, 'src/game/geo.ts')}';
+import { continentId } from '${join(root, 'src/game/wonders.ts')}';
+import { findPath } from '${join(root, 'src/game/pathfinding.ts')}';
 
 const store = {};
 globalThis.localStorage = {
@@ -65,29 +72,38 @@ const DIRS = [
 ];
 const mediumRivers = [];
 const lens = [];
+const seamStats = { maps: 0, seamLandmasses: 0, seamRivers: 0, seamEdge: 0, innerEdge: 0 };
 
+for (const wrap of [false, true]) {
 for (const world of worlds) {
   const wv = resolveWorld(world);
   const wtag = JSON.stringify(world);
   for (const size of sizes) {
     for (const seed of seeds) {
-      const tag = size + ' seed=' + seed + ' ' + wtag;
+      const tag = (wrap ? 'round ' : 'flat ') + size + ' seed=' + seed + ' ' + wtag;
       const rng = new RNG(seed);
-      const map = createMap(size, rng, 8, world);
+      const map = createMap(size, rng, 8, world, null, wrap);
       const { width: w, height: h, tiles } = map;
-      const T = (x, y) => tiles[y]?.[x];
+      if (!!map.wrap !== wrap) fail(tag + ': map.wrap is ' + map.wrap);
+      const T = (x, y) => tileAt(map, x, y) ?? undefined;
       const water = (t) => t.terrain === 'ocean';
+      const polar = (y) => wrap && (y === 0 || y === h - 1);
       let land = 0;
-      for (const row of tiles) for (const t of row) if (!water(t)) land++;
+      for (const row of tiles) for (const t of row) if (!water(t) && !polar(t.y)) land++;
       const frac = land / (w * h);
       if (Math.abs(frac - LAND[wv.landmass]) > 0.05) fail(tag + ': land ' + (frac * 100).toFixed(1) + '%');
-      // Rim.
+      // Rim: flat maps are ringed by sea; round maps have glacier poles behind polar sea.
       const mx = w >= 32 ? 2 : 1;
       let rimLand = 0;
       for (let y = 0; y < h; y++)
-        for (let x = 0; x < w; x++)
-          if ((x < mx || x >= w - mx || y === 0 || y === h - 1) && !water(tiles[y][x])) rimLand++;
-      if (rimLand) fail(tag + ': ' + rimLand + ' land tile(s) on the rim');
+        for (let x = 0; x < w; x++) {
+          const t = tiles[y][x];
+          if (wrap) {
+            if (polar(y) && t.terrain !== 'glacier') rimLand++;
+            else if ((y === 1 || y === h - 2) && !water(t)) rimLand++;
+          } else if ((x < mx || x >= w - mx || y === 0 || y === h - 1) && !water(t)) rimLand++;
+        }
+      if (rimLand) fail(tag + ': ' + rimLand + (wrap ? ' polar tile(s) not glacier / polar sea' : ' land tile(s) on the rim'));
       // Specks: 8-connected land comps < 3; enclosed 4-connected water of 1 tile.
       const comp = (pred, diag) => {
         const seen = new Set();
@@ -102,7 +118,7 @@ for (const world of worlds) {
             while (st.length) {
               const [cx, cy] = st.pop();
               n++;
-              if (cx === 0 || cy === 0 || cx === w - 1 || cy === h - 1) rim = true;
+              if (cy === 0 || cy === h - 1 || (!wrap && (cx === 0 || cx === w - 1))) rim = true;
               for (let dy = -1; dy <= 1; dy++)
                 for (let dx = -1; dx <= 1; dx++) {
                   if (!dx && !dy) continue;
@@ -118,6 +134,47 @@ for (const world of worlds) {
         return out;
       };
       const islands = comp((t) => !water(t), true);
+      if (wrap) {
+        seamStats.maps++;
+        // Neighbours and lookups across the seam.
+        const y0 = h >> 1;
+        const nb = neighbors(map, 0, y0).map((p) => p.x + ',' + p.y);
+        if (!nb.includes((w - 1) + ',' + y0) || !nb.includes((w - 1) + ',' + (y0 - 1)) || nb.length !== 8)
+          fail(tag + ': neighbours of (0,' + y0 + ') miss the seam: ' + nb.join(' '));
+        if (tileAt(map, -1, y0) !== tiles[y0][w - 1] || tileAt(map, w, y0) !== tiles[y0][0] || tileAt(map, 0, -1) !== null)
+          fail(tag + ': tileAt does not wrap x / stop at the poles');
+        if (cheb(map, 0, y0, w - 1, y0) !== 1) fail(tag + ': cheb across the seam is not 1');
+        const path = findPath(map, w - 1, 1, 1, 1, () => true);
+        if (path.length !== 2 || path[0].x !== 0) fail(tag + ': A* from x=' + (w - 1) + ' to x=1 does not cross the seam: ' + JSON.stringify(path));
+        // A landmass touching both edge columns is one continent, counted once.
+        const polarFree = comp((t) => !water(t) && !polar(t.y), true).length;
+        const ids = new Set();
+        for (const row of tiles) for (const t of row) if (!water(t) && !polar(t.y)) ids.add(continentId(map, t.x, t.y));
+        if (ids.size !== polarFree) fail(tag + ': continent ids ' + ids.size + ' vs landmasses ' + polarFree);
+        let spans = false;
+        for (let y = 1; y < h - 1 && !spans; y++)
+          for (const dy of [-1, 0, 1]) {
+            const a = tiles[y][w - 1];
+            const b = T(0, y + dy);
+            if (b && !water(a) && !water(b) && !polar(b.y)) {
+              spans = true;
+              if (continentId(map, a.x, a.y) !== continentId(map, b.x, b.y)) fail(tag + ': a landmass across the seam has two continent ids');
+              break;
+            }
+          }
+        if (spans) seamStats.seamLandmasses++;
+        // Rivers across the seam (mask symmetry below also runs across it).
+        for (let y = 0; y < h; y++) if (tiles[y][w - 1].river && tiles[y][w - 1].riverMask & 2 && tiles[y][0].river) seamStats.seamRivers++;
+        // Continuity: land/sea changes at the seam vs between neighbouring inner columns.
+        let seam = 0;
+        let inner = 0;
+        for (let y = 2; y < h - 2; y++) {
+          if (water(tiles[y][w - 1]) !== water(tiles[y][0])) seam++;
+          for (let x = 0; x < w - 1; x++) if (water(tiles[y][x]) !== water(tiles[y][x + 1])) inner++;
+        }
+        seamStats.seamEdge += seam;
+        seamStats.innerEdge += inner / (w - 1);
+      }
       if (islands.some((c) => c.n < 3)) fail(tag + ': ' + islands.filter((c) => c.n < 3).length + ' speck island(s)');
       const lakes = comp(water, false).filter((c) => !c.rim);
       if (lakes.some((c) => c.n < 2)) fail(tag + ': 1-tile lake(s)');
@@ -192,7 +249,7 @@ for (const world of worlds) {
       if (fair < 0.85) fail(tag + ': start fairness ' + (fair * 100).toFixed(0) + '%');
       for (let i = 0; i < starts.length; i++)
         for (let j = i + 1; j < starts.length; j++)
-          if (Math.max(Math.abs(starts[i].x - starts[j].x), Math.abs(starts[i].y - starts[j].y)) < 3)
+          if (cheb(map, starts[i].x, starts[i].y, starts[j].x, starts[j].y) < 3)
             fail(tag + ': starts too close');
       const islandOf = (sx, sy) => {
         const seen2 = new Set([sy * w + sx]);
@@ -215,11 +272,20 @@ for (const world of worlds) {
         else if (islandOf(st.x, st.y) < minIsland) fail(tag + ': start on a ' + islandOf(st.x, st.y) + '-tile island');
       }
       // Determinism.
-      const again = createMap(size, new RNG(seed), 8, world);
+      const again = createMap(size, new RNG(seed), 8, world, null, wrap);
       const sig = (m) => m.tiles.map((r) => r.map((t) => t.terrain[0] + (t.river ? t.riverMask : '') + (t.special ?? '')).join('')).join('');
-      if (sig(again) !== sig(createMap(size, new RNG(seed), 8, world))) fail(tag + ': not deterministic');
+      if (sig(again) !== sig(createMap(size, new RNG(seed), 8, world, null, wrap))) fail(tag + ': not deterministic');
     }
   }
+}
+}
+// Seam summary: some maps really do have land and rivers across the seam, and the
+// coastline is as smooth there as anywhere (noise and plates sampled on a cylinder).
+{
+  const ratio = seamStats.seamEdge / Math.max(1, seamStats.innerEdge);
+  console.log('seam: ' + seamStats.maps + ' round maps, ' + seamStats.seamLandmasses + ' with land across the seam, ' + seamStats.seamRivers + ' river link(s) across it; land/sea edges at the seam vs an inner column pair: ' + ratio.toFixed(2) + 'x');
+  if (seamStats.seamLandmasses < 10) fail('too few round maps have land across the seam (' + seamStats.seamLandmasses + ')');
+  if (ratio > 1.6) fail('the seam is ' + ratio.toFixed(2) + 'x rougher than other columns (noise not continuous?)');
 }
 // GameConfig.world: 'random' resolves with game.rng, is saved, and old saves get defaults.
 {
@@ -239,6 +305,7 @@ for (const world of worlds) {
       const d = JSON.parse(store[k]);
       if (d && d.config) {
         delete d.config.world;
+        if (d.map) delete d.map.wrap; // before round worlds
         store[k] = JSON.stringify(d);
       }
     } catch {}
@@ -246,6 +313,14 @@ for (const world of worlds) {
   const old = Game.tryLoad();
   if (old && !same(old.config.world, DEFAULT_WORLD)) fail('old save world defaults: ' + JSON.stringify(old.config.world));
   if (!old) console.log('(old-save check skipped: save format is not plain JSON)');
+  // Saves from before round worlds (no map.wrap) load flat; new games are round.
+  if (old && old.map.wrap) fail('an old save without map.wrap loaded as a round world');
+  if (!g.map.wrap) fail('new games should be round worlds (MAP-02)');
+  const flatG = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 5, rules: { flatWorld: true } });
+  if (flatG.map.wrap) fail('the Flat World rule should make a flat map');
+  g.save();
+  const back = Game.tryLoad();
+  if (!back || !back.map.wrap) fail('a round world lost map.wrap on save/load');
   const def = new Game({ mapSize: 'tiny', difficulty: 'prince', playerCivId: 0, seed: 9 });
   if (!same(def.config.world, DEFAULT_WORLD)) fail('missing world should resolve to defaults');
   console.log('config.world: resolved ' + JSON.stringify(wv) + ', saved + loaded OK');
@@ -260,7 +335,7 @@ if (failed) {
   console.error(failed + ' map check(s) failed');
   process.exit(1);
 }
-console.log('All map checks passed (' + worlds.length * sizes.length * seeds.length + ' maps).');
+console.log('All map checks passed (' + 2 * worlds.length * sizes.length * seeds.length + ' maps, flat + round).');
 `
 );
 

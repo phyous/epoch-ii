@@ -1,4 +1,5 @@
 import type { Game } from '../game/game';
+import { dxw, tileAt, wrapX } from '../game/geo';
 import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, grassShieldAt, type Tile, type City } from '../game/types';
 import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
@@ -199,6 +200,14 @@ export class MapRenderer {
   private cityStatusCache = new Map<string, CityStatusInfo>();
   /** Map of the game being drawn (neighbour lookups from drawTileArt). */
   private mapRef: Game['map'] | null = null;
+  /**
+   * Round worlds (MAP-02): screen offsets of every copy of the map that can show this
+   * frame ({0,0} first). Zoomed out wider than the world, the same tile, unit or city
+   * shows once per copy; hit tests walk the same list.
+   */
+  private copies: { x: number; y: number }[] = [{ x: 0, y: 0 }];
+  /** Minimap viewport rects drawn last (two across the seam on round worlds; e2e). */
+  lastMinimapRects: { x: number; y: number; w: number; h: number }[] = [];
   /** Terrain atlas lookup (undefined = not built yet, null = no atlas). */
   private tl: TerrainLookup | null | undefined = undefined;
   /** Options → "Show grid": a faint line on every tile edge (off by default). */
@@ -280,12 +289,19 @@ export class MapRenderer {
     const e = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
     const a = s.path[i]!;
     const b = s.path[i + 1]!;
-    const px = a[0] + (b[0] - a[0]) * e - last[0];
+    // Round worlds: measure x the short way round, so a slide across the seam is one step.
+    const map = this.mapRef;
+    const ax = map ? dxw(map, last[0], a[0]) : a[0] - last[0];
+    const bx = map ? dxw(map, last[0], b[0]) : b[0] - last[0];
+    const px = ax + (bx - ax) * e;
     const py = a[1] + (b[1] - a[1]) * e - last[1];
     return { x: (px - py) * (TILE_W / 2) * zoom, y: (px + py) * (TILE_H / 2) * zoom };
   }
 
-  /** Convert tile to screen (iso) */
+  /**
+   * Convert tile to screen (iso). On a round world x is taken the short way round from
+   * the camera, so every tile lands on its copy nearest the view centre.
+   */
   tileToScreen(
     tx: number,
     ty: number,
@@ -295,11 +311,50 @@ export class MapRenderer {
     cx: number,
     cy: number
   ): { x: number; y: number } {
-    const dx = tx - camX;
+    const map = this.mapRef;
+    const dx = map?.wrap ? dxw(map, camX, tx) : tx - camX;
     const dy = ty - camY;
     const x = (dx - dy) * (TILE_W / 2) * zoom + cx;
     const y = (dx + dy) * (TILE_H / 2) * zoom + cy;
     return { x, y };
+  }
+
+  /** Screen position of a virtual (unwrapped) column vx: vx and vx ± width are different copies. */
+  private vToScreen(vx: number, ty: number, camX: number, camY: number, zoom: number, cx: number, cy: number): { x: number; y: number } {
+    const dx = vx - camX;
+    const dy = ty - camY;
+    return { x: (dx - dy) * (TILE_W / 2) * zoom + cx, y: (dx + dy) * (TILE_H / 2) * zoom + cy };
+  }
+
+  /**
+   * Screen points for a tile path (unit → waypoints) laid out continuously: on a round
+   * world each step is unwrapped next to the previous one, so a path across the seam
+   * is one line, not two halves on opposite sides of the screen.
+   */
+  private pathToScreen(game: Game, pts: { x: number; y: number }[], zoom: number, cx: number, cy: number): { x: number; y: number }[] {
+    if (!pts.length) return [];
+    const map = game.map;
+    let vx = game.cameraX + (map.wrap ? dxw(map, game.cameraX, pts[0]!.x) : pts[0]!.x - game.cameraX);
+    const out = [this.vToScreen(vx, pts[0]!.y, game.cameraX, game.cameraY, zoom, cx, cy)];
+    for (let i = 1; i < pts.length; i++) {
+      vx += map.wrap ? dxw(map, pts[i - 1]!.x, pts[i]!.x) : pts[i]!.x - pts[i - 1]!.x;
+      out.push(this.vToScreen(vx, pts[i]!.y, game.cameraX, game.cameraY, zoom, cx, cy));
+    }
+    return out;
+  }
+
+  /** Screen offsets of the map copies that can be on screen (round worlds; see `copies`). */
+  private mapCopies(game: Game, w: number, h: number, tw: number, th: number): { x: number; y: number }[] {
+    const out = [{ x: 0, y: 0 }];
+    if (!game.map.wrap) return out;
+    const W = game.map.width;
+    const stepX = (W * tw) / 2;
+    const stepY = (W * th) / 2;
+    const K = Math.min(4, Math.ceil(Math.max(w / stepX, h / stepY)) + 1);
+    for (let k = 1; k <= K; k++) {
+      out.push({ x: k * stepX, y: k * stepY }, { x: -k * stepX, y: -k * stepY });
+    }
+    return out;
   }
 
   screenToTile(
@@ -317,8 +372,9 @@ export class MapRenderer {
     const ty = ry / (TILE_H / 2);
     const mapX = (tx + ty) / 2;
     const mapY = (ty - tx) / 2;
+    const x = Math.round(mapX + camX);
     return {
-      x: Math.round(mapX + camX),
+      x: this.mapRef ? wrapX(this.mapRef, x) : x,
       y: Math.round(mapY + camY),
     };
   }
@@ -348,26 +404,31 @@ export class MapRenderer {
     const margin = 3;
     // Radius (in tiles) needed to cover the viewport diagonal at this zoom
     const span = Math.max(8, Math.ceil(((w / tw + h / th) / 2) * 1.15) + 3);
-    const minX = Math.max(0, Math.floor(game.cameraX - span));
-    const maxX = Math.min(game.map.width - 1, Math.ceil(game.cameraX + span));
+    // Round worlds: columns are virtual (unwrapped) around the camera; wrapX finds the tile.
+    const wrap = !!game.map.wrap;
+    const minX = wrap ? Math.floor(game.cameraX - span) : Math.max(0, Math.floor(game.cameraX - span));
+    const maxX = wrap ? Math.ceil(game.cameraX + span) : Math.min(game.map.width - 1, Math.ceil(game.cameraX + span));
+    this.copies = this.mapCopies(game, w, h, tw, th);
     const minY = Math.max(0, Math.floor(game.cameraY - span));
     const maxY = Math.min(game.map.height - 1, Math.ceil(game.cameraY + span));
 
     // Draw back-to-front (x+y ascending)
+    // Generated diagonal by diagonal (already in painter's order: no per-frame sort).
     const order: { x: number; y: number }[] = [];
-    for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) order.push({ x, y });
+    for (let d = minX + minY; d <= maxX + maxY; d++) {
+      const y0 = Math.max(minY, d - maxX);
+      const y1 = Math.min(maxY, d - minX);
+      for (let y = y0; y <= y1; y++) order.push({ x: d - y, y });
     }
-    order.sort((a, b) => a.x + a.y - (b.x + b.y));
 
     if (!this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h)) {
       const items: { t: Tile; x: number; y: number }[] = [];
       for (const { x, y } of order) {
-        const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+        const scr = this.vToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
         const dx = scr.x - tw / 2;
         const dy = scr.y - th / 2;
         if (dx > w || dy - th / 2 > h || dx + tw < 0 || dy + th * 3 < 0) continue;
-        items.push({ t: game.map.tiles[y]![x]!, x: scr.x, y: scr.y });
+        items.push({ t: game.map.tiles[y]![wrapX(game.map, x)]!, x: scr.x, y: scr.y });
       }
       this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
     }
@@ -395,8 +456,13 @@ export class MapRenderer {
     for (const city of this.hideUnitsAndCities ? [] : game.cities) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
-      const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
-      this.drawCitySprite(ctx, city, scr.x, scr.y, zoom);
+      const base = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      for (const off of this.copies) {
+        const sx = base.x + off.x;
+        const sy = base.y + off.y;
+        if (off.x && (sx < -tw * 2 || sx > w + tw * 2 || sy < -th * 4 || sy > h + th * 2)) continue;
+        this.drawCitySprite(ctx, city, sx, sy, zoom);
+      }
     }
 
     // Units — fan-out stacks; badge ×N
@@ -431,7 +497,7 @@ export class MapRenderer {
     const fortifyIdx = assets.iconMeta.icons.indexOf('fortify');
     const iconSize = assets.iconMeta.size;
 
-    for (const [, stack] of unitGroups) {
+    for (const [, stack] of unitGroups) for (const off of this.copies) {
       // Stable order: selected last so it draws on top of the fan; otherwise the unit
       // that would defend the tile (Civ II: defence × HP × firepower) is drawn on top.
       const rating = (u: (typeof stack)[number]) => {
@@ -447,6 +513,12 @@ export class MapRenderer {
       const n = stack.length;
       const base = stack[0]!;
       const scr0 = this.tileToScreen(base.x, base.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      // Another copy of a round world (zoomed out wide): same stack, shifted a map-width.
+      if (off.x) {
+        scr0.x += off.x;
+        scr0.y += off.y;
+        if (scr0.x < -tw * 2 || scr0.x > w + tw * 2 || scr0.y < -th * 4 || scr0.y > h + th * 2) continue;
+      }
 
       // Optional 1px dark underlay under multi-unit fan so companions don't melt into city sprite
       if (n > 1) {
@@ -586,8 +658,12 @@ export class MapRenderer {
           a.id - b.id
       );
     this.lastLabelStats = { full: 0, chip: 0, hidden: 0 };
-    for (const city of labelCities) {
+    const labelItems: { city: City; off: { x: number; y: number } }[] = [];
+    for (const off of this.copies) for (const city of labelCities) labelItems.push({ city, off });
+    for (const { city, off } of labelItems) {
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      scr.x += off.x;
+      scr.y += off.y;
       if (scr.x < -200 || scr.x > w + 200 || scr.y < -80 || scr.y > h + 80) continue;
       // Below the units' HP bars / veteran pips (bar sits at y + 7·zoom … 11·zoom).
       const top = scr.y + Math.max(8, 12.5 * zoom);
@@ -610,7 +686,7 @@ export class MapRenderer {
       else this.lastLabelStats.full++;
       const rect = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode);
       placed.push(rect);
-      this.cityPlateRects.set(city.id, rect);
+      if (!this.cityPlateRects.has(city.id) || !off.x) this.cityPlateRects.set(city.id, rect);
       cityLabelAnchor.set(`${city.x},${city.y}`, { right: rect.x + rect.w, top: rect.y });
       this.lastCityLabels.push({
         name: city.name,
@@ -762,7 +838,7 @@ export class MapRenderer {
     }
     // Ships: cargo count (land units aboard / aircraft on deck)
     const aboard = Array.isArray(unit.cargo) ? unit.cargo.length : 0;
-    if (aboard > 0 && (unit.civId === pid || game.map.tiles[unit.y]?.[unit.x]?.visible[pid])) {
+    if (aboard > 0 && (unit.civId === pid || tileAt(game.map, unit.x, unit.y)?.visible[pid])) {
       const fs = Math.round(Math.max(9, Math.min(12, 9 * zoom)));
       ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
       const label = `+${aboard}`;
@@ -805,14 +881,11 @@ export class MapRenderer {
       if (selected) {
         // Polyline from unit through waypoints
         ctx.save();
-        const start = this.tileToScreen(unit.x, unit.y, game.cameraX, game.cameraY, zoom, cx, cy);
+        // Continuous across the seam on round worlds (each step unwrapped from the last).
+        const pts = this.pathToScreen(game, [unit, ...path], zoom, cx, cy);
         const trace = () => {
           ctx.beginPath();
-          ctx.moveTo(start.x, start.y);
-          for (const wp of path) {
-            const s = this.tileToScreen(wp.x, wp.y, game.cameraX, game.cameraY, zoom, cx, cy);
-            ctx.lineTo(s.x, s.y);
-          }
+          pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
         };
         // Dark casing, then a dashed gold line (visible on glacier / desert as well as grass)
         ctx.lineCap = 'round';
@@ -830,8 +903,7 @@ export class MapRenderer {
         void goldDim;
         // Waypoint dots
         for (let i = 0; i < path.length - 1; i++) {
-          const wp = path[i]!;
-          const s = this.tileToScreen(wp.x, wp.y, game.cameraX, game.cameraY, zoom, cx, cy);
+          const s = pts[i + 1]!;
           ctx.fillStyle = outline;
           ctx.beginPath();
           ctx.arc(s.x, s.y, Math.max(3, 3.5 * zoom), 0, Math.PI * 2);
@@ -885,10 +957,7 @@ export class MapRenderer {
     const unit = game.selectedUnit();
     if (!path?.length || !unit) return;
     const { ctx } = this;
-    const pts = [
-      this.tileToScreen(unit.x, unit.y, game.cameraX, game.cameraY, zoom, cx, cy),
-      ...path.map((p) => this.tileToScreen(p.x, p.y, game.cameraX, game.cameraY, zoom, cx, cy)),
-    ];
+    const pts = this.pathToScreen(game, [unit, ...path], zoom, cx, cy);
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -1001,7 +1070,7 @@ export class MapRenderer {
     const map = this.mapRef;
     if (!map || tile.terrain !== 'ocean') return 0;
     const land = (x: number, y: number) => {
-      const t = map.tiles[y]?.[x];
+      const t = tileAt(map, x, y);
       return !!t && t.terrain !== 'ocean' && (pid < 0 || t.explored[pid] === true);
     };
     const { x, y } = tile;
@@ -1075,10 +1144,8 @@ export class MapRenderer {
     if (!map) return 'ocean';
     const { x, y } = tile;
     for (let dy = -1; dy <= 1; dy++) {
-      const row = map.tiles[y + dy];
-      if (!row) continue;
       for (let dx = -1; dx <= 1; dx++) {
-        const n = row[x + dx];
+        const n = tileAt(map, x + dx, y + dy);
         if (n && n.terrain !== 'ocean' && (pid < 0 || n.explored[pid])) return 'shallow';
       }
     }
@@ -1103,7 +1170,7 @@ export class MapRenderer {
       const nk: (string | null)[] = [null, null, null, null];
       for (let i = 0; i < 8; i++) {
         const d = NEIGHBOUR_D[i]!;
-        const n = map.tiles[tile.y + d[1]]?.[tile.x + d[0]];
+        const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
         // Unknown ground never bleeds into known ground (no information leak).
         if (!n || (pid >= 0 && !n.explored[pid])) continue;
         const q = this.groundKind(n, pid);
@@ -1160,7 +1227,7 @@ export class MapRenderer {
         for (let e = 0; e < 4; e++) {
           if (!(riverMask & (1 << e))) continue;
           const d = NEIGHBOUR_D[e]!;
-          const n = map.tiles[tile.y + d[1]]?.[tile.x + d[0]];
+          const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
           if (n?.terrain === 'ocean') ctx.drawImage(sheet, e * fw, rm.deltaRow * fh, fw, fh, dx, dy, tw, th);
         }
       }
@@ -1195,7 +1262,7 @@ export class MapRenderer {
     if (L && map && pid >= 0) {
       const unknown = (i: number) => {
         const d = NEIGHBOUR_D[i]!;
-        const n = map.tiles[tile.y + d[1]]?.[tile.x + d[0]];
+        const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
         return !!n && !n.explored[pid];
       };
       for (let i = 0; i < 8; i++) {
@@ -1285,12 +1352,15 @@ export class MapRenderer {
   private chunkSig(game: Game, pid: number, x0: number, y0: number, x1: number, y1: number): number {
     let h = 2166136261 | 0;
     const rows = game.map.tiles;
+    const W = game.map.width;
+    const wrap = !!game.map.wrap;
     for (let y = y0 - 2; y < y1 + 2; y++) {
       const row = rows[y];
       if (!row) continue;
       const innerRow = y >= y0 && y < y1;
       for (let x = x0 - 2; x < x1 + 2; x++) {
-        const t = row[x];
+        // The ring around a chunk reaches across the seam on round worlds (shore blends).
+        const t = row[wrap ? (x + W) % W : x];
         if (!t) continue;
         if (!innerRow || x < x0 || x >= x1) {
           h = Math.imul(h ^ ((this.sid(t.terrain) << 1) | (t.explored[pid] ? 1 : 0)), 16777619);
@@ -1374,11 +1444,25 @@ export class MapRenderer {
     const offX = (CH * tw) / 2;
     const offY = th / 2 + pad;
     const { ctx } = this;
-    const list: { kx: number; ky: number }[] = [];
+    // Chunks are keyed by real chunk (kx, ky) and drawn at virtual column vx0: on a round
+    // world the same cached chunk is drawn again one map-width over (seam / wide zoom).
+    const W = game.map.width;
+    const nKx = Math.ceil(W / CH);
+    const list: { kx: number; ky: number; vx0: number }[] = [];
     for (let ky = Math.floor(minY / CH); ky <= Math.floor(maxY / CH); ky++) {
-      for (let kx = Math.floor(minX / CH); kx <= Math.floor(maxX / CH); kx++) list.push({ kx, ky });
+      if (game.map.wrap) {
+        for (let p = Math.floor(minX / W); p <= Math.floor(maxX / W); p++) {
+          for (let kx = 0; kx < nKx; kx++) {
+            const vx0 = p * W + kx * CH;
+            if (vx0 + CH <= minX || vx0 > maxX) continue;
+            list.push({ kx, ky, vx0 });
+          }
+        }
+      } else {
+        for (let kx = Math.floor(minX / CH); kx <= Math.floor(maxX / CH); kx++) list.push({ kx, ky, vx0: kx * CH });
+      }
     }
-    list.sort((a, b) => a.kx + a.ky - (b.kx + b.ky));
+    list.sort((a, b) => a.vx0 / CH + a.ky - (b.vx0 / CH + b.ky));
     let rebuilt = 0;
     let cached = 0;
     // At most a couple of chunk builds per frame (panning into new ground); the rest of
@@ -1407,13 +1491,13 @@ export class MapRenderer {
       this.chunks.set(key, ch);
       return ch;
     };
-    for (const { kx, ky } of list) {
+    for (const { kx, ky, vx0 } of list) {
       const x0 = kx * CH;
       const y0 = ky * CH;
       const x1 = Math.min(game.map.width, x0 + CH);
       const y1 = Math.min(game.map.height, y0 + CH);
       if (x0 >= x1 || y0 >= y1) continue;
-      const s0 = this.tileToScreen(x0, y0, game.cameraX, game.cameraY, zoom, cx, cy);
+      const s0 = this.vToScreen(vx0, y0, game.cameraX, game.cameraY, zoom, cx, cy);
       const px = Math.round((s0.x - offX) * dpr) / dpr;
       const py = Math.round((s0.y - offY) * dpr) / dpr;
       if (px > w || py > h || px + cw < 0 || py + chh < 0) continue;
@@ -1423,7 +1507,7 @@ export class MapRenderer {
       if (!ch || ch.sig !== sig) {
         if (rebuilt >= BUDGET) {
           // Over budget: draw this chunk's tiles straight onto the map this frame.
-          const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy));
+          const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => this.vToScreen(vx0 + x - x0, y, game.cameraX, game.cameraY, zoom, cx, cy));
           this.drawStaticTiles(ctx, items, pid, tw, th, zoom);
           continue;
         }
@@ -1441,10 +1525,11 @@ export class MapRenderer {
       const ky1 = Math.floor(maxY / CH) + 1;
       warm: for (let ky = ky0; ky <= ky1; ky++) {
         for (let kx = kx0; kx <= kx1; kx++) {
-          const x0 = kx * CH;
+          const kr = game.map.wrap ? ((kx % nKx) + nKx) % nKx : kx;
+          const x0 = kr * CH;
           const y0 = ky * CH;
           if (x0 < 0 || y0 < 0 || x0 >= game.map.width || y0 >= game.map.height) continue;
-          const key = `${kx},${ky}`;
+          const key = `${kr},${ky}`;
           if (this.chunks.has(key)) continue;
           const x1 = Math.min(game.map.width, x0 + CH);
           const y1 = Math.min(game.map.height, y0 + CH);
@@ -1515,7 +1600,7 @@ export class MapRenderer {
     const pid = game.config.playerCivId;
     const W = game.map.width;
     const H = game.map.height;
-    const known = game.cities.filter((c) => game.map.tiles[c.y]?.[c.x]?.explored[pid]);
+    const known = game.cities.filter((c) => tileAt(game.map, c.x, c.y)?.explored[pid]);
     const sig = `${W}x${H}|${known.map((c) => `${c.id}:${c.civId}:${c.x},${c.y}`).join(';')}`;
     if (this.ownerCache && this.ownerCache.sig === sig) return this.ownerCache.owner;
     const owner = new Int16Array(W * H).fill(-1);
@@ -1525,7 +1610,7 @@ export class MapRenderer {
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {
           if (!(dx === 0 && dy === 0) && !isWorkableOffset(dx, dy)) continue;
-          const x = c.x + dx;
+          const x = wrapX(game.map, c.x + dx);
           const y = c.y + dy;
           if (x < 0 || y < 0 || x >= W || y >= H) continue;
           const i = y * W + x;
@@ -1561,13 +1646,19 @@ export class MapRenderer {
     const areas = new Map<number, Path2D>();
     let segments = 0;
     const inset = 0.12;
-    const ownerAt = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? -1 : owner[y * W + x]!);
-    for (const { x, y } of order) {
+    const map = game.map;
+    const ownerAt = (x: number, y: number) => {
+      x = wrapX(map, x);
+      return x < 0 || y < 0 || x >= W || y >= H ? -1 : owner[y * W + x]!;
+    };
+    // `order` holds virtual columns (round worlds): owners by the real tile, screen by vx.
+    for (const { x: vx, y } of order) {
+      const x = wrapX(map, vx);
       const o = owner[y * W + x]!;
       if (o < 0) continue;
       const tile = game.map.tiles[y]![x]!;
       if (!tile.explored[pid]) continue;
-      const scr = this.tileToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+      const scr = this.vToScreen(vx, y, game.cameraX, game.cameraY, zoom, cx, cy);
       // Territory tint (one fill per civ, so shared edges never double up)
       let area = areas.get(o);
       if (!area) {
@@ -1973,7 +2064,7 @@ export class MapRenderer {
     // 1. Terrain — the land comes first and stays readable.
     for (const c of order) {
       const p = at(c.dx, c.dy);
-      const tile = game.map.tiles[city.y + c.dy]?.[city.x + c.dx];
+      const tile = tileAt(game.map, city.x + c.dx, city.y + c.dy);
       if (!tile) continue;
       if (c.state === 'fog' || !tile.explored[pid]) {
         ctx.drawImage(this.assets.unexplored, p.x - tw / 2, p.y - th / 2, tw, th);
@@ -2363,7 +2454,7 @@ export class MapRenderer {
     const byTile = new Map<string, typeof game.units>();
     for (const unit of game.units) {
       if (unit.embarkedOn !== null) continue;
-      const tile = game.map.tiles[unit.y]?.[unit.x];
+      const tile = tileAt(game.map, unit.x, unit.y);
       if (!tile) continue;
       if (!tile.visible[pid] && unit.civId !== pid) continue;
       if (!tile.explored[pid]) continue;
@@ -2373,11 +2464,13 @@ export class MapRenderer {
       byTile.set(k, list);
     }
     // Reverse iterate stacks for topmost fan member
-    for (const [, stack] of [...byTile.entries()].reverse()) {
+    for (const [, stack] of [...byTile.entries()].reverse()) for (const off of this.copies) {
       stack.sort((a, b) => a.id - b.id);
       const n = stack.length;
       const base = stack[0]!;
       const scr0 = this.tileToScreen(base.x, base.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      scr0.x += off.x;
+      scr0.y += off.y;
       for (let i = n - 1; i >= 0; i--) {
         const unit = stack[i]!;
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
@@ -2395,10 +2488,12 @@ export class MapRenderer {
     }
 
     // 3) City sprites
-    if (!unitsOnly) for (const city of game.cities) {
+    if (!unitsOnly) for (const city of game.cities) for (const off of this.copies) {
       const tile = game.map.tiles[city.y]![city.x]!;
       if (!tile.explored[pid]) continue;
       const scr = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      scr.x += off.x;
+      scr.y += off.y;
       const r = this.cityRect(scr.x, scr.y, zoom);
       const left = r.x + r.w * 0.1;
       const dw = r.w * 0.8;
@@ -2496,12 +2591,21 @@ export class MapRenderer {
     const vy = (game.cameraY - viewH / 2) * th;
     const vw = viewW * tw;
     const vh = viewH * th;
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(vx, vy, vw, vh);
-    ctx.strokeStyle = '#ffe066';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(vx, vy, vw, vh);
+    // Round worlds: a view across the seam shows as two rects, one at each edge.
+    const rects: number[] = [vx];
+    if (game.map.wrap) {
+      if (vx < 0) rects.push(vx + w);
+      if (vx + vw > w) rects.push(vx - w);
+    }
+    this.lastMinimapRects = rects.map((x) => ({ x, y: vy, w: vw, h: vh }));
+    for (const rx of rects) {
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(rx, vy, vw, vh);
+      ctx.strokeStyle = '#ffe066';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rx, vy, vw, vh);
+    }
   }
 }
 

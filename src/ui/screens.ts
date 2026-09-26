@@ -3,6 +3,7 @@
  * city list and military summary (Advisors tabs), government comparison helpers.
  * Each takes the App and renders into the shared overlay.
  */
+import { cheb } from '../game/geo';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { City, GameLogEntry, GovernmentDef, Unit } from '../game/types';
@@ -759,13 +760,13 @@ export function renderMilitaryTab(app: App): string {
   const nearestCity = (x: number, y: number) =>
     g.cities
       .filter((c) => c.civId === pid)
-      .sort((a, b) => Math.max(Math.abs(a.x - x), Math.abs(a.y - y)) - Math.max(Math.abs(b.x - x), Math.abs(b.y - y)))[0];
+      .sort((a, b) => cheb(g.map, a.x, a.y, x, y) - cheb(g.map, b.x, b.y, x, y))[0];
   const deploy = [...stacks.entries()]
     .slice(0, 24)
     .map(([k, list]) => {
       const [x, y] = k.split(',').map(Number) as [number, number];
       const near = nearestCity(x, y);
-      const dist = near ? Math.max(Math.abs(near.x - x), Math.abs(near.y - y)) : 0;
+      const dist = near ? cheb(g.map, near.x, near.y, x, y) : 0;
       const names = list.map((u) => g.getUnitType(u.typeId).name);
       const summary = [...new Set(names)].map((n) => `${names.filter((m) => m === n).length}× ${n}`).join(', ');
       return `<li><button type="button" class="mil-deploy" data-jump-x="${x}" data-jump-y="${y}">
