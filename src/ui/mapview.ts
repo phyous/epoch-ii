@@ -4,6 +4,7 @@
  *   Show Hidden Terrain (t), zoom presets (z / Shift+Z / Ctrl+Z / Shift+X / Ctrl+X),
  *   unit slide animation (own + visible AI moves), and a better phone opening zoom.
  */
+import { gamePref } from './reportPrefs';
 import { tileAt, wrapX, cheb, adx } from '../game/geo';
 import type { App } from './app';
 import type { Game } from '../game/game';
@@ -394,7 +395,8 @@ function noteStep(app: App, game: Game, unit: Unit, ox: number, oy: number, burs
       cur.start = 0;
     }
   } else {
-    r.slides.set(unit.id, { path: [[ox, oy], [unit.x, unit.y]], start: 0, stepMs: SLIDE_MS });
+    // GEN-21 "Fast piece slide": half-time slides.
+    r.slides.set(unit.id, { path: [[ox, oy], [unit.x, unit.y]], start: 0, stepMs: gamePref('fastSlide') ? SLIDE_MS / 2 : SLIDE_MS });
   }
   if (!own) burst.add(unit.id);
   app.requestRender();

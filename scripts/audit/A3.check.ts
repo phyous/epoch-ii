@@ -64,6 +64,7 @@ import { DIFFICULTY_PROFILES } from '../../src/game/difficulty';
 import { rulerTitle as govTitle, startRevolution, tickAnarchy } from '../../src/game/government';
 import { spawnBarbarians } from '../../src/game/barbarians';
 import { landmassLabel } from '../../src/game/wonders';
+import { cityStyleOf } from '../../src/game/cityStyle';
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -1405,6 +1406,16 @@ safe('GEN-16', () => {
   const a = run(false);
   const b = run(true);
   check('GEN-16', !!a.born && CIVS[a.born.id]!.group === CIVS[a.victim.id]!.group && a.settlers === 2 && !b.born, `default: ${a.born ? CIVS[a.born.id]!.name + ' rise (' + a.settlers + ' settlers) for the ' + CIVS[a.victim.id]!.name : 'no restart'}; with the rule: ${b.born ? 'restarted' : 'stays gone'}`);
+});
+// tune: GEN-20 city styles.
+safe('GEN-20', () => {
+  const cfg = { playerCivId: 0, cityStyle: 'fareast' as const };
+  const rome = { id: 0, techs: [] as string[] };
+  const japan = { id: 11, techs: [] as string[] };
+  const eng = { id: 7, techs: ['industrialization'] };
+  const mod = { id: 7, techs: ['industrialization', 'automobile'] };
+  const s = [cityStyleOf(cfg, rome), cityStyleOf({ playerCivId: 0 }, rome), cityStyleOf(cfg, japan), cityStyleOf(cfg, eng), cityStyleOf(cfg, mod)];
+  check('GEN-20', s.join(',') === 'fareast,classical,fareast,industrial,modern', `player pick / Roman default / Japanese / industrial era / modern era: ${s.join(', ')}`);
 });
 safe('DIP-17', () => {
   const { g, p, e } = board();

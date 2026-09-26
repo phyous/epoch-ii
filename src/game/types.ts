@@ -554,6 +554,8 @@ export interface GameConfig {
   tribeAdjective?: string;
   /** Custom government titles for the player (GEN-19), by government id. */
   customTitles?: Partial<Record<string, string>>;
+  /** Player's city art style (GEN-20); missing = the civ's Civ II default. */
+  cityStyle?: 'bronze' | 'classical' | 'fareast' | 'medieval';
   /**
    * Opponents picked on New Game (GEN-13). Seats not listed are filled at random,
    * one civ per colour group. Missing = all random.

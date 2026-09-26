@@ -355,3 +355,8 @@
   font-size: 0.78em;
   background: rgba(0, 0, 0, 0.08);
 }
+
+/* tune: GEN-22 Graphic Options — diplomacy portraits off. */
+.no-diplo-portraits .diplo-bust {
+  display: none;
+}

@@ -162,8 +162,8 @@ const k = (key: string, mods: { ctrl?: boolean; shift?: boolean } = {}): KeyBind
 export const COMMANDS: Command[] = [
   // Game
   { id: 'options', group: 'game', label: 'Game Options', keys: [k('o', { ctrl: true })], existing: 'btn-options', run: (a) => a.showGameOptions() },
-  { id: 'graphics', group: 'game', label: 'Graphic Options', keys: [k('p', { ctrl: true })], desktopOnly: true, run: (a) => openOptionsAt(a, 'opt-grid') },
-  { id: 'cityreport', group: 'game', label: 'City Report Options', keys: [k('e', { ctrl: true })], desktopOnly: true, run: (a) => openOptionsAt(a, 'opt-prod-ask-smart') },
+  { id: 'graphics', group: 'game', label: 'Graphic Options', keys: [k('p', { ctrl: true })], desktopOnly: true, run: (a) => openOptionsAt(a, 'opt-diploPortraits') },
+  { id: 'cityreport', group: 'game', label: 'City Report Options', keys: [k('e', { ctrl: true })], desktopOnly: true, run: (a) => openOptionsAt(a, 'opt-cr-disorder') },
   { id: 'save', group: 'game', label: 'Save Game…', keys: [k('s', { ctrl: true })], existing: 'btn-saves', sep: true, run: (a) => showSaves(a, { focusName: true }) },
   { id: 'load', group: 'game', label: 'Load Game…', keys: [k('l', { ctrl: true })], desktopOnly: true, run: (a) => a.showSaves() },
   { id: 'quicksave', group: 'game', label: 'Quick Save', existing: 'btn-save', run: (a) => click(a, 'btn-save') },

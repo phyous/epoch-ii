@@ -7,6 +7,8 @@ import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
+import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
+import { CITY_STYLE_LABELS, defaultCityStyle } from '../game/cityStyle';
 import { applyTribeNames, CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
 import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
 import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, historyChartSvg, wonderLedgerHtml, timelineHtml, type HallEntry } from './scoreUi';
@@ -427,6 +429,7 @@ export class App {
     leaderFemale: false,
     tribeName: '',
     tribeAdjective: '',
+    cityStyle: '' as '' | 'bronze' | 'classical' | 'fareast' | 'medieval',
     customTitles: {} as Record<string, string>,
     opponentCivs: [] as number[],
     rules: {} as Record<string, boolean>,
@@ -837,6 +840,12 @@ export class App {
                     <option value="f" ${o.leaderFemale ? 'selected' : ''}>Female</option>
                   </select>
                 </label>
+                <label class="field">City style
+                  <select data-testid="sel-city-style">
+                    <option value="" ${o.cityStyle ? '' : 'selected'}>${CITY_STYLE_LABELS[defaultCityStyle(selected.id)]} (civ default)</option>
+                    ${(['bronze', 'classical', 'fareast', 'medieval'] as const).map((st) => `<option value="${st}" ${o.cityStyle === st ? 'selected' : ''}>${CITY_STYLE_LABELS[st]}</option>`).join('')}
+                  </select>
+                </label>
                 <details class="field full ng2__tribe" data-testid="ng-tribe">
                   <summary>Tribe name and titles</summary>
                   <div class="form-grid">
@@ -954,6 +963,12 @@ export class App {
     const refreshPortrait = () => {
       const c = CIVS[Number(civSel.value)]!;
       const leader = leaderShown();
+      const styleDef = this.root.querySelector('[data-testid="sel-city-style"] option[value=""]');
+      if (styleDef) styleDef.textContent = `${CITY_STYLE_LABELS[defaultCityStyle(c.id)]} (civ default)`;
+      const tribeIn = this.root.querySelector('[data-testid="input-tribe"]') as HTMLInputElement | null;
+      if (tribeIn) tribeIn.placeholder = c.name;
+      const adjIn = this.root.querySelector('[data-testid="input-tribe-adj"]') as HTMLInputElement | null;
+      if (adjIn) adjIn.placeholder = c.adjective;
       portrait.style.setProperty('--civ-color', c.color);
       portrait.style.setProperty('--civ-dark', c.colorDark);
       portrait.dataset.civ = String(c.id);
@@ -1101,6 +1116,7 @@ export class App {
       const leaderFemale = genderSel.value === 'f';
       const tribeName = (this.root.querySelector('[data-testid="input-tribe"]') as HTMLInputElement | null)?.value.trim() ?? '';
       const tribeAdjective = (this.root.querySelector('[data-testid="input-tribe-adj"]') as HTMLInputElement | null)?.value.trim() ?? '';
+      const cityStyle = ((this.root.querySelector('[data-testid="sel-city-style"]') as HTMLSelectElement | null)?.value ?? '') as '' | 'bronze' | 'classical' | 'fareast' | 'medieval';
       const customTitles: Record<string, string> = {};
       this.root.querySelectorAll<HTMLInputElement>('input[data-title]').forEach((inp) => {
         if (inp.value.trim()) customTitles[inp.dataset.title!] = inp.value.trim();
@@ -1112,7 +1128,7 @@ export class App {
       const opponentCivs = oppPicks.slice(0, opponents).filter((x) => Number.isInteger(x));
       const customDims = { w: Number(mapW.value) || 60, h: Number(mapH.value) || 40 };
       if (mapSize === 'custom' && customMapError(customDims.w, customDims.h)) return;
-      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, tribeName, tribeAdjective, customTitles, opponentCivs: [...oppPicks], rules, customDims };
+      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, tribeName, tribeAdjective, cityStyle, customTitles, opponentCivs: [...oppPicks], rules, customDims };
       this.startGame({
         mapSize,
         difficulty,
@@ -1126,6 +1142,7 @@ export class App {
         tribeName: tribeName || undefined,
         tribeAdjective: tribeAdjective || undefined,
         customTitles: Object.keys(customTitles).length ? customTitles : undefined,
+        cityStyle: cityStyle || undefined,
         opponentCivs: opponentCivs.length ? opponentCivs : undefined,
         rules: Object.keys(rules).length ? rules : undefined,
         customDims: mapSize === 'custom' ? customDims : undefined,
@@ -3316,6 +3333,17 @@ export class App {
     const g = this.game;
     if (!g) return;
 
+    // GEN-21: "Enter key closes city screen".
+    if (k === 'enter' && this.screen === 'city' && gamePref('enterClosesCity')) {
+      const x = this.root.querySelector('[data-testid="city-modal"] [data-testid="btn-modal-close"]') as HTMLElement | null;
+      if (x) {
+        e.preventDefault();
+        e.stopPropagation();
+        x.click();
+        return;
+      }
+    }
+
     if (k === 'enter' && this.screen === 'playing') {
       e.preventDefault();
       e.stopPropagation();
@@ -3934,6 +3962,8 @@ export class App {
       const civIds = (e as { civIds?: unknown }).civIds;
       const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
       const eAt = logTarget(g, e);
+      // GEN-23: City Report Options mute whole kinds of city notices.
+      if ((e.kind === 'city' || e.kind === 'info' || e.kind === 'pollution') && !cityReportAllows(text)) continue;
       // Combat already summarised as a battle card at this tile: skip the raw line.
       if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur/i.test(text)) continue;
       if (taggedMe) {
@@ -5701,6 +5731,7 @@ export class App {
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
             ${optionsExtrasHtml(this)}
+            ${moreOptionsHtml()}
           </div>
           <div class="btn-row">
             <button type="button" data-testid="opt-quit" class="danger">Quit to title</button>
@@ -5790,6 +5821,10 @@ export class App {
       sfxUiClick();
     });
     bindOptionsExtras(this, overlay);
+    bindMoreOptions(overlay, (key, on) => {
+      if (key === 'diploPortraits') this.root.classList.toggle('no-diplo-portraits', !on);
+      sfxUiClick();
+    });
     // Quit asks: Keep playing / Save & Quit / Quit without saving (SAVE-05).
     overlay.querySelector('[data-testid="opt-quit"]')!.addEventListener('click', () => quitFlow(this));
   }
@@ -10338,6 +10373,8 @@ export class App {
   runAutosave(): void {
     const g = this.game;
     if (!g || g.gameOver) return;
+    // GEN-21: "Autosave each turn" can be switched off.
+    if (!gamePref('autosave')) return;
     const r = g.autosave();
     if (!r.ok) this.showToast(`Autosave skipped — ${r.error ?? 'storage unavailable'}`);
     else if (r.evicted?.length) this.showToast('Storage nearly full — an old autosave was removed.');
