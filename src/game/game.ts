@@ -219,6 +219,7 @@ import {
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians, raidersNear } from './barbarians';
 import { detonate, sdiGuard, nukeVictim, manhattanBuilt, tickNuclearWinter, checkMeltdowns, aiNuclearStrike } from './nukes';
 import { placeHuts, enterHut } from './huts';
+import { applyRuleOverrides, endYearOf, maxTurnsOf, timeLimitOn, yearStepOf, researchMultOf } from './editors';
 import { difficultyProfile, DIFFICULTY_PROFILES, calendarStep, CALENDARS, DEFAULT_CALENDAR_TURNS, gameLengthTurns } from './difficulty';
 import {
   sfxEndTurn,
@@ -469,6 +470,8 @@ export class Game {
         // Saves keep only the world's name; the terrain lives in the map itself.
         delete this.config.premade;
         this.config.premadeName = premade.name ?? `${premade.width}×${premade.height} world`;
+        // CHT-17: start positions painted in the map editor (used first by placeStartsFor).
+        if (Array.isArray(premade.starts) && premade.starts.length) this.premadeStarts = premade.starts.map(([x, y]) => ({ x, y }));
       }
       this.initCivs(BARBARIAN_CIV_ID);
       ensureBarbarianCiv(this);
@@ -496,6 +499,8 @@ export class Game {
    * calcCityYield / updateHappiness caller (engine and UI) sees the same rules.
    */
   installRules(): void {
+    // CHT-18: shared unit/improvement tables back to stock, plus this game's overrides.
+    applyRuleOverrides(this.config?.ruleOverrides);
     if (!this.map) return;
     registerScoreHost({ cities: () => this.cities, ctx: () => this.scoreContext() });
     setFoodRow(FOOD_ROW[this.config.difficulty ?? 'prince'] ?? difficultyProfile(this.config.difficulty).foodRow);
@@ -726,6 +731,10 @@ export class Game {
   leaderOf(civId: number): string {
     const def = CIVS[civId];
     if (!def) return 'Unknown';
+    // CHT-15 Edit King: a leader renamed in the editor.
+    const edited = this.civs?.[civId]?.leaderName?.trim();
+    if (edited) return edited;
+    if (civId !== this.config.playerCivId && typeof this.civs?.[civId]?.leaderFemale === 'boolean') return this.civs[civId]!.leaderFemale ? def.leaderFemale : def.leaderMale;
     if (civId === this.config.playerCivId) {
       const custom = this.config.leaderName?.trim();
       if (custom) return custom;
@@ -750,8 +759,15 @@ export class Game {
     }
   }
 
+  /** Start positions from a premade world (constructor only; not persisted). */
+  private premadeStarts: { x: number; y: number }[] | null = null;
+
   private placeStartsFor(civIds: number[]): void {
     const starts = findStartPositions(this.map, civIds.length, this.rng, this.config.world);
+    // CHT-17: a saved map's painted start positions win (in order), valid land tiles only.
+    const own = (this.premadeStarts ?? []).filter((s) => { const t = tileAt(this.map, s.x, s.y); return !!t && isLand(t); });
+    for (let i = 0; i < Math.min(own.length, starts.length); i++) starts[i] = own[i]!;
+    this.premadeStarts = null;
     const diff = difficultyProfile(this.config.difficulty);
     for (let i = 0; i < civIds.length; i++) {
       const civId = civIds[i]!;
@@ -3834,7 +3850,7 @@ export class Game {
       this.config.scenario === 'tiny'
         ? 0.5
         : mapResearchScale(this.config.mapSize, this.map ? this.map.width * this.map.height : undefined);
-    return researchCostFor(civ, techId, human * scale);
+    return researchCostFor(civ, techId, human * scale * researchMultOf(this.config));
   }
 
   researchCostFn(civ: CivState): (techId: string) => number {
@@ -5249,6 +5265,9 @@ export class Game {
   advanceYear(year: number): number {
     const flying = this.civs.some((c) => c.space?.launchedTurn != null && !c.space.lost);
     if (flying && year >= 1) return year + 1;
+    // CHT-16: a scenario's fixed calendar (years per turn; there is no year 0).
+    const step = yearStepOf(this.config);
+    if (step) return year < 0 && year + step >= 0 ? Math.max(1, year + step) : year + step;
     return Game.nextYear(year, this.calendarTurns);
   }
 
@@ -5260,7 +5279,9 @@ export class Game {
   /** Time limit reached: highest score wins (Civ II retirement). */
   checkTimeLimit(): void {
     if (this.victory) return;
-    if (this.year < Game.END_YEAR && this.turn < Game.MAX_TURNS) return;
+    // CHT-16: scenario end year / turn limit, or no time limit at all.
+    if (!timeLimitOn(this.config)) return;
+    if (this.year < endYearOf(this.config) && this.turn < maxTurnsOf(this.config)) return;
     this.updateCivScores();
     const v = scoreVictory(this.civs, this.cities, this.year, this.scoreContext());
     if (!v) return;
