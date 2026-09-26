@@ -6018,7 +6018,7 @@ export class App {
       !g || !!g.gameOver || g.screen === 'victory' || g.screen === 'defeat' || this.screen === 'victory' || this.screen === 'defeat';
     if (endgame) return { state: 'over', label: 'Game over', sub: '', glyph: 'goal', count: 0 };
     if (this.root.querySelector('[data-testid="btn-endturn"].is-waiting')) return { state: 'waiting', label: 'Waiting…', sub: 'other civilizations', glyph: 'endturn', count: 0 };
-    if (this.needsSciencePicker()) return { state: 'research', label: 'Choose research', sub: 'scholars wait', glyph: 'tech', count: 0 };
+    if (g!.cities.some((c) => c.civId === g!.config.playerCivId) && this.needsSciencePicker()) return { state: 'research', label: 'Choose research', sub: 'scholars wait', glyph: 'tech', count: 0 };
     const idle = this.needsProductionPicker() ? this.nextIdleProductionTarget() : null;
     if (idle) {
       const c = g!.cities.find((o) => o.id === idle.cityId);
