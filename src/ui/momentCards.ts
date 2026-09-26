@@ -162,7 +162,7 @@ export function techMoment(m: Moments, learned: string[]): MomentSpec {
                 .map(
                   (o, i) => `<button type="button" role="radio" class="mo-opt${i === 0 ? ' is-sel' : ''}" aria-checked="${i === 0}" data-tech="${o.tech.id}" data-testid="moment-next-${o.tech.id}">
                     <span class="mo-radio" aria-hidden="true"></span><b>${esc(o.tech.name)}</b>
-                    <span class="mo-opt-cap">${esc(o.caption)}<br>${Number.isFinite(o.turns) ? `${o.turns} turn${o.turns === 1 ? '' : 's'}` : 'stalled'}</span>
+                    <span class="mo-opt-cap"><span>${esc(o.caption)}</span><span class="mo-opt-turns">${Number.isFinite(o.turns) ? `${o.turns} turn${o.turns === 1 ? '' : 's'}` : 'stalled'}</span></span>
                   </button>`
                 )
                 .join('')}

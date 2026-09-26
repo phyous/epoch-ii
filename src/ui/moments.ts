@@ -734,11 +734,12 @@ export class Moments {
       const by = -46 - (burst % 2) * 16;
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        html += `<i style="--bx:${bx}px;--by:${by}px;--dx:${Math.round(Math.cos(a) * 22)}px;--dy:${Math.round(Math.sin(a) * 22)}px;--c:${colors[(burst + i) % colors.length]};--d:${burst * 260}ms"></i>`;
+        html += `<i style="--bx:${bx}px;--by:${by}px;--dx:${Math.round(Math.cos(a) * 34)}px;--dy:${Math.round(Math.sin(a) * 34)}px;--c:${colors[(burst + i) % colors.length]};--d:${burst * 380}ms"></i>`;
       }
+      html += `<b style="--bx:${bx}px;--by:${by}px;--d:${burst * 380}ms"></b>`;
     }
     el.innerHTML = html;
-    this.anchor(el, c.x, c.y, 2000);
+    this.anchor(el, c.x, c.y, 2600);
   }
 
   /**

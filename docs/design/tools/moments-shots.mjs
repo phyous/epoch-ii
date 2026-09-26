@@ -87,7 +87,7 @@ for (const vp of VPS) {
     await page.evaluate(() => window.__epochApp.moments.reset());
     await page.waitForTimeout(150);
   }
-  for (const [kind, wait] of [['found', 1900], ['grow', 350], ['fireworks', 600], ['ribbon', 450], ['advice', 500]]) {
+  for (const [kind, wait] of [['found', 1900], ['grow', 350], ['fireworks', 1000], ['ribbon', 450], ['advice', 500]]) {
     if (only.length && !only.includes(kind)) continue;
     await page.evaluate((k) => window.__epochApp.moments.demo(k), kind);
     await page.waitForTimeout(wait);

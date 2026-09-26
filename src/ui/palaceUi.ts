@@ -44,7 +44,7 @@ function hallScaleFor(app: App, moment: boolean): number {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const landscapePhone = vh < 500;
-  if (landscapePhone) return palaceScale(vw * 0.5 - 24, vh - 80);
+  if (landscapePhone) return palaceScale(vw * 0.5 - 24, vh - 150);
   // Phones: 2× even if the outer pillars are cropped (the hall is centred in a clipping frame).
   if (app.isCompact()) return vw >= 340 ? 2 : 1;
   return palaceScale(Math.min(vw - 120, 960), moment ? vh * 0.42 : vh * 0.5);
