@@ -16,6 +16,7 @@ import { sfxUiClick } from '../game/sound';
 
 const ICONS: Record<string, string> = {
   options: 'options', graphics: 'options', cityreport: 'report', save: 'save', load: 'load', quicksave: 'save', quickload: 'load',
+  savemap: 'map', 'cheat-king': 'crown', 'cheat-scenario': 'scroll', 'cheat-mapedit': 'map', 'cheat-rules': 'report',
   export: 'unload', 'music-pick': 'next', import: 'load', cheatmode: 'build', retire: 'goal', quit: 'close',
   tax: 'trade', findcity: 'city', capital: 'home', gov: 'gov', revolution: 'gov',
   viewpieces: 'sentry', hidden: 'map', grid: 'map', center: 'center', zoomin: 'zoomin', zoomout: 'zoomout', zoomclose: 'zoomin',

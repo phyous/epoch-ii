@@ -33,6 +33,8 @@ import {
 import { cycleCity } from './cityscreen-extras';
 import { quitFlow, exportSave, pickImportFile } from './saves2';
 import { exportWorldFile } from './premadeUi';
+import { openMapEditor, mapEditorEsc } from './mapEditor';
+import { showEditKing, showScenarioParams, showRulesEditor } from './editorsUi';
 import { cheatActive, toggleCheatMode, showCheatPanel, cheatRevealMap, type CheatSection } from './cheat';
 import { APP_VERSION, BUILD_DATE } from './build-info';
 import { sfxUiClick, sfxUiOpenModal, isSfxMuted, isMusicMuted, MUSIC_TRACKS, pickMusic, pickedMusic } from '../game/sound';
@@ -173,7 +175,7 @@ export const COMMANDS: Command[] = [
   { id: 'load', group: 'game', label: 'Load Game…', keys: [k('l', { ctrl: true })], desktopOnly: true, run: (a) => a.showSaves() },
   { id: 'quicksave', group: 'game', label: 'Quick Save', existing: 'btn-save', run: (a) => click(a, 'btn-save') },
   { id: 'quickload', group: 'game', label: 'Quick Load', existing: 'btn-load', run: (a) => click(a, 'btn-load') },
-  { id: 'exportworld', group: 'game', label: 'Export World…', run: (a) => exportWorldFile(a), hint: 'Save this terrain for Start on Premade World' },
+  { id: 'savemap', group: 'game', label: 'Save Map…', run: (a) => void exportWorldFile(a), hint: 'Map file (terrain, rivers, resources, starts) for Start on Premade World' },
   { id: 'export', group: 'game', label: 'Export Game to File', run: (a) => exportSave(a, null) },
   { id: 'import', group: 'game', label: 'Import Save File…', run: (a) => pickImportFile(a, false) },
   { id: 'sfx', group: 'game', label: 'Sound Effects', existing: 'btn-mute-sfx', sep: true, run: (a) => click(a, 'btn-mute-sfx'), checked: () => !sfxMutedNow() },
@@ -253,6 +255,10 @@ export const COMMANDS: Command[] = [
   { id: 'cheat-unitedit', group: 'cheat', label: 'Edit Unit', keys: [k('u', { ctrl: true, shift: true })], visible: (a) => cheatActive(a), run: (a) => showCheatPanel(a, 'unitedit') },
   { id: 'cheat-destroy', group: 'cheat', label: 'Destroy Units at Cursor', keys: [k('d', { ctrl: true, shift: true })], visible: (a) => cheatActive(a), run: (a) => showCheatPanel(a, 'unit') },
   { id: 'cheat-city', group: 'cheat', label: 'Edit City', keys: [k('c', { ctrl: true, shift: true })], visible: (a) => cheatActive(a), run: (a) => showCheatPanel(a, 'city') },
+  { id: 'cheat-king', group: 'cheat', label: 'Edit King', keys: [k('k', { ctrl: true, shift: true })], sep: true, visible: (a) => cheatActive(a), run: (a) => showEditKing(a) },
+  { id: 'cheat-scenario', group: 'cheat', label: 'Scenario Parameters', keys: [k('p', { ctrl: true, shift: true })], visible: (a) => cheatActive(a), run: (a) => showScenarioParams(a) },
+  { id: 'cheat-mapedit', group: 'cheat', label: 'Map Editor', keys: [k('m', { ctrl: true, shift: true })], visible: (a) => cheatActive(a), run: (a) => openMapEditor(a) },
+  { id: 'cheat-rules', group: 'cheat', label: 'Rules Editor', visible: (a) => cheatActive(a), run: (a) => showRulesEditor(a) },
   { id: 'cheat-panel', group: 'cheat', label: 'All Cheats…', sep: true, visible: (a) => cheatActive(a), run: (a) => showCheatPanel(a, 'all') },
   // Help
   { id: 'pedia', group: 'help', label: 'Civilopedia', existing: 'btn-pedia', run: (a) => a.showPedia() },
@@ -329,6 +335,7 @@ export function handleHotkey(app: App, e: KeyboardEvent): boolean {
     closeMenuPanel(app);
     return true;
   }
+  if (e.key === 'Escape' && app.screen === 'playing' && mapEditorEsc(app)) return true;
   if (e.key === 'Escape' && view.pieces && app.screen === 'playing') {
     const info = app.root.querySelector('[data-testid="tile-info"]');
     if (info && !info.classList.contains('hidden')) return false;
