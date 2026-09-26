@@ -114,3 +114,41 @@ export function eraRank(era: string | undefined): number {
   const i = ERA_ORDER.indexOf((era ?? 'ancient') as EraId);
   return i < 0 ? 0 : i;
 }
+
+/** One original line per wonder, spoken on the wonder completion moment (task 14). */
+export const WONDER_FLAVOR: Record<string, string> = {
+  oracle: 'Pilgrims climb the sacred stair to hear what the smoke has to say.',
+  colossus: 'A bronze giant bestrides the harbour, and every sail salutes it.',
+  great_library: 'Every scroll that any people has written shall be copied here, and kept for all time.',
+  hanging_gardens: 'Terraces of green rise from the dust, watered by a hundred hidden wheels.',
+  sun_temple: 'At midsummer the sun stands on the temple\'s crown, and the people fall silent.',
+  ironworks: 'The furnaces never cool, and the whole valley rings with the hammer.',
+  apollo: 'A spire of steel and fire points the way beyond the sky.',
+  manhattan: 'We have opened a door that can never be closed again.',
+  pyramids: 'Forty thousand hands, twenty summers, and a mountain made by men.',
+  great_wall: 'From the sea to the mountains, a single wall keeps the dark at bay.',
+  lighthouse: 'Its fire burns all night, and no captain need fear the straits again.',
+  marco_polo: 'Envoys from every court sleep under one roof and trade their secrets.',
+  crossroads: 'Every road in the world, it seems, runs through this market.',
+  copernicus: 'Beneath the painted dome, the heavens are measured to the hair.',
+  sun_tzu: 'On these fields our officers learn to win the battle before it is fought.',
+  michelangelo: 'Vaults of painted light, and a choir that can be heard in the next life.',
+  leonardo: 'Inventions pour from the workshop faster than we can name them.',
+  shakespeare: 'Tonight the whole city laughs, and weeps, and forgets its troubles.',
+  newton: 'Brass spheres turn in perfect order, and the laws of the world are laid bare.',
+  adam_smith: 'The ledgers balance, the granaries fill, and the markets hum.',
+  darwin: 'The voyage returns with a hold full of specimens and a head full of questions.',
+  liberty: 'A hall with no throne, where any voice may stand and speak.',
+  suffrage: 'Every citizen\'s voice carved in stone, and counted.',
+  hoover: 'The river is tamed, and its strength lights a thousand streets.',
+  cure: 'Sickness retreats, and the old grow older in good health.',
+  seti: 'Great ears turned to the stars, listening for a voice that is not ours.',
+  verdant: 'We plant the forests back, and the rivers run clear again.',
+  magellan: 'A fleet sails west to find the east, and returns from the other side.',
+  eiffel: 'A lattice of iron, lighter than it looks and taller than the cathedral.',
+  united_nations: 'Every flag flies at the same height here.',
+};
+
+export function wonderFlavor(id: string): string {
+  return WONDER_FLAVOR[id] ?? 'A marvel that will be spoken of for a thousand years.';
+}

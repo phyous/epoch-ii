@@ -1,0 +1,478 @@
+/**
+ * The moments themselves (DIRECTION.md §7): tech discovered, wonder completed (full and
+ * rival brief), a rival starting our wonder, era change, palace reward, historians'
+ * report and the new-game intro. Each builder returns a MomentSpec that the shell in
+ * moments.ts plays; animation lives in moments.css (staggered with `--d`).
+ */
+import type { Moments } from './moments';
+import { yearLabel, escHtml as esc, wonderLedger, civColor, reduceMotion } from './moments';
+import type { Game } from '../game/game';
+import type { City, TechDef } from '../game/types';
+import { BUILDINGS, CIVS, TECHS, UNIT_TYPES } from '../game/types';
+import { GOVERNMENTS } from '../game/government';
+import { availableTechs, estimateResearchTurns, FUTURE_TECH_ID } from '../game/tech';
+import { techFlavor, wonderFlavor, ERA_TITLE, type EraId } from '../game/techFlavor';
+import { historiansReport, markHistoriansShown, HISTORY_TOPICS, ensurePresentation } from '../game/presentation';
+import { sfxTech, stingerWonder, sfxUiConfirm, sfxUiClick, playEraBed } from '../game/sound';
+import { wonderSpriteX } from '../game/wonders';
+import { palaceChooserHtml, bindPalaceChooser, palaceHallHtml } from './palaceUi';
+import { portraitHtml } from './councilUi';
+
+export interface MomentApi {
+  advance: () => void;
+  toFinal: () => boolean;
+}
+
+export interface MomentSpec {
+  kind: string;
+  label: string;
+  html: string;
+  /** Needs an explicit button: tapping the backdrop only jumps to the final state. */
+  blocking?: boolean;
+  /** Auto-advance after this many ms in Full mode (0 = wait for the player). */
+  autoMs?: number;
+  /** Auto-advance in Brief mode (default 1600, 0 = wait). */
+  briefMs?: number;
+  /** Always the brief presentation (rival notices). */
+  forceBrief?: boolean;
+  /** A small sheet instead of a full-screen ceremony. */
+  sheet?: boolean;
+  /** Survives "Skip all" (moments that carry a decision). */
+  keepOnSkipAll?: boolean;
+  bind?: (layer: HTMLElement, api: MomentApi) => void;
+  onShow?: () => void;
+  onClose?: () => void;
+}
+
+/* ------------------------------------------------------------------ */
+/* Art helpers                                                         */
+/* ------------------------------------------------------------------ */
+
+const EMBLEMS = ['military', 'economic', 'social', 'academic', 'applied', 'government', 'future'];
+
+export function wonderSpriteHtml(id: string, k: number, cls = 'mo-wsprite'): string {
+  const frames = 29;
+  const kk = k > 0 ? `--k:${k};` : '';
+  return `<i class="${cls}" style="background-image:url(./assets/wonders.png);${kk}--sx:${wonderSpriteX(id) / 32};--n:${frames}" aria-hidden="true"></i>`;
+}
+
+function emblemHtml(id: string, k: number): string {
+  const i = Math.max(0, EMBLEMS.indexOf(id));
+  return `<i class="mo-emblem" style="background-image:url(./assets/emblems.png);--k:${k};--sx:${i};--n:${EMBLEMS.length}" aria-hidden="true"></i>`;
+}
+
+type Unlock = { kind: 'wonder' | 'unit' | 'building' | 'gov'; id: string; name: string };
+
+export function techUnlocks(techId: string): Unlock[] {
+  const out: Unlock[] = [];
+  for (const b of BUILDINGS) if (b.requires === techId && b.wonder) out.push({ kind: 'wonder', id: b.id, name: b.name });
+  for (const u of UNIT_TYPES) if (u.requires === techId) out.push({ kind: 'unit', id: u.id, name: u.name });
+  for (const b of BUILDINGS) if (b.requires === techId && !b.wonder && !b.spacePart) out.push({ kind: 'building', id: b.id, name: b.name });
+  for (const b of BUILDINGS) if (b.requires === techId && b.spacePart) out.push({ kind: 'building', id: b.id, name: b.name });
+  for (const gv of GOVERNMENTS) if ((gv as { requires?: string | null }).requires === techId) out.push({ kind: 'gov', id: gv.id, name: `${gv.name} government` });
+  return out;
+}
+
+function unlockIcon(m: Moments, u: Unlock, size: number): string {
+  if (u.kind === 'unit') return `<span class="mo-chip-spr" style="${m.app.unitSpriteStyle(u.id, size)}"></span>`;
+  if (u.kind === 'gov') return `<span class="mo-chip-spr">${emblemHtml('government', size / 32)}</span>`;
+  return `<span class="mo-chip-spr" style="${m.app.buildingIconStyle(u.id, size)}"></span>`;
+}
+
+/** The art on a tech's plate: its most exciting unlock, else its category emblem. */
+function techPlateArt(m: Moments, tech: TechDef, compact: boolean): string {
+  const u = techUnlocks(tech.id);
+  const k = compact ? 4 : 5;
+  const w = u.find((x) => x.kind === 'wonder');
+  if (w) return wonderSpriteHtml(w.id, k);
+  const unit = u.filter((x) => x.kind === 'unit').pop();
+  if (unit) return `<i class="mo-uplate" aria-hidden="true"><i style="${m.app.unitSpriteStyle(unit.id, compact ? 120 : 160)}"></i></i>`;
+  const b = u.find((x) => x.kind === 'building');
+  if (b) return `<i class="mo-bplate" aria-hidden="true"><i style="${m.app.buildingIconStyle(b.id, 32 * k)}"></i></i>`;
+  if (tech.id === FUTURE_TECH_ID) return emblemHtml('future', k);
+  if (u.some((x) => x.kind === 'gov')) return emblemHtml('government', k);
+  return emblemHtml(tech.category ?? 'academic', k);
+}
+
+/** Stagger helper: an element that rises in at `d` ms. */
+const at = (d: number) => `style="--d:${d}ms"`;
+
+/* ------------------------------------------------------------------ */
+/* Tech discovered (task 11)                                           */
+/* ------------------------------------------------------------------ */
+
+function nextOptions(game: Game, beakers: number): { tech: TechDef; turns: number; caption: string }[] {
+  const civ = game.playerCiv;
+  const avail = availableTechs(civ);
+  const scored = avail.map((tech) => {
+    const turns = beakers > 0 ? estimateResearchTurns(civ, tech, beakers, game.researchCost(civ, tech.id)) : Infinity;
+    const u = techUnlocks(tech.id);
+    const leads = TECHS.find((t) => t.requires.includes(tech.id) && t.requires.every((r) => r === tech.id || civ.techs.includes(r)));
+    const caption = u[0]?.name ?? (leads ? `Leads to ${leads.name}` : tech.unlocks);
+    const value = (tech.aiValue ?? 3) + (u.some((x) => x.kind === 'wonder') ? 2 : 0) + (u.length ? 1 : 0);
+    return { tech, turns, caption, value };
+  });
+  scored.sort((a, b) => b.value - a.value || a.turns - b.turns || a.tech.name.localeCompare(b.tech.name));
+  return scored.slice(0, 3);
+}
+
+export function techMoment(m: Moments, learned: string[]): MomentSpec {
+  const g = m.game!;
+  const civ = g.playerCiv;
+  const compact = m.app.isCompact();
+  const techs = learned.map((id) => TECHS.find((t) => t.id === id)!).filter(Boolean);
+  // Headline: the discovery with a wonder, else a unit, else the last learned.
+  const rank = (t: TechDef) => {
+    const u = techUnlocks(t.id);
+    return u.some((x) => x.kind === 'wonder') ? 3 : u.some((x) => x.kind === 'unit') ? 2 : u.length ? 1 : 0;
+  };
+  const main = techs.reduce((a, b) => (rank(b) >= rank(a) ? b : a), techs[techs.length - 1]!);
+  const others = techs.filter((t) => t !== main);
+  const name = main.id === FUTURE_TECH_ID ? `Future Tech ${civ.futureTechs ?? 1}` : main.name;
+  const unlocks = techUnlocks(main.id).slice(0, compact ? 2 : 3);
+  const needsChoice = !civ.researching;
+  const beakers = m.app.playerEmpireBeakers();
+  const opts = needsChoice ? nextOptions(g, beakers) : [];
+  let pick: string | null = opts[0]?.tech.id ?? null;
+  const eraName = main.era[0]!.toUpperCase() + main.era.slice(1);
+  const current = civ.researching ? TECHS.find((t) => t.id === civ.researching) : null;
+  const curTurns = current && beakers > 0 ? estimateResearchTurns(civ, current, beakers, g.researchCost(civ, current.id)) : Infinity;
+  const eyebrow = techs.length > 1 ? `${techs.length} advances discovered` : 'Your scholars have discovered';
+  const html = `
+    <div class="mo-rays" aria-hidden="true"></div>
+    <div class="mo-glow" aria-hidden="true"></div>
+    <header class="mo-tech-head">
+      <div class="mo-eyebrow mo-in" ${at(450)}>${esc(eyebrow)}</div>
+      <div class="mo-era mo-in" ${at(500)}>${esc(eraName)} era · ${yearLabel(g.year)}</div>
+    </header>
+    <div class="mo-plate-wrap mo-pop" ${at(250)}>
+      <div class="mo-plate">${techPlateArt(m, main, compact)}</div>
+      <span class="mo-scholar" title="The Scholar">${portraitHtml('science', 'pleased', 1)}</span>
+    </div>
+    <section class="mo-card mo-tech-card s-parch" data-mo-interactive>
+      <h1 class="mo-title mo-in" ${at(550)} data-testid="moment-tech-name">${esc(name)}</h1>
+      <p class="mo-quote mo-in" ${at(700)}>“${esc(techFlavor(main.id))}”</p>
+      ${unlocks.length ? `<div class="mo-chips">${unlocks.map((u, i) => `<span class="mo-chip mo-in" ${at(850 + i * 60)}>${unlockIcon(m, u, 28)}<span>${esc(u.name)}</span></span>`).join('')}</div>` : `<p class="mo-effect mo-in" ${at(850)}>${esc(main.unlocks)}</p>`}
+      ${others.length ? `<div class="mo-also mo-in" ${at(900)}><span class="mo-label">Also discovered</span>${others.map((t) => `<span class="mo-also-t">${esc(t.name)}</span>`).join('')}</div>` : ''}
+      ${
+        needsChoice && opts.length
+          ? `<div class="mo-next mo-in" ${at(1000)} role="radiogroup" aria-label="What shall we study next?">
+              <span class="mo-label">What shall we study next?</span>
+              ${opts
+                .map(
+                  (o, i) => `<button type="button" role="radio" class="mo-opt${i === 0 ? ' is-sel' : ''}" aria-checked="${i === 0}" data-tech="${o.tech.id}" data-testid="moment-next-${o.tech.id}">
+                    <span class="mo-radio" aria-hidden="true"></span><b>${esc(o.tech.name)}</b>
+                    <span class="mo-opt-cap">${esc(o.caption)}<br>${Number.isFinite(o.turns) ? `${o.turns} turn${o.turns === 1 ? '' : 's'}` : 'stalled'}</span>
+                  </button>`
+                )
+                .join('')}
+            </div>
+            <div class="mo-actions mo-in" ${at(1060)}>
+              <button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-research">Research ${esc(opts[0]!.tech.name)}</button>
+            </div>`
+          : `<div class="mo-actions mo-in" ${at(1000)}>
+              ${current ? `<span class="mo-continues">Research continues: <b>${esc(current.name)}</b>${Number.isFinite(curTurns) ? ` · ${curTurns} turn${curTurns === 1 ? '' : 's'}` : ''}</span>` : ''}
+              <button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-continue">Continue</button>
+            </div>`
+      }
+    </section>`;
+  return {
+    kind: 'tech',
+    label: `${eyebrow}: ${name}`,
+    html,
+    keepOnSkipAll: false,
+    briefMs: needsChoice ? 0 : 2200,
+    onShow: () => {
+      if (m.takeStinger('tech')) sfxTech();
+    },
+    bind: (layer, api) => {
+      const primary = layer.querySelector('[data-testid="moment-research"]') as HTMLButtonElement | null;
+      layer.querySelectorAll<HTMLButtonElement>('.mo-opt').forEach((b) =>
+        b.addEventListener('click', () => {
+          sfxUiClick();
+          pick = b.dataset.tech ?? null;
+          layer.querySelectorAll('.mo-opt').forEach((o) => {
+            o.classList.toggle('is-sel', o === b);
+            o.setAttribute('aria-checked', String(o === b));
+          });
+          const t = TECHS.find((x) => x.id === pick);
+          if (primary && t) primary.textContent = `Research ${t.name}`;
+          api.toFinal();
+        })
+      );
+      primary?.addEventListener('click', () => {
+        if (!pick) return;
+        if (!availableTechs(civ).some((t) => t.id === pick)) return;
+        sfxUiConfirm();
+        civ.researching = pick;
+        civ.researchProgress = 0;
+        g.playerJustDiscovered = null;
+        m.app.updateHUD();
+        api.advance();
+      });
+      layer.querySelector('[data-testid="moment-continue"]')?.addEventListener('click', () => api.advance());
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Wonder completed (task 14) and the rival brief                      */
+/* ------------------------------------------------------------------ */
+
+function ordinal(n: number): string {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
+}
+
+export function ledgerStripHtml(game: Game, highlight?: string): string {
+  const pid = game.config.playerCivId;
+  const rows = wonderLedger(game);
+  const built = rows.filter((r) => r.civId !== null).length;
+  return `<div class="mo-ledger" data-testid="moment-ledger">
+      <span class="mo-ledger-count">Wonders ${built} / ${rows.length}</span>
+      <span class="mo-ledger-row">${rows
+        .map((r) => {
+          const cls = r.civId === null ? 'is-unbuilt' : r.civId === pid ? 'is-mine' : 'is-rival';
+          const tip = r.civId === null ? `${r.name}: not yet built` : `${r.name}: ${CIVS[r.civId]?.name ?? ''}, ${r.city?.name ?? ''}`;
+          return `<span class="mo-ledger-cell ${cls}${r.id === highlight ? ' is-new' : ''}" style="--civ:${civColor(r.civId)}" title="${esc(tip)}">${wonderSpriteHtml(r.id, 1, 'mo-wsprite mo-wsprite--sm')}</span>`;
+        })
+        .join('')}</span>
+    </div>`;
+}
+
+export function wonderMoment(m: Moments, id: string, city: City): MomentSpec {
+  const g = m.game!;
+  const b = BUILDINGS.find((x) => x.id === id)!;
+  const civ = CIVS[city.civId];
+  const count = g.cities.filter((c) => c.civId === city.civId).reduce((a, c) => a + c.buildings.filter((x) => BUILDINGS.find((y) => y.id === x)?.wonder).length, 0);
+  const effect = String(b.effect).replace(/^Wonder:\s*/i, '');
+  const stars = Array.from({ length: 36 }, (_, i) => {
+    const x = (i * 37.3) % 100;
+    const y = (i * 61.7) % 70;
+    return `<i style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--tw:${(i % 5) * 400}ms"></i>`;
+  }).join('');
+  const html = `
+    <div class="mo-night" aria-hidden="true"><div class="mo-stars">${stars}</div></div>
+    <div class="mo-rays mo-rays--wide" aria-hidden="true"></div>
+    <div class="mo-eyebrow mo-wonder-eyebrow mo-in" ${at(300)}>A Wonder of the World</div>
+    <div class="mo-arch-wrap mo-rise" ${at(400)}>
+      <div class="mo-arch">${wonderSpriteHtml(id, 0, 'mo-wsprite mo-wsprite--hero')}</div>
+    </div>
+    <h1 class="mo-wonder-name mo-track" ${at(900)} data-testid="moment-wonder-name">${esc(b.name)}</h1>
+    <p class="mo-wonder-meta mo-in" ${at(1300)}>completed in ${esc(city.name)} · ${yearLabel(g.year)} · the ${ordinal(count)} wonder of the ${esc(civ?.name ?? '')}</p>
+    <p class="mo-quote mo-quote--night mo-in" ${at(1600)}>“${esc(wonderFlavor(id))}”</p>
+    <p class="mo-effect-chip mo-in" ${at(1900)}>${esc(effect)}</p>
+    <div class="mo-wonder-foot mo-in" ${at(2200)}>
+      ${ledgerStripHtml(g, id)}
+      <button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-continue">Continue</button>
+    </div>`;
+  return {
+    kind: 'wonder',
+    label: `Wonder completed: ${b.name}`,
+    html,
+    briefMs: 2400,
+    onShow: () => {
+      if (m.takeStinger('wonder')) stingerWonder();
+    },
+    bind: (layer, api) => layer.querySelector('[data-testid="moment-continue"]')?.addEventListener('click', () => api.advance()),
+  };
+}
+
+export function rivalWonderMoment(m: Moments, id: string, city: City): MomentSpec {
+  const g = m.game!;
+  const b = BUILDINGS.find((x) => x.id === id)!;
+  const civ = CIVS[city.civId];
+  const known = g.playerCiv.met.includes(city.civId);
+  const who = known ? `The ${civ?.name ?? 'rivals'}` : 'A distant people';
+  const where = known ? ` in ${city.name}` : '';
+  return {
+    kind: 'rival-wonder',
+    label: `${who} completed ${b.name}`,
+    forceBrief: true,
+    sheet: true,
+    briefMs: 2600,
+    html: `
+      <div class="mo-notice" style="--civ:${civColor(city.civId)}">
+        <span class="mo-notice-art">${wonderSpriteHtml(id, 2)}</span>
+        <span class="mo-notice-text">
+          <span class="mo-label">A wonder of the world</span>
+          <b data-testid="moment-rival-wonder">${esc(who)} completed ${esc(b.name)}${esc(where)}.</b>
+          <span class="mo-notice-sub">${yearLabel(g.year)} · ${esc(String(b.effect).replace(/^Wonder:\s*/i, ''))}</span>
+        </span>
+      </div>`,
+    onShow: () => {
+      if (m.takeStinger('wonder')) stingerWonder();
+    },
+  };
+}
+
+/** PRES-08: a rival we have an embassy with begins a wonder we are building. */
+export function rivalStartMoment(m: Moments, rival: City, mine: City): MomentSpec {
+  const b = BUILDINGS.find((x) => x.id === rival.production)!;
+  const civ = CIVS[rival.civId];
+  return {
+    kind: 'rival-start',
+    label: `The ${civ?.name ?? 'rivals'} have begun ${b.name}`,
+    forceBrief: true,
+    sheet: true,
+    briefMs: 3000,
+    html: `
+      <div class="mo-notice mo-notice--warn" style="--civ:${civColor(rival.civId)}">
+        <span class="mo-notice-art">${wonderSpriteHtml(b.id, 2)}</span>
+        <span class="mo-notice-text">
+          <span class="mo-label">Word from our embassy</span>
+          <b data-testid="moment-rival-start">The ${esc(civ?.name ?? 'rivals')} have begun ${esc(b.name)} in ${esc(rival.name)}.</b>
+          <span class="mo-notice-sub">${esc(mine.name)} is building it too. Only one city in the world can finish it.</span>
+        </span>
+      </div>`,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Era change (task 35)                                                */
+/* ------------------------------------------------------------------ */
+
+export function eraMoment(m: Moments, era: EraId): MomentSpec {
+  const g = m.game!;
+  const t = ERA_TITLE[era];
+  return {
+    kind: 'era',
+    label: t.title,
+    autoMs: 4200,
+    briefMs: 1800,
+    html: `
+      <div class="mo-era-bg mo-era-bg--${era}" style="background-image:url(./assets/title_splash.png)" aria-hidden="true"></div>
+      <div class="mo-era-card">
+        <div class="mo-eyebrow mo-in" ${at(200)}>${yearLabel(g.year)} · the ${esc(CIVS[g.config.playerCivId]?.name ?? '')} enter</div>
+        <h1 class="mo-era-title mo-track" ${at(400)} data-testid="moment-era-title">${esc(t.title)}</h1>
+        <div class="mo-era-rule mo-in" ${at(900)} aria-hidden="true"></div>
+        <p class="mo-quote mo-in" ${at(1100)}>${esc(t.line)}</p>
+      </div>`,
+    onShow: () => {
+      // TODO(audio): only antiquity beds exist; commission medieval, industrial and modern
+      // beds (DIRECTION §9) and crossfade here. Until then the current bed keeps playing.
+      try {
+        playEraBed(g.playerInWar());
+      } catch {
+        /* audio is optional */
+      }
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Palace reward (task 34, PRES-03/04)                                  */
+/* ------------------------------------------------------------------ */
+
+export function palaceMoment(m: Moments, reasons: string[]): MomentSpec {
+  const g = m.game!;
+  const p = ensurePresentation(g);
+  const lead = reasons[reasons.length - 1] ?? 'Your people wish to honour you.';
+  return {
+    kind: 'palace',
+    label: 'The people honour you: improve your palace',
+    blocking: true,
+    keepOnSkipAll: false,
+    briefMs: 0,
+    html: `
+      <div class="mo-palace-bg" aria-hidden="true"></div>
+      <section class="mo-card mo-palace-card s-parch" data-mo-interactive>
+        <div class="mo-eyebrow mo-eyebrow--ink mo-in" ${at(150)}>The people honour you</div>
+        <h1 class="mo-title mo-in" ${at(250)}>Improve your palace</h1>
+        <p class="mo-lead mo-in" ${at(350)}>${esc(lead)} ${p.palace.points > 1 ? `You have ${p.palace.points} improvements to place.` : 'Choose where the builders begin.'}</p>
+        <div class="mo-in" ${at(450)}>${palaceChooserHtml(g, { moment: true, app: m.app })}</div>
+      </section>`,
+    bind: (layer, api) =>
+      bindPalaceChooser(m.app, layer, {
+        // Show the finished work for a beat before moving on.
+        onDone: () => {
+          const hall = layer.querySelector('.pl-hall') as HTMLElement | null;
+          const k = Number(hall?.style.getPropertyValue('--k')) || 2;
+          const wrap = layer.querySelector('.pl-hall-wrap') as HTMLElement | null;
+          if (wrap) wrap.innerHTML = palaceHallHtml(ensurePresentation(g).palace.tiers, k);
+          wrap?.querySelector('.pl-hall')?.classList.add('is-built');
+          layer.querySelectorAll<HTMLButtonElement>('.pl-area, [data-testid="palace-later"]').forEach((b) => (b.disabled = true));
+          const build = layer.querySelector('[data-testid="palace-build"]') as HTMLButtonElement | null;
+          if (build) {
+            build.disabled = true;
+            build.textContent = 'The builders are at work';
+          }
+          window.setTimeout(() => api.advance(), reduceMotion() ? 500 : 1200);
+        },
+        onLater: () => api.advance(),
+      }),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Historians (ADV-11)                                                 */
+/* ------------------------------------------------------------------ */
+
+export function historiansHtml(game: Game, rep = historiansReport(game)): string {
+  const topic = HISTORY_TOPICS[rep.metric];
+  const max = Math.max(1, ...rep.rows.map((r) => r.value));
+  return `
+    <div class="mo-eyebrow mo-eyebrow--ink">The historians' report · ${yearLabel(rep.year)}</div>
+    <h1 class="mo-title">${esc(topic.title)}</h1>
+    <p class="mo-lead">The learned men and women of the world have ranked its peoples, ${esc(topic.line)}.</p>
+    <ol class="mo-hist" data-testid="historians-list">
+      ${rep.rows
+        .map(
+          (r, i) => `<li class="mo-hist-row${r.isPlayer ? ' is-player' : ''}" style="--civ:${r.known ? CIVS[r.civId]?.color ?? '#888' : '#9a8a70'};--w:${Math.max(4, Math.round((r.value / max) * 100))}%;--d:${300 + i * 90}ms">
+            <span class="mo-hist-rank">${i + 1}</span>
+            <span class="mo-hist-name">${r.known ? esc(r.name) : 'An unknown people'}${r.isPlayer ? ' <em>(you)</em>' : ''}</span>
+            <span class="mo-hist-bar" aria-hidden="true"><i></i></span>
+            <span class="mo-hist-val">${r.value.toLocaleString()} ${esc(topic.unit)}</span>
+          </li>`
+        )
+        .join('')}
+    </ol>`;
+}
+
+export function historiansMoment(m: Moments): MomentSpec {
+  const g = m.game!;
+  markHistoriansShown(g);
+  return {
+    kind: 'historians',
+    label: "The historians' report",
+    briefMs: 0,
+    html: `
+      <section class="mo-card mo-hist-card s-parch" data-mo-interactive>
+        ${historiansHtml(g)}
+        <div class="mo-actions"><button type="button" class="mo-btn mo-btn--primary" data-mo-primary data-testid="moment-continue">Continue</button></div>
+      </section>`,
+    bind: (layer, api) => layer.querySelector('[data-testid="moment-continue"]')?.addEventListener('click', () => api.advance()),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Intro (PRES-01)                                                     */
+/* ------------------------------------------------------------------ */
+
+export function introMoment(m: Moments, game: Game): MomentSpec {
+  const pid = game.config.playerCivId;
+  const civ = CIVS[pid];
+  const leader = game.leaderOf(pid);
+  const reduced = reduceMotion();
+  return {
+    kind: 'intro',
+    label: `The ${civ?.name ?? ''} begin`,
+    briefMs: 2600,
+    html: `
+      <div class="mo-intro-bg${reduced ? '' : ' is-drift'}" style="background-image:url(./assets/title_splash.png)" aria-hidden="true"></div>
+      <div class="mo-intro-scrim" aria-hidden="true"></div>
+      <div class="mo-intro">
+        <div class="mo-eyebrow mo-in" ${at(300)}>${yearLabel(game.year)}</div>
+        <p class="mo-intro-line mo-in" ${at(900)}>The world is young. Across its unmapped lands, small bands of people follow the rivers and the herds.</p>
+        <p class="mo-intro-line mo-in" ${at(2200)}>One of them will build a civilization to stand the test of time.</p>
+        <h1 class="mo-intro-civ mo-track" ${at(3400)} data-testid="moment-intro-civ">The ${esc(civ?.name ?? '')}</h1>
+        <p class="mo-intro-leader mo-in" ${at(4100)}>led by ${esc(leader)}</p>
+        <button type="button" class="mo-btn mo-btn--primary mo-in" ${at(4600)} data-mo-primary data-testid="moment-begin">Begin</button>
+      </div>`,
+    bind: (layer, api) => layer.querySelector('[data-testid="moment-begin"]')?.addEventListener('click', () => {
+      sfxUiConfirm();
+      api.advance();
+    }),
+  };
+}

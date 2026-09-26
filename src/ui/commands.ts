@@ -10,6 +10,9 @@ import { CIVS } from '../game/types';
 import { esc, showSaves } from './screens';
 import { glyph } from './glyphs';
 import { showWorldReport } from './reports';
+import { showThroneRoom } from './palaceUi';
+import { showHighCouncil } from './councilUi';
+import { showWondersLedger, showHistorians } from './ledgerUi';
 import {
   showFindCity,
   centerOnCapital,
@@ -182,6 +185,7 @@ export const COMMANDS: Command[] = [
   { id: 'capital', group: 'kingdom', label: 'Centre on Capital', keys: [k('c', { shift: true })], run: (a) => centerOnCapital(a) },
   { id: 'gov', group: 'kingdom', label: 'Government', existing: 'btn-gov', sep: true, run: (a) => a.showGov() },
   { id: 'revolution', group: 'kingdom', label: 'REVOLUTION!', keys: [k('r', { shift: true })], run: (a) => a.showGov() },
+  { id: 'throne', group: 'kingdom', label: 'View Throne Room', keys: [k('h', { shift: true })], sep: true, run: (a) => showThroneRoom(a) },
   // View
   { id: 'viewpieces', group: 'view', label: 'View Pieces', keys: [k('v')], mapOnly: true, run: (a) => toggleViewPieces(a), checked: () => view.pieces, hint: 'Inspect tiles without moving units' },
   { id: 'hidden', group: 'view', label: 'Show Hidden Terrain', keys: [k('t')], mapOnly: true, run: (a) => toggleHiddenTerrain(a), checked: (a) => !!a.renderer?.hideUnitsAndCities },
@@ -209,9 +213,13 @@ export const COMMANDS: Command[] = [
   { id: 'science', group: 'advisors', label: 'Science Advisor', keys: [k('F6')], existing: 'btn-tech', run: (a) => click(a, 'btn-tech') },
   { id: 'intel', group: 'advisors', label: 'Intelligence Report', run: (a) => a.showAdvisors('intel') },
   { id: 'casualties', group: 'advisors', label: 'Casualty Timeline', keys: [k('d', { ctrl: true })], run: (a) => a.showAdvisors('casualties') },
+  { id: 'council', group: 'advisors', label: 'Consult High Council', sep: true, run: (a) => showHighCouncil(a) },
+  { id: 'palace', group: 'advisors', label: 'The Palace', run: (a) => showThroneRoom(a) },
   { id: 'overview', group: 'advisors', label: 'Advisors Overview', existing: 'btn-advisors', sep: true, run: (a) => a.showAdvisors('overview') },
   // World
   { id: 'wonders', group: 'world', label: 'Wonders of the World', keys: [k('F7')], run: (a) => showWorldReport(a, 'wonders') },
+  { id: 'ledger', group: 'world', label: 'Wonders Ledger', run: (a) => showWondersLedger(a) },
+  { id: 'historians', group: 'world', label: "Historians' Report", run: (a) => showHistorians(a) },
   { id: 'top5', group: 'world', label: 'Top 5 Cities', keys: [k('F8')], run: (a) => showWorldReport(a, 'top5') },
   { id: 'score', group: 'world', label: 'Civilization Score', keys: [k('F9')], visible: (a) => typeof x(a).showScore === 'function', run: (a) => x(a).showScore?.() },
   { id: 'demographics', group: 'world', label: 'Demographics', keys: [k('F11')], run: (a) => showWorldReport(a, 'demographics') },

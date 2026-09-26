@@ -43,7 +43,7 @@ export interface CouncilLine {
 
 function sire(game: Game): string {
   // Civ II addresses the ruler by title; keep it short and consistent.
-  return game.playerCiv.government === 'anarchy' ? 'My lord' : 'Sire';
+  return game.playerCiv.anarchyTurns > 0 ? 'My lord' : 'Sire';
 }
 
 function yieldOf(game: Game, c: City) {
