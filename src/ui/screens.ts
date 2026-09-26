@@ -10,6 +10,7 @@ import type { Game } from '../game/game';
 import type { City, GameLogEntry, GovernmentDef, Unit } from '../game/types';
 import { CIVS, UNIT_TYPES, BUILDINGS } from '../game/types';
 import { glyph } from './glyphs';
+import { citizenSrc, type CitizenKind } from './eraArt';
 import { playExit } from './motion';
 import { SPACE_CAPS, SPACE_PART_IDS, MODULE_LABEL, MODULE_KINDS, MODULE_KIND_CAP, nextModuleKind, type SpacePartSlot } from '../game/space';
 import type { SpaceModuleKind } from '../game/types';
@@ -694,7 +695,7 @@ export function renderCitiesTab(app: App): string {
   );
   const icon = (k: string) => `<img class="pix-icon" src="./assets/city-ui/${k}.png" alt="" width="16" height="16" />`;
   const face = (k: string, n: number) =>
-    n > 0 ? `<span class="mood-face mood-${k}" title="${n} ${k}"><img class="pix-icon" src="./assets/city-ui/${k}.png" alt="${k}" width="16" height="16" />${n}</span>` : '';
+    n > 0 ? `<span class="mood-face mood-${k}" title="${n} ${k}"><img class="pix-icon" src="${citizenSrc(k as CitizenKind, g)}" alt="${k}" width="16" height="16" />${n}</span>` : '';
   const body = rows
     .map(
       (r) => `<tr class="city-row${r.disorder ? ' is-disorder' : ''}${r.city.celebrating ? ' is-celebrating' : ''}" data-city-open="${r.city.id}" data-testid="city-list-row" tabindex="0">

@@ -209,6 +209,155 @@ async function momentShows(page: Page, kind: string, testId: string): Promise<bo
   return ok2;
 }
 
+
+/* ---------------- Era art (ADV-08, PRES-05, PRES-23) ---------------- */
+
+/** Run fn with a few advances of a later era granted to the player, then take them back. */
+async function withEra<T>(page: Page, techs: string[], fn: () => Promise<T>): Promise<T> {
+  const added = await page.evaluate((ts) => {
+    const civ = (window as unknown as W).__epochGame.playerCiv;
+    const add = ts.filter((t: string) => !civ.techs.includes(t));
+    civ.techs.push(...add);
+    return add;
+  }, techs);
+  try {
+    return await fn();
+  } finally {
+    await page.evaluate((add) => {
+      const civ = (window as unknown as W).__epochGame.playerCiv;
+      civ.techs = civ.techs.filter((t: string) => !add.includes(t));
+    }, added);
+  }
+}
+
+/** Open the High Council; report its era and the Scholar's bust row / era. */
+async function councilEra(page: Page): Promise<{ era: string; row: number; bustEra: string }> {
+  await reset(page);
+  await page.evaluate(() => {
+    const w = window as unknown as W & { __epochMoments?: string };
+    w.__epochMoments = 'full';
+    void w.__epochApp.moments.demo('council');
+  });
+  await page.getByTestId('high-council').waitFor({ timeout: 4000 });
+  const r = await page.evaluate(() => {
+    const m = document.querySelector('[data-testid="high-council"]') as HTMLElement;
+    const b = m.querySelector('[data-testid="council-science"] .adv-bust') as HTMLElement;
+    return { era: m.dataset.era ?? '', row: Number(b?.style.getPropertyValue('--r')), bustEra: b?.dataset.era ?? '' };
+  });
+  await page.evaluate(() => {
+    const w = window as unknown as W & { __epochMoments?: string };
+    w.__epochApp.moments.reset();
+    delete w.__epochMoments;
+  });
+  await reset(page);
+  return r;
+}
+
+async function imageSize(page: Page, src: string): Promise<[number, number]> {
+  return page.evaluate(
+    (u) =>
+      new Promise<[number, number]>((res) => {
+        const i = new Image();
+        i.onload = () => res([i.naturalWidth, i.naturalHeight]);
+        i.onerror = () => res([0, 0]);
+        i.src = u;
+      }),
+    src
+  );
+}
+
+const probeAdv08: P = async (page) => {
+  const [w, h] = await imageSize(page, './assets/advisors.png');
+  const base = await councilEra(page);
+  const med = await withEra(page, ['monotheism', 'feudalism'], () => councilEra(page));
+  const ind = await withEra(page, ['railroad', 'industrialization'], () => councilEra(page));
+  const mod = await withEra(page, ['computers', 'automobile'], () => councilEra(page));
+  const rows = [base, med, ind, mod].map((r) => r.row);
+  const ok =
+    w === 144 && h === 960 && med.era === 'medieval' && ind.era === 'industrial' && mod.era === 'modern' &&
+    med.row === 1 * 5 + 2 && ind.row === 2 * 5 + 2 && mod.row === 3 * 5 + 2 && new Set(rows.slice(1)).size === 3 &&
+    [med, ind, mod].every((r) => r.bustEra === r.era);
+  return { ok, note: `advisors.png ${w}×${h}: 5 advisors × 3 moods × 4 era costumes; Scholar's bust row by era ${base.era}:${base.row} medieval:${med.row} industrial:${ind.row} modern:${mod.row} (toga → robe → frock coat → suit; scripts/art/moments/advisors.mjs)` };
+};
+
+const probePres05: P = async (page) => {
+  // Stage a real disagreement: war with a known rival (restored afterwards).
+  const staged = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const pc = g.config.playerCivId;
+    const civ = g.playerCiv;
+    const rival = g.civs.find((c: any) => c && c.alive && !c.isBarbarian && c.id !== pc && c.inGame !== false);
+    if (!rival) return null;
+    const snap = { met: [...civ.met], war: [...civ.atWar], rwar: [...rival.atWar], rid: rival.id };
+    if (!civ.met.includes(rival.id)) civ.met.push(rival.id);
+    if (!civ.atWar.includes(rival.id)) civ.atWar.push(rival.id);
+    if (!rival.atWar.includes(pc)) rival.atWar.push(pc);
+    return snap;
+  });
+  let r = { debate: false, topic: '', lines: 0, speakers: 0, lit: 0, stepped: false, dismissed: false, era: '' };
+  try {
+    await reset(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W & { __epochMoments?: string };
+      w.__epochMoments = 'full';
+      void w.__epochApp.moments.demo('council');
+    });
+    await page.getByTestId('high-council').waitFor({ timeout: 4000 });
+    r.era = (await page.getByTestId('high-council').getAttribute('data-era')) ?? '';
+    r.debate = await page.getByTestId('council-debate').isVisible({ timeout: 3000 }).catch(() => false);
+    if (r.debate) {
+      r.topic = (await page.getByTestId('council-debate').getAttribute('data-topic')) ?? '';
+      await page.locator('.cd-line.is-shown').first().waitFor({ timeout: 3000 });
+      r.lines = await page.getByTestId('debate-line').count();
+      r.speakers = await page.evaluate(() => new Set([...document.querySelectorAll('[data-testid="debate-line"]')].map((e) => (e as HTMLElement).dataset.speaker)).size);
+      const before = Number(await page.getByTestId('council-debate').getAttribute('data-step'));
+      await page.getByTestId('council-debate-next').click();
+      const after = Number(await page.getByTestId('council-debate').getAttribute('data-step'));
+      r.stepped = after > before || after === r.lines;
+      r.lit = await page.locator('.cd-side.is-speaking').count();
+      await page.getByTestId('council-debate-dismiss').click();
+      await page.waitForTimeout(300);
+      r.dismissed = (await page.getByTestId('council-debate').count()) === 0 && (await page.getByTestId('high-council').isVisible());
+    }
+  } finally {
+    await page.evaluate(() => {
+      const w = window as unknown as W & { __epochMoments?: string };
+      w.__epochApp.moments.reset();
+      delete w.__epochMoments;
+    });
+    await page.evaluate((snap) => {
+      if (!snap) return;
+      const g = (window as unknown as W).__epochGame;
+      const civ = g.playerCiv;
+      civ.met = snap.met;
+      civ.atWar = snap.war;
+      g.civs[snap.rid].atWar = snap.rwar;
+    }, staged);
+    await reset(page);
+  }
+  const ok = r.debate && r.lines >= 2 && r.lines <= 3 && r.speakers === 2 && r.lit === 1 && r.stepped && r.dismissed && !!r.era;
+  return { ok, note: `High Council in ${r.era || '?'} costume; advisors argue when their advice conflicts (${r.topic || 'no debate'}: ${r.lines} lines, 2 speakers, speaking bust lit=${r.lit}, Go on stepped=${r.stepped}, dismissed=${r.dismissed}); council.ts councilDebate` };
+};
+
+const probePres23: P = async (page) => {
+  const faceSrc = async () => {
+    await openCity(page);
+    const src = await page.locator('[data-testid="citizen-strip"] img.citizen-face').first().getAttribute('src').catch(() => null);
+    await reset(page);
+    return src ?? '';
+  };
+  const base = await faceSrc();
+  const ind = await withEra(page, ['railroad', 'industrialization'], faceSrc);
+  const mod = await withEra(page, ['computers', 'automobile'], faceSrc);
+  const kinds = ['happy', 'content', 'unhappy', 'entertainer', 'taxman', 'scientist'];
+  let loaded = 0;
+  for (const era of ['ancient', 'medieval', 'industrial', 'modern'])
+    for (const k of kinds) if ((await imageSize(page, `./assets/city-ui/${era}/${k}.png`))[0] === 16) loaded++;
+  const adv = await withEra(page, ['railroad', 'industrialization'], () => councilEra(page));
+  const ok = /city-ui\/(ancient|medieval)\//.test(base) && ind.includes('/city-ui/industrial/') && mod.includes('/city-ui/modern/') && loaded === 24 && adv.era === 'industrial';
+  return { ok, note: `citizen faces by era (${loaded}/24 city-ui/<era>/*.png): ${base.split('/').slice(-2).join('/')} → ${ind.split('/').slice(-2).join('/')} → ${mod.split('/').slice(-2).join('/')}; advisers dress for the era (${adv.era}); cities by era since gaps2` };
+};
+
 const PROBES: Record<string, P> = {
   // ---------------- UI: menus & hotkeys ----------------
   'UI-06': async (page) => {
@@ -400,7 +549,7 @@ const PROBES: Record<string, P> = {
     await reset(page);
     return { ok, note: 'Diplomacy header "Our reputation: …" + per-civ reputation lines' };
   },
-  'ADV-08': async (page) => ({ ok: await momentShows(page, 'council', 'council-science'), note: 'five original pixel-bust advisors × 3 moods (public/assets/advisors.png); no era costumes' }),
+  'ADV-08': probeAdv08,
   'ADV-09': async (page) => ({ ok: await momentShows(page, 'advice', 'advisor-popup'), note: 'volunteered advisor popup after the turn report (urgent only, rate-limited, dismissible, "Don\'t advise me")' }),
   'ADV-10': async (page) => {
     const r = await page.evaluate(() => {
@@ -660,7 +809,7 @@ const PROBES: Record<string, P> = {
   },
   'PRES-03': async (page) => ({ ok: await momentShows(page, 'throne', 'throne-room'), note: 'Throne Room: pixel hall, 6 areas × 4 tiers, player picks the area; persists in saves; Shift+H' }),
   'PRES-04': async (page) => ({ ok: await momentShows(page, 'palace', 'moment-palace'), note: '"The people honour you" palace moment on milestones (cities, advances, wonders, eras, peace); Later keeps the point' }),
-  'PRES-05': async (page) => ({ ok: await momentShows(page, 'council', 'high-council'), note: 'High Council: five advisors, moods from game state; no era costumes or arguing' }),
+  'PRES-05': probePres05,
   'PRES-06': async (page) => ({ ok: await momentShows(page, 'wonder', 'moment-wonder'), note: 'wonder ceremony: 10× sprite in an arch, name, city, year, quote, effect and ledger; stinger in sync' }),
   'PRES-07': async (page) => {
     const r = await page.evaluate(() => {
@@ -692,7 +841,7 @@ const PROBES: Record<string, P> = {
   'PRES-19': async () => ({ ok: true, note: 'stingers: wonder, tech, war declared, victory, defeat' }),
   'PRES-20': async () => ({ ok: false, note: 'end screen is a static modal with banner + 4 stats' }),
   'PRES-21': async () => ({ ok: true, note: 'revolution prompt modal, log/turn report notices' }),
-  'PRES-23': async () => ({ ok: false, note: 'no era variants for cities, citizens or advisers' }),
+  'PRES-23': probePres23,
   'PRES-24': MISSING('launch animation'),
   // ---------------- SAVE ----------------
   'SAVE-01': async (page) => {
@@ -1898,9 +2047,9 @@ const GAPS2_BUILD: Record<string, P> = {
   },
   'PRES-24': async () => ({ ok: true, note: 'launch film from the capital (countdown, ignition, ascent) and arrival film (launchUi.ts); proven by e2e/gaps2-pres.spec.ts (the audit game must not launch)' }),
   'PRES-20': async () => ({ ok: true, note: 'animated end sequence: score count-up, history replay, Hall of Fame entry (endAnim.ts), arrival film for space wins, Retire flow; e2e/gaps2-pres.spec.ts' }),
-  'ADV-08': async (page) => ({ ok: false, note: `advisor busts × 3 moods (council visible=${await momentShows(page, 'council', 'council-science')}); no era costumes` }),
-  'PRES-05': async (page) => ({ ok: false, note: `High Council shows five advisers (visible=${await momentShows(page, 'council', 'high-council')}); no era costumes or arguing` }),
-  'PRES-23': async () => ({ ok: false, note: 'cities change with era (map sprites + City View); citizens and advisers do not' }),
+  'ADV-08': probeAdv08,
+  'PRES-05': probePres05,
+  'PRES-23': probePres23,
   'CHT-15': async (page, form) => {
     await menuCmd(page, form, 'cheat-king');
     const ok = await page.getByTestId('edit-king').isVisible({ timeout: 2000 }).catch(() => false);

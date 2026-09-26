@@ -622,13 +622,18 @@
  {
   "id": "ADV-08",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "public/assets/advisors.png; src/ui/councilUi.ts; probe ADV-08",
-  "gap": "Five original pixel-bust advisers with three moods each; no era costumes (each era would need five new busts × 3 moods).",
+  "status": "PASS",
+  "evidence": "public/assets/advisors.png (144×960); scripts/art/moments/advisors.mjs; src/ui/councilUi.ts portraitHtml; src/ui/eraArt.ts; probe ADV-08",
+  "gap": "eraart: five original pixel-bust advisers × 3 moods × 4 era costumes (ancient, medieval, industrial, modern). Face, skin, hair and signature colour stay; costume, headgear and props change with the era (e.g. the Steward: toga and wax tablet, fur robe and chain, frock coat and watch chain, suit and tie). Busts in the council, popups and the discovery moment follow the player's era.",
   "moments": {
    "from": "MISSING",
    "evidence": "public/assets/advisors.png; scripts/art/moments/advisors.mjs; probe ADV-08",
    "note": "Five original pixel-bust advisors × 3 moods (neutral, pleased, worried) in the council, popups and the discovery moment. No era costumes."
+  },
+  "eraart": {
+   "from": "PARTIAL",
+   "evidence": "public/assets/advisors.png (144×960); scripts/art/moments/advisors.mjs; src/ui/councilUi.ts portraitHtml; src/ui/eraArt.ts; probe ADV-08",
+   "note": "Advisers wear the player's era: 60 hand-built busts from one deterministic generator; the sheet is era-major (row = era × 5 + advisor). Contact sheet docs/art/contact-advisors-eras.png."
   }
  },
  {
@@ -1165,13 +1170,18 @@
  {
   "id": "PRES-05",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/ui/councilUi.ts showHighCouncil; probe PRES-05",
-  "gap": "High Council (moments wave): five advisers with moods from game state, and a Graphic Options toggle (gaps2). No era costumes, and they do not argue.",
+  "status": "PASS",
+  "evidence": "src/ui/councilUi.ts showHighCouncil, runDebate; src/game/council.ts councilDebate; src/ui/council.css; probe PRES-05",
+  "gap": "eraart: the High Council wears the player's era, and when two advisers' advice conflicts they argue: a 2–3 line exchange from real game state (war budget, disorder, war or peace, research funding, garrisons, tax split). The speaking bust lights up and changes mood; Go on, Thank you both and Enough dismiss it. Still no video (DIVERGENT in spirit: pixel busts instead of FMV actors).",
   "moments": {
    "from": "MISSING",
    "evidence": "src/ui/councilUi.ts; src/game/council.ts; probe PRES-05",
    "note": "Five fictional advisors (Steward, Merchant, Scholar, Marshal, Envoy) with moods from game state. No era costumes, video or arguing."
+  },
+  "eraart": {
+   "from": "PARTIAL",
+   "evidence": "src/ui/councilUi.ts showHighCouncil, runDebate; src/game/council.ts councilDebate; src/ui/council.css; probe PRES-05",
+   "note": "Arguing council plus era costumes. Screenshots in docs/design/eraart/."
   }
  },
  {
@@ -1323,10 +1333,15 @@
  {
   "id": "PRES-23",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "public/assets/cities_styles.png; src/ui/cityViewArt.ts; probe PRES-23",
-  "gap": "gaps2: cities change with era and culture (map sprites and City View). Citizens and advisers keep one look.",
-  "gaps2_from": "MISSING"
+  "status": "PASS",
+  "evidence": "public/assets/city-ui/<era>/*.png; scripts/art/icons/citizens.mjs; src/ui/eraArt.ts citizenSrc; public/assets/cities_styles.png; probe PRES-23",
+  "gap": "Cities change with era and culture (gaps2: map sprites and City View). eraart: citizens (happy, content, unhappy, entertainer, taxman, scientist) have four era variants that keep the icon-pass shapes and colours (laurel, hood, flat cap, headphones; jester to ringmaster to pop star; purse to bank card; alembic to atom), shown in the city screen, city list, attitude report and HUD. Advisers dress for the era (ADV-08).",
+  "gaps2_from": "MISSING",
+  "eraart": {
+   "from": "PARTIAL",
+   "evidence": "public/assets/city-ui/<era>/*.png; scripts/art/icons/citizens.mjs; src/ui/eraArt.ts citizenSrc; public/assets/cities_styles.png; probe PRES-23",
+   "note": "Citizens and advisers now change with the era. Contact sheet docs/art/contact-citizens-eras.png."
+  }
  },
  {
   "id": "PRES-24",

@@ -18,6 +18,7 @@ import { estimateResearchTurns } from '../game/tech';
 import { countCivPollution } from '../game/pollution';
 import { glyph } from './glyphs';
 import { emptyState, emptyRow } from './emptyState';
+import { citizenSrc } from './eraArt';
 import { esc, fmtYear } from './screens';
 import { openPediaEntry, openTaxRates } from './commands';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
@@ -29,8 +30,10 @@ import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
 const civName = (id: number) => CIVS[id]?.name ?? (id === BARBARIAN_CIV_ID ? 'Barbarians' : 'Unknown');
 const swatch = (id: number) => `<span class="civ-swatch rpt-swatch" style="background:${CIVS[id]?.color ?? '#888'}"></span>`;
 const icon = (k: string) => `<img class="pix-icon" src="./assets/city-ui/${k}.png" alt="" width="16" height="16" />`;
-const face = (k: 'happy' | 'content' | 'unhappy', n: number) =>
-  `<span class="mood-face mood-${k}" title="${n} ${k}">${icon(k)}${n}</span>`;
+/** A citizen face in the player's era (PRES-23). */
+const faceIcon = (g: Game, k: 'happy' | 'content' | 'unhappy') => `<img class="pix-icon" src="${citizenSrc(k, g)}" alt="" width="16" height="16" />`;
+const face = (g: Game, k: 'happy' | 'content' | 'unhappy', n: number) =>
+  `<span class="mood-face mood-${k}" title="${n} ${k}">${faceIcon(g, k)}${n}</span>`;
 
 function cityYield(g: Game, c: City) {
   return calcCityYield(c, g.map, g.civs[c.civId]!, g.capitalDistance(c), g.cities);
@@ -182,7 +185,7 @@ export function renderAttitudeTab(app: App): string {
       return `<tr class="city-row${riot ? ' is-disorder' : ''}" data-city-open="${c.id}" data-testid="att-row" tabindex="0">
         <td data-label="City"><strong>${esc(c.name)}</strong></td>
         <td data-label="Size" class="num">${c.size}</td>
-        <td data-label="Citizens" class="c-moodfaces">${face('happy', c.happy)}${face('content', c.content)}${face('unhappy', c.unhappy)}${spec(c) ? `<span class="muted"> +${spec(c)} spec.</span>` : ''}</td>
+        <td data-label="Citizens" class="c-moodfaces">${face(g, 'happy', c.happy)}${face(g, 'content', c.content)}${face(g, 'unhappy', c.unhappy)}${spec(c) ? `<span class="muted"> +${spec(c)} spec.</span>` : ''}</td>
         <td data-label="Mood">${state}</td>
       </tr>`;
     })
@@ -214,9 +217,9 @@ export function renderAttitudeTab(app: App): string {
     <p class="rpt-lead">The Attitude Advisor reports how your people feel, city by city, and how rival leaders regard you.</p>
     <div class="rpt-totals" data-testid="attitude-totals">
       <span class="tot-k">Empire</span>
-      <span>${icon('happy')} ${tot.happy} happy</span>
-      <span>${icon('content')} ${tot.content} content</span>
-      <span>${icon('unhappy')} ${tot.unhappy} unhappy</span>
+      <span>${faceIcon(g, 'happy')} ${tot.happy} happy</span>
+      <span>${faceIcon(g, 'content')} ${tot.content} content</span>
+      <span>${faceIcon(g, 'unhappy')} ${tot.unhappy} unhappy</span>
       <span class="muted">· luxuries ${pc.luxRate * 10}%</span>
     </div>
     <table class="city-table att-table">

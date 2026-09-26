@@ -1,0 +1,107 @@
+/*
+ * The council argues (Civ II PRES-05): two advisors face each other across a short
+ * exchange. The speaker lights up in brass and wears the line's mood; the listener dims.
+ * Parchment bubbles, oak arches, transform / opacity motion only. Tokens from moments.css.
+ */
+
+.council-debate {
+  margin: 0 auto 18px;
+  max-width: 900px;
+  padding: 12px 16px 12px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(255, 248, 228, 0.78), rgba(244, 232, 200, 0.62));
+  box-shadow: 0 0 0 1px rgba(90, 65, 15, 0.35), 0 1px 0 rgba(255, 244, 214, 0.6) inset, 0 6px 16px rgba(31, 23, 15, 0.16);
+  animation: mo-rise 360ms var(--mo-ease-out) both;
+}
+.council-debate.is-out { animation: mo-fade-out 170ms var(--mo-ease-in) both; }
+
+.cd-head { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-bottom: 10px; text-align: center; }
+.cd-kicker { font: 700 var(--fs-micro)/1.2 var(--mo-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--mo-brass-600); }
+.cd-title { font: 700 var(--fs-h3)/1.15 var(--mo-display); letter-spacing: 0.03em; color: var(--mo-ink-900); }
+
+.cd-stage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'a lines b';
+  align-items: center;
+  gap: 16px;
+}
+.cd-a { grid-area: a; }
+.cd-b { grid-area: b; }
+.cd-lines { grid-area: lines; }
+
+.cd-side {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 220ms var(--mo-ease-out), transform 220ms var(--mo-ease-out), filter 220ms var(--mo-ease-out);
+}
+.cd-side figcaption b { font: 700 var(--fs-small)/1.1 var(--mo-display); letter-spacing: 0.03em; color: var(--mo-ink-900); }
+.cd-arch {
+  display: grid;
+  place-items: end center;
+  width: calc(48px * 2 + 10px);
+  height: calc(48px * 2 + 8px);
+  border-radius: 60px 60px 6px 6px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #4a3a52 0%, #241a26 70%);
+  box-shadow: 0 0 0 2px var(--mo-oak-950), 0 0 0 4px var(--mo-brass-500), 0 0 0 5px var(--mo-oak-950);
+  transition: box-shadow 220ms var(--mo-ease-out);
+}
+.cd-side .cd-arch:has(.adv-bust[data-mood='worried']) { background: radial-gradient(circle at 50% 35%, #5a2a26 0%, #26140f 70%); }
+.cd-side .cd-arch:has(.adv-bust[data-mood='pleased']) { background: radial-gradient(circle at 50% 35%, #34523a 0%, #16241a 70%); }
+.adv-bust.is-facing { transform: scaleX(-1); }
+
+.cd-side.is-speaking { transform: translateY(-3px) scale(1.04); }
+.cd-side.is-speaking .cd-arch {
+  box-shadow: 0 0 0 2px var(--mo-oak-950), 0 0 0 4px var(--mo-brass-300), 0 0 0 5px var(--mo-oak-950), 0 0 18px 6px rgba(243, 217, 139, 0.55);
+}
+.cd-side.is-listening { opacity: 0.8; filter: saturate(0.7) brightness(0.96); }
+
+.cd-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cd-line {
+  --mood: var(--mo-brass-500);
+  position: relative;
+  max-width: 92%;
+  padding: 7px 12px 8px;
+  border-radius: 10px;
+  background: var(--mo-parch-50);
+  box-shadow: 0 0 0 1px rgba(90, 65, 15, 0.28), inset 3px 0 0 var(--mood);
+  color: var(--mo-ink-900);
+  opacity: 0.7;
+  transition: opacity 200ms var(--mo-ease-out), box-shadow 200ms var(--mo-ease-out);
+}
+.cd-line:not(.is-shown) { visibility: hidden; }
+.cd-line.is-shown { animation: cd-in 280ms var(--mo-ease-out) both; }
+.cd-line.is-current { opacity: 1; box-shadow: 0 0 0 1px var(--mo-brass-500), inset 3px 0 0 var(--mood), 0 3px 10px rgba(31, 23, 15, 0.14); }
+.cd-line.is-worried { --mood: #c2493a; }
+.cd-line.is-pleased { --mood: #4f9a5b; }
+.cd-line.from-a { align-self: flex-start; border-top-left-radius: 2px; }
+.cd-line.from-b { align-self: flex-end; border-top-right-radius: 2px; background: var(--mo-parch-100); box-shadow: 0 0 0 1px rgba(90, 65, 15, 0.28), inset -3px 0 0 var(--mood); text-align: right; }
+.cd-line.from-b.is-current { box-shadow: 0 0 0 1px var(--mo-brass-500), inset -3px 0 0 var(--mood), 0 3px 10px rgba(31, 23, 15, 0.14); }
+.cd-who { display: block; font: 700 var(--fs-micro)/1.3 var(--mo-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--mo-brass-700); }
+.cd-text { display: block; font: italic 500 var(--fs-body)/1.35 var(--mo-serif); }
+@keyframes cd-in { from { opacity: 0; transform: translateY(6px); } }
+
+.cd-foot { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+/* The advisor speaking in the argument also lifts out of the row of cards. */
+.council-card { transition: transform 220ms var(--mo-ease-out), box-shadow 220ms var(--mo-ease-out); }
+.council-card.is-speaking {
+  transform: translateY(-3px);
+  box-shadow: 0 0 0 2px var(--mo-brass-400), 0 1px 0 rgba(255, 244, 214, 0.5) inset, 0 6px 14px rgba(31, 23, 15, 0.22), inset 0 3px 0 var(--mood, transparent);
+}
+
+/* Phones: both busts side by side above the exchange. */
+@media (max-width: 700px) {
+  .council-debate { padding: 10px 10px 10px; margin-bottom: 12px; }
+  .cd-stage { grid-template-columns: 1fr 1fr; grid-template-areas: 'a b' 'lines lines'; gap: 10px 12px; }
+  .cd-line { max-width: 94%; }
+}
+
+html.reduce-motion .council-debate, html.reduce-motion .council-debate *, html.reduce-motion .council-card { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .council-debate, .council-debate *, .council-card { animation: none !important; transition: none !important; }
+}

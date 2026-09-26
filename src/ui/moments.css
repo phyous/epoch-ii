@@ -797,7 +797,8 @@
   width: calc(48px * var(--k));
   height: calc(48px * var(--k));
   background-repeat: no-repeat;
-  background-size: calc(144px * var(--k)) calc(240px * var(--k));
+  /* 3 moods × (4 eras × 5 advisors) — scripts/art/build-moments.mjs */
+  background-size: calc(144px * var(--k)) calc(960px * var(--k));
   background-position: calc(var(--c) * -48px * var(--k)) calc(var(--r) * -48px * var(--k));
   image-rendering: pixelated;
 }

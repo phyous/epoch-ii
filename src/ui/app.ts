@@ -63,6 +63,7 @@ import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
 import { emptyState } from './emptyState';
+import { citizenSrc } from './eraArt';
 import { playExit, watchEnter } from './motion';
 import { confirmAction, confirmDialog } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
@@ -6561,6 +6562,9 @@ export class App {
     const s = meta?.size ?? 16;
     const tip = title || name;
     const strip = Math.max(1, icons.length) * s;
+    // Citizen faces follow the player's era (PRES-23).
+    if (name === 'happy' || name === 'unhappy' || name === 'content')
+      return `<span class="sheet-icon" title="${tip}" style="width:${s}px;height:${s}px;background-image:url(${citizenSrc(name, this.game)});background-size:${s}px ${s}px"></span>`;
     return `<span class="sheet-icon" title="${tip}" style="width:${s}px;height:${s}px;background-image:url(./assets/icons.png);background-position:-${idx * s}px 0;background-size:${strip}px ${s}px"></span>`;
   }
 
@@ -6595,11 +6599,11 @@ export class App {
   ): string {
     const faces: string[] = [];
     for (let i = 0; i < happy; i++)
-      faces.push(`<img class="citizen-face" src="./assets/city-ui/happy.png" alt="happy" title="Happy" width="16" height="16" />`);
+      faces.push(`<img class="citizen-face" src="${citizenSrc('happy', this.game)}" alt="happy" title="Happy" width="16" height="16" />`);
     for (let i = 0; i < content; i++)
-      faces.push(`<img class="citizen-face" src="./assets/city-ui/content.png" alt="content" title="Content" width="16" height="16" />`);
+      faces.push(`<img class="citizen-face" src="${citizenSrc('content', this.game)}" alt="content" title="Content" width="16" height="16" />`);
     for (let i = 0; i < unhappy; i++)
-      faces.push(`<img class="citizen-face" src="./assets/city-ui/unhappy.png" alt="unhappy" title="Unhappy" width="16" height="16" />`);
+      faces.push(`<img class="citizen-face" src="${citizenSrc('unhappy', this.game)}" alt="unhappy" title="Unhappy" width="16" height="16" />`);
     const specKinds = [
       ['entertainer', 'Entertainer', 'entertainers'],
       ['taxman', 'Taxman', 'taxmen'],
@@ -6609,7 +6613,7 @@ export class App {
     for (const [k, label, plural] of specKinds) {
       const n = Math.max(0, Math.floor(specialists[k] || 0));
       for (let i = 0; i < n; i++)
-        faces.push(`<img class="citizen-face specialist" data-testid="citizen-${k}" src="./assets/city-ui/${k}.png" alt="${k}" title="${label}" width="16" height="16" />`);
+        faces.push(`<img class="citizen-face specialist" data-testid="citizen-${k}" src="${citizenSrc(k, this.game)}" alt="${k}" title="${label}" width="16" height="16" />`);
       if (n > 0) specBits.push(`${n} ${n === 1 ? k : plural}`);
     }
     const moodCount = happy + content + unhappy;
@@ -6636,13 +6640,13 @@ export class App {
       ${item('./assets/city-ui/gold.png', 'Gold')}
       ${item('./assets/city-ui/science.png', 'Science')}
       <span class="yield-leg-sep" aria-hidden="true"></span>
-      ${item('./assets/city-ui/happy.png', 'Happy')}
-      ${item('./assets/city-ui/content.png', 'Content')}
-      ${item('./assets/city-ui/unhappy.png', 'Unhappy')}
+      ${item(citizenSrc('happy', this.game), 'Happy')}
+      ${item(citizenSrc('content', this.game), 'Content')}
+      ${item(citizenSrc('unhappy', this.game), 'Unhappy')}
       <span class="yield-leg-sep" aria-hidden="true"></span>
-      ${item('./assets/city-ui/entertainer.png', 'Entertainer')}
-      ${item('./assets/city-ui/taxman.png', 'Taxman')}
-      ${item('./assets/city-ui/scientist.png', 'Scientist')}
+      ${item(citizenSrc('entertainer', this.game), 'Entertainer')}
+      ${item(citizenSrc('taxman', this.game), 'Taxman')}
+      ${item(citizenSrc('scientist', this.game), 'Scientist')}
     </div>`;
   }
 
@@ -7149,21 +7153,21 @@ export class App {
     for (let i = 0; i < specs.entertainer; i++) {
       specFaces.push(
         `<button type="button" class="citizen-face specialist" data-testid="spec-entertainer" data-spec="entertainer" title="Entertainer (+1 happy) — click to cycle" aria-label="Entertainer">
-          <img src="./assets/city-ui/entertainer.png" alt="entertainer" width="16" height="16" />
+          <img src="${citizenSrc('entertainer', this.game)}" alt="entertainer" width="16" height="16" />
         </button>`
       );
     }
     for (let i = 0; i < specs.taxman; i++) {
       specFaces.push(
         `<button type="button" class="citizen-face specialist" data-testid="spec-taxman" data-spec="taxman" title="Taxman (+3 gold) — click to cycle" aria-label="Taxman">
-          <img src="./assets/city-ui/taxman.png" alt="taxman" width="16" height="16" />
+          <img src="${citizenSrc('taxman', this.game)}" alt="taxman" width="16" height="16" />
         </button>`
       );
     }
     for (let i = 0; i < specs.scientist; i++) {
       specFaces.push(
         `<button type="button" class="citizen-face specialist" data-testid="spec-scientist" data-spec="scientist" title="Scientist (+3 science) — click to cycle" aria-label="Scientist">
-          <img src="./assets/city-ui/scientist.png" alt="scientist" width="16" height="16" />
+          <img src="${citizenSrc('scientist', this.game)}" alt="scientist" width="16" height="16" />
         </button>`
       );
     }
@@ -7172,13 +7176,13 @@ export class App {
         ${specFaces.join('') || '<span class="muted">No specialists</span>'}
         <span class="specialist-actions">
           <button type="button" data-testid="btn-add-entertainer" ${idle <= 0 ? 'disabled' : ''} title="Assign entertainer (+1 happy)">
-            <img class="pix-icon" src="./assets/city-ui/entertainer.png" alt="" width="16" height="16" /> Ent
+            <img class="pix-icon" src="${citizenSrc('entertainer', this.game)}" alt="" width="16" height="16" /> Ent
           </button>
           <button type="button" data-testid="btn-add-taxman" ${idle <= 0 || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Taxmen need a city of size 5+' : 'Assign taxman (+3 gold)'}">
-            <img class="pix-icon" src="./assets/city-ui/taxman.png" alt="" width="16" height="16" /> Tax
+            <img class="pix-icon" src="${citizenSrc('taxman', this.game)}" alt="" width="16" height="16" /> Tax
           </button>
           <button type="button" data-testid="btn-add-scientist" ${idle <= 0 || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Scientists need a city of size 5+' : 'Assign scientist (+3 science)'}">
-            <img class="pix-icon" src="./assets/city-ui/scientist.png" alt="" width="16" height="16" /> Sci
+            <img class="pix-icon" src="${citizenSrc('scientist', this.game)}" alt="" width="16" height="16" /> Sci
           </button>
         </span>
         <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${specialistCount(city)} specialists</span>
@@ -7278,7 +7282,7 @@ export class App {
     const mood = g.cityMoodBreakdown(city);
     const face = (kind: 'happy' | 'content' | 'unhappy', n: number) =>
       n > 0
-        ? `<span class="mood-face mood-${kind}"><img class="pix-icon" src="./assets/city-ui/${kind}.png" alt="${kind}" width="16" height="16" />${n}</span>`
+        ? `<span class="mood-face mood-${kind}"><img class="pix-icon" src="${citizenSrc(kind, g)}" alt="${kind}" width="16" height="16" />${n}</span>`
         : '';
     const ctxBits: string[] = [];
     ctxBits.push(`Content limit ${mood.ctx.contentBase}${mood.ctx.empirePenalty ? ` − ${mood.ctx.empirePenalty} (empire of ${cities.filter((c) => c.civId === civ.id).length} cities)` : ''}`);
@@ -7454,7 +7458,8 @@ export class App {
     ].filter(Boolean);
     const growTurns = foodPerTurn > 0 ? Math.max(1, Math.ceil((needed - city.food) / foodPerTurn)) : null;
     const moodWord = isInDisorder(city) ? 'Civil disorder' : city.celebrating ? celebTitle : city.happy > city.unhappy ? 'Happy' : city.unhappy > city.happy ? 'Restless' : 'Content';
-    const faceIco = (k: string) => `<img class="pix-icon" src="./assets/city-ui/${k}.png" alt="" width="16" height="16" />`;
+    const faceIco = (k: string) =>
+      `<img class="pix-icon" src="${['happy', 'content', 'unhappy', 'entertainer', 'taxman', 'scientist'].includes(k) ? citizenSrc(k as Parameters<typeof citizenSrc>[0], g) : `./assets/city-ui/${k}.png`}" alt="" width="16" height="16" />`;
     const wells = `<div class="city-wells" aria-label="City yields">
         <span class="city-well" title="Food: ${grossFood} harvested, ${foodConsumed} eaten">${faceIco('food')}<b>${grossFood}</b><i class="${foodPerTurn >= 0 ? 'up' : 'down'}">${foodPerTurn >= 0 ? '+' : '−'}${Math.abs(foodPerTurn)}</i></span>
         <span class="city-well" title="Shields per turn${disorder ? ' (frozen by disorder)' : ''}">${faceIco('shield')}<b>${shieldPerTurn}</b></span>

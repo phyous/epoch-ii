@@ -303,3 +303,199 @@ export function volunteeredAdvice(game: Game, beakers: number): CouncilLine | nu
   }
   return null;
 }
+
+/* ------------------------------------------------------------------ */
+/* The council argues (Civ II PRES-05)                                  */
+/* ------------------------------------------------------------------ */
+
+export interface DebateLine {
+  id: AdvisorId;
+  mood: AdvisorMood;
+  text: string;
+}
+
+/** A short exchange between two advisors who disagree about the real state of the realm. */
+export interface CouncilDebate {
+  /** Stable key: war-budget, order, war-peace, books-budget, guard-growth, tax-science. */
+  topic: string;
+  /** Short headline for the exchange. */
+  title: string;
+  /** Left and right speakers (a opens, b answers). */
+  a: AdvisorId;
+  b: AdvisorId;
+  /** 2–3 lines, alternating speakers. */
+  lines: DebateLine[];
+}
+
+const MARTIAL_GOVS = new Set(['anarchy', 'despotism', 'monarchy', 'communism']);
+
+function netGold(game: Game): number {
+  const pid = game.config.playerCivId;
+  let income = 0;
+  for (const c of game.cities) {
+    if (c.civId !== pid || isInDisorder(c)) continue;
+    income += Math.max(0, yieldOf(game, c).gold);
+  }
+  return income - civBuildingMaintenance(game.cities, pid, game.playerCiv);
+}
+
+function armyOf(game: Game, civId: number): number {
+  return game.units.filter((u) => {
+    if (u.civId !== civId) return false;
+    const t = game.getUnitType(u.typeId);
+    return t.attack > 0 && !t.settler;
+  }).length;
+}
+
+const perTurn = (n: number) => `${n >= 0 ? '+' : '−'}${Math.abs(n)} gold a turn`;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * When two advisors' advice pulls in opposite directions, the exchange they have about
+ * it (PRES-05), or null when the council agrees. Pure: reads the game and the lines.
+ * Priority: war budget, disorder, war or peace, research funding, garrisons, tax split.
+ */
+export function councilDebate(game: Game, lines: CouncilLine[]): CouncilDebate | null {
+  const by = new Map(lines.map((l) => [l.id, l]));
+  const dom = by.get('domestic'), trade = by.get('trade'), sci = by.get('science'), mil = by.get('military'), fo = by.get('foreign');
+  if (!dom || !trade || !sci || !mil || !fo) return null;
+  const civ = game.playerCiv;
+  const pid = game.config.playerCivId;
+  const s = sire(game);
+  const gold = civ.gold;
+  let net = 0;
+  try {
+    net = netGold(game);
+  } catch {
+    net = 0;
+  }
+  const cityName = (id?: number) => game.cities.find((c) => c.id === id)?.name ?? 'our cities';
+  const wars = civ.atWar.filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive && !game.civs[id]?.isBarbarian);
+  const ours = armyOf(game, pid);
+  const tax = Math.max(0, 10 - civ.scienceRate - civ.luxRate) * 10;
+  const sciPct = civ.scienceRate * 10;
+  const luxPct = civ.luxRate * 10;
+
+  // 1. The Marshal wants war spending; the Merchant guards a thin treasury.
+  if (mil.mood === 'worried' && trade.mood !== 'pleased') {
+    const where = cityName(mil.cityId);
+    return {
+      topic: 'war-budget',
+      title: 'Swords or savings',
+      a: 'military',
+      b: 'trade',
+      lines: [
+        { id: 'military', mood: 'worried', text: `${s}, ${mil.topic.startsWith('threat') ? `enemy troops close on ${where}` : `${where} has no garrison`}. We must raise more troops, whatever they cost.` },
+        { id: 'trade', mood: 'worried', text: `With what gold? We hold ${gold} gold and make ${perTurn(net)}. Every new regiment is upkeep we cannot pay.` },
+        { id: 'military', mood: 'neutral', text: `Gold will not matter if ${where} falls. Raise the tax rate and let me arm the walls.` },
+      ],
+    };
+  }
+
+  // 2. Disorder: the Steward wants luxuries; the Marshal (martial law) or the Merchant objects.
+  if (dom.topic.startsWith('disorder')) {
+    const where = cityName(dom.cityId);
+    if (MARTIAL_GOVS.has(String(civ.government)) && ours > 0) {
+      return {
+        topic: 'order',
+        title: `Order in ${where}`,
+        a: 'domestic',
+        b: 'military',
+        lines: [
+          { id: 'domestic', mood: 'worried', text: `${s}, ${where} is in uproar. Raise the luxury rate above ${luxPct}% or build a temple there.` },
+          { id: 'military', mood: 'neutral', text: `A few soldiers in the square keep order cheaper than any temple. Send me to ${where}.` },
+          { id: 'domestic', mood: 'worried', text: `Spears quiet a street, not a people. They will riot again the moment you march away.` },
+        ],
+      };
+    }
+    return {
+      topic: 'order',
+      title: `Order in ${where}`,
+      a: 'domestic',
+      b: 'trade',
+      lines: [
+        { id: 'domestic', mood: 'worried', text: `${s}, ${where} is in uproar. Raise the luxury rate above ${luxPct}% before it spreads.` },
+        { id: 'trade', mood: 'worried', text: `Every tenth we give to luxuries is gold we do not collect. We make only ${perTurn(net)} as it is.` },
+        { id: 'domestic', mood: 'neutral', text: `A city in riot pays no taxes at all. Buy peace now or lose the whole harvest.` },
+      ],
+    };
+  }
+
+  // 3. At war: the Envoy wants a ceasefire; the Marshal wants to fight on.
+  if (wars.length) {
+    const foe = wars[0]!;
+    const n = CIVS[foe]?.name ?? 'enemy';
+    const theirs = armyOf(game, foe);
+    const stronger = ours >= theirs;
+    return {
+      topic: 'war-peace',
+      title: `War or peace with the ${n}`,
+      a: 'foreign',
+      b: 'military',
+      lines: [
+        { id: 'foreign', mood: 'worried', text: `${s}, the ${n} would hear our envoys. A ceasefire now spares our cities and our trade.` },
+        {
+          id: 'military',
+          mood: stronger ? 'pleased' : 'worried',
+          text: stronger
+            ? `A ceasefire now throws away our advantage: ${plural(ours, 'unit', 'units')} of ours against ${theirs} of theirs.`
+            : `They field ${theirs} units to our ${ours}. Talk if you must, but only from behind strong walls.`,
+        },
+        { id: 'foreign', mood: stronger ? 'worried' : 'neutral', text: `Every turn of war costs us trade and the people's patience. Let me open talks.` },
+      ],
+    };
+  }
+
+  // 4. The Scholar wants research funded; the Merchant needs the gold.
+  if ((sci.topic === 'behind' || sci.topic === 'stalled') && trade.mood !== 'pleased') {
+    const behind = sci.topic === 'behind';
+    return {
+      topic: 'books-budget',
+      title: 'Books or budget',
+      a: 'science',
+      b: 'trade',
+      lines: [
+        {
+          id: 'science',
+          mood: 'worried',
+          text: behind
+            ? `${s}, our rivals are ahead of us in learning. Give my scholars more than ${sciPct}% of our trade.`
+            : `${s}, not one beaker reaches my scholars. Our research has stopped.`,
+        },
+        { id: 'trade', mood: 'worried', text: `And pay our upkeep with what? At ${tax}% tax we make ${perTurn(net)}.` },
+        { id: 'science', mood: 'neutral', text: `An empty head costs more than an empty purse. Libraries pay for themselves.` },
+      ],
+    };
+  }
+
+  // 5. Undefended cities in peacetime: the Marshal wants garrisons; the Steward wants growth.
+  if (mil.topic.startsWith('empty')) {
+    const where = cityName(mil.cityId);
+    return {
+      topic: 'guard-growth',
+      title: 'Garrisons or growth',
+      a: 'military',
+      b: 'domestic',
+      lines: [
+        { id: 'military', mood: 'worried', text: `${s}, ${where} stands without a single defender. One raid and it is lost.` },
+        { id: 'domestic', mood: 'neutral', text: `We are at peace. Soldiers eat and build nothing; ${where} needs settlers and granaries.` },
+        { id: 'military', mood: 'worried', text: `Peace is what you call the years before the barbarians come. A spearman costs little.` },
+      ],
+    };
+  }
+
+  // 6. A thin treasury: the Merchant wants taxes up; the Scholar resists.
+  if ((trade.topic === 'thin' || trade.topic === 'deficit') && civ.scienceRate > 0) {
+    return {
+      topic: 'tax-science',
+      title: 'Tax or science',
+      a: 'trade',
+      b: 'science',
+      lines: [
+        { id: 'trade', mood: net < 0 ? 'worried' : 'neutral', text: `${s}, we make ${perTurn(net)}. Move a tenth of our trade from science to taxes.` },
+        { id: 'science', mood: 'worried', text: `Cut science below ${sciPct}% and every advance will come later.` },
+      ],
+    };
+  }
+  return null;
+}
