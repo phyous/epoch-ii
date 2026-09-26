@@ -18,7 +18,7 @@
  * Audience scene
  * —————————————————————————————————————————————————————————————— */
 .au-scene {
-  --arch-h: clamp(240px, calc(100vh - 336px), 560px);
+  --arch-h: clamp(240px, calc(100dvh - 336px), 560px);
   --arch-w: calc(var(--arch-h) * 0.82);
   --arch-top: 32px;
   --drape-w: 170px;
@@ -318,7 +318,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   padding: 20px 24px 8px;
 }
 .au-eyebrow,
@@ -680,7 +680,7 @@ html.reduce-motion .overlay.is-entering .au-terms { animation: au-open 150ms lin
 /* ——— Tablet and small desktops: the stage sits above the terms ——— */
 @media (max-width: 1099px) and (min-width: 700px) and (min-height: 501px) {
   .au-scene {
-    --arch-h: clamp(200px, 30vh, 300px);
+    --arch-h: clamp(200px, 30dvh, 300px);
     --arch-top: 0px;
     --drape-w: 110px;
     display: flex;
@@ -730,7 +730,7 @@ html.reduce-motion .overlay.is-entering .au-terms { animation: au-open 150ms lin
 /* ——— Landscape phones: stage left, terms as a right panel ——— */
 @media (max-height: 500px) and (min-width: 700px) {
   .au-scene {
-    --arch-h: min(170px, calc(100vh - 230px));
+    --arch-h: min(170px, calc(100dvh - 230px));
     --arch-top: 14px;
     --drape-w: 84px;
     grid-template-columns: minmax(0, 1fr) min(420px, 52vw);
@@ -785,7 +785,7 @@ html.reduce-motion .overlay.is-entering .au-terms { animation: au-open 150ms lin
     padding: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: none;
     -webkit-overflow-scrolling: touch;
     background:
       radial-gradient(90% 40% at 50% 18%, rgba(243, 190, 110, 0.2), transparent 70%),

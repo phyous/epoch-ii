@@ -79,7 +79,7 @@ import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from 
 import { startCombatBeat } from './combatBeat';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow, saveThumbnail } from './saves2';
-import { checkTutorial } from './tutorial';
+import { checkTutorial, firstRunHelpOn, setFirstRunHelp } from './tutorial';
 import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
@@ -1362,7 +1362,7 @@ export class App {
         <aside class="hud-mini" id="hud-side" data-testid="hud-side" aria-label="World map">
           <div class="hud-mini-head">
             <span class="hud-mini-title">World</span>
-            <button type="button" class="hud-mini-x" data-testid="btn-minimap-collapse" aria-label="Hide world map" title="Hide world map">${glyph('chevdown')}</button>
+            <button type="button" class="hud-mini-x" data-testid="btn-minimap-collapse" aria-label="Close world map" title="Close world map">${glyph('close')}</button>
           </div>
           <div class="minimap-frame" data-testid="minimap-frame">
             <canvas id="minimap" data-testid="minimap" width="300" height="180"></canvas>
@@ -1716,6 +1716,22 @@ export class App {
       if (this.isTypingTarget(ev.target)) return;
       this.focusPlayShell();
     });
+    // Phones: the world map is a popover. A touch anywhere outside it (and outside its toggle)
+    // folds it away; a touch on the map itself only closes it, so it never doubles as an order.
+    shell?.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (!this.minimapOpen || !this.isCompact()) return;
+        const t = ev.target as HTMLElement | null;
+        if (!t || t.closest('[data-testid="hud-side"], [data-testid="btn-minimap-toggle"]')) return;
+        this.setMinimapOpen(false);
+        if (t.closest('#map-canvas')) {
+          ev.stopPropagation();
+          ev.preventDefault();
+        }
+      },
+      { capture: true }
+    );
 
     // Phone: the disc and map controls sit on the panel's top edge (--panel-h).
     const card = this.root.querySelector('[data-testid="hud-unit-card"]') as HTMLElement | null;
@@ -3971,6 +3987,15 @@ export class App {
         if (mini && mini.offsetParent !== null) {
           this.miniDirty = false;
           this.lastMiniAt = now;
+          // Backing store follows the box (phones stretch it full width) at up to 2× for crisp
+          // outlines; the drawing scales tiles to whatever size the canvas has.
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const bw = Math.round(mini.clientWidth * dpr);
+          const bh = Math.round(mini.clientHeight * dpr);
+          if (bw > 0 && bh > 0 && (mini.width !== bw || mini.height !== bh)) {
+            mini.width = bw;
+            mini.height = bh;
+          }
           this.renderer.renderMinimap(g, mini);
         }
       }
@@ -5404,7 +5429,7 @@ export class App {
         P[P.length] = btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
       } else {
         const FT = ut.role === 'military' || ut.role === 'naval' ? P : S;
-        S[S.length] = btn('wait', 'Wait', glyph('next'), { key: 'W', title: 'Wait — handle the other units first; this one comes back later' });
+        S[S.length] = btn('wait', 'Wait', glyph('wait'), { key: 'W', title: 'Wait — handle the other units first; this one comes back later' });
         FT[FT.length] = btn('fortify', 'Fortify', glyph('fortify'), {
           key: 'F',
           disabled: ut.domain === 'air',
@@ -5910,8 +5935,8 @@ export class App {
                   .map(([v, l]) => `<button type="button" role="radio" data-prod-ask="${v}" data-testid="opt-prod-ask-${v}" aria-checked="${this.prefs().prodAsk === v}" class="${this.prefs().prodAsk === v ? 'active' : ''}">${l}</button>`)
                   .join('')}
               </span></div>
-            <div class="options-row"><span>Tutorial tips</span>
-              <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
+            <div class="options-row"><span>Tutorial tips <span class="muted">(cards, tips and the controls strip)</span></span>
+              <button type="button" data-testid="opt-tips" aria-pressed="${firstRunHelpOn()}">${firstRunHelpOn() ? 'On' : 'Off'}</button></div>
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
             <div class="options-row"><span>Zoom buttons <span class="muted">(touch screens; pinch always works)</span></span>
@@ -6013,15 +6038,28 @@ export class App {
       sfxUiClick();
     });
     const tipsBtn = overlay.querySelector('[data-testid="opt-tips"]') as HTMLButtonElement | null;
+    // Tutorial tips and the "Tutorial help" row below are the same switch (all first-run help).
+    const syncHelpButtons = (on: boolean) => {
+      for (const id of ['opt-tips', 'opt-tutorial']) {
+        const b = overlay.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
+        if (!b) continue;
+        b.textContent = on ? 'On' : 'Off';
+        b.setAttribute('aria-pressed', String(on));
+      }
+    };
+    syncHelpButtons(firstRunHelpOn());
     tipsBtn?.addEventListener('click', () => {
-      const on = !this.tipsEnabled();
-      this.setTipsEnabled(on);
-      tipsBtn.textContent = on ? 'On' : 'Off';
-      tipsBtn.setAttribute('aria-pressed', String(on));
+      const on = !firstRunHelpOn();
+      setFirstRunHelp(this, on);
+      syncHelpButtons(on);
       sfxUiClick();
     });
     bindOptionsExtras(this, overlay);
     bindMoreOptions(overlay, (key, on) => {
+      if (key === 'tutorial') {
+        setFirstRunHelp(this, on);
+        syncHelpButtons(on);
+      }
       if (key === 'diploPortraits') this.root.classList.toggle('no-diplo-portraits', !on);
       sfxUiClick();
     });

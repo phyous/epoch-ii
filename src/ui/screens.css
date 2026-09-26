@@ -532,7 +532,7 @@
   padding: 0.25rem;
   background: #150f0a;
   border: 1px solid rgba(180, 148, 64, 0.5);
-  max-height: min(60vh, 34rem);
+  max-height: min(60dvh, 34rem);
   overflow: auto;
 }
 .log-turn-head {
@@ -839,7 +839,7 @@
 .stack-sprite { flex: 0 0 auto; display: inline-block; }
 .stack-name { flex: 1 1 auto; font-weight: 700; }
 .stack-meta { font-size: var(--fs-caption); opacity: 0.85; white-space: nowrap; }
-.tile-info-units.stack-first { max-height: 50vh; overflow: auto; display: grid; gap: 3px; }
+.tile-info-units.stack-first { max-height: 50dvh; overflow: auto; display: grid; gap: 3px; }
 
 .ledger-deficit { color: var(--negative) !important; opacity: 1 !important; }
 .riot-banner {

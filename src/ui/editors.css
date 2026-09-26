@@ -50,7 +50,7 @@
 .ed-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .ed-row .spacer { flex: 1; }
 .ed-scroll { overflow: auto; border: var(--hairline-parch); border-radius: var(--r-2); background: rgba(255, 250, 235, 0.35); }
-.ed-scroll--rules { max-height: min(52vh, 460px); margin-top: var(--sp-2); }
+.ed-scroll--rules { max-height: min(52dvh, 460px); margin-top: var(--sp-2); }
 .ed-table { width: 100%; border-collapse: collapse; }
 .ed-table th, .ed-table td { padding: var(--sp-1) var(--sp-2); text-align: left; border-bottom: var(--hairline-parch); white-space: nowrap; }
 .ed-table tbody tr:last-child > * { border-bottom: 0; }
@@ -168,7 +168,7 @@
     bottom: 6px;
     width: auto;
     max-width: none;
-    max-height: 46vh;
+    max-height: 46dvh;
   }
   .med__tools { grid-template-columns: repeat(5, 1fr); }
   .med__tool { padding: 0 var(--sp-1); font-size: var(--fs-caption); }

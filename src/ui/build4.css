@@ -40,7 +40,7 @@ kbd.tab-key,
   left: 8px;
   z-index: 80;
   width: min(1060px, calc(100vw - 16px));
-  max-height: calc(100vh - var(--hud-top-height, 2.625rem) - 24px);
+  max-height: calc(100dvh - var(--hud-top-height, 2.625rem) - 24px);
   overflow: auto;
   /* Parchment document, like every framed window */
   --surface: var(--parch);
@@ -343,7 +343,7 @@ b.neg { color: var(--negative); }
 /* The sheet's cards must never be squeezed: the Change Production list was ~56px tall. */
 .city-body > * { flex-shrink: 0; }
 @media (min-width: 901px) and (min-height: 501px) {
-  .city-col .prod-list { max-height: min(440px, 52vh); min-height: 220px; }
+  .city-col .prod-list { max-height: min(440px, 52dvh); min-height: 220px; }
 }
 .prod-help,
 .pedia-help {
@@ -539,7 +539,7 @@ b.neg { color: var(--negative); }
 
 .overlay > .modal.find-modal { }
 .find-input { width: 100%; box-sizing: border-box; min-height: 40px; padding: 0.3rem 0.6rem; font-size: var(--fs-body); }
-.find-list { list-style: none; margin: 0.5rem 0 0; padding: 0; max-height: min(50vh, 380px); overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.find-list { list-style: none; margin: 0.5rem 0 0; padding: 0; max-height: min(50dvh, 380px); overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .find-list .find-row {
   all: unset;
   box-sizing: border-box;
@@ -627,7 +627,7 @@ b.neg { color: var(--negative); }
 
 /* Title ▸ Credits: room for the real credits */
 [data-testid='credits-modal'] .title-modal-frame { width: min(580px, 94vw) !important; max-width: min(580px, 94vw) !important; }
-[data-testid='credits-modal'] .title-modal-body { max-height: min(86vh, 760px); overflow: auto; }
+[data-testid='credits-modal'] .title-modal-body { max-height: min(86dvh, 760px); overflow: auto; }
 
 /* Text links inside documents never take the oak button skin (hover/focus/tap). */
 .modal button.linkish,
@@ -659,7 +659,7 @@ b.neg { color: var(--negative); }
 @media (max-width: 900px), (max-height: 500px) { .city-big-btn { display: none; } }
 @media (min-width: 901px) and (min-height: 501px) {
   .overlay > .modal.city-modal.city-big { }
-  .overlay > .modal.city-modal.city-big .modal-body { max-height: calc(100vh - 5rem) !important; }
+  .overlay > .modal.city-modal.city-big .modal-body { max-height: calc(100dvh - 5rem) !important; }
 }
 
 /* =========================================================================
@@ -901,6 +901,13 @@ button.btn.armed {
 .advisors-overview .card.kpi { flex-direction: row; align-items: baseline; gap: 6px; padding: 4px 8px; }
 .advisors-overview .kpi-v { font-size: var(--fs-body); }
 .advisors-overview .kpi-l { font-size: var(--fs-micro); }
+/* Phones: three chips share ~260-330px, so a value + label on one line gets cut ("6.. ALPHAB…").
+   Stack the value over a label that may wrap to two lines; nothing is ellipsised. */
+@media (max-width: 699px) {
+  .advisors-overview .card.kpi { flex-direction: column; align-items: flex-start; gap: 0; }
+  .kpi-v { white-space: normal; overflow-wrap: anywhere; }
+  .kpi-l { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.2; letter-spacing: 0.03em; }
+}
 .advisors-overview .advisor-card { padding-top: 0.5rem; padding-bottom: 0.5rem; }
 .advisors-overview .advisor-card h3 { margin-bottom: 0.3rem; }
 .advisors-overview .advisor-card .advisor-tip { padding: 0.1rem 0.35rem !important; min-height: 0; }

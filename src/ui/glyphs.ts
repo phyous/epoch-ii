@@ -15,15 +15,21 @@ const PATHS: Record<string, string> = {
   sentry: '<path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>',
   wake: '<path d="M12 4v3M5 7l2 2M19 7l-2 2"/><path d="M4 15a8 8 0 0116 0"/><path d="M3 19h18"/>',
   skip: '<path d="M5 5l8 7-8 7zM14 5l6 7-6 7"/>',
+  // Goto: a dotted route (round-cap dots) running up to a map pin.
   goto:
-    '<circle cx="6" cy="18" r="2"/><path d="M8 17c4-1 2.5-6 6-8"/><path d="M14 3.5V12M14 3.5l6 2.3-6 2.4"/>',
+    '<path d="M3.5 20.5h0M7.2 19.6h0M10.6 18.2h0M13.6 16.4h0"/><path d="M17.5 15.5s-4.2-4.2-4.2-7.4a4.2 4.2 0 018.4 0c0 3.2-4.2 7.4-4.2 7.4z"/><path d="M17.5 8.1h0"/>',
   disband: '<path d="M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13"/><path d="M10 11v6M14 11v6"/>',
   unload: '<path d="M3 15h18l-3 5H6z"/><path d="M12 3v9"/><path d="M8 8l4 4 4-4"/>',
   trade: '<path d="M4 8h13l-3-3"/><path d="M20 16H7l3 3"/>',
   spy: '<path d="M3 11h18"/><path d="M6 11l2-6h8l2 6"/><circle cx="8" cy="16" r="3"/><circle cx="16" cy="16" r="3"/><path d="M11 16h2"/>',
   build: '<path d="M14 6l4 4"/><path d="M4 20l9-9"/><path d="M12 4l3-1 6 6-1 3-3 1-6-6z"/>',
   next: '<path d="M4 12h14M13 6l6 6-6 6"/>',
-  endturn: '<path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9"/>',
+  // End turn / waiting: an hourglass, two full bulbs pinched at the waist between end caps,
+  // with sand settled in the lower bulb.
+  endturn:
+    '<path d="M5 3h14M5 21h14"/><path d="M7 3v1.8c0 3.4 5 4.8 5 7.2s-5 3.8-5 7.2V21M17 3v1.8c0 3.4-5 4.8-5 7.2s5 3.8 5 7.2V21"/><path d="M9.6 18.6c1.3-1.2 3.5-1.2 4.8 0"/>',
+  // Wait (this unit comes back later): a clock.
+  wait: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3.2 2"/>',
   zoomin: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5M7.5 10.5h6M10.5 7.5v6"/>',
   zoomout: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5M7.5 10.5h6"/>',
   map: '<path d="M3 6.5l6-2.5 6 2.5 6-2.5v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>',
@@ -42,7 +48,8 @@ const PATHS: Record<string, string> = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7v1"/>',
   report: '<path d="M5 3h10l4 4v14H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>',
   join: '<path d="M4 20V11l5-4 5 4v9z"/><path d="M17 8v8M13 12h8"/>',
-  pillage: '<path d="M4 20l7-7M9 6l9 9M14 4l6 6-3 1-4-4z"/><path d="M4 14l2 2"/>',
+  // Pillage: a flame.
+  pillage: '<path d="M12 21c-3.6 0-6.2-2.5-6.2-5.9 0-3.4 2.8-5.2 3.4-8.6 1.9 1.4 2.9 3.3 2.9 5.2.9-.8 1.4-2 1.5-3.3 2.5 1.9 4.6 4.3 4.6 6.9 0 3.3-2.6 5.7-6.2 5.7z"/>',
   upgrade: '<path d="M12 21V8"/><path d="M6 13l6-6 6 6"/><path d="M6 4h12"/>',
   home: '<path d="M3 11l9-7 9 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-6h4v6"/>',
   paradrop: '<path d="M3 10a9 7 0 0118 0z"/><path d="M3 10l9 9 9-9M12 10v9"/>',

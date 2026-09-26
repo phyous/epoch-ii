@@ -13,19 +13,49 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --tap: 44px;
+  /*
+   * Bottom clearance for everything docked to the bottom edge (sheet docks and footers, the
+   * unit panel, the action tiles, the next-action disc, map controls). iOS Safari reports
+   * safe-area-inset-bottom = 0 while its toolbar is showing, and iOS 26 floats that toolbar
+   * right against the page edge, so a dock padded by the inset alone touches it. Always keep
+   * a comfortable floor; with the home indicator exposed the inset plus a gap wins.
+   */
+  --dock-floor: 16px;
+  --safe-dock: max(calc(var(--safe-bottom) + 8px), var(--dock-floor));
 }
 
+/*
+ * The document never scrolls or rubber-bands: the app root is a fixed, full-viewport box
+ * sized to the *dynamic* viewport (what is actually visible with Safari's bars showing), and
+ * every screen, sheet and list scrolls inside it. Inner scrollers keep their momentum but
+ * never chain the scroll to the page.
+ */
 html, body {
   height: 100%;
   height: 100dvh;
+  overflow: hidden;
   overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
+body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
 #app {
+  position: fixed;
+  inset: 0;
   height: 100%;
   height: 100dvh;
   min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+/* Every inner scroll container stops at its edges: no scroll chaining to the page and no
+   rubber-band that drags a sheet's content away from its header. Lists still scroll. */
+:where(#app *) {
+  overscroll-behavior: none;
 }
 button {
   -webkit-tap-highlight-color: transparent;
@@ -409,4 +439,62 @@ button.science-pick-row > * { max-width: 100%; }
 @media (max-height: 500px) {
   .title-frame-body { padding: 0.8rem 1rem 1rem; }
   .title-banner { max-height: 72px; width: auto; }
+}
+
+/*
+ * Touch targets (iOS sweep 2026-09): controls that measured under 44px on an iPhone in the
+ * city sheet, production catalogue, advisors, pedia, options, tech tree and HUD. Scoped to
+ * coarse pointers so desktop density is unchanged.
+ */
+@media (pointer: coarse) {
+  [data-testid^='auto-prod-'],
+  [data-testid='btn-add-entertainer'], [data-testid='btn-add-taxman'], [data-testid='btn-add-scientist'],
+  [data-testid^='present-'],
+  [data-testid='btn-city-view'], [data-testid='btn-city-autoassign'],
+  [data-testid='trade-open-rates'], [data-testid^='advisor-link-'],
+  [data-testid='btn-coach-dismiss'], [data-testid^='unit-stack-'],
+  [data-testid^='opt-'][type='button'], .options-modal .options-row button,
+  .production-picker-modal .prod-tabs > button, .city-v2 [data-prod-tab] {
+    min-height: 44px !important;
+  }
+  [data-testid^='prod-help-'], [data-testid^='enqueue-'], [data-testid^='present-sentry'], [data-testid^='present-fortify'],
+  [data-testid='tech-pedia-btn'], [data-testid^='auto-prod-'] {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  [data-testid='advisor-tip'] { min-height: 44px !important; align-items: center; }
+  /* Text tabs: the label can be short ("All", "Units"); pad the hit area, not the look. */
+  [data-testid^='pedia-cat-'], [data-testid^='advisor-tab-'], [data-testid^='mil-page-'], .city-v2 .city-tab {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  .city-v2 .city-rename > summary { display: flex; align-items: center; min-height: 44px !important; }
+}
+@media (pointer: coarse) {
+  .city-v2 .prod-help, .city-v2 .prod-queue-add, .prod-help { width: 44px !important; max-width: none !important; }
+}
+
+/* Narrow phones (iPhone SE, 320-374px): found in the iOS sweep. */
+@media (max-width: 480px) {
+  /* Window titles keep their full name; the meta line (reputation, treaty) wraps under itself. */
+  #app .civ2-titlebar .title-text { flex: none; }
+  #app .au-head__meta { white-space: normal; overflow: visible; text-align: right; line-height: 1.15; }
+  #app .civ2-titlebar .title-meta {
+    min-width: 0;
+    white-space: normal;
+    text-align: right;
+    line-height: 1.15;
+    font-size: var(--fs-caption);
+  }
+}
+@media (max-width: 374px) {
+  /* City land: the mood well (happy / content / unhappy) was pushed off the right edge. */
+  #app .city-v2 .city-land-wells .city-wells { gap: 4px; }
+  #app .city-v2 .city-land-wells .city-well { padding: 0 6px; gap: 4px; }
+  /* Top bar: drop the gold delta so the research name has room. */
+  #app .hud2 .hud-gold-net { display: none; }
+  #app .hud2 .hud-stats { gap: 4px; }
+  #app .hud2 .hud-stat-well { padding: 0 7px; }
+  /* Controls strip: full width and caption text so it stays short (it covered the map controls). */
+  #app .hud2 .coach-strip { width: calc(100% - 20px); max-width: calc(100% - 20px); font-size: var(--fs-caption); line-height: 1.3; padding-left: var(--sp-3); }
 }

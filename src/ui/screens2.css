@@ -881,7 +881,7 @@ button.sv-empty:active { transform: translateY(1px); }
   border-bottom: var(--hairline-parch);
   overflow-x: auto;
   scrollbar-width: none;
-  overscroll-behavior-x: contain;
+  overscroll-behavior-x: none;
 }
 .modal .tabs.s2-tabs::-webkit-scrollbar { display: none; }
 .modal .tabs.s2-tabs > button.tab {

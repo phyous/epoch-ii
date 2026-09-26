@@ -66,7 +66,7 @@ html, body {
 #app {
   width: 100%;
   height: 100%;
-  min-height: 600px;
+  min-height: 0;
 }
 
 .loading {
@@ -75,7 +75,7 @@ html, body {
   align-items: center;
   justify-content: center;
   height: 100%;
-  min-height: 600px;
+  min-height: 0;
   padding: 1rem;
   overflow: hidden;
   color: var(--chrome-ink);
@@ -1488,7 +1488,7 @@ button[data-testid="btn-found"]:disabled {
   flex-direction: column;
   gap: 0.55rem;
   min-height: 360px;
-  max-height: calc(88vh - 48px);
+  max-height: calc(88dvh - 48px);
 }
 .pedia-toolbar {
   display: flex;
@@ -1540,7 +1540,7 @@ button[data-testid="btn-found"]:disabled {
   border: 1px solid #3a2b1d;
   border-radius: 4px;
   padding: 0.3rem;
-  max-height: 52vh;
+  max-height: 52dvh;
 }
 .pedia-item {
   text-align: left;
@@ -1582,7 +1582,7 @@ button[data-testid="btn-found"]:disabled {
   border: 1px solid #3a2b1d;
   border-radius: 4px;
   padding: 0.75rem 0.9rem;
-  max-height: 52vh;
+  max-height: 52dvh;
   background: #1e160f;
 }
 .pedia-detail h3 { margin: 0 0 0.25rem; color: var(--accent-brass); }
@@ -1595,7 +1595,7 @@ button[data-testid="btn-found"]:disabled {
 }
 @media (max-width: 640px) {
   .pedia-split { grid-template-columns: 1fr; }
-  .pedia-list, .pedia-detail { max-height: 28vh; }
+  .pedia-list, .pedia-detail { max-height: 28dvh; }
 }
 .city-col .prod-list {
   overflow: auto;
@@ -1654,7 +1654,7 @@ button[data-testid="btn-found"]:disabled {
   flex-direction: column;
   gap: 0.45rem;
   padding: 0.55rem 0.75rem 0.75rem;
-  max-height: calc(92vh - 2.2rem);
+  max-height: calc(92dvh - 2.2rem);
   min-height: 0;
   overflow: hidden; /* canvas wrap is the scrollport; body stays non-scrolling chrome */
 }
@@ -1730,8 +1730,8 @@ button[data-testid="btn-found"]:disabled {
   min-width: 0;
   /* Prefer tall viewport but shrink inside modal so body overflow doesn't clip the lower edge (R-01). */
   min-height: 240px;
-  height: min(58vh, 560px);
-  max-height: min(58vh, 560px);
+  height: min(58dvh, 560px);
+  max-height: min(58dvh, 560px);
   overflow: auto; /* scrollport — last era / deep rows reachable without relying only on drag-pan */
   background:
     radial-gradient(ellipse at 30% 20%, #131c27 0%, transparent 55%),
@@ -1903,7 +1903,7 @@ button[data-testid="btn-found"]:disabled {
 .tech-detail {
   flex: 0 0 min(280px, 32vw);
   width: min(280px, 32vw);
-  max-height: min(58vh, 560px);
+  max-height: min(58dvh, 560px);
   overflow: auto;
   padding: 0.65rem 0.75rem;
   background: linear-gradient(180deg, #1e160f 0%, #150f0a 100%);
@@ -2444,7 +2444,7 @@ button[data-testid="btn-found"]:disabled {
   background: var(--chrome-parchment-body);
   color: var(--chrome-ink);
   /* Tall enough for 2×2 cards + deep-links; body flex-scrolls inside */
-  max-height: 92vh;
+  max-height: 92dvh;
 }
 /* Modal max-height + titlebar used to clip modal-body bottom (overflow:hidden on .modal)
    even when the body scrollbar sat at the end — flex fill + no body max-height fixes it. */
@@ -2879,7 +2879,7 @@ button.danger {
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
-  max-height: min(70vh, 560px);
+  max-height: min(70dvh, 560px);
 }
 .science-picker-lead {
   margin: 0;
@@ -2891,7 +2891,7 @@ button.danger {
   flex-direction: column;
   gap: 0.35rem;
   overflow-y: auto;
-  max-height: min(42vh, 360px);
+  max-height: min(42dvh, 360px);
   padding: 0.15rem;
 }
 button.science-pick-row {
@@ -3022,7 +3022,7 @@ button.science-pick-row.selected:hover:not(:disabled) {
 }
 .ds.win {
   position: relative; display: flex; flex-direction: column;
-  width: min(640px, calc(100vw - 64px)); max-height: calc(100vh - 64px);
+  width: min(640px, calc(100vw - 64px)); max-height: calc(100dvh - 64px);
   border-radius: 4px; overflow: hidden; box-shadow: var(--frame-brass), var(--e3);
   background: radial-gradient(ellipse at top, var(--parch-50), var(--parch-100) 60%, var(--parch-200));
   color: var(--ink-900);
@@ -3047,6 +3047,10 @@ button.science-pick-row.selected:hover:not(:disabled) {
   padding: 16px 24px; border-top: var(--hairline-parch); background: rgba(90, 65, 15, 0.06);
 }
 .ds .win__foot .spacer { flex: 1; }
+/* The legacy .win__foot (build4.css) bleeds into a .modal's 1.15rem padding with negative
+   margins; a design-system window's footer is a flex sibling of its body, so it sits flush. */
+.ds.win > .win__foot,
+.ds .win > .win__foot { margin: 0; }
 .ds.win .btn {
   --h: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: var(--h); padding: 0 16px; font: 700 var(--fs-body)/1 var(--font-ui); letter-spacing: 0.01em;
@@ -3099,7 +3103,9 @@ button.science-pick-row.selected:hover:not(:disabled) {
   .ds .win__head { padding-left: 16px; }
   .ds .win__title { font-size: var(--fs-h3); }
   .ds .win__body { padding: 16px; }
-  .ds .win__foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .ds .win__foot { padding: 12px 16px var(--safe-dock, 16px); }
+  .ds.win > .win__foot,
+  .ds .win > .win__foot { bottom: 0; }
   .ds .win__foot .btn { --h: 52px; font-size: var(--fs-lead); flex: 1 1 0; }
   .ds .win__foot .spacer { display: none; }
 }
