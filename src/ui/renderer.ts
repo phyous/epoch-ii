@@ -3087,6 +3087,8 @@ export class MapRenderer {
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
     const h = canvas.height;
+    // Backing-store px per CSS px (the live minimap is scaled by devicePixelRatio; thumbs are 1).
+    const k = canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1;
     ctx.fillStyle = MAP_VOID;
     ctx.fillRect(0, 0, w, h);
     const tw = w / game.map.width;
@@ -3120,14 +3122,14 @@ export class MapRenderer {
     }
     for (const c of game.cities) {
       if (!game.map.tiles[c.y]![c.x]!.explored[pid]) continue;
-      const pad = Math.max(1, Math.min(tw, th) * 0.35);
+      const pad = Math.max(k, Math.min(tw, th) * 0.35);
       ctx.fillStyle = '#0B0908';
       ctx.fillRect(c.x * tw - pad - 1, c.y * th - pad - 1, tw + pad * 2 + 2, th + pad * 2 + 2);
       ctx.fillStyle = CIVS[c.civId]!.color;
       ctx.fillRect(c.x * tw - pad, c.y * th - pad, tw + pad * 2, th + pad * 2);
       if (c.civId === pid) {
         ctx.strokeStyle = '#FFE8A0';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = k;
         ctx.strokeRect(c.x * tw - pad - 0.5, c.y * th - pad - 0.5, tw + pad * 2 + 1, th + pad * 2 + 1);
       }
     }
@@ -3140,9 +3142,9 @@ export class MapRenderer {
       unitSeen.add(key);
       const ux = u.x * tw + tw / 2;
       const uy = u.y * th + th / 2;
-      const rad = Math.max(2.5, Math.min(tw, th) * 0.55);
+      const rad = Math.max(2.5 * k, Math.min(tw, th) * 0.55);
       ctx.beginPath();
-      ctx.arc(ux, uy, rad + 1.2, 0, Math.PI * 2);
+      ctx.arc(ux, uy, rad + 1.2 * k, 0, Math.PI * 2);
       ctx.fillStyle = '#0B0908';
       ctx.fill();
       ctx.beginPath();
@@ -3150,35 +3152,54 @@ export class MapRenderer {
       ctx.fillStyle = CIVS[pid]?.color ?? '#4a90d9';
       ctx.fill();
       ctx.strokeStyle = '#ffe066';
-      ctx.lineWidth = 1.25;
+      ctx.lineWidth = 1.25 * k;
       ctx.stroke();
     }
     // Save thumbnails (saves2.ts) stop here: no camera rect, and the live rects stay intact.
     if (opts.thumb) return;
-    // Viewport rect (camera) — thicker gold so it reads on near-black fog
-    // Approximate the iso viewport footprint in map tiles at the current zoom.
-    const span = 0.6 * (this.viewW / (TILE_W * game.zoom) + this.viewH / (TILE_H * game.zoom));
-    const viewW = Math.max(3, Math.min(game.map.width, span));
-    const viewH = Math.max(3, Math.min(game.map.height, span));
-    const vx = (game.cameraX - viewW / 2) * tw;
-    const vy = (game.cameraY - viewH / 2) * th;
-    const vw = viewW * tw;
-    const vh = viewH * th;
-    // Round worlds: a view across the seam shows as two rects, one at each edge.
-    const rects: number[] = [vx];
+    // Viewport outline: the screen's true footprint. The map is a diamond projection, so the
+    // four screen corners land on a skewed quad in tile space; an axis-aligned "span" box was
+    // far too big on tall phone screens and showed as stray lines along the minimap's edges.
+    const z = game.zoom;
+    const cxs = this.viewW / 2;
+    const cys = this.viewH / 2 + 20;
+    const corner = (sx: number, sy: number): [number, number] => {
+      const X = (sx - cxs) / ((TILE_W / 2) * z);
+      const Y = (sy - cys) / ((TILE_H / 2) * z);
+      // Tile (x, y) fills [x, x+1) on the minimap, so its centre sits at +0.5.
+      return [(game.cameraX + (X + Y) / 2 + 0.5) * tw, (game.cameraY + (Y - X) / 2 + 0.5) * th];
+    };
+    const quad = [corner(0, 0), corner(this.viewW, 0), corner(this.viewW, this.viewH), corner(0, this.viewH)];
+    const xs = quad.map((q) => q[0]);
+    const ys = quad.map((q) => q[1]);
+    const bx = Math.min(...xs);
+    const by = Math.min(...ys);
+    const bw = Math.max(...xs) - bx;
+    const bh = Math.max(...ys) - by;
+    // Round worlds: a view across the seam draws twice, once at each edge.
+    const shifts: number[] = [0];
     if (game.map.wrap) {
-      if (vx < 0) rects.push(vx + w);
-      if (vx + vw > w) rects.push(vx - w);
+      if (bx < 0) shifts.push(w);
+      if (bx + bw > w) shifts.push(-w);
     }
-    this.lastMinimapRects = rects.map((x) => ({ x, y: vy, w: vw, h: vh }));
-    for (const rx of rects) {
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(rx, vy, vw, vh);
+    this.lastMinimapRects = shifts.map((dx) => ({ x: bx + dx, y: by, w: bw, h: bh }));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
+    ctx.lineJoin = 'round';
+    for (const dx of shifts) {
+      ctx.beginPath();
+      quad.forEach(([qx, qy], i) => (i ? ctx.lineTo(qx + dx, qy) : ctx.moveTo(qx + dx, qy)));
+      ctx.closePath();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+      ctx.lineWidth = 3 * k;
+      ctx.stroke();
       ctx.strokeStyle = '#ffe066';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(rx, vy, vw, vh);
+      ctx.lineWidth = 1.5 * k;
+      ctx.stroke();
     }
+    ctx.restore();
   }
 }
 

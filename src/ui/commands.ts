@@ -338,6 +338,11 @@ export function handleHotkey(app: App, e: KeyboardEvent): boolean {
     return true;
   }
   if (e.key === 'Escape' && app.screen === 'playing' && mapEditorEsc(app)) return true;
+  // Phones: Esc folds the world-map popover before anything else (desktop keeps it docked).
+  if (e.key === 'Escape' && app.screen === 'playing' && app.minimapOpen && app.isCompact()) {
+    app.setMinimapOpen(false);
+    return true;
+  }
   if (e.key === 'Escape' && view.pieces && app.screen === 'playing') {
     const info = app.root.querySelector('[data-testid="tile-info"]');
     if (info && !info.classList.contains('hidden')) return false;

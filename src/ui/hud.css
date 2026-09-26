@@ -12,6 +12,8 @@
 .hud2 {
   --hud-h: 60px;
   --hud-edge: 16px;
+  /* Bottom edge for floating chrome: the edge gap plus the home-indicator / toolbar inset. */
+  --hud-bottom: calc(var(--hud-edge) + var(--safe-bottom, 0px));
   --hud-top-height: var(--hud-h);
   --card-w: 468px;
   --mini-w: 300px;
@@ -439,7 +441,7 @@
   position: absolute;
   z-index: 16;
   left: var(--hud-edge);
-  bottom: var(--hud-edge);
+  bottom: var(--hud-bottom);
   width: var(--card-w);
   max-width: calc(100% - 2 * var(--hud-edge));
   color: var(--ink-on-oak);
@@ -662,7 +664,7 @@
   position: absolute;
   z-index: 18;
   right: calc(var(--hud-edge) + 14px);
-  bottom: calc(var(--hud-edge) + 32px + var(--mini-h) + 32px);
+  bottom: calc(var(--hud-bottom) + 32px + var(--mini-h) + 32px);
   width: var(--disc);
   height: var(--disc);
   min-height: 0;
@@ -678,7 +680,7 @@
   box-shadow: 0 0 0 3px var(--oak-950), 0 0 0 5px var(--brass-500), 0 0 0 7px var(--oak-950), inset 0 -4px 8px rgba(90, 65, 15, 0.5), inset 0 3px 6px rgba(255, 250, 225, 0.8), var(--e3);
   transition: transform var(--t-fast) var(--ease-out), filter var(--t-fast);
 }
-.hud2:not(.minimap-open) .next-disc { bottom: calc(var(--hud-edge) + 14px); }
+.hud2:not(.minimap-open) .next-disc { bottom: calc(var(--hud-bottom) + 14px); }
 .hud2 .next-disc:hover:not(:disabled) { filter: brightness(1.06); }
 .hud2 .next-disc:active:not(:disabled) { transform: translateY(1px) scale(0.97); }
 .hud2 .next-disc:focus-visible { outline: 2px solid var(--brass-200); outline-offset: 10px; }
@@ -747,7 +749,7 @@
   position: absolute;
   z-index: 16;
   right: var(--hud-edge);
-  bottom: var(--hud-edge);
+  bottom: var(--hud-bottom);
   width: var(--mini-w);
   border-radius: 6px;
   overflow: hidden;
@@ -801,7 +803,7 @@
 .hud2 .turn-report-year { margin-left: auto; font-size: var(--fs-caption); color: var(--ink-on-oak-muted); }
 .hud2 .turn-report-x { width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; color: var(--brass-200); background: transparent; border: 0; box-shadow: none; }
 .hud2 .turn-report-x .glyph { width: 18px; height: 18px; }
-.hud2 .turn-report-list { list-style: none; margin: 0; padding: 4px 6px; max-height: min(40vh, 19rem); overflow: auto; }
+.hud2 .turn-report-list { list-style: none; margin: 0; padding: 4px 6px; max-height: min(40dvh, 19rem); overflow: auto; }
 .hud2 .turn-report-item {
   display: flex;
   align-items: center;
@@ -854,7 +856,7 @@
   position: absolute;
   z-index: 60;
   left: 50%;
-  bottom: calc(var(--hud-edge) + 24px);
+  bottom: calc(var(--hud-bottom) + 24px);
   transform: translateX(-50%);
   max-width: min(440px, calc(100% - 32px));
   padding: var(--sp-3) var(--sp-4);
@@ -920,6 +922,13 @@
 .menu-quick [data-testid='btn-mute-music']::after { content: 'Music'; }
 .menu-quick .hud-audio[aria-pressed='true'] { color: var(--ink-on-oak-muted); }
 
+/* Phones (both orientations): the world map's close control is a full 44px target. */
+@media (max-width: 699px), (max-height: 500px) {
+  .hud2 .hud-mini-head { height: 44px; }
+  .hud2 .hud-mini-x { width: 44px; height: 44px; min-height: 44px; }
+  .hud2 .hud-mini-x .glyph { width: 20px; height: 20px; }
+}
+
 /* ═════════════════════ Phone portrait (DIRECTION §6.2) ═════════════════════ */
 @media (max-width: 699px) and (min-height: 501px) {
   .hud2 {
@@ -927,7 +936,7 @@
     --hud-h: calc(env(safe-area-inset-top, 0px) + 8px + 52px);
     --disc: 96px;
     --mini-w: min(300px, calc(100vw - 20px));
-    --mini-h: 160px;
+    --mini-h: min(200px, 30dvh);
     --panel-h: 0px;
   }
   .hud2 .hud-top {
@@ -1012,7 +1021,7 @@
   .hud2 .hud-file { display: contents; }
 
   /* Controls: centre + world map, bottom-left above the panel (no zoom buttons on touch) */
-  .hud2 .map-controls { top: auto; left: var(--hud-edge); bottom: calc(var(--panel-h) + 14px); gap: 8px; }
+  .hud2 .map-controls { top: auto; left: var(--hud-edge); bottom: calc(max(var(--panel-h), var(--safe-dock, 16px)) + 14px); gap: 8px; }
   .hud2 .map-controls button { border-radius: 50%; background: rgba(21, 15, 10, 0.85); box-shadow: 0 0 0 1px rgba(232, 197, 106, 0.4), var(--e2); }
   .hud2 .map-controls .map-ctl-zoom { display: none; }
   .hud2.show-zoom .map-controls .map-ctl-zoom { display: grid; }
@@ -1066,7 +1075,7 @@
     bottom: 0;
     width: auto;
     max-width: none;
-    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+    padding-bottom: var(--safe-dock, 16px);
     border-radius: 14px 14px 0 0;
     box-shadow: 0 -1px 0 var(--brass-500), 0 -2px 0 var(--oak-950), 0 -12px 30px rgba(0, 0, 0, 0.5);
   }
@@ -1102,15 +1111,16 @@
   .hud2 .next-disc,
   .hud2:not(.minimap-open) .next-disc {
     right: 12px;
-    bottom: max(calc(var(--panel-h) - 44px), calc(env(safe-area-inset-bottom, 0px) + 20px));
+    bottom: max(calc(var(--panel-h) - 44px), calc(var(--safe-dock, 16px) + 12px));
   }
   .next-disc-glyph { width: 26px; height: 26px; }
   .next-disc-label { font-size: var(--fs-micro); letter-spacing: 0.06em; }
   .next-disc-sub { display: none; }
 
-  /* World map card above the controls */
-  .hud2 .hud-mini { left: var(--hud-edge); right: auto; bottom: calc(var(--panel-h) + 124px); }
-  .hud2 .hud-mini-x { display: none; }
+  /* World map: a popover under the top bar, full width, with its own close control. It never
+     reflows the selection card (that keeps the full width, see the minimap-open rule below). */
+  .hud2 .hud-mini { left: var(--hud-edge); right: var(--hud-edge); width: auto; top: calc(var(--hud-h) + 8px); bottom: auto; z-index: 30; }
+  .hud2.minimap-open .hud-unit { width: auto; }
 
   .hud2 .turn-report { top: calc(var(--hud-h) + 10px); width: calc(100% - 76px); left: 10px; transform: none; animation-name: turn-report-in-phone; }
   @keyframes turn-report-in-phone {
@@ -1203,9 +1213,9 @@
   /* Left rail: unit on top, orders as a 2×3 grid */
   .hud2 .hud-unit {
     left: calc(env(safe-area-inset-left, 0px) + 8px);
-    bottom: 8px;
+    bottom: calc(var(--safe-bottom, 0px) + 8px);
     width: var(--rail);
-    max-height: calc(100% - var(--hud-h) - 16px);
+    max-height: calc(100% - var(--hud-h) - 16px - var(--safe-bottom, 0px));
   }
   .hud2 .unit-panel { padding: 8px 10px 6px; }
   .hud2 .uc-port { width: 44px; height: 44px; }
@@ -1224,12 +1234,12 @@
   .hud2 .action-sheet-host { left: calc(100% + 8px); right: auto; bottom: 0; width: min(360px, calc(100vw - var(--rail) - 120px)); }
 
   .hud2 .next-disc,
-  .hud2:not(.minimap-open) .next-disc { right: calc(env(safe-area-inset-right, 0px) + 14px); bottom: 14px; }
+  .hud2:not(.minimap-open) .next-disc { right: calc(env(safe-area-inset-right, 0px) + 14px); bottom: calc(var(--safe-bottom, 0px) + 14px); }
   .next-disc-sub { display: none; }
   .next-disc-glyph { width: 24px; height: 24px; }
   .next-disc-label { font-size: var(--fs-micro); }
-  .hud2 .hud-mini { right: calc(env(safe-area-inset-right, 0px) + 112px); bottom: 8px; }
-  .hud2 .hud-mini-x { display: none; }
+  .hud2 .hud-mini { right: calc(env(safe-area-inset-right, 0px) + 112px); bottom: calc(var(--safe-bottom, 0px) + 8px); z-index: 30; }
+  .hud2.minimap-open .hud-unit { width: var(--rail); }
   .hud2 .turn-report { top: calc(var(--hud-h) + 8px); width: min(420px, calc(100% - var(--rail) - 140px)); left: calc(var(--rail) + 24px); transform: none; animation-name: none; }
   .hud2 .ui-toast { top: calc(var(--hud-h) + 10px); bottom: auto; }
   .hud2 > .menu-panel { display: none; }

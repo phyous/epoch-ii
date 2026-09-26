@@ -87,7 +87,7 @@
   font-size: var(--fs-small);
   color: var(--ink-900);
 }
-.city-v2 .city2-col { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.city-v2 .city2-col { min-height: 0; overflow: auto; overscroll-behavior: none; }
 .city-v2 .city-col-left { padding: var(--sp-5) var(--sp-5) var(--sp-6); border-right: var(--hairline-parch); }
 .city-v2 .city-col-right { padding: var(--sp-5) var(--sp-5) var(--sp-6); border-left: var(--hairline-parch); display: flex; flex-direction: column; }
 .city-v2 .city-col-mid { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4); overflow: hidden; }
@@ -785,7 +785,7 @@
     bottom: 0;
     z-index: 6;
     margin: auto 0 0;
-    padding: var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom, 0px));
+    padding: var(--sp-3) var(--sp-4) var(--safe-dock, 16px);
     background: var(--parch-100);
     border-top: var(--hairline-parch);
     box-shadow: 0 -10px 14px -12px rgba(31, 23, 15, 0.35);
@@ -800,6 +800,9 @@
   .city-v2 .city-head .city-size-disc { order: -1; width: 42px; height: 42px; font-size: var(--fs-body); }
   .city-v2 .city-head .city-big-btn { display: none; }
   .city-v2 .city-head [data-testid='city-next'] { margin-left: auto; }
+  /* The name block takes the free width so the close X sits at the right edge even when a
+     lone city has no prev / next arrows. */
+  .city-v2 .city-head .city-id { flex: 1 1 auto; min-width: 0; }
   .city-v2 .city-sub-phone { display: inline; }
   .city-v2 .city-sub-wide { display: none; }
   .city-v2 .city-sub { font-size: var(--fs-caption); }

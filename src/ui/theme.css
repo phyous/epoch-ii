@@ -1035,7 +1035,7 @@ button.btn--ghost {
   min-height: 0;
   max-height: none;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   padding: var(--sp-5);
   color: var(--ink-900);
   background: transparent;

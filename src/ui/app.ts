@@ -1362,7 +1362,7 @@ export class App {
         <aside class="hud-mini" id="hud-side" data-testid="hud-side" aria-label="World map">
           <div class="hud-mini-head">
             <span class="hud-mini-title">World</span>
-            <button type="button" class="hud-mini-x" data-testid="btn-minimap-collapse" aria-label="Hide world map" title="Hide world map">${glyph('chevdown')}</button>
+            <button type="button" class="hud-mini-x" data-testid="btn-minimap-collapse" aria-label="Close world map" title="Close world map">${glyph('close')}</button>
           </div>
           <div class="minimap-frame" data-testid="minimap-frame">
             <canvas id="minimap" data-testid="minimap" width="300" height="180"></canvas>
@@ -1716,6 +1716,22 @@ export class App {
       if (this.isTypingTarget(ev.target)) return;
       this.focusPlayShell();
     });
+    // Phones: the world map is a popover. A touch anywhere outside it (and outside its toggle)
+    // folds it away; a touch on the map itself only closes it, so it never doubles as an order.
+    shell?.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (!this.minimapOpen || !this.isCompact()) return;
+        const t = ev.target as HTMLElement | null;
+        if (!t || t.closest('[data-testid="hud-side"], [data-testid="btn-minimap-toggle"]')) return;
+        this.setMinimapOpen(false);
+        if (t.closest('#map-canvas')) {
+          ev.stopPropagation();
+          ev.preventDefault();
+        }
+      },
+      { capture: true }
+    );
 
     // Phone: the disc and map controls sit on the panel's top edge (--panel-h).
     const card = this.root.querySelector('[data-testid="hud-unit-card"]') as HTMLElement | null;
@@ -3971,6 +3987,15 @@ export class App {
         if (mini && mini.offsetParent !== null) {
           this.miniDirty = false;
           this.lastMiniAt = now;
+          // Backing store follows the box (phones stretch it full width) at up to 2× for crisp
+          // outlines; the drawing scales tiles to whatever size the canvas has.
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const bw = Math.round(mini.clientWidth * dpr);
+          const bh = Math.round(mini.clientHeight * dpr);
+          if (bw > 0 && bh > 0 && (mini.width !== bw || mini.height !== bh)) {
+            mini.width = bw;
+            mini.height = bh;
+          }
           this.renderer.renderMinimap(g, mini);
         }
       }

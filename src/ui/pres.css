@@ -60,7 +60,7 @@
   left: 50%;
   top: 46%;
   width: min(560px, 92vw);
-  height: min(430px, 56vh);
+  height: min(430px, 56dvh);
   transform: translate(-50%, -50%);
 }
 .hr-glow {
@@ -134,7 +134,7 @@
 .hr-caption {
   position: absolute;
   left: 50%;
-  top: calc(46% + min(215px, 28vh) + 10px);
+  top: calc(46% + min(215px, 28dvh) + 10px);
   width: min(560px, 92vw);
   transform: translateX(-50%);
   text-align: center;

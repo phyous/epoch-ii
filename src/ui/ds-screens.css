@@ -165,7 +165,7 @@
 .ng2__profile dt { color: var(--ink-on-oak-muted); }
 .ng2__profile dd { margin: 0; color: var(--ink-on-oak); font-size: var(--fs-small); }
 .ng2__profile .civ-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; box-shadow: 0 0 0 1px var(--oak-950); }
-.ng2__win { max-height: calc(100vh - 2 * var(--sp-6)); min-height: 0; }
+.ng2__win { max-height: calc(100dvh - 2 * var(--sp-6)); min-height: 0; }
 .ng2__win .win__body { display: flex; flex-direction: column; gap: var(--sp-4); }
 /* Selects and inputs as oak wells (DIRECTION §10 New game) */
 .ng2 .ng2__grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3) var(--sp-5); }
@@ -183,10 +183,10 @@
 .ng2 .field input::placeholder { color: var(--ink-on-oak-muted); }
 .ng2 .field select:focus-visible, .ng2 .field input:focus-visible { outline: 2px solid var(--brass-400); outline-offset: 2px; }
 .ng2 details.ng2__more { border-top: var(--hairline-parch); padding-top: var(--sp-3); }
-.ng2 details.ng2__more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: var(--sp-2); font: 800 var(--fs-small)/1.2 var(--font-ui); color: var(--brass-700); list-style: none; }
-.ng2 details.ng2__more > summary::-webkit-details-marker { display: none; }
-.ng2 details.ng2__more > summary::before { content: ''; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform var(--t-fast); }
-.ng2 details.ng2__more[open] > summary::before { transform: rotate(45deg); }
+.ng2 details.ng2__more > summary, .ng2 details.ng2__tribe > summary { cursor: pointer; min-height: 44px; display: flex; text-transform: none; letter-spacing: 0; align-items: center; gap: var(--sp-2); font: 800 var(--fs-small)/1.2 var(--font-ui); color: var(--brass-700); list-style: none; }
+.ng2 details.ng2__more > summary::-webkit-details-marker, .ng2 details.ng2__tribe > summary::-webkit-details-marker { display: none; }
+.ng2 details.ng2__more > summary::before, .ng2 details.ng2__tribe > summary::before { content: ''; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform var(--t-fast); }
+.ng2 details.ng2__more[open] > summary::before, .ng2 details.ng2__tribe[open] > summary::before { transform: rotate(45deg); }
 .ng2 .world-options { border: 0; padding: 0; margin: 0; background: none; }
 .ng2 .world-legend { display: none; }
 .ng2 .world-field { font: 800 var(--fs-micro)/1.2 var(--font-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-700); display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -209,20 +209,30 @@
 /* Sticky dock: Cancel (secondary) left of the brass Start (primary, rightmost). */
 .ng2__dock { position: sticky; bottom: 0; z-index: 2; }
 @media (max-width: 1023px) {
-  .ng2__layout { grid-template-columns: 1fr; padding: var(--sp-5) var(--sp-4) 0; gap: var(--sp-5); }
+  .ng2__layout { grid-template-columns: 1fr; padding-top: var(--sp-5); padding-left: var(--sp-4); padding-right: var(--sp-4); gap: var(--sp-5); }
   .ng2__leader { position: static; }
-  .ng2__win { max-height: none; overflow: visible; }
+  /* One scroller (.ng2) on narrow screens, and the Cancel / Start dock is a bar pinned to the
+     bottom of the visible viewport (clear of Safari's toolbar and the home indicator), so it is
+     never cut off and Start is always one tap away. The layout reserves room for it. */
+  .ds .ng2__win { max-height: none; overflow: visible; }
   .ng2__win .win__body { overflow: visible; }
+  .ng2__layout { padding-bottom: calc(var(--sp-3) + 52px + var(--safe-dock, 16px) + var(--sp-5)); }
+  .ds .ng2__dock {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    padding: var(--sp-3) max(var(--sp-4), var(--safe-right, 0px)) var(--safe-dock, 16px) max(var(--sp-4), var(--safe-left, 0px));
+    background: var(--parch-100); border-top: 1px solid var(--brass-600);
+    box-shadow: 0 -10px 18px -10px rgba(13, 9, 6, 0.6);
+  }
+  .ds .ng2__dock .btn { flex: 0 1 220px; --h: 52px; }
 }
 @media (max-width: 699px) {
-  .ng2 { background: linear-gradient(180deg, rgba(13, 9, 6, 0.55), rgba(13, 9, 6, 0.9) 45%), url('/assets/title_splash.png') 60% 0 / auto 60vh no-repeat, var(--oak-950); }
-  .ng2__layout { padding: var(--sp-4) var(--sp-4) 0; }
+  .ng2 { background: linear-gradient(180deg, rgba(13, 9, 6, 0.55), rgba(13, 9, 6, 0.9) 45%), url('/assets/title_splash.png') 60% 0 / auto 60dvh no-repeat, var(--oak-950); }
+  .ng2__layout { padding-top: var(--sp-4); padding-left: var(--sp-4); padding-right: var(--sp-4); }
   .ng2__arch { width: 192px; height: 224px; border-radius: 96px 96px var(--r-2) var(--r-2); }
   .ng2 .ng2__grid, .ng2 .rules-grid, .ng2 .opp-grid { grid-template-columns: 1fr; }
   .ng2__win { border-radius: var(--r-3) var(--r-3) 0 0; }
   .ng2__win .win__body { padding: var(--sp-4); }
-  .ng2__dock { padding: var(--sp-3) var(--sp-4); }
-  .ng2__dock .btn { flex: 1 1 0; --h: 52px; }
+  .ds .ng2__dock .btn { flex: 1 1 0; }
 }
 
 /* ───────────────────────── Score tab and tables ───────────────────────── */
@@ -249,7 +259,7 @@
 }
 
 /* Hall of Fame window on the title screen */
-.ds.hof-win { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
+.ds.hof-win { width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 64px); }
 
 /* ───────────────────────── Victory / defeat (task 32) ───────────────────────── */
 .overlay.endgame-host { background: var(--oak-950, #0d0906); align-items: stretch; justify-content: stretch; padding: 0; }
