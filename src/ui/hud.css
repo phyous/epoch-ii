@@ -1284,3 +1284,7 @@
   .hud2 .goto-hint,
   .hud2 .goto-hint.odds-mode { top: calc(var(--hud-h) + 8px); bottom: auto; left: calc(var(--rail) + 24px); transform: none; width: min(460px, calc(100% - var(--rail) - 150px)); }
 }
+/* Touch screens: pinch zooms; the zoom buttons return with Options → Zoom buttons (DIRECTION §6.2) */
+@media (pointer: coarse) {
+  .hud2:not(.show-zoom) .map-controls .map-ctl-zoom { display: none; }
+}
