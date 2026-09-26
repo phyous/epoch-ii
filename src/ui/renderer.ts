@@ -6,7 +6,7 @@ import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './assets';
 import { cityStyleOf } from '../game/cityStyle';
 import { canvasFont } from './canvasFont';
-import { ABYSS_900, drawAbyss, featherMasks, whiteSheet, mapReducedMotion } from './mapFx';
+import { ABYSS_900, drawAbyss, featherMasks, whiteSheet, mapReducedMotion, drawAbyssThrough } from './mapFx';
 import { type CombatBeat, type BeatUnit, attackerOffset, flashAt, hpAt, fadeAt } from './combatBeat';
 
 /** Atlas source rect [x, y, w, h]. */
@@ -458,8 +458,11 @@ export class MapRenderer {
 
     if (!this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h)) {
       const items: { t: Tile; x: number; y: number }[] = [];
+      // Lay tiles out exactly as the chunks would (each chunk's origin snapped to the device
+      // grid), so a directly drawn frame samples the art at the same phase as a cached one.
+      const at = this.chunkPlacer(game, zoom, tw, th, cx, cy);
       for (const { x, y } of order) {
-        const scr = this.vToScreen(x, y, game.cameraX, game.cameraY, zoom, cx, cy);
+        const scr = at(x, y);
         const dx = scr.x - tw / 2;
         const dy = scr.y - th / 2;
         if (dx > w || dy - th / 2 > h || dx + tw < 0 || dy + th * 3 < 0) continue;
@@ -1127,7 +1130,10 @@ export class MapRenderer {
           const [a, b] = CORNER_EDGES[i - 4]!;
           if (bits & ((1 << a) | (1 << b))) continue;
         }
-        ctx.drawImage(set[i]!, it.x - tw / 2, it.y - th / 2, tw, th);
+        // Direct: paint the abyss ground itself through the mask (same pixels as erasing).
+        if (erase || !drawAbyssThrough(ctx, masks.erase[i]!, it.x - tw / 2, it.y - th / 2, tw, th, this.dpr)) {
+          ctx.drawImage(set[i]!, it.x - tw / 2, it.y - th / 2, tw, th);
+        }
       }
     }
     if (masks) ctx.restore();
@@ -1487,7 +1493,7 @@ export class MapRenderer {
     }
     const dpr = this.dpr;
     // Chunks ≈1024 device px wide: fewer at low zoom, smaller at high zoom.
-    const CH = Math.max(2, Math.min(16, Math.floor(1024 / Math.max(1, tw * dpr))));
+    const CH = this.chunkTiles(tw);
     const scaleKey = `${zoom}|${dpr}|${CH}|${this.showGrid ? 1 : 0}`;
     if (scaleKey !== this.chunkScale) {
       this.clearTerrainCache();
@@ -1564,7 +1570,11 @@ export class MapRenderer {
       if (!ch || ch.sig !== sig) {
         if (rebuilt >= BUDGET) {
           // Over budget: draw this chunk's tiles straight onto the map this frame.
-          const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => this.vToScreen(vx0 + x - x0, y, game.cameraX, game.cameraY, zoom, cx, cy));
+          // Same layout as the chunk would have (snapped origin), straight onto the map.
+          const items = this.chunkItems(game, x0, y0, x1, y1, (x, y) => ({
+            x: px + offX + (x - x0 - (y - y0)) * (tw / 2),
+            y: py + offY + (x - x0 + (y - y0)) * (th / 2),
+          }));
           this.drawStaticTiles(ctx, items, pid, tw, th, zoom, false);
           continue;
         }
@@ -1610,6 +1620,34 @@ export class MapRenderer {
     }
     this.lastChunkStats = { drawn: rebuilt + cached, rebuilt, cached, direct: false };
     return true;
+  }
+
+  /** Chunk size in tiles for a zoom (≈1024 device px wide; see drawTerrainChunks). */
+  private chunkTiles(tw: number): number {
+    return Math.max(2, Math.min(16, Math.floor(1024 / Math.max(1, tw * this.dpr))));
+  }
+
+  /**
+   * Screen centre of virtual tile (vx, y) as its terrain chunk places it: the chunk origin
+   * snapped to device pixels plus the tile's offset inside the chunk. Direct drawing uses
+   * this so it matches the cached chunks pixel for pixel.
+   */
+  private chunkPlacer(game: Game, zoom: number, tw: number, th: number, cx: number, cy: number): (vx: number, y: number) => { x: number; y: number } {
+    const CH = this.chunkTiles(tw);
+    const dpr = this.dpr;
+    const pad = Math.ceil(th * 0.75);
+    const offX = (CH * tw) / 2;
+    const offY = th / 2 + pad;
+    const map = game.map;
+    return (vx, y) => {
+      const x = map.wrap ? wrapX(map, vx) : vx;
+      const x0 = Math.floor(x / CH) * CH;
+      const y0 = Math.floor(y / CH) * CH;
+      const s0 = this.vToScreen(vx - (x - x0), y0, game.cameraX, game.cameraY, zoom, cx, cy);
+      const px = Math.round((s0.x - offX) * dpr) / dpr;
+      const py = Math.round((s0.y - offY) * dpr) / dpr;
+      return { x: px + offX + (x - x0 - (y - y0)) * (tw / 2), y: py + offY + (x - x0 + (y - y0)) * (th / 2) };
+    };
   }
 
   /** Drop every cached terrain chunk (asset reload, new game). */

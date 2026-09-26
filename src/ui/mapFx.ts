@@ -98,6 +98,47 @@ export function drawAbyss(ctx: CanvasRenderingContext2D, w: number, h: number, d
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(img, px - cw, py - ch);
   ctx.restore();
+  lastGround = { canvas: img, dx: px - cw, dy: py - ch, dpr };
+}
+
+/** Where the abyss ground was last painted on the map (device px), for drawAbyssThrough. */
+let lastGround: { canvas: HTMLCanvasElement; dx: number; dy: number; dpr: number } | null = null;
+let scratch: HTMLCanvasElement | null = null;
+
+/**
+ * Paint the abyss ground (exactly as drawAbyss laid it this frame) through a feather mask
+ * at CSS rect (x, y, tw, th) on the map. Over the same ground this equals erasing the land
+ * with that mask in a chunk, so directly drawn tiles match cached ones pixel for pixel.
+ * Returns false when there is no ground this frame (caller falls back to a flat tint).
+ */
+export function drawAbyssThrough(ctx: CanvasRenderingContext2D, mask: HTMLCanvasElement, x: number, y: number, tw: number, th: number, dpr: number): boolean {
+  const g = lastGround;
+  if (!g || g.dpr !== dpr || typeof document === 'undefined') return false;
+  // Work on the device grid: the mask is sampled where the map would sample it, and the
+  // ground is copied 1:1 (never resampled), so the hatch lands on the same device pixels.
+  const X0 = Math.floor(x * dpr);
+  const Y0 = Math.floor(y * dpr);
+  const W = Math.ceil((x + tw) * dpr) - X0;
+  const H = Math.ceil((y + th) * dpr) - Y0;
+  if (W <= 0 || H <= 0) return true;
+  if (!scratch) scratch = document.createElement('canvas');
+  if (scratch.width < W || scratch.height < H) {
+    scratch.width = Math.max(scratch.width, W);
+    scratch.height = Math.max(scratch.height, H);
+  }
+  const s = scratch.getContext('2d')!;
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.imageSmoothingEnabled = false;
+  s.clearRect(0, 0, W, H);
+  s.drawImage(mask, x * dpr - X0, y * dpr - Y0, tw * dpr, th * dpr);
+  s.globalCompositeOperation = 'source-in';
+  s.drawImage(g.canvas, g.dx - X0, g.dy - Y0);
+  s.globalCompositeOperation = 'source-over';
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(scratch, 0, 0, W, H, X0, Y0, W, H);
+  ctx.restore();
+  return true;
 }
 
 /** Neighbour offsets in feather-mask order: edges N E S W, then corners T R B L. */
