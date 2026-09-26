@@ -841,26 +841,6 @@
 .stack-meta { font-size: var(--fs-caption); opacity: 0.85; white-space: nowrap; }
 .tile-info-units.stack-first { max-height: 50vh; overflow: auto; display: grid; gap: 3px; }
 
-.action-sheet-host.hidden { display: none; }
-.action-sheet-host { display: none; }
-@media (max-width: 900px), (max-height: 500px) {
-  .action-sheet-host {
-    display: block;
-    position: absolute;
-    left: calc(0.4rem + var(--safe-left));
-    right: calc(0.4rem + var(--safe-right));
-    bottom: calc(100% + 6px);
-    z-index: 20;
-  }
-  
-  
-  
-  
-  
-  
-  
-  
-}
 .ledger-deficit { color: var(--negative) !important; opacity: 1 !important; }
 .riot-banner {
   margin: 0.3rem 0;

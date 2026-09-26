@@ -87,6 +87,7 @@
   background: var(--woodgrain), linear-gradient(180deg, var(--oak-700), var(--oak-800));
   box-shadow: 0 1px 0 var(--oak-950), 0 2px 0 var(--brass-600), 0 3px 0 var(--oak-950), 0 10px 24px rgba(0, 0, 0, 0.45);
   white-space: nowrap;
+  overflow: hidden;
 }
 .hud2.cheat-on .hud-top,
 .cheat-on .hud2 .hud-top { box-shadow: 0 1px 0 var(--oak-950), 0 2px 0 var(--war-400), 0 3px 0 var(--oak-950), 0 10px 24px rgba(0, 0, 0, 0.45); }
@@ -100,7 +101,7 @@
   padding-right: var(--sp-4);
   border-right: var(--hairline-oak);
   min-width: 0;
-  flex: 0 1 auto;
+  flex: none;
 }
 .hud-crest {
   flex: none;
@@ -132,7 +133,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   flex-wrap: nowrap;
 }
@@ -171,7 +172,8 @@
 
 /* Research well: name + turns over a thin science bar (fixed width: never stretches) */
 .hud2 .hud-stat-well[data-testid='hud-science'] {
-  width: 232px;
+  width: clamp(150px, 16vw, 232px);
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto 5px;
@@ -183,8 +185,8 @@
 .hud2 .hud-science-copy { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .hud2 .hud-science-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); }
 .hud2 .hud-science-label.hud-science-warn { color: var(--ochre-200); }
-.hud2 .hud-science-eta { display: none; }
-.hud2 .hud-science-eta-short { flex: none; margin-left: auto; font-size: var(--fs-caption); font-weight: 500; color: var(--ink-on-oak-muted); }
+.hud2 .hud-science-eta { flex: none; margin-left: auto; font-size: var(--fs-caption); font-weight: 500; color: var(--ink-on-oak-muted); }
+.hud2 .hud-science-eta-short { display: none; }
 .hud2 .hud-science-meter {
   grid-column: 1 / -1;
   display: block;
@@ -213,7 +215,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .hud2 .hud-nav-btn {
   display: inline-flex;
@@ -274,7 +277,6 @@
   .hud2 .hud-top { gap: var(--sp-3); }
   .hud2 .hud-civ-sub { display: none; }
   .hud2 .hud-nav-btn { padding: 0 10px; }
-  .hud2 .hud-stat-well[data-testid='hud-science'] { width: 200px; }
 }
 @media (max-width: 1180px) {
   .hud2 .hud-civ-copy { display: none; }
@@ -293,10 +295,8 @@
   .hud2 .hud-nav-btn .hud-btn-label { font-size: var(--fs-micro); letter-spacing: 0.04em; text-transform: uppercase; }
   .hud2 .hud-nav-btn .glyph { width: 20px; height: 20px; }
   .hud2 .hud-mood-well { display: none; }
-  .hud2 .hud-stat-well[data-testid='hud-science'] { width: 180px; }
 }
 @media (max-width: 860px) {
-  .hud2 .hud-stat-well[data-testid='hud-science'] { width: 150px; }
   .hud2 .hud-top { gap: var(--sp-2); padding: 0 var(--sp-2); }
 }
 
@@ -522,7 +522,7 @@
 .uc-empire { display: none; }
 
 /* Orders: one row of tiles (the primary tile is brass), More opens a sheet above */
-.hud2 .action-bar { position: relative; }
+.hud2 .action-bar { position: static; }
 .hud2 .action-summary {
   position: absolute !important;
   width: 1px;
@@ -617,6 +617,7 @@
 
 /* Sheets above the card: More orders, terrain work, espionage */
 .hud2 .action-sheet-host {
+  display: block;
   position: absolute;
   left: 0;
   right: 0;
@@ -947,6 +948,8 @@
   .hud2 .hud-stats { flex: 1 1 auto; gap: 6px; }
   .hud2 .hud-stat-well { height: 38px; padding: 0 9px; }
   .hud2 .hud-stat-well[data-testid='hud-science'] { width: auto; flex: 1 1 auto; min-width: 96px; }
+  .hud2 .hud-science-eta { display: none; }
+  .hud2 .hud-science-eta-short { display: inline; flex: none; margin-left: auto; font-size: var(--fs-caption); font-weight: 500; color: var(--ink-on-oak-muted); }
   .hud2 .hud-gold-net { display: inline; }
   .hud2 .hud-space { display: none; }
 
@@ -1145,6 +1148,8 @@
   .hud2 .hud-turn { display: none; }
   .hud2 .hud-stat-well { height: 34px; }
   .hud2 .hud-stat-well[data-testid='hud-science'] { width: 190px; }
+  .hud2 .hud-science-eta { display: none; }
+  .hud2 .hud-science-eta-short { display: inline; flex: none; margin-left: auto; font-size: var(--fs-caption); font-weight: 500; color: var(--ink-on-oak-muted); }
   .hud2 .hud-nav-btn { height: 44px; padding: 0 8px; }
   .hud2 .hud-nav-btn .hud-btn-label { display: none; }
 
@@ -1243,3 +1248,35 @@
 }
 .reduce-motion .hud2 .next-disc::after,
 .reduce-motion .hud2 .next-disc .next-disc-face { animation: none; }
+
+/* First-run controls strip: a floating oak chip under the top bar (never in the thumb zone) */
+.hud2 .coach-strip {
+  position: absolute;
+  z-index: 26;
+  top: calc(var(--hud-h) + var(--hud-edge));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(760px, calc(100% - 2 * var(--hud-edge) - 120px));
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  border-radius: var(--r-2);
+  background: var(--woodgrain), var(--oak-800);
+  box-shadow: 0 0 0 1px var(--brass-600), var(--e2);
+  color: var(--ink-on-oak);
+}
+.hud2 .coach-strip .coach-dismiss { min-height: 36px; padding: 0 var(--sp-3); flex: none; }
+@media (max-width: 699px) and (min-height: 501px) {
+  .hud2 .coach-strip { top: calc(var(--hud-h) + 10px); max-width: calc(100% - 20px); width: calc(100% - 20px); }
+}
+@media (max-height: 500px) {
+  .hud2 .coach-strip { top: calc(var(--hud-h) + 8px); max-width: calc(100% - 140px); }
+}
+/* Phones: an open order sheet takes the disc's place (the sheet spans the width) */
+@media (max-width: 699px) and (min-height: 501px) {
+  .hud2.act-sheet-open .next-disc { display: none; }
+}
+/* While the turn report is up on a phone, notifications stay folded to discs beside it */
+@media (max-width: 699px) and (min-height: 501px) {
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif { width: 44px; padding: 0; border-radius: 50%; }
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif-text { display: none; }
+}

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 
 /**
  * Phone layouts: portrait 390×844 and landscape 844×390 with touch emulation.
@@ -66,7 +67,8 @@ async function startNewGame(page: Page) {
   await page.getByTestId('input-seed').fill('42');
   await page.getByTestId('btn-start').click();
   await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId('action-bar')).toBeVisible();
+  // Design wave 2: the unit panel folds away until a unit is selected; the next-action disc is always there.
+  await expect(page.getByTestId('btn-endturn')).toBeVisible();
 }
 
 for (const vp of VIEWPORTS) {
@@ -84,8 +86,8 @@ for (const vp of VIEWPORTS) {
       // Desktop sidebar pieces are gone; the phone bar is present.
       await expect(page.getByTestId('unit-panel')).toBeHidden();
       await expect(page.getByTestId('btn-menu')).toBeVisible();
-      await expect(page.getByTestId('btn-endturn')).toBeHidden();
-      const bar = page.getByTestId('btn-endturn-bar');
+      // Design wave 2: one next-action disc (btn-endturn) replaced the phone bar's Next/End button.
+      const bar = page.getByTestId('btn-endturn');
       await expect(bar).toBeVisible();
       const barBox = (await bar.boundingBox())!;
       expect(barBox.height).toBeGreaterThanOrEqual(44);
@@ -118,7 +120,7 @@ for (const vp of VIEWPORTS) {
       // Cycle with the bar's Next Unit button until a Settler is selected.
       for (let i = 0; i < 8; i++) {
         if (await page.getByTestId('btn-found').isVisible()) break;
-        await page.getByTestId('btn-endturn-bar').click();
+        await page.getByTestId('btn-endturn').click(); // wave 2: the disc selects the next unit
       }
       const found = page.getByTestId('btn-found');
       await expect(found).toBeVisible();
@@ -188,15 +190,11 @@ for (const vp of VIEWPORTS) {
         const t = await page.evaluate(() => (window as unknown as W).__epochGame.turn);
         if (t > turn0) break;
         await settlePickers(page);
-        const barBtn = page.getByTestId('btn-endturn-bar');
-        const label = (await barBtn.innerText()).trim();
-        if (/Next Unit/i.test(label)) {
-          if (await page.getByTestId('btn-skip').isVisible()) await page.getByTestId('btn-skip').click();
-          else await barBtn.click();
-        } else {
-          await expect(barBtn).toHaveClass(/end-turn-ready/);
-          await barBtn.click();
-        }
+        // Design wave 2: the next-action disc cycles units, then reads End turn.
+        const barBtn = page.getByTestId('btn-endturn');
+        const state = await barBtn.getAttribute('data-state');
+        if (state === 'unit' && (await page.getByTestId('btn-skip').isVisible())) await page.getByTestId('btn-skip').click();
+        else await barBtn.click();
       }
       await expect
         .poll(() => page.evaluate(() => (window as unknown as W).__epochGame.turn))
@@ -205,6 +203,9 @@ for (const vp of VIEWPORTS) {
     });
 
     test('zoom: buttons and two-finger pinch', async ({ page }) => {
+      // Design wave 2 (DIRECTION §6.2): zoom buttons are off on touch by default; the Options
+      // toggle "Zoom buttons" brings them back for accessibility.
+      await page.addInitScript(() => localStorage.setItem('epoch-ii-zoom-buttons', '1'));
       await startNewGame(page);
       const z0 = await page.evaluate(() => (window as unknown as W).__epochGame.zoom);
       await page.getByTestId('btn-zoom-in').click();
@@ -237,7 +238,7 @@ for (const vp of VIEWPORTS) {
 
     test('tap distant tile previews a route; second tap confirms; long-press shows tile info', async ({ page }) => {
       await startNewGame(page);
-      await page.getByTestId('btn-endturn-bar').click(); // select first unit
+      await page.getByTestId('btn-endturn').click(); // select first unit (wave 2: the next-action disc)
       const target = await page.evaluate(() => {
         const g = (window as unknown as W).__epochGame;
         const u = g.selectedUnit();
@@ -313,7 +314,9 @@ for (const vp of VIEWPORTS) {
         const m = page.getByTestId(modal);
         await expect(m).toBeVisible();
         const box = (await m.boundingBox())!;
-        expect(box.width).toBeGreaterThanOrEqual(vp.width - 2);
+        // Design wave 2 (DIRECTION §5.2): on landscape phones sm/md windows are 420 px side panels.
+        const sidePanel = vp.height < 480 && modal === 'game-options-modal';
+        expect(box.width).toBeGreaterThanOrEqual(sidePanel ? Math.min(420, vp.width) - 2 : vp.width - 2);
         await noHorizontalOverflow(page, modal);
         const x = page.getByTestId('btn-modal-close');
         const xb = (await x.boundingBox())!;
@@ -323,7 +326,7 @@ for (const vp of VIEWPORTS) {
       }
       // Save / load from the drawer
       await page.getByTestId('btn-menu').click();
-      await page.getByTestId('btn-save').click();
+      await (await hudItem(page, 'btn-save')).click();
       await expect(page.getByTestId('ui-toast')).toHaveText(/saved/i);
       await expect(page.getByTestId('hud-drawer')).not.toBeInViewport();
       // Minimap overlay toggles

@@ -1716,6 +1716,7 @@ export class App {
       /* ignore */
     }
     this.setMinimapOpen(!this.isCompact() && miniPref !== '0');
+    shell?.classList.toggle('show-zoom', this.zoomButtonsPref());
     this.updateHUD();
     installMenus(this);
     requestAnimationFrame(() => this.focusPlayShell());
@@ -5288,7 +5289,7 @@ export class App {
       const tid = opts.testid ?? `btn-${action}`;
       const soft = !!opts.disabled && !!opts.reason;
       const title = escAttr(soft ? `${opts.title ?? label} — ${opts.reason}` : opts.title ?? label);
-      const key = opts.key ? `<kbd class="act-key">${opts.key}</kbd>` : '';
+      const key = opts.key ? `<kbd class="act-key">${opts.key === 'Space' ? 'Sp' : opts.key}</kbd>` : '';
       const dis = soft
         ? ` aria-disabled="true" data-reason="${escAttr(opts.reason!)}"`
         : opts.disabled
@@ -5305,6 +5306,7 @@ export class App {
     let html = '';
     let summaryHtml = '';
     let sheetHtml = '';
+    let hiddenSheetHtml = '';
     let moreHtml = '';
     const compact = this.isCompact();
     if (u && u.civId === pid) {
@@ -5370,7 +5372,7 @@ export class App {
             : tooClose
               ? 'Too close to another city (including diagonals)'
               : 'Cannot found city on this tile';
-        const FB = canFound ? P : S;
+        const FB = P;
         FB[FB.length] = btn('found', foundLabel, glyph('found'), {
           key: 'B',
           title: foundTitle,
@@ -5650,6 +5652,8 @@ export class App {
         if (improve && this.improveMenuOpen) sheetHtml = `<div class="act-sheet act-sheet-improve"><div class="act-sheet-title">Terrain work</div>${improve}</div>`;
         if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
         if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
+        // Closed, the More orders still live in the DOM (hidden): the ☰ Orders menu lists them.
+        else if (more.length) hiddenSheetHtml = `<div class="act-sheet" data-testid="action-sheet-more" hidden><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
       }
     } else {
       const selCity = g.selectedCity();
@@ -5679,8 +5683,9 @@ export class App {
     if (summary) summary.innerHTML = summaryHtml;
     const sheetHost = this.root.querySelector('[data-testid="action-sheet-host"]') as HTMLElement | null;
     if (sheetHost) {
-      sheetHost.innerHTML = sheetHtml;
+      sheetHost.innerHTML = sheetHtml + hiddenSheetHtml;
       sheetHost.classList.toggle('hidden', !sheetHtml);
+      this.root.querySelector('#game')?.classList.toggle('act-sheet-open', !!sheetHtml);
     }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
   }
@@ -5701,6 +5706,7 @@ export class App {
   actionRank(html: string): number {
     const m = /data-action="([^"]+)"/.exec(html);
     const a = m ? m[1]! : '';
+    if (a === 'found') return 0;
     if (/aria-disabled="true"|\sdisabled[\s>]/.test(html.split('>')[0]!)) return 20;
     const R: Record<string, number> = {
       found: 0,
@@ -5888,6 +5894,8 @@ export class App {
               <button type="button" data-testid="opt-tips" aria-pressed="${this.tipsEnabled()}">${this.tipsEnabled() ? 'On' : 'Off'}</button></div>
             <div class="options-row"><span>Show grid</span>
               <button type="button" data-testid="opt-grid" aria-pressed="${this.prefs().showGrid}">${this.prefs().showGrid ? 'On' : 'Off'}</button></div>
+            <div class="options-row"><span>Zoom buttons <span class="muted">(touch screens; pinch always works)</span></span>
+              <button type="button" data-testid="opt-zoom-buttons" aria-pressed="${this.zoomButtonsPref()}">${this.zoomButtonsPref() ? 'On' : 'Off'}</button></div>
             ${momentsOptionsHtml()}
             ${optionsExtrasHtml(this)}
             ${moreOptionsHtml()}
@@ -5962,6 +5970,19 @@ export class App {
         sfxUiClick();
       })
     );
+    const zoomBtn = overlay.querySelector('[data-testid="opt-zoom-buttons"]') as HTMLButtonElement | null;
+    zoomBtn?.addEventListener('click', () => {
+      const on = !this.zoomButtonsPref();
+      try {
+        localStorage.setItem('epoch-ii-zoom-buttons', on ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      this.root.querySelector('#game')?.classList.toggle('show-zoom', on);
+      zoomBtn.textContent = on ? 'On' : 'Off';
+      zoomBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      sfxUiClick();
+    });
     const gridBtn = overlay.querySelector('[data-testid="opt-grid"]') as HTMLButtonElement | null;
     gridBtn?.addEventListener('click', () => {
       const on = !this.prefs().showGrid;
@@ -6232,7 +6253,7 @@ export class App {
         })();
         const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
         if (goalTech) sciEl.setAttribute('title', `${fullLabel} · Goal: ${goalTech.name}`);
-        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta" data-testid="hud-science-eta"${noSci ? ` title="${escAttr(noSci)}"` : ''}>${prog}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
+        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta" data-testid="hud-science-eta"${noSci ? ` title="${escAttr(noSci)}"` : ''}>${prog.replace(/[()]/g, '').trim()}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
       }
     }
     this.syncStatusTicker(g);
@@ -9893,6 +9914,15 @@ export class App {
           this.syncTips();
         }
       }, 15000);
+    }
+  }
+
+  /** Touch screens: show the zoom buttons (DIRECTION §6.2: off by default, pinch zooms). */
+  zoomButtonsPref(): boolean {
+    try {
+      return localStorage.getItem('epoch-ii-zoom-buttons') === '1';
+    } catch {
+      return false;
     }
   }
 

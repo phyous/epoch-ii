@@ -513,7 +513,6 @@
 .city-v2 .city-now .box-nums { margin-top: 6px; font-weight: 700; color: var(--ink-900); }
 .city-v2 .city-now .space-link { margin-top: var(--sp-2); }
 .city-v2 .city-now { margin-bottom: var(--sp-3); }
-.modal-body .city-sec.city-now.storage-box { padding: 0; background: none; border: 0; box-shadow: none; }
 .city-v2 .city-sec.city-now + .city-sec { border-top: 0; }
 .city-v2 .city-actions {
   display: grid;
@@ -833,4 +832,36 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .city-v2 .town-bld { transition: none; }
+}
+
+/* Production picker: text tabs (DIRECTION §5.3), not segmented plates */
+.production-picker-modal .prod-tabs {
+  display: flex;
+  gap: var(--sp-5);
+  margin: 0 0 var(--sp-3);
+  border-bottom: var(--hairline-parch);
+}
+.production-picker-modal .prod-tabs > button {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--ink-500);
+  background: none;
+  border: 0;
+  box-shadow: none;
+  text-shadow: none;
+}
+.production-picker-modal .prod-tabs > button.active { color: var(--ink-900); }
+.production-picker-modal .prod-tabs > button.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--brass-500);
 }

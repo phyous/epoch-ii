@@ -42,7 +42,7 @@ function groupCommands(app: App, group: MenuGroupId, phone: boolean): Command[] 
 function liveOrders(app: App): string {
   const btns = [...app.root.querySelectorAll('[data-testid="action-bar"] [data-action]')] as HTMLElement[];
   return btns
-    .filter((b) => !['next', 'endturn'].includes(b.dataset.action ?? ''))
+    .filter((b) => !['next', 'endturn', 'sheet-more', 'sheet-build', 'improve-toggle'].includes(b.dataset.action ?? ''))
     .slice(0, 16)
     .map((b) => {
       const label = b.querySelector('.act-label')?.textContent?.trim() || b.textContent?.trim() || b.dataset.action!;

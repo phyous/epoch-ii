@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -87,7 +88,7 @@ test.describe('Epoch II', () => {
   test('BUG-OPTIONS-LABEL-CONTRAST: options labels use ink on parchment', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('btn-options').click();
+    await (await hudItem(page, 'btn-options')).click();
     await expect(page.getByTestId('options-modal')).toBeVisible();
     const label = page.locator('.options-row span').first();
     await expect(label).toBeVisible();
@@ -653,9 +654,10 @@ test.describe('Epoch II', () => {
       g.civs[p]!.researching = 'alphabet';
       w.__epochApp.updateHUD();
     });
-    await expect(page.getByTestId('end-turn-toast')).toBeVisible();
+    // Design wave 2: the next-action disc (btn-endturn) replaced the idle End Turn toast.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'endturn');
     const before = await page.getByTestId('hud-turn').innerText();
-    await page.getByTestId('btn-endturn-toast').click();
+    await page.getByTestId('btn-endturn').click();
     await expect(page.getByTestId('hud-turn')).not.toHaveText(before);
   });
 
@@ -2979,16 +2981,14 @@ test.describe('Epoch II', () => {
       await page.getByTestId('btn-fortify').click();
     }
 
-    await expect(page.getByTestId('end-turn-toast')).toBeVisible();
-    await expect(page.getByTestId('end-turn-toast')).not.toHaveClass(/hidden/);
-    // Idle header secondary: label is "End" with no leading space (Art Director)
-    const endLabel = await page.getByTestId('btn-endturn').evaluate((el) => el.textContent);
-    expect(endLabel).toBe('End');
+    // Design wave 2: the next-action disc says End turn once nothing needs orders.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'endturn');
+    await expect(page.getByTestId('btn-endturn')).toContainText(/End turn/i);
 
     // Chrome steals focus (e.g. Wake/orders), then return to shell
     const wake = page.getByTestId('btn-wake');
     if (await wake.count()) await wake.focus();
-    else await page.getByTestId('btn-mute-sfx').focus();
+    else await page.getByTestId('btn-tech').focus(); // wave 2: any HUD control (audio moved into the ☰ menu)
     await shell.focus();
 
     const before = await page.evaluate(() => {
@@ -3048,7 +3048,8 @@ test.describe('Epoch II', () => {
     await expect.poll(async () => page.evaluate(() => document.activeElement?.id === 'game')).toBeTruthy();
 
     // Another unit remains → button shows Unit Needs Orders; click cycles, Enter must NOT end turn
-    await expect(page.getByTestId('btn-endturn')).toHaveText('Unit Needs Orders');
+    // Design wave 2: the next-action disc reads "Next unit" while units need orders.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'unit');
     const afterFortify = await page.evaluate(() => {
       const w = window as unknown as {
         __epochApp: { playerMovableUnits: () => { id: number }[] };
@@ -3168,7 +3169,8 @@ test.describe('Epoch II', () => {
       await page.getByTestId('btn-fortify').click();
     }
 
-    await expect(page.getByTestId('end-turn-toast')).toBeVisible();
+    // Design wave 2: the next-action disc (not a toast) says End turn when idle.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'endturn');
     const turnBefore = await page.evaluate(() => {
       const w = window as unknown as { __epochGame: { turn: number } };
       return w.__epochGame.turn;
@@ -3215,7 +3217,8 @@ test.describe('Epoch II', () => {
       return { turn: g.turn, movable: w.__epochApp.playerMovableUnits().length };
     });
     expect(start.movable).toBeGreaterThan(0);
-    await expect(page.getByTestId('btn-endturn')).toHaveText('Unit Needs Orders');
+    // Design wave 2: the next-action disc reads "Next unit" while units need orders.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'unit');
 
     for (let i = 0; i < 20; i++) {
       const left = await page.evaluate(() => {
@@ -3243,7 +3246,8 @@ test.describe('Epoch II', () => {
         ),
         sleepCount: mine.filter((u) => u.orders === 'sleep').length,
         btn: document.querySelector('[data-testid="btn-endturn"]')?.textContent ?? '',
-        toastHidden: document.querySelector('[data-testid="end-turn-toast"]')?.classList.contains('hidden') ?? true,
+        // Design wave 2: the disc's End turn state replaces the idle toast.
+        toastHidden: document.querySelector('[data-testid="btn-endturn"]')?.getAttribute('data-state') !== 'endturn',
       };
     });
     expect(idle.movable).toBe(0);
@@ -3326,7 +3330,8 @@ test.describe('Epoch II', () => {
     if (!setup.ok) return;
 
     await expect.poll(async () => page.evaluate(() => document.activeElement?.id === 'game')).toBeTruthy();
-    await expect(page.getByTestId('btn-endturn')).toHaveText('Unit Needs Orders');
+    // Design wave 2: the next-action disc reads "Next unit" while units need orders.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'unit');
 
     await page.keyboard.press('Enter');
     await page.waitForTimeout(120);
@@ -3393,8 +3398,10 @@ test.describe('Epoch II', () => {
       w.__epochGame.selectedCityId = null;
       w.__epochApp.updateHUD();
     });
-    await expect(page.getByTestId('empire-glance')).toBeVisible();
-    await expect(page.getByTestId('control-cheatsheet')).toBeVisible();
+    // Design wave 2: no sidebar; with nothing selected the selection card folds away, so the
+    // empire glance stays in the DOM (reports, screen readers) but is not shown.
+    await expect(page.getByTestId('empire-glance')).toBeAttached();
+    await expect(page.getByTestId('control-cheatsheet')).toBeAttached();
     const emoji = await page.getByTestId('unit-panel').innerText();
     expect(emoji).not.toMatch(/💰|🔬|🛡/);
 
@@ -3659,12 +3666,13 @@ test.describe('Epoch II', () => {
   test('HUD mute toggles and minimap frame present', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('btn-mute-sfx')).toBeVisible();
-    await expect(page.getByTestId('btn-mute-music')).toBeVisible();
     await expect(page.getByTestId('minimap-frame')).toBeVisible();
-    await page.getByTestId('btn-mute-sfx').click();
+    // Design wave 2: the audio toggles live in the ☰ menu's quick strip.
+    await expect(await hudItem(page, 'btn-mute-sfx')).toBeVisible();
+    await expect(page.getByTestId('btn-mute-music')).toBeVisible();
+    await (await hudItem(page, 'btn-mute-sfx')).click();
     await expect(page.getByTestId('btn-mute-sfx')).toHaveAttribute('aria-pressed', 'true');
-    await page.getByTestId('btn-mute-sfx').click();
+    await (await hudItem(page, 'btn-mute-sfx')).click();
     await expect(page.getByTestId('btn-mute-sfx')).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -3843,7 +3851,7 @@ test.describe('Epoch II', () => {
     });
     expect(before.startZoom).toBeCloseTo(1.45, 2);
 
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
 
@@ -3865,7 +3873,7 @@ test.describe('Epoch II', () => {
       delete data.cameraY;
       localStorage.setItem('epoch-ii-save', JSON.stringify(data));
     });
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
     const legacy = await page.evaluate(() => {
@@ -5255,7 +5263,8 @@ test.describe('Epoch II', () => {
     expect(after.statsWrap).toBe('nowrap');
     expect(after.hudOverflow).toMatch(/hidden/);
     // Fixed single-row banner: absolute ceiling + no growth vs short-name baseline
-    expect(after.hudH).toBeLessThanOrEqual(48);
+    // Design wave 2: the single-row top bar is 60 px (DIRECTION §6.1).
+    expect(after.hudH).toBeLessThanOrEqual(60);
     expect(Math.abs(after.hudH - before.hudH)).toBeLessThanOrEqual(2);
     expect(Math.abs(after.sideTop - before.sideTop)).toBeLessThanOrEqual(2);
     expect(after.wellTopSpread).toBeLessThanOrEqual(2);
@@ -5303,8 +5312,8 @@ test.describe('Epoch II', () => {
     });
 
     await expect(page.getByTestId('victory-screen')).toBeVisible({ timeout: 5_000 });
-    const toast = page.getByTestId('end-turn-toast');
-    await expect(toast).toHaveClass(/hidden/);
+    // Design wave 2: no End Turn toast any more; the next-action disc goes quiet under victory.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'over');
   });
 
   test('VICTORY-GRAMMAR: plural civs use have; enclave verb agrees', async ({ page }) => {
@@ -5702,7 +5711,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('log-panel')).toHaveText(/Barbarians spotted near \(3,13\)!/);
 
     // Save via HUD — ticker must refresh to "Game saved." (not leave barb line painted)
-    await page.getByTestId('btn-save').click();
+    await (await hudItem(page, 'btn-save')).click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game saved/i);
     await expect(page.getByTestId('log-panel')).toHaveText(/Game saved/i);
     await expect(page.getByTestId('log-panel')).not.toContainText(/Barbarians spotted/);
@@ -5724,7 +5733,7 @@ test.describe('Epoch II', () => {
     expect(afterSave.saveLast).toMatch(/Barbarians spotted near \(3,13\)!/);
 
     // Load via HUD — ticker must show Game loaded, never the restored barb line
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
     await expect(page.getByTestId('log-panel')).toHaveText(/Game loaded/i);
@@ -5982,7 +5991,8 @@ test.describe('Epoch II', () => {
     expect(result.turnAfter).toBe(result.turnBefore + 1);
     expect(result.toastHidden).toBe(true);
     await expect(page.getByTestId('victory-screen')).toBeVisible();
-    await expect(page.getByTestId('end-turn-toast')).toHaveClass(/hidden/);
+    // Design wave 2: the End Turn toast is gone; the next-action disc is quiet under victory.
+    await expect(page.getByTestId('btn-endturn')).toHaveAttribute('data-state', 'over');
     expect(result.hudTurn).toContain(`Turn ${result.turnAfter}`);
     expect(result.modal).toMatch(new RegExp(`Turns:\\s*${result.turnAfter}`));
     expect(Number(result.overlayZ)).toBeGreaterThan(Number(result.toastZ) || 0);
@@ -6315,7 +6325,9 @@ test.describe('Epoch II', () => {
     expect(counts.ok, JSON.stringify(counts)).toBeTruthy();
     if (!counts.ok) return;
 
-    await expect(page.getByTestId('empire-glance')).toBeVisible();
+    // Design wave 2: no sidebar; with nothing selected the selection card folds away, so the
+    // empire glance stays in the DOM (reports, screen readers) but is not shown.
+    await expect(page.getByTestId('empire-glance')).toBeAttached();
     const empireCounts = page.getByTestId('empire-counts');
     await expect(empireCounts).toContainText(`${counts.cityN} cities`);
     await expect(empireCounts).toContainText(`${counts.unitN} units`);
@@ -6703,13 +6715,15 @@ test.describe('Epoch II', () => {
       };
     });
 
-    expect(metrics.hudH).toBeLessThanOrEqual(48);
+    // Design wave 2: the top bar is 60 px (DIRECTION §6.1), still a single row.
+    expect(metrics.hudH).toBeLessThanOrEqual(60);
     expect(metrics.labelEllipsis).toBe('ellipsis');
     expect(metrics.labelOverflow).toMatch(/hidden/);
     // Non-shrinkable science vs yielding actions
     expect(metrics.sciFlexShrink).toBe('0');
     expect(Number(metrics.actionsFlexShrink)).toBeGreaterThanOrEqual(1);
-    expect(metrics.endBtnText).toMatch(/Unit Needs Orders/i);
+    // Design wave 2: the next-action disc replaced "Unit Needs Orders".
+    expect(metrics.endBtnText).toMatch(/Next unit/i);
     // Visible stem — not ETA-only / dots-only collapse
     expect(metrics.labelText).toMatch(/Ceremon/i);
     expect(metrics.labelText.length).toBeGreaterThan(2);
@@ -6758,7 +6772,8 @@ test.describe('Epoch II', () => {
     expect(cramped.labelText).not.toMatch(/^[.…\s]+$/);
     expect(cramped.labelW).toBeGreaterThanOrEqual(48);
     expect(cramped.sciW).toBeGreaterThanOrEqual(120);
-    expect(cramped.hudH).toBeLessThanOrEqual(48);
+    // Design wave 2: 60 px top bar (DIRECTION §6.1).
+    expect(cramped.hudH).toBeLessThanOrEqual(60);
   });
 
   // SAVE-LOAD-ENDTURN-CRASH [P0]: Save→Load→End Turn must not throw on missing idle queue
@@ -6812,7 +6827,7 @@ test.describe('Epoch II', () => {
       localStorage.setItem('epoch-ii-save', JSON.stringify(data));
     });
 
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
 
@@ -6868,12 +6883,8 @@ test.describe('Epoch II', () => {
     expect(legacy.targetNull).toBe(true);
 
     const turnBefore = legacy.turn;
-    const toastVisible = await page.getByTestId('end-turn-toast').evaluate((el) => !el.classList.contains('hidden'));
-    if (toastVisible) {
-      await page.getByTestId('btn-endturn-toast').click();
-    } else {
-      await page.getByTestId('btn-endturn').click();
-    }
+    // Design wave 2: one next-action disc (the idle End Turn toast is gone).
+    await page.getByTestId('btn-endturn').click();
 
     const afterEnd = await page.evaluate(() => {
       const g = (window as unknown as { __epochGame: { turn: number } }).__epochGame;
@@ -6914,16 +6925,12 @@ test.describe('Epoch II', () => {
       g.save();
     });
 
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
 
-    const toastVisible = await page.getByTestId('end-turn-toast').evaluate((el) => !el.classList.contains('hidden'));
-    if (toastVisible) {
-      await page.getByTestId('btn-endturn-toast').click();
-    } else {
-      await page.getByTestId('btn-endturn').click();
-    }
+    // Design wave 2: one next-action disc (the idle End Turn toast is gone).
+    await page.getByTestId('btn-endturn').click();
     await expect(page.getByTestId('production-picker')).toBeVisible();
     await expect(page.getByTestId('production-picker-lead')).toContainText(/Barracks|finished|build/i);
   });
@@ -7041,14 +7048,8 @@ test.describe('Epoch II', () => {
 
     // Production idle + End Turn must not throw (non-load path)
     const turnBefore = result.turn;
-    const toastVisible = await page
-      .getByTestId('end-turn-toast')
-      .evaluate((el) => !el.classList.contains('hidden'));
-    if (toastVisible) {
-      await page.getByTestId('btn-endturn-toast').click();
-    } else {
-      await page.getByTestId('btn-endturn').click();
-    }
+    // Design wave 2: one next-action disc (the idle End Turn toast is gone).
+    await page.getByTestId('btn-endturn').click();
     await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 10_000 });
     await page.getByTestId('prod-pick-settler').click();
     await expect(page.getByTestId('production-begin')).toBeEnabled();

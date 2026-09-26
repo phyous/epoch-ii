@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 
 /**
  * great/gaps: carriers carry aircraft (land, sail, launch), choose-tile unload
@@ -255,7 +256,7 @@ test.describe('Carriers and unloading (desktop)', () => {
       g.save();
       return g.turn;
     });
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await expect(page.getByTestId('load-confirm')).toBeVisible();
     await expect(page.getByTestId('load-confirm')).toContainText(`turn ${turn0}`);
     const before = await page.evaluate(() => {
@@ -267,7 +268,7 @@ test.describe('Carriers and unloading (desktop)', () => {
     await page.getByTestId('load-confirm-no').click();
     await expect(page.getByTestId('load-confirm')).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).__marker === (window as unknown as W).__epochGame)).toBe(true);
-    await page.getByTestId('btn-load').click();
+    await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
     expect(await page.evaluate(() => (window as any).__marker === (window as unknown as W).__epochGame)).toBe(false);

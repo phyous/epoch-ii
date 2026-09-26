@@ -292,9 +292,10 @@ const PROBES: Record<string, P> = {
       return g.turn;
     });
     await page.waitForTimeout(200);
-    const toast = (await page.getByTestId('end-turn-toast').isVisible()) || (form === 'phone' && (await page.locator('[data-testid="btn-endturn-bar"].end-turn-ready').isVisible()));
+    // Design wave 2: the next-action disc (btn-endturn) says End turn when nothing needs orders.
+    const toast = await page.locator('[data-testid="btn-endturn"][data-state="endturn"]').isVisible();
     if (form === 'desk') await page.keyboard.press('Enter');
-    else await page.getByTestId('btn-endturn-bar').click();
+    else await page.getByTestId('btn-endturn').click();
     await page.waitForTimeout(800);
     const t1 = await page.evaluate(() => (window as unknown as W).__epochGame.turn);
     await settle(page);

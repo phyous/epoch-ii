@@ -92,7 +92,7 @@ for (const vp of PHONES) {
               app.updateHUD();
               const btns = [
                 ...document.querySelectorAll(
-                  '[data-testid="action-buttons"] > button, [data-testid="action-more-slot"] button, [data-testid="btn-endturn-bar"]'
+                  '[data-testid="action-buttons"] > button, [data-testid="action-more-slot"] button, [data-testid="btn-endturn"]' // wave 2: the disc replaced btn-endturn-bar
                 ),
               ].filter((b) => (b as HTMLElement).offsetParent !== null && rect(b).width > 0);
               const boxes = btns.map((b) => ({ id: (b as HTMLElement).dataset.testid ?? (b as HTMLElement).dataset.action, r: rect(b) }));
@@ -712,10 +712,12 @@ test.describe('ui3 production (phone 390x844)', () => {
     });
     expect(d.prod).toBeTruthy();
     await expect(page.getByTestId('production-picker')).toHaveCount(0);
-    const toast = page.getByTestId('prod-toast').first();
+    // Design wave 2 (task 25): auto-chosen builds land in the right-edge notification stack;
+    // tapping the notification opens the city.
+    const toast = page.getByTestId('notif').first();
     await expect(toast).toBeVisible();
-    await expect(toast).toContainText(`${d.name} →`);
-    await page.getByTestId('prod-toast-change').first().tap();
+    await expect(toast.locator('.notif')).toHaveAttribute('aria-label', new RegExp(`${d.name} builds`));
+    await toast.locator('.notif').tap();
     await expect(page.getByTestId('city-modal')).toBeVisible();
     // Per-city Repeat: the finished unit is queued again.
     await page.getByTestId('auto-prod-repeat').tap();
@@ -821,7 +823,7 @@ test.describe('ui3 tips (phone 390x844, new game)', () => {
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
     for (let i = 0; i < 8; i++) {
       if (await page.getByTestId('btn-found').isVisible()) break;
-      await page.getByTestId('btn-endturn-bar').click();
+      await page.getByTestId('btn-endturn').click(); // wave 2: the next-action disc
     }
     const tip = page.getByTestId('coach-mark');
     await expect(tip).toBeVisible();

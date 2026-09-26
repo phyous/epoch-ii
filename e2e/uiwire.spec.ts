@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 
 /**
  * UI wiring for the engine tracks: unit orders (upgrade, pillage, paradrop),
@@ -131,7 +132,9 @@ test.describe('UI wiring (desktop)', () => {
     }, setup.id);
     const dis = page.getByTestId('btn-pillage');
     await expect(dis).toHaveAttribute('aria-disabled', 'true');
-    // aria-disabled (not disabled): a tap still explains why
+    // aria-disabled (not disabled): a tap still explains why.
+    // Design wave 2: the order row shows the best 5 orders; a disabled Pillage waits under More.
+    if (!(await dis.isVisible())) await page.getByTestId('btn-sheet-more').click();
     await dis.click({ force: true });
     await expect(page.getByTestId('ui-toast')).toContainText(/Nothing to pillage/);
   });
@@ -271,7 +274,7 @@ test.describe('UI wiring (desktop)', () => {
 
   test('space race: panel from the header, launch with confirm, HUD countdown', async ({ page }) => {
     await tiny(page);
-    await page.getByTestId('btn-space').click();
+    await (await hudItem(page, 'btn-space')).click();
     await expect(page.getByTestId('space-modal')).toBeVisible();
     await expect(page.getByTestId('btn-launch')).toBeDisabled();
     await expect(page.getByTestId('ss-status')).toContainText(/Epoch Spire/);
@@ -287,7 +290,7 @@ test.describe('UI wiring (desktop)', () => {
       g.playerCiv.space = { structure: 9, component: 2, module: 3, launchedTurn: null, arrivalTurn: null, successAtLaunch: 0 };
       w.__epochApp.updateHUD();
     });
-    await page.getByTestId('btn-space').click();
+    await (await hudItem(page, 'btn-space')).click();
     await expect(page.getByTestId('ss-success')).toHaveText(/\d+%/);
     await expect(page.getByTestId('ss-part-module')).toContainText('3/12'); // Civ II cap 12 (was 6)
     await expect(page.getByTestId('ss-diagram')).toBeVisible();
@@ -395,7 +398,7 @@ test.describe('UI wiring (desktop)', () => {
     expect(saved.auto.turn).toBe(201);
     expect(saved.raw).toBe('LZ1:');
     // Manual slot from the Save/Load screen
-    await page.getByTestId('btn-saves').click();
+    await (await hudItem(page, 'btn-saves')).click();
     await expect(page.getByTestId('saves-modal')).toBeVisible();
     await page.getByTestId('save-to-epoch-ii-slot-1').click();
     await expect(page.getByTestId('save-row-epoch-ii-slot-1')).toContainText(/Turn 201/);
