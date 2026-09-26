@@ -1,6 +1,7 @@
 import { tileAt, wrapX, cheb, dist as tileDist, wrapCamX, adx } from '../game/geo';
 import './ds-screens.css';
 import './newgame-world.css';
+import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
@@ -7780,11 +7781,23 @@ export class App {
         const selected = tech.id === selectedId ? ' selected' : '';
         const onPath = goalPath.has(tech.id) ? ' on-path' : '';
         const isGoal = tech.id === goalId ? ' is-goal' : '';
-        return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
+        // Leading mark: brass check (discovered) or the goal flag; researching nodes carry a progress rail.
+        const mark =
+          state === 'discovered'
+            ? `<span class="tech-node-mark" aria-hidden="true">${glyph('check')}</span>`
+            : isGoal
+              ? `<span class="tech-node-mark is-goal" aria-hidden="true">${glyph('goal')}</span>`
+              : '';
+        const cost = g.researchCost(civ, tech.id);
+        const prog =
+          state === 'researching'
+            ? `<span class="tech-node-prog" aria-hidden="true"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, cost))) * 100)}%"></i></span>`
+            : '';
+        return `<button type="button" class="tech-node tech-${state}${selected}${onPath}${isGoal}${mark ? ' has-mark' : ''} era-${tech.era}" data-tech="${tech.id}" data-state="${state}"
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
-          ${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${isGoal ? '⚑ ' : ''}${tech.name}</span>
-          <span class="tech-node-meta">${g.researchCost(civ, tech.id)}${turnsLabel}</span>
+          ${mark}${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${tech.name}</span>
+          <span class="tech-node-meta">${cost}${turnsLabel}</span>${prog}
         </button>`;
       })
       .join('');
@@ -7811,7 +7824,7 @@ export class App {
     const bandsHtml = bands
       .map(
         (b) =>
-          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${b.era}</span></div>`
+          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${b.era} age</span></div>`
       )
       .join('');
 
@@ -7892,9 +7905,9 @@ export class App {
           let cta = '';
           let goalBox = '';
           if (canPick) {
-            cta = `<button type="button" class="tech-research-btn" data-testid="tech-research-btn"${
+            cta = `<button type="button" class="tech-research-btn btn btn--primary" data-testid="tech-research-btn"${
               selectedState === 'researching' ? ' disabled' : ''
-            }>${selectedState === 'researching' ? 'Researching' : 'Research this'}</button>`;
+            }>${selectedState === 'researching' ? `${glyph('tech')} Researching` : `Research<span class="tech-cta-name"> ${escAttr(selectedTech.name)}</span>`}</button>`;
           } else if (selectedState === 'discovered') {
             cta = '';
           } else {
@@ -7904,9 +7917,9 @@ export class App {
             const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
             const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
             const isGoal = goalId === selectedTech.id;
-            cta = `<button type="button" class="tech-research-btn tech-goal-btn" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set goal'}</button>`;
+            cta = `<button type="button" class="tech-research-btn tech-goal-btn btn btn--primary" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set as goal'}</button>`;
             goalBox = `<div class="tech-goal-box" data-testid="tech-goal-box">
-              <p class="tech-goal-path"><span class="lbl">Path (${path.length} advances · ${eta})</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(' → ')}</p>
+              <p class="tech-goal-path"><span class="lbl">Path · ${path.length} advance${path.length === 1 ? '' : 's'} · ${eta}</span> ${path.map((id) => `<button type="button" class="tech-chip tech-chip-${techNodeState(civ, id)}" data-jump="${id}">${getTech(id)?.name ?? id}</button>`).join(`<span class="tech-path-sep" aria-hidden="true">${glyph('chevright')}</span>`)}</p>
             </div>`;
           }
           const open = this.techSheetOpen;
@@ -7925,6 +7938,11 @@ export class App {
                 <div class="tech-sheet-cta">${cta}</div>
               </div>
               <div class="tech-sheet-body">
+                ${
+                  selectedState === 'researching'
+                    ? `<div class="tech-detail-prog" data-testid="tech-detail-prog"><div class="tech-detail-prog-bar"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, g.researchCost(civ, selectedTech.id)))) * 100)}%"></i></div><div class="tech-detail-prog-lbl"><span class="num">${civ.researchProgress} / ${g.researchCost(civ, selectedTech.id)}</span><span>${turns != null && Number.isFinite(turns) ? `${turns} turn${turns === 1 ? '' : 's'}` : 'no progress'}</span></div></div>`
+                    : ''
+                }
                 ${goalBox}
                 <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
                 <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
@@ -7942,7 +7960,7 @@ export class App {
           <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen ? '' : ' open'}>
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
             <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ~${currentTurns}t` : ''}</span>
-            <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ⚑ ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
+            <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ${glyph('goal', 'glyph glyph-inline')} ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
             <span class="tech-settings-more" aria-hidden="true">Rates ${glyph('chevdown', 'glyph glyph-inline')}</span>
           </summary>
           <div class="tech-toolbar">

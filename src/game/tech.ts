@@ -40,12 +40,14 @@ export interface TechLayout {
   rowH: number;
 }
 
-const COL_W = 176;
+// Board geometry (design task 27): 180×44 oak plates, 48 px gutters for the brass connectors,
+// and a top margin for the era column headers.
+const COL_W = 228;
 const ROW_H = 58;
-const NODE_W = 132;
-const NODE_H = 42;
+const NODE_W = 180;
+const NODE_H = 44;
 const PAD_X = 28;
-const PAD_Y = 24;
+const PAD_Y = 56;
 /** Extra space below the lowest node so deep/tall columns aren't clipped (R-01 / TECH-CLIP). */
 const PAD_BOTTOM = 120;
 

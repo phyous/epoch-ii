@@ -1,0 +1,504 @@
+/*
+ * Design wave 2 · screens (DIRECTION.md §10, §12 tasks 27–29):
+ * research board, save/load cards, empty and loading states, text tabs,
+ * throne room gallery and moment buttons.
+ * Content inside the shared window frame only; the frame itself lives in theme.css.
+ * Selectors are scoped under the screen's root class so they win over the
+ * older layered rules in style.css / screens.css / ui3.css without touching them.
+ */
+
+/* ═══════════════════════════════ Research board (task 27) ═══════════════════════════════ */
+
+/* The board: abyss night with a soft lamp and a faint brass hatch (terra-incognita recipe). */
+.tech-tree-modal .tech-canvas-wrap {
+  --s2-hatch: rgba(212, 169, 74, 0.055);
+  background:
+    radial-gradient(90% 70% at 38% 30%, rgba(62, 78, 96, 0.34), transparent 62%),
+    radial-gradient(60% 50% at 80% 85%, rgba(176, 134, 50, 0.07), transparent 70%),
+    repeating-linear-gradient(45deg, var(--s2-hatch) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(-45deg, var(--s2-hatch) 0 1px, transparent 1px 28px),
+    var(--abyss-900) !important;
+  background-attachment: scroll, scroll, local, local, scroll;
+  border: 0 !important;
+  border-radius: var(--r-2);
+  box-shadow: 0 0 0 1px var(--oak-950), 0 0 0 2px var(--brass-600), inset 0 0 48px rgba(0, 0, 0, 0.65) !important;
+}
+
+/* Era columns: a hairline between eras and a Cinzel header at the top of each column. */
+.tech-tree-modal .tech-era-band {
+  background: none !important;
+  border-left: 1px solid rgba(212, 169, 74, 0.13);
+}
+.tech-tree-modal .tech-era-band:nth-of-type(even) {
+  background: linear-gradient(180deg, rgba(255, 236, 190, 0.028), rgba(255, 236, 190, 0.012)) !important;
+}
+.tech-tree-modal .tech-era-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  padding: 14px 0 0 14px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-body);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--brass-300);
+  text-shadow: 0 1px 0 #000, 0 0 12px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+}
+.tech-tree-modal .tech-era-label::after {
+  content: '';
+  display: block;
+  width: 56px;
+  height: 1px;
+  margin-top: 6px;
+  background: linear-gradient(90deg, var(--brass-500), transparent);
+}
+
+/* Brass connectors */
+.tech-tree-modal .tech-edge {
+  stroke: var(--brass-500);
+  stroke-width: 1.75;
+  opacity: 0.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tech-tree-modal .tech-edge.locked { stroke: var(--brass-600); opacity: 0.26; stroke-dasharray: 3 5; }
+.tech-tree-modal .tech-edge.faint { opacity: 0.1; }
+.tech-tree-modal .tech-edge.focus { stroke: var(--brass-300); opacity: 0.95; stroke-width: 2.25; stroke-dasharray: none; }
+.tech-tree-modal .tech-edge.path { stroke: var(--brass-200); opacity: 0.95; stroke-width: 2.75; stroke-dasharray: 6 4; }
+.tech-tree-modal .tech-edge.hover { stroke: var(--brass-100); opacity: 1; stroke-width: 2.5; stroke-dasharray: none; }
+
+/* Nodes: 180×44 oak plates */
+.tech-tree-modal button.tech-node,
+.tech-tree-modal button.tech-node:hover:not(:disabled) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 7px;
+  row-gap: 1px;
+  align-content: center;
+  padding: 0 10px 0 11px !important;
+  border: 0 !important;
+  border-radius: var(--r-2);
+  color: var(--ink-on-oak);
+  background: var(--woodgrain), linear-gradient(180deg, var(--oak-600), var(--oak-700) 70%, var(--oak-800)) !important;
+  box-shadow:
+    0 0 0 1px var(--oak-950),
+    inset 0 0 0 1px rgba(232, 197, 106, 0.2),
+    inset 0 1px 0 rgba(255, 230, 180, 0.12),
+    0 3px 6px rgba(0, 0, 0, 0.45) !important;
+  transform: none;
+  filter: none;
+  text-shadow: none;
+  transition: box-shadow 120ms, filter 120ms, transform 120ms;
+}
+.tech-tree-modal button.tech-node:hover:not(:disabled) { filter: brightness(1.12); z-index: 4; }
+.tech-tree-modal button.tech-node:active { transform: translateY(1px) scale(0.985); }
+.tech-tree-modal button.tech-node:focus-visible { outline: 2px solid var(--brass-400); outline-offset: 3px; }
+.tech-tree-modal .tech-node-mark { grid-column: 1; grid-row: 1 / 3; display: none; }
+.tech-tree-modal .tech-node.has-mark .tech-node-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; }
+.tech-tree-modal .tech-node-mark .glyph { width: 18px; height: 18px; }
+.tech-tree-modal .tech-node-name {
+  grid-column: 2;
+  grid-row: 1;
+  font-family: var(--font-ui);
+  font-weight: 800;
+  font-size: var(--fs-small);
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: var(--ink-on-oak) !important;
+}
+.tech-tree-modal .tech-node-name::before { content: none !important; display: none !important; }
+.tech-tree-modal .tech-node-meta {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: var(--fs-caption);
+  line-height: 1.15;
+  color: var(--ink-on-oak-muted) !important;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.tech-tree-modal .tech-node.has-mark .tech-node-name,
+.tech-tree-modal .tech-node.has-mark .tech-node-meta { grid-column: 2; }
+.tech-tree-modal .tech-node:not(.has-mark) .tech-node-name,
+.tech-tree-modal .tech-node:not(.has-mark) .tech-node-meta { grid-column: 1 / 3; }
+/* Category badge: a small engraved tag, not a web badge */
+.tech-tree-modal .tech-node > .tech-cat {
+  position: static;
+  grid-column: 3;
+  grid-row: 1 / 3;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0 3px;
+  border-radius: var(--r-1);
+  font: 800 var(--fs-micro)/1 var(--font-ui);
+  color: var(--brass-200);
+  background: rgba(0, 0, 0, 0.35) !important;
+  box-shadow: inset 0 0 0 1px rgba(232, 197, 106, 0.28);
+}
+.tech-tree-modal .tech-node > .tech-cat-military { color: #f2b3a8; box-shadow: inset 0 0 0 1px rgba(194, 73, 58, 0.55); }
+.tech-tree-modal .tech-node > .tech-cat-economic { color: var(--brass-200); box-shadow: inset 0 0 0 1px rgba(212, 169, 74, 0.55); }
+.tech-tree-modal .tech-node > .tech-cat-social { color: #bfe2b4; box-shadow: inset 0 0 0 1px rgba(79, 154, 91, 0.6); }
+.tech-tree-modal .tech-node > .tech-cat-academic { color: #c3d6ef; box-shadow: inset 0 0 0 1px rgba(74, 120, 184, 0.65); }
+.tech-tree-modal .tech-node > .tech-cat-applied { color: #e9c3e2; box-shadow: inset 0 0 0 1px rgba(162, 87, 154, 0.6); }
+/* No era side-stripes: the columns carry the era now */
+.tech-tree-modal .tech-node[class*='era-'] { border-left-width: 0 !important; }
+
+/* Discovered: a settled, darker plate with a brass check */
+.tech-tree-modal button.tech-node.tech-discovered,
+.tech-tree-modal button.tech-node.tech-discovered:hover:not(:disabled) {
+  background: var(--woodgrain), linear-gradient(180deg, var(--oak-700), var(--oak-800) 70%, var(--oak-900)) !important;
+  box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232, 197, 106, 0.14), 0 2px 4px rgba(0, 0, 0, 0.4) !important;
+}
+.tech-tree-modal .tech-node.tech-discovered .tech-node-mark { color: var(--brass-300); }
+.tech-tree-modal .tech-node.tech-discovered .tech-node-name { color: var(--brass-200) !important; }
+.tech-tree-modal .tech-node.tech-discovered .tech-node-meta { color: var(--ink-on-oak-muted) !important; }
+
+/* Available: bright plate, brass edge */
+.tech-tree-modal button.tech-node.tech-available,
+.tech-tree-modal button.tech-node.tech-available:hover:not(:disabled) {
+  background: var(--woodgrain), linear-gradient(180deg, #6e5238, var(--oak-500) 55%, var(--oak-600)) !important;
+  box-shadow:
+    0 0 0 1px var(--oak-950),
+    inset 0 0 0 1px rgba(232, 197, 106, 0.55),
+    inset 0 1px 0 rgba(255, 236, 190, 0.28),
+    0 4px 10px rgba(0, 0, 0, 0.5) !important;
+}
+.tech-tree-modal .tech-node.tech-available .tech-node-name { color: var(--brass-100) !important; }
+.tech-tree-modal .tech-node.tech-available .tech-node-meta { color: #e4d2ab !important; }
+
+/* Researching: brass ring, lamp glow and a progress rail */
+.tech-tree-modal button.tech-node.tech-researching,
+.tech-tree-modal button.tech-node.tech-researching:hover:not(:disabled) {
+  background: var(--woodgrain), linear-gradient(180deg, #6e5238, var(--oak-500) 55%, var(--oak-600)) !important;
+  box-shadow:
+    0 0 0 1px var(--oak-950),
+    0 0 0 3px var(--brass-400),
+    0 0 0 4px var(--oak-950),
+    0 0 22px rgba(232, 197, 106, 0.45),
+    inset 0 1px 0 rgba(255, 236, 190, 0.3) !important;
+  z-index: 3;
+}
+.tech-tree-modal .tech-node.tech-researching .tech-node-name { color: var(--brass-100) !important; }
+.tech-tree-modal .tech-node.tech-researching .tech-node-meta { color: var(--brass-200) !important; }
+.tech-tree-modal .tech-node-prog {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.tech-tree-modal .tech-node-prog > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(180deg, var(--brass-200), var(--brass-400));
+}
+.tech-tree-modal .tech-node.tech-researching .tech-node-meta { margin-bottom: 3px; }
+
+/* Locked: the same plate at half strength (text stays legible) */
+.tech-tree-modal button.tech-node.tech-locked,
+.tech-tree-modal button.tech-node.tech-locked:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(42, 31, 21, 0.55), rgba(21, 15, 10, 0.55)) !important;
+  box-shadow: 0 0 0 1px rgba(13, 9, 6, 0.6), inset 0 0 0 1px rgba(232, 197, 106, 0.12) !important;
+  border-style: solid !important;
+}
+.tech-tree-modal .tech-node.tech-locked .tech-node-name { color: #b8a684 !important; font-weight: 700; }
+.tech-tree-modal .tech-node.tech-locked .tech-node-meta { color: #948463 !important; }
+.tech-tree-modal .tech-node.tech-locked > .tech-cat { opacity: 0.6; }
+.tech-tree-modal button.tech-node.tech-locked:hover:not(:disabled) { filter: brightness(1.3); }
+
+/* Selection: a brass-200 halo that wins over every state */
+.tech-tree-modal button.tech-node.selected,
+.tech-tree-modal button.tech-node.selected:hover:not(:disabled) {
+  z-index: 5;
+  outline: 2px solid var(--brass-200);
+  outline-offset: 3px;
+}
+.tech-tree-modal .tech-node.tech-locked.selected { filter: brightness(1.3); }
+/* Research goal and its path */
+.tech-tree-modal .tech-node.on-path:not(.tech-researching):not(.selected) { outline: 1px dashed var(--brass-300); outline-offset: 3px; }
+.tech-tree-modal .tech-node.is-goal .tech-node-mark { color: var(--brass-200); }
+.tech-tree-modal .tech-node.is-goal:not(.selected) { outline: 2px solid var(--brass-300); outline-offset: 3px; }
+
+/* Zoom: a small oak pill on the board */
+.tech-tree-modal .tech-zoom-ctl {
+  gap: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--r-2);
+  background: var(--woodgrain), linear-gradient(180deg, var(--oak-700), var(--oak-800));
+  box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232, 197, 106, 0.3), var(--e2);
+}
+.tech-tree-modal .tech-zoom-ctl button {
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--brass-200) !important;
+  border-radius: var(--r-1);
+}
+.tech-tree-modal .tech-zoom-ctl button:hover { background: rgba(232, 197, 106, 0.12) !important; }
+.tech-tree-modal .tech-zoom-val { color: var(--ink-on-oak); font-weight: 700; }
+
+/* Legend (desktop): miniature plates matching the board */
+.tech-tree-modal .tech-legend { gap: var(--sp-4); align-items: center; padding: var(--sp-1) 2px 0; color: var(--ink-700); font-size: var(--fs-caption); }
+.tech-tree-modal .tech-legend .leg { display: inline-flex; align-items: center; gap: 6px; }
+.tech-tree-modal .tech-legend .leg::before {
+  width: 22px;
+  height: 12px;
+  margin: 0;
+  border: 0;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--oak-950);
+}
+.tech-tree-modal .tech-legend .leg.discovered::before { background: linear-gradient(180deg, var(--oak-700), var(--oak-900)); box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232, 197, 106, 0.3); }
+.tech-tree-modal .tech-legend .leg.available::before { background: linear-gradient(180deg, #6e5238, var(--oak-600)); box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232, 197, 106, 0.7); }
+.tech-tree-modal .tech-legend .leg.researching::before { background: linear-gradient(180deg, #6e5238, var(--oak-600)); box-shadow: 0 0 0 1px var(--oak-950), 0 0 0 2px var(--brass-400); }
+.tech-tree-modal .tech-legend .leg.locked::before { background: rgba(42, 31, 21, 0.5); box-shadow: 0 0 0 1px rgba(13, 9, 6, 0.5); }
+
+/* Rates strip on parchment: brass sliders, quieter labels */
+.tech-tree-modal .tech-toolbar { border-bottom: var(--hairline-parch); }
+.tech-tree-modal .tech-rate { color: var(--ink-700); font-weight: 700; }
+.tech-tree-modal .tech-rate input[type='range'] { accent-color: var(--brass-500); }
+.tech-tree-modal .tech-goal-line { color: var(--ink-900); }
+.tech-tree-modal .tech-goal-line .glyph { color: var(--brass-600); }
+
+/* Detail panel: parchment document */
+.tech-tree-modal .tech-detail {
+  --ink: var(--ink-900);
+  --ink-muted: var(--ink-700);
+  --accent-brass: var(--brass-700);
+  color: var(--ink-900);
+  background: var(--parch-surface) !important;
+  border: 0 !important;
+  border-radius: var(--r-2);
+  box-shadow: 0 0 0 1px rgba(90, 65, 15, 0.35), var(--e1) !important;
+  padding: var(--sp-4) !important;
+}
+.tech-tree-modal .tech-sheet-head {
+  --ink: var(--ink-900);
+  --ink-muted: var(--ink-700);
+  background: transparent !important;
+  border-bottom: var(--hairline-parch) !important;
+  margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-3) !important;
+  padding: var(--sp-4) var(--sp-4) var(--sp-3) !important;
+  top: calc(-1 * var(--sp-4)) !important;
+}
+@media (min-width: 901px) and (min-height: 501px) {
+  .tech-tree-modal .tech-sheet-head {
+    background: var(--parch-surface) !important;
+  }
+}
+.tech-tree-modal .tech-detail-head { align-items: center; gap: var(--sp-2); }
+.tech-tree-modal .tech-detail-head h3 {
+  font-family: var(--font-display) !important;
+  font-weight: 700;
+  font-size: var(--fs-h3) !important;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  color: var(--ink-900) !important;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tech-tree-modal .tech-detail-era {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  font-weight: 800;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-700);
+  background: rgba(90, 65, 15, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.25);
+}
+.tech-tree-modal .pedia-help {
+  flex: none;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  font: 800 var(--fs-body)/1 var(--font-serif) !important;
+  color: var(--brass-700) !important;
+  background: rgba(255, 250, 235, 0.6) !important;
+  border: 0 !important;
+  box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.4) !important;
+  text-shadow: none !important;
+}
+.tech-tree-modal .tech-detail-meta { color: var(--ink-700); font-size: var(--fs-caption); }
+.tech-tree-modal .tech-state-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--r-pill);
+  font-weight: 800;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+.tech-tree-modal .tech-state-pill.tech-discovered { color: var(--go-600); background: rgba(47, 107, 58, 0.12); box-shadow: inset 0 0 0 1px rgba(47, 107, 58, 0.35); }
+.tech-tree-modal .tech-state-pill.tech-available { color: var(--ink-900); background: rgba(212, 169, 74, 0.22); box-shadow: inset 0 0 0 1px rgba(134, 99, 31, 0.5); }
+.tech-tree-modal .tech-state-pill.tech-researching { color: var(--oak-900); background: var(--brass-400); box-shadow: inset 0 0 0 1px var(--brass-700); }
+.tech-tree-modal .tech-state-pill.tech-locked { color: var(--ink-700); background: rgba(90, 65, 15, 0.08); box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.3); }
+.tech-tree-modal .tech-sheet-cta .tech-research-btn {
+  width: 100%;
+  min-height: 44px;
+  margin: var(--sp-2) 0 0;
+  padding: 0 var(--sp-4) !important;
+  font: 700 var(--fs-body)/1.1 var(--font-ui);
+  border-radius: var(--r-1);
+}
+.tech-tree-modal .tech-sheet-cta .tech-research-btn:disabled {
+  opacity: 1 !important;
+  filter: none !important;
+  cursor: default;
+  color: var(--brass-700) !important;
+  background: rgba(212, 169, 74, 0.16) !important;
+  box-shadow: inset 0 0 0 1px rgba(134, 99, 31, 0.45) !important;
+  text-shadow: none !important;
+}
+.tech-tree-modal .tech-detail-blurb {
+  font-family: var(--font-serif);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  color: var(--ink-900);
+  margin: 0 0 var(--sp-3);
+}
+.tech-tree-modal .tech-detail-section { margin: 0 0 var(--sp-3); }
+.tech-tree-modal .tech-detail-section .lbl,
+.tech-tree-modal .tech-goal-path .lbl {
+  display: block;
+  margin: 0 0 6px;
+  font-weight: 800;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+.tech-tree-modal .tech-chip-row { gap: 6px; }
+.tech-tree-modal .tech-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px !important;
+  border: 0 !important;
+  border-radius: var(--r-pill);
+  font-weight: 700;
+  font-size: var(--fs-caption);
+  background: rgba(255, 250, 235, 0.6) !important;
+  box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.3);
+  color: var(--ink-900) !important;
+}
+.tech-tree-modal .tech-chip:hover { box-shadow: inset 0 0 0 1px var(--brass-600); background: rgba(255, 250, 235, 0.9) !important; }
+.tech-tree-modal .tech-chip-discovered { color: var(--go-600) !important; }
+.tech-tree-modal .tech-chip-researching { box-shadow: inset 0 0 0 2px var(--brass-500); }
+.tech-tree-modal .tech-chip-locked { color: var(--ink-700) !important; box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.3); background: transparent !important; border: 0 !important; }
+.tech-tree-modal .tech-goal-path { line-height: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tech-tree-modal .tech-goal-path .lbl { flex: 0 0 100%; }
+.tech-tree-modal .tech-path-sep { display: inline-grid; place-items: center; color: var(--brass-600); }
+.tech-tree-modal .tech-path-sep .glyph { width: 14px; height: 14px; }
+.tech-tree-modal .tech-unlocks { font-size: var(--fs-small); color: var(--ink-900); }
+.tech-tree-modal .tech-unlocks strong { color: var(--ink-700); }
+.tech-tree-modal .tech-detail.empty p { font-family: var(--font-serif); font-style: italic; font-size: var(--fs-lead); }
+
+/* Phones (portrait): the board scrolls inside its viewport; the detail is a parchment bottom sheet */
+@media (max-width: 900px) and (min-height: 501px) {
+  .tech-tree-modal .tech-main > .tech-detail {
+    border-radius: var(--r-3) var(--r-3) 0 0;
+    box-shadow: 0 0 0 1px rgba(90, 65, 15, 0.45), 0 -10px 28px rgba(0, 0, 0, 0.55) !important;
+    padding-top: var(--sp-3) !important;
+  }
+  .tech-tree-modal .tech-main > .tech-detail::before {
+    content: '';
+    position: absolute;
+    top: 5px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: rgba(90, 65, 15, 0.3);
+    z-index: 3;
+  }
+  .tech-tree-modal .tech-sheet-head {
+    margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-4)) var(--sp-3) !important;
+    padding: var(--sp-3) var(--sp-3) var(--sp-2) !important;
+    background: var(--parch-surface) !important;
+    column-gap: var(--sp-2) !important;
+  }
+  .tech-tree-modal .tech-sheet-cta .tech-research-btn { width: auto; margin: 0; }
+  .tech-tree-modal .tech-cta-name { display: none; }
+  .tech-tree-modal .tech-sheet-grip {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--r-1);
+    color: var(--brass-700) !important;
+    background: rgba(255, 250, 235, 0.55) !important;
+    border: 0 !important;
+    box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.35) !important;
+  }
+  .tech-tree-modal .tech-detail-head h3 { font-size: var(--fs-body) !important; }
+  .tech-tree-modal .tech-detail-head .tech-detail-era { display: none; }
+  .tech-tree-modal .tech-main > .tech-detail:not(.sheet-open) .tech-sheet-body { opacity: 0.6; }
+}
+@media (max-width: 900px), (max-height: 500px) {
+  .tech-tree-modal .tech-settings > .tech-settings-sum {
+    background: var(--woodgrain), linear-gradient(180deg, var(--oak-700), var(--oak-800)) !important;
+    color: var(--ink-on-oak) !important;
+    border: 0 !important;
+    border-radius: var(--r-2);
+    box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232, 197, 106, 0.25);
+  }
+  .tech-tree-modal .tech-settings > .tech-settings-sum strong { color: var(--brass-200); }
+  .tech-tree-modal .tech-settings-sum .glyph { color: var(--brass-300); }
+  .tech-tree-modal .tech-settings-sum .muted { color: var(--ink-on-oak-muted) !important; }
+  .tech-tree-modal .tech-settings-more { color: var(--brass-200) !important; }
+  .tech-tree-modal .tech-era-label { font-size: var(--fs-small); padding: 10px 0 0 12px; }
+}
+@media (max-height: 500px) {
+  .tech-tree-modal .tech-main > .tech-detail { padding: var(--sp-3) !important; }
+  .tech-tree-modal .tech-sheet-head {
+    margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3)) var(--sp-2) !important;
+    padding: var(--sp-3) var(--sp-3) var(--sp-2) !important;
+    top: calc(-1 * var(--sp-3)) !important;
+    background: var(--parch-surface) !important;
+  }
+  .tech-tree-modal .tech-cta-name { display: none; }
+}
+
+/* Research progress in the detail (label left, turns right: DIRECTION §5.5) */
+.tech-tree-modal .tech-detail-prog { margin: 0 0 var(--sp-3); }
+.tech-tree-modal .tech-detail-prog-bar {
+  position: relative;
+  height: 10px;
+  border-radius: var(--r-1);
+  background: rgba(31, 23, 15, 0.18);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.tech-tree-modal .tech-detail-prog-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 60%), var(--y-science);
+}
+.tech-tree-modal .tech-detail-prog-lbl { display: flex; justify-content: space-between; margin-top: 4px; font-size: var(--fs-caption); color: var(--ink-700); }
+.tech-tree-modal .tech-detail-head h3 { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.15; }
+@media (min-width: 901px) and (min-height: 501px) {
+  .tech-tree-modal .tech-main > .tech-detail { flex: 0 0 320px !important; width: 320px !important; }
+}
+.tech-tree-modal .tech-node.tech-discovered .tech-node-name { color: #e6d3a6 !important; }
