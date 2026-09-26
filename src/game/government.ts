@@ -333,9 +333,53 @@ export function freeUnitsPerCity(civ: CivState): number {
   return activeGovernment(civ).unitSupportPerCity;
 }
 
-/** Ruler title for dialogs ("King Caesar") and celebrations ("We Love the King Day"). */
+/** Female forms of the government titles (GEN-17). */
+const FEMALE_TITLE: Record<string, string> = {
+  Emperor: 'Empress',
+  King: 'Queen',
+  'High Priest': 'High Priestess',
+  'Mr.': 'Ms.',
+  Kaiser: 'Kaiserin',
+  Czar: 'Czarina',
+  Khan: 'Khatun',
+  Shogun: 'Shogun',
+  Pharaoh: 'Pharaoh',
+  Chancellor: 'Chancellor',
+};
+
+/**
+ * Civ-specific titles (GEN-28, Civ II @LEADERS): civ id → government id → male title.
+ * Japanese Monarchy "Shogun", Egyptian Pharaohs, Russian Czars, German Kaisers and
+ * Chancellors, Mongol Khans.
+ */
+const CIV_TITLES: Record<number, Partial<Record<string, string>>> = {
+  1: { autocracy: 'Pharaoh', monarchy: 'Pharaoh' },
+  9: { monarchy: 'Kaiser', commonwealth: 'Chancellor' },
+  11: { monarchy: 'Shogun' },
+  12: { autocracy: 'Khan', monarchy: 'Khan' },
+  14: { monarchy: 'Czar' },
+};
+
+/** Default leader gender of a civ (its stock leader is its female one). */
+let femaleDefault: (civId: number) => boolean = () => false;
+/** Wired by types-aware callers (game.ts) so this module stays free of CIVS. */
+export function setFemaleDefault(fn: (civId: number) => boolean): void {
+  femaleDefault = fn;
+}
+
+/**
+ * Ruler title for dialogs ("King Caesar") and celebrations ("We Love the King Day"):
+ * by government, gender (GEN-17), civ (GEN-28) and the player's own titles (GEN-19).
+ */
 export function rulerTitle(civ: CivState): string {
-  return activeGovernment(civ).rulerTitle;
+  const gov = activeGovernment(civ);
+  // Anarchy reuses Despotism's id; titles key it as 'anarchy'.
+  const key = civ.anarchyTurns > 0 ? 'anarchy' : gov.id;
+  const custom = civ.customTitles?.[key]?.trim();
+  if (custom) return custom;
+  const male = CIV_TITLES[civ.id]?.[key] ?? gov.rulerTitle;
+  const female = civ.leaderFemale ?? femaleDefault(civ.id);
+  return female ? FEMALE_TITLE[male] ?? male : male;
 }
 
 /** Civ II celebration name: "We Love the King Day", "We Love the President Day", … */

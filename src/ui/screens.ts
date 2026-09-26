@@ -11,7 +11,7 @@ import { glyph } from './glyphs';
 import { SPACE_CAPS, SPACE_PART_IDS, MODULE_LABEL, MODULE_KINDS, MODULE_KIND_CAP, nextModuleKind, type SpacePartSlot } from '../game/space';
 import type { SpaceModuleKind } from '../game/types';
 import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp } from '../game/economy';
-import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE } from '../game/government';
+import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } from '../game/government';
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
@@ -844,7 +844,7 @@ export function govEffectRows(gov: GovernmentDef, civ: Game['civs'][number]): { 
     { label: 'Settler food', value: `${gov.settlerFood} / turn`, tone: gov.settlerFood > 1 ? 'bad' : undefined },
     { label: 'Martial law', value: gov.martialLawMax ? `${gov.martialLawMax} units × ${gov.martialLawEach} unhappy` : 'none', tone: gov.martialLawMax ? 'good' : undefined },
     { label: 'Units abroad', value: gov.unhappyPerAggressor ? `${gov.unhappyPerAggressor} unhappy each${gov.firstAggressorFree ? ' (first free)' : ''}` : 'no unrest', tone: gov.unhappyPerAggressor ? 'bad' : undefined },
-    { label: 'Ruler', value: gov.rulerTitle },
+    { label: 'Ruler', value: rulerTitle(fakeCiv) },
     { label: 'Empire size', value: gov.empireBase >= 99 ? 'no penalty' : `−1 content per ${gov.empireStep} cities over ${gov.empireBase}` },
     { label: 'Celebration', value: gov.raptureGrow ? 'city grows +1 / turn' : gov.celebrationTrade ? '+1 trade on trade tiles' : gov.celebrationLiftsPenalty ? 'lifts tile penalty' : 'none', tone: gov.raptureGrow || gov.celebrationTrade ? 'good' : undefined },
     { label: 'Max rate', value: `${MAX_RATE[gov.id] * 10}%` },

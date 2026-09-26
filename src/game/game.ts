@@ -18,6 +18,7 @@ import type {
 } from './types';
 import {
   CIVS,
+  applyTribeNames,
   CITY_NAMES,
   OVERFLOW_CITY_NAMES,
   UNIT_TYPES,
@@ -177,6 +178,7 @@ import {
   maxRate as govMaxRate,
   registerCivWonderHook,
   celebrationName,
+  setFemaleDefault,
 } from './government';
 import {
   performSpyAction,
@@ -330,6 +332,12 @@ function unpackTiles(tiles: Tile[][]): void {
   );
 }
 
+// GEN-17: a civ whose stock leader is its female leader gets female titles.
+setFemaleDefault((civId: number) => {
+  const d = CIVS[civId];
+  return !!d && d.leader === d.leaderFemale;
+});
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -434,6 +442,7 @@ export class Game {
       opponents: config.opponents ?? 3,
       barbarians: config.barbarians ?? 'restless',
     };
+    applyTribeNames(this.config);
     this.rng = new RNG(config.seed);
     this.cityNameIdx = Array.from({ length: CIVS.length }, () => 0);
     const civCount = CIVS.length; // visibility slots for every civ id incl. barbarians
@@ -627,6 +636,13 @@ export class Game {
     this.civs = [];
     for (let i = 0; i < count; i++) {
       this.civs.push(this.blankCiv(i));
+    }
+    // GEN-17 / GEN-19: the player's gender and own government titles.
+    const me = this.civs[this.config.playerCivId];
+    if (me) {
+      if (typeof this.config.leaderFemale === 'boolean') me.leaderFemale = this.config.leaderFemale;
+      const titles = Object.fromEntries(Object.entries(this.config.customTitles ?? {}).filter(([, v]) => typeof v === 'string' && v.trim()));
+      if (Object.keys(titles).length) me.customTitles = titles;
     }
   }
 
@@ -6821,6 +6837,7 @@ export class Game {
     Game.migrateSave(data as unknown as Record<string, unknown>);
     const g = Object.create(Game.prototype) as Game;
     Object.assign(g, data);
+    applyTribeNames(g.config);
     // NEXTIDLE follow-up: strip own props that shadow Game.prototype methods
     // (corrupt saves / bad merges can leave non-function own props that break dispatch)
     {

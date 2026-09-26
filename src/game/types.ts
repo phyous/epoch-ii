@@ -448,6 +448,10 @@ export interface AttitudeMap {
 
 export interface CivState {
   id: number;
+  /** Leader is a woman (GEN-17 titles). Missing (old saves) = the civ's default leader. */
+  leaderFemale?: boolean;
+  /** Player's own government titles (GEN-19), by government id ('anarchy' too). */
+  customTitles?: Partial<Record<string, string>>;
   gold: number;
   science: number;
   /** 0–10 tenths of trade to science. scienceRate + luxRate ≤ 10; remainder is tax (gold). */
@@ -543,6 +547,11 @@ export interface GameConfig {
   leaderName?: string;
   /** Player leads as a woman (Civ II gender choice: female leader and titles). */
   leaderFemale?: boolean;
+  /** Custom tribe name and adjective for the player's civ (GEN-19; blank = the civ's own). */
+  tribeName?: string;
+  tribeAdjective?: string;
+  /** Custom government titles for the player (GEN-19), by government id. */
+  customTitles?: Partial<Record<string, string>>;
   /**
    * Opponents picked on New Game (GEN-13). Seats not listed are filled at random,
    * one civ per colour group. Missing = all random.
@@ -739,6 +748,27 @@ export const CIVS: CivDef[] = [
 
 /** Playable civilizations (excludes Barbarians). */
 export const PLAYABLE_CIVS: CivDef[] = CIVS.filter((c) => c.id !== BARBARIAN_CIV_ID);
+
+/** Stock tribe names, so a custom tribe (GEN-19) never leaks into the next game. */
+const STOCK_TRIBES = CIVS.map((c) => ({ name: c.name, adjective: c.adjective }));
+
+/**
+ * GEN-19: the player's custom tribe name / adjective replace the civ's own for this game
+ * (every screen reads CIVS[id].name). Resets all other civs to stock first.
+ */
+export function applyTribeNames(config: { playerCivId: number; tribeName?: string; tribeAdjective?: string }): void {
+  CIVS.forEach((c, i) => {
+    c.name = STOCK_TRIBES[i]!.name;
+    c.adjective = STOCK_TRIBES[i]!.adjective;
+  });
+  const c = CIVS[config.playerCivId];
+  if (!c) return;
+  const name = config.tribeName?.trim().slice(0, 24);
+  const adj = config.tribeAdjective?.trim().slice(0, 24);
+  if (name) c.name = name;
+  if (adj) c.adjective = adj;
+  else if (name) c.adjective = name;
+}
 
 export const PLAYABLE_CIV_COUNT = PLAYABLE_CIVS.length;
 

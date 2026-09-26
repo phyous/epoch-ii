@@ -24,6 +24,7 @@ import {
   CIVS,
   TERRAFORM,
   activeSpecial,
+  applyTribeNames,
 } from '../../src/game/types';
 import type { City, Terrain, Tile } from '../../src/game/types';
 import { calcCityYield, canGrow, foodKeptOnGrowth, scienceBonusPct, tileBaseYield } from '../../src/game/economy';
@@ -55,6 +56,7 @@ import {
   invalidateDiploCache,
 } from '../../src/game/diplomacy';
 import { DIFFICULTY_PROFILES } from '../../src/game/difficulty';
+import { rulerTitle as govTitle } from '../../src/game/government';
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -1491,7 +1493,24 @@ safe('GEN-13/17', () => {
   const groups = new Set(seated.map((id) => CIVS[id]!.group));
   check('GEN-13', seated.includes(20) && seated.includes(21) && groups.size === seated.length, `picked Carthaginians + Sioux seated: ${seated.join(',')}; one civ per colour group ${groups.size === seated.length}`);
   const g2 = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 2, leaderName: 'Aurelia' });
-  check('GEN-17', g.leaderOf(0) === 'Livia' && g2.leaderOf(0) === 'Aurelia', `female Roman leader ${g.leaderOf(0)}; custom name ${g2.leaderOf(0)}`);
+  // tune: gendered titles (a Queen, not a King).
+  g.civs[0]!.government = 'monarchy';
+  g.civs[0]!.anarchyTurns = 0;
+  const queen = govTitle(g.civs[0]!);
+  check('GEN-17', g.leaderOf(0) === 'Livia' && g2.leaderOf(0) === 'Aurelia' && queen === 'Queen', `female Roman leader ${g.leaderOf(0)} titled ${queen}; custom name ${g2.leaderOf(0)}`);
+});
+// tune: GEN-19 custom tribe and titles; GEN-28 civ-specific titles.
+safe('GEN-19/28', () => {
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 2, leaderName: 'Aurelia', tribeName: 'Latins', tribeAdjective: 'Latin', customTitles: { monarchy: 'Rex' } });
+  g.civs[0]!.government = 'monarchy';
+  g.civs[0]!.anarchyTurns = 0;
+  const t = govTitle(g.civs[0]!);
+  check('GEN-19', CIVS[0]!.name === 'Latins' && CIVS[0]!.adjective === 'Latin' && t === 'Rex' && g.leaderOf(0) === 'Aurelia', `tribe ${CIVS[0]!.name}/${CIVS[0]!.adjective}, Monarchy title ${t}, leader ${g.leaderOf(0)}`);
+  const japan = { ...g.civs[11]!, government: 'monarchy' as const, anarchyTurns: 0 };
+  const egypt = { ...g.civs[1]!, government: 'monarchy' as const, anarchyTurns: 0 };
+  const rome = { ...g.civs[0]!, customTitles: undefined, government: 'commonwealth' as const };
+  check('GEN-28', govTitle(japan) === 'Shogun' && govTitle(egypt) === 'Pharaoh' && govTitle(rome) === 'President', `Japanese Monarchy ${govTitle(japan)}, Egyptian ${govTitle(egypt)}, Roman Democracy ${govTitle(rome)}`);
+  applyTribeNames({ playerCivId: -1 });
 });
 safe('GEN-14', () => {
   const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 2, rules: { accelerated: true } });

@@ -6,7 +6,7 @@ import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
-import { CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
+import { applyTribeNames, CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
 import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
 import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, historyChartSvg, wonderLedgerHtml, timelineHtml, type HallEntry } from './scoreUi';
 import {
@@ -357,6 +357,17 @@ function govPips(level: 'Low' | 'Med' | 'High'): string {
   return `<span class="gov-pips" data-level="${level.toLowerCase()}" aria-label="${level}">${'●'.repeat(n)}<span class="gov-pips-empty">${'○'.repeat(3 - n)}</span></span>`;
 }
 
+/** Government titles the player may rename on New Game (GEN-19): id, label, default. */
+const TITLE_GOVS: [string, string, string][] = [
+  ['anarchy', 'Anarchy', 'Mr.'],
+  ['autocracy', 'Despotism', 'Emperor'],
+  ['monarchy', 'Monarchy', 'King'],
+  ['collective', 'Communism', 'Premier'],
+  ['creed', 'Fundamentalism', 'High Priest'],
+  ['senate', 'Republic', 'Consul'],
+  ['commonwealth', 'Democracy', 'President'],
+];
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -412,6 +423,9 @@ export class App {
     world: { ...DEFAULT_WORLD } as WorldChoice,
     leaderName: '',
     leaderFemale: false,
+    tribeName: '',
+    tribeAdjective: '',
+    customTitles: {} as Record<string, string>,
     opponentCivs: [] as number[],
     rules: {} as Record<string, boolean>,
     customDims: { w: 60, h: 40 },
@@ -767,6 +781,8 @@ export class App {
 
   showNewGame(): void {
     this.screen = 'newgame';
+    // A custom tribe (GEN-19) from the last game must not rename the civ list.
+    applyTribeNames({ playerCivId: -1 });
     const o = this.newGameOpts;
     const civOptions = PLAYABLE_CIVS;
     const selected = CIVS[o.civId] ?? civOptions[0]!;
@@ -819,6 +835,20 @@ export class App {
                     <option value="f" ${o.leaderFemale ? 'selected' : ''}>Female</option>
                   </select>
                 </label>
+                <details class="field full ng2__tribe" data-testid="ng-tribe">
+                  <summary>Tribe name and titles</summary>
+                  <div class="form-grid">
+                    <label class="field">Tribe name
+                      <input data-testid="input-tribe" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeName)}" placeholder="${esc(selected.name)}" />
+                    </label>
+                    <label class="field">Adjective
+                      <input data-testid="input-tribe-adj" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeAdjective)}" placeholder="${esc(selected.adjective)}" />
+                    </label>
+                    ${TITLE_GOVS.map(([id, , def]) => `<label class="field">${id === 'anarchy' ? 'Anarchy' : getGovernment(id as GovernmentId).name} title
+                      <input data-testid="input-title-${id}" data-title="${id}" type="text" maxlength="16" autocomplete="off" value="${esc(o.customTitles[id] ?? '')}" placeholder="${def}" />
+                    </label>`).join('')}
+                  </div>
+                </details>
                 <label class="field">Difficulty
                   <select data-testid="sel-diff">
                     ${DIFFICULTY_OPTIONS.map((d) => `<option value="${d.id}" ${sel(d.id, o.difficulty)}>${d.label} — ${d.hint}</option>`).join('')}
@@ -1067,6 +1097,12 @@ export class App {
       const worldChoice = world as unknown as WorldChoice;
       const leaderName = leaderInput.value.trim();
       const leaderFemale = genderSel.value === 'f';
+      const tribeName = (this.root.querySelector('[data-testid="input-tribe"]') as HTMLInputElement | null)?.value.trim() ?? '';
+      const tribeAdjective = (this.root.querySelector('[data-testid="input-tribe-adj"]') as HTMLInputElement | null)?.value.trim() ?? '';
+      const customTitles: Record<string, string> = {};
+      this.root.querySelectorAll<HTMLInputElement>('input[data-title]').forEach((inp) => {
+        if (inp.value.trim()) customTitles[inp.dataset.title!] = inp.value.trim();
+      });
       const rules: Record<string, boolean> = {};
       this.root.querySelectorAll<HTMLInputElement>('input[data-rule]').forEach((cb) => {
         if (cb.checked) rules[cb.dataset.rule!] = true;
@@ -1074,7 +1110,7 @@ export class App {
       const opponentCivs = oppPicks.slice(0, opponents).filter((x) => Number.isInteger(x));
       const customDims = { w: Number(mapW.value) || 60, h: Number(mapH.value) || 40 };
       if (mapSize === 'custom' && customMapError(customDims.w, customDims.h)) return;
-      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, opponentCivs: [...oppPicks], rules, customDims };
+      this.newGameOpts = { mapSize, difficulty, civId, opponents, barbarians, seed, world: worldChoice, leaderName, leaderFemale, tribeName, tribeAdjective, customTitles, opponentCivs: [...oppPicks], rules, customDims };
       this.startGame({
         mapSize,
         difficulty,
@@ -1085,6 +1121,9 @@ export class App {
         world: worldChoice,
         leaderName: leaderName || undefined,
         leaderFemale,
+        tribeName: tribeName || undefined,
+        tribeAdjective: tribeAdjective || undefined,
+        customTitles: Object.keys(customTitles).length ? customTitles : undefined,
         opponentCivs: opponentCivs.length ? opponentCivs : undefined,
         rules: Object.keys(rules).length ? rules : undefined,
         customDims: mapSize === 'custom' ? customDims : undefined,
