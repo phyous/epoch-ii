@@ -43,6 +43,7 @@ const PIXEL: Partial<Record<NotifKind, string>> = {
 /** Pick an icon from the wording of a report line. */
 export function notifKindFor(text: string, kind = ''): NotifKind {
   const t = text.toLowerCase();
+  if (/\b(built|builds|completed?|finished|produced)\b/.test(t) && !/captur|destroy/.test(t)) return 'shield';
   if (kind === 'diplomacy' || /treaty|peace|alliance|embassy|audience|envoy|ceasefire|cease-fire/.test(t)) return 'diplo';
   if (/captur|destroy|lost|attack|barbarian|raid|pillag|war\b|defeat|killed|sunk/.test(t)) return 'war';
   if (/disorder|riot|unhappy|revolt/.test(t)) return 'unhappy';
