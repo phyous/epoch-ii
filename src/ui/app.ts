@@ -1,6 +1,6 @@
 import './ds-screens.css';
 import './newgame-world.css';
-import { wonderSpriteX } from '../game/wonders';
+import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
@@ -3126,6 +3126,10 @@ export class App {
         </div>
         ${adds.length ? `<div class="tile-info-adds muted">${adds.join(' · ')}</div>` : ''}
         ${hut ? `<div class="tile-info-adds">Tribal village — enter with a unit to explore it.</div>` : ''}
+        ${(() => {
+          const lm = landmassLabel(g.map.tiles, x, y);
+          return lm ? `<div class="tile-info-adds muted" data-testid="tile-landmass">${lm}</div>` : '';
+        })()}
         ${!tile.visible[pid] ? `<div class="tile-info-adds muted">Fogged — last seen terrain.</div>` : ''}
         ${cityLine}
         ${stackHtml}

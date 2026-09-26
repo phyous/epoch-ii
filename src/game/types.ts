@@ -448,6 +448,8 @@ export interface AttitudeMap {
 
 export interface CivState {
   id: number;
+  /** MAP-20: this revolution ends on an Oedo year (missing: fixed length, old saves). */
+  anarchyOedo?: boolean;
   /** Leader is a woman (GEN-17 titles). Missing (old saves) = the civ's default leader. */
   leaderFemale?: boolean;
   /** Player's own government titles (GEN-19), by government id ('anarchy' too). */
@@ -748,6 +750,14 @@ export const CIVS: CivDef[] = [
 
 /** Playable civilizations (excludes Barbarians). */
 export const PLAYABLE_CIVS: CivDef[] = CIVS.filter((c) => c.id !== BARBARIAN_CIV_ID);
+
+/**
+ * MAP-20: every 4th turn is an "Oedo year" (Civ II): anarchy ends and scheduled
+ * barbarian raids arrive only then.
+ */
+export function isOedoYear(turn: number): boolean {
+  return turn % 4 === 0;
+}
 
 /** Stock tribe names, so a custom tribe (GEN-19) never leaks into the next game. */
 const STOCK_TRIBES = CIVS.map((c) => ({ name: c.name, adjective: c.adjective }));

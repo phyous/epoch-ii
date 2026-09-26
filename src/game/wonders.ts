@@ -147,3 +147,9 @@ export function continentId(tiles: Tile[][], x: number, y: number): number {
   }
   return v ?? -1;
 }
+
+/** MAP-26: tile-info label for the landmass under (x, y): "Landmass 3", or null at sea. */
+export function landmassLabel(tiles: Tile[][], x: number, y: number): string | null {
+  const id = continentId(tiles, x, y);
+  return id >= 0 ? `Landmass ${id + 1}` : null;
+}

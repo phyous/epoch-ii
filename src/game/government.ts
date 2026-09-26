@@ -1,4 +1,5 @@
 import type { CivState, GovernmentId, GovernmentDef } from './types';
+import { isOedoYear } from './types';
 
 /**
  * Original-named governments with Civ II semantics (homage balance, not Civ IP).
@@ -293,21 +294,32 @@ export function startRevolution(civ: CivState, next: GovernmentId): string {
   }
   civ.pendingGovernment = next;
   civ.anarchyTurns = liberty ? 1 : 3;
+  // MAP-20: a real revolution (not the Statue of Liberty's) ends on an Oedo year.
+  civ.anarchyOedo = !liberty;
   civ.government = 'autocracy'; // interim chaos modeled as autocracy penalties
   const name = getGovernment(next).name;
   return `Revolution! Anarchy begins — ${name} in ${civ.anarchyTurns} turns.`;
 }
 
-export function tickAnarchy(civ: CivState): string | null {
+export function tickAnarchy(civ: CivState, turn?: number): string | null {
   if (civ.anarchyTurns <= 0) return null;
   civ.anarchyTurns -= 1;
+  // MAP-20 (Civ II): anarchy lasts 1-4 turns and ends on the first Oedo year after
+  // at least one turn of chaos.
+  if (civ.anarchyOedo && turn !== undefined) {
+    if (isOedoYear(turn)) civ.anarchyTurns = 0;
+    else if (civ.anarchyTurns <= 0) civ.anarchyTurns = 1;
+  }
+  if (civ.anarchyTurns <= 0) civ.anarchyOedo = undefined;
   if (civ.anarchyTurns <= 0 && civ.pendingGovernment) {
     civ.government = civ.pendingGovernment;
     const name = getGovernment(civ.government).name;
     civ.pendingGovernment = null;
     return `Order restored: now under ${name}.`;
   }
-  return `Anarchy continues (${civ.anarchyTurns} turns left).`;
+  return civ.anarchyOedo && turn !== undefined
+    ? `Anarchy continues until the next Oedo year (${4 - (turn % 4)} turn${4 - (turn % 4) === 1 ? '' : 's'}).`
+    : `Anarchy continues (${civ.anarchyTurns} turns left).`;
 }
 
 /**

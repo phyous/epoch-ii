@@ -61,7 +61,9 @@ import {
   recordWarDeclaration as recordWarDeclarationFn,
 } from '../../src/game/diplomacy';
 import { DIFFICULTY_PROFILES } from '../../src/game/difficulty';
-import { rulerTitle as govTitle } from '../../src/game/government';
+import { rulerTitle as govTitle, startRevolution, tickAnarchy } from '../../src/game/government';
+import { spawnBarbarians } from '../../src/game/barbarians';
+import { landmassLabel } from '../../src/game/wonders';
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -1329,6 +1331,44 @@ safe('DIP-24/25', () => {
   const rep = meetingGreeting(g, e);
   check('DIP-24', /nuclear weapons/.test(nuke), `greeting: "${nuke}"`);
   check('DIP-25', /word is worthless/.test(rep), `poor-reputation greeting: "${rep}"`);
+});
+// tune: MAP-20 Oedo years; MAP-26 landmass in tile info.
+safe('MAP-20', () => {
+  const { g, p } = board();
+  const civ = g.civs[p]!;
+  city(g, p, 5, 5, 3);
+  civ.techs.push('monarchy');
+  const ends: number[] = [];
+  for (const start of [1, 2, 3, 4]) {
+    g.turn = start;
+    civ.government = 'autocracy';
+    civ.anarchyTurns = 0;
+    startRevolution(civ, 'monarchy');
+    let t = start;
+    while (civ.anarchyTurns > 0 && t < start + 10) {
+      t++;
+      tickAnarchy(civ, t);
+    }
+    ends.push(t);
+  }
+  const g2 = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 1234, opponents: 3, barbarians: 'raging' });
+  for (const c of g2.civs) if (!c.isBarbarian && c.alive) c.techs.push('map_making');
+  const orig = g2.rng.chance.bind(g2.rng);
+  g2.rng.chance = () => true;
+  const off: number[] = [];
+  for (let t = 150; t < 158; t++) {
+    g2.turn = t;
+    if (spawnBarbarians(g2) && t % 4 !== 0) off.push(t);
+  }
+  g2.rng.chance = orig;
+  check('MAP-20', ends.every((t) => t % 4 === 0) && off.length === 0, `anarchy from T1..T4 ends on T${ends.join(', T')}; raids off Oedo years: ${off.length}`);
+});
+safe('MAP-26', () => {
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 4, opponents: 3 });
+  const c = g.units.find((u) => u.typeId === 'settler')!;
+  const sea = g.map.tiles.flat().find((t) => t.terrain === 'ocean')!;
+  const lm = landmassLabel(g.map.tiles, c.x, c.y);
+  check('MAP-26', !!lm && /^Landmass \d+$/.test(lm) && landmassLabel(g.map.tiles, sea.x, sea.y) === null, `start tile (${c.x},${c.y}): ${lm}; ocean: ${landmassLabel(g.map.tiles, sea.x, sea.y)}`);
 });
 safe('DIP-17', () => {
   const { g, p, e } = board();

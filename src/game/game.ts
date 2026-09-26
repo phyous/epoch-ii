@@ -5040,7 +5040,7 @@ export class Game {
 
   /** Per-civ taxes, maintenance, research, pollution and wonder upkeep for one turn. */
   processCivEconomy(civ: CivState): void {
-    const anarch = tickAnarchy(civ);
+    const anarch = tickAnarchy(civ, this.turn);
     if (anarch) {
       if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
       else this.logQuiet(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
