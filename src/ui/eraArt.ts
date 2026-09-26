@@ -30,17 +30,18 @@ export function artEraOf(era: string | undefined): ArtEra {
   return 'ancient';
 }
 
-const CACHE = new WeakMap<CivState, { n: number; era: ArtEra }>();
+const CACHE = new WeakMap<CivState, { key: string; era: ArtEra }>();
 
 /** The player's current art era (the latest era among the advances they know). */
 export function playerArtEra(game: Game | null | undefined): ArtEra {
   const civ = game?.playerCiv;
   if (!civ) return 'ancient';
-  const n = civ.techs?.length ?? 0;
+  const techs = civ.techs ?? [];
+  const key = `${techs.length}|${techs[0] ?? ''}|${techs[techs.length - 1] ?? ''}`;
   const hit = CACHE.get(civ);
-  if (hit && hit.n === n) return hit.era;
+  if (hit && hit.key === key) return hit.era;
   const era = artEraOf(civEra(civ));
-  CACHE.set(civ, { n, era });
+  CACHE.set(civ, { key, era });
   return era;
 }
 
