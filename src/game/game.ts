@@ -1,4 +1,4 @@
-import { defaultPresentation, ensurePresentation, type PresentationState } from './presentation';
+import { defaultPresentation, ensurePresentation, civEra, type PresentationState } from './presentation';
 import { formatYear } from './year';
 import type {
   City,
@@ -224,6 +224,11 @@ import {
   sfxEndTurn,
   sfxCombat,
   sfxCity,
+  sfxCityFounded,
+  sfxCityGrowth,
+  sfxBuildingComplete,
+  sfxUnitBuilt,
+  setMusicEra,
   sfxTech,
   sfxUnitSelect,
   sfxUnitMove,
@@ -1065,6 +1070,11 @@ export class Game {
     return `${a} vs ${d}: ${result.log}`;
   }
 
+  /** The player's current era, for era music (PRES-18). */
+  musicEra(): string {
+    return civEra(this.playerCiv);
+  }
+
   get playerCiv(): CivState {
     return this.civs[this.config.playerCivId]!;
   }
@@ -1709,7 +1719,7 @@ export class Game {
     if (!path.length) {
       if (cheb(this.map, gx, gy, unit.x, unit.y) === 1) {
         const ok = this.moveUnit(unit, gx, gy);
-        if (ok && unit.civId === this.config.playerCivId) sfxUnitMove();
+        if (ok && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
         return ok;
       }
       return false;
@@ -1722,7 +1732,7 @@ export class Game {
       moved = true;
       if (!this.units.includes(unit) || unit.embarkedOn !== null) break;
     }
-    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
+    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
     return moved;
   }
 
@@ -1766,7 +1776,7 @@ export class Game {
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
     const moved = this.advanceGoto(unit);
-    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
+    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
     return true;
   }
 
@@ -3144,9 +3154,9 @@ export class Game {
         if (kind === 'war') stingerWarDeclared();
         const warNow = this.playerInWar() || atWar;
         if (screen === 'playing' || screen === 'city' || screen === 'diplomacy') {
-          playEraBed(warNow);
+          playEraBed(warNow, this.musicEra());
         } else {
-          syncEraMusic(warNow);
+          syncEraMusic(warNow, this.musicEra());
         }
       } catch (err) {
         console.error('notifyDiplomacyAudio', err);
@@ -3353,7 +3363,7 @@ export class Game {
     if (this.cities.filter((c) => c.civId === civId).length === 1 && civId === this.config.playerCivId) {
       this.addMilestone('city', `${city.name} founded, the first city of the ${CIVS[civId]?.name ?? ''}`, [civId]);
     }
-    sfxCity();
+    if (civId === this.config.playerCivId) sfxCityFounded();
     this.refreshVision();
     return true;
   }
@@ -5096,6 +5106,8 @@ export class Game {
     // Standing orders: Goto, Explore, Auto-work (hostiles in view interrupt them first).
     this.safely('order interrupts', () => this.interruptOrdersNearEnemies(pid));
     this.runStandingOrders(pid);
+    // Era music follows techs from any source (huts, trades, theft), not just research.
+    setMusicEra(this.musicEra());
 
     this.notePeaceTurn();
     this.turn++;
@@ -5178,7 +5190,10 @@ export class Game {
       if (done === 'future_tech' && civ.id === this.config.playerCivId) {
         this.log(`+${FUTURE_TECH_SCORE} score.`, 'tech');
       }
-      if (civ.id === this.config.playerCivId) sfxTech();
+      if (civ.id === this.config.playerCivId) {
+        sfxTech();
+        setMusicEra(this.musicEra());
+      }
       // Civ II: the first civilization to discover Philosophy gains a free advance.
       if (done === 'philosophy' && !this.philosophyClaimed) {
         this.philosophyClaimed = true;
@@ -5411,6 +5426,7 @@ export class Game {
       city.size += 1;
       onCityGrowthAssign(city, this.map);
       this.log(`${city.name} celebrates and grows to size ${city.size} (rapture).`, 'city', city);
+      if (city.civId === this.config.playerCivId) sfxCityGrowth();
     } else if (city.food >= needed) {
       if (canGrow(city)) {
         city.food = city.food - needed + foodKeptOnGrowth(city, needed);
@@ -5418,6 +5434,7 @@ export class Game {
         city.food = Math.min(city.food, foodNeeded(city) - 1);
         onCityGrowthAssign(city, this.map);
         this.log(`${city.name} grew to size ${city.size}.`, 'city', city);
+        if (city.civId === this.config.playerCivId) sfxCityGrowth();
       } else {
         city.food = needed - 1;
         // Civ II: warn once that growth is capped (Aqueduct at 8, Sewer at 16).
@@ -5633,7 +5650,7 @@ export class Game {
       }
       this.spawnUnit(city.civId, id, city.x, city.y);
       this.log(`${city.name} built ${ut.name}.`, 'city', city);
-      sfxCity();
+      if (city.civId === this.config.playerCivId) sfxUnitBuilt();
     } else {
       const b = BUILDINGS.find((x) => x.id === id);
       if (b?.spacePart) {
@@ -5650,7 +5667,7 @@ export class Game {
             stingerWonder();
           } else {
             this.log(`${city.name} built ${b.name}.`, 'city', city);
-            sfxCity();
+            if (city.civId === this.config.playerCivId) sfxBuildingComplete();
           }
         }
       }
@@ -6097,7 +6114,7 @@ export class Game {
     const msg = `${city.name} built a ${what} (ship: ${sp.structure} truss / ${sp.component} drive / ${sp.module} module).`;
     if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
-    sfxCity();
+    if (city.civId === this.config.playerCivId) sfxBuildingComplete();
   }
 
   /** Player's pick for the kind of the next SS Module (SPC-04). */

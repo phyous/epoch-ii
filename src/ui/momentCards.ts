@@ -350,10 +350,10 @@ export function eraMoment(m: Moments, era: EraId): MomentSpec {
         <p class="mo-quote mo-in" ${at(1100)}>${esc(t.line)}</p>
       </div>`,
     onShow: () => {
-      // TODO(audio): only antiquity beds exist; commission medieval, industrial and modern
-      // beds (DIRECTION §9) and crossfade here. Until then the current bed keeps playing.
+      // PRES-18: swap to the new era's bed (antiquity samples, then synthesised medieval,
+      // industrial and modern beds; see src/game/sound.ts). No-op if already playing.
       try {
-        playEraBed(g.playerInWar());
+        playEraBed(g.playerInWar(), era);
       } catch {
         /* audio is optional */
       }
