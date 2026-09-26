@@ -1,5 +1,6 @@
 import type { Tile, Terrain } from './types';
 import { TERRAIN_YIELD } from './types';
+import { neighbors as geoNeighbors, type TileMap } from './geo';
 
 export interface PathNode {
   x: number;
@@ -44,9 +45,7 @@ export function landStepCost(
 }
 
 export function findPath(
-  tiles: Tile[][],
-  width: number,
-  height: number,
+  map: TileMap,
   sx: number,
   sy: number,
   gx: number,
@@ -57,6 +56,9 @@ export function findPath(
   /** Optional transition gate (e.g. zones of control), checked on every step. */
   canStep?: (from: Tile, to: Tile) => boolean
 ): PathNode[] {
+  const { tiles, width, height } = map;
+  const wrap = !!map.wrap;
+  if (wrap) gx = ((gx % width) + width) % width;
   if (sx === gx && sy === gy) return [];
   if (gx < 0 || gy < 0 || gx >= width || gy >= height) return [];
   // Binary-heap A* over numeric tile indices (perf: AI calls this hundreds of times per turn).
@@ -70,7 +72,13 @@ export function findPath(
   const start = sy * width + sx;
   const goal = gy * width + gx;
   gScore[start] = 0;
-  heap.push(start, heuristic(sx, sy, gx, gy));
+  // Chebyshev heuristic; on a round world the x gap is the short way round the seam.
+  const heuristic = (ax: number, ay: number): number => {
+    let dx = Math.abs(ax - gx);
+    if (wrap && dx > width - dx) dx = width - dx;
+    return Math.max(dx, Math.abs(ay - gy));
+  };
+  heap.push(start, heuristic(sx, sy));
 
   while (heap.size) {
     const cur = heap.pop();
@@ -82,8 +90,9 @@ export function findPath(
     const cg = gScore[cur]!;
 
     for (const [dx, dy] of DIRS) {
-      const nx = cx + dx;
+      let nx = cx + dx;
       const ny = cy + dy;
+      if (wrap) nx = nx < 0 ? nx + width : nx >= width ? nx - width : nx;
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
       const ni = ny * width + nx;
       if (closed[ni]) continue;
@@ -107,15 +116,11 @@ export function findPath(
       if (tg < gScore[ni]!) {
         came[ni] = cur;
         gScore[ni] = tg;
-        heap.push(ni, tg + heuristic(nx, ny, gx, gy));
+        heap.push(ni, tg + heuristic(nx, ny));
       }
     }
   }
   return [];
-}
-
-function heuristic(ax: number, ay: number, bx: number, by: number): number {
-  return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 }
 
 function reconstruct(came: Int32Array, cur: number, start: number, width: number): PathNode[] {
@@ -190,12 +195,7 @@ export class MinHeap {
   }
 }
 
-export function neighbors(x: number, y: number, w: number, h: number): PathNode[] {
-  const out: PathNode[] = [];
-  for (const [dx, dy] of DIRS) {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (nx >= 0 && ny >= 0 && nx < w && ny < h) out.push({ x: nx, y: ny });
-  }
-  return out;
+/** On-map neighbours (wrapping on round worlds); see geo.ts. */
+export function neighbors(map: TileMap, x: number, y: number): PathNode[] {
+  return geoNeighbors(map, x, y);
 }

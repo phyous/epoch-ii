@@ -145,7 +145,8 @@ for (const form of ['desk', 'phone'] as const) {
         const g = (window as unknown as W).__epochGame;
         g.playerCiv.gold = 3000;
         const c = g.selectedCity();
-        c.production = 'temple';
+        // A building the city lacks and can build (Barracks needs no advance; the world decides the rest).
+        c.production = ['barracks', 'temple', 'granary', 'city_walls', 'library', 'marketplace'].find((b) => !c.buildings.includes(b)) ?? 'temple';
         c.shields = 6;
         c.completedTurn = undefined;
         (window as unknown as W).__epochApp.showCity();

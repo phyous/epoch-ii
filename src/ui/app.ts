@@ -1,3 +1,4 @@
+import { tileAt, wrapX, cheb, dist as tileDist, wrapCamX, adx } from '../game/geo';
 import './ds-screens.css';
 import './newgame-world.css';
 import { wonderSpriteX } from '../game/wonders';
@@ -212,7 +213,7 @@ const RULE_OPTIONS: { key: string; label: string; hint: string; disabled?: boole
   { key: 'bloodlust', label: 'Bloodlust', hint: 'No spaceships: conquest is the only victory.' },
   { key: 'simplifiedCombat', label: 'Simplified Combat', hint: 'No hit points or firepower: one roll decides each fight.' },
   { key: 'accelerated', label: 'Accelerated Startup', hint: 'Every civ starts with 3 Settlers and 4 early advances.' },
-  { key: 'flatWorld', label: 'Flat World', hint: 'Map edges are hard. Round (east–west wrapping) worlds are not available yet.', disabled: true, checked: true },
+  { key: 'flatWorld', label: 'Flat World', hint: 'Map edges are hard. Off: the world is round and wraps east–west.' },
 ];
 
 const GROUP_LABEL: Record<string, string> = {
@@ -1901,7 +1902,7 @@ export class App {
     const b = (TILE_H / 2) * g.zoom;
     const dCamX = -(dx / a + dy / b) / 2;
     const dCamY = (dx / a - dy / b) / 2;
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX + dCamX));
+    g.cameraX = wrapCamX(g.map, g.cameraX + dCamX);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY + dCamY));
     this.requestRender();
   }
@@ -1996,7 +1997,7 @@ export class App {
     const before = worldAt(g.zoom);
     const after = worldAt(next);
     g.zoom = next;
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX + before.x - after.x));
+    g.cameraX = wrapCamX(g.map, g.cameraX + before.x - after.x);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY + before.y - after.y));
     this.requestRender();
   }
@@ -2068,7 +2069,7 @@ export class App {
   pressOwnTile(x: number, y: number, clientX: number, clientY: number): void {
     const g = this.game!;
     const pid = g.config.playerCivId;
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile?.explored[pid] && !g.selectedUnit()) return;
     const sel = g.selectedUnit();
     const mine = sel && sel.civId === pid ? sel : null;
@@ -2076,7 +2077,7 @@ export class App {
     if (city && city.civId === pid) {
       // Adjacent selected unit with moves steps into its own city; otherwise the
       // units-here sheet (city first) — or the city itself when nobody is home.
-      if (mine && mine.movesLeft > 0 && Math.max(Math.abs(mine.x - x), Math.abs(mine.y - y)) === 1) {
+      if (mine && mine.movesLeft > 0 && cheb(g.map, mine.x, mine.y, x, y) === 1) {
         g.tryMoveOrAttack(mine, x, y);
         this.updateHUD();
         this.maybeAutoAdvance();
@@ -2118,7 +2119,7 @@ export class App {
     const u = g.selectedUnit();
     const pid = g.config.playerCivId;
     if (!u || u.civId !== pid) return false;
-    if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) !== 1) return false;
+    if (cheb(g.map, x, y, u.x, u.y) !== 1) return false;
     const ut = g.getUnitType(u.typeId);
     if (u.embarkedOn !== null && ut.domain === 'land') {
       const ship = g.units.find((o) => o.id === u.embarkedOn);
@@ -2170,10 +2171,10 @@ export class App {
     if (!foes.length && !foreignCity) {
       // Caravans may also open routes to our own other cities.
       const ut0 = g.getUnitType(u.typeId);
-      if (!(ut0.caravan && city && Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1 && city.id !== u.homeCityId)) return false;
+      if (!(ut0.caravan && city && cheb(g.map, u.x, u.y, x, y) <= 1 && city.id !== u.homeCityId)) return false;
     }
     const ut = g.getUnitType(u.typeId);
-    const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
+    const dist = cheb(g.map, x, y, u.x, u.y);
     const reach = ut.domain === 'air' ? Math.max(1, Math.floor(Math.min(u.movesLeft, u.maxFuel ? u.fuel : 99))) : 1;
     if (dist > reach) return false; // far: Goto (touch) / path move (mouse)
     if (u.movesLeft <= 0) {
@@ -2260,10 +2261,10 @@ export class App {
     if (!g) return null;
     const u = g.selectedUnit();
     if (!u || u.civId !== g.config.playerCivId || u.movesLeft <= 0) return null;
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile || !tile.explored[g.config.playerCivId]) return null;
     const ut = g.getUnitType(u.typeId);
-    const dist = Math.max(Math.abs(x - u.x), Math.abs(y - u.y));
+    const dist = cheb(g.map, x, y, u.x, u.y);
     const reach = ut.domain === 'air' ? Math.max(1, Math.floor(Math.min(u.movesLeft, u.maxFuel ? u.fuel : 99))) : 1;
     if (dist < 1 || dist > reach) return null;
     const odds = g.attackOdds(u, x, y);
@@ -2341,7 +2342,7 @@ export class App {
       return `<div class="odds-top"><span class="odds-label">${escAttr(pv.label.replace(/ — declares war.*$/, ''))}</span></div>${war}`;
     }
     const d = odds.defender;
-    const tile = g.map.tiles[y]![x]!;
+    const tile = tileAt(g.map, x, y)!;
     const city = g.cityAt(x, y);
     const defCity = city && city.civId === d.civId ? city : undefined;
     type ModsFn = (a: typeof u, b: typeof d, t: typeof tile, c?: typeof city, ab?: number, db?: number) => {
@@ -2465,7 +2466,7 @@ export class App {
         continue;
       }
       if (g.hasActiveGoto(u)) continue;
-      const dist = Math.max(Math.abs(u.x - t.x), Math.abs(u.y - t.y));
+      const dist = cheb(g.map, u.x, u.y, t.x, t.y);
       if (dist > 1) {
         this.gotoIntents.delete(id);
         continue;
@@ -2509,7 +2510,7 @@ export class App {
     if (!this.gotoMode) {
       // Selecting own stuff and adjacent moves/attacks keep the classic single-tap flow.
       if (ownUnitHere || (cityHere && cityHere.civId === pid)) return false;
-      if (Math.max(Math.abs(hit.x - u.x), Math.abs(hit.y - u.y)) <= 1) return false;
+      if (cheb(g.map, hit.x, hit.y, u.x, u.y) <= 1) return false;
       if (u.movesLeft <= 0) return false;
     }
     return this.previewGotoTo(hit.x, hit.y);
@@ -2526,7 +2527,7 @@ export class App {
       this.clearGotoPreview();
       return true;
     }
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile) return false;
     // Foreign city / enemy unit: route to the best tile beside it, then act on arrival.
     const enemy = g.unitsAt(x, y).some((o) => o.civId !== u.civId);
@@ -2535,20 +2536,20 @@ export class App {
     let gx = x;
     let gy = y;
     if (enemy || (enemyCity && enemyCity.civId !== u.civId)) {
-      if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) <= 1) {
+      if (cheb(g.map, x, y, u.x, u.y) <= 1) {
         this.clearGotoPreview();
         this.gotoMode = false;
         return this.handleForeignTap(x, y, true);
       }
       let best: { x: number; y: number; len: number } | null = null;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
-        const ax = x + dx;
+        const ax = wrapX(g.map, x + dx);
         const ay = y + dy;
         if (ax === u.x && ay === u.y) {
           best = { x: ax, y: ay, len: 0 };
           break;
         }
-        if (!g.map.tiles[ay]?.[ax] || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
+        if (!tileAt(g.map, ax, ay) || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
         const c = g.cityAt(ax, ay);
         if (c && c.civId !== u.civId) continue;
         const p = g.findUnitPath(u, ax, ay);
@@ -2574,7 +2575,7 @@ export class App {
     let left = u.movesLeft;
     let turns = 1;
     for (const step of path) {
-      const t = g.map.tiles[step.y]?.[step.x];
+      const t = tileAt(g.map, step.x, step.y);
       const cost = ut.domain !== 'land' ? 1 : t?.rail ? 0.1 : t?.road ? 1 / 3 : 1;
       if (left <= 0) {
         turns++;
@@ -2718,8 +2719,8 @@ export class App {
     if (!g) return false;
     const ut = g.getUnitType(u.typeId);
     if (ut.domain !== 'land' || u.embarkedOn !== null) return false;
-    if (Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) !== 1) return false;
-    const tile = g.map.tiles[y]?.[x];
+    if (cheb(g.map, u.x, u.y, x, y) !== 1) return false;
+    const tile = tileAt(g.map, x, y);
     if (!tile || tile.terrain !== 'ocean' || g.cityAt(x, y)) return false;
     const ship = this.transportWithRoom(x, y);
     if (!ship) {
@@ -2746,7 +2747,7 @@ export class App {
   isCoastal(x: number, y: number): boolean {
     const g = this.game;
     if (!g) return false;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && g.map.tiles[y + dy]?.[x + dx]?.terrain === 'ocean') return true;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && tileAt(g.map, x + dx, y + dy)?.terrain === 'ocean') return true;
     return false;
   }
 
@@ -3035,7 +3036,7 @@ export class App {
     const box = this.root.querySelector('[data-testid="tile-info"]') as HTMLElement | null;
     if (!g || !r || !box) return;
     const pid = g.config.playerCivId;
-    const tile = g.map.tiles[y]?.[x];
+    const tile = tileAt(g.map, x, y);
     if (!tile) return;
     r.inspectX = x;
     r.inspectY = y;
@@ -3222,7 +3223,7 @@ export class App {
     if (!g) return;
     const rect = mini.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, ((e.clientX - rect.left) / rect.width) * g.map.width));
+    g.cameraX = wrapCamX(g.map, ((e.clientX - rect.left) / rect.width) * g.map.width);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, ((e.clientY - rect.top) / rect.height) * g.map.height));
     this.requestRender();
   }
@@ -3459,7 +3460,7 @@ export class App {
       this.gotoMode = false;
       this.clearGotoPreview();
     }
-    const x = u.x + dx;
+    const x = wrapX(g.map, u.x + dx);
     const y = u.y + dy;
     if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) return;
     const ut = g.getUnitType(u.typeId);
@@ -3497,7 +3498,7 @@ export class App {
     const g = this.game!;
     const ut = g.getUnitType(u.typeId);
     const asleep = u.fortified || u.orders === 'sleep' || u.orders === 'sentry' || g.hasActiveGoto(u);
-    const tile = g.map.tiles[u.y]?.[u.x];
+    const tile = tileAt(g.map, u.x, u.y);
     const ownCity = g.cityAt(u.x, u.y)?.civId === u.civId;
     switch (k) {
       case 'u':
@@ -3762,7 +3763,7 @@ export class App {
         g.cameraY += (sy - sx) * speed * 0.7;
         panning = true;
       }
-      g.cameraX = Math.max(0, Math.min(g.map.width - 1, g.cameraX));
+      g.cameraX = wrapCamX(g.map, g.cameraX);
       g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
 
       const sel = g.selectedUnit();
@@ -3870,7 +3871,7 @@ export class App {
     // Tiles where the player had a unit or city before the turn ended (±1): events there concern us.
     const nearMine = (x?: number, y?: number): boolean => {
       if (x === undefined || y === undefined || !diff) return false;
-      return diff.snap.units.some((u) => Math.max(Math.abs(u.x - x), Math.abs(u.y - y)) <= 1) || myCities.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) <= 1);
+      return diff.snap.units.some((u) => cheb(g.map, u.x, u.y, x, y) <= 1) || myCities.some((c) => cheb(g.map, c.x, c.y, x, y) <= 1);
     };
     const battleTiles = new Set<string>();
     const lead: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; card?: boolean }[] = [];
@@ -4053,7 +4054,7 @@ export class App {
       if (c.civId !== pid) continue;
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {
-          const t = g.map.tiles[c.y + dy]?.[c.x + dx];
+          const t = tileAt(g.map, c.x + dx, c.y + dy);
           if (!t || (!t.improvement && !t.road && !t.rail)) continue;
           land.set(`${t.x},${t.y}`, { imp: t.improvement, road: t.road, rail: t.rail });
         }
@@ -4099,7 +4100,7 @@ export class App {
       const city = g.cityAt(x, y);
       // Units in a city we still own, or that simply were disbanded/joined, are not battle losses.
       if (city && city.civId === pid) continue;
-      const foes = g.units.some((o) => o.civId !== pid && Math.max(Math.abs(o.x - x), Math.abs(o.y - y)) <= 1);
+      const foes = g.units.some((o) => o.civId !== pid && cheb(g.map, o.x, o.y, x, y) <= 1);
       if (!foes && !(city && city.civId !== pid)) continue;
       const names = us.map((u) => g.getUnitType(u.typeId).name);
       out.push({
@@ -4113,7 +4114,7 @@ export class App {
     const pil: { x: number; y: number; what: string }[] = [];
     for (const [k, before] of diff.snap.land) {
       const [x, y] = k.split(',').map(Number) as [number, number];
-      const t = g.map.tiles[y]?.[x];
+      const t = tileAt(g.map, x, y);
       if (!t) continue;
       const what = before.imp && t.improvement !== before.imp && !(before.imp === 'irrigation' && t.improvement === 'farmland')
         ? before.imp
@@ -4497,7 +4498,7 @@ export class App {
     const add = (x: number, y: number) => {
       const k = `${x},${y}`;
       if (seen.has(k) || (x === u.x && y === u.y)) return;
-      if (Math.max(Math.abs(x - u.x), Math.abs(y - u.y)) > range) return;
+      if (cheb(g.map, x, y, u.x, u.y) > range) return;
       seen.add(k);
       out.push({ x, y });
     };
@@ -4517,9 +4518,11 @@ export class App {
     const r = g.getUnitType(u.typeId).paradropRange ?? 0;
     const out: { x: number; y: number }[] = [];
     for (let y = u.y - r; y <= u.y + r; y++) {
-      for (let x = u.x - r; x <= u.x + r; x++) {
+      for (let vx = u.x - r; vx <= u.x + r; vx++) {
+        const x = wrapX(g.map, vx);
         if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) continue;
         if (x === u.x && y === u.y) continue;
+        if (out.some((o) => o.x === x && o.y === y)) continue;
         if (g.paradropInfo(u, x, y).ok) out.push({ x, y });
       }
     }
@@ -5229,7 +5232,7 @@ export class App {
         const inCity = !!ownCityHere;
         const full = u.movesLeft + 1e-6 >= g.unitMoveAllowance(u);
         const active = this.targetMode?.kind === 'paradrop' && this.targetMode.unitId === u.id;
-        const onBase = inCity || g.map.tiles[u.y]?.[u.x]?.improvement === 'airbase';
+        const onBase = inCity || tileAt(g.map, u.x, u.y)?.improvement === 'airbase';
         P[P.length] = btn('paradrop', active ? 'Cancel Drop' : 'Paradrop', glyph('paradrop'), {
           key: 'P',
           sub: `range ${ut.paradropRange}`,
@@ -5254,7 +5257,7 @@ export class App {
       }
       if (ut.settler) {
         const techs = coerceArrayProp<string>(civ, 'techs');
-        const tile = g.map.tiles[u.y]?.[u.x];
+        const tile = tileAt(g.map, u.x, u.y);
         const tf = g.terraformOptions(u);
         const canRail = techs.includes('railroad');
         const canFarm = techs.includes('refrigeration');
@@ -6014,7 +6017,7 @@ export class App {
             (Array.isArray(c.buildings) ? c.buildings : []).includes('palace')
           );
           for (const city of cities) {
-            const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
+            const dist = cap ? tileDist(g.map, cap.x, cap.y, city.x, city.y) : 0;
             const yld = calcCityYield(city, g.map, civ, dist, Array.isArray(g.cities) ? g.cities : cities);
             beakers += yld.science;
             happy += city.happy;
@@ -6513,7 +6516,7 @@ export class App {
     const cap = cities.find(
       (c) => c.civId === city.civId && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = cap ? Math.hypot(cap.x - city.x, cap.y - city.y) : 0;
+    const dist = cap ? tileDist(g.map, cap.x, cap.y, city.x, city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);
     // Refresh mood with the engine's full context (martial law, empire size, units abroad…)
     g.refreshCityMood(city, yld);
@@ -6638,7 +6641,7 @@ export class App {
     const otherWorker = new Map<string, City>();
     for (const c of g.cities) {
       if (c.id === city.id) continue;
-      if (Math.abs(c.x - city.x) > 4 || Math.abs(c.y - city.y) > 4) continue;
+      if (adx(g.map, c.x, city.x) > 4 || Math.abs(c.y - city.y) > 4) continue;
       for (const t of workedTiles(c, g.map)) if (!(t.x === c.x && t.y === c.y)) otherWorker.set(`${t.x},${t.y}`, c);
     }
     type GridState = 'center' | 'worked' | 'free' | 'locked' | 'blocked' | 'fog';
@@ -6651,14 +6654,14 @@ export class App {
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
-        const x = city.x + dx;
+        const x = wrapX(g.map, city.x + dx);
         const y = city.y + dy;
         const inMap = x >= 0 && y >= 0 && x < g.map.width && y < g.map.height;
         if (!inMap) continue;
         const px = (dx - dy) * (radiusTw / 2) + gridW / 2;
         const py = (dx + dy) * (radiusTh / 2) + radiusTh * 2;
         const cellStyle = `left:${px - radiusTw / 2}px;top:${py - radiusTh / 2}px;width:${radiusTw}px;height:${radiusTh}px`;
-        const t = g.map.tiles[y]![x]!;
+        const t = tileAt(g.map, x, y)!;
         const key = `${x},${y}`;
         const isCity = dx === 0 && dy === 0;
         const isWorked = workedSet.has(key);
@@ -6723,7 +6726,7 @@ export class App {
             let tail = '';
             let tailText = '';
             if (preview.action === 'swap' && preview.dropped) {
-              const dt = g.map.tiles[city.y + preview.dropped.dy]?.[city.x + preview.dropped.dx];
+              const dt = tileAt(g.map, city.x + preview.dropped.dx, city.y + preview.dropped.dy);
               if (dt) {
                 const dy2 = tileBaseYield(dt, civ, yieldFlags);
                 tail = `, replaces ${escAttr(capitalizeTerrain(dt.terrain))} (${yieldPhrase(dy2, false)})`;
@@ -7266,7 +7269,7 @@ export class App {
                   const builtKnown = BUILDINGS.filter((b) => b.wonder && worldWonders.has(b.id))
                     .map((b) => {
                       const holder = g.cities.find((c) => c.buildings.includes(b.id));
-                      const known = holder && (holder.civId === pid || g.map.tiles[holder.y]?.[holder.x]?.explored[pid]);
+                      const known = holder && (holder.civId === pid || tileAt(g.map, holder.x, holder.y)?.explored[pid]);
                       return `<li><strong>${b.name}</strong> <span class="muted">${known ? `${holder!.name} · ${CIVS[holder!.civId]?.name ?? ''}` : 'somewhere in the world'}</span></li>`;
                     })
                     .join('');
@@ -7289,7 +7292,7 @@ export class App {
                           const ut = UNIT_TYPES.find((x) => x.id === u.typeId);
                           const name = ut?.name ?? u.typeId;
                           const here = u.x === city.x && u.y === city.y;
-                          const where = here ? 'in city' : `${Math.max(Math.abs(u.x - city.x), Math.abs(u.y - city.y))} tiles away`;
+                          const where = here ? 'in city' : `${cheb(g.map, u.x, u.y, city.x, city.y)} tiles away`;
                           const cost = [shield ? `${shield}⛨` : '', food ? `${food} food` : ''].filter(Boolean).join(' · ') || 'free';
                           return `<li class="support-unit-row" title="${escAttr(`${name} — ${where} — upkeep ${cost}`)}" data-testid="support-unit">
                             <span class="prod-unit-sprite support-unit-ico" style="${unitIconStyle(u.typeId)}"></span>
@@ -7559,7 +7562,7 @@ export class App {
       .filter((c) => c.civId === civ.id)
       .reduce(
         (acc, c) => {
-          const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+          const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
           const yld = calcCityYield(c, g.map, civ, dist, g.cities);
           acc.science += yld.science;
           acc.gold += yld.gold;
@@ -7852,7 +7855,7 @@ export class App {
         .filter((c) => c.civId === civ.id)
         .reduce(
           (acc, c) => {
-            const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+            const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
             const cy = calcCityYield(c, g.map, civ, dist, g.cities);
             acc.science += cy.science;
             acc.gold += cy.gold;
@@ -9001,7 +9004,7 @@ export class App {
     const capital = cities.find((c) => c.civId === civ.id && c.buildings.includes('palace'));
     let beakers = 0;
     for (const c of cities.filter((x) => x.civId === civ.id)) {
-      const dist = capital ? Math.hypot(capital.x - c.x, capital.y - c.y) : 0;
+      const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
       beakers += calcCityYield(c, g.map, civ, dist, cities).science;
     }
     return beakers;
@@ -9462,7 +9465,7 @@ export class App {
         g.units.some((u) => {
           if (u.civId !== pid) return false;
           for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-            const t = g.map.tiles[u.y + dy]?.[u.x + dx] as (Tile & { hut?: boolean }) | undefined;
+            const t = tileAt(g.map, u.x + dx, u.y + dy) as (Tile & { hut?: boolean }) | undefined;
             if (t?.hut && t.explored[pid]) return true;
           }
           return false;
@@ -9762,7 +9765,7 @@ export class App {
     const capital = cities.find(
       (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = capital ? Math.hypot(capital.x - city.x, capital.y - city.y) : 0;
+    const dist = capital ? tileDist(g.map, capital.x, capital.y, city.x, city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);
     const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
     const etaForCost = (cost: number): string => {
@@ -10204,7 +10207,7 @@ export class App {
     this.hideOverlay();
     g.screen = 'playing';
     this.screen = 'playing';
-    g.cameraX = Math.max(0, Math.min(g.map.width - 1, x));
+    g.cameraX = wrapCamX(g.map, x);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, y));
     if (this.renderer) {
       this.renderer.inspectX = x;
