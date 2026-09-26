@@ -43,12 +43,10 @@ async function openPicker(page: Page): Promise<void> {
     w.__epochApp.hideOverlay();
     w.__epochApp.closeDrawer?.();
   });
-  const phone = (page.viewportSize()?.width ?? 1280) < 700;
   await page.getByTestId('btn-menu').click();
   await page.waitForTimeout(250);
   await page.getByTestId('menu-music-pick').click();
   await page.getByTestId('music-modal').waitFor();
-  void phone;
 }
 
 const key = (page: Page) => page.evaluate(() => (window as unknown as W).__epochSound.currentMusicKey());
@@ -93,6 +91,8 @@ test('game events log distinct cues', async ({ page }) => {
     const pc = g.config.playerCivId;
     const log = w.__epochSound.soundEvents;
     log.length = 0;
+    const settler = g.units.find((u: any) => u.civId === pc && u.typeId === 'settler');
+    g.foundCity(settler);
     const cap = g.cities.find((c: any) => c.civId === pc);
     cap.production = 'barracks';
     g.completeProduction(cap);
@@ -101,6 +101,7 @@ test('game events log distinct cues', async ({ page }) => {
     g.moveUnitAlongPath(bomber, nx, cap.y);
     return [...log];
   });
+  expect(ev).toContain('city:founded');
   expect(ev).toContain('city:building');
   expect(ev).toContain('move:air');
 });
