@@ -54,6 +54,8 @@ export const FORTRESS_BONUS = 2;
 /** River overlay: Civ II +50% defence (TER-03). */
 export const RIVER_BONUS = 1.5;
 export const WALLS_BONUS = 3;
+/** Civ II hill city: +50% defence against land attack on top of the hills terrain bonus (TER-15). */
+export const HILL_CITY_BONUS = 1.5;
 export const COASTAL_BONUS = 2;
 export const SAM_BONUS = 2;
 export const ANTI_MOUNTED_BONUS = 2;
@@ -176,6 +178,10 @@ export function combatStrengths(
   if (city && combatDefender) {
     const b = city.buildings;
     const walled = b.includes('walls') || !!combatRules?.virtualWalls?.(city, attacker);
+    if (at.domain === 'land' && dt.domain === 'land' && tile.terrain === 'hills') {
+      defense *= HILL_CITY_BONUS;
+      notes.push(`hill city ×${HILL_CITY_BONUS}`);
+    }
     if (at.domain === 'land' && walled) {
       if (at.ignoreWalls) {
         notes.push('walls ignored');

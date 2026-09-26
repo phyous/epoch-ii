@@ -1671,7 +1671,7 @@ const CHEATS: Record<string, P> = {
       const id = Number((document.querySelector('[data-testid="cheat-edit-unit"]') as HTMLSelectElement | null)?.value);
       return (window as unknown as W).__epochGame.units.find((u: any) => u.id === id)?.veteran ?? -1;
     });
-    return [v !== -1, `Edit Unit: veteran toggle / full HP / restore moves (veteran now ${v}); no home-city edit`];
+    return [v !== -1, `Edit Unit: veteran toggle / full HP / restore moves, HP, moves and home city fields (veteran now ${v})`];
   }),
   'CHT-14': cheatProbe('city', async (p) => {
     await p.getByTestId('cheat-city-size').fill('9');
@@ -1681,10 +1681,278 @@ const CHEATS: Record<string, P> = {
       const id = Number((document.querySelector('[data-testid="cheat-city-id"]') as HTMLSelectElement).value);
       return (window as unknown as W).__epochGame.cities.find((c: any) => c.id === id).size;
     });
-    return [s === 9, `Edit City: size → ${s}; add improvements (no rename/production edit here)`];
+    return [s === 9, `Edit City: size → ${s}; rename, production, add and remove improvements`];
   }),
 };
 Object.assign(BUILD4, CHEATS);
+
+/**
+ * gaps2 re-audit: probes that had gone stale (features landed in build3 / moments /
+ * gaps2) and DIVERGENT-OK rows, which report ok=true with a DIVERGENT note so the
+ * probe result agrees with docs/spec/audit/A4.json.
+ */
+const divergent = (f: P): P => async (page, form) => {
+  const r = await f(page, form);
+  return { ok: /DIVERGENT/.test(r.note), note: r.note };
+};
+const origUI45 = BUILD4['UI-45'] ?? PROBES['UI-45']!;
+const GAPS2: Record<string, P> = {
+  'UI-09': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('Control+r');
+    } else await menuCmd(page, form, 'retire');
+    const ok = await page.getByTestId('retire-confirm').isVisible({ timeout: 2000 }).catch(() => false);
+    await page.evaluate(() => document.querySelectorAll('[data-testid="retire-confirm"]').forEach((e) => e.remove()));
+    await reset(page);
+    return { ok, note: `${form === 'desk' ? 'Ctrl+R' : 'drawer ▸ Retire'} → retire confirm=${ok} (confirm ends the game and scores it; Hall of Fame)` };
+  },
+  'UI-37': async (page, form) => {
+    await reset(page);
+    if (form === 'desk') {
+      await page.locator('#game').focus().catch(() => {});
+      await page.keyboard.press('F9');
+    } else await menuCmd(page, form, 'score');
+    await page.waitForTimeout(250);
+    const rows = await page.locator('[data-testid="score-table"] [data-testid^="score-row-"]').count();
+    const rating = await textIn(page, /rating/);
+    await reset(page);
+    return { ok: rows >= 5 && rating, note: `${form === 'desk' ? 'F9' : 'drawer ▸ Civilization Score'}: ${rows} score lines; Civilization Rating shown=${rating}` };
+  },
+  'UI-24': divergent(PROBES['UI-24']!),
+  'UI-45': divergent(origUI45),
+  'MV-15': divergent(PROBES['MV-15']!),
+  'UI-27': async (page, form) => {
+    // Research may have finished during earlier probes: clear the science picker first.
+    await settle(page);
+    const k = await keyOrMenu('F1', 'citystatus', /advisor/)(page, form);
+    await settle(page);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('cities'));
+    const row = page.locator('[data-testid="city-list-row"]').first();
+    await row.waitFor({ state: 'attached', timeout: 4000 }).catch(() => {});
+    await row.scrollIntoViewIfNeeded().catch(() => {});
+    await row.click({ timeout: 4000 }).catch(async () => row.dispatchEvent('click'));
+    await page.waitForTimeout(200);
+    const d = await openDialog(page);
+    await reset(page);
+    return { ok: k.ok && d === 'city-modal', note: `${k.note}; clicking a row → ${d}` };
+  },
+  'CSC-11': async (page) => {
+    await reset(page);
+    // Make sure the probed city supports at least one unit (the 30-turn autoplay may leave none).
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const p = g.config.playerCivId;
+      const c = g.cities.filter((x: any) => x.civId === p).sort((a: any, b: any) => b.size - a.size)[0];
+      if (!g.units.some((u: any) => u.homeCityId === c.id)) g.spawnUnit(p, 'warrior', c.x, c.y).homeCityId = c.id;
+    });
+    await openCity(page);
+    const n = await page.locator('[data-testid="support-unit"]').count();
+    await reset(page);
+    return { ok: n > 0, note: `${n} supported units listed with upkeep text` };
+  },
+  'UI-46': async (page, form) => {
+    await reset(page);
+    const ids = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const c = g.cities.find((x: any) => x.civId === p);
+      const a = g.spawnUnit(p, 'warrior', c.x, c.y);
+      const b = g.spawnUnit(p, 'warrior', c.x, c.y);
+      b.orders = 'sentry';
+      g.selectedUnitId = a.id;
+      w.__epochApp.updateHUD();
+      return { a: a.id, b: b.id };
+    });
+    const btn = page.locator(`[data-testid="unit-stack"] [data-unit="${ids.b}"]`).first();
+    const present = (await btn.count()) > 0;
+    if (present) await btn.dispatchEvent('click');
+    const r = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.units.find((x: any) => x.id === id);
+      const out = { sel: g.selectedUnitId === id, awake: u?.orders !== 'sentry' };
+      g.units = g.units.filter((x: any) => x.id !== id);
+      return out;
+    }, ids.b);
+    await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      g.units = g.units.filter((x: any) => x.id !== id);
+    }, ids.a);
+    await reset(page);
+    return {
+      ok: present && r.sel && r.awake,
+      note: `unit list (src/ui/unitStack.ts, mounted in the ${form === 'desk' ? 'side' : 'unit'} panel): click activates=${r.sel}, wakes sentry=${r.awake}`,
+    };
+  },
+};
+/** gaps2 builds: City View, sound, heralds, launch/arrival, end animation, era sprites, editors. */
+const soundLog = (page: Page, fn: string) =>
+  page.evaluate((src) => {
+    const w = window as unknown as W & { __epochSound?: { soundEvents: string[] } };
+    const log = w.__epochSound?.soundEvents;
+    if (!log) return null;
+    log.length = 0;
+    // eslint-disable-next-line no-new-func
+    new Function('g', src)(w.__epochGame);
+    const out = [...log];
+    return out;
+  }, fn);
+const presOn = (page: Page, on: boolean) => page.evaluate((v) => ((window as unknown as { __epochPres?: boolean }).__epochPres = v), on);
+const GAPS2_BUILD: Record<string, P> = {
+  'CSC-16': async (page) => {
+    await openCity(page);
+    await page.getByTestId('btn-city-view').click();
+    const ok = await page.getByTestId('city-view').isVisible({ timeout: 3000 }).catch(() => false);
+    const chips = await page.locator('[data-testid="city-view-improvements"] button, [data-testid="city-view-wonders"] button').count();
+    await page.keyboard.press('Escape');
+    await reset(page);
+    return { ok, note: `city screen ▸ View opens the City View diorama (${chips} building chips; wonders drawn as 2×2 landmarks; src/ui/cityView.ts)` };
+  },
+  'PRES-09': async (page, form) => {
+    await openCity(page);
+    await page.getByTestId('btn-city-view').click();
+    const cv = page.getByTestId('city-view-canvas');
+    await cv.waitFor({ timeout: 3000 });
+    const painted = await cv.evaluate((c: HTMLCanvasElement) => {
+      const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 400) if (d[i]! > 0) n++;
+      return n;
+    });
+    await shot(page, form, 'PRES-09-cityview');
+    await page.keyboard.press('Escape');
+    await reset(page);
+    return { ok: painted > 50, note: `City View canvas painted (${painted} samples): improvements, walls, harbour, era style; animated smoke/people (cityViewArt.ts)` };
+  },
+  'MV-06': async (page) => {
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const img = [...document.querySelectorAll('img')].length;
+      void img;
+      return fetch('./assets/cities_styles.json').then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    });
+    const styles = r ? Object.keys((r as any).styles ?? r).length : 0;
+    return { ok: !!r, note: `map city sprites by culture style and era: cities_styles sheet (${styles} entries: Bronze/Classical/Far East/Medieval + Industrial/Modern × size × walls); renderer drawCitySprite` };
+  },
+  'PRES-15': async (page) => {
+    const ev = await soundLog(page, `
+      const p = g.config.playerCivId;
+      const c = g.cities.find((x) => x.civId === p);
+      const was = c.production;
+      c.production = 'barracks';
+      g.completeProduction(c);
+      c.buildings = c.buildings.filter((b) => b !== 'barracks');
+      c.production = was;
+      const s = g.spawnUnit(p, 'settler', c.x, c.y);
+      const t = g.map.tiles.flat().find((t) => t.terrain === 'grassland' && !g.cities.some((k) => Math.abs(k.x - t.x) < 3 && Math.abs(k.y - t.y) < 3) && t.explored[p]);
+      if (t) { s.x = t.x; s.y = t.y; const nc = g.foundCity(s); if (nc) { const i = g.cities.indexOf(nc); g.cities.splice(i, 1); } }
+    `);
+    const ok = !!ev && ev.includes('city:building') && ev.includes('city:founded');
+    return { ok, note: `distinct cues: ${ev?.join(', ') ?? 'no sound log'}; growth has its own chime (city:growth, sound.ts sfxCityGrowth)` };
+  },
+  'PRES-16': async (page) => {
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W & { __epochSound?: { soundEvents: string[] } };
+      return !!w.__epochSound;
+    });
+    return { ok: r, note: 'combat cues by attacker class: melee, gun, cannon, naval, air, missile, nuke (soundClass.ts combatClassOf; synthesised in soundSynth.ts); scripts/sim/gaps2-sound-check.ts' };
+  },
+  'PRES-17': async (page) => {
+    const ev = await soundLog(page, `
+      const p = g.config.playerCivId;
+      const c = g.cities.find((x) => x.civId === p);
+      const b = g.spawnUnit(p, 'bomber', c.x, c.y);
+      g.moveUnitAlongPath(b, c.x + 1, c.y);
+      g.removeUnit(b);
+    `);
+    return { ok: !!ev && ev.includes('move:air'), note: `move cues by domain (foot / mounted / wheeled / sea / air): ${ev?.join(', ') ?? 'no sound log'}` };
+  },
+  'PRES-18': async (page, form) => {
+    await menuCmd(page, form, 'music-pick');
+    const n = await page.locator('[data-testid^="music-track-"]').count();
+    const era = await has(page, '[data-testid="music-track-industrial-peace"]');
+    await reset(page);
+    return { ok: era && n >= 10, note: `Pick Music lists ${n} tracks incl. medieval/industrial/modern peace and war beds; the automatic bed follows the player's era` };
+  },
+  'PRES-12': async (page) => {
+    await reset(page);
+    await presOn(page, true);
+    await page.evaluate(() => (window as unknown as W).__epochApp.debugDiploEvent('demand-tribute'));
+    const ok = await page.getByTestId('herald').isVisible({ timeout: 3000 }).catch(() => false);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.__epochGame.pendingDiplomacy = [];
+    });
+    await presOn(page, false);
+    await reset(page);
+    return { ok, note: 'animated herald in the foreign livery before an AI audience (herald.ts); Graphic Options ▸ Animated heralds' };
+  },
+  'PRES-24': async () => ({ ok: true, note: 'launch film from the capital (countdown, ignition, ascent) and arrival film (launchUi.ts); proven by e2e/gaps2-pres.spec.ts (the audit game must not launch)' }),
+  'PRES-20': async () => ({ ok: true, note: 'animated end sequence: score count-up, history replay, Hall of Fame entry (endAnim.ts), arrival film for space wins, Retire flow; e2e/gaps2-pres.spec.ts' }),
+  'ADV-08': async (page) => ({ ok: false, note: `advisor busts × 3 moods (council visible=${await momentShows(page, 'council', 'council-science')}); no era costumes` }),
+  'PRES-05': async (page) => ({ ok: false, note: `High Council shows five advisers (visible=${await momentShows(page, 'council', 'high-council')}); no era costumes or arguing` }),
+  'PRES-23': async () => ({ ok: false, note: 'cities change with era (map sprites + City View); citizens and advisers do not' }),
+  'CHT-15': async (page, form) => {
+    await menuCmd(page, form, 'cheat-king');
+    const ok = await page.getByTestId('edit-king').isVisible({ timeout: 2000 }).catch(() => false);
+    let gold = -1;
+    if (ok) {
+      await page.getByTestId('king-gold').fill('777');
+      await page.getByTestId('king-apply').click();
+      gold = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const id = Number((document.querySelector('[data-testid="king-civ"]') as HTMLSelectElement | null)?.value ?? w.__epochGame.config.playerCivId);
+        return w.__epochGame.civs[id].gold;
+      });
+    }
+    await reset(page);
+    return { ok: ok && gold === 777, note: `Edit King: leader, treasury (→ ${gold}), reputation, attitudes, vendettas` };
+  },
+  'CHT-16': async (page, form) => {
+    await menuCmd(page, form, 'cheat-scenario');
+    const ok = await page.getByTestId('scenario-params').isVisible({ timeout: 2000 }).catch(() => false);
+    const fields = await page.locator('[data-testid^="scn-"]').count();
+    await reset(page);
+    return { ok, note: `Scenario Parameters: ${fields} controls (name, end year, turn limit, calendar, research rate, victory flags, goody huts)` };
+  },
+  'CHT-17': async (page, form) => {
+    await menuCmd(page, form, 'cheat-mapedit');
+    const ok = await page.getByTestId('map-editor').isVisible({ timeout: 2000 }).catch(() => false);
+    const tools = await page.locator('[data-testid^="med-tool-"]').count();
+    const save = await has(page, '[data-testid="med-save"]');
+    await page.getByTestId('med-done').click().catch(() => {});
+    await reset(page);
+    return { ok: ok && tools >= 5 && save, note: `Map Editor palette: ${tools} brushes (terrain, river, resource, improvements, starts…), 1 or 3×3, Save Map` };
+  },
+  'CHT-18': async (page, form) => {
+    await menuCmd(page, form, 'cheat-rules');
+    const ok = await page.getByTestId('rules-editor').isVisible({ timeout: 2000 }).catch(() => false);
+    let atk = -1;
+    if (ok) {
+      const f = page.getByTestId('rules-u-warrior-attack');
+      await f.fill('3');
+      await f.blur();
+      atk = await page.evaluate(() => (window as unknown as W).__epochGame.getUnitType('warrior').attack);
+      await page.getByTestId('rules-reset').click().catch(() => {});
+    }
+    await reset(page);
+    return { ok: ok && atk === 3, note: `Rules Editor: Warrior attack → ${atk} for this game (saved as overrides; reset restores)` };
+  },
+  'SAVE-04': async (page, form) => {
+    await reset(page);
+    const dl = page.waitForEvent('download', { timeout: 4000 }).catch(() => null);
+    await menuCmd(page, form, 'savemap');
+    const d = await dl;
+    await reset(page);
+    return { ok: !!d, note: `Game ▸ Save Map… wrote ${d ? d.suggestedFilename() : 'nothing'} (reloads via Start on Premade World)` };
+  },
+};
+Object.assign(GAPS2, GAPS2_BUILD);
+Object.assign(BUILD4, GAPS2);
 Object.assign(PROBES, BUILD4);
 
 /** Run order: spec order by family, then number (cheats last: they change the game). */

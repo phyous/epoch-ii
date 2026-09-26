@@ -1,4 +1,34 @@
-/** Epoch II audio MVP — sample SFX/music with WebAudio beep fallback. Original assets only. */
+/**
+ * Epoch II audio — sample SFX/music with original WebAudio synthesis for cues and era beds
+ * that have no sample (PRES-15..18). Original assets only.
+ *
+ * Buses: music (HTMLAudio beds + the synth music GainNode) and sfx (samples + synth GainNode).
+ * Without a browser (node sims) every entry point is a no-op apart from recording the logical
+ * event in `soundEvents` so checks can assert which cue the game asked for.
+ */
+import {
+  combatClassOfId,
+  moveClassOfId,
+  eraTrack,
+  musicEraOf,
+  MUSIC_TRACKS,
+  type CombatClass,
+  type MoveClass,
+  type MusicPick,
+  type MusicTrackId,
+} from './soundClass';
+import {
+  EraSynthMusic,
+  synthBuildingComplete,
+  synthCityFounded,
+  synthCityGrowth,
+  synthCombat,
+  synthMove,
+  synthUnitBuilt,
+} from './soundSynth';
+
+export { MUSIC_TRACKS, combatClassOfId, moveClassOfId, eraTrack };
+export type { CombatClass, MoveClass, MusicPick, MusicTrackId };
 
 const AUDIO_BASE = './assets/audio/';
 
@@ -21,19 +51,40 @@ const PATHS = {
   combatRanged: 'sfx/combat/sfx-combat-ranged.ogg',
 } as const;
 
-/** Unit types that use the ranged combat sample. */
-const RANGED_TYPES = new Set([
-  'archer',
-  'cannon',
-  'fighter',
-  'bomber',
-  'frigate',
-  'battleship',
-  'musketman',
-  'rifleman',
-]);
+/** Sample-backed music tracks; every other track id is synthesised (soundSynth.ts). */
+const TRACK_SAMPLE: Partial<Record<MusicTrackId, string>> = {
+  title: PATHS.musicTitle,
+  peace: PATHS.musicPeace,
+  war: PATHS.musicWar,
+};
 
 type Bus = 'music' | 'sfx';
+
+/* ------------------------------------------------------------------ */
+/* Event log / test hook                                                */
+/* ------------------------------------------------------------------ */
+
+/** Logical sound events, newest last (capped). Works in node too; used by checks and e2e. */
+export const soundEvents: string[] = [];
+let soundListener: ((ev: string) => void) | null = null;
+/** Install (or clear) a listener that sees every logical sound event. */
+export function setSoundListener(fn: ((ev: string) => void) | null): void {
+  soundListener = fn;
+}
+function emit(ev: string): void {
+  soundEvents.push(ev);
+  if (soundEvents.length > 200) soundEvents.splice(0, soundEvents.length - 200);
+  try {
+    soundListener?.(ev);
+  } catch {
+    /* test hooks must not break the game */
+  }
+}
+
+/** True in a real browser page (not node, not a stubbed Audio global in sims). */
+function hasBrowserAudio(): boolean {
+  return typeof window !== 'undefined' && typeof Audio !== 'undefined';
+}
 
 let ctx: AudioContext | null = null;
 let unlocked = false;
@@ -44,40 +95,85 @@ let musicVolume = 0.4;
 let sfxVolume = 0.75;
 /** Stingers sit under beds — dedicated gain vs SFX bus. */
 const STINGER_GAIN = 0.85;
+/** Synth beds are kept well under the sample beds: quiet, not fatiguing. */
+const SYNTH_MUSIC_GAIN = 0.55;
+/** Synth SFX level relative to the sfx volume slider. */
+const SYNTH_SFX_GAIN = 0.8;
 
 let musicEl: HTMLAudioElement | null = null;
-let musicKey: string | null = null;
+/** Logical id of the bed now playing (or wanted, when audio is unavailable). */
+let musicTrack: MusicTrackId | null = null;
 /** Pending bed to start after unlock (e.g. title before first gesture). */
-let pendingMusic: { key: string; loop: boolean } | null = null;
+let pendingMusic: MusicTrackId | null = null;
+let synthMusic: EraSynthMusic | null = null;
+let synthMusicOut: GainNode | null = null;
 
 const missing = new Set<string>();
 const pool = new Map<string, HTMLAudioElement[]>();
 
 function ac(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
   try {
-    if (!ctx) ctx = new AudioContext();
+    const Ctor = (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) as
+      | typeof AudioContext
+      | undefined;
+    if (!ctx && Ctor) ctx = new Ctor();
     return ctx;
   } catch {
     return null;
   }
 }
 
-function beep(freq: number, dur: number, type: OscillatorType = 'square', gain = 0.04): void {
+let sfxBusNode: GainNode | null = null;
+function sfxBus(): GainNode | null {
   const a = ac();
-  if (!a) return;
+  if (!a) return null;
+  if (!sfxBusNode) {
+    sfxBusNode = a.createGain();
+    sfxBusNode.connect(a.destination);
+  }
+  sfxBusNode.gain.value = sfxMuted ? 0 : sfxVolume * SYNTH_SFX_GAIN;
+  return sfxBusNode;
+}
+
+/** Run a synth cue on the sfx bus (no-op without WebAudio or when muted). */
+function synth(fn: (a: AudioContext, out: AudioNode) => void): void {
+  if (sfxMuted || !hasBrowserAudio()) return;
+  const a = ac();
+  const out = sfxBus();
+  if (!a || !out) return;
   void a.resume().catch(() => {});
-  const o = a.createOscillator();
-  const g = a.createGain();
-  o.type = type;
-  o.frequency.value = freq;
-  g.gain.value = gain;
-  o.connect(g);
-  g.connect(a.destination);
-  const t = a.currentTime;
-  g.gain.setValueAtTime(gain, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.start(t);
-  o.stop(t + dur);
+  try {
+    fn(a, out);
+  } catch {
+    /* audio is optional */
+  }
+}
+
+function beep(freq: number, dur: number, type: OscillatorType = 'square', gain = 0.04): void {
+  synth((a, out) => {
+    const o = a.createOscillator();
+    const g = a.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    o.connect(g);
+    g.connect(out);
+    const t = a.currentTime;
+    g.gain.setValueAtTime(gain * 1.6, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.start(t);
+    o.stop(t + dur);
+  });
+}
+
+/** Same cue fired many times in one burst (e.g. five cities grow at end of turn) plays once. */
+const lastPlayed = new Map<string, number>();
+function throttled(key: string, ms = 140): boolean {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const prev = lastPlayed.get(key) ?? -1e9;
+  if (now - prev < ms) return true;
+  lastPlayed.set(key, now);
+  return false;
 }
 
 function url(rel: string): string {
@@ -101,7 +197,7 @@ function safePlay(el: HTMLAudioElement): void {
 }
 
 function acquireSfx(rel: string): HTMLAudioElement | null {
-  if (missing.has(rel)) return null;
+  if (missing.has(rel) || !hasBrowserAudio()) return null;
   let list = pool.get(rel);
   if (!list) {
     list = [];
@@ -120,32 +216,23 @@ function acquireSfx(rel: string): HTMLAudioElement | null {
   return el;
 }
 
-function playSample(rel: string, bus: Bus, loop = false): boolean {
-  if (bus === 'music' ? musicMuted : sfxMuted) {
-    if (bus === 'sfx') return true; // muted counts as handled (skip beep)
+function playSample(rel: string): boolean {
+  const el = acquireSfx(rel);
+  if (!el || missing.has(rel)) return false;
+  try {
+    el.loop = false;
+    el.currentTime = 0;
+    applyBusVolume(el, 'sfx');
+    safePlay(el);
+    return true;
+  } catch {
+    return false;
   }
-  const el = bus === 'music' ? null : acquireSfx(rel);
-  if (bus === 'sfx') {
-    if (!el || missing.has(rel)) return false;
-    try {
-      el.loop = loop;
-      el.currentTime = 0;
-      applyBusVolume(el, 'sfx');
-      safePlay(el);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  return false;
 }
 
 function playSfxOrBeep(rel: string, fallback: () => void): void {
-  if (!unlocked) {
-    // Still try sample; unlock may race with first gesture
-  }
-  if (sfxMuted) return;
-  if (!playSample(rel, 'sfx')) fallback();
+  if (sfxMuted || !hasBrowserAudio()) return;
+  if (!playSample(rel)) fallback();
 }
 
 export function unlockAudio(): void {
@@ -157,9 +244,9 @@ export function unlockAudio(): void {
   const a = ac();
   if (a && a.state === 'suspended') void a.resume().catch(() => {});
   if (pendingMusic) {
-    const { key, loop } = pendingMusic;
+    const id = pendingMusic;
     pendingMusic = null;
-    startMusic(key, loop);
+    startTrack(id);
   } else if (musicEl && musicEl.paused) {
     safePlay(musicEl);
   }
@@ -177,26 +264,83 @@ export function installAudioUnlock(): void {
   window.addEventListener('touchstart', once, { passive: true });
 }
 
-function startMusic(rel: string, loop = true): void {
-  if (!unlocked) {
-    pendingMusic = { key: rel, loop };
+/* ------------------------------------------------------------------ */
+/* Music (PRES-18)                                                      */
+/* ------------------------------------------------------------------ */
+
+function musicSynthGain(): number {
+  return musicMuted ? 0 : musicVolume * SYNTH_MUSIC_GAIN;
+}
+
+function stopSynthMusic(): void {
+  synthMusic?.stop();
+  synthMusic = null;
+  const out = synthMusicOut;
+  synthMusicOut = null;
+  if (out && ctx) {
+    // Short fade so notes already scheduled do not click off.
+    try {
+      const t = ctx.currentTime;
+      out.gain.cancelScheduledValues(t);
+      out.gain.setValueAtTime(out.gain.value, t);
+      out.gain.linearRampToValueAtTime(0, t + 0.3);
+    } catch {
+      /* ignore */
+    }
+    setTimeout(() => {
+      try {
+        out.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }, 400);
+  }
+}
+
+function startSynthTrack(id: MusicTrackId): void {
+  const a = ac();
+  if (!a) return;
+  const war = id === 'war' || id.endsWith('-war');
+  const era = id === 'peace' || id === 'war' || id === 'title' ? 'antiquity' : musicEraOf(id.split('-')[0]);
+  const out = a.createGain();
+  out.gain.setValueAtTime(0, a.currentTime);
+  out.gain.linearRampToValueAtTime(musicSynthGain(), a.currentTime + 1.5);
+  out.connect(a.destination);
+  synthMusicOut = out;
+  synthMusic = new EraSynthMusic(a, out, era, war);
+  if (!musicMuted) synthMusic.start();
+}
+
+function startTrack(id: MusicTrackId): void {
+  if (!hasBrowserAudio()) {
+    musicTrack = id;
     return;
   }
-  if (musicKey === rel && musicEl && !musicEl.paused) {
-    applyBusVolume(musicEl, 'music');
+  if (!unlocked) {
+    pendingMusic = id;
+    return;
+  }
+  if (musicTrack === id && (synthMusic || (musicEl && !musicEl.paused))) {
+    if (musicEl) applyBusVolume(musicEl, 'music');
     return;
   }
   stopMusic(false);
-  musicKey = rel;
+  musicTrack = id;
+  const rel = TRACK_SAMPLE[id];
+  if (!rel || missing.has(rel)) {
+    // Titles have no synth version; era beds fall back to the procedural bed.
+    if (id !== 'title') startSynthTrack(id);
+    return;
+  }
   const el = new Audio(url(rel));
-  el.loop = loop;
+  el.loop = true;
   el.preload = 'auto';
   applyBusVolume(el, 'music');
   el.addEventListener('error', () => {
     missing.add(rel);
     if (musicEl === el) {
       musicEl = null;
-      musicKey = null;
+      if (musicTrack === id && id !== 'title') startSynthTrack(id);
     }
   });
   musicEl = el;
@@ -214,68 +358,115 @@ export function stopMusic(clearPending = true): void {
     }
     musicEl = null;
   }
-  musicKey = null;
+  stopSynthMusic();
+  musicTrack = null;
 }
 
 export function playTitleMusic(): void {
   installAudioUnlock();
-  startMusic(PATHS.musicTitle, true);
+  startTrack('title');
 }
 
-/** Game ▸ Pick Music: a pinned track overrides the automatic peace/war bed. */
-export const MUSIC_TRACKS: { id: 'auto' | 'title' | 'peace' | 'war'; label: string }[] = [
-  { id: 'auto', label: 'Automatic (peace or war)' },
-  { id: 'title', label: 'Epoch II theme' },
-  { id: 'peace', label: 'Antiquity: peace' },
-  { id: 'war', label: 'Antiquity: war' },
-];
-let pinnedTrack: 'title' | 'peace' | 'war' | null = null;
-const TRACK_PATH = { title: PATHS.musicTitle, peace: PATHS.musicPeace, war: PATHS.musicWar } as const;
+/** Debug/test hook: the logical music track playing (or waiting for the first gesture). */
+export function currentMusicKey(): MusicTrackId | null {
+  return musicTrack ?? pendingMusic;
+}
 
-export function pickedMusic(): 'auto' | 'title' | 'peace' | 'war' {
+let pinnedTrack: MusicTrackId | null = null;
+/** Player's current era for automatic music (ancient..modern). */
+let musicEraNow = 'ancient';
+let musicWarNow = false;
+
+function autoTrack(): MusicTrackId {
+  return eraTrack(musicEraNow, musicWarNow);
+}
+
+function noteEra(era: string | undefined): void {
+  if (era) musicEraNow = era;
+}
+
+/** Game ▸ Pick Music: a pinned track overrides the automatic era/peace/war bed. */
+export function pickedMusic(): MusicPick {
   return pinnedTrack ?? 'auto';
 }
 
-export function pickMusic(id: 'auto' | 'title' | 'peace' | 'war', atWar: boolean): void {
+export function pickMusic(id: MusicPick, atWar: boolean, era?: string): void {
   pinnedTrack = id === 'auto' ? null : id;
+  musicWarNow = atWar;
+  noteEra(era);
   installAudioUnlock();
-  startMusic(pinnedTrack ? TRACK_PATH[pinnedTrack] : atWar ? PATHS.musicWar : PATHS.musicPeace, true);
+  startTrack(pinnedTrack ?? autoTrack());
 }
 
-export function playEraBed(atWar: boolean): void {
+export function playEraBed(atWar: boolean, era?: string): void {
+  musicWarNow = atWar;
+  noteEra(era);
   installAudioUnlock();
-  startMusic(pinnedTrack ? TRACK_PATH[pinnedTrack] : atWar ? PATHS.musicWar : PATHS.musicPeace, true);
+  startTrack(pinnedTrack ?? autoTrack());
 }
 
 /** Swap peace↔war bed without restarting if already on the right track. */
-export function syncEraMusic(atWar: boolean): void {
+export function syncEraMusic(atWar: boolean, era?: string): void {
+  musicWarNow = atWar;
+  noteEra(era);
   if (pinnedTrack) return;
-  const want = atWar ? PATHS.musicWar : PATHS.musicPeace;
-  if (musicKey === want) {
+  const want = autoTrack();
+  if (musicTrack === want) {
     if (musicEl) applyBusVolume(musicEl, 'music');
     return;
   }
   // Don't yank title music unless caller intends era bed
-  if (musicKey === PATHS.musicTitle) return;
+  if (currentMusicKey() === 'title') return;
   playEraBed(atWar);
+}
+
+/**
+ * The player's era changed (or was re-read after a load). If the automatic bed is playing, swap
+ * to the new era's bed; a pinned track or the title theme keeps playing.
+ */
+export function setMusicEra(era: string): void {
+  if (musicEraOf(era) === musicEraOf(musicEraNow)) {
+    musicEraNow = era;
+    return;
+  }
+  musicEraNow = era;
+  emit(`music-era:${musicEraOf(era)}`);
+  const cur = currentMusicKey();
+  if (pinnedTrack || cur === null || cur === 'title') return;
+  startTrack(autoTrack());
 }
 
 export function setMusicMuted(m: boolean): void {
   musicMuted = m;
   if (musicEl) applyBusVolume(musicEl, 'music');
+  if (synthMusicOut && ctx) {
+    synthMusicOut.gain.cancelScheduledValues(ctx.currentTime);
+    synthMusicOut.gain.setValueAtTime(musicSynthGain(), ctx.currentTime);
+  }
+  // Muted synth beds stop scheduling notes entirely (no idle CPU on phones).
+  if (synthMusic) {
+    if (m) synthMusic.stop();
+    else synthMusic.start();
+  }
 }
 
 export function setSfxMuted(m: boolean): void {
   sfxMuted = m;
+  if (sfxBusNode) sfxBusNode.gain.value = m ? 0 : sfxVolume * SYNTH_SFX_GAIN;
 }
 
 export function setMusicVolume(v: number): void {
   musicVolume = Math.max(0, Math.min(1, v));
   if (musicEl) applyBusVolume(musicEl, 'music');
+  if (synthMusicOut && ctx) {
+    synthMusicOut.gain.cancelScheduledValues(ctx.currentTime);
+    synthMusicOut.gain.setValueAtTime(musicSynthGain(), ctx.currentTime);
+  }
 }
 
 export function setSfxVolume(v: number): void {
   sfxVolume = Math.max(0, Math.min(1, v));
+  if (sfxBusNode) sfxBusNode.gain.value = sfxMuted ? 0 : sfxVolume * SYNTH_SFX_GAIN;
 }
 
 export function isMusicMuted(): boolean {
@@ -294,8 +485,12 @@ export function getSfxVolume(): number {
   return sfxVolume;
 }
 
+/* ------------------------------------------------------------------ */
+/* Stingers                                                             */
+/* ------------------------------------------------------------------ */
+
 function playStinger(rel: string, fallback: () => void): void {
-  if (sfxMuted) return;
+  if (sfxMuted || !hasBrowserAudio()) return;
   const el = acquireSfx(rel);
   if (!el || missing.has(rel)) {
     fallback();
@@ -329,6 +524,7 @@ export function stingerWonder(): void {
     heldStingers.add('wonder');
     return;
   }
+  emit('stinger:wonder');
   playStinger(PATHS.stingerWonder, () => {
     beep(523, 0.12, 'triangle', 0.05);
     setTimeout(() => beep(784, 0.18, 'triangle', 0.05), 100);
@@ -336,6 +532,7 @@ export function stingerWonder(): void {
 }
 
 export function stingerWarDeclared(): void {
+  emit('stinger:war');
   playStinger(PATHS.stingerWar, () => {
     beep(120, 0.2, 'sawtooth', 0.05);
     setTimeout(() => beep(90, 0.25, 'square', 0.04), 120);
@@ -364,31 +561,66 @@ export function sfxEndTurn(): void {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* Combat (PRES-16)                                                     */
+/* ------------------------------------------------------------------ */
+
 export function sfxCombatMelee(): void {
-  playSfxOrBeep(PATHS.combatMelee, () => {
-    beep(180, 0.12, 'sawtooth', 0.05);
-    setTimeout(() => beep(120, 0.15, 'square', 0.04), 80);
-  });
+  playSfxOrBeep(PATHS.combatMelee, () => synth((a, o) => synthCombat(a, o, 'melee')));
 }
 
 export function sfxCombatRanged(): void {
-  playSfxOrBeep(PATHS.combatRanged, () => {
-    beep(400, 0.08, 'square', 0.04);
-    setTimeout(() => beep(160, 0.12, 'sawtooth', 0.05), 70);
-  });
+  playSfxOrBeep(PATHS.combatRanged, () => synth((a, o) => synthCombat(a, o, 'gun')));
 }
 
-/** Prefer ranged sample for archers / siege / air / gunpowder; else melee. */
+/** Play the combat cue for a combat class: the melee sample for blades, synthesis for the rest. */
+export function sfxCombatClass(cls: CombatClass): void {
+  emit(`combat:${cls}`);
+  if (throttled(`combat:${cls}`)) return;
+  if (cls === 'melee') sfxCombatMelee();
+  else synth((a, o) => synthCombat(a, o, cls));
+}
+
+/** Combat cue chosen from the attacker's unit class (see soundClass.combatClassOf). */
 export function sfxCombat(attackerTypeId?: string): void {
-  if (attackerTypeId && RANGED_TYPES.has(attackerTypeId)) sfxCombatRanged();
-  else sfxCombatMelee();
+  sfxCombatClass(combatClassOfId(attackerTypeId));
 }
 
+/* ------------------------------------------------------------------ */
+/* City (PRES-15)                                                       */
+/* ------------------------------------------------------------------ */
+
+/** Generic city confirmation (trade route delivered, etc.). */
 export function sfxCity(): void {
+  emit('city:generic');
   playSfxOrBeep(PATHS.uiConfirm, () => {
     beep(523, 0.1, 'triangle', 0.05);
     setTimeout(() => beep(659, 0.12, 'triangle', 0.05), 100);
   });
+}
+
+export function sfxCityFounded(): void {
+  emit('city:founded');
+  if (throttled('city:founded')) return;
+  synth(synthCityFounded);
+}
+
+export function sfxCityGrowth(): void {
+  emit('city:growth');
+  if (throttled('city:growth', 400)) return;
+  synth(synthCityGrowth);
+}
+
+export function sfxBuildingComplete(): void {
+  emit('city:building');
+  if (throttled('city:building', 400)) return;
+  synth(synthBuildingComplete);
+}
+
+export function sfxUnitBuilt(): void {
+  emit('city:unit');
+  if (throttled('city:unit', 400)) return;
+  synth(synthUnitBuilt);
 }
 
 export function sfxTech(): void {
@@ -396,6 +628,7 @@ export function sfxTech(): void {
     heldStingers.add('tech');
     return;
   }
+  emit('stinger:tech');
   playStinger(PATHS.stingerTech, () => {
     beep(660, 0.08, 'sine', 0.04 * STINGER_GAIN);
     setTimeout(() => beep(880, 0.12, 'sine', 0.04 * STINGER_GAIN), 100);
@@ -425,13 +658,21 @@ export function sfxUnitSelect(): void {
   playSfxOrBeep(PATHS.unitSelect, () => beep(700, 0.05, 'sine', 0.03));
 }
 
-export function sfxUnitMove(): void {
-  playSfxOrBeep(PATHS.unitMove, () => beep(280, 0.05, 'triangle', 0.025));
+/* ------------------------------------------------------------------ */
+/* Movement (PRES-17)                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Move cue by domain: foot soldiers use the move sample; horses, engines, ships and planes are synthesised. */
+export function sfxUnitMove(typeId?: string): void {
+  const cls = moveClassOfId(typeId);
+  emit(`move:${cls}`);
+  if (throttled(`move:${cls}`, 90)) return;
+  if (cls === 'foot') playSfxOrBeep(PATHS.unitMove, () => synth((a, o) => synthMove(a, o, 'foot')));
+  else synth((a, o) => synthMove(a, o, cls));
 }
 
-export function isRangedUnitType(typeId: string): boolean {
-  return RANGED_TYPES.has(typeId);
-}
-
-// Eager unlock hooks for browser environments
+// Eager unlock hooks for browser environments, plus a small debug handle for e2e.
 installAudioUnlock();
+if (typeof window !== 'undefined') {
+  (window as unknown as { __epochSound?: unknown }).__epochSound = { currentMusicKey, soundEvents, pickedMusic };
+}

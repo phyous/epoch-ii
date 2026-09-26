@@ -18,6 +18,7 @@ import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } fr
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
+import { playLaunch } from './launchUi';
 
 export function esc(s: string): string {
   return String(s)
@@ -277,6 +278,7 @@ export function showSpaceship(app: App): void {
     app.showToast(msg === 'Launched.' ? 'Spaceship launched!' : msg);
     app.updateHUD();
     showSpaceship(app);
+    if (msg === 'Launched.') playLaunch(app, pid, () => {});
   });
   overlay.querySelector('[data-testid="ss-next-module"]')?.addEventListener('change', (e) => {
     g.setNextSpaceModule(pid, (e.target as HTMLSelectElement).value as SpaceModuleKind);

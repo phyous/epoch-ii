@@ -1,4 +1,4 @@
-import { defaultPresentation, ensurePresentation, type PresentationState } from './presentation';
+import { defaultPresentation, ensurePresentation, civEra, type PresentationState } from './presentation';
 import { formatYear } from './year';
 import type {
   City,
@@ -86,6 +86,7 @@ import {
 import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale } from './tech';
 import {
   techOpenOcean,
+  triremeLossRisk,
   techExtraMoves,
   techAttackBonus,
   techDefenseBonus,
@@ -219,11 +220,17 @@ import {
 import { ensureBarbarianCiv, spawnBarbarians, runBarbarians, raidersNear } from './barbarians';
 import { detonate, sdiGuard, nukeVictim, manhattanBuilt, tickNuclearWinter, checkMeltdowns, aiNuclearStrike } from './nukes';
 import { placeHuts, enterHut } from './huts';
+import { applyRuleOverrides, endYearOf, maxTurnsOf, timeLimitOn, yearStepOf, researchMultOf } from './editors';
 import { difficultyProfile, DIFFICULTY_PROFILES, calendarStep, CALENDARS, DEFAULT_CALENDAR_TURNS, gameLengthTurns } from './difficulty';
 import {
   sfxEndTurn,
   sfxCombat,
   sfxCity,
+  sfxCityFounded,
+  sfxCityGrowth,
+  sfxBuildingComplete,
+  sfxUnitBuilt,
+  setMusicEra,
   sfxTech,
   sfxUnitSelect,
   sfxUnitMove,
@@ -433,6 +440,8 @@ export class Game {
    * DIRECTION task 32). Persisted; old saves start empty.
    */
   scoreHistory: { t: number; y: number; s: Record<number, number> }[] = [];
+  /** Wonders lost for ever when their city was destroyed (Civ II WON-05). Persisted. */
+  lostWonders: string[] = [];
   /** Timeline of the game's big moments (first city, wonders, wars, launches…). Persisted. */
   milestones: Milestone[] = [];
   /**
@@ -469,6 +478,8 @@ export class Game {
         // Saves keep only the world's name; the terrain lives in the map itself.
         delete this.config.premade;
         this.config.premadeName = premade.name ?? `${premade.width}×${premade.height} world`;
+        // CHT-17: start positions painted in the map editor (used first by placeStartsFor).
+        if (Array.isArray(premade.starts) && premade.starts.length) this.premadeStarts = premade.starts.map(([x, y]) => ({ x, y }));
       }
       this.initCivs(BARBARIAN_CIV_ID);
       ensureBarbarianCiv(this);
@@ -496,6 +507,8 @@ export class Game {
    * calcCityYield / updateHappiness caller (engine and UI) sees the same rules.
    */
   installRules(): void {
+    // CHT-18: shared unit/improvement tables back to stock, plus this game's overrides.
+    applyRuleOverrides(this.config?.ruleOverrides);
     if (!this.map) return;
     registerScoreHost({ cities: () => this.cities, ctx: () => this.scoreContext() });
     setFoodRow(FOOD_ROW[this.config.difficulty ?? 'prince'] ?? difficultyProfile(this.config.difficulty).foodRow);
@@ -726,6 +739,10 @@ export class Game {
   leaderOf(civId: number): string {
     const def = CIVS[civId];
     if (!def) return 'Unknown';
+    // CHT-15 Edit King: a leader renamed in the editor.
+    const edited = this.civs?.[civId]?.leaderName?.trim();
+    if (edited) return edited;
+    if (civId !== this.config.playerCivId && typeof this.civs?.[civId]?.leaderFemale === 'boolean') return this.civs[civId]!.leaderFemale ? def.leaderFemale : def.leaderMale;
     if (civId === this.config.playerCivId) {
       const custom = this.config.leaderName?.trim();
       if (custom) return custom;
@@ -750,8 +767,15 @@ export class Game {
     }
   }
 
+  /** Start positions from a premade world (constructor only; not persisted). */
+  private premadeStarts: { x: number; y: number }[] | null = null;
+
   private placeStartsFor(civIds: number[]): void {
     const starts = findStartPositions(this.map, civIds.length, this.rng, this.config.world);
+    // CHT-17: a saved map's painted start positions win (in order), valid land tiles only.
+    const own = (this.premadeStarts ?? []).filter((s) => { const t = tileAt(this.map, s.x, s.y); return !!t && isLand(t); });
+    for (let i = 0; i < Math.min(own.length, starts.length); i++) starts[i] = own[i]!;
+    this.premadeStarts = null;
     const diff = difficultyProfile(this.config.difficulty);
     for (let i = 0; i < civIds.length; i++) {
       const civId = civIds[i]!;
@@ -1063,6 +1087,11 @@ export class Game {
       return `${d} repelled ${a}${/defender promoted/.test(result.log) ? ' (defender promoted)' : ''}.`;
     }
     return `${a} vs ${d}: ${result.log}`;
+  }
+
+  /** The player's current era, for era music (PRES-18). */
+  musicEra(): string {
+    return civEra(this.playerCiv);
   }
 
   get playerCiv(): CivState {
@@ -1709,7 +1738,7 @@ export class Game {
     if (!path.length) {
       if (cheb(this.map, gx, gy, unit.x, unit.y) === 1) {
         const ok = this.moveUnit(unit, gx, gy);
-        if (ok && unit.civId === this.config.playerCivId) sfxUnitMove();
+        if (ok && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
         return ok;
       }
       return false;
@@ -1722,7 +1751,7 @@ export class Game {
       moved = true;
       if (!this.units.includes(unit) || unit.embarkedOn !== null) break;
     }
-    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
+    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
     return moved;
   }
 
@@ -1766,7 +1795,7 @@ export class Game {
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
     const moved = this.advanceGoto(unit);
-    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove();
+    if (moved && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
     return true;
   }
 
@@ -2240,8 +2269,9 @@ export class Game {
         const t = tileAt(this.map, u.x, u.y);
         if (!t || !isOcean(t) || this.cityAt(u.x, u.y) || this.nearLand(u.x, u.y)) continue;
         if (this.hasWonder(civId, 'lighthouse')) continue;
-        // Civ II: a Trireme out of sight of land may be lost (Seafaring halves the risk).
-        const risk = techOpenOcean(this.civs[civId]!) ? 0.25 : 0.5;
+        // Civ II: a Trireme out of sight of land may be lost; Seafaring and Navigation
+        // each halve the risk (TECH-60).
+        const risk = triremeLossRisk(this.civs[civId]!);
         if (this.rng.chance(risk)) {
           const lost = this.landCargo(u).length;
           this.log(`${this.unitLabel(u)} was lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} (${u.x},${u.y}).`, 'combat', u, [civId]);
@@ -2939,6 +2969,12 @@ export class Game {
   /** Remove a city from the map (size-1 capture). Units homed there are already gone. */
   destroyCity(city: City, message: string, civIds: number[]): void {
     this.cities = this.cities.filter((c) => c !== city);
+    // Civ II: wonders in a destroyed city are lost for ever and can never be rebuilt.
+    const gone = city.buildings.filter((b) => isWonderId(b));
+    if (gone.length) {
+      if (!Array.isArray(this.lostWonders)) this.lostWonders = [];
+      for (const w of gone) if (!this.lostWonders.includes(w)) this.lostWonders.push(w);
+    }
     this.units = this.units.filter((u) => u.homeCityId !== city.id || u.civId !== city.civId);
     for (const u of this.units) if (u.homeCityId === city.id) u.homeCityId = null;
     pruneBrokenRoutes(this.cities);
@@ -3144,9 +3180,9 @@ export class Game {
         if (kind === 'war') stingerWarDeclared();
         const warNow = this.playerInWar() || atWar;
         if (screen === 'playing' || screen === 'city' || screen === 'diplomacy') {
-          playEraBed(warNow);
+          playEraBed(warNow, this.musicEra());
         } else {
-          syncEraMusic(warNow);
+          syncEraMusic(warNow, this.musicEra());
         }
       } catch (err) {
         console.error('notifyDiplomacyAudio', err);
@@ -3169,11 +3205,12 @@ export class Game {
     this.sampleScoreHistory();
   }
 
-  /** Every 5 turns (and turn 1), remember each seated civ's score for the history chart. */
+  /** Every 5 turns (and turn 1, and the final turn), remember each seated civ's score for the history chart. */
   sampleScoreHistory(): void {
     if (!Array.isArray(this.scoreHistory)) this.scoreHistory = [];
     const last = this.scoreHistory[this.scoreHistory.length - 1];
-    if (last && (last.t === this.turn || this.turn - last.t < 5)) return;
+    // The finished game always ends on its final turn (the end screen replays up to it).
+    if (last && (last.t === this.turn || (this.turn - last.t < 5 && !this.gameOver))) return;
     const row: Record<number, number> = {};
     for (const c of this.civs) {
       if (c.isBarbarian || c.id === BARBARIAN_CIV_ID || c.inGame === false) continue;
@@ -3353,7 +3390,7 @@ export class Game {
     if (this.cities.filter((c) => c.civId === civId).length === 1 && civId === this.config.playerCivId) {
       this.addMilestone('city', `${city.name} founded, the first city of the ${CIVS[civId]?.name ?? ''}`, [civId]);
     }
-    sfxCity();
+    if (civId === this.config.playerCivId) sfxCityFounded();
     this.refreshVision();
     return true;
   }
@@ -3834,7 +3871,7 @@ export class Game {
       this.config.scenario === 'tiny'
         ? 0.5
         : mapResearchScale(this.config.mapSize, this.map ? this.map.width * this.map.height : undefined);
-    return researchCostFor(civ, techId, human * scale);
+    return researchCostFor(civ, techId, human * scale * researchMultOf(this.config));
   }
 
   researchCostFn(civ: CivState): (techId: string) => number {
@@ -5096,6 +5133,8 @@ export class Game {
     // Standing orders: Goto, Explore, Auto-work (hostiles in view interrupt them first).
     this.safely('order interrupts', () => this.interruptOrdersNearEnemies(pid));
     this.runStandingOrders(pid);
+    // Era music follows techs from any source (huts, trades, theft), not just research.
+    setMusicEra(this.musicEra());
 
     this.notePeaceTurn();
     this.turn++;
@@ -5178,7 +5217,10 @@ export class Game {
       if (done === 'future_tech' && civ.id === this.config.playerCivId) {
         this.log(`+${FUTURE_TECH_SCORE} score.`, 'tech');
       }
-      if (civ.id === this.config.playerCivId) sfxTech();
+      if (civ.id === this.config.playerCivId) {
+        sfxTech();
+        setMusicEra(this.musicEra());
+      }
       // Civ II: the first civilization to discover Philosophy gains a free advance.
       if (done === 'philosophy' && !this.philosophyClaimed) {
         this.philosophyClaimed = true;
@@ -5249,6 +5291,9 @@ export class Game {
   advanceYear(year: number): number {
     const flying = this.civs.some((c) => c.space?.launchedTurn != null && !c.space.lost);
     if (flying && year >= 1) return year + 1;
+    // CHT-16: a scenario's fixed calendar (years per turn; there is no year 0).
+    const step = yearStepOf(this.config);
+    if (step) return year < 0 && year + step >= 0 ? Math.max(1, year + step) : year + step;
     return Game.nextYear(year, this.calendarTurns);
   }
 
@@ -5260,7 +5305,9 @@ export class Game {
   /** Time limit reached: highest score wins (Civ II retirement). */
   checkTimeLimit(): void {
     if (this.victory) return;
-    if (this.year < Game.END_YEAR && this.turn < Game.MAX_TURNS) return;
+    // CHT-16: scenario end year / turn limit, or no time limit at all.
+    if (!timeLimitOn(this.config)) return;
+    if (this.year < endYearOf(this.config) && this.turn < maxTurnsOf(this.config)) return;
     this.updateCivScores();
     const v = scoreVictory(this.civs, this.cities, this.year, this.scoreContext());
     if (!v) return;
@@ -5411,6 +5458,7 @@ export class Game {
       city.size += 1;
       onCityGrowthAssign(city, this.map);
       this.log(`${city.name} celebrates and grows to size ${city.size} (rapture).`, 'city', city);
+      if (city.civId === this.config.playerCivId) sfxCityGrowth();
     } else if (city.food >= needed) {
       if (canGrow(city)) {
         city.food = city.food - needed + foodKeptOnGrowth(city, needed);
@@ -5418,6 +5466,7 @@ export class Game {
         city.food = Math.min(city.food, foodNeeded(city) - 1);
         onCityGrowthAssign(city, this.map);
         this.log(`${city.name} grew to size ${city.size}.`, 'city', city);
+        if (city.civId === this.config.playerCivId) sfxCityGrowth();
       } else {
         city.food = needed - 1;
         // Civ II: warn once that growth is capped (Aqueduct at 8, Sewer at 16).
@@ -5633,7 +5682,7 @@ export class Game {
       }
       this.spawnUnit(city.civId, id, city.x, city.y);
       this.log(`${city.name} built ${ut.name}.`, 'city', city);
-      sfxCity();
+      if (city.civId === this.config.playerCivId) sfxUnitBuilt();
     } else {
       const b = BUILDINGS.find((x) => x.id === id);
       if (b?.spacePart) {
@@ -5650,7 +5699,7 @@ export class Game {
             stingerWonder();
           } else {
             this.log(`${city.name} built ${b.name}.`, 'city', city);
-            sfxCity();
+            if (city.civId === this.config.playerCivId) sfxBuildingComplete();
           }
         }
       }
@@ -6097,7 +6146,7 @@ export class Game {
     const msg = `${city.name} built a ${what} (ship: ${sp.structure} truss / ${sp.component} drive / ${sp.module} module).`;
     if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
-    sfxCity();
+    if (city.civId === this.config.playerCivId) sfxBuildingComplete();
   }
 
   /** Player's pick for the kind of the next SS Module (SPC-04). */
@@ -6332,6 +6381,7 @@ export class Game {
     }
     if (b.id === 'palace' && city.buildings.includes('palace')) return `${city.name} is already the capital.`;
     if (b.wonder) {
+      if (this.lostWonders?.includes(prodId)) return `${b.name} was lost when its city was destroyed; it can never be rebuilt.`;
       const holder = wonderCity(this.cities, prodId);
       if (holder && holder.id !== city.id) return `${b.name} already stands in ${holder.name}.`;
       return null;
@@ -6435,6 +6485,15 @@ export class Game {
       if (holder) {
         // Lost the wonder race: shields stay (free to another wonder; see loseWonderRace).
         this.loseWonderRace(city, holder, prodId);
+        return true;
+      }
+      if (this.lostWonders?.includes(prodId)) {
+        // The wonder's city was destroyed: shields stay for another project (WON-05).
+        city.production = null;
+        if (city.civId === this.config.playerCivId) {
+          this.log(`${city.name}: ${worldBlock} Production idle (shields kept).`, 'city', city);
+          if (!this.startQueuedProduction(city)) this.notePlayerProductionIdle(city, 'idle', name);
+        }
         return true;
       }
       // Space gate: Civ II switch penalty — half the shields.
@@ -6765,6 +6824,7 @@ export class Game {
       peaceTurns: this.peaceTurns,
       continuedAfterVictory: this.continuedAfterVictory,
       scoreHistory: this.scoreHistory,
+      lostWonders: Array.isArray(this.lostWonders) ? this.lostWonders : [],
       milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
       presentation: this.presentation,
@@ -7036,6 +7096,7 @@ export class Game {
     g.log('Game loaded.', 'info');
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
     if (!Array.isArray(g.scoreHistory)) g.scoreHistory = [];
+    if (!Array.isArray(g.lostWonders)) g.lostWonders = [];
     if (!Array.isArray(g.milestones)) g.milestones = [];
     ensurePresentation(g);
     g.continuedAfterVictory = !!g.continuedAfterVictory;

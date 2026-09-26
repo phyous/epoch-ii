@@ -1,0 +1,38 @@
+{
+  "frameW": 64,
+  "frameH": 64,
+  "tiers": 4,
+  "variants": [
+    "open",
+    "walled"
+  ],
+  "styles": [
+    "bronze",
+    "classical",
+    "fareast",
+    "medieval",
+    "industrial",
+    "modern"
+  ],
+  "drawW": 64,
+  "drawH": 64,
+  "anchorX": 32,
+  "anchorY": 48,
+  "teamKeys": [
+    [
+      111,
+      157,
+      241
+    ],
+    [
+      59,
+      103,
+      209
+    ],
+    [
+      35,
+      63,
+      143
+    ]
+  ]
+}

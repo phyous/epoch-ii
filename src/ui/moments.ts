@@ -41,6 +41,7 @@ import { maybeVolunteerAdvice, showHighCouncil, showAdvisorPopup } from './counc
 import { showThroneRoom } from './palaceUi';
 import { showWondersLedger, showHistorians } from './ledgerUi';
 import { councilAdvice } from '../game/council';
+import { gamePref } from './reportPrefs';
 
 export type MomentMode = 'full' | 'brief' | 'off';
 const MODE_KEY = 'epoch-ii-moments';
@@ -231,7 +232,7 @@ export class Moments {
       this.busy = false;
       this.setWaiting(false);
       finish();
-      if (mode !== 'off' && g && !g.gameOver) maybeVolunteerAdvice(this);
+      if (mode !== 'off' && g && !g.gameOver && gamePref('instantAdvice')) maybeVolunteerAdvice(this);
     };
     if (!g || !before) {
       done();
@@ -284,7 +285,8 @@ export class Moments {
       for (const b of c.buildings) {
         if (!WONDER_IDS.has(b) || before.wonders.get(b) === c.id) continue;
         if (before.wonders.has(b)) continue; // changed hands (capture), not a completion
-        out.push(c.civId === pid ? wonderMoment(this, b, c) : rivalWonderMoment(this, b, c));
+        // Graphic Options ▸ Wonder movies off: no wonder set piece (GEN-22).
+        if (gamePref('wonderMovies')) out.push(c.civId === pid ? wonderMoment(this, b, c) : rivalWonderMoment(this, b, c));
       }
     }
     // Advances learned this turn (any source), batched into one card.
@@ -292,7 +294,8 @@ export class Moments {
     if (learned.length) out.push(techMoment(this, learned));
     // A rival (with an embassy) started a wonder we are building (PRES-08).
     out.push(...this.rivalStarts());
-    if (palaceReasons.length) out.push(palaceMoment(this, palaceReasons));
+    // Graphic Options ▸ Throne Room off: the palace still grows, without the scene.
+    if (palaceReasons.length && gamePref('throneRoom')) out.push(palaceMoment(this, palaceReasons));
     if (historiansDue(g)) out.push(historiansMoment(this));
     return out;
   }

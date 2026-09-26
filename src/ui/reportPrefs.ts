@@ -7,20 +7,47 @@ import { BUILDINGS, UNIT_TYPES } from '../game/types';
 const KEY = 'epoch-ii-options2';
 
 /** Game and graphic toggles (all default on except the fast slide). */
-export type GamePrefKey = 'autosave' | 'enterClosesCity' | 'fastSlide' | 'diploPortraits';
+export type GamePrefKey =
+  | 'autosave'
+  | 'enterClosesCity'
+  | 'fastSlide'
+  | 'diploPortraits'
+  | 'alwaysWait'
+  | 'instantAdvice'
+  | 'tutorial'
+  | 'throneRoom'
+  | 'highCouncil'
+  | 'wonderMovies'
+  | 'heralds';
 const GAME_DEFAULTS: Record<GamePrefKey, boolean> = {
+  throneRoom: true,
+  highCouncil: true,
+  wonderMovies: true,
+  alwaysWait: true,
+  instantAdvice: true,
+  tutorial: true,
   autosave: true,
   enterClosesCity: true,
   fastSlide: false,
   diploPortraits: true,
+  heralds: true,
 };
 
 export const GAME_OPTIONS: [GamePrefKey, string][] = [
+  ['alwaysWait', 'Always wait at end of turn'],
+  ['instantAdvice', 'Instant advice'],
+  ['tutorial', 'Tutorial help'],
   ['autosave', 'Autosave each turn'],
   ['enterClosesCity', 'Enter key closes city screen'],
   ['fastSlide', 'Fast piece slide'],
 ];
-export const GRAPHIC_OPTIONS: [GamePrefKey, string][] = [['diploPortraits', 'Diplomacy screen portraits']];
+export const GRAPHIC_OPTIONS: [GamePrefKey, string][] = [
+  ['throneRoom', 'Throne Room'],
+  ['diploPortraits', 'Diplomacy screen portraits'],
+  ['heralds', 'Animated heralds'],
+  ['highCouncil', 'High Council'],
+  ['wonderMovies', 'Wonder movies'],
+];
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const improvementNames = BUILDINGS.filter((b) => !b.wonder && !b.spacePart).map((b) => esc(b.name));

@@ -1,0 +1,28 @@
+/* Instant advice chips (GEN-25): small brass tags on the advised production rows. */
+.advice-chip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  font-family: var(--font-ui);
+  font-weight: 800;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 18px;
+  background: var(--brass-300);
+  color: var(--ink-900);
+  white-space: nowrap;
+}
+.advice-chip--military { background: var(--war-200); color: var(--war-600); }
+.advice-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  vertical-align: super;
+  border-radius: 50%;
+  background: var(--brass-300);
+}

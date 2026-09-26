@@ -486,6 +486,8 @@ export interface CivState {
   researchGoal?: string | null;
   /** Future Technology levels learned (Civ II Future Tech 1, 2, 3 …). */
   futureTechs?: number;
+  /** CHT-15 Edit King: leader name set in the editor (missing = the civ's own leader). */
+  leaderName?: string;
 }
 
 export type Relation = 'peace' | 'war' | 'alliance' | 'ceasefire' | 'unknown';
@@ -574,6 +576,12 @@ export interface GameConfig {
    */
   cheated?: boolean;
   rules?: { simplifiedCombat?: boolean; [k: string]: boolean | undefined };
+  /** CHT-16 Scenario Parameters (end year, turn limit, calendar, tech paradigm…); missing = defaults. */
+  scenarioParams?: import('./editors').ScenarioParams;
+  /** CHT-18 Rules editor: this game's unit / improvement stat overrides (re-applied on load). */
+  ruleOverrides?: import('./editors').RuleOverrides;
+  /** CHT-17 Map editor: start positions painted on this map (saved with Save Map). */
+  mapStarts?: { x: number; y: number }[];
 }
 
 export interface GameLogEntry {
