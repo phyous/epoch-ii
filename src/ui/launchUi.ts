@@ -239,8 +239,8 @@ export function playLaunch(app: App, civId: number, done: () => void): boolean {
     skyline.push({ x, w, h: hh, dome: rnd() < 0.18, lit: Array.from({ length: 6 }, () => rnd()) });
     x += w + rnd() * 0.01;
   }
-  const smoke = Array.from({ length: 110 }, (_, i) => ({
-    ts: i < 50 ? T_IGN + 80 + rnd() * 900 : T_LIFT + ((i - 50) / 60) * (T_SPACE - T_LIFT),
+  const smoke = Array.from({ length: 230 }, (_, i) => ({
+    ts: i < 50 ? T_IGN + 80 + rnd() * 900 : T_LIFT + ((i - 50) / 180) * (T_SPACE - T_LIFT),
     vx: (rnd() * 2 - 1) * (i < 50 ? 1 : 0.25),
     vy: rnd(),
     r: 0.6 + rnd() * 0.8,
@@ -373,8 +373,8 @@ export function playLaunch(app: App, civId: number, done: () => void): boolean {
       const worldAlt = p.ts < T_LIFT ? 0 : 0.5 * acc * Math.pow((p.ts - T_LIFT) / 1000, 2);
       const sx = w / 2 + p.vx * age * (p.ts < T_LIFT ? 150 : 40) * u * 2;
       const sy = yG - worldAlt + camY - 6 * u + (p.ts < T_LIFT ? -p.vy * age * 30 * u : 30 * u);
-      const r = (14 + age * 38 * p.r) * u * (p.ts < T_LIFT ? 1.3 : 1);
-      puff(ctx, sx, sy, r, 0.55 * a0, clamp01(1 - age * 1.4) * 0.6);
+      const r = (p.ts < T_LIFT ? (14 + age * 38 * p.r) * 1.3 : 20 + age * 46 * p.r) * u;
+      puff(ctx, sx, sy, r, (p.ts < T_LIFT ? 0.55 : 0.4) * a0, clamp01(1 - age * 1.4) * 0.6);
     }
     // rocket
     let rx = w / 2;
@@ -777,7 +777,7 @@ export function playArrival(app: App, civId: number, done: () => void): boolean 
     className: `ln-layer ar-layer${mine ? '' : ' ar-rival'}`,
     durationMs: rm ? REDUCED_MS : ARRIVAL_MS,
     html: `<canvas class="ln-canvas" aria-hidden="true"></canvas>
-      <div class="ln-cap ln-cap--low" data-testid="arrival-caption"></div>`,
+      <div class="ln-cap" data-testid="arrival-caption"></div>`,
     onStart: (hd) => {
       canvas = hd.layer.querySelector('canvas');
       draw(hd.elapsed());
