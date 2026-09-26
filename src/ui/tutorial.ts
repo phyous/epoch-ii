@@ -14,7 +14,7 @@ import type { Game } from '../game/game';
 import { forEachInRadius } from '../game/geo';
 import { isWonderId } from '../game/wonders';
 import { gamePref, setGamePref } from './reportPrefs';
-import { tipsEnabled } from './tips';
+import { tipsEnabled, setTipsEnabled } from './tips';
 import { glyph } from './glyphs';
 import { openPediaEntry } from './commands';
 import './tutorial.css';
@@ -258,8 +258,18 @@ export function checkTutorial(app: App): void {
   el.querySelector('[data-testid="tutorial-close"]')?.addEventListener('click', () => close(app));
   el.querySelector('[data-testid="tutorial-ok"]')?.addEventListener('click', () => close(app));
   el.querySelector('[data-testid="tutorial-off"]')?.addEventListener('click', () => {
+    // One switch for all first-run help: tutorial cards, coach-mark tips and the controls strip.
     setGamePref('tutorial', false);
+    setTipsEnabled(false);
+    try {
+      localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    } catch {
+      /* storage blocked */
+    }
+    (app as unknown as { coachDismissed: boolean }).coachDismissed = true;
     close(app);
+    app.root.querySelectorAll('[data-testid="coach-strip"]').forEach((e) => ((e as HTMLElement).hidden = true));
+    app.root.querySelectorAll('[data-testid="coach-mark"]').forEach((e) => e.classList.add('hidden'));
     app.showToast('Tutorial help off (Game Options to turn it back on)');
   });
   el.querySelector('[data-testid="tutorial-more"]')?.addEventListener('click', () => {
