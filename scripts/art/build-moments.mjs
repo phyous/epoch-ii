@@ -12,7 +12,7 @@ import fs from 'fs';
 import { Frame, writePNG, blit, contactSheet, scaleFrame, OUT, ROOT } from './lib.mjs';
 import { palaceLayers, composeHall, PW, PH, AREA_ORDER } from './moments/palace.mjs';
 import { emblemFrames, EMBLEM_ORDER } from './moments/emblems.mjs';
-import { advisorFrames, AW, AH, ADVISOR_ORDER, MOODS } from './moments/advisors.mjs';
+import { advisorFrames, AW, AH, ADVISOR_ORDER, MOODS, ADVISOR_ERAS } from './moments/advisors.mjs';
 
 function sheetOf(frames, fw, fh, cols) {
   const rows = Math.ceil(frames.length / cols);
@@ -39,10 +39,23 @@ export function buildPalace() {
 
 export function buildAdvisors() {
   const frames = advisorFrames();
+  // rows: era × 5 + advisor; columns: mood
   writePNG(sheetOf(frames.map((f) => f.frame), AW, AH, MOODS.length), path.join(OUT, 'advisors.png'));
-  fs.writeFileSync(path.join(OUT, 'advisors.json'), JSON.stringify({ frameW: AW, frameH: AH, advisors: ADVISOR_ORDER, moods: MOODS }, null, 2) + '\n');
+  fs.writeFileSync(
+    path.join(OUT, 'advisors.json'),
+    JSON.stringify({ frameW: AW, frameH: AH, advisors: ADVISOR_ORDER, moods: MOODS, eras: ADVISOR_ERAS, rows: 'era * advisors.length + advisor' }, null, 2) + '\n'
+  );
+  // Contact sheet: one row per advisor, the four eras side by side (neutral, pleased, worried each).
+  const byKey = new Map(frames.map((f) => [`${f.id}|${f.mood}|${f.era}`, f.frame]));
+  const items = [];
+  for (const id of ADVISOR_ORDER) for (const era of ADVISOR_ERAS) for (const mood of MOODS) items.push({ label: mood === 'neutral' ? era : mood, frame: byKey.get(`${id}|${mood}|${era}`) });
   writePNG(
-    contactSheet(frames.map((f) => ({ label: `${f.id} ${f.mood}`, frame: f.frame })), { cols: 3, k: 4, title: 'Epoch II council advisors 48x48' }),
+    contactSheet(items, { cols: ADVISOR_ERAS.length * MOODS.length, k: 3, title: 'Epoch II council by era 48x48 - rows: steward merchant scholar marshal envoy' }),
+    path.join(ROOT, 'docs/art/contact-advisors-eras.png')
+  );
+  // The original single-era sheet stays as the medieval set for reference.
+  writePNG(
+    contactSheet(frames.filter((f) => f.era === 'medieval').map((f) => ({ label: `${f.id} ${f.mood}`, frame: f.frame })), { cols: 3, k: 4, title: 'Epoch II council advisors 48x48' }),
     path.join(ROOT, 'docs/art/contact-advisors.png')
   );
   return frames;

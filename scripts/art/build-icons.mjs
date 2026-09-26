@@ -6,6 +6,7 @@
  *   specials.png  / specials.json   20×20 special-resource icons (strip, SPECIALS order)
  *   icons.png     / icons.json      16×16 HUD / yield / citizen icons (strip)
  *   city-ui/*.png                   16×16 yield + citizen icons for the HTML city screen
+ *   city-ui/<era>/*.png             16×16 citizen faces by era (ancient, medieval, industrial, modern; PRES-23)
  *   improvements.png                64×32 iso terrain overlays + hut (strip, OVERLAY_ORDER)
  *
  *   node scripts/art/build-icons.mjs                    → writes everything above
@@ -22,6 +23,7 @@ import wonders from './icons/wonders.mjs';
 import specials from './icons/specials.mjs';
 import ui from './icons/ui.mjs';
 import overlays from './icons/overlays.mjs';
+import { citizenDefs, CITIZEN_KINDS, CITIZEN_ERAS } from './icons/citizens.mjs';
 
 export const BUILDING_ORDER = [
   'palace', 'barracks', 'granary', 'temple', 'library', 'marketplace', 'walls', 'courthouse',
@@ -141,19 +143,53 @@ export function buildIcons() {
   const byId = Object.fromEntries(u.map((f) => [f.id, f.frame]));
   for (const [file, id] of Object.entries(CITY_UI)) writePNG(byId[id], path.join(OUT, 'city-ui', `${file}.png`));
 
+  const cz = renderCitizens();
+  for (const f of cz) writePNG(f.frame, path.join(OUT, 'city-ui', f.era, `${f.kind}.png`));
+
   const ov = renderSheet('overlays');
   writePNG(strip(ov.map((f) => f.frame), 64, ov.length, 32), path.join(OUT, 'improvements.png'));
   fs.writeFileSync(path.join(OUT, 'improvements.json'), JSON.stringify({ frameW: 64, frameH: 32, frames: OVERLAY_ORDER }, null, 2) + '\n');
-  return { bld, won, sp, u, ov };
+  return { bld, won, sp, u, ov, cz };
 }
 
-export function writeIconContacts({ bld, won, sp, u, ov }) {
+/** Citizen faces × eras (scripts/art/icons/citizens.mjs). */
+export function renderCitizens() {
+  const defs = citizenDefs();
+  const out = [];
+  for (const era of CITIZEN_ERAS) for (const kind of CITIZEN_KINDS) out.push({ era, kind, frame: renderIcon(defs, `${kind}@${era}`, 16) });
+  return out;
+}
+
+export function writeIconContacts({ bld, won, sp, u, ov, cz }) {
   const doc = path.join(ROOT, 'docs/art');
   writePNG(contactSheet(bld.map((f) => ({ label: f.id, frame: f.frame })), { cols: 8, k: 3, title: 'Epoch II city improvements 32x32' }), path.join(doc, 'contact-buildings.png'));
   writePNG(contactSheet(won.map((f) => ({ label: f.id, frame: f.frame })), { cols: 7, k: 3, title: 'Epoch II wonders 32x32' }), path.join(doc, 'contact-wonders.png'));
   writePNG(contactSheet(sp.map((f) => ({ label: f.id, frame: f.frame })), { cols: 7, k: 4, title: 'Epoch II special resources 20x20' }), path.join(doc, 'contact-specials.png'));
   writePNG(contactSheet(u.map((f) => ({ label: f.id, frame: f.frame })), { cols: 8, k: 5, title: 'Epoch II HUD + citizen icons 16x16' }), path.join(doc, 'contact-icons.png'));
   writePNG(contactSheet(ov.map((f) => ({ label: f.id, frame: f.frame })), { cols: 4, k: 3, title: 'Epoch II terrain overlays 64x32' }), path.join(doc, 'contact-overlays.png'));
+  if (cz) writePNG(citizenContact(cz), path.join(doc, 'contact-citizens-eras.png'));
+}
+
+/** Citizens by era: a 6×k contact grid (rows = eras) plus a real-size strip on dark and parchment. */
+function citizenContact(cz) {
+  const big = contactSheet(cz.map((f) => ({ label: f.kind === 'happy' ? `${f.era}` : f.kind, frame: f.frame })), { cols: CITIZEN_KINDS.length, k: 6, title: 'Epoch II citizens by era 16x16 (rows: ancient medieval industrial modern)' });
+  const rowsN = CITIZEN_ERAS.length;
+  const px = 32; // 16 CSS px at DPR 2
+  const pad = 8;
+  const stripW = CITIZEN_KINDS.length * (px + 4) + pad;
+  const s = new Frame(big.w, big.h + rowsN * (px + 6) * 1 + 2 * pad + 20);
+  blit(s, big, 0, 0);
+  for (let y = big.h; y < s.h; y++) for (let x = 0; x < s.w; x++) s.set(x, y, [44, 50, 66, 255]);
+  LIB.text(s, 'at play size (16 px, DPR 2) on dark and parchment', 8, big.h + 4, [236, 208, 120, 255], 1);
+  cz.forEach((f, i) => {
+    const r = CITIZEN_ERAS.indexOf(f.era), c = CITIZEN_KINDS.indexOf(f.kind);
+    for (const [bg, ox] of [[[28, 32, 48], 8], [[228, 208, 158], 8 + stripW + 12]]) {
+      const x0 = ox + c * (px + 4), y0 = big.h + 16 + r * (px + 6);
+      for (let y = -2; y < px + 2; y++) for (let x = -2; x < px + 2; x++) s.set(x0 + x, y0 + y, [...bg, 255]);
+      blit(s, resample(f.frame, px, px), x0, y0);
+    }
+  });
+  return s;
 }
 
 /** Small-size strip: each icon at its real on-screen device size, on dark + parchment backgrounds. */
@@ -188,10 +224,18 @@ if (isMain) {
   const args = process.argv.slice(2);
   if (args.includes('--preview')) {
     const [name, ...ids] = args.filter((a) => !a.startsWith('--'));
-    if (!SHEETS[name]) throw new Error(`sheet must be one of ${Object.keys(SHEETS).join(', ')}`);
-    let frames = renderSheet(name);
+    if (!SHEETS[name] && name !== 'citizens') throw new Error(`sheet must be one of ${Object.keys(SHEETS).join(', ')}`);
+    const dir0 = path.join(ROOT, '.tmp-art');
+    fs.mkdirSync(dir0, { recursive: true });
+    let frames = name === 'citizens' ? [] : renderSheet(name);
     if (ids.length) frames = frames.filter((f) => ids.includes(f.id));
     const dir = path.join(ROOT, '.tmp-art');
+    if (name === 'citizens') {
+      const cz = renderCitizens();
+      writePNG(citizenContact(cz), path.join(dir, 'citizens-preview.png'));
+      console.log('preview written to .tmp-art/citizens-preview.png');
+      process.exit(0);
+    }
     const k = { buildings: 4, wonders: 4, specials: 5, ui: 6, overlays: 3 }[name];
     writePNG(contactSheet(frames.map((f) => ({ label: f.id, frame: f.frame })), { cols: 7, k, title: `${name} preview` }), path.join(dir, `${name}-preview.png`));
     // real size at DPR 2: buildings/wonders 32 CSS→64, specials 20→40, ui 14 CSS→28

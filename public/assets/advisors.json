@@ -12,5 +12,12 @@
     "neutral",
     "pleased",
     "worried"
-  ]
+  ],
+  "eras": [
+    "ancient",
+    "medieval",
+    "industrial",
+    "modern"
+  ],
+  "rows": "era * advisors.length + advisor"
 }
