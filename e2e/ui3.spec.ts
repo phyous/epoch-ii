@@ -406,6 +406,14 @@ test.describe('ui3 units here + naval (phone 390x844)', () => {
     }, d.ship);
     taps++;
     await page.getByTestId('btn-disembark').tap();
+    // Design wave 2: the next-action disc floats bottom-right on phones; centre the beach so the
+    // landing tap reaches the map (a player pans the same way).
+    await page.evaluate(({ bx, by }) => {
+      const w = window as unknown as W;
+      w.__epochGame.cameraX = bx + 4;
+      w.__epochGame.cameraY = by + 1;
+      w.__epochApp.renderer.render(w.__epochGame);
+    }, { bx, by });
     const beach = await tileClient(page, bx + 4, by + 1);
     await tap(beach.x, beach.y + 4);
     const landed = await page.evaluate((d) => {
