@@ -1235,7 +1235,7 @@ export class App {
     if (game.screen === 'victory' || game.screen === 'defeat') {
       this.showEndScreen();
     } else {
-      playEraBed(game.playerInWar());
+      playEraBed(game.playerInWar(), game.musicEra());
     }
     this.loop();
   }

@@ -38,7 +38,7 @@ import { openMapEditor, mapEditorEsc } from './mapEditor';
 import { showEditKing, showScenarioParams, showRulesEditor } from './editorsUi';
 import { cheatActive, toggleCheatMode, showCheatPanel, cheatRevealMap, type CheatSection } from './cheat';
 import { APP_VERSION, BUILD_DATE } from './build-info';
-import { sfxUiClick, sfxUiOpenModal, isSfxMuted, isMusicMuted, MUSIC_TRACKS, pickMusic, pickedMusic } from '../game/sound';
+import { sfxUiClick, sfxUiOpenModal, isSfxMuted, isMusicMuted, MUSIC_TRACKS, pickMusic, pickedMusic, type MusicPick } from '../game/sound';
 
 export type MenuGroupId = 'game' | 'kingdom' | 'view' | 'orders' | 'advisors' | 'world' | 'cheat' | 'help';
 
@@ -463,7 +463,7 @@ export function showPickMusic(app: App): void {
   app.bindModalClose(overlay);
   overlay.querySelectorAll('[data-track]').forEach((b) =>
     b.addEventListener('click', () => {
-      pickMusic((b as HTMLElement).dataset.track as 'auto' | 'title' | 'peace' | 'war', g.playerInWar());
+      pickMusic((b as HTMLElement).dataset.track as MusicPick, g.playerInWar(), g.musicEra());
       showPickMusic(app);
     })
   );
