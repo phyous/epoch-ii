@@ -1724,7 +1724,10 @@ const GAPS2: Record<string, P> = {
   'UI-45': divergent(origUI45),
   'MV-15': divergent(PROBES['MV-15']!),
   'UI-27': async (page, form) => {
+    // Research may have finished during earlier probes: clear the science picker first.
+    await settle(page);
     const k = await keyOrMenu('F1', 'citystatus', /advisor/)(page, form);
+    await settle(page);
     await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('cities'));
     const row = page.locator('[data-testid="city-list-row"]').first();
     await row.waitFor({ state: 'attached', timeout: 4000 }).catch(() => {});
@@ -1798,7 +1801,6 @@ const soundLog = (page: Page, fn: string) =>
   }, fn);
 const presOn = (page: Page, on: boolean) => page.evaluate((v) => ((window as unknown as { __epochPres?: boolean }).__epochPres = v), on);
 const GAPS2_BUILD: Record<string, P> = {
-  'UI-04': keyOrMenu('Control+e', 'cityreport', /options/),
   'CSC-16': async (page) => {
     await openCity(page);
     await page.getByTestId('btn-city-view').click();

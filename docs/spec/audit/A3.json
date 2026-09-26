@@ -328,16 +328,18 @@
  {
   "id": "GEN-21",
   "pri": "P1",
-  "status": "PARTIAL",
-  "evidence": "src/ui/reportPrefs.ts; src/ui/app.ts showGameOptions",
-  "gap": "Tune: adds Autosave each turn, Enter closes city screen, Fast piece slide (plus build4's animate moves = show enemy moves, tips, cheat mode). No \"Always wait at end of turn\" (the game never auto-ends turns) and no Move-units-with-mouse toggle."
+  "status": "DIVERGENT-OK",
+  "evidence": "src/ui/reportPrefs.ts GAME_OPTIONS; src/ui/autoEnd.ts; src/ui/app.ts showGameOptions; e2e/gaps2-ui.spec.ts (GEN-21)",
+  "gap": "gaps2: Game Options now list Sound effects, Music, Always wait at end of turn (off ends the turn by itself once every unit has orders), Autosave each turn, Show enemy moves, Fast piece slide, Instant advice, Tutorial help, Enter key closes city screen and the cheat menu, all persisted. Two Civ II toggles describe behaviour Epoch always has: it never pauses after enemy moves, and units always move with the mouse or a tap (MGE option).",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "GEN-22",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/ui/reportPrefs.ts GRAPHIC_OPTIONS; src/ui/commands.ts graphics",
-  "gap": "Tune: Diplomacy portraits and Civilopedia-on-discovery toggles. No throne room, High Council, heralds or wonder movies exist to toggle."
+  "status": "PASS",
+  "evidence": "src/ui/reportPrefs.ts GRAPHIC_OPTIONS; src/ui/moments.ts (wonderMovies, throneRoom); src/ui/commands.ts council; src/ui/herald.ts; e2e/gaps2-ui.spec.ts (GEN-22); e2e/gaps2-pres.spec.ts",
+  "gap": "gaps2: Graphic Options: Throne Room, Diplomacy screen portraits, Animated heralds, High Council, Civilopedia on discovery, Wonder movies. Wonder movies off skips the wonder set piece (e2e); heralds off skips the herald.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "GEN-23",
@@ -349,16 +351,18 @@
  {
   "id": "GEN-24",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/ui/app.ts:4794",
-  "gap": "A first-run coach and contextual tips (toggle in Options) exist, but not the per-concept tutorial popups (e.g. first city founded)."
+  "status": "PASS",
+  "evidence": "src/ui/tutorial.ts; src/ui/app.ts syncTips; e2e/gaps2-ui.spec.ts (GEN-24)",
+  "gap": "gaps2: Tutorial help (Game Options, on by default) explains 13 concepts the first time they happen: first city founded, growth, first improvement, advances, disorder, We Love the King Day, contact, war, anarchy, pollution, trade routes, wonders, veterans. Each card has Learn more (Civilopedia) and Turn off.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "GEN-25",
   "pri": "P2",
-  "status": "PARTIAL",
-  "evidence": "src/ui/app.ts:8456",
-  "gap": "An advisor auto-picks production for idle cities, but the change-production list does not mark adviser recommendations."
+  "status": "PASS",
+  "evidence": "src/ui/advice.ts decorateAdvice; src/ui/app.ts showCity / showProductionPicker; e2e/gaps2-ui.spec.ts (GEN-25)",
+  "gap": "gaps2: with Instant advice on, the change-production lists (city screen and picker) tag the Domestic adviser's pick and the Military adviser's defender with a chip and a reason; the tabs holding them get a dot. Off removes the chips and the volunteered advisor pop-ups.",
+  "gaps2_from": "PARTIAL"
  },
  {
   "id": "GEN-26",
