@@ -65,12 +65,14 @@ import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOpt
 import { installMenus, toggleMenuPanel } from './menus';
 import { Moments, reduceMotion } from './moments';
 import { Notifications, notifKindFor } from './notify';
+import { townStripHtml, bindTownStrip } from './townStrip';
+import { watchWindows } from './windows';
 import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow } from './saves2';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
+import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
@@ -515,6 +517,12 @@ export class App {
   }
   coachDismissed = false;
   cityProdTab: 'units' | 'buildings' | 'wonders' = 'units';
+  /** City screen v2: the tab shown on narrow layouts (task 20). */
+  cityTab: 'production' | 'citizens' | 'buildings' | 'units' = 'production';
+  /** City screen v2: the production catalogue is open (Change), or forced open while Idle. */
+  cityCatalogPref = false;
+  cityCatalog = false;
+  cityOpenId: number | null = null;
   pediaCategory: PediaCategory | 'all' = 'units';
   pediaQuery = '';
   pediaSelectedId: string | null = null;
@@ -1356,6 +1364,7 @@ export class App {
       </div>`;
 
     watchEnter(this.root.querySelector('[data-testid="overlay"]'));
+    watchWindows(this.root.querySelector('[data-testid="overlay"]'));
     const canvas = this.root.querySelector('#map-canvas') as HTMLCanvasElement;
     this.renderer = new MapRenderer(canvas, this.assets);
     this.renderer.showGrid = this.prefs().showGrid;
@@ -6585,19 +6594,17 @@ export class App {
 
   /** Width the work grid may use: the whole row when stacked, else what the ledger column leaves. */
   private measureCityGridRoom(overlay: HTMLElement): { avail: number; twoCol: boolean } {
-    const top = overlay.querySelector('.city-top') as HTMLElement | null;
-    const iso = overlay.querySelector('.city-radius-iso') as HTMLElement | null;
-    if (!top || !iso) return { avail: 0, twoCol: false };
-    const cs = getComputedStyle(top);
-    const cols = cs.gridTemplateColumns.split(' ').filter((t) => t && t !== 'none').length;
-    const w = top.clientWidth;
+    // City v2: the grid fills the land well (4 tiles wide, 2 tall), leaving room for the chips.
+    const land = overlay.querySelector('.city-land') as HTMLElement | null;
+    if (!land) return { avail: 0, twoCol: false };
+    const w = land.clientWidth - 24;
     if (w <= 0) return { avail: 0, twoCol: false };
-    if (cols <= 1) {
-      const bleed = -2 * Math.min(0, parseFloat(getComputedStyle(iso).marginLeft) || 0);
-      return { avail: Math.floor(w + bleed), twoCol: false };
-    }
-    const gap = parseFloat(cs.columnGap) || 0;
-    return { avail: Math.min(560, Math.floor(w - 300 - gap)), twoCol: true };
+    const short = window.innerHeight <= 500;
+    const narrow = window.innerWidth <= 1163 || short;
+    // Wide: the well has a fixed height (the column); narrow portrait: width only; landscape: the viewport.
+    const h = short ? window.innerHeight - 44 - 56 : narrow ? Infinity : land.clientHeight - 96;
+    const fromH = Number.isFinite(h) ? h * 2 : w;
+    return { avail: Math.max(160, Math.floor(Math.min(w, fromH, 720))), twoCol: false };
   }
 
   /**
@@ -6729,7 +6736,15 @@ export class App {
     hydrateCity(city);
     const cities = coerceArrayProp<typeof g.cities[number]>(g, 'cities');
     for (const c of cities) hydrateCity(c);
-    if (this.screen !== 'city') sfxUiOpenModal();
+    if (this.screen !== 'city') {
+      sfxUiOpenModal();
+      this.cityCatalogPref = false;
+    }
+    if (this.cityOpenId !== city.id) {
+      this.cityOpenId = city.id;
+      this.cityCatalogPref = false;
+    }
+    this.cityCatalog = this.cityCatalogPref || !city.production;
     this.screen = 'city';
     // TECH-GATE: production list must use the *owning* civ's techs (never rivals).
     const civ = g.civs[city.civId]!;
@@ -7249,164 +7264,7 @@ export class App {
         : '';
     })();
 
-    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
-    overlay.classList.remove('hidden');
-    overlay.innerHTML = `
-      <div class="modal city-modal" data-testid="city-modal">
-        ${this.modalTitlebar(city.name, `Size ${city.size}`)}
-        <div class="modal-body city-body">
-          ${this.namePromptCityId === city.id ? `<form class="city-name-prompt" data-testid="city-name-prompt"><label>Name this city: <input type="text" maxlength="24" value="${escAttr(city.name)}" data-testid="city-name-input" /></label> <button type="submit" class="primary" data-testid="city-name-ok">OK</button></form>` : ''}
-          <div class="city-top">
-            <div class="yield-ledger" data-testid="yield-ledger">
-              <div class="ledger-title">City yields</div>
-              <div class="ledger-row ledger-food" data-testid="yield-food">
-                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/food.png" alt="" width="16" height="16" /> Food</span>
-                <div class="ledger-body">
-                  <div class="ledger-bar-row">
-                    <div class="ledger-bar" title="Produced"><div class="ledger-bar-fill food-prod" style="width:${foodProducedPct}%"></div></div>
-                    <span class="ledger-num" data-testid="yield-food-produced">${grossFood} produced</span>
-                  </div>
-                  <div class="ledger-bar-row">
-                    <div class="ledger-bar" title="Eaten"><div class="ledger-bar-fill food-eaten" style="width:${foodEatenPct}%"></div></div>
-                    <span class="ledger-num muted${foodConsumed > grossFood ? ' ledger-deficit' : ''}" data-testid="yield-food-eaten">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span>
-                  </div>
-                  <div class="ledger-net">
-                    Net <span class="ledger-net-val ${foodPerTurn >= 0 ? 'pos' : 'neg'}" data-testid="yield-food-net">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span> /turn
-                    <span class="muted">· Storage ${city.food}/${needed}</span>
-                    ${foodChips}
-                  </div>
-                </div>
-              </div>
-              <div class="ledger-row ledger-shields" data-testid="yield-shields">
-                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="16" height="16" /> Shields</span>
-                <div class="ledger-body">
-                  <div class="ledger-net">
-                    <div class="ledger-bar inline"><div class="ledger-bar-fill shield-prod" style="width:${shieldPct}%"></div></div>
-                    <span data-testid="yield-shield-rate">+${shieldPerTurn}</span> /turn
-                    <span class="muted">· ${shields}/${prodCost || '—'} · ${turnsLeft}t</span>
-                    ${wasteLine}
-                    ${shieldChips}
-                  </div>
-                </div>
-              </div>
-              <div class="ledger-row ledger-trade" data-testid="yield-trade">
-                <span class="ledger-label"><img class="pix-icon" src="./assets/city-ui/trade.png" alt="" width="16" height="16" /> Trade</span>
-                <div class="ledger-body">
-                  <div class="ledger-split" data-testid="yield-trade-split">
-                    <span data-testid="yield-trade-total">${yld.trade}</span>
-                    <span class="muted">→</span>
-                    <span><img class="pix-icon" src="./assets/city-ui/gold.png" alt="" width="16" height="16" /> Gold <span data-testid="yield-gold">+${yld.gold}</span></span>
-                    <span><img class="pix-icon" src="./assets/city-ui/science.png" alt="" width="16" height="16" /> Sci <span data-testid="yield-science">+${yld.science}</span></span>
-                    <span><img class="pix-icon" src="./assets/city-ui/luxury.png" alt="" width="16" height="16" /> Lux <span data-testid="yield-lux">+${yld.luxuries}</span></span>
-                  </div>
-                  ${corruptionLine}
-                </div>
-              </div>
-              <div class="ledger-row ledger-maint" data-testid="city-maint">
-                <span class="ledger-label">Maint</span>
-                <div class="ledger-body">
-                  <span class="ledger-num">${maintCost > 0 ? `−${maintCost}` : '0'} gold/turn</span>
-                </div>
-              </div>
-            </div>
-            <div class="city-view-panel">
-              ${cityNavHtml(this, city)}
-              <div class="city-sprite" style="${citySpriteStyle}" title="${civDef.name} city"></div>
-              <div class="city-view-meta">
-                <div data-testid="city-coast-label">${
-                  isCoastal(g.map, city.x, city.y)
-                    ? 'Coastal port'
-                    : hasOceanInWorkRadius(g.map, city.x, city.y)
-                      ? 'Inland (near water)'
-                      : 'Inland'
-                }</div>
-                <div class="muted">${civDef.name}</div>
-                <details class="city-rename" data-testid="city-rename">
-                  <summary data-testid="btn-city-rename">Rename</summary>
-                  <form data-testid="city-rename-form"><input data-testid="city-rename-input" maxlength="24" value="${escAttr(city.name)}" aria-label="City name" /><button type="submit" data-testid="btn-city-rename-ok">OK</button></form>
-                </details>
-                <div data-testid="city-pollution" title="Chance each turn that a tile near the city is polluted">Pollution ${pollutionPct}%</div>
-                <div class="muted city-commodities" data-testid="city-commodities" title="Commodities this city supplies to caravans, and those it pays extra for">Supplies ${escAttr(supplies)} · Demands ${escAttr(demands)}</div>
-                ${routeList ? `<div class="muted city-routes" data-testid="city-routes">Routes: ${escAttr(routeList)}</div>` : ''}
-                ${city.celebrating ? `<div class="celeb" data-testid="city-wltkd">${escAttr(celebTitle)}!</div>` : ''}
-                ${isInDisorder(city) ? `<div class="disorder" data-testid="city-disorder">Civil Disorder${city.disorderTurns ? ` (${city.disorderTurns}t)` : ''} — production frozen</div>` : ''}
-              </div>
-              ${unitsPresentHtml(this, city)}
-            </div>
-            <div class="city-radius-wrap" data-testid="citygrid" style="--cg-w:${gridW}px;--cg-h:${gridH}px${this.cityGridFit?.key === gridKey && this.cityGridFit.twoCol ? `;width:${gridW + 2}px;min-width:${gridW + 2}px` : ''}">
-              ${gridSummary}
-              <div class="city-radius-iso${showAll ? ' show-all' : ''}" data-testid="city-radius">
-                <div class="cg-stage" style="width:${gridW}px;height:${gridH}px">
-                  <canvas class="city-radius-canvas" data-testid="city-radius-canvas" aria-hidden="true"></canvas>
-                  ${miniCells}
-                  <div class="cg-pips-layer">${pipGroups}</div>
-                </div>
-              </div>
-              <div class="city-tile-detail" data-testid="city-tile-detail" aria-live="polite">${focusTip || detailDefault}</div>
-            </div>
-          </div>
-
-          <div class="citizen-block">
-            ${this.cityYieldLegend()}
-            ${this.citizenStrip(city.happy, city.content, city.unhappy, city.specialists)}
-            ${
-              isInDisorder(city)
-                ? `<div class="riot-banner" data-testid="city-riot-reason"><strong>Civil disorder:</strong> ${city.unhappy} unhappy vs ${city.happy} happy — ${escAttr(g.disorderReason(city) || 'too few content citizens')}. Raise luxuries, add entertainers or build a Temple.</div>`
-                : ''
-            }
-            ${celebHtml}
-            ${specialistHtml}
-            ${moodHtml}
-          </div>
-
-          <div class="city-mid">
-            ${foodBoxHtml(city, foodPerTurn, needed)}
-            <div class="storage-box prod-box">
-              <div class="box-title" data-testid="city-prod-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</div>
-              <div class="prog-track">
-                <div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>
-              </div>
-              <div class="box-nums">
-                <img class="pix-icon" src="./assets/city-ui/shield.png" alt="" width="16" height="16" />
-                ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}
-                ${coinage ? '' : `<span class="muted">· ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}</span>`}
-              </div>
-              <button type="button" class="hurry-btn" data-testid="btn-hurry"
-                ${hurry.ok ? '' : 'disabled'}
-                title="${hurry.ok ? `Spend ${hurry.cost} gold to finish ${prodName}` : hurryLabel}">
-                ${hurry.ok ? `Buy for ${hurry.cost} gold` : hurryLabel}
-              </button>
-              ${spaceLink}
-              ${queueHtml}
-              <div class="auto-prod" data-testid="city-auto-prod" role="radiogroup" aria-label="When production completes">
-                <span class="auto-prod-lbl">When done:</span>
-                ${(
-                  [
-                    ['ask', 'Ask'],
-                    ['repeat', 'Repeat'],
-                    ['advisor', 'Advisor'],
-                  ] as const
-                )
-                  .map(([v, l]) => `<button type="button" role="radio" data-auto-prod="${v}" data-testid="auto-prod-${v}" aria-checked="${this.cityAutoProd(city) === v}" class="${this.cityAutoProd(city) === v ? 'active' : ''}" title="${v === 'ask' ? 'Follow the Options setting' : v === 'repeat' ? 'Build the same unit again (else the advisor picks)' : 'Let the advisor pick the next item'}">${l}</button>`)
-                  .join('')}
-              </div>
-            </div>
-          </div>
-
-          <div class="city-lower">
-            <div class="city-col">
-              <div class="section-title">Improvements${maintCost ? ` (−${maintCost} gold)` : ''}</div>
-              <ul class="bld-list" data-testid="bld-list">${bldList}</ul>
-            </div>
-            <div class="city-col">
-              <div class="section-title">Change Production</div>
-              <div class="prod-tabs" data-testid="prod-tabs">
-                <button type="button" data-prod-tab="units" class="${this.cityProdTab === 'units' ? 'active' : ''}">Units</button>
-                <button type="button" data-prod-tab="buildings" class="${this.cityProdTab === 'buildings' ? 'active' : ''}">Buildings</button>
-                <button type="button" data-prod-tab="wonders" class="${this.cityProdTab === 'wonders' ? 'active' : ''}">Wonders</button>
-              </div>
-              <div class="prod-list" data-testid="prod-list">
-                ${(() => {
+    const catalogList = (() => {
                   const worldWonders = new Set(
                     g.cities.flatMap((c) =>
                       c.buildings.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder)
@@ -7505,13 +7363,8 @@ export class App {
                   if (this.cityProdTab === 'units') return unitBtns || '<span class="muted">No units</span>';
                   if (this.cityProdTab === 'wonders') return (wonderBtns || '<span class="muted">No wonders available</span>') + wondersBuilt;
                   return bldBtns || '<span class="muted">No buildings</span>';
-                })()}
-              </div>
-            </div>
-            <div class="city-col narrow">
-              <div class="section-title">Supported Units <span class="upkeep-total" data-testid="city-upkeep">${upkeepShields ? `−${upkeepShields}⛨` : 'free'}${upkeepFood ? ` · −${upkeepFood} food` : ''}</span></div>
-              <ul class="unit-support-list" data-testid="unit-support">
-                ${
+                })();
+    const supportHtml =
                   supportRows.length
                     ? supportRows
                         .map(({ unit: u, shield, food }) => {
@@ -7519,7 +7372,7 @@ export class App {
                           const name = ut?.name ?? u.typeId;
                           const here = u.x === city.x && u.y === city.y;
                           const where = here ? 'in city' : `${cheb(g.map, u.x, u.y, city.x, city.y)} tiles away`;
-                          const cost = [shield ? `${shield}⛨` : '', food ? `${food} food` : ''].filter(Boolean).join(' · ') || 'free';
+                          const cost = [shield ? `${shield} shield${shield === 1 ? '' : 's'}` : '', food ? `${food} food` : ''].filter(Boolean).join(' · ') || 'free';
                           return `<li class="support-unit-row" title="${escAttr(`${name} — ${where} — upkeep ${cost}`)}" data-testid="support-unit">
                             <span class="prod-unit-sprite support-unit-ico" style="${unitIconStyle(u.typeId)}"></span>
                             <span class="support-name">${name}${u.veteran ? '<span class="vet-star">★</span>' : ''}<span class="muted support-where">${where}</span></span>
@@ -7527,14 +7380,219 @@ export class App {
                           </li>`;
                         })
                         .join('')
-                    : '<li class="muted">No units supported</li>'
-                }
-              </ul>
-              <div class="section-title">Trade Routes</div>
-              <ul class="trade-list" data-testid="trade-routes">
-                ${routeLines || '<li class="muted">No routes</li>'}
-              </ul>
-            </div>
+                    : `<li class="city-empty">${glyph('military')}<span>This city supports no units.</span></li>`;
+    // ——— City screen v2 (DIRECTION §10, tasks 19–21): one DOM, two layouts ———
+    // Desktop (≥ 1100 wide): Growth · Trade · Citizens · Garrison ‖ land + town ‖ Building · Then ·
+    // Improvements. Narrower: land on top, text tabs (Production · Citizens · Buildings · Units) and a
+    // sticky Change / Buy dock. Sections carry data-tab; CSS picks what shows where.
+    const pctOf = (a: number, b: number) => (b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0);
+    const capCity = cap && cap.id !== city.id ? cap : null;
+    const coastWord = isCoastal(g.map, city.x, city.y) ? 'Coastal port' : hasOceanInWorkRadius(g.map, city.x, city.y) ? 'Inland (near water)' : 'Inland';
+    const metaBits = [
+      city.civId === pid ? governmentLabel(civ) : civDef.name,
+      cap && cap.id === city.id ? 'capital' : capCity ? `${Math.round(dist)} tile${Math.round(dist) === 1 ? '' : 's'} from ${escAttr(capCity.name)}` : '',
+    ].filter(Boolean);
+    const growTurns = foodPerTurn > 0 ? Math.max(1, Math.ceil((needed - city.food) / foodPerTurn)) : null;
+    const moodWord = isInDisorder(city) ? 'Civil disorder' : city.celebrating ? celebTitle : city.happy > city.unhappy ? 'Happy' : city.unhappy > city.happy ? 'Restless' : 'Content';
+    const faceIco = (k: string) => `<img class="pix-icon" src="./assets/city-ui/${k}.png" alt="" width="16" height="16" />`;
+    const wells = `<div class="city-wells" aria-label="City yields">
+        <span class="city-well" title="Food: ${grossFood} harvested, ${foodConsumed} eaten">${faceIco('food')}<b>${grossFood}</b><i class="${foodPerTurn >= 0 ? 'up' : 'down'}">${foodPerTurn >= 0 ? '+' : '−'}${Math.abs(foodPerTurn)}</i></span>
+        <span class="city-well" title="Shields per turn${disorder ? ' (frozen by disorder)' : ''}">${faceIco('shield')}<b>${shieldPerTurn}</b></span>
+        <span class="city-well" title="Trade per turn">${faceIco('trade')}<b>${yld.trade}</b></span>
+        <span class="city-well city-well-mood" title="${city.happy} happy · ${city.content} content · ${city.unhappy} unhappy">${faceIco('happy')}<b>${city.happy}</b>${faceIco('content')}<b>${city.content}</b>${faceIco('unhappy')}<b>${city.unhappy}</b></span>
+      </div>`;
+    const head = `<div class="civ2-titlebar city-head">
+        <span class="city-size-disc" style="--civ:${civDef.color}" title="Size ${city.size}" aria-label="Size ${city.size}">${city.size}</span>
+        <div class="city-id">
+          <span class="title-text city-title">${escAttr(city.name)}</span>
+          <span class="city-sub"><span class="city-sub-wide"><span data-testid="city-coast-label">${coastWord}</span> · ${metaBits.join(' · ')}</span><span class="city-sub-phone">${moodWord}${growTurns ? ` · grows in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : ''}</span></span>
+        </div>
+        ${wells}
+        ${cityNavHtml(this, city)}
+        <button type="button" class="modal-x" data-testid="btn-modal-close" aria-label="Close" title="Close (Esc)">${glyph('close')}</button>
+      </div>`;
+
+    // Growth (the ledger's food rows live here; the Trade cards finish the ledger)
+    const growthSec = `<section class="city-sec city-growth" data-tab="citizens production" data-testid="yield-food">
+        <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 ? 'shrinking' : 'not growing'}</span></div>
+        <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
+        <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span> / turn</span></div>
+        ${foodBoxHtml(city, foodPerTurn, needed)}
+      </section>`;
+    const sciPct = civ.scienceRate * 10;
+    const luxPct = civ.luxRate * 10;
+    const taxPct = 100 - sciPct - luxPct;
+    const tradeSec = `<section class="city-sec city-trade" data-tab="citizens" data-testid="yield-trade">
+        <div class="city-eyebrow"><span>Trade</span><span class="city-eyebrow-r"><span data-testid="yield-trade-total">${yld.trade}</span>${yld.corruption > 0 ? ` · corruption −${yld.corruption}` : ''}</span></div>
+        <div class="city-trade-cards" data-testid="yield-trade-split">
+          <div class="city-tcard">${faceIco('gold')}<b data-testid="yield-gold">${yld.gold}</b><span>Tax ${taxPct}%</span></div>
+          <div class="city-tcard">${faceIco('science')}<b data-testid="yield-science">${yld.science}</b><span>Sci ${sciPct}%${city.buildings.includes('library') ? ' · Library' : ''}</span></div>
+          <div class="city-tcard">${faceIco('luxury')}<b data-testid="yield-lux">${yld.luxuries}</b><span>Lux ${luxPct}%</span></div>
+        </div>
+        ${corruptionLine}
+        <div class="city-line city-line-muted" data-testid="city-maint"><span>Upkeep</span><span>${maintCost > 0 ? `−${maintCost}` : '0'} gold/turn</span></div>
+      </section>`;
+    const citizensSec = `<section class="city-sec city-citizens" data-tab="citizens">
+        <div class="city-eyebrow"><span>Citizens</span><span class="city-eyebrow-r">${nWorking} working · ${specialistCount(city)} specialist${specialistCount(city) === 1 ? '' : 's'}</span></div>
+        ${this.citizenStrip(city.happy, city.content, city.unhappy, city.specialists)}
+        ${isInDisorder(city) ? `<div class="riot-banner" data-testid="city-riot-reason"><strong>Civil disorder:</strong> ${city.unhappy} unhappy vs ${city.happy} happy — ${escAttr(g.disorderReason(city) || 'too few content citizens')}. Raise luxuries, add entertainers or build a Temple.</div>` : ''}
+        ${isInDisorder(city) ? `<div class="disorder" data-testid="city-disorder">Civil Disorder${city.disorderTurns ? ` (${city.disorderTurns}t)` : ''} — production frozen</div>` : ''}
+        ${city.celebrating ? `<div class="celeb" data-testid="city-wltkd">${escAttr(celebTitle)}!</div>` : ''}
+        ${celebHtml}
+        ${specialistHtml}
+        ${moodHtml}
+      </section>`;
+    const garrisonSec = `<section class="city-sec city-garrison" data-tab="units">${unitsPresentHtml(this, city)}</section>`;
+
+    // The land well (work grid) and the town
+    const landWell = `<div class="city-land" data-testid="citygrid" style="--cg-w:${gridW}px;--cg-h:${gridH}px">
+        <div class="city-radius-iso${showAll ? ' show-all' : ''}" data-testid="city-radius">
+          <div class="cg-stage" style="width:${gridW}px;height:${gridH}px">
+            <canvas class="city-radius-canvas" data-testid="city-radius-canvas" aria-hidden="true"></canvas>
+            ${miniCells}
+            <div class="cg-pips-layer">${pipGroups}</div>
+          </div>
+        </div>
+        <div class="city-land-wells" aria-hidden="true">${wells}</div>
+        <button type="button" class="city-autoassign" data-testid="btn-city-autoassign" title="Put every citizen on the best tiles (or click the city centre)">Auto-assign</button>
+        ${gridSummary}
+        <div class="city-tile-detail" data-testid="city-tile-detail" aria-live="polite">${focusTip || detailDefault}</div>
+      </div>`;
+    const tabs = (['production', 'citizens', 'buildings', 'units'] as const)
+      .map((t) => `<button type="button" role="tab" class="city-tab" data-city-tab="${t}" data-testid="city-tab-${t}" aria-selected="${this.cityTab === t}">${t.charAt(0).toUpperCase() + t.slice(1)}</button>`)
+      .join('');
+    const townSec = `<section class="city-sec city-town-sec" data-tab="buildings">${townStripHtml(this, city, coastalCity, civ)}</section>`;
+
+    // Building now, then, improvements
+    const prodB = prodId ? BUILDINGS.find((b) => b.id === prodId) : undefined;
+    const prodU = prodId ? UNIT_TYPES.find((u) => u.id === prodId) : undefined;
+    const prodArt = prodU
+      ? `<span class="city-now-sprite" style="${this.unitSpriteStyle(prodU.id, 80, city.civId)}"></span>`
+      : prodB
+        ? `<span class="city-now-bld${prodB.wonder ? ' wonder-art' : ''}" style="${this.buildingIconStyle(prodB.id, 64)}"></span>`
+        : `<span class="city-now-idle">${glyph('build')}</span>`;
+    const prodBlurb = prodU
+      ? `Attack ${prodU.attack} · Defence ${prodU.defense} · Moves ${prodU.moves}`
+      : prodB
+        ? (prodB.effect || '').replace(/^Wonder:\s*/, '')
+        : 'Nothing is being built. Choose what to make next.';
+    const projPct = coinage ? 0 : pctOf(Math.min(perTurn, Math.max(0, prodCost - shields)), prodCost);
+    const buildSec = `<section class="city-sec city-now storage-box prod-box" data-tab="production" data-testid="yield-shields">
+        <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate">+${shieldPerTurn}</span> shields/turn ${wasteLine}</span></div>
+        <span class="sr-only" data-testid="city-prod-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</span>
+        <div class="city-now-card">
+          <div class="city-now-art">${prodArt}</div>
+          <div class="city-now-main">
+            <h3 class="city-now-name">${escAttr(prodName)}${isInDisorder(city) ? ' <span class="yield-chip yield-chip-bad" data-testid="shield-chip-disorder">frozen</span>' : ''}</h3>
+            <p class="city-now-blurb">${escAttr(prodBlurb)}</p>
+            <div class="prog-track city-bar city-bar--shield city-bar--thick"><div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>${projPct > 0 ? `<b style="left:${shieldPct}%;width:${Math.min(projPct, 100 - shieldPct)}%"></b>` : ''}</div>
+            <div class="box-nums city-line"><span>${faceIco('shield')} ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}</span>${coinage ? '' : `<strong>${turnsLeft === '—' ? '—' : `${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}`}</strong>`}</div>
+          </div>
+        </div>
+        ${spaceLink}
+      </section>`;
+    const actionsHtml = `<div class="city-actions" data-testid="city-actions">
+        <button type="button" class="btn btn--secondary btn--lg city-change" data-testid="btn-city-change" aria-expanded="${this.cityCatalog}">${this.cityCatalog ? 'Done' : 'Change'}</button>
+        <button type="button" class="btn btn--primary btn--lg hurry-btn" data-testid="btn-hurry" ${hurry.ok ? '' : 'disabled'} title="${hurry.ok ? `Spend ${hurry.cost} gold to finish ${escAttr(prodName)}` : escAttr(hurryLabel)}">${this.sheetIcon('gold', 'Gold')}<span>${hurry.ok ? `Buy · ${hurry.cost}` : hurry.cost > 0 ? `Buy · ${hurry.cost}` : 'Buy'}</span></button>
+        <span class="city-actions-why">${hurry.ok ? '' : escAttr(hurryLabel)}</span>
+      </div>`;
+    const turnsFor = (cost: number, ahead: number): string => {
+      if (perTurn <= 0) return '—';
+      const n = Math.max(1, Math.ceil((ahead + cost) / perTurn));
+      return `${n} turn${n === 1 ? '' : 's'}`;
+    };
+    let ahead = Math.max(0, prodCost - shields);
+    const queueRows = queue
+      .map((id, i) => {
+        const cost = g.prodCost(id);
+        const eta = turnsFor(cost, ahead);
+        ahead += cost;
+        const u = UNIT_TYPES.find((x) => x.id === id);
+        const b = BUILDINGS.find((x) => x.id === id);
+        const art = u ? `<span class="prod-unit-sprite" style="${this.unitSpriteStyle(id, 32, city.civId)}"></span>` : `<span class="bld-icon${b?.wonder ? ' wonder-art' : ''}" style="${this.buildingIconStyle(id, 32)}"></span>`;
+        const sub = u ? `Defence ${u.defense}` : (b?.effect || '').replace(/^Wonder:\s*/, '');
+        return `<li class="city-q-row" data-testid="queue-item">
+            ${art}
+            <span class="queue-name">${escAttr(u?.name ?? b?.name ?? id)}<span class="city-q-sub">${escAttr(sub)}</span></span>
+            <span class="city-q-eta queue-cost">${eta}</span>
+            <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-up="${i}" aria-label="Move up" title="Move up" ${i === 0 ? 'disabled' : ''}>${glyph('up')}</button>
+            <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-del="${i}" aria-label="Remove" title="Remove">${glyph('close')}</button>
+          </li>`;
+      })
+      .join('');
+    const thenSec = `<section class="city-sec city-then queue-box" data-tab="production" data-testid="city-queue">
+        <div class="city-eyebrow"><span>Then</span><span class="city-eyebrow-r">${queue.length} of ${GameClass.QUEUE_MAX}${queue.length ? ` · <button type="button" class="btn btn--ghost city-q-clear queue-clear" data-queue-clear data-testid="btn-queue-clear">Clear</button>` : ''}</span></div>
+        ${queue.length ? `<ol class="city-q-list queue-list">${queueRows}</ol>` : ''}
+        <button type="button" class="city-q-add" data-testid="btn-city-queue-add" data-city-catalog-open>${glyph('plus')}<span>Add to queue</span></button>
+        <div class="auto-prod" data-testid="city-auto-prod" role="radiogroup" aria-label="When production completes">
+          <span class="auto-prod-lbl">When done</span>
+          ${(
+            [
+              ['ask', 'Ask'],
+              ['repeat', 'Repeat'],
+              ['advisor', 'Advisor'],
+            ] as const
+          )
+            .map(([v, l]) => `<button type="button" role="radio" data-auto-prod="${v}" data-testid="auto-prod-${v}" aria-checked="${this.cityAutoProd(city) === v}" class="${this.cityAutoProd(city) === v ? 'active' : ''}" title="${v === 'ask' ? 'Follow the Options setting' : v === 'repeat' ? 'Build the same unit again (else the advisor picks)' : 'Let the advisor pick the next item'}">${l}</button>`)
+            .join('')}
+        </div>
+      </section>`;
+    const catalogSec = `<section class="city-sec city-catalog" data-tab="production" data-testid="city-catalog"${this.cityCatalog ? '' : ' hidden'}>
+        <div class="city-eyebrow"><span>Change production</span><span class="city-eyebrow-r">+ queues after ${escAttr(prodName)}</span></div>
+        <div class="prod-tabs city-subtabs" data-testid="prod-tabs" role="tablist">
+          <button type="button" role="tab" data-prod-tab="units" aria-selected="${this.cityProdTab === 'units'}" class="${this.cityProdTab === 'units' ? 'active' : ''}">Units</button>
+          <button type="button" role="tab" data-prod-tab="buildings" aria-selected="${this.cityProdTab === 'buildings'}" class="${this.cityProdTab === 'buildings' ? 'active' : ''}">Buildings</button>
+          <button type="button" role="tab" data-prod-tab="wonders" aria-selected="${this.cityProdTab === 'wonders'}" class="${this.cityProdTab === 'wonders' ? 'active' : ''}">Wonders</button>
+        </div>
+        <div class="prod-list" data-testid="prod-list">${catalogList}</div>
+      </section>`;
+    const improvSec = `<section class="city-sec city-improv" data-tab="buildings">
+        <div class="city-eyebrow"><span>Improvements</span><span class="city-eyebrow-r">${maintCost ? `upkeep ${maintCost} gold` : 'no upkeep'}</span></div>
+        <ul class="bld-list" data-testid="bld-list">${bldList}</ul>
+      </section>`;
+    const supportSec = `<section class="city-sec city-support" data-tab="units">
+        <div class="city-eyebrow"><span>Supported units</span><span class="city-eyebrow-r upkeep-total" data-testid="city-upkeep">${upkeepShields ? `−${upkeepShields} shield${upkeepShields === 1 ? '' : 's'}` : 'free'}${upkeepFood ? ` · −${upkeepFood} food` : ''}</span></div>
+        <ul class="unit-support-list" data-testid="unit-support">${supportHtml}</ul>
+        <div class="city-eyebrow"><span>Trade routes</span></div>
+        <ul class="trade-list" data-testid="trade-routes">${routeLines || `<li class="city-empty">${glyph('trade')}<span>No caravans on the road yet.</span></li>`}</ul>
+      </section>`;
+    const factsSec = `<section class="city-sec city-facts" data-tab="buildings">
+        <div class="city-eyebrow"><span>About ${escAttr(city.name)}</span></div>
+        <div class="city-line" data-testid="city-pollution" title="Chance each turn that a tile near the city is polluted"><span>Pollution</span><span>${pollutionPct}%</span></div>
+        <div class="city-line city-commodities" data-testid="city-commodities" title="Commodities this city supplies to caravans, and those it pays extra for"><span>Supplies ${escAttr(supplies)}</span><span>Demands ${escAttr(demands)}</span></div>
+        ${routeList ? `<div class="city-line city-routes" data-testid="city-routes"><span>Routes</span><span>${escAttr(routeList)}</span></div>` : ''}
+        <details class="city-rename" data-testid="city-rename">
+          <summary data-testid="btn-city-rename">Rename ${escAttr(city.name)}</summary>
+          <form data-testid="city-rename-form"><input data-testid="city-rename-input" maxlength="24" value="${escAttr(city.name)}" aria-label="City name" /><button type="submit" class="btn btn--secondary" data-testid="btn-city-rename-ok">OK</button></form>
+        </details>
+      </section>`;
+
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    overlay.classList.remove('hidden');
+    overlay.innerHTML = `
+      <div class="modal city-modal city-v2 ds-full" data-testid="city-modal">
+        ${head}
+        <div class="modal-body city-body" data-city-tab="${this.cityTab}" data-catalog="${this.cityCatalog ? 'open' : 'closed'}">
+          ${this.namePromptCityId === city.id ? `<form class="city-name-prompt" data-testid="city-name-prompt"><label>Name this city: <input type="text" maxlength="24" value="${escAttr(city.name)}" data-testid="city-name-input" /></label> <button type="submit" class="btn btn--primary" data-testid="city-name-ok">OK</button></form>` : ''}
+          <div class="city-col city-col-left yield-ledger" data-testid="yield-ledger">
+            ${growthSec}
+            ${tradeSec}
+            ${citizensSec}
+            ${garrisonSec}
+          </div>
+          <div class="city-col city-col-mid">
+            ${landWell}
+            <nav class="city-tabs" role="tablist" aria-label="City">${tabs}</nav>
+            ${townSec}
+          </div>
+          <div class="city-col city-col-right">
+            ${buildSec}
+            ${actionsHtml}
+            ${catalogSec}
+            ${thenSec}
+            ${improvSec}
+            ${supportSec}
+            ${factsSec}
           </div>
         </div>
       </div>`;
@@ -7544,6 +7602,31 @@ export class App {
         this.showCity();
       });
     });
+    // City v2: text tabs (narrow layouts), Change (catalogue), Add to queue, Auto-assign, the town.
+    overlay.querySelectorAll<HTMLElement>('[data-city-tab]').forEach((btn) => {
+      if (btn.classList.contains('city-body')) return;
+      btn.addEventListener('click', () => {
+        this.cityTab = btn.dataset.cityTab as App['cityTab'];
+        sfxUiClick();
+        const body = overlay.querySelector('.city-body') as HTMLElement | null;
+        if (body) body.dataset.cityTab = this.cityTab;
+        overlay.querySelectorAll<HTMLElement>('.city-tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.cityTab === this.cityTab)));
+        body?.scrollTo?.({ top: 0 });
+      });
+    });
+    const openCatalog = (open: boolean) => {
+      this.cityCatalogPref = open;
+      if (open) this.cityTab = 'production';
+      sfxUiClick();
+      this.showCity();
+      if (open) overlay.querySelector('[data-testid="city-catalog"]')?.scrollIntoView({ block: 'nearest' });
+    };
+    overlay.querySelector('[data-testid="btn-city-change"]')?.addEventListener('click', () => openCatalog(!this.cityCatalog));
+    overlay.querySelectorAll('[data-city-catalog-open]').forEach((b) => b.addEventListener('click', () => openCatalog(true)));
+    overlay.querySelector('[data-testid="btn-city-autoassign"]')?.addEventListener('click', () => {
+      (overlay.querySelector('.mini-cell.is-city') as HTMLElement | null)?.click();
+    });
+    bindTownStrip(overlay);
     // Paint the work grid (terrain + state overlays); wire preview / confirm.
     {
       const canvas = overlay.querySelector('[data-testid="city-radius-canvas"]') as HTMLCanvasElement | null;
@@ -7624,6 +7707,7 @@ export class App {
             return;
           }
           g.setProduction(city.id, prodId);
+          this.cityCatalogPref = false;
           // PROD-IDLE-STATUS-STALE: replace sticky idle status when changing production
           const chosenName =
             UNIT_TYPES.find((u) => u.id === prodId)?.name ??

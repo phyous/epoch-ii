@@ -5,6 +5,7 @@ import './ui/screens.css';
 import './ui/ui3.css';
 import './ui/theme.css';
 import './ui/hud.css';
+import './ui/city.css';
 import { loadAssets } from './ui/assets';
 import { loadCanvasFonts } from './ui/canvasFont';
 import { App } from './ui/app';

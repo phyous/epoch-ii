@@ -328,7 +328,7 @@
 .space-link .glyph { width: 16px; height: 16px; }
 
 /* ——— Space race ——— */
-@media (min-width: 901px) and (min-height: 501px) { .space-modal { width: min(760px, 96vw); max-width: min(760px, 96vw) !important; } }
+@media (min-width: 901px) and (min-height: 501px) { .space-modal { } }
 .space-body { display: flex; flex-direction: column; gap: 0.6rem; }
 .ss-status { margin: 0; font-size: var(--fs-body); }
 .ss-good { color: var(--positive); font-weight: 600; }
@@ -377,8 +377,8 @@
 .ss-launch.armed { background: linear-gradient(180deg, #a83a2a 0%, var(--chrome-war) 50%, #5a1612 100%) !important; color: #fff; }
 
 /* ——— Save / Load ——— */
-@media (min-width: 901px) and (min-height: 501px) { .saves-modal { width: min(680px, 96vw); max-width: min(680px, 96vw) !important; } }
-.title-modal-host .saves-modal { max-height: 90vh; }
+@media (min-width: 901px) and (min-height: 501px) { .saves-modal { } }
+.title-modal-host .saves-modal { }
 .save-list { list-style: none; margin: 0 0 0.6rem; padding: 0; display: grid; gap: 4px; }
 .save-row {
   display: grid;
@@ -410,7 +410,7 @@
 }
 
 /* ——— Advisors tabs ——— */
-@media (min-width: 901px) and (min-height: 501px) { .advisors-modal.advisors-wide { width: min(980px, 96vw); max-width: min(980px, 96vw) !important; } }
+@media (min-width: 901px) and (min-height: 501px) { .advisors-modal.advisors-wide { } }
 .advisor-tabs {
   display: flex;
   gap: 4px;
@@ -568,7 +568,7 @@
 .log-row.log-kind-victory .turn-report-dot { background: var(--chrome-gold); }
 
 /* ——— Government comparison ——— */
-@media (min-width: 901px) and (min-height: 501px) { .gov-modal { width: min(1060px, 96vw); max-width: min(1060px, 96vw) !important; } }
+@media (min-width: 901px) and (min-height: 501px) { .gov-modal { } }
 .gov-modal .modal-body { max-width: none !important; }
 .gov-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; align-items: stretch; }
 .gov-card {
@@ -789,7 +789,7 @@
 .mood-breakdown summary::before { content: '▸'; color: var(--accent-brass); }
 .mood-breakdown[open] summary::before { content: '▾'; }
 
-.title-modal-host .saves-modal { width: min(680px, 96vw); max-width: min(680px, 96vw); }
+.title-modal-host .saves-modal { }
 .c-mood { display: inline-flex; gap: 0.35rem; }
 @media (max-width: 640px) { .c-mood { flex-wrap: wrap; } }
 .mil-deploy {
@@ -803,7 +803,7 @@
 .mil-deploy .muted { color: var(--ink-muted) !important; }
 @media (max-width: 359px) { .advisor-tab span { display: none; } }
 @media (min-width: 901px) and (min-height: 501px) {
-  .tech-modal.tech-tree-modal { width: min(1240px, 96vw); max-width: min(1240px, 96vw); }
+  .tech-modal.tech-tree-modal { }
 }
 @media (max-width: 900px), (max-height: 500px) {
   /* Detail becomes a bottom sheet that stays in view while the tree scrolls */
@@ -823,7 +823,7 @@
 @keyframes gold-warn { 50% { box-shadow: inset 0 0 0 2px #e05040, 0 0 8px rgba(224, 80, 64, 0.6); } }
 
 .log-kind-warn .turn-report-dot { background: #f08040; }
-.loss-modal { width: min(460px, 94vw); }
+.loss-modal { }
 .loss-line { font-size: var(--fs-lead); font-weight: 700; color: var(--negative); margin: 0 0 0.5rem; }
 /* Stack picker rows */
 .tile-info .stack-pick {
@@ -891,8 +891,6 @@
   padding: 16px;
 }
 .confirm-layer .confirm-modal {
-  max-width: 420px;
-  width: 100%;
 }
 .confirm-layer .btn-row {
   display: flex;
@@ -954,7 +952,7 @@
 .end-score-details summary,
 .end-hof summary { cursor: pointer; font-weight: 700; min-height: 32px; display: flex; align-items: center; }
 .hof-table .hof-current { background: color-mix(in srgb, var(--accent-brass, #c8a050) 22%, transparent); }
-.hof-modal { max-width: 44rem; }
+.hof-modal { }
 @media (max-width: 600px) {
   .score-table .score-detail { display: none; }
   .hof-table td:last-child,

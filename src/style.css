@@ -551,32 +551,7 @@ button[data-testid="btn-found"]:disabled {
   max-width: min(560px, 94vw);
   width: 100%;
 }
-.civ2-titlebar {
-  background: url('/assets/chrome_titlebar.png') repeat-x;
-  background-size: auto 28px;
-  image-rendering: pixelated;
-  color: var(--chrome-parchment);
-  font-weight: 700;
-  font-size: var(--fs-body);
-  letter-spacing: 0.06em;
-  padding: 0.28rem 0.4rem 0.28rem 0.75rem;
-  border-bottom: none;
-  box-shadow: none;
-  text-shadow: 1px 1px 0 var(--chrome-ink);
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 28px;
-  height: auto;
-  position: relative;
-}
-.civ2-titlebar .title-text { flex: 0 1 auto; }
-.civ2-titlebar .title-meta {
-  margin-left: auto;
-  font-weight: 500;
-  color: color-mix(in srgb, var(--chrome-parchment) 70%, var(--chrome-oak-hi));
-  font-size: var(--fs-small);
-}
+
 /* RESEARCH-HEADER: keep Known N/M fully visible (no flex clip / washout) */
 .tech-tree-modal .civ2-titlebar .title-meta {
   flex: 0 0 auto;
@@ -587,29 +562,6 @@ button[data-testid="btn-found"]:disabled {
   text-shadow: 1px 1px 0 var(--chrome-ink);
   letter-spacing: 0.04em;
 }
-.civ2-titlebar .modal-x {
-  margin-left: 0.35rem;
-  flex: 0 0 auto;
-  width: 1.55rem;
-  height: 1.4rem;
-  padding: 0;
-  font-size: var(--fs-lead);
-  line-height: 1;
-  font-weight: 800;
-  color: var(--chrome-brass-hi);
-  background: linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak-lo) 100%);
-  border: 1px solid var(--chrome-brass);
-  border-radius: 1px;
-  box-shadow: var(--bevel-control-inset);
-}
-.civ2-titlebar .modal-x:hover {
-  background: linear-gradient(180deg, var(--chrome-brass) 0%, var(--chrome-oak) 100%);
-  color: var(--chrome-parchment);
-  border-color: var(--chrome-brass-hi);
-  transform: none;
-}
-.civ2-titlebar:has(.title-meta) .title-meta { margin-left: auto; }
-.civ2-titlebar:not(:has(.title-meta)) .modal-x { margin-left: auto; }
 
 /* Setup wizard — wider cabinet panel */
 .newgame-screen { padding: 0.75rem; }
@@ -836,51 +788,14 @@ button[data-testid="btn-found"]:disabled {
 
 .muted { opacity: 0.75; font-size: var(--fs-small); }
 
-/* Modals — classic dialog windows */
-.overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: auto;
-  /* Above end-turn toast (40) so victory/defeat covers it (VICTORY-EOT-OVERLAY) */
-  z-index: 100;
-}
-.overlay.hidden { display: none; }
-
-/* Shared modal shell — Diplo/Gov/Tech/Pedia/Advisors (+ city/end) */
-.modal {
-  background: var(--chrome-parchment-body);
-  color: var(--chrome-ink);
-  border: 12px solid transparent;
-  border-image: url('/assets/chrome_parchment_9slice.png') 12 fill / 12px / 0 round;
-  border-radius: 0;
-  padding: 0;
-  max-width: min(640px, 92vw);
-  max-height: 85vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  box-shadow: 0 16px 48px #000c;
-}
 .city-modal {
-  max-width: min(920px, 96vw);
-  width: min(920px, 96vw);
   overflow-x: hidden;
 }
 .city-modal .modal-body {
   overflow-x: hidden;
   min-width: 0;
 }
-.modal-body {
-  padding: 0.9rem 1.15rem 1.15rem;
-  overflow: auto;
-  max-height: calc(85vh - 2rem);
-  color: var(--chrome-ink);
-  background: var(--chrome-parchment-body);
-}
+
 .modal-body .muted {
   color: var(--ink-muted);
   opacity: 1;
@@ -1042,7 +957,7 @@ button[data-testid="btn-found"]:disabled {
   font-size: var(--fs-body);
 }
 
-.end-modal { text-align: center; min-width: min(420px, 90vw); }
+.end-modal { text-align: center; }
 .end-modal h1 { font-size: var(--fs-display); color: var(--chrome-oak-lo); margin: 0.4rem 0 0.8rem; }
 
 .advisor-grid {
@@ -1567,9 +1482,6 @@ button[data-testid="btn-found"]:disabled {
   color: var(--chrome-parchment);
 }
 .pedia-modal {
-  min-width: min(720px, 94vw);
-  max-width: 900px;
-  max-height: 88vh;
 }
 .pedia-body {
   display: flex;
@@ -1736,9 +1648,6 @@ button[data-testid="btn-found"]:disabled {
 
 /* ——— Civ II–style technology tree ——— */
 .tech-tree-modal {
-  max-width: min(1280px, 98vw);
-  width: min(1280px, 98vw);
-  max-height: 92vh;
 }
 .tech-body {
   display: flex;
@@ -2536,8 +2445,6 @@ button[data-testid="btn-found"]:disabled {
   color: var(--chrome-ink);
   /* Tall enough for 2×2 cards + deep-links; body flex-scrolls inside */
   max-height: 92vh;
-  max-width: min(720px, 94vw);
-  width: min(720px, 94vw);
 }
 /* Modal max-height + titlebar used to clip modal-body bottom (overflow:hidden on .modal)
    even when the body scrollbar sat at the end — flex fill + no body max-height fixes it. */
@@ -2967,8 +2874,6 @@ button.danger {
 
 /* —— Science Advisor picker (SP-03 / SP-06) —— */
 .science-picker-modal {
-  min-width: min(420px, 92vw);
-  max-width: min(520px, 94vw);
 }
 .science-picker-body {
   display: flex;

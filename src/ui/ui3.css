@@ -267,10 +267,10 @@
 .odds-outlook { font-size: var(--fs-caption); color: #d8ccb0; }
 
 /* ——— Engine prompts (revolution) ——— */
-.prompt-modal { width: min(480px, 94vw); }
+.prompt-modal { }
 .prompt-modal .prompt-lead { font-size: var(--fs-body); margin: 0 0 0.5rem; }
 @media (max-width: 900px), (max-height: 500px) {
-  .overlay > .modal.prompt-modal { height: auto !important; margin: auto 0.5rem; }
+  .overlay > .modal.prompt-modal { margin: auto 0.5rem; }
 }
 
 /* ——— Wonder race notes in the production picker ——— */

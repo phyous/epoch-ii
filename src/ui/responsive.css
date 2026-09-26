@@ -182,7 +182,7 @@ button {
 }
 
 /* In-game options sheet */
-.options-modal { width: min(460px, 94vw); }
+.options-modal { }
 .options-modal .options-grid { display: grid; gap: 0.55rem; }
 .options-modal .options-row {
   display: flex;
@@ -193,34 +193,6 @@ button {
 }
 .options-modal .options-row button { min-width: 6.5rem; min-height: 40px; padding: 0.3rem 0.8rem; }
 .options-modal input[type="range"] { width: 12rem; max-width: 50vw; }
-
-/* ——— Modal titlebar ———
- * The old 256px PNG tiled its brass end-caps every 256px (visible "segment breaks")
- * and ran a bright rail through the middle of the title text. Rebuilt in CSS with the
- * same Oak & Brass recipe: oak plate, faint hatch, brass bevel top/bottom, ink caps. */
-.civ2-titlebar {
-  background:
-    repeating-linear-gradient(135deg, transparent 0 6px, rgba(20, 16, 12, 0.18) 6px 7px),
-    linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 46%, var(--chrome-oak-lo) 100%);
-  border: 1px solid var(--chrome-ink);
-  box-shadow:
-    inset 0 1px 0 var(--chrome-brass-hi),
-    inset 0 2px 0 var(--chrome-brass),
-    inset 0 -1px 0 var(--chrome-ink),
-    inset 0 -2px 0 var(--chrome-brass),
-    inset 3px 0 0 var(--chrome-brass),
-    inset -3px 0 0 var(--chrome-brass);
-  image-rendering: auto;
-  padding: 0.3rem 0.35rem 0.3rem 0.8rem;
-  min-height: 32px;
-}
-.civ2-titlebar .title-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.civ2-titlebar .title-meta { white-space: nowrap; }
 
 /* Research toolbar sat light-on-parchment (unreadable); give it the dark inset plate */
 .tech-toolbar {
@@ -322,72 +294,19 @@ button {
   .goto-hint .goto-cancel { width: 40px; }
   .combat-feedback { top: 38%; }
 
-  /* ——— Modals become full-screen sheets ——— */
-  .overlay {
-    align-items: stretch;
-    justify-content: stretch;
-    padding: 0;
-    z-index: 100;
-  }
-  .overlay > .modal,
-  .overlay > .modal.city-modal,
-  .overlay > .modal.tech-modal,
-  .overlay > .modal.pedia-modal {
-    width: 100% !important;
-    max-width: 100% !important;
-    height: 100%;
-    max-height: 100% !important;
-    min-width: 0 !important;
-    margin: 0;
-    border-width: 6px;
-    border-image-width: 6px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .overlay > .modal > .civ2-titlebar {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    flex: 0 0 auto;
-    min-height: 50px;
-    padding-top: var(--safe-top);
-    font-size: var(--fs-body);
-  }
-  .overlay > .modal > .civ2-titlebar .modal-x {
-    width: var(--tap);
-    height: var(--tap);
-    font-size: var(--fs-lead);
-  }
-  .overlay > .modal > .modal-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none !important;
-    overflow-y: auto;
-    overflow-x: hidden;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
-    padding: 0.7rem calc(0.7rem + var(--safe-right)) calc(1rem + var(--safe-bottom)) calc(0.7rem + var(--safe-left));
-  }
-  .overlay > .modal > .modal-body > * { flex-shrink: 0; }
+  
+  
+  
+  
+  
   .modal-body button,
   .modal-body select,
   .modal-body .prod-row {
     min-height: 40px;
   }
   .modal-body input[type="range"] { min-height: 32px; }
-  .modal-body > .btn-row:last-child,
-  .modal-body > .horizontal-menu {
-    position: sticky;
-    bottom: calc(-1rem - var(--safe-bottom));
-    z-index: 4;
-    flex-wrap: wrap;
-  }
-  .modal-body > .btn-row:last-child button,
-  .modal-body > .horizontal-menu button {
-    flex: 1 1 8rem;
-    min-height: var(--tap);
-  }
+  
+  
 
   /* City screen: stacked layout */
   .city-body { font-size: var(--fs-small); }
@@ -455,7 +374,7 @@ button {
   
   
   
-  .overlay > .modal > .civ2-titlebar { min-height: 44px; }
+  
   
   
   
