@@ -86,6 +86,7 @@ import {
 import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale } from './tech';
 import {
   techOpenOcean,
+  triremeLossRisk,
   techExtraMoves,
   techAttackBonus,
   techDefenseBonus,
@@ -433,6 +434,8 @@ export class Game {
    * DIRECTION task 32). Persisted; old saves start empty.
    */
   scoreHistory: { t: number; y: number; s: Record<number, number> }[] = [];
+  /** Wonders lost for ever when their city was destroyed (Civ II WON-05). Persisted. */
+  lostWonders: string[] = [];
   /** Timeline of the game's big moments (first city, wonders, wars, launches…). Persisted. */
   milestones: Milestone[] = [];
   /**
@@ -2240,8 +2243,9 @@ export class Game {
         const t = tileAt(this.map, u.x, u.y);
         if (!t || !isOcean(t) || this.cityAt(u.x, u.y) || this.nearLand(u.x, u.y)) continue;
         if (this.hasWonder(civId, 'lighthouse')) continue;
-        // Civ II: a Trireme out of sight of land may be lost (Seafaring halves the risk).
-        const risk = techOpenOcean(this.civs[civId]!) ? 0.25 : 0.5;
+        // Civ II: a Trireme out of sight of land may be lost; Seafaring and Navigation
+        // each halve the risk (TECH-60).
+        const risk = triremeLossRisk(this.civs[civId]!);
         if (this.rng.chance(risk)) {
           const lost = this.landCargo(u).length;
           this.log(`${this.unitLabel(u)} was lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} (${u.x},${u.y}).`, 'combat', u, [civId]);
@@ -2939,6 +2943,12 @@ export class Game {
   /** Remove a city from the map (size-1 capture). Units homed there are already gone. */
   destroyCity(city: City, message: string, civIds: number[]): void {
     this.cities = this.cities.filter((c) => c !== city);
+    // Civ II: wonders in a destroyed city are lost for ever and can never be rebuilt.
+    const gone = city.buildings.filter((b) => isWonderId(b));
+    if (gone.length) {
+      if (!Array.isArray(this.lostWonders)) this.lostWonders = [];
+      for (const w of gone) if (!this.lostWonders.includes(w)) this.lostWonders.push(w);
+    }
     this.units = this.units.filter((u) => u.homeCityId !== city.id || u.civId !== city.civId);
     for (const u of this.units) if (u.homeCityId === city.id) u.homeCityId = null;
     pruneBrokenRoutes(this.cities);
@@ -6332,6 +6342,7 @@ export class Game {
     }
     if (b.id === 'palace' && city.buildings.includes('palace')) return `${city.name} is already the capital.`;
     if (b.wonder) {
+      if (this.lostWonders?.includes(prodId)) return `${b.name} was lost when its city was destroyed; it can never be rebuilt.`;
       const holder = wonderCity(this.cities, prodId);
       if (holder && holder.id !== city.id) return `${b.name} already stands in ${holder.name}.`;
       return null;
@@ -6435,6 +6446,15 @@ export class Game {
       if (holder) {
         // Lost the wonder race: shields stay (free to another wonder; see loseWonderRace).
         this.loseWonderRace(city, holder, prodId);
+        return true;
+      }
+      if (this.lostWonders?.includes(prodId)) {
+        // The wonder's city was destroyed: shields stay for another project (WON-05).
+        city.production = null;
+        if (city.civId === this.config.playerCivId) {
+          this.log(`${city.name}: ${worldBlock} Production idle (shields kept).`, 'city', city);
+          if (!this.startQueuedProduction(city)) this.notePlayerProductionIdle(city, 'idle', name);
+        }
         return true;
       }
       // Space gate: Civ II switch penalty — half the shields.
@@ -6765,6 +6785,7 @@ export class Game {
       peaceTurns: this.peaceTurns,
       continuedAfterVictory: this.continuedAfterVictory,
       scoreHistory: this.scoreHistory,
+      lostWonders: Array.isArray(this.lostWonders) ? this.lostWonders : [],
       milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
       presentation: this.presentation,
@@ -7036,6 +7057,7 @@ export class Game {
     g.log('Game loaded.', 'info');
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
     if (!Array.isArray(g.scoreHistory)) g.scoreHistory = [];
+    if (!Array.isArray(g.lostWonders)) g.lostWonders = [];
     if (!Array.isArray(g.milestones)) g.milestones = [];
     ensurePresentation(g);
     g.continuedAfterVictory = !!g.continuedAfterVictory;
