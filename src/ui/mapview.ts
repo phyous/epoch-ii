@@ -14,6 +14,7 @@ import { tileBaseYield } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
+import { installCombatTracking } from './combatBeat';
 
 export const ZOOM_STANDARD = 1;
 export const ZOOM_MAX = 2.5;
@@ -346,6 +347,8 @@ export function installMoveTracking(app: App, game: Game): void {
   const gAny = game as unknown as { moveUnit: Game['moveUnit']; __b4Moves?: boolean };
   if (gAny.__b4Moves) return;
   gAny.__b4Moves = true;
+  // Combat beat (task 17): snapshot both sides of each fight for the renderer.
+  installCombatTracking(game);
   const orig = game.moveUnit.bind(game);
   // Burst bookkeeping: moves recorded during one synchronous run (e.g. End Turn).
   let burst = new Set<number>();

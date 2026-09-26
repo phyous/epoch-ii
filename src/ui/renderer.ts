@@ -6,7 +6,8 @@ import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './assets';
 import { cityStyleOf } from '../game/cityStyle';
 import { canvasFont } from './canvasFont';
-import { ABYSS_900, drawAbyss, featherMasks } from './mapFx';
+import { ABYSS_900, drawAbyss, featherMasks, whiteSheet } from './mapFx';
+import { type CombatBeat, type BeatUnit, attackerOffset, flashAt, hpAt, fadeAt } from './combatBeat';
 
 /** Atlas source rect [x, y, w, h]. */
 type Rect = [number, number, number, number];
@@ -191,6 +192,8 @@ export class MapRenderer {
    * TODO(art): sprite-sheet explosion frames; this is a drawn placeholder.
    */
   bursts: { x: number; y: number; born: number; big?: boolean }[] = [];
+  /** Combat beats in flight (combatBeat.ts; started from App.syncCombatFeedback). */
+  combatBeats: CombatBeat[] = [];
   /**
    * Touch long-press: show this city's stats card under its banner (the app sets it; null
    * = none). Desktop hover shows the hovered city's card on its own.
@@ -587,6 +590,12 @@ export class MapRenderer {
           scr.x += slide.x;
           scr.y += slide.y;
         }
+        // Combat beat: lunge, hit flash, HP drain, loser fade (task 17).
+        const fx = this.combatBeats.length ? this.beatFx(unit, zoom, slideNow) : null;
+        if (fx) {
+          scr.x += fx.dx;
+          scr.y += fx.dy + fx.sink;
+        }
         const idx = unitFrameIndex(unit.barbLeader ? 'barbarian_leader' : unit.typeId, assets.unitMeta);
         const col = idx % assets.unitMeta.cols;
         const row = (idx / assets.unitMeta.cols) | 0;
@@ -600,6 +609,7 @@ export class MapRenderer {
         const sentried = unit.orders === 'sentry';
         ctx.globalAlpha = n > 1 && unit.id !== game.selectedUnitId ? 0.7 : 1;
         if (sentried) ctx.globalAlpha *= 0.75;
+        if (fx) ctx.globalAlpha *= fx.alpha;
         const civ = CIVS[unit.civId]!;
         // Civ-coloured ground ring (the sprite's own team-colour region carries ownership too)
         ctx.save();
@@ -625,6 +635,10 @@ export class MapRenderer {
           ur.h
         );
         if (greyFilter) ctx.filter = 'none';
+        if (fx && fx.flash > 0) {
+          ctx.globalAlpha *= fx.flash;
+          ctx.drawImage(whiteSheet(assets.units), col * fw, row * fh, fw, fh, ur.x, ur.y, ur.w, ur.h);
+        }
         ctx.globalAlpha = 1;
 
         if (unit.id === game.selectedUnitId) {
@@ -651,7 +665,11 @@ export class MapRenderer {
 
         // HP bar + owner shield + veteran pips + cargo (map overlay, not sprite art).
         // Front unit of a stack only — the ×N chip and units-here sheet cover the rest.
-        if (i === n - 1) this.drawUnitOverlay(ctx, game, unit, scr, zoom, pid);
+        if (i === n - 1) {
+          if (fx && fx.alpha < 1) ctx.globalAlpha = fx.alpha;
+          this.drawUnitOverlay(ctx, game, unit, scr, zoom, pid, fx?.hp);
+          ctx.globalAlpha = 1;
+        }
       });
 
       const total = tileCount.get(`${base.x},${base.y}`) ?? n;
@@ -669,6 +687,9 @@ export class MapRenderer {
         });
       }
     }
+
+    // Fallen units of a combat beat still on screen: fade and sink where they stood.
+    if (this.combatBeats.length) this.drawCombatGhosts(game, cx, cy, zoom, slideNow);
 
     const placed = plates.placed;
     const hits = (r: { x: number; y: number; w: number; h: number }) =>
@@ -729,10 +750,12 @@ export class MapRenderer {
     unit: Game['units'][number],
     scr: { x: number; y: number },
     zoom: number,
-    pid: number
+    pid: number,
+    /** HP to show instead of unit.hp (combat beat drain). */
+    hpShown?: number
   ): void {
     const civ = CIVS[unit.civId];
-    const pct = unit.maxHp > 0 ? unit.hp / unit.maxHp : 0;
+    const pct = unit.maxHp > 0 ? (hpShown ?? unit.hp) / unit.maxHp : 0;
     const barW = Math.max(16, 20 * zoom);
     const barH = Math.max(3, 3.5 * zoom);
     const shW = Math.max(7, 7.5 * zoom);
@@ -2204,6 +2227,8 @@ export class MapRenderer {
     for (const b of this.bursts) {
       const life = b.big ? 1600 : 700;
       const t = (now - b.born) / life;
+      // Timed to a combat beat: not yet.
+      if (t < 0) continue;
       const scr = this.tileToScreen(b.x, b.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const R = (b.big ? 90 : 26) * zoom * (0.3 + t);
       ctx.globalAlpha = Math.max(0, 1 - t);
@@ -2228,9 +2253,135 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  /** Beat effects on a live unit this frame (null when it is in no beat). */
+  private beatFx(
+    unit: Game['units'][number],
+    zoom: number,
+    now: number
+  ): { dx: number; dy: number; sink: number; alpha: number; flash: number; hp: number | undefined } | null {
+    for (const b of this.combatBeats) {
+      const t = now - b.start;
+      if (t < 0 || t > b.end) continue;
+      const side = b.a.id === unit.id ? 'a' : b.d.id === unit.id ? 'd' : null;
+      if (!side) continue;
+      const bu = side === 'a' ? b.a : b.d;
+      let dx = 0;
+      let dy = 0;
+      if (side === 'a' && b.lunge) {
+        const advanced = unit.x === b.d.x && unit.y === b.d.y && !!b.advance;
+        if (advanced || (unit.x === b.a.x && unit.y === b.a.y)) {
+          const o = attackerOffset(b, t, advanced);
+          dx = (o.x - o.y) * (TILE_W / 2) * zoom;
+          dy = (o.x + o.y) * (TILE_H / 2) * zoom;
+        }
+      }
+      const f = b.loser === side ? fadeAt(b, t) : { alpha: 1, sink: 0 };
+      return { dx, dy, sink: f.sink, alpha: f.alpha, flash: flashAt(b, side, t), hp: hpAt(b, bu, t) };
+    }
+    return null;
+  }
+
+  /**
+   * Units that died in a beat are gone from the game: draw them where they stood (the
+   * attacker lunging, flashing on each hit, HP draining) until they fade and sink.
+   */
+  private drawCombatGhosts(game: Game, cx: number, cy: number, zoom: number, now: number): void {
+    const { ctx, assets } = this;
+    const pid = game.config.playerCivId;
+    this.combatBeats = this.combatBeats.filter((b) => now - b.start <= b.end + 50);
+    if (!this.combatBeats.length) return;
+    const alive = new Set(game.units.map((u) => u.id));
+    for (const b of this.combatBeats) {
+      const t = now - b.start;
+      if (t < 0) continue;
+      for (const side of ['a', 'd'] as const) {
+        const u: BeatUnit = side === 'a' ? b.a : b.d;
+        if (!u.died || alive.has(u.id)) continue;
+        const f = fadeAt(b, t);
+        if (f.alpha <= 0) continue;
+        const scr = this.tileToScreen(u.x, u.y, game.cameraX, game.cameraY, zoom, cx, cy);
+        if (side === 'a' && b.lunge) {
+          const o = attackerOffset(b, t, false);
+          scr.x += (o.x - o.y) * (TILE_W / 2) * zoom;
+          scr.y += (o.x + o.y) * (TILE_H / 2) * zoom;
+        }
+        scr.y += f.sink;
+        const m = assets.unitMeta;
+        const idx = unitFrameIndex(u.barbLeader ? 'barbarian_leader' : u.typeId, m);
+        const col = idx % m.cols;
+        const row = (idx / m.cols) | 0;
+        const ur = this.unitRect(scr.x, scr.y, zoom);
+        const civ = CIVS[u.civId];
+        ctx.save();
+        ctx.globalAlpha = f.alpha;
+        if (civ) {
+          ctx.save();
+          ctx.globalAlpha *= 0.55;
+          ctx.fillStyle = civ.color;
+          ctx.beginPath();
+          ctx.ellipse(scr.x, scr.y + 4 * zoom, 10 * zoom, 4.5 * zoom, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.drawImage(tintedSheet(assets.units, m.teamKeys, civ?.color ?? '#888888'), col * m.frameW, row * m.frameH, m.frameW, m.frameH, ur.x, ur.y, ur.w, ur.h);
+        const fl = flashAt(b, side, t);
+        if (fl > 0) {
+          ctx.globalAlpha = f.alpha * fl;
+          ctx.drawImage(whiteSheet(assets.units), col * m.frameW, row * m.frameH, m.frameW, m.frameH, ur.x, ur.y, ur.w, ur.h);
+          ctx.globalAlpha = f.alpha;
+        }
+        const ghost = { ...u, hp: u.hpAfter, fortified: false, orders: 'none', cargo: [], embarkedOn: null } as unknown as Game['units'][number];
+        this.drawUnitOverlay(ctx, game, ghost, scr, zoom, pid, hpAt(b, u, t));
+        ctx.restore();
+      }
+    }
+  }
+
+  /** Damage numbers of a beat ("−3"), rising from each unit that was hurt. */
+  private drawBeatNumbers(game: Game, cx: number, cy: number, zoom: number): void {
+    const now = performance.now();
+    const { ctx } = this;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = canvasFont(800, Math.round(Math.max(12, Math.min(16, 13 * zoom))));
+    for (const b of this.combatBeats) {
+      const fl = b.floaters;
+      if (!fl) continue;
+      const k = (now - b.start - fl.start) / fl.dur;
+      if (k < 0 || k > 1) continue;
+      for (const u of [b.a, b.d]) {
+        if (!u.dmg) continue;
+        const scr = this.tileToScreen(u.x, u.y, game.cameraX, game.cameraY, zoom, cx, cy);
+        const x = scr.x + (u === b.a ? -10 : 10) * zoom;
+        const y = scr.y - 30 * zoom - (1 - Math.pow(1 - k, 2)) * fl.rise;
+        ctx.globalAlpha = k < 0.6 ? 1 : Math.max(0, 1 - (k - 0.6) / 0.4);
+        const txt = `−${u.dmg}`;
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(11, 9, 8, 0.9)';
+        ctx.strokeText(txt, x, y);
+        ctx.fillStyle = '#F1C1B6';
+        ctx.fillText(txt, x, y);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * True when a frame is due for renderer-owned animation (combat beats every frame;
+   * ambient life on its own low-rate timer). The app's frame pump asks this so the map
+   * keeps sleeping when nothing moves.
+   */
+  wantsFrame(now: number, sinceLast: number): boolean {
+    if (this.combatBeats.length) return sinceLast > 15;
+    return false;
+  }
+
   /** Rising, fading combat results. */
   private drawFloaters(game: Game, cx: number, cy: number, zoom: number, th: number): void {
     this.drawBursts(game, cx, cy, zoom);
+    if (this.combatBeats.length) this.drawBeatNumbers(game, cx, cy, zoom);
     if (!this.floaters.length) return;
     const now = performance.now();
     const LIFE = 2200;
@@ -2241,6 +2392,8 @@ export class MapRenderer {
     ctx.textBaseline = 'middle';
     for (const f of this.floaters) {
       const age = (now - f.born) / LIFE;
+      // Timed to a combat beat: not yet.
+      if (age < 0) continue;
       const scr = this.tileToScreen(f.x, f.y, game.cameraX, game.cameraY, zoom, cx, cy);
       const y = scr.y - th - 18 * zoom - age * 34;
       ctx.globalAlpha = age < 0.7 ? 1 : Math.max(0, 1 - (age - 0.7) / 0.3);
