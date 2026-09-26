@@ -106,6 +106,83 @@ export function drawAbyss(ctx: CanvasRenderingContext2D, w: number, h: number, d
   lastGround = { canvas: img, dx: px - cw, dy: py - ch, dpr };
 }
 
+/** One hatch cell (both diagonals, seamless when tiled) as a data URL, per pixel ratio. */
+const hatchUrls = new Map<number, string>();
+function hatchCellUrl(dpr: number): string {
+  const hit = hatchUrls.get(dpr);
+  if (hit) return hit;
+  const c = canvas(HATCH_W * dpr, HATCH_H * dpr);
+  const x = c.getContext('2d')!;
+  x.scale(c.width / HATCH_W, c.height / HATCH_H);
+  x.strokeStyle = HATCH_INK;
+  x.lineWidth = 1;
+  x.beginPath();
+  for (const ox of [-HATCH_W, 0, HATCH_W]) {
+    for (const oy of [-HATCH_H, 0, HATCH_H]) {
+      x.moveTo(ox, oy);
+      x.lineTo(ox + HATCH_W, oy + HATCH_H);
+      x.moveTo(ox, oy + HATCH_H);
+      x.lineTo(ox + HATCH_W, oy);
+    }
+  }
+  x.stroke();
+  const url = c.toDataURL('image/png');
+  hatchUrls.set(dpr, url);
+  return url;
+}
+
+type AbyssLayer = HTMLDivElement & { __key?: string; __tf?: string };
+const layers = new WeakMap<HTMLCanvasElement, AbyssLayer>();
+
+/**
+ * Terra incognita as a DOM layer under the (transparent) map canvas: abyss-900, the soft
+ * abyss-700 light and the brass hatch as CSS backgrounds, one hatch cell larger than the
+ * view and slid by a compositor-only transform so the hatch pans with the map. The canvas
+ * then only clears each frame instead of blitting a full-view image. Returns false when
+ * the canvas is not in the DOM (the caller paints the ground itself with drawAbyss).
+ */
+export function placeAbyssLayer(map: HTMLCanvasElement, w: number, h: number, dpr: number, ox: number, oy: number): boolean {
+  const parent = map.parentElement;
+  if (!parent || typeof document === 'undefined') return false;
+  let el = layers.get(map);
+  if (!el || el.parentElement !== parent) {
+    el = document.createElement('div') as AbyssLayer;
+    el.className = 'map-abyss';
+    el.setAttribute('aria-hidden', 'true');
+    el.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;will-change:transform;';
+    parent.insertBefore(el, map);
+    // Positioned, so it stays above the abyss layer (DOM order) without a z-index.
+    if (getComputedStyle(map).position === 'static') map.style.position = 'relative';
+    layers.set(map, el);
+  }
+  const key = `${Math.round(w)}x${Math.round(h)}@${dpr}`;
+  if (el.__key !== key) {
+    el.__key = key;
+    const W = w + HATCH_W;
+    const H = h + HATCH_H;
+    const r = Math.max(w, h) * 0.8;
+    const lx = w * 0.36 + HATCH_W / 2;
+    const ly = h * 0.34 + HATCH_H / 2;
+    el.style.width = `${W}px`;
+    el.style.height = `${H}px`;
+    el.style.background = [
+      `url(${hatchCellUrl(dpr)}) 0 0 / ${HATCH_W}px ${HATCH_H}px repeat`,
+      `radial-gradient(circle ${Math.round(r)}px at ${Math.round(lx)}px ${Math.round(ly)}px, rgba(30, 44, 60, 0.95) 0, rgba(19, 28, 39, 0.85) ${Math.round(r * 0.35)}px, rgba(19, 28, 39, 0.25) ${Math.round(r * 0.7)}px, rgba(19, 28, 39, 0) ${Math.round(r)}px)`,
+      ABYSS_900,
+    ].join(', ');
+  }
+  const cw = HATCH_W * dpr;
+  const ch = HATCH_H * dpr;
+  const px = (Math.round((((ox * dpr) % cw) + cw) % cw) - cw) / dpr;
+  const py = (Math.round((((oy * dpr) % ch) + ch) % ch) - ch) / dpr;
+  const tf = `translate3d(${px}px, ${py}px, 0)`;
+  if (el.__tf !== tf) {
+    el.__tf = tf;
+    el.style.transform = tf;
+  }
+  return true;
+}
+
 /** Where the abyss ground was last painted on the map (device px), for drawAbyssThrough. */
 let lastGround: { canvas: HTMLCanvasElement; dx: number; dy: number; dpr: number } | null = null;
 let scratch: HTMLCanvasElement | null = null;
