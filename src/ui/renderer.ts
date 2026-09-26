@@ -6,7 +6,7 @@ import type { AssetPack } from './assets';
 import { unitFrameIndex, tintedSheet, styledSheet, cityFrame, artId } from './assets';
 import { cityStyleOf } from '../game/cityStyle';
 import { canvasFont } from './canvasFont';
-import { ABYSS_900, drawAbyss, featherMasks, whiteSheet } from './mapFx';
+import { ABYSS_900, drawAbyss, featherMasks, whiteSheet, mapReducedMotion } from './mapFx';
 import { type CombatBeat, type BeatUnit, attackerOffset, flashAt, hpAt, fadeAt } from './combatBeat';
 
 /** Atlas source rect [x, y, w, h]. */
@@ -68,6 +68,11 @@ import { tileHasHut } from '../game/huts';
 import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow } from '../game/economy';
 
 export const TILE_W = 64;
+/** Diamond edges in tile-half units [x0, y0, x1, y1]: E (right→bottom), S (bottom→left), W (left→top), N (top→right). */
+const FOAM_EDGES: [number, number, number, number][] = [[1, 0, 0, 1], [0, 1, -1, 0], [-1, 0, 0, -1], [0, -1, 1, 0]];
+/** Foam spots along an edge, alternating every 800 ms. */
+const FOAM_A = [0.25, 0.55, 0.85];
+const FOAM_B = [0.15, 0.4, 0.7];
 /** Terra incognita (unexplored and off-map): abyss-900, see mapFx.drawAbyss. */
 const MAP_VOID = ABYSS_900;
 /** Remembered (fogged) ground: cool dark tint, same as fog.png. */
@@ -192,6 +197,10 @@ export class MapRenderer {
    * TODO(art): sprite-sheet explosion frames; this is a drawn placeholder.
    */
   bursts: { x: number; y: number; born: number; big?: boolean }[] = [];
+  /** Ambient map life (water shimmer, coast foam, city smoke); still off with reduced motion. */
+  ambientLife = true;
+  /** Ambient things drawn last frame (0 = nothing to animate, the map may sleep). */
+  private ambientCount = 0;
   /** Combat beats in flight (combatBeat.ts; started from App.syncCombatFeedback). */
   combatBeats: CombatBeat[] = [];
   /**
@@ -470,6 +479,12 @@ export class MapRenderer {
       this.strokeIsoDiamond(ctx, scr.x, scr.y, tw * 0.94, th * 0.94, col, lw, a);
     }
 
+    // Ambient map life (tasks 30/31): off with reduced motion; the app's frame pump only
+    // asks for these frames on a low-rate timer (wantsFrame) and never while hidden.
+    const ambNow = performance.now();
+    const ambient = this.ambientLife && !mapReducedMotion(ambNow);
+    this.ambientCount = ambient ? this.drawAmbientWater(game, order, cx, cy, zoom, tw, th, w, h, ambNow) : 0;
+
     // National borders over terrain, under cities and units
     if (this.showBorders) this.drawBorders(game, order, cx, cy, zoom, tw, th);
     else this.lastBorderStats = { segments: 0, civs: [] };
@@ -490,6 +505,7 @@ export class MapRenderer {
         this.drawCitySprite(ctx, city, sx, sy, zoom, game);
       }
     }
+    if (ambient && !this.hideUnitsAndCities) this.ambientCount += this.drawCitySmoke(game, cx, cy, zoom, w, h, ambNow);
 
     // Units — fan-out stacks; badge ×N
     const unitGroups = new Map<string, typeof game.units>();
@@ -532,7 +548,8 @@ export class MapRenderer {
     const GOLD = '#DCBC60';
     const GOLD_DIM = 'rgba(220, 188, 96, 0.55)';
     const OUTLINE = '#14100C';
-    const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 280);
+    // Selection: brass-200 diamond with an 18% fill, pulsing .6 → 1 over 1.2 s (static when reduced).
+    const selAlpha = mapReducedMotion(ambNow) ? 1 : 0.8 + 0.2 * Math.sin((ambNow / 1200) * Math.PI * 2);
     const stackBadges: { x: number; leftX: number; y: number; count: number; tileX: number; tileY: number }[] = [];
     const fortifyIdx = assets.iconMeta.icons.indexOf('fortify');
     const iconSize = assets.iconMeta.size;
@@ -582,6 +599,15 @@ export class MapRenderer {
         ctx.restore();
       }
 
+      if (stack.some((u) => u.id === game.selectedUnitId)) {
+        // Under the sprites: fill, dark casing (reads on snow and sand), then the brass line.
+        ctx.save();
+        ctx.globalAlpha = selAlpha;
+        this.fillIsoDiamond(ctx, scr0.x, scr0.y, tw * 0.96, th * 0.96, 'rgba(243, 217, 139, 0.18)');
+        ctx.restore();
+        this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw * 0.96, th * 0.96, OUTLINE, 4, 0.7);
+        this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw * 0.96, th * 0.96, '#F3D98B', 2, selAlpha);
+      }
       stack.forEach((unit, i) => {
         const fan = n <= 1 ? 0 : (i - (n - 1) / 2) * (6.5 * zoom);
         const scr = { x: scr0.x + fan, y: scr0.y - Math.abs(fan) * 0.15 };
@@ -640,12 +666,6 @@ export class MapRenderer {
           ctx.drawImage(whiteSheet(assets.units), col * fw, row * fh, fw, fh, ur.x, ur.y, ur.w, ur.h);
         }
         ctx.globalAlpha = 1;
-
-        if (unit.id === game.selectedUnitId) {
-          // Dark casing + bright gold (never below 0.6 alpha) so it reads on snow and sand.
-          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, OUTLINE, 4.5, 0.8);
-          this.strokeIsoDiamond(ctx, scr0.x, scr0.y, tw, th, '#FFD75A', 2.5, 0.6 + 0.4 * pulse);
-        }
 
         // Fortify pip from icons.png (not soft blue rect)
         if (unit.fortified && fortifyIdx >= 0) {
@@ -2253,6 +2273,106 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  /**
+   * Ambient water (tasks 30): a 4-frame sparkle over visible ocean (450 ms per frame) and a
+   * 2-frame coast-foam alternation (800 ms) on the sea side of shorelines. Drawn as one
+   * overlay pass over the visible ocean tiles (two batched fills), never into the cached
+   * terrain chunks. Returns the number of ocean tiles touched (0 = nothing to animate).
+   */
+  private drawAmbientWater(game: Game, order: { x: number; y: number }[], cx: number, cy: number, zoom: number, tw: number, th: number, w: number, h: number, now: number): number {
+    const { ctx } = this;
+    const map = game.map;
+    const pid = game.config.playerCivId;
+    const f = Math.floor(now / 450) & 3;
+    const g = Math.floor(now / 800) & 1;
+    const px = Math.max(1, zoom); // one art pixel
+    const sp = Math.max(1.5, 2 * zoom); // sparkle: 2 art px
+    const sparkle = new Path2D();
+    const foam = new Path2D();
+    let n = 0;
+    const halfW = tw / 2;
+    const halfH = th / 2;
+    for (const { x: vx, y } of order) {
+      const s = this.vToScreen(vx, y, game.cameraX, game.cameraY, zoom, cx, cy);
+      if (s.x < -halfW || s.x > w + halfW || s.y < -halfH || s.y > h + halfH) continue;
+      const row = map.tiles[y];
+      const t = row?.[map.wrap ? wrapX(map, vx) : vx];
+      if (!t || t.terrain !== 'ocean' || !t.visible[pid]) continue;
+      n++;
+      // Sparkle: about half the tiles glint on each frame, at a hashed spot in the diamond.
+      const hv = tileVariant(t.x * 7 + f * 131, t.y * 13 + f * 71, 1024);
+      if (hv < 512) {
+        const u = ((hv & 31) / 31 - 0.5) * 0.6;
+        const v = (((hv >> 5) & 15) / 15 - 0.5) * 0.6;
+        const ox = (u - v) * halfW;
+        const oy = (u + v) * halfH;
+        sparkle.rect(Math.round(s.x + ox), Math.round(s.y + oy), sp, px);
+        if (hv & 1) sparkle.rect(Math.round(s.x + ox + sp), Math.round(s.y + oy - px), px, px);
+      }
+      // Foam: dashes along each edge that meets land, alternating between two sets of spots.
+      const m = this.coastMask(t, pid) & 15;
+      if (!m) continue;
+      // Edge vertex pairs: bit0 E (right→bottom), bit1 S (bottom→left), bit2 W (left→top), bit3 N (top→right).
+      for (let e = 0; e < 4; e++) {
+        if (!(m & (1 << e))) continue;
+        const a = FOAM_EDGES[e]!;
+        for (const k of g ? FOAM_B : FOAM_A) {
+          const ex = (a[0] + (a[2] - a[0]) * k) * 0.82;
+          const ey = (a[1] + (a[3] - a[1]) * k) * 0.82;
+          foam.rect(Math.round(s.x + ex * halfW - px), Math.round(s.y + ey * halfH), 2 * px, px);
+        }
+      }
+    }
+    if (!n) return 0;
+    ctx.save();
+    ctx.fillStyle = 'rgba(228, 246, 255, 0.8)';
+    ctx.fill(sparkle);
+    ctx.fillStyle = 'rgba(244, 250, 255, 0.62)';
+    ctx.fill(foam);
+    ctx.restore();
+    return n;
+  }
+
+  /**
+   * City smoke (task 31): tier-2+ cities (size 4+) send up one or two grey pixel puffs that
+   * rise 10 px and fade over 2.5 s; industrial and modern cities burn darker.
+   */
+  private drawCitySmoke(game: Game, cx: number, cy: number, zoom: number, w: number, h: number, now: number): number {
+    const { ctx } = this;
+    const pid = game.config.playerCivId;
+    let n = 0;
+    ctx.save();
+    for (const city of game.cities) {
+      if (city.size < 4) continue;
+      const tile = game.map.tiles[city.y]?.[city.x];
+      if (!tile?.visible[pid]) continue;
+      const s = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
+      if (s.x < -60 || s.x > w + 60 || s.y < -80 || s.y > h + 40) continue;
+      n++;
+      const owner = game.civs[city.civId];
+      const style = owner ? cityStyleOf(game.config, owner) : 'classical';
+      const dark = style === 'industrial' || style === 'modern';
+      const rgb = dark ? '72, 70, 68' : '188, 186, 180';
+      const r = this.cityRect(s.x, s.y, zoom);
+      // Two puffs, 1.25 s apart: one or two are always in the air.
+      const puffs = 2;
+      for (let i = 0; i < puffs; i++) {
+        const hv = tileVariant(city.id * 3 + i, city.x + city.y, 997);
+        const age = ((now + hv * 7 + i * 1250) % 2500) / 2500;
+        const x0 = r.x + r.w * (0.38 + (hv % 5) * 0.06);
+        const y0 = r.y + r.h * 0.3;
+        const size = Math.max(3, Math.round((3 + age * 3) * Math.max(0.8, zoom * 0.85)));
+        const x = x0 + age * 3 * zoom;
+        const y = y0 - age * 10 * zoom;
+        ctx.fillStyle = `rgba(${rgb}, ${(0.72 * (1 - age * age)).toFixed(3)})`;
+        ctx.fillRect(Math.round(x), Math.round(y), size, size);
+        if (age < 0.6) ctx.fillRect(Math.round(x + size), Math.round(y + size * 0.5), Math.max(1, size >> 1), Math.max(1, size >> 1));
+      }
+    }
+    ctx.restore();
+    return n;
+  }
+
   /** Beat effects on a live unit this frame (null when it is in no beat). */
   private beatFx(
     unit: Game['units'][number],
@@ -2375,6 +2495,8 @@ export class MapRenderer {
    */
   wantsFrame(now: number, sinceLast: number): boolean {
     if (this.combatBeats.length) return sinceLast > 15;
+    // Ambient life: ~7 fps is plenty for a 450 ms shimmer step and slow smoke.
+    if (this.ambientCount > 0 && sinceLast > 140 && !mapReducedMotion(now)) return true;
     return false;
   }
 
