@@ -2058,7 +2058,7 @@ export class MapRenderer {
       mode === 'chip' ? '' : mode === 'compact' && !own && city.name.length > 7 ? `${city.name.slice(0, 6)}…` : city.name;
     if (!own) ctx.font = canvasFont(700, fs);
     const nameW = name ? Math.ceil(ctx.measureText(name).width) + 16 : 0;
-    const visibleTile = !!game.map.tiles[city.y]?.[city.x]?.visible[game.config.playerCivId];
+    const visibleTile = !!tileAt(game.map, city.x, city.y)?.visible[game.config.playerCivId];
     const gar = mode !== 'chip' && (own || visibleTile) ? garrisonN : 0;
     const shW = Math.round(H * 0.46);
     ctx.font = canvasFont(800, Math.max(9, fs - 3));
@@ -2391,7 +2391,7 @@ export class MapRenderer {
     ctx.save();
     for (const city of game.cities) {
       if (city.size < 4) continue;
-      const tile = game.map.tiles[city.y]?.[city.x];
+      const tile = tileAt(game.map, city.x, city.y);
       if (!tile?.visible[pid]) continue;
       const s = this.tileToScreen(city.x, city.y, game.cameraX, game.cameraY, zoom, cx, cy);
       if (s.x < -60 || s.x > w + 60 || s.y < -80 || s.y > h + 40) continue;

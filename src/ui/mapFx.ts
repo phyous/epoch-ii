@@ -7,7 +7,12 @@
  * Everything here is pre-rendered once (per size / pixel ratio) and cached.
  */
 
-import { reduceMotion } from './moments';
+/** Same test as moments.ts reduceMotion() (the in-game option mirrored on html, or the OS
+ *  setting), inlined so the renderer never pulls moments.ts and its CSS into node checks. */
+function reduceMotion(): boolean {
+  if (document.documentElement.classList.contains('reduce-motion')) return true;
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 export const ABYSS_900 = '#0a0f16';
 export const ABYSS_700 = '#131c27';
