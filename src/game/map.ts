@@ -2,6 +2,7 @@ import type { Tile, Terrain, MapSize, WorldOptions, WorldChoice } from './types'
 import { mapDims, TERRAIN_YIELD, SPECIALS, DEFAULT_WORLD } from './types';
 import type { RNG } from './rng';
 import { tileAt, wrapX, forEachInRadius, cheb as gcheb } from './geo';
+import { applyRiverGraph } from './rivers';
 
 export interface GameMap {
   width: number;
@@ -772,7 +773,7 @@ function carveRivers(
   let landCount = 0;
   for (let i = 0; i < N; i++) if (land[i]) landCount++;
   const climateMul = world.climate === 'wet' ? 1.3 : world.climate === 'arid' ? 0.7 : 1;
-  const target = Math.max(1, Math.min(18, Math.round((landCount / 75) * climateMul)));
+  const target = Math.max(1, Math.min(24, Math.round((landCount / 60) * climateMul)));
 
   // Springs: wet highlands (hills / next to mountains / high ground), away from the coast.
   const elevRank = new Float32Array(N);
@@ -782,7 +783,7 @@ function carveRivers(
     order.sort((a, b) => elev[a]! - elev[b]!);
     order.forEach((i, r) => (elevRank[i] = r / Math.max(1, order.length - 1)));
   }
-  const cands: { i: number; s: number }[] = [];
+  const cands: { i: number; s: number; high: boolean }[] = [];
   for (let i = 0; i < N; i++) {
     if (!land[i]) continue;
     const t = tiles[(i - (i % w)) / w]![i % w]!;
@@ -793,10 +794,11 @@ function carveRivers(
       if (tiles[(j - (j % w)) / w]![j % w]!.terrain === 'mountains') nearMountain = true;
     });
     const high = t.terrain === 'hills' || nearMountain || elevRank[i]! > 0.7;
-    if (!high || moist[i]! < 0.4) continue;
-    cands.push({ i, s: moist[i]! + elevRank[i]! * 0.6 + (nearMountain ? 0.2 : 0) + Math.min(oceanDist[i]!, 7) * 0.1 + rng.next() * 0.5 });
+    // Lower wet ground can still feed a tributary (not start a river of its own).
+    const upland = elevRank[i]! > 0.4 && moist[i]! >= 0.35;
+    if (!(high && moist[i]! >= 0.4) && !upland) continue;
+    cands.push({ i, high: high && moist[i]! >= 0.4, s: moist[i]! + elevRank[i]! * 0.6 + (nearMountain ? 0.2 : 0) + Math.min(oceanDist[i]!, 7) * 0.1 + rng.next() * 0.5 });
   }
-  cands.sort((a, b) => b.s - a.s);
 
   const isRiver = new Uint8Array(N);
   const trace = (src: number): number[] => {
@@ -810,19 +812,46 @@ function carveRivers(
     }
     return path;
   };
+  // Tiles to the sea along the drainage graph: long runs make the trunk rivers.
+  const toSea = new Int16Array(N).fill(-1);
+  const seaLen = (src: number): number => {
+    const chain: number[] = [];
+    let i = src;
+    while (i >= 0 && land[i] && toSea[i]! < 0 && chain.length < 400) {
+      chain.push(i);
+      i = down[i]!;
+    }
+    let d = i >= 0 && land[i] ? Math.max(0, toSea[i]!) : 0;
+    for (let k = chain.length - 1; k >= 0; k--) toSea[chain[k]!] = ++d;
+    return toSea[src]!;
+  };
+  for (const c of cands) c.s += Math.min(seaLen(c.i), 24) * 0.06;
+  cands.sort((a, b) => b.s - a.s);
+  const nbrs = (i: number): number[] => {
+    const out: number[] = [];
+    forN4(i % w, (i - (i % w)) / w, w, h, (j) => out.push(j));
+    return out;
+  };
   let made = 0;
   let riverTiles = 0;
-  const maxTiles = landCount * 0.12;
-  for (const minLen of [5, 4]) {
+  const maxTiles = landCount * 0.11;
+  // Long trunks first, then tributaries that feed them, then shorter coastal rivers.
+  const phases: { minLen: number; want: 'trunk' | 'trib' | 'any'; cap: number }[] = [
+    { minLen: 6, want: 'trunk', cap: Math.max(1, Math.round(target * 0.45)) },
+    { minLen: 3, want: 'trib', cap: target },
+    { minLen: 4, want: 'any', cap: target },
+  ];
+  for (const { minLen, want, cap } of phases) {
     for (const c of cands) {
-      if (made >= target || riverTiles >= maxTiles) break;
-      if (isRiver[c.i]) continue;
-      // Keep springs apart so rivers do not run side by side.
+      if (made >= cap || riverTiles >= maxTiles) break;
+      if (isRiver[c.i] || (!c.high && want !== 'trib')) continue;
+      // Springs keep clear of other rivers (tributaries meet them further down).
       const cx = c.i % w;
       const cy = (c.i - cx) / w;
       let crowded = false;
-      for (let dy = -3; dy <= 3 && !crowded; dy++) {
-        for (let dx = -3; dx <= 3; dx++) {
+      const SPRING_GAP = want === 'trib' ? 1 : 2;
+      for (let dy = -SPRING_GAP; dy <= SPRING_GAP && !crowded; dy++) {
+        for (let dx = -SPRING_GAP; dx <= SPRING_GAP; dx++) {
           const xx = wrap ? (cx + dx + w) % w : cx + dx;
           const yy = cy + dy;
           if (xx >= 0 && yy >= 0 && xx < w && yy < h && isRiver[yy * w + xx]) {
@@ -833,23 +862,54 @@ function carveRivers(
       }
       if (crowded) continue;
       const path = trace(c.i);
-      const joins = path.length > 0 && isRiver[path[path.length - 1]!] === 1;
-      const own = joins ? path.length - 1 : path.length;
-      if (own < (joins ? 3 : minLen) || own > 20) continue;
+      let joins = path.length > 0 && isRiver[path[path.length - 1]!] === 1;
+      let own = joins ? path.length - 1 : path.length;
+      // One channel: a new tile may touch only its neighbours up / down its own path, and
+      // at most one tile of another river, where it becomes a tributary (the confluence
+      // is the first contact, so rivers never run side by side). No loops folding back on
+      // themselves, no 2x2 blobs.
+      const pos = new Map<number, number>();
+      path.forEach((pi, k) => pos.set(pi, k));
+      let clash = false;
+      let redirect = -1;
+      for (let k = 0; k < own && !clash; k++) {
+        const pk = path[k]!;
+        const touch: number[] = [];
+        for (const j of nbrs(pk)) {
+          const q = pos.get(j);
+          if (q !== undefined && !isRiver[j]) {
+            if (Math.abs(q - k) !== 1) clash = true;
+          } else if (isRiver[j]) touch.push(j);
+        }
+        if (clash || !touch.length) continue;
+        if (touch.length > 1 || k < 2) {
+          clash = true;
+          break;
+        }
+        if (touch[0] !== path[k + 1]) redirect = touch[0]!;
+        own = k + 1;
+        joins = true;
+      }
+      if (clash) continue;
+      if ((want === 'trunk' && joins) || (want === 'trib' && !joins)) continue;
+      if (own < (joins ? 3 : minLen) || own > 40 || riverTiles + own > maxTiles * 1.2) continue;
       // Rivers run through valleys, never over peaks or ice.
       if (path.slice(0, own).some((pi) => {
         const tr = tiles[(pi - (pi % w)) / w]![pi % w]!.terrain;
         return tr === 'mountains' || tr === 'glacier';
       })) continue;
-      // Rivers never cross each other in parallel: reject paths hugging another river.
-      let hug = 0;
-      for (let k = 0; k < own; k++) {
-        const pi = path[k]!;
-        forN4(pi % w, (pi - (pi % w)) / w, w, h, (j) => {
-          if (isRiver[j] && !(joins && j === path[path.length - 1])) hug++;
-        });
+      if (redirect >= 0) {
+        const last = path[own - 1]!;
+        const lx = last % w;
+        const ly = (last - lx) / w;
+        for (const { dx, dy, bit } of RIVER_DIRS) {
+          const nx = wrap ? (lx + dx + w) % w : lx + dx;
+          if (ly + dy >= 0 && ly + dy < h && nx >= 0 && nx < w && (ly + dy) * w + nx === redirect) {
+            down[last] = redirect;
+            downBit[last] = bit;
+          }
+        }
       }
-      if (hug > 1) continue;
       for (let k = 0; k < own; k++) {
         const pi = path[k]!;
         isRiver[pi] = 1;
@@ -858,7 +918,6 @@ function carveRivers(
       riverTiles += own;
       made++;
     }
-    if (made >= target) break;
   }
   for (let i = 0; i < N; i++) {
     if (!isRiver[i]) continue;
@@ -868,48 +927,20 @@ function carveRivers(
 }
 
 /**
- * Compute riverMask (N=1 E=2 S=4 W=8, matching the river sheet).
- * With `flowDir` (fresh map): a tile links to its downstream neighbour (river or the
- * sea/lake at the mouth) and to every river tile that drains into it, so adjacent but
- * separate rivers never fuse into boxes. Without it (loading a save): keep saved bits
- * that still point at a river or water, and fall back to plain adjacency for tiles
- * with no saved mask (very old saves).
+ * Settle the river overlay: riverFlow (downstream bit) and riverMask (N=1 E=2 S=4 W=8:
+ * the downstream link plus every tributary that drains in) from the drainage forest in
+ * src/game/rivers.ts. With `flowDir` (a fresh map) the generator's flow is used as is;
+ * without it (a save, the map editor, a premade world) saved flows are kept and missing
+ * ones are inferred from the neighbours and saved masks, so old saves and hand-painted
+ * rivers still form one channel per river, never a mesh.
  */
 export function computeRiverMasks(map: GameMap, flowDir?: number[][]): void {
-  const { width: w, height: h, tiles } = map;
-  const nb = (x: number, y: number) => tileAt(map, x, y);
-  const opp = (bit: number) => (bit === 1 ? 4 : bit === 4 ? 1 : bit === 2 ? 8 : 2);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const t = tiles[y]![x]!;
-      if (!t.river || t.terrain === 'ocean') {
-        if (t.terrain === 'ocean') t.river = false;
-        t.riverMask = 0;
-        continue;
-      }
-      let mask = 0;
-      if (flowDir) {
-        for (const { dx, dy, bit } of RIVER_DIRS) {
-          const n = nb(x + dx, y + dy);
-          if (!n) continue;
-          if (flowDir[y]![x] === bit && (n.river || n.terrain === 'ocean')) mask |= bit;
-          if (n.river && n.terrain !== 'ocean' && flowDir[n.y]![n.x] === opp(bit)) mask |= bit;
-        }
-      } else if (t.riverMask) {
-        for (const { dx, dy, bit } of RIVER_DIRS) {
-          const n = nb(x + dx, y + dy);
-          if (n && (t.riverMask & bit) && (n.river || n.terrain === 'ocean')) mask |= bit;
-        }
-      }
-      if (mask === 0 && !flowDir) {
-        for (const { dx, dy, bit } of RIVER_DIRS) {
-          const n = nb(x + dx, y + dy);
-          if (n && (n.river || n.terrain === 'ocean')) mask |= bit;
-        }
-      }
-      t.riverMask = mask;
-      if (mask === 0) t.river = false;
-    }
+  if (flowDir) {
+    for (const row of map.tiles) for (const t of row) if (t.river) t.riverFlow = flowDir[t.y]![t.x]!;
+  }
+  applyRiverGraph(map);
+  if (flowDir) {
+    for (const row of map.tiles) for (const t of row) if (t.river && !t.riverMask) t.river = false;
   }
 }
 

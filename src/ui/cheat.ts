@@ -5,6 +5,7 @@
  * change / kill civilization, and a terrain editor for the cursor tile.
  */
 import { tileAt, adx } from '../game/geo';
+import { computeRiverMasks } from '../game/map';
 import type { App } from './app';
 import type { Game } from '../game/game';
 import type { Unit } from '../game/types';
@@ -264,7 +265,10 @@ export function cheatTerrain(app: App, x: number, y: number, patch: { terrain?: 
   }
   if (patch.improvement !== undefined) t.improvement = patch.improvement as typeof t.improvement;
   if (patch.pollution !== undefined) t.pollution = patch.pollution;
-  if (patch.river !== undefined) t.river = patch.river;
+  if (patch.river !== undefined || patch.terrain) {
+    if (patch.river !== undefined) t.river = patch.river;
+    computeRiverMasks(g.map);
+  }
   const c = g.cityAt(x, y) ?? g.cities.find((cc) => adx(g.map, cc.x, x) <= 2 && Math.abs(cc.y - y) <= 2);
   if (c) ensureWorkedTiles(c, g.map);
   app.renderer?.clearTerrainCache();

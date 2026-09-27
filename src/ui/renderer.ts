@@ -9,6 +9,8 @@ import { cityStyleFrame } from './cityStyleSprites';
 import { canvasFont } from './canvasFont';
 import { ABYSS_900, drawAbyss, featherMasks, whiteSheet, mapReducedMotion, drawAbyssThrough, placeAbyssLayer } from './mapFx';
 import { type CombatBeat, type BeatUnit, attackerOffset, flashAt, hpAt, fadeAt } from './combatBeat';
+import { riverGraph, riverSignature, type RiverGraph } from '../game/rivers';
+import { drawRiverTile, drawRiverPlumes } from './riverArt';
 
 /** Atlas source rect [x, y, w, h]. */
 type Rect = [number, number, number, number];
@@ -240,6 +242,9 @@ export class MapRenderer {
   private cityStatusCache = new Map<string, CityStatusInfo>();
   /** Map of the game being drawn (neighbour lookups from drawTileArt). */
   private mapRef: Game['map'] | null = null;
+  /** Drainage graph of mapRef's rivers, rebuilt when the river signature changes. */
+  private riverCache: { map: Game['map']; sig: number; g: RiverGraph; checked: number } | null = null;
+  private riverFrame = 0;
   /**
    * Round worlds (MAP-02): screen offsets of every copy of the map that can show this
    * frame ({0,0} first). Zoomed out wider than the world, the same tile, unit or city
@@ -428,6 +433,7 @@ export class MapRenderer {
     ctx.imageSmoothingEnabled = false;
 
     this.mapRef = game.map;
+    this.riverFrame++;
 
     const cx = w / 2;
     const cy = h / 2 + 20;
@@ -1283,6 +1289,22 @@ export class MapRenderer {
     if (this.showGrid && L.grid) this.atlasDraw(ctx, L.img, L.grid, x, y, tw, th);
   }
 
+  /**
+   * River graph for a map: the signature is checked once per frame (riverFrame), the
+   * graph rebuilt only when rivers, flows or water change (edits, loads).
+   */
+  private riverGraphFor(map: Game['map']): RiverGraph {
+    const c = this.riverCache;
+    if (c && c.map === map && c.checked === this.riverFrame) return c.g;
+    const sig = riverSignature(map);
+    if (c && c.map === map && c.sig === sig) {
+      c.checked = this.riverFrame;
+      return c.g;
+    }
+    this.riverCache = { map, sig, g: riverGraph(map), checked: this.riverFrame };
+    return this.riverCache.g;
+  }
+
   /** Pass 2 for one explored tile: feature sprite, river, improvements, special, hut, fog feather. */
   private drawStanding(
     ctx: CanvasRenderingContext2D,
@@ -1305,23 +1327,12 @@ export class MapRenderer {
       const fs = L.feat[t];
       if (fs) this.atlasDraw(ctx, fogged ? L.fogImg : L.img, fs[tileVariant(tile.x, tile.y, L.variants)]!, x, y, tw, th, TILE_H / 2);
     }
-    // River from the neighbour bitmask (N E S W = edge midpoints), widening into a delta
-    // on each edge that meets the sea.
-    const riverMask = tile.riverMask || (tile.river ? 4 : 0);
-    if (tile.river && riverMask > 0 && assets.riverSheet) {
-      const rm = assets.riverMeta;
-      const sheet = fogged ? fogCopy(assets.riverSheet) : assets.riverSheet;
-      const fw = rm.frameW;
-      const fh = rm.frameH;
-      ctx.drawImage(sheet, (riverMask % rm.cols) * fw, ((riverMask / rm.cols) | 0) * fh, fw, fh, dx, dy, tw, th);
-      if (rm.deltaRow !== undefined && map) {
-        for (let e = 0; e < 4; e++) {
-          if (!(riverMask & (1 << e))) continue;
-          const d = NEIGHBOUR_D[e]!;
-          const n = tileAt(map, tile.x + d[0], tile.y + d[1]);
-          if (n?.terrain === 'ocean') ctx.drawImage(sheet, e * fw, rm.deltaRow * fh, fw, fh, dx, dy, tw, th);
-        }
-      }
+    // River: one smooth channel along the drainage flow (riverArt.ts), widening
+    // downstream; a sea / lake tile draws the plume of any river mouth that meets it.
+    if (map) {
+      const rg = this.riverGraphFor(map);
+      if (tile.river && tile.terrain !== 'ocean') drawRiverTile(ctx, map, rg, tile, x, y, tw, th, fogged);
+      else if (tile.terrain === 'ocean') drawRiverPlumes(ctx, map, rg, tile, x, y, tw, th, fogged);
     }
     // Terrain-improvement overlays (improvements.json frame order)
     const impImg = fogged ? fogCopy(assets.improvements) : assets.improvements;
@@ -1427,6 +1438,9 @@ export class MapRenderer {
    */
   private chunkSig(game: Game, pid: number, x0: number, y0: number, x1: number, y1: number): number {
     let h = 2166136261 | 0;
+    // River widths and mouths depend on the whole network: any river edit repaints.
+    this.riverGraphFor(game.map);
+    h = Math.imul(h ^ (this.riverCache!.sig | 0), 16777619);
     const rows = game.map.tiles;
     const W = game.map.width;
     const wrap = !!game.map.wrap;
@@ -2648,6 +2662,7 @@ export class MapRenderer {
     const zoom = tw / TILE_W;
     const pid = game.config.playerCivId;
     this.mapRef = game.map;
+    this.riverFrame++;
     const order = [...cells].sort((a, b) => a.dx + a.dy - (b.dx + b.dy));
     const at = (dx: number, dy: number) => ({ x: (dx - dy) * (tw / 2) + W / 2, y: (dx + dy) * (th / 2) + th * 2 });
     // 1. Terrain — the land comes first and stays readable.
@@ -3117,6 +3132,7 @@ export class MapRenderer {
     const th = h / game.map.height;
     const pid = game.config.playerCivId;
     this.mapRef = game.map;
+    this.riverFrame++;
     const owner = this.tileOwners(game);
     const W = game.map.width;
     // Visible = full colour; remembered (fog) = same hue at ~50% brightness; unexplored =

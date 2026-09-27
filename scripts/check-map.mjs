@@ -7,7 +7,10 @@
  *    seam, and the land/sea edge is no rougher at the seam than between other columns
  *  - no 1–2 tile noise islands or 1-tile puddles
  *  - rivers: never on ocean, masks symmetric (N=1 E=2 S=4 W=8), every river reaches
- *    the sea or a lake, sensible count (medium default ≈ 6–12 rivers)
+ *    the sea or a lake, sensible count (medium default ≈ 6–12 rivers); a drainage
+ *    forest: one downstream flow per tile reaching water (no loops), links = flow edges,
+ *    no unlinked side-by-side river tiles, no 2x2 blobs, tributaries exist, and the
+ *    flow derived from masks alone (old saves) matches
  *  - start positions: all placed, ≥ 3 apart, fair (≥ 85% of the best), on a landmass
  *    of ≥ 20 tiles (archipelago) / ≥ 30 tiles (other forms)
  *  - same seed + options → identical map
@@ -32,6 +35,7 @@ import { RNG } from '${join(root, 'src/game/rng.ts')}';
 import { TERRAIN_YIELD, DEFAULT_WORLD } from '${join(root, 'src/game/types.ts')}';
 import { Game } from '${join(root, 'src/game/game.ts')}';
 import { tileAt, neighbors, cheb } from '${join(root, 'src/game/geo.ts')}';
+import { riverGraph } from '${join(root, 'src/game/rivers.ts')}';
 import { continentId } from '${join(root, 'src/game/wonders.ts')}';
 import { findPath } from '${join(root, 'src/game/pathfinding.ts')}';
 
@@ -71,6 +75,7 @@ const DIRS = [
   [-1, 0, 8],
 ];
 const mediumRivers = [];
+const confluences = [];
 const lens = [];
 const seamStats = { maps: 0, seamLandmasses: 0, seamRivers: 0, seamEdge: 0, innerEdge: 0 };
 
@@ -226,6 +231,48 @@ for (const world of worlds) {
           lens.push(n);
           if (!reaches) fail(tag + ': a river never reaches water');
         }
+      // Drainage forest: every river tile has one downstream neighbour (riverFlow), the
+      // chain reaches water with no loop, links are exactly flow edges, no two river
+      // tiles sit side by side unlinked, no 2x2 river blobs, and an old save without
+      // riverFlow derives the very same flow at load.
+      {
+        let noFlow = 0, loops = 0, badLink = 0, side = 0, blobs = 0, derived = 0;
+        const flowOf = (t) => t.riverFlow | 0;
+        for (let y = 0; y < h; y++)
+          for (let x = 0; x < w; x++) {
+            const t = tiles[y][x];
+            if (!t.river) continue;
+            if (![1, 2, 4, 8].includes(flowOf(t))) { noFlow++; continue; }
+            let c = t, steps = 0;
+            while (c && c.river && steps <= w * h) {
+              const d = DIRS.find((q) => q[2] === flowOf(c));
+              if (!d) break;
+              c = T(c.x + d[0], c.y + d[1]);
+              steps++;
+            }
+            if (!c || !water(c)) loops++;
+            for (const [dx, dy, bit] of DIRS) {
+              const n = T(x + dx, y + dy);
+              const edge = flowOf(t) === bit || (n && n.river && flowOf(n) === opp[bit]);
+              if (!!(t.riverMask & bit) !== !!edge) badLink++;
+              if (n && n.river && !edge && (bit === 2 || bit === 4)) side++;
+            }
+            const a = T(x + 1, y), b = T(x, y + 1), d = T(x + 1, y + 1);
+            if (a?.river && b?.river && d?.river) blobs++;
+          }
+        const copy = { width: w, height: h, wrap: map.wrap, tiles: tiles.map((r) => r.map((t) => ({ ...t, riverFlow: undefined }))) };
+        const g = riverGraph(copy);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (tiles[y][x].river && g.flow[y * w + x] !== flowOf(tiles[y][x])) derived++;
+        if (noFlow) fail(tag + ': ' + noFlow + ' river tile(s) without a downstream flow');
+        if (loops) fail(tag + ': ' + loops + ' river tile(s) whose flow never reaches water (loop / dead end)');
+        if (badLink) fail(tag + ': ' + badLink + ' river link(s) that are not flow edges');
+        if (side) fail(tag + ': ' + side + ' unlinked side-by-side river pair(s)');
+        if (blobs) fail(tag + ': ' + blobs + ' 2x2 river blob(s)');
+        if (derived) fail(tag + ': ' + derived + ' flow(s) differ when derived from masks (old save)');
+        let conf = 0;
+        for (let i = 0; i < w * h; i++) if (g.acc[i] > 1 && [0, 1, 2, 3].filter((d) => { const n = T((i % w) + DIRS[d][0], Math.floor(i / w) + DIRS[d][1]); return n && n.river && g.mask[i] & DIRS[d][2] && flowOf(n) === opp[DIRS[d][2]]; }).length >= 2) conf++;
+        confluences.push(conf);
+      }
       if (size === 'medium' && !Object.keys(world).length) mediumRivers.push(networks);
       // Starts.
       const count = size === 'tiny' ? 3 : size === 'small' ? 4 : 6;
@@ -331,6 +378,8 @@ console.log('medium default rivers per map: [' + mediumRivers.join(',') + '] avg
 if (avg < 6 || avg > 12) fail('medium river count avg ' + avg.toFixed(1) + ' (want 6–12)');
 lens.sort((a, b) => a - b);
 console.log('river network length (tiles): min ' + lens[0] + ', median ' + lens[lens.length >> 1] + ', max ' + lens[lens.length - 1]);
+console.log('confluences per map: avg ' + (confluences.reduce((a, b) => a + b, 0) / Math.max(1, confluences.length)).toFixed(1));
+if (!confluences.some((c) => c > 0)) fail('no river ever has a tributary');
 if (failed) {
   console.error(failed + ' map check(s) failed');
   process.exit(1);
