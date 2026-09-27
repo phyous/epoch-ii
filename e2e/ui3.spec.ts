@@ -308,6 +308,14 @@ test.describe('ui3 units here + naval (phone 390x844)', () => {
     await page.touchscreen.tap(pt.x, pt.y + 6);
     await page.getByTestId('btn-uh-move-all').tap();
     await expect(page.getByTestId('goto-hint')).toContainText(/Move all 3/);
+    // Opening the units-here sheet recentres on the city; centre on the target so it is not
+    // under the bottom HUD / next-action disc before tapping it.
+    await page.evaluate(([x, y]) => {
+      const w = window as unknown as W;
+      w.__epochGame.cameraX = x;
+      w.__epochGame.cameraY = y;
+      w.__epochApp.renderer.render(w.__epochGame);
+    }, [d.target.x, d.target.y]);
     const tp = await tileClient(page, d.target.x, d.target.y);
     await page.touchscreen.tap(tp.x, tp.y);
     await expect(page.getByTestId('btn-goto-confirm')).toBeVisible();
@@ -391,6 +399,13 @@ test.describe('ui3 units here + naval (phone 390x844)', () => {
     }, d);
     expect(aboard).toEqual({ n: 3, sel: d.ship });
     // Sail to the far side of the bay: preview, confirm.
+    // Recentre on the beach so it is not under the bottom HUD / next-action disc.
+    await page.evaluate(([x, y]) => {
+      const w = window as unknown as W;
+      w.__epochGame.cameraX = x;
+      w.__epochGame.cameraY = y;
+      w.__epochApp.renderer.render(w.__epochGame);
+    }, [bx + 2, by + 1]);
     const dest = await tileClient(page, bx + 3, by + 1);
     await tap(dest.x, dest.y);
     await expect(page.getByTestId('btn-goto-confirm')).toBeVisible();

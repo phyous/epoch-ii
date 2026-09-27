@@ -217,6 +217,13 @@
   .ds .ng2__win { max-height: none; overflow: visible; }
   .ng2__win .win__body { overflow: visible; }
   .ng2__layout { padding-bottom: calc(var(--sp-3) + 52px + var(--safe-dock, 16px) + var(--sp-5)); }
+  /* Scroll-into-view (focus, keyboard, tests) must park fields above the pinned dock. */
+  .ng2 { scroll-padding-bottom: calc(var(--sp-3) + 52px + var(--safe-dock, 16px) + var(--sp-4)); }
+  /* Reserve the dock's height at the end of the scroller itself (the layout's own padding
+     does not reach the scroll end), so the last section can scroll clear of the dock. */
+  /* The layout must grow with its content: capped at the viewport it let the form overflow
+     past the scroller's end, so the last sections could not scroll clear of the dock. */
+  .ng2__layout { height: auto; max-height: none; min-height: 0; flex: none; }
   .ds .ng2__dock {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
     padding: var(--sp-3) max(var(--sp-4), var(--safe-right, 0px)) var(--safe-dock, 16px) max(var(--sp-4), var(--safe-left, 0px));
