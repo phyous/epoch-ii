@@ -415,6 +415,9 @@ test.describe(`iOS phone in play (${ENGINE} iPhone 15)`, () => {
       coach: localStorage.getItem('epoch-ii-coach-dismissed'),
     }));
     expect(prefs).toEqual({ tutorial: true, tipsOff: false, coach: null });
+    // The strip steps aside while a window is open; it is back once Options closes.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('overlay')).toBeHidden();
     await expect(page.getByTestId('coach-strip')).toBeVisible();
   });
 });

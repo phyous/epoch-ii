@@ -4081,9 +4081,13 @@ export class App {
     this.runAutosave();
     // Year ribbon and queued moments (tech, wonder, era, palace…) play before the report.
     this.moments.afterEndTurn(momentSnap, () => {
+      // "Tech tree" on a discovery card: the tree opens last, over any picker, to plan from.
+      const tree = this.techTreeAfterMoments;
+      this.techTreeAfterMoments = false;
       this.afterTurn();
       this.handlePendingArrival();
       if (!g.gameOver) this.showTurnReport(fresh, turnBefore);
+      if (tree && !g.gameOver) this.showTech();
     });
   }
 
@@ -7979,6 +7983,9 @@ export class App {
       }
     });
   }
+
+  /** Set by the tech moment's "Tech tree" button; consumed when the moments finish. */
+  techTreeAfterMoments = false;
 
   showTech(): void {
     const g = this.game!;

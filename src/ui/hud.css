@@ -1305,3 +1305,6 @@
 @media (pointer: coarse) {
   .hud2:not(.show-zoom) .map-controls .map-ctl-zoom { display: none; }
 }
+/* The controls strip belongs to the map: it steps aside while a moment or window is up. */
+.play-root:has(> .mo-layer) .coach-strip,
+#app:has([data-testid="overlay"]:not(.hidden)) .coach-strip { visibility: hidden; }

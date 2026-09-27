@@ -693,10 +693,9 @@ b.neg { color: var(--negative); }
 }
 
 /* ——— Buttons (§5.1). `button.btn` beats the legacy 9-slice `button` skin. ——— */
-button.btn,
-button.btn:hover:not(:disabled),
-button.btn:active:not(:disabled),
-button.btn.active {
+/* Layout lives on the base selector only: hover/active must never re-declare size, padding
+ * or font, or they override component sizing (.btn--lg, .title-continue, …) and buttons jump. */
+button.btn {
   --h: 44px;
   display: inline-flex;
   align-items: center;
@@ -752,8 +751,8 @@ button.btn--ghost:active:not(:disabled) {
   text-decoration: underline;
   text-decoration-color: rgba(176, 134, 50, 0.6);
   text-underline-offset: 4px;
-  padding: 0 var(--sp-2);
 }
+button.btn--ghost { padding: 0 var(--sp-2); }
 button.btn--icon { --h: 44px; width: var(--h); padding: 0 !important; }
 button.btn--icon .glyph { width: 22px; height: 22px; }
 button.btn:disabled { filter: saturate(0.2) brightness(0.8); opacity: 0.6; cursor: not-allowed; background-image: none; }

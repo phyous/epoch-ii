@@ -1074,3 +1074,29 @@ html.reduce-motion .pl-hall.is-built { animation: none; }
   .pl-pips { display: none; }
   .mo-palace-card .mo-lead { margin-top: 2px; }
 }
+
+/* Phone portrait: the card must always reach its buttons. Short screens (iPhone with browser
+   chrome, SE) get a smaller plate; anything still too tall scrolls inside the stage. */
+@media (max-width: 700px) {
+  .mo-stage { overflow-y: auto; overscroll-behavior: contain; justify-content: safe center; }
+  .mo-k-tech .mo-stage { justify-content: flex-start; }
+  .mo-k-tech .mo-tech-card { flex: none; }
+}
+@media (max-width: 700px) and (max-height: 780px) {
+  .mo-k-tech .mo-plate-wrap { width: 132px; height: 132px; margin: 0; }
+  .mo-k-tech .mo-plate { --pw: 94px; }
+  .mo-k-tech .mo-plate .mo-wsprite, .mo-k-tech .mo-plate .mo-emblem { --k: 3 !important; }
+  .mo-k-tech .mo-scholar { width: 40px; height: 46px; }
+  .mo-k-tech .mo-rays, .mo-k-tech .mo-glow { top: calc(56px + 90px); }
+  .mo-k-tech .mo-tech-card { margin-top: 6px; padding: 12px 12px 12px; }
+  .mo-k-tech .mo-quote { font-size: var(--fs-small); margin-top: 4px; }
+  .mo-k-tech .mo-opt { min-height: 44px; margin-top: 4px; }
+  .mo-k-tech .mo-actions { margin-top: 10px; }
+}
+/* Discovery actions: "Tech tree" stays compact; the primary takes the rest and ellipsizes. */
+.mo-actions button.btn.mo-tree { flex: none; }
+.mo-actions button.btn.mo-cta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 700px) {
+  .mo-actions button.btn.mo-tree { padding: 0 var(--sp-3); }
+  .mo-actions button.btn.mo-cta { flex: 1 1 0; padding: 0 var(--sp-3); }
+}

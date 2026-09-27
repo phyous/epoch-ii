@@ -112,6 +112,27 @@ test.describe('Moments', () => {
     await expect(page.getByTestId('turn-report')).toBeVisible();
   });
 
+  test('tech moment: "Tech tree" opens the full tree from the discovery card', async ({ page }) => {
+    await boot(page, 'full');
+    await settle(page);
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const civ = g.playerCiv;
+      civ.researching = 'bronze_working';
+      civ.researchGoal = null;
+      civ.researchProgress = g.researchCost(civ, 'bronze_working') + 5;
+    });
+    await endTurn(page);
+    await expect(page.getByTestId('moment-tech')).toBeVisible();
+    await page.getByTestId('moment-tech-tree').click();
+    await expect(page.getByTestId('moment-layer')).toHaveCount(0);
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    // Nothing else stacks over the tree while the player plans.
+    await page.waitForTimeout(800);
+    await expect(page.getByTestId('tech-modal')).toBeVisible();
+    await expect(page.getByTestId('science-picker')).toHaveCount(0);
+  });
+
   test('tech moment: tap jumps to the final state, a second tap advances; skipping leaves the picker as fallback', async ({ page }) => {
     await boot(page, 'full');
     await settle(page);

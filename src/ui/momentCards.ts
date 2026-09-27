@@ -169,10 +169,12 @@ export function techMoment(m: Moments, learned: string[]): MomentSpec {
                 .join('')}
             </div>
             <div class="mo-actions mo-in" ${at(1060)}>
+              <button type="button" class="btn btn--secondary btn--lg mo-tree" data-testid="moment-tech-tree">Tech tree</button>
               <button type="button" class="btn btn--primary btn--lg mo-cta" data-mo-primary data-testid="moment-research">Research ${esc(opts[0]!.tech.name)}</button>
             </div>`
           : `<div class="mo-actions mo-in" ${at(1000)}>
               ${current ? `<span class="mo-continues">Research continues: <b>${esc(current.name)}</b>${Number.isFinite(curTurns) ? ` · ${curTurns} turn${curTurns === 1 ? '' : 's'}` : ''}</span>` : ''}
+              <button type="button" class="btn btn--secondary btn--lg mo-tree" data-testid="moment-tech-tree">Tech tree</button>
               <button type="button" class="btn btn--primary btn--lg mo-cta" data-mo-primary data-testid="moment-continue">Continue</button>
             </div>`
       }
@@ -212,6 +214,12 @@ export function techMoment(m: Moments, learned: string[]): MomentSpec {
         api.advance();
       });
       layer.querySelector('[data-testid="moment-continue"]')?.addEventListener('click', () => api.advance());
+      // The full tree, to plan further ahead (research is picked there if not yet chosen).
+      layer.querySelector('[data-testid="moment-tech-tree"]')?.addEventListener('click', () => {
+        sfxUiClick();
+        m.app.techTreeAfterMoments = true;
+        api.advance();
+      });
     },
   };
 }
