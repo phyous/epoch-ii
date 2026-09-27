@@ -6,6 +6,7 @@
 import type { Terrain, Tile } from './types';
 import type { GameMap } from './map';
 import { tileAt } from './geo';
+import { applyRiverGraph } from './rivers';
 
 export interface PremadeWorld {
   kind: 'epoch-world';
@@ -91,5 +92,7 @@ export function importWorld(w: PremadeWorld, civCount: number): GameMap {
     const t = tileAt(map, i % w.width, Math.floor(i / w.width));
     if (t && typeof id === 'string') t.special = id;
   }
+  // Worlds store only link masks: infer each river's downstream flow from them.
+  applyRiverGraph(map);
   return map;
 }

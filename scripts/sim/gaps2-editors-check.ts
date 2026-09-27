@@ -34,6 +34,7 @@ import {
 import { reputationOf, hasVendetta } from '../../src/game/diplomacy';
 import { exportWorld, premadeError, importWorld } from '../../src/game/premade';
 import { tileAt } from '../../src/game/geo';
+import { riverGraph } from '../../src/game/rivers';
 
 let failed = 0;
 function check(name: string, cond: boolean, detail = ''): void {
@@ -167,6 +168,21 @@ section('CHT-17 map editor paint (wrap-aware)');
   paintTiles(g, 5, 10, { kind: 'terrain', value: 'grassland', size: 3 });
   paintTiles(g, 5, 10, { kind: 'river', on: true, size: 3 });
   check('river painted with masks', tileAt(g.map, 5, 10)!.river && tileAt(g.map, 5, 10)!.riverMask !== 0);
+  {
+    // A painted 3x3 river blob still drains as one tree: every tile has a downstream
+    // flow or is the one sink, links are flow edges only (no mesh of loops).
+    const gr = riverGraph(g.map);
+    let bad = 0;
+    let sinks = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const t = tileAt(g.map, 5 + dx, 10 + dy)!;
+      const i = t.y * g.map.width + t.x;
+      if (!t.river) continue;
+      if (!gr.flow[i]) sinks++;
+      if ((t.riverFlow ?? 0) !== gr.flow[i]) bad++;
+    }
+    check('painted river drains as a tree', bad === 0 && sinks <= 1, `bad=${bad} sinks=${sinks}`);
+  }
   paintTiles(g, 5, 10, { kind: 'rail', on: true, size: 1 });
   check('rail implies road', tileAt(g.map, 5, 10)!.rail && tileAt(g.map, 5, 10)!.road);
   paintTiles(g, 5, 10, { kind: 'road', on: false, size: 1 });

@@ -17,7 +17,7 @@ import type { Game } from './game';
 import type { GameMap } from './map';
 import type { GameConfig, Terrain, Tile } from './types';
 import { UNIT_TYPES, BUILDINGS, SPECIALS } from './types';
-import { isLand } from './map';
+import { isLand, computeRiverMasks } from './map';
 import { tileAt, wrapX, adx } from './geo';
 import { adjustAttitude, markVendetta, ensureDiplo } from './diplomacy';
 import { placeHuts } from './huts';
@@ -356,35 +356,13 @@ export function brushTiles(map: GameMap, x: number, y: number, size: 1 | 3 = 1):
   return out;
 }
 
-/** River connection bits of one tile from its neighbours (N=1 E=2 S=4 W=8). */
-function refreshRiverAround(map: GameMap, tiles: Tile[]): void {
-  const dirs = [
-    { dx: 0, dy: -1, bit: 1 },
-    { dx: 1, dy: 0, bit: 2 },
-    { dx: 0, dy: 1, bit: 4 },
-    { dx: -1, dy: 0, bit: 8 },
-  ];
-  const todo = new Set<Tile>();
-  for (const t of tiles) {
-    todo.add(t);
-    for (const d of dirs) {
-      const n = tileAt(map, t.x + d.dx, t.y + d.dy);
-      if (n) todo.add(n);
-    }
-  }
-  for (const t of todo) {
-    if (!t.river || t.terrain === 'ocean') {
-      if (t.terrain === 'ocean') t.river = false;
-      t.riverMask = 0;
-      continue;
-    }
-    let mask = 0;
-    for (const d of dirs) {
-      const n = tileAt(map, t.x + d.dx, t.y + d.dy);
-      if (n && ((n.river && n.terrain !== 'ocean') || n.terrain === 'ocean')) mask |= d.bit;
-    }
-    t.riverMask = mask;
-  }
+/**
+ * Re-settle river links after a brush stroke: the painted tiles join the drainage forest
+ * (src/game/rivers.ts) — each drains into the nearest river or the sea, so a painted
+ * river is one channel with tributaries, never a mesh — and existing flows are kept.
+ */
+function refreshRiverAround(map: GameMap, _tiles: Tile[]): void {
+  computeRiverMasks(map);
 }
 
 /**

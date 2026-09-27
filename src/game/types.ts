@@ -102,6 +102,12 @@ export interface Tile {
    * N=1, E=2, S=4, W=8 (map neighbors). 0 if no river.
    */
   riverMask: number;
+  /**
+   * Downstream neighbour of a river tile: one of N=1, E=2, S=4, W=8 (the next river tile,
+   * or the sea / lake at the mouth). 0 / missing = none known (a sink, a hand-painted
+   * river or an old save): src/game/rivers.ts infers it from the neighbours.
+   */
+  riverFlow?: number;
   improvement: Improvement | null;
   road: boolean;
   /** Railroad upgrade on a road (requires Railroad tech to build). */
