@@ -246,7 +246,7 @@ export function tickCeasefires(civ: CivState): void {
     const pid = g.config.playerCivId;
     const text = `The cease-fire between the ${CIVS[civ.id]!.name} and the ${CIVS[c.id]!.name} has expired: no treaty now stands between them.`;
     if (civ.id === pid || c.id === pid) g.log(text, 'diplomacy');
-    else g.logQuiet(text, 'diplomacy');
+    else g.logQuiet(text, 'diplomacy', null, [civ.id, c.id]);
   }
 }
 

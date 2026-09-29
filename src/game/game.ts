@@ -83,7 +83,7 @@ import {
   type CombatResult,
   type CombatFeedbackData,
 } from './combat';
-import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale } from './tech';
+import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale, estimateResearchTurns } from './tech';
 import {
   techOpenOcean,
   triremeLossRisk,
@@ -952,6 +952,7 @@ export class Game {
    * as a fallback.
    */
   log(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
+    if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
     this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
     if (this.logEntries.length > 100) this.logEntries.shift();
     this.statusMessage = text;
@@ -959,8 +960,53 @@ export class Game {
 
   /** History-only log line (AI-vs-AI events): does not touch the HUD ticker. */
   logQuiet(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
+    if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
     this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
     if (this.logEntries.length > 100) this.logEntries.shift();
+  }
+
+  /**
+   * The human knows a civ once they have met it or hold an embassy with it (Marco
+   * Polo included). Barbarians are never a diplomatic unknown.
+   */
+  playerKnowsCiv(civId: number): boolean {
+    const pid = this.config.playerCivId;
+    if (civId === pid || civId === BARBARIAN_CIV_ID) return true;
+    const other = this.civs[civId];
+    if (!other || other.isBarbarian) return true;
+    const me = this.civs[pid];
+    if (!me) return true;
+    return (Array.isArray(me.met) && me.met.includes(civId)) || (Array.isArray(me.embassies) && me.embassies.includes(civId));
+  }
+
+  /**
+   * LOG-LEAKS-UNMET-CIV-EVENTS: the one fog-of-diplomacy rule for everything the log
+   * records (Advisors → Log, the HUD ticker, turn reports all read `logEntries` /
+   * `statusMessage`, so filtering here covers every view).
+   *
+   * An entry's subject civs are its `civIds`, else the civ owning the City/Unit it is
+   * pinned to. Untagged lines (UI feedback, world-wide weather) always show, and
+   * 'victory' lines are world news (eliminations, spaceships, victory). Otherwise the
+   * line shows when the player is a subject (your own events, combat against you),
+   * when the player knows every subject civ (so third-party contact/war/combat needs
+   * both sides known), or when it happens on a tile the player can see right now.
+   */
+  logVisibleToPlayer(text: string, kind: GameLogEntry['kind'], at?: LogAt | City | Unit, civIds?: number[]): boolean {
+    if (kind === 'victory') return true;
+    const pid = this.config.playerCivId;
+    let subjects = Game.logCivs(civIds).civIds ?? [];
+    if (!subjects.length && at && typeof at === 'object' && 'civId' in at) {
+      const owner = (at as { civId?: unknown }).civId;
+      if (typeof owner === 'number' && Number.isInteger(owner) && owner >= 0) subjects = [owner];
+    }
+    if (!subjects.length || subjects.includes(pid)) return true;
+    if (subjects.every((c) => this.playerKnowsCiv(c))) return true;
+    const pos = Game.logPos(at, text);
+    if (pos.x !== undefined && pos.y !== undefined && this.map) {
+      const t = this.map.tiles[pos.y]?.[pos.x];
+      if (t && Array.isArray(t.visible) && t.visible[pid]) return true;
+    }
+    return false;
   }
 
   /** Log to the ticker when the player is among `civIds`, else history only. */
@@ -2851,7 +2897,7 @@ export class Game {
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
     const msg = `Barbarian leader captured at (${x},${y})! Ransom paid: ${gold} gold.`;
     if (unit.civId === this.config.playerCivId) this.log(msg, 'combat', { x, y });
-    else this.logQuiet(msg, 'combat', { x, y });
+    else this.logQuiet(msg, 'combat', { x, y }, [unit.civId]);
   }
 
   /**
@@ -3864,6 +3910,35 @@ export class Game {
   }
 
   /** Beakers the civ needs for `techId` now (Civ II: grows with techs known; difficulty for the human). */
+  /**
+   * Beakers this civ adds to research at turn end — the exact figure
+   * processCivEconomy applies: cities in civil disorder yield none, each city's
+   * science is floored at 0, AI civs get their difficulty multiplier.
+   */
+  researchBeakers(civ: CivState): number {
+    let beakers = 0;
+    for (const city of this.cities) {
+      if (city.civId !== civ.id || isInDisorder(city)) continue;
+      const yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+      beakers += Math.max(0, yld.science);
+    }
+    if (civ.id !== this.config.playerCivId) {
+      beakers = Math.floor(beakers * difficultyProfile(this.config.difficulty).aiScience);
+    }
+    return beakers;
+  }
+
+  /**
+   * Turns left on `techId` (default: current research) at the civ's real beaker
+   * rate and real (scaled) cost. Infinity when no beakers flow; null when there is
+   * nothing to estimate. The one ETA helper for HUD, tech tree, picker and advisors.
+   */
+  researchTurns(civ: CivState, techId: string | null = civ.researching, beakers = this.researchBeakers(civ)): number | null {
+    const tech = techId ? getTech(techId) : undefined;
+    if (!tech) return null;
+    return estimateResearchTurns(civ, tech, beakers, this.researchCost(civ, tech.id));
+  }
+
   researchCost(civ: CivState, techId?: string): number {
     const human = civ.id === this.config.playerCivId ? difficultyProfile(this.config.difficulty).humanResearch : 1;
     // Tiny Duel starts deep in the tree: keep its late techs about as quick as before.
@@ -4790,7 +4865,7 @@ export class Game {
       if (dist(this.map, other.x, other.y, unit.x, unit.y) <= 1.5) {
         const oc = this.civs[other.civId]!;
         if (!civ.met.includes(oc.id)) {
-          this.log(meet(civ, oc), 'diplomacy', { x: other.x, y: other.y });
+          this.log(meet(civ, oc), 'diplomacy', { x: other.x, y: other.y }, [civ.id, oc.id]);
         }
       }
     }
@@ -5185,27 +5260,24 @@ export class Game {
     const anarch = tickAnarchy(civ, this.turn);
     if (anarch) {
       if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
-      else this.logQuiet(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
+      else this.logQuiet(`${CIVS[civ.id]!.name}: ${anarch}`, 'info', null, [civ.id]);
     }
     // Government changed (or anarchy ended): keep rates inside the new cap.
     clampRatesToGovernment(civ);
     tickCeasefires(civ);
 
-    let beakers = 0;
+    // Same number every research ETA shows (SCIENCE-ADVISOR-ETA-MISMATCH).
+    const beakers = this.researchBeakers(civ);
     let gold = 0;
     for (const city of this.cities.filter((c) => c.civId === civ.id)) {
       // Civil disorder: the city yields no taxes or science (Civ II).
       if (isInDisorder(city)) continue;
       const yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
-      beakers += Math.max(0, yld.science);
       gold += Math.max(0, yld.gold);
     }
     civ.gold += gold;
     this.applyBuildingMaintenance(civ);
     this.checkGovernmentCollapse(civ);
-    if (civ.id !== this.config.playerCivId) {
-      beakers = Math.floor(beakers * difficultyProfile(this.config.difficulty).aiScience);
-    }
     // Goal set but nothing picked (e.g. goal chosen while idle): start its next step.
     if (!civ.researching && civ.researchGoal) advanceResearchGoal(civ);
     const done = advanceResearch(civ, beakers, this.researchCostFn(civ));
@@ -5213,7 +5285,7 @@ export class Game {
       const name =
         done === 'future_tech' ? `Future Tech ${civ.futureTechs ?? 1}` : getTech(done)?.name ?? done.replace(/_/g, ' ');
       if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
-      else this.logQuiet(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
+      else this.logQuiet(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech', null, [civ.id]);
       if (done === 'future_tech' && civ.id === this.config.playerCivId) {
         this.log(`+${FUTURE_TECH_SCORE} score.`, 'tech');
       }
@@ -5228,7 +5300,7 @@ export class Game {
         if (got) {
           const msg = `${CIVS[civ.id]!.name}: Philosophy's first discoverers gain ${got} for free!`;
           if (civ.id === this.config.playerCivId) this.log(msg, 'tech');
-          else this.logQuiet(msg, 'tech');
+          else this.logQuiet(msg, 'tech', null, [civ.id]);
         }
       }
       // Multi-step research goal: continue along the path without the picker.
@@ -5255,7 +5327,7 @@ export class Game {
       (c) => this.cityShieldsThisTurn.get(c.id) ?? 0,
       (c) => c.buildings.includes('factory') && hooverPowers(c, civ, this.map, this.cities)
     )) {
-      this.log(m, 'pollution');
+      this.log(m, 'pollution', null, civ.id === this.config.playerCivId ? undefined : [civ.id]);
     }
     this.applyWonderUpkeep(civ);
   }
@@ -5780,7 +5852,7 @@ export class Game {
     if (id === 'darwin') {
       for (let i = 0; i < 2; i++) {
         const got = this.grantFreeTech(civ);
-        if (got) this.log(`${b.name}: the ${civName} learned ${got}.`, 'tech');
+        if (got) this.log(`${b.name}: the ${civName} learned ${got}.`, 'tech', city);
       }
     }
     if (id === 'eiffel') {
@@ -6726,7 +6798,7 @@ export class Game {
     civ.gold += refund;
     const name = b?.name ?? buildingId;
     const msg = `${city.name} sold ${name} for ${refund} gold.`;
-    this.log(msg, 'city');
+    this.log(msg, 'city', city);
     return msg;
   }
 

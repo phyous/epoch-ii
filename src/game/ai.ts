@@ -687,7 +687,7 @@ function manageDiplomacy(ctx: Ctx): void {
       const close =
         myUnits.some((a) => theirUnits.some((b) => cheb(game.map, a.x, a.y, b.x, b.y) <= 2)) ||
         ctx.cities.some((a) => theirCities.some((b) => cheb(game.map, a.x, a.y, b.x, b.y) <= 5));
-      if (close) game.log(meet(civ, other), 'diplomacy');
+      if (close) game.log(meet(civ, other), 'diplomacy', null, [civ.id, other.id]);
       else continue;
     }
     const otherIsHuman = other.id === pid;
@@ -823,7 +823,7 @@ function startWar(ctx: Ctx, targetId: number): boolean {
   const broke = treatyState(game, civ, targetId) !== 'none';
   mem.warPlan = null;
   recordWarDeclaration(game, civ.id, targetId, false);
-  game.log(declareWar(civ, other), 'diplomacy');
+  game.log(declareWar(civ, other), 'diplomacy', null, [civ.id, other.id]);
   if (other.id === game.config.playerCivId) {
     game.notifyDiplomacyAudio('war');
     queueDiploEvent(game, { from: civ.id, kind: 'declare-war', text: warSpeech(game, civ, broke) });

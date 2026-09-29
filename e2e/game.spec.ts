@@ -11290,3 +11290,185 @@ test.describe('Epoch II', () => {
 
 
 });
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+test.describe('play82: log fog + advisor ETA', () => {
+  const newGame = async (page: import('@playwright/test').Page, seed = '424242') => {
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('btn-new').click();
+    await expect(page.getByTestId('newgame-screen')).toBeVisible();
+    await page.locator('details.advanced-seed').evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+    await page.getByTestId('input-seed').fill(seed);
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 15_000 });
+  };
+
+  test('LOG-LEAKS-UNMET-CIV-EVENTS: unmet civ events stay out of the log and ticker until contact', async ({ page }) => {
+    await newGame(page);
+    // Found our capital and pick research so Advisors opens (not the Science picker).
+    const setup = await page.evaluate(() => {
+      const w = window as any;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u: any) => u.civId === p && u.typeId === 'settler');
+      if (!settler || !g.foundCity(settler)) return { ok: false as const, why: 'player found' };
+      g.civs[p].researching = 'alphabet';
+      const me = g.civs[p];
+      const unseen = (x: number, y: number) => !g.map.tiles[y]?.[x]?.visible?.[p];
+      // Two rivals we have not met, each with a settler out of our sight.
+      const rivals = g.civs.filter(
+        (c: any) =>
+          c.alive && !c.isBarbarian && c.id !== p && !me.met.includes(c.id) && !(me.embassies ?? []).includes(c.id) &&
+          g.units.some((u: any) => u.civId === c.id && u.typeId === 'settler' && unseen(u.x, u.y))
+      );
+      if (rivals.length < 2) return { ok: false as const, why: `rivals ${rivals.length}` };
+      const [a, b] = rivals;
+      const sa = g.units.find((u: any) => u.civId === a.id && u.typeId === 'settler' && unseen(u.x, u.y));
+      if (!g.foundCity(sa)) return { ok: false as const, why: 'rival found' };
+      const cityA = g.cities.find((c: any) => c.civId === a.id && c.x === sa.x && c.y === sa.y);
+      // Growth through the engine: fill the food box and process the city.
+      cityA.food = 9999;
+      g.processCity(cityA);
+      // Third-party contact: put one of B's units next to one of A's (all out of our sight).
+      const ua = g.units.find((u: any) => u.civId === a.id && unseen(u.x, u.y));
+      const ub = g.units.find((u: any) => u.civId === b.id);
+      ub.x = ua.x + 1 < g.map.width && unseen(ua.x + 1, ua.y) ? ua.x + 1 : ua.x - 1;
+      ub.y = ua.y;
+      g.checkContacts(ua);
+      w.__epochApp.updateHUD();
+      return {
+        ok: true as const,
+        a: a.id,
+        b: b.id,
+        cityName: cityA.name,
+        citySize: cityA.size,
+        aMetB: a.met.includes(b.id),
+        stillUnseen: unseen(cityA.x, cityA.y),
+        logs: g.logEntries.map((e: any) => e.text),
+        status: g.statusMessage,
+      };
+    });
+    expect(setup.ok, JSON.stringify(setup)).toBe(true);
+    if (!setup.ok) return;
+    expect(setup.stillUnseen).toBe(true);
+    expect(setup.citySize).toBe(2); // the growth really happened
+    expect(setup.aMetB).toBe(true); // …and so did the rivals' contact
+    const rivalWords = await page.evaluate(
+      ([a, b]) => {
+        // Leader names appear in contact / diplomacy lines.
+        const g = (window as any).__epochGame;
+        const words: string[] = [];
+        for (const id of [a, b]) {
+          const line = g.leaderOf?.(id);
+          if (typeof line === 'string' && line) words.push(line);
+        }
+        return words;
+      },
+      [setup.a, setup.b]
+    );
+    const leaks = (texts: string[]) =>
+      texts.filter(
+        (t) => t.includes(setup.cityName) || / meets /.test(t) || rivalWords.some((w) => w && t.includes(w))
+      );
+    expect(leaks(setup.logs), JSON.stringify(setup.logs)).toEqual([]);
+    await expect(page.getByTestId('log-panel')).not.toContainText(setup.cityName);
+    await expect(page.getByTestId('log-panel')).not.toContainText(' meets ');
+
+    // Advisors → Log shows none of it either.
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    await page.getByTestId('advisor-tab-log').click();
+    await expect(page.getByTestId('log-view')).toBeVisible();
+    await expect(page.getByTestId('log-view')).not.toContainText(setup.cityName);
+    await expect(page.getByTestId('log-view')).not.toContainText(' meets ');
+    await page.getByTestId('btn-modal-close').click();
+
+    // After contact with A, A's events show (log + ticker); B stays unknown, so A↔B news still hides.
+    const after = await page.evaluate(
+      ([aId, bId]) => {
+        const w = window as any;
+        const g = w.__epochGame;
+        const p = g.config.playerCivId;
+        const me = g.civs[p];
+        me.met.push(aId);
+        g.civs[aId].met.push(p);
+        const cityA = g.cities.find((c: any) => c.civId === aId);
+        cityA.food = 9999;
+        g.processCity(cityA);
+        const grew = `${cityA.name} grew to size ${cityA.size}.`;
+        // A second A↔B line (cease-fire style diplomacy goes through the same gate).
+        g.log('The A and B sign a test pact.', 'diplomacy', null, [aId, bId]);
+        w.__epochApp.updateHUD();
+        return { grew, logs: g.logEntries.map((e: any) => e.text), status: g.statusMessage };
+      },
+      [setup.a, setup.b]
+    );
+    expect(after.logs).toContain(after.grew);
+    expect(after.logs).not.toContain('The A and B sign a test pact.');
+    expect(after.status).toBe(after.grew);
+    await expect(page.getByTestId('log-panel')).toHaveText(after.grew);
+    await page.getByTestId('btn-advisors').click();
+    await page.getByTestId('advisor-tab-log').click();
+    await expect(page.getByTestId('log-view')).toContainText(after.grew);
+    await page.getByTestId('btn-modal-close').click();
+
+    // Our own events and events involving us always show, whoever the other side is.
+    const own = await page.evaluate((bId) => {
+      const g = (window as any).__epochGame;
+      const p = g.config.playerCivId;
+      g.log('Test: B attacks us.', 'combat', null, [bId, p]);
+      const mine = g.cities.find((c: any) => c.civId === p);
+      g.log(`${mine.name} test notice.`, 'city', mine);
+      return g.logEntries.map((e: any) => e.text);
+    }, setup.b);
+    expect(own).toContain('Test: B attacks us.');
+    expect(own.some((t: string) => t.endsWith(' test notice.'))).toBe(true);
+  });
+
+  test('SCIENCE-ADVISOR-ETA-MISMATCH: Science Advisor ETA equals the HUD ETA', async ({ page }) => {
+    await newGame(page);
+    const seeded = await page.evaluate(() => {
+      const w = window as any;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const settler = g.units.find((u: any) => u.civId === p && u.typeId === 'settler');
+      if (!settler || !g.foundCity(settler)) return null;
+      const civ = g.civs[p];
+      civ.researching = 'alphabet';
+      civ.researchProgress = 3;
+      civ.scienceRate = 5;
+      civ.luxRate = 0;
+      const city = g.cities.find((c: any) => c.civId === p);
+      city.size = 2;
+      g.selectedCityId = null;
+      g.screen = 'playing';
+      w.__epochApp.hideOverlay?.();
+      w.__epochApp.screen = 'playing';
+      w.__epochApp.updateHUD();
+      const beakers = w.__epochApp.playerEmpireBeakers();
+      const cost = g.researchCost(civ, 'alphabet');
+      return { beakers, cost, expected: Math.ceil((cost - 3) / beakers) };
+    });
+    expect(seeded).not.toBeNull();
+    if (!seeded) return;
+    expect(seeded.beakers).toBeGreaterThan(0);
+    const hud = page.getByTestId('hud-science-eta');
+    await expect(hud).toHaveText(new RegExp(`~${seeded.expected} turns?`));
+
+    await page.getByTestId('btn-advisors').click();
+    await expect(page.getByTestId('advisors-modal')).toBeVisible();
+    const card = page.getByTestId('advisor-science');
+    await expect(card).toBeVisible();
+    const kpi = card.locator('.kpi').filter({ hasText: 'Alphabet' }).locator('.kpi-v');
+    await expect(kpi).toHaveText(`${seeded.expected}t`);
+    const hudNum = Number(((await hud.textContent()) ?? '').replace(/[^0-9]/g, ''));
+    const kpiNum = Number(((await kpi.textContent()) ?? '').replace(/[^0-9]/g, ''));
+    expect(kpiNum).toBe(hudNum);
+    // The Researching line shows the same scaled cost the ETA is based on.
+    await expect(card).toContainText(`(3/${seeded.cost})`);
+  });
+});
+

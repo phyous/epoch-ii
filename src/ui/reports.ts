@@ -14,7 +14,6 @@ import { calcCityYield, isInDisorder, civBuildingMaintenance, cityBuildingMainte
 import { getGovernment, governmentLabel } from '../game/government';
 import { attitudeLabel, relationLabel, traitLabels, reputationLabel, reputationOf } from '../game/diplomacy';
 import { buildAdvisorReports, type AdvisorLine, type AdvisorLink, type AdvisorReport } from '../game/advisors';
-import { estimateResearchTurns } from '../game/tech';
 import { countCivPollution } from '../game/pollution';
 import { glyph } from './glyphs';
 import { emptyState, emptyRow } from './emptyState';
@@ -83,7 +82,8 @@ function overviewKpis(app: App, id: AdvisorReport['id']): string {
     const t = civ.researching ? TECHS.find((x) => x.id === civ.researching) : null;
     let eta = '—';
     try {
-      const n = t ? estimateResearchTurns(civ, t, app.playerEmpireBeakers()) : Infinity;
+      // SCIENCE-ADVISOR-ETA-MISMATCH: scaled cost + engine beakers, like the HUD.
+      const n = t ? (g.researchTurns(civ, t.id, app.playerEmpireBeakers()) ?? Infinity) : Infinity;
       eta = t ? (Number.isFinite(n) ? `${n}t` : '∞') : '—';
     } catch {
       eta = '—';
@@ -277,8 +277,8 @@ export function renderTradeTab(app: App): string {
   const t = civ.researching ? TECHS.find((x) => x.id === civ.researching) : null;
   let eta = '';
   try {
-    const n = t ? estimateResearchTurns(civ, t, app.playerEmpireBeakers()) : Infinity;
-    eta = t && Number.isFinite(n) ? ` · ${esc(t.name)} in ${n} turns` : '';
+    const n = t ? (g.researchTurns(civ, t.id, app.playerEmpireBeakers()) ?? Infinity) : Infinity;
+    eta = t && Number.isFinite(n) ? ` · ${esc(t.name)} in ${n} turn${n === 1 ? '' : 's'}` : '';
   } catch {
     eta = '';
   }

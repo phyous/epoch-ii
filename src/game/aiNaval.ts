@@ -1107,7 +1107,9 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
           target.civId === pid
             ? `A ${adj} landing party comes ashore near ${target.name}!`
             : `${adj} troops land near ${target.name}.`,
-          'combat'
+          'combat',
+          target,
+          [civId, target.civId]
         );
       }
       inv.phase = 'assault';

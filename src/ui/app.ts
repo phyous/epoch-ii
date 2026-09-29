@@ -8012,7 +8012,7 @@ export class App {
         },
         { science: 0, gold: 0, trade: 0 }
       );
-    const beakers = empireYield.science;
+    const beakers = this.playerEmpireBeakers();
     const goldFromTax = empireYield.gold;
     const current = civ.researching ? getTech(civ.researching) : undefined;
     const currentTurns =
@@ -8322,6 +8322,8 @@ export class App {
           },
           { science: 0, gold: 0, trade: 0 }
         );
+      // Same beaker rate as the HUD / advisor ETAs (disorder cities add none).
+      yld.science = this.playerEmpireBeakers();
       const beakersEl = overlay.querySelector('[data-testid="tech-beakers"]');
       const goldEl = overlay.querySelector('[data-testid="tech-gold-tax"]');
       if (beakersEl) beakersEl.textContent = `${yld.science} beakers/turn`;
@@ -9470,13 +9472,8 @@ export class App {
     for (const c of cities) {
       if (!Array.isArray(c.buildings)) c.buildings = [];
     }
-    const capital = cities.find((c) => c.civId === civ.id && c.buildings.includes('palace'));
-    let beakers = 0;
-    for (const c of cities.filter((x) => x.civId === civ.id)) {
-      const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
-      beakers += calcCityYield(c, g.map, civ, dist, cities).science;
-    }
-    return beakers;
+    // SCIENCE-ADVISOR-ETA-MISMATCH: the engine's own per-turn figure, so every ETA agrees.
+    return g.researchBeakers(civ);
   }
 
   /** Why the player's research ETA is ∞ (shown as a tooltip / hint next to '∞'). */
