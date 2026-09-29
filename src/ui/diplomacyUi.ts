@@ -588,10 +588,12 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     if (t === 'knowledge') {
       const note = knowledgeEmpty
         ? 'Our scholars know the same things.'
-        : !takeList.length
-          ? 'We know nothing they lack.'
+        : // KNOWLEDGE-TEXT-CONTRADICTS: takeList = what they know and we lack (to buy);
+          // giveList = what we know and they lack (to sell). The two lines were swapped.
+          !takeList.length
+          ? 'They know nothing we lack: nothing to buy.'
           : !giveList.length
-            ? 'They know nothing we lack.'
+            ? 'We know nothing they lack: nothing to sell.'
             : '';
       body = `${advancesHtml(g, civId, embassy)}${body}${note ? `<p class="au-empty">${glyph('tech')}<span>${note}</span></p>` : ''}`;
     }
@@ -773,16 +775,30 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       selectRow(el.dataset.pick!);
     });
   });
+  // One answer per offer: a repeat click or a fault never re-sends the deal (the click
+  // handler also drops the second click of a double click, which would land on the
+  // redrawn window's next offer).
+  let proposing = false;
   const propose = (p: Proposal) => {
-    const r = g.playerPropose(civId, p);
+    if (proposing) return;
+    proposing = true;
+    overlay.querySelectorAll<HTMLButtonElement>('[data-dm]').forEach((b) => (b.disabled = true));
+    let r: { accepted: boolean; reason: string; message: string } = { accepted: false, reason: '…', message: '' };
+    try {
+      r = g.playerPropose(civId, p);
+    } catch (err) {
+      console.error('playerPropose failed', err);
+    }
+    // Always redraw from the game state: a deal that went through is no longer on offer.
     showDiploMeeting(host, civId, r.reason, r.accepted ? 'yes' : 'no');
     if (r.accepted && r.message) host.showToast(r.message);
     // After the reply: an advance bought or traded is announced over it (discovery card / toast).
     host.updateHUD();
   };
   overlay.querySelectorAll('[data-dm]').forEach((el) => {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', (ev) => {
       if ((el as HTMLButtonElement).disabled) return;
+      if ((ev as MouseEvent).detail > 1) return;
       const kind = (el as HTMLElement).dataset.dm!;
       if (!kind) return;
       switch (kind) {

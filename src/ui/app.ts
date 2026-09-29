@@ -395,6 +395,13 @@ const TITLE_GOVS: [string, string, string][] = [
 ];
 
 
+
+/** Tech tree detail: the progress row's time left (∞ when no beakers come in). */
+function techProgEta(turns: number | null): string {
+  if (turns === null) return '';
+  return Number.isFinite(turns) ? plural(turns, 'turn') : '∞ turns';
+}
+
 /** How an advance came to the player, for the discovery card, toast and stack. */
 function techGainHow(x: PlayerTechGain): string {
   const from = x.from !== undefined && CIVS[x.from] ? `the ${CIVS[x.from]!.name}` : 'abroad';
@@ -8563,7 +8570,7 @@ export class App {
               <div class="tech-sheet-body">
                 ${
                   selectedState === 'researching'
-                    ? `<div class="tech-detail-prog" data-testid="tech-detail-prog"><div class="tech-detail-prog-bar"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, g.researchCost(civ, selectedTech.id)))) * 100)}%"></i></div><div class="tech-detail-prog-lbl"><span class="num">${civ.researchProgress} / ${g.researchCost(civ, selectedTech.id)}</span><span>${turns != null && Number.isFinite(turns) ? `${turns} turn${turns === 1 ? '' : 's'}` : 'no progress'}</span></div></div>`
+                    ? `<div class="tech-detail-prog" data-testid="tech-detail-prog"><div class="tech-detail-prog-bar"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, g.researchCost(civ, selectedTech.id)))) * 100)}%"></i></div><div class="tech-detail-prog-lbl"><span class="num">${civ.researchProgress} / ${g.researchCost(civ, selectedTech.id)}</span><span data-testid="tech-detail-prog-eta">${techProgEta(turns)}</span></div></div>`
                     : ''
                 }
                 ${goalBox}
@@ -8764,6 +8771,9 @@ export class App {
                 ? ' · ∞ turns at current rate'
                 : ` · ${plural(turns, 'turn')}`;
           detailCost.innerHTML = `Cost ${g.researchCost(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
+          // TREE-DETAIL-STALE-ETA: the progress row under it follows the same rate.
+          const progEta = overlay.querySelector('[data-testid="tech-detail-prog-eta"]');
+          if (progEta && selState === 'researching') progEta.textContent = techProgEta(turns);
         }
       }
     };

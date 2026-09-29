@@ -1446,7 +1446,16 @@ export class Game {
     x = wrapX(this.map, x);
     const pid = this.config.playerCivId;
     const tile = tileAt(this.map, x, y);
-    if (!tile || !tile.explored[pid]) return;
+    if (!tile) return;
+    if (!tile.explored[pid]) {
+      // TRIREME-DOTS-UNEXPLORED: a move dot drawn on an unexplored tile is a real move (Civ II
+      // lets units sail or walk into the unknown); the path follows the real terrain.
+      const u = this.selectedUnit();
+      if (u && u.civId === pid && u.movesLeft > 0 && this.pendingTradeUnitId === null && this.moveAttackHints(u).move.some((m) => m.x === x && m.y === y)) {
+        this.tryMoveOrAttack(u, x, y);
+      }
+      return;
+    }
 
     // Trade route destination pick
     if (this.pendingTradeUnitId !== null) {
@@ -5992,7 +6001,7 @@ export class Game {
       else this.playerJustDiscovered = id;
     }
     if (player) {
-      this.playerTechGains.push({ tech: id, via, from: fromCivId, midTurn: this.endTurnLogTurn === null, wasResearching });
+      (this.playerTechGains ??= []).push({ tech: id, via, from: fromCivId, midTurn: (this.endTurnLogTurn ?? null) === null, wasResearching });
       this.checkGovernmentPrompt();
     }
     return true;
@@ -7231,6 +7240,15 @@ export class Game {
     g.lastCombatFeedback = null;
     g.playerCityLossAlerts = [];
     g.combatFeedbackSeq = 0;
+    // BUY-CURRENT-RESEARCH-CRASH: a loaded game is built with Object.create, so class field
+    // initialisers never run; every per-session queue must be set here (e2e checks that a
+    // loaded game has every own field a new game has).
+    g.lastCombatAt = null;
+    g.playerHutFinds = [];
+    g.playerTechGains = [];
+    g.premadeStarts = null;
+    g.endTurnLogTurn = null;
+    g.cityIndex = null;
     g.statusMessage = 'Game loaded.';
     g.log('Game loaded.', 'info');
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
