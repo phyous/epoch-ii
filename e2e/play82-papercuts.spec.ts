@@ -60,7 +60,7 @@ async function settle(page: Page): Promise<number> {
 }
 
 test.describe('play82 papercuts', () => {
-  test('pluralize: "~1 turn", "Goto · 1 step", "0 idle · 1 specialist"', async ({ page }) => {
+  test('pluralize: "1 turn", "Goto · 1 step", "0 idle · 1 specialist"', async ({ page }) => {
     await boot(page);
     const cityId = await settle(page);
     // HUD research ETA at one turn to go.
@@ -72,7 +72,7 @@ test.describe('play82 papercuts', () => {
       civ.researchProgress = Math.max(0, g.researchCost(civ, 'alphabet') - 1);
       w.__epochApp.updateHUD();
     });
-    await expect(page.getByTestId('hud-science-eta')).toHaveText('~1 turn');
+    await expect(page.getByTestId('hud-science-eta')).toHaveText('1 turn');
     // Goto with one step left (unit orders summary).
     const gotoText = await page.evaluate(() => {
       const w = window as unknown as W;
@@ -137,7 +137,7 @@ test.describe('play82 papercuts', () => {
     expect(during.turn).toBe(before.turn + 1);
     expect(during.year).not.toBe(before.year);
     expect(during.turnText).toContain(String(during.turn));
-    // The finished advance and its "~1 turn" are gone from the research well.
+    // The finished advance and its "1 turn" are gone from the research well.
     expect(during.sci).not.toContain('Bronze Working');
     expect(during.eta).toBe('');
   });

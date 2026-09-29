@@ -950,13 +950,25 @@ export class Game {
   }
 
   /**
+   * Turn stamped on new log lines (play84). Everything End Turn N resolves (research,
+   * growth, AI moves, barbarians…) is filed under N + 1: the turn the player first sees it
+   * on, matching the HUD turn, the discovery card's date and the turn report. Lines from the
+   * player's own actions during a turn keep that turn.
+   */
+  private endTurnLogTurn: number | null = null;
+
+  logTurn(): number {
+    return this.endTurnLogTurn ?? this.turn;
+  }
+
+  /**
    * Player-facing log line (also the HUD ticker). `at` pins the event to a tile/city
    * so the turn report and log view can jump there; a "(x,y)" in the text is used
    * as a fallback.
    */
   log(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
     if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
-    this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
+    this.logEntries.push({ turn: this.logTurn(), text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
     if (this.logEntries.length > 100) this.logEntries.shift();
     this.statusMessage = text;
   }
@@ -964,7 +976,7 @@ export class Game {
   /** History-only log line (AI-vs-AI events): does not touch the HUD ticker. */
   logQuiet(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
     if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
-    this.logEntries.push({ turn: this.turn, text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
+    this.logEntries.push({ turn: this.logTurn(), text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
     if (this.logEntries.length > 100) this.logEntries.shift();
   }
 
@@ -5128,6 +5140,15 @@ export class Game {
 
   endTurn(): void {
     if (this.gameOver) return;
+    this.endTurnLogTurn = this.turn + 1;
+    try {
+      this.endTurnSteps();
+    } finally {
+      this.endTurnLogTurn = null;
+    }
+  }
+
+  private endTurnSteps(): void {
     // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
     this.playerCityLossAlerts = [];
     sfxEndTurn();
@@ -5956,7 +5977,7 @@ export class Game {
         }
         const msg = `Archive of Ages: the ${CIVS[civ.id]!.name} learned ${known.name}.`;
         if (civ.id === this.config.playerCivId) this.log(msg, 'tech');
-        else this.logEntries.push({ turn: this.turn, text: msg, kind: 'tech' });
+        else this.logEntries.push({ turn: this.logTurn(), text: msg, kind: 'tech' });
       }
     }
     // Epoch Spire (Apollo Program, SPC-11): every city in the world is revealed to
@@ -5990,7 +6011,7 @@ export class Game {
         this.applyUpgrade(cand, to);
         const msg = `Tinker's Workshop upgraded ${from} to ${to.name}.`;
         if (civ.id === this.config.playerCivId) this.log(msg, 'info');
-        else this.logEntries.push({ turn: this.turn, text: msg, kind: 'info' });
+        else this.logEntries.push({ turn: this.logTurn(), text: msg, kind: 'info' });
       }
     }
   }
