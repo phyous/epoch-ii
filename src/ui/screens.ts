@@ -358,9 +358,9 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   // One primary per view: Save (named form) in game; from the title, Load on the newest save.
   const newest = [...saves.values()].sort((a, b) => b.date - a.date || b.turn - a.turn)[0]?.key ?? null;
   const primaryLoad = !canSave ? newest : null;
-  const row = (key: string, kind: 'quick' | 'manual' | 'auto' | 'named') => {
+  const row = (key: string, kind: 'quick' | 'manual' | 'auto' | 'named', label?: string) => {
     const m = saves.get(key);
-    const title = esc(slotTitle(key, m));
+    const title = esc(label ?? slotTitle(key, m));
     if (!m) {
       if (canSave && kind !== 'auto') {
         return `<li class="sv-card is-empty" data-testid="save-row-${key}">
@@ -409,6 +409,11 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     </li>`;
   };
   const named = [...saves.values()].filter((m) => m.kind === 'named').sort((a, b) => b.date - a.date);
+  // Autosaves rotate through their slots: list them newest first (empty slots last) and
+  // number them in that order, so "Autosave 1" is always the latest.
+  const autoKeys = AUTO_SLOTS.map((k, i) => ({ k, i, m: saves.get(k) }))
+    .sort((a, b) => (b.m?.date ?? -1) - (a.m?.date ?? -1) || (b.m?.turn ?? -1) - (a.m?.turn ?? -1) || a.i - b.i)
+    .map((x) => x.k);
   const used = [...saves.values()].reduce((a, m) => a + (m.size || 0), 0);
   const nothing = !saves.size;
   const body = `
@@ -450,7 +455,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         </ul>
         <div class="sv-section">Autosaves <span class="sv-count">every turn · newest 3 kept</span></div>
         <ul class="sv-list save-list">
-          ${AUTO_SLOTS.map((k) => row(k, 'auto')).join('')}
+          ${autoKeys.map((k, i) => row(k, 'auto', `Autosave ${i + 1}`)).join('')}
         </ul>
         <div class="save-file-row sv-files">
           ${canSave ? `<button type="button" class="btn btn--sm btn--ghost" data-testid="export-current" title="Download the game in progress as a JSON file">${glyph('unload')}Export game to file</button>` : ''}

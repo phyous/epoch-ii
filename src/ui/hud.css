@@ -597,6 +597,10 @@
   opacity: 0.8;
   letter-spacing: 0;
 }
+/* Shift+P and friends: a compact ⇧P badge that fits the corner. */
+.hud2 .act-key--mod { display: inline-flex; align-items: center; gap: 1px; padding: 2px 3px; }
+.hud2 .act-key--mod .act-key-mod { opacity: 0.85; }
+.hud2 .act-btn .act-label .act-count { font-variant-numeric: tabular-nums; }
 /* The one primary tile: brass */
 .hud2 .action-scroll > .act-btn:first-child:not(:disabled):not(.act-disabled):not(.act-danger),
 .hud2 .act-btn.primary {
@@ -854,7 +858,9 @@
 
 .hud2 .ui-toast {
   position: absolute;
-  z-index: 60;
+  /* Above modal windows (.overlay is 100): a toast fired from a window (a deal, a purchase)
+     must be seen; it never takes pointer events. Moments (800+) still cover it. */
+  z-index: 110;
   left: 50%;
   bottom: calc(var(--hud-bottom) + 24px);
   transform: translateX(-50%);

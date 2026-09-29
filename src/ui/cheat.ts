@@ -101,7 +101,7 @@ export function cheatTech(app: App, civId: number, techId: string): void {
   const g = app.game!;
   const civ = g.civs[civId];
   if (!civ || civ.techs.includes(techId)) return;
-  grantTech(g, civ, techId);
+  grantTech(g, civ, techId, 'cheat');
   app.updateHUD();
 }
 

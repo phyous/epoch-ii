@@ -14,6 +14,7 @@ import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
 import { cheb } from './geo';
 import { plural } from './plural';
+import { signed } from './numfmt';
 
 export type AdvisorId = 'domestic' | 'trade' | 'science' | 'military' | 'foreign';
 export type AdvisorMood = 'neutral' | 'pleased' | 'worried';
@@ -132,7 +133,7 @@ export function tradeAdvice(game: Game): CouncilLine {
   }
   const upkeep = civBuildingMaintenance(game.cities, pid, civ);
   const net = income - upkeep;
-  const facts = [`Treasury ${civ.gold} gold`, `${net >= 0 ? '+' : ''}${net} gold a turn`];
+  const facts = [`Treasury ${civ.gold} gold`, `${signed(net)} gold a turn`];
   if (net < 0 && civ.gold + net * 5 < 0) {
     return {
       id: 'trade',
@@ -348,7 +349,7 @@ function armyOf(game: Game, civId: number): number {
   }).length;
 }
 
-const perTurn = (n: number) => `${n >= 0 ? '+' : '−'}${Math.abs(n)} gold a turn`;
+const perTurn = (n: number) => `${signed(n)} gold a turn`;
 
 /**
  * When two advisors' advice pulls in opposite directions, the exchange they have about

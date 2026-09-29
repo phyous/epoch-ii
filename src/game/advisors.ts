@@ -10,6 +10,7 @@ import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
 import { dist } from './geo';
 import { plural } from './plural';
+import { signed, minus } from './numfmt';
 
 /** Card / tip severity — war=danger, warn=attention, ok=all clear. */
 export type AdvisorUrgency = 'war' | 'warn' | 'ok';
@@ -121,7 +122,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         tone: civ.anarchyTurns ? 'warn' : undefined,
       }),
       line(`Cities: ${cities.length} · Pop: ${cities.reduce((s, c) => s + c.size, 0)}`),
-      line(`Net food ${foodNet >= 0 ? '+' : ''}${foodNet} · Shields +${shieldNet}`, {
+      line(`Net food ${signed(foodNet)} · Shields ${signed(shieldNet)}`, {
         tone: foodNet < 0 ? 'warn' : undefined,
         link: domesticCityLink ?? undefined,
       }),
@@ -133,7 +134,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
               : govLink,
           })
         : line('People are content.', { tone: 'ok' }),
-      line(`Treasury: ${civ.gold} gold · Building maint −${civBuildingMaintenance(game.cities, pid, civ)}/turn.`),
+      line(`Treasury: ${civ.gold} gold · Building maint ${minus(civBuildingMaintenance(game.cities, pid, civ))}/turn.`),
       line(`Pollution tiles: ${countCivPollution(game.map, game.cities, pid)} near our cities (${countGlobalPollution(game.map)} worldwide).`),
     ],
     links: [govLink, ...(domesticCityLink ? [domesticCityLink] : [])],

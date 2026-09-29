@@ -300,6 +300,16 @@ export class Moments {
     return out;
   }
 
+  /**
+   * BOUGHT-TECH-NOT-REPORTED: advances gained during the turn (bought, traded, stolen…) get
+   * the same discovery card, right away. Null when moments are off (the caller toasts).
+   */
+  techGained(ids: string[], eyebrow: string): Promise<void> | null {
+    if (this.mode === 'off' || !this.game || !ids.length) return null;
+    this.enqueue(techMoment(this, ids, eyebrow));
+    return this.play();
+  }
+
   /** Rival wonder starts not yet announced (checked after every End Turn; public for tests). */
   rivalStarts(): MomentSpec[] {
     const g = this.game!;

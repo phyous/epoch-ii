@@ -23,6 +23,8 @@ export interface Notif {
   civId?: number;
   unread?: boolean;
   born?: number;
+  /** What a tap does when there is no place to jump to (e.g. a new advance opens the tech tree). */
+  onOpen?: () => void;
 }
 
 export interface NotifHost {
@@ -114,7 +116,7 @@ export class Notifications {
 
   private row(n: Notif): string {
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-    const jump = n.x !== undefined || n.cityId !== undefined;
+    const jump = n.x !== undefined || n.cityId !== undefined || !!n.onOpen;
     return `<li class="notif-item notif--${n.kind}${n.unread ? ' is-unread' : ''}" data-notif="${esc(n.id)}" data-testid="notif">
       <button type="button" class="notif" data-notif-open="${esc(n.id)}" title="${esc(n.text)}${jump ? ' — show' : ''}" aria-label="${esc(n.text)}">
         <span class="notif-ico" aria-hidden="true">${this.icon(n)}</span>
@@ -237,7 +239,8 @@ export class Notifications {
     const n = this.items.find((o) => o.id === id);
     if (!n) return;
     n.unread = false;
-    if (n.cityId !== undefined && n.x === undefined) this.host.openCityById(n.cityId);
+    if (n.onOpen && n.x === undefined && n.cityId === undefined) n.onOpen();
+    else if (n.cityId !== undefined && n.x === undefined) this.host.openCityById(n.cityId);
     else if (n.x !== undefined && n.y !== undefined) this.host.jumpTo(n.x, n.y, n.cityId);
     this.render();
   }

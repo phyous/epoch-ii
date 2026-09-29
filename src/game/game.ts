@@ -351,6 +351,21 @@ setFemaleDefault((civId: number) => {
   return !!d && d.leader === d.leaderFemale;
 });
 
+/** How a civ came by an advance other than its own research (Game.gainTech). */
+export type TechGainVia = 'bought' | 'traded' | 'gift' | 'surrender' | 'seized' | 'stolen' | 'village' | 'free' | 'archive' | 'cheat';
+
+/** An advance the player gained outside research, waiting for the UI to announce it. */
+export interface PlayerTechGain {
+  tech: string;
+  via: TechGainVia;
+  /** The civ it came from (bought / traded / gifted / surrendered / seized / stolen). */
+  from?: number;
+  /** Gained during the player's turn (not while End Turn resolved). */
+  midTurn: boolean;
+  /** It was the advance the player was researching. */
+  wasResearching: boolean;
+}
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -399,6 +414,8 @@ export class Game {
   playerJustDiscovered: string | null = null;
   /** PLAY83: the player's village (hut) results the UI has not announced yet. Not persisted. */
   playerHutFinds: string[] = [];
+  /** Advances the player gained outside their own research, for the UI to announce (gainTech). Not persisted. */
+  playerTechGains: PlayerTechGain[] = [];
   /**
    * Player cities that just became Idle after production complete (natural or rush).
    * UI opens a blocking production picker. Persisted so Save→Load keeps the prompt.
@@ -548,6 +565,7 @@ export class Game {
       unitsAt: (x, y) => this.unitsAt(x, y),
       capitalOf: (civId) => this.cities.find((c) => c.civId === civId && c.buildings.includes('palace')),
       manhattanBuilt: () => manhattanBuilt(this),
+      gainTech: (civ, techId, fromCivId) => this.gainTech(civ, techId, 'stolen', fromCivId),
       atWar: (a, b) => !!this.civs[a] && !!this.civs[b] && areAtWar(this.civs[a]!, this.civs[b]!),
       inDisorder: (c) => isInDisorder(c),
       geo: () => this.map,
@@ -2941,9 +2959,8 @@ export class Game {
       const options = victim.techs.filter((t) => !known.has(t) && TECHS.some((d) => d.id === t)).sort();
       if (options.length) {
         const tech = this.rng.pick(options);
-        grantTech(this, captor, tech);
+        grantTech(this, captor, tech, 'seized', victim.id);
         parts.push(`seized the secret of ${TECHS.find((d) => d.id === tech)?.name ?? tech}`);
-        this.checkGovernmentPrompt();
       }
     }
     return parts.length ? ` The ${CIVS[newCivId]?.name ?? 'captors'} ${parts.join(' and ')}.` : '';
@@ -5281,9 +5298,13 @@ export class Game {
 
   /** Per-civ taxes, maintenance, research, pollution and wonder upkeep for one turn. */
   processCivEconomy(civ: CivState): void {
+    const govWas = civ.government;
     const anarch = tickAnarchy(civ, this.turn);
     if (anarch) {
-      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info');
+      // GOV-TAKES-EFFECT: the line that says the new government took effect is tagged with the
+      // player's civ so it joins the turn report (the app also puts it in the notification stack).
+      const changed = civ.government !== govWas ? [civ.id] : undefined;
+      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info', undefined, changed);
       else this.logQuiet(`${CIVS[civ.id]!.name}: ${anarch}`, 'info', null, [civ.id]);
     }
     // Government changed (or anarchy ended): keep rates inside the new cap.
@@ -5942,13 +5963,39 @@ export class Game {
     const cur = civ.researching && !civ.techs.includes(civ.researching) ? TECHS.find((t) => t.id === civ.researching) : undefined;
     const pick = cur ?? [...avail].sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id))[0];
     if (!pick) return null;
-    civ.techs.push(pick.id);
-    if (civ.researching === pick.id) {
-      civ.researching = null;
-      civ.researchProgress = 0;
-    }
-    if (civ.id === this.config.playerCivId && this.config.scenario !== 'tiny') this.playerJustDiscovered = pick.id;
+    this.gainTech(civ, pick.id, 'free');
     return pick.name;
+  }
+
+  /**
+   * The one path for every advance a civ gains other than finishing its own research:
+   * bought, traded, gifted, surrendered, seized with a city, stolen by a Diplomat, village
+   * scrolls, Philosophy / Darwin / Archive free advances.
+   *
+   * Current research is only touched when the gained advance IS the current research: the
+   * beakers already spent stay for the next pick (as after a discovery), a research goal
+   * moves on to its next step, and otherwise the slot empties and the player is asked to
+   * choose (playerJustDiscovered, as a normal discovery). Any other research is kept.
+   * The player's gains are queued on `playerTechGains` for the UI (discovery card or
+   * toast, and the turn report). Returns false when the civ already knew it.
+   */
+  gainTech(civ: CivState, id: string, via: TechGainVia, fromCivId?: number): boolean {
+    if (!id || civ.techs.includes(id) || !TECHS.some((t) => t.id === id)) return false;
+    const player = civ.id === this.config.playerCivId;
+    const wasResearching = civ.researching === id;
+    civ.techs.push(id);
+    if (wasResearching) civ.researching = null;
+    // A goal reached outright is cleared; an emptied slot takes the goal's next step.
+    const step = advanceResearchGoal(civ);
+    if (wasResearching && !step && player) {
+      if (this.config.scenario === 'tiny') ensureResearching(civ, { autoPick: true });
+      else this.playerJustDiscovered = id;
+    }
+    if (player) {
+      this.playerTechGains.push({ tech: id, via, from: fromCivId, midTurn: this.endTurnLogTurn === null, wasResearching });
+      this.checkGovernmentPrompt();
+    }
+    return true;
   }
 
   /**
@@ -5970,11 +6017,7 @@ export class Game {
         (t) => !civ.techs.includes(t.id) && met.filter((o) => o.techs.includes(t.id)).length >= 2
       );
       if (known) {
-        civ.techs.push(known.id);
-        if (civ.researching === known.id) {
-          civ.researching = null;
-          civ.researchProgress = 0;
-        }
+        this.gainTech(civ, known.id, 'archive');
         const msg = `Archive of Ages: the ${CIVS[civ.id]!.name} learned ${known.name}.`;
         if (civ.id === this.config.playerCivId) this.log(msg, 'tech');
         else this.logEntries.push({ turn: this.logTurn(), text: msg, kind: 'tech' });

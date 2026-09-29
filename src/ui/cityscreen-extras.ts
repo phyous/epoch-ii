@@ -12,6 +12,7 @@ import { esc } from './screens';
 import { glyph } from './glyphs';
 import { emptyState } from './emptyState';
 import { sfxUiClick, sfxUnitSelect } from '../game/sound';
+import { signed } from '../game/numfmt';
 
 /** Own cities in a stable order (capital first, then founding order). */
 export function ownCityCycle(app: App): City[] {
@@ -127,7 +128,7 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number): st
       <div class="fb-grid" style="--fb-cells:${cells}">${grid}</div>
       ${kept ? `<div class="granary-line" data-testid="granary-line" style="left:${granaryPct}%" title="Granary: keeps ${kept} food when the city grows"><span>Granary</span></div>` : ''}
     </div>
-    <div class="box-nums">${city.food} / ${needed} <span class="muted">· ${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}/turn</span></div>
+    <div class="box-nums">${city.food} / ${needed} <span class="muted">· ${signed(foodPerTurn)}/turn</span></div>
     <div class="fb-eta fb-${tone || 'ok'}" data-testid="food-eta">${eta}${kept ? ` · <span class="muted">Granary keeps ${kept}</span>` : ''}</div>
   </div>`;
 }
@@ -143,8 +144,12 @@ export function wheelToHorizontal(el: HTMLElement): void {
     (ev) => {
       if (ev.ctrlKey || Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
       const maxX = el.scrollWidth - el.clientWidth;
-      // A strip that mostly overflows sideways (a few px of vertical slack is fine).
+      // Only a strip that really scrolls sideways takes the wheel: it overflows horizontally
+      // (a few px of vertical slack is fine) AND can be scrolled (overflow-x auto/scroll —
+      // an overflow-x: hidden list still moves under scrollLeft and swallowed the wheel).
+      // Anything else lets it through, so the column scrolls vertically.
       if (maxX <= 1 || el.scrollHeight - el.clientHeight > maxX) return;
+      if (!/^(auto|scroll)$/.test(getComputedStyle(el).overflowX)) return;
       const step = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? el.clientWidth : 1);
       const next = Math.max(0, Math.min(maxX, el.scrollLeft + step));
       if (next === el.scrollLeft) return;

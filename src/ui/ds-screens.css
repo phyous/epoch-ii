@@ -267,6 +267,13 @@
 
 /* Hall of Fame window on the title screen */
 .ds.hof-win { width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 64px); }
+/* Phones: "Hall of Fame" stays on one line and the subtitle drops under it, whole (it was
+   wrapping the title and cutting the subtitle to "top 5 by rati…"). */
+@media (max-width: 520px) {
+  .ds.hof-win .win__head { flex-wrap: wrap; column-gap: var(--sp-2); row-gap: 0; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+  .ds.hof-win .win__title { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+  .ds.hof-win .win__meta { order: 3; flex: 1 0 100%; margin: 0; white-space: normal; overflow: visible; text-overflow: clip; }
+}
 
 /* ───────────────────────── Victory / defeat (task 32) ───────────────────────── */
 .overlay.endgame-host { background: var(--oak-950, #0d0906); align-items: stretch; justify-content: stretch; padding: 0; }
