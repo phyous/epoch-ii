@@ -144,7 +144,9 @@ export function enterHut(game: Game, unit: Unit): string | null {
       if (c.buildings.includes('palace') && game.cities.some((o) => o.civId === unit.civId && o.id !== c.id && o.buildings.includes('palace'))) {
         c.buildings = c.buildings.filter((b) => b !== 'palace');
       }
-      msg = `${who} found a friendly village that joins us as the city of ${c.name}!`;
+      // Written from the finder's side: "us" only when it is the player's village.
+      const joins = unit.civId === game.config.playerCivId ? 'us' : 'them';
+      msg = `${who} found a friendly village that joins ${joins} as the city of ${c.name}!`;
       game.refreshVision(unit.civId);
       break;
     }

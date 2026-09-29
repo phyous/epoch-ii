@@ -174,7 +174,10 @@ test.describe('Diplomacy desktop 1280x800', () => {
     // design2 audience scene: proposals are grouped under text tabs (Treaties · Knowledge ·
     // Envoys & gifts); open the tab that holds the proposal before clicking it.
     await page.getByTestId('dm-tab-envoys').click();
+    // play82: rows select, the footer primary proposes (same on every tab).
     await page.getByTestId('dm-embassy').click();
+    await expect(page.getByTestId('dm-primary')).toHaveText('Propose embassies');
+    await page.getByTestId('dm-primary').click();
     await expect(page.getByTestId('dm-speech')).toContainText(/envoys/i);
     // A tech swap gets a verdict line either way.
     await page.getByTestId('dm-tab-knowledge').click();
@@ -208,6 +211,8 @@ test.describe('Diplomacy phone 390x844', () => {
     // design2 audience scene: tribute lives under the "Envoys & gifts" tab.
     await page.getByTestId('dm-tab-envoys').tap();
     await page.getByTestId('dm-tribute').tap();
+    await expect(page.getByTestId('dm-primary')).toContainText('Demand');
+    await page.getByTestId('dm-primary').tap();
     await expect(page.getByTestId('dm-speech')).not.toHaveText('');
     await expect(page.locator('[data-testid="dm-portrait"] .civ-portrait-img.is-loaded')).toHaveCount(1);
     await page.screenshot({ path: path.join(SHOTS, 'meeting-reply-390x844.png') });

@@ -9,6 +9,7 @@ import { COMMODITIES, citySupplies, cityDemands, routesOf } from './trade';
 import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
 import { dist } from './geo';
+import { plural } from './plural';
 
 /** Card / tip severity — war=danger, warn=attention, ok=all clear. */
 export type AdvisorUrgency = 'war' | 'warn' | 'ok';
@@ -125,7 +126,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         link: domesticCityLink ?? undefined,
       }),
       unhappyCities
-        ? line(`${unhappyCities} cities in disorder — raise luxuries or build temples.`, {
+        ? line(`${plural(unhappyCities, 'city', 'cities')} in disorder — raise luxuries or build temples.`, {
             tone: 'war',
             link: firstDisorder
               ? { label: `Open ${firstDisorder.name}`, panel: 'city', cityId: firstDisorder.id }

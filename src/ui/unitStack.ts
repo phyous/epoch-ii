@@ -12,6 +12,7 @@ import { UNIT_TYPES } from '../game/types';
 import { sameXY } from '../game/geo';
 import { sfxUnitSelect } from '../game/sound';
 import './unitStack.css';
+import { plural } from '../game/plural';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -61,7 +62,7 @@ export function unitStackHtml(app: App, x: number, y: number, min = 2): string {
       </button></li>`;
     })
     .join('');
-  return `<div class="unit-stack" data-testid="unit-stack"><div class="t-eyebrow unit-stack-head">${units.length} units here</div><ul class="unit-stack-list">${rows}</ul></div>`;
+  return `<div class="unit-stack" data-testid="unit-stack"><div class="t-eyebrow unit-stack-head">${plural(units.length, 'unit')} here</div><ul class="unit-stack-list">${rows}</ul></div>`;
 }
 
 /** Activate a unit: select it and wake it from sentry / skip (Civ II status-panel click). */

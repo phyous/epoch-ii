@@ -5583,7 +5583,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('citizen-strip')).not.toContainText('No citizens');
     await expect(page.getByTestId('citizen-entertainer')).toHaveCount(1);
     await expect(page.getByTestId('spec-entertainer')).toHaveCount(1);
-    await expect(page.getByTestId('specialist-idle')).toHaveText('0 idle · 1 specialists');
+    await expect(page.getByTestId('specialist-idle')).toHaveText('0 idle · 1 specialist');
     const withdrawn = await page.evaluate(() => {
       const w = window as unknown as W;
       const g = w.__epochGame;

@@ -241,6 +241,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
+import { plural, nounFor } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -3053,7 +3054,7 @@ export class Game {
     }
     for (const row of this.map.tiles) for (const t of row) t.explored[slot.id] = t.explored[slot.id] || t.explored[victimId]!;
     this.ensurePalace(slot.id);
-    const msg = `Civil war! ${rebels.length} ${CIVS[victimId]!.adjective} cities break away to form the ${CIVS[slot.id]!.name}.`;
+    const msg = `Civil war! ${rebels.length} ${CIVS[victimId]!.adjective} ${nounFor(rebels.length, 'city', 'cities')} break away to form the ${CIVS[slot.id]!.name}.`;
     this.logFor(msg, 'victory', rebels[0], [victimId, slot.id, captorId]);
     if (victimId === this.config.playerCivId) this.playerCityLossAlerts.push(msg);
     this.refreshVision();
@@ -6173,10 +6174,10 @@ export class Game {
     this.addMilestone('space', `The ${name} launched a spaceship from ${cap.name}`, [civId]);
     const pct = Math.round(st.success * 100);
     if (civId === this.config.playerCivId) {
-      this.log(`Our spaceship lifts off from ${cap.name}! Arrival in ${st.flightTurns} turns (${pct}% success).`, 'victory', cap);
+      this.log(`Our spaceship lifts off from ${cap.name}! Arrival in ${plural(st.flightTurns, 'turn')} (${pct}% success).`, 'victory', cap);
     } else {
       this.log(
-        `WARNING: the ${name} launched a spaceship from ${cap.name}! It arrives in ${st.flightTurns} turns (${pct}% success) — capture ${cap.name} to stop it.`,
+        `WARNING: the ${name} launched a spaceship from ${cap.name}! It arrives in ${plural(st.flightTurns, 'turn')} (${pct}% success) — capture ${cap.name} to stop it.`,
         'victory',
         cap
       );

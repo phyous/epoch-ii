@@ -12,6 +12,7 @@ import type { Game } from './game';
 import { scoreBreakdown } from './victory';
 import { advanceResearchGoal } from './tech';
 import { cheb } from './geo';
+import { plural } from './plural';
 
 export type DiploAction =
   | 'peace'
@@ -143,7 +144,7 @@ export function makeCeasefire(a: CivState, b: CivState, turns = 16): string {
     if (!d.lastCeasefire) d.lastCeasefire = {};
     d.lastCeasefire[pairKey(a.id, b.id)] = g.turn;
   }
-  return `Cease-fire between ${CIVS[a.id]!.name} and ${CIVS[b.id]!.name} (${turns} turns).`;
+  return `Cease-fire between ${CIVS[a.id]!.name} and ${CIVS[b.id]!.name} (${plural(turns, 'turn')}).`;
 }
 
 export function formAlliance(a: CivState, b: CivState): string {

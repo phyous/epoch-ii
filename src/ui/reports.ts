@@ -22,6 +22,7 @@ import { citizenSrc } from './eraArt';
 import { esc, fmtYear } from './screens';
 import { openPediaEntry, openTaxRates } from './commands';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
+import { plural } from '../game/plural';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -370,7 +371,7 @@ export function renderIntelTab(app: App): string {
           <dt>Treasury</dt><dd data-testid="intel-gold">${c.gold} gold</dd>
           <dt>Researching</dt><dd>${esc(research)}</dd>
           <dt>Advances</dt><dd data-testid="intel-techs">${c.techs.length} known · ${theyHave.length} we lack · ${weHave} they lack</dd>
-          <dt>Military</dt><dd>${units} units</dd>
+          <dt>Military</dt><dd>${plural(units, 'unit')}</dd>
           <dt>Personality</dt><dd>${esc(traitLabels(c.id).join(', '))} · reputation ${esc(reputationLabel(reputationOf(g, c.id)))}</dd>
         </dl>
         <div class="intel-sub">Cities (${cities.length})</div>

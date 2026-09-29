@@ -40,6 +40,11 @@ export interface TutorialDef {
   body: string;
   /** Civilopedia entry for "Learn more". */
   pedia?: string;
+  /**
+   * Time-sensitive: taught the moment it happens (first contact, war, revolution,
+   * disorder), ahead of any queued evergreen card, which steps aside and comes back later.
+   */
+  urgent?: boolean;
   when: (g: Game) => boolean;
 }
 
@@ -74,6 +79,7 @@ export const TUTORIALS: TutorialDef[] = [
   },
   {
     id: 'disorder',
+    urgent: true,
     title: 'Civil disorder',
     body: 'More unhappy than happy citizens: the city produces nothing but food until order returns. Make entertainers, raise the luxury rate, build a Temple, or station martial-law units under Monarchy or Communism.',
     pedia: 'rules_happiness',
@@ -88,12 +94,14 @@ export const TUTORIALS: TutorialDef[] = [
   },
   {
     id: 'contact',
+    urgent: true,
     title: 'First contact',
     body: 'You have met another civilization. Open Foreign Affairs to talk: exchange embassies, trade advances, or make peace. Keeping your word builds reputation; breaking treaties ruins it.',
     when: (g) => (g.playerCiv.met ?? []).some((id) => id !== g.config.playerCivId && !g.civs[id]?.isBarbarian),
   },
   {
     id: 'war',
+    urgent: true,
     title: 'At war',
     body: 'Units attack by moving into an enemy. Terrain, fortification, walls and veteran status all multiply defence, so check the odds before you strike. A city captured keeps some of its improvements.',
     pedia: 'rules_combat',
@@ -101,6 +109,7 @@ export const TUTORIALS: TutorialDef[] = [
   },
   {
     id: 'anarchy',
+    urgent: true,
     title: 'Revolution',
     body: 'The old order has fallen. During Anarchy there is no science and little tax, and unhappiness runs high; the new government takes over in a few turns.',
     when: (g) => (g.playerCiv.anarchyTurns ?? 0) > 0,
@@ -203,20 +212,29 @@ export function tutorialEnabled(): boolean {
   return gamePref('tutorial') && tipsEnabled();
 }
 
-/** The first concept that applies now and has not been taught (pure; for tests). */
-export function nextTutorial(g: Game, seen: readonly TutorialId[] = readSeen()): TutorialDef | null {
-  for (const t of TUTORIALS) {
-    if (seen.includes(t.id)) continue;
+/**
+ * The concept to teach now (pure; for tests): the first urgent one that applies and has not
+ * been taught, else the first evergreen one in list order. Urgent first so e.g. "First
+ * contact" is shown on the turn you meet someone, not queued behind growth / improvements
+ * (play82: contact on T14, card on T31).
+ */
+export function nextTutorial(g: Game, seen: readonly TutorialId[] = readSeen(), urgentOnly = false): TutorialDef | null {
+  const due = (t: TutorialDef) => {
+    if (seen.includes(t.id)) return false;
     try {
-      if (t.when(g)) return t;
+      return t.when(g);
     } catch {
-      /* a concept check must never break the HUD */
+      return false; /* a concept check must never break the HUD */
     }
-  }
-  return null;
+  };
+  const urgent = TUTORIALS.find((t) => t.urgent && due(t));
+  if (urgent || urgentOnly) return urgent ?? null;
+  return TUTORIALS.find(due) ?? null;
 }
 
-let shown: { id: TutorialId; el: HTMLElement; timer: number } | null = null;
+let shown: { id: TutorialId; el: HTMLElement; timer: number; deferred?: boolean } | null = null;
+
+const SHOW_MS = 16000;
 
 function close(app: App, markRead = true): void {
   const cur = shown;
@@ -225,6 +243,10 @@ function close(app: App, markRead = true): void {
   window.clearTimeout(cur.timer);
   if (markRead) markSeen(cur.id);
   void app;
+  // Out of the way at once (a preempting card may mount during the fade).
+  cur.el.dataset.testid = 'tutorial-card-leaving';
+  cur.el.querySelectorAll('[data-testid]').forEach((e) => e.removeAttribute('data-testid'));
+  cur.el.inert = true;
   cur.el.classList.add('is-leaving');
   window.setTimeout(() => cur.el.remove(), 180);
 }
@@ -240,12 +262,28 @@ export function checkTutorial(app: App): void {
   // picker): hold it back, paused, and bring it out once the window closes (this runs on
   // every HUD refresh).
   const blocked = !!app.root.querySelector('[data-testid="overlay"]:not(.hidden), [data-testid="moment-layer"]');
+  // A card whose element is gone (new game / load rebuilt the HUD) no longer counts as shown;
+  // it used to hold the one card slot for good. Not marked read: it was never seen.
+  if (shown && !shown.el.isConnected) {
+    window.clearTimeout(shown.timer);
+    shown = null;
+  }
+  // An urgent concept that just happened preempts an evergreen card still on screen; the
+  // evergreen one is not marked read, so it comes back afterwards.
+  if (shown && !blocked && !TUTORIALS.find((d) => d.id === shown!.id)?.urgent && nextTutorial(g, readSeen(), true)) {
+    close(app, false);
+  }
   if (shown) {
     shown.el.classList.toggle('is-deferred', blocked);
-    window.clearTimeout(shown.timer);
-    if (!blocked) {
-      const cur = shown;
-      cur.timer = window.setTimeout(() => close(app), 16000);
+    // Pause while a window covers it and restart once it is back. Only on that change: the
+    // timer used to restart on every HUD refresh, so a card stayed up for as long as you
+    // kept playing and every later concept (first contact…) queued behind it.
+    if (blocked && !shown.deferred) {
+      window.clearTimeout(shown.timer);
+      shown.deferred = true;
+    } else if (!blocked && shown.deferred) {
+      shown.deferred = false;
+      shown.timer = window.setTimeout(() => close(app), SHOW_MS);
     }
     return;
   }
@@ -271,7 +309,7 @@ export function checkTutorial(app: App): void {
       <button type="button" class="btn btn--primary btn--sm" data-testid="tutorial-ok">Got it</button>
     </div>`;
   host.appendChild(el);
-  const timer = window.setTimeout(() => close(app), 16000);
+  const timer = window.setTimeout(() => close(app), SHOW_MS);
   shown = { id: t.id, el, timer };
   // A window can open without a HUD refresh (e.g. the forced research picker 1.6 s after the
   // first city): watch for it and step aside until the next checkTutorial.
@@ -281,6 +319,7 @@ export function checkTutorial(app: App): void {
     if (blocked && !el.classList.contains('is-deferred')) {
       el.classList.add('is-deferred');
       window.clearTimeout(shown.timer);
+      shown.deferred = true;
     }
   });
   watch.observe(app.root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
