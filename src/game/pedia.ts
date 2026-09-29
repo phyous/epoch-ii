@@ -126,7 +126,7 @@ function unitEntry(u: UnitType): PediaEntry {
     id: u.id,
     category: 'units',
     name: u.name,
-    blurb: `${u.domain} · A${u.attack}/D${u.defense} · Mv ${u.moves} · HP ${hp / 10} · FP ${fp} · ${u.cost} shields`,
+    blurb: `${u.domain} · A${u.attack}/D${u.defense} · Mv ${u.moves} · HP ${hp} · FP ${fp} · ${u.cost} shields`,
     lines: [
       `Domain: ${u.domain} · Role: ${u.role}`,
       `Attack ${u.attack} · Defense ${u.defense} · Moves ${u.moves}`,
