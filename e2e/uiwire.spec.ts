@@ -672,7 +672,7 @@ test.describe('UI wiring (desktop)', () => {
     await page.getByTestId('btn-loss-ok').click();
     await expect(page.getByTestId('city-loss-alert')).toBeHidden();
     const net = await page.evaluate(() => (window as unknown as W).__epochApp.netGold());
-    await expect(page.getByTestId('hud-gold-net')).toHaveText(net.net >= 0 ? `+${net.net}` : `−${-net.net}`);
+    await expect(page.getByTestId('hud-gold-net')).toHaveText(net.net > 0 ? `+${net.net}` : net.net < 0 ? `−${-net.net}` : '0');
     // Force a deficit: warning appears in the look-ahead
     const warn = await page.evaluate(() => {
       const w = window as unknown as W;

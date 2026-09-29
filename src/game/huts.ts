@@ -154,16 +154,8 @@ export function enterHut(game: Game, unit: Unit): string | null {
       techs.sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id));
       const pool = techs.slice(0, Math.min(3, techs.length));
       const tech = game.rng.pick(pool);
-      civ.techs.push(tech.id);
-      if (civ.researching === tech.id) {
-        civ.researching = null;
-        civ.researchProgress = 0;
-        if (unit.civId === game.config.playerCivId && game.config.scenario !== 'tiny') {
-          game.playerJustDiscovered = tech.id;
-        }
-      }
+      game.gainTech(civ, tech.id, 'village');
       msg = `${who} learned ${tech.name} from village scrolls.`;
-      if (unit.civId === game.config.playerCivId) game.checkGovernmentPrompt();
       break;
     }
     case 'mercenaries': {

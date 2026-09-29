@@ -117,7 +117,7 @@ function nextOptions(game: Game, beakers: number): { tech: TechDef; turns: numbe
   return scored.slice(0, 3);
 }
 
-export function techMoment(m: Moments, learned: string[]): MomentSpec {
+export function techMoment(m: Moments, learned: string[], eyebrowText?: string): MomentSpec {
   const g = m.game!;
   const civ = g.playerCiv;
   const compact = m.app.isCompact();
@@ -138,7 +138,7 @@ export function techMoment(m: Moments, learned: string[]): MomentSpec {
   const eraName = main.era[0]!.toUpperCase() + main.era.slice(1);
   const current = civ.researching ? TECHS.find((t) => t.id === civ.researching) : null;
   const curTurns = current && beakers > 0 ? estimateResearchTurns(civ, current, beakers, g.researchCost(civ, current.id)) : Infinity;
-  const eyebrow = techs.length > 1 ? `${techs.length} advances discovered` : 'Your scholars have discovered';
+  const eyebrow = eyebrowText ?? (techs.length > 1 ? `${techs.length} advances discovered` : 'Your scholars have discovered');
   const html = `
     <div class="mo-rays" aria-hidden="true"></div>
     <div class="mo-glow" aria-hidden="true"></div>

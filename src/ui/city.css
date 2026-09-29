@@ -88,6 +88,12 @@
   color: var(--ink-900);
 }
 .city-v2 .city2-col { min-height: 0; overflow: auto; overscroll-behavior: none; }
+/* CITY-RIGHT-COLUMN-WHEEL: the app-wide `overscroll-behavior: none` (responsive.css) also sits
+   on every box inside the columns, and some of them are scroll containers that cannot move
+   (the catalogue list when it fits, ellipsis names with overflow hidden). The wheel stopped
+   on them and never reached the column. Inside a column, chain to it; the column itself still
+   stops at its edges. */
+.city-v2 .city2-col :where(*) { overscroll-behavior: auto; }
 .city-v2 .city-col-left { padding: var(--sp-5) var(--sp-5) var(--sp-6); border-right: var(--hairline-parch); }
 .city-v2 .city-col-right { padding: var(--sp-5) var(--sp-5) var(--sp-6); border-left: var(--hairline-parch); display: flex; flex-direction: column; }
 .city-v2 .city-col-mid { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4); overflow: hidden; }

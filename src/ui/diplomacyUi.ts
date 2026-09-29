@@ -775,9 +775,10 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   });
   const propose = (p: Proposal) => {
     const r = g.playerPropose(civId, p);
-    host.updateHUD();
     showDiploMeeting(host, civId, r.reason, r.accepted ? 'yes' : 'no');
     if (r.accepted && r.message) host.showToast(r.message);
+    // After the reply: an advance bought or traded is announced over it (discovery card / toast).
+    host.updateHUD();
   };
   overlay.querySelectorAll('[data-dm]').forEach((el) => {
     el.addEventListener('click', () => {

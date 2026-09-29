@@ -8,7 +8,7 @@
  */
 import type { CivState, GovernmentId, Unit } from './types';
 import { CIVS, BARBARIAN_CIV_ID, TECHS, UNIT_TYPES } from './types';
-import type { Game } from './game';
+import type { Game, TechGainVia } from './game';
 import { scoreBreakdown } from './victory';
 import { advanceResearchGoal } from './tech';
 import { cheb } from './geo';
@@ -1020,7 +1020,7 @@ export function surrenderTo(game: Game, loser: CivState, winner: CivState, gold:
   loser.gold -= paid;
   winner.gold += paid;
   const given = techs.filter((t) => loser.techs.includes(t) && !winner.techs.includes(t));
-  for (const t of given) grantTech(game, winner, t);
+  for (const t of given) grantTech(game, winner, t, 'surrender', loser.id);
   const cf = makeCeasefire(loser, winner);
   const names = given.map((t) => TECHS.find((x) => x.id === t)?.name ?? t);
   return `The ${CIVS[loser.id]!.name} surrender to the ${CIVS[winner.id]!.name}${paid ? `, paying ${paid} gold` : ''}${names.length ? ` and handing over ${names.join(' and ')}` : ''}. ${cf}`;
@@ -1035,14 +1035,13 @@ export function surrenderTerms(game: Game, loser: CivState, winner: CivState): {
   return { gold: Math.floor(loser.gold / 2), techs };
 }
 
-export function grantTech(game: Game, civ: CivState, id: string): void {
-  const wasResearching = civ.researching === id;
-  grantTechRaw(civ, id);
-  if (civ.id === game.config.playerCivId && wasResearching && !civ.researching) {
-    (game as Game & { playerJustDiscovered: string | null }).playerJustDiscovered = id;
+export function grantTech(game: Game, civ: CivState, id: string, via: TechGainVia = 'traded', fromCivId?: number): void {
+  // The Game's one tech-gain path: research kept unless this was it, the player told.
+  if (typeof game.gainTech === 'function') {
+    game.gainTech(civ, id, via, fromCivId);
+    return;
   }
-  // A traded/stolen government tech raises the "Revolution?" prompt.
-  if (civ.id === game.config.playerCivId) (game as Game).checkGovernmentPrompt?.();
+  grantTechRaw(civ, id);
 }
 
 // ---------------------------------------------------------------------------
@@ -1294,8 +1293,8 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
     case 'alliance':
       return formAlliance(from, to);
     case 'tech-swap': {
-      grantTech(game, to, p.give);
-      grantTech(game, from, p.take);
+      grantTech(game, to, p.give, 'traded', fromId);
+      grantTech(game, from, p.take, 'traded', toId);
       adjustAttitude(from, toId, 6);
       adjustAttitude(to, fromId, 6);
       d.stats.techTrades++;
@@ -1304,7 +1303,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
     case 'buy-tech': {
       from.gold -= p.gold;
       to.gold += p.gold;
-      grantTech(game, from, p.take);
+      grantTech(game, from, p.take, 'bought', toId);
       adjustAttitude(to, fromId, 4);
       d.stats.techTrades++;
       return `The ${cf.name} buy ${techName(p.take)} from the ${ct.name} for ${p.gold} gold.`;
@@ -1312,7 +1311,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
     case 'sell-tech': {
       to.gold -= p.gold;
       from.gold += p.gold;
-      grantTech(game, to, p.give);
+      grantTech(game, to, p.give, 'bought', fromId);
       adjustAttitude(to, fromId, 4);
       d.stats.techTrades++;
       return `The ${cf.name} sell ${techName(p.give)} to the ${ct.name} for ${p.gold} gold.`;
@@ -1347,7 +1346,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
     case 'gift-gold':
       return giftGold(from, to, p.gold);
     case 'gift-tech': {
-      grantTech(game, to, p.give);
+      grantTech(game, to, p.give, 'gift', fromId);
       adjustAttitude(to, fromId, Math.min(20, Math.round(techValue(p.give) / 8)));
       return `The ${cf.name} share ${techName(p.give)} with the ${ct.name}.`;
     }

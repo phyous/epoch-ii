@@ -87,6 +87,8 @@ export interface SpyRules {
   inDisorder(city: City): boolean;
   /** Map geometry (distances wrap east–west on round worlds). */
   geo(): GeoMap;
+  /** Give `civ` a stolen advance through the Game's one tech-gain path (research, UI notice). */
+  gainTech?(civ: CivState, techId: string, fromCivId: number): void;
 }
 
 let spyRules: SpyRules | null = null;
@@ -307,7 +309,8 @@ export function performSpyAction(
         return { success: false, consumed: true, incident: true, message: `Our ${name} was caught stealing secrets in ${city.name}!` };
       }
       const tech = chosen ?? rng.pick(theirs);
-      actor.techs.push(tech);
+      if (spyRules?.gainTech) spyRules.gainTech(actor, tech, target.id);
+      else actor.techs.push(tech);
       city.techStolenBy = [...(city.techStolenBy ?? []).filter((c) => c !== actor.id), actor.id];
       const techName = TECHS.find((t) => t.id === tech)?.name ?? tech;
       return { success: true, ...getaway(unit, rng), message: `Stole ${techName} from the ${civName}!`, stolenTech: tech };

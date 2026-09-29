@@ -22,6 +22,7 @@ import { esc, fmtYear } from './screens';
 import { openPediaEntry, openTaxRates } from './commands';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
 import { plural } from '../game/plural';
+import { signed, minus } from '../game/numfmt';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -98,7 +99,7 @@ function overviewKpis(app: App, id: AdvisorReport['id']): string {
   }
   const ng = app.netGold();
   const routes = cities.reduce((a, c) => a + (Array.isArray(c.tradeRoutes) ? c.tradeRoutes.length : 0), 0);
-  return kpi('gold / turn', `${ng.net >= 0 ? '+' : ''}${ng.net}`, ng.net < 0 ? 'bad' : 'good') + kpi('treasury', String(civ.gold)) + kpi('trade routes', String(routes));
+  return kpi('gold / turn', signed(ng.net), ng.net < 0 ? 'bad' : 'good') + kpi('treasury', String(civ.gold)) + kpi('trade routes', String(routes));
 }
 
 function renderLine(l: AdvisorLine): string {
@@ -270,7 +271,7 @@ export function renderTradeTab(app: App): string {
         <td data-label="Tax" class="num">${icon('gold')}${riot ? 0 : y.gold}</td>
         <td data-label="Lux" class="num">${icon('luxury')}${y.luxuries}</td>
         <td data-label="Sci" class="num">${icon('science')}${riot ? 0 : y.science}</td>
-        <td data-label="Upkeep" class="num">−${cityBuildingMaintenance(c)}</td>
+        <td data-label="Upkeep" class="num">${minus(cityBuildingMaintenance(c))}</td>
         <td data-label="Routes" class="num">${Array.isArray(c.tradeRoutes) ? c.tradeRoutes.length : 0}</td>
       </tr>`
     )
@@ -304,9 +305,9 @@ export function renderTradeTab(app: App): string {
       </div>
       <div class="card ledger-card">
         <div class="section-title">Expenses</div>
-        <div class="ledger-line"><span>Improvement upkeep</span><b class="neg" data-testid="trade-upkeep">−${upkeep}</b></div>
+        <div class="ledger-line"><span>Improvement upkeep</span><b class="neg" data-testid="trade-upkeep">${minus(upkeep)}</b></div>
         ${waived ? `<div class="ledger-line muted"><span>Waived by wonders / government</span><span>${waived}</span></div>` : ''}
-        <div class="ledger-line total"><span>Net per turn</span><b class="${net < 0 ? 'neg' : 'pos'}" data-testid="trade-net">${net >= 0 ? '+' : ''}${net}</b></div>
+        <div class="ledger-line total"><span>Net per turn</span><b class="${net < 0 ? 'neg' : 'pos'}" data-testid="trade-net">${signed(net)}</b></div>
       </div>
       <div class="card ledger-card">
         <div class="section-title">Treasury &amp; rates</div>

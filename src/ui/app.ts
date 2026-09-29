@@ -4,7 +4,7 @@ import './newgame-world.css';
 import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
-import type { Game } from '../game/game';
+import type { Game, PlayerTechGain } from '../game/game';
 import { Game as GameClass, productionRequiresCoast } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
@@ -113,6 +113,7 @@ import {
   setMusicVolume,
   setSfxVolume,
 } from '../game/sound';
+import { signed, minus } from '../game/numfmt';
 
 
 const ZOOM_MIN = 0.5;
@@ -392,6 +393,23 @@ const TITLE_GOVS: [string, string, string][] = [
   ['senate', 'Republic', 'Consul'],
   ['commonwealth', 'Democracy', 'President'],
 ];
+
+
+/** How an advance came to the player, for the discovery card, toast and stack. */
+function techGainHow(x: PlayerTechGain): string {
+  const from = x.from !== undefined && CIVS[x.from] ? `the ${CIVS[x.from]!.name}` : 'abroad';
+  switch (x.via) {
+    case 'bought': return `bought from ${from}`;
+    case 'traded': return `traded with ${from}`;
+    case 'gift': return `a gift from ${from}`;
+    case 'surrender': return `surrendered by ${from}`;
+    case 'seized': return `seized from ${from}`;
+    case 'stolen': return `stolen from ${from}`;
+    case 'archive': return 'from the Archive of Ages';
+    case 'village': return 'from a village';
+    default: return 'a free advance';
+  }
+}
 
 export class App {
   root: HTMLElement;
@@ -4164,6 +4182,8 @@ export class App {
     // wonder's free tech) belong in this turn's report too, not only End Turn's own log.
     const markAt = this.reportLogMark ? logs.lastIndexOf(this.reportLogMark) : -1;
     const midTurn = logs.slice(markAt + 1).filter((e) => e.turn === turnBefore);
+    const gainedNames = [...this.midTurnTechNames];
+    this.midTurnTechNames.clear();
     this.clearGotoPreview();
     this.gotoMode = false;
     this.hideTileInfo();
@@ -4171,7 +4191,12 @@ export class App {
     this.clearAttackPreview();
     const seqBefore = g.combatFeedbackSeq;
     const snap = this.snapshotPlayer();
+    // NO-TOAST-DISCOVERY / GOV-TAKES-EFFECT: what End Turn gave the player lands in the stack.
+    const techsBefore = new Set(g.playerCiv.techs);
+    const govBefore = g.playerCiv.government;
     g.endTurn();
+    const techsWon = g.playerCiv.techs.filter((t) => !techsBefore.has(t));
+    const govNow = g.playerCiv.anarchyTurns > 0 ? null : g.playerCiv.government;
     if (g.combatFeedbackSeq !== seqBefore) this.aiFeedbackSeq = g.combatFeedbackSeq;
     // HUD behind the discovery / year cards: new date, turn and research right away
     // (the full updateHUD runs in afterTurn once the moments finish).
@@ -4196,7 +4221,11 @@ export class App {
       this.afterTurn();
       this.handlePendingArrival();
       // Titled with the turn it opens on (the HUD turn); End Turn's lines are stamped with it too.
-      if (!g.gameOver) this.showTurnReport([...this.midTurnReportable(midTurn), ...fresh], g.turn);
+      if (!g.gameOver) this.showTurnReport([...this.midTurnReportable(midTurn, gainedNames), ...fresh], g.turn);
+      if (!g.gameOver) {
+        this.notifyTechGained(techsWon.map((tech) => ({ tech })));
+        if (govNow && govNow !== govBefore) this.notifyGovernment(govNow);
+      }
       if (tree && !g.gameOver) this.showTech();
     });
   }
@@ -4205,15 +4234,17 @@ export class App {
   reportLogMark: GameLogEntry | undefined = undefined;
 
   /** Mid-turn log lines worth a report line: the player's own discoveries and village finds. */
-  midTurnReportable(entries: GameLogEntry[]): GameLogEntry[] {
+  midTurnReportable(entries: GameLogEntry[], gained: string[] = []): GameLogEntry[] {
     const g = this.game;
     if (!g) return [];
     const pid = g.config.playerCivId;
     const me = CIVS[pid];
+    // `gained`: advances won this turn outside research (bought, traded, stolen…) — their lines too.
     return entries.filter((e) => {
       const civIds = (e as { civIds?: unknown }).civIds;
       if (Array.isArray(civIds) && civIds.includes(pid)) return true;
       const text = String(e.text ?? '');
+      if (gained.some((n) => text.includes(n))) return true;
       return e.kind === 'tech' && !!me && (text.includes(me.name) || text.includes(me.adjective));
     });
   }
@@ -5464,7 +5495,15 @@ export class App {
       const tid = opts.testid ?? `btn-${action}`;
       const soft = !!opts.disabled && !!opts.reason;
       const title = escAttr(soft ? `${opts.title ?? label} — ${opts.reason}` : opts.title ?? label);
-      const key = opts.key ? `<kbd class="act-key">${opts.key === 'Space' ? 'Sp' : opts.key}</kbd>` : '';
+      // A modifier badge (Shift+P) shows the compact glyph (⇧P) so it stays in the corner, clear of
+      // the icon (SHIFTP-BADGE-OVERLAP); the full name stays in the title and for screen readers.
+      const MOD_GLYPH: Record<string, string> = { Shift: '⇧', Ctrl: '⌃', Alt: '⌥' };
+      const mod = opts.key && /^(Shift|Ctrl|Alt)\+(.+)$/.exec(opts.key);
+      const key = !opts.key
+        ? ''
+        : mod
+          ? `<kbd class="act-key act-key--mod" title="${opts.key}"><span class="act-key-mod" aria-hidden="true">${MOD_GLYPH[mod[1]!] ?? mod[1]}</span><span class="sr-only">${mod[1]}+</span><span>${mod[2]}</span></kbd>`
+          : `<kbd class="act-key">${opts.key === 'Space' ? 'Sp' : opts.key}</kbd>`;
       const dis = soft
         ? ` aria-disabled="true" data-reason="${escAttr(opts.reason!)}"`
         : opts.disabled
@@ -5786,7 +5825,9 @@ export class App {
       // PLAY83: Move all is also a More order whenever the unit shares its tile with others.
       const stackN = u.embarkedOn === null && ut.domain !== 'air' ? this.stackMovers(u.x, u.y).length : 0;
       if (stackN >= 2) {
-        S[S.length] = btn('move-all', 'Move all', glyph('goto'), {
+        // Phones hide the sub line: the count rides on the label there (MOVE-ALL-MOBILE-NO-COUNT).
+        const moveAllLabel = compact ? `Move all <span class="act-count">×${stackN}</span>` : 'Move all';
+        S[S.length] = btn('move-all', moveAllLabel, glyph('goto'), {
           testid: 'btn-move-all',
           sub: `${stackN} units`,
           title: `Send all ${stackN} units on this tile to one destination (Goto for the whole stack)`,
@@ -6396,12 +6437,112 @@ export class App {
     }
   }
 
+  /** Names of advances the player gained during this turn: their log lines join the next turn report. */
+  midTurnTechNames = new Set<string>();
+  /** A gained advance was the current research: open the Science picker once the map is back. */
+  techGainPickerPending: string | null = null;
+
+  /**
+   * BOUGHT-TECH-NOT-REPORTED: advances gained outside research (Game.gainTech: bought,
+   * traded, gifted, surrendered, seized, stolen, village scrolls) are told like a discovery:
+   * the discovery card (moments on) or a toast, and a new research choice when the advance
+   * was the current research. The source's log line reaches the next turn report
+   * (midTurnReportable). Gains made while End Turn resolved are dropped here: that turn's
+   * moments, report and picker already cover them.
+   */
+  announceTechGains(): void {
+    const g = this.game;
+    if (!g) return;
+    const queue = Array.isArray(g.playerTechGains) ? g.playerTechGains : [];
+    if (queue.length && !this.moments.busy) {
+      const gains = queue.splice(0).filter((x) => x.midTurn && TECHS.some((t) => t.id === x.tech));
+      for (const x of gains) this.midTurnTechNames.add(TECHS.find((t) => t.id === x.tech)!.name);
+      // Villages already toast their scrolls (PLAY83); the cheat menu stays quiet.
+      const told = gains.filter((x) => x.via !== 'village' && x.via !== 'cheat');
+      const civ = g.playerCiv;
+      const lost = gains.find((x) => x.wasResearching && x.via !== 'cheat');
+      if (lost && !civ.researching) this.techGainPickerPending = lost.tech;
+      const how = techGainHow;
+      // NO-TOAST-DISCOVERY: every gain also lands in the notification stack (villages too).
+      this.notifyTechGained(gains.filter((x) => x.via !== 'cheat'));
+      if (told.length) {
+        const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+        const eyebrow = told.length === 1 ? cap(how(told[0]!)) : `${told.length} advances acquired`;
+        const card = this.moments.techGained(told.map((x) => x.tech), eyebrow);
+        if (card) {
+          void card.then(() => {
+            if (this.techTreeAfterMoments) {
+              this.techTreeAfterMoments = false;
+              this.showTech();
+              return;
+            }
+            // The card's own picker set research; otherwise ask once the map is back.
+            if (g.playerCiv.researching) this.techGainPickerPending = null;
+            this.flushTechGainPicker();
+          });
+        } else {
+          const lines = told.map((x) => `New advance: ${TECHS.find((t) => t.id === x.tech)!.name} (${how(x)}).`);
+          if (lost) {
+            const cur = civ.researching ? getTech(civ.researching)?.name : null;
+            lines.push(cur ? `Research continues: ${cur}.` : 'Choose new research.');
+          }
+          this.showToast(lines.join(' '));
+        }
+      }
+    }
+    this.flushTechGainPicker();
+  }
+
+  /**
+   * NO-TOAST-DISCOVERY: an advance the player gains (researched, bought, traded, free…) gets a
+   * pill in the notification stack as well as its card; a tap opens the tech tree.
+   */
+  notifyTechGained(gains: { tech: string; via?: PlayerTechGain['via']; from?: number }[]): void {
+    const g = this.game;
+    if (!g || !this.notifs) return;
+    for (const x of gains) {
+      const t = TECHS.find((d) => d.id === x.tech);
+      if (!t) continue;
+      const note = x.via ? techGainHow(x as PlayerTechGain) : '';
+      this.notifs.push({
+        id: `tech-${x.tech}`,
+        kind: 'science',
+        text: `New advance: ${t.name}${note ? ` (${note})` : ''}`,
+        onOpen: () => this.showTech(),
+      });
+    }
+  }
+
+  /** GOV-TAKES-EFFECT: anarchy is over and the new government rules — say so in the stack. */
+  notifyGovernment(gov: GovernmentId): void {
+    const g = this.game;
+    if (!g || !this.notifs) return;
+    this.notifs.push({ id: `gov-${g.turn}`, kind: 'info', text: `Order restored: ${getGovernment(gov).name} takes effect` });
+  }
+
+  /** Open the pending research choice once no window or moment is up. */
+  flushTechGainPicker(): void {
+    const id = this.techGainPickerPending;
+    const g = this.game;
+    if (!id || !g) return;
+    if (g.playerCiv.researching) {
+      this.techGainPickerPending = null;
+      return;
+    }
+    if (this.moments.active || this.moments.busy || this.screen !== 'playing') return;
+    const overlay = this.root.querySelector('[data-testid="overlay"]');
+    if (overlay && !overlay.classList.contains('hidden')) return;
+    this.techGainPickerPending = null;
+    this.maybeShowSciencePicker(id);
+  }
+
   updateHUD(): void {
     const g = this.game;
     if (!g) return;
     noticeAiLaunches(this);
     // PLAY83: a village the player's unit entered (gold, mercenaries, scrolls…) always says so.
     if (Array.isArray(g.playerHutFinds) && g.playerHutFinds.length) this.showToast(g.playerHutFinds.splice(0).join(' '));
+    this.announceTechGains();
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     this.syncHudClock();
@@ -6466,10 +6607,10 @@ export class App {
         const sun = level
           ? `<span class="hud-warming hud-sun hud-sun-${level}" data-testid="hud-warming" data-level="${level}" title="Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world">☀</span>`
           : '';
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${ng.net >= 0 ? '+' : '−'}${Math.abs(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
+        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${signed(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
         goldEl.setAttribute(
           'title',
-          `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${ng.net >= 0 ? '+' : ''}${ng.net}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
+          `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${signed(ng.net)}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
         );
       }
 
@@ -7671,7 +7812,7 @@ export class App {
     const faceIco = (k: string) =>
       `<img class="pix-icon" src="${['happy', 'content', 'unhappy', 'entertainer', 'taxman', 'scientist'].includes(k) ? citizenSrc(k as Parameters<typeof citizenSrc>[0], g) : `./assets/city-ui/${k}.png`}" alt="" width="16" height="16" />`;
     const wells = `<div class="city-wells" aria-label="City yields">
-        <span class="city-well" title="Food: ${grossFood} harvested, ${foodConsumed} eaten">${faceIco('food')}<b>${grossFood}</b><i class="${foodPerTurn >= 0 ? 'up' : 'down'}">${foodPerTurn >= 0 ? '+' : '−'}${Math.abs(foodPerTurn)}</i></span>
+        <span class="city-well" title="Food: ${grossFood} harvested, ${foodConsumed} eaten">${faceIco('food')}<b>${grossFood}</b><i class="${foodPerTurn >= 0 ? 'up' : 'down'}">${signed(foodPerTurn)}</i></span>
         <span class="city-well" title="Shields per turn${disorder ? ' (frozen by disorder)' : ''}">${faceIco('shield')}<b>${shieldPerTurn}</b></span>
         <span class="city-well" title="Trade per turn">${faceIco('trade')}<b>${yld.trade}</b></span>
         <span class="city-well city-well-mood" title="${city.happy} happy · ${city.content} content · ${city.unhappy} unhappy">${faceIco('happy')}<b>${city.happy}</b>${faceIco('content')}<b>${city.content}</b>${faceIco('unhappy')}<b>${city.unhappy}</b></span>
@@ -7692,7 +7833,7 @@ export class App {
     const growthSec = `<section class="city-sec city-growth" data-tab="citizens production" data-testid="yield-food">
         <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 ? 'shrinking' : 'not growing'}</span></div>
         <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
-        <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${foodPerTurn >= 0 ? '+' : ''}${foodPerTurn}</span> / turn</span></div>
+        <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
         ${foodBoxHtml(city, foodPerTurn, needed)}
       </section>`;
     const sciPct = civ.scienceRate * 10;
@@ -8393,14 +8534,23 @@ export class App {
         })()
       : '<div class="tech-detail empty" data-testid="tech-detail"><p class="muted">Select an advance</p></div>';
 
+    // Settings summary (the collapsed Rates header). Rebuilt by refreshRates when a slider
+    // moves, like the HUD and the cards (TREE-SUMMARY-STALE).
+    const sumCurrent = (b: number): string => {
+      const cur = civ.researching ? getTech(civ.researching) : undefined;
+      const t = cur && b > 0 ? estimateResearchTurns(civ, cur, b, g.researchCost(civ, cur.id)) : null;
+      return `${glyph('tech')} <strong>${cur?.name ?? 'No research'}</strong>${cur && t != null ? ` · ${t}t` : ''}`;
+    };
+    const sumRates = (b: number): string =>
+      `Sci ${civ.scienceRate * 10}% · ${b}/turn${goalId ? ` · ${glyph('goal', 'glyph glyph-inline')} ${escAttr(getTech(goalId)?.name ?? '')}` : ''}`;
     overlay.innerHTML = `
       <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
         ${this.modalTitlebar('Research', `<span data-testid="tech-known-count">Known ${civ.techs.length}/${TECHS.length}</span>`)}
         <div class="modal-body tech-body">
           <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen ? '' : ' open'}>
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
-            <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ${currentTurns}t` : ''}</span>
-            <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ${glyph('goal', 'glyph glyph-inline')} ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
+            <span data-testid="tech-sum-current">${sumCurrent(beakers)}</span>
+            <span class="muted" data-testid="tech-sum-rates">${sumRates(beakers)}</span>
             <span class="tech-settings-more" aria-hidden="true">Rates ${glyph('chevdown', 'glyph glyph-inline')}</span>
           </summary>
           <div class="tech-toolbar">
@@ -8489,6 +8639,10 @@ export class App {
       const goldEl = overlay.querySelector('[data-testid="tech-gold-tax"]');
       if (beakersEl) beakersEl.textContent = `${plural(yld.science, 'beaker')}/turn`;
       if (goldEl) goldEl.textContent = `${yld.gold} gold/turn from tax`;
+      const sumCur = overlay.querySelector('[data-testid="tech-sum-current"]');
+      const sumRt = overlay.querySelector('[data-testid="tech-sum-rates"]');
+      if (sumCur) sumCur.innerHTML = sumCurrent(yld.science);
+      if (sumRt) sumRt.innerHTML = sumRates(yld.science);
       let hint = overlay.querySelector('[data-testid="tech-zero-hint"]') as HTMLElement | null;
       const rates = overlay.querySelector('[data-testid="tech-rates"]');
       if (yld.science <= 0) {
@@ -8610,8 +8764,9 @@ export class App {
     sciRange.addEventListener('input', () => {
       setScienceRate(civ, Number(sciRange.value));
       syncRateLabels();
-      refreshRates();
+      // Moods first: a city tipping into disorder changes the beakers the HUD will show.
       refreshCityHappiness();
+      refreshRates();
       this.updateHUD();
     });
     // Do not rebuild/refocus tech canvas on change — that steals focus and pans the tree
@@ -8621,8 +8776,9 @@ export class App {
     luxRange.addEventListener('input', () => {
       setLuxRate(civ, Number(luxRange.value));
       syncRateLabels();
-      refreshRates();
+      // Moods first: a city tipping into disorder changes the beakers the HUD will show.
       refreshCityHappiness();
+      refreshRates();
       this.updateHUD();
     });
 
@@ -9175,8 +9331,8 @@ export class App {
           ${slider('sci', 'Science', anarchy ? 0 : civ.scienceRate)}
           <dl class="tax-ledger" data-testid="tax-ledger">
             <div><dt>Income</dt><dd data-testid="tax-income">+${t.income} gold</dd></div>
-            <div><dt>Building upkeep</dt><dd data-testid="tax-upkeep">−${t.upkeep} gold</dd></div>
-            <div><dt>Net</dt><dd data-testid="tax-net">${t.net >= 0 ? '+' : '−'}${Math.abs(t.net)} gold / turn (treasury ${civ.gold})</dd></div>
+            <div><dt>Building upkeep</dt><dd data-testid="tax-upkeep">${minus(t.upkeep)} gold</dd></div>
+            <div><dt>Net</dt><dd data-testid="tax-net">${signed(t.net)} gold / turn (treasury ${civ.gold})</dd></div>
             <div><dt>Science</dt><dd data-testid="tax-beakers">${plural(t.beakers, 'beaker')} / turn${t.cur ? ` → ${escAttr(t.cur.name)}${t.turns != null && Number.isFinite(t.turns) ? ` in ${plural(t.turns, 'turn')}` : ''}` : ''}</dd></div>
             <div><dt>Luxuries</dt><dd data-testid="tax-lux">${t.lux} / turn</dd></div>
           </dl>
