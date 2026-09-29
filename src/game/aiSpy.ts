@@ -70,8 +70,7 @@ export function aiSpyProduction(game: Game, civ: CivState, canBuild: (id: string
 function logSpy(game: Game, actor: CivState, target: CivState, city: City, text: string): void {
   const pid = game.config.playerCivId;
   if (target.id === pid) game.log(text, 'spy', city);
-  else game.logQuiet(text, 'spy', city);
-  void actor;
+  else game.logQuiet(text, 'spy', city, [actor.id, target.id]);
 }
 
 /** Carry out `action` with `u`, which stands in `city`. Mirrors Game.doSpy for AI civs. */

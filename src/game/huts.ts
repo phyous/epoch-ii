@@ -205,7 +205,13 @@ export function enterHut(game: Game, unit: Unit): string | null {
       break;
     }
   }
-  game.log(msg, outcome === 'barbarians' ? 'combat' : 'info', { x: unit.x, y: unit.y });
+  // Tagged with the finder so a rival's village news stays hidden until we know them.
+  game.log(
+    msg,
+    outcome === 'barbarians' ? 'combat' : 'info',
+    { x: unit.x, y: unit.y },
+    unit.civId === game.config.playerCivId ? undefined : [unit.civId]
+  );
   return msg;
 }
 

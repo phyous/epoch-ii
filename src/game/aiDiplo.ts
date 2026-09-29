@@ -42,12 +42,12 @@ import {
 const leader = (id: number) => CIVS[id]!.leader;
 const civName = (id: number) => CIVS[id]!.name;
 
-/** Log a line only when the human knows at least one of the parties. */
+/**
+ * Log an AI↔AI diplomacy line. Game.log's visibility rule shows it only when the
+ * human is a party or knows both sides (LOG-LEAKS-UNMET-CIV-EVENTS).
+ */
 function logIfKnown(game: Game, text: string, a: number, b: number): void {
-  const me = game.civs[game.config.playerCivId];
-  const pid = game.config.playerCivId;
-  if (!me) return;
-  if (a === pid || b === pid || me.met.includes(a) || me.met.includes(b)) game.log(text, 'diplomacy');
+  game.log(text, 'diplomacy', null, [a, b]);
 }
 
 function dealReady(game: Game, key: string, cooldown: number): boolean {
