@@ -21,7 +21,7 @@ import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
 import { emptyState, emptyRow } from './emptyState';
 import { playLaunch } from './launchUi';
-import { plural } from '../game/plural';
+import { plural, nounFor } from '../game/plural';
 
 export function esc(s: string): string {
   return String(s)
@@ -872,7 +872,7 @@ export function renderMilitaryTab(app: App): string {
   const totalSh = cityUpkeep.reduce((a, r) => a + r.sh, 0);
   const atWar = civ.atWar.filter((id) => g.civs[id]?.alive && !g.civs[id]?.isBarbarian).map((id) => CIVS[id]?.name ?? '?');
   return `<div class="mil-view" data-testid="military-view">
-    <p class="mil-sum">${plural(units.length, 'unit')} · upkeep <strong>${totalSh}</strong> shields/turn · ${free} free per city under ${esc(getGovernment(civ.government).name)}${atWar.length ? ` · <span class="neg">At war: ${esc(atWar.join(', '))}</span>` : ''}</p>
+    <p class="mil-sum">${plural(units.length, 'unit')} · upkeep <strong>${totalSh}</strong> ${nounFor(totalSh, 'shield')}/turn · ${free} free per city under ${esc(getGovernment(civ.government).name)}${atWar.length ? ` · <span class="neg">At war: ${esc(atWar.join(', '))}</span>` : ''}</p>
     <table class="city-table mil-table">
       <thead><tr><th>Unit</th><th class="num">Count</th><th class="num">In cities</th><th class="num">Field</th><th class="num">Vet</th><th class="num">Hurt</th><th class="num">Upkeep</th><th class="num" title="Cities building this unit">Building</th></tr></thead>
       <tbody>${typeRows || emptyRow(8, { icon: `<span class="es-sprite" style="${app.unitSpriteStyle('warrior', 32, pid)}"></span>`, line: 'No units under arms.', sub: 'Any city can train defenders from its production list.', testId: 'mil-empty' })}</tbody>

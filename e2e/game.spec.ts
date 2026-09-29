@@ -5175,7 +5175,7 @@ test.describe('Epoch II', () => {
       return hud;
     });
     expect(eta).toMatch(/Seafaring/i);
-    expect(eta).toMatch(/~\d+\s*turns|∞\s*turns/);
+    expect(eta).toMatch(/\d+\s*turns?|∞\s*turns/);
     expect(eta).not.toMatch(/Seafaring\s*\(\s*0\s*\)/);
   });
 
@@ -5283,7 +5283,7 @@ test.describe('Epoch II', () => {
     // (JS truncate can make scrollWidth === clientWidth when stem fits)
     expect(after.labelW).toBeGreaterThanOrEqual(48);
     expect(after.text).toMatch(/Ceremon/i);
-    expect(after.text).toMatch(/~\d+\s*turns|∞\s*turns/);
+    expect(after.text).toMatch(/\d+\s*turns?|∞\s*turns/);
     // Banner must not grow past viewport (no horizontal expand that shifts sidebar)
     expect(after.hudW).toBeLessThanOrEqual(after.viewportW + 1);
     expect(after.shellW).toBeLessThanOrEqual(after.viewportW + 1);
@@ -7499,7 +7499,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('tech-current')).toContainText(/Bronze Working/i);
 
     const parseTurns = (s: string): number | null => {
-      const m = s.match(/~(\d+)\s*turns/);
+      const m = s.match(/(\d+)\s*turns?/);
       return m ? Number(m[1]) : null;
     };
 
@@ -11456,7 +11456,7 @@ test.describe('play82: log fog + advisor ETA', () => {
     if (!seeded) return;
     expect(seeded.beakers).toBeGreaterThan(0);
     const hud = page.getByTestId('hud-science-eta');
-    await expect(hud).toHaveText(new RegExp(`~${seeded.expected} turns?`));
+    await expect(hud).toHaveText(new RegExp(`^${seeded.expected} turns?$`));
 
     await page.getByTestId('btn-advisors').click();
     await expect(page.getByTestId('advisors-modal')).toBeVisible();

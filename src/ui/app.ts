@@ -85,7 +85,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
-import { plural } from '../game/plural';
+import { plural, nounFor } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
@@ -653,6 +653,7 @@ export class App {
         <div class="title-modal-host" data-testid="title-modal-host" hidden></div>
       </div>`;
     watchEnter(this.root.querySelector('[data-testid="title-modal-host"]'));
+    this.wireTitleModalA11y(this.root.querySelector('[data-testid="title-modal-host"]'));
     this.restoreAudioPrefs();
     playTitleMusic();
     this.root.querySelector('[data-testid="btn-new"]')!.addEventListener('click', () => {
@@ -704,6 +705,64 @@ export class App {
       sfxUiOpenModal();
       this.openTitleCredits();
     });
+  }
+
+  private titleModalOpener: HTMLElement | null = null;
+
+  /**
+   * Title-screen windows (Options, Credits, Load Game, Hall of Fame) share one host. Each
+   * becomes a real modal dialog (role, aria-modal, labelled by its title bar), takes focus
+   * when it opens and hands it back to the opener when it closes (play84); Esc closes it
+   * (escCloseTitleModal).
+   */
+  wireTitleModalA11y(host: HTMLElement | null): void {
+    if (!host || typeof MutationObserver === 'undefined') return;
+    let open = false;
+    new MutationObserver(() => {
+      const dlg = host.hidden ? null : host.querySelector<HTMLElement>('[role="dialog"], .modal, .win');
+      if (dlg) {
+        dlg.setAttribute('role', 'dialog');
+        dlg.setAttribute('aria-modal', 'true');
+        const title = dlg.querySelector<HTMLElement>('.civ2-titlebar .title-text, .win__title, h2');
+        if (title) {
+          const want = dlg.getAttribute('aria-labelledby');
+          if (!title.id) title.id = want && !document.getElementById(want) ? want : 'title-modal-title';
+          dlg.setAttribute('aria-labelledby', title.id);
+          dlg.removeAttribute('aria-label');
+        }
+        if (!open) {
+          open = true;
+          const a = document.activeElement as HTMLElement | null;
+          this.titleModalOpener = a && a !== document.body && !host.contains(a) ? a : null;
+        }
+        if (!dlg.contains(document.activeElement)) {
+          const first =
+            dlg.querySelector<HTMLElement>('.menu-btn-primary:not([disabled]), .btn--primary:not([disabled]), [data-testid$="-done"]') ??
+            dlg.querySelector<HTMLElement>('button:not([disabled])');
+          if (first) first.focus({ preventScroll: true });
+          else {
+            dlg.tabIndex = -1;
+            dlg.focus({ preventScroll: true });
+          }
+        }
+      } else if (open) {
+        open = false;
+        const back = this.titleModalOpener;
+        this.titleModalOpener = null;
+        if (back?.isConnected) back.focus({ preventScroll: true });
+      }
+    }).observe(host, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+  }
+
+  /** Esc on the title screen closes the open window through its own close button. */
+  escCloseTitleModal(): boolean {
+    const host = this.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null;
+    if (!host || host.hidden || !host.firstElementChild) return false;
+    if (this.root.querySelector('.confirm-layer')) return false;
+    const x = host.querySelector<HTMLElement>('.modal-x, [data-testid$="-close"]');
+    if (x) x.click();
+    else this.closeTitleModal();
+    return true;
   }
 
   closeTitleModal(): void {
@@ -3494,6 +3553,11 @@ export class App {
   }
 
   onKeyDown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && this.escCloseTitleModal()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (this.isTypingTarget(e.target)) return;
     // Civ II menu hotkeys, view mode and city ←/→ (src/ui/commands.ts).
     if (handleHotkey(this, e)) return;
@@ -4131,7 +4195,8 @@ export class App {
       this.techTreeAfterMoments = false;
       this.afterTurn();
       this.handlePendingArrival();
-      if (!g.gameOver) this.showTurnReport([...this.midTurnReportable(midTurn), ...fresh], turnBefore);
+      // Titled with the turn it opens on (the HUD turn); End Turn's lines are stamped with it too.
+      if (!g.gameOver) this.showTurnReport([...this.midTurnReportable(midTurn), ...fresh], g.turn);
       if (tree && !g.gameOver) this.showTech();
     });
   }
@@ -6285,7 +6350,7 @@ export class App {
   }
 
   /** Research well (tech name, ETA, meter). Also refreshed right after End Turn so the
-   *  finished tech's "~1 turn" does not linger behind the discovery popup (play82). */
+   *  finished tech's "1 turn" does not linger behind the discovery popup (play82). */
   syncHudResearch(): void {
     const g = this.game;
     if (!g) return;
@@ -6311,7 +6376,7 @@ export class App {
           const turns =
             beakers > 0 ? estimateResearchTurns(civ, techDef, beakers, g.researchCost(civ, techDef.id)) : Infinity;
           prog =
-            turns === Infinity ? ' (∞ turns)' : ` (~${plural(turns, 'turn')})`;
+            turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
           // '∞' alone is cryptic — say why research is stalled.
           if (turns === Infinity) noSci = this.noScienceReason(civ);
         }
@@ -7692,7 +7757,7 @@ export class App {
         : 'Nothing is being built. Choose what to make next.';
     const projPct = coinage ? 0 : pctOf(Math.min(perTurn, Math.max(0, prodCost - shields)), prodCost);
     const buildSec = `<section class="city-sec city-now storage-box prod-box" data-tab="production" data-testid="yield-shields">
-        <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate">+${shieldPerTurn}</span> shields/turn ${wasteLine}</span></div>
+        <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate">+${shieldPerTurn}</span> ${nounFor(shieldPerTurn, 'shield')}/turn ${wasteLine}</span></div>
         <span class="sr-only" data-testid="city-prod-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</span>
         <div class="city-now-card">
           <div class="city-now-art">${prodArt}</div>
@@ -8146,7 +8211,7 @@ export class App {
               : Infinity
             : null;
         const turnsLabel =
-          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${plural(turns, 'turn')}`;
+          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
         const tip = [
           tech.name,
           `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
@@ -8275,7 +8340,7 @@ export class App {
                 ? Infinity
                 : null;
           const turnsTxt =
-            turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ~${plural(turns, 'turn')}`;
+            turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ${plural(turns, 'turn')}`;
           // Primary action lives in the sheet header so it is always visible (phones peek).
           let cta = '';
           let goalBox = '';
@@ -8290,7 +8355,7 @@ export class App {
             const beak = beakers > 0 ? beakers : 0;
             // Civ II: each further advance costs more as the known-tech count grows.
             const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
-            const eta = beak > 0 ? `~${plural(Math.ceil(Math.max(0, cost) / beak), 'turn')}` : '∞ turns';
+            const eta = beak > 0 ? `${plural(Math.ceil(Math.max(0, cost) / beak), 'turn')}` : '∞ turns';
             const isGoal = goalId === selectedTech.id;
             cta = `<button type="button" class="tech-research-btn tech-goal-btn btn btn--primary" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set as goal'}</button>`;
             goalBox = `<div class="tech-goal-box" data-testid="tech-goal-box">
@@ -8334,7 +8399,7 @@ export class App {
         <div class="modal-body tech-body">
           <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen ? '' : ' open'}>
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
-            <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ~${currentTurns}t` : ''}</span>
+            <span>${glyph('tech')} <strong>${current?.name ?? 'No research'}</strong>${current && currentTurns != null ? ` · ${currentTurns}t` : ''}</span>
             <span class="muted">Sci ${civ.scienceRate * 10}% · ${beakers}/turn${goalId ? ` · ${glyph('goal', 'glyph glyph-inline')} ${escAttr(getTech(goalId)?.name ?? '')}` : ''}</span>
             <span class="tech-settings-more" aria-hidden="true">Rates ${glyph('chevdown', 'glyph glyph-inline')}</span>
           </summary>
@@ -8350,14 +8415,14 @@ export class App {
             <span class="tech-rate tax-rate" data-testid="tax-rate">Tax <strong data-testid="tax-val">${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
             <span class="tech-rate muted" data-testid="rate-cap" title="Civ II: each rate is capped by your government">Max ${g.maxRate(civ) * 10}%${civ.anarchyTurns > 0 ? ' · no science in Anarchy' : ''}</span>
             <p class="tech-rates" data-testid="tech-rates">
-              <span data-testid="tech-beakers">${beakers} beakers/turn</span>
+              <span data-testid="tech-beakers">${plural(beakers, 'beaker')}/turn</span>
               <span class="sep">·</span>
               <span data-testid="tech-gold-tax">${goldFromTax} gold/turn from tax</span>
               ${zeroHint}
             </p>
             <p class="tech-current" data-testid="tech-current">
               Current: <strong>${current?.name ?? 'None'}</strong>
-              ${current ? `(${civ.researchProgress}/${g.researchCost(civ, current.id)}${currentTurns != null ? `, ~${plural(currentTurns, 'turn')}` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
+              ${current ? `(${civ.researchProgress}/${g.researchCost(civ, current.id)}${currentTurns != null ? `, ${plural(currentTurns, 'turn')}` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
             </p>
             ${
               goalId
@@ -8422,7 +8487,7 @@ export class App {
       yld.science = this.playerEmpireBeakers();
       const beakersEl = overlay.querySelector('[data-testid="tech-beakers"]');
       const goldEl = overlay.querySelector('[data-testid="tech-gold-tax"]');
-      if (beakersEl) beakersEl.textContent = `${yld.science} beakers/turn`;
+      if (beakersEl) beakersEl.textContent = `${plural(yld.science, 'beaker')}/turn`;
       if (goldEl) goldEl.textContent = `${yld.gold} gold/turn from tax`;
       let hint = overlay.querySelector('[data-testid="tech-zero-hint"]') as HTMLElement | null;
       const rates = overlay.querySelector('[data-testid="tech-rates"]');
@@ -8450,7 +8515,7 @@ export class App {
         if (cur) {
           const t =
             yld.science > 0 ? estimateResearchTurns(civ, cur, yld.science, g.researchCost(civ, cur.id)) : Infinity;
-          const tLabel = Number.isFinite(t) ? `, ~${plural(t, 'turn')}` : ', ∞ turns';
+          const tLabel = Number.isFinite(t) ? `, ${plural(t, 'turn')}` : ', ∞ turns';
           curEl.innerHTML = `Current: <strong>${cur.name}</strong> (${civ.researchProgress}/${g.researchCost(civ, cur.id)}${tLabel})`;
         } else {
           curEl.innerHTML = `Current: <strong>None</strong>`;
@@ -8471,7 +8536,7 @@ export class App {
               : Infinity
             : null;
         const turnsLabel =
-          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${plural(turns, 'turn')}`;
+          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
         const meta = el.querySelector('.tech-node-meta');
         if (meta) meta.textContent = `${g.researchCost(civ, tech.id)}${turnsLabel}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
@@ -8501,7 +8566,7 @@ export class App {
               ? ''
               : !Number.isFinite(turns)
                 ? ' · ∞ turns at current rate'
-                : ` · ~${plural(turns, 'turn')}`;
+                : ` · ${plural(turns, 'turn')}`;
           detailCost.innerHTML = `Cost ${g.researchCost(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
         }
       }
@@ -9112,7 +9177,7 @@ export class App {
             <div><dt>Income</dt><dd data-testid="tax-income">+${t.income} gold</dd></div>
             <div><dt>Building upkeep</dt><dd data-testid="tax-upkeep">−${t.upkeep} gold</dd></div>
             <div><dt>Net</dt><dd data-testid="tax-net">${t.net >= 0 ? '+' : '−'}${Math.abs(t.net)} gold / turn (treasury ${civ.gold})</dd></div>
-            <div><dt>Science</dt><dd data-testid="tax-beakers">${t.beakers} beakers / turn${t.cur ? ` → ${escAttr(t.cur.name)}${t.turns != null && Number.isFinite(t.turns) ? ` in ~${plural(t.turns, 'turn')}` : ''}` : ''}</dd></div>
+            <div><dt>Science</dt><dd data-testid="tax-beakers">${plural(t.beakers, 'beaker')} / turn${t.cur ? ` → ${escAttr(t.cur.name)}${t.turns != null && Number.isFinite(t.turns) ? ` in ${plural(t.turns, 'turn')}` : ''}` : ''}</dd></div>
             <div><dt>Luxuries</dt><dd data-testid="tax-lux">${t.lux} / turn</dd></div>
           </dl>
           <div class="btn-row"><button type="button" data-testid="btn-tax-done">Done</button></div>
@@ -9654,7 +9719,8 @@ export class App {
     }
     this.sciencePickerGate = true;
     if (discovered) this.sciencePickerDiscovered = discovered;
-    if (this.screen !== 'science-picker') sfxUiOpenModal();
+    const wasOpen = this.screen === 'science-picker';
+    if (!wasOpen) sfxUiOpenModal();
     this.screen = 'science-picker';
     g.screen = 'playing';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -9666,6 +9732,16 @@ export class App {
       !avail.some((t) => t.id === this.sciencePickerSelected)
     ) {
       this.sciencePickerSelected = null;
+    }
+
+    // play84: a second open request (first city's delayed picker, HUD click, afterTurn) used
+    // to rebuild the whole list; a rebuild between press and release swallowed that click.
+    // Same content → keep the DOM and only sync the selection.
+    const sig = `${this.sciencePickerDiscovered ?? ''}|${beakers}|${avail.map((t) => t.id).join(',')}`;
+    const openEl = overlay.querySelector<HTMLElement>('[data-testid="science-picker"]');
+    if (wasOpen && openEl && openEl.dataset.sig === sig) {
+      this.syncSciencePickerSelection(overlay);
+      return;
     }
 
     const discName = this.sciencePickerDiscovered
@@ -9681,7 +9757,7 @@ export class App {
       .map((tech) => {
         const turns =
           beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : Infinity;
-        const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `~${plural(turns, 'turn')}`;
+        const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `${plural(turns, 'turn')}`;
         const etaTitle = !Number.isFinite(turns) ? ` title="${escAttr(this.noScienceReason(civ))}"` : '';
         const blurb = effectBlurb(tech);
         const short =
@@ -9699,7 +9775,7 @@ export class App {
 
     const canBegin = !!this.sciencePickerSelected;
     overlay.innerHTML = `
-      <div class="modal science-picker-modal" data-testid="science-picker" role="dialog" aria-modal="true" aria-labelledby="science-picker-title">
+      <div class="modal science-picker-modal" data-testid="science-picker" data-sig="${escAttr(sig)}" role="dialog" aria-modal="true" aria-labelledby="science-picker-title">
         <div class="civ2-titlebar">
           <span class="title-text" id="science-picker-title">Science Advisor</span>
         </div>
@@ -9721,7 +9797,7 @@ export class App {
       el.addEventListener('click', () => {
         sfxUiClick();
         this.sciencePickerSelected = (el as HTMLElement).dataset.tech ?? null;
-        this.showSciencePicker(this.sciencePickerDiscovered);
+        this.syncSciencePickerSelection(overlay);
       });
       el.addEventListener('dblclick', (ev) => {
         ev.preventDefault();
@@ -9745,6 +9821,14 @@ export class App {
       this.pediaSelectedId = discTech?.id ?? null;
       this.showPedia();
     });
+  }
+
+  /** Science picker: highlight the chosen row and enable Begin Research, in place. */
+  syncSciencePickerSelection(overlay: HTMLElement): void {
+    const sel = this.sciencePickerSelected;
+    overlay.querySelectorAll<HTMLElement>('.science-pick-row').forEach((el) => el.classList.toggle('selected', !!sel && el.dataset.tech === sel));
+    const begin = overlay.querySelector<HTMLButtonElement>('[data-testid="science-begin"]');
+    if (begin) begin.disabled = !sel;
   }
 
   /**
@@ -10352,7 +10436,7 @@ export class App {
     const etaForCost = (cost: number): string => {
       if (shieldPerTurn <= 0) return '∞';
       const remain = Math.max(0, cost - city.shields);
-      return `~${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
+      return `${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
     };
 
     const lead = this.productionPickerLead
