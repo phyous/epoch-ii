@@ -661,6 +661,42 @@ export function toggleWorkedTile(
   };
 }
 
+/** The worked tile the city can best spare: lowest tileWorkScore (ties: dx, then dy). */
+export function poorestWorkedTile(city: City, map: GameMap): WorkedOffset | null {
+  const worked = coerceCityArray(city, 'worked');
+  let best: { o: WorkedOffset; score: number } | null = null;
+  for (const o of worked) {
+    const t = tileAtOffset(city, map, o.dx, o.dy);
+    const score = t ? tileWorkScore(t) : -Infinity;
+    if (!best || score < best.score || (score === best.score && (o.dx - best.o.dx || o.dy - best.o.dy) < 0)) best = { o, score };
+  }
+  return best?.o ?? null;
+}
+
+/**
+ * City-screen Ent / Tax / Sci buttons (play82): one more specialist of `kind`. An idle
+ * citizen is used first; otherwise the citizen on the poorest worked tile is withdrawn
+ * through toggleWorkedTile (the same path as clicking that tile, so worked/specialist
+ * state stays consistent) and the entertainer it leaves becomes the chosen specialist.
+ */
+export function assignSpecialistFromLand(city: City, map: GameMap, kind: SpecialistKind): ToggleWorkResult {
+  ensureSpecialistsShape(city);
+  if (kind !== 'entertainer' && city.size < MIN_SPECIALIST_SIZE) {
+    return { ok: false, message: `Taxmen and scientists need a city of size ${MIN_SPECIALIST_SIZE} or more.`, kind: 'none' };
+  }
+  if (idleCitizens(city) > 0) return addSpecialist(city, kind);
+  const o = poorestWorkedTile(city, map);
+  if (!o) return { ok: false, message: 'Every citizen is already a specialist.', kind: 'none' };
+  const before = city.specialists.entertainer;
+  const r = toggleWorkedTile(city, map, o.dx, o.dy);
+  if (!r.ok) return r;
+  if (kind !== 'entertainer' && city.specialists.entertainer > before) {
+    city.specialists.entertainer -= 1;
+    city.specialists[kind] += 1;
+  }
+  return { ok: true, message: `Took a citizen off the poorest tile: now a ${kind}.`, kind: 'unwork' };
+}
+
 /** Per-tile F/S/T after terrain + improvements (shared with city yield). */
 export interface TileBaseYield {
   food: number;

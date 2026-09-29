@@ -21,6 +21,7 @@ import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
 import { emptyState, emptyRow } from './emptyState';
 import { playLaunch } from './launchUi';
+import { plural } from '../game/plural';
 
 export function esc(s: string): string {
   return String(s)
@@ -716,7 +717,7 @@ export function renderCitiesTab(app: App): string {
           r.grow != null
             ? `${r.grow}t`
             : r.food < 0
-              ? `<span class="neg" title="Food box empties in ${Math.max(1, Math.ceil((r.city.food + 1) / -r.food))} turns">shrinks ${Math.max(1, Math.ceil((r.city.food + 1) / -r.food))}t</span>`
+              ? `<span class="neg" title="Food box empties in ${plural(Math.max(1, Math.ceil((r.city.food + 1) / -r.food)), 'turn')}">shrinks ${Math.max(1, Math.ceil((r.city.food + 1) / -r.food))}t</span>`
               : canGrow(r.city) ? '—' : 'capped'
         }</td>
         <td data-label="Mood" class="num"><span class="c-mood">${face('happy', r.happy)}${face('content', r.city.content)}${face('unhappy', r.unhappy)}</span></td>
@@ -740,7 +741,7 @@ export function renderCitiesTab(app: App): string {
     .join('')}</div>`;
   return `<div class="city-list-wrap" data-testid="city-list">
     ${sortBar}
-    <p class="muted city-list-sum">${rows.length} cities · ${totals.size} citizens · ${icon('food')}${totals.food} ${icon('shield')}${totals.shields} ${icon('trade')}${totals.trade} per turn</p>
+    <p class="muted city-list-sum">${plural(rows.length, 'city', 'cities')} · ${plural(totals.size, 'citizen')} · ${icon('food')}${totals.food} ${icon('shield')}${totals.shields} ${icon('trade')}${totals.trade} per turn</p>
     <table class="city-table">
       <thead><tr>${th('name', 'City')}${th('size', 'Size', 'num')}${th('food', 'Food', 'num')}${th('shields', 'Shields', 'num')}${th('trade', 'Trade', 'num')}${th('prod', 'Building')}${th('turns', 'Done', 'num')}${th('grow', 'Grow', 'num')}${th('mood', 'Mood', 'num')}</tr></thead>
       <tbody>${body || emptyRow(9, { icon: 'found', line: 'No cities yet.', sub: 'Found your first city with a Settler to fill this ledger.' })}</tbody>
@@ -871,7 +872,7 @@ export function renderMilitaryTab(app: App): string {
   const totalSh = cityUpkeep.reduce((a, r) => a + r.sh, 0);
   const atWar = civ.atWar.filter((id) => g.civs[id]?.alive && !g.civs[id]?.isBarbarian).map((id) => CIVS[id]?.name ?? '?');
   return `<div class="mil-view" data-testid="military-view">
-    <p class="mil-sum">${units.length} units · upkeep <strong>${totalSh}</strong> shields/turn · ${free} free per city under ${esc(getGovernment(civ.government).name)}${atWar.length ? ` · <span class="neg">At war: ${esc(atWar.join(', '))}</span>` : ''}</p>
+    <p class="mil-sum">${plural(units.length, 'unit')} · upkeep <strong>${totalSh}</strong> shields/turn · ${free} free per city under ${esc(getGovernment(civ.government).name)}${atWar.length ? ` · <span class="neg">At war: ${esc(atWar.join(', '))}</span>` : ''}</p>
     <table class="city-table mil-table">
       <thead><tr><th>Unit</th><th class="num">Count</th><th class="num">In cities</th><th class="num">Field</th><th class="num">Vet</th><th class="num">Hurt</th><th class="num">Upkeep</th><th class="num" title="Cities building this unit">Building</th></tr></thead>
       <tbody>${typeRows || emptyRow(8, { icon: `<span class="es-sprite" style="${app.unitSpriteStyle('warrior', 32, pid)}"></span>`, line: 'No units under arms.', sub: 'Any city can train defenders from its production list.', testId: 'mil-empty' })}</tbody>

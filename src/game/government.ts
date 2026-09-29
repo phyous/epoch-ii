@@ -1,5 +1,6 @@
 import type { CivState, GovernmentId, GovernmentDef } from './types';
 import { isOedoYear } from './types';
+import { plural } from './plural';
 
 /**
  * Original-named governments with Civ II semantics (homage balance, not Civ IP).
@@ -298,7 +299,7 @@ export function startRevolution(civ: CivState, next: GovernmentId): string {
   civ.anarchyOedo = !liberty;
   civ.government = 'autocracy'; // interim chaos modeled as autocracy penalties
   const name = getGovernment(next).name;
-  return `Revolution! Anarchy begins — ${name} in ${civ.anarchyTurns} turns.`;
+  return `Revolution! Anarchy begins — ${name} in ${plural(civ.anarchyTurns, 'turn')}.`;
 }
 
 export function tickAnarchy(civ: CivState, turn?: number): string | null {
@@ -319,7 +320,7 @@ export function tickAnarchy(civ: CivState, turn?: number): string | null {
   }
   return civ.anarchyOedo && turn !== undefined
     ? `Anarchy continues until the next Oedo year (${4 - (turn % 4)} turn${4 - (turn % 4) === 1 ? '' : 's'}).`
-    : `Anarchy continues (${civ.anarchyTurns} turns left).`;
+    : `Anarchy continues (${plural(civ.anarchyTurns, 'turn')} left).`;
 }
 
 /**

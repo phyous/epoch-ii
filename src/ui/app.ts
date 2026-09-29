@@ -84,7 +84,8 @@ import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers } from '../game/economy';
+import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
+import { plural } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
@@ -4069,6 +4070,10 @@ export class App {
     const snap = this.snapshotPlayer();
     g.endTurn();
     if (g.combatFeedbackSeq !== seqBefore) this.aiFeedbackSeq = g.combatFeedbackSeq;
+    // HUD behind the discovery / year cards: new date, turn and research right away
+    // (the full updateHUD runs in afterTurn once the moments finish).
+    this.syncHudClock();
+    this.syncHudResearch();
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
@@ -5396,7 +5401,7 @@ export class App {
             : u.orders === 'sleep'
               ? 'Skipped'
               : g.hasActiveGoto(u)
-                ? `Goto · ${u.gotoPath!.length} steps`
+                ? `Goto · ${plural(u.gotoPath!.length, 'step')}`
                 : u.movesLeft > 0
                   ? 'Awaiting orders'
                   : 'No moves left';
@@ -6194,23 +6199,76 @@ export class App {
     return true;
   }
 
+  /** Year + turn chips. Also called right after End Turn, before moment cards play,
+   *  so a discovery popup never sits over last turn's date (play82). */
+  syncHudClock(): void {
+    const g = this.game;
+    if (!g) return;
+    const y = fmtYear(g.year);
+    const yearEl = this.root.querySelector('[data-testid="hud-year"]');
+    if (yearEl) yearEl.textContent = y;
+    const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
+    const turnEl = this.root.querySelector('[data-testid="hud-turn"]');
+    if (turnEl) {
+      turnEl.innerHTML = `<span class="hud-turn-lbl">Turn </span><span class="hud-turn-num">${g.turn}</span><span class="hud-turn-barbs sr-only"> · Barbs: ${barbLabel}</span>`;
+      turnEl.setAttribute('title', `Turn ${g.turn} · Barbarians: ${barbLabel}`);
+    }
+  }
+
+  /** Research well (tech name, ETA, meter). Also refreshed right after End Turn so the
+   *  finished tech's "~1 turn" does not linger behind the discovery popup (play82). */
+  syncHudResearch(): void {
+    const g = this.game;
+    if (!g) return;
+    const civ = g.playerCiv;
+    const techFull = civ.researching
+      ? civ.researching === 'future_tech'
+        ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
+        : TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
+      : 'No research';
+    // Belt-and-suspenders: truncate stem so a crushed flex layout still shows a name
+    const techStem =
+      techFull.length > 14 ? `${techFull.slice(0, 12)}…` : techFull;
+    const sciEl = this.root.querySelector('[data-testid="hud-science"]');
+    if (sciEl) {
+      const warn = !civ.researching ? ' hud-science-warn' : '';
+      // HUD-RESEARCH-ETA: show turns ETA (matches tech modal / empire glance), not raw beakers
+      let prog = '';
+      let noSci = '';
+      if (civ.researching) {
+        const techDef = TECHS.find((t) => t.id === civ.researching);
+        if (techDef) {
+          const beakers = this.playerEmpireBeakers();
+          const turns =
+            beakers > 0 ? estimateResearchTurns(civ, techDef, beakers, g.researchCost(civ, techDef.id)) : Infinity;
+          prog =
+            turns === Infinity ? ' (∞ turns)' : ` (~${plural(turns, 'turn')})`;
+          // '∞' alone is cryptic — say why research is stalled.
+          if (turns === Infinity) noSci = this.noScienceReason(civ);
+        }
+      }
+      const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}`;
+      const etaShort = prog ? prog.replace(/[()\s~]|turns?/g, '') + 't' : '';
+      sciEl.setAttribute('title', fullLabel);
+      const pct = (() => {
+        if (!civ.researching) return 0;
+        const techDef = TECHS.find((t) => t.id === civ.researching);
+        const cost = techDef ? g.researchCost(civ, techDef.id) : 0;
+        return cost > 0 ? Math.max(0, Math.min(100, Math.round(((civ.researchProgress ?? 0) / cost) * 100))) : 0;
+      })();
+      const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
+      if (goalTech) sciEl.setAttribute('title', `${fullLabel} · Goal: ${goalTech.name}`);
+      sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta" data-testid="hud-science-eta"${noSci ? ` title="${escAttr(noSci)}"` : ''}>${prog.replace(/[()]/g, '').trim()}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
+    }
+  }
+
   updateHUD(): void {
     const g = this.game;
     if (!g) return;
     noticeAiLaunches(this);
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
-    {
-      const y = fmtYear(g.year);
-      const yearEl = this.root.querySelector('[data-testid="hud-year"]');
-      if (yearEl) yearEl.textContent = y;
-      const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
-      const turnEl = this.root.querySelector('[data-testid="hud-turn"]');
-      if (turnEl) {
-        turnEl.innerHTML = `<span class="hud-turn-lbl">Turn </span><span class="hud-turn-num">${g.turn}</span><span class="hud-turn-barbs sr-only"> · Barbs: ${barbLabel}</span>`;
-        turnEl.setAttribute('title', `Turn ${g.turn} · Barbarians: ${barbLabel}`);
-      }
-    }
+    this.syncHudClock();
     this.requestRender();
     // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: always refresh the status ticker,
     // including when endgame UI takes over — otherwise city-lost / capture lines
@@ -6279,46 +6337,8 @@ export class App {
         );
       }
 
-      const techFull = civ.researching
-        ? civ.researching === 'future_tech'
-          ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
-          : TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
-        : 'No research';
-      // Belt-and-suspenders: truncate stem so a crushed flex layout still shows a name
-      const techStem =
-        techFull.length > 14 ? `${techFull.slice(0, 12)}…` : techFull;
-      const sciEl = this.root.querySelector('[data-testid="hud-science"]');
-      if (sciEl) {
-        const warn = !civ.researching ? ' hud-science-warn' : '';
-        // HUD-RESEARCH-ETA: show turns ETA (matches tech modal / empire glance), not raw beakers
-        let prog = '';
-        let noSci = '';
-        if (civ.researching) {
-          const techDef = TECHS.find((t) => t.id === civ.researching);
-          if (techDef) {
-            const beakers = this.playerEmpireBeakers();
-            const turns =
-              beakers > 0 ? estimateResearchTurns(civ, techDef, beakers, g.researchCost(civ, techDef.id)) : Infinity;
-            prog =
-              turns === Infinity ? ' (∞ turns)' : ` (~${turns} turns)`;
-            // '∞' alone is cryptic — say why research is stalled.
-            if (turns === Infinity) noSci = this.noScienceReason(civ);
-          }
-        }
-        const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}`;
-        const etaShort = prog ? prog.replace(/[()\s~]|turns/g, '') + 't' : '';
-        sciEl.setAttribute('title', fullLabel);
-        const pct = (() => {
-          if (!civ.researching) return 0;
-          const techDef = TECHS.find((t) => t.id === civ.researching);
-          const cost = techDef ? g.researchCost(civ, techDef.id) : 0;
-          return cost > 0 ? Math.max(0, Math.min(100, Math.round(((civ.researchProgress ?? 0) / cost) * 100))) : 0;
-        })();
-        const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
-        if (goalTech) sciEl.setAttribute('title', `${fullLabel} · Goal: ${goalTech.name}`);
-        sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta" data-testid="hud-science-eta"${noSci ? ` title="${escAttr(noSci)}"` : ''}>${prog.replace(/[()]/g, '').trim()}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
-      }
     }
+    this.syncHudResearch();
     this.syncStatusTicker(g);
     this.syncSpaceChip(g);
 
@@ -6397,7 +6417,7 @@ export class App {
               <h3 data-testid="empire-glance">Empire</h3>
               <div class="empire-row">${this.sheetIcon('gold', 'Gold')} <strong>${civ.gold}</strong> <span class="muted" data-testid="empire-gov">${governmentLabel(civ)}</span></div>
               <div class="empire-row">${this.sheetIcon('happy', 'Happy')} ${happy} ${this.sheetIcon('unhappy', 'Unhappy')} ${unhappy}
-                <span class="muted" data-testid="empire-counts">${cities.length} cities · ${units.length} units</span></div>
+                <span class="muted" data-testid="empire-counts">${plural(cities.length, 'city', 'cities')} · ${plural(units.length, 'unit')}</span></div>
               <details class="cheat-sheet" data-testid="control-cheatsheet"><summary class="cheat-title">Keyboard shortcuts</summary>
                 <p class="muted cheat-more">Full list: Civilopedia → Rules → Keyboard.</p></details>
             </div>`;
@@ -6433,7 +6453,7 @@ export class App {
     el.classList.toggle('hud-space-rival', lead.civId !== pid);
     el.innerHTML = `${glyph('space')}<span class="hud-space-who">${who}</span> <strong class="hud-space-eta">${lead.turns}t</strong>${flights.length > 1 ? `<span class="hud-space-more">+${flights.length - 1}</span>` : ''}`;
     el.title = flights
-      .map((f) => `${f.civId === pid ? 'Our ship' : g.playerCiv.met.includes(f.civId) ? CIVS[f.civId]!.name : 'Unknown rival'}: arrives in ${f.turns} turns (${Math.round(f.success * 100)}%)`)
+      .map((f) => `${f.civId === pid ? 'Our ship' : g.playerCiv.met.includes(f.civId) ? CIVS[f.civId]!.name : 'Unknown rival'}: arrives in ${plural(f.turns, 'turn')} (${Math.round(f.success * 100)}%)`)
       .join('\n');
   }
 
@@ -7220,21 +7240,26 @@ export class App {
         </button>`
       );
     }
+    // play82: the buttons work straight away; with no idle citizen they take one off the
+    // poorest worked tile (assignSpecialistFromLand → toggleWorkedTile).
+    const canSpec = idle > 0 || coerceCityArray(city, 'worked').length > 0;
+    const specTitle = (who: string, gain: string) =>
+      idle > 0 ? `Make an idle citizen a ${who.toLowerCase()} (${gain})` : `${who} (${gain}): takes a citizen off the poorest worked tile`;
     const specialistHtml = `
-      <div class="specialist-row" data-testid="specialist-row" title="Unwork a tile to free a citizen, then assign">
+      <div class="specialist-row" data-testid="specialist-row" title="Ent / Tax / Sci take a citizen off the poorest worked tile; click a face to cycle it">
         ${specFaces.join('') || '<span class="muted">No specialists</span>'}
         <span class="specialist-actions">
-          <button type="button" data-testid="btn-add-entertainer" ${idle <= 0 ? 'disabled' : ''} title="Assign entertainer (+1 happy)">
+          <button type="button" data-testid="btn-add-entertainer" ${canSpec ? '' : 'disabled'} title="${specTitle('Entertainer', '+2 luxuries')}">
             <img class="pix-icon" src="${citizenSrc('entertainer', this.game)}" alt="" width="16" height="16" /> Ent
           </button>
-          <button type="button" data-testid="btn-add-taxman" ${idle <= 0 || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Taxmen need a city of size 5+' : 'Assign taxman (+3 gold)'}">
+          <button type="button" data-testid="btn-add-taxman" ${!canSpec || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Taxmen need a city of size 5+' : specTitle('Taxman', '+3 gold')}">
             <img class="pix-icon" src="${citizenSrc('taxman', this.game)}" alt="" width="16" height="16" /> Tax
           </button>
-          <button type="button" data-testid="btn-add-scientist" ${idle <= 0 || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Scientists need a city of size 5+' : 'Assign scientist (+3 science)'}">
+          <button type="button" data-testid="btn-add-scientist" ${!canSpec || city.size < 5 ? 'disabled' : ''} title="${city.size < 5 ? 'Scientists need a city of size 5+' : specTitle('Scientist', '+3 science')}">
             <img class="pix-icon" src="${citizenSrc('scientist', this.game)}" alt="" width="16" height="16" /> Sci
           </button>
         </span>
-        <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${specialistCount(city)} specialists</span>
+        <span class="muted specialist-label" data-testid="specialist-idle">${idle} idle · ${plural(specialistCount(city), 'specialist')}</span>
       </div>`;
 
     const uniqueBldIds = [...new Set(cityBuildings)];
@@ -7334,7 +7359,7 @@ export class App {
         ? `<span class="mood-face mood-${kind}"><img class="pix-icon" src="${citizenSrc(kind, g)}" alt="${kind}" width="16" height="16" />${n}</span>`
         : '';
     const ctxBits: string[] = [];
-    ctxBits.push(`Content limit ${mood.ctx.contentBase}${mood.ctx.empirePenalty ? ` − ${mood.ctx.empirePenalty} (empire of ${cities.filter((c) => c.civId === civ.id).length} cities)` : ''}`);
+    ctxBits.push(`Content limit ${mood.ctx.contentBase}${mood.ctx.empirePenalty ? ` − ${mood.ctx.empirePenalty} (empire of ${plural(cities.filter((c) => c.civId === civ.id).length, 'city', 'cities')})` : ''}`);
     if (mood.luxuries > 0) ctxBits.push(`${mood.luxuries} luxuries`);
     if ((city.angry ?? 0) > 0) ctxBits.push(`${city.angry} angry`);
     if (mood.ctx.militaryUnhappy > 0) ctxBits.push(`${mood.ctx.militaryUnhappy} unhappy from units abroad`);
@@ -7905,15 +7930,15 @@ export class App {
       this.updateHUD();
     };
     overlay.querySelector('[data-testid="btn-add-entertainer"]')?.addEventListener('click', () => {
-      g.statusMessage = addSpecialist(city, 'entertainer').message;
+      g.statusMessage = assignSpecialistFromLand(city, g.map, 'entertainer').message;
       refreshCity();
     });
     overlay.querySelector('[data-testid="btn-add-taxman"]')?.addEventListener('click', () => {
-      g.statusMessage = addSpecialist(city, 'taxman').message;
+      g.statusMessage = assignSpecialistFromLand(city, g.map, 'taxman').message;
       refreshCity();
     });
     overlay.querySelector('[data-testid="btn-add-scientist"]')?.addEventListener('click', () => {
-      g.statusMessage = addSpecialist(city, 'scientist').message;
+      g.statusMessage = assignSpecialistFromLand(city, g.map, 'scientist').message;
       refreshCity();
     });
     overlay.querySelectorAll('[data-spec]').forEach((el) => {
@@ -8050,7 +8075,7 @@ export class App {
               : Infinity
             : null;
         const turnsLabel =
-          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${turns} turns`;
+          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${plural(turns, 'turn')}`;
         const tip = [
           tech.name,
           `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
@@ -8179,7 +8204,7 @@ export class App {
                 ? Infinity
                 : null;
           const turnsTxt =
-            turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ~${turns} turns`;
+            turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ~${plural(turns, 'turn')}`;
           // Primary action lives in the sheet header so it is always visible (phones peek).
           let cta = '';
           let goalBox = '';
@@ -8194,7 +8219,7 @@ export class App {
             const beak = beakers > 0 ? beakers : 0;
             // Civ II: each further advance costs more as the known-tech count grows.
             const cost = path.reduce((a, _id, i) => a + g.researchCost({ ...civ, techs: [...civ.techs, ...path.slice(0, i)] }), 0) - (path.includes(civ.researching ?? '') ? civ.researchProgress : 0);
-            const eta = beak > 0 ? `~${Math.ceil(Math.max(0, cost) / beak)} turns` : '∞ turns';
+            const eta = beak > 0 ? `~${plural(Math.ceil(Math.max(0, cost) / beak), 'turn')}` : '∞ turns';
             const isGoal = goalId === selectedTech.id;
             cta = `<button type="button" class="tech-research-btn tech-goal-btn btn btn--primary" data-testid="tech-goal-btn"${isGoal ? ' disabled' : ''}>${glyph('goal')} ${isGoal ? 'Current goal' : 'Set as goal'}</button>`;
             goalBox = `<div class="tech-goal-box" data-testid="tech-goal-box">
@@ -8261,7 +8286,7 @@ export class App {
             </p>
             <p class="tech-current" data-testid="tech-current">
               Current: <strong>${current?.name ?? 'None'}</strong>
-              ${current ? `(${civ.researchProgress}/${g.researchCost(civ, current.id)}${currentTurns != null ? `, ~${currentTurns} turns` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
+              ${current ? `(${civ.researchProgress}/${g.researchCost(civ, current.id)}${currentTurns != null ? `, ~${plural(currentTurns, 'turn')}` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
             </p>
             ${
               goalId
@@ -8354,7 +8379,7 @@ export class App {
         if (cur) {
           const t =
             yld.science > 0 ? estimateResearchTurns(civ, cur, yld.science, g.researchCost(civ, cur.id)) : Infinity;
-          const tLabel = Number.isFinite(t) ? `, ~${t} turns` : ', ∞ turns';
+          const tLabel = Number.isFinite(t) ? `, ~${plural(t, 'turn')}` : ', ∞ turns';
           curEl.innerHTML = `Current: <strong>${cur.name}</strong> (${civ.researchProgress}/${g.researchCost(civ, cur.id)}${tLabel})`;
         } else {
           curEl.innerHTML = `Current: <strong>None</strong>`;
@@ -8375,7 +8400,7 @@ export class App {
               : Infinity
             : null;
         const turnsLabel =
-          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${turns} turns`;
+          turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ~${plural(turns, 'turn')}`;
         const meta = el.querySelector('.tech-node-meta');
         if (meta) meta.textContent = `${g.researchCost(civ, tech.id)}${turnsLabel}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
@@ -8405,7 +8430,7 @@ export class App {
               ? ''
               : !Number.isFinite(turns)
                 ? ' · ∞ turns at current rate'
-                : ` · ~${turns} turns`;
+                : ` · ~${plural(turns, 'turn')}`;
           detailCost.innerHTML = `Cost ${g.researchCost(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
         }
       }
@@ -9016,7 +9041,7 @@ export class App {
             <div><dt>Income</dt><dd data-testid="tax-income">+${t.income} gold</dd></div>
             <div><dt>Building upkeep</dt><dd data-testid="tax-upkeep">−${t.upkeep} gold</dd></div>
             <div><dt>Net</dt><dd data-testid="tax-net">${t.net >= 0 ? '+' : '−'}${Math.abs(t.net)} gold / turn (treasury ${civ.gold})</dd></div>
-            <div><dt>Science</dt><dd data-testid="tax-beakers">${t.beakers} beakers / turn${t.cur ? ` → ${escAttr(t.cur.name)}${t.turns != null && Number.isFinite(t.turns) ? ` in ~${t.turns} turns` : ''}` : ''}</dd></div>
+            <div><dt>Science</dt><dd data-testid="tax-beakers">${t.beakers} beakers / turn${t.cur ? ` → ${escAttr(t.cur.name)}${t.turns != null && Number.isFinite(t.turns) ? ` in ~${plural(t.turns, 'turn')}` : ''}` : ''}</dd></div>
             <div><dt>Luxuries</dt><dd data-testid="tax-lux">${t.lux} / turn</dd></div>
           </dl>
           <div class="btn-row"><button type="button" data-testid="btn-tax-done">Done</button></div>
@@ -9578,7 +9603,7 @@ export class App {
       .map((tech) => {
         const turns =
           beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : Infinity;
-        const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `~${turns} turns`;
+        const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `~${plural(turns, 'turn')}`;
         const etaTitle = !Number.isFinite(turns) ? ` title="${escAttr(this.noScienceReason(civ))}"` : '';
         const blurb = effectBlurb(tech);
         const short =

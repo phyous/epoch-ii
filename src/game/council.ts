@@ -13,6 +13,7 @@ import { estimateResearchTurns } from './tech';
 import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
 import { cheb } from './geo';
+import { plural } from './plural';
 
 export type AdvisorId = 'domestic' | 'trade' | 'science' | 'military' | 'foreign';
 export type AdvisorMood = 'neutral' | 'pleased' | 'worried';
@@ -136,7 +137,7 @@ export function tradeAdvice(game: Game): CouncilLine {
     return {
       id: 'trade',
       mood: 'worried',
-      text: `${s}, we spend ${-net} gold a turn more than we earn. In ${Math.max(0, Math.floor(civ.gold / -net))} turns the treasury is empty and buildings will be sold.`,
+      text: `${s}, we spend ${-net} gold a turn more than we earn. In ${plural(Math.max(0, Math.floor(civ.gold / -net)), 'turn')} the treasury is empty and buildings will be sold.`,
       facts,
       urgency: 2,
       topic: 'bankrupt',
@@ -158,7 +159,7 @@ export function tradeAdvice(game: Game): CouncilLine {
 export function scienceAdvice(game: Game, beakers: number): CouncilLine {
   const civ = game.playerCiv;
   const s = sire(game);
-  const facts = [`${civ.techs.length} advances known`];
+  const facts = [`${plural(civ.techs.length, 'advance')} known`];
   const rivals = game.civs.filter((c) => c && c.alive && !c.isBarbarian && c.id !== civ.id && c.inGame !== false && civ.met.includes(c.id));
   const ahead = rivals.filter((c) => c.techs.length > civ.techs.length + 2);
   if (!civ.researching) {
@@ -172,7 +173,7 @@ export function scienceAdvice(game: Game, beakers: number): CouncilLine {
   }
   if (ahead.length) {
     const r = ahead[0]!;
-    return { id: 'science', mood: 'worried', text: `${s}, the ${CIVS[r.id]?.name ?? 'rivals'} know ${r.techs.length - civ.techs.length} advances we do not. Libraries would close the gap.`, facts, urgency: 1, topic: 'behind', panel: 'tech' };
+    return { id: 'science', mood: 'worried', text: `${s}, the ${CIVS[r.id]?.name ?? 'rivals'} know ${plural(r.techs.length - civ.techs.length, 'advance')} we do not. Libraries would close the gap.`, facts, urgency: 1, topic: 'behind', panel: 'tech' };
   }
   if (rivals.length && rivals.every((r) => r.techs.length < civ.techs.length)) {
     return { id: 'science', mood: 'pleased', text: `${s}, no people we know is more learned than ours. ${tech?.name ?? 'Our next advance'} comes in ${turns} turn${turns === 1 ? '' : 's'}.`, facts, urgency: 0, topic: 'lead' };
@@ -348,7 +349,6 @@ function armyOf(game: Game, civId: number): number {
 }
 
 const perTurn = (n: number) => `${n >= 0 ? '+' : '−'}${Math.abs(n)} gold a turn`;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * When two advisors' advice pulls in opposite directions, the exchange they have about
@@ -439,7 +439,7 @@ export function councilDebate(game: Game, lines: CouncilLine[]): CouncilDebate |
           mood: stronger ? 'pleased' : 'worried',
           text: stronger
             ? `A ceasefire now throws away our advantage: ${plural(ours, 'unit', 'units')} of ours against ${theirs} of theirs.`
-            : `They field ${theirs} units to our ${ours}. Talk if you must, but only from behind strong walls.`,
+            : `They field ${plural(theirs, 'unit')} to our ${ours}. Talk if you must, but only from behind strong walls.`,
         },
         { id: 'foreign', mood: stronger ? 'worried' : 'neutral', text: `Every turn of war costs us trade and the people's patience. Let me open talks.` },
       ],

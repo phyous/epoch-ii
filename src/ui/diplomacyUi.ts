@@ -317,6 +317,11 @@ interface MeetingState {
   speech: string;
   mood: 'neutral' | 'yes' | 'no';
   tab: AudienceTab;
+  /**
+   * The simple proposal row the player picked (play82): rows select, the footer
+   * primary proposes, on every tab (Treaties, Envoys) alike. Cleared by each re-render.
+   */
+  pick?: string | null;
 }
 
 let meeting: MeetingState | null = null;
@@ -540,15 +545,25 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     ceasefire: 'Propose cease-fire',
     peace: 'Propose peace',
     alliance: 'Propose alliance',
-    embassy: 'Exchange embassies',
+    embassy: 'Propose embassies',
+    maps: 'Propose map exchange',
+    tribute: `Demand ${tribute} gold`,
+    withdraw: 'Demand withdrawal',
     swap: 'Propose exchange',
   };
+  // Select-then-Propose: the highlighted row is what the footer button proposes; it starts
+  // on the suggestion and moves when another row is clicked.
+  const pickable = (k: string | null | undefined) => {
+    const r = k ? byKind.get(k) : undefined;
+    return !!r && r.enabled && !r.controls;
+  };
+  const picked = pickable(meeting.pick) ? meeting.pick! : primaryKind;
 
   const rowHtml = (r: OptRow): string => {
     const odds = r.enabled && r.proposal ? acceptanceOdds(g, civId, r.proposal) : null;
     const side = odds ? `<span class="au-odds" data-odds="${r.kind}">${oddsHtml(odds)}</span>` : `<span class="au-odds au-odds--na">${esc(r.why ?? '')}</span>`;
     const disc = `<span class="au-disc" aria-hidden="true">${glyph(r.glyph)}</span>`;
-    const sel = r.kind === primaryKind ? ' is-suggested' : '';
+    const sel = r.kind === picked ? ' is-suggested' : '';
     const titleAttr = !r.enabled && r.why ? ` title="${esc(r.why)}"` : '';
     if (r.controls) {
       return `<div class="au-opt au-opt--form${sel}${r.enabled ? '' : ' is-off'}" data-row="${r.kind}">
@@ -559,7 +574,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
             <button type="button" class="btn btn--secondary btn--sm au-opt__go" data-dm="${r.kind}" data-testid="dm-${r.kind}" ${r.enabled ? '' : 'disabled'}${titleAttr}>${r.action}</button></div>
         </div>`;
     }
-    return `<button type="button" class="au-opt${sel}" data-dm="${r.kind}" data-testid="dm-${r.kind}" ${r.enabled ? '' : 'disabled'}${titleAttr}>
+    return `<button type="button" class="au-opt${sel}" data-pick="${r.kind}" data-testid="dm-${r.kind}" aria-pressed="${r.kind === picked}" ${r.enabled ? '' : 'disabled'}${titleAttr}>
         ${disc}
         <span class="au-opt__text"><span class="au-opt__title">${esc(r.title)}</span><span class="au-opt__desc">${esc(r.desc)}</span></span>
         <span class="au-opt__side">${side}</span>
@@ -659,8 +674,8 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
         <footer class="au-foot">
           <button type="button" class="btn btn--danger au-foot__war" data-dm="war" data-testid="dm-war" ${atWar ? 'disabled title="Already at war"' : senate && (st === 'peace' || st === 'alliance' || st === 'ceasefire') ? 'title="The Senate will refuse to break a treaty"' : ''}>${glyph('sword')}<span class="au-lbl-long">Declare war</span><span class="au-lbl-short">War</span></button>
           <span class="au-foot__spacer"></span>
-          <button type="button" class="btn ${primaryKind ? 'btn--secondary' : 'btn--primary'}" data-testid="dm-close">Take leave</button>
-          ${primaryKind ? `<button type="button" class="btn btn--primary au-foot__primary" data-dm="${primaryKind}" data-testid="dm-primary">${primaryLabel[primaryKind]}</button>` : ''}
+          <button type="button" class="btn ${picked ? 'btn--secondary' : 'btn--primary'}" data-testid="dm-close">Take leave</button>
+          <button type="button" class="btn btn--primary au-foot__primary" data-dm="${picked ?? ''}" data-testid="dm-primary"${picked ? '' : ' hidden'}>${picked ? primaryLabel[picked] ?? 'Propose' : 'Propose'}</button>
         </footer>
       </section>
     </div>`;
@@ -734,6 +749,30 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     if (button) button.disabled = atWar || p <= 0;
     setOdds('sell', { kind: 'sell-tech', give: t, gold: p });
   });
+  // Row click = select (no deal yet); the footer primary then proposes it.
+  const primaryBtn = overlay.querySelector('[data-testid="dm-primary"]') as HTMLButtonElement | null;
+  const leaveBtn = overlay.querySelector('[data-testid="dm-close"]') as HTMLButtonElement | null;
+  const selectRow = (kind: string) => {
+    if (!meeting || !pickable(kind)) return;
+    meeting.pick = kind;
+    scene.querySelectorAll<HTMLElement>('.au-opt').forEach((el) => {
+      const on = (el.dataset.pick ?? el.dataset.row) === kind;
+      el.classList.toggle('is-suggested', on);
+      if (el.dataset.pick) el.setAttribute('aria-pressed', String(on));
+    });
+    if (primaryBtn) {
+      primaryBtn.dataset.dm = kind;
+      primaryBtn.textContent = primaryLabel[kind] ?? 'Propose';
+      primaryBtn.hidden = false;
+    }
+    leaveBtn?.classList.replace('btn--primary', 'btn--secondary');
+  };
+  overlay.querySelectorAll<HTMLButtonElement>('[data-pick]').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (el.disabled) return;
+      selectRow(el.dataset.pick!);
+    });
+  });
   const propose = (p: Proposal) => {
     const r = g.playerPropose(civId, p);
     host.updateHUD();
@@ -744,6 +783,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     el.addEventListener('click', () => {
       if ((el as HTMLButtonElement).disabled) return;
       const kind = (el as HTMLElement).dataset.dm!;
+      if (!kind) return;
       switch (kind) {
         case 'ceasefire':
         case 'peace':
