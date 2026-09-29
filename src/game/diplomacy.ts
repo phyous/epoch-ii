@@ -1071,6 +1071,11 @@ export interface Verdict {
   accept: boolean;
   /** The leader's reply line. */
   reason: string;
+  /**
+   * The offer cannot happen as asked (a tech already known, gold we do not have): refused
+   * without souring the mood or using up patience (BUY-CURRENT-RESEARCH-CRASH follow-up).
+   */
+  moot?: boolean;
 }
 
 function leaderOf(id: number): string {
@@ -1209,7 +1214,7 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
     case 'tech-swap': {
       if (st === 'war') return { accept: false, reason: `We do not trade with enemies, ${name}.` };
       if (!from.techs.includes(p.give) || !to.techs.includes(p.take) || to.techs.includes(p.give))
-        return { accept: false, reason: 'That exchange makes no sense.' };
+        return { accept: false, reason: 'That exchange makes no sense.', moot: true };
       if (att < -25) return { accept: false, reason: `We do not share our secrets with you, ${name}.` };
       const gain = techValue(p.give);
       let loss = techValue(p.take);
@@ -1224,8 +1229,8 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
     }
     case 'buy-tech': {
       if (st === 'war') return { accept: false, reason: `We do not trade with enemies, ${name}.` };
-      if (!to.techs.includes(p.take) || from.techs.includes(p.take)) return { accept: false, reason: 'That makes no sense.' };
-      if (from.gold < p.gold) return { accept: false, reason: 'You cannot afford it.' };
+      if (!to.techs.includes(p.take) || from.techs.includes(p.take)) return { accept: false, reason: 'That makes no sense.', moot: true };
+      if (from.gold < p.gold) return { accept: false, reason: 'You cannot afford it.', moot: true };
       if (att < -25) return { accept: false, reason: `No amount of gold will buy our secrets, ${name}.` };
       const ask = techAskPrice(game, toId, fromId, p.take);
       if (p.gold >= ask) return { accept: true, reason: 'Gold speaks clearly. Agreed.' };
@@ -1233,8 +1238,8 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
     }
     case 'sell-tech': {
       if (st === 'war') return { accept: false, reason: `We do not trade with enemies, ${name}.` };
-      if (!from.techs.includes(p.give) || to.techs.includes(p.give)) return { accept: false, reason: 'We have no use for that.' };
-      if (to.gold < p.gold) return { accept: false, reason: 'Our treasury cannot bear it.' };
+      if (!from.techs.includes(p.give) || to.techs.includes(p.give)) return { accept: false, reason: 'We have no use for that.', moot: true };
+      if (to.gold < p.gold) return { accept: false, reason: 'Our treasury cannot bear it.', moot: true };
       const bid = techBidPrice(game, toId, fromId, p.give);
       if (bid > 0 && p.gold <= bid) return { accept: true, reason: 'Knowledge is worth the gold. Agreed.' };
       return { accept: false, reason: bid > 0 ? `We would pay at most ${bid} gold for ${techName(p.give)}.` : 'We cannot spare the gold.' };
@@ -1440,12 +1445,21 @@ export function proposeDeal(
   }
   const v = evaluateProposal(game, fromId, toId, p);
   if (!v.accept) {
-    // Insulting demands sour the mood.
-    adjustAttitude(game.civs[toId]!, fromId, p.kind === 'tribute' ? -8 : -1);
-    if (human && !gift) notePatience(game, toId);
+    // Insulting demands sour the mood; an offer that cannot happen (moot) is just declined.
+    if (!v.moot) {
+      adjustAttitude(game.civs[toId]!, fromId, p.kind === 'tribute' ? -8 : -1);
+      if (human && !gift) notePatience(game, toId);
+    }
     return { accepted: false, reason: v.reason, message: '' };
   }
-  const message = executeProposal(game, fromId, toId, p);
+  // BUY-CURRENT-RESEARCH-CRASH: once accepted, the deal stands. A fault in a side effect
+  // (announcements, prompts) must not escape half-way and leave the Audience offering it again.
+  let message = '';
+  try {
+    message = executeProposal(game, fromId, toId, p);
+  } catch (err) {
+    console.error('executeProposal failed after the deal was accepted', err);
+  }
   invalidateDiploCache(game);
   return { accepted: true, reason: v.reason, message };
 }
