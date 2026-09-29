@@ -2998,7 +2998,8 @@ export class MapRenderer {
   }
 
   /**
-   * Tile under a screen point by iso math only (labels and badges never steal taps).
+   * Tile under a screen point by iso math (a city name plate counts as its city; badges
+   * never steal taps).
    * Fallback: when that tile is empty, a unit sprite drawn over the point (sprites
    * stand taller than their tile) picks the unit's tile instead.
    */
@@ -3006,6 +3007,13 @@ export class MapRenderer {
     const cx = this.viewW / 2;
     const cy = this.viewH / 2 + 20;
     const t = this.screenToTile(sx, sy, game.cameraX, game.cameraY, game.zoom, cx, cy);
+    // PLAY86: a city's name plate is drawn over the tiles below the city (and above their
+    // units): a click on the plate is a click on the city.
+    for (const [cityId, r] of this.cityPlateRects) {
+      if (sx < r.x || sx > r.x + r.w || sy < r.y || sy > r.y + r.h) continue;
+      const city = game.cities.find((c) => c.id === cityId);
+      if (city) return { x: city.x, y: city.y };
+    }
     const inMap = t.x >= 0 && t.y >= 0 && t.x < game.map.width && t.y < game.map.height;
     const occupied = inMap && (game.unitsAt(t.x, t.y).length > 0 || !!game.cityAt(t.x, t.y));
     if (occupied) return t;

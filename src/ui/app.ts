@@ -1493,6 +1493,8 @@ export class App {
       if (this.renderer) {
         this.renderer.hoverX = -1;
         this.renderer.hoverY = -1;
+        // PLAY86: the hover odds badge goes with the pointer (an armed touch attack stays).
+        if (!this.pendingAttack) this.clearAttackPreview();
         this.requestRender();
       }
     });
@@ -2562,6 +2564,7 @@ export class App {
     const r = this.renderer;
     if (!r) return;
     const badge = pv.label.replace(/ — declares war.*$/, '');
+    this.oddsUnitId = pv.unitId;
     r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge };
     this.requestRender();
     if (!arm) return;
@@ -2674,8 +2677,12 @@ export class App {
     this.maybeAutoAdvance();
   }
 
+  /** Unit whose odds the map badge shows (PLAY86: a new selection clears it). */
+  oddsUnitId: number | null = null;
+
   clearAttackPreview(): void {
     const had = !!this.pendingAttack;
+    this.oddsUnitId = null;
     this.pendingAttack = null;
     if (this.renderer?.oddsPreview) {
       this.renderer.oddsPreview = null;
@@ -4620,6 +4627,8 @@ export class App {
     }
     // Any real order closes the phone sub-sheet.
     this.actionSheet = null;
+    // PLAY86 (ODDS-PREVIEW-STUCK): a command (Fortify, Sentry, Skip…) ends the odds preview.
+    this.clearAttackPreview();
     if (action !== 'goto' && action !== 'improve-toggle' && action !== 'spy-menu') {
       this.gotoMode = false;
       this.clearGotoPreview();
@@ -5660,9 +5669,12 @@ export class App {
           cls: active ? 'active' : '',
         });
       }
-      // Go home (outside a city: Goto the home city; Civ II 'h')
-      if (!ownCityHere && u.embarkedOn === null && ut.domain === 'land' && g.cities.some((c) => c.civId === pid)) {
-        S[S.length] = btn('gohome', 'Go Home', glyph('home'), { title: 'Go to this unit\'s home city (H)' });
+      // Go home (outside a city: Goto the home city; Civ II 'h'). PLAY86: a fixed More slot,
+      // disabled with the reason where it does not apply.
+      if (ut.domain === 'land' && g.cities.some((c) => c.civId === pid)) {
+        const noHome =
+          u.embarkedOn !== null ? 'Aboard a ship: land first.' : ownCityHere ? (u.homeCityId === ownCityHere.id ? 'Already in its home city.' : 'Already in a city.') : '';
+        S[S.length] = btn('gohome', 'Go Home', glyph('home'), { title: 'Go to this unit\'s home city (H)', disabled: !!noHome, reason: noHome || undefined });
       }
       // Rehome (in an own city that is not this unit's home)
       if (ownCityHere && u.homeCityId !== ownCityHere.id && !ut.settler) {
@@ -5824,12 +5836,14 @@ export class App {
       }
       // PLAY83: Move all is also a More order whenever the unit shares its tile with others.
       const stackN = u.embarkedOn === null && ut.domain !== 'air' ? this.stackMovers(u.x, u.y).length : 0;
-      if (stackN >= 2) {
+      if (ut.domain !== 'air') {
         // Phones hide the sub line: the count rides on the label there (MOVE-ALL-MOBILE-NO-COUNT).
-        const moveAllLabel = compact ? `Move all <span class="act-count">×${stackN}</span>` : 'Move all';
+        const moveAllLabel = compact && stackN >= 2 ? `Move all <span class="act-count">×${stackN}</span>` : 'Move all';
         S[S.length] = btn('move-all', moveAllLabel, glyph('goto'), {
           testid: 'btn-move-all',
-          sub: `${stackN} units`,
+          disabled: stackN < 2,
+          reason: stackN < 2 ? (u.embarkedOn !== null ? 'Aboard a ship.' : 'No other units on this tile.') : undefined,
+          sub: stackN >= 2 ? `${stackN} units` : undefined,
           title: `Send all ${stackN} units on this tile to one destination (Goto for the whole stack)`,
         });
       }
@@ -5860,7 +5874,17 @@ export class App {
         const overflow = buttons.filter((_, i) => !keep.has(i));
         if (buildBtn) shown.splice(Math.min(shown.length, 2), 0, buildBtn);
         html += shown.join('');
-        const more = [...overflow, ...S];
+        // PLAY86 (MORE-MENU-LAYOUT-SHIFT): core orders keep fixed slots at the top of More
+        // (in or out of a city); one shown on the bar is mirrored so nothing slides up.
+        const actOf = (h: string) => /data-action="([^"]+)"/.exec(h)?.[1] ?? '';
+        const pool = [...overflow, ...S];
+        const core = App.MORE_SLOTS.flatMap((a) => {
+          const h = pool.find((x) => actOf(x) === a);
+          if (h) return [h];
+          const bar = shown.find((x) => actOf(x) === a);
+          return bar ? [bar.replace(/data-testid="([^"]+)"/, 'data-testid="$1-more"')] : [];
+        });
+        const more = [...core, ...pool.filter((h) => !App.MORE_SLOTS.includes(actOf(h)))];
         if (more.length) {
           moreHtml = btn('sheet-more', 'More', glyph('more'), {
             testid: 'btn-sheet-more',
@@ -5930,6 +5954,9 @@ export class App {
     if (w < 330) return 3;
     return w < 700 ? 4 : 5;
   }
+
+  /** PLAY86: fixed slot order of the core orders in the unit's More sheet. */
+  static readonly MORE_SLOTS: readonly string[] = ['pillage', 'gohome', 'explore', 'move-all', 'disband'];
 
   /** Priority of a bar button (lower = keep in the bar; the rest go to More). */
   actionRank(html: string): number {
@@ -6546,6 +6573,8 @@ export class App {
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     this.syncHudClock();
+    // PLAY86: odds drawn for a unit that is no longer selected are stale.
+    if (this.renderer?.oddsPreview && g.selectedUnitId !== this.oddsUnitId) this.clearAttackPreview();
     this.requestRender();
     // MIDGAME-CONQUEST-DEFEAT-NO-CAPTURE-LOG: always refresh the status ticker,
     // including when endgame UI takes over — otherwise city-lost / capture lines
@@ -7597,6 +7626,18 @@ export class App {
         : '');
     const wasteLine =
       (yld.waste ?? 0) > 0 ? `<span class="muted" data-testid="yield-waste">· waste −${yld.waste}</span>` : '';
+    // PLAY86 (UPKEEP-ETA-UNEXPLAINED): unit upkeep is taken from the shields right here.
+    const upkeepSh = Math.max(0, yld.upkeepShields ?? 0);
+    const upkeepTip = escAttr(
+      `Units supported by ${city.name} cost ${upkeepSh} ${nounFor(upkeepSh, 'shield')} a turn (see Supported units). Rehome or disband units, or work more shield tiles.`
+    );
+    const upkeepLine = upkeepSh
+      ? `<span class="muted" data-testid="yield-upkeep" title="${upkeepTip}">(${yld.shields + upkeepSh} − ${upkeepSh} unit upkeep)</span>`
+      : '';
+    const upkeepHint =
+      upkeepSh && !disorder && yld.shields <= 0
+        ? `<p class="city-upkeep-hint" data-testid="upkeep-hint" title="${upkeepTip}">⚠ Unit upkeep uses all shields</p>`
+        : '';
 
     // Pollution chance, commodities and trade routes (Civ II city screen readouts).
     const pollutionPct = cityPollution(city, Math.max(0, yld.shields + (yld.upkeepShields ?? 0)), civ, {
@@ -7898,7 +7939,7 @@ export class App {
         : 'Nothing is being built. Choose what to make next.';
     const projPct = coinage ? 0 : pctOf(Math.min(perTurn, Math.max(0, prodCost - shields)), prodCost);
     const buildSec = `<section class="city-sec city-now storage-box prod-box" data-tab="production" data-testid="yield-shields">
-        <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate">+${shieldPerTurn}</span> ${nounFor(shieldPerTurn, 'shield')}/turn ${wasteLine}</span></div>
+        <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate">+${shieldPerTurn}</span> ${nounFor(shieldPerTurn, 'shield')}/turn ${upkeepLine}${wasteLine}</span></div>
         <span class="sr-only" data-testid="city-prod-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</span>
         <div class="city-now-card">
           <div class="city-now-art">${prodArt}</div>
@@ -7907,6 +7948,7 @@ export class App {
             <p class="city-now-blurb">${escAttr(prodBlurb)}</p>
             <div class="prog-track city-bar city-bar--shield city-bar--thick"><div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>${projPct > 0 ? `<b style="left:${shieldPct}%;width:${Math.min(projPct, 100 - shieldPct)}%"></b>` : ''}</div>
             <div class="box-nums city-line"><span>${faceIco('shield')} ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}</span>${coinage ? '' : `<strong>${turnsLeft === '—' ? '—' : `${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}`}</strong>`}</div>
+            ${upkeepHint}
           </div>
         </div>
         ${spaceLink}
@@ -7953,7 +7995,7 @@ export class App {
               ['advisor', 'Advisor'],
             ] as const
           )
-            .map(([v, l]) => `<button type="button" role="radio" data-auto-prod="${v}" data-testid="auto-prod-${v}" aria-checked="${this.cityAutoProd(city) === v}" class="${this.cityAutoProd(city) === v ? 'active' : ''}" title="${v === 'ask' ? 'Follow the Options setting' : v === 'repeat' ? 'Build the same unit again (else the advisor picks)' : 'Let the advisor pick the next item'}">${l}</button>`)
+            .map(([v, l]) => `<button type="button" role="radio" data-auto-prod="${v}" data-testid="auto-prod-${v}" aria-checked="${this.cityAutoProd(city) === v}" class="${this.cityAutoProd(city) === v ? 'active' : ''}" title="${v === 'ask' ? 'Ask me what to build next (never auto-pick)' : v === 'repeat' ? 'Build the same unit again (else the advisor picks)' : 'Let the advisor pick the next item'}">${l}</button>`)
             .join('')}
         </div>
       </section>`;
@@ -8161,8 +8203,8 @@ export class App {
     overlay.querySelectorAll('[data-auto-prod]').forEach((b) =>
       b.addEventListener('click', () => {
         const v = (b as HTMLElement).dataset.autoProd!;
-        if (v === 'ask') delete (city as { autoProd?: string }).autoProd;
-        else (city as { autoProd?: string }).autoProd = v;
+        // PLAY86: Ask is stored too, so it means Ask whatever the Options default says.
+        (city as { autoProd?: string }).autoProd = v;
         overlay.querySelectorAll('[data-auto-prod]').forEach((o) => {
           const on = (o as HTMLElement).dataset.autoProd === v;
           o.classList.toggle('active', on);
@@ -9488,7 +9530,7 @@ export class App {
         <div class="modal-body">
         <p data-testid="gov-current">Current: <strong>${curLabel}</strong>${anarchyNote}</p>
         <p class="gov-current-desc muted">${inAnarchy ? 'Civil disorder — no government until order is restored.' : cur.desc}</p>
-        <p class="gov-hint muted" data-testid="gov-anarchy-len">A revolution now means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy${liberty ? ' (Hall of Free Assembly)' : ' — order returns after the next Oedo year (every 4th turn), so 1–4 turns depending on when you start'}. Tap a government to compare, then confirm.</p>
+        <p class="gov-hint muted" data-testid="gov-anarchy-len">A revolution now means ${plural(anarchyLen, 'turn')} of anarchy${liberty ? ' (Hall of Free Assembly)' : ' (anarchy ends on the next Oedo year, every 4th turn)'}. Tap a government to compare, then confirm.</p>
         <div class="gov-grid" data-testid="gov-grid">
           ${cards}
         </div>
@@ -10365,9 +10407,10 @@ export class App {
     try {
       const raw = JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as { prodAsk?: string; showGrid?: boolean };
       const a = raw.prodAsk;
-      return { prodAsk: a === 'always' || a === 'never' ? a : 'smart', showGrid: raw.showGrid === true };
+      // PLAY86 (CHOOSE-PRODUCTION-AUTOPICKS): the default is to ask; auto-picking is opt-in.
+      return { prodAsk: a === 'smart' || a === 'never' ? a : 'always', showGrid: raw.showGrid === true };
     } catch {
-      return { prodAsk: 'smart', showGrid: false };
+      return { prodAsk: 'always', showGrid: false };
     }
   }
 
@@ -10381,10 +10424,21 @@ export class App {
     }
   }
 
-  /** Per-city "when done" behaviour, stored on the city (saved with the game). */
+  /**
+   * Per-city "when done" behaviour, stored on the city (saved with the game). A city
+   * that never chose one follows Options → Ask for production: Always = Ask, else the
+   * advisor picks. What this returns is what happens (the city screen shows it).
+   */
   cityAutoProd(city: import('../game/types').City): 'ask' | 'repeat' | 'advisor' {
     const v = (city as { autoProd?: string }).autoProd;
-    return v === 'repeat' || v === 'advisor' ? v : 'ask';
+    if (v === 'repeat' || v === 'advisor' || v === 'ask') return v;
+    let mode: 'always' | 'smart' | 'never' = 'always';
+    try {
+      mode = this.prefs().prodAsk;
+    } catch {
+      /* storage blocked: ask */
+    }
+    return mode === 'always' ? 'ask' : 'advisor';
   }
 
   /**
@@ -10453,7 +10507,7 @@ export class App {
     try {
       mode = this.prefs().prodAsk;
     } catch {
-      mode = 'smart';
+      mode = 'always';
     }
     const pid = g.config.playerCivId;
     const queue = coerceArrayProp<{ cityId: number; finishedId: string; finishedName: string; lead?: string }>(g, 'playerProductionIdleQueue').slice();
@@ -10470,7 +10524,9 @@ export class App {
           pick = null;
         }
       }
-      if (!pick && (flag !== 'ask' || mode !== 'always')) pick = this.suggestProduction(city);
+      // PLAY86: an Ask city is never auto-picked; it waits for the player's choice.
+      if (flag === 'ask') continue;
+      if (!pick) pick = this.suggestProduction(city);
       if (!pick && mode === 'never') {
         pick = canProduce(g.playerCiv, 'coinage') ? 'coinage' : null;
       }
@@ -10481,7 +10537,12 @@ export class App {
       g.statusMessage = `${city.name} producing ${name}.`;
       done.push({ city, name, lead: entry?.lead });
     }
-    if (done.length) this.showProdToasts(done);
+    if (done.length) {
+      this.showProdToasts(done);
+      // PLAY86: the next-action disc must not keep saying "Choose production" for a city
+      // that was just auto-picked (one click then silently became Next Unit).
+      this.updateHUD();
+    }
     return done.length;
   }
 

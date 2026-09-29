@@ -726,6 +726,8 @@ test.describe('ui3 production (phone 390x844)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 
   test('production auto-choose: toast "City → Item (Change)" instead of the modal; Options → Always brings the picker back', async ({ page }) => {
+    // PLAY86: auto-choose is opt-in (Options → Only if no suggestion); the default asks.
+    await page.addInitScript(() => localStorage.setItem('epoch-ii-prefs', JSON.stringify({ prodAsk: 'smart' })));
     await tiny(page);
     const d = await page.evaluate(() => {
       const w = window as unknown as W;

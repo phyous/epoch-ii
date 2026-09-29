@@ -892,3 +892,6 @@
 .city-v2 .city-land-tools { position: absolute; top: var(--sp-3); right: var(--sp-3); z-index: 4; display: flex; gap: var(--sp-2); }
 .city-v2 .city-land-tools .city-autoassign { position: static; }
 .city-v2 .city-land-tools .cv-open { min-height: 36px; }
+
+/* PLAY86: unit upkeep eats this city's shields (UPKEEP-ETA-UNEXPLAINED). */
+.city-v2 .city-upkeep-hint { margin: 4px 0 0; font-size: var(--fs-small); font-weight: 600; color: var(--danger, #9a2f1f); cursor: help; }
