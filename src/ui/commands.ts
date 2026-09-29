@@ -398,6 +398,7 @@ export const UNIT_KEYS: [string, string][] = [
   ['W', 'Wait (come back to this unit later)'],
   ['U', 'Wake · Unload a ship'],
   ['G', 'Goto'],
+  ['Click a stack · More ▸ Move all', 'Units here: Move all (one Goto for the whole stack), Wake all, Fortify all'],
   ['I · M · R · O', 'Irrigate · Mine · Road / Railroad · Transform (Engineers)'],
   ['E · L', 'Airbase (Settlers) · Airlift'],
   ['P · Shift+P', 'Pillage (asks first / at once) · Clean pollution · Paradrop'],

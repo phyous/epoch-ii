@@ -87,7 +87,7 @@ import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, mark
 import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
 import { plural } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
-import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate } from '../game/government';
+import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
 import { cityPollution, warmingRisk } from '../game/pollution';
 import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
@@ -1246,6 +1246,7 @@ export class App {
     installMoveTracking(this, game);
     applyOpeningZoom(this, game);
     this.moments.reset();
+    this.reportLogMark = game.logEntries.length ? game.logEntries[game.logEntries.length - 1] : undefined;
     this.mountPlayUI();
     this.moments.attach(game);
     // The first HUD render can change the map stage height (fonts, action bar); size the
@@ -2698,6 +2699,25 @@ export class App {
     return this.previewGotoTo(hit.x, hit.y);
   }
 
+  /** Turns a unit needs to walk `path` (roads / rails / non-land domains), from its moves left. */
+  gotoEtaTurns(u: import('../game/types').Unit, path: { x: number; y: number }[]): number {
+    const g = this.game!;
+    const ut = g.getUnitType(u.typeId);
+    const maxMoves = Math.max(1, g.unitMaxMoves(u.civId, u.typeId) || ut.moves);
+    let left = u.movesLeft;
+    let turns = 1;
+    for (const step of path) {
+      const t = tileAt(g.map, step.x, step.y);
+      const cost = ut.domain !== 'land' ? 1 : t?.rail ? 0.1 : t?.road ? 1 / 3 : 1;
+      if (left <= 0) {
+        turns++;
+        left = maxMoves;
+      }
+      left -= cost;
+    }
+    return turns;
+  }
+
   /** Show a goto route preview for the selected unit (awaits confirm). */
   previewGotoTo(x: number, y: number): boolean {
     const g = this.game;
@@ -2753,17 +2773,19 @@ export class App {
       return true;
     }
     const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;
-    const maxMoves = Math.max(1, g.unitMaxMoves(u.civId, u.typeId) || ut.moves);
-    let left = u.movesLeft;
-    let turns = 1;
-    for (const step of path) {
-      const t = tileAt(g.map, step.x, step.y);
-      const cost = ut.domain !== 'land' ? 1 : t?.rail ? 0.1 : t?.road ? 1 / 3 : 1;
-      if (left <= 0) {
-        turns++;
-        left = maxMoves;
+    let turns = this.gotoEtaTurns(u, path);
+    // PLAY83: Move all previews the whole stack: its count and the slowest unit's ETA.
+    const stackIds = this.stackMove && this.stackMove.ids.includes(u.id) ? this.stackMove.ids : null;
+    let stackN = 0;
+    if (stackIds) {
+      for (const id of stackIds) {
+        const o = id === u.id ? u : g.units.find((v) => v.id === id);
+        if (!o) continue;
+        const p = o === u ? path : g.findUnitPath(o, gx, gy);
+        if (!p.length) continue;
+        stackN++;
+        turns = Math.max(turns, this.gotoEtaTurns(o, p));
       }
-      left -= cost;
     }
     this.gotoPreview = { unitId: u.id, x, y, gx, gy, intent };
     r.previewPath = path;
@@ -2773,7 +2795,7 @@ export class App {
       const tgt = intent ? ` · then ${enemyCity && enemyCity.civId !== u.civId ? (ut.spy ? 'enter' : 'attack') : 'attack'} ${escAttr(enemyCity && enemyCity.civId !== u.civId ? enemyCity.name : 'the enemy')}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
       hint.classList.remove('odds-mode');
       hint.innerHTML = `
-        <span class="goto-hint-text"><strong>${ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
+        <span class="goto-hint-text"><strong>${stackN > 1 ? `${stackN} units` : ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
         <button type="button" data-testid="btn-goto-confirm" class="goto-go">Go</button>
         <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel route">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
@@ -3140,18 +3162,8 @@ export class App {
         return;
       }
       case 'move-all': {
-        const movers = top.filter((u) => g.getUnitType(u.typeId).domain !== 'air');
-        if (!movers.length) return;
-        // Lead with the slowest unit so the preview's ETA is the stack's ETA.
-        const lead = [...movers].sort((a, b) => g.getUnitType(a.typeId).moves - g.getUnitType(b.typeId).moves)[0]!;
         this.hideUnitsHere();
-        g.selectedUnitId = lead.id;
-        this.updateHUD();
-        this.beginGotoMode();
-        this.stackMove = { ids: movers.map((u) => u.id) };
-        const hint = this.root.querySelector('[data-testid="goto-hint"] .goto-hint-text');
-        if (hint) hint.textContent = `Move all ${movers.length}: tap a destination`;
-        this.afterOrdersUi(ev);
+        if (this.beginStackMove(at.x, at.y)) this.afterOrdersUi(ev);
         return;
       }
       case 'wake-all': {
@@ -3204,6 +3216,29 @@ export class App {
     sfxUiConfirm();
     this.updateHUD();
     this.showUnitsHere(at.x, at.y);
+  }
+
+  /** Own units on (x, y) that "Move all" sends (not aboard a ship, not aircraft). */
+  stackMovers(x: number, y: number): import('../game/types').Unit[] {
+    const g = this.game!;
+    return this.unitsHereList(x, y).filter((u) => u.embarkedOn === null && g.getUnitType(u.typeId).domain !== 'air');
+  }
+
+  /** "Move all": Goto mode for the whole stack on (x, y); the next confirmed route sends every unit. */
+  beginStackMove(x: number, y: number): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const movers = this.stackMovers(x, y);
+    if (!movers.length) return false;
+    // Lead with the slowest unit so the preview's ETA is the stack's ETA.
+    const lead = [...movers].sort((a, b) => g.getUnitType(a.typeId).moves - g.getUnitType(b.typeId).moves)[0]!;
+    g.selectedUnitId = lead.id;
+    this.updateHUD();
+    this.beginGotoMode();
+    this.stackMove = { ids: movers.map((u) => u.id) };
+    const hint = this.root.querySelector('[data-testid="goto-hint"] .goto-hint-text');
+    if (hint) hint.textContent = `Move all ${movers.length}: tap a destination`;
+    return true;
   }
 
   /** Stack picker: list the player's units on a tile and pick one (same popup as tile info). */
@@ -3802,7 +3837,7 @@ export class App {
     }
     const first = getGovernment(govs[0]!);
     const tech = pr.techId ? TECHS.find((t) => t.id === pr.techId)?.name : null;
-    const anarchyLen = g.hasWonder(civ.id, 'liberty') ? 1 : 3;
+    const anarchyLen = this.revolutionLen();
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     sfxUiOpenModal();
@@ -3813,7 +3848,7 @@ export class App {
         <div class="modal-body">
           <p class="prompt-lead">${tech ? `Our scholars have mastered <strong>${escAttr(tech)}</strong>. ` : ''}Start a revolution to adopt <strong>${escAttr(names.join(' or '))}</strong>?</p>
           <p class="muted">${escAttr(first.desc)}</p>
-          <p class="muted">Currently: ${escAttr(governmentLabel(civ))}. A revolution means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy.</p>
+          <p class="muted">Currently: ${escAttr(governmentLabel(civ))}. A revolution now means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy.</p>
           <div class="btn-row">
             <button type="button" data-testid="btn-prompt-later">Later</button>
             <button type="button" class="primary" data-testid="btn-prompt-yes">Yes — choose government</button>
@@ -4061,6 +4096,10 @@ export class App {
     const logs = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     const lastBefore = logs.length ? logs[logs.length - 1] : undefined;
     const turnBefore = g.turn;
+    // PLAY83: things the player did during this turn (a village's free advance or gold, a
+    // wonder's free tech) belong in this turn's report too, not only End Turn's own log.
+    const markAt = this.reportLogMark ? logs.lastIndexOf(this.reportLogMark) : -1;
+    const midTurn = logs.slice(markAt + 1).filter((e) => e.turn === turnBefore);
     this.clearGotoPreview();
     this.gotoMode = false;
     this.hideTileInfo();
@@ -4078,6 +4117,7 @@ export class App {
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
     const fresh = after.slice(idx + 1);
+    this.reportLogMark = after.length ? after[after.length - 1] : undefined;
     // Every fight since the last report: your own attacks this turn (after the fact)
     // and everything the AI did to you during End Turn.
     const since = this.reportBattleSeq;
@@ -4091,8 +4131,25 @@ export class App {
       this.techTreeAfterMoments = false;
       this.afterTurn();
       this.handlePendingArrival();
-      if (!g.gameOver) this.showTurnReport(fresh, turnBefore);
+      if (!g.gameOver) this.showTurnReport([...this.midTurnReportable(midTurn), ...fresh], turnBefore);
       if (tree && !g.gameOver) this.showTech();
+    });
+  }
+
+  /** Last log entry the previous turn report covered (mid-turn events come after it). */
+  reportLogMark: GameLogEntry | undefined = undefined;
+
+  /** Mid-turn log lines worth a report line: the player's own discoveries and village finds. */
+  midTurnReportable(entries: GameLogEntry[]): GameLogEntry[] {
+    const g = this.game;
+    if (!g) return [];
+    const pid = g.config.playerCivId;
+    const me = CIVS[pid];
+    return entries.filter((e) => {
+      const civIds = (e as { civIds?: unknown }).civIds;
+      if (Array.isArray(civIds) && civIds.includes(pid)) return true;
+      const text = String(e.text ?? '');
+      return e.kind === 'tech' && !!me && (text.includes(me.name) || text.includes(me.adjective));
     });
   }
 
@@ -4655,6 +4712,9 @@ export class App {
           this.selectNextMovableUnit();
         }
         break;
+      case 'move-all':
+        if (this.beginStackMove(u.x, u.y) && ev) this.afterOrdersUi(ev);
+        return;
       case 'explore': {
         const fn = (g as unknown as { setExplore?: (x: typeof u) => unknown }).setExplore;
         if (typeof fn === 'function') {
@@ -5658,6 +5718,15 @@ export class App {
         const EB = ut.role === 'civilian' ? P : S;
         EB[EB.length] = btn('explore', 'Explore', glyph('explore'), { key: 'X', title: 'Explore automatically' });
       }
+      // PLAY83: Move all is also a More order whenever the unit shares its tile with others.
+      const stackN = u.embarkedOn === null && ut.domain !== 'air' ? this.stackMovers(u.x, u.y).length : 0;
+      if (stackN >= 2) {
+        S[S.length] = btn('move-all', 'Move all', glyph('goto'), {
+          testid: 'btn-move-all',
+          sub: `${stackN} units`,
+          title: `Send all ${stackN} units on this tile to one destination (Goto for the whole stack)`,
+        });
+      }
       S[S.length] = btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
         title: 'Disband this unit (Shift+D)',
@@ -6266,6 +6335,8 @@ export class App {
     const g = this.game;
     if (!g) return;
     noticeAiLaunches(this);
+    // PLAY83: a village the player's unit entered (gold, mercenaries, scrolls…) always says so.
+    if (Array.isArray(g.playerHutFinds) && g.playerHutFinds.length) this.showToast(g.playerHutFinds.splice(0).join(' '));
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     this.syncHudClock();
@@ -7654,9 +7725,9 @@ export class App {
         const b = BUILDINGS.find((x) => x.id === id);
         const art = u ? `<span class="prod-unit-sprite" style="${this.unitSpriteStyle(id, 32, city.civId)}"></span>` : `<span class="bld-icon${b?.wonder ? ' wonder-art' : ''}" style="${this.buildingIconStyle(id, 32)}"></span>`;
         const sub = u ? `Defence ${u.defense}` : (b?.effect || '').replace(/^Wonder:\s*/, '');
-        return `<li class="city-q-row" data-testid="queue-item">
+        return `<li class="city-q-row" data-testid="queue-item" title="${escAttr(`${u?.name ?? b?.name ?? id}${sub ? ` — ${sub}` : ''}`)}">
             ${art}
-            <span class="queue-name">${escAttr(u?.name ?? b?.name ?? id)}<span class="city-q-sub">${escAttr(sub)}</span></span>
+            <span class="queue-name"><span class="city-q-name">${escAttr(u?.name ?? b?.name ?? id)}</span><span class="city-q-sub">${escAttr(sub)}</span></span>
             <span class="city-q-eta queue-cost">${eta}</span>
             <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-up="${i}" aria-label="Move up" title="Move up" ${i === 0 ? 'disabled' : ''}>${glyph('up')}</button>
             <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-del="${i}" aria-label="Remove" title="Remove">${glyph('close')}</button>
@@ -9110,6 +9181,12 @@ export class App {
     this.bindModalClose(overlay, close);
   }
 
+  /** PLAY83: turns of anarchy a revolution started this turn really lasts (Oedo-year rule). */
+  revolutionLen(): number {
+    const g = this.game!;
+    return revolutionAnarchyTurns(g.turn, g.hasWonder(g.playerCiv.id, 'liberty'));
+  }
+
   showGov(): void {
     const g = this.game!;
     const civ = g.playerCiv;
@@ -9128,7 +9205,8 @@ export class App {
     const anarchyNote = inAnarchy
       ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}`
       : '';
-    const anarchyLen = g.hasWonder(civ.id, 'liberty') ? 1 : 3;
+    const anarchyLen = this.revolutionLen();
+    const liberty = g.hasWonder(civ.id, 'liberty');
     const cards = GOVERNMENTS.map((gov) => {
       const unlocked = avail.some((a) => a.id === gov.id);
       // GOV-ANARCHY-AUTOCRACY: do not badge interim autocracy (or any civics) as Current during anarchy
@@ -9189,12 +9267,12 @@ export class App {
         <div class="modal-body">
         <p data-testid="gov-current">Current: <strong>${curLabel}</strong>${anarchyNote}</p>
         <p class="gov-current-desc muted">${inAnarchy ? 'Civil disorder — no government until order is restored.' : cur.desc}</p>
-        <p class="gov-hint muted" data-testid="gov-anarchy-len">A revolution means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy${anarchyLen === 1 ? ' (Hall of Free Assembly)' : ''}. Tap a government to compare, then confirm.</p>
+        <p class="gov-hint muted" data-testid="gov-anarchy-len">A revolution now means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy${liberty ? ' (Hall of Free Assembly)' : ' — order returns after the next Oedo year (every 4th turn), so 1–4 turns depending on when you start'}. Tap a government to compare, then confirm.</p>
         <div class="gov-grid" data-testid="gov-grid">
           ${cards}
         </div>
-        ${confirm}
         </div>
+        ${confirm}
       </div>`;
     overlay.querySelectorAll('[data-gov]').forEach((btn) => {
       btn.addEventListener('click', () => {

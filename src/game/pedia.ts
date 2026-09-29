@@ -420,6 +420,7 @@ RULES.push(
       'b: found a city · j: join a city · r: road (railroad on a road) · i: irrigate (farmland on irrigation) · m: mine · o: transform (Engineers) · e: airbase.',
       'p: clean pollution or fallout (Settlers), paradrop (Paratroopers), pillage (other units, asks first) · Shift+P: pillage · l: airlift from an Airport · Shift+D: disband.',
       '+ / −: zoom · Esc: close a dialog or open the game menu.',
+      'Stacks: click (tap) a tile with two or more of your units, or your city, to list the units there. Move all sends the whole stack with one Goto (the preview shows the slowest unit\'s time); Wake all and Fortify all order every unit at once. Move all is also under More when the selected unit shares its tile.',
     ],
   },
   {

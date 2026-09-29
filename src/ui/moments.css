@@ -1100,3 +1100,31 @@ html.reduce-motion .pl-hall.is-built { animation: none; }
   .mo-actions button.btn.mo-tree { padding: 0 var(--sp-3); }
   .mo-actions button.btn.mo-cta { flex: 1 1 0; padding: 0 var(--sp-3); }
 }
+
+/* PLAY83: "N more · Skip all · Skip" sit below the top bar on a backdrop of their own, so they
+   never cover the dimmed HUD's Advisors / Pedia labels. Phones portrait: bottom-right
+   (the stage keeps room for them); phones landscape: a column in the stage's right gutter. */
+.mo-layer:not(.is-sheet) .mo-controls {
+  top: calc(var(--hud-h, 60px) + 8px);
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(13, 9, 6, 0.82);
+  box-shadow: 0 0 0 1px var(--mo-brass-600);
+}
+.mo-layer:not(.is-sheet) .mo-count { padding-left: 6px; }
+@media (max-width: 700px) and (min-height: 501px) {
+  .mo-layer:not(.is-sheet) .mo-controls { top: auto; bottom: max(10px, env(safe-area-inset-bottom)); right: max(10px, env(safe-area-inset-right)); }
+  .mo-layer:not(.is-sheet) .mo-stage { padding-bottom: calc(max(14px, env(safe-area-inset-bottom)) + 60px); }
+}
+@media (max-height: 500px) {
+  .mo-layer:not(.is-sheet) .mo-controls {
+    top: calc(var(--hud-h, 48px) + 6px);
+    right: max(6px, env(safe-area-inset-right));
+    width: 84px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .mo-layer:not(.is-sheet) .mo-controls .mo-count { padding: 2px 0 0; text-align: center; }
+  .mo-layer:not(.is-sheet) .mo-skip, .mo-layer:not(.is-sheet) .mo-skipall { justify-content: center; padding: 0 6px; }
+}
