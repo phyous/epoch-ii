@@ -133,8 +133,31 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number): st
 }
 
 /** Wire prev/next, units-present orders, and centre-tile auto-arrange. */
+/**
+ * PLAY83: a vertical mouse wheel scrolls a strip that only scrolls sideways (the town row,
+ * or any list wider than its box) instead of doing nothing.
+ */
+export function wheelToHorizontal(el: HTMLElement): void {
+  el.addEventListener(
+    'wheel',
+    (ev) => {
+      if (ev.ctrlKey || Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
+      const maxX = el.scrollWidth - el.clientWidth;
+      // A strip that mostly overflows sideways (a few px of vertical slack is fine).
+      if (maxX <= 1 || el.scrollHeight - el.clientHeight > maxX) return;
+      const step = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? el.clientWidth : 1);
+      const next = Math.max(0, Math.min(maxX, el.scrollLeft + step));
+      if (next === el.scrollLeft) return;
+      el.scrollLeft = next;
+      ev.preventDefault();
+    },
+    { passive: false }
+  );
+}
+
 export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void {
   const g = app.game!;
+  overlay.querySelectorAll<HTMLElement>('.town-row, .prod-list, .city-q-list, .prod-tabs').forEach(wheelToHorizontal);
   // View ▸ City Window size (UI-25): large = nearly the whole screen on desktop.
   overlay.querySelector('[data-testid="city-modal"]')?.classList.toggle('city-big', cityBig());
   overlay.querySelector('[data-city-big]')?.addEventListener('click', () => {

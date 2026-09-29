@@ -592,6 +592,15 @@
   background: var(--brass-500);
 }
 .city-v2 .prod-list { max-height: 360px; overflow: auto; margin: 0 -4px; padding: 0 4px; }
+/* PLAY83: the catalogue is one column of full-width rows (the base .prod-list is a wrapping
+   row of chips, which let every row grow to its text and pushed the list sideways). Long
+   names and effects end in an ellipsis; the row's title carries the full text. */
+.city-v2 .prod-list { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 0; overflow-x: hidden; }
+.city-v2 .prod-list .prod-item { flex: none; width: 100%; min-width: 0; }
+.city-v2 .prod-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.city-v2 .city-q-list { grid-template-columns: minmax(0, 1fr); }
+.city-v2 .city-q-row { min-width: 0; }
+.city-v2 .city-q-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .city-v2 .prod-item { display: flex; align-items: stretch; gap: 4px; border-bottom: var(--hairline-parch); }
 .city-v2 .prod-item .prod-row {
   flex: 1;

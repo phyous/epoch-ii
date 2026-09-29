@@ -615,6 +615,20 @@
 }
 .gov-confirm-text { flex: 1 1 16rem; font-size: var(--fs-small); }
 .gov-confirm button { min-height: 40px; }
+/* PLAY83: the revolution confirm is the modal's own footer (outside the scrolling cards),
+   on a solid backdrop, so it never sits over the Commonwealth / Collective cards. */
+.gov-modal { display: flex; flex-direction: column; }
+.gov-modal > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.gov-modal > .gov-confirm {
+  position: relative;
+  bottom: auto;
+  flex: none;
+  margin: 0;
+  padding: 0.6rem 1rem calc(0.6rem + var(--safe-bottom, 0px));
+  background: var(--chrome-parchment-body, #efe2bf);
+  border-top: 1px solid rgba(90, 65, 15, 0.45);
+  box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, 0.45);
+}
 
 /* ——— Tech tree: eras, goals, zoom ——— */
 .tech-canvas-shell { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
@@ -688,7 +702,9 @@
   .ss-cols, .mil-cols { grid-template-columns: 1fr; }
   .ss-builder button { min-height: 44px; }
   .gov-grid { grid-template-columns: 1fr !important; }
-  .gov-confirm { position: sticky; bottom: calc(-1rem - var(--safe-bottom)); z-index: 4; background: linear-gradient(180deg, var(--chrome-oak-hi) 0%, var(--chrome-oak) 55%, var(--chrome-oak-lo) 100%); padding: 0.5rem; }
+  .gov-modal > .gov-confirm { padding: 0.5rem 0.6rem calc(0.5rem + var(--safe-bottom, 0px)); gap: 0.4rem; }
+  .gov-modal > .gov-confirm .gov-confirm-text { flex-basis: 100%; }
+  .gov-modal > .gov-confirm button { flex: 1 1 0; }
   .modal-body .advisor-tab { min-height: 44px; font-size: var(--fs-small) !important; }
   .modal-body .log-chip { min-height: 44px; }
   .modal-body .log-row { min-height: 44px; }

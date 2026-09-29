@@ -397,6 +397,8 @@ export class Game {
   lastCombatAt: { x: number; y: number } | null = null;
   /** Set when the player completes a tech this end-turn; UI opens Science picker. Not persisted. */
   playerJustDiscovered: string | null = null;
+  /** PLAY83: the player's village (hut) results the UI has not announced yet. Not persisted. */
+  playerHutFinds: string[] = [];
   /**
    * Player cities that just became Idle after production complete (natural or rush).
    * UI opens a blocking production picker. Persisted so Save→Load keeps the prompt.
@@ -4378,7 +4380,7 @@ export class Game {
     const civ = this.playerCiv;
     // Hall of Free Assembly (Civ II Statue of Liberty): any government, 1 turn of anarchy
     // (startRevolution reads the wonder through the civ hook).
-    let msg = startRevolution(civ, next);
+    let msg = startRevolution(civ, next, this.turn);
     if (civ.pendingGovernment === next && civ.anarchyTurns === 1 && this.hasWonder(civ.id, 'liberty')) {
       msg += ' (Hall of Free Assembly: 1 turn.)';
     }

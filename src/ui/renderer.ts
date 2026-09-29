@@ -562,7 +562,8 @@ export class MapRenderer {
       unitGroups.set(k, list);
     }
 
-    // City banners go under the units ("never over a unit"); hover stats go on top later.
+    // City banners are laid out now (stack chips avoid them) but painted after the units:
+    // PLAY83 — a city's name always reads, even with a unit standing in front of it.
     const plates = this.drawCityBanners(game, cx, cy, zoom, w, h, garrison);
 
     const GOLD = '#DCBC60';
@@ -730,6 +731,7 @@ export class MapRenderer {
 
     // Fallen units of a combat beat still on screen: fade and sink where they stood.
     if (this.combatBeats.length) this.drawCombatGhosts(game, cx, cy, zoom, slideNow);
+    plates.paint();
 
     const placed = plates.placed;
     const hits = (r: { x: number; y: number; w: number; h: number }) =>
@@ -1973,8 +1975,13 @@ export class MapRenderer {
     w: number,
     h: number,
     garrison: Map<string, number>
-  ): { placed: { x: number; y: number; w: number; h: number }[]; rects: Map<number, { x: number; y: number; w: number; h: number }> } {
+  ): {
+    placed: { x: number; y: number; w: number; h: number }[];
+    rects: Map<number, { x: number; y: number; w: number; h: number }>;
+    paint: () => void;
+  } {
     const { ctx } = this;
+    const paints: (() => void)[] = [];
     const pid = game.config.playerCivId;
     this.lastCityLabels = [];
     this.lastCityStatus = [];
@@ -2022,7 +2029,11 @@ export class MapRenderer {
       }
       if (mode === 'chip') this.lastLabelStats.chip++;
       else this.lastLabelStats.full++;
-      const rect = this.drawCityPlate(ctx, game, city, scr.x, top, zoom, own, mode, false, gar);
+      // Same geometry as the probe; painted by paint() once the units are down.
+      const rect = probe;
+      const m = mode;
+      const px = scr.x;
+      paints.push(() => this.drawCityPlate(ctx, game, city, px, top, zoom, own, m, false, gar));
       placed.push(rect);
       if (!this.cityPlateRects.has(city.id) || !off.x) {
         this.cityPlateRects.set(city.id, rect);
@@ -2037,7 +2048,13 @@ export class MapRenderer {
         y: rect.y,
       });
     }
-    return { placed, rects };
+    return {
+      placed,
+      rects,
+      paint: () => {
+        for (const p of paints) p();
+      },
+    };
   }
 
   /** Banner font size: 13 px (12 on phones) at standard zoom, a little larger close up. */

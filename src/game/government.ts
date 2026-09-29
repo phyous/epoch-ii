@@ -281,8 +281,20 @@ export function selectableGovernments(civ: CivState): GovernmentDef[] {
   return civHasWonderHook(civ, 'liberty') ? GOVERNMENTS : availableGovernments(civ);
 }
 
+/**
+ * PLAY83: how many turns a revolution started during `turn` really shows Anarchy.
+ * MAP-20 (Civ II): a real revolution ends at the end of the first Oedo year (every 4th
+ * turn) on or after `turn`, so it lasts 1-4 turns; the new government arrives the turn
+ * after. The Hall of Free Assembly (Statue of Liberty) makes it a flat 1 turn.
+ */
+export function revolutionAnarchyTurns(turn: number, liberty = false): number {
+  if (liberty) return 1;
+  for (let n = 1; n <= 4; n++) if (isOedoYear(turn + n - 1)) return n;
+  return 4;
+}
+
 /** Start a revolution: anarchy for a few turns (1 with the Hall of Free Assembly), then new gov. */
-export function startRevolution(civ: CivState, next: GovernmentId): string {
+export function startRevolution(civ: CivState, next: GovernmentId, turn?: number): string {
   const liberty = civHasWonderHook(civ, 'liberty');
   if (!liberty && !canAdopt(civ, next) && next !== civ.government) {
     const avail = availableGovernments(civ);
@@ -294,12 +306,14 @@ export function startRevolution(civ: CivState, next: GovernmentId): string {
     return 'Already under that government.';
   }
   civ.pendingGovernment = next;
-  civ.anarchyTurns = liberty ? 1 : 3;
+  // With the turn known, the countdown is the real length (the Oedo-year rule decides it).
+  civ.anarchyTurns = liberty ? 1 : turn !== undefined ? revolutionAnarchyTurns(turn) : 3;
   // MAP-20: a real revolution (not the Statue of Liberty's) ends on an Oedo year.
   civ.anarchyOedo = !liberty;
   civ.government = 'autocracy'; // interim chaos modeled as autocracy penalties
   const name = getGovernment(next).name;
-  return `Revolution! Anarchy begins — ${name} in ${plural(civ.anarchyTurns, 'turn')}.`;
+  const oedo = !liberty && turn !== undefined ? ' (order returns after the next Oedo year)' : '';
+  return `Revolution! Anarchy begins — ${name} in ${plural(civ.anarchyTurns, 'turn')}${oedo}.`;
 }
 
 export function tickAnarchy(civ: CivState, turn?: number): string | null {
