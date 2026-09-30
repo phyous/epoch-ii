@@ -53,8 +53,7 @@ import {
   setScienceRate,
   calcCityYield,
   isInDisorder,
-  planWorkedTiles,
-  poorestWorkedTile,
+  arrangeCity,
   civBuildingMaintenance,
   isWorkableOffset,
   tileBaseYield,
@@ -269,6 +268,8 @@ export function runAI(game: Game, civId: number, opts?: { forceSeat?: boolean })
   manageCities(ctx);
   manageMood(ctx);
   manageRates(ctx);
+  // The luxury rate may have changed: re-arrange any city that now riots.
+  for (const city of ctx.cities) if (evalDisorder(ctx, city)) arrangeForOrder(ctx, city);
   spendGold(ctx);
   // tune: the engine's launch loop skips the human seat; when the AI drives that seat
   // (headless sims, autoplay) it decides the launch too.
@@ -2561,47 +2562,23 @@ function evalDisorder(ctx: Ctx, city: City): boolean {
   return isInDisorder(city);
 }
 
-function assignTiles(ctx: Ctx, city: City, workers: number): void {
-  // CITY-AUTOASSIGN-ZERO-FOOD: the AI places citizens with the same default placement as the
-  // player's founding / growth / Auto-assign (economy.planWorkedTiles, food first).
-  city.worked = planWorkedTiles(city, ctx.game.map, workers, { civ: ctx.civ });
+/**
+ * AUTOASSIGN-CAUSES-DISORDER: AI cities use the player's default placement — order with the
+ * fewest entertainers (real happiness), then food first (economy.arrangeCity).
+ */
+function arrangeForOrder(ctx: Ctx, city: City): void {
+  arrangeCity(city, ctx.game.map, { civ: ctx.civ });
+  ctx.game.refreshCityMood(city);
 }
 
 function manageMood(ctx: Ctx): void {
-  const { game } = ctx;
-  const bestFree = (city: City) => planWorkedTiles(city, game.map, 1, { fixed: city.worked, civ: ctx.civ });
   for (const city of ctx.cities) {
-    // Re-plan citizens for balanced food / shields / trade (the engine's default
-    // picker over-values forests, which starves growth and research).
-    const specialists =
-      city.specialists.entertainer + city.specialists.taxman + city.specialists.scientist;
-    assignTiles(ctx, city, Math.max(0, city.size - specialists));
-    let guard = 0;
-    while (evalDisorder(ctx, city) && city.worked.length > 0 && guard++ < 8) {
-      // Pull the least needed worker off the fields to entertain (the same tile the
-      // player's city screen would free: poorestWorkedTile, food first).
-      const spare = poorestWorkedTile(city, game.map);
-      const worst = spare ? city.worked.findIndex((o) => o.dx === spare.dx && o.dy === spare.dy) : -1;
-      city.worked.splice(worst >= 0 ? worst : city.worked.length - 1, 1);
-      city.specialists.entertainer += 1;
-    }
-    // Put entertainers back to work while order holds.
-    guard = 0;
-    while (city.specialists.entertainer > 0 && guard++ < 8) {
-      const cand = bestFree(city)[0];
-      if (!cand) break;
-      city.specialists.entertainer -= 1;
-      city.worked.push({ dx: cand.dx, dy: cand.dy });
-      if (evalDisorder(ctx, city)) {
-        city.worked.pop();
-        city.specialists.entertainer += 1;
-        evalDisorder(ctx, city);
-        break;
-      }
-    }
+    // Re-plan every citizen each turn (specialists reset): order first, then balanced
+    // food / shields / trade (the engine's old picker over-valued forests).
+    arrangeForOrder(ctx, city);
     // Civ II specialists (size 5+): an entertainer whose luxuries order does not need
     // becomes a scientist (+3 beakers) or, when the treasury is thin, a taxman (+3 gold).
-    guard = 0;
+    let guard = 0;
     while (city.size >= 5 && city.specialists.entertainer > 0 && guard++ < 6) {
       const kind = ctx.civ.gold < 30 + ctx.cities.length * 5 ? 'taxman' : 'scientist';
       city.specialists.entertainer -= 1;

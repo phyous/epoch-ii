@@ -7,7 +7,7 @@
 import type { App } from './app';
 import type { City } from '../game/types';
 import { UNIT_TYPES } from '../game/types';
-import { autoAssignWorkedTiles, canGrow, foodKeptOnGrowth, emptySpecialists, ensureWorkedTiles } from '../game/economy';
+import { arrangeCity, canGrow, foodKeptOnGrowth, ensureWorkedTiles } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
 import { emptyState } from './emptyState';
@@ -219,18 +219,18 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
       (ev) => {
         ev.stopImmediatePropagation();
         ev.preventDefault();
-        // Civ II: every citizen goes back to the best tiles; leftovers become specialists.
-        city.specialists = emptySpecialists();
-        autoAssignWorkedTiles(city, g.map);
+        // Civ II auto-arrange: order first with the fewest entertainers, then every other
+        // citizen on the best tiles, food first (AUTOASSIGN-CAUSES-DISORDER).
+        const res = arrangeCity(city, g.map);
         ensureWorkedTiles(city, g.map);
         g.refreshCityMood(city);
-        g.statusMessage = `${city.name}: citizens rearranged for the best yield.`;
+        g.statusMessage = res.warning ? `${city.name}: ${res.warning}` : `${city.name}: citizens rearranged for the best yield.`;
         sfxUiClick();
         app.cityTileFocus = null;
         app.cityTilePending = false;
         app.showCity();
         app.updateHUD();
-        app.showToast('Citizens auto-arranged');
+        app.showToast(res.warning ?? (res.entertainers > 0 ? `Citizens auto-arranged · ${res.entertainers} entertainer${res.entertainers === 1 ? '' : 's'} keep order` : 'Citizens auto-arranged'));
       },
       true
     );

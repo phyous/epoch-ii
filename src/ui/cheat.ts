@@ -12,7 +12,7 @@ import type { Unit } from '../game/types';
 import { CIVS, UNIT_TYPES, BUILDINGS, TECHS, TERRAIN_NAMES, BARBARIAN_CIV_ID, type Terrain } from '../game/types';
 import { GOVERNMENTS } from '../game/government';
 import { grantTech } from '../game/diplomacy';
-import { ensureWorkedTiles, hydrateCity } from '../game/economy';
+import { arrangeCity, ensureWorkedTiles, hydrateCity } from '../game/economy';
 import { confirmDialog } from './confirm';
 import { refreshMenus } from './menus';
 import { esc, fmtYear } from './screens';
@@ -134,6 +134,9 @@ export function cheatCitySize(app: App, cityId: number, size: number): void {
   hydrateCity(c);
   c.size = Math.max(1, Math.min(40, Math.round(size)));
   c.food = 0;
+  // CHEAT-CITYSIZE-IDLE-CITIZENS: grown or shrunk, every citizen gets the default placement
+  // (order first, then food first) — no idle citizens, no stale worked tiles.
+  arrangeCity(c, g.map);
   ensureWorkedTiles(c, g.map);
   g.refreshCityMood(c);
   app.requestRender();

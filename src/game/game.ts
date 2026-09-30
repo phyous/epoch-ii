@@ -98,8 +98,9 @@ import {
   updateHappiness,
   isInDisorder,
   canGrow,
-  autoAssignWorkedTiles,
-  onCityGrowthAssign,
+  arrangeCity,
+  arrangeOnGrowth,
+  type ArrangementMood,
   onCityShrinkAssign,
   ensureWorkedTiles,
   hydrateCity,
@@ -556,6 +557,7 @@ export class Game {
       mood: (c) => this.cityMoodContext(c),
       blocked: (c) => this.blockedTiles(c),
       civOf: (id) => this.civs[id],
+      moodOf: (c) => this.arrangementMood(c),
     });
     for (const civ of this.civs) registerCivWonderHook(civ, (id) => this.hasWonder(civ.id, id));
     registerCombatRules({
@@ -982,7 +984,9 @@ export class Game {
     this.cities.push(city);
     const tile = tileAt(this.map, x, y)!;
     if (tile.terrain === 'ocean') tile.terrain = 'grassland';
-    autoAssignWorkedTiles(city, this.map);
+    // Default placement: order with the fewest entertainers, then food first (arrangeCity).
+    arrangeCity(city, this.map);
+    this.refreshCityMood(city);
     return city;
   }
 
@@ -4404,7 +4408,7 @@ export class Game {
       return false;
     }
     city.size += pop;
-    onCityGrowthAssign(city, this.map);
+    arrangeOnGrowth(city, this.map);
     this.removeUnit(unit);
     if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     this.log(`${ut.name} joined ${city.name} (size ${city.size}).`, 'city', city);
@@ -5116,6 +5120,20 @@ export class Game {
   }
 
   /**
+   * AUTOASSIGN-CAUSES-DISORDER: the mood and net food a scratch arrangement of a city would
+   * have — exactly refreshCityMood's inputs (calcCityYield luxuries + cityMoodContext), so
+   * arrangeCity's "in order" is the city screen's. Mutates only the scratch `city` passed in.
+   */
+  arrangementMood(city: City): ArrangementMood {
+    const civ = this.civs[city.civId];
+    if (!civ) return { happy: 0, content: city.size, unhappy: 0, angry: 0, food: 0 };
+    const y = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    const ctx = this.cityMoodContext(city);
+    updateHappiness(city, y.luxuries, !!ctx.oracle, 0, false, civ.anarchyTurns > 0 ? 'anarchy' : civ.government, 0, undefined, 0, ctx);
+    return { happy: city.happy ?? 0, content: city.content ?? 0, unhappy: city.unhappy ?? 0, angry: city.angry ?? 0, food: y.food };
+  }
+
+  /**
    * Step-by-step happiness breakdown for the city screen: same inputs as
    * refreshCityMood, but traced. Does not mutate the city.
    */
@@ -5634,7 +5652,7 @@ export class Game {
       // Rapture growth: celebrating Senate/Commonwealth cities grow each turn.
       city.food = Math.min(city.food, needed);
       city.size += 1;
-      onCityGrowthAssign(city, this.map);
+      arrangeOnGrowth(city, this.map);
       this.log(`${city.name} celebrates and grows to size ${city.size} (rapture).`, 'city', city);
       if (city.civId === this.config.playerCivId) sfxCityGrowth();
     } else if (city.food >= needed) {
@@ -5642,7 +5660,7 @@ export class Game {
         city.food = city.food - needed + foodKeptOnGrowth(city, needed);
         city.size += 1;
         city.food = Math.min(city.food, foodNeeded(city) - 1);
-        onCityGrowthAssign(city, this.map);
+        arrangeOnGrowth(city, this.map);
         this.log(`${city.name} grew to size ${city.size}.`, 'city', city);
         if (city.civId === this.config.playerCivId) sfxCityGrowth();
       } else {

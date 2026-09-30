@@ -106,6 +106,22 @@ export interface CityRulesProvider {
   blocked?(city: City): BlockedTiles;
   /** Owner lookup (trade-route partners). */
   civOf?(civId: number): CivState | undefined;
+  /**
+   * The mood and net food a city would have with this arrangement (AUTOASSIGN-CAUSES-DISORDER):
+   * the engine's own calcCityYield + updateHappiness (content limit, empire size, martial law,
+   * buildings, wonders, luxuries) on a scratch copy — `city` is never mutated.
+   */
+  moodOf?(city: City): ArrangementMood;
+}
+
+/** What arrangeCity needs to know about one candidate arrangement. */
+export interface ArrangementMood {
+  happy: number;
+  content: number;
+  unhappy: number;
+  angry: number;
+  /** Net food per turn (after citizens and Settlers eat). */
+  food: number;
 }
 
 const rulesByMap = new WeakMap<object, CityRulesProvider>();
@@ -449,6 +465,8 @@ export interface WorkPlanOptions {
   fixed?: WorkedOffset[];
   /** Choose only among these offsets (trimming: which of the worked tiles to keep). */
   only?: WorkedOffset[];
+  /** Weight of a point of trade (default 1.6); arrangeCity raises it to try luxuries before entertainers. */
+  tradeWeight?: number;
 }
 
 /** Neutral owner for yield estimates when no game is registered (bare maps in tools/tests). */
@@ -530,6 +548,7 @@ export function planWorkedTiles(city: City, map: GameMap, workers: number, opts:
     for (let i = 0; i < n && i < fs.length; i++) sum += fs[i]!;
     return sum;
   };
+  const tw = typeof opts.tradeWeight === 'number' ? opts.tradeWeight : 1.6;
   const pick: Cand[] = [];
   const total = Math.min(workers, pool.length);
   for (let i = 0; i < total; i++) {
@@ -543,7 +562,7 @@ export function planWorkedTiles(city: City, map: GameMap, workers: number, opts:
     let bs = -Infinity;
     pool.forEach((c, j) => {
       if (canGrow && food + c.f + topFood(pool, left, j) <= 0) return;
-      const v = c.f * fw + c.s * sw + c.t * 1.6;
+      const v = c.f * fw + c.s * sw + c.t * tw;
       const b = bi >= 0 ? pool[bi]! : null;
       if (v > bs || (v === bs && b && (c.dx < b.dx || (c.dx === b.dx && c.dy < b.dy)))) {
         bs = v;
@@ -557,6 +576,145 @@ export function planWorkedTiles(city: City, map: GameMap, workers: number, opts:
     shields += c.s;
   }
   return pick.map((c) => ({ dx: c.dx, dy: c.dy }));
+}
+
+/** Outcome of {@link arrangeCity} / {@link arrangeOnGrowth}. */
+export interface ArrangeResult {
+  /** Entertainers the arrangement uses. */
+  entertainers: number;
+  /** The city is in order with this arrangement (true when no mood hook is registered). */
+  order: boolean;
+  /** Net food per turn with this arrangement (NaN when no mood hook is registered). */
+  food: number;
+  /** Player-facing warning, or null. */
+  warning: string | null;
+}
+
+function scratchCity(city: City, worked: WorkedOffset[], specialists: CitySpecialists): City {
+  return { ...city, worked: worked.map((o) => ({ dx: o.dx, dy: o.dy })), specialists: { ...specialists } };
+}
+
+function moodHook(map: GameMap): ((c: City) => ArrangementMood) | null {
+  const f = rulesByMap.get(map)?.moodOf;
+  return typeof f === 'function' ? f : null;
+}
+
+const moodInOrder = (m: ArrangementMood) => m.unhappy + 2 * m.angry <= m.happy;
+
+/**
+ * AUTOASSIGN-CAUSES-DISORDER — Civ II auto-arrange: every citizen of the city (specialists
+ * reset) is placed so the city is in order with the fewest entertainers, then the rest
+ * work tiles by the food-first default placement (planWorkedTiles, #70).
+ *
+ * Search: k = 0..size entertainers; for each k the food-first plan, then (when the luxury
+ * rate is above 0) a trade-heavy plan whose extra luxuries might keep order without the
+ * entertainer; the first arrangement in order wins. Mood and food come from the engine
+ * (rules.moodOf: the same calcCityYield + updateHappiness the city screen shows).
+ *
+ * Food vs order: order first, also when it costs food (a warning gives the shortfall and
+ * how long the food box lasts). One exception: when the order arrangement would shrink the
+ * city at the next turn (box + net food < 0) while the food-first placement (k = 0) keeps
+ * it fed, the city is placed for survival and warned (disorder freezes production, not
+ * food, so a fed city in disorder keeps its size). If both starve, order wins. When no
+ * arrangement gives order, the city is placed for food and survival (k = 0) and warned.
+ *
+ * Mutates `city.worked` and `city.specialists`; callers refresh the city's mood.
+ */
+export function arrangeCity(city: City, map: GameMap, opts: { civ?: CivState } = {}): ArrangeResult {
+  hydrateCity(city);
+  const size = Math.max(0, city.size | 0);
+  const apply = (worked: WorkedOffset[], ents: number) => {
+    city.worked = worked;
+    city.specialists = { entertainer: ents, taxman: 0, scientist: 0 };
+  };
+  const mood = moodHook(map);
+  const plan = (workers: number, tradeWeight?: number) => planWorkedTiles(city, map, workers, { civ: opts.civ, tradeWeight });
+  const survival = plan(size);
+  if (!mood || size === 0) {
+    apply(survival, Math.max(0, size - survival.length));
+    return { entertainers: Math.max(0, size - survival.length), order: true, food: NaN, warning: null };
+  }
+  let lux = 0;
+  try {
+    lux = (opts.civ ?? rulesByMap.get(map)?.civOf?.(city.civId))?.luxRate ?? 0;
+  } catch {
+    lux = 0;
+  }
+  const evalAt = (worked: WorkedOffset[], ents: number) =>
+    mood(scratchCity(city, worked, { entertainer: ents, taxman: 0, scientist: 0 }));
+  for (let k = 0; k <= size; k++) {
+    const variants = [plan(size - k)];
+    if (lux > 0 && k < size) variants.push(plan(size - k, 4.5));
+    for (const worked of variants) {
+      // Radius tiles can run out (tiny island): extra citizens entertain.
+      const ents = size - worked.length;
+      const m = evalAt(worked, ents);
+      if (!moodInOrder(m)) continue;
+      const box = Math.max(0, city.food ?? 0);
+      const sm = m.food < 0 && box + m.food < 0 ? evalAt(survival, size - survival.length) : null;
+      if (sm && box + sm.food >= 0) {
+        // Order would shrink the city at the next turn but the food-first placement feeds
+        // it: survival first (disorder freezes production, not food).
+        apply(survival, size - survival.length);
+        return {
+          entertainers: size - survival.length,
+          order: moodInOrder(sm),
+          food: sm.food,
+          warning: `Cannot keep order without starving: ${city.name} needs ${ents} entertainer${ents === 1 ? '' : 's'}, which leaves ${m.food} food / turn.`,
+        };
+      }
+      // Order first — also when it costs food (both placements starve, or the stores cover it).
+      apply(worked, ents);
+      const lasts = m.food < 0 ? Math.floor(box / -m.food) : 0;
+      const warning =
+        m.food < 0
+          ? lasts > 0
+            ? `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, the stores last ${lasts} turn${lasts === 1 ? '' : 's'}.`
+            : `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, ${city.name} will starve.`
+          : null;
+      return { entertainers: ents, order: true, food: m.food, warning };
+    }
+  }
+  const sm = evalAt(survival, size - survival.length);
+  apply(survival, size - survival.length);
+  return {
+    entertainers: size - survival.length,
+    order: moodInOrder(sm),
+    food: sm.food,
+    warning: `Cannot prevent disorder: too many unhappy citizens in ${city.name}.`,
+  };
+}
+
+/**
+ * Growth / Join City: each new citizen takes the best free tile (food first) unless that
+ * puts the city into disorder; then the newcomers entertain; if the city still riots, the
+ * whole city is re-arranged (arrangeCity). Other citizens keep the player's placement
+ * whenever order allows. Without a mood hook, placement only (onCityGrowthAssign).
+ */
+export function arrangeOnGrowth(city: City, map: GameMap, opts: { civ?: CivState } = {}): ArrangeResult {
+  ensureWorkedTiles(city, map);
+  const mood = moodHook(map);
+  const idle = () => Math.max(0, city.size - coerceCityArray(city, 'worked').length - specialistCount(city));
+  const before = { worked: coerceCityArray(city, 'worked').map((o) => ({ ...o })), specialists: { ...city.specialists } };
+  for (let i = idle(); i > 0; i--) {
+    const n = coerceCityArray(city, 'worked').length;
+    onCityGrowthAssign(city, map);
+    if (coerceCityArray(city, 'worked').length === n) break;
+  }
+  if (idle() > 0) city.specialists.entertainer += idle();
+  if (!mood) return { entertainers: city.specialists.entertainer, order: true, food: NaN, warning: null };
+  let m = mood(scratchCity(city, city.worked, city.specialists));
+  if (moodInOrder(m)) return { entertainers: city.specialists.entertainer, order: true, food: m.food, warning: null };
+  // The newcomers entertain instead.
+  const grown = Math.max(0, city.size - before.worked.length - (before.specialists.entertainer + before.specialists.taxman + before.specialists.scientist));
+  const alt = { ...before.specialists, entertainer: before.specialists.entertainer + grown };
+  m = mood(scratchCity(city, before.worked, alt));
+  if (moodInOrder(m) && !(m.food < 0 && Math.max(0, city.food ?? 0) + m.food < 0)) {
+    city.worked = before.worked;
+    city.specialists = alt;
+    return { entertainers: alt.entertainer, order: true, food: m.food, warning: null };
+  }
+  return arrangeCity(city, map, opts);
 }
 
 /**
