@@ -10,6 +10,7 @@ import {
   TERRAIN_NAMES,
   TERRAFORM,
   SPECIALS,
+  RIVER_TRADE,
 
   type SpecialDef,
   type Terrain,
@@ -19,6 +20,8 @@ import {
   type GovernmentDef,
 } from './types';
 import { GOVERNMENTS } from './government';
+import { RIVER_BONUS } from './combat';
+import { ROAD_COST } from './pathfinding';
 
 export type PediaCategory = 'units' | 'buildings' | 'wonders' | 'techs' | 'governments' | 'terrain' | 'resources' | 'rules';
 
@@ -266,7 +269,33 @@ function terraformLine(terrain: Terrain): string {
   return `Irrigate: ${part(tf.irrigate, 'food')} · Mine: ${part(tf.mine, 'shields')} · Transform (Engineers): ${tf.transform ? TERRAIN_NAMES[tf.transform] : 'no'}`;
 }
 
+/**
+ * PEDIA-RIVER-STALE: a river is an overlay on a land tile, not a terrain of its own. The
+ * entry lists only what the overlay changes, with the numbers the game uses.
+ */
+function riverEntry(): PediaEntry {
+  const third = ROAD_COST === 1 / 3 ? '1/3' : String(Math.round(ROAD_COST * 100) / 100);
+  const irrigable = (Object.keys(TERRAFORM) as Terrain[])
+    .filter((t) => t !== 'river' && typeof TERRAFORM[t].irrigate === 'number')
+    .map((t) => TERRAIN_NAMES[t].toLowerCase());
+  return {
+    id: 'river',
+    category: 'terrain',
+    name: TERRAIN_NAMES.river,
+    blurb: `Overlay on land · +${RIVER_TRADE} trade · defence ×${RIVER_BONUS} · move ${third} along it`,
+    lines: [
+      'A river runs across a land tile; the tile keeps its own terrain, food and shields.',
+      `Trade: +${RIVER_TRADE} on the tile (a Tundra tile with a river gives 1 food, 0 shields, 1 trade).`,
+      `Defence: units on a river tile defend at ×${RIVER_BONUS}, on top of the terrain's own multiplier.`,
+      `Movement: moving from one river tile to the next costs ${third} of a move, like a road.`,
+      `Irrigation: a river is a water source for its own tile and the eight around it. It does not make terrain irrigable: only ${irrigable.join(', ')} can be irrigated.`,
+      'Roads on a river tile need Bridge Building.',
+    ],
+  };
+}
+
 function terrainEntry(terrain: Terrain): PediaEntry {
+  if (terrain === 'river') return riverEntry();
   const y = TERRAIN_YIELD[terrain];
   const specials = SPECIALS.filter((s) => s.terrains.includes(terrain)).map((s) => s.name);
   return {
@@ -278,7 +307,6 @@ function terrainEntry(terrain: Terrain): PediaEntry {
       `Food ${y.food} · Shields ${y.shields} · Trade ${y.trade}`,
       `Move cost: ${y.moveCost === 99 ? 'impassable (land units)' : String(y.moveCost)} (roads and rivers 1/3, rail free)`,
       `Defense multiplier: ×${y.defense}${terrain === 'ocean' ? '' : ' (rivers ×1.5 more)'}`,
-      terrain === 'river' ? 'River is an overlay on land biomes in play.' : '',
       terrain === 'glacier' || terrain === 'tundra' ? 'Found near the poles.' : '',
       terrain === 'jungle' ? 'Found near the equator.' : '',
       specials.length ? `Special resources: ${specials.join(', ')}` : '',
@@ -286,6 +314,12 @@ function terrainEntry(terrain: Terrain): PediaEntry {
     ].filter(Boolean),
   };
 }
+
+/** Terrain the city square irrigates by itself (numeric irrigation bonus in TERRAFORM). */
+const CITY_SQUARE_IRRIGABLE = (Object.keys(TERRAFORM) as Terrain[])
+  .filter((t) => t !== 'river' && typeof TERRAFORM[t].irrigate === 'number')
+  .map((t) => TERRAIN_NAMES[t].toLowerCase())
+  .join(', ');
 
 /** Core rules reference (combat, movement, happiness, support). Original text. */
 const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
@@ -373,6 +407,18 @@ RULES.push(
       'On some terrain the orders change the land instead: irrigating forest clears it to plains, irrigating swamp or jungle drains it to grassland, mining grassland or plains plants forest.',
       'Engineers work twice as fast (each job costs one move instead of the whole turn) and can Transform terrain in one full turn — e.g. swamp → plains, forest → grassland, glacier → tundra.',
       'Mines add shields on hills, mountains, desert and glacier. Roads add +1 trade on grassland, plains and desert only (a city square counts as a road).',
+    ],
+  },
+  {
+    id: 'rules_city_square',
+    name: 'City Square',
+    blurb: 'The city tile: free, irrigated where possible, at least 1 shield',
+    lines: [
+      'The tile a city stands on is always worked, for free, on top of its citizens.',
+      `It counts as irrigated wherever the terrain can be irrigated, with no water source needed: +1 food on ${CITY_SQUARE_IRRIGABLE}. Forest, jungle, swamp, mountains and glacier get no irrigation. With a Supermarket the square counts as farmland (+50% food).`,
+      'It always yields at least 1 shield, so a city on hills or grassland still builds.',
+      'It counts as a road: +1 trade on grassland, plains and desert, and road movement into and out of the city. A river on the city tile adds its trade as usual.',
+      'Example: a city on hills works a 2 food · 1 shield square; on grassland 3 food · 1 shield · 1 trade (before government penalties or bonuses).',
     ],
   },
   {
