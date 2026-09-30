@@ -1718,6 +1718,14 @@ function tileValue(t: Tile): number {
   return v;
 }
 
+/** A prospective city square, valued like tileValue from its real centre yield. */
+function centreValue(game: Game, civId: number, t: Tile): number {
+  const civ = game.civs[civId];
+  if (!civ) return tileValue(t);
+  const y = tileBaseYield(t, civ, { cityCenter: true });
+  return y.food * 3 + y.shields * 1.2 + y.trade * 1.2;
+}
+
 /** Score a prospective city site for civId, or -Infinity if not allowed. */
 export function siteScore(game: Game, civId: number, x: number, y: number, overseas = false): number {
   const t = tileAt(game.map, x, y);
@@ -1744,7 +1752,9 @@ export function siteScore(game: Game, civId: number, x: number, y: number, overs
       if (!(dx === 0 && dy === 0) && !isWorkableOffset(dx, dy)) continue;
       const n = tileAt(game.map, x + dx, y + dy);
       if (!n) continue;
-      let v = tileValue(n);
+      // The centre is valued by the same city-square yield the city will get (TER-10:
+      // automatic irrigation where possible, at least 1 shield, road trade).
+      let v = dx === 0 && dy === 0 ? centreValue(game, civId, n) : tileValue(n);
       if (isLand(n)) land++;
       // Tiles shared with an existing city are worth less.
       for (const c of game.cities) {
@@ -2563,7 +2573,7 @@ function assignTiles(ctx: Ctx, city: City, workers: number): void {
   });
   const pick: typeof scored = [];
   const support = game.citySupportCost(city);
-  let food = cy.food + 1 - city.size * 2 - support.food;
+  let food = cy.food - city.size * 2 - support.food;
   // tune: shields matter more until the city covers its unit support and still builds
   // something (Republic/Democracy cities working only ocean made 0 net shields).
   let shields = cy.shields;

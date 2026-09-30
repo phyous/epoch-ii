@@ -3377,7 +3377,11 @@ export class App {
       body = `<div class="tile-info-title">Unexplored</div><p class="muted">No scout has charted this land.</p>`;
     } else {
       const civ = g.playerCiv;
-      const yl = tileBaseYield(tile, civ);
+      const cityHere = g.cityAt(x, y);
+      // A city tile reads as its city square (automatic irrigation, 1+ shield, road trade).
+      const yl = cityHere
+        ? tileBaseYield(tile, g.civs[cityHere.civId] ?? civ, { ...cityTileFlags(cityHere, g.civs[cityHere.civId] ?? civ), cityCenter: true })
+        : tileBaseYield(tile, civ);
       const adds = tileImprovementAdds(tile, civ);
       const city = g.cityAt(x, y);
       const units = g
@@ -4321,7 +4325,8 @@ export class App {
       // GEN-23: City Report Options mute whole kinds of city notices.
       if ((e.kind === 'city' || e.kind === 'info' || e.kind === 'pollution') && !cityReportAllows(text)) continue;
       // Combat already summarised as a battle card at this tile: skip the raw line.
-      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur/i.test(text)) continue;
+      // CITY-DESTROYED-NO-FEEDBACK: a capture or razing at the battle tile still gets its line.
+      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur|destroy/i.test(text)) continue;
       if (taggedMe) {
         seen.add(text);
         picks.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y, cityId: eAt?.cityId });
@@ -6621,6 +6626,30 @@ export class App {
     this.notifs.push({ id: `gov-${g.turn}`, kind: 'info', text: `Order restored: ${getGovernment(gov).name} takes effect` });
   }
 
+  /**
+   * CITY-DESTROYED-NO-FEEDBACK: a city the player just took or razed says so at once — a
+   * toast with the plunder (and any advance seized) and a pill in the notification stack.
+   * The matching log line (Game.captureCity) carries the player's civ, so it also lands
+   * in this turn's report.
+   */
+  announceConquests(): void {
+    const g = this.game;
+    if (!g || !Array.isArray(g.playerConquests) || !g.playerConquests.length) return;
+    const list = g.playerConquests.splice(0);
+    const lines = list.map((c) => {
+      const loot: string[] = [];
+      if (c.plunder > 0) loot.push(`plundered ${c.plunder} gold`);
+      if (c.tech) loot.push(`seized ${TECHS.find((t) => t.id === c.tech)?.name ?? c.tech}`);
+      const head = c.kind === 'destroyed' ? `${c.city} destroyed!` : `${c.city} captured!`;
+      const tail = loot.length ? ` We ${loot.join(' and ')}.` : c.kind === 'destroyed' ? ' No gold to plunder.' : '';
+      return { c, text: `${head}${tail}` };
+    });
+    this.showToast(lines.map((l) => l.text).join(' '));
+    for (const { c, text } of lines) {
+      this.notifs?.push({ id: `conquest-${g.turn}-${c.city}`, kind: 'war', text, x: c.x, y: c.y });
+    }
+  }
+
   /** Open the pending research choice once no window or moment is up. */
   flushTechGainPicker(): void {
     const id = this.techGainPickerPending;
@@ -6644,6 +6673,7 @@ export class App {
     // PLAY83: a village the player's unit entered (gold, mercenaries, scrolls…) always says so.
     if (Array.isArray(g.playerHutFinds) && g.playerHutFinds.length) this.showToast(g.playerHutFinds.splice(0).join(' '));
     this.announceTechGains();
+    this.announceConquests();
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     this.syncHudClock();
@@ -7434,7 +7464,8 @@ export class App {
                   ? 'blocked'
                   : 'free';
         gridCells.push({ dx, dy, state });
-        const absY = tileBaseYield(t, civ, yieldFlags);
+        // The centre shows the city square's own yield (TER-10), the same number calcCityYield adds.
+        const absY = tileBaseYield(t, civ, isCity ? { ...yieldFlags, cityCenter: true } : yieldFlags);
         if (isCity || isWorked) {
           landTotal.food += absY.food;
           landTotal.shields += absY.shields;

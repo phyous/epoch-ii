@@ -10,7 +10,7 @@ import type { App } from './app';
 import type { Game } from '../game/game';
 import type { Unit } from '../game/types';
 import { CIVS, UNIT_TYPES, activeSpecial } from '../game/types';
-import { tileBaseYield } from '../game/economy';
+import { tileBaseYield, cityTileFlags } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
@@ -113,9 +113,11 @@ export function tileSummary(app: App, x: number, y: number): string {
   const t = tileAt(g.map, x, y);
   if (!t) return '';
   if (!t.explored[pid]) return `<strong>Unexplored</strong> <span class="muted">(${x}, ${y})</span>`;
-  const yl = tileBaseYield(t, g.playerCiv);
-  const sp = activeSpecial(t);
   const city = g.cityAt(x, y);
+  const owner0 = city ? g.civs[city.civId] ?? g.playerCiv : g.playerCiv;
+  // A city tile reads as its city square (TER-10), as on the city screen.
+  const yl = city ? tileBaseYield(t, owner0, { ...cityTileFlags(city, owner0), cityCenter: true }) : tileBaseYield(t, g.playerCiv);
+  const sp = activeSpecial(t);
   const units = g.unitsAt(x, y).filter((u) => u.embarkedOn === null && (u.civId === pid || t.visible[pid]));
   const owner = g.tileOwner(x, y);
   const bits = [

@@ -354,6 +354,21 @@ setFemaleDefault((civId: number) => {
 /** How a civ came by an advance other than its own research (Game.gainTech). */
 export type TechGainVia = 'bought' | 'traded' | 'gift' | 'surrender' | 'seized' | 'stolen' | 'village' | 'free' | 'archive' | 'cheat';
 
+/** A city the player's units took or razed, waiting for the UI to announce it (toast). */
+export interface PlayerConquest {
+  kind: 'captured' | 'destroyed';
+  city: string;
+  /** Former owner. */
+  from: number;
+  plunder: number;
+  /** Advance seized with the city (captures of size 2+ only). */
+  tech?: string;
+  x: number;
+  y: number;
+  /** The log line (same words as the turn report). */
+  text: string;
+}
+
 /** An advance the player gained outside research, waiting for the UI to announce it. */
 export interface PlayerTechGain {
   tech: string;
@@ -416,6 +431,10 @@ export class Game {
   playerHutFinds: string[] = [];
   /** Advances the player gained outside their own research, for the UI to announce (gainTech). Not persisted. */
   playerTechGains: PlayerTechGain[] = [];
+  /** CITY-DESTROYED-NO-FEEDBACK: the player's captures / razings this session, for the toast. */
+  playerConquests: PlayerConquest[] = [];
+  /** Spoils of the capture being resolved (captureSpoils → captureCity). */
+  private lastSpoils: { plunder: number; tech?: string } = { plunder: 0 };
   /**
    * Player cities that just became Idle after production complete (natural or rush).
    * UI opens a blocking production picker. Persisted so Save→Load keeps the prompt.
@@ -987,7 +1006,7 @@ export class Game {
   log(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
     if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
     this.logEntries.push({ turn: this.logTurn(), text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
-    if (this.logEntries.length > 100) this.logEntries.shift();
+    this.trimLog();
     this.statusMessage = text;
   }
 
@@ -995,7 +1014,7 @@ export class Game {
   logQuiet(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
     if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
     this.logEntries.push({ turn: this.logTurn(), text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
-    if (this.logEntries.length > 100) this.logEntries.shift();
+    this.trimLog();
   }
 
   /**
@@ -1040,6 +1059,21 @@ export class Game {
       if (t && Array.isArray(t.visible) && t.visible[pid]) return true;
     }
     return false;
+  }
+
+  /**
+   * Keep the log at 100 lines. The player's own events (tagged with their civ) outlive
+   * other civs' news: the oldest untagged line in the older half goes first, so a busy
+   * AI turn cannot push "Paris was destroyed by the Romans!" out of the full log.
+   */
+  private trimLog(): void {
+    const pid = this.config.playerCivId;
+    while (this.logEntries.length > 100) {
+      const older = this.logEntries.length - 50;
+      let i = this.logEntries.findIndex((e, k) => k < older && !(Array.isArray(e.civIds) && e.civIds.includes(pid)));
+      if (i < 0) i = 0;
+      this.logEntries.splice(i, 1);
+    }
   }
 
   /** Log to the ticker when the player is among `civIds`, else history only. */
@@ -2953,11 +2987,13 @@ export class Game {
     const captor = this.civs[newCivId];
     if (!victim || !captor) return '';
     const parts: string[] = [];
+    this.lastSpoils = { plunder: 0 };
     const totalPop = this.cities.filter((c) => c.civId === oldCivId).reduce((a, c) => a + c.size, 0);
     const plunder = totalPop > 0 ? Math.floor((Math.max(0, victim.gold) * city.size) / totalPop) : 0;
     if (plunder > 0) {
       victim.gold -= plunder;
       captor.gold += plunder;
+      this.lastSpoils.plunder = plunder;
       parts.push(`plundered ${plunder} gold`);
     }
     // Civ II: capture costs the city 1 population (a size-1 city is destroyed; see captureCity).
@@ -2969,6 +3005,7 @@ export class Game {
       if (options.length) {
         const tech = this.rng.pick(options);
         grantTech(this, captor, tech, 'seized', victim.id);
+        this.lastSpoils.tech = tech;
         parts.push(`seized the secret of ${TECHS.find((d) => d.id === tech)?.name ?? tech}`);
       }
     }
@@ -2997,7 +3034,9 @@ export class Game {
     const civIds = [newCiv, oldCiv];
     if (city.size <= 0) {
       // Civ II: a size-1 city that loses its last citizen is destroyed.
-      this.destroyCity(city, `${city.name} was destroyed by the ${CIVS[newCiv]?.name ?? 'invaders'}!${spoils}`, civIds);
+      const text = `${city.name} was destroyed by the ${CIVS[newCiv]?.name ?? 'invaders'}!${spoils}`;
+      this.destroyCity(city, text, civIds);
+      this.noteConquest('destroyed', city, oldCiv, newCiv, text);
       this.ensurePalace(oldCiv, false);
       this.checkCivFallen(oldCiv);
       this.evaluateVictory();
@@ -3027,7 +3066,9 @@ export class Game {
       const last = this.logEntries[this.logEntries.length - 1];
       if (last) Object.assign(last, Game.logCivs(civIds));
     } else {
-      this.logFor(`${city.name} captured by the ${CIVS[newCiv]!.name} from the ${CIVS[oldCiv]?.name ?? 'unknown'}!${spoils}`, 'combat', city, civIds);
+      const text = `${city.name} captured by the ${CIVS[newCiv]!.name} from the ${CIVS[oldCiv]?.name ?? 'unknown'}!${spoils}`;
+      this.logFor(text, 'combat', city, civIds);
+      this.noteConquest('captured', city, oldCiv, newCiv, text);
     }
     if (partisans > 0) {
       this.logFor(`${partisans} ${CIVS[oldCiv]?.adjective ?? ''} Partisan${partisans > 1 ? 's' : ''} rise around ${city.name}!`, 'combat', city, civIds);
@@ -3052,6 +3093,17 @@ export class Game {
     this.evaluateVictory();
   }
 
+
+  /**
+   * CITY-DESTROYED-NO-FEEDBACK: every capture and razing goes through captureCity, which
+   * logs the line (tagged with both civs, so it reaches the player's turn report) and
+   * calls this. The player's own conquests are queued for an immediate toast.
+   */
+  private noteConquest(kind: PlayerConquest['kind'], city: City, oldCiv: number, newCiv: number, text: string): void {
+    if (newCiv !== this.config.playerCivId) return;
+    const s = this.lastSpoils ?? { plunder: 0 };
+    (this.playerConquests ??= []).push({ kind, city: city.name, from: oldCiv, plunder: s.plunder, tech: s.tech, x: city.x, y: city.y, text });
+  }
 
   /** Remove a city from the map (size-1 capture). Units homed there are already gone. */
   destroyCity(city: City, message: string, civIds: number[]): void {
@@ -7246,6 +7298,8 @@ export class Game {
     g.lastCombatAt = null;
     g.playerHutFinds = [];
     g.playerTechGains = [];
+    g.playerConquests = [];
+    g.lastSpoils = { plunder: 0 };
     g.premadeStarts = null;
     g.endTurnLogTurn = null;
     g.cityIndex = null;

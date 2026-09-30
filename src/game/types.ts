@@ -1179,6 +1179,9 @@ export const TERRAIN_YIELD: Record<
   river: { food: 2, shields: 0, trade: 2, moveCost: 1, defense: 1.5 },
 };
 
+/** A river on a land tile adds this much trade (Civ II); the Civilopedia reads it too. */
+export const RIVER_TRADE = 1;
+
 /** Human-readable terrain names (pedia, tile info). */
 export const TERRAIN_NAMES: Record<Terrain, string> = {
   ocean: 'Ocean',

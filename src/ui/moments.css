@@ -1099,6 +1099,11 @@ html.reduce-motion .pl-hall.is-built { animation: none; }
 @media (max-width: 700px) {
   .mo-actions button.btn.mo-tree { padding: 0 var(--sp-3); }
   .mo-actions button.btn.mo-cta { flex: 1 1 0; padding: 0 var(--sp-3); }
+  /* TECH-CARD-CONTINUE-CLIPPED-MOBILE: the row wraps — "Research continues…" on a line of
+     its own, the buttons below; a primary that still cannot fit takes a full-width line. */
+  .mo-actions { flex-wrap: wrap; row-gap: 8px; }
+  .mo-actions .mo-continues { flex: 1 0 100%; margin-right: 0; }
+  .mo-actions button.btn.mo-cta { min-width: min(100%, 7.5em); }
 }
 
 /* PLAY83: "N more · Skip all · Skip" sit below the top bar on a backdrop of their own, so they
