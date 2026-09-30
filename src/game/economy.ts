@@ -1,6 +1,6 @@
 import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialists } from './types';
 import type { GameMap } from './map';
-import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial, grassShieldAt, GRASS_SHIELD } from './types';
+import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial, grassShieldAt, GRASS_SHIELD, RIVER_TRADE } from './types';
 import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonderCity } from './wonders';
 import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } from './government';
 import { tradeRouteBonus, routeTradeValue } from './trade';
@@ -743,6 +743,17 @@ export function irrigationBonus(tile: Tile): number {
   return typeof v === 'number' ? v : 0;
 }
 
+/**
+ * Food the city square's automatic irrigation adds to a centre producing `food` (TER-10):
+ * the terrain's irrigation bonus when it can be irrigated (whether or not Settlers already
+ * did — never twice), then the Supermarket's +50% (the square counts as farmland).
+ */
+export function cityCenterIrrigation(tile: Tile, food: number, supermarket: boolean): number {
+  const bonus = irrigationBonus(tile);
+  if (bonus <= 0) return 0;
+  return supermarket ? Math.floor((food + bonus) * 1.5) - food : bonus;
+}
+
 /** Shields added by a mine on this terrain, before Explosives. */
 export function mineBonus(tile: Tile): number {
   const v = TERRAFORM[tile.terrain]?.mine;
@@ -769,8 +780,11 @@ export function tileBaseYield(
     tr += sp.trade;
   } else if (grassShieldAt(tile)) s += GRASS_SHIELD.shields;
   // Farmland is irrigation plus, with a Supermarket, +50% food (Civ II, TIMP-05).
-  if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') f += irrigationBonus(tile);
-  if (tile.improvement === 'farmland' && flags.supermarket) f = Math.floor(f * 1.5);
+  // The city square's irrigation is applied once, below (a centre already irrigated gains no more).
+  if (!flags.cityCenter) {
+    if (tile.improvement === 'irrigation' || tile.improvement === 'farmland') f += irrigationBonus(tile);
+    if (tile.improvement === 'farmland' && flags.supermarket) f = Math.floor(f * 1.5);
+  }
   if (tile.improvement === 'mine') s += mineBonus(tile) + techMineBonus(civ);
   if (tile.terrain === 'ocean') {
     if (flags.harbor) f += 1;
@@ -783,7 +797,7 @@ export function tileBaseYield(
   // Civ II railroad: +50% shields on the tile, rounded down (TIMP-02); no extra trade.
   if (tile.rail) s = Math.floor(s * 1.5);
   if (flags.cityCenter && s < 1) s = 1;
-  if (tile.river && tile.terrain !== 'river') tr += 1;
+  if (tile.river && tile.terrain !== 'river') tr += RIVER_TRADE;
   // Superhighways: +50% trade on road/rail tiles, except farmland (BLD-40).
   if (flags.superhighways && (tile.road || tile.rail || flags.cityCenter) && tile.improvement !== 'farmland') tr = Math.floor(tr * 1.5);
   // Colossus (host city only): +1 trade on every tile already producing trade (WON-12).
@@ -805,6 +819,11 @@ export function tileBaseYield(
     s = Math.floor(s / 2);
     tr = Math.floor(tr / 2);
   }
+  // CITY-CENTER-ON-HILLS (TER-10): the city square counts as irrigated when its terrain can be
+  // irrigated (no water source needed; hills +1, forest / jungle / swamp / mountains nothing),
+  // and as farmland with a Supermarket. Added after the government penalty, as the city's
+  // old flat +1 was, so a grassland centre is unchanged. At least 1 shield is applied above.
+  if (flags.cityCenter) f += cityCenterIrrigation(tile, f, !!flags.supermarket);
   return {
     food: Math.max(0, f),
     shields: Math.max(0, s),
@@ -1040,10 +1059,9 @@ export function calcCityYield(
 
   const flags = cityTileFlags(city, civ);
   let tileTrade = 0;
-  let centreFood = 0;
   tiles.forEach((t, i) => {
+    // The centre (i === 0) carries the city-square rules itself (tileBaseYield, TER-10).
     const y = tileBaseYield(t, civ, { ...flags, cityCenter: i === 0 });
-    if (i === 0) centreFood = y.food;
     food += y.food;
     shields += y.shields;
     trade += y.trade;
@@ -1051,9 +1069,6 @@ export function calcCityYield(
   tileTrade = trade;
   if (hasIronworks) shields += tiles.length;
 
-  // City square: automatic irrigation (+1 food); with a Supermarket it counts as farmland.
-  food += 1;
-  if (flags.supermarket) food += Math.floor((centreFood + 1) * 1.5) - (centreFood + 1);
 
   // Trade routes (Civ II): both ends earn (tradeA + tradeB + 4) / 8, foreign ×2.
   const rules = rulesByMap.get(map);
