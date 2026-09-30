@@ -1641,10 +1641,22 @@ export class App {
       if (btn.getAttribute('aria-disabled') === 'true') {
         // Disabled-with-reason: explain instead of silently ignoring the tap.
         this.showToast(btn.dataset.reason || 'Not available.');
+        this.showSheetReason(btn);
         this.afterOrdersUi(ev);
         return;
       }
       this.runUnitAction(btn.dataset.action!, ev, btn);
+    });
+    // PLAY99: a long-press on an order never opens the browser menu (or Lens); on a
+    // disabled order it shows the reason, like a tap.
+    actionBar.addEventListener('contextmenu', (ev) => {
+      const btn = (ev.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
+      if (!btn) return;
+      ev.preventDefault();
+      if (btn.getAttribute('aria-disabled') === 'true') {
+        this.showToast(btn.dataset.reason || 'Not available.');
+        this.showSheetReason(btn);
+      }
     });
     this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('click', (ev) => this.onTurnReportClick(ev));
     this.root.querySelector('[data-testid="tile-info"]')!.addEventListener('click', (ev) => {
@@ -2296,7 +2308,7 @@ export class App {
   }
 
   /** Tile under the pointer (iso math first; see MapRenderer.pickTile). */
-  pressTile(e: { clientX: number; clientY: number }): { x: number; y: number; unitId?: number } | null {
+  pressTile(e: { clientX: number; clientY: number }): { x: number; y: number; unitId?: number; label?: boolean } | null {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r) return null;
@@ -2316,6 +2328,17 @@ export class App {
       return;
     }
     if (viewTap(this, t.x, t.y, e.clientX, e.clientY)) return;
+    // PLAY99 (CITY-LABEL-WITH-UNITS): our city's name plate always opens the city; the
+    // tile itself keeps the units-here panel when units are inside.
+    if (t.label && !this.gotoMode) {
+      const c = g.cityAt(t.x, t.y);
+      if (c && c.civId === g.config.playerCivId) {
+        this.clearGotoPreview();
+        this.clearAttackPreview();
+        this.openCityById(c.id);
+        return;
+      }
+    }
     const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
     // Pending two-tap attack on another tile: a tap elsewhere cancels it.
     if (this.pendingAttack && (this.pendingAttack.x !== t.x || this.pendingAttack.y !== t.y)) this.clearAttackPreview();
@@ -4721,10 +4744,17 @@ export class App {
         if (!this.selectNextMovableUnit()) this.showToast('No other unit needs orders.');
         break;
       }
-      case 'gohome':
+      case 'gohome': {
+        // PLAY99: the H key and the menu obey the same rule (no home, no moves → no Goto).
+        const why = this.goHomeBlock(u);
+        if (why) {
+          this.showToast(why);
+          break;
+        }
         if (g.goHome(u)) this.selectNextMovableUnit();
         else this.showToast(g.statusMessage || 'This unit has no home city.');
         break;
+      }
       case 'airlift': {
         if (this.targetMode?.kind === 'airlift' && this.targetMode.unitId === u.id) this.cancelTargetMode();
         else {
@@ -4829,7 +4859,9 @@ export class App {
         return;
       case 'explore': {
         const fn = (g as unknown as { setExplore?: (x: typeof u) => unknown }).setExplore;
-        if (typeof fn === 'function') {
+        const noExplore = this.exploreBlock(u);
+        if (noExplore) this.showToast(noExplore);
+        else if (typeof fn === 'function') {
           fn.call(g, u);
           this.selectNextMovableUnit();
         } else this.showToast('Explore is not available yet.');
@@ -5509,8 +5541,11 @@ export class App {
       } = {}
     ) => {
       const tid = opts.testid ?? `btn-${action}`;
-      const soft = !!opts.disabled && !!opts.reason;
-      const title = escAttr(soft ? `${opts.title ?? label} — ${opts.reason}` : opts.title ?? label);
+      // PLAY99: a disabled order is always aria-disabled with a reason (never the `disabled`
+      // attribute, which swallows the tap): tapping it explains instead of doing nothing.
+      const reason = opts.disabled ? opts.reason || (opts.title && opts.title !== label ? opts.title : 'Not available right now.') : '';
+      const soft = !!opts.disabled;
+      const title = escAttr(soft && reason !== opts.title ? `${opts.title ?? label} — ${reason}` : opts.title ?? label);
       // A modifier badge (Shift+P) shows the compact glyph (⇧P) so it stays in the corner, clear of
       // the icon (SHIFTP-BADGE-OVERLAP); the full name stays in the title and for screen readers.
       const MOD_GLYPH: Record<string, string> = { Shift: '⇧', Ctrl: '⌃', Alt: '⌥' };
@@ -5520,11 +5555,7 @@ export class App {
         : mod
           ? `<kbd class="act-key act-key--mod" title="${opts.key}"><span class="act-key-mod" aria-hidden="true">${MOD_GLYPH[mod[1]!] ?? mod[1]}</span><span class="sr-only">${mod[1]}+</span><span>${mod[2]}</span></kbd>`
           : `<kbd class="act-key">${opts.key === 'Space' ? 'Sp' : opts.key}</kbd>`;
-      const dis = soft
-        ? ` aria-disabled="true" data-reason="${escAttr(opts.reason!)}"`
-        : opts.disabled
-          ? ' disabled'
-          : '';
+      const dis = soft ? ` aria-disabled="true" data-reason="${escAttr(reason)}"` : '';
       const sub = opts.sub ? `<span class="act-sub">${escAttr(opts.sub)}</span>` : '';
       return `<button type="button" class="act-btn${opts.cls ? ` ${opts.cls}` : ''}${soft ? ' act-disabled' : ''}" data-action="${action}" data-testid="${tid}" title="${title}"${opts.key ? ` aria-keyshortcuts="${opts.key === 'Space' ? 'Space' : opts.key}"` : ''}${dis}>
         <span class="act-ico"${opts.style ? ` style="${opts.style}"` : ''}>${icon}</span><span class="act-text"><span class="act-label">${label}</span>${sub}</span>${key}</button>`;
@@ -5651,8 +5682,8 @@ export class App {
           cls: 'act-primary-soft',
         });
       }
-      // Pillage (land military)
-      if (ut.domain === 'land' && ut.role === 'military' && ut.attack > 0) {
+      // Pillage (land military; PLAY99: every unit keeps the slot, disabled with the reason)
+      {
         const pi = g.pillageInfo(u);
         const what = pi.target ? { farmland: 'Farmland', irrigation: 'Irrigation', mine: 'Mine', fortress: 'Fortress', rail: 'Railroad', road: 'Road' }[pi.target] ?? pi.target : '';
         const PB = pi.ok ? P : S;
@@ -5678,9 +5709,8 @@ export class App {
       }
       // Go home (outside a city: Goto the home city; Civ II 'h'). PLAY86: a fixed More slot,
       // disabled with the reason where it does not apply.
-      if (ut.domain === 'land' && g.cities.some((c) => c.civId === pid)) {
-        const noHome =
-          u.embarkedOn !== null ? 'Aboard a ship: land first.' : ownCityHere ? (u.homeCityId === ownCityHere.id ? 'Already in its home city.' : 'Already in a city.') : '';
+      {
+        const noHome = this.goHomeBlock(u);
         S[S.length] = btn('gohome', 'Go Home', glyph('home'), { title: 'Go to this unit\'s home city (H)', disabled: !!noHome, reason: noHome || undefined });
       }
       // Rehome (in an own city that is not this unit's home)
@@ -5837,19 +5867,20 @@ export class App {
         P[P.length] = btn('to-ship', 'Ship', glyph('next'), { testid: 'btn-to-ship', title: `Select the ${g.getUnitType(ship.typeId).name}` });
       }
       // Explore (auto-explore) for land units that are not settlers
-      if (ut.domain !== 'air' && !ut.settler && typeof (g as unknown as { setExplore?: unknown }).setExplore === 'function') {
-        const EB = ut.role === 'civilian' ? P : S;
-        EB[EB.length] = btn('explore', 'Explore', glyph('explore'), { key: 'X', title: 'Explore automatically' });
+      if (typeof (g as unknown as { setExplore?: unknown }).setExplore === 'function') {
+        const noExplore = this.exploreBlock(u);
+        const EB = ut.role === 'civilian' && !noExplore ? P : S;
+        EB[EB.length] = btn('explore', 'Explore', glyph('explore'), { key: 'X', title: 'Explore automatically', disabled: !!noExplore, reason: noExplore || undefined });
       }
       // PLAY83: Move all is also a More order whenever the unit shares its tile with others.
       const stackN = u.embarkedOn === null && ut.domain !== 'air' ? this.stackMovers(u.x, u.y).length : 0;
-      if (ut.domain !== 'air') {
+      {
         // Phones hide the sub line: the count rides on the label there (MOVE-ALL-MOBILE-NO-COUNT).
         const moveAllLabel = compact && stackN >= 2 ? `Move all <span class="act-count">×${stackN}</span>` : 'Move all';
         S[S.length] = btn('move-all', moveAllLabel, glyph('goto'), {
           testid: 'btn-move-all',
           disabled: stackN < 2,
-          reason: stackN < 2 ? (u.embarkedOn !== null ? 'Aboard a ship.' : 'No other units on this tile.') : undefined,
+          reason: stackN < 2 ? (ut.domain === 'air' ? 'Aircraft move one at a time.' : u.embarkedOn !== null ? 'Aboard a ship.' : 'No other units on this tile.') : undefined,
           sub: stackN >= 2 ? `${stackN} units` : undefined,
           title: `Send all ${stackN} units on this tile to one destination (Goto for the whole stack)`,
         });
@@ -5907,7 +5938,7 @@ export class App {
         }
         if (improve && this.improveMenuOpen) sheetHtml = `<div class="act-sheet act-sheet-improve"><div class="act-sheet-title">Terrain work</div>${improve}</div>`;
         if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
-        if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
+        if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div><p class="act-sheet-why hidden" data-testid="act-sheet-why" role="status" aria-live="polite"></p></div>`;
         // Closed, the More orders still live in the DOM (hidden): the ☰ Orders menu lists them.
         else if (more.length) hiddenSheetHtml = `<div class="act-sheet" data-testid="action-sheet-more" hidden><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
       }
@@ -5960,6 +5991,42 @@ export class App {
     if (h <= 500) return 5; // landscape phone: a 2×3 grid in the left rail
     if (w < 330) return 3;
     return w < 700 ? 4 : 5;
+  }
+
+  /** PLAY99: a disabled order tapped in an open sheet also says why right there (next to the finger). */
+  showSheetReason(btn: HTMLElement): void {
+    const why = btn.closest('.act-sheet')?.querySelector('[data-testid="act-sheet-why"]') as HTMLElement | null;
+    if (!why) return;
+    const label = btn.querySelector('.act-label')?.textContent?.trim();
+    why.textContent = `${label ? `${label}: ` : ''}${btn.dataset.reason || 'Not available.'}`;
+    why.classList.remove('hidden');
+  }
+
+  /** PLAY99: why Go Home cannot run for `u` now ('' = it can). Menu and H key share it. */
+  goHomeBlock(u: import('../game/types').Unit): string {
+    const g = this.game;
+    if (!g) return 'Not available right now.';
+    const ut = g.getUnitType(u.typeId);
+    if (ut.domain === 'air') return 'Aircraft: use Rebase.';
+    if (u.embarkedOn !== null) return 'Aboard a ship: land first.';
+    const home = g.cities.find((c) => c.id === u.homeCityId && c.civId === u.civId);
+    if (!home) return 'No home city.';
+    if (home.x === u.x && home.y === u.y) return 'Already in its home city.';
+    const here = g.cityAt(u.x, u.y);
+    if (here && here.civId === u.civId) return 'Already in a city.';
+    if (u.movesLeft <= 0) return 'No moves left.';
+    return '';
+  }
+
+  /** PLAY99: why Explore cannot run for `u` now ('' = it can). */
+  exploreBlock(u: import('../game/types').Unit): string {
+    const g = this.game;
+    if (!g) return 'Not available right now.';
+    const ut = g.getUnitType(u.typeId);
+    if (ut.domain === 'air') return 'Aircraft cannot explore.';
+    if (ut.settler) return 'Settlers and workers do not explore.';
+    if (u.movesLeft <= 0) return 'No moves left.';
+    return '';
   }
 
   /** PLAY86: fixed slot order of the core orders in the unit's More sheet. */

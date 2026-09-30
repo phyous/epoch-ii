@@ -4660,7 +4660,8 @@ test.describe('Epoch II', () => {
           cheb,
           tooClose: g.tooCloseToCity(x, y),
           canFound: g.canFoundCity(s),
-          disabled: !!btn?.disabled,
+          // PLAY99: disabled orders are aria-disabled (a tap explains why), not `disabled`.
+          disabled: !!btn?.disabled || btn?.getAttribute('aria-disabled') === 'true',
           title: btn?.title ?? '',
           text: btn?.textContent?.trim() ?? '',
         };
