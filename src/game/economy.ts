@@ -437,11 +437,126 @@ export function listWorkCandidates(
  */
 export function autoAssignWorkedTiles(city: City, map: GameMap): void {
   ensureSpecialistsShape(city);
-  const candidates = listWorkCandidates(city, map);
-  candidates.sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
   const labor = Math.max(0, city.size - specialistCount(city));
-  const n = Math.min(labor, candidates.length);
-  city.worked = candidates.slice(0, n).map((c) => ({ dx: c.dx, dy: c.dy }));
+  city.worked = planWorkedTiles(city, map, labor);
+}
+
+/** Options for {@link planWorkedTiles}. */
+export interface WorkPlanOptions {
+  /** Owner (defaults to the registered game's owner of the city). */
+  civ?: CivState;
+  /** Tiles already worked that stay worked; the plan adds `workers` more around them. */
+  fixed?: WorkedOffset[];
+  /** Choose only among these offsets (trimming: which of the worked tiles to keep). */
+  only?: WorkedOffset[];
+}
+
+/** Neutral owner for yield estimates when no game is registered (bare maps in tools/tests). */
+const PLAN_FALLBACK_CIV = { government: 'despotism', anarchyTurns: 0, techs: [] as string[], wonders: [] as string[] } as unknown as CivState;
+
+/**
+ * CITY-AUTOASSIGN-ZERO-FOOD — the one default citizen placement (Civ II CITY-04: "the city
+ * governor auto-places new citizens"), shared by founding, growth, Auto-assign, contested-tile
+ * evictions, shrink/trim and the AI, so player and AI cities are placed alike.
+ *
+ * Food first: each citizen takes the tile with the best weighted real yield (tileBaseYield
+ * with the city's flags; food weighs most while the city is not growing, shields while it
+ * cannot cover unit support), but never a tile that would leave the city at zero or negative
+ * food surplus when some choice for the remaining citizens still gives a positive one. With
+ * no such choice (every free tile 0 food) it still takes the best tile. Returns the chosen
+ * offsets (not including `fixed`), best first.
+ */
+export function planWorkedTiles(city: City, map: GameMap, workers: number, opts: WorkPlanOptions = {}): WorkedOffset[] {
+  if (!(workers > 0)) return [];
+  const rules = rulesByMap.get(map);
+  let civ = opts.civ;
+  if (!civ) {
+    try {
+      civ = rules?.civOf?.(city.civId);
+    } catch {
+      civ = undefined;
+    }
+  }
+  const owner = civ ?? PLAN_FALLBACK_CIV;
+  const flags = cityTileFlags(city, owner);
+  const centre = tileAt(map, city.x, city.y);
+  const cy = centre ? tileBaseYield(centre, owner, { ...flags, cityCenter: true }) : { food: 0, shields: 0, trade: 0 };
+  let support = { shields: 0, food: 0 };
+  try {
+    support = rules?.support(city) ?? support;
+  } catch {
+    /* keep zero support */
+  }
+  const yieldAt = (dx: number, dy: number) => {
+    const t = tileAtOffset(city, map, dx, dy);
+    return t ? tileBaseYield(t, owner, flags) : null;
+  };
+  const fixed = Array.isArray(opts.fixed) ? opts.fixed : [];
+  const fixedKeys = new Set(fixed.map(offsetKey));
+  let food = cy.food - city.size * 2 - (support.food || 0);
+  let shields = cy.shields;
+  for (const o of fixed) {
+    const y = yieldAt(o.dx, o.dy);
+    if (!y) continue;
+    food += y.food;
+    shields += y.shields;
+  }
+  type Cand = { dx: number; dy: number; f: number; s: number; t: number };
+  const pool: Cand[] = [];
+  if (Array.isArray(opts.only)) {
+    const seen = new Set<string>();
+    for (const o of opts.only) {
+      const k = offsetKey(o);
+      if (seen.has(k) || fixedKeys.has(k)) continue;
+      seen.add(k);
+      const y = yieldAt(o.dx, o.dy);
+      if (y) pool.push({ dx: o.dx, dy: o.dy, f: y.food, s: y.shields, t: y.trade });
+    }
+  } else {
+    for (const c of listWorkCandidates(city, map)) {
+      if (fixedKeys.has(`${c.dx},${c.dy}`)) continue;
+      const y = tileBaseYield(c.tile, owner, flags);
+      pool.push({ dx: c.dx, dy: c.dy, f: y.food, s: y.shields, t: y.trade });
+    }
+  }
+  // tune: shields matter more until the city covers its unit support and still builds
+  // something (Republic/Democracy cities working only ocean made 0 net shields).
+  const shieldNeed = (support.shields || 0) + 2 + Math.floor(city.size / 3);
+  // Best food `n` tiles of `list` can add (skipping index `skip`).
+  const topFood = (list: Cand[], n: number, skip: number): number => {
+    if (n <= 0) return 0;
+    const fs = list.filter((_, j) => j !== skip).map((c) => c.f).sort((a, b) => b - a);
+    let sum = 0;
+    for (let i = 0; i < n && i < fs.length; i++) sum += fs[i]!;
+    return sum;
+  };
+  const pick: Cand[] = [];
+  const total = Math.min(workers, pool.length);
+  for (let i = 0; i < total; i++) {
+    const left = total - i - 1;
+    // Can this citizen and the rest still put the city in surplus?
+    const canGrow = food + topFood(pool, left + 1, -1) > 0;
+    // Food is worth more while the city is not growing.
+    const fw = food <= 0 ? 4.5 : food <= 2 ? 3.2 : 2.2;
+    const sw = shields < shieldNeed ? 3.2 : 2;
+    let bi = -1;
+    let bs = -Infinity;
+    pool.forEach((c, j) => {
+      if (canGrow && food + c.f + topFood(pool, left, j) <= 0) return;
+      const v = c.f * fw + c.s * sw + c.t * 1.6;
+      const b = bi >= 0 ? pool[bi]! : null;
+      if (v > bs || (v === bs && b && (c.dx < b.dx || (c.dx === b.dx && c.dy < b.dy)))) {
+        bs = v;
+        bi = j;
+      }
+    });
+    if (bi < 0) break;
+    const c = pool.splice(bi, 1)[0]!;
+    pick.push(c);
+    food += c.f;
+    shields += c.s;
+  }
+  return pick.map((c) => ({ dx: c.dx, dy: c.dy }));
 }
 
 /**
@@ -522,13 +637,11 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
 function trimWorstWorked(city: City, map: GameMap, count: number): void {
   const worked = coerceCityArray(city, 'worked');
   if (count <= 0 || worked.length === 0) return;
-  const scored = worked.map((o) => {
-    const t = tileAtOffset(city, map, o.dx, o.dy)!;
-    return { o, score: tileWorkScore(t) };
-  });
-  scored.sort((a, b) => a.score - b.score || a.o.dx - b.o.dx || a.o.dy - b.o.dy);
-  const drop = new Set(scored.slice(0, count).map((s) => offsetKey(s.o)));
-  const next = worked.filter((o) => !drop.has(offsetKey(o)));
+  // Keep what the default placement would keep among the worked tiles (food first), so a
+  // city that shrinks (starvation, capture) or swaps a tile at its cap never drops the tile
+  // that keeps it fed in favour of a 0-food mine.
+  const keep = new Set(planWorkedTiles(city, map, Math.max(0, worked.length - count), { only: worked }).map(offsetKey));
+  const next = worked.filter((o) => keep.has(offsetKey(o)));
   try {
     city.worked = next;
   } catch {
@@ -551,11 +664,7 @@ export function onCityGrowthAssign(city: City, map: GameMap): void {
   const worked = coerceCityArray(city, 'worked');
   // Specialists are citizens too — only a genuinely free citizen goes to a tile.
   if (worked.length + specialistCount(city) >= city.size) return;
-  const workedKeys = new Set(worked.map(offsetKey));
-  const candidates = listWorkCandidates(city, map)
-    .filter((c) => !workedKeys.has(`${c.dx},${c.dy}`))
-    .sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
-  const next = candidates[0];
+  const next = planWorkedTiles(city, map, 1, { fixed: worked })[0];
   if (next) {
     worked.push({ dx: next.dx, dy: next.dy });
     try {
@@ -661,16 +770,15 @@ export function toggleWorkedTile(
   };
 }
 
-/** The worked tile the city can best spare: lowest tileWorkScore (ties: dx, then dy). */
+/**
+ * The worked tile the city can best spare: the one the default placement (planWorkedTiles,
+ * food first) would give up first — the same tile trimWorstWorked drops.
+ */
 export function poorestWorkedTile(city: City, map: GameMap): WorkedOffset | null {
   const worked = coerceCityArray(city, 'worked');
-  let best: { o: WorkedOffset; score: number } | null = null;
-  for (const o of worked) {
-    const t = tileAtOffset(city, map, o.dx, o.dy);
-    const score = t ? tileWorkScore(t) : -Infinity;
-    if (!best || score < best.score || (score === best.score && (o.dx - best.o.dx || o.dy - best.o.dy) < 0)) best = { o, score };
-  }
-  return best?.o ?? null;
+  if (!worked.length) return null;
+  const keep = new Set(planWorkedTiles(city, map, worked.length - 1, { only: worked }).map(offsetKey));
+  return worked.find((o) => !keep.has(offsetKey(o))) ?? worked[worked.length - 1] ?? null;
 }
 
 /**
