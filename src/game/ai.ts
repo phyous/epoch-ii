@@ -53,12 +53,11 @@ import {
   setScienceRate,
   calcCityYield,
   isInDisorder,
-  tileWorkScore,
-  listWorkCandidates,
+  planWorkedTiles,
+  poorestWorkedTile,
   civBuildingMaintenance,
   isWorkableOffset,
   tileBaseYield,
-  cityTileFlags,
   irrigationBonus,
 } from './economy';
 import { difficultyProfile, type DifficultyProfile } from './difficulty';
@@ -2563,52 +2562,14 @@ function evalDisorder(ctx: Ctx, city: City): boolean {
 }
 
 function assignTiles(ctx: Ctx, city: City, workers: number): void {
-  const { game, civ } = ctx;
-  const flags = cityTileFlags(city, civ);
-  const center = tileAt(game.map, city.x, city.y)!;
-  const cy = tileBaseYield(center, civ, { ...flags, cityCenter: true });
-  const scored = listWorkCandidates(city, game.map).map((c) => {
-    const y = tileBaseYield(c.tile, civ, flags);
-    return { dx: c.dx, dy: c.dy, f: y.food, s: y.shields, t: y.trade };
-  });
-  const pick: typeof scored = [];
-  const support = game.citySupportCost(city);
-  let food = cy.food - city.size * 2 - support.food;
-  // tune: shields matter more until the city covers its unit support and still builds
-  // something (Republic/Democracy cities working only ocean made 0 net shields).
-  let shields = cy.shields;
-  const shieldNeed = support.shields + 2 + Math.floor(city.size / 3);
-  const pool = [...scored];
-  for (let i = 0; i < workers && pool.length; i++) {
-    // Food is worth more while the city is not growing.
-    const fw = food <= 0 ? 4.5 : food <= 2 ? 3.2 : 2.2;
-    const sw = shields < shieldNeed ? 3.2 : 2;
-    let bi = 0;
-    let bs = -Infinity;
-    pool.forEach((c, j) => {
-      const v = c.f * fw + c.s * sw + c.t * 1.6;
-      if (v > bs || (v === bs && (c.dx < pool[bi]!.dx || (c.dx === pool[bi]!.dx && c.dy < pool[bi]!.dy)))) {
-        bs = v;
-        bi = j;
-      }
-    });
-    const c = pool.splice(bi, 1)[0]!;
-    pick.push(c);
-    food += c.f;
-    shields += c.s;
-  }
-  city.worked = pick.map((c) => ({ dx: c.dx, dy: c.dy }));
+  // CITY-AUTOASSIGN-ZERO-FOOD: the AI places citizens with the same default placement as the
+  // player's founding / growth / Auto-assign (economy.planWorkedTiles, food first).
+  city.worked = planWorkedTiles(city, ctx.game.map, workers, { civ: ctx.civ });
 }
 
 function manageMood(ctx: Ctx): void {
   const { game } = ctx;
-  const key = (o: { dx: number; dy: number }) => `${o.dx},${o.dy}`;
-  const bestFree = (city: City) => {
-    const worked = new Set(city.worked.map(key));
-    return listWorkCandidates(city, game.map)
-      .filter((c) => !worked.has(key(c)))
-      .sort((a, b) => b.score - a.score || a.dx - b.dx || a.dy - b.dy);
-  };
+  const bestFree = (city: City) => planWorkedTiles(city, game.map, 1, { fixed: city.worked, civ: ctx.civ });
   for (const city of ctx.cities) {
     // Re-plan citizens for balanced food / shields / trade (the engine's default
     // picker over-values forests, which starves growth and research).
@@ -2617,18 +2578,11 @@ function manageMood(ctx: Ctx): void {
     assignTiles(ctx, city, Math.max(0, city.size - specialists));
     let guard = 0;
     while (evalDisorder(ctx, city) && city.worked.length > 0 && guard++ < 8) {
-      // Pull the least valuable worker off the fields to entertain.
-      let worst = 0;
-      let ws = Infinity;
-      city.worked.forEach((o, i) => {
-        const t = tileAt(game.map, city.x + o.dx, city.y + o.dy);
-        const s = t ? tileWorkScore(t) : -1;
-        if (s < ws) {
-          ws = s;
-          worst = i;
-        }
-      });
-      city.worked.splice(worst, 1);
+      // Pull the least needed worker off the fields to entertain (the same tile the
+      // player's city screen would free: poorestWorkedTile, food first).
+      const spare = poorestWorkedTile(city, game.map);
+      const worst = spare ? city.worked.findIndex((o) => o.dx === spare.dx && o.dy === spare.dy) : -1;
+      city.worked.splice(worst >= 0 ? worst : city.worked.length - 1, 1);
       city.specialists.entertainer += 1;
     }
     // Put entertainers back to work while order holds.
