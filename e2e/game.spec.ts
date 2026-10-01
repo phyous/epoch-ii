@@ -236,6 +236,9 @@ test.describe('Epoch II', () => {
       const researchBtn = page.getByTestId('tech-research-btn');
       if (await researchBtn.count()) {
         await researchBtn.click();
+        // RESEARCH-SWITCH-NO-WARNING: switching away from beakers in progress asks first.
+        const sw = page.getByTestId('research-switch-yes');
+        if (await sw.count()) await sw.click();
         await expect(page.getByTestId('tech-current')).toContainText(/.+/);
       }
     }

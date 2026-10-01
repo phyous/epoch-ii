@@ -1090,6 +1090,13 @@ html.reduce-motion .au-confirm { animation: au-open 150ms linear both; }
 .dl-pill--peace { color: var(--go-600); background: rgba(47, 107, 58, 0.1); box-shadow: inset 0 0 0 1px rgba(47, 107, 58, 0.35); }
 .dl-pill--cease { color: color-mix(in srgb, var(--ochre-600) 85%, #000); background: rgba(138, 90, 14, 0.1); box-shadow: inset 0 0 0 1px rgba(138, 90, 14, 0.35); }
 .dl-pill--murex { color: var(--murex-600); background: rgba(107, 44, 100, 0.08); box-shadow: inset 0 0 0 1px rgba(107, 44, 100, 0.3); }
+/* LOG-DIPLOMACY-HISTORY-LOST: when the current treaty status began. */
+.dl-since {
+  font-size: var(--fs-caption);
+  color: var(--ink-600, var(--ink-500));
+  font-style: italic;
+  text-align: center;
+}
 .dl-traits {
   display: flex;
   flex-wrap: wrap;
