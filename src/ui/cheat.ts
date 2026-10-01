@@ -303,8 +303,89 @@ export type CheatSection = 'all' | 'editors' | 'unit' | 'unitedit' | 'reveal' | 
 /** Unit / city the editors last picked (kept while the panel re-renders). */
 let editUnitId: number | null = null;
 let editCityId: number | null = null;
+/**
+ * CHEAT-TILE-STALE: the tile the open panel works on. Taken from the cursor when the panel
+ * opens, kept while it re-renders, and changed only by picking a tile (right-click on the
+ * map beside the panel, or Pick on map), so it never drifts to another tile.
+ */
+let panelTile: { x: number; y: number } | null = null;
 
-export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
+/** Pick on map: hide the panel; the next click, tap or right-click on the map picks the tile. */
+export function startCheatTilePick(app: App, focus: CheatSection = 'all'): void {
+  const g = app.game;
+  if (!g) return;
+  app.hideOverlay();
+  (app as unknown as { screen: string }).screen = 'cheat-pick';
+  const stage = app.root.querySelector('.map-stage');
+  const chip = document.createElement('div');
+  chip.className = 'view-mode-chip';
+  chip.dataset.testid = 'cheat-pick-chip';
+  chip.setAttribute('role', 'status');
+  chip.innerHTML = `<span class="vm-tag">Cheat</span><span class="vm-tile">${app.usesTouch() ? 'Tap' : 'Click'} the tile to edit</span><span class="vm-hint">Esc to cancel</span>`;
+  stage?.appendChild(chip);
+  const finish = (t: { x: number; y: number } | null, reopen = true) => {
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('pointerdown', onOutside, true);
+    chip.remove();
+    app.tilePick = null;
+    app.tilePickPointer = null;
+    if (!app.game || !reopen) return;
+    if (t) {
+      panelTile = t;
+      const city = app.game.cityAt(t.x, t.y);
+      if (city) editCityId = city.id;
+      editUnitId = null;
+    }
+    showCheatPanel(app, focus, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      finish(null);
+      return;
+    }
+    // A shortcut opened something else: leave pick mode quietly.
+    if ((app.screen as string) !== 'cheat-pick') finish(null, false);
+  };
+  // A press anywhere but the map (HUD, menus) leaves pick mode and works as usual.
+  const onOutside = (e: PointerEvent) => {
+    if (e.target === app.renderer?.canvas) return;
+    if ((app.screen as string) === 'cheat-pick') (app as unknown as { screen: string }).screen = 'playing';
+    finish(null, false);
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('pointerdown', onOutside, true);
+  app.tilePick = (x, y) => finish({ x, y });
+}
+
+/**
+ * Right-click on the map around the open panel (the dimmed backdrop) picks that tile. The
+ * map's own right-click (Goto with a unit selected) never runs while the panel is open.
+ */
+const backdropBound = new WeakSet<HTMLElement>();
+function bindBackdropPick(app: App): void {
+  const overlay = app.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+  if (!overlay || backdropBound.has(overlay)) return;
+  backdropBound.add(overlay);
+  overlay.addEventListener('contextmenu', (e) => {
+    if ((app.screen as string) !== 'cheat' || !app.game) return;
+    if ((e.target as HTMLElement | null)?.closest('.modal')) return;
+    e.preventDefault();
+    const rect = app.renderer?.canvas.getBoundingClientRect();
+    if (!rect || e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) return;
+    const t = app.tileFromClient(e.clientX, e.clientY);
+    if (!t) return;
+    panelTile = t;
+    const city = app.game.cityAt(t.x, t.y);
+    if (city) editCityId = city.id;
+    editUnitId = null;
+    const sec = (overlay.querySelector('.cheat-sec.focus') as HTMLElement | null)?.dataset.cheatSec as CheatSection | undefined;
+    showCheatPanel(app, sec ?? 'all', true);
+  });
+}
+
+export function showCheatPanel(app: App, focus: CheatSection = 'all', keepTile = false): void {
   const g = app.game;
   if (!g) return;
   if (!cheatActive(app)) {
@@ -313,10 +394,14 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
     });
     return;
   }
-  if ((app.screen as string) !== 'cheat') sfxUiOpenModal();
+  const reopen = (app.screen as string) === 'cheat';
+  if (!reopen) sfxUiOpenModal();
   (app as unknown as { screen: string }).screen = 'cheat';
   const pid = g.config.playerCivId;
-  const cur = cursorTile(app);
+  const inMap = (t: { x: number; y: number } | null): t is { x: number; y: number } =>
+    !!t && t.x >= 0 && t.y >= 0 && t.x < g.map.width && t.y < g.map.height;
+  if (!(reopen || keepTile) || !inMap(panelTile)) panelTile = cursorTile(app);
+  const cur = panelTile!;
   const tile = tileAt(g.map, cur.x, cur.y)!;
   const civs = g.civs.filter((c) => c.alive && !c.isBarbarian && c.inGame !== false);
   const civOpts = (sel: number, withBarb = false) =>
@@ -347,7 +432,7 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
   overlay.innerHTML = `<div class="modal cheat-modal" data-testid="cheat-modal">
     ${app.modalTitlebar('Cheat', `<span class="cheat-flag" data-testid="cheat-flag">Game marked as cheated</span>`)}
     <div class="modal-body cheat-body">
-      <p class="muted cheat-cursor">Cursor tile <strong data-testid="cheat-cursor">(${cur.x}, ${cur.y})</strong> · ${esc(TERRAIN_NAMES[tile.terrain] ?? tile.terrain)}${cityHere ? ` · ${esc(cityHere.name)}` : ''}. Right-click or use View Pieces (V) to pick another tile.</p>
+      <p class="muted cheat-cursor">Cursor tile <strong data-testid="cheat-cursor">(${cur.x}, ${cur.y})</strong> · ${esc(TERRAIN_NAMES[tile.terrain] ?? tile.terrain)}${cityHere ? ` · ${esc(cityHere.name)}` : ''}. <span data-testid="cheat-pick-hint">${app.usesTouch() ? 'To edit another tile, use Pick on map.' : 'To edit another tile, right-click it on the map beside this panel, or use Pick on map.'}</span> <button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-pick-tile">Pick on map</button></p>
       <div class="cheat-grid">
         ${sec('reveal', 'Reveal map', 'Shift+F2', `<button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-reveal">Reveal the whole map</button>`)}
         ${sec('gold', 'Treasury', 'Shift+F9', `<div class="cheat-row"><select data-testid="cheat-gold-civ">${civOpts(pid)}</select><input type="number" data-testid="cheat-gold-amt" value="500" step="100" /><button type="button" class="btn btn--sm btn--secondary" data-testid="cheat-gold">Add gold</button></div>`)}
@@ -366,6 +451,7 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
     </div>
   </div>`;
   app.bindModalClose(overlay);
+  bindBackdropPick(app);
   const q = <T extends HTMLElement>(id: string) => overlay.querySelector(`[data-testid="${id}"]`) as T | null;
   const val = (id: string) => (q<HTMLInputElement>(id)?.value ?? '');
   const on = (id: string, fn: () => void) =>
@@ -493,6 +579,7 @@ export function showCheatPanel(app: App, focus: CheatSection = 'all'): void {
     app.closeOverlayToMap();
   });
   on('cheat-done', () => app.closeOverlayToMap());
+  on('cheat-pick-tile', () => startCheatTilePick(app, focus));
   on('cheat-open-king', () => showEditKing(app));
   on('cheat-open-scenario', () => showScenarioParams(app));
   on('cheat-open-mapedit', () => openMapEditor(app));
