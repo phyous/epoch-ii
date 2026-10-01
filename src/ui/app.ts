@@ -419,6 +419,26 @@ function techGainHow(x: PlayerTechGain): string {
   }
 }
 
+/**
+ * CITY-LOST-DESTROYED-TEXT: the City lost footnote says what the engine actually did.
+ * A capture or revolt disbands the city's units and hands its wonders to the new owner
+ * (applyCaptureBuildingRules keeps them); a razed size-1 city takes its wonders with it
+ * (destroyCity adds them to lostWonders: never rebuilt); a civil war hands the breakaway
+ * cities over whole, units and wonders included.
+ */
+export function cityLossFootnotes(messages: string[]): string[] {
+  const notes: string[] = [];
+  const add = (n: string) => {
+    if (!notes.includes(n)) notes.push(n);
+  };
+  for (const m of messages) {
+    if (/ was destroyed by /.test(m)) add('Units supported by the city are disbanded, and any wonders in it are lost for ever.');
+    else if (/^Civil war!/.test(m)) add('The breakaway cities keep their wonders, and the units in or supported by them join the rebels.');
+    else add('Units supported by a lost city are disbanded, and its wonders pass to the new owner.');
+  }
+  return notes;
+}
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -822,7 +842,7 @@ export class App {
               </label>
               <label class="options-row">
                 <span>Music volume</span>
-                <input data-testid="opt-music-vol" type="range" min="0" max="100" value="${musicVol}" />
+                <input name="opt-music-vol" data-testid="opt-music-vol" type="range" min="0" max="100" value="${musicVol}" />
               </label>
               <label class="options-row">
                 <span>Sound effects</span>
@@ -830,7 +850,7 @@ export class App {
               </label>
               <label class="options-row">
                 <span>SFX volume</span>
-                <input data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${sfxVol}" />
+                <input name="opt-sfx-vol" data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${sfxVol}" />
               </label>
             </div>
             <div class="title-menu horizontal-menu">
@@ -983,21 +1003,21 @@ export class App {
             <div class="win__body">
               <div class="ng2__grid form-grid">
                 <label class="field full">Civilization
-                  <select data-testid="sel-civ">
+                  <select name="sel-civ" data-testid="sel-civ">
                     ${civOptions.map((c) => `<option value="${c.id}" ${c.id === o.civId ? 'selected' : ''}>${c.leader} — ${c.name}</option>`).join('')}
                   </select>
                 </label>
                 <label class="field">Leader name
-                  <input data-testid="input-leader" type="text" maxlength="24" autocomplete="off" value="${esc(o.leaderName)}" placeholder="${esc(leaderFor(selected, o.leaderFemale))}" />
+                  <input name="input-leader" data-testid="input-leader" type="text" maxlength="24" autocomplete="off" value="${esc(o.leaderName)}" placeholder="${esc(leaderFor(selected, o.leaderFemale))}" />
                 </label>
                 <label class="field">Gender
-                  <select data-testid="sel-gender">
+                  <select name="sel-gender" data-testid="sel-gender">
                     <option value="m" ${o.leaderFemale ? '' : 'selected'}>Male</option>
                     <option value="f" ${o.leaderFemale ? 'selected' : ''}>Female</option>
                   </select>
                 </label>
                 <label class="field">City style
-                  <select data-testid="sel-city-style">
+                  <select name="sel-city-style" data-testid="sel-city-style">
                     <option value="" ${o.cityStyle ? '' : 'selected'}>${CITY_STYLE_LABELS[defaultCityStyle(selected.id)]} (civ default)</option>
                     ${(['bronze', 'classical', 'fareast', 'medieval'] as const).map((st) => `<option value="${st}" ${o.cityStyle === st ? 'selected' : ''}>${CITY_STYLE_LABELS[st]}</option>`).join('')}
                   </select>
@@ -1006,39 +1026,39 @@ export class App {
                   <summary>Tribe name and titles</summary>
                   <div class="form-grid">
                     <label class="field">Tribe name
-                      <input data-testid="input-tribe" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeName)}" placeholder="${esc(selected.name)}" />
+                      <input name="input-tribe" data-testid="input-tribe" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeName)}" placeholder="${esc(selected.name)}" />
                     </label>
                     <label class="field">Adjective
-                      <input data-testid="input-tribe-adj" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeAdjective)}" placeholder="${esc(selected.adjective)}" />
+                      <input name="input-tribe-adj" data-testid="input-tribe-adj" type="text" maxlength="24" autocomplete="off" value="${esc(o.tribeAdjective)}" placeholder="${esc(selected.adjective)}" />
                     </label>
                     ${TITLE_GOVS.map(([id, , def]) => `<label class="field">${id === 'anarchy' ? 'Anarchy' : getGovernment(id as GovernmentId).name} title
-                      <input data-testid="input-title-${id}" data-title="${id}" type="text" maxlength="16" autocomplete="off" value="${esc(o.customTitles[id] ?? '')}" placeholder="${def}" />
+                      <input name="input-title-${id}" data-testid="input-title-${id}" data-title="${id}" type="text" maxlength="16" autocomplete="off" value="${esc(o.customTitles[id] ?? '')}" placeholder="${def}" />
                     </label>`).join('')}
                   </div>
                 </details>
                 ${this.premadeWorld ? `<div class="field full ng2__premade" data-testid="ng-premade">Premade world: <strong>${esc(this.premadeWorld.name ?? 'Untitled')}</strong> (${this.premadeWorld.width}×${this.premadeWorld.height}${this.premadeWorld.wrap ? ', round' : ', flat'}) <button type="button" class="btn btn--ghost btn--sm" data-testid="btn-premade-clear">Random world instead</button></div>` : ''}
                 <label class="field">Difficulty
-                  <select data-testid="sel-diff">
+                  <select name="sel-diff" data-testid="sel-diff">
                     ${DIFFICULTY_OPTIONS.map((d) => `<option value="${d.id}" ${sel(d.id, o.difficulty)}>${d.label} — ${d.hint}</option>`).join('')}
                   </select>
                 </label>
                 <label class="field">Map size
-                  <select data-testid="sel-size" ${this.premadeWorld ? 'disabled title="The premade world sets the size"' : ''}>
+                  <select name="sel-size" data-testid="sel-size" ${this.premadeWorld ? 'disabled title="The premade world sets the size"' : ''}>
                     ${MAP_SIZE_OPTIONS.map((m) => `<option value="${m.id}" ${sel(m.id, o.mapSize)}>${m.label} — ${m.hint}</option>`).join('')}
                   </select>
                 </label>
                 <div class="custom-size-row ${o.mapSize === 'custom' ? '' : 'hidden'}" data-testid="custom-size">
-                  <label class="field">Width <input data-testid="input-map-w" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.w}" /></label>
-                  <label class="field">Height <input data-testid="input-map-h" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.h}" /></label>
+                  <label class="field">Width <input name="input-map-w" data-testid="input-map-w" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.w}" /></label>
+                  <label class="field">Height <input name="input-map-h" data-testid="input-map-h" type="number" min="${CUSTOM_MAP_LIMITS.minSide}" max="${CUSTOM_MAP_LIMITS.maxSide}" value="${o.customDims.h}" /></label>
                   <small class="world-hint" data-testid="custom-size-hint"></small>
                 </div>
                 <label class="field">Opponents
-                  <select data-testid="sel-opponents">
+                  <select name="sel-opponents" data-testid="sel-opponents">
                     ${oppChoices.map((n) => `<option value="${n}" ${n === o.opponents ? 'selected' : ''}>${n}</option>`).join('')}
                   </select>
                 </label>
                 <label class="field">Barbarians
-                  <select data-testid="sel-barbarians">
+                  <select name="sel-barbarians" data-testid="sel-barbarians">
                     ${barbLevels.map((b) => `<option value="${b}" ${sel(b, o.barbarians)}>${BARBARIAN_LEVEL_LABELS[b]}</option>`).join('')}
                   </select>
                 </label>
@@ -1052,7 +1072,7 @@ export class App {
                       const cur = String(o.world[f.key] ?? DEFAULT_WORLD[f.key]);
                       const hint = cur === 'random' ? WORLD_RANDOM_HINT : f.options.find((x) => x.id === cur)?.hint ?? '';
                       return `<label class="world-field">${f.label}
-                      <select data-testid="sel-${f.key}" data-world="${f.key}">
+                      <select name="sel-${f.key}" data-testid="sel-${f.key}" data-world="${f.key}">
                         ${f.options.map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${x.label}</option>`).join('')}
                         <option value="random" ${cur === 'random' ? 'selected' : ''}>Random</option>
                       </select>
@@ -1073,7 +1093,7 @@ export class App {
                   <div class="rules-grid">
                     ${RULE_OPTIONS.map(
                       (r) => `<label class="rule-field${r.disabled ? ' is-disabled' : ''}" title="${esc(r.hint)}">
-                        <input type="checkbox" data-rule="${r.key}" data-testid="rule-${r.key}" ${(r.checked ?? !!o.rules[r.key]) ? 'checked' : ''} ${r.disabled ? 'disabled' : ''} />
+                        <input name="rule-${r.key}" type="checkbox" data-rule="${r.key}" data-testid="rule-${r.key}" ${(r.checked ?? !!o.rules[r.key]) ? 'checked' : ''} ${r.disabled ? 'disabled' : ''} />
                         <span class="rule-label">${r.label}</span>
                         <small class="world-hint">${esc(r.hint)}</small>
                       </label>`
@@ -1092,7 +1112,7 @@ export class App {
                 <summary>Advanced — map seed</summary>
                 <div class="advanced-options-body">
                   <label class="field">Map seed
-                    <input data-testid="input-seed" type="number" value="${o.seed}" />
+                    <input name="input-seed" data-testid="input-seed" type="number" value="${o.seed}" />
                   </label>
                   <p class="advanced-hint">Same seed + settings reproduce the map layout. Leave default for a fresh world.</p>
                 </div>
@@ -1174,7 +1194,7 @@ export class App {
       oppGrid.innerHTML = Array.from({ length: n }, (_, i) => {
         const cur = oppPicks[i];
         return `<label class="opp-seat">Rival ${i + 1}
-          <select data-opp="${i}" data-testid="sel-opp-${i}">
+          <select name="sel-opp-${i}" data-opp="${i}" data-testid="sel-opp-${i}">
             <option value="">Random</option>
             ${pool.map((x) => `<option value="${x.id}" ${cur === x.id ? 'selected' : ''}>${esc(x.name)} (${GROUP_LABEL[x.group] ?? x.group})</option>`).join('')}
           </select>
@@ -2059,7 +2079,9 @@ export class App {
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
     this.clearGotoPreview();
+    g.lastMoveBlock = null;
     g.setGoto(u, tile.x, tile.y);
+    this.toastMoveBlock(u.id);
     this.updateHUD();
     this.focusPlayShell();
   }
@@ -2966,7 +2988,9 @@ export class App {
     }
     const stack = this.stackMove && this.stackMove.ids.includes(u.id) ? this.stackMove.ids : null;
     this.stackMove = null;
+    g.lastMoveBlock = null;
     g.setGoto(u, pv.gx, pv.gy);
+    if (!stack) this.toastMoveBlock(u.id);
     if (pv.intent) this.gotoIntents.set(u.id, pv.intent);
     if (stack) {
       let n = 1;
@@ -3825,6 +3849,14 @@ export class App {
     return byKey[e.key] ?? null;
   }
 
+  /** PEACE-BORDER-BLOCK-SILENT: say why the Goto just ordered for this unit stopped short. */
+  toastMoveBlock(unitId: number): void {
+    const b = this.game?.lastMoveBlock;
+    if (!b || b.unitId !== unitId) return;
+    this.game!.lastMoveBlock = null;
+    this.showToast(b.reason);
+  }
+
   /**
    * Keypad / arrow move for the selected unit (Civ II): step (or attack, enter a city,
    * board, land) one tile in that direction, through the same handlers as a tap.
@@ -3855,8 +3887,12 @@ export class App {
     }
     if (u.fortified || u.orders === 'sentry' || u.orders === 'sleep') g.wakeUnit(u);
     const before = { x: u.x, y: u.y };
+    // PEACE-BORDER-BLOCK-SILENT: only toast a reason this step produced (not a stale line).
+    const prevStatus = g.statusMessage;
+    g.statusMessage = '';
     const ok = g.tryMoveOrAttack(u, x, y);
     if (!ok && g.units.includes(u) && before.x === u.x && before.y === u.y && g.statusMessage) this.showToast(g.statusMessage);
+    if (!g.statusMessage) g.statusMessage = prevStatus;
     if (g.units.includes(u)) {
       g.cameraX = u.x;
       g.cameraY = u.y;
@@ -4051,7 +4087,9 @@ export class App {
         ${this.modalTitlebar('City lost', '', 'btn-loss-x')}
         <div class="modal-body">
           ${messages.map((m) => `<p class="loss-line">${escAttr(m)}</p>`).join('')}
-          <p class="muted">Units supported by a lost city are disbanded, and its wonders pass to the new owner.</p>
+          ${cityLossFootnotes(messages)
+            .map((n) => `<p class="muted" data-testid="city-loss-note">${escAttr(n)}</p>`)
+            .join('')}
           <div class="btn-row">
             ${city ? `<button type="button" data-testid="btn-loss-show">Show on map</button>` : ''}
             <button type="button" class="primary" data-testid="btn-loss-ok">Understood</button>
@@ -4342,17 +4380,25 @@ export class App {
     const seen = new Set<string>();
     // TERRAIN-WORK-REPORT: the player's finished terrain jobs (one log line each).
     const work: { text: string; kind: string; x?: number; y?: number }[] = [];
+    // TERRAIN-JOB-GROUPING-MISSING: jobs are told apart by tile, not by text — three
+    // Engineers each building a road near Rome log three identical lines, and the text
+    // dedupe below used to fold them into one (so the 3-job group never formed).
+    const workSeen = new Set<string>();
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
-      if (!text || seen.has(text)) continue;
+      if (!text) continue;
+      if (e.tag === 'work') {
+        const wAt = logTarget(g, e);
+        const key = `${text}@${wAt?.x ?? ''},${wAt?.y ?? ''}`;
+        if (workSeen.has(key)) continue;
+        workSeen.add(key);
+        work.push({ text, kind: e.kind, x: wAt?.x, y: wAt?.y });
+        continue;
+      }
+      if (seen.has(text)) continue;
       const civIds = (e as { civIds?: unknown }).civIds;
       const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
       const eAt = logTarget(g, e);
-      if (e.tag === 'work') {
-        seen.add(text);
-        work.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y });
-        continue;
-      }
       // GEN-23: City Report Options mute whole kinds of city notices.
       if ((e.kind === 'city' || e.kind === 'info' || e.kind === 'pollution') && !cityReportAllows(text)) continue;
       // Combat already summarised as a battle card at this tile: skip the raw line.
@@ -4404,7 +4450,14 @@ export class App {
         kind: 'info',
         x: work[0]!.x,
         y: work[0]!.y,
-        sub: work.map((w) => w.text.replace(/\.$/, '')).join(' · '),
+        sub: (() => {
+          const counts = new Map<string, number>();
+          for (const w of work) {
+            const t = w.text.replace(/\.$/, '');
+            counts.set(t, (counts.get(t) ?? 0) + 1);
+          }
+          return [...counts].map(([t, n]) => (n > 1 ? `${t} ×${n}` : t)).join(' · ');
+        })(),
         work: true,
       });
     } else for (const w of work) picks.push({ ...w, work: true });
@@ -6249,11 +6302,11 @@ export class App {
             <div class="options-row"><span>Music</span>
               <button type="button" data-testid="opt-mute-music" aria-pressed="${musicMuted}">${musicMuted ? 'Muted' : 'On'}</button></div>
             <label class="options-row"><span>Music volume</span>
-              <input data-testid="opt-music-vol" type="range" min="0" max="100" value="${Math.round(getMusicVolume() * 100)}" /></label>
+              <input name="opt-music-vol" data-testid="opt-music-vol" type="range" min="0" max="100" value="${Math.round(getMusicVolume() * 100)}" /></label>
             <div class="options-row"><span>Sound effects</span>
               <button type="button" data-testid="opt-mute-sfx" aria-pressed="${sfxMuted}">${sfxMuted ? 'Muted' : 'On'}</button></div>
             <label class="options-row"><span>SFX volume</span>
-              <input data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${Math.round(getSfxVolume() * 100)}" /></label>
+              <input name="opt-sfx-vol" data-testid="opt-sfx-vol" type="range" min="0" max="100" value="${Math.round(getSfxVolume() * 100)}" /></label>
             <div class="options-row"><span>Controls tips</span>
               <button type="button" data-testid="opt-show-coach">Show again</button></div>
             <div class="options-row options-row-wide"><span>Ask for production</span>
@@ -8184,7 +8237,7 @@ export class App {
         ${routeList ? `<div class="city-line city-routes" data-testid="city-routes"><span>Routes</span><span>${escAttr(routeList)}</span></div>` : ''}
         <details class="city-rename" data-testid="city-rename">
           <summary data-testid="btn-city-rename">Rename ${escAttr(city.name)}</summary>
-          <form data-testid="city-rename-form"><input data-testid="city-rename-input" maxlength="24" value="${escAttr(city.name)}" aria-label="City name" /><button type="submit" class="btn btn--secondary" data-testid="btn-city-rename-ok">OK</button></form>
+          <form data-testid="city-rename-form"><input name="city-rename-input" data-testid="city-rename-input" maxlength="24" value="${escAttr(city.name)}" aria-label="City name" /><button type="submit" class="btn btn--secondary" data-testid="btn-city-rename-ok">OK</button></form>
         </details>
       </section>`;
 
@@ -8194,7 +8247,7 @@ export class App {
       <div class="modal city-modal city-v2 ds-full" data-testid="city-modal">
         ${head}
         <div class="modal-body city-body" data-city-tab="${this.cityTab}" data-catalog="${this.cityCatalog ? 'open' : 'closed'}">
-          ${this.namePromptCityId === city.id ? `<form class="city-name-prompt" data-testid="city-name-prompt"><label>Name this city: <input type="text" maxlength="24" value="${escAttr(city.name)}" data-testid="city-name-input" /></label> <button type="submit" class="btn btn--primary" data-testid="city-name-ok">OK</button></form>` : ''}
+          ${this.namePromptCityId === city.id ? `<form class="city-name-prompt" data-testid="city-name-prompt"><label>Name this city: <input name="city-name-input" type="text" maxlength="24" value="${escAttr(city.name)}" data-testid="city-name-input" /></label> <button type="submit" class="btn btn--primary" data-testid="city-name-ok">OK</button></form>` : ''}
           <div class="city2-col city-col-left" data-testid="yield-ledger">
             ${growthSec}
             ${tradeSec}
@@ -8755,11 +8808,11 @@ export class App {
           </summary>
           <div class="tech-toolbar">
             <label class="tech-rate">Science
-              <input data-testid="sci-rate" type="range" min="0" max="${g.maxRate(civ)}" value="${civ.scienceRate}" />
+              <input name="sci-rate" data-testid="sci-rate" type="range" min="0" max="${g.maxRate(civ)}" value="${civ.scienceRate}" />
               <span data-testid="sci-val">${civ.scienceRate * 10}%</span>
             </label>
             <label class="tech-rate">Luxury
-              <input data-testid="lux-rate" type="range" min="0" max="${g.maxRate(civ)}" value="${civ.luxRate}" />
+              <input name="lux-rate" data-testid="lux-rate" type="range" min="0" max="${g.maxRate(civ)}" value="${civ.luxRate}" />
               <span data-testid="lux-val">${civ.luxRate * 10}%</span>
             </label>
             <span class="tech-rate tax-rate" data-testid="tax-rate">Tax <strong data-testid="tax-val">${(10 - civ.scienceRate - civ.luxRate) * 10}%</strong></span>
@@ -8780,11 +8833,11 @@ export class App {
                 : ''
             }
             <label class="tech-filter">
-              <input type="checkbox" data-testid="tech-dim" ${this.techHideDiscovered ? 'checked' : ''} />
+              <input name="tech-dim" type="checkbox" data-testid="tech-dim" ${this.techHideDiscovered ? 'checked' : ''} />
               Hide discovered
             </label>
             <label class="tech-filter">
-              <input type="checkbox" data-testid="tech-focus-edges" ${this.techFocusEdges ? 'checked' : ''} />
+              <input name="tech-focus-edges" type="checkbox" data-testid="tech-focus-edges" ${this.techFocusEdges ? 'checked' : ''} />
               Focus edges
             </label>
             <span class="tech-hint muted">Drag / pinch / arrows · tap an advance for details · Esc closes</span>
@@ -9358,7 +9411,7 @@ export class App {
             ${atWar ? '' : `<button type="button" class="btn btn--danger btn--sm" data-war="${c.id}" data-testid="diplo-war-${c.id}">${glyph('sword')}War</button>`}
           </div>
           <label class="dl-gift gift-wrap"><span>Gift</span>
-            <select data-gift-amt="${c.id}" data-testid="gift-amt-${c.id}" ${canSend ? '' : 'disabled'}>${giftOpts}</select>
+            <select name="gift-amt-${c.id}" data-gift-amt="${c.id}" data-testid="gift-amt-${c.id}" ${canSend ? '' : 'disabled'}>${giftOpts}</select>
             <button type="button" class="btn btn--secondary btn--sm" data-gift="${c.id}" data-testid="gift-send-${c.id}" ${canSend ? '' : 'disabled'} title="${sendTitle}">Send</button>
           </label>
         </article>`;
@@ -9515,9 +9568,9 @@ export class App {
     const slider = (key: 'tax' | 'lux' | 'sci', label: string, value: number) => `
       <div class="tax-row" data-testid="tax-row-${key}">
         <label class="tax-label" for="tax-${key}">${label}</label>
-        <input id="tax-${key}" data-testid="tax-slider-${key}" type="range" min="0" max="${max}" value="${value}" ${locks[key] || (anarchy && key !== 'lux') ? 'disabled' : ''} />
+        <input name="tax-slider-${key}" id="tax-${key}" data-testid="tax-slider-${key}" type="range" min="0" max="${max}" value="${value}" ${locks[key] || (anarchy && key !== 'lux') ? 'disabled' : ''} />
         <span class="tax-val" data-testid="tax-val-${key}">${value * 10}%</span>
-        <label class="tax-lock"><input type="checkbox" data-testid="tax-lock-${key}" data-lock="${key}" ${locks[key] ? 'checked' : ''} /> Lock</label>
+        <label class="tax-lock"><input name="tax-lock-${key}" type="checkbox" data-testid="tax-lock-${key}" data-lock="${key}" ${locks[key] ? 'checked' : ''} /> Lock</label>
       </div>`;
     overlay.innerHTML = `
       <div class="modal tax-modal" data-testid="tax-modal">
@@ -9784,7 +9837,7 @@ export class App {
         <div class="modal-body pedia-body">
           <div class="pedia-toolbar">
             <div class="tabs pedia-cats s2-tabs" role="tablist" aria-label="Civilopedia sections" data-testid="pedia-cats">${catBtns}</div>
-            <input type="search" class="pedia-search" data-testid="pedia-search"
+            <input name="pedia-search" type="search" class="pedia-search" data-testid="pedia-search" aria-label="Search the Civilopedia"
               placeholder="Search…" value="${this.pediaQuery.replace(/"/g, '&quot;')}" />
           </div>
           <div class="pedia-split">
@@ -9807,6 +9860,8 @@ export class App {
       });
     });
     bindPediaLinks(this, overlay);
+    // PEDIA-TABS-NO-SCROLL-HINT: the category strip scrolls on phones; show the fade/chevron.
+    bindTabOverflow(overlay.querySelector('[data-testid="pedia-cats"]'), 'pedia');
     overlay.querySelector('[data-pedia-clear]')?.addEventListener('click', () => {
       this.pediaQuery = '';
       this.pediaCategory = 'all';

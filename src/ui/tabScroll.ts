@@ -7,6 +7,8 @@ import { glyph } from './glyphs';
  * into view, and the strip keeps its scroll position when its window re-renders.
  */
 const lastScroll = new Map<string, number>();
+/** Overflow below this many px does not count (sub-pixel tab widths, rounding). */
+const OVERFLOW_PX = 2;
 
 export function bindTabOverflow(strip: HTMLElement | null, key: string): void {
   if (!strip || strip.parentElement?.classList.contains('tab-scroll')) return;
@@ -27,20 +29,26 @@ export function bindTabOverflow(strip: HTMLElement | null, key: string): void {
     b.addEventListener('click', () => {
       const step = Math.max(80, strip.clientWidth * 0.7);
       strip.scrollBy({ left: side === 'left' ? -step : step, behavior: 'smooth' });
+      // Nothing to scroll after all: drop the chevron rather than leave a dead button.
+      window.setTimeout(update, 400);
     });
     wrap.appendChild(b);
     return b;
   };
   const left = arrow('left');
   const right = arrow('right');
+  let ro: ResizeObserver | null = null;
   const update = () => {
     if (!strip.isConnected) {
       window.removeEventListener('resize', update);
+      ro?.disconnect();
       return;
     }
+    // ADVISOR-TABS-DESKTOP-CHEVRON: a couple of px of overflow (sub-pixel tab widths) is not
+    // "more to see"; anything smaller than the threshold shows no chevron.
     const max = strip.scrollWidth - strip.clientWidth;
-    const canLeft = max > 1 && strip.scrollLeft > 1;
-    const canRight = max > 1 && strip.scrollLeft < max - 1;
+    const canLeft = max > OVERFLOW_PX && strip.scrollLeft > OVERFLOW_PX;
+    const canRight = max > OVERFLOW_PX && strip.scrollLeft < max - OVERFLOW_PX;
     wrap.classList.toggle('can-left', canLeft);
     wrap.classList.toggle('can-right', canRight);
     left.hidden = !canLeft;
@@ -61,5 +69,15 @@ export function bindTabOverflow(strip: HTMLElement | null, key: string): void {
   }
   strip.addEventListener('scroll', update, { passive: true });
   window.addEventListener('resize', update);
+  // ADVISOR-TABS-DESKTOP-CHEVRON: the strip is measured before its window has its final
+  // size (the window-size class lands a moment after the markup) and before web fonts swap
+  // in; neither fires a scroll or window resize, so the first answer used to stick. Watch
+  // the strip and its tabs, and re-check once fonts are ready.
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => update());
+    ro.observe(strip);
+    for (const t of strip.children) ro.observe(t);
+  }
+  void document.fonts?.ready.then(update);
   update();
 }

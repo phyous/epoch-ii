@@ -68,6 +68,8 @@ export function pickWorldFile(app: App, onWorld: (w: PremadeWorld) => void): voi
   input.type = 'file';
   input.accept = '.json,application/json';
   input.dataset.testid = 'world-file-input';
+  input.name = 'world-file-input';
+  input.setAttribute('aria-label', 'Premade world file');
   input.style.display = 'none';
   input.addEventListener('change', async () => {
     const f = input.files?.[0];

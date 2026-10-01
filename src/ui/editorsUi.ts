@@ -83,9 +83,9 @@ export function showEditKing(app: App, civId?: number): void {
       const att = civ.attitudes[o.id] ?? 0;
       return `<tr>
         <th scope="row">${esc(CIVS[o.id]?.name ?? `Civ ${o.id}`)}</th>
-        <td><input type="number" min="-100" max="100" step="5" data-testid="king-att-${o.id}" value="${att}" aria-label="Attitude toward ${esc(CIVS[o.id]?.name ?? '')}" /></td>
+        <td><input name="king-att-${o.id}" type="number" min="-100" max="100" step="5" data-testid="king-att-${o.id}" value="${att}" aria-label="Attitude toward ${esc(CIVS[o.id]?.name ?? '')}" /></td>
         <td class="ed-muted">${esc(attitudeLabel(att))}</td>
-        <td><label class="ed-chk"><input type="checkbox" data-testid="king-vend-${o.id}"${hasVendetta(g, id, o.id) ? ' checked' : ''} />Vendetta</label></td>
+        <td><label class="ed-chk"><input name="king-vend-${o.id}" type="checkbox" data-testid="king-vend-${o.id}"${hasVendetta(g, id, o.id) ? ' checked' : ''} />Vendetta</label></td>
       </tr>`;
     })
     .join('');
@@ -97,17 +97,17 @@ export function showEditKing(app: App, civId?: number): void {
       <div class="modal-body ed-body">
         <div class="ed-grid">
           <label class="ed-field ed-field--wide">Civilization
-            <select data-testid="king-civ">${seated.map((c) => `<option value="${c.id}"${c.id === id ? ' selected' : ''}>${esc(CIVS[c.id]?.name ?? '')}${c.id === g.config.playerCivId ? ' (you)' : ''}${c.alive ? '' : ' (fallen)'}</option>`).join('')}</select>
+            <select name="king-civ" data-testid="king-civ">${seated.map((c) => `<option value="${c.id}"${c.id === id ? ' selected' : ''}>${esc(CIVS[c.id]?.name ?? '')}${c.id === g.config.playerCivId ? ' (you)' : ''}${c.alive ? '' : ' (fallen)'}</option>`).join('')}</select>
           </label>
           <label class="ed-field ed-field--wide">Leader
-            <input type="text" maxlength="32" data-testid="king-leader" value="${esc(g.leaderOf(id))}" />
+            <input name="king-leader" type="text" maxlength="32" data-testid="king-leader" value="${esc(g.leaderOf(id))}" />
           </label>
-          <label class="ed-chk ed-field--wide"><input type="checkbox" data-testid="king-female"${female ? ' checked' : ''} />Female leader (titles)</label>
+          <label class="ed-chk ed-field--wide"><input name="king-female" type="checkbox" data-testid="king-female"${female ? ' checked' : ''} />Female leader (titles)</label>
           <label class="ed-field">Treasury
-            <input type="number" min="0" max="99999" step="50" data-testid="king-gold" value="${civ.gold}" />
+            <input name="king-gold" type="number" min="0" max="99999" step="50" data-testid="king-gold" value="${civ.gold}" />
           </label>
           <label class="ed-field">Reputation <span class="ed-muted" data-testid="king-rep-label">${esc(reputationLabel(rep))}</span>
-            <input type="number" min="0" max="100" step="5" data-testid="king-rep" value="${rep}" />
+            <input name="king-rep" type="number" min="0" max="100" step="5" data-testid="king-rep" value="${rep}" />
           </label>
         </div>
         <h4 class="ed-h">Attitude toward other civilizations <span class="ed-muted">−100 hostile … +100 worshipful</span></h4>
@@ -161,26 +161,26 @@ export function showScenarioParams(app: App): void {
       <div class="modal-body ed-body">
         <div class="ed-grid">
           <label class="ed-field ed-field--wide">Scenario name
-            <input type="text" maxlength="60" data-testid="scn-name" value="${esc(sp.name ?? '')}" placeholder="${esc(g.config.premadeName ?? 'Untitled scenario')}" />
+            <input name="scn-name" type="text" maxlength="60" data-testid="scn-name" value="${esc(sp.name ?? '')}" placeholder="${esc(g.config.premadeName ?? 'Untitled scenario')}" />
           </label>
           <label class="ed-field">End year <span class="ed-muted" data-testid="scn-endyear-label">${fmtYear(endYearOf(g.config))}</span>
-            <input type="number" min="-4000" max="9999" step="10" data-testid="scn-endyear" value="${endYearOf(g.config)}" />
+            <input name="scn-endyear" type="number" min="-4000" max="9999" step="10" data-testid="scn-endyear" value="${endYearOf(g.config)}" />
           </label>
           <label class="ed-field">Turn limit
-            <input type="number" min="1" max="9999" data-testid="scn-maxturns" value="${maxTurnsOf(g.config)}" />
+            <input name="scn-maxturns" type="number" min="1" max="9999" data-testid="scn-maxturns" value="${maxTurnsOf(g.config)}" />
           </label>
           <label class="ed-field">Years per turn <span class="ed-muted">0 = standard calendar</span>
-            <input type="number" min="0" max="500" data-testid="scn-yearstep" value="${yearStepOf(g.config)}" />
+            <input name="scn-yearstep" type="number" min="0" max="500" data-testid="scn-yearstep" value="${yearStepOf(g.config)}" />
           </label>
           <label class="ed-field">Tech paradigm <span class="ed-muted">research cost %</span>
-            <input type="number" min="10" max="1000" step="10" data-testid="scn-research" value="${Math.round(researchMultOf(g.config) * 100)}" />
+            <input name="scn-research" type="number" min="10" max="1000" step="10" data-testid="scn-research" value="${Math.round(researchMultOf(g.config) * 100)}" />
           </label>
         </div>
         <h4 class="ed-h">Victory conditions</h4>
         <div class="ed-checks">
-          <label class="ed-chk"><input type="checkbox" checked disabled />Conquest (always on)</label>
-          <label class="ed-chk"><input type="checkbox" data-testid="scn-space"${g.config.rules?.bloodlust ? '' : ' checked'} />Space race</label>
-          <label class="ed-chk"><input type="checkbox" data-testid="scn-timelimit"${timeLimitOn(g.config) ? ' checked' : ''} />Score at the time limit</label>
+          <label class="ed-chk"><input type="checkbox" name="scn-conquest" checked disabled />Conquest (always on)</label>
+          <label class="ed-chk"><input name="scn-space" type="checkbox" data-testid="scn-space"${g.config.rules?.bloodlust ? '' : ' checked'} />Space race</label>
+          <label class="ed-chk"><input name="scn-timelimit" type="checkbox" data-testid="scn-timelimit"${timeLimitOn(g.config) ? ' checked' : ''} />Score at the time limit</label>
         </div>
         <h4 class="ed-h">Villages (goody huts)</h4>
         <div class="ed-row"><span data-testid="scn-huts">${huts} on the map</span><span class="spacer"></span><button type="button" class="btn btn--sm btn--danger" data-testid="scn-huts-wipe"${huts ? '' : ' disabled'}>Wipe all</button><button type="button" class="btn btn--sm btn--secondary" data-testid="scn-huts-restore">Scatter anew</button></div>
@@ -245,7 +245,7 @@ export function showRulesEditor(app: App, tab: 'units' | 'buildings' = rulesTab)
   rulesTab = tab;
   const n = overrideCount(g.config.ruleOverrides);
   const cell = (tid: string, v: number, def: number, range: [number, number], label: string) =>
-    `<td><input type="number" min="${range[0]}" max="${range[1]}" data-testid="${tid}" value="${v}" class="${v !== def ? 'is-edited' : ''}" aria-label="${esc(label)}" title="Default ${def}" /></td>`;
+    `<td><input name="${tid}" type="number" min="${range[0]}" max="${range[1]}" data-testid="${tid}" value="${v}" class="${v !== def ? 'is-edited' : ''}" aria-label="${esc(label)}" title="Default ${def}" /></td>`;
   const body =
     tab === 'units'
       ? `<thead><tr><th scope="col">Unit</th>${UNIT_STAT_KEYS.map((k) => `<th scope="col">${UNIT_COL[k]}</th>`).join('')}</tr></thead><tbody>${UNIT_TYPES.map((u) => {
@@ -269,7 +269,7 @@ export function showRulesEditor(app: App, tab: 'units' | 'buildings' = rulesTab)
             <button type="button" role="tab" class="ed-tab${tab === 'units' ? ' is-on' : ''}" aria-selected="${tab === 'units'}" data-testid="rules-tab-units">Units</button>
             <button type="button" role="tab" class="ed-tab${tab === 'buildings' ? ' is-on' : ''}" aria-selected="${tab === 'buildings'}" data-testid="rules-tab-buildings">Improvements</button>
           </div>
-          <input type="search" class="ed-filter" data-testid="rules-filter" placeholder="Filter" value="${esc(rulesFilter)}" aria-label="Filter" />
+          <input name="rules-filter" type="search" class="ed-filter" data-testid="rules-filter" placeholder="Filter" value="${esc(rulesFilter)}" aria-label="Filter" />
         </div>
         <div class="ed-scroll ed-scroll--rules"><table class="ed-table ed-table--rules">${body}</table></div>
         <div class="win__foot"><button type="button" class="btn btn--ghost" data-testid="rules-reset"${n ? '' : ' disabled'}>Restore defaults</button><span class="spacer"></span><button type="button" class="btn btn--primary" data-testid="rules-done">Done</button></div>

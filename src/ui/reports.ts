@@ -16,6 +16,7 @@ import { attitudeLabel, relationLabel, traitLabels, reputationLabel, reputationO
 import { buildAdvisorReports, type AdvisorLine, type AdvisorLink, type AdvisorReport } from '../game/advisors';
 import { countCivPollution } from '../game/pollution';
 import { glyph } from './glyphs';
+import { bindTabOverflow } from './tabScroll';
 import { emptyState, emptyRow } from './emptyState';
 import { citizenSrc } from './eraArt';
 import { esc, fmtYear } from './screens';
@@ -627,6 +628,8 @@ export function showWorldReport(app: App, tab: WorldTab = 'wonders'): void {
     <div class="modal-body">${bar}${body}</div>
   </div>`;
   app.bindModalClose(overlay);
+  // PEDIA-TABS-NO-SCROLL-HINT: on phones the report tabs run past the edge; fade + chevron.
+  bindTabOverflow(overlay.querySelector('[data-testid="world-tabs"]'), 'world');
   overlay.querySelectorAll('[data-world-tab]').forEach((b) =>
     b.addEventListener('click', () => {
       sfxUiClick();

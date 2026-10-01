@@ -473,8 +473,8 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       enabled: !atWar,
       why: 'Not while at war',
       proposal: { kind: 'tech-swap', give: giveList[0]!, take: takeList[0]! },
-      controls: `<label class="au-field"><span>We give</span><select class="au-select" data-testid="dm-swap-give">${opt(giveList)}</select></label>
-        <label class="au-field"><span>We receive</span><select class="au-select" data-testid="dm-swap-take">${opt(takeList, true)}</select></label>`,
+      controls: `<label class="au-field"><span>We give</span><select name="dm-swap-give" class="au-select" data-testid="dm-swap-give">${opt(giveList)}</select></label>
+        <label class="au-field"><span>We receive</span><select name="dm-swap-take" class="au-select" data-testid="dm-swap-take">${opt(takeList, true)}</select></label>`,
       action: 'Propose',
     });
   }
@@ -488,7 +488,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       enabled: !atWar && treasury >= ask,
       why: atWar ? 'Not while at war' : 'Not enough gold',
       proposal: { kind: 'buy-tech', take: buyFirst!, gold: ask },
-      controls: `<label class="au-field"><span>Buy</span><select class="au-select" data-testid="dm-buy-tech">${opt(takeList, true)}</select></label>`,
+      controls: `<label class="au-field"><span>Buy</span><select name="dm-buy-tech" class="au-select" data-testid="dm-buy-tech">${opt(takeList, true)}</select></label>`,
       action: `Offer <b data-testid="dm-buy-price">${ask}</b> gold`,
     });
   }
@@ -502,7 +502,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       enabled: !atWar && bid > 0,
       why: atWar ? 'Not while at war' : 'They cannot pay',
       proposal: { kind: 'sell-tech', give: sellFirst!, gold: bid },
-      controls: `<label class="au-field"><span>Sell</span><select class="au-select" data-testid="dm-sell-tech">${opt(giveList)}</select></label>`,
+      controls: `<label class="au-field"><span>Sell</span><select name="dm-sell-tech" class="au-select" data-testid="dm-sell-tech">${opt(giveList)}</select></label>`,
       action: `Ask <b data-testid="dm-sell-price">${bid}</b> gold`,
     });
   }
@@ -557,7 +557,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       why: 'Our treasury is empty',
       proposal: { kind: 'gift-gold', gold: Math.min(treasury, giftAmts[0] ?? treasury) },
       controls: `<label class="au-field au-field--inline"><span>Gold</span>
-          <select class="au-select" data-testid="dm-gift-amt" ${treasury > 0 ? '' : 'disabled'}>
+          <select name="dm-gift-amt" class="au-select" data-testid="dm-gift-amt" ${treasury > 0 ? '' : 'disabled'}>
             ${giftAmts.map((n) => `<option value="${n}">${n}</option>`).join('')}
             ${treasury > 0 ? `<option value="${treasury}">All (${treasury})</option>` : '<option value="0">0</option>'}
           </select></label>`,
