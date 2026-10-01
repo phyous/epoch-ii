@@ -206,12 +206,16 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
       primary?.addEventListener('click', () => {
         if (!pick) return;
         if (!availableTechs(civ).some((t) => t.id === pick)) return;
-        sfxUiConfirm();
-        civ.researching = pick;
-        civ.researchProgress = 0;
-        g.playerJustDiscovered = null;
-        m.app.updateHUD();
-        api.advance();
+        const chosen = pick;
+        // RESEARCH-SWITCH-NO-WARNING: only asks if another advance already has beakers.
+        m.app.confirmResearchSwitch(chosen, () => {
+          sfxUiConfirm();
+          civ.researching = chosen;
+          civ.researchProgress = 0;
+          g.playerJustDiscovered = null;
+          m.app.updateHUD();
+          api.advance();
+        });
       });
       layer.querySelector('[data-testid="moment-continue"]')?.addEventListener('click', () => api.advance());
       // The full tree, to plan further ahead (research is picked there if not yet chosen).

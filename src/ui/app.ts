@@ -1340,7 +1340,14 @@ export class App {
   }
 
   attachGame(game: Game): void {
+    // Per-game UI feedback state: a new or loaded game starts its counters again.
     this.shownCombatFeedbackSeq = 0;
+    this.aiFeedbackSeq = -1;
+    this.shownNukeSeq = 0;
+    this.midTurnTechNames.clear();
+    this.techGainPickerPending = null;
+    this.cityTileFocus = null;
+    this.cityTilePending = false;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.game = game;
     this.captureCombats(game);
@@ -6759,6 +6766,12 @@ export class App {
     const g = this.game;
     if (!g) return;
     noticeAiLaunches(this);
+    // LOG-DIPLOMACY-HISTORY-LOST: date any treaty change the player's last action made.
+    try {
+      g.syncTreatyHistory?.();
+    } catch {
+      /* history is cosmetic */
+    }
     // PLAY83: a village the player's unit entered (gold, mercenaries, scrolls…) always says so.
     if (Array.isArray(g.playerHutFinds) && g.playerHutFinds.length) this.showToast(g.playerHutFinds.splice(0).join(' '));
     this.announceTechGains();
@@ -7038,7 +7051,11 @@ export class App {
     if (g?.lastCombatAt && this.renderer) {
       const pid = g.config.playerCivId;
       // Win/lose from the player's side (they may be the defender during the AI phase).
-      const playerAttacked = fb.seq !== this.aiFeedbackSeq;
+      // COMBAT-FLOATER-INVERTED-AFTER-LOAD: read the sides off the entry; the old guess
+      // (seq === the last AI-phase seq) inverted the player's own attack after a Load reset
+      // the game's counter but not this App's aiFeedbackSeq.
+      const playerAttacked =
+        typeof fb.attackerCivId === 'number' ? fb.attackerCivId === pid : typeof fb.defenderCivId === 'number' ? fb.defenderCivId !== pid : fb.seq !== this.aiFeedbackSeq;
       const won = playerAttacked ? fb.attackerWins : !fb.attackerWins;
       const hp = [
         `${fb.attackerName} −${fb.damageToAttacker}`,
@@ -9074,23 +9091,11 @@ export class App {
     });
 
     overlay.querySelector('[data-testid="tech-research-btn"]')?.addEventListener('click', () => {
-      if (!this.techSelectedId) return;
-      const state = techNodeState(civ, this.techSelectedId);
+      const pickId = this.techSelectedId;
+      if (!pickId) return;
+      const state = techNodeState(civ, pickId);
       if (state !== 'available' && state !== 'researching') return;
-      sfxUiConfirm();
-      civ.researching = this.techSelectedId;
-      civ.researchProgress = 0;
-      // SP-05: tree "Research this" satisfies the picker gate
-      if (this.sciencePickerGate) {
-        this.dismissSciencePickerGate();
-        this.hideOverlay();
-        g.screen = 'playing';
-        this.screen = 'playing';
-        this.updateHUD();
-        return;
-      }
-      this.showTech();
-      this.updateHUD();
+      this.confirmResearchSwitch(pickId, () => this.researchFromTree(pickId));
     });
 
     bindPediaLinks(this, overlay);
@@ -9363,6 +9368,9 @@ export class App {
           </article>`;
         }
         const rel = relationLabel(civ, c.id);
+        // LOG-DIPLOMACY-HISTORY-LOST: when this status began ("Peace since T106"); unknown → nothing.
+        g.syncTreatyHistory();
+        const since = g.treatyHistoryLine(c.id);
         // What they think of us (memory + situation).
         const att = effectiveAttitude(g, c.id, civ.id);
         const hasEmbassy = civ.embassies.includes(c.id);
@@ -9385,6 +9393,7 @@ export class App {
           <div class="dl-body">
             <h3 class="dl-name">${escAttr(c.leader)}</h3>
             <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}">${rel}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
+            ${since ? `<div class="dl-since muted" data-testid="diplo-since-${c.id}">${escAttr(since)}</div>` : ''}
             <div class="dl-traits">${traitLabels(c.id).join(' · ')}</div>
             ${
               parts.length
@@ -10093,12 +10102,73 @@ export class App {
     this.sciencePickerDiscovered = null;
   }
 
+  /**
+   * RESEARCH-SWITCH-NO-WARNING: switching to a different advance throws away the beakers
+   * collected toward the current one (Civ II rule, kept). When that would lose anything,
+   * ask first; otherwise (nothing collected, nothing under way, same advance) run at once.
+   * Every research switch in the UI goes through here.
+   */
+  confirmResearchSwitch(techId: string, run: () => void): void {
+    const civ = this.game?.playerCiv;
+    const cur = civ?.researching ?? null;
+    const lost = Math.max(0, Math.floor(civ?.researchProgress ?? 0));
+    if (!civ || !cur || cur === techId || lost <= 0) {
+      run();
+      return;
+    }
+    const name = cur === 'future_tech' ? 'Future Tech' : getTech(cur)?.name ?? cur.replace(/_/g, ' ');
+    const next = getTech(techId)?.name ?? techId.replace(/_/g, ' ');
+    void confirmDialog(this, {
+      title: 'Switch research?',
+      body: `Switching research loses your ${lost} beaker${lost === 1 ? '' : 's'} toward ${escAttr(name)}. Switch anyway?`,
+      confirmLabel: `Switch to ${escAttr(next)}`,
+      cancelLabel: 'Keep researching',
+      danger: true,
+      testId: 'research-switch',
+    }).then((ok) => {
+      if (ok) run();
+    });
+  }
+
+  /** Tech tree "Research this": start `techId` (the current advance keeps its beakers). */
+  researchFromTree(techId: string): void {
+    const g = this.game;
+    if (!g) return;
+    const civ = g.playerCiv;
+    const state = techNodeState(civ, techId);
+    if (state !== 'available' && state !== 'researching') return;
+    sfxUiConfirm();
+    if (civ.researching !== techId) {
+      civ.researching = techId;
+      civ.researchProgress = 0;
+    }
+    // SP-05: tree "Research this" satisfies the picker gate
+    if (this.sciencePickerGate) {
+      this.dismissSciencePickerGate();
+      this.hideOverlay();
+      g.screen = 'playing';
+      this.screen = 'playing';
+      this.updateHUD();
+      return;
+    }
+    this.showTech();
+    this.updateHUD();
+  }
+
   beginResearchFromPicker(techId: string): void {
     const g = this.game;
     if (!g) return;
     const civ = g.playerCiv;
     const avail = availableTechs(civ);
     if (!avail.some((t) => t.id === techId)) return;
+    if (civ.researching && civ.researching !== techId && civ.researchProgress > 0) {
+      this.confirmResearchSwitch(techId, () => {
+        civ.researchProgress = 0;
+        civ.researching = null;
+        this.beginResearchFromPicker(techId);
+      });
+      return;
+    }
     sfxUiConfirm();
     civ.researching = techId;
     civ.researchProgress = 0;

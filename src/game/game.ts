@@ -143,6 +143,7 @@ import {
   markVendetta,
   adjustReputation,
   ensureDiplo,
+  relationLabel,
   createDiploState,
   hydrateDiploState,
   hydrateDiploEvents,
@@ -417,6 +418,12 @@ export class Game {
     defenderDied: boolean;
     attackerDied: boolean;
     seq: number;
+    /**
+     * COMBAT-FLOATER-INVERTED-AFTER-LOAD: the two sides, so the UI scores the fight from
+     * the player's side without guessing from sequence numbers. Optional (older code paths).
+     */
+    attackerCivId?: number;
+    defenderCivId?: number;
   }) | null = null;
   combatFeedbackSeq = 0;
   /**
@@ -1066,18 +1073,42 @@ export class Game {
   }
 
   /**
-   * Keep the log at 100 lines. The player's own events (tagged with their civ) outlive
-   * other civs' news: the oldest untagged line in the older half goes first, so a busy
-   * AI turn cannot push "Paris was destroyed by the Romans!" out of the full log.
+   * LOG-DIPLOMACY-HISTORY-LOST: the log keeps a separate budget per kind of news, so a busy
+   * stretch of city notices can no longer push first contacts, treaties, wars and battles
+   * out. Each bucket holds its own cap; within a bucket the player's own events (tagged with
+   * their civ) outlive other civs' news: the oldest untagged line in the bucket's older half
+   * goes first (so "Paris was destroyed by the Romans!" stays). Saves keep the same entries.
    */
+  static readonly LOG_CAPS: Record<'diplomacy' | 'combat' | 'victory' | 'general', number> = {
+    diplomacy: 80,
+    combat: 60,
+    victory: 30,
+    general: 100,
+  };
+
+  static logBucket(kind: GameLogEntry['kind'] | undefined): keyof typeof Game.LOG_CAPS {
+    return kind === 'diplomacy' || kind === 'combat' || kind === 'victory' ? kind : 'general';
+  }
+
   private trimLog(): void {
+    if (!Array.isArray(this.logEntries)) return;
     const pid = this.config.playerCivId;
-    while (this.logEntries.length > 100) {
-      const older = this.logEntries.length - 50;
-      let i = this.logEntries.findIndex((e, k) => k < older && !(Array.isArray(e.civIds) && e.civIds.includes(pid)));
-      if (i < 0) i = 0;
-      this.logEntries.splice(i, 1);
+    const total = Object.values(Game.LOG_CAPS).reduce((a, b) => a + b, 0);
+    // Fast path: well under every cap.
+    if (this.logEntries.length <= Math.min(...Object.values(Game.LOG_CAPS))) return;
+    for (const bucket of Object.keys(Game.LOG_CAPS) as (keyof typeof Game.LOG_CAPS)[]) {
+      const cap = Game.LOG_CAPS[bucket];
+      let idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
+      while (idx.length > cap) {
+        const older = idx.length - Math.floor(cap / 2);
+        let pick = idx.findIndex((k, n) => n < older && !(Array.isArray(this.logEntries[k]!.civIds) && this.logEntries[k]!.civIds!.includes(pid)));
+        if (pick < 0) pick = 0;
+        this.logEntries.splice(idx[pick]!, 1);
+        idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
+      }
     }
+    // Belt: never more than the sum of the caps.
+    if (this.logEntries.length > total) this.logEntries.splice(0, this.logEntries.length - total);
   }
 
   /** Log to the ticker when the player is among `civIds`, else history only. */
@@ -1149,6 +1180,8 @@ export class Game {
         defenderDied: result.defenderDied,
         attackerDied: result.attackerDied,
         seq: this.combatFeedbackSeq,
+        attackerCivId,
+        defenderCivId,
       };
     } else {
       // Keep history without stomping HUD / player combat-feedback readout
@@ -1466,6 +1499,31 @@ export class Game {
   subDetectedBy(u: Unit, civId: number): boolean {
     if (!this.getUnitType(u.typeId).submerged) return true;
     return this.unitVisibleTo(u, civId);
+  }
+
+  /**
+   * LOAD-CAMERA (QA repro153): after a Load, the view goes to the player's first unit that
+   * needs orders, else the capital, else any own city or unit.
+   */
+  focusPlayerHome(): void {
+    const pid = this.config.playerCivId;
+    const u = this.units.find((x) => x.civId === pid && x.embarkedOn === null && this.unitNeedsOrders(x));
+    const cap = this.cities.find((c) => c.civId === pid && c.buildings.includes('palace'));
+    const c = cap ?? this.cities.find((x) => x.civId === pid);
+    const any = this.units.find((x) => x.civId === pid);
+    const t = u ?? c ?? any;
+    if (!t) return;
+    this.cameraX = t.x;
+    this.cameraY = t.y;
+  }
+
+  /** A saved camera is worth restoring when it looks at the player's own cities or units. */
+  cameraNearPlayer(range = 6): boolean {
+    const pid = this.config.playerCivId;
+    const cx = Math.round(this.cameraX);
+    const cy = Math.round(this.cameraY);
+    const near = (x: number, y: number) => cheb(this.map, cx, cy, x, y) <= range;
+    return this.cities.some((c) => c.civId === pid && near(c.x, c.y)) || this.units.some((u) => u.civId === pid && near(u.x, u.y));
   }
 
   centerOnPlayer(): void {
@@ -5329,12 +5387,56 @@ export class Game {
 
   endTurn(): void {
     if (this.gameOver) return;
+    // Treaty changes the player made this turn are dated this turn.
+    this.syncTreatyHistory();
     this.endTurnLogTurn = this.turn + 1;
     try {
       this.endTurnSteps();
     } finally {
       this.endTurnLogTurn = null;
     }
+    // …and what the AI phase changed is dated the turn the player sees it (like its log lines).
+    this.syncTreatyHistory();
+  }
+
+  /**
+   * LOG-DIPLOMACY-HISTORY-LOST: when the player's treaty status with each known civ began
+   * (the status is relationLabel's: At war, Alliance, Cease-fire, Peace treaty, No treaty).
+   * `turn` null = began before this was recorded (older saves): the card shows nothing
+   * rather than a wrong turn. Persisted.
+   */
+  treatySince: Record<number, { rel: string; turn: number | null }> = {};
+
+  /** Record a new start turn for every known civ whose treaty status changed. Cheap; idempotent. */
+  syncTreatyHistory(): void {
+    const me = this.civs?.[this.config.playerCivId];
+    if (!me || !Array.isArray(me.met)) return;
+    if (!this.treatySince || typeof this.treatySince !== 'object') this.treatySince = {};
+    ensureDiplo(this);
+    for (const id of me.met) {
+      if (id === me.id) continue;
+      const rel = relationLabel(me, id);
+      const rec = this.treatySince[id];
+      if (!rec || rec.rel !== rel) this.treatySince[id] = { rel, turn: this.logTurn() };
+    }
+  }
+
+  /** "Peace since T106" / "At war since T113" for the Diplomacy card, or null when unknown. */
+  treatyHistoryLine(civId: number): string | null {
+    const me = this.civs?.[this.config.playerCivId];
+    const rec = this.treatySince?.[civId];
+    if (!me || !rec || typeof rec.turn !== 'number') return null;
+    ensureDiplo(this);
+    if (rec.rel !== relationLabel(me, civId)) return null;
+    const head: Record<string, string> = {
+      'At war': 'At war',
+      Alliance: 'Allied',
+      'Cease-fire': 'Cease-fire',
+      'Peace treaty': 'Peace',
+      'No treaty': 'No treaty',
+    };
+    const h = head[rec.rel];
+    return h ? `${h} since T${rec.turn}` : null;
   }
 
   private endTurnSteps(): void {
@@ -7115,7 +7217,8 @@ export class Game {
         wrap: !!this.map.wrap,
         tiles: packTiles(this.map.tiles),
       },
-      logEntries: this.logEntries.slice(-40),
+      // LOG-DIPLOMACY-HISTORY-LOST: the same bounded, per-kind log the game keeps in memory.
+      logEntries: this.logEntries.slice(-Object.values(Game.LOG_CAPS).reduce((a, b) => a + b, 0)),
       victory: this.victory,
       cameraX: this.cameraX,
       cameraY: this.cameraY,
@@ -7140,6 +7243,7 @@ export class Game {
       milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
       presentation: this.presentation,
+      treatySince: this.treatySince,
     };
   }
 
@@ -7415,6 +7519,16 @@ export class Game {
     g.premadeStarts = null;
     g.endTurnLogTurn = null;
     g.cityIndex = null;
+    // LOG-DIPLOMACY-HISTORY-LOST: saves before treaty history know today's status but not
+    // when it began — record it with no turn (the card then shows nothing, not a wrong turn).
+    if (!g.treatySince || typeof g.treatySince !== 'object' || Array.isArray(g.treatySince)) {
+      g.treatySince = {};
+      const me = g.civs?.[g.config.playerCivId];
+      if (me && Array.isArray(me.met)) {
+        ensureDiplo(g);
+        for (const id of me.met) if (id !== me.id) g.treatySince[id] = { rel: relationLabel(me, id), turn: null };
+      }
+    }
     g.statusMessage = 'Game loaded.';
     g.log('Game loaded.', 'info');
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
@@ -7438,6 +7552,9 @@ export class Game {
     else {
       g.cameraX = wrapCamX(g.map, g.cameraX);
       g.cameraY = Math.max(0, Math.min(g.map.height - 1, g.cameraY));
+      // LOAD-CAMERA: a saved view of empty sea / unexplored land (QA repro153) is not
+      // restored; the player lands on their active unit or capital instead.
+      if (!g.cameraNearPlayer()) g.focusPlayerHome();
     }
     return g;
   }

@@ -388,6 +388,16 @@ const RULES: { id: string; name: string; blurb: string; lines: string[] }[] = [
 
 RULES.push(
   {
+    id: 'rules_research',
+    name: 'Research',
+    blurb: 'Beakers, switching and research goals',
+    lines: [
+      'Your cities\' beakers (the science share of their trade, plus scientists) fill the advance you are researching; when it is complete you choose the next one.',
+      'Switching to a different advance loses every beaker already collected toward the current one (Civ II rule). The game asks first whenever beakers would be lost; choosing the next advance after a discovery costs nothing.',
+      'A research goal picks each prerequisite in turn and never interrupts the advance under way.',
+    ],
+  },
+  {
     id: 'rules_trade',
     name: 'Trade Routes & Commodities',
     blurb: 'Caravans, routes, supply and demand',
