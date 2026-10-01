@@ -62,6 +62,7 @@ import { animateEndScreen } from './endAnim';
 import { unitFrameIndex, tintedSheetURL, cityFrame, artId, type AssetPack } from './assets';
 import { MapRenderer, TILE_W, TILE_H } from './renderer';
 import { glyph } from './glyphs';
+import { bindTabOverflow } from './tabScroll';
 import { emptyState } from './emptyState';
 import { citizenSrc } from './eraArt';
 import { playExit, watchEnter } from './motion';
@@ -538,6 +539,9 @@ export class App {
   longPressFired = false;
   /** Settler Improve submenu open */
   improveMenuOpen = false;
+  /** Cheat panel's Pick on map (screen 'cheat-pick'): the next map press picks a tile. */
+  tilePick: ((x: number, y: number) => void) | null = null;
+  tilePickPointer: number | null = null;
   /** Map target mode for paradrop / air rebase (next tap picks the tile). */
   /** Map targeting: paradrop zone, airbase, or landing tile for cargo (`unitId` = the ship). */
   targetMode: null | { kind: 'paradrop' | 'rebase' | 'unload' | 'airlift'; unitId: number; targets: { x: number; y: number }[]; cargoId?: number } = null;
@@ -2078,6 +2082,12 @@ export class App {
 
   onMapPointerDown(e: PointerEvent): void {
     const canvas = this.renderer?.canvas;
+    // Cheat "Pick on map": any button or tap picks the tile on release; nothing else happens.
+    if (canvas && this.tilePick && (this.screen as string) === 'cheat-pick') {
+      e.preventDefault();
+      this.tilePickPointer = e.pointerId;
+      return;
+    }
     if (!canvas || this.screen !== 'playing') return;
     this.lastPointerType = e.pointerType;
     this.sawPointer = true;
@@ -2190,6 +2200,13 @@ export class App {
 
   onMapPointerUp(e: PointerEvent): void {
     const canvas = this.renderer?.canvas;
+    if (this.tilePickPointer !== null && e.pointerId === this.tilePickPointer) {
+      this.tilePickPointer = null;
+      // Picked on release, so the reopened panel never receives this press.
+      const t = this.tileFromClient(e.clientX, e.clientY);
+      if (t && this.tilePick && (this.screen as string) === 'cheat-pick') this.tilePick(t.x, t.y);
+      return;
+    }
     const wasTracked = this.pointers.delete(e.pointerId);
     if (canvas) {
       try {
@@ -4314,14 +4331,21 @@ export class App {
       }
     }
     const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found|disband|sold|treasury|cannot support|cannot feed/i;
-    const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
+    const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; work?: boolean }[] = [];
     const seen = new Set<string>();
+    // TERRAIN-WORK-REPORT: the player's finished terrain jobs (one log line each).
+    const work: { text: string; kind: string; x?: number; y?: number }[] = [];
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
       if (!text || seen.has(text)) continue;
       const civIds = (e as { civIds?: unknown }).civIds;
       const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
       const eAt = logTarget(g, e);
+      if (e.tag === 'work') {
+        seen.add(text);
+        work.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y });
+        continue;
+      }
       // GEN-23: City Report Options mute whole kinds of city notices.
       if ((e.kind === 'city' || e.kind === 'info' || e.kind === 'pollution') && !cityReportAllows(text)) continue;
       // Combat already summarised as a battle card at this tile: skip the raw line.
@@ -4366,6 +4390,17 @@ export class App {
           : { text, kind: e.kind, x: city?.x, y: city?.y, cityId: city?.id }
       );
     }
+    // Routine work goes last; three or more jobs in one turn share a single line.
+    if (work.length >= 3) {
+      picks.push({
+        text: `Terrain work finished: ${work.length} jobs`,
+        kind: 'info',
+        x: work[0]!.x,
+        y: work[0]!.y,
+        sub: work.map((w) => w.text.replace(/\.$/, '')).join(' · '),
+        work: true,
+      });
+    } else for (const w of work) picks.push({ ...w, work: true });
     for (const alert of Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []) {
       if (alert && !seen.has(alert)) {
         seen.add(alert);
@@ -4383,7 +4418,8 @@ export class App {
     // World events also land on the right-edge notification stack (task 25).
     if (this.notifs) {
       this.notifs.newTurn(g.turn);
-      const worth = picks.filter((p) => p.kind !== 'tech' || p.x !== undefined).slice(0, 12);
+      // Finished terrain work stays in the report and log, not the notification stack.
+      const worth = picks.filter((p) => !p.work && (p.kind !== 'tech' || p.x !== undefined)).slice(0, 12);
       for (let i = worth.length - 1; i >= 0; i--) {
         const p = worth[i]!;
         const text = p.text.replace(/^⚠\s*/, '');
@@ -4426,7 +4462,7 @@ export class App {
       <ul class="turn-report-list">
         ${shown
           .map(
-            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}>
+            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
               <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
@@ -9874,6 +9910,7 @@ export class App {
         <div class="modal-body">${tabBar}${body}</div>
       </div>`;
       this.bindModalClose(overlay);
+      bindTabOverflow(overlay.querySelector('[data-testid="advisor-tabs"]'), 'advisors');
       overlay.querySelectorAll('[data-advisor-tab]').forEach((b) =>
         b.addEventListener('click', () => {
           sfxUiClick();
@@ -9901,6 +9938,7 @@ export class App {
         </div>
       </div>`;
     this.bindModalClose(overlay);
+    bindTabOverflow(overlay.querySelector('[data-testid="advisor-tabs"]'), 'advisors');
     bindReportCommon(this, overlay);
     overlay.querySelectorAll('[data-advisor-tab]').forEach((b) =>
       b.addEventListener('click', () => {

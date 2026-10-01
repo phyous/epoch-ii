@@ -605,6 +605,8 @@ export interface GameLogEntry {
    * `civIds` includes the player. Optional (old saves / non-combat events omit it).
    */
   civIds?: number[];
+  /** 'work': a finished terrain job of the player's workers (the turn report groups them). */
+  tag?: 'work';
 }
 
 /**

@@ -1049,3 +1049,36 @@ button.sv-empty:active { transform: translateY(1px); }
 @media (max-width: 699px) {
   .tech-tree-modal .tech-sheet-cta .tech-research-btn { padding: 0 var(--sp-3); }
 }
+
+/* ADVISOR-TABS-HIDDEN-OVERFLOW: edge fade + chevron while a tab strip has more to scroll. */
+.modal .tab-scroll { position: relative; }
+.modal .tab-scroll > .tabs.s2-tabs { --fade-l: 0px; --fade-r: 0px; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%); }
+.modal .tab-scroll.can-left > .tabs.s2-tabs { --fade-l: 40px; }
+.modal .tab-scroll.can-right > .tabs.s2-tabs { --fade-r: 40px; }
+.modal .tab-scroll > button.tab-scroll__more {
+  position: absolute;
+  top: 0;
+  height: 44px;
+  width: 30px;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0 !important;
+  border-radius: 0;
+  box-shadow: none !important;
+  outline-offset: -2px;
+  background: transparent;
+  color: var(--brass-700);
+  cursor: pointer;
+  z-index: 1;
+}
+.modal .tab-scroll > button.tab-scroll__more:hover { color: var(--ink-900); background: transparent; }
+.modal .tab-scroll > button.tab-scroll__more[hidden] { display: none; }
+.modal .tab-scroll__more .glyph { width: 18px; height: 18px; }
+.modal .tab-scroll__more--left { left: 0; }
+.modal .tab-scroll__more--right { right: 0; }
+@media (max-width: 700px) {
+  .modal .tab-scroll__more--left { left: calc(-1 * var(--sp-4)); }
+  .modal .tab-scroll__more--right { right: calc(-1 * var(--sp-4)); }
+}

@@ -3920,9 +3920,42 @@ export class Game {
           u.workTurns = 0;
           if (u.orders === 'work') u.orders = 'none';
         }
-        if (msg && lead.civId === this.config.playerCivId) this.log(`${msg} at (${lead.x},${lead.y}).`, 'info', { x: lead.x, y: lead.y });
+        if (msg && lead.civId === this.config.playerCivId) this.logTerrainWork(msg, lead.x, lead.y);
       });
     }
+  }
+
+  /**
+   * TERRAIN-WORK-REPORT: one log line per finished job of the player's workers ("Mine built
+   * near Rome."), pinned to the tile and tagged 'work' so the turn report keeps (and groups) it.
+   */
+  private logTerrainWork(msg: string, x: number, y: number): void {
+    const pid = this.config.playerCivId;
+    const here = this.cityAt(x, y);
+    let where: string;
+    if (here) where = `in ${here.name}`;
+    else {
+      const near = (own: boolean) => {
+        let best: City | null = null;
+        let bd = Infinity;
+        for (const c of this.cities) {
+          if (own !== (c.civId === pid)) continue;
+          const d = cheb(this.map, c.x, c.y, x, y);
+          if (d < bd) {
+            bd = d;
+            best = c;
+          }
+        }
+        return best && bd <= 5 ? best : null;
+      };
+      const c = near(true) ?? near(false);
+      where = c ? `near ${c.name}` : `at (${x},${y})`;
+    }
+    const text = `${msg} ${where}.`;
+    // Untagged by civ on purpose: routine work must not outlive real news when the log trims.
+    this.log(text, 'info', { x, y });
+    const e = this.logEntries[this.logEntries.length - 1];
+    if (e && e.text === text) e.tag = 'work';
   }
 
   /** Stop any terrain job (moving, fortifying, waking). */
