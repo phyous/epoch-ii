@@ -908,8 +908,10 @@ button.sv-empty:active { transform: translateY(1px); }
   .advisors-modal .tabs.s2-tabs > button.tab .glyph { display: none; }
 }
 /* Pedia: tabs above the search field */
-.pedia-toolbar:has(.s2-tabs) { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-3); }
-.pedia-toolbar .tabs.s2-tabs { margin-bottom: 0; }
+.pedia-toolbar:has(.s2-tabs) { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--sp-3); }
+/* PEDIA-TABS-NO-SCROLL-HINT: a wrapping column made the strip as wide as all its tabs (cut at
+   the screen edge, nothing to scroll); keep it to the toolbar's width so it scrolls. */
+.pedia-toolbar .tabs.s2-tabs { margin-bottom: 0; min-width: 0; }
 
 /* Log filters: chips, not plates */
 .advisors-modal .log-chips { gap: var(--sp-2); margin-bottom: var(--sp-3); }
@@ -1050,11 +1052,12 @@ button.sv-empty:active { transform: translateY(1px); }
   .tech-tree-modal .tech-sheet-cta .tech-research-btn { padding: 0 var(--sp-3); }
 }
 
-/* ADVISOR-TABS-HIDDEN-OVERFLOW: edge fade + chevron while a tab strip has more to scroll. */
-.modal .tab-scroll { position: relative; }
-.modal .tab-scroll > .tabs.s2-tabs { --fade-l: 0px; --fade-r: 0px; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%); }
-.modal .tab-scroll.can-left > .tabs.s2-tabs { --fade-l: 40px; }
-.modal .tab-scroll.can-right > .tabs.s2-tabs { --fade-r: 40px; }
+/* ADVISOR-TABS-HIDDEN-OVERFLOW: edge fade + chevron while a tab strip has more to scroll.
+   PEDIA-TABS-NO-SCROLL-HINT: any wrapped tab strip (advisors, Civilopedia, world reports). */
+.modal .tab-scroll { position: relative; min-width: 0; max-width: 100%; }
+.modal .tab-scroll > [role='tablist'] { --fade-l: 0px; --fade-r: 0px; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%); }
+.modal .tab-scroll.can-left > [role='tablist'] { --fade-l: 40px; }
+.modal .tab-scroll.can-right > [role='tablist'] { --fade-r: 40px; }
 .modal .tab-scroll > button.tab-scroll__more {
   position: absolute;
   top: 0;
@@ -1079,6 +1082,7 @@ button.sv-empty:active { transform: translateY(1px); }
 .modal .tab-scroll__more--left { left: 0; }
 .modal .tab-scroll__more--right { right: 0; }
 @media (max-width: 700px) {
-  .modal .tab-scroll__more--left { left: calc(-1 * var(--sp-4)); }
-  .modal .tab-scroll__more--right { right: calc(-1 * var(--sp-4)); }
+  /* Text tabs bleed to the window edge on phones: so do their chevrons. */
+  .modal .tab-scroll:has(> .s2-tabs) > .tab-scroll__more--left { left: calc(-1 * var(--sp-4)); }
+  .modal .tab-scroll:has(> .s2-tabs) > .tab-scroll__more--right { right: calc(-1 * var(--sp-4)); }
 }

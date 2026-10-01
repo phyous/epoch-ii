@@ -9851,6 +9851,8 @@ export class App {
       });
     });
     bindPediaLinks(this, overlay);
+    // PEDIA-TABS-NO-SCROLL-HINT: the category strip scrolls on phones; show the fade/chevron.
+    bindTabOverflow(overlay.querySelector('[data-testid="pedia-cats"]'), 'pedia');
     overlay.querySelector('[data-pedia-clear]')?.addEventListener('click', () => {
       this.pediaQuery = '';
       this.pediaCategory = 'all';

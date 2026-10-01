@@ -12,6 +12,8 @@ import { test, expect, type Page } from '@playwright/test';
  *   and wonders of a destroyed (not captured) city.
  * PEACE-BORDER-BLOCK-SILENT — a Goto or step that stops short says why.
  * CIV-PLURAL-GRAMMAR — "The Romans have been destroyed." (plural civ names, plural verbs).
+ * PEDIA-TABS-NO-SCROLL-HINT — on phones the Civilopedia (and world report) tab strips ran
+ *   past the screen edge with no hint; they now get the advisor strip's fade and chevrons.
  * FORM-FIELDS-NO-ID-NAME — every input/select/textarea has an id or name and a label, and
  *   re-rendered screens replace their fields instead of piling them up.
  *
@@ -577,5 +579,96 @@ test.describe('FORM-FIELDS-NO-ID-NAME', () => {
     }
     expect(counts.every((n) => n === first.n)).toBe(true);
     expect(Math.max(...nodes) - Math.min(...nodes, first.nodes)).toBeLessThanOrEqual(5);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+const stripState = (page: Page, tid: string) =>
+  page.evaluate((tid) => {
+    const s = document.querySelector(`[data-testid="${tid}"]`) as HTMLElement;
+    const sr = s.getBoundingClientRect();
+    const a = s.querySelector('[aria-selected="true"]') as HTMLElement | null;
+    const ar = a?.getBoundingClientRect();
+    const modal = s.closest('.modal') as HTMLElement;
+    return {
+      wrapped: !!s.parentElement?.classList.contains('tab-scroll'),
+      scroll: s.scrollLeft,
+      max: s.scrollWidth - s.clientWidth,
+      // The strip itself is no wider than its window (it scrolls instead of being cut).
+      fits: sr.right <= Math.max(modal.getBoundingClientRect().right, window.innerWidth) + 0.5,
+      activeInView: !ar || (ar.left >= sr.left - 0.5 && ar.right <= sr.right + 0.5),
+    };
+  }, tid);
+
+test.describe('PEDIA-TABS-NO-SCROLL-HINT (phone 390x844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('Civilopedia categories: the strip scrolls, with a fade and chevrons where there is more', async ({ page }) => {
+    await boot(page);
+    await page.evaluate(() => (window as unknown as W).__epochApp.showPedia());
+    const left = page.getByTestId('pedia-cats-more-left');
+    const right = page.getByTestId('pedia-cats-more-right');
+    let s = await stripState(page, 'pedia-cats');
+    expect(s.wrapped).toBe(true);
+    expect(s.fits).toBe(true);
+    expect(s.max).toBeGreaterThan(40);
+    await expect(right).toBeVisible();
+    await expect(left).toBeHidden();
+    await expect(page.getByTestId('pedia-cats-scroll')).toHaveClass(/can-right/);
+    await shot(page, 'epoch-ii-mob154-07-pedia.png');
+    // The chevron reveals the cut-off tabs.
+    await right.click();
+    await expect.poll(async () => (await stripState(page, 'pedia-cats')).scroll).toBeGreaterThan(0);
+    await expect(left).toBeVisible();
+    await page.getByTestId('pedia-cat-governments').click();
+    await expect(page.getByTestId('pedia-cat-governments')).toHaveAttribute('aria-selected', 'true');
+    s = await stripState(page, 'pedia-cats');
+    expect(s.activeInView).toBe(true);
+    // Last category: scrolled to the end, nothing more to the right.
+    await page.getByTestId('pedia-cat-rules').click();
+    await expect(page.getByTestId('pedia-cat-rules')).toHaveAttribute('aria-selected', 'true');
+    s = await stripState(page, 'pedia-cats');
+    expect(s.activeInView).toBe(true);
+    await expect(right).toBeHidden();
+    await expect(left).toBeVisible();
+  });
+
+  test('world report tabs get the same hint', async ({ page }) => {
+    await boot(page);
+    await menu(page, 'wonders');
+    const s = await stripState(page, 'world-tabs');
+    expect(s.wrapped).toBe(true);
+    expect(s.max).toBeGreaterThan(2);
+    await expect(page.getByTestId('world-tabs-more-right')).toBeVisible();
+    await expect(page.getByTestId('world-tabs-more-left')).toBeHidden();
+  });
+});
+
+test.describe('PEDIA-TABS-NO-SCROLL-HINT (desktop 1280x800)', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('Civilopedia and world report strips fit: no chevrons, fresh and after a reload', async ({ page }) => {
+    await boot(page);
+    for (const pass of [0, 1]) {
+      if (pass) {
+        await page.reload();
+        await page.getByTestId('play-screen').waitFor({ timeout: 30_000 });
+      }
+      await page.evaluate(() => (window as unknown as W).__epochApp.showPedia());
+      await page.waitForTimeout(600);
+      let s = await stripState(page, 'pedia-cats');
+      expect(s.wrapped).toBe(true);
+      expect(s.max).toBeLessThanOrEqual(2);
+      await expect(page.getByTestId('pedia-cats-more-right')).toBeHidden();
+      await expect(page.getByTestId('pedia-cats-more-left')).toBeHidden();
+      await closeAll(page);
+      await menu(page, 'wonders');
+      await page.waitForTimeout(600);
+      s = await stripState(page, 'world-tabs');
+      expect(s.max).toBeLessThanOrEqual(2);
+      await expect(page.getByTestId('world-tabs-more-right')).toBeHidden();
+      await expect(page.getByTestId('world-tabs-more-left')).toBeHidden();
+      await closeAll(page);
+    }
   });
 });

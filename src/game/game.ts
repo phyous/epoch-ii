@@ -1667,9 +1667,10 @@ export class Game {
 
   /**
    * PEACE-BORDER-BLOCK-SILENT: the player's last Goto that stopped short, with the
-   * reason (the UI toasts it after ordering the move). Not persisted.
+   * reason (the UI toasts it after ordering the move and clears it). Transient: never
+   * saved, and left undefined until a block happens (so new and loaded games match).
    */
-  lastMoveBlock: { unitId: number; reason: string } | null = null;
+  declare lastMoveBlock?: { unitId: number; reason: string } | null;
 
   /**
    * Last UI/engine arrival that wants a follow-up choice: an Envoy/Agent that entered a
