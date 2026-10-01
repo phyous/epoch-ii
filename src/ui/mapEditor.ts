@@ -148,7 +148,7 @@ function render(app: App): void {
       <div class="med__row">
         ${
           needsValue
-            ? `<select data-testid="med-value" aria-label="Brush value">${valueOptions(b.kind, b.value)}</select>`
+            ? `<select name="med-value" data-testid="med-value" aria-label="Brush value">${valueOptions(b.kind, b.value)}</select>`
             : `<div class="med__seg" role="group" aria-label="Add or erase"><button type="button" class="med__segbtn${b.on !== false ? ' is-on' : ''}" data-testid="med-add" aria-pressed="${b.on !== false}">${glyph('plus')}Add</button><button type="button" class="med__segbtn${b.on === false ? ' is-on' : ''}" data-testid="med-erase" aria-pressed="${b.on === false}">${glyph('minus')}Erase</button></div>`
         }
         <div class="med__seg" role="group" aria-label="Brush size"><button type="button" class="med__segbtn${b.size !== 3 ? ' is-on' : ''}" data-testid="med-size-1" aria-pressed="${b.size !== 3}">1 tile</button><button type="button" class="med__segbtn${b.size === 3 ? ' is-on' : ''}" data-testid="med-size-3" aria-pressed="${b.size === 3}">3×3</button></div>

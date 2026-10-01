@@ -241,7 +241,7 @@ export function showFindCity(app: App, query = ''): void {
   overlay.innerHTML = `<div class="modal find-modal" data-testid="find-city-modal">
     ${app.modalTitlebar('Find City', `${known.length} known`)}
     <div class="modal-body">
-      <input type="search" class="find-input" data-testid="find-city-input" placeholder="Type a city or civilization…" value="${esc(query)}" autocomplete="off" />
+      <input name="find-city-input" type="search" class="find-input" data-testid="find-city-input" aria-label="Find a city or civilization" placeholder="Type a city or civilization…" value="${esc(query)}" autocomplete="off" />
       <ul class="list find-list" data-testid="find-city-list">${render(query)}</ul>
       <p class="muted find-hint">Click a city, or press Enter for the first match, to centre the map on it.</p>
     </div>

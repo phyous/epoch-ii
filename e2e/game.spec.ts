@@ -10027,7 +10027,7 @@ test.describe('Epoch II', () => {
         rivalId: rival.id,
         victoryType: g.victory?.type ?? null,
         eliminatedLog: /eliminated/i.test(logs),
-        fallenLog: /has fallen/i.test(logs),
+        fallenLog: /(has|have) fallen/i.test(logs),
       };
     });
 

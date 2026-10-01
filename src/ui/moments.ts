@@ -788,7 +788,7 @@ export class Moments {
       ribbon.innerHTML = `
         <span class="mo-found-eyebrow">Name this city</span>
         <form class="mo-found-form" data-testid="beat-city-rename-form">
-          <input type="text" maxlength="24" value="${escHtml(c.name)}" aria-label="City name" data-testid="beat-city-rename-input" />
+          <input name="beat-city-rename-input" type="text" maxlength="24" value="${escHtml(c.name)}" aria-label="City name" data-testid="beat-city-rename-input" />
           <button type="submit" class="btn btn--primary btn--sm mo-found-ok" data-testid="beat-city-rename-ok">OK</button>
         </form>`;
       const input = ribbon.querySelector('input') as HTMLInputElement;

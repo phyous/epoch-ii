@@ -246,7 +246,7 @@ export function showSpaceship(app: App): void {
           st.launched || st.lost
             ? ''
             : `<label class="ss-next-module">Next module becomes
-          <select data-testid="ss-next-module">
+          <select name="ss-next-module" data-testid="ss-next-module">
             ${MODULE_KINDS.map((k) => `<option value="${k}" ${nextKind === k ? 'selected' : ''}>${MODULE_LABEL[k]}</option>`).join('')}
           </select>
         </label>`

@@ -1666,6 +1666,12 @@ export class Game {
   }
 
   /**
+   * PEACE-BORDER-BLOCK-SILENT: the player's last Goto that stopped short, with the
+   * reason (the UI toasts it after ordering the move). Not persisted.
+   */
+  lastMoveBlock: { unitId: number; reason: string } | null = null;
+
+  /**
    * Last UI/engine arrival that wants a follow-up choice: an Envoy/Agent that entered a
    * foreign city (open the spy menu) or a Caravan/Freight in a city (trade route /
    * help wonder). The UI reads and clears it. Not persisted.
@@ -1986,9 +1992,11 @@ export class Game {
           if (this.gotoFinalStep(unit, step.x, step.y)) moved = true;
           return moved;
         }
+        const why = this.stepBlockReason(unit, step.x, step.y);
         if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto interrupted at (${unit.x},${unit.y}).`, 'info', unit);
+        this.log(`${ut.name} Goto interrupted at (${unit.x},${unit.y})${why ? `: ${why}` : '.'}`, 'info', unit);
+        if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why ?? 'The way is blocked.' };
         break;
       }
       if (!this.moveUnit(unit, step.x, step.y, { keepGoto: true })) {
@@ -1997,9 +2005,11 @@ export class Game {
         if (blockedNow && !this.zocBlocks(unit, unit.x, unit.y, step.x, step.y) && this.canUnitEnter(unit, step.x, step.y)) {
           break; // just out of moves for this terrain: continue next turn
         }
+        const why = this.stepBlockReason(unit, step.x, step.y);
         if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto blocked at (${unit.x},${unit.y}).`, 'info', unit);
+        this.log(`${ut.name} Goto blocked at (${unit.x},${unit.y})${why ? `: ${why}` : '.'}`, 'info', unit);
+        if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why ?? 'No way through.' };
         break;
       }
       moved = true;
@@ -2050,6 +2060,49 @@ export class Game {
     return !this.nearLand(x, y);
   }
 
+  /**
+   * PEACE-BORDER-BLOCK-SILENT: plain-words reason a step onto (x, y) fails for this
+   * unit, or null when nothing in the rules stops it (out of moves aside). Used so a
+   * blocked Goto or key step says why instead of only "Goto blocked at (x,y).".
+   * A peace treaty never bars entering the partner's lands (their troops are asked to
+   * withdraw instead, see aiDiplo); only its units and cities are off limits.
+   */
+  stepBlockReason(unit: Unit, x: number, y: number): string | null {
+    x = wrapX(this.map, x);
+    if (!inMap(this.map, x, y)) return 'That is the edge of the world.';
+    const ut = this.getUnitType(unit.typeId);
+    const city = this.cityAt(x, y);
+    const civName = (id: number) => (id === BARBARIAN_CIV_ID ? 'barbarians' : CIVS[id]?.name ?? 'foreigners');
+    const treatyWith = (id: number): string | null => {
+      const mine = this.civs[unit.civId];
+      const theirs = this.civs[id];
+      if (!mine || !theirs || theirs.isBarbarian || areAtWar(mine, theirs)) return null;
+      if (ensureDiplo(this).treaties[`${Math.min(unit.civId, id)}-${Math.max(unit.civId, id)}`] === 'peace') return 'peace treaty';
+      if (mine.ceasefires?.some((c) => c.id === id)) return 'cease-fire';
+      return null;
+    };
+    const foe = this.unitsAt(x, y).find((u) => u.civId !== unit.civId && !this.alliedWith(unit.civId, u.civId));
+    if (foe) {
+      const pact = treatyWith(foe.civId);
+      if (pact) return `Our ${pact} with the ${civName(foe.civId)} forbids attacking their units.`;
+      return `${foe.civId === BARBARIAN_CIV_ID ? 'Barbarian' : CIVS[foe.civId]?.adjective ?? 'Foreign'} units stand in the way.`;
+    }
+    if (city && city.civId !== unit.civId && !this.alliedWith(unit.civId, city.civId)) {
+      const pact = treatyWith(city.civId);
+      if (pact) return `Our ${pact} with the ${civName(city.civId)} forbids entering ${city.name}.`;
+    }
+    if (!this.canUnitEnter(unit, x, y)) {
+      if (ut.domain === 'land') return `${ut.name} cannot cross water without a ship.`;
+      if (ut.domain === 'sea') return 'Ships cannot sail onto land.';
+      return 'Aircraft cannot land in a foreign city.';
+    }
+    if (cheb(this.map, x, y, unit.x, unit.y) === 1 && this.zocBlocks(unit, unit.x, unit.y, x, y)) {
+      return 'Blocked by an enemy zone of control.';
+    }
+    if (this.coastBlocked(unit, x, y)) return 'Triremes must stay next to land.';
+    return null;
+  }
+
   nearLand(x: number, y: number): boolean {
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -2071,12 +2124,18 @@ export class Game {
       // Aircraft launch from their carrier deck (checks below still apply).
       if (ut.domain !== 'air') return false;
     }
-    if (!this.canUnitEnter(unit, x, y)) return false;
+    if (!this.canUnitEnter(unit, x, y)) {
+      if (unit.civId === this.config.playerCivId) this.statusMessage = this.stepBlockReason(unit, x, y) ?? this.statusMessage;
+      return false;
+    }
 
     const tile = tileAt(this.map, x, y)!;
     // Foreign units block the tile, except allied units (DIP-10: allies stack, Civ II).
     const blocker = this.unitsAt(x, y).find((u) => u.civId !== unit.civId && !this.alliedWith(unit.civId, u.civId));
-    if (blocker) return false;
+    if (blocker) {
+      if (unit.civId === this.config.playerCivId) this.statusMessage = this.stepBlockReason(unit, x, y) ?? this.statusMessage;
+      return false;
+    }
     // Non-adjacent hops (air rebase/fly) cost 1 and skip land rules.
     const adjacent = cheb(this.map, x, y, unit.x, unit.y) === 1;
     if (adjacent && this.zocBlocks(unit, unit.x, unit.y, x, y)) {
@@ -5015,7 +5074,7 @@ export class Game {
       );
       if (!hasCity && !hasSettler) {
         civ.alive = false;
-        this.log(`${CIVS[civ.id]!.name} has fallen.`, 'victory');
+        this.log(`The ${CIVS[civ.id]!.name} have fallen.`, 'victory');
         this.units = this.units.filter((u) => u.civId !== civ.id);
       }
     }
@@ -5610,7 +5669,7 @@ export class Game {
     civ.pendingGovernment = was;
     civ.government = 'autocracy';
     for (const c of this.cities) if (c.civId === civ.id) c.celebrating = false;
-    const msg = `Riots in ${rioting.name} topple the ${gov.name}! ${CIVS[civ.id]!.name} falls into anarchy.`;
+    const msg = `Riots in ${rioting.name} topple the ${gov.name}! The ${CIVS[civ.id]!.name} fall into anarchy.`;
     if (civ.id === this.config.playerCivId) this.log(msg, 'city', rioting);
     else this.logQuiet(msg, 'info', rioting);
   }
@@ -7023,7 +7082,7 @@ export class Game {
     const b = this.civs[targetId];
     if (!b || !this.playerCiv.met.includes(targetId)) return;
     const r = this.playerPropose(targetId, { kind: 'tech-swap', give, take });
-    if (!r.accepted) this.log(`${CIVS[b.id]!.name} rejects the tech trade: ${r.reason}`, 'diplomacy');
+    if (!r.accepted) this.log(`The ${CIVS[b.id]!.name} reject the tech trade: ${r.reason}`, 'diplomacy');
   }
 
   /** Fresh-start zoom for a config (Tiny Duel uses closer camera). */
