@@ -198,7 +198,8 @@ test.describe('PRES-24 launch and arrival', () => {
     const note = page.getByTestId('ai-launch-notice');
     await expect(note).toBeVisible();
     await expect(note).toContainText(/launched a spaceship/);
-    await expect(note).toContainText(/12 years/);
+    // SPACE-RACE-TEXT-NITS: flight time is in turns.
+    await expect(note).toContainText(/reaches the Far Star in 12 turns\./);
     await page.getByTestId('ai-launch-close').click();
     await expect(note).toHaveCount(0);
     // Announced once.

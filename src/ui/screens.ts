@@ -229,7 +229,7 @@ export function showSpaceship(app: App): void {
         </div>
         <div class="ss-stats">
           <div class="ss-stat"><span class="lbl">Success</span><strong data-testid="ss-success">${pct}%</strong></div>
-          <div class="ss-stat"><span class="lbl">Flight time</span><strong data-testid="ss-flight">${st.flightTurns ? `${st.flightTurns} yrs` : '—'}</strong></div>
+          <div class="ss-stat"><span class="lbl">Flight time</span><strong data-testid="ss-flight">${st.flightTurns ? `${st.flightTurns} turn${st.flightTurns === 1 ? '' : 's'}` : '—'}</strong></div>
           <div class="ss-stat"><span class="lbl">Frame</span><strong>${st.structure}/${st.structureNeeded || '—'}</strong></div>
           <div class="ss-stat"><span class="lbl">Population</span><strong data-testid="ss-pop">${st.population.toLocaleString('en-US')}</strong></div>
           <div class="ss-stat"><span class="lbl">Support</span><strong data-testid="ss-support">${Math.round(st.support * 100)}%</strong></div>

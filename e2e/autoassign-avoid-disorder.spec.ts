@@ -204,6 +204,70 @@ test.describe('AUTOASSIGN-CAUSES-DISORDER', () => {
 });
 
 test.describe('CHEAT-CITYSIZE-IDLE-CITIZENS', () => {
+  test('cheat Set food box (clamped to 0..capacity) stages "Cannot keep order without starving": placed for food, no entertainers, stays in disorder', async ({ page }) => {
+    await tiny(page);
+    // Prince, size 8: order needs 2 entertainers → −1 food / turn; all eight on grassland +3.
+    const id = await rome(page, { size: 8, diff: 'prince', ents: 0, box: 20 });
+    await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
+    await page.getByTestId('btn-menu').click();
+    await page.waitForTimeout(200);
+    await page.getByTestId('menu-cheatmode').click();
+    await page.getByTestId('cheat-confirm-yes').click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.config.cheated)).toBe(true);
+    await page.evaluate(() => {
+      document.querySelectorAll('.confirm-layer').forEach((e) => e.remove());
+      (window as unknown as W).__epochApp.hideOverlay();
+    });
+    const openCheat = async () => {
+      await page.getByTestId('btn-menu').click();
+      await page.waitForTimeout(200);
+      await page.getByTestId('menu-cheat-unitedit').click();
+      await expect(page.getByTestId('cheat-modal')).toBeVisible();
+      await page.selectOption('[data-testid="cheat-city-id"]', String(id));
+    };
+    const food = () => page.evaluate((id) => (window as unknown as W).__epochGame.cities.find((x: any) => x.id === id).food as number, id);
+    await openCheat();
+    const capText = Number(((await page.getByTestId('cheat-city-food-cap').textContent()) ?? '').replace(/\D+/g, ''));
+    // Box capacity: (size + 1) × the food row (set when the game started).
+    expect(capText).toBeGreaterThan(0);
+    expect(capText % 9).toBe(0);
+    // Clamped at both ends.
+    await page.getByTestId('cheat-city-food').fill('99999');
+    await page.getByTestId('cheat-city-food-set').click();
+    expect(await food()).toBe(capText);
+    await page.getByTestId('cheat-city-food').fill('-5');
+    await page.getByTestId('cheat-city-food-set').click();
+    expect(await food()).toBe(0);
+    // Empty box: keeping order would shrink the city next turn, food-first keeps it fed.
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      w.__epochApp.hideOverlay();
+      w.__epochApp.openCityById(id);
+    }, id);
+    await autoAssign(page);
+    const s = await state(page, id);
+    expect(s.worked).toBe(8);
+    expect(s.ents).toBe(0);
+    expect(s.disorder).toBe(true);
+    await expect(page.getByTestId('ui-toast')).toContainText(/Cannot keep order without starving: Rome needs 2 entertainers, which leaves -1 food \/ turn/);
+    await expect(page.getByTestId('yield-food-net')).toHaveText('+3');
+    // Fill the box with the cheat: the stores cover the shortfall, so order wins again.
+    await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
+    await openCheat();
+    await page.getByTestId('cheat-city-food').fill('20');
+    await page.getByTestId('cheat-city-food-set').click();
+    expect(await food()).toBe(20);
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      w.__epochApp.hideOverlay();
+      w.__epochApp.openCityById(id);
+    }, id);
+    await autoAssign(page);
+    const t = await state(page, id);
+    expect(t.ents).toBe(2);
+    expect(t.disorder).toBe(false);
+  });
+
   test('Set size 1 → 9 and back to 3: every citizen placed, 0 idle', async ({ page }) => {
     await tiny(page);
     const id = await rome(page, { size: 1, diff: 'chieftain', ents: 0, box: 0 });

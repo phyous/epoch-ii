@@ -196,7 +196,9 @@ export function spaceshipReport(space: SpaceshipState | undefined, thrustBoost =
     fuelPct,
     mass,
     success: launched ? s.successAtLaunch : success,
-    flightTurns,
+    // SPACE-RACE-TEXT-NITS: flight time is in turns (arrival = launch turn + flightTurns). Once
+    // launched it is the locked-in flight, so the panel's tile and its ETA always agree.
+    flightTurns: launched && s.arrivalTurn != null ? s.arrivalTurn - s.launchedTurn! : flightTurns,
     launched,
     arrivalTurn: s.arrivalTurn,
     lost: !!s.lost,
