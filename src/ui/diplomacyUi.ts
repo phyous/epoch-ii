@@ -347,6 +347,34 @@ const TAB_LABEL: Record<AudienceTab, string> = {
   envoys: 'Envoys &amp; gifts',
 };
 
+/**
+ * DIPLO-CARD-PEACE-CEASEFIRE-SILENT: the one way a human proposal is put to an AI leader,
+ * shared by the Audience's Propose and the Diplomacy overview's Peace / Cease-fire / Alliance
+ * buttons. The engine (proposeDeal) applies the attitude and patience effect once and refuses
+ * without penalty when patience is exhausted; this shows the answer in the Audience: the
+ * leader's line, the ACCEPTED / REFUSED stamp, the new relation and the patience banner.
+ */
+export function proposeAndAnswer(
+  host: DiploUiHost,
+  civId: number,
+  p: Proposal
+): { accepted: boolean; reason: string; message: string } {
+  const g = host.game;
+  let r: { accepted: boolean; reason: string; message: string } = { accepted: false, reason: '…', message: '' };
+  if (!g) return r;
+  try {
+    r = g.playerPropose(civId, p);
+  } catch (err) {
+    console.error('playerPropose failed', err);
+  }
+  // Always redraw from the game state: a deal that went through is no longer on offer.
+  showDiploMeeting(host, civId, r.reason, r.accepted ? 'yes' : 'no');
+  if (r.accepted && r.message) host.showToast(r.message);
+  // After the reply: an advance bought or traded is announced over it (discovery card / toast).
+  host.updateHUD();
+  return r;
+}
+
 export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: string, mood: MeetingState['mood'] = 'neutral'): void {
   const g = host.game;
   const overlay = overlayOf(host);
@@ -783,17 +811,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     if (proposing) return;
     proposing = true;
     overlay.querySelectorAll<HTMLButtonElement>('[data-dm]').forEach((b) => (b.disabled = true));
-    let r: { accepted: boolean; reason: string; message: string } = { accepted: false, reason: '…', message: '' };
-    try {
-      r = g.playerPropose(civId, p);
-    } catch (err) {
-      console.error('playerPropose failed', err);
-    }
-    // Always redraw from the game state: a deal that went through is no longer on offer.
-    showDiploMeeting(host, civId, r.reason, r.accepted ? 'yes' : 'no');
-    if (r.accepted && r.message) host.showToast(r.message);
-    // After the reply: an advance bought or traded is announced over it (discovery card / toast).
-    host.updateHUD();
+    proposeAndAnswer(host, civId, p);
   };
   overlay.querySelectorAll('[data-dm]').forEach((el) => {
     el.addEventListener('click', (ev) => {

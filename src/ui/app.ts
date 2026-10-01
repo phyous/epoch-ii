@@ -55,7 +55,7 @@ import {
   type CitySortKey,
 } from './screens';
 import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
-import { showDiploMeeting, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
+import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
 import { animateEndScreen } from './endAnim';
@@ -9341,13 +9341,16 @@ export class App {
       });
     });
     // Treaty buttons are proposals: the leader may refuse (and says why).
+    // DIPLO-CARD-PEACE-CEASEFIRE-SILENT: the answer used to be a toast hidden under this
+    // window. The buttons now put the offer through the Audience's own proposal path, which
+    // opens the Audience on the leader's reply (stamp, relation, patience) — one effect per click.
+    let proposing = false;
     const proposeFromRow = (tid: number, kind: 'peace' | 'ceasefire' | 'alliance') => {
-      const r = g.playerPropose(tid, { kind });
+      if (proposing) return;
+      proposing = true;
+      const r = proposeAndAnswer(this, tid, { kind });
       if (r.accepted) sfxUiConfirm();
       else sfxUiCancel();
-      this.showDiplo();
-      this.updateHUD();
-      this.showToast(`${CIVS[tid]?.leader ?? 'They'}: “${r.reason}”`);
     };
     const meet = (id: number) => {
       sfxUiOpenModal();

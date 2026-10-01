@@ -428,7 +428,7 @@ export function playLaunch(app: App, civId: number, done: () => void): boolean {
         el.innerHTML =
           phase === 'pad'
             ? `<div class="t-eyebrow">Space flight · ${esc(yearOf(g))}</div><div class="ln-title">Launch from ${esc(cap?.name ?? 'the capital')}</div>`
-            : `<div class="t-eyebrow">The ${esc(civ.name)} colony ship</div><div class="ln-title">Bound for the Far Star</div><div class="ln-sub">${flight ? `Arrival in ${flight} years` : 'In flight'}${pct ? ` · ${pct}% chance of success` : ''}</div>`;
+            : `<div class="t-eyebrow">The ${esc(civ.adjective)} colony ship</div><div class="ln-title">Bound for the Far Star</div><div class="ln-sub">${flight ? `Arrival in ${flight} turn${flight === 1 ? '' : 's'}` : 'In flight'}${pct ? ` · ${pct}% chance of success` : ''}</div>`;
         el.classList.remove('ln-cap--in');
         void el.offsetWidth;
         el.classList.add('ln-cap--in');
@@ -445,7 +445,7 @@ export function playLaunch(app: App, civId: number, done: () => void): boolean {
     html: `<canvas class="ln-canvas" aria-hidden="true"></canvas>
       <div class="ln-count" aria-live="polite"></div>
       <div class="ln-cap" data-testid="launch-caption"></div>
-      <p class="pres-sr">The ${esc(civ.name)} spaceship lifts off from ${esc(cap?.name ?? 'the capital')}.</p>`,
+      <p class="pres-sr">The ${esc(civ.adjective)} spaceship lifts off from ${esc(cap?.name ?? 'the capital')}.</p>`,
     onStart: (hd) => {
       canvas = hd.layer.querySelector('canvas');
       draw(hd.elapsed());
@@ -759,7 +759,7 @@ export function playArrival(app: App, civId: number, done: () => void): boolean 
     lastPhase = phase;
     const el = layer.querySelector('.ln-cap') as HTMLElement | null;
     if (!el) return;
-    const who = mine ? `Our colony ship` : `The ${civ.name} colony ship`;
+    const who = mine ? `Our colony ship` : `The ${civ.adjective} colony ship`;
     el.innerHTML =
       phase === 'approach'
         ? `<div class="t-eyebrow">${esc(yearOf(g))} · Deep space</div><div class="ln-title">${esc(who)} nears the Far Star</div>`
@@ -842,7 +842,7 @@ function showLaunchNotice(app: App, civId: number): void {
     <div class="ln-notice__text">
       <div class="t-eyebrow">Space race</div>
       <strong>${esc(met ? `The ${name}` : name)} launched a spaceship${home && met ? ` from ${esc(home.name)}` : ''}.</strong>
-      <span>${eta != null ? `It reaches the Far Star in ${eta} years.` : ''}${home && met ? ` Capture ${esc(home.name)} to stop it.` : ''}</span>
+      <span>${eta != null ? `It reaches the Far Star in ${eta} turn${eta === 1 ? '' : 's'}.` : ''}${home && met ? ` Capture ${esc(home.name)} to stop it.` : ''}</span>
     </div>
     <div class="ln-notice__acts">
       <button type="button" class="btn btn--secondary btn--sm" data-testid="ai-launch-view">Space race</button>

@@ -6328,7 +6328,8 @@ export class Game {
   loseSpaceshipWithCapital(civId: number, capital: City): void {
     const sp = this.civs[civId]?.space;
     if (!sp || sp.lost || sp.arrived) return;
-    const name = CIVS[civId]?.name ?? 'Someone';
+    // SPACE-RACE-TEXT-NITS: "The Roman spaceship", not "The Romans spaceship".
+    const name = CIVS[civId]?.adjective ?? CIVS[civId]?.name ?? 'Someone';
     if (sp.launchedTurn != null) {
       sp.lost = true;
       this.log(`The ${name} spaceship was lost when ${capital.name} fell.`, 'victory', capital);
@@ -6411,12 +6412,12 @@ export class Game {
       const home = this.cities.find((c) => c.id === sp.launchCityId);
       if (!home || home.civId !== civ.id) {
         sp.lost = true;
-        this.log(`The ${CIVS[civ.id]!.name} spaceship was lost when its capital fell.`, 'victory');
+        this.log(`The ${CIVS[civ.id]!.adjective} spaceship was lost when its capital fell.`, 'victory');
         continue;
       }
       if (sp.arrivalTurn != null && this.turn >= sp.arrivalTurn && !this.victory) {
         if (this.rng.next() < sp.successAtLaunch) {
-          const name = CIVS[civ.id]!.name;
+          const name = CIVS[civ.id]!.adjective;
           sp.arrived = true;
           sp.colonists = spaceshipReport(sp).population;
           this.victory = {
@@ -6432,7 +6433,7 @@ export class Game {
           return;
         }
         sp.lost = true;
-        this.log(`The ${CIVS[civ.id]!.name} spaceship was lost in deep space.`, 'victory');
+        this.log(`The ${CIVS[civ.id]!.adjective} spaceship was lost in deep space.`, 'victory');
       }
     }
     // AI launch decisions (engine-side so any AI build path can finish the race).
