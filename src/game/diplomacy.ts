@@ -70,7 +70,7 @@ export function meet(a: CivState, b: CivState): string {
   ensureAttitude(b, a.id);
   const ca = CIVS[a.id]!;
   const cb = CIVS[b.id]!;
-  return `${ca.leader} of ${ca.name} meets ${cb.leader} of ${cb.name}.`;
+  return `${ca.leader} of the ${ca.name} meets ${cb.leader} of the ${cb.name}.`;
 }
 
 export function declareWar(a: CivState, b: CivState): string {
@@ -106,7 +106,7 @@ export function makePeace(a: CivState, b: CivState): string {
   const cb = CIVS[b.id]!;
   // DIPLO-PEACE-SPAM: already peaceful → no attitude farm / duplicate log
   if (!areAtWar(a, b)) {
-    return `${ca.name} and ${cb.name} are already at peace.`;
+    return `The ${ca.name} and the ${cb.name} are already at peace.`;
   }
   a.atWar = a.atWar.filter((id) => id !== b.id);
   b.atWar = b.atWar.filter((id) => id !== a.id);
@@ -120,13 +120,13 @@ export function makePeace(a: CivState, b: CivState): string {
     const pid = g.config.playerCivId;
     if (a.id === pid || b.id === pid) g.addMilestone?.('peace', `Peace between the ${ca.name} and the ${cb.name}`, [a.id, b.id]);
   }
-  return `${ca.name} and ${cb.name} make peace.`;
+  return `The ${ca.name} and the ${cb.name} make peace.`;
 }
 
 export function makeCeasefire(a: CivState, b: CivState, turns = 16): string {
   // Already not at war: do not stack attitude or replace an active cease-fire casually
   if (!areAtWar(a, b)) {
-    return `${CIVS[a.id]!.name} and ${CIVS[b.id]!.name} are not at war.`;
+    return `The ${CIVS[a.id]!.name} and the ${CIVS[b.id]!.name} are not at war.`;
   }
   a.atWar = a.atWar.filter((id) => id !== b.id);
   b.atWar = b.atWar.filter((id) => id !== a.id);
@@ -144,7 +144,7 @@ export function makeCeasefire(a: CivState, b: CivState, turns = 16): string {
     if (!d.lastCeasefire) d.lastCeasefire = {};
     d.lastCeasefire[pairKey(a.id, b.id)] = g.turn;
   }
-  return `Cease-fire between ${CIVS[a.id]!.name} and ${CIVS[b.id]!.name} (${plural(turns, 'turn')}).`;
+  return `Cease-fire between the ${CIVS[a.id]!.name} and the ${CIVS[b.id]!.name} (${plural(turns, 'turn')}).`;
 }
 
 export function formAlliance(a: CivState, b: CivState): string {
@@ -161,7 +161,7 @@ export function formAlliance(a: CivState, b: CivState): string {
     d.treaties[pairKey(a.id, b.id)] = 'peace';
     d.stats.alliances++;
   }
-  return `${CIVS[a.id]!.name} and ${CIVS[b.id]!.name} form an alliance!`;
+  return `The ${CIVS[a.id]!.name} and the ${CIVS[b.id]!.name} form an alliance!`;
 }
 
 /** End an alliance without war (the pair keeps a peace treaty). */
@@ -178,7 +178,7 @@ export function giftGold(a: CivState, b: CivState, amount: number): string {
   a.gold -= gold;
   b.gold += gold;
   adjustAttitude(b, a.id, Math.min(30, Math.floor(gold / 10)));
-  return `${CIVS[a.id]!.name} gifts ${gold} gold to ${CIVS[b.id]!.name}.`;
+  return `The ${CIVS[a.id]!.name} give ${gold} gold to the ${CIVS[b.id]!.name}.`;
 }
 
 export function exchangeTech(

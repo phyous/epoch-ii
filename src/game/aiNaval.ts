@@ -15,6 +15,13 @@ import { areAtWar, ensureDiplo, spaceTargetCity } from './diplomacy';
 import { utype, estimateAttackOdds, estimateStackOdds, cheb, isMilitaryLand, landDistanceField } from './aiNav';
 import { techOpenOcean } from './techBonuses';
 import { tileAt, wrapX } from './geo';
+import { aOrAn } from './plural';
+
+/** The log line when an invasion lands (ARTICLE-A-AN-VOWEL-ADJ: "An English landing party…"). */
+export function landingNotice(civId: number, cityName: string, nearPlayer: boolean): string {
+  const adj = CIVS[civId]?.adjective ?? 'Foreign';
+  return nearPlayer ? `${aOrAn(adj, true)} landing party comes ashore near ${cityName}!` : `${adj} troops land near ${cityName}.`;
+}
 
 // ---------------------------------------------------------------------------
 // Geography: landmass / sea components (cached)
@@ -1102,11 +1109,8 @@ function runInvasion(host: NavalHost, hooks: NavalHooks, mem: NavalMem): void {
       const pid = game.config.playerCivId;
       const me = game.civs[pid];
       if (target.civId === pid || me?.met.includes(civId)) {
-        const adj = CIVS[civId]!.adjective;
         game.log(
-          target.civId === pid
-            ? `A ${adj} landing party comes ashore near ${target.name}!`
-            : `${adj} troops land near ${target.name}.`,
+          landingNotice(civId, target.name, target.civId === pid),
           'combat',
           target,
           [civId, target.civId]

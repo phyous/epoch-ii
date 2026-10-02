@@ -122,7 +122,7 @@ test.describe('city captured / destroyed: immediate feedback (desktop)', () => {
     await page.mouse.click(pt.x, pt.y);
     await expect(page.getByTestId('ui-toast')).toContainText(/^Paris destroyed! We plundered \d+ gold\.$/);
     const report = await endTurnReport(page);
-    await expect(report).toContainText(/attacked the \w+ Warrior: victory/);
+    await expect(report).toContainText(/Your Armor\*? destroyed the \w+ Warrior\./);
     await expect(report).toContainText(/Paris was destroyed by the Romans! The Romans plundered \d+ gold\./);
   });
 

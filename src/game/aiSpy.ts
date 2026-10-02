@@ -15,6 +15,7 @@ import { adjustAttitude, areAtWar, effectiveAttitude, treatyState } from './dipl
 import { landPath } from './aiNav';
 import { sharesLandmass } from './aiNaval';
 import { tileAt, cheb } from './geo';
+import { aOrAn } from './plural';
 
 const SPY_TYPES = new Set(UNIT_TYPES.filter((u) => u.spy).map((u) => u.id));
 
@@ -83,13 +84,13 @@ export function aiSpyAct(game: Game, u: Unit, city: City, action: SpyAction): vo
     logSpy(game, actor, target, city, `The ${CIVS[actor.id]!.name} establish an embassy in ${city.name}.`);
   } else if (action === 'steal_tech' && r.success) {
     const name = TECHS.find((t) => t.id === r.stolenTech)?.name ?? r.stolenTech ?? 'an advance';
-    logSpy(game, actor, target, city, `A ${who} stole ${name} from ${city.name}!`);
+    logSpy(game, actor, target, city, `${aOrAn(who, true)} stole ${name} from ${city.name}!`);
     adjustAttitude(target, actor.id, -12);
   } else if (action === 'sabotage' && r.success) {
-    logSpy(game, actor, target, city, `A ${who} sabotaged production in ${city.name}!`);
+    logSpy(game, actor, target, city, `${aOrAn(who, true)} sabotaged production in ${city.name}!`);
     adjustAttitude(target, actor.id, -10);
   } else if (!r.success && r.consumed) {
-    logSpy(game, actor, target, city, `A ${who} was caught in ${city.name}.`);
+    logSpy(game, actor, target, city, `${aOrAn(who, true)} was caught in ${city.name}.`);
     if (action !== 'embassy') adjustAttitude(target, actor.id, -6);
   }
   if (r.consumed) game.removeUnit(u);

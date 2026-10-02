@@ -400,8 +400,17 @@ export function attackWinChance(
 /** Civ II: the winner of a fight becomes a veteran 50% of the time (one level only). */
 export const PROMOTE_CHANCE = 0.5;
 
+/**
+ * A unit spent by its own attack (Cruise and Nuclear Missiles: `missile`, "one-shot").
+ * MISSILE-PROMOTED-ON-SUICIDE: such a winner is consumed, so it never rolls for promotion.
+ */
+export function consumedOnAttack(u: Unit): boolean {
+  return !!typeOf(u.typeId)?.missile;
+}
+
 function maybePromote(u: Unit, rng: RNG): boolean {
   if (u.veteran >= 1) return false;
+  if (consumedOnAttack(u)) return false;
   if (combatRules?.promoteAlways?.(u) || rng.chance(PROMOTE_CHANCE)) {
     u.veteran = 1;
     return true;
