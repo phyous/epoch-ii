@@ -64,10 +64,12 @@ export function parseWorldText(text: string, filename = 'world.json'): { world?:
 
 /** Title ▸ Start on Premade World: pick a file, then open New Game on it. */
 export function pickWorldFile(app: App, onWorld: (w: PremadeWorld) => void): void {
+  document.getElementById('world-file-input')?.remove();
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = '.json,application/json';
   input.dataset.testid = 'world-file-input';
+  input.id = 'world-file-input';
   input.name = 'world-file-input';
   input.setAttribute('aria-label', 'Premade world file');
   input.style.display = 'none';

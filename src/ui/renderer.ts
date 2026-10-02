@@ -3141,6 +3141,42 @@ export class MapRenderer {
     return { kind: 'tile', x: tile.x, y: tile.y };
   }
 
+  /** MINIMAP-WRAP-SEAM: columns the live minimap is rotated by (round worlds; 0 when flat). */
+  minimapOffsetX = 0;
+  private minimapMap: unknown = null;
+
+  /** The screen's four corners in minimap px (unrotated). */
+  private minimapViewQuad(game: Game, tw: number, th: number): [number, number][] {
+    const z = game.zoom;
+    const cxs = this.viewW / 2;
+    const cys = this.viewH / 2 + 20;
+    const corner = (sx: number, sy: number): [number, number] => {
+      const X = (sx - cxs) / ((TILE_W / 2) * z);
+      const Y = (sy - cys) / ((TILE_H / 2) * z);
+      // Tile (x, y) fills [x, x+1) on the minimap, so its centre sits at +0.5.
+      return [(game.cameraX + (X + Y) / 2 + 0.5) * tw, (game.cameraY + (Y - X) / 2 + 0.5) * th];
+    };
+    return [corner(0, 0), corner(this.viewW, 0), corner(this.viewW, this.viewH), corner(0, this.viewH)];
+  }
+
+  /**
+   * Horizontal extent of the view outline after rotating by `offPx`, choosing the copy
+   * (±canvas width) whose centre lies on the canvas.
+   */
+  private minimapSpan(xs: number[], offPx: number, w: number): { lo: number; hi: number; shift: number } {
+    const lo0 = Math.min(...xs) - offPx;
+    const hi0 = Math.max(...xs) - offPx;
+    const mid = (lo0 + hi0) / 2;
+    const k = this.mapRef?.wrap ? Math.floor(mid / w) : 0;
+    const shift = -offPx - k * w;
+    return { lo: lo0 - k * w, hi: hi0 - k * w, shift };
+  }
+
+  /** Minimap x (0..1 of its width) → tile column, undoing the rotation. */
+  minimapColumn(frac: number, width: number): number {
+    return frac * width + this.minimapOffsetX;
+  }
+
   renderMinimap(
     game: Game,
     canvas: HTMLCanvasElement,
@@ -3160,6 +3196,31 @@ export class MapRenderer {
     this.riverFrame++;
     const owner = this.tileOwners(game);
     const W = game.map.width;
+    // MINIMAP-WRAP-SEAM: on round worlds the minimap is drawn rotated so the camera (live) or
+    // the capital (save thumbnails) sits near the middle; the view outline then rarely meets
+    // the seam and is always drawn once (two copies at ±width crossed into an X), and the
+    // player's land is not split across both edges.
+    const quad = opts.thumb ? null : this.minimapViewQuad(game, tw, th);
+    let off = 0;
+    if (game.map.wrap) {
+      const centreOn = (x: number) => (((Math.round(x + 0.5 - W / 2) % W) + W) % W);
+      if (opts.thumb) {
+        const cap = game.cities.find((c) => c.civId === pid && c.buildings.includes('palace')) ?? game.cities.find((c) => c.civId === pid);
+        off = centreOn(cap ? cap.x : game.cameraX);
+      } else {
+        if (this.minimapMap !== game.map) {
+          this.minimapMap = game.map;
+          this.minimapOffsetX = centreOn(game.cameraX);
+        }
+        const xs = quad!.map((q) => q[0]);
+        const span = this.minimapSpan(xs, this.minimapOffsetX * tw, w);
+        // Recentre only when the outline would cross an edge: small pans keep the picture still.
+        if (span.lo < 0 || span.hi > w) this.minimapOffsetX = centreOn(game.cameraX);
+        off = this.minimapOffsetX;
+      }
+    } else if (!opts.thumb) this.minimapOffsetX = 0;
+    /** Tile column → minimap column after the rotation. */
+    const mx = (x: number) => (((x - off) % W) + W) % W;
     // Visible = full colour; remembered (fog) = same hue at ~50% brightness; unexplored =
     // the black void. Owned land/sea carries a light civ-colour wash (territory).
     for (let y = 0; y < game.map.height; y++) {
@@ -3180,20 +3241,21 @@ export class MapRenderer {
         if (civ) rgb = mix(rgb, hexRgb(civ.color), 0.28);
         if (!t.visible[pid]) rgb = [rgb[0] * 0.5, rgb[1] * 0.5, rgb[2] * 0.55];
         ctx.fillStyle = `rgb(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0})`;
-        ctx.fillRect(x * tw, y * th, tw + 1, th + 1);
+        ctx.fillRect(mx(x) * tw, y * th, tw + 1, th + 1);
       }
     }
     for (const c of game.cities) {
       if (!game.map.tiles[c.y]![c.x]!.explored[pid]) continue;
       const pad = Math.max(k, Math.min(tw, th) * 0.35);
+      const cx0 = mx(c.x) * tw;
       ctx.fillStyle = '#0B0908';
-      ctx.fillRect(c.x * tw - pad - 1, c.y * th - pad - 1, tw + pad * 2 + 2, th + pad * 2 + 2);
+      ctx.fillRect(cx0 - pad - 1, c.y * th - pad - 1, tw + pad * 2 + 2, th + pad * 2 + 2);
       ctx.fillStyle = CIVS[c.civId]!.color;
-      ctx.fillRect(c.x * tw - pad, c.y * th - pad, tw + pad * 2, th + pad * 2);
+      ctx.fillRect(cx0 - pad, c.y * th - pad, tw + pad * 2, th + pad * 2);
       if (c.civId === pid) {
         ctx.strokeStyle = '#FFE8A0';
         ctx.lineWidth = k;
-        ctx.strokeRect(c.x * tw - pad - 0.5, c.y * th - pad - 0.5, tw + pad * 2 + 1, th + pad * 2 + 1);
+        ctx.strokeRect(cx0 - pad - 0.5, c.y * th - pad - 0.5, tw + pad * 2 + 1, th + pad * 2 + 1);
       }
     }
     // Player units — always mark so a near-empty fogged minimap still shows "you are here"
@@ -3203,7 +3265,7 @@ export class MapRenderer {
       const key = `${u.x},${u.y}`;
       if (unitSeen.has(key)) continue;
       unitSeen.add(key);
-      const ux = u.x * tw + tw / 2;
+      const ux = mx(u.x) * tw + tw / 2;
       const uy = u.y * th + th / 2;
       const rad = Math.max(2.5 * k, Math.min(tw, th) * 0.55);
       ctx.beginPath();
@@ -3220,48 +3282,30 @@ export class MapRenderer {
     }
     // Save thumbnails (saves2.ts) stop here: no camera rect, and the live rects stay intact.
     if (opts.thumb) return;
-    // Viewport outline: the screen's true footprint. The map is a diamond projection, so the
-    // four screen corners land on a skewed quad in tile space; an axis-aligned "span" box was
-    // far too big on tall phone screens and showed as stray lines along the minimap's edges.
-    const z = game.zoom;
-    const cxs = this.viewW / 2;
-    const cys = this.viewH / 2 + 20;
-    const corner = (sx: number, sy: number): [number, number] => {
-      const X = (sx - cxs) / ((TILE_W / 2) * z);
-      const Y = (sy - cys) / ((TILE_H / 2) * z);
-      // Tile (x, y) fills [x, x+1) on the minimap, so its centre sits at +0.5.
-      return [(game.cameraX + (X + Y) / 2 + 0.5) * tw, (game.cameraY + (Y - X) / 2 + 0.5) * th];
-    };
-    const quad = [corner(0, 0), corner(this.viewW, 0), corner(this.viewW, this.viewH), corner(0, this.viewH)];
-    const xs = quad.map((q) => q[0]);
-    const ys = quad.map((q) => q[1]);
+    // Viewport outline: the screen's true footprint (a skewed quad: the map is a diamond
+    // projection). Drawn once, shifted into the rotated picture and clipped to the minimap,
+    // so it can run off an edge but never doubles back on itself.
+    const shift = this.minimapSpan(quad!.map((q) => q[0]), off * tw, w).shift;
+    const pts = quad!.map(([qx, qy]) => [qx + shift, qy] as [number, number]);
+    const xs = pts.map((q) => q[0]);
+    const ys = pts.map((q) => q[1]);
     const bx = Math.min(...xs);
     const by = Math.min(...ys);
-    const bw = Math.max(...xs) - bx;
-    const bh = Math.max(...ys) - by;
-    // Round worlds: a view across the seam draws twice, once at each edge.
-    const shifts: number[] = [0];
-    if (game.map.wrap) {
-      if (bx < 0) shifts.push(w);
-      if (bx + bw > w) shifts.push(-w);
-    }
-    this.lastMinimapRects = shifts.map((dx) => ({ x: bx + dx, y: by, w: bw, h: bh }));
+    this.lastMinimapRects = [{ x: bx, y: by, w: Math.max(...xs) - bx, h: Math.max(...ys) - by }];
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, w, h);
     ctx.clip();
     ctx.lineJoin = 'round';
-    for (const dx of shifts) {
-      ctx.beginPath();
-      quad.forEach(([qx, qy], i) => (i ? ctx.lineTo(qx + dx, qy) : ctx.moveTo(qx + dx, qy)));
-      ctx.closePath();
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-      ctx.lineWidth = 3 * k;
-      ctx.stroke();
-      ctx.strokeStyle = '#ffe066';
-      ctx.lineWidth = 1.5 * k;
-      ctx.stroke();
-    }
+    ctx.beginPath();
+    pts.forEach(([qx, qy], i) => (i ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy)));
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.lineWidth = 3 * k;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffe066';
+    ctx.lineWidth = 1.5 * k;
+    ctx.stroke();
     ctx.restore();
   }
 }
