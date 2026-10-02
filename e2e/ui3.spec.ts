@@ -666,7 +666,7 @@ test.describe('ui3 turn report (phone 390x844)', () => {
     await expect(report).toBeVisible();
     const battles = page.getByTestId('turn-report-battle');
     await expect(battles.first()).toBeVisible();
-    await expect(report).toContainText(/attacked your/);
+    await expect(report).toContainText(/Your .+ was destroyed by the \w+ Armor/);
     await expect(report).toContainText(/lost in the stack|units were lost/);
     await expect(report).toContainText(/pillaged your mine/);
     const alive = await page.evaluate((ids) => (window as unknown as W).__epochGame.units.filter((u: any) => ids.includes(u.id)).length, d.stack);

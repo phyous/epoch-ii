@@ -82,6 +82,7 @@ import {
   registerCombatRules,
   type CombatResult,
   type CombatFeedbackData,
+  consumedOnAttack,
 } from './combat';
 import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale, estimateResearchTurns } from './tech';
 import {
@@ -243,7 +244,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
-import { plural, nounFor } from './plural';
+import { plural, nounFor, aOrAn } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -2625,8 +2626,8 @@ export class Game {
         }
       }
       this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
-      if (result.attackerDied || ut.missile) {
-        // Cruise missiles are spent on impact.
+      if (result.attackerDied || consumedOnAttack(unit)) {
+        // Cruise missiles are spent on impact (and never promoted: see consumedOnAttack).
         this.removeUnit(unit);
         if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
       }
@@ -2660,7 +2661,7 @@ export class Game {
     sfxCombat(ut.id);
     this.lastCombatAt = { x, y };
     if (guard) {
-      this.logFor(`SDI Defense in ${guard.name} destroyed a ${CIVS[unit.civId]?.adjective ?? ''} Nuclear Missile!`, 'combat', guard, [unit.civId, guard.civId]);
+      this.logFor(`SDI Defense in ${guard.name} destroyed ${aOrAn(`${CIVS[unit.civId]?.adjective ?? ''} Nuclear Missile`.trim())}!`, 'combat', guard, [unit.civId, guard.civId]);
       return true;
     }
     this.detonateNuke(x, y, unit.civId);
@@ -2857,10 +2858,12 @@ export class Game {
         for (const u of rest) this.removeUnit(u);
         stackLost = rest.length;
       }
-      if (defCity) this.cityLosesDefender(defCity, unit);
     }
     // One nation-named line per fight, stack losses included ("… (6 units lost)").
     this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
+    // LOG-ORDER-POP-LOSS-BEFORE-KILL: the fight's line first, then what it cost the city
+    // (the newest-first log used to show the pop loss under the next fight's line).
+    if (result.defenderDied && defCity) this.cityLosesDefender(defCity, unit);
     if (result.defenderDied) {
       if (!this.unitsAt(x, y).some((u) => u.civId === defender.civId)) {
         // LAST-UNIT-KILL-ELIMINATES-CIV: killing the last defender must NOT
@@ -6557,7 +6560,7 @@ export class Game {
     const sp = ensureSpace(civ);
     const kind = addPartTo(sp, part);
     const what = kind ? `${name} (${MODULE_LABEL[kind]})` : name;
-    const msg = `${city.name} built a ${what} (ship: ${sp.structure} truss / ${sp.component} drive / ${sp.module} module).`;
+    const msg = `${city.name} built ${aOrAn(what)} (ship: ${sp.structure} truss / ${sp.component} drive / ${sp.module} module).`;
     if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
     if (city.civId === this.config.playerCivId) sfxBuildingComplete();
@@ -6788,7 +6791,7 @@ export class Game {
     if (!b) return null;
     // Civ II prerequisite buildings (Bank needs Marketplace …) and one power source per city.
     if (b.needs && !city.buildings.includes(b.needs)) {
-      return `${b.name} needs a ${BUILDINGS.find((x) => x.id === b.needs)?.name ?? b.needs} first.`;
+      return `${b.name} needs ${aOrAn(BUILDINGS.find((x) => x.id === b.needs)?.name ?? b.needs)} first.`;
     }
     if (b.plant && PLANT_IDS.some((id) => id !== b.id && city.buildings.includes(id))) {
       return `${city.name} already has a power plant.`;

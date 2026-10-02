@@ -86,7 +86,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
-import { plural, nounFor } from '../game/plural';
+import { plural, nounFor, aOrAn } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
@@ -4387,6 +4387,7 @@ export class App {
     // Engineers each building a road near Rome log three identical lines, and the text
     // dedupe below used to fold them into one (so the 3-job group never formed).
     const workSeen = new Set<string>();
+    const battleFollow: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
       if (!text) continue;
@@ -4406,7 +4407,15 @@ export class App {
       if ((e.kind === 'city' || e.kind === 'info' || e.kind === 'pollution') && !cityReportAllows(text)) continue;
       // Combat already summarised as a battle card at this tile: skip the raw line.
       // CITY-DESTROYED-NO-FEEDBACK: a capture or razing at the battle tile still gets its line.
-      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`) && !/captur|destroy/i.test(text)) continue;
+      if (e.kind === 'combat' && eAt && battleTiles.has(`${eAt.x},${eAt.y}`)) {
+        // LOG-ORDER-POP-LOSS-BEFORE-KILL: what the fight cost the city (population, capture,
+        // razing) follows its battle card, in the order it happened.
+        if (/captur|destroy|lost population/i.test(text)) {
+          seen.add(text);
+          battleFollow.push({ text, kind: e.kind, x: eAt.x, y: eAt.y, cityId: eAt.cityId });
+        }
+        continue;
+      }
       if (taggedMe) {
         seen.add(text);
         picks.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y, cityId: eAt?.cityId });
@@ -4476,8 +4485,20 @@ export class App {
       seen.add(w.text);
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
-    // Attacks on us, stack losses and pillage always lead (never trimmed away).
-    picks.unshift(...lead);
+    // Attacks on us, stack losses and pillage always lead (never trimmed away); each
+    // battle's consequences sit right under its card.
+    const ordered: typeof picks = [...lead];
+    for (const f of battleFollow) {
+      let at = ordered.length;
+      for (let i = ordered.length - 1; i >= 0; i--) {
+        if (ordered[i]!.x === f.x && ordered[i]!.y === f.y) {
+          at = i + 1;
+          break;
+        }
+      }
+      ordered.splice(at, 0, f);
+    }
+    picks.unshift(...ordered);
     // World events also land on the right-edge notification stack (task 25).
     if (this.notifs) {
       this.notifs.newTurn(g.turn);
@@ -4513,7 +4534,7 @@ export class App {
       return;
     }
     el.classList.remove('turn-report--quiet');
-    const shown = picks.slice(0, Math.max(6, lead.length + 3));
+    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + 3));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
     el.innerHTML = `
@@ -4648,11 +4669,19 @@ export class App {
       const k = b.at ? `${b.at.x},${b.at.y}` : '';
       const stack = k ? lostAt.get(k) ?? [] : [];
       let text: string;
+      // COMBAT-ATTACK-RESULT-AMBIGUOUS: say who was destroyed ("…: defeated" read as the
+      // defender being beaten). Same subject-verb-object shape as the log's "X repelled Y".
+      const foe = `the ${foeAdj} ${weAttacked ? b.defenderName : b.attackerName}`;
       if (weAttacked) {
-        text = `Your ${b.attackerName} attacked the ${foeAdj} ${b.defenderName}: ${weWon ? 'victory' : 'defeated'}.`;
+        const mine = `Your ${b.attackerName}`;
+        if (b.attackerWins) text = b.defenderDied ? `${mine} destroyed ${foe}.` : `${mine} damaged ${foe}.`;
+        else if (b.attackerDied) text = `${mine} was destroyed attacking ${foe}.`;
+        else text = `${mine} attacked ${foe}; both units survived.`;
       } else {
+        const mine = `Your ${b.defenderName}`;
         const extra = !weWon && stack.length > 1 ? ` — ${stack.length} units lost in the stack` : '';
-        text = `${foeAdj} ${b.attackerName} attacked your ${b.defenderName}: ${weWon ? 'your unit held' : 'your unit was destroyed'}${extra}.`;
+        if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
+        else text = b.defenderDied ? `${mine} was destroyed by ${foe}${extra}.` : `${mine} was damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
       }
       const sub = `ATK ${b.attack} vs DEF ${b.defense} · ${b.attackerName} −${b.damageToAttacker} HP · ${b.defenderName} −${b.damageToDefender} HP`;
@@ -7827,7 +7856,7 @@ export class App {
     // poorest worked tile (assignSpecialistFromLand → toggleWorkedTile).
     const canSpec = idle > 0 || coerceCityArray(city, 'worked').length > 0;
     const specTitle = (who: string, gain: string) =>
-      idle > 0 ? `Make an idle citizen a ${who.toLowerCase()} (${gain})` : `${who} (${gain}): takes a citizen off the poorest worked tile`;
+      idle > 0 ? `Make an idle citizen ${aOrAn(who.toLowerCase())} (${gain})` : `${who} (${gain}): takes a citizen off the poorest worked tile`;
     const specialistHtml = `
       <div class="specialist-row" data-testid="specialist-row" title="Ent / Tax / Sci take a citizen off the poorest worked tile; click a face to cycle it">
         ${specFaces.join('') || '<span class="muted">No specialists</span>'}
