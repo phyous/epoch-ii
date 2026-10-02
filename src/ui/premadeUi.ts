@@ -73,7 +73,6 @@ export function pickWorldFile(app: App, onWorld: (w: PremadeWorld) => void): voi
   input.name = 'world-file-input';
   input.setAttribute('aria-label', 'Premade world file');
   input.style.display = 'none';
-  input.addEventListener('cancel', () => input.remove());
   input.addEventListener('change', async () => {
     const f = input.files?.[0];
     input.remove();

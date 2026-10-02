@@ -199,8 +199,8 @@ export function importSaveText(text: string, filename = 'save.json'): { ok: bool
 /** Open a file picker; on a valid save, store it and load it (asking first mid-game). */
 export function pickImportFile(app: App, fromTitle: boolean, onStored?: () => void): void {
   // FORM-FIELD-IMPORT-INPUT-NO-NAME: an on-demand field still needs an id/name (Chrome's
-  // form-field check ignores aria-label). A picker left behind by a cancelled dialog is
-  // replaced, so the id stays unique.
+  // form-field check ignores aria-label). A picker left behind by a cancelled dialog (no
+  // change event) is replaced, so the id stays unique.
   document.getElementById('import-file-input')?.remove();
   const input = document.createElement('input');
   input.type = 'file';
@@ -210,7 +210,6 @@ export function pickImportFile(app: App, fromTitle: boolean, onStored?: () => vo
   input.name = 'import-file-input';
   input.setAttribute('aria-label', 'Saved game file');
   input.style.display = 'none';
-  input.addEventListener('cancel', () => input.remove());
   input.addEventListener('change', async () => {
     const f = input.files?.[0];
     input.remove();
