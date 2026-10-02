@@ -6,6 +6,7 @@ import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } fr
 import { tradeRouteBonus, routeTradeValue } from './trade';
 import { techMineBonus, techTempleRelief } from './techBonuses';
 import { tileAt, wrapX } from './geo';
+import { aOrAn } from './plural';
 
 export interface CityYield {
   food: number;
@@ -363,7 +364,7 @@ export function cycleSpecialist(city: City, kind: SpecialistKind): ToggleWorkRes
   city.specialists[kind] -= 1;
   const next: SpecialistKind = kind === 'entertainer' ? 'taxman' : kind === 'taxman' ? 'scientist' : 'entertainer';
   city.specialists[next] += 1;
-  return { ok: true, message: `Now a ${next}.`, kind: 'none' };
+  return { ok: true, message: `Now ${aOrAn(next)}.`, kind: 'none' };
 }
 
 
@@ -960,7 +961,7 @@ export function assignSpecialistFromLand(city: City, map: GameMap, kind: Special
     city.specialists.entertainer -= 1;
     city.specialists[kind] += 1;
   }
-  return { ok: true, message: `Took a citizen off the poorest tile: now a ${kind}.`, kind: 'unwork' };
+  return { ok: true, message: `Took a citizen off the poorest tile: now ${aOrAn(kind)}.`, kind: 'unwork' };
 }
 
 /** Per-tile F/S/T after terrain + improvements (shared with city yield). */
