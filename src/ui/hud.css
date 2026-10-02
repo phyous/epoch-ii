@@ -301,6 +301,33 @@
 @media (max-width: 860px) {
   .hud2 .hud-top { gap: var(--sp-2); padding: 0 var(--sp-2); }
 }
+/*
+ * HUD-TOPBAR-OVERFLOW-1280: measured fit levels. App.fitHudTop() adds .fit-1 … .fit-10
+ * (cumulative) only while the bar's content would otherwise overflow, so the bar keeps its
+ * full labels whenever they fit and never lets chips run into the nav. Desktop/tablet only:
+ * the phone and short layouts (drawer nav) never get these classes.
+ */
+.hud2 .hud-top.fit-1 .hud-civ-sub { display: none; }
+.hud2 .hud-top.fit-2 { gap: var(--sp-2); }
+.hud2 .hud-top.fit-2 .hud-stats { gap: 6px; }
+.hud2 .hud-top.fit-2 .hud-stat-well { padding: 0 var(--sp-2); }
+.hud2 .hud-top.fit-2 .hud-civ { padding-right: var(--sp-3); }
+.hud2 .hud-top.fit-2 .hud-actions .hud-nav-btn { padding: 0 6px; }
+.hud2 .hud-top.fit-3 .hud-civ-name { max-width: 7em; }
+.hud2 .hud-top.fit-4 .hud-stat-well[data-testid='hud-science'] { width: 160px; }
+.hud2 .hud-top.fit-5 .hud-when-well .hud-turn { display: none; }
+.hud2 .hud-top.fit-6 .hud-actions .hud-nav-btn {
+  flex-direction: row;
+  height: 44px;
+  padding: 0 8px;
+}
+.hud2 .hud-top.fit-6 .hud-actions .hud-nav-btn .hud-btn-label { display: none; }
+.hud2 .hud-top.fit-7 .hud-civ-copy { display: none; }
+.hud2 .hud-top.fit-8 .hud-mood-well,
+.hud2 .hud-top.fit-8 .hud-space-who { display: none; }
+.hud2 .hud-top.fit-9 .hud-stat-well[data-testid='hud-science'] { width: 120px; }
+/* Last resort (narrow tablets with every chip at its worst): clip the chip row, never overlap */
+.hud2 .hud-top.fit-10 .hud-stats { overflow: hidden; }
 
 /* ═══════════════════════════ Map controls ═══════════════════════════ */
 .hud2 .map-controls {

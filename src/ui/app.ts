@@ -1581,6 +1581,7 @@ export class App {
     }
     // Layout may settle after paint
     requestAnimationFrame(() => this.fitCanvas(canvas));
+    this.watchHudFit();
 
     this.root.querySelector('[data-testid="btn-endturn"]')!.addEventListener('click', (ev) => {
       this.onEndTurnPressed(ev, 'header');
@@ -3612,7 +3613,9 @@ export class App {
     if (!g) return;
     const rect = mini.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    g.cameraX = wrapCamX(g.map, ((e.clientX - rect.left) / rect.width) * g.map.width);
+    // MINIMAP-WRAP-SEAM: the minimap may be rotated on round worlds; undo it.
+    const frac = (e.clientX - rect.left) / rect.width;
+    g.cameraX = wrapCamX(g.map, this.renderer ? this.renderer.minimapColumn(frac, g.map.width) : frac * g.map.width);
     g.cameraY = Math.max(0, Math.min(g.map.height - 1, ((e.clientY - rect.top) / rect.height) * g.map.height));
     this.requestRender();
   }
@@ -6760,6 +6763,69 @@ export class App {
     if (overlay && !overlay.classList.contains('hidden')) return;
     this.techGainPickerPending = null;
     this.maybeShowSciencePicker(id);
+  }
+
+  /** HUD-TOPBAR-OVERFLOW-1280: ResizeObserver behind the top bar's measured fit levels. */
+  private hudFitRO: ResizeObserver | null = null;
+  private hudFitRaf = 0;
+  /** Number of progressive compaction steps the top bar can take (see hud.css `.fit-N`). */
+  static readonly HUD_FIT_MAX = 10;
+
+  /**
+   * Watch the top bar and every block in it: a window resize or any chip growing (gold,
+   * research name, mood counts, space chip, civ name) re-measures the bar on the next frame.
+   */
+  watchHudFit(): void {
+    this.hudFitRO?.disconnect();
+    this.hudFitRO = null;
+    const top = this.root.querySelector('.hud-top') as HTMLElement | null;
+    if (!top) return;
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => this.scheduleHudFit());
+      ro.observe(top);
+      top.querySelectorAll('.hud-civ, .hud-stats, .hud-stats > *, .hud-actions').forEach((el) => ro.observe(el));
+      this.hudFitRO = ro;
+    }
+    void document.fonts?.ready.then(() => this.scheduleHudFit());
+    this.scheduleHudFit();
+  }
+
+  scheduleHudFit(): void {
+    if (this.hudFitRaf) return;
+    this.hudFitRaf = requestAnimationFrame(() => {
+      this.hudFitRaf = 0;
+      this.fitHudTop();
+    });
+  }
+
+  /**
+   * HUD-TOPBAR-OVERFLOW-1280: the desktop top bar never lets two blocks overlap. Starting
+   * from the full layout, step through compaction levels (hide the leader line, tighter
+   * spacing, ellipsize the civ name, narrower research, hide the turn count, nav icon-only
+   * (title / aria-label keep the names), crest only, drop the mood well, narrowest research,
+   * finally clip the chip row) until nothing overflows its box. Measured, so it follows the
+   * actual content (long civ names, 5-digit gold, long tech names) rather than a
+   * breakpoint. Phone / short layouts (drawer nav) keep their own CSS untouched.
+   */
+  fitHudTop(): number {
+    const top = this.root.querySelector('.hud-top') as HTMLElement | null;
+    if (!top) return 0;
+    const max = App.HUD_FIT_MAX;
+    const set = (n: number) => {
+      for (let i = 1; i <= max; i++) top.classList.toggle(`fit-${i}`, i <= n);
+      top.dataset.fit = String(n);
+    };
+    if (window.matchMedia('(max-width: 699px), (max-height: 500px)').matches) {
+      set(0);
+      return 0;
+    }
+    const stats = top.querySelector('.hud-stats') as HTMLElement | null;
+    const actions = top.querySelector('.hud-actions') as HTMLElement | null;
+    const over = (el: HTMLElement | null) => !!el && el.scrollWidth > el.clientWidth + 1;
+    let n = 0;
+    set(0);
+    while (n < max && (over(top) || over(stats) || over(actions))) set(++n);
+    return n;
   }
 
   updateHUD(): void {

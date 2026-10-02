@@ -15,7 +15,8 @@ import { test, expect, type Page } from '@playwright/test';
  * PEDIA-TABS-NO-SCROLL-HINT — on phones the Civilopedia (and world report) tab strips ran
  *   past the screen edge with no hint; they now get the advisor strip's fade and chevrons.
  * FORM-FIELDS-NO-ID-NAME — every input/select/textarea has an id or name and a label, and
- *   re-rendered screens replace their fields instead of piling them up.
+ *   re-rendered screens replace their fields instead of piling them up. The on-demand file
+ *   pickers (premade world, save import) are opened and checked too.
  *
  * Set EPOCH_QA_SHOTS=1 to also write the QA screenshots under /workspace.
  */
@@ -459,6 +460,7 @@ test.describe('FORM-FIELDS-NO-ID-NAME', () => {
       return {
         n: els.length,
         nodes: document.getElementsByTagName('*').length,
+        // Chrome's form-field check wants an id or a name: aria-label alone does not count.
         noIdName: els.filter((e) => !e.id && !e.getAttribute('name')).map(tag),
         unlabeled: els
           .filter((e) => (e as HTMLInputElement).type !== 'hidden' && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby') && !(e.labels && e.labels.length))
@@ -483,6 +485,18 @@ test.describe('FORM-FIELDS-NO-ID-NAME', () => {
     await page.getByTestId('btn-options').click();
     await page.waitForTimeout(250);
     await check('title-options');
+    // On-demand pickers (created with createElement when asked for): Title ▸ Premade World.
+    const picker = async (where: string, open: () => Promise<unknown>) => {
+      const chooser = page.waitForEvent('filechooser');
+      await open();
+      const el = (await chooser).element();
+      const idName = await el.evaluate((e) => ({ id: e.id, name: e.getAttribute('name') }));
+      if (!idName.id || !idName.name) problems.push(`${where}: picker without id+name: ${JSON.stringify(idName)}`);
+      await check(where);
+    };
+    await page.goto('/');
+    await page.getByTestId('btn-premade').waitFor({ timeout: 30_000 });
+    await picker('title-premade-picker', () => page.getByTestId('btn-premade').click());
     await page.goto('/');
     await page.getByTestId('btn-new').click();
     await page.getByTestId('sel-civ').waitFor();
@@ -516,8 +530,10 @@ test.describe('FORM-FIELDS-NO-ID-NAME', () => {
       await open();
       await page.waitForTimeout(250);
       await check(name);
+      if (name === 'saves') await picker('saves-import-picker', () => page.getByTestId('import-save').click());
       await closeAll(page);
     }
+    await picker('menu-import-picker', () => menu(page, 'import'));
     // Audience: every tab.
     await page.evaluate(() => (window as unknown as W).__epochApp.showDiploMeeting(1));
     await page.locator('[data-testid^="dm-tab-"]').first().waitFor();
@@ -537,7 +553,7 @@ test.describe('FORM-FIELDS-NO-ID-NAME', () => {
     }
     expect(problems).toEqual([]);
     // The screens with fields were really visited.
-    for (const k of ['new-game', 'city', 'diplomacy', 'science', 'tax', 'cheat-panel', 'cheat-king', 'cheat-scenario', 'cheat-rules']) expect(seen[k], k).toBeGreaterThan(0);
+    for (const k of ['title-premade-picker', 'saves-import-picker', 'menu-import-picker', 'new-game', 'city', 'diplomacy', 'science', 'tax', 'cheat-panel', 'cheat-king', 'cheat-scenario', 'cheat-rules']) expect(seen[k], k).toBeGreaterThan(0);
     expect(Math.max(...Object.entries(seen).filter(([k]) => k.startsWith('audience-')).map(([, v]) => v))).toBeGreaterThan(0);
   });
 
