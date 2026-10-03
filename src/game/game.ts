@@ -355,6 +355,40 @@ setFemaleDefault((civId: number) => {
 });
 
 /** How a civ came by an advance other than its own research (Game.gainTech). */
+/**
+ * Why a unit left the map (Game.removeUnit). 'combat' and 'unknown' are real losses;
+ * the rest are explained by their own log line (trade, Help Wonder, support disband…).
+ */
+export type UnitRemovalReason =
+  | 'combat'
+  | 'unknown'
+  | 'trade'
+  | 'wonder'
+  | 'support'
+  | 'fuel'
+  | 'sea'
+  | 'settle'
+  | 'spy'
+  | 'spent'
+  | 'disband'
+  | 'wear'
+  | 'expelled';
+
+/** Removals the turn report must not show as "Your X was lost at (x, y)". */
+export const EXPLAINED_REMOVALS: ReadonlySet<UnitRemovalReason> = new Set<UnitRemovalReason>([
+  'trade',
+  'wonder',
+  'support',
+  'fuel',
+  'sea',
+  'settle',
+  'spy',
+  'spent',
+  'disband',
+  'wear',
+  'expelled',
+]);
+
 export type TechGainVia = 'bought' | 'traded' | 'gift' | 'surrender' | 'seized' | 'stolen' | 'village' | 'free' | 'archive' | 'cheat';
 
 /** A city the player's units took or razed, waiting for the UI to announce it (toast). */
@@ -1836,24 +1870,34 @@ export class Game {
     const ut = this.getUnitType(unit.typeId);
     const city = this.cityAt(unit.x, unit.y);
     if (!city) return;
+    const pid = this.config.playerCivId;
+    // An AI unit arriving during End Turn must not wipe the player's pending choice.
+    const setPending = (pa: NonNullable<Game['pendingArrival']>) => {
+      const cur = this.pendingArrival;
+      if (cur && unit.civId !== pid && this.units.some((u) => u.id === cur.unitId && u.civId === pid)) return;
+      this.pendingArrival = pa;
+    };
     if (ut.spy && city.civId !== unit.civId) {
-      this.pendingArrival = { unitId: unit.id, cityId: city.id, kind: 'spy' };
+      setPending({ unitId: unit.id, cityId: city.id, kind: 'spy' });
       return;
     }
     if (!ut.caravan) return;
     const action = unit.arrivalAction ?? null;
     unit.arrivalAction = null;
-    if (action === 'trade' && this.caravanOptions(unit).trade.ok) {
-      this.establishTradeRoute(unit);
-      return;
-    }
-    if (action === 'wonder' && this.caravanOptions(unit).wonder.ok) {
+    const opts = this.caravanOptions(unit);
+    if (action === 'trade' && opts.trade.ok) {
+      // CARAVAN-GOTO-WONDER-PROMPT (Civ II): a player's Caravan/Freight sent to open a route
+      // that arrives in a city building a wonder asks first (Help Wonder or the route).
+      if (!(unit.civId === pid && opts.wonder.ok)) {
+        this.establishTradeRoute(unit);
+        return;
+      }
+    } else if (action === 'wonder' && opts.wonder.ok) {
       this.helpWonder(unit);
       return;
     }
-    const opts = this.caravanOptions(unit);
     if (opts.trade.ok || opts.wonder.ok || opts.market.ok) {
-      this.pendingArrival = { unitId: unit.id, cityId: city.id, kind: 'caravan' };
+      setPending({ unitId: unit.id, cityId: city.id, kind: 'caravan' });
       if (unit.civId === this.config.playerCivId) {
         const choices = [
           opts.trade.ok ? 'Establish trade route' : '',
@@ -2285,7 +2329,7 @@ export class Game {
         unit.airTurns = 0;
       } else if (unit.maxFuel > 0 && unit.fuel <= 0) {
         this.logFor(`${ut.name} ran out of fuel and crashed!`, 'combat', { x, y }, [unit.civId]);
-        this.removeUnit(unit);
+        this.removeUnit(unit, 'fuel');
         if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
         return true;
       }
@@ -2505,7 +2549,7 @@ export class Game {
         u.airTurns = (u.airTurns ?? 0) + 1;
         if (u.airTurns >= this.airRangeTurns(u)) {
           this.logFor(`${this.unitLabel(u)} ran out of fuel and crashed at (${u.x},${u.y}).`, 'combat', u, [civId]);
-          this.removeUnit(u);
+          this.removeUnit(u, 'fuel');
           if (this.selectedUnitId === u.id) this.selectedUnitId = null;
         }
         continue;
@@ -2520,7 +2564,7 @@ export class Game {
         if (this.rng.chance(risk)) {
           const lost = this.landCargo(u).length;
           this.log(`${this.unitLabel(u)} was lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} (${u.x},${u.y}).`, 'combat', u, [civId]);
-          this.removeUnit(u);
+          this.removeUnit(u, 'sea');
           if (this.selectedUnitId === u.id) this.selectedUnitId = null;
         }
       }
@@ -2618,17 +2662,17 @@ export class Game {
       unit.movesLeft = ut.bombard ? 0 : Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
       let stackLost = 0;
       if (result.defenderDied) {
-        this.removeUnit(defender);
+        this.removeUnit(defender, 'combat');
         if (!city && airTile.improvement !== 'fortress') {
           const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
-          for (const u of rest) this.removeUnit(u);
+          for (const u of rest) this.removeUnit(u, 'combat');
           stackLost = rest.length;
         }
       }
       this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
       if (result.attackerDied || consumedOnAttack(unit)) {
         // Cruise missiles are spent on impact (and never promoted: see consumedOnAttack).
-        this.removeUnit(unit);
+        this.removeUnit(unit, result.attackerDied ? 'combat' : 'spent');
         if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
       }
       this.refreshVision();
@@ -2656,7 +2700,7 @@ export class Game {
       }
     }
     const guard = sdiGuard(this, unit.civId, x, y);
-    this.removeUnit(unit);
+    this.removeUnit(unit, 'spent');
     if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     sfxCombat(ut.id);
     this.lastCombatAt = { x, y };
@@ -2851,11 +2895,11 @@ export class Game {
 
     let stackLost = 0;
     if (result.defenderDied) {
-      this.removeUnit(defender);
+      this.removeUnit(defender, 'combat');
       // Stack kill: outside a city or fortress, every unit on the tile dies with its defender.
       if (!city && tile.improvement !== 'fortress') {
         const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
-        for (const u of rest) this.removeUnit(u);
+        for (const u of rest) this.removeUnit(u, 'combat');
         stackLost = rest.length;
       }
     }
@@ -2886,7 +2930,7 @@ export class Game {
       }
     }
     if (result.attackerDied) {
-      this.removeUnit(unit);
+      this.removeUnit(unit, 'combat');
       if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     }
     this.refreshVision();
@@ -2920,7 +2964,31 @@ export class Game {
     unit.embarkedOn = null;
   }
 
-  removeUnit(unit: Unit): void {
+  /**
+   * TURN-REPORT-DISBAND-SHOWN-AS-LOST / CARAVAN-TRADE-SHOWN-AS-LOST: why each recently
+   * removed unit left the map (transient, never saved). The turn report's "Your X was
+   * lost at (x, y)" fallback only counts combat and unexplained removals.
+   */
+  unitRemovals = new Map<number, UnitRemovalReason>();
+
+  /** Why `unitId` was removed, if it was removed recently ('unknown' when no reason was given). */
+  removalReason(unitId: number): UnitRemovalReason | undefined {
+    return this.unitRemovals.get(Number(unitId));
+  }
+
+  removeUnit(unit: Unit, reason: UnitRemovalReason = 'unknown'): void {
+    try {
+      if (!(this.unitRemovals instanceof Map)) this.unitRemovals = new Map();
+      const note = (id: number) => {
+        this.unitRemovals.delete(Number(id));
+        this.unitRemovals.set(Number(id), reason);
+      };
+      note(unit.id);
+      for (const cid of Array.isArray(unit.cargo) ? unit.cargo : []) note(cid);
+      while (this.unitRemovals.size > 600) this.unitRemovals.delete(this.unitRemovals.keys().next().value as number);
+    } catch {
+      /* bookkeeping only */
+    }
     // UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND: coerce cargo — legacy/corrupt units may
     // lack an array; iterating undefined threw after spawnCity and left ghost settlers.
     const cargo = Array.isArray(unit.cargo) ? unit.cargo : [];
@@ -3638,7 +3706,7 @@ export class Game {
     const x = Number(unit.x);
     const y = Number(unit.y);
     const unitId = unit.id;
-    this.removeUnit(unit);
+    this.removeUnit(unit, 'settle');
     // Belt: ensure id is gone even if cargo/embark bookkeeping was corrupt.
     this.units = this.units.filter((u) => Number(u.id) !== Number(unitId));
     const city = this.spawnCity(civId, x, y);
@@ -4563,7 +4631,7 @@ export class Game {
     }
     city.size += pop;
     arrangeOnGrowth(city, this.map);
-    this.removeUnit(unit);
+    this.removeUnit(unit, 'settle');
     if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     this.log(`${ut.name} joined ${city.name} (size ${city.size}).`, 'city', city);
     return true;
@@ -4717,7 +4785,7 @@ export class Game {
     if (!this.units.includes(unit)) {
       // Blast or capture already took the unit.
     } else if (result.consumed) {
-      this.removeUnit(unit);
+      this.removeUnit(unit, 'spy');
       if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     } else if (result.escaped) {
       const home = this.nearestOwnCity(unit.civId, unit.x, unit.y);
@@ -4829,7 +4897,7 @@ export class Game {
     if (!owner.isBarbarian && !areAtWar(actor, owner)) this.spyIncident(actor.id, oldCiv);
     this.logFor(`${was} bribed for ${info.bribe.cost} gold: it joins the ${CIVS[spy.civId]?.name ?? ''}.`, 'spy', target, [spy.civId, oldCiv]);
     if (spy.typeId === 'agent') spy.movesLeft = 0;
-    else this.removeUnit(spy);
+    else this.removeUnit(spy, 'spy');
     if (this.selectedUnitId === spy.id && !this.units.includes(spy)) this.selectedUnitId = null;
     this.refreshVision();
     return true;
@@ -4878,7 +4946,7 @@ export class Game {
       target.gotoPath = null;
       target.orders = 'none';
     } else {
-      this.removeUnit(target);
+      this.removeUnit(target, 'expelled');
     }
     this.logFor(`${name} expelled${cap ? ` to ${cap.name}` : ''}.`, 'spy', cap ?? null, [byCivId, target.civId]);
     this.refreshVision();
@@ -5021,7 +5089,7 @@ export class Game {
     const bonus = opts.trade.bonus;
     civ.gold += bonus;
     if (civ.researching) civ.researchProgress += bonus;
-    this.removeUnit(caravan);
+    this.removeUnit(caravan, 'trade');
     if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
     const cargo = commodityName(caravan.commodity);
@@ -5046,7 +5114,7 @@ export class Game {
     const bonus = opts.market.bonus;
     civ.gold += bonus;
     if (civ.researching) civ.researchProgress += bonus;
-    this.removeUnit(caravan);
+    this.removeUnit(caravan, 'trade');
     if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
     const msg = `${commodityName(opts.market.commodity)} sold in ${dest.name}${opts.market.demanded ? ' (in demand)' : ''}: ${bonus} gold${civ.researching ? ` and ${bonus} beakers` : ''}.`;
@@ -5070,7 +5138,7 @@ export class Game {
     const city = opts.city;
     this.reconcileProductionSwitch(city);
     city.shields += opts.wonder.shields;
-    this.removeUnit(unit);
+    this.removeUnit(unit, 'wonder');
     if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === unit.id) this.pendingArrival = null;
     const name = BUILDINGS.find((b) => b.id === opts.wonder.wonderId)?.name ?? opts.wonder.wonderId;
@@ -5322,7 +5390,7 @@ export class Game {
   /** Disband one unit for lack of support, with a log line for the owner. */
   private disbandForSupport(u: Unit, city: City, why: 'shields' | 'food'): void {
     const name = this.getUnitType(u.typeId).name;
-    this.removeUnit(u);
+    this.removeUnit(u, 'support');
     if (this.selectedUnitId === u.id) this.selectedUnitId = null;
     const msg =
       why === 'shields'
@@ -5629,7 +5697,12 @@ export class Game {
       const goalStep = advanceResearchGoal(civ);
       if (goalStep && civ.id === this.config.playerCivId) {
         const goalName = getTech(civ.researchGoal ?? goalStep)?.name ?? goalStep;
-        this.log(`Research continues toward ${goalName}: now studying ${getTech(goalStep)?.name ?? goalStep}.`, 'tech');
+        const stepName = getTech(goalStep)?.name ?? goalStep;
+        // RESEARCH-GOAL-SELF-STUDY-LINE: the last step is the goal itself.
+        this.log(
+          stepName === goalName ? `Now researching ${goalName}, our goal.` : `Research continues toward ${goalName}: now studying ${stepName}.`,
+          'tech'
+        );
         this.playerJustDiscovered = null;
       } else if (civ.id === this.config.playerCivId) {
         // SP-07 / TECH-AUTOPICK-SEAFARING: Tiny Duel only — intentional autopick after discovery.
@@ -5753,7 +5826,7 @@ export class Game {
       u.hp -= drain;
       if (u.hp <= 0) {
         if (u.civId === this.config.playerCivId) this.log(`${this.getUnitType(u.typeId).name} was lost to wear.`, 'combat', u);
-        this.removeUnit(u);
+        this.removeUnit(u, 'wear');
         if (this.selectedUnitId === u.id) this.selectedUnitId = null;
       }
     }
@@ -7108,7 +7181,7 @@ export class Game {
   disbandUnit(unit: Unit): string {
     const ut = this.getUnitType(unit.typeId);
     const city = this.cityAt(unit.x, unit.y);
-    this.removeUnit(unit);
+    this.removeUnit(unit, 'disband');
     if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     let msg = `${ut.name} disbanded.`;
     if (city && city.civId === unit.civId) {
