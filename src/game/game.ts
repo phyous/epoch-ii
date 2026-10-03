@@ -2973,7 +2973,7 @@ export class Game {
 
   /** Why `unitId` was removed, if it was removed recently ('unknown' when no reason was given). */
   removalReason(unitId: number): UnitRemovalReason | undefined {
-    return this.unitRemovals.get(Number(unitId));
+    return this.unitRemovals instanceof Map ? this.unitRemovals.get(Number(unitId)) : undefined;
   }
 
   removeUnit(unit: Unit, reason: UnitRemovalReason = 'unknown'): void {
@@ -7555,6 +7555,7 @@ export class Game {
     g.lastNuke = null;
     g.lastInvestigation = null;
     g.cityShieldsThisTurn = new Map();
+    g.unitRemovals = new Map();
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.
     if (typeof g.philosophyClaimed !== 'boolean') g.philosophyClaimed = g.civs.some((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));
