@@ -667,11 +667,15 @@ export function arrangeCity(city: City, map: GameMap, opts: { civ?: CivState } =
       // Order first — also when it costs food (both placements starve, or the stores cover it).
       apply(worked, ents);
       const lasts = m.food < 0 ? Math.floor(box / -m.food) : 0;
+      // AUTOARRANGE-ORDER-NEEDS-0-ENTERTAINERS: with no entertainer the deficit is the land's,
+      // not order's. STARVE-WARN-SIZE1-NEVER-SHRINKS: a size-1 city never starves smaller.
+      const stores = `the stores last ${lasts} turn${lasts === 1 ? '' : 's'}`;
+      const outlook = (who: string) => (size <= 1 ? `${who} cannot grow` : lasts > 0 ? stores : `${who} will starve`);
       const warning =
         m.food < 0
-          ? lasts > 0
-            ? `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, the stores last ${lasts} turn${lasts === 1 ? '' : 's'}.`
-            : `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, ${city.name} will starve.`
+          ? ents === 0
+            ? `${city.name} has a food deficit (${m.food} / turn) on its best tiles: ${outlook('it')}.`
+            : `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, ${outlook(city.name)}.`
           : null;
       return { entertainers: ents, order: true, food: m.food, warning };
     }

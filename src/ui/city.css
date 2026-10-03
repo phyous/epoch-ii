@@ -895,3 +895,19 @@
 
 /* PLAY86: unit upkeep eats this city's shields (UPKEEP-ETA-UNEXPLAINED). */
 .city-v2 .city-upkeep-hint { margin: 4px 0 0; font-size: var(--fs-small); font-weight: 600; color: var(--danger, #9a2f1f); cursor: help; }
+
+/* SUPPORTED-UNIT-ROW-NOT-CLICKABLE: each supported unit is a full-width button (≥ 44 px). */
+.support-unit-item { list-style: none; }
+button.support-unit-row {
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0 var(--sp-1, 4px);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.city-v2 button.support-unit-row { border-bottom: var(--hairline-parch); }
+button.support-unit-row:hover { background: rgba(0, 0, 0, 0.05); }
+button.support-unit-row:focus-visible { outline: 2px solid var(--brass-600, #a07a2c); outline-offset: -2px; }

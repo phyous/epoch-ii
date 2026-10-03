@@ -81,12 +81,22 @@ export function domesticAdvice(game: Game): CouncilLine {
       panel: 'city',
     };
   }
-  const starving = cities.find((c) => c.food + yieldOf(game, c).food < 0);
+  // STARVE-WARN-SIZE1-NEVER-SHRINKS: an empty granary disbands a supported Settler, else
+  // shrinks the city, but never below size 1 (that city only stops growing).
+  const feedsSettler = (c: City) => {
+    try {
+      return game.supportedUnits(c).some((u) => game.getUnitType(u.typeId).settler);
+    } catch {
+      return false;
+    }
+  };
+  const starving = cities.find((c) => c.food + yieldOf(game, c).food < 0 && (c.size > 1 || feedsSettler(c)));
   if (starving) {
+    const settler = feedsSettler(starving);
     return {
       id: 'domestic',
       mood: 'worried',
-      text: `${s}, the granaries of ${starving.name} are empty. Put its people to work on farmland before it shrinks.`,
+      text: `${s}, the granaries of ${starving.name} are empty. Put its people to work on farmland before ${settler ? 'its Settler is disbanded' : 'it shrinks'}.`,
       facts,
       urgency: 2,
       topic: `starve-${starving.id}`,

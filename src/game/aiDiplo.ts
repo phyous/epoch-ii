@@ -41,6 +41,8 @@ import {
 
 const leader = (id: number) => CIVS[id]!.leader;
 const civName = (id: number) => CIVS[id]!.name;
+/** SENATE-CEASEFIRE-LOG-PLURAL: "the Indian cease-fire", not "the Indians cease-fire". */
+const civAdj = (id: number) => CIVS[id]?.adjective ?? CIVS[id]?.name ?? 'foreign';
 
 /**
  * Log an AI↔AI diplomacy line. Game.log's visibility rule shows it only when the
@@ -122,7 +124,7 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
         kind: 'senate-ceasefire',
         text: `${leader(civ.id)} offers a cease-fire. Your ${gov} has accepted it on your behalf; the fighting stops.`,
       });
-      game.log(`Your ${gov} accepts the ${civName(civ.id)} cease-fire.`, 'diplomacy');
+      game.log(`Your ${gov} accepts the ${civAdj(civ.id)} cease-fire.`, 'diplomacy');
       game.notifyDiplomacyAudio('peace');
       return true;
     }
@@ -282,7 +284,7 @@ export function aiDealWithAIs(game: Game, civ: CivState, canStartWar: boolean): 
       if (!game.rng.chance(0.04 * (1 + pers.aggression * 0.5))) continue;
       recordWarDeclaration(game, civ.id, foeId, false);
       declareWar(civ, foe);
-      logIfKnown(game, `The ${civName(civ.id)} join their ${civName(allyId)} allies against the ${civName(foeId)}!`, civ.id, foeId);
+      logIfKnown(game, `The ${civName(civ.id)} join their ${civAdj(allyId)} allies against the ${civName(foeId)}!`, civ.id, foeId);
       if (foeId === pid) {
         queueDiploEvent(game, {
           from: civ.id,

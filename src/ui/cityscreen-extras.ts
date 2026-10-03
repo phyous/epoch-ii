@@ -96,7 +96,7 @@ export function unitsPresentHtml(app: App, city: City): string {
  * Food box: stored/needed bar, the granary line (food kept on growth), and
  * turns-to-grow (or starve / capped).
  */
-export function foodBoxHtml(city: City, foodPerTurn: number, needed: number): string {
+export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opts: { settlers?: boolean } = {}): string {
   const pct = needed > 0 ? Math.min(100, Math.floor((city.food / needed) * 100)) : 0;
   const kept = foodKeptOnGrowth(city, needed);
   const granaryPct = needed > 0 ? Math.round((kept / needed) * 100) : 0;
@@ -108,10 +108,17 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number): st
   } else if (foodPerTurn > 0) {
     const n = Math.max(1, Math.ceil((needed - city.food) / foodPerTurn));
     eta = `Grows in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`;
-  } else if (foodPerTurn < 0) {
+  } else if (foodPerTurn < 0 && (city.size > 1 || opts.settlers)) {
+    // STARVE-WARN-SIZE1-NEVER-SHRINKS: an empty granary disbands a supported Settler first;
+    // only a city above size 1 shrinks.
     const n = Math.max(1, Math.ceil((city.food + 1) / -foodPerTurn));
-    eta = `Starves in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`;
+    eta = opts.settlers
+      ? `Settler disbanded in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`
+      : `Starves in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`;
     tone = 'bad';
+  } else if (foodPerTurn < 0) {
+    eta = 'Food deficit: a size 1 city cannot grow (it does not shrink)';
+    tone = 'warn';
   } else {
     eta = 'No food surplus: the city will not grow';
     tone = 'warn';

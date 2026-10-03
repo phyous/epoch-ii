@@ -5,7 +5,7 @@ import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game, PlayerTechGain } from '../game/game';
-import { Game as GameClass, productionRequiresCoast } from '../game/game';
+import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
 import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
@@ -54,7 +54,7 @@ import {
   type LogFilter,
   type CitySortKey,
 } from './screens';
-import { relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
+import { areAtWar, relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
@@ -2880,6 +2880,31 @@ export class App {
   }
 
   /** Show a goto route preview for the selected unit (awaits confirm). */
+  /**
+   * GOTO-HINT-CARAVAN-SAYS-ATTACK: what a Goto toward a foreign city or unit does on arrival.
+   * Caravan/Freight trade, Envoys/Agents enter (or approach a unit), and only a unit that can
+   * fight a civ we are at war with attacks; anything else just moves next to it.
+   */
+  gotoIntentPhrase(u: { civId: number; typeId: string }, x: number, y: number): string {
+    const g = this.game!;
+    const ut = g.getUnitType(u.typeId);
+    const city = g.cityAt(x, y);
+    const foreignCity = city && city.civId !== u.civId ? city : undefined;
+    const foeUnit = g.unitsAt(x, y).find((o) => o.civId !== u.civId);
+    const civId = foreignCity ? foreignCity.civId : foeUnit?.civId;
+    const them = civId === undefined ? undefined : g.civs[civId];
+    const me = g.civs[u.civId];
+    const atWar = !!them && (civId === BARBARIAN_CIV_ID || !!them.isBarbarian || (!!me && areAtWar(me, them)));
+    const unitName = foeUnit
+      ? `the ${civId === BARBARIAN_CIV_ID || them?.isBarbarian ? 'Barbarian' : CIVS[foeUnit.civId]?.adjective ?? 'foreign'} ${g.getUnitType(foeUnit.typeId).name}`
+      : 'the unit';
+    const what = foreignCity ? foreignCity.name : atWar && !ut.spy && !ut.caravan ? 'the enemy' : unitName;
+    if (ut.caravan && foreignCity) return `trade with ${what}`;
+    if (ut.spy) return `${foreignCity ? 'enter' : 'approach'} ${what}`;
+    if (atWar && ut.attack > 0 && !ut.caravan) return `attack ${what}`;
+    return `move next to ${what}`;
+  }
+
   previewGotoTo(x: number, y: number): boolean {
     const g = this.game;
     const r = this.renderer;
@@ -2953,7 +2978,7 @@ export class App {
     r.previewTurns = turns;
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
-      const tgt = intent ? ` · then ${enemyCity && enemyCity.civId !== u.civId ? (ut.spy ? 'enter' : 'attack') : 'attack'} ${escAttr(enemyCity && enemyCity.civId !== u.civId ? enemyCity.name : 'the enemy')}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
+      const tgt = intent ? ` · then ${escAttr(this.gotoIntentPhrase(u, x, y))}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
       hint.classList.remove('odds-mode');
       hint.innerHTML = `
         <span class="goto-hint-text"><strong>${stackN > 1 ? `${stackN} units` : ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
@@ -3677,7 +3702,9 @@ export class App {
     if (!g) return;
 
     // GEN-21: "Enter key closes city screen".
-    if (k === 'enter' && this.screen === 'city' && gamePref('enterClosesCity')) {
+    // SUPPORTED-UNIT-ROW-NOT-CLICKABLE: Enter on a focused supported-unit row activates it.
+    const onSupportRow = e.target instanceof HTMLElement && !!e.target.closest('[data-support-unit]');
+    if (k === 'enter' && this.screen === 'city' && gamePref('enterClosesCity') && !onSupportRow) {
       const x = this.root.querySelector('[data-testid="city-modal"] [data-testid="btn-modal-close"]') as HTMLElement | null;
       if (x) {
         e.preventDefault();
@@ -4145,7 +4172,14 @@ export class App {
       if (y.shields < 0) out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): a unit will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
       if (c.food + y.food + (c.celebrating ? 1 : 0) < 0) {
         const hasSettler = g.supportedUnits(c).some((u) => g.getUnitType(u.typeId).settler);
-        out.push({ text: `${c.name} is starving: ${hasSettler ? 'a Settler will be disbanded' : 'it will shrink'} next turn.`, x: c.x, y: c.y, cityId: c.id });
+        // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
+        // (a size-1 city's granary just stays empty).
+        const text = hasSettler
+          ? `${c.name} is starving: a Settler will be disbanded next turn.`
+          : c.size > 1
+            ? `${c.name} is starving: it will shrink next turn.`
+            : `${c.name} has no food surplus and cannot grow.`;
+        out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
         const why = g.disorderReason(c);
@@ -4580,6 +4614,8 @@ export class App {
     attackerWins: boolean;
     attackerDied: boolean;
     defenderDied: boolean;
+    /** Units that died with the defender (the engine's stack kill; 0 in a city or fortress). */
+    stackLost?: number;
   }[] = [];
   lastTurnDiff: { snap: ReturnType<App['snapshotPlayer']>; battles: App['combatHistory'] } | null = null;
 
@@ -4592,11 +4628,12 @@ export class App {
     this.combatHistory = [];
     gAny.recordCombat = (...args: unknown[]) => {
       try {
-        const [result, a, d, at] = args as [
+        const [result, a, d, at, detail] = args as [
           { attackerWins: boolean; attackerDied: boolean; defenderDied: boolean; feedback?: { attackerName: string; defenderName: string; attack: number; defense: number; damageToAttacker: number; damageToDefender: number } },
           number,
           number,
           { x: number; y: number } | null | undefined,
+          { stackLost?: number } | undefined,
         ];
         const pid = game.config.playerCivId;
         if ((a === pid || d === pid) && result?.feedback) {
@@ -4616,6 +4653,7 @@ export class App {
             attackerWins: result.attackerWins,
             attackerDied: result.attackerDied,
             defenderDied: result.defenderDied,
+            stackLost: Math.max(0, Number(detail?.stackLost) || 0),
           });
           if (this.combatHistory.length > 80) this.combatHistory.splice(0, this.combatHistory.length - 80);
         }
@@ -4655,7 +4693,13 @@ export class App {
     const out: { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] = [];
     const civAdj = (id: number) => (id === BARBARIAN_CIV_ID || g.civs[id]?.isBarbarian ? 'Barbarian' : CIVS[id]?.adjective ?? 'Enemy');
     const alive = new Set(g.units.map((u) => u.id));
-    const lost = diff.snap.units.filter((u) => !alive.has(u.id));
+    // TURN-REPORT-DISBAND-SHOWN-AS-LOST / CARAVAN-TRADE-SHOWN-AS-LOST: units the engine
+    // removed for a stated reason (trade, Help Wonder, support, fuel, founding…) are not losses.
+    const explainedGone = (id: number) => {
+      const why = typeof g.removalReason === 'function' ? g.removalReason(id) : undefined;
+      return !!why && EXPLAINED_REMOVALS.has(why);
+    };
+    const lost = diff.snap.units.filter((u) => !alive.has(u.id) && !explainedGone(u.id));
     const lostAt = new Map<string, typeof lost>();
     for (const u of lost) {
       const k = `${u.x},${u.y}`;
@@ -4667,7 +4711,6 @@ export class App {
       const foeAdj = civAdj(weAttacked ? b.defenderCivId : b.attackerCivId);
       const weWon = weAttacked ? b.attackerWins : !b.attackerWins;
       const k = b.at ? `${b.at.x},${b.at.y}` : '';
-      const stack = k ? lostAt.get(k) ?? [] : [];
       let text: string;
       // COMBAT-ATTACK-RESULT-AMBIGUOUS: say who was destroyed ("…: defeated" read as the
       // defender being beaten). Same subject-verb-object shape as the log's "X repelled Y".
@@ -4679,7 +4722,12 @@ export class App {
         else text = `${mine} attacked ${foe}; both units survived.`;
       } else {
         const mine = `Your ${b.defenderName}`;
-        const extra = !weWon && stack.length > 1 ? ` — ${stack.length} units lost in the stack` : '';
+        // TURN-REPORT-STACK-LOST-MISCOUNT: the engine's own stack-kill count, not every unit
+        // that vanished from the tile (support disbands…); never in a city or fortress.
+        const atTile = b.at ? tileAt(g.map, b.at.x, b.at.y) : undefined;
+        const sheltered = !!b.at && (!!g.cityAt(b.at.x, b.at.y) || atTile?.improvement === 'fortress');
+        const killed = sheltered ? 0 : Math.max(0, Number(b.stackLost) || 0);
+        const extra = !weWon && b.defenderDied && killed > 0 ? ` — ${killed + 1} units lost in the stack` : '';
         if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
         else text = b.defenderDied ? `${mine} was destroyed by ${foe}${extra}.` : `${mine} was damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
@@ -6751,6 +6799,9 @@ export class App {
   notifyGovernment(gov: GovernmentId): void {
     const g = this.game;
     if (!g || !this.notifs) return;
+    // GOV-RESTORED-DOUBLE-TOAST: the anarchy-tick log line ("Babylonians: Order restored: now
+    // under Senate.") already reached the stack through the turn report; one pill says it.
+    this.notifs.items = this.notifs.items.filter((o) => !(o.turn === g.turn && /Order restored/i.test(o.text)));
     this.notifs.push({ id: `gov-${g.turn}`, kind: 'info', text: `Order restored: ${getGovernment(gov).name} takes effect` });
   }
 
@@ -7972,10 +8023,12 @@ export class App {
             : 'no bonus';
     const celebTitle = celebrationName(civ);
     const needHappy = Math.ceil(city.size / 2) - city.happy;
+    // CELEBRATION-HINT-NESTED-PARENS: the hint gives the effect as its own sentence
+    // ("… needed. Effect: grows +1 each turn (rapture).") instead of nesting it in parentheses.
     const celebHtml = city.celebrating
       ? `<div class="celeb-banner" data-testid="city-celebration">${glyph('star')}<span><strong>${celebTitle}!</strong> ${celebEffect}</span></div>`
       : city.size >= 3 && govNow
-        ? `<div class="celeb-hint muted" data-testid="city-celebration-hint">Celebration: ${needHappy > 0 ? `${needHappy} more happy` : 'enough happy'}${city.unhappy > 0 ? ` and ${city.unhappy} fewer unhappy` : ''} needed (${celebEffect}).</div>`
+        ? `<div class="celeb-hint muted" data-testid="city-celebration-hint">Celebration: ${needHappy > 0 ? `${needHappy} more happy` : 'enough happy'}${city.unhappy > 0 ? ` and ${city.unhappy} fewer unhappy` : ''} needed. Effect: ${celebEffect}.</div>`
         : '';
     const mood = g.cityMoodBreakdown(city);
     const face = (kind: 'happy' | 'content' | 'unhappy', n: number) =>
@@ -8135,11 +8188,12 @@ export class App {
                           const here = u.x === city.x && u.y === city.y;
                           const where = here ? 'in city' : `${cheb(g.map, u.x, u.y, city.x, city.y)} tiles away`;
                           const cost = [shield ? `${shield} shield${shield === 1 ? '' : 's'}` : '', food ? `${food} food` : ''].filter(Boolean).join(' · ') || 'free';
-                          return `<li class="support-unit-row" title="${escAttr(`${name} — ${where} — upkeep ${cost}`)}" data-testid="support-unit">
+                          // SUPPORTED-UNIT-ROW-NOT-CLICKABLE: a row is a button — show the unit on the map.
+                          return `<li class="support-unit-item" data-testid="support-unit"><button type="button" class="support-unit-row" data-support-unit="${u.id}" title="${escAttr(`${name} — ${where} — upkeep ${cost}. Show on the map`)}" aria-label="${escAttr(`Show ${name} on the map, ${where}, upkeep ${cost}`)}">
                             <span class="prod-unit-sprite support-unit-ico" style="${unitIconStyle(u.typeId)}"></span>
                             <span class="support-name">${name}${u.veteran ? '<span class="vet-star">★</span>' : ''}<span class="muted support-where">${where}</span></span>
                             <span class="support-cost${shield || food ? ' paid' : ''}">${cost}</span>
-                          </li>`;
+                          </button></li>`;
                         })
                         .join('')
                     : `<li class="city-empty">${glyph('military')}<span>This city supports no units.</span></li>`;
@@ -8178,10 +8232,10 @@ export class App {
 
     // Growth (the ledger's food rows live here; the Trade cards finish the ledger)
     const growthSec = `<section class="city-sec city-growth" data-tab="citizens production" data-testid="yield-food">
-        <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 ? 'shrinking' : 'not growing'}</span></div>
+        <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 && city.size > 1 && !settlerFood ? 'shrinking' : 'not growing'}</span></div>
         <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
         <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
-        ${foodBoxHtml(city, foodPerTurn, needed)}
+        ${foodBoxHtml(city, foodPerTurn, needed, { settlers: settlerFood > 0 })}
       </section>`;
     const sciPct = civ.scienceRate * 10;
     const luxPct = civ.luxRate * 10;
@@ -8616,6 +8670,9 @@ export class App {
       this.showCity();
       this.updateHUD();
     });
+    overlay.querySelectorAll<HTMLButtonElement>('[data-support-unit]').forEach((b) =>
+      b.addEventListener('click', () => this.focusSupportedUnit(Number(b.dataset.supportUnit)))
+    );
     bindCityExtras(this, overlay, city);
     bindCityViewButton(this, overlay, city);
     bindPediaLinks(this, overlay);
@@ -8632,6 +8689,26 @@ export class App {
         this.maybeShowProductionPicker();
       }
     });
+  }
+
+  /**
+   * SUPPORTED-UNIT-ROW-NOT-CLICKABLE: a city's supported-unit row closes the city screen,
+   * centres the map on the unit and selects it (woken from Sentry / Fortify / sleep / Goto).
+   */
+  focusSupportedUnit(id: number): void {
+    const g = this.game;
+    if (!g) return;
+    const u = g.units.find((x) => x.id === id && x.civId === g.config.playerCivId);
+    if (!u) return;
+    this.namePromptCityId = null;
+    this.hideOverlay();
+    g.screen = 'playing';
+    this.screen = 'playing';
+    if (u.fortified || u.orders === 'sentry' || u.orders === 'sleep' || g.hasActiveGoto(u)) g.wakeUnit(u);
+    g.selectedUnitId = u.id;
+    g.cameraX = u.x;
+    g.cameraY = u.y;
+    this.updateHUD();
   }
 
   /** Set by the tech moment's "Tech tree" button; consumed when the moments finish. */

@@ -707,7 +707,7 @@ export function renderCitiesTab(app: App): string {
       (r) => `<tr class="city-row${r.disorder ? ' is-disorder' : ''}${r.city.celebrating ? ' is-celebrating' : ''}" data-city-open="${r.city.id}" data-testid="city-list-row" tabindex="0">
         <td class="c-name" data-label="City"><strong>${esc(r.city.name)}</strong>${r.city.buildings.includes('palace') ? ' <span class="cap-tag" title="Capital">★</span>' : ''}${r.disorder ? ' <span class="riot-tag" data-testid="city-flag-disorder">Riot</span>' : r.city.celebrating ? ' <span class="celeb-tag">Celebrating</span>' : ''}${
           r.food < 0
-            ? ' <span class="city-flag flag-starving" data-testid="city-flag-starving" title="Eats more than it grows: the city will shrink">Starving</span>'
+            ? ` <span class="city-flag flag-starving" data-testid="city-flag-starving" title="${r.city.size > 1 ? 'Eats more than it grows: the city will shrink' : 'Eats more than it grows: a size 1 city cannot grow (it does not shrink)'}">Starving</span>`
             : r.food === 0 && canGrow(r.city)
               ? ' <span class="city-flag flag-stagnant" data-testid="city-flag-stagnant" title="No food surplus: the city will not grow">Stagnant</span>'
               : ''
