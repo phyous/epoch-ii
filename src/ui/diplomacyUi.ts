@@ -127,10 +127,10 @@ export function attitudeTone(att: number): 'war' | 'cold' | 'neutral' | 'warm' |
   return 'war';
 }
 
-export function portraitHtml(civId: number, cls: string, testId: string): string {
+export function portraitHtml(civId: number, cls: string, testId: string, leader = CIVS[civId]?.leader ?? 'Leader'): string {
   const c = CIVS[civId]!;
   return `<div class="diplo-bust ${cls}" data-testid="${testId}" data-civ="${civId}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
-      <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${esc(c.leader)}">
+      <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${esc(leader)}">
         <img class="civ-portrait-img" alt="" decoding="async" />
         <span class="leader-hair" aria-hidden="true"></span>
       </div>
@@ -141,7 +141,7 @@ function bindPortraits(host: DiploUiHost, scope: HTMLElement): void {
   scope.querySelectorAll('.diplo-bust').forEach((el) => {
     const bust = el as HTMLElement;
     const civId = Number(bust.dataset.civ);
-    host.bindLeaderPortrait(bust, civId, CIVS[civId]?.leader ?? 'Leader');
+    host.bindLeaderPortrait(bust, civId, host.game?.civs[civId] ? host.game.leaderOf(civId) : CIVS[civId]?.leader ?? 'Leader');
   });
 }
 
@@ -426,7 +426,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const bid = sellFirst ? techBidPrice(g, civId, pid, sellFirst) : 0;
   const senate = hasSenate(me.government);
   const cities = g.cities.filter((x) => x.civId === civId).length;
-  const leader = c.leader;
+  const leader = g.leaderOf(civId);
   const title = rulerTitle(ai);
   const gov = ai.anarchyTurns > 0 ? 'anarchy' : ai.government;
 
@@ -651,7 +651,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
         <div class="au-drape au-drape--l" aria-hidden="true"></div>
         <div class="au-drape au-drape--r" aria-hidden="true"></div>
         <div class="au-arch au-tone--${tone}">
-          ${portraitHtml(civId, 'au-portrait dm-portrait', 'dm-portrait')}
+          ${portraitHtml(civId, 'au-portrait dm-portrait', 'dm-portrait', g.leaderOf(civId))}
         </div>
         <div class="au-plate">
           <h2 class="au-plate__name" id="au-leader-name" data-testid="dm-ruler">${esc(leader)}</h2>
@@ -925,9 +925,9 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
       ${host.modalTitlebar(esc(eventTitle(ev)), outcome ? '' : remaining > 1 ? `${remaining} envoys waiting` : '', 'diplo-event-x')}
       <div class="modal-body de-body">
         <div class="de-stage">
-          ${portraitHtml(ev.from, 'de-portrait', 'de-portrait')}
+          ${portraitHtml(ev.from, 'de-portrait', 'de-portrait', g.leaderOf(ev.from))}
           <div class="de-who">
-            <strong>${g.civs[ev.from] ? `${esc(rulerTitle(g.civs[ev.from]!))} ` : ''}${esc(c.leader)}</strong>
+            <strong>${g.civs[ev.from] ? `${esc(rulerTitle(g.civs[ev.from]!))} ` : ''}${esc(g.leaderOf(ev.from))}</strong>
             <span>of the ${esc(c.name)}</span>
           </div>
         </div>
@@ -981,7 +981,7 @@ export function debugQueueDiploEvent(g: Game, kind: DiploEventKind = 'demand-tri
   const ai = g.civs[from]!;
   if (!me.met.includes(from)) me.met.push(from);
   if (!ai.met.includes(pid)) ai.met.push(pid);
-  const leader = CIVS[pid]!.leader;
+  const leader = g.leaderOf(pid);
   if (kind === 'demand-tribute') {
     const gold = Math.max(20, Math.min(me.gold, tributeAmount(g, from, pid) || 50));
     if (me.gold < gold) me.gold = gold + 30;

@@ -32,6 +32,8 @@ export interface ScoreContext {
   /** Turns with no unit killed anywhere (Civ II: 3 each, max 100 points). */
   peaceTurns: number;
   barbarians: BarbarianLevel;
+  /** The game's leader names (Game.leaderOf: chosen gender, typed or edited names). */
+  leaderOf?: (civId: number) => string;
 }
 
 let scoreHost: { cities: () => City[]; ctx: () => ScoreContext } | null = null;
@@ -244,7 +246,7 @@ export function checkVictory(
   cities: City[],
   units: Unit[],
   playerCivId: number,
-  opts?: { barbarians?: BarbarianLevel }
+  opts?: { barbarians?: BarbarianLevel; leaderOf?: (civId: number) => string }
 ): VictoryInfo | null {
   const playable = civs.filter((c) => !c.isBarbarian && c.id !== BARBARIAN_CIV_ID);
   const alive = playable.filter((c) => c.alive);
@@ -273,7 +275,7 @@ export function checkVictory(
     } else {
       const def = CIVS[winner]!;
       // Civ demonyms are plural (Romans, Egyptians, …) → "have"; enclave verb agrees in number.
-      let message = `${def.name} have conquered the world under ${def.leader}!`;
+      let message = `${def.name} have conquered the world under ${opts?.leaderOf?.(winner) ?? def.leader}!`;
       if (barbCities > 0) {
         const enclaves = barbCities === 1 ? 'enclave' : 'enclaves';
         const remain = barbCities === 1 ? 'remains' : 'remain';
@@ -342,7 +344,7 @@ export function scoreVictory(civs: CivState[], cities: City[], year: number, ctx
   return {
     type: 'score',
     winnerCivId: top.civId,
-    message: `Time has run out (${when}). The ${def.name} under ${def.leader} lead history with ${top.score} points! Final scores: ${table}.`,
+    message: `Time has run out (${when}). The ${def.name} under ${ctx?.leaderOf?.(top.civId) ?? def.leader} lead history with ${top.score} points! Final scores: ${table}.`,
     scores,
   };
 }

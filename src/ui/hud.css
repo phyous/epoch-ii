@@ -966,10 +966,17 @@
   .hud2 .hud-mini-head { height: 44px; }
   .hud2 .hud-mini-x { width: 44px; height: 44px; min-height: 44px; }
   .hud2 .hud-mini-x .glyph { width: 20px; height: 20px; }
+  /* PHONE-NEXT-DISC-COVERS-ACTION-ROW: a tall stack ("5 units here") never pushes the order
+     row off screen or under the disc; the unit head scrolls, the order row stays put. */
+  .hud2 .hud-unit { max-height: calc(100% - var(--hud-h) - 8px); }
+  .hud2 .unit-panel { flex: 0 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .hud2 .action-bar { flex: none; }
 }
 
 /* ═════════════════════ Phone portrait (DIRECTION §6.2) ═════════════════════ */
-@media (max-width: 699px) and (min-height: 501px) {
+/* Also any viewport narrower than 460px, even a short one (a phone at 200% zoom is
+   195×422): the landscape rail and the corner disc need ≈ 430px side by side. */
+@media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
   .hud2 {
     --hud-edge: 10px;
     --hud-h: calc(env(safe-area-inset-top, 0px) + 8px + 52px);
@@ -977,6 +984,7 @@
     --mini-w: min(300px, calc(100vw - 20px));
     --mini-h: min(200px, 30dvh);
     --panel-h: 0px;
+    --act-row-h: 58px;
   }
   .hud2 .hud-top {
     top: calc(env(safe-area-inset-top, 0px) + 8px);
@@ -1133,8 +1141,8 @@
   .hud2 .act-btn,
   .hud2 .action-more-slot .act-btn {
     width: auto;
-    height: 58px;
-    min-height: 58px;
+    height: var(--act-row-h);
+    min-height: var(--act-row-h);
     border-radius: 6px;
     background: var(--woodgrain), linear-gradient(180deg, var(--oak-500), var(--oak-600) 60%, var(--oak-700));
     box-shadow: 0 0 0 1px var(--oak-950), inset 0 0 0 1px rgba(232, 197, 106, 0.3), inset 0 1px 0 rgba(255, 230, 180, 0.15);
@@ -1146,11 +1154,21 @@
   .hud2 .act-sheet-grid,
   .hud2 .act-sheet .improve-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
-  /* Disc overlaps the panel's top edge, bottom-right in the thumb zone */
+  /*
+   * PHONE-NEXT-DISC-COVERS-ACTION-ROW: the disc sits bottom-right in the thumb zone. With a
+   * selection card up it stands on top of the order row, in the column the card keeps free
+   * for it (.unit-panel's 118px right padding), so it can never cover an order tile. The
+   * position comes from the layout itself (dock + one row of tiles), not from a measured
+   * card height: the order row is always one row of fixed-height tiles here.
+   */
   .hud2 .next-disc,
   .hud2:not(.minimap-open) .next-disc {
     right: 12px;
-    bottom: max(calc(var(--panel-h) - 44px), calc(var(--safe-dock, 16px) + 12px));
+    bottom: calc(var(--safe-dock, 16px) + 12px);
+  }
+  .hud2:has(.hud-unit:not([data-kind='empire'])) .next-disc,
+  .hud2:not(.minimap-open):has(.hud-unit:not([data-kind='empire'])) .next-disc {
+    bottom: calc(var(--safe-dock, 16px) + var(--act-row-h) + 8px);
   }
   .next-disc-glyph { width: 26px; height: 26px; }
   .next-disc-label { font-size: var(--fs-micro); letter-spacing: 0.06em; }
@@ -1176,15 +1194,24 @@
   .hud2 > .menu-panel { display: none; }
 }
 
+/* Very narrow (a phone at 200% zoom): the unit head stacks so the name keeps the column
+   left of the disc's reserved strip instead of collapsing to nothing. */
+@media (max-width: 299px) {
+  .hud2 .uc-head { flex-wrap: wrap; gap: 6px; }
+  .hud2 .uc-main { flex: 1 1 100%; min-width: 0; }
+  .hud2 .uc-name { overflow-wrap: anywhere; }
+}
+
 /* ═════════════════ Phone landscape: left rail, disc bottom-right ═════════════════ */
-@media (max-height: 500px) {
+@media (max-height: 500px) and (min-width: 460px) {
   .hud2 {
     --hud-edge: 8px;
     --hud-h: 48px;
     --disc: 92px;
     --mini-w: 220px;
     --mini-h: 120px;
-    --rail: 300px;
+    /* The rail never reaches the disc's corner, whatever the width (disc + its margins). */
+    --rail: min(300px, calc(100vw - var(--disc) - 40px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
   }
   .hud2 .hud-top {
     height: 48px;
@@ -1314,7 +1341,7 @@
   color: var(--ink-on-oak);
 }
 .hud2 .coach-strip .coach-dismiss { min-height: 36px; padding: 0 var(--sp-3); flex: none; }
-@media (max-width: 699px) and (min-height: 501px) {
+@media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
   /* Leave the right-edge notification discs (≈56px + gap) uncovered. */
   .hud2 .coach-strip {
     top: calc(var(--hud-h) + 10px);
@@ -1324,19 +1351,19 @@
     width: calc(100% - 20px - 68px);
   }
 }
-@media (max-height: 500px) {
+@media (max-height: 500px) and (min-width: 460px) {
   .hud2 .coach-strip { top: calc(var(--hud-h) + 8px); max-width: calc(100% - 140px); }
 }
 /* Phones: an open order sheet takes the disc's place (the sheet spans the width) */
-@media (max-width: 699px) and (min-height: 501px) {
+@media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
   .hud2.act-sheet-open .next-disc { display: none; }
 }
 /* While the turn report is up on a phone, notifications stay folded to discs beside it */
-@media (max-width: 699px) and (min-height: 501px) {
+@media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
   .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif { width: 44px; padding: 0; border-radius: 50%; }
   .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif-text { display: none; }
 }
-@media (max-height: 500px) {
+@media (max-height: 500px) and (min-width: 460px) {
   .hud2 .goto-hint,
   .hud2 .goto-hint.odds-mode { top: calc(var(--hud-h) + 8px); bottom: auto; left: calc(var(--rail) + 24px); transform: none; width: min(460px, calc(100% - var(--rail) - 150px)); }
 }

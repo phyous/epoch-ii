@@ -3572,6 +3572,7 @@ export class Game {
       pollutedTiles: (civId: number) => (this.map ? countCivPollution(this.map, this.cities, civId) : 0),
       peaceTurns: this.peaceTurns ?? 0,
       barbarians: this.config.barbarians ?? 'restless',
+      leaderOf: (civId: number) => this.leaderOf(civId),
     };
   }
 
@@ -3656,6 +3657,7 @@ export class Game {
     this.updateCivScores();
     const v = checkVictory(this.civs, this.cities, this.units, this.config.playerCivId, {
       barbarians: this.config.barbarians ?? 'restless',
+      leaderOf: (civId: number) => this.leaderOf(civId),
     });
     if (v) {
       this.victory = v;
@@ -5882,12 +5884,17 @@ export class Game {
     if (disorder) {
       city.disorderTurns = (city.disorderTurns ?? 0) + 1;
       if (city.disorderTurns === 1) {
-        const why = this.disorderReason(city);
-        this.log(`${city.name} is in civil disorder!${why ? ` (${why})` : ''}`, 'city', city);
+        // AI-DISORDER-HIJACKS-STATUS: like the celebration notices, only our own cities speak
+        // on the status line; a foreign city's riot is a quiet log line without its causes.
+        if (city.civId === this.config.playerCivId) {
+          const why = this.disorderReason(city);
+          this.log(`${city.name} is in civil disorder!${why ? ` (${why})` : ''}`, 'city', city);
+        } else this.logQuiet(`${city.name} is in civil disorder!`, 'city', city);
       }
     } else {
       if (wasDisordered) {
-        this.log(`${city.name} restored order.`, 'city', city);
+        if (city.civId === this.config.playerCivId) this.log(`${city.name} restored order.`, 'city', city);
+        else this.logQuiet(`${city.name} restored order.`, 'city', city);
       }
       city.disorderTurns = 0;
     }
@@ -7334,7 +7341,7 @@ export class Game {
     return {
       civId: this.config.playerCivId,
       civName: def?.name ?? '',
-      leader: def?.leader ?? '',
+      leader: this.leaderOf(this.config.playerCivId),
       turn: this.turn,
       year: this.year,
       mapSize: this.config.mapSize,
