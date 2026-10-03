@@ -552,6 +552,8 @@ export class App {
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
   disbandArmTimer: number | null = null;
+  /** The More sheet was opened by arming Disband (Shift+D) and folds when the arm lapses. */
+  disbandOpenedSheet = false;
   /** Turn report entries shown after End Turn. */
   turnReportTimer: number | null = null;
   /** Touch long-press → Goto (mirrors right-click). */
@@ -982,11 +984,11 @@ export class App {
               <button type="button" class="btn btn--icon" data-testid="btn-civ-prev" aria-label="Previous civilization" title="Previous civilization">${glyph('chevleft')}</button>
               <div class="ng2__arch" data-testid="civ-arch" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
                 <div class="civ-portrait" data-testid="civ-portrait" data-civ="${selected.id}" style="--civ-color:${selected.color}; --civ-dark:${selected.colorDark}">
-                  <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${selected.leader}">
+                  <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${esc(o.leaderName.trim() || leaderFor(selected, o.leaderFemale))}">
                     <img class="civ-portrait-img" data-testid="civ-portrait-img" alt="" decoding="async" />
                     <span class="leader-hair" aria-hidden="true"></span>
                   </div>
-                  <div class="civ-portrait-label">${selected.leader}</div>
+                  <div class="civ-portrait-label">${esc(o.leaderName.trim() || leaderFor(selected, o.leaderFemale))}</div>
                   <div class="civ-portrait-civ">${selected.name}</div>
                 </div>
               </div>
@@ -1004,7 +1006,7 @@ export class App {
               <div class="ng2__grid form-grid">
                 <label class="field full">Civilization
                   <select name="sel-civ" data-testid="sel-civ">
-                    ${civOptions.map((c) => `<option value="${c.id}" ${c.id === o.civId ? 'selected' : ''}>${c.leader} — ${c.name}</option>`).join('')}
+                    ${civOptions.map((c) => `<option value="${c.id}" ${c.id === o.civId ? 'selected' : ''}>${esc(leaderFor(c, o.leaderFemale))} — ${esc(c.name)}</option>`).join('')}
                   </select>
                 </label>
                 <label class="field">Leader name
@@ -1152,6 +1154,11 @@ export class App {
       portrait.querySelector('.civ-portrait-inner')!.setAttribute('aria-label', `Portrait of ${leader}`);
       portrait.querySelector('.civ-portrait-label')!.textContent = leader;
       leaderInput.placeholder = leaderFor(c, genderSel.value === 'f');
+      // PLAYER-LEADER-NAME-IGNORED-IN-HUD: the civ list names the leader of the chosen gender.
+      for (const opt of civSel.options) {
+        const oc = CIVS[Number(opt.value)];
+        if (oc) opt.textContent = `${leaderFor(oc, genderSel.value === 'f')} — ${oc.name}`;
+      }
       const civName = portrait.querySelector('.civ-portrait-civ');
       if (civName) civName.textContent = c.name;
       const trait = this.root.querySelector('[data-testid="civ-trait"]');
@@ -4836,7 +4843,8 @@ export class App {
       if (ev) this.afterOrdersUi(ev);
       return;
     }
-    // Any real order closes the phone sub-sheet.
+    // Any real order closes the phone sub-sheet (arming Disband reopens More below).
+    const sheetWas = this.actionSheet;
     this.actionSheet = null;
     // PLAY86 (ODDS-PREVIEW-STUCK): a command (Fortify, Sentry, Skip…) ends the odds preview.
     this.clearAttackPreview();
@@ -4986,9 +4994,17 @@ export class App {
         if (this.disbandArmedId !== u.id) {
           // Two-tap confirm (no native dialogs on touch)
           this.disbandArmedId = u.id;
+          // DISBAND-CONFIRM-HIDDEN-IN-MORE-SHEET: when Disband lives in More, keep (or open)
+          // that sheet so its 'Confirm?' is on screen for the second tap.
+          const onBar = !!this.root.querySelector('[data-testid="action-buttons"] [data-action="disband"]');
+          if (!onBar) this.actionSheet = 'more';
+          this.disbandOpenedSheet = !onBar && sheetWas !== 'more';
           if (this.disbandArmTimer !== null) window.clearTimeout(this.disbandArmTimer);
           this.disbandArmTimer = window.setTimeout(() => {
             this.disbandArmedId = null;
+            // A sheet opened only to show the confirmation folds away again.
+            if (this.disbandOpenedSheet && this.actionSheet === 'more') this.actionSheet = null;
+            this.disbandOpenedSheet = false;
             this.renderActionBar();
           }, 3500);
           this.renderActionBar();
@@ -4996,6 +5012,7 @@ export class App {
           return;
         }
         this.disbandArmedId = null;
+        this.disbandOpenedSheet = false;
         // Civ II: disbanding inside a city adds half the unit's shields to production.
         const dmsg = g.disbandUnit(u);
         g.selectedUnitId = null;
@@ -6169,7 +6186,9 @@ export class App {
   actionSlots(): number {
     const w = typeof innerWidth === 'number' ? innerWidth : 390;
     const h = typeof innerHeight === 'number' ? innerHeight : 844;
-    if (h <= 500) return 5; // landscape phone: a 2×3 grid in the left rail
+    // Landscape phone: a 2×3 grid in the left rail. The rail layout needs ≥ 460px (hud.css);
+    // narrower short screens (e.g. a zoomed portrait phone) use the portrait bar.
+    if (h <= 500 && w >= 460) return 5;
     if (w < 330) return 3;
     return w < 700 ? 4 : 5;
   }
@@ -6945,11 +6964,13 @@ export class App {
     const civEl = this.root.querySelector('[data-testid="hud-civ"]');
     if (civEl) {
       const crest = `<span class="hud-crest" style="--civ:${def.color}" aria-hidden="true">${glyph('crown', 'glyph hud-crest-glyph')}</span>`;
-      const html = `${crest}<span class="hud-civ-copy"><span class="hud-civ-name">${escAttr(def.name)}</span><span class="hud-civ-sub">${escAttr(def.leader)} · ${escAttr(governmentLabel(civ))}</span></span>`;
+      // PLAYER-LEADER-NAME-IGNORED-IN-HUD: the player's chosen / typed / edited leader name.
+      const leaderName = g.leaderOf(g.config.playerCivId);
+      const html = `${crest}<span class="hud-civ-copy"><span class="hud-civ-name">${escAttr(def.name)}</span><span class="hud-civ-sub">${escAttr(leaderName)} · ${escAttr(governmentLabel(civ))}</span></span>`;
       if (civEl.innerHTML !== html) civEl.innerHTML = html;
-      civEl.setAttribute('title', `${def.name} — ${def.leader} · ${governmentLabel(civ)}`);
+      civEl.setAttribute('title', `${def.name} — ${leaderName} · ${governmentLabel(civ)}`);
       const dt = this.root.querySelector('.drawer-title');
-      if (dt) dt.innerHTML = `<span class="civ-swatch" style="background:${def.color}"></span> ${def.name} <span class="drawer-leader">— ${def.leader}</span>`;
+      if (dt) dt.innerHTML = `<span class="civ-swatch" style="background:${def.color}"></span> ${def.name} <span class="drawer-leader">— ${escAttr(leaderName)}</span>`;
     }
     {
       // Empire mood well: happy vs unhappy citizens across our cities.
@@ -9514,7 +9535,7 @@ export class App {
     overlay.classList.remove('hidden');
     const bust = (c: (typeof CIVS)[number]) =>
       `<div class="diplo-bust dl-bust" data-testid="diplo-bust-${c.id}" data-civ="${c.id}" style="--civ-color:${c.color}; --civ-dark:${c.colorDark}">
-        <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${escAttr(c.leader)}">
+        <div class="civ-portrait-inner" role="img" aria-label="Portrait of ${escAttr(g.leaderOf(c.id))}">
           <img class="civ-portrait-img" alt="" decoding="async" />
           <span class="leader-hair" aria-hidden="true"></span>
         </div>
@@ -9534,7 +9555,7 @@ export class App {
           return `<article class="diplo-row dl-card diplo-row-elim" data-testid="diplo-${c.id}" style="${style}">
             <div class="dl-medal">${bust(c)}<span class="dl-att">Gone</span></div>
             <div class="dl-body">
-              <h3 class="dl-name">${escAttr(c.leader)}</h3>
+              <h3 class="dl-name">${escAttr(g.leaderOf(c.id))}</h3>
               <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill">Eliminated</span></div>
             </div>
           </article>`;
@@ -9561,9 +9582,9 @@ export class App {
         const sendTitle = canSend ? `Send gift (treasury ${treasury})` : 'Treasury empty — cannot send gift';
         // Quick treaty buttons only show when they can act (the audience has the full terms).
         return `<article class="diplo-row dl-card dl-tone--${attitudeTone(att)}" data-testid="diplo-${c.id}" style="${style}">
-          <div class="dl-medal" data-medal="${c.id}" role="button" tabindex="0" aria-label="Meet ${escAttr(c.leader)}">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
+          <div class="dl-medal" data-medal="${c.id}" role="button" tabindex="0" aria-label="Meet ${escAttr(g.leaderOf(c.id))}">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
           <div class="dl-body">
-            <h3 class="dl-name">${escAttr(c.leader)}</h3>
+            <h3 class="dl-name">${escAttr(g.leaderOf(c.id))}</h3>
             <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}">${rel}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
             ${since ? `<div class="dl-since muted" data-testid="diplo-since-${c.id}">${escAttr(since)}</div>` : ''}
             <div class="dl-traits">${traitLabels(c.id).join(' · ')}</div>
@@ -9599,7 +9620,7 @@ export class App {
     overlay.querySelectorAll('.diplo-bust').forEach((el) => {
       const bustEl = el as HTMLElement;
       const civId = Number(bustEl.dataset.civ);
-      const leader = CIVS[civId]?.leader ?? 'Leader';
+      const leader = g.leaderOf(civId);
       this.bindLeaderPortrait(bustEl, civId, leader);
     });
     overlay.querySelectorAll('[data-war]').forEach((btn) => {

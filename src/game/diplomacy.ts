@@ -70,7 +70,8 @@ export function meet(a: CivState, b: CivState): string {
   ensureAttitude(b, a.id);
   const ca = CIVS[a.id]!;
   const cb = CIVS[b.id]!;
-  return `${ca.leader} of the ${ca.name} meets ${cb.leader} of the ${cb.name}.`;
+  // PLAYER-LEADER-NAME-IGNORED-IN-HUD: the game's leader names (chosen gender, typed, edited).
+  return `${leaderOf(a.id)} of the ${ca.name} meets ${leaderOf(b.id)} of the ${cb.name}.`;
 }
 
 export function declareWar(a: CivState, b: CivState): string {

@@ -210,7 +210,7 @@ export function renderAttitudeTab(app: App): string {
         .map((p) => `<li class="${p.value > 0 ? 'pos' : 'neg'}"><span>${esc(p.label)}</span><b>${p.value > 0 ? '+' : ''}${p.value}</b></li>`)
         .join('');
       return `<div class="card att-civ" data-testid="att-civ-${c.id}">
-        <div class="card att-civ-head">${swatch(c.id)}<strong>${esc(CIVS[c.id]?.leader ?? '')} of the ${esc(civName(c.id))}</strong>
+        <div class="card att-civ-head">${swatch(c.id)}<strong>${esc(g.leaderOf(c.id))} of the ${esc(civName(c.id))}</strong>
           <span class="chip ${b.total >= 20 ? 'chip--go' : b.total < -40 ? 'chip--war' : b.total < -10 ? 'chip--ochre' : ''}" data-testid="att-word">${esc(b.label)}</span><span class="chip">${esc(relationLabel(pc, c.id))}</span></div>
         ${parts ? `<ul class="att-parts">${parts}</ul>` : '<p class="muted">No strong feelings either way.</p>'}
       </div>`;
@@ -355,7 +355,7 @@ export function renderIntelTab(app: App): string {
   const rivals = majorCivs(g).filter((c) => c.id !== pc.id && pc.met.includes(c.id));
   const cards = rivals
     .map((c) => {
-      const head = `<div class="intel-head">${swatch(c.id)}<strong>${esc(civName(c.id))}</strong><span class="muted">${esc(CIVS[c.id]?.leader ?? '')}</span><span class="chip intel-rel">${esc(relationLabel(pc, c.id))}</span></div>`;
+      const head = `<div class="intel-head">${swatch(c.id)}<strong>${esc(civName(c.id))}</strong><span class="muted">${esc(g.leaderOf(c.id))}</span><span class="chip intel-rel">${esc(relationLabel(pc, c.id))}</span></div>`;
       if (!pc.embassies.includes(c.id)) {
         return `<div class="card intel-card no-embassy" data-testid="intel-civ-${c.id}">${head}<p class="muted">No embassy. Send a Diplomat into one of their cities, or build Marco Polo's Embassy, to see their government, cities and advances.</p></div>`;
       }

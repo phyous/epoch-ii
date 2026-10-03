@@ -158,6 +158,22 @@ export function exportSave(app: App, key: string | null): boolean {
 }
 
 /**
+ * The player's leader in a saved game, as Game.leaderOf names it: an Edit King rename, the
+ * name typed at New Game, else the chosen gender's leader, else the civ default.
+ */
+function savedLeaderName(data: { config?: unknown; civs?: unknown[] }, civId: number): string {
+  const def = CIVS[civId];
+  if (!def) return '';
+  const cfg = (data.config ?? {}) as { leaderName?: string; leaderFemale?: boolean };
+  const civ = (data.civs?.[civId] ?? null) as { leaderName?: string } | null;
+  return (
+    civ?.leaderName?.trim() ||
+    cfg.leaderName?.trim() ||
+    (cfg.leaderFemale === true ? def.leaderFemale : cfg.leaderFemale === false ? def.leaderMale : def.leader)
+  );
+}
+
+/**
  * Import a save file's text into a new named slot. Accepts our export wrapper or a raw
  * save object. Returns the slot key, or an error for the UI.
  */
@@ -185,7 +201,7 @@ export function importSaveText(text: string, filename = 'save.json'): { ok: bool
   const r = writeSlot(key, data, {
     civId,
     civName: CIVS[civId]?.name ?? '',
-    leader: CIVS[civId]?.leader ?? '',
+    leader: savedLeaderName(data, civId),
     turn: data.turn ?? 0,
     year: data.year ?? 0,
     mapSize: data.config.mapSize ?? '',

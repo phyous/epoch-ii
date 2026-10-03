@@ -39,7 +39,6 @@ import {
   hasVendetta,
 } from './diplomacy';
 
-const leader = (id: number) => CIVS[id]!.leader;
 const civName = (id: number) => CIVS[id]!.name;
 /** SENATE-CEASEFIRE-LOG-PLURAL: "the Indian cease-fire", not "the Indians cease-fire". */
 const civAdj = (id: number) => CIVS[id]?.adjective ?? CIVS[id]?.name ?? 'foreign';
@@ -122,7 +121,7 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
       queueDiploEvent(game, {
         from: civ.id,
         kind: 'senate-ceasefire',
-        text: `${leader(civ.id)} offers a cease-fire. Your ${gov} has accepted it on your behalf; the fighting stops.`,
+        text: `${game.leaderOf(civ.id)} offers a cease-fire. Your ${gov} has accepted it on your behalf; the fighting stops.`,
       });
       game.log(`Your ${gov} accepts the ${civAdj(civ.id)} cease-fire.`, 'diplomacy');
       game.notifyDiplomacyAudio('peace');
