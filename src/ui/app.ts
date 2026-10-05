@@ -54,7 +54,7 @@ import {
   type LogFilter,
   type CitySortKey,
 } from './screens';
-import { areAtWar, relationLabel, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
+import { areAtWar, relationLabel, ceasefireLeftText, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
@@ -539,6 +539,27 @@ export class App {
   drawerOpen = false;
   /** Explicit Goto mode (button / G key): next map tap previews a route. */
   gotoMode = false;
+  /**
+   * GOTO-CONFIRM-CLICKTHROUGH: the Goto / attack banner owns its rectangle. `rect` is where it
+   * stood when one of its controls was last pressed; map presses there are swallowed until
+   * `until`, so the second tap of a quick double tap (or a double click) on Go / Cancel never
+   * lands on the map that the hidden banner just uncovered.
+   */
+  bannerShield: { rect: { left: number; top: number; right: number; bottom: number }; until: number } | null = null;
+
+  /** True when a map press at (x, y) belongs to the Goto / attack banner, not the map. */
+  overMapBanner(x: number, y: number): boolean {
+    const inside = (r: { left: number; top: number; right: number; bottom: number }) => x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4;
+    const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
+    if (hint && !hint.classList.contains('hidden')) {
+      const r = hint.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && inside(r)) return true;
+    }
+    const sh = this.bannerShield;
+    if (sh && performance.now() < sh.until && inside(sh.rect)) return true;
+    return false;
+  }
+
   gotoPreview: null | {
     unitId: number;
     /** Tapped tile (confirm = same tile again). */
@@ -1521,6 +1542,17 @@ export class App {
     this.clearGotoPreview();
 
     canvas.addEventListener('pointerdown', (e) => this.onMapPointerDown(e));
+    // GOTO-CONFIRM-CLICKTHROUGH: remember where the banner stood when it was pressed (capture
+    // phase, before Go / Cancel hide it), so a follow-up press there is not a map tap.
+    const banner = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
+    banner?.addEventListener(
+      'pointerdown',
+      () => {
+        const r = banner.getBoundingClientRect();
+        if (r.width > 0) this.bannerShield = { rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, until: performance.now() + 650 };
+      },
+      { capture: true }
+    );
     canvas.addEventListener('pointermove', (e) => this.onMapPointerMove(e));
     canvas.addEventListener('pointerup', (e) => this.onMapPointerUp(e));
     canvas.addEventListener('pointerleave', () => {
@@ -2066,6 +2098,7 @@ export class App {
   onMapContextMenu(e: MouseEvent): void {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
+    if (this.overMapBanner(e.clientX, e.clientY)) return;
     const u = g.selectedUnit();
     // View Pieces mode, or no unit of ours selected: right-click inspects the tile (PRES-25).
     if (view.pieces || !u || u.civId !== g.config.playerCivId) {
@@ -2126,6 +2159,8 @@ export class App {
       return;
     }
     if (!canvas || this.screen !== 'playing') return;
+    // GOTO-CONFIRM-CLICKTHROUGH: a press on (or just after) the Goto banner is never a map press.
+    if (this.overMapBanner(e.clientX, e.clientY)) return;
     this.lastPointerType = e.pointerType;
     this.sawPointer = true;
     // Middle-button drag pans the map (never a tap); other non-left buttons are ignored.
@@ -2375,6 +2410,7 @@ export class App {
   onMapTap(e: PointerEvent): void {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
+    if (this.overMapBanner(e.clientX, e.clientY)) return;
     const t = this.pressTile(e);
     if (!t) return;
     if (this.targetMode) {
@@ -3568,6 +3604,7 @@ export class App {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r || this.screen !== 'playing') return;
+    if (this.overMapBanner(e.clientX, e.clientY)) return;
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
     const city = g.cityAt(tile.x, tile.y);
@@ -9561,6 +9598,8 @@ export class App {
           </article>`;
         }
         const rel = relationLabel(civ, c.id);
+        // DIPLO-CEASEFIRE-TURNS-HIDDEN: the countdown stays on the card after the herald closes.
+        const ceaseLeft = rel === 'Cease-fire' ? ceasefireLeftText(civ, c.id) : '';
         // LOG-DIPLOMACY-HISTORY-LOST: when this status began ("Peace since T106"); unknown → nothing.
         g.syncTreatyHistory();
         const since = g.treatyHistoryLine(c.id);
@@ -9585,7 +9624,7 @@ export class App {
           <div class="dl-medal" data-medal="${c.id}" role="button" tabindex="0" aria-label="Meet ${escAttr(g.leaderOf(c.id))}">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
           <div class="dl-body">
             <h3 class="dl-name">${escAttr(g.leaderOf(c.id))}</h3>
-            <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}">${rel}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
+            <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}" data-testid="diplo-treaty-${c.id}">${rel}${ceaseLeft ? ` · <span class="dl-pill__left" data-testid="diplo-cease-left-${c.id}">${ceaseLeft}</span>` : ''}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
             ${since ? `<div class="dl-since muted" data-testid="diplo-since-${c.id}">${escAttr(since)}</div>` : ''}
             <div class="dl-traits">${traitLabels(c.id).join(' · ')}</div>
             ${

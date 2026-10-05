@@ -225,6 +225,28 @@ export function relationLabel(a: CivState, bId: number): string {
   return 'No treaty';
 }
 
+/**
+ * DIPLO-CEASEFIRE-TURNS-HIDDEN: turns left on a cease-fire between `a` and `bId`, or null when
+ * there is none. Cease-fires are the only timed treaty (peace and alliances are open-ended).
+ */
+export function ceasefireTurnsLeft(a: CivState, bId: number): number | null {
+  const c = Array.isArray(a.ceasefires) ? a.ceasefires.find((x) => x.id === bId) : undefined;
+  return c && Number.isFinite(c.turns) && c.turns > 0 ? Math.round(c.turns) : null;
+}
+
+/** "12 turns left" / "1 turn left" for a cease-fire, or '' when there is none. */
+export function ceasefireLeftText(a: CivState, bId: number): string {
+  const n = ceasefireTurnsLeft(a, bId);
+  return n === null ? '' : `${n} turn${n === 1 ? '' : 's'} left`;
+}
+
+/** relationLabel for display: "Cease-fire · 12 turns left" when the treaty is timed. */
+export function relationText(a: CivState, bId: number): string {
+  const rel = relationLabel(a, bId);
+  const left = rel === 'Cease-fire' ? ceasefireLeftText(a, bId) : '';
+  return left ? `${rel} · ${left}` : rel;
+}
+
 export function attitudeLabel(n: number): string {
   if (n >= 50) return 'Enthusiastic';
   if (n >= 20) return 'Cordial';
