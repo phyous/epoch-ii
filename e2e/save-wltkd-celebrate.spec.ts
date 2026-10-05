@@ -259,3 +259,45 @@ test.describe('FOOD-WLTKD-WORDING', () => {
     await expect(page.getByTestId('food-box')).toContainText('Grows next turn (rapture)');
   });
 });
+
+test.describe('QUICKSAVE-NO-DELETE', () => {
+  test('the Quick Save slot has the same two-press Delete as other saves', async ({ page }) => {
+    await boot(page);
+    await page.keyboard.press('Control+s');
+    await page.getByTestId('saves-modal').waitFor();
+    // Write the Quick Save (empty slot: one press).
+    await page.getByTestId('save-to-epoch-ii-save').first().click();
+    await expect.poll(() => page.evaluate(() => !!localStorage.getItem('epoch-ii-save'))).toBe(true);
+    const del = page.getByTestId('del-epoch-ii-save');
+    await expect(del).toBeVisible();
+    await del.click();
+    await expect(del).toHaveText('Delete?');
+    expect(await page.evaluate(() => !!localStorage.getItem('epoch-ii-save'))).toBe(true);
+    await del.click();
+    await expect.poll(() => page.evaluate(() => !!localStorage.getItem('epoch-ii-save'))).toBe(false);
+    await expect(page.getByTestId('del-epoch-ii-save')).toHaveCount(0);
+    await expect(page.getByTestId('save-row-epoch-ii-save')).toContainText('Empty slot');
+  });
+});
+
+test.describe('SCIENCE-ETA-JUMPS', () => {
+  test('the HUD research tooltip explains the ETA; it is ceil((cost − progress) / beakers now)', async ({ page }) => {
+    await boot(page);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const civ = g.playerCiv;
+      if (!civ.researching) civ.researching = g.availableTechs?.(civ)?.[0]?.id ?? civ.researching;
+      w.__epochApp.updateHUD();
+      const beakers = g.researchBeakers(civ);
+      const cost = g.researchCost(civ, civ.researching);
+      const eta = g.researchTurns(civ);
+      const title = document.querySelector('[data-testid="hud-science"]')?.getAttribute('title') ?? '';
+      return { beakers, cost, eta, progress: civ.researchProgress, title };
+    });
+    expect(r.beakers).toBeGreaterThan(0);
+    expect(r.eta).toBe(Math.ceil((r.cost - r.progress) / r.beakers));
+    expect(r.title).toContain(`${Math.min(r.progress, r.cost)}/${r.cost} beakers at +${r.beakers}/turn`);
+    expect(r.title).toMatch(/follow this turn's science output/);
+  });
+});

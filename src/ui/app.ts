@@ -6798,6 +6798,7 @@ export class App {
       // HUD-RESEARCH-ETA: show turns ETA (matches tech modal / empire glance), not raw beakers
       let prog = '';
       let noSci = '';
+      let etaWhy = '';
       if (civ.researching) {
         const techDef = TECHS.find((t) => t.id === civ.researching);
         if (techDef) {
@@ -6808,9 +6809,15 @@ export class App {
             turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
           // '∞' alone is cryptic — say why research is stalled.
           if (turns === Infinity) noSci = this.noScienceReason(civ);
+          // SCIENCE-ETA-JUMPS: say what the turns-left is made of. It is re-read every turn
+          // from this turn's beakers, so it can rise without losing any stored beakers.
+          else {
+            const cost = g.researchCost(civ, techDef.id);
+            etaWhy = ` · ${Math.min(civ.researchProgress ?? 0, cost)}/${cost} beakers at +${beakers}/turn. Turns left follow this turn's science output (science rate, luxuries, disorder, city sizes) and rise when you gain another advance (each one known raises the cost).`;
+          }
         }
       }
-      const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}`;
+      const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}${etaWhy}`;
       const etaShort = prog ? prog.replace(/[()\s~]|turns?/g, '') + 't' : '';
       sciEl.setAttribute('title', fullLabel);
       const pct = (() => {

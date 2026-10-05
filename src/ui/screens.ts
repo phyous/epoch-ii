@@ -389,12 +389,10 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         ? `<button type="button" data-save-to="${key}" data-testid="save-to-${key}" class="btn btn--sm ${isArmedSave ? 'btn--danger armed' : 'btn--secondary'}">${isArmedSave ? 'Overwrite?' : 'Save here'}</button>`
         : '';
     const loadBtn = `<button type="button" class="btn btn--sm ${primaryLoad === key ? 'btn--primary' : 'btn--secondary'}" data-load="${key}" data-testid="load-${key}">${glyph('load')}Load</button>`;
-    const delBtn =
-      kind !== 'quick'
-        ? isArmedDel
-          ? `<button type="button" class="btn btn--sm btn--danger armed" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${title}">Delete?</button>`
-          : `<button type="button" class="btn btn--icon btn--sm btn--ghost sv-icon" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${title}" title="Delete this save">${glyph('disband')}</button>`
-        : '';
+    // QUICKSAVE-NO-DELETE: the Quick Save gets the same two-press Delete as every other save.
+    const delBtn = isArmedDel
+      ? `<button type="button" class="btn btn--sm btn--danger armed" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${title}">Delete?</button>`
+      : `<button type="button" class="btn btn--icon btn--sm btn--ghost sv-icon" data-del="${key}" data-testid="del-${key}" aria-label="Delete ${title}" title="Delete this save">${glyph('disband')}</button>`;
     const expBtn = `<button type="button" class="btn btn--icon btn--sm btn--ghost sv-icon save-export" data-export="${key}" data-testid="export-${key}" title="Download this save as a file" aria-label="Export ${title} to a file">${glyph('unload')}</button>`;
     const kindLabel = kind === 'named' ? 'Named save' : kind === 'auto' ? 'Autosave' : kind === 'quick' ? 'Quick save' : 'Slot';
     return `<li class="sv-card${kind === 'named' ? ' named' : ''}${primaryLoad === key ? ' is-newest' : ''}" data-testid="save-row-${key}" style="--crest:${def?.color ?? '#8a7a5a'}">
