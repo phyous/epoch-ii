@@ -5912,6 +5912,52 @@ export class Game {
     else this.logQuiet(msg, 'info', rioting);
   }
 
+  /**
+   * Rapture growth (Senate / Commonwealth "We Love the King Day"): will this city grow +1
+   * at the end of the turn, and if not, why. null when the government has no rapture
+   * growth or the city is not celebrating. `foodGain` defaults to the city's current net
+   * food (the city screen); processCity passes its own. Rules (Civ II): size 3+, in order,
+   * net food +1 or more, room to grow (Aqueduct / Sewer) — and, so the growth cannot starve
+   * the city right back, the city must still have a food surplus of 0+ with the new citizen
+   * placed (FOOD-WLTKD-WORDING / CELEBRATE-AND-STARVE).
+   */
+  raptureOutlook(
+    city: City,
+    foodGain?: number,
+    disorder?: boolean
+  ): { grows: boolean; reason: 'grows' | 'disorder' | 'small' | 'capped' | 'no-surplus' | 'would-starve'; grownFood?: number } | null {
+    const civ = this.civs[city.civId];
+    if (!civ || !city.celebrating || civ.anarchyTurns > 0) return null;
+    const gov = activeGovernment(civ);
+    if (!gov.raptureGrow) return null;
+    if (disorder ?? isInDisorder(city)) return { grows: false, reason: 'disorder' };
+    if (city.size < 3) return { grows: false, reason: 'small' };
+    if (!canGrow(city)) return { grows: false, reason: 'capped' };
+    const gain = foodGain ?? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food;
+    if (gain < 1) return { grows: false, reason: 'no-surplus' };
+    const grownFood = this.foodAfterOneMoreCitizen(city);
+    if (grownFood < 0) return { grows: false, reason: 'would-starve', grownFood };
+    return { grows: true, reason: 'grows', grownFood };
+  }
+
+  /** Net food per turn if the city gained one citizen now (placed as growth would place it). */
+  foodAfterOneMoreCitizen(city: City): number {
+    const civ = this.civs[city.civId];
+    if (!civ) return 0;
+    const trial: City = {
+      ...city,
+      size: city.size + 1,
+      worked: (Array.isArray(city.worked) ? city.worked : []).map((o) => ({ dx: o.dx, dy: o.dy })),
+      specialists: { ...{ entertainer: 0, taxman: 0, scientist: 0 }, ...(city.specialists ?? {}) },
+    };
+    try {
+      arrangeOnGrowth(trial, this.map);
+      return calcCityYield(trial, this.map, civ, this.capitalDistance(city), this.cities).food;
+    } catch {
+      return 0;
+    }
+  }
+
   processCity(city: City): void {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian) return;
@@ -5981,8 +6027,9 @@ export class Game {
 
     city.food += foodGain;
     const needed = foodNeeded(city);
-    const rapture =
-      gov.raptureGrow && city.celebrating && !disorder && foodGain >= 1 && city.size >= 3 && canGrow(city);
+    // CELEBRATE-AND-STARVE: rapture only when the newcomer can be fed (raptureOutlook), so a
+    // city never grows by rapture and then starves back on the same food accounting.
+    const rapture = this.raptureOutlook(city, foodGain, disorder)?.grows === true;
     if (rapture) {
       // Rapture growth: celebrating Senate/Commonwealth cities grow each turn.
       city.food = Math.min(city.food, needed);

@@ -120,3 +120,142 @@ test.describe('SAVE-NAME-DIGITS-HYPHEN', () => {
     expect(await namedSaves(page)).toEqual([]);
   });
 });
+
+/** Senate city of size 6 with +1 food whose only free tiles are bare mountains (0 food). */
+async function raptureFixture(page: Page, opts: { forestWorked?: boolean } = {}) {
+  return page.evaluate((o) => {
+    const w = window as unknown as W & { __raptureCityId?: number };
+    const g = w.__epochGame;
+    w.__epochApp.hideOverlay();
+    g.playerCiv.government = 'senate';
+    g.playerCiv.anarchyTurns = 0;
+    const city = g.cities.find((c: any) => c.civId === g.config.playerCivId)!;
+    w.__raptureCityId = city.id;
+    for (const u of [...g.units]) if (u.homeCityId === city.id && g.getUnitType(u.typeId).settler) g.removeUnit(u, 'disband');
+    city.buildings = city.buildings.filter((b: string) => b !== 'granary');
+    const offs: { dx: number; dy: number }[] = [];
+    for (let dy = -2; dy <= 2; dy++)
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+        const t = g.map.tiles[city.y + dy]?.[city.x + dx];
+        if (!t) continue;
+        t.terrain = dx === 0 && dy === 0 ? 'plains' : 'mountains';
+        t.river = false;
+        t.riverMask = 0;
+        t.special = null;
+        t.improvement = null;
+        t.pollution = false;
+        if (dx || dy) offs.push({ dx, dy });
+      }
+    const worked = offs.slice(0, 6);
+    worked.forEach((of, i) => {
+      g.map.tiles[city.y + of.dy][city.x + of.dx].terrain = i === 5 && o.forestWorked !== false ? 'forest' : 'grassland';
+    });
+    city.size = 6;
+    city.food = 0;
+    city.worked = worked;
+    city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+    // Keep the city celebrating and in order (the mood itself is not under test here).
+    g.refreshCityMood = (c: any) => {
+      c.happy = c.size;
+      c.content = 0;
+      c.unhappy = 0;
+      c.angry = 0;
+      c.celebrating = true;
+    };
+    g.refreshCityMood(city);
+    return city.id;
+  }, opts);
+}
+
+test.describe('CELEBRATE-AND-STARVE', () => {
+  test('a celebrating city never rapture-grows into starvation; it stores the food instead', async ({ page }) => {
+    await boot(page);
+    const id = await raptureFixture(page);
+    const r = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const city = g.cities.find((c: any) => c.id === id)!;
+      const name = city.name;
+      const sizes: number[] = [city.size];
+      const foods: number[] = [city.food];
+      const before = g.logEntries.length;
+      for (let i = 0; i < 4; i++) {
+        g.processCity(city);
+        sizes.push(city.size);
+        foods.push(city.food);
+      }
+      const lines = g.logEntries.slice(before).map((e: any) => String(e.text)).filter((t: string) => t.includes(name));
+      return { sizes, foods, grew: lines.filter((t: string) => /rapture/.test(t)).length, starved: lines.filter((t: string) => /starved/.test(t)).length, outlook: g.raptureOutlook?.(city) ?? null };
+    }, id);
+    // Base: 6 → 7 (rapture) → 6 (starved) → 7 → 6…
+    expect(r.starved).toBe(0);
+    expect(r.grew).toBe(0);
+    expect(r.sizes.every((s) => s === 6)).toBe(true);
+    expect(r.foods[4]).toBeGreaterThan(r.foods[0]);
+    expect(r.outlook).toMatchObject({ grows: false, reason: 'would-starve' });
+  });
+
+  test('a celebrating city whose newcomer is fed still rapture-grows every turn', async ({ page }) => {
+    await boot(page);
+    const id = await raptureFixture(page, { forestWorked: false });
+    // Feed the newcomer: grassland next to the city instead of bare mountain.
+    const r = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const city = g.cities.find((c: any) => c.id === id)!;
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const t = g.map.tiles[city.y + dy]?.[city.x + dx];
+          if (t && (dx || dy)) t.terrain = 'grassland';
+        }
+      const sizes = [city.size];
+      for (let i = 0; i < 2; i++) {
+        g.processCity(city);
+        sizes.push(city.size);
+      }
+      return { sizes };
+    }, id);
+    expect(r.sizes).toEqual([6, 7, 8]);
+  });
+});
+
+test.describe('FOOD-WLTKD-WORDING', () => {
+  test('the celebration banner only promises growth when rapture will grow the city', async ({ page }) => {
+    await boot(page);
+    const id = await raptureFixture(page);
+    const banner = page.getByTestId('city-celebration');
+    await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), id);
+    await expect(banner).toBeVisible();
+    await expect(banner).not.toContainText('grows +1');
+    await expect(banner).toContainText(/cannot grow: one more citizen would starve/);
+
+    // Net food 0: celebrating, no growth promised.
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.id === id)!;
+      const of = city.worked[5];
+      g.map.tiles[city.y + of.dy][city.x + of.dx].terrain = 'mountains';
+      w.__epochApp.hideOverlay();
+      w.__epochApp.openCityById(id);
+    }, id);
+    await expect(page.getByTestId('yield-food-net')).toContainText('0');
+    await expect(banner).not.toContainText('grows +1');
+    await expect(banner).toContainText(/no growth: rapture needs \+1 food/);
+
+    // Fed newcomer and +1 food: "grows +1 next turn", and the food box agrees.
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const city = g.cities.find((c: any) => c.id === id)!;
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const t = g.map.tiles[city.y + dy]?.[city.x + dx];
+          if (t && (dx || dy)) t.terrain = 'grassland';
+        }
+      w.__epochApp.hideOverlay();
+      w.__epochApp.openCityById(id);
+    }, id);
+    await expect(banner).toContainText('grows +1 next turn (rapture)');
+    await expect(page.getByTestId('food-box')).toContainText('Grows next turn (rapture)');
+  });
+});

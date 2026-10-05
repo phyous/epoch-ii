@@ -85,7 +85,7 @@ import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
+import { foodKeptOnGrowth, growthBlocker, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
 import { plural, nounFor, aOrAn } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
@@ -8121,10 +8121,27 @@ export class App {
       .join(', ');
     // Celebration indicator + happiness breakdown (why citizens are unhappy)
     const govNow = civ.anarchyTurns > 0 ? null : getGovernment(civ.government);
+    // FOOD-WLTKD-WORDING: while celebrating, the rapture line says what the engine will do
+    // next turn (Game.raptureOutlook) instead of always promising "+1".
+    const rapture = govNow?.raptureGrow && city.celebrating ? g.raptureOutlook(city, foodPerTurn, disorder) : null;
+    const blockerName = growthBlocker(city) === 'sewer' ? 'a Sewer System' : 'an Aqueduct';
+    const raptureText = !rapture
+      ? 'grows +1 each turn (rapture)'
+      : rapture.reason === 'grows'
+        ? 'grows +1 next turn (rapture)'
+        : rapture.reason === 'no-surplus'
+          ? `celebrating, but no growth: rapture needs +1 food (now ${foodPerTurn >= 0 ? `+${foodPerTurn}` : foodPerTurn})`
+          : rapture.reason === 'would-starve'
+            ? `celebrating, but cannot grow: one more citizen would starve (${rapture.grownFood} food / turn)`
+            : rapture.reason === 'capped'
+              ? `celebrating, but cannot grow: needs ${blockerName}`
+              : rapture.reason === 'small'
+                ? 'celebrating; rapture growth starts at size 3'
+                : 'no growth in civil disorder';
     const celebEffect = !govNow
       ? 'none under Anarchy'
       : govNow.raptureGrow
-        ? 'grows +1 each turn (rapture)'
+        ? raptureText
         : govNow.celebrationTrade
           ? '+1 trade on trade tiles'
           : govNow.celebrationLiftsPenalty
@@ -8344,7 +8361,7 @@ export class App {
         <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 && city.size > 1 && !settlerFood ? 'shrinking' : 'not growing'}</span></div>
         <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
         <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
-        ${foodBoxHtml(city, foodPerTurn, needed, { foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
+        ${foodBoxHtml(city, foodPerTurn, needed, { raptureGrows: rapture?.grows === true, foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
       </section>`;
     const sciPct = civ.scienceRate * 10;
     const luxPct = civ.luxRate * 10;

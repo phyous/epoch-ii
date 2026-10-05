@@ -704,7 +704,8 @@ export function cityRows(g: Game): CityRow[] {
       // FOOD-DISPLAY-ZERO-STILL-STARVES: match engine foodGain (rapture ≠ +1 food).
       const food = y.food;
       const turns = city.production ? (shields > 0 ? Math.max(1, Math.ceil(Math.max(0, g.prodCost(city.production) - city.shields) / shields)) : null) : null;
-      const grow = food > 0 && canGrow(city) ? Math.max(1, Math.ceil(Math.max(0, foodNeeded(city) - city.food) / food)) : null;
+      // FOOD-WLTKD-WORDING: a rapture-growing city grows next turn.
+      const grow = city.celebrating && g.raptureOutlook(city, food, disorder)?.grows ? 1 : food > 0 && canGrow(city) ? Math.max(1, Math.ceil(Math.max(0, foodNeeded(city) - city.food) / food)) : null;
       return {
         city,
         food,
