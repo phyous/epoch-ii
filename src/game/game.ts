@@ -5696,6 +5696,13 @@ export class Game {
   processCivEconomy(civ: CivState): void {
     const govWas = civ.government;
     const anarch = tickAnarchy(civ, this.turn);
+    // AI-GOV-OSCILLATION: restoring Senate/Commonwealth must not re-collapse in the same
+    // tick off a stale disorderTurns clock (cities may still look "rioting ≥ N" from before
+    // and during anarchy). Fresh streak after order returns; AI then gets a turn to fix mood.
+    const restored = !!anarch && civ.government !== govWas;
+    if (restored) {
+      for (const c of this.cities) if (c.civId === civ.id) c.disorderTurns = 0;
+    }
     if (anarch) {
       // GOV-TAKES-EFFECT: the line that says the new government took effect is tagged with the
       // player's civ so it joins the turn report (the app also puts it in the notification stack).
@@ -5718,7 +5725,7 @@ export class Game {
     }
     civ.gold += gold;
     this.applyBuildingMaintenance(civ);
-    this.checkGovernmentCollapse(civ);
+    if (!restored) this.checkGovernmentCollapse(civ);
     // Goal set but nothing picked (e.g. goal chosen while idle): start its next step.
     if (!civ.researching && civ.researchGoal) advanceResearchGoal(civ);
     const done = advanceResearch(civ, beakers, this.researchCostFn(civ));
@@ -5963,7 +5970,7 @@ export class Game {
     let foodGain = yld.food;
     // CITY-CIVIL-DISORDER-POP-LOSS: disorder freezes production only — no food penalty / pop loss
 
-    // Starvation: first disband a food-eating Settler, then shrink.
+    // Starvation: first disband a food-eating Settler/Engineers (settler flag), then shrink.
     if (city.food + foodGain < 0) {
       const settler = this.supportedUnits(city).find((u) => this.getUnitType(u.typeId).settler);
       if (settler) {

@@ -1926,10 +1926,14 @@ export class App {
   }
 
   isTypingTarget(t: EventTarget | null): boolean {
-    if (!(t instanceof HTMLElement)) return false;
-    const tag = t.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-    if (t.isContentEditable) return true;
+    const el = t instanceof HTMLElement ? t : null;
+    const active = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    for (const node of [el, active]) {
+      if (!node) continue;
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (node.isContentEditable) return true;
+    }
     return false;
   }
 
@@ -2094,7 +2098,7 @@ export class App {
     return tile;
   }
 
-  /** Right-click / Shift+right-click: Goto (or fortify). */
+  /** Right-click / Shift+right-click: Goto (or fortify), or inspect a foreign unit. */
   onMapContextMenu(e: MouseEvent): void {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
@@ -2119,6 +2123,17 @@ export class App {
     }
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
+    // RIGHTCLICK-FOREIGN-ISSUES-GOTO: a foreign / barbarian unit under the cursor is
+    // inspected (tile info), never a Goto for the selected own unit. Left-click and the
+    // Goto button keep their attack / approach behaviour.
+    const pid = g.config.playerCivId;
+    const foreignHere = g
+      .unitsAt(tile.x, tile.y)
+      .some((o) => o.civId !== pid && o.embarkedOn === null && g.unitVisibleTo(o, pid));
+    if (foreignHere) {
+      this.showTileInfo(tile.x, tile.y, e.clientX, e.clientY);
+      return;
+    }
     this.clearGotoPreview();
     g.lastMoveBlock = null;
     g.setGoto(u, tile.x, tile.y);
@@ -3737,6 +3752,8 @@ export class App {
       e.stopPropagation();
       return;
     }
+    // SAVE-NAME-FIRST-KEY-COMMITS: also trust document.activeElement (capture-phase target
+    // can disagree); never treat keys as hotkeys while a field is focused.
     if (this.isTypingTarget(e.target)) return;
     // Civ II menu hotkeys, view mode and city ←/→ (src/ui/commands.ts).
     if (handleHotkey(this, e)) return;
@@ -4214,12 +4231,17 @@ export class App {
       if (c.civId !== civ.id) continue;
       const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
       if (y.shields < 0) out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): a unit will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
-      if (c.food + y.food + (c.celebrating ? 1 : 0) < 0) {
-        const hasSettler = g.supportedUnits(c).some((u) => g.getUnitType(u.typeId).settler);
+      if (c.food + y.food < 0) {
+        // STARVE-WARN-WRONG-UNIT: same pick as processCity (first supported settler-flagged
+        // unit — Settler or Engineers), not a hard-coded "Settler".
+        const foodUnit = g.supportedUnits(c).find((u) => g.getUnitType(u.typeId).settler);
         // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
         // (a size-1 city's granary just stays empty).
-        const text = hasSettler
-          ? `${c.name} is starving: a Settler will be disbanded next turn.`
+        const foodUnitName = foodUnit ? g.getUnitType(foodUnit.typeId).name : '';
+        // "a Settler" / "Engineers" (already plural).
+        const foodWho = foodUnitName.endsWith('s') ? foodUnitName : aOrAn(foodUnitName);
+        const text = foodUnit
+          ? `${c.name} is starving: ${foodWho} will be disbanded next turn.`
           : c.size > 1
             ? `${c.name} is starving: it will shrink next turn.`
             : `${c.name} has no food surplus and cannot grow.`;
@@ -7615,7 +7637,8 @@ export class App {
     g.refreshCityMood(city, yld);
     const disorder = isInDisorder(city);
     // Disorder freezes shields only — food net is unchanged (CITY-CIVIL-DISORDER-POP-LOSS)
-    const foodPerTurn = yld.food + (city.celebrating ? 1 : 0);
+    // FOOD-DISPLAY-ZERO-STILL-STARVES: celebrating is rapture (size +1), not +1 food.
+    const foodPerTurn = yld.food;
     const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
     // INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: hide sea units and
     // Port Facility in inland cities (match "Inland" label / isCoastal).
@@ -8293,7 +8316,7 @@ export class App {
         <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 && city.size > 1 && !settlerFood ? 'shrinking' : 'not growing'}</span></div>
         <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
         <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
-        ${foodBoxHtml(city, foodPerTurn, needed, { settlers: settlerFood > 0 })}
+        ${foodBoxHtml(city, foodPerTurn, needed, { foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
       </section>`;
     const sciPct = civ.scienceRate * 10;
     const luxPct = civ.luxRate * 10;
