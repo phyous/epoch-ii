@@ -96,7 +96,7 @@ export function unitsPresentHtml(app: App, city: City): string {
  * Food box: stored/needed bar, the granary line (food kept on growth), and
  * turns-to-grow (or starve / capped).
  */
-export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opts: { settlers?: boolean; foodUnitName?: string } = {}): string {
+export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opts: { settlers?: boolean; foodUnitName?: string; raptureGrows?: boolean } = {}): string {
   const pct = needed > 0 ? Math.min(100, Math.floor((city.food / needed) * 100)) : 0;
   const kept = foodKeptOnGrowth(city, needed);
   const granaryPct = needed > 0 ? Math.round((kept / needed) * 100) : 0;
@@ -105,6 +105,9 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opt
   if (!canGrow(city) && foodPerTurn >= 0) {
     eta = `Size capped: needs ${city.size >= 16 ? 'a Sewer System' : 'an Aqueduct'} to grow`;
     tone = 'warn';
+  } else if (opts.raptureGrows) {
+    // FOOD-WLTKD-WORDING: a celebrating Senate / Commonwealth city grows next turn (rapture).
+    eta = 'Grows next turn (rapture): <strong data-testid="food-turns">1</strong> turn';
   } else if (foodPerTurn > 0) {
     const n = Math.max(1, Math.ceil((needed - city.food) / foodPerTurn));
     eta = `Grows in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`;

@@ -85,7 +85,7 @@ import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { foodKeptOnGrowth, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
+import { foodKeptOnGrowth, growthBlocker, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
 import { plural, nounFor, aOrAn } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
@@ -1937,7 +1937,17 @@ export class App {
     return false;
   }
 
+  /** The Save/Load name field while that screen is open (null otherwise). */
+  saveNameField(): HTMLInputElement | null {
+    if (this.screen !== 'saves') return null;
+    const el = this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="save-name-input"]') as HTMLInputElement | null;
+    return el && el.isConnected ? el : null;
+  }
+
   focusPlayShell(): void {
+    // SAVE-NAME-DIGITS-HYPHEN: a late End Turn / report / unit-advance callback must not pull
+    // focus off the save-name field mid-name (the rest of "fgb127-end" was lost after "-e").
+    if (this.saveNameField()) return;
     const shell =
       (this.root.querySelector('#game') as HTMLElement | null) ??
       (this.root.querySelector('[data-testid="play-screen"]') as HTMLElement | null);
@@ -3755,6 +3765,24 @@ export class App {
     // SAVE-NAME-FIRST-KEY-COMMITS: also trust document.activeElement (capture-phase target
     // can disagree); never treat keys as hotkeys while a field is focused.
     if (this.isTypingTarget(e.target)) return;
+    // SAVE-NAME-DIGITS-HYPHEN: Save/Load is open but focus slipped off its name field (a click
+    // on the backdrop, a late focus call): a plain printable key goes back into the field
+    // instead of being dropped, and is never a hotkey. Enter here does nothing (only Enter in
+    // the field, or the Save button, commits).
+    const nameField = this.saveNameField();
+    if (nameField && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const a = document.activeElement;
+      if (!(a instanceof HTMLElement) || !a.closest('button, a, [role="button"]') || e.key !== ' ') {
+        nameField.focus({ preventScroll: true });
+        const n = nameField.value.length;
+        try {
+          nameField.setSelectionRange(n, n);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+    }
     // Civ II menu hotkeys, view mode and city ←/→ (src/ui/commands.ts).
     if (handleHotkey(this, e)) return;
     const k = e.key.toLowerCase();
@@ -6770,6 +6798,7 @@ export class App {
       // HUD-RESEARCH-ETA: show turns ETA (matches tech modal / empire glance), not raw beakers
       let prog = '';
       let noSci = '';
+      let etaWhy = '';
       if (civ.researching) {
         const techDef = TECHS.find((t) => t.id === civ.researching);
         if (techDef) {
@@ -6780,9 +6809,15 @@ export class App {
             turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
           // '∞' alone is cryptic — say why research is stalled.
           if (turns === Infinity) noSci = this.noScienceReason(civ);
+          // SCIENCE-ETA-JUMPS: say what the turns-left is made of. It is re-read every turn
+          // from this turn's beakers, so it can rise without losing any stored beakers.
+          else {
+            const cost = g.researchCost(civ, techDef.id);
+            etaWhy = ` · ${Math.min(civ.researchProgress ?? 0, cost)}/${cost} beakers at +${beakers}/turn. Turns left follow this turn's science output (science rate, luxuries, disorder, city sizes) and rise when you gain another advance (each one known raises the cost).`;
+          }
         }
       }
-      const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}`;
+      const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}${etaWhy}`;
       const etaShort = prog ? prog.replace(/[()\s~]|turns?/g, '') + 't' : '';
       sciEl.setAttribute('title', fullLabel);
       const pct = (() => {
@@ -8093,10 +8128,27 @@ export class App {
       .join(', ');
     // Celebration indicator + happiness breakdown (why citizens are unhappy)
     const govNow = civ.anarchyTurns > 0 ? null : getGovernment(civ.government);
+    // FOOD-WLTKD-WORDING: while celebrating, the rapture line says what the engine will do
+    // next turn (Game.raptureOutlook) instead of always promising "+1".
+    const rapture = govNow?.raptureGrow && city.celebrating ? g.raptureOutlook(city, foodPerTurn, disorder) : null;
+    const blockerName = growthBlocker(city) === 'sewer' ? 'a Sewer System' : 'an Aqueduct';
+    const raptureText = !rapture
+      ? 'grows +1 each turn (rapture)'
+      : rapture.reason === 'grows'
+        ? 'grows +1 next turn (rapture)'
+        : rapture.reason === 'no-surplus'
+          ? `celebrating, but no growth: rapture needs +1 food (now ${foodPerTurn >= 0 ? `+${foodPerTurn}` : foodPerTurn})`
+          : rapture.reason === 'would-starve'
+            ? `celebrating, but cannot grow: one more citizen would starve (${rapture.grownFood} food / turn)`
+            : rapture.reason === 'capped'
+              ? `celebrating, but cannot grow: needs ${blockerName}`
+              : rapture.reason === 'small'
+                ? 'celebrating; rapture growth starts at size 3'
+                : 'no growth in civil disorder';
     const celebEffect = !govNow
       ? 'none under Anarchy'
       : govNow.raptureGrow
-        ? 'grows +1 each turn (rapture)'
+        ? raptureText
         : govNow.celebrationTrade
           ? '+1 trade on trade tiles'
           : govNow.celebrationLiftsPenalty
@@ -8316,7 +8368,7 @@ export class App {
         <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 && city.size > 1 && !settlerFood ? 'shrinking' : 'not growing'}</span></div>
         <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
         <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
-        ${foodBoxHtml(city, foodPerTurn, needed, { foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
+        ${foodBoxHtml(city, foodPerTurn, needed, { raptureGrows: rapture?.grows === true, foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
       </section>`;
     const sciPct = civ.scienceRate * 10;
     const luxPct = civ.luxRate * 10;
