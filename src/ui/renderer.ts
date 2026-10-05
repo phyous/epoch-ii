@@ -1878,7 +1878,8 @@ export class MapRenderer {
         const yld = calcCityYield(city, game.map, civ, game.capitalDistance(city), game.cities);
         const shields = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
         if (city.production) prodTurns = turnsFor(game.prodCost(city.production) - city.shields, shields);
-        const food = yld.food + (city.celebrating ? 1 : 0);
+        // FOOD-DISPLAY-ZERO-STILL-STARVES: match engine foodGain (rapture ≠ +1 food).
+        const food = yld.food;
         foodNet = food;
         if (food > 0 && canGrow(city)) growTurns = turnsFor(foodNeeded(city) - city.food, food);
         else if (food < 0) growTurns = -Math.max(1, Math.ceil((city.food + 1) / -food));

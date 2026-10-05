@@ -362,6 +362,17 @@ export function handleHotkey(app: App, e: KeyboardEvent): boolean {
     return true;
   }
   if (BLOCKING.has(app.screen) || app.sciencePickerGate || app.productionPickerGate) return false;
+  // SAVE-NAME-FIRST-KEY-COMMITS: while Save/Load is open, only Esc closes it — letter keys
+  // must reach the name field (or do nothing), never Fortify / menu commands that rebuild UI.
+  if (app.screen === 'saves') {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      app.closeOverlayToMap();
+      return true;
+    }
+    return true;
+  }
   const onMap = app.screen === 'playing';
   for (const c of COMMANDS) {
     if (!c.keys || c.hint === 'handled by the map') continue;

@@ -426,8 +426,8 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
             ? `<form class="save-named-form sv-form" data-testid="save-named-form">
             <label class="sv-section" for="save-name-input">Save game as</label>
             <div class="save-named-row sv-form-row">
-              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" maxlength="48" value="${esc(defaultSaveName(app))}" autocomplete="off" />
-              <button type="submit" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
+              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
+              <button type="button" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
           </form>`
             : ''
@@ -502,18 +502,42 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   );
   const form = host.querySelector('[data-testid="save-named-form"]') as HTMLFormElement | null;
   const nameInput = host.querySelector('[data-testid="save-name-input"]') as HTMLInputElement | null;
-  form?.addEventListener('submit', (ev) => {
-    ev.preventDefault();
+  const saveBtn = host.querySelector('[data-testid="save-named-btn"]') as HTMLButtonElement | null;
+  // SAVE-NAME-FIRST-KEY-COMMITS: only an explicit Save click or Enter commits. Never the
+  // first letter, and never a mid-name form submit / rebuild that truncates "fgb114-end"
+  // to a toast Saved "fgb". After save, reopen without focusName so we do not select-all
+  // on top of leftover keystrokes.
+  const commitNamed = () => {
     const r = saveNamed(app, nameInput?.value ?? '');
     app.showToast(r.ok ? `Saved “${(nameInput?.value ?? '').trim() || defaultSaveName(app)}”` : r.error || 'Save failed');
     app.saveArmed = null;
-    showSaves(app, opts);
+    showSaves(app, { ...opts, focusName: false });
+  };
+  form?.addEventListener('submit', (ev) => {
+    // Swallow implicit submits; do not save. Enter is handled on the input below.
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+  saveBtn?.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    commitNamed();
+  });
+  nameInput?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      commitNamed();
+      return;
+    }
+    if (ev.key === 'Escape') return;
+    ev.stopPropagation();
   });
   if (opts.focusName && nameInput) {
-    window.setTimeout(() => {
-      nameInput.focus();
-      nameInput.select();
-    }, 30);
+    // Focus now (no 30ms race that select()-wipes mid-typing). Only select-all when the
+    // field is still the untouched default suggestion.
+    const def = defaultSaveName(app);
+    nameInput.focus();
+    if (nameInput.value === def) nameInput.select();
   }
   host.querySelector('[data-testid="export-current"]')?.addEventListener('click', () => exportSave(app, null));
   host.querySelector('[data-testid="import-save"]')?.addEventListener('click', () => pickImportFile(app, !!opts.fromTitle, () => showSaves(app, opts)));
@@ -650,7 +674,8 @@ export function cityRows(g: Game): CityRow[] {
       const y = calcCityYield(city, g.map, civ, g.capitalDistance(city), g.cities);
       const disorder = isInDisorder(city);
       const shields = disorder ? 0 : Math.max(0, y.shields);
-      const food = y.food + (city.celebrating ? 1 : 0);
+      // FOOD-DISPLAY-ZERO-STILL-STARVES: match engine foodGain (rapture ≠ +1 food).
+      const food = y.food;
       const turns = city.production ? (shields > 0 ? Math.max(1, Math.ceil(Math.max(0, g.prodCost(city.production) - city.shields) / shields)) : null) : null;
       const grow = food > 0 && canGrow(city) ? Math.max(1, Math.ceil(Math.max(0, foodNeeded(city) - city.food) / food)) : null;
       return {

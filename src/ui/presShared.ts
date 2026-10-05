@@ -143,11 +143,34 @@ export function playPreroll(o: PrerollOpts): PrerollHandle {
       o.done();
     },
   };
-  layer.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    h.finish();
-  });
+  // HERALD-SKIP-MAY-SKIP-UNIT: finishing on pointerdown sets pointer-events:none before the
+  // browser's click, so Skip Unit under the banner receives it. Keep the layer through the
+  // full gesture; dismiss only on click (keys still finish immediately via onKey).
+  layer.addEventListener(
+    'pointerdown',
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true
+  );
+  layer.addEventListener(
+    'pointerup',
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true
+  );
+  layer.addEventListener(
+    'click',
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      h.finish();
+    },
+    true
+  );
   const popKeys = pushKeys(onKey);
   document.body.appendChild(layer);
   active = h;
