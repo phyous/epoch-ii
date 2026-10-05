@@ -2098,7 +2098,7 @@ export class App {
     return tile;
   }
 
-  /** Right-click / Shift+right-click: Goto (or fortify). */
+  /** Right-click / Shift+right-click: Goto (or fortify), or inspect a foreign unit. */
   onMapContextMenu(e: MouseEvent): void {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
@@ -2123,6 +2123,17 @@ export class App {
     }
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
+    // RIGHTCLICK-FOREIGN-ISSUES-GOTO: a foreign / barbarian unit under the cursor is
+    // inspected (tile info), never a Goto for the selected own unit. Left-click and the
+    // Goto button keep their attack / approach behaviour.
+    const pid = g.config.playerCivId;
+    const foreignHere = g
+      .unitsAt(tile.x, tile.y)
+      .some((o) => o.civId !== pid && o.embarkedOn === null && g.unitVisibleTo(o, pid));
+    if (foreignHere) {
+      this.showTileInfo(tile.x, tile.y, e.clientX, e.clientY);
+      return;
+    }
     this.clearGotoPreview();
     g.lastMoveBlock = null;
     g.setGoto(u, tile.x, tile.y);

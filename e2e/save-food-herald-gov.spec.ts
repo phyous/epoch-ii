@@ -6,6 +6,7 @@ import { test, expect, type Page } from '@playwright/test';
  * HERALD-SKIP-MAY-SKIP-UNIT — herald Skip dismisses only the herald, not the unit.
  * AI-GOV-OSCILLATION — restoring Senate does not re-collapse in the same economy tick.
  * STARVE-WARN-WRONG-UNIT — starve foresight names Engineers/Settler the engine will disband.
+ * RIGHTCLICK-FOREIGN-ISSUES-GOTO — right-click a foreign unit inspects; does not Goto.
  */
 
 type W = Window & { __epochGame: any; __epochApp: any; __epochPres?: boolean };
@@ -226,5 +227,67 @@ test.describe('STARVE-WARN-WRONG-UNIT', () => {
     expect(r.pick).toBe('Engineers');
     expect(r.warns.some((t: string) => /Engineers will be disbanded next turn/.test(t))).toBe(true);
     expect(r.warns.some((t: string) => /a Settler will be disbanded/.test(t))).toBe(false);
+  });
+});
+
+test.describe('RIGHTCLICK-FOREIGN-ISSUES-GOTO', () => {
+  test('right-clicking a foreign unit opens tile info and does not issue Goto', async ({ page }) => {
+    await boot(page);
+    const setup = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const app = (window as unknown as W).__epochApp;
+      const pid = g.config.playerCivId;
+      const home = g.cities.find((c: any) => c.civId === pid)!;
+      const foe = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian)!;
+      // Own Engineers selected; foreign Rifleman two tiles east.
+      for (const u of [...g.units]) {
+        if (u.x === home.x + 2 && u.y === home.y) g.removeUnit(u, 'disband');
+      }
+      const eng = g.spawnUnit(pid, 'engineers', home.x, home.y);
+      eng.movesLeft = 2;
+      eng.orders = 'none';
+      eng.fortified = false;
+      eng.gotoPath = null;
+      g.selectedUnitId = eng.id;
+      const fx = home.x + 2;
+      const fy = home.y;
+      const rifle = g.spawnUnit(foe.id, 'rifleman', fx, fy);
+      // Ensure the tile is visible so unitVisibleTo passes.
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const t = g.map.tiles[fy + dy]?.[fx + dx];
+        if (t) {
+          t.visible[pid] = true;
+          t.explored[pid] = true;
+        }
+      }
+      g.cameraX = home.x;
+      g.cameraY = home.y;
+      app.updateHUD();
+      const r = app.renderer;
+      const s = r.tileToScreen(fx, fy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+      const rect = r.canvas.getBoundingClientRect();
+      return {
+        engId: eng.id,
+        rifleId: rifle.id,
+        fx,
+        fy,
+        clientX: rect.left + s.x,
+        clientY: rect.top + s.y,
+      };
+    });
+    await page.mouse.click(setup.clientX, setup.clientY, { button: 'right' });
+    await expect(page.getByTestId('tile-info')).not.toHaveClass(/hidden/);
+    const after = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.units.find((x: any) => x.id === id);
+      return {
+        orders: u?.orders,
+        goto: u?.gotoPath,
+        selected: g.selectedUnitId,
+      };
+    }, setup.engId);
+    expect(after.selected).toBe(setup.engId);
+    expect(after.orders).toBe('none');
+    expect(after.goto).toBeNull();
   });
 });
