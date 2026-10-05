@@ -4237,8 +4237,11 @@ export class App {
         const foodUnit = g.supportedUnits(c).find((u) => g.getUnitType(u.typeId).settler);
         // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
         // (a size-1 city's granary just stays empty).
+        const foodUnitName = foodUnit ? g.getUnitType(foodUnit.typeId).name : '';
+        // "a Settler" / "Engineers" (already plural).
+        const foodWho = foodUnitName.endsWith('s') ? foodUnitName : aOrAn(foodUnitName);
         const text = foodUnit
-          ? `${c.name} is starving: ${g.getUnitType(foodUnit.typeId).name} will be disbanded next turn.`
+          ? `${c.name} is starving: ${foodWho} will be disbanded next turn.`
           : c.size > 1
             ? `${c.name} is starving: it will shrink next turn.`
             : `${c.name} has no food surplus and cannot grow.`;
