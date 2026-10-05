@@ -2455,12 +2455,39 @@ export class Game {
     u.fortified = false;
     u.fortifyTurns = 0;
     if (u.orders === 'sentry' || u.orders === 'sleep') u.orders = 'none';
-    this.log(`${this.getUnitType(u.typeId).name} disembarked.`, 'info');
+    // AI-DISEMBARK-LEAKS-TO-PLAYER-LOG: bare "Spearman disembarked." used to fire for every
+    // civ and hijack the ticker / turn report (often from fog). Only report what the
+    // player can see, with the civ adjective; AI landings stay off the status line.
+    this.noteDisembark(u, landX, landY);
     const tile = tileAt(this.map, landX, landY)!;
     if (tile.hut && this.getUnitType(u.typeId).domain === 'land') enterHut(this, u);
     this.refreshVision(u.civId);
     this.checkContacts(u);
     return true;
+  }
+
+  /**
+   * Log a cargo landing. Player landings update the ticker; foreign landings the player
+   * can see go to history only as e.g. "Mongol Catapult landed near Almaliq."; fog landings
+   * are silent. The App's own "X landed." / toast paths for player clicks stay separate.
+   */
+  noteDisembark(u: Unit, x: number, y: number): void {
+    const pid = this.config.playerCivId;
+    const t = tileAt(this.map, x, y);
+    const visible = !!(t && Array.isArray(t.visible) && t.visible[pid]);
+    if (u.civId !== pid && !visible) return;
+    let near: string | null = null;
+    let best = Infinity;
+    for (const c of this.cities) {
+      const d = cheb(this.map, c.x, c.y, x, y);
+      if (d < best) {
+        best = d;
+        near = c.name;
+      }
+    }
+    const where = near != null ? ` near ${near}` : ` at (${x}, ${y})`;
+    const text = `${this.unitLabel(u)} landed${where}.`;
+    this.logFor(text, 'info', { x, y }, [u.civId]);
   }
 
   /** Unload every land unit aboard onto (x, y). Returns how many landed. */
