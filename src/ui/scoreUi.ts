@@ -186,9 +186,15 @@ export function historyChartSvg(history: { t: number; y: number; s: Record<numbe
   });
   const lines = civs
     .map((c) => {
-      const pts = history.filter((h) => h.s[c.id] !== undefined).map((h) => `${x(h.t).toFixed(1)},${y(h.s[c.id]!).toFixed(1)}`);
-      if (pts.length < 2) return '';
-      return `<polyline points="${pts.join(' ')}" fill="none" stroke="${c.color}" stroke-width="${c.me ? 3.5 : 2}" stroke-linejoin="round" stroke-linecap="round"${c.me ? '' : ' opacity="0.85"'}><title>${esc(c.name)}</title></polyline>`;
+      const rows = history.filter((h) => h.s[c.id] !== undefined);
+      const pts = rows.map((h) => `${x(h.t).toFixed(1)},${y(h.s[c.id]!).toFixed(1)}`);
+      if (!pts.length) return '';
+      // DEFEAT-SCORE-CHART-EMPTY: every series ends on a visible dot (its final score), and a
+      // civ with a single sample still shows up as that dot instead of nothing.
+      const end = rows[rows.length - 1]!;
+      const dot = `<circle class="eg-chart-end" data-civ="${c.id}" cx="${x(end.t).toFixed(1)}" cy="${y(end.s[c.id]!).toFixed(1)}" r="${c.me ? 4 : 3}" fill="${c.color}"${c.me ? '' : ' opacity="0.85"'}><title>${esc(c.name)} ${end.s[c.id]}</title></circle>`;
+      if (pts.length < 2) return dot;
+      return `<polyline points="${pts.join(' ')}" fill="none" stroke="${c.color}" stroke-width="${c.me ? 3.5 : 2}" stroke-linejoin="round" stroke-linecap="round"${c.me ? '' : ' opacity="0.85"'}><title>${esc(c.name)}</title></polyline>${dot}`;
     })
     .join('');
   const legend = civs

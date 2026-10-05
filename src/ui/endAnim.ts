@@ -41,7 +41,9 @@ export function animateEndScreen(overlay: HTMLElement, history: Hist, place: num
   const chart = eg.querySelector('[data-testid="eg-chart"]') as SVGSVGElement | null;
   addReplayButton(eg, chart, history);
   markHallEntry(eg, place);
-  if (!presAnimOn() || reduceMotion()) {
+  // DEFEAT-SCORE-CHART-EMPTY: a hidden tab runs no animation frames — the chart would stay
+  // clipped at its first year. Show the final state at once instead.
+  if (!presAnimOn() || reduceMotion() || document.hidden) {
     eg.dataset.anim = 'done';
     eg.querySelector('.hof-current')?.classList.add('hof-glow');
     return;
@@ -68,10 +70,14 @@ export function animateEndScreen(overlay: HTMLElement, history: Hist, place: num
   const onScroll = () => (userScrolled = true);
   eg.addEventListener('wheel', onScroll, { passive: true, once: true });
   eg.addEventListener('touchmove', onScroll, { passive: true, once: true });
+  // Frames can stall (background tab, throttled window): the sequence still ends on time, so
+  // the chart is never left showing only its first year.
+  let fallback = 0;
   const finish = () => {
     if (finished) return;
     finished = true;
     cancelAnimationFrame(raf);
+    clearTimeout(fallback);
     popKeys();
     eg.removeEventListener('pointerdown', onPointer, true);
     for (const c of counters) c.el.textContent = c.el.dataset.final ?? `${c.to}${c.suffix}`;
@@ -119,6 +125,9 @@ export function animateEndScreen(overlay: HTMLElement, history: Hist, place: num
     raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
+  fallback = window.setTimeout(() => {
+    if (eg.isConnected) finish();
+  }, END_ANIM_MS + 600);
 }
 
 /** "New entry — #n" on this game's Hall of Fame row. */
@@ -142,7 +151,7 @@ function chartSweep(svg: SVGSVGElement | null, history: Hist): ((p: number) => v
   if (!svg || history.length < 2) return null;
   const known = sweeps.get(svg);
   if (known) return known;
-  const lines = [...svg.querySelectorAll('polyline')] as SVGPolylineElement[];
+  const lines = [...svg.querySelectorAll('polyline, circle.eg-chart-end')] as SVGElement[];
   if (!lines.length) return null;
   const NS = 'http://www.w3.org/2000/svg';
   const H = Number(svg.viewBox.baseVal?.height) || 240;

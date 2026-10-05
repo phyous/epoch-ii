@@ -521,7 +521,7 @@ export class Game {
    * Score per seated civ over time, sampled every 5 turns (end-screen history chart,
    * DIRECTION task 32). Persisted; old saves start empty.
    */
-  scoreHistory: { t: number; y: number; s: Record<number, number> }[] = [];
+  scoreHistory: { t: number; y: number; s: Record<number, number>; fin?: true }[] = [];
   /** Wonders lost for ever when their city was destroyed (Civ II WON-05). Persisted. */
   lostWonders: string[] = [];
   /** Timeline of the game's big moments (first city, wonders, wars, launches…). Persisted. */
@@ -3564,21 +3564,41 @@ export class Game {
     this.sampleScoreHistory();
   }
 
-  /** Every 5 turns (and turn 1, and the final turn), remember each seated civ's score for the history chart. */
-  sampleScoreHistory(): void {
+  /** Turns between score-history samples (the end-screen chart). */
+  static readonly SCORE_SAMPLE_EVERY = 2;
+  /** Most samples kept; past this the history is thinned evenly (first and last kept). */
+  static readonly SCORE_SAMPLE_CAP = 320;
+
+  /**
+   * Every SCORE_SAMPLE_EVERY turns (and the first turn), remember each seated civ's score for
+   * the history chart. DEFEAT-SCORE-CHART-EMPTY: the game's end always gets its own final
+   * point (`final`, from evaluateVictory / checkTimeLimit / retire once the result is set),
+   * replacing a sample taken earlier the same turn, so the line runs to the final score.
+   */
+  sampleScoreHistory(final = false): void {
     if (!Array.isArray(this.scoreHistory)) this.scoreHistory = [];
     const last = this.scoreHistory[this.scoreHistory.length - 1];
-    // The finished game always ends on its final turn (the end screen replays up to it).
-    if (last && (last.t === this.turn || (this.turn - last.t < 5 && !this.gameOver))) return;
+    const ending = final || this.gameOver;
+    if (last && !ending && (last.t === this.turn || this.turn - last.t < Game.SCORE_SAMPLE_EVERY)) return;
+    // The end screen asks again: the final point is already there.
+    if (last && ending && !final && last.t === this.turn && last.fin) return;
+    const pid = this.config.playerCivId;
+    const finalScore = ending ? this.victory?.final?.score : undefined;
     const row: Record<number, number> = {};
     for (const c of this.civs) {
       if (c.isBarbarian || c.id === BARBARIAN_CIV_ID || c.inGame === false) continue;
       if (!c.alive && !this.scoreHistory.some((h) => h.s[c.id] !== undefined)) continue;
-      row[c.id] = c.alive ? c.score : 0;
+      row[c.id] = c.alive ? (c.id === pid && typeof finalScore === 'number' ? finalScore : c.score) : 0;
     }
-    this.scoreHistory.push({ t: this.turn, y: this.year, s: row });
-    // Keep saves small: thin to every other sample past 240 points.
-    if (this.scoreHistory.length > 240) this.scoreHistory = this.scoreHistory.filter((_, i) => i % 2 === 0 || i === this.scoreHistory.length - 1);
+    const entry: { t: number; y: number; s: Record<number, number>; fin?: true } = { t: this.turn, y: this.year, s: row };
+    if (ending) entry.fin = true;
+    if (last && last.t === this.turn) this.scoreHistory[this.scoreHistory.length - 1] = entry;
+    else this.scoreHistory.push(entry);
+    // Keep saves small: past the cap, drop every other sample (always keeping the first and the last).
+    if (this.scoreHistory.length > Game.SCORE_SAMPLE_CAP) {
+      const n = this.scoreHistory.length;
+      this.scoreHistory = this.scoreHistory.filter((_, i) => i === 0 || i === n - 1 || i % 2 === 0);
+    }
   }
 
   /** Add a timeline entry (end screen). `civIds` = who it concerns. */
@@ -3664,6 +3684,7 @@ export class Game {
     v.message = `${this.leaderOf(this.config.playerCivId)} retires in ${when}. ${v.message.replace(/^Time has run out \([^)]*\)\. /, '')}`;
     this.victory = v;
     this.finalScore();
+    this.sampleScoreHistory(true);
     const defeat = isPlayerDefeat(v, this.config.playerCivId);
     this.screen = defeat ? 'defeat' : 'victory';
     this.log(v.message, 'victory');
@@ -3689,6 +3710,7 @@ export class Game {
     if (v) {
       this.victory = v;
       this.finalScore();
+      this.sampleScoreHistory(true);
       const defeat = isPlayerDefeat(v, this.config.playerCivId);
       this.screen = defeat ? 'defeat' : 'victory';
       this.log(v.message, 'victory');
@@ -5809,6 +5831,7 @@ export class Game {
     if (!v) return;
     this.victory = v;
     this.finalScore();
+    this.sampleScoreHistory(true);
     const defeat = isPlayerDefeat(v, this.config.playerCivId);
     this.screen = defeat ? 'defeat' : 'victory';
     this.log(v.message, 'victory');

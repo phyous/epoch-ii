@@ -12,7 +12,7 @@ import type { City } from '../game/types';
 import { CIVS, BUILDINGS, TECHS, UNIT_TYPES, BARBARIAN_CIV_ID } from '../game/types';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, cityBuildingMaintenance } from '../game/economy';
 import { getGovernment, governmentLabel } from '../game/government';
-import { attitudeLabel, relationLabel, traitLabels, reputationLabel, reputationOf } from '../game/diplomacy';
+import { attitudeLabel, relationText, traitLabels, reputationLabel, reputationOf } from '../game/diplomacy';
 import { buildAdvisorReports, type AdvisorLine, type AdvisorLink, type AdvisorReport } from '../game/advisors';
 import { countCivPollution } from '../game/pollution';
 import { glyph } from './glyphs';
@@ -211,7 +211,7 @@ export function renderAttitudeTab(app: App): string {
         .join('');
       return `<div class="card att-civ" data-testid="att-civ-${c.id}">
         <div class="card att-civ-head">${swatch(c.id)}<strong>${esc(g.leaderOf(c.id))} of the ${esc(civName(c.id))}</strong>
-          <span class="chip ${b.total >= 20 ? 'chip--go' : b.total < -40 ? 'chip--war' : b.total < -10 ? 'chip--ochre' : ''}" data-testid="att-word">${esc(b.label)}</span><span class="chip">${esc(relationLabel(pc, c.id))}</span></div>
+          <span class="chip ${b.total >= 20 ? 'chip--go' : b.total < -40 ? 'chip--war' : b.total < -10 ? 'chip--ochre' : ''}" data-testid="att-word">${esc(b.label)}</span><span class="chip" data-testid="att-rel">${esc(relationText(pc, c.id))}</span></div>
         ${parts ? `<ul class="att-parts">${parts}</ul>` : '<p class="muted">No strong feelings either way.</p>'}
       </div>`;
     })
@@ -355,7 +355,7 @@ export function renderIntelTab(app: App): string {
   const rivals = majorCivs(g).filter((c) => c.id !== pc.id && pc.met.includes(c.id));
   const cards = rivals
     .map((c) => {
-      const head = `<div class="intel-head">${swatch(c.id)}<strong>${esc(civName(c.id))}</strong><span class="muted">${esc(g.leaderOf(c.id))}</span><span class="chip intel-rel">${esc(relationLabel(pc, c.id))}</span></div>`;
+      const head = `<div class="intel-head">${swatch(c.id)}<strong>${esc(civName(c.id))}</strong><span class="muted">${esc(g.leaderOf(c.id))}</span><span class="chip intel-rel">${esc(relationText(pc, c.id))}</span></div>`;
       if (!pc.embassies.includes(c.id)) {
         return `<div class="card intel-card no-embassy" data-testid="intel-civ-${c.id}">${head}<p class="muted">No embassy. Send a Diplomat into one of their cities, or build Marco Polo's Embassy, to see their government, cities and advances.</p></div>`;
       }
@@ -366,7 +366,7 @@ export function renderIntelTab(app: App): string {
       const research = c.researching ? TECHS.find((t) => t.id === c.researching)?.name ?? c.researching : 'nothing';
       const treaties = majorCivs(g)
         .filter((o) => o.id !== c.id && c.met.includes(o.id))
-        .map((o) => `${civName(o.id)}: ${relationLabel(c, o.id)}`);
+        .map((o) => `${civName(o.id)}: ${relationText(c, o.id)}`);
       return `<div class="card intel-card" data-testid="intel-civ-${c.id}">${head}
         <dl class="intel-facts">
           <dt>Government</dt><dd data-testid="intel-gov">${esc(governmentLabel(c))}</dd>

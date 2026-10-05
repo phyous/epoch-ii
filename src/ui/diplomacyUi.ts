@@ -46,6 +46,7 @@ import {
   PATIENCE_LIMIT,
   treatyLabel,
   treatyState,
+  ceasefireLeftText,
   tributeAmount,
   type DiploEvent,
   type DiploEventKind,
@@ -668,7 +669,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
         <header class="au-head">
           <button type="button" class="btn btn--icon au-head__back" data-testid="dm-back" aria-label="All leaders" title="All leaders">${glyph('chevleft')}</button>
           <span class="au-head__title">Audience</span>
-          <span class="au-head__meta"><span data-testid="dm-treaty">${treatyLabel(st)}</span> · ${formatYear(g.year)}</span>
+          <span class="au-head__meta"><span data-testid="dm-treaty">${treatyLabel(st)}</span>${st === 'ceasefire' && ceasefireLeftText(me, civId) ? ` <span class="au-head__left" data-testid="dm-cease-left">(${ceasefireLeftText(me, civId)})</span>` : ''} · ${formatYear(g.year)}</span>
           <button type="button" class="btn btn--icon au-head__x" data-testid="btn-modal-close" aria-label="Close" title="Close (Esc)">${glyph('close')}</button>
         </header>
         <div class="au-body">
