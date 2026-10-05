@@ -1937,7 +1937,17 @@ export class App {
     return false;
   }
 
+  /** The Save/Load name field while that screen is open (null otherwise). */
+  saveNameField(): HTMLInputElement | null {
+    if (this.screen !== 'saves') return null;
+    const el = this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="save-name-input"]') as HTMLInputElement | null;
+    return el && el.isConnected ? el : null;
+  }
+
   focusPlayShell(): void {
+    // SAVE-NAME-DIGITS-HYPHEN: a late End Turn / report / unit-advance callback must not pull
+    // focus off the save-name field mid-name (the rest of "fgb127-end" was lost after "-e").
+    if (this.saveNameField()) return;
     const shell =
       (this.root.querySelector('#game') as HTMLElement | null) ??
       (this.root.querySelector('[data-testid="play-screen"]') as HTMLElement | null);
@@ -3755,6 +3765,24 @@ export class App {
     // SAVE-NAME-FIRST-KEY-COMMITS: also trust document.activeElement (capture-phase target
     // can disagree); never treat keys as hotkeys while a field is focused.
     if (this.isTypingTarget(e.target)) return;
+    // SAVE-NAME-DIGITS-HYPHEN: Save/Load is open but focus slipped off its name field (a click
+    // on the backdrop, a late focus call): a plain printable key goes back into the field
+    // instead of being dropped, and is never a hotkey. Enter here does nothing (only Enter in
+    // the field, or the Save button, commits).
+    const nameField = this.saveNameField();
+    if (nameField && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const a = document.activeElement;
+      if (!(a instanceof HTMLElement) || !a.closest('button, a, [role="button"]') || e.key !== ' ') {
+        nameField.focus({ preventScroll: true });
+        const n = nameField.value.length;
+        try {
+          nameField.setSelectionRange(n, n);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+    }
     // Civ II menu hotkeys, view mode and city ←/→ (src/ui/commands.ts).
     if (handleHotkey(this, e)) return;
     const k = e.key.toLowerCase();

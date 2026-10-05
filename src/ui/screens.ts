@@ -351,6 +351,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     ? (app.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null)
     : overlayEl(app);
   if (!host) return;
+  const wasOpen = !opts.fromTitle && app.screen === 'saves' && !host.hidden;
   if (!opts.fromTitle) app.screen = 'saves';
   host.hidden = false;
   const saves = new Map(listSaves().map((m) => [m.key, m]));
@@ -465,6 +466,13 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         </div>
       </div>
     </div>${opts.fromTitle ? '</div>' : ''}`;
+  // SAVE-NAME-DIGITS-HYPHEN: a rebuild while the player is mid-name (an armed overwrite, an
+  // export, a late re-render) keeps what they typed, the caret and the focus.
+  const prevInput = host.querySelector('[data-testid="save-name-input"]') as HTMLInputElement | null;
+  const draft =
+    wasOpen && prevInput && prevInput.isConnected && opts.focusName !== false
+      ? { value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd, focused: document.activeElement === prevInput }
+      : null;
   host.innerHTML = body;
   const close = () => {
     app.saveArmed = null;
@@ -522,17 +530,36 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     ev.preventDefault();
     commitNamed();
   });
+  // SAVE-NAME-DIGITS-HYPHEN: Enter (or the Save button) is the only key that commits. Digits,
+  // '-', '=', letters, space and Backspace only edit the field. An IME composition's Enter or a
+  // held-down auto-repeating Enter never commits; Esc closes Save/Load from inside the field.
   nameInput?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') {
       ev.preventDefault();
       ev.stopPropagation();
+      if (ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
       commitNamed();
       return;
     }
-    if (ev.key === 'Escape') return;
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+      return;
+    }
     ev.stopPropagation();
   });
-  if (opts.focusName && nameInput) {
+  if (draft && nameInput) {
+    nameInput.value = draft.value;
+    if (draft.focused) {
+      nameInput.focus({ preventScroll: true });
+      try {
+        nameInput.setSelectionRange(draft.start ?? draft.value.length, draft.end ?? draft.value.length);
+      } catch {
+        /* ignore */
+      }
+    }
+  } else if (opts.focusName && nameInput) {
     // Focus now (no 30ms race that select()-wipes mid-typing). Only select-all when the
     // field is still the untouched default suggestion.
     const def = defaultSaveName(app);
