@@ -158,6 +158,8 @@ function memFor(game: Game, civId: number): CivMemory {
 interface Ctx {
   game: Game;
   civ: CivState;
+  /** AUTO-ENGINEERS-WALK-INTO-BARBS: the last walkToward stopped short of a hostile's reach. */
+  threatBlocked?: Unit | null;
   /** Worker search area, built once per AI turn (perf): worked tiles and city radii. */
   workArea?: { cities: number; worked: Set<number>; radius: number[] };
   civId: number;
@@ -921,12 +923,21 @@ function walkToward(ctx: Ctx, unit: Unit, gx: number, gy: number, stopAt = 0): b
   const path = landPath(game, unit, gx, gy);
   if (!path.length) return false;
   let moved = false;
+  // Read once: moveUnit resets the unit's orders after the first step.
+  const automated = unit.orders === 'auto';
   for (const step of path) {
     if (unit.movesLeft <= 0 || !alive(game, unit)) break;
     if (cheb(game.map, unit.x, unit.y, gx, gy) <= stopAt) break;
     if (game.unitsAt(step.x, step.y).some((u) => u.civId !== unit.civId)) break;
     const c = game.cityAt(step.x, step.y);
     if (c && c.civId !== unit.civId) break;
+    // AUTO-ENGINEERS-WALK-INTO-BARBS: an automated worker never steps into a visible
+    // hostile's reach (its move range, not just the tiles next to it).
+    const threat = automated ? game.autoWorkThreat(unit, step.x, step.y) : null;
+    if (threat) {
+      ctx.threatBlocked = threat;
+      break;
+    }
     const bx = unit.x;
     const by = unit.y;
     if (!game.moveUnit(unit, step.x, step.y)) break;
@@ -2064,7 +2075,22 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
   }
   const tx = job.idx % w;
   const ty = Math.floor(job.idx / w);
-  if ((unit.x !== tx || unit.y !== ty) && !walkToward(ctx, unit, tx, ty) && unit.movesLeft > 0) {
+  // AUTO-ENGINEERS-WALK-INTO-BARBS: a job inside a visible hostile's reach is not walked to:
+  // the crew stops where it is safe (notice; the job is kept for when the threat has gone).
+  const jobThreat = unit.orders === 'auto' ? game.autoWorkThreat(unit, tx, ty) : null;
+  if (jobThreat) {
+    game.autoWorkGuard(unit, jobThreat);
+    return;
+  }
+  ctx.threatBlocked = null;
+  const walked = unit.x !== tx || unit.y !== ty ? walkToward(ctx, unit, tx, ty) : true;
+  // Held back by a hostile that came into view on the way (not unreachable): stop with a
+  // notice and keep the job.
+  if (ctx.threatBlocked) {
+    game.autoWorkGuard(unit, ctx.threatBlocked);
+    return;
+  }
+  if (!walked && unit.movesLeft > 0) {
     // Unreachable (other landmass / blocked): skip this tile for a while.
     mem.workerJob.delete(unit.id);
     mem.badJobs.set(job.idx, game.turn + 20);

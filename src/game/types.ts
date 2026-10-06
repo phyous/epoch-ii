@@ -619,8 +619,10 @@ export interface GameLogEntry {
    * 'work': a finished terrain job of the player's workers (the turn report groups them).
    * 'world': a global world event with no map position (global warming and its warning,
    * nuclear winter): the turn report and the notification stack always show it.
+   * 'told': the player already saw it as it happened (a toast for their own answer to a
+   * prompt, e.g. a barbarian ultimatum); the next turn report does not repeat it as new.
    */
-  tag?: 'work' | 'world';
+  tag?: 'work' | 'world' | 'told';
 }
 
 /**
