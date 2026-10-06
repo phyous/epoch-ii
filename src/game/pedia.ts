@@ -266,8 +266,8 @@ function specialEntry(sp: SpecialDef): PediaEntry {
 function terraformLine(terrain: Terrain): string {
   const tf = TERRAFORM[terrain];
   const part = (v: number | Terrain | null, what: string) =>
-    v === null ? 'no' : typeof v === 'number' ? `+${v} ${what}` : `becomes ${TERRAIN_NAMES[v]}`;
-  return `Irrigate: ${part(tf.irrigate, 'food')} · Mine: ${part(tf.mine, 'shields')} · Transform (Engineers): ${tf.transform ? TERRAIN_NAMES[tf.transform] : 'no'}`;
+    v === null ? 'no' : typeof v === 'number' ? `+${plural(v, what)}` : `becomes ${TERRAIN_NAMES[v]}`;
+  return `Irrigate: ${part(tf.irrigate, 'food')} · Mine: ${part(tf.mine, 'shield')} · Transform (Engineers): ${tf.transform ? TERRAIN_NAMES[tf.transform] : 'no'}`;
 }
 
 /**

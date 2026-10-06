@@ -81,10 +81,11 @@ test.describe('COMBAT-PROMOTED-AMBIGUOUS', () => {
     expect(theirs.lines).toEqual(['Egyptian Rifleman* repelled Japanese Artillery; the Rifleman is now a veteran.']);
   });
 
-  test('grammatically plural winners: "your Alpine Troops are now veterans"', () => {
+  test('PROMOTED-ENGINEERS-PLURAL: type names that look plural still use "is now a veteran"', () => {
     const r = fight({ player: JAPANESE, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'alpine', defType: 'warrior', attackerWins: true });
-    expect(r.lines).toEqual(['Japanese Alpine Troops* defeated Egyptian Warrior; your Alpine Troops are now veterans.']);
-    expect(promotedClause('Fanatics*')).toBe('the Fanatics are now veterans');
+    expect(r.lines).toEqual(['Japanese Alpine Troops* defeated Egyptian Warrior; your Alpine Troops is now a veteran.']);
+    expect(promotedClause('Fanatics*')).toBe('the Fanatics is now a veteran');
+    expect(promotedClause('Engineers', 'your')).toBe('your Engineers is now a veteran');
     expect(promotedClause('Artillery', 'your')).toBe('your Artillery is now a veteran');
   });
 
