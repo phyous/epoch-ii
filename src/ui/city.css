@@ -545,6 +545,9 @@
 .city-q-row .queue-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-body); color: var(--ink-900); }
 .city-q-sub { font-size: var(--fs-caption); color: var(--ink-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .city-q-eta { font-size: var(--fs-small); color: var(--ink-500); white-space: nowrap; }
+/* COINAGE-WAITS-TRUNCATED-390: the "waits" subline wraps and is a tap target for the full rule. */
+.city-q-waits .city-q-sub { white-space: normal; overflow: visible; text-overflow: clip; }
+.city-q-info { display: inline; padding: 0; margin: 0; min-height: 0; text-align: left; background: none; border: 0; box-shadow: none; text-shadow: none; font: inherit; font-size: var(--fs-caption); color: var(--ink-500); cursor: pointer; }
 .city-v2 .city-q-btn { --h: 32px; width: 32px; min-height: 32px; color: var(--brass-700); }
 .city-v2 .city-q-btn .glyph { width: 16px; height: 16px; }
 .city-v2 .city-q-clear { --h: 24px; min-height: 24px; padding: 0 4px; font-size: var(--fs-caption); }

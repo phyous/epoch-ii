@@ -6796,12 +6796,42 @@ export class Game {
     return removed;
   }
 
+  /**
+   * LOCKED-ITEM-PLUS-MISLEADING: why this city cannot build `prodId` at all, short and specific
+   * in the queueBlockReason style ("Needs Factory.", "Needs coast.", "Needs The Corporation.").
+   * Null when it can be built (same gates as cityCanProduce).
+   */
+  productionLockReason(city: City, prodId: string): string | null {
+    const ut = UNIT_TYPES.find((u) => u.id === prodId);
+    const b = ut ? undefined : BUILDINGS.find((x) => x.id === prodId);
+    if (!ut && !b) return 'Cannot be built here.';
+    const owner = this.civs[city.civId];
+    if (!owner || !canProduce(owner, prodId)) {
+      const req = ut?.requires ?? b?.requires;
+      return req ? `Needs ${getTech(req)?.name ?? req.replace(/_/g, ' ')}.` : 'Cannot be built here.';
+    }
+    if (productionRequiresCoast(prodId) && !isCoastal(this.map, city.x, city.y)) return 'Needs coast.';
+    if (b?.needs && !city.buildings.includes(b.needs)) return `Needs ${BUILDINGS.find((x) => x.id === b.needs)?.name ?? b.needs}.`;
+    if (b?.plant && PLANT_IDS.some((id) => id !== b.id && city.buildings.includes(id))) return 'Already has a power plant.';
+    return this.worldProductionBlock(city, prodId);
+  }
+
+  /**
+   * Why the + (queue) for `prodId` is refused here, or null: a lock (productionLockReason)
+   * first, then (when something is being built) a duplicate improvement (queueBlockReason).
+   */
+  queueRefusal(city: City, prodId: string): string | null {
+    return this.productionLockReason(city, prodId) ?? (city.production ? this.queueBlockReason(city, prodId) : null);
+  }
+
   /** Append to a player city's build queue (max QUEUE_MAX). Returns a status message. */
   enqueueProduction(cityId: number, prodId: string): string {
     const city = this.cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) return 'Cannot queue there.';
     const q = Array.isArray(city.queue) ? city.queue : (city.queue = []);
     const b = BUILDINGS.find((x) => x.id === prodId);
+    const lock = this.productionLockReason(city, prodId);
+    if (lock) return lock;
     const dup = this.queueBlockReason(city, prodId);
     if (dup) return dup;
     if (!this.cityCanProduce(city, prodId)) return 'That cannot be built here.';
