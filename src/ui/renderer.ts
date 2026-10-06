@@ -1995,7 +1995,9 @@ export class MapRenderer {
     const labelCities = (this.hideUnitsAndCities ? [] : game.cities)
       .filter((city) => {
         const tile = game.map.tiles[city.y]![city.x]!;
-        return tile.explored[pid] && (tile.visible[pid] || city.civId === pid);
+        // BARB-CITY-NO-LABEL: a known foreign city keeps its label in the fog (Civ II), drawn
+        // from what the player last saw (owner, size), never its live state.
+        return tile.explored[pid] && (tile.visible[pid] || city.civId === pid || !!city.seen);
       })
       .sort(
         (a, b) =>
@@ -2088,14 +2090,17 @@ export class MapRenderer {
     measureOnly = false,
     garrisonN = 0
   ): { x: number; y: number; w: number; h: number; tx: number; ty: number } {
-    const civ = CIVS[city.civId]!;
+    const visibleNow = own || !!tileAt(game.map, city.x, city.y)?.visible[game.config.playerCivId];
+    const memory = !visibleNow && city.seen ? city.seen : null;
+    const civ = CIVS[memory ? memory.civId : city.civId] ?? CIVS[city.civId]!;
     const fs = this.bannerFont(zoom);
     const H = Math.round((fs * 22) / 13);
     ctx.save();
+    if (memory && !measureOnly) ctx.globalAlpha = 0.8;
     ctx.font = canvasFont(800, fs);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    const sizeTxt = String(city.size);
+    const sizeTxt = String(memory ? memory.size : city.size);
     const boxW = Math.max(H, Math.ceil(ctx.measureText(sizeTxt).width) + 10);
     // Compact (zoomed out): foreign names shortened; chip: size square only.
     const name =
@@ -2202,7 +2207,7 @@ export class MapRenderer {
       ctx.fillStyle = city.production ? (isInDisorder(city) ? '#C2493A' : '#D68A45') : '#6E5238';
       ctx.fillRect(x, y + H + 1, Math.round(w * (city.production ? pct : 1)), 3);
     }
-    if (city.celebrating || isInDisorder(city)) {
+    if (!memory && (city.celebrating || isInDisorder(city))) {
       // Corner flag: gold star (celebrating) / red dot (disorder)
       ctx.fillStyle = '#0B0908';
       ctx.beginPath();
