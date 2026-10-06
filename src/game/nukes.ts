@@ -10,6 +10,7 @@ import { BARBARIAN_CIV_ID, CIVS, UNIT_TYPES } from './types';
 import { isLand } from './map';
 import { adjustAttitude, adjustReputation, areAtWar, declareWar } from './diplomacy';
 import { tileAt, wrapX, cheb } from './geo';
+import { landAssets, type LandAssets } from './pollution';
 
 /** SDI Defense protects every tile within this many tiles of the city (Civ II: 3). */
 export const SDI_RADIUS = 3;
@@ -105,7 +106,7 @@ export function condemn(game: Game, byCivId: number, victims: number[]): void {
  * pressure; past the threshold, land cools (grassland/plains/forest → tundra, jungle
  * and swamp → tundra, desert → plains) and the fallout counter resets partly.
  */
-export function tickNuclearWinter(game: Game, report?: { cooled?: number; tiles?: { x: number; y: number }[] }): string | null {
+export function tickNuclearWinter(game: Game, report?: { cooled?: number; tiles?: { x: number; y: number; before?: LandAssets }[] }): string | null {
   const state = (game.nuclearWinter ??= { pressure: 0, events: 0 });
   let fallout = 0;
   for (const row of game.map.tiles) for (const t of row) if (t.fallout) fallout++;
@@ -128,9 +129,10 @@ export function tickNuclearWinter(game: Game, report?: { cooled?: number; tiles?
           ? 'tundra'
           : null;
     if (!to) continue;
+    const before = landAssets(t);
     game.convertTerrain(t, to);
     cooled++;
-    report?.tiles?.push({ x: t.x, y: t.y });
+    report?.tiles?.push({ x: t.x, y: t.y, before });
   }
   if (report) report.cooled = cooled;
   return `Nuclear winter! Fallout darkens the skies and ${cooled} land tiles freeze.`;

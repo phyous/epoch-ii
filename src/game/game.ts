@@ -209,6 +209,8 @@ import {
   countCivPollution,
   type WarmingState,
   type WarmingReport,
+  landAssets,
+  type LandAssets,
 } from './pollution';
 import {
   establishRoute,
@@ -419,6 +421,36 @@ export interface UpkeepPlan {
   kept: { unit: Unit; from: 'box' | 'gold'; amount: number }[];
 }
 
+/**
+ * PILLAGE-MISATTRIBUTION: why a tile lost an improvement, road or railroad. The turn report
+ * names a pillager only for a real 'pillage' (with that event's actor); terrain changes get
+ * their own neutral lines; finished terrain work is already reported as work.
+ */
+export type LandChangeCause = 'pillage' | 'warming' | 'flood' | 'winter' | 'work';
+
+export interface LandChange {
+  seq: number;
+  turn: number;
+  x: number;
+  y: number;
+  cause: LandChangeCause;
+  /** What the tile lost: 'farmland', 'irrigation', 'mine', 'fortress', 'airbase', 'railroad', 'road'. */
+  lost: string[];
+  /** Pillage: the unit that did it. */
+  civId?: number;
+  unitTypeId?: string;
+  veteran?: boolean;
+}
+
+/** What a tile lost going from `before` to `now` (farmland → irrigation loses the farmland). */
+export function landLost(before: LandAssets, now: { improvement: string | null; road: boolean; rail: boolean }): string[] {
+  const out: string[] = [];
+  if (before.imp && now.improvement !== before.imp && !(before.imp === 'irrigation' && now.improvement === 'farmland')) out.push(before.imp);
+  if (before.rail && !now.rail) out.push('railroad');
+  if (before.road && !now.road) out.push('road');
+  return out;
+}
+
 export interface PlayerConquest {
   kind: 'captured' | 'destroyed';
   city: string;
@@ -491,6 +523,34 @@ export class Game {
     /** Changed tiles inside the player's city radius. */
     nearPlayer: number;
   } | null = null;
+  /**
+   * PILLAGE-MISATTRIBUTION: recent tile losses with their cause (pillage + actor, global
+   * warming, flooding, nuclear winter, terrain work). The UI reads those after its End Turn
+   * snapshot (landChangeSeq). Per session, not saved.
+   */
+  landChanges: LandChange[] = [];
+  landChangeSeq = 0;
+
+  /** Record that (x,y) changed from `before` for `cause` (nothing lost: not recorded). */
+  noteLandChange(x: number, y: number, before: LandAssets, cause: LandChangeCause, actor?: Unit): void {
+    const t = tileAt(this.map, x, y);
+    if (!t) return;
+    const lost = landLost(before, t);
+    if (!lost.length) return;
+    if (!Array.isArray(this.landChanges)) this.landChanges = [];
+    this.landChangeSeq = (this.landChangeSeq || 0) + 1;
+    this.landChanges.push({
+      seq: this.landChangeSeq,
+      turn: this.logTurn(),
+      x: t.x,
+      y: t.y,
+      cause,
+      lost,
+      ...(actor ? { civId: actor.civId, unitTypeId: actor.typeId, veteran: !!actor.veteran } : {}),
+    });
+    if (this.landChanges.length > 400) this.landChanges.splice(0, this.landChanges.length - 400);
+  }
+
   /** Brief combat panel payload (player-involved fights only). Not persisted. */
   lastCombatFeedback: (CombatFeedbackData & {
     log: string;
@@ -4243,7 +4303,10 @@ export class Game {
         const tile = tileAt(this.map, lead.x, lead.y)!;
         const done = crew.reduce((a, u) => a + (u.workTurns ?? 0), 0);
         if (done < this.jobBaseTurns(tile, kind)) return;
+        const before = landAssets(tile);
         const msg = this.applyJob(lead.x, lead.y, kind);
+        // PILLAGE-MISATTRIBUTION: a mine over irrigation or a transform is work, not pillage.
+        this.noteLandChange(lead.x, lead.y, before, 'work');
         for (const u of crew) {
           u.activity = null;
           u.workTurns = 0;
@@ -4821,6 +4884,7 @@ export class Game {
       return false;
     }
     const t = tileAt(this.map, unit.x, unit.y)!;
+    const before = landAssets(t);
     const label: Record<string, string> = {
       farmland: 'farmland',
       irrigation: 'irrigation',
@@ -4834,6 +4898,7 @@ export class Game {
     else if (info.target === 'rail') t.rail = false;
     else if (info.target === 'road') t.road = false;
     else t.improvement = null;
+    this.noteLandChange(t.x, t.y, before, 'pillage', unit);
     this.clearGoto(unit);
     unit.fortified = false;
     unit.fortifyTurns = 0;
@@ -5951,6 +6016,7 @@ export class Game {
       // WARMING-EVENT-INVISIBLE: world events, not positionless lines the report drops.
       const msgs = tickGlobalWarming(this.map, this.rng, this.warming, solar, rep);
       for (const m of msgs) this.logWorld(m, 'pollution');
+      for (const t of rep.tiles ?? []) if (t.before) this.noteLandChange(t.x, t.y, t.before, t.flooded ? 'flood' : 'warming');
       if (rep.struck) {
         this.pendingWorldEvent = {
           kind: 'warming',
@@ -5968,8 +6034,9 @@ export class Game {
         if (!civ.alive || civ.isBarbarian) continue;
         for (const m of checkMeltdowns(this, civ, isInDisorder)) this.logFor(m, 'pollution', null, [civ.id]);
       }
-      const wrep: { cooled?: number; tiles?: { x: number; y: number }[] } = { tiles: [] };
+      const wrep: { cooled?: number; tiles?: { x: number; y: number; before?: LandAssets }[] } = { tiles: [] };
       const winter = tickNuclearWinter(this, wrep);
+      for (const t of wrep.tiles ?? []) if (t.before) this.noteLandChange(t.x, t.y, t.before, 'winter');
       if (winter) {
         this.logWorld(winter, 'pollution');
         this.pendingWorldEvent = { kind: 'winter', turn: this.logTurn(), text: winter, cooled: wrep.cooled ?? 0, nearPlayer: this.tilesNearPlayer(wrep.tiles ?? []) };
@@ -8107,6 +8174,8 @@ export class Game {
     g.unitRemovals = new Map();
     g.autoWorkHalted = null;
     g.autoWorkStopLogged = new Map();
+    g.landChanges = [];
+    g.landChangeSeq = 0;
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.
     if (typeof g.philosophyClaimed !== 'boolean') g.philosophyClaimed = g.civs.some((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));
