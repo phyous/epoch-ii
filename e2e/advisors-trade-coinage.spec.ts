@@ -190,3 +190,29 @@ test.describe('CITIES-COINAGE-SHOWS-1T', () => {
     await expect(page.getByTestId(`city-done-${cityId}`)).toHaveText('—');
   });
 });
+
+test.describe('PLURAL-1-WARS', () => {
+  test('Overview Military KPI says "1 war" not "1 wars"', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      app.hideOverlay();
+      const pid = g.config.playerCivId;
+      const foe = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian)!;
+      g.playerCiv.atWar = [foe.id];
+      foe.atWar = [pid];
+    });
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('overview'));
+    const mil = page.getByTestId('advisor-military');
+    await expect(mil).toBeVisible();
+    const wars = page.getByTestId('kpi-wars');
+    await expect(wars).toBeVisible();
+    await expect(wars).toContainText('1');
+    await expect(wars.locator('.kpi-l')).toHaveText(/war/i);
+    const label = (await wars.locator('.kpi-l').innerText()).trim().toLowerCase();
+    expect(label).toBe('war');
+    expect(label).not.toBe('wars');
+  });
+});

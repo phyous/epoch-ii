@@ -22,7 +22,7 @@ import { citizenSrc } from './eraArt';
 import { esc, fmtYear } from './screens';
 import { openPediaEntry, openTaxRates } from './commands';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
-import { plural } from '../game/plural';
+import { plural, nounFor } from '../game/plural';
 import { routesOf, uniqueRoutesTouching, MAX_ROUTES } from '../game/trade';
 import { signed, minus } from '../game/numfmt';
 
@@ -97,7 +97,8 @@ function overviewKpis(app: App, id: AdvisorReport['id']): string {
   if (id === 'military') {
     const mil = units.filter((u) => (UNIT_TYPES.find((t) => t.id === u.typeId)?.attack ?? 0) > 0).length;
     const wars = civ.atWar.filter((w) => g.civs[w]?.alive && !g.civs[w]?.isBarbarian).length;
-    return kpi('units', String(units.length)) + kpi('military', String(mil)) + kpi('wars', String(wars), wars ? 'bad' : 'good');
+    // PLURAL-1-WARS: label is "war" / "wars" to match the count (CSS uppercases it).
+    return kpi('units', String(units.length)) + kpi('military', String(mil)) + kpi(nounFor(wars, 'war'), String(wars), wars ? 'bad' : 'good', 'kpi-wars');
   }
   const ng = app.netGold();
   // TRADE-ROUTES-COUNT-MISMATCH: count unique routes that touch our cities (not only ones we opened).
