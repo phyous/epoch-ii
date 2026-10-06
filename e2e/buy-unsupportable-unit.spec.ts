@@ -121,17 +121,18 @@ test.describe('BUY-UNSUPPORTABLE-UNIT', () => {
     // Fundamentalism: 10 free, all used by Warriors; Fanatics cost no shields, Alpine Troops do.
     c = await heliopolis(page, { gov: 'creed', production: 'alpine', warriors: 10 });
     expect(c.deficit).toBe(0);
+    const alpineWarn = `${c.name} makes 0 shields, upkeep would be 1: with Alpine Troops, Warrior can't be supported and will be disbanded next turn unless you work a shield tile.`;
+    await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
+    await openCity(page, c.id);
+    await expect(page.getByTestId('prod-support-warn')).toHaveText(`⚠ ${alpineWarn}`);
+    await expect(page.getByTestId('prod-support-flag-alpine')).toHaveAttribute('title', alpineWarn);
+    await expect(page.getByTestId('prod-support-flag-fanatics')).toHaveCount(0);
     const w = await page.evaluate((id) => {
       const g = (window as unknown as W).__epochGame;
       const city = g.cities.find((x: any) => x.id === id);
       return { fanatics: g.unitSupportWarning(city, 'fanatics'), alpine: g.unitSupportWarning(city, 'alpine') };
     }, c.id);
-    expect(w.fanatics).toBe('');
-    expect(w.alpine).toBe(`${c.name} makes 0 shields, upkeep would be 1: with Alpine Troops, Warrior can't be supported and will be disbanded next turn unless you work a shield tile.`);
-    await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
-    await openCity(page, c.id);
-    await expect(page.getByTestId('prod-support-warn')).toHaveText(`⚠ ${w.alpine}`);
-    await expect(page.getByTestId('prod-support-flag-fanatics')).toHaveCount(0);
+    expect(w).toEqual({ fanatics: '', alpine: alpineWarn });
     // End Turn does exactly that: the bought Alpine Troops appear, then one Warrior goes.
     const r = await page.evaluate((c) => {
       const g = (window as unknown as W).__epochGame;
@@ -155,11 +156,11 @@ test.describe('BUY-UNSUPPORTABLE-UNIT (phone, touch)', () => {
     await tiny(page, { width: 390, height: 844 });
     const c = await heliopolis(page, { gov: 'senate', production: 'alpine' });
     await openCity(page, c.id);
-    await expect(page.getByTestId('prod-support-warn')).toBeVisible();
     const buy = page.getByTestId('btn-hurry');
     await buy.scrollIntoViewIfNeeded();
     await buy.tap();
     await expect(buy).toHaveClass(/armed-danger/);
+    await expect(page.getByTestId('prod-support-warn')).toBeVisible();
     await expect(buy).toContainText(/^⚠ Confirm\? \(\d+s\)/);
     const toast = page.getByTestId('ui-toast');
     await expect(toast).toHaveClass(/ui-toast--danger/);
