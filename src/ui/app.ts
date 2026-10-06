@@ -85,7 +85,7 @@ import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { foodKeptOnGrowth, growthBlocker, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
+import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
 import { plural, nounFor, aOrAn } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
@@ -1695,6 +1695,9 @@ export class App {
     const openSci = () => {
       sfxUiClick();
       if (this.maybeShowSciencePicker()) return;
+      // RESEARCH-TOOLTIP-PHONE: from the research chip, the phone tree opens with its Rates
+      // panel unfolded, where progress, beakers / turn and why the ETA moves are spelled out.
+      this.techRatesOnce = true;
       this.showTech();
     };
     sci?.addEventListener('click', openSci);
@@ -2019,6 +2022,10 @@ export class App {
     const el = this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="save-name-input"]') as HTMLInputElement | null;
     return el && el.isConnected ? el : null;
   }
+
+  /** SCIENCE-ETA-JUMPS / RESEARCH-TOOLTIP-PHONE: why research turns-left moves (HUD + tech screen). */
+  static readonly RESEARCH_ETA_WHY =
+    "Turns left follow this turn's science output (science rate, luxuries, disorder, city sizes) and rise when you gain another advance (each one known raises the cost).";
 
   focusPlayShell(): void {
     // SAVE-NAME-DIGITS-HYPHEN: a late End Turn / report / unit-advance callback must not pull
@@ -4344,7 +4351,12 @@ export class App {
     for (const c of g.cities) {
       if (c.civId !== civ.id) continue;
       const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
-      if (y.shields < 0) out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): a unit will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
+      if (y.shields < 0) {
+        // UPKEEP-DISBANDS-NEW-UNIT: name the unit(s) processCity will actually disband.
+        const who = g.upkeepDisbandPick(c, -y.shields).map((u) => g.getUnitType(u.typeId).name);
+        const names = who.length ? who.join(', ') : 'a unit';
+        out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): ${names} will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
+      }
       if (c.food + y.food < 0) {
         // STARVE-WARN-WRONG-UNIT: same pick as processCity (first supported settler-flagged
         // unit — Settler or Engineers), not a hard-coded "Settler".
@@ -6894,7 +6906,11 @@ export class App {
     if (!g) return;
     const y = fmtYear(g.year);
     const yearEl = this.root.querySelector('[data-testid="hud-year"]');
-    if (yearEl) yearEl.textContent = y;
+    if (yearEl) {
+      yearEl.textContent = y;
+      // HUD-TURN-HIDDEN-WITH-SPACE-CHIP: the date chip names the turn too.
+      yearEl.setAttribute('title', `${y} · Turn ${g.turn}`);
+    }
     const barbLabel = BARBARIAN_LEVEL_LABELS[g.config.barbarians ?? 'restless'];
     const turnEl = this.root.querySelector('[data-testid="hud-turn"]');
     if (turnEl) {
@@ -6938,7 +6954,7 @@ export class App {
           // from this turn's beakers, so it can rise without losing any stored beakers.
           else {
             const cost = g.researchCost(civ, techDef.id);
-            etaWhy = ` · ${Math.min(civ.researchProgress ?? 0, cost)}/${cost} beakers at +${beakers}/turn. Turns left follow this turn's science output (science rate, luxuries, disorder, city sizes) and rise when you gain another advance (each one known raises the cost).`;
+            etaWhy = ` · ${Math.min(civ.researchProgress ?? 0, cost)}/${cost} beakers at +${beakers}/turn. ${App.RESEARCH_ETA_WHY}`;
           }
         }
       }
@@ -8213,9 +8229,12 @@ export class App {
       : `<li class="muted">No improvements</li>`;
 
     const unitIconStyle = (typeId: string): string => this.unitSpriteStyle(typeId, 32, city.civId);
-    const etaForCost = (cost: number): string => {
+    // BUILD-LIST-1T-AFTER-BUY: each row counts the shields switching to it would really keep
+    // (category penalty; a purchase made this turn stays with the bought item).
+    const etaForCost = (cost: number, id?: string): string => {
       if (perTurn <= 0) return '∞';
-      const remain = Math.max(0, cost - shields);
+      const have = id && id !== city.production ? g.productionSwitchPreview(city, id).shields : shields;
+      const remain = Math.max(0, cost - have);
       if (remain === 0) return '1t';
       return `${Math.max(1, Math.ceil(remain / perTurn))}t`;
     };
@@ -8265,20 +8284,25 @@ export class App {
     const govNow = civ.anarchyTurns > 0 ? null : getGovernment(civ.government);
     // FOOD-WLTKD-WORDING: while celebrating, the rapture line says what the engine will do
     // next turn (Game.raptureOutlook) instead of always promising "+1".
-    const rapture = govNow?.raptureGrow && city.celebrating ? g.raptureOutlook(city, foodPerTurn, disorder) : null;
+    // CELEBRATION-HINT-AT-ZERO-FOOD: the "what a celebration would do" hint asks the same
+    // outlook as if the city were celebrating, so 0 net food never promises "+1".
+    const rapture = govNow?.raptureGrow ? g.raptureOutlook(city, foodPerTurn, disorder, { ifCelebrating: true }) : null;
     const blockerName = growthBlocker(city) === 'sewer' ? 'a Sewer System' : 'an Aqueduct';
+    const but = city.celebrating ? 'celebrating, but ' : '';
     const raptureText = !rapture
       ? 'grows +1 each turn (rapture)'
       : rapture.reason === 'grows'
-        ? 'grows +1 next turn (rapture)'
+        ? city.celebrating
+          ? 'grows +1 next turn (rapture)'
+          : 'grows +1 each turn (rapture)'
         : rapture.reason === 'no-surplus'
-          ? `celebrating, but no growth: rapture needs +1 food (now ${foodPerTurn >= 0 ? `+${foodPerTurn}` : foodPerTurn})`
+          ? `${but}no growth: rapture needs +1 food (now ${foodPerTurn >= 0 ? `+${foodPerTurn}` : foodPerTurn})`
           : rapture.reason === 'would-starve'
-            ? `celebrating, but cannot grow: one more citizen would starve (${rapture.grownFood} food / turn)`
+            ? `${but}cannot grow: one more citizen would starve (${rapture.grownFood} food / turn)`
             : rapture.reason === 'capped'
-              ? `celebrating, but cannot grow: needs ${blockerName}`
+              ? `${but}cannot grow: needs ${blockerName}`
               : rapture.reason === 'small'
-                ? 'celebrating; rapture growth starts at size 3'
+                ? `${city.celebrating ? 'celebrating; ' : ''}rapture growth starts at size 3`
                 : 'no growth in civil disorder';
     const celebEffect = !govNow
       ? 'none under Anarchy'
@@ -8374,7 +8398,7 @@ export class App {
                         ${note ? `<span class="prod-note">${escAttr(note)}</span>` : ''}
                       </span>
                       <span class="prod-cost cost">(${cost})</span>
-                      <span class="prod-eta" data-testid="prod-eta-${id}">${etaForCost(cost)}</span>
+                      <span class="prod-eta" data-testid="prod-eta-${id}">${etaForCost(cost, id)}</span>
                     </button><button type="button" class="pedia-help prod-help" data-pedia-open="${id}" data-testid="prod-help-${id}" title="${escAttr(name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(name)}">?</button><button type="button" class="prod-queue-add${queued ? ' queued' : ''}" data-enqueue="${id}" data-testid="enqueue-${id}" title="Add ${escAttr(name)} to the build queue" aria-label="Queue ${escAttr(name)}">+</button></div>`;
                   };
                   const unitBtns = units
@@ -8443,9 +8467,14 @@ export class App {
                   const wondersBuilt = builtKnown
                     ? `<div class="wonders-built" data-testid="wonders-built"><div class="section-title">Already built</div><ul>${builtKnown}</ul></div>`
                     : '';
-                  if (this.cityProdTab === 'units') return unitBtns || '<span class="muted">No units</span>';
-                  if (this.cityProdTab === 'wonders') return (wonderBtns || '<span class="muted">No wonders available</span>') + wondersBuilt;
-                  return bldBtns || '<span class="muted">No buildings</span>';
+                  // BUILD-LIST-1T-AFTER-BUY: say what switching does to this turn's purchase.
+                  const bought = g.purchaseThisTurn(city);
+                  const boughtNote = bought
+                    ? `<p class="prod-bought-note muted" data-testid="prod-bought-note">Bought this turn: switching cancels the purchase (${bought.gold} gold back) and keeps the ${bought.shields} shields from before it.</p>`
+                    : '';
+                  if (this.cityProdTab === 'units') return boughtNote + (unitBtns || '<span class="muted">No units</span>');
+                  if (this.cityProdTab === 'wonders') return boughtNote + (wonderBtns || '<span class="muted">No wonders available</span>') + wondersBuilt;
+                  return boughtNote + (bldBtns || '<span class="muted">No buildings</span>');
                 })();
     const supportHtml =
                   supportRows.length
@@ -8476,7 +8505,18 @@ export class App {
       city.civId === pid ? governmentLabel(civ) : civDef.name,
       cap && cap.id === city.id ? 'capital' : capCity ? `${Math.round(dist)} tile${Math.round(dist) === 1 ? '' : 's'} from ${escAttr(capCity.name)}` : '',
     ].filter(Boolean);
-    const growTurns = foodPerTurn > 0 ? Math.max(1, Math.ceil((needed - city.food) / foodPerTurn)) : null;
+    // CITY-HEADER-GROWTH-ETA: the header reads the same outlook as the Growth box (rapture
+    // next turn, the Aqueduct / Sewer cap) instead of its own food-box arithmetic.
+    const raptureNext = city.celebrating && rapture?.grows === true;
+    const sizeCapped = !canGrow(city);
+    const growTurns = raptureNext ? 1 : !sizeCapped && foodPerTurn > 0 ? Math.max(1, Math.ceil((needed - city.food) / foodPerTurn)) : null;
+    const growLabel = growTurns
+      ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}${raptureNext ? ' (rapture)' : ''}`
+      : sizeCapped && foodPerTurn >= 0
+        ? `capped at size ${city.size}`
+        : foodPerTurn < 0 && city.size > 1 && !settlerFood
+          ? 'shrinking'
+          : 'not growing';
     const moodWord = isInDisorder(city) ? 'Civil disorder' : city.celebrating ? celebTitle : city.happy > city.unhappy ? 'Happy' : city.unhappy > city.happy ? 'Restless' : 'Content';
     const faceIco = (k: string) =>
       `<img class="pix-icon" src="${['happy', 'content', 'unhappy', 'entertainer', 'taxman', 'scientist'].includes(k) ? citizenSrc(k as Parameters<typeof citizenSrc>[0], g) : `./assets/city-ui/${k}.png`}" alt="" width="16" height="16" />`;
@@ -8491,7 +8531,7 @@ export class App {
         <span class="title-meta sr-only">Size ${city.size}</span>
         <div class="city-id">
           <span class="title-text city-title">${escAttr(city.name)}</span>
-          <span class="city-sub"><span class="city-sub-wide"><span data-testid="city-coast-label">${coastWord}</span> · ${metaBits.join(' · ')}</span><span class="city-sub-phone">${moodWord}${growTurns ? ` · grows in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : ''}</span></span>
+          <span class="city-sub"><span class="city-sub-wide"><span data-testid="city-coast-label">${coastWord}</span> · ${metaBits.join(' · ')}</span><span class="city-sub-phone">${moodWord}${growTurns ? ` · grows in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : sizeCapped && foodPerTurn >= 0 ? ' · size capped' : ''}</span></span>
         </div>
         ${wells}
         ${cityNavHtml(this, city)}
@@ -8500,10 +8540,10 @@ export class App {
 
     // Growth (the ledger's food rows live here; the Trade cards finish the ledger)
     const growthSec = `<section class="city-sec city-growth" data-tab="citizens production" data-testid="yield-food">
-        <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r">${growTurns ? `size ${city.size + 1} in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : foodPerTurn < 0 && city.size > 1 && !settlerFood ? 'shrinking' : 'not growing'}</span></div>
+        <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r" data-testid="city-growth-eta">${growLabel}</span></div>
         <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
         <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
-        ${foodBoxHtml(city, foodPerTurn, needed, { raptureGrows: rapture?.grows === true, foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
+        ${foodBoxHtml(city, foodPerTurn, needed, { raptureGrows: raptureNext, foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
       </section>`;
     const sciPct = civ.scienceRate * 10;
     const luxPct = civ.luxRate * 10;
@@ -8844,12 +8884,20 @@ export class App {
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', (ev) => {
       // CSC-08: Buy asks first (dialog on desktop, second tap on touch) and names the cost.
       const btn = ev.currentTarget as HTMLElement;
+      // UPKEEP-DISBANDS-NEW-UNIT: warn when the finished unit would leave the city short of
+      // shields for upkeep, naming what would be disbanded (the same pick as the engine).
+      const short = city.production ? g.upkeepShortfallIfCompleted(city, city.production) : null;
+      const upkeepWarn = short
+        ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${short.units.map((u) => g.getUnitType(u.typeId).name).join(', ') || 'a unit'} would be disbanded.`
+        : '';
+      const pt = (ev as PointerEvent).pointerType;
+      if (upkeepWarn && btn.dataset.armed !== '1' && (pt === 'touch' || pt === 'pen' || (!pt && this.usesTouch()))) this.showToast(upkeepWarn);
       confirmAction(
         this,
         btn,
         {
           title: `Buy ${escAttr(prodName)}?`,
-          body: `Spend <strong data-testid="buy-cost">${hurry.cost} gold</strong> to finish ${escAttr(prodName)} in ${escAttr(city.name)} next turn. Treasury: ${g.playerCiv.gold} gold → ${g.playerCiv.gold - hurry.cost}.`,
+          body: `Spend <strong data-testid="buy-cost">${hurry.cost} gold</strong> to finish ${escAttr(prodName)} in ${escAttr(city.name)} next turn. Treasury: ${g.playerCiv.gold} gold → ${g.playerCiv.gold - hurry.cost}.${upkeepWarn ? `<br><span class="buy-upkeep-warn" data-testid="buy-upkeep-warn">⚠ ${escAttr(upkeepWarn)}</span>` : ''}`,
           confirmLabel: `Buy for ${hurry.cost}g`,
           testId: 'buy-confirm',
           armedLabel: `Tap again: spend ${hurry.cost} gold`,
@@ -8981,6 +9029,9 @@ export class App {
 
   /** Set by the tech moment's "Tech tree" button; consumed when the moments finish. */
   techTreeAfterMoments = false;
+
+  /** Open the tech screen's Rates panel once (the research chip was tapped). */
+  techRatesOnce = false;
 
   showTech(): void {
     const g = this.game!;
@@ -9236,11 +9287,13 @@ export class App {
     };
     const sumRates = (b: number): string =>
       `Sci ${civ.scienceRate * 10}% · ${b}/turn${goalId ? ` · ${glyph('goal', 'glyph glyph-inline')} ${escAttr(getTech(goalId)?.name ?? '')}` : ''}`;
+    const ratesOnce = this.techRatesOnce;
+    this.techRatesOnce = false;
     overlay.innerHTML = `
       <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
         ${this.modalTitlebar('Research', `<span data-testid="tech-known-count">Known ${civ.techs.length}/${TECHS.length}</span>`)}
         <div class="modal-body tech-body">
-          <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen ? '' : ' open'}>
+          <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen && !ratesOnce ? '' : ' open'}>
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
             <span data-testid="tech-sum-current">${sumCurrent(beakers)}</span>
             <span class="muted" data-testid="tech-sum-rates">${sumRates(beakers)}</span>
@@ -9267,6 +9320,13 @@ export class App {
               Current: <strong>${current?.name ?? 'None'}</strong>
               ${current ? `(${civ.researchProgress}/${g.researchCost(civ, current.id)}${currentTurns != null ? `, ${plural(currentTurns, 'turn')}` : beakers <= 0 ? ', ∞ turns' : ''})` : ''}
             </p>
+            ${
+              // RESEARCH-TOOLTIP-PHONE: the HUD's hover explanation, reachable by tapping the
+              // research chip (it opens this screen) on touch.
+              current && beakers > 0
+                ? `<p class="tech-eta-why muted" data-testid="tech-eta-why">${Math.min(civ.researchProgress ?? 0, g.researchCost(civ, current.id))}/${g.researchCost(civ, current.id)} beakers at +${beakers}/turn. ${App.RESEARCH_ETA_WHY}</p>`
+                : ''
+            }
             ${
               goalId
                 ? `<p class="tech-goal-line" data-testid="tech-goal-line">${glyph('goal')} Goal: <strong>${getTech(goalId)?.name ?? goalId}</strong> <span class="muted">(${goalPath.size} step${goalPath.size === 1 ? '' : 's'} left)</span> <button type="button" class="tech-goal-clear" data-testid="tech-goal-clear">Clear</button></p>`
@@ -11366,9 +11426,10 @@ export class App {
     const dist = capital ? tileDist(g.map, capital.x, capital.y, city.x, city.y) : 0;
     const yld = calcCityYield(city, g.map, civ, dist, cities);
     const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
-    const etaForCost = (cost: number): string => {
+    const etaForCost = (cost: number, id?: string): string => {
       if (shieldPerTurn <= 0) return '∞';
-      const remain = Math.max(0, cost - city.shields);
+      const have = id ? g.productionSwitchPreview(city, id).shields : city.shields;
+      const remain = Math.max(0, cost - have);
       return `${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
     };
 
@@ -11387,7 +11448,8 @@ export class App {
         : '';
       const sw = g.productionSwitchPreview(city, id);
       const coin = !!BUILDINGS.find((b) => b.id === id)?.coinage;
-      const note = coin ? `+${shieldPerTurn} gold/turn` : sw.penalty ? `switching keeps ${sw.shields} shields (−50%) · ${blurbSafe}` : blurbSafe;
+      const refund = sw.refund ? `refunds this turn's purchase (${sw.refund} gold) · ` : '';
+      const note = coin ? `+${shieldPerTurn} gold/turn` : sw.penalty ? `${refund}switching keeps ${sw.shields} shields (−50%) · ${blurbSafe}` : `${refund}${blurbSafe}`;
       const short = note.length > 60 ? `${note.slice(0, 57).trimEnd()}…` : note;
       const isUnit = UNIT_TYPES.some((u) => u.id === id);
       const art = isUnit
@@ -11397,7 +11459,7 @@ export class App {
           <span style="grid-row:1 / span 3;display:flex;align-items:center;justify-content:center;width:40px">${art}</span>
           <span class="science-pick-main" style="grid-column:2">
             <span class="science-pick-name">${escAttr(name)}</span>
-            <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost)}`}</span>
+            <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost, id)}`}</span>
           </span>
           <span class="science-pick-blurb" style="grid-column:2">${escAttr(short)}</span>
           ${raceHtml ? raceHtml.replace('<span class="prod-race"', '<span style="grid-column:2" class="prod-race"') : ''}

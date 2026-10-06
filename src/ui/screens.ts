@@ -54,7 +54,7 @@ export function spaceFlights(g: Game): { civId: number; turns: number; success: 
   const out: { civId: number; turns: number; success: number }[] = [];
   for (const civ of g.civs) {
     const sp = civ.space;
-    if (!sp || sp.lost || sp.launchedTurn == null || sp.arrivalTurn == null) continue;
+    if (!sp || sp.lost || sp.arrived || sp.launchedTurn == null || sp.arrivalTurn == null) continue;
     out.push({ civId: civ.id, turns: Math.max(0, sp.arrivalTurn - g.turn), success: sp.successAtLaunch });
   }
   return out.sort((a, b) => a.turns - b.turns);
@@ -144,7 +144,9 @@ export function showSpaceship(app: App): void {
   const hasTech = (t: string) => civ.techs.includes(t);
   const statusLine = st.lost
     ? '<span class="ss-bad">Our ship was lost.</span>'
-    : st.launched
+    : st.arrived
+      ? '<span class="ss-good" data-testid="ss-arrived">Our colony ship has arrived.</span>'
+      : st.launched
       ? `<span class="ss-good">In flight — arrives in <strong data-testid="ss-eta">${st.turnsToArrival ?? '?'}</strong> turn${st.turnsToArrival === 1 ? '' : 's'} (turn ${st.arrivalTurn}).</span>`
       : !st.raceOpen
         ? 'The race opens once the <strong>Epoch Spire</strong> stands somewhere in the world.'
@@ -200,7 +202,9 @@ export function showSpaceship(app: App): void {
       const r = g.spaceshipStatus(c.id);
       const state = r.lost
         ? '<span class="ss-bad">lost</span>'
-        : r.launched
+        : r.arrived
+          ? '<span class="ss-done">arrived</span>'
+          : r.launched
           ? `<span class="ss-warn">in flight · <strong>${r.turnsToArrival}</strong> turns · ${Math.round(r.success * 100)}%</span>`
           : `building · ${r.structure}/${r.component}/${r.module}`;
       return `<li class="ss-rival" data-testid="ss-rival-${c.id}"><span class="civ-swatch" style="background:${met ? def.color : '#777'}"></span>
@@ -211,7 +215,7 @@ export function showSpaceship(app: App): void {
   const nextKind = civ.space ? nextModuleKind(civ.space) : 'habitation';
   overlay.innerHTML = `
     <div class="modal space-modal ds" data-testid="space-modal">
-      ${app.modalTitlebar('Space Race', st.launched ? 'In flight' : st.raceOpen ? 'Race open' : 'Closed')}
+      ${app.modalTitlebar('Space Race', st.arrived ? 'Arrived' : st.launched ? 'In flight' : st.raceOpen ? 'Race open' : 'Closed')}
       <div class="modal-body space-body">
         <p class="ss-status" data-testid="ss-status">${statusLine}</p>
         ${shipViewportHtml(st.layout, st.structure, st.launched, (id) => app.buildingIconStyle(id, 32))}
@@ -578,6 +582,12 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         </div>
       </div>
     </div>${opts.fromTitle ? '</div>' : ''}`;
+  // SAVES-SCROLL-RESET (#85): a rebuild (arming an overwrite, saving, deleting) keeps the list
+  // where the player had scrolled it instead of jumping back to the top (phone, 390x844).
+  // Read before either rebuild path: the kept-form path empties the same .sv-body first,
+  // which clamps its scrollTop.
+  const prevSvBody = host.querySelector('.sv-body') as HTMLElement | null;
+  const prevScroll = prevSvBody && (opts.fromTitle || wasOpen) ? prevSvBody.scrollTop : 0;
   // SAVE-NAME-FAST-TYPING: a rebuild of the open Save/Load screen (an armed overwrite or
   // delete, a list refresh after a save, a late re-render) swaps everything around the name
   // form but keeps the form itself: the same <input> node, so its value, caret and focus are
@@ -591,6 +601,10 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       ? { value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd, focused: document.activeElement === prevInput }
       : null;
   if (!kept) host.innerHTML = body;
+  if (prevScroll > 0) {
+    const nextSvBody = host.querySelector('.sv-body') as HTMLElement | null;
+    if (nextSvBody) nextSvBody.scrollTop = prevScroll;
+  }
   const close = () => {
     app.saveArmed = null;
     if (opts.fromTitle) {
