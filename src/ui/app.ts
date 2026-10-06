@@ -4357,21 +4357,29 @@ export class App {
         const names = who.length ? who.join(', ') : 'a unit';
         out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): ${names} will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
       }
-      if (c.food + y.food < 0) {
+      if (y.food < 0) {
+        // GROWTH-REPORT-STARVING-MISMATCH: the same net food as the city list (calcCityYield,
+        // after upkeep and the tiles as they are now), with the turns until the granary runs
+        // out — the turn processCity disbands a Settler or shrinks the city.
+        const net = y.food;
+        const turns = Math.floor(Math.max(0, c.food) / -net) + 1;
+        const when = turns === 1 ? 'next turn' : `in ${turns} turns`;
         // STARVE-WARN-WRONG-UNIT: same pick as processCity (first supported settler-flagged
         // unit — Settler or Engineers), not a hard-coded "Settler".
         const foodUnit = g.supportedUnits(c).find((u) => g.getUnitType(u.typeId).settler);
-        // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
-        // (a size-1 city's granary just stays empty).
         const foodUnitName = foodUnit ? g.getUnitType(foodUnit.typeId).name : '';
         // "a Settler" / "Engineers" (already plural).
         const foodWho = foodUnitName.endsWith('s') ? foodUnitName : aOrAn(foodUnitName);
+        const head = `${c.name} is starving (${net} food/turn)`;
+        // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
+        // (a size-1 city's granary just stays empty), so it is said once the box is empty.
+        // Look-ahead like the treasury warning: up to 5 turns out.
         const text = foodUnit
-          ? `${c.name} is starving: ${foodWho} will be disbanded next turn.`
+          ? turns <= 5 ? `${head}: ${foodWho} will be disbanded ${when}.` : ''
           : c.size > 1
-            ? `${c.name} is starving: it will shrink next turn.`
-            : `${c.name} has no food surplus and cannot grow.`;
-        out.push({ text, x: c.x, y: c.y, cityId: c.id });
+            ? turns <= 5 ? `${head}: it will shrink ${when}.` : ''
+            : turns === 1 ? `${head}: at size 1 it does not shrink, but it cannot grow.` : '';
+        if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
         const why = g.disorderReason(c);
@@ -5242,7 +5250,9 @@ export class App {
           this.disbandArmTimer = window.setTimeout(() => this.expireDisbandArm(), DISBAND_ARM_MS);
           this.disbandArmTick = window.setInterval(() => this.syncDisbandCountdown(), 250);
           this.renderActionBar();
-          this.showToast(`Disband again (tap, or Shift+D) within ${Math.round(DISBAND_ARM_MS / 1000)} s to dismiss ${ut?.name ?? 'the unit'}.`);
+          // DISBAND-HINT-TOAST-SHORT: the hint stays for the whole arm window (success, cancel
+          // and expiry hide it early: hideToast(isDisbandArmHint)).
+          this.showToast(`Disband again (tap, or Shift+D) within ${Math.round(DISBAND_ARM_MS / 1000)} s to dismiss ${ut?.name ?? 'the unit'}.`, DISBAND_ARM_MS);
           return;
         }
         this.clearDisbandArmTimers();
@@ -7494,7 +7504,8 @@ export class App {
     }
   }
 
-  showToast(message: string): void {
+  /** Brief toast; `ms` keeps it up longer (e.g. for as long as a confirm window lasts). */
+  showToast(message: string, ms = 1800): void {
     const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
     if (!toast) return;
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
@@ -7503,7 +7514,7 @@ export class App {
     this.toastTimer = window.setTimeout(() => {
       toast.classList.add('hidden');
       this.toastTimer = null;
-    }, 1800);
+    }, ms);
   }
 
   /** Hide the toast now (only when `only` matches its text, if given). */
