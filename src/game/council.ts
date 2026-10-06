@@ -7,7 +7,7 @@
  */
 import type { Game } from './game';
 import type { City } from './types';
-import { CIVS, TECHS, BARBARIAN_CIV_ID } from './types';
+import { CIVS, TECHS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, foodNeeded } from './economy';
 import { estimateResearchTurns } from './tech';
 import { effectiveAttitude } from './diplomacy';
@@ -137,11 +137,16 @@ export function tradeAdvice(game: Game): CouncilLine {
   const pid = game.config.playerCivId;
   const civ = game.playerCiv;
   const s = sire(game);
+  // TRADE-OMITS-COINAGE: match End Turn / App.netGold — Coinage shields become gold.
   let income = 0;
+  let coinage = 0;
   for (const c of game.cities) {
     if (c.civId !== pid || isInDisorder(c)) continue;
-    income += Math.max(0, yieldOf(game, c).gold);
+    const y = yieldOf(game, c);
+    income += Math.max(0, y.gold);
+    if (c.production && BUILDINGS.find((b) => b.id === c.production)?.coinage) coinage += Math.max(0, y.shields);
   }
+  income += coinage;
   const upkeep = civBuildingMaintenance(game.cities, pid, civ);
   const net = income - upkeep;
   const facts = [`Treasury ${civ.gold} gold`, `${signed(net)} gold a turn`];
@@ -345,11 +350,14 @@ const MARTIAL_GOVS = new Set(['anarchy', 'despotism', 'monarchy', 'communism']);
 function netGold(game: Game): number {
   const pid = game.config.playerCivId;
   let income = 0;
+  let coinage = 0;
   for (const c of game.cities) {
     if (c.civId !== pid || isInDisorder(c)) continue;
-    income += Math.max(0, yieldOf(game, c).gold);
+    const y = yieldOf(game, c);
+    income += Math.max(0, y.gold);
+    if (c.production && BUILDINGS.find((b) => b.id === c.production)?.coinage) coinage += Math.max(0, y.shields);
   }
-  return income - civBuildingMaintenance(game.cities, pid, game.playerCiv);
+  return income + coinage - civBuildingMaintenance(game.cities, pid, game.playerCiv);
 }
 
 function armyOf(game: Game, civId: number): number {

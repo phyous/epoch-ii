@@ -170,6 +170,24 @@ export function routesOf(city: City, cities: City[]): { route: TradeRoute; partn
   return out;
 }
 
+/** Unique routes that touch any of `ours` (outgoing we opened or foreign caravans into us). */
+export function uniqueRoutesTouching(
+  ours: City[],
+  cities: City[]
+): { route: TradeRoute; partnerId: number; owner: City; city: City }[] {
+  const seen = new Set<string>();
+  const out: { route: TradeRoute; partnerId: number; owner: City; city: City }[] = [];
+  for (const city of ours) {
+    for (const r of routesOf(city, cities)) {
+      const key = `${r.owner.id}->${r.route.toCityId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...r, city });
+    }
+  }
+  return out;
+}
+
 /** Per-turn trade each end of a route earns (Civ II: (tradeA + tradeB + 4) / 8, foreign ×2). */
 export function routeTradeValue(a: City, b: City, tradeA: number, tradeB: number): number {
   let v = Math.floor((Math.max(0, tradeA) + Math.max(0, tradeB) + 4) / 8);

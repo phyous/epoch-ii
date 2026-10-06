@@ -10,7 +10,7 @@ import type { App } from './app';
 import type { Game } from '../game/game';
 import type { City } from '../game/types';
 import { CIVS, BUILDINGS, TECHS, UNIT_TYPES, BARBARIAN_CIV_ID } from '../game/types';
-import { calcCityYield, isInDisorder, civBuildingMaintenance, cityBuildingMaintenance } from '../game/economy';
+import { calcCityYield, isInDisorder, cityBuildingMaintenance } from '../game/economy';
 import { getGovernment, governmentLabel } from '../game/government';
 import { attitudeLabel, relationText, traitLabels, reputationLabel, reputationOf } from '../game/diplomacy';
 import { buildAdvisorReports, type AdvisorLine, type AdvisorLink, type AdvisorReport } from '../game/advisors';
@@ -23,6 +23,7 @@ import { esc, fmtYear } from './screens';
 import { openPediaEntry, openTaxRates } from './commands';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
 import { plural } from '../game/plural';
+import { routesOf, uniqueRoutesTouching, MAX_ROUTES } from '../game/trade';
 import { signed, minus } from '../game/numfmt';
 
 // ---------------------------------------------------------------------------
@@ -99,7 +100,8 @@ function overviewKpis(app: App, id: AdvisorReport['id']): string {
     return kpi('units', String(units.length)) + kpi('military', String(mil)) + kpi('wars', String(wars), wars ? 'bad' : 'good');
   }
   const ng = app.netGold();
-  const routes = cities.reduce((a, c) => a + (Array.isArray(c.tradeRoutes) ? c.tradeRoutes.length : 0), 0);
+  // TRADE-ROUTES-COUNT-MISMATCH: count unique routes that touch our cities (not only ones we opened).
+  const routes = uniqueRoutesTouching(cities, g.cities).length;
   return kpi('gold / turn', signed(ng.net), ng.net < 0 ? 'bad' : 'good') + kpi('treasury', String(civ.gold)) + kpi('trade routes', String(routes));
 }
 
@@ -248,8 +250,12 @@ export function renderTradeTab(app: App): string {
   const tithes = ys.reduce((a, r) => a + (r.riot ? 0 : r.y.tithes ?? 0), 0);
   const sci = ys.reduce((a, r) => a + (r.riot ? 0 : r.y.science), 0);
   const lux = ys.reduce((a, r) => a + r.y.luxuries, 0);
-  const upkeep = civBuildingMaintenance(g.cities, pid);
-  const net = taxes + tithes - upkeep;
+  // TRADE-OMITS-COINAGE: App.netGold matches End Turn (taxes + tithes + Coinage − upkeep with civ).
+  const ng = app.netGold();
+  const coinage = ng.coinage;
+  const upkeep = ng.upkeep;
+  const net = ng.net;
+  const totalIncome = ng.income;
   // Per-improvement upkeep table (ADV-06).
   const byBld = new Map<string, number>();
   for (const c of cities) for (const b of new Set(c.buildings)) byBld.set(b, (byBld.get(b) ?? 0) + 1);
@@ -265,17 +271,19 @@ export function renderTradeTab(app: App): string {
   const listed = [...byBld.entries()].reduce((a, [id, n]) => a + n * (BUILDINGS.find((x) => x.id === id && !x.wonder)?.maintenance ?? 0), 0);
   const waived = Math.max(0, listed - upkeep);
   const cityRows = ys
-    .map(
-      ({ c, y, riot }) => `<tr class="city-row${riot ? ' is-disorder' : ''}" data-city-open="${c.id}" tabindex="0">
+    .map(({ c, y, riot }) => {
+      const nRoutes = routesOf(c, g.cities).length;
+      const atCap = nRoutes >= MAX_ROUTES;
+      return `<tr class="city-row${riot ? ' is-disorder' : ''}" data-city-open="${c.id}" tabindex="0" data-testid="trade-city-${c.id}">
         <td data-label="City"><strong>${esc(c.name)}</strong>${riot ? ' <span class="riot-tag">Riot</span>' : ''}</td>
         <td data-label="Trade" class="num">${icon('trade')}${y.trade}</td>
         <td data-label="Tax" class="num">${icon('gold')}${riot ? 0 : y.gold}</td>
         <td data-label="Lux" class="num">${icon('luxury')}${y.luxuries}</td>
         <td data-label="Sci" class="num">${icon('science')}${riot ? 0 : y.science}</td>
-        <td data-label="Upkeep" class="num">${minus(cityBuildingMaintenance(c))}</td>
-        <td data-label="Routes" class="num">${Array.isArray(c.tradeRoutes) ? c.tradeRoutes.length : 0}</td>
-      </tr>`
-    )
+        <td data-label="Upkeep" class="num">${minus(cityBuildingMaintenance(c, false, civ))}</td>
+        <td data-label="Routes" class="num" data-testid="trade-routes-count-${c.id}" title="${atCap ? `At the ${MAX_ROUTES}-route cap` : `${nRoutes} of ${MAX_ROUTES} routes`}">${nRoutes}${atCap ? ' <span class="muted">cap</span>' : ''}</td>
+      </tr>`;
+    })
     .join('');
   const t = civ.researching ? TECHS.find((x) => x.id === civ.researching) : null;
   let eta = '';
@@ -286,13 +294,23 @@ export function renderTradeTab(app: App): string {
     eta = '';
   }
   const caravans = g.units.filter((u) => u.civId === pid && UNIT_TYPES.find((x) => x.id === u.typeId)?.caravan).length;
-  // Trade routes (from our cities), or an empty state pointing at the best caravan builder.
-  const routes = cities.flatMap((c) => (Array.isArray(c.tradeRoutes) ? c.tradeRoutes : []).map((r) => ({ c, r })));
+  // TRADE-ROUTES-COUNT-MISMATCH: list unique routes that touch our cities (incoming + outgoing).
+  const routes = uniqueRoutesTouching(cities, g.cities);
   const routeCount = routes.length;
   const routeRows = routes
-    .map(({ c, r }) => {
-      const to = g.cities.find((x) => x.id === r.toCityId);
-      return `<li class="list__row trade-route"><span class="trade-route-ico" aria-hidden="true">${glyph('trade')}</span><span><strong>${esc(c.name)}</strong> to <strong>${esc(to?.name ?? 'a distant city')}</strong>${to && to.civId !== pid ? ` <span class="muted">(${esc(CIVS[to.civId]?.adjective ?? '')})</span>` : ''}</span><span class="muted trade-route-when">since turn ${r.establishedTurn}</span></li>`;
+    .map(({ route: r, partnerId, owner, city }) => {
+      const partner = g.cities.find((x) => x.id === partnerId);
+      const from = owner;
+      const to = partner;
+      // Show "A to B" from the route owner's perspective; mark foreign ends.
+      const other = from.civId === pid ? to : from;
+      const ours = from.civId === pid ? from : to;
+      const adj = other && other.civId !== pid ? ` <span class="muted">(${esc(CIVS[other.civId]?.adjective ?? '')})</span>` : '';
+      const label =
+        from.civId === pid
+          ? `<strong>${esc(from.name)}</strong> to <strong>${esc(to?.name ?? 'a distant city')}</strong>${adj}`
+          : `<strong>${esc(from.name)}</strong>${adj} to <strong>${esc(ours?.name ?? city.name)}</strong>`;
+      return `<li class="list__row trade-route" data-testid="trade-route-row"><span class="trade-route-ico" aria-hidden="true">${glyph('trade')}</span><span>${label}</span><span class="muted trade-route-when">since turn ${r.establishedTurn}</span></li>`;
     })
     .join('');
   const routeHome = [...cities].sort((a, b) => Number(b.buildings.includes('palace')) - Number(a.buildings.includes('palace')) || b.size - a.size)[0];
@@ -302,7 +320,8 @@ export function renderTradeTab(app: App): string {
         <div class="section-title">Income</div>
         <div class="ledger-line"><span>Taxes</span><b class="pos">+${taxes}</b></div>
         ${tithes ? `<div class="ledger-line"><span>Tithes</span><b class="pos">+${tithes}</b></div>` : ''}
-        <div class="ledger-line total"><span>Total income</span><b class="pos" data-testid="trade-income">+${taxes + tithes}</b></div>
+        ${coinage ? `<div class="ledger-line" data-testid="trade-coinage"><span>Coinage</span><b class="pos">+${coinage}</b></div>` : ''}
+        <div class="ledger-line total"><span>Total income</span><b class="pos" data-testid="trade-income">+${totalIncome}</b></div>
       </div>
       <div class="card ledger-card">
         <div class="section-title">Expenses</div>
