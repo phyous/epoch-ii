@@ -8896,7 +8896,7 @@ export class App {
             <h3 class="city-now-name">${escAttr(prodName)}${isInDisorder(city) ? ' <span class="yield-chip yield-chip-bad" data-testid="shield-chip-disorder">frozen</span>' : ''}</h3>
             <p class="city-now-blurb">${escAttr(prodBlurb)}</p>
             <div class="prog-track city-bar city-bar--shield city-bar--thick"><div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>${projPct > 0 ? `<b style="left:${shieldPct}%;width:${Math.min(projPct, 100 - shieldPct)}%"></b>` : ''}</div>
-            <div class="box-nums city-line"><span>${faceIco('shield')} ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}</span>${coinage ? '' : `<strong data-testid="prod-turns">${typeof turnsLeft === 'string' ? turnsLeft : `${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}`}</strong>`}</div>
+            <div class="box-nums city-line"><span>${faceIco('shield')} ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}</span>${coinage ? '' : `<strong data-testid="prod-turns">${typeof turnsLeft === 'string' ? turnsLeft : plural(turnsLeft, 'turn')}</strong>`}</div>
             ${upkeepHint}
             ${supportWarn ? `<p class="city-upkeep-hint city-upkeep-hint--undefended city-support-warn" data-testid="prod-support-warn" role="note">⚠ ${escAttr(supportWarn)}</p>` : ''}
           </div>

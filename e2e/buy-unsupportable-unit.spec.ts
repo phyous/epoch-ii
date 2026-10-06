@@ -150,6 +150,21 @@ test.describe('BUY-UNSUPPORTABLE-UNIT', () => {
   });
 });
 
+test.describe('BUY-UNSUPPORTABLE-UNIT copy', () => {
+  test('a 1-shield city reads "makes 1 shield" (the #93 plural helper), not "1 shields"', async ({ page }) => {
+    await tiny(page);
+    const c = await heliopolis(page, { gov: 'senate', production: 'alpine', warriors: 1 });
+    const r = await page.evaluate((id) => {
+      const g = (window as unknown as W).__epochGame;
+      const city = g.cities.find((x: any) => x.id === id);
+      Object.assign(g.map.tiles[city.y + 1][city.x - 1], { terrain: 'plains' });
+      return { gross: g.cityUpkeepPlan(city).gross, warn: g.unitSupportWarning(city, 'alpine') };
+    }, c.id);
+    expect(r.gross).toBe(1);
+    expect(r.warn).toContain(`${c.name} makes 1 shield, upkeep would be 2:`);
+  });
+});
+
 test.describe('BUY-UNSUPPORTABLE-UNIT (phone, touch)', () => {
   test.use({ hasTouch: true });
   test('the 8 s armed Buy carries the warning: danger button and a danger hint toast', async ({ page }) => {

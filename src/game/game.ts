@@ -5690,7 +5690,7 @@ export class Game {
     if (!short) return '';
     const { plan, ghost } = short;
     const name = this.getUnitType(typeId).name;
-    const head = `${city.name} makes ${plan.gross} shield${plan.gross === 1 ? '' : 's'}, upkeep would be ${plan.upkeep}`;
+    const head = `${city.name} makes ${plural(plan.gross, 'shield')}, upkeep would be ${plan.upkeep}`;
     const fix = `unless you work ${plan.deficit === 1 ? 'a shield tile' : 'more shield tiles'}`;
     const others = plan.disband.filter((u) => u !== ghost);
     const newGoes = plan.disband.includes(ghost);
