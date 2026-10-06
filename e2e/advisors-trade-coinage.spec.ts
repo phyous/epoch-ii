@@ -59,7 +59,7 @@ test.describe('TRADE-OMITS-COINAGE', () => {
     await expect(page.getByTestId('trade-view')).toBeVisible();
     await expect(page.getByTestId('trade-coinage')).toContainText(`+${expected.coinage}`);
     await expect(page.getByTestId('trade-income')).toHaveText(`+${expected.income}`);
-    const netText = (await page.getByTestId('trade-net').innerText()).replace(/\s/g, '').replace(/\u2212/g, '-').replace(/2212/g, '-');
+    const netText = (await page.getByTestId('trade-net').innerText()).replace(/\s/g, '').replace(/\u2212/g, '-');
     expect(netText).toBe((expected.net >= 0 ? '+' : '') + String(expected.net));
     await expect(page.getByTestId('trade-upkeep')).toContainText(String(expected.upkeep));
   });
