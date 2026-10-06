@@ -9194,7 +9194,7 @@ export class App {
         this,
         btn,
         {
-          title: upkeepWarn ? `Buy ${escAttr(prodName)}? It can't be supported` : `Buy ${escAttr(prodName)}?`,
+          title: `Buy ${escAttr(prodName)}?`,
           body: upkeepWarn ? `<span class="buy-upkeep-warn" data-testid="buy-upkeep-warn" role="alert">⚠ ${escAttr(upkeepWarn)}</span><br>${price}` : price,
           confirmLabel: upkeepWarn ? `Buy anyway for ${hurry.cost}g` : `Buy for ${hurry.cost}g`,
           danger: !!upkeepWarn,
