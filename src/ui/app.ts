@@ -4554,6 +4554,8 @@ export class App {
       this.handlePendingArrival();
       // Titled with the turn it opens on (the HUD turn); End Turn's lines are stamped with it too.
       if (!g.gameOver) this.showTurnReport([...this.midTurnReportable(midTurn, gainedNames), ...fresh], g.turn);
+      if (!g.gameOver) this.showWorldEventCard();
+      else if (g.pendingWorldEvent) g.pendingWorldEvent = null;
       if (!g.gameOver) {
         this.notifyTechGained(techsWon.map((tech) => ({ tech })));
         if (govNow && govNow !== govBefore) this.notifyGovernment(govNow);
@@ -4614,6 +4616,7 @@ export class App {
     // dedupe below used to fold them into one (so the 3-job group never formed).
     const workSeen = new Set<string>();
     const battleFollow: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
+    const world: { text: string; kind: string }[] = [];
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
       if (!text) continue;
@@ -4626,6 +4629,12 @@ export class App {
         continue;
       }
       if (seen.has(text)) continue;
+      // WARMING-EVENT-INVISIBLE: global world events (no position, no city of ours) lead.
+      if (e.tag === 'world') {
+        seen.add(text);
+        world.push({ text, kind: e.kind });
+        continue;
+      }
       const civIds = (e as { civIds?: unknown }).civIds;
       const taggedMe = Array.isArray(civIds) && civIds.includes(pid);
       const eAt = logTarget(g, e);
@@ -4660,7 +4669,9 @@ export class App {
         e.kind === 'victory' ||
         e.kind === 'combat' ||
         (e.kind === 'city' && (!!mentionsMine || (!rivalCityOnly && important.test(text) && !mentionsRival) || /captur|destroy/i.test(text))) ||
-        ((e.kind === 'info' || e.kind === 'pollution' || e.kind === 'spy') && !!mentionsMine && important.test(text));
+        ((e.kind === 'info' || e.kind === 'pollution' || e.kind === 'spy') && !!mentionsMine && important.test(text)) ||
+        // LOG-AUDIT: a positionless pollution line that names no rival is world news, not noise.
+        (e.kind === 'pollution' && !eAt && !mentionsRival && !rivalCityOnly);
       if (!keep) continue;
       // AI-vs-AI combat far away is noise; keep combat only if it names us or our cities.
       if (e.kind === 'combat') {
@@ -4711,6 +4722,8 @@ export class App {
       seen.add(w.text);
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
+    // World events (global warming, nuclear winter) come right after the battles.
+    picks.unshift(...world);
     // Attacks on us, stack losses and pillage always lead (never trimmed away); each
     // battle's consequences sit right under its card.
     const ordered: typeof picks = [...lead];
@@ -4759,7 +4772,7 @@ export class App {
       return;
     }
     el.classList.remove('turn-report--quiet');
-    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + 3));
+    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + 3));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
     el.innerHTML = `
@@ -7050,6 +7063,64 @@ export class App {
   }
 
   /** GOV-TAKES-EFFECT: anarchy is over and the new government rules — say so in the stack. */
+  /**
+   * WARMING-EVENT-INVISIBLE: a Civ II-style climate card for global warming or nuclear
+   * winter (what changed, how much of it is ours, what to do about it). One OK button;
+   * Enter / Esc / a click outside close it.
+   */
+  showWorldEventCard(): void {
+    const g = this.game;
+    const ev = g?.pendingWorldEvent;
+    if (!g || !ev) return;
+    g.pendingWorldEvent = null;
+    const id = 'world-event-card';
+    this.root.querySelector(`[data-testid="${id}"]`)?.remove();
+    const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const near = ev.nearPlayer > 0 ? ` ${ev.nearPlayer === 1 ? 'One of them is' : `${ev.nearPlayer} of them are`} in your cities' land.` : '';
+    const title = ev.kind === 'warming' ? "Climate Scientists' Report" : 'Nuclear Winter';
+    const summary =
+      ev.kind === 'warming'
+        ? `Global warming has struck: ${plural(ev.desert ?? 0, 'fertile tile')} turned to desert or swamp and ${plural(ev.flooded ?? 0, 'coastal tile')} flooded.${near}`
+        : `Fallout darkens the skies: ${plural(ev.cooled ?? 0, 'land tile')} froze.${near}`;
+    const hint =
+      ev.kind === 'warming'
+        ? `Pollution keeps the climate warming${ev.polluted ? ` (${plural(ev.polluted, 'polluted tile')} worldwide)` : ''}. Reduce pollution: Mass Transit, Solar Plant; Engineers and Settlers clean up polluted tiles (p).`
+        : 'Fallout left lying around brings more nuclear winter. Engineers and Settlers clean it up (p).';
+    const layer = document.createElement('div');
+    layer.className = 'confirm-layer';
+    layer.dataset.testid = id;
+    layer.innerHTML = `
+      <div class="modal confirm-modal b4-win-sm" role="alertdialog" aria-modal="true" aria-labelledby="${id}-title">
+        <div class="civ2-titlebar"><span class="title-text" id="${id}-title">${title}</span></div>
+        <div class="modal-body">
+          <p class="confirm-body" data-testid="${id}-summary">${escAttr(summary)}</p>
+          <p class="confirm-body muted" data-testid="${id}-hint">${escAttr(hint)}</p>
+          <div class="win__foot"><span class="spacer"></span><button type="button" class="btn btn--primary" data-testid="${id}-ok">OK</button></div>
+        </div>
+      </div>`;
+    (this.root.querySelector('#game') ?? this.root).appendChild(layer);
+    const close = () => {
+      layer.remove();
+      document.removeEventListener('keydown', onKey, true);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.stopPropagation();
+        e.preventDefault();
+        close();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    layer.querySelector(`[data-testid="${id}-ok"]`)!.addEventListener('click', () => {
+      sfxUiClick();
+      close();
+    });
+    layer.addEventListener('click', (e) => {
+      if (e.target === layer) close();
+    });
+    (layer.querySelector(`[data-testid="${id}-ok"]`) as HTMLButtonElement).focus();
+  }
+
   notifyGovernment(gov: GovernmentId): void {
     const g = this.game;
     if (!g || !this.notifs) return;
@@ -8232,6 +8303,8 @@ export class App {
     // BUILD-LIST-1T-AFTER-BUY: each row counts the shields switching to it would really keep
     // (category penalty; a purchase made this turn stays with the bought item).
     const etaForCost = (cost: number, id?: string): string => {
+      // COINAGE-ETA: Coinage never completes (shields → gold every turn).
+      if (id && BUILDINGS.find((b) => b.id === id)?.coinage) return '—';
       if (perTurn <= 0) return '∞';
       const have = id && id !== city.production ? g.productionSwitchPreview(city, id).shields : shields;
       const remain = Math.max(0, cost - have);
@@ -8469,8 +8542,17 @@ export class App {
                     : '';
                   // BUILD-LIST-1T-AFTER-BUY: say what switching does to this turn's purchase.
                   const bought = g.purchaseThisTurn(city);
+                  // BUY-SWITCH-PENALTY-WORDING: what this tab's items would really keep — a
+                  // category change (e.g. building → unit) halves the pre-purchase box.
+                  const tabIds = this.cityProdTab === 'units' ? units : this.cityProdTab === 'wonders' ? wonderOnly : bldOnly;
+                  const rep = bought ? tabIds.find((id) => id !== bought.prod && !BUILDINGS.find((b) => b.id === id)?.coinage) : undefined;
+                  const repSw = rep ? g.productionSwitchPreview(city, rep) : null;
+                  const keeps =
+                    bought && repSw?.penalty
+                      ? `keeps ${repSw.shields} of the ${repSw.from} shields from before it (category change halves them)`
+                      : `keeps the ${bought?.shields ?? 0} shields from before it`;
                   const boughtNote = bought
-                    ? `<p class="prod-bought-note muted" data-testid="prod-bought-note">Bought this turn: switching cancels the purchase (${bought.gold} gold back) and keeps the ${bought.shields} shields from before it.</p>`
+                    ? `<p class="prod-bought-note muted" data-testid="prod-bought-note">Bought this turn: switching cancels the purchase (${bought.gold} gold back) and ${keeps}.</p>`
                     : '';
                   if (this.cityProdTab === 'units') return boughtNote + (unitBtns || '<span class="muted">No units</span>');
                   if (this.cityProdTab === 'wonders') return boughtNote + (wonderBtns || '<span class="muted">No wonders available</span>') + wondersBuilt;
@@ -11427,6 +11509,7 @@ export class App {
     const yld = calcCityYield(city, g.map, civ, dist, cities);
     const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
     const etaForCost = (cost: number, id?: string): string => {
+      if (id && BUILDINGS.find((b) => b.id === id)?.coinage) return '—';
       if (shieldPerTurn <= 0) return '∞';
       const have = id ? g.productionSwitchPreview(city, id).shields : city.shields;
       const remain = Math.max(0, cost - have);
@@ -11448,9 +11531,14 @@ export class App {
         : '';
       const sw = g.productionSwitchPreview(city, id);
       const coin = !!BUILDINGS.find((b) => b.id === id)?.coinage;
+      // BUY-SWITCH-PENALTY-WORDING: the switch outcome is never cut off; only the blurb is.
       const refund = sw.refund ? `refunds this turn's purchase (${sw.refund} gold) · ` : '';
-      const note = coin ? `+${shieldPerTurn} gold/turn` : sw.penalty ? `${refund}switching keeps ${sw.shields} shields (−50%) · ${blurbSafe}` : `${refund}${blurbSafe}`;
-      const short = note.length > 60 ? `${note.slice(0, 57).trimEnd()}…` : note;
+      const keeps = sw.penalty ? `keeps ${sw.shields} of ${sw.from} shields (category change halves them)` : sw.refund ? `keeps the ${sw.from} shields` : '';
+      const head = coin ? `+${shieldPerTurn} gold/turn` : `${refund}${keeps}`;
+      const room = Math.max(0, 60 - head.length - (head ? 3 : 0));
+      const blurbShort = coin ? '' : blurbSafe.length > room ? (room > 8 ? `${blurbSafe.slice(0, room - 1).trimEnd()}…` : '') : blurbSafe;
+      const note = coin ? head : [head, blurbSafe].filter(Boolean).join(' · ');
+      const short = coin ? head : [head, blurbShort].filter(Boolean).join(' · ');
       const isUnit = UNIT_TYPES.some((u) => u.id === id);
       const art = isUnit
         ? `<span class="prod-pick-art" aria-hidden="true" style="display:block;${this.unitSpriteStyle(id, 40, city.civId)}"></span>`
@@ -11461,7 +11549,7 @@ export class App {
             <span class="science-pick-name">${escAttr(name)}</span>
             <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost, id)}`}</span>
           </span>
-          <span class="science-pick-blurb" style="grid-column:2">${escAttr(short)}</span>
+          <span class="science-pick-blurb" style="grid-column:2"${short !== note ? ` title="${escAttr(note)}"` : ''}>${escAttr(short)}</span>
           ${raceHtml ? raceHtml.replace('<span class="prod-race"', '<span style="grid-column:2" class="prod-race"') : ''}
         </button>`;
     };

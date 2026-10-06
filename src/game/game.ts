@@ -208,6 +208,7 @@ import {
   countGlobalPollution,
   countCivPollution,
   type WarmingState,
+  type WarmingReport,
 } from './pollution';
 import {
   establishRoute,
@@ -446,6 +447,21 @@ export class Game {
    * Cleared at the start of each endTurn. Not persisted.
    */
   playerCityLossAlerts: string[] = [];
+  /**
+   * WARMING-EVENT-INVISIBLE: the last global climate event (global warming or nuclear
+   * winter) from endTurn, for the UI's climate card. Not saved; the UI clears it.
+   */
+  pendingWorldEvent: {
+    kind: 'warming' | 'winter';
+    turn: number;
+    text: string;
+    desert?: number;
+    flooded?: number;
+    cooled?: number;
+    polluted?: number;
+    /** Changed tiles inside the player's city radius. */
+    nearPlayer: number;
+  } | null = null;
   /** Brief combat panel payload (player-involved fights only). Not persisted. */
   lastCombatFeedback: (CombatFeedbackData & {
     log: string;
@@ -1054,6 +1070,23 @@ export class Game {
     this.logEntries.push({ turn: this.logTurn(), text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
     this.trimLog();
     this.statusMessage = text;
+  }
+
+  /**
+   * A global world event (no map position, no one civ): logged like `log` and tagged
+   * 'world' so the turn report and notification stack never drop it (WARMING-EVENT-INVISIBLE).
+   */
+  logWorld(text: string, kind: GameLogEntry['kind'] = 'pollution'): void {
+    this.log(text, kind);
+    const e = this.logEntries[this.logEntries.length - 1];
+    if (e && e.text === text) e.tag = 'world';
+  }
+
+  /** Changed tiles within a player city's work radius. */
+  private tilesNearPlayer(tiles: { x: number; y: number }[]): number {
+    const pid = this.config.playerCivId;
+    const mine = this.cities.filter((c) => c.civId === pid);
+    return tiles.filter((t) => mine.some((c) => cheb(this.map, c.x, c.y, t.x, t.y) <= 2)).length;
   }
 
   /** History-only log line (AI-vs-AI events): does not touch the HUD ticker. */
@@ -5660,15 +5693,33 @@ export class Game {
     this.safely('global warming', () => {
       if (!this.warming || typeof this.warming.pressure !== 'number') this.warming = { pressure: 0, events: 0 };
       const solar = this.cities.filter((c) => c.buildings.includes('solar_plant')).length;
-      for (const m of tickGlobalWarming(this.map, this.rng, this.warming, solar)) this.log(m, 'pollution');
+      const rep: WarmingReport = {};
+      // WARMING-EVENT-INVISIBLE: world events, not positionless lines the report drops.
+      const msgs = tickGlobalWarming(this.map, this.rng, this.warming, solar, rep);
+      for (const m of msgs) this.logWorld(m, 'pollution');
+      if (rep.struck) {
+        this.pendingWorldEvent = {
+          kind: 'warming',
+          turn: this.logTurn(),
+          text: msgs[msgs.length - 1] ?? '',
+          desert: rep.desert ?? 0,
+          flooded: rep.flooded ?? 0,
+          polluted: rep.polluted ?? 0,
+          nearPlayer: this.tilesNearPlayer(rep.tiles ?? []),
+        };
+      }
     });
     this.safely('nuclear hazards', () => {
       for (const civ of this.civs) {
         if (!civ.alive || civ.isBarbarian) continue;
         for (const m of checkMeltdowns(this, civ, isInDisorder)) this.logFor(m, 'pollution', null, [civ.id]);
       }
-      const winter = tickNuclearWinter(this);
-      if (winter) this.log(winter, 'pollution');
+      const wrep: { cooled?: number; tiles?: { x: number; y: number }[] } = { tiles: [] };
+      const winter = tickNuclearWinter(this, wrep);
+      if (winter) {
+        this.logWorld(winter, 'pollution');
+        this.pendingWorldEvent = { kind: 'winter', turn: this.logTurn(), text: winter, cooled: wrep.cooled ?? 0, nearPlayer: this.tilesNearPlayer(wrep.tiles ?? []) };
+      }
     });
 
     this.safely('barbarian spawn', () => {
@@ -5773,8 +5824,9 @@ export class Game {
     if (anarch) {
       // GOV-TAKES-EFFECT: the line that says the new government took effect is tagged with the
       // player's civ so it joins the turn report (the app also puts it in the notification stack).
-      const changed = civ.government !== govWas ? [civ.id] : undefined;
-      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info', undefined, changed);
+      // LOG-AUDIT (WARMING-EVENT-INVISIBLE): "Anarchy continues (N turns left)" is the
+      // player's own news too; it used to reach only the status line.
+      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name}: ${anarch}`, 'info', undefined, [civ.id]);
       else this.logQuiet(`${CIVS[civ.id]!.name}: ${anarch}`, 'info', null, [civ.id]);
     }
     // Government changed (or anarchy ended): keep rates inside the new cap.
@@ -6580,7 +6632,8 @@ export class Game {
         const to = this.upgradeTarget(cand)!;
         this.applyUpgrade(cand, to);
         const msg = `Tinker's Workshop upgraded ${from} to ${to.name}.`;
-        if (civ.id === this.config.playerCivId) this.log(msg, 'info');
+        // LOG-AUDIT: pinned to the unit and tagged, so the turn report shows it.
+        if (civ.id === this.config.playerCivId) this.log(msg, 'info', { x: cand.x, y: cand.y }, [civ.id]);
         else this.logEntries.push({ turn: this.logTurn(), text: msg, kind: 'info' });
       }
     }
@@ -7389,9 +7442,12 @@ export class Game {
     if (city.civId === this.config.playerCivId) this.log(`Purchase of ${name} in ${city.name} canceled: ${b.gold} gold refunded.`, 'city', city);
   }
 
-  /** Shields the city would keep if it switched to `prodId` now (UI preview). */
-  productionSwitchPreview(city: City, prodId: string): { shields: number; penalty: boolean; refund?: number } {
-    if (prodId === city.production) return { shields: city.shields, penalty: false };
+  /**
+   * Shields the city would keep if it switched to `prodId` now (UI preview). `from` is the
+   * box before any category penalty (after a purchase: the pre-purchase box).
+   */
+  productionSwitchPreview(city: City, prodId: string): { shields: number; penalty: boolean; refund?: number; from: number } {
+    if (prodId === city.production) return { shields: city.shields, penalty: false, from: city.shields };
     const bought = this.purchaseThisTurn(city);
     if (bought) {
       // Preview on the pre-purchase box (the purchase would be refunded).
@@ -7401,9 +7457,9 @@ export class Game {
     const base = city.shieldCat ?? null;
     const full = city.preSwitchShields ?? city.shields;
     const coin = !!BUILDINGS.find((b) => b.id === prodId)?.coinage;
-    if (coin || base === null || full <= 0 || prodCategory(prodId) === base) return { shields: full, penalty: false };
-    if (city.freeBuildingSwitch && base === 'wonder' && prodCategory(prodId) === 'improvement') return { shields: full, penalty: false };
-    return { shields: Math.floor(full / 2), penalty: true };
+    if (coin || base === null || full <= 0 || prodCategory(prodId) === base) return { shields: full, penalty: false, from: full };
+    if (city.freeBuildingSwitch && base === 'wonder' && prodCategory(prodId) === 'improvement') return { shields: full, penalty: false, from: full };
+    return { shields: Math.floor(full / 2), penalty: true, from: full };
   }
 
   /**
@@ -7816,6 +7872,7 @@ export class Game {
     g.logEntries = Array.isArray(g.logEntries) ? g.logEntries.slice() : [];
     g.lastCombatFeedback = null;
     g.playerCityLossAlerts = [];
+    g.pendingWorldEvent = null;
     g.combatFeedbackSeq = 0;
     // BUY-CURRENT-RESEARCH-CRASH: a loaded game is built with Object.create, so class field
     // initialisers never run; every per-session queue must be set here (e2e checks that a

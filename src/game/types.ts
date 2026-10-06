@@ -615,8 +615,12 @@ export interface GameLogEntry {
    * `civIds` includes the player. Optional (old saves / non-combat events omit it).
    */
   civIds?: number[];
-  /** 'work': a finished terrain job of the player's workers (the turn report groups them). */
-  tag?: 'work';
+  /**
+   * 'work': a finished terrain job of the player's workers (the turn report groups them).
+   * 'world': a global world event with no map position (global warming and its warning,
+   * nuclear winter): the turn report and the notification stack always show it.
+   */
+  tag?: 'work' | 'world';
 }
 
 /**

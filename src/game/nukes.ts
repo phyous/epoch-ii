@@ -105,7 +105,7 @@ export function condemn(game: Game, byCivId: number, victims: number[]): void {
  * pressure; past the threshold, land cools (grassland/plains/forest → tundra, jungle
  * and swamp → tundra, desert → plains) and the fallout counter resets partly.
  */
-export function tickNuclearWinter(game: Game): string | null {
+export function tickNuclearWinter(game: Game, report?: { cooled?: number; tiles?: { x: number; y: number }[] }): string | null {
   const state = (game.nuclearWinter ??= { pressure: 0, events: 0 });
   let fallout = 0;
   for (const row of game.map.tiles) for (const t of row) if (t.fallout) fallout++;
@@ -130,7 +130,9 @@ export function tickNuclearWinter(game: Game): string | null {
     if (!to) continue;
     game.convertTerrain(t, to);
     cooled++;
+    report?.tiles?.push({ x: t.x, y: t.y });
   }
+  if (report) report.cooled = cooled;
   return `Nuclear winter! Fallout darkens the skies and ${cooled} land tiles freeze.`;
 }
 
