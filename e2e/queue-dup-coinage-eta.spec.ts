@@ -155,7 +155,7 @@ test.describe('QUEUE-AFTER-COINAGE-ETA', () => {
       const etas = page.getByTestId('city-queue').locator('.city-q-eta');
       await expect(etas).toHaveCount(2);
       expect(await etas.allTextContents()).toEqual(['waits', 'waits']);
-      await expect(page.getByTestId('city-queue').getByTestId('queue-item').first()).toContainText('Waits — Coinage runs until you change it');
+      await expect(page.getByTestId('city-queue').getByTestId('queue-item').first()).toContainText('Waits — change Coinage to start');
       await expect(page.getByTestId('city-queue')).not.toContainText(/\d+ turns?/);
       await expect(page.getByTestId('queue-after-hint')).toHaveText('+ queues after Coinage (Coinage never finishes; change the build to start it)');
     });
