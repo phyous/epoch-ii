@@ -4985,6 +4985,10 @@ export class App {
     defenderDied: boolean;
     /** Units that died with the defender (the engine's stack kill; 0 in a city or fortress). */
     stackLost?: number;
+    /** Winning attacker was promoted (for turn-report battle lines). */
+    veteranGained?: boolean;
+    /** Winning defender was promoted (for turn-report battle lines). */
+    defenderPromoted?: boolean;
   }[] = [];
   lastTurnDiff: {
     snap: ReturnType<App['snapshotPlayer']>;
@@ -5028,7 +5032,7 @@ export class App {
     gAny.recordCombat = (...args: unknown[]) => {
       try {
         const [result, a, d, at, detail] = args as [
-          { attackerWins: boolean; attackerDied: boolean; defenderDied: boolean; feedback?: { attackerName: string; defenderName: string; attack: number; defense: number; damageToAttacker: number; damageToDefender: number } },
+          { attackerWins: boolean; attackerDied: boolean; defenderDied: boolean; veteranGained?: boolean; defenderPromoted?: boolean; feedback?: { attackerName: string; defenderName: string; attack: number; defense: number; damageToAttacker: number; damageToDefender: number } },
           number,
           number,
           { x: number; y: number } | null | undefined,
@@ -5053,6 +5057,8 @@ export class App {
             attackerDied: result.attackerDied,
             defenderDied: result.defenderDied,
             stackLost: Math.max(0, Number(detail?.stackLost) || 0),
+            veteranGained: !!result.veteranGained,
+            defenderPromoted: !!result.defenderPromoted,
           });
           if (this.combatHistory.length > 80) this.combatHistory.splice(0, this.combatHistory.length - 80);
         }
@@ -5132,6 +5138,13 @@ export class App {
         if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
         else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${extra}.` : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
+      }
+      // Turn-report battle lines match the log/card: name the winner's promotion.
+      const gotPromo = weAttacked ? !!b.veteranGained : !!b.defenderPromoted;
+      if (weWon && gotPromo) {
+        const who = weAttacked ? b.attackerName : b.defenderName;
+        const clause = combatMod.promotedClause(who, 'your');
+        text = `${text.replace(/\.$/, '')}; ${clause}.`;
       }
       const sub = `ATK ${b.attack} vs DEF ${b.defense} · ${b.attackerName} −${b.damageToAttacker} HP · ${b.defenderName} −${b.damageToDefender} HP`;
       out.push({ text, kind: 'combat', x: b.at?.x, y: b.at?.y, sub, card: true });
@@ -6263,11 +6276,17 @@ export class App {
       if (idle) {
         const cancelGoto = g.hasActiveGoto(u) && !u.fortified && u.orders !== 'sleep' && u.orders !== 'sentry';
         P[P.length] = btn('wake', cancelGoto ? 'Cancel Goto' : 'Wake', glyph('wake'), { key: 'U' });
+        // FORTIFY-TOOLTIP-TOGGLE: fortified units keep the shield as Unfortify (same toggle as F).
+        if (u.fortified && ut.domain !== 'air' && !ut.settler && ut.role !== 'trade' && ut.role !== 'spy') {
+          const FT = ut.role === 'military' || ut.role === 'naval' ? P : S;
+          FT[FT.length] = btn('fortify', 'Unfortify', glyph('fortify'), { key: 'F', title: 'Unfortify' });
+        }
       } else {
         const FT = ut.role === 'military' || ut.role === 'naval' ? P : S;
         S[S.length] = btn('wait', 'Wait', glyph('wait'), { key: 'W', title: 'Wait — handle the other units first; this one comes back later' });
         FT[FT.length] = btn('fortify', 'Fortify', glyph('fortify'), {
           key: 'F',
+          title: 'Fortify',
           disabled: ut.domain === 'air',
           reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
         });
@@ -6377,15 +6396,17 @@ export class App {
         const canMine = true;
         const jt = (k: string) => {
           const n = (tf.turns as Record<string, number | undefined>)[k];
-          return n ? ` · ${n} turn${n === 1 ? '' : 's'}` : '';
+          return n ? ` · ${plural(n, 'turn')}` : '';
         };
+        // Labels already carry "+1 shield · 3 turns"; strip for short button text only.
+        const stripTurns = (s: string) => s.replace(/ · \d+\s*t(?:urns?)?$/, '');
         const canFort = techs.includes('construction') || techs.includes('masonry');
-        const irrLabel = tf.irrigate?.startsWith('→') ? `Irrig ${tf.irrigate.replace(/ · \d+t$/, '')}` : 'Irrigate';
-        const mineLabel = tf.mine?.startsWith('→') ? `Mine ${tf.mine.replace(/ · \d+t$/, '')}` : 'Mine';
+        const irrLabel = tf.irrigate?.startsWith('→') ? `Irrig ${stripTurns(tf.irrigate)}` : 'Irrigate';
+        const mineLabel = tf.mine?.startsWith('→') ? `Mine ${stripTurns(tf.mine)}` : 'Mine';
         const autoWork = typeof (g as unknown as { setAutoWork?: unknown }).setAutoWork === 'function';
         const gridInner = `${autoWork ? btn('auto', 'Auto work', glyph('auto'), { key: 'K', cls: 'imp-icon-btn imp-auto', title: 'Automate: this unit improves terrain on its own' }) : ''}
-          ${btn('irrigate', irrLabel, '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig || !tf.irrigate, title: !canIrrig ? 'Irrigate — needs Pottery' : tf.irrigate ? `Irrigate (${tf.irrigate})${jt('irrigation')}` : 'Cannot irrigate this terrain' })}
-          ${btn('mine', mineLabel, '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine || !tf.mine, title: !canMine ? 'Mine — needs Bronze Working' : tf.mine ? `Mine (${tf.mine})${jt('mine')}` : 'Cannot mine this terrain' })}
+          ${btn('irrigate', irrLabel, '', { key: 'I', cls: 'imp-icon-btn', style: impStyle(0), disabled: !canIrrig || !tf.irrigate, title: !canIrrig ? 'Irrigate — needs Pottery' : tf.irrigate ? `Irrigate (${tf.irrigate})` : 'Cannot irrigate this terrain' })}
+          ${btn('mine', mineLabel, '', { key: 'M', cls: 'imp-icon-btn', style: impStyle(64), disabled: !canMine || !tf.mine, title: !canMine ? 'Mine — needs Bronze Working' : tf.mine ? `Mine (${tf.mine})` : 'Cannot mine this terrain' })}
           ${btn('road', 'Road', '', { key: 'R', cls: 'imp-icon-btn', style: impStyle(192), title: `Road${jt('road')}` })}
           ${btn('rail', 'Rail', '', { key: tile?.road ? 'R' : '', cls: 'imp-icon-btn', style: impStyle(256), disabled: !canRail, title: canRail ? `Railroad${jt('rail')} (R on a road)` : 'Needs Railroad tech' })}
           ${btn('fortress', 'Fort', '', { key: 'F', cls: 'imp-icon-btn', style: impStyle(128), disabled: !canFort, title: canFort ? `Fortress${jt('fortress')}` : 'Fortress — needs Masonry/Construction' })}
@@ -6404,12 +6425,12 @@ export class App {
         }
         if (ut.engineer) {
           const fullMoves = u.movesLeft > 0;
-          const tName = (tf.transform ?? '').replace(/ · \d+t$/, '');
+          const tName = (tf.transform ?? '').replace(/ · \d+\s*t(?:urns?)?$/, '');
           const TB = compact ? B : P;
           TB[TB.length] = btn('transform', tf.transform ? `Transform` : 'Transform', glyph('transform'), {
             key: 'O',
             sub: tName ? `${capitalizeTerrain(tile?.terrain ?? '')} ${tName}` : undefined,
-            title: tf.transform ? `Transform ${capitalizeTerrain(tile?.terrain ?? '')} ${tName}${jt('transform')}` : 'Transform terrain',
+            title: tf.transform ? `Transform ${capitalizeTerrain(tile?.terrain ?? '')} ${tf.transform}` : 'Transform terrain',
             disabled: !tf.transform || !fullMoves,
             reason: !tf.transform ? `${capitalizeTerrain(tile?.terrain ?? 'This terrain')} cannot be transformed.` : 'No moves left this turn.',
           });
@@ -8940,7 +8961,7 @@ export class App {
     const growthSec = `<section class="city-sec city-growth" data-tab="citizens production" data-testid="yield-food">
         <div class="city-eyebrow"><span>Growth</span><span class="city-eyebrow-r" data-testid="city-growth-eta">${growLabel}</span></div>
         <div class="city-bar city-bar--food" role="img" aria-label="Food ${city.food} of ${needed}"><i style="width:${pctOf(city.food, needed)}%"></i>${foodPerTurn > 0 ? `<b style="left:${pctOf(city.food, needed)}%;width:${pctOf(Math.min(foodPerTurn, needed - city.food), needed)}%"></b>` : ''}${foodKeptOnGrowth(city, needed) > 0 ? `<span class="city-granary" style="left:${pctOf(foodKeptOnGrowth(city, needed), needed)}%" title="Granary keeps ${foodKeptOnGrowth(city, needed)} food when the city grows"></span>` : ''}</div>
-        <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${settlerFood} settlers` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
+        <div class="city-line"><span>${faceIco('food')} <span data-testid="yield-food-produced">${grossFood} produced</span> · <span data-testid="yield-food-eaten" class="${foodConsumed > grossFood ? 'ledger-deficit' : ''}">${foodConsumed} eaten (size=${city.size}${settlerFood ? ` +${plural(settlerFood, 'settler')}` : ''})</span></span><span class="city-num ${foodPerTurn >= 0 ? 'pos' : 'neg'}"><span data-testid="yield-food-net">${signed(foodPerTurn)}</span> / turn</span></div>
         ${foodBoxHtml(city, foodPerTurn, needed, { raptureGrows: raptureNext, foodUnitName: (() => { const u = g.supportedUnits(city).find((x) => g.getUnitType(x.typeId).settler); return u ? g.getUnitType(u.typeId).name : undefined; })() })}
       </section>`;
     const sciPct = civ.scienceRate * 10;

@@ -268,12 +268,12 @@ test.describe('LOG-ORDER-POP-LOSS-BEFORE-KILL', () => {
     const items = page.locator('[data-testid="turn-report"] .turn-report-text');
     await expect(items.first()).toBeVisible();
     const texts = await items.allTextContents();
-    const battle = texts.findIndex((t) => /^Your Armor\*? destroyed the \w+ Warrior\./.test(t));
+    const battle = texts.findIndex((t) => /^Your Armor\*? destroyed the \w+ Warrior(?:; your Armor is now a veteran)?\./.test(t));
     const pop = texts.findIndex((t) => t === 'London lost population in the attack (size 3).');
     expect(battle).toBeGreaterThanOrEqual(0);
     expect(pop).toBe(battle + 1);
     const notifs: string[] = await page.evaluate(() => (window as unknown as W).__epochApp.notifs.items.map((n: any) => n.text));
-    const nb = notifs.findIndex((t) => /^Your Armor\*? destroyed the \w+ Warrior\./.test(t));
+    const nb = notifs.findIndex((t) => /^Your Armor\*? destroyed the \w+ Warrior(?:; your Armor is now a veteran)?\./.test(t));
     const np = notifs.indexOf('London lost population in the attack (size 3).');
     expect(nb).toBeGreaterThanOrEqual(0);
     expect(np).toBe(nb + 1);
