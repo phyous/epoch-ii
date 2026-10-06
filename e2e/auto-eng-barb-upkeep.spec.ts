@@ -322,7 +322,7 @@ test.describe('UPKEEP-DISBANDS-LAST-DEFENDER', () => {
     const f = await lastDefenderFixture(page, { outside: 0 });
     const warn = await page.evaluate((id) => (window as unknown as W).__epochApp.foresightWarnings().filter((x: any) => x.cityId === id && /unit upkeep/.test(x.text)).map((x: any) => x.text), f.id);
     expect(warn).toHaveLength(1);
-    expect(warn[0]).toContain(`${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended.`);
+    expect(warn[0]).toContain(`${f.name} cannot pay unit upkeep (−1 shield): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended.`);
     expect(warn[0]).toMatch(/shields/);
     expect(warn[0]).toMatch(/Work a tile with more shields|change production/i);
   });
@@ -331,7 +331,7 @@ test.describe('UPKEEP-DISBANDS-LAST-DEFENDER', () => {
     await tiny(page);
     const f = await lastDefenderFixture(page, { outside: 1 });
     const warn = await page.evaluate((id) => (window as unknown as W).__epochApp.foresightWarnings().filter((x: any) => x.cityId === id && /unit upkeep/.test(x.text)).map((x: any) => x.text), f.id);
-    expect(warn).toEqual([`${f.name} cannot pay unit upkeep (-1 shields): Warrior will be disbanded next turn.`]);
+    expect(warn).toEqual([`${f.name} cannot pay unit upkeep (−1 shield): Warrior will be disbanded next turn.`]);
     const r = await page.evaluate((f) => {
       const g = (window as unknown as W).__epochGame;
       const city = g.cities.find((c: any) => c.id === f.id)!;

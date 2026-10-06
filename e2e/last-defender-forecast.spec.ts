@@ -96,7 +96,7 @@ test.describe('LAST-DEFENDER-NO-WARNING', () => {
     await expect(page.getByTestId('yield-upkeep')).toContainText('(0 − 1 unit upkeep)');
     await expect(page.getByTestId('city-well-shields').first()).toContainText('−1');
     const hint = page.getByTestId('upkeep-hint');
-    await expect(hint).toContainText(`${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended.`);
+    await expect(hint).toContainText(`${f.name} cannot pay unit upkeep (−1 shield): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended.`);
     await expect(hint).toHaveAttribute('data-undefended', '1');
     // The look-ahead (turn report + notifications) says the same, first.
     const all = await page.evaluate(() => (window as unknown as W).__epochApp.foresightWarnings().map((x: any) => x.text));
@@ -116,7 +116,7 @@ test.describe('LAST-DEFENDER-NO-WARNING', () => {
   test('Civ II: a full treasury does not keep the last defender; it is disbanded, with the warning the turn before', async ({ page }) => {
     await tiny(page);
     const f = await byblos(page, { gold: 100 });
-    const undefended = `${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`;
+    const undefended = `${f.name} cannot pay unit upkeep (−1 shield): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`;
     expect(await warnFor(page, f.id)).toEqual([undefended]);
     // The treasury forecast has no upkeep gold in it.
     const net = await page.evaluate(() => {
@@ -141,7 +141,7 @@ test.describe('LAST-DEFENDER-NO-WARNING', () => {
     await tiny(page);
     const f = await byblos(page, { gold: 100, box: 3 });
     expect(await warnFor(page, f.id)).toEqual([
-      `${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`,
+      `${f.name} cannot pay unit upkeep (−1 shield): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`,
     ]);
     const r = await page.evaluate((f) => {
       const g = (window as unknown as W).__epochGame;

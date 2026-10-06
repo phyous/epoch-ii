@@ -310,12 +310,13 @@ test.describe('MISSILE-PROMOTED-ON-SUICIDE', () => {
     expect(m.shooter).toBeUndefined();
     expect(m.lines).toHaveLength(1);
     expect(m.lines[0]).toMatch(/^Greek Cruise Missile defeated \w+ Warrior\.$/);
-    expect(m.fb.log).not.toMatch(/promoted|\*/);
+    expect(m.fb.log).not.toMatch(/promoted|veteran|\*/);
 
     const f = fight('fighter');
     expect(f.targetAlive).toBe(false);
     expect(f.shooter?.veteran).toBe(1);
-    expect(f.lines[0]).toMatch(/^Greek Fighter\* defeated \w+ Warrior \(promoted\)\.$/);
+    // COMBAT-PROMOTED-AMBIGUOUS: the promotion is the winner's, said after the fight.
+    expect(f.lines[0]).toMatch(/^Greek Fighter\* defeated \w+ Warrior; your Fighter is now a veteran\.$/);
   });
 
   test('resolveCombat: no promotion roll for any missile attacker (Nuclear Missile too)', () => {
@@ -335,7 +336,7 @@ test.describe('MISSILE-PROMOTED-ON-SUICIDE', () => {
       expect(r.attackerWins).toBe(true);
       expect(r.veteranGained).toBe(false);
       expect(a.veteran).toBe(0);
-      expect(r.log).not.toMatch(/promoted|\*/);
+      expect(r.log).not.toMatch(/promoted|veteran|\*/);
       expect(rolls).toBeGreaterThan(0);
     }
   });

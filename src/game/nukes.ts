@@ -11,6 +11,7 @@ import { isLand } from './map';
 import { adjustAttitude, adjustReputation, areAtWar, declareWar } from './diplomacy';
 import { tileAt, wrapX, cheb } from './geo';
 import { landAssets, type LandAssets } from './pollution';
+import { plural } from './plural';
 
 /** SDI Defense protects every tile within this many tiles of the city (Civ II: 3). */
 export const SDI_RADIUS = 3;
@@ -135,7 +136,7 @@ export function tickNuclearWinter(game: Game, report?: { cooled?: number; tiles?
     report?.tiles?.push({ x: t.x, y: t.y, before });
   }
   if (report) report.cooled = cooled;
-  return `Nuclear winter! Fallout darkens the skies and ${cooled} land tiles freeze.`;
+  return `Nuclear winter! Fallout darkens the skies and ${plural(cooled, 'land tile')} ${cooled === 1 ? 'freezes' : 'freeze'}.`;
 }
 
 /**

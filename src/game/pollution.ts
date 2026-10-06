@@ -5,6 +5,7 @@ import type { RNG } from './rng';
 import { UNIT_TYPES } from './types';
 import { techPollutionFactor } from './techBonuses';
 import { tileAt, wrapX } from './geo';
+import { plural } from './plural';
 
 /** Shields a city may produce before industry pollutes (Civ II: 20). */
 export const POLLUTION_SHIELD_THRESHOLD = 20;
@@ -193,7 +194,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
   st.pressure += excess;
   const limit = Math.max(400, land * 2.5);
   if (before < limit * 0.6 && st.pressure >= limit * 0.6) {
-    msgs.push(`Climate scientists warn of global warming: ${total} polluted tiles. Clean them up!`);
+    msgs.push(`Climate scientists warn of global warming: ${plural(total, 'polluted tile')}. Clean them up!`);
     if (report) {
       report.warned = true;
       report.polluted = total;
@@ -241,7 +242,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
     }
   }
   if (report) Object.assign(report, { struck: true, polluted: total, desert, flooded });
-  msgs.push(`Global warming! ${desert} fertile tiles turned to desert or swamp and ${flooded} coastal tiles flooded.`);
+  msgs.push(`Global warming! ${plural(desert, 'fertile tile')} turned to desert or swamp and ${plural(flooded, 'coastal tile')} flooded.`);
   return msgs;
 }
 
