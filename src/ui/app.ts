@@ -10795,6 +10795,14 @@ export class App {
       )
       .join('');
     const diffLabel = DIFFICULTY_OPTIONS.find((d) => d.id === g.config.difficulty)?.label ?? g.config.difficulty;
+    // CIV-SCORE-NO-FREEZE-DATE: name the turn/year the final score was frozen.
+    let scoreFoot =
+      '<span class="spacer"></span><button type="button" class="btn btn--secondary" data-testid="btn-retire">Retire now…</button>';
+    if (g.victory) {
+      const f = g.victory.final ?? g.finalScore();
+      const when = f ? ` from turn ${f.turn} (${fmtYear(f.year)})` : '';
+      scoreFoot = `<p class="t-caption" data-testid="score-final-note">Final score${when}; turns after the end are not scored.</p>`;
+    }
     return `<div class="score-tab ds" data-testid="score-tab">
       <div class="t-eyebrow">Civilization score · ${esc(diffLabel)}</div>
       <div class="score-head">
@@ -10805,9 +10813,7 @@ export class App {
       <hr class="rule" />
       <div class="t-eyebrow">Known civilizations</div>
       <ul class="score-rivals" data-testid="score-rivals">${rivals}</ul>
-      <div class="win__foot" style="margin-top:16px">
-        ${g.victory ? '<p class="t-caption">The game has ended; this score is final.</p>' : '<span class="spacer"></span><button type="button" class="btn btn--secondary" data-testid="btn-retire">Retire now…</button>'}
-      </div>
+      <div class="win__foot" style="margin-top:16px">${scoreFoot}</div>
     </div>`;
   }
 

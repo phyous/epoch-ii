@@ -204,7 +204,7 @@ test.describe('BOUGHT-ETA-INFINITE', () => {
       await page.getByTestId('btn-advisors').click();
       await page.getByTestId('advisor-tab-cities').click();
       const row = page.getByTestId('city-list-row').filter({ hasText: c.name });
-      await expect(row.locator('td[data-label="Done in"]')).toHaveText('next turn');
+      await expect(page.getByTestId(`city-done-${c.id}`)).toHaveText('next turn');
     });
   }
 });
