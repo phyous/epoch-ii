@@ -7075,9 +7075,11 @@ export class App {
         ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
         : TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
       : 'No research';
-    // Belt-and-suspenders: truncate stem so a crushed flex layout still shows a name
-    const techStem =
-      techFull.length > 14 ? `${techFull.slice(0, 12)}…` : techFull;
+    // HUD-TECH-PILL-TRUNCATED: the pill shows the whole name (it used to cut every name past
+    // 14 characters, 'Nuclear Fiss…', at any width). The well sizes to it and the bar's fit
+    // levels compact other chips first; CSS ellipsis is the last resort, with the full name
+    // and turns in the title / aria-label.
+    const techStem = techFull;
     const sciEl = this.root.querySelector('[data-testid="hud-science"]');
     if (sciEl) {
       const warn = !civ.researching ? ' hud-science-warn' : '';
@@ -7114,6 +7116,7 @@ export class App {
       })();
       const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
       if (goalTech) sciEl.setAttribute('title', `${fullLabel} · Goal: ${goalTech.name}`);
+      sciEl.setAttribute('aria-label', civ.researching ? `Research: ${techFull}${prog ? `, ${prog.replace(/[()]/g, '').trim()} to discovery` : ''}` : 'Research: none chosen');
       sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta" data-testid="hud-science-eta"${noSci ? ` title="${escAttr(noSci)}"` : ''}>${prog.replace(/[()]/g, '').trim()}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
     }
   }
