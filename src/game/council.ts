@@ -67,7 +67,7 @@ export function domesticAdvice(game: Game): CouncilLine {
   }
   const disorder = cities.filter((c) => isInDisorder(c));
   const pop = cities.reduce((a, c) => a + c.size, 0);
-  const facts = [`${cities.length} cit${cities.length === 1 ? 'y' : 'ies'}, ${pop} citizens`];
+  const facts = [`${cities.length} cit${cities.length === 1 ? 'y' : 'ies'}, ${plural(pop, 'citizen')}`];
   if (disorder.length) {
     const c = disorder[0]!;
     return {

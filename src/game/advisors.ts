@@ -234,7 +234,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     title: 'Military Advisor',
     urgency: militaryUrgency,
     lines: [
-      line(`Forces: ${militaryUnits.length} combat units · ${units.length} total`, {
+      line(`Forces: ${plural(militaryUnits.length, 'combat unit')} · ${units.length} total`, {
         tone: militaryUnits.length === 0 ? 'warn' : undefined,
       }),
       line(`At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {
@@ -296,7 +296,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       ),
       ...cities.map((c) =>
         line(
-          `${c.name}: ${routesOf(c, game.cities).length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
+          `${c.name}: ${plural(routesOf(c, game.cities).length, 'route')} · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
           { link: { label: `Open ${c.name}`, panel: 'city', cityId: c.id } }
         )
       ),

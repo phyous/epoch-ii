@@ -1,6 +1,7 @@
 import type { Unit, City, Tile, UnitType } from './types';
 import { UNIT_TYPES, TERRAIN_YIELD, BUILDINGS } from './types';
 import type { RNG } from './rng';
+import { isAre, isPluralName } from './plural';
 
 /**
  * Civ II-style combat.
@@ -29,8 +30,21 @@ export interface CombatResult {
   attackerDied: boolean;
   defenderDied: boolean;
   log: string;
+  /** The winning attacker was promoted to veteran. */
   veteranGained?: boolean;
+  /** The winning defender was promoted to veteran. */
+  defenderPromoted?: boolean;
   feedback: CombatFeedbackData;
+}
+
+/**
+ * COMBAT-PROMOTED-AMBIGUOUS: the clause that says which unit was promoted — the winner — e.g.
+ * "the Artillery is now a veteran", "your Marines are now veterans". `owner` is the word
+ * before the name ("the", "your").
+ */
+export function promotedClause(unitName: string, owner = 'the'): string {
+  const name = String(unitName ?? '').replace(/\*+$/, '').trim();
+  return `${owner} ${name} ${isAre(name)} now ${isPluralName(name) ? 'veterans' : 'a veteran'}`;
 }
 
 /**
@@ -418,6 +432,8 @@ function maybePromote(u: Unit, rng: RNG): boolean {
   return false;
 }
 
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export function resolveCombat(
   attacker: Unit,
   defender: Unit,
@@ -466,7 +482,7 @@ export function resolveCombat(
       attackerWins: true,
       attackerDied: false,
       defenderDied: true,
-      log: `${atName} defeated ${defName}!${veteranGained ? ' (promoted)' : ''}`,
+      log: `${atName} defeated ${defName}!${veteranGained ? ` ${cap(promotedClause(at.name))}.` : ''}`,
       veteranGained,
       feedback,
     };
@@ -476,7 +492,8 @@ export function resolveCombat(
     attackerWins: false,
     attackerDied: true,
     defenderDied: false,
-    log: `${defName} repelled ${atName}!${defPromoted ? ' (defender promoted)' : ''}`,
+    log: `${defName} repelled ${atName}!${defPromoted ? ` ${cap(promotedClause(dt.name))}.` : ''}`,
+    defenderPromoted: defPromoted,
     feedback,
   };
 }

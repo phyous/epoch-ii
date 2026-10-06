@@ -20,6 +20,7 @@ import {
   type GovernmentDef,
 } from './types';
 import { GOVERNMENTS } from './government';
+import { plural } from './plural';
 import { RIVER_BONUS } from './combat';
 import { ROAD_COST } from './pathfinding';
 
@@ -245,7 +246,7 @@ function govEntry(g: GovernmentDef): PediaEntry {
 function specialEntry(sp: SpecialDef): PediaEntry {
   const bits: string[] = [];
   if (sp.food) bits.push(`+${sp.food} food`);
-  if (sp.shields) bits.push(`+${sp.shields} shields`);
+  if (sp.shields) bits.push(`+${plural(sp.shields, 'shield')}`);
   if (sp.trade) bits.push(`+${sp.trade} trade`);
   const where = sp.terrains.map((t) => TERRAIN_NAMES[t]).join(' / ');
   return {

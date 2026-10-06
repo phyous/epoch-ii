@@ -83,6 +83,7 @@ import {
   type CombatResult,
   type CombatFeedbackData,
   consumedOnAttack,
+  promotedClause,
 } from './combat';
 import { advanceResearch, advanceResearchGoal, availableTechs, ensureResearching, unlockedUnits, unlockedBuildings, canProduce, getTech, researchCostFor, canResearch, techPathTo, mapResearchScale, estimateResearchTurns } from './tech';
 import {
@@ -1391,12 +1392,16 @@ export class Game {
     const a = this.unitLabel(attacker);
     const d = this.unitLabel(defender);
     const stack = stackLost > 0 ? ` (${stackLost + 1} units lost)` : '';
+    // COMBAT-PROMOTED-AMBIGUOUS: "(promoted)" after the loser's name read as if the dead unit
+    // was promoted; name the winner instead ("…; the Artillery is now a veteran").
+    const promoted = (u: Unit) => `; ${promotedClause(this.getUnitType(u.typeId).name, u.civId === this.config.playerCivId ? 'your' : 'the')}`;
     if (result.attackerWins && result.defenderDied) {
-      return `${a} defeated ${d}${stack}${result.veteranGained ? ' (promoted)' : ''}.`;
+      return `${a} defeated ${d}${stack}${result.veteranGained ? promoted(attacker) : ''}.`;
     }
     if (result.attackerWins) return `${a} ${result.log.includes('bombed') ? 'bombed' : 'damaged'} ${d}.`;
     if (result.attackerDied) {
-      return `${d} repelled ${a}${/defender promoted/.test(result.log) ? ' (defender promoted)' : ''}.`;
+      const defPromoted = result.defenderPromoted ?? /is now a veteran|are now veterans|defender promoted/.test(result.log);
+      return `${d} repelled ${a}${defPromoted ? promoted(defender) : ''}.`;
     }
     return `${a} vs ${d}: ${result.log}`;
   }
@@ -5392,7 +5397,7 @@ export class Game {
     if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
     const cargo = commodityName(caravan.commodity);
-    const msg = `Trade route: ${from.name} → ${dest.name} (${cargo}${opts.market.demanded ? ', in demand' : ''}). Delivery bonus: ${bonus} gold${civ.researching ? ` and ${bonus} beakers` : ''}.`;
+    const msg = `Trade route: ${from.name} → ${dest.name} (${cargo}${opts.market.demanded ? ', in demand' : ''}). Delivery bonus: ${bonus} gold${civ.researching ? ` and ${plural(bonus, 'beaker')}` : ''}.`;
     if (caravan.civId === this.config.playerCivId) {
       this.log(msg, 'city', from);
       sfxCity();
@@ -5416,7 +5421,7 @@ export class Game {
     this.removeUnit(caravan, 'trade');
     if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
-    const msg = `${commodityName(opts.market.commodity)} sold in ${dest.name}${opts.market.demanded ? ' (in demand)' : ''}: ${bonus} gold${civ.researching ? ` and ${bonus} beakers` : ''}.`;
+    const msg = `${commodityName(opts.market.commodity)} sold in ${dest.name}${opts.market.demanded ? ' (in demand)' : ''}: ${bonus} gold${civ.researching ? ` and ${plural(bonus, 'beaker')}` : ''}.`;
     if (caravan.civId === this.config.playerCivId) {
       this.log(msg, 'city', dest);
       sfxCity();
@@ -5441,7 +5446,7 @@ export class Game {
     if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === unit.id) this.pendingArrival = null;
     const name = BUILDINGS.find((b) => b.id === opts.wonder.wonderId)?.name ?? opts.wonder.wonderId;
-    const msg = `${this.getUnitType(unit.typeId).name} helps build ${name} in ${city.name} (+${opts.wonder.shields} shields).`;
+    const msg = `${this.getUnitType(unit.typeId).name} helps build ${name} in ${city.name} (+${plural(opts.wonder.shields, 'shield')}).`;
     if (unit.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
     return true;
@@ -5631,7 +5636,9 @@ export class Game {
    */
   upkeepPlanText(city: City, plan: UpkeepPlan): string {
     if (!plan.deficit) return '';
-    const head = `${city.name} cannot pay unit upkeep (${plan.net} shields)`;
+    // PLURAL-SHIELDS: "(−1 shield)", a true minus, as on the Buy warning.
+    const short = Math.abs(plan.net);
+    const head = `${city.name} cannot pay unit upkeep (${plan.net < 0 ? '−' : ''}${plural(short, 'shield')})`;
     if (plan.disband.length) {
       const who = this.upkeepPlanNames(plan);
       if (plan.undefended) {
@@ -6944,8 +6951,8 @@ export class Game {
       loser.shields <= 0
         ? ''
         : own
-          ? ` Its ${loser.shields} shields carry over free to another wonder or improvement.`
-          : ` Its ${loser.shields} shields carry over free to another wonder (half if switched to anything else).`;
+          ? ` Its ${plural(loser.shields, 'shield')} ${loser.shields === 1 ? 'carries' : 'carry'} over free to another wonder or improvement.`
+          : ` Its ${plural(loser.shields, 'shield')} ${loser.shields === 1 ? 'carries' : 'carry'} over free to another wonder (half if switched to anything else).`;
     const msg = `${name} completed by ${by} in ${winner.name}; ${loser.name} must choose new production.${carry}`;
     this.log(msg, 'city', loser);
     if (!this.startQueuedProduction(loser)) this.notePlayerProductionIdle(loser, 'idle', name, msg);
@@ -7907,7 +7914,7 @@ export class Game {
     if (city && city.civId === unit.civId) {
       const add = Math.floor(ut.cost / 2);
       city.shields += add;
-      msg = `${ut.name} disbanded in ${city.name}: +${add} shields to production.`;
+      msg = `${ut.name} disbanded in ${city.name}: +${plural(add, 'shield')} to production.`;
     }
     if (unit.civId === this.config.playerCivId) this.log(msg, 'info', city ?? { x: unit.x, y: unit.y });
     return msg;

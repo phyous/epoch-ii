@@ -414,7 +414,7 @@ test.describe('UPKEEP-DISBANDS-NEW-UNIT', () => {
       expect(f.warriors).toBeGreaterThan(0);
       if (!ai) {
         const warn = await page.evaluate(() => (window as unknown as W).__epochApp.foresightWarnings().map((x: any) => x.text));
-        expect(warn).toContain(`${f.name} cannot pay unit upkeep (-1 shields): Warrior will be disbanded next turn.`);
+        expect(warn).toContain(`${f.name} cannot pay unit upkeep (−1 shield): Warrior will be disbanded next turn.`);
       }
       const r = await page.evaluate((id) => {
         const g = (window as unknown as W).__epochGame;
