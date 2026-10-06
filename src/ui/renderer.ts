@@ -68,7 +68,7 @@ function fogCopy(img: HTMLImageElement | HTMLCanvasElement): CanvasImageSource {
   return c;
 }
 import { tileHasHut } from '../game/huts';
-import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow } from '../game/economy';
+import { isWorkableOffset, calcCityYield, foodNeeded, isInDisorder, canGrow, starveTurnsLeft } from '../game/economy';
 
 export const TILE_W = 64;
 /** Diamond edges in tile-half units [x0, y0, x1, y1]: E (right→bottom), S (bottom→left), W (left→top), N (top→right). */
@@ -1882,7 +1882,7 @@ export class MapRenderer {
         const food = yld.food;
         foodNet = food;
         if (food > 0 && canGrow(city)) growTurns = turnsFor(foodNeeded(city) - city.food, food);
-        else if (food < 0) growTurns = -Math.max(1, Math.ceil((city.food + 1) / -food));
+        else if (food < 0) growTurns = -starveTurnsLeft(city.food, food);
       } catch {
         /* partial state */
       }
