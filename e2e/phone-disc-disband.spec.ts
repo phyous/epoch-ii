@@ -258,12 +258,12 @@ test.describe('DISBAND-CONFIRM-HIDDEN-IN-MORE-SHEET', () => {
     await expect(page.locator(`${openMore} [data-testid="btn-disband"]`)).toContainText('Confirm?');
     await page.keyboard.press('Shift+D');
     await expect.poll(() => alive(page, id)).toBe(false);
-    // One press, then wait out the arm (3.5 s): the sheet it opened folds, Disband is back.
+    // One press, then wait out the arm (8 s, DISBAND-CONFIRM-TIMEOUT): the sheet it opened folds, Disband is back.
     id = await spawnWarrior(page);
     await page.evaluate(() => (window as unknown as W).__epochApp.focusPlayShell?.());
     await page.keyboard.press('Shift+D');
     await expect(page.locator(`${openMore} [data-testid="btn-disband"]`)).toContainText('Confirm?');
-    await expect(page.locator(openMore)).toHaveCount(0, { timeout: 6000 });
+    await expect(page.locator(openMore)).toHaveCount(0, { timeout: 11_000 });
     expect(await alive(page, id)).toBe(true);
     await expect(page.locator('[data-testid="btn-disband"]')).toContainText('Disband');
   });

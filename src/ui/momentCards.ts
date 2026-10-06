@@ -80,19 +80,46 @@ function unlockIcon(m: Moments, u: Unlock, size: number): string {
   return `<span class="mo-chip-spr" style="${m.app.buildingIconStyle(u.id, size)}"></span>`;
 }
 
-/** The art on a tech's plate: its most exciting unlock, else its category emblem. */
-function techPlateArt(m: Moments, tech: TechDef, compact: boolean): string {
-  const u = techUnlocks(tech.id);
-  const k = compact ? 4 : 5;
+/**
+ * AUTOMOBILE-DISCOVERY-ART: techs whose plate is not their last unlocked unit. Automobile
+ * unlocks Battleship (and the unbuildable Tank), so it showed a battleship; there is no car
+ * sprite, so it shows the Superhighways icon (an overpass with cars on it).
+ */
+const TECH_PLATE: Record<string, { kind: 'unit' | 'building'; id: string }> = {
+  automobile: { kind: 'building', id: 'superhighways' },
+};
+
+/**
+ * Which art a tech's plate shows (pure; exported for tests): a wonder it unlocks; else its
+ * last buildable unit that has its own sprite (never an unbuildable unit like the Republic's
+ * Legion, nor a placeholder alias like Fanatics drawn as a Partisan); else a building; else
+ * the government / category emblem.
+ */
+export function techPlatePick(techId: string, hasUnitArt: (id: string) => boolean): { kind: 'wonder' | 'unit' | 'building' | 'emblem'; id: string } {
+  const fixed = TECH_PLATE[techId];
+  if (fixed) return fixed;
+  const u = techUnlocks(techId);
   const w = u.find((x) => x.kind === 'wonder');
-  if (w) return wonderSpriteHtml(w.id, k);
-  const unit = u.filter((x) => x.kind === 'unit').pop();
-  if (unit) return `<i class="mo-uplate" aria-hidden="true"><i style="${m.app.unitSpriteStyle(unit.id, compact ? 120 : 160)}"></i></i>`;
+  if (w) return { kind: 'wonder', id: w.id };
+  const unit = u.filter((x) => x.kind === 'unit' && !UNIT_TYPES.find((t) => t.id === x.id)?.unbuildable && hasUnitArt(x.id)).pop();
+  if (unit) return { kind: 'unit', id: unit.id };
   const b = u.find((x) => x.kind === 'building');
-  if (b) return `<i class="mo-bplate" aria-hidden="true"><i style="${m.app.buildingIconStyle(b.id, 32 * k)}"></i></i>`;
-  if (tech.id === FUTURE_TECH_ID) return emblemHtml('future', k);
-  if (u.some((x) => x.kind === 'gov')) return emblemHtml('government', k);
-  return emblemHtml(tech.category ?? 'academic', k);
+  if (b) return { kind: 'building', id: b.id };
+  if (techId === FUTURE_TECH_ID) return { kind: 'emblem', id: 'future' };
+  if (u.some((x) => x.kind === 'gov')) return { kind: 'emblem', id: 'government' };
+  return { kind: 'emblem', id: TECHS.find((t) => t.id === techId)?.category ?? 'academic' };
+}
+
+/** The art on a tech's plate (see techPlatePick). */
+function techPlateArt(m: Moments, tech: TechDef, compact: boolean): string {
+  const k = compact ? 4 : 5;
+  const types = m.app.assets.unitMeta?.types ?? [];
+  const p = techPlatePick(tech.id, (id) => types.includes(id));
+  const tag = `data-plate-art="${p.kind}:${p.id}" data-testid="moment-tech-plate-art"`;
+  if (p.kind === 'wonder') return wonderSpriteHtml(p.id, k).replace('<i ', `<i ${tag} `);
+  if (p.kind === 'unit') return `<i class="mo-uplate" aria-hidden="true" ${tag}><i style="${m.app.unitSpriteStyle(p.id, compact ? 120 : 160)}"></i></i>`;
+  if (p.kind === 'building') return `<i class="mo-bplate" aria-hidden="true" ${tag}><i style="${m.app.buildingIconStyle(p.id, 32 * k)}"></i></i>`;
+  return emblemHtml(p.id, k).replace('<i ', `<i ${tag} `);
 }
 
 /** Stagger helper: an element that rises in at `d` ms. */

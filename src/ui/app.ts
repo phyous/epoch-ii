@@ -439,6 +439,11 @@ export function cityLossFootnotes(messages: string[]): string[] {
   return notes;
 }
 
+/** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
+const DISBAND_ARM_MS = 8000;
+/** DISBAND-CONFIRM-TOAST: the toast shown on the first Disband press. */
+const isDisbandArmHint = (t: string) => t.startsWith('Disband again (tap, or Shift+D)');
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -470,6 +475,9 @@ export class App {
     }
   })();
   keys = new Set<string>();
+  /** SAVE-NAME-FAST-TYPING: last Tab / pointer press, and the element it focused right after. */
+  private focusIntentAt = -1e9;
+  private deliberateFocusEl: Element | null = null;
   /** Tech tree scrollport offsets (R-01); applied as scrollLeft/scrollTop. */
   techTreePanX = 0;
   techTreePanY = 0;
@@ -573,6 +581,9 @@ export class App {
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
   disbandArmTimer: number | null = null;
+  /** DISBAND-CONFIRM-TIMEOUT: when the armed Disband lapses, and the 1 s countdown ticker. */
+  disbandArmUntil = 0;
+  disbandArmTick: number | null = null;
   /** The More sheet was opened by arming Disband (Shift+D) and folds when the arm lapses. */
   disbandOpenedSheet = false;
   /** Turn report entries shown after End Turn. */
@@ -643,6 +654,14 @@ export class App {
     }
     window.addEventListener('keydown', (e) => this.onKeyDown(e), true);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    // SAVE-NAME-FAST-TYPING: remember which element the player focused themselves (Tab or a
+    // press) so Enter / Space on a button that a rebuild or focus slip landed on is not a click.
+    window.addEventListener('pointerdown', () => (this.focusIntentAt = performance.now()), true);
+    window.addEventListener(
+      'focusin',
+      (e) => (this.deliberateFocusEl = performance.now() - this.focusIntentAt < 500 && e.target instanceof Element ? e.target : null),
+      true
+    );
     // Every save (quick, slot, autosave, named) carries a minimap thumbnail for its card.
     setSaveThumbProvider(() => saveThumbnail(this));
   }
@@ -1926,6 +1945,63 @@ export class App {
     this.updateHUD();
     installMenus(this);
     requestAnimationFrame(() => this.focusPlayShell());
+  }
+
+  /** DISBAND-CONFIRM-TIMEOUT: 'Confirm? (Ns)' while Disband is armed. */
+  disbandArmLabel(): string {
+    const left = Math.max(1, Math.ceil((this.disbandArmUntil - performance.now()) / 1000));
+    return `Confirm? (${left}s)`;
+  }
+
+  clearDisbandArmTimers(): void {
+    if (this.disbandArmTimer !== null) window.clearTimeout(this.disbandArmTimer);
+    if (this.disbandArmTick !== null) window.clearInterval(this.disbandArmTick);
+    this.disbandArmTimer = null;
+    this.disbandArmTick = null;
+  }
+
+  /** Tick the armed Disband countdown in place (bar and More sheet); revert stale labels. */
+  syncDisbandCountdown(): void {
+    // DISBAND-CONFIRM-TOAST: selecting another unit (or losing this one) cancels the arm.
+    if (this.disbandArmedId !== null && this.disbandArmTick !== null && this.game?.selectedUnitId !== this.disbandArmedId) {
+      this.expireDisbandArm();
+      return;
+    }
+    const armed = this.disbandArmedId !== null && this.game?.selectedUnitId === this.disbandArmedId;
+    this.root.querySelectorAll<HTMLElement>('[data-action="disband"]').forEach((b) => {
+      const label = b.querySelector('.act-label');
+      if (!label) return;
+      const want = armed ? this.disbandArmLabel() : 'Disband';
+      if (label.textContent !== want) label.textContent = want;
+      b.classList.toggle('armed', armed);
+      if (armed) b.style.setProperty('--arm-left', String(Math.max(0, (this.disbandArmUntil - performance.now()) / DISBAND_ARM_MS)));
+      else b.style.removeProperty('--arm-left');
+    });
+  }
+
+  /** The Disband arm lapsed: revert the button (and a sheet opened just for it) and say so. */
+  expireDisbandArm(): void {
+    const id = this.disbandArmedId;
+    this.clearDisbandArmTimers();
+    this.disbandArmedId = null;
+    // A sheet opened only to show the confirmation folds away again.
+    if (this.disbandOpenedSheet && this.actionSheet === 'more') this.actionSheet = null;
+    this.disbandOpenedSheet = false;
+    this.renderActionBar();
+    this.syncDisbandCountdown();
+    const g = this.game;
+    const u = id !== null && g ? g.units.find((x) => x.id === id) : undefined;
+    // DISBAND-CONFIRM-TOAST: never leave the arming hint up after the arm is gone; the
+    // 'Disband cancelled' toast replaces it when the unit is still the one selected.
+    this.hideToast(isDisbandArmHint);
+    if (u && g && !g.gameOver && g.selectedUnitId === id) {
+      this.showToast(`Disband cancelled: ${g.getUnitType(u.typeId)?.name ?? 'the unit'} stays. Press Disband to start again.`);
+    }
+  }
+
+  /** True when `el` has focus because the player tabbed to it or pressed it (not a script / rebuild). */
+  isDeliberateFocus(el: Element): boolean {
+    return document.activeElement === el && this.deliberateFocusEl === el;
   }
 
   isTypingTarget(t: EventTarget | null): boolean {
@@ -3764,6 +3840,7 @@ export class App {
   }
 
   onKeyDown(e: KeyboardEvent): void {
+    if (e.key === 'Tab') this.focusIntentAt = performance.now();
     if (e.key === 'Escape' && this.escCloseTitleModal()) {
       e.preventDefault();
       e.stopPropagation();
@@ -3772,14 +3849,22 @@ export class App {
     // SAVE-NAME-FIRST-KEY-COMMITS: also trust document.activeElement (capture-phase target
     // can disagree); never treat keys as hotkeys while a field is focused.
     if (this.isTypingTarget(e.target)) return;
-    // SAVE-NAME-DIGITS-HYPHEN: Save/Load is open but focus slipped off its name field (a click
-    // on the backdrop, a late focus call): a plain printable key goes back into the field
-    // instead of being dropped, and is never a hotkey. Enter here does nothing (only Enter in
-    // the field, or the Save button, commits).
+    // SAVE-NAME-DIGITS-HYPHEN / SAVE-NAME-FAST-TYPING: Save/Load is open but focus slipped off
+    // its name field (a click on the backdrop, a late focus call, a rebuild): a plain printable
+    // key goes back into the field instead of being dropped, and is never a hotkey. Enter or
+    // Space on a button only activates it when the player put focus there (Tab or a press);
+    // otherwise Enter is swallowed and Space is typed into the field, so a partial name is
+    // never saved by a stray Save-button activation. No other plain key is a map hotkey here.
     const nameField = this.saveNameField();
-    if (nameField && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const a = document.activeElement;
-      if (!(a instanceof HTMLElement) || !a.closest('button, a, [role="button"]') || e.key !== ' ') {
+    if (nameField && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== 'Escape') {
+      const a = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const activates = (e.key === ' ' || e.key === 'Enter') && !!a && !!a.closest('button, a, [role="button"]') && this.isDeliberateFocus(a);
+      if (activates) return;
+      if (e.key.length === 1 || e.key === 'Enter') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+        }
         nameField.focus({ preventScroll: true });
         const n = nameField.value.length;
         try {
@@ -3789,6 +3874,7 @@ export class App {
         }
         return;
       }
+      return;
     }
     // Civ II menu hotkeys, view mode and city ←/→ (src/ui/commands.ts).
     if (handleHotkey(this, e)) return;
@@ -4682,8 +4768,7 @@ export class App {
       this.turnReportItems = [];
       el.classList.add('turn-report--quiet');
       el.classList.remove('hidden');
-      if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
-      this.turnReportTimer = window.setTimeout(() => this.hideTurnReport(), 3500);
+      this.armTurnReportFade(3500);
       return;
     }
     el.classList.remove('turn-report--quiet');
@@ -4708,9 +4793,48 @@ export class App {
       ${more > 0 ? `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">+${more} more — open the log</button>` : `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">Open the full log</button>`}`;
     this.turnReportItems = shown;
     el.classList.remove('hidden');
-    if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
     // Auto-fade after a while so it never parks over the map forever.
-    this.turnReportTimer = window.setTimeout(() => this.hideTurnReport(), 14000);
+    this.armTurnReportFade(14000);
+  }
+
+  /**
+   * TURN-REPORT-AUTOCLOSE: the report's auto-fade only counts down while nothing covers it.
+   * afterTurn() opens an AI audience (tribute demand, herald), an engine prompt or a picker
+   * and the report is shown right behind it; its fade used to run under the popup, so the
+   * report vanished just as the player answered. While a popup is up the clock is held, and
+   * once the last one closes the report gets its full reading time again.
+   */
+  armTurnReportFade(ms: number): void {
+    if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
+    let left = ms;
+    let covered = false;
+    const step = 250;
+    const tick = () => {
+      if (this.turnReportCovered()) {
+        covered = true;
+      } else if (covered) {
+        covered = false;
+        left = ms;
+      } else {
+        left -= step;
+        if (left <= 0) {
+          this.turnReportTimer = null;
+          this.hideTurnReport();
+          return;
+        }
+      }
+      this.turnReportTimer = window.setTimeout(tick, step);
+    };
+    covered = this.turnReportCovered();
+    this.turnReportTimer = window.setTimeout(tick, step);
+  }
+
+  /** A modal, audience, moment card or confirm is over the map (the report is not readable). */
+  turnReportCovered(): boolean {
+    const ov = this.root.querySelector('[data-testid="overlay"]');
+    if (ov && !ov.classList.contains('hidden')) return true;
+    if (this.root.querySelector('[data-testid="moment-layer"]:not(.hidden), [data-testid="herald"], .confirm-layer')) return true;
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
   }
 
   turnReportItems: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
@@ -5111,20 +5235,21 @@ export class App {
           const onBar = !!this.root.querySelector('[data-testid="action-buttons"] [data-action="disband"]');
           if (!onBar) this.actionSheet = 'more';
           this.disbandOpenedSheet = !onBar && sheetWas !== 'more';
-          if (this.disbandArmTimer !== null) window.clearTimeout(this.disbandArmTimer);
-          this.disbandArmTimer = window.setTimeout(() => {
-            this.disbandArmedId = null;
-            // A sheet opened only to show the confirmation folds away again.
-            if (this.disbandOpenedSheet && this.actionSheet === 'more') this.actionSheet = null;
-            this.disbandOpenedSheet = false;
-            this.renderActionBar();
-          }, 3500);
+          // DISBAND-CONFIRM-TIMEOUT: an 8 s window with a visible countdown on the button
+          // ('Confirm? (8s)'); when it lapses the button reverts and a toast says so.
+          this.clearDisbandArmTimers();
+          this.disbandArmUntil = performance.now() + DISBAND_ARM_MS;
+          this.disbandArmTimer = window.setTimeout(() => this.expireDisbandArm(), DISBAND_ARM_MS);
+          this.disbandArmTick = window.setInterval(() => this.syncDisbandCountdown(), 250);
           this.renderActionBar();
-          this.showToast(`Disband again (tap, or Shift+D) to dismiss ${ut?.name ?? 'the unit'}.`);
+          this.showToast(`Disband again (tap, or Shift+D) within ${Math.round(DISBAND_ARM_MS / 1000)} s to dismiss ${ut?.name ?? 'the unit'}.`);
           return;
         }
+        this.clearDisbandArmTimers();
         this.disbandArmedId = null;
         this.disbandOpenedSheet = false;
+        // DISBAND-CONFIRM-TOAST: the arming hint goes as soon as the unit is gone.
+        this.hideToast(isDisbandArmHint);
         // Civ II: disbanding inside a city adds half the unit's shields to production.
         const dmsg = g.disbandUnit(u);
         g.selectedUnitId = null;
@@ -6195,7 +6320,7 @@ export class App {
           title: `Send all ${stackN} units on this tile to one destination (Goto for the whole stack)`,
         });
       }
-      S[S.length] = btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
+      S[S.length] = btn('disband', this.disbandArmedId === u.id ? this.disbandArmLabel() : 'Disband', glyph('disband'), {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
         title: 'Disband this unit (Shift+D)',
       });
@@ -7379,6 +7504,16 @@ export class App {
       toast.classList.add('hidden');
       this.toastTimer = null;
     }, 1800);
+  }
+
+  /** Hide the toast now (only when `only` matches its text, if given). */
+  hideToast(only?: (text: string) => boolean): void {
+    const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
+    if (!toast || toast.classList.contains('hidden')) return;
+    if (only && !only(toast.textContent ?? '')) return;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = null;
+    toast.classList.add('hidden');
   }
 
   /** Brief Oak & Brass ATK→DEF combat panel when lastCombatFeedback is new. */

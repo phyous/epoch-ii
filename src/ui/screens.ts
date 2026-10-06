@@ -347,6 +347,120 @@ function thumbHtml(m: SaveMeta): string {
   return `<span class="sv-thumb sv-thumb--none">${crest(m.civId, 'sv-crest--lg')}</span>`;
 }
 
+const saveFormBound = new WeakSet<HTMLFormElement>();
+const saveFormOpts = new WeakMap<HTMLFormElement, { fromTitle?: boolean; focusName?: boolean }>();
+
+/**
+ * SAVE-NAME-FAST-TYPING: rebuild the open Save/Load screen around its existing name form.
+ * Everything else (title bar, lists, notes) is replaced with the fresh markup; the form node
+ * stays in the document untouched, so a focused field keeps its focus, value and caret.
+ * Returns false (caller does a full rebuild) when the markup does not line up.
+ */
+function keepSaveForm(host: HTMLElement, prevForm: HTMLFormElement, body: string): boolean {
+  const prevModal = prevForm.closest('[data-testid="saves-modal"]') as HTMLElement | null;
+  const prevBody = prevForm.parentElement;
+  if (!prevModal || prevModal.parentElement !== host || !prevBody || prevBody.parentElement !== prevModal) return false;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = body;
+  const nextModal = tpl.content.querySelector('[data-testid="saves-modal"]') as HTMLElement | null;
+  const nextForm = nextModal?.querySelector('[data-testid="save-named-form"]') as HTMLElement | null;
+  const nextBody = nextForm?.parentElement;
+  if (!nextModal || !nextForm || !nextBody || nextBody.parentElement !== nextModal) return false;
+  if (nextModal.parentNode !== tpl.content) return false;
+  // Outside the modal (whitespace only for the in-game screen).
+  for (const n of [...host.childNodes]) if (n !== prevModal) n.remove();
+  prevModal.className = nextModal.className;
+  // Modal chrome around the body (title bar).
+  for (const n of [...prevModal.childNodes]) if (n !== prevBody) n.remove();
+  const nextModalKids = [...nextModal.childNodes];
+  const bi = nextModalKids.indexOf(nextBody);
+  prevBody.before(...nextModalKids.slice(0, bi));
+  prevBody.after(...nextModalKids.slice(bi + 1));
+  prevBody.className = nextBody.className;
+  // Body content around the form (lists, file row).
+  for (const n of [...prevBody.childNodes]) if (n !== prevForm) n.remove();
+  const nextBodyKids = [...nextBody.childNodes];
+  const fi = nextBodyKids.indexOf(nextForm);
+  prevForm.before(...nextBodyKids.slice(0, fi));
+  prevForm.after(...nextBodyKids.slice(fi + 1));
+  return true;
+}
+
+/** Wire the named-save form once (a kept form survives rebuilds with these listeners). */
+function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameInput: HTMLInputElement, saveBtn: HTMLButtonElement): void {
+  const opts = () => saveFormOpts.get(form) ?? {};
+  const close = () => {
+    app.saveArmed = null;
+    if (opts().fromTitle) {
+      playExit(host);
+      host.hidden = true;
+      host.innerHTML = '';
+    } else app.closeOverlayToMap();
+  };
+  const refocusField = () => {
+    if (!nameInput.isConnected) return;
+    nameInput.focus({ preventScroll: true });
+    const n = nameInput.value.length;
+    try {
+      nameInput.setSelectionRange(n, n);
+    } catch {
+      /* ignore */
+    }
+  };
+  // SAVE-NAME-FIRST-KEY-COMMITS: only an explicit Save click or Enter commits. Never the
+  // first letter, and never a mid-name form submit / rebuild that truncates "fgb114-end"
+  // to a toast Saved "fgb". The rebuild after a save keeps the field node: if the player is
+  // still in it, their text, caret and focus stay; otherwise it shows the next default.
+  const commitNamed = () => {
+    const typed = nameInput.value;
+    const r = saveNamed(app, typed);
+    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”` : r.error || 'Save failed');
+    app.saveArmed = null;
+    showSaves(app, { ...opts(), focusName: false });
+    if (nameInput.isConnected && document.activeElement !== nameInput && nameInput.value === typed) nameInput.value = defaultSaveName(app);
+  };
+  form.addEventListener('submit', (ev) => {
+    // Swallow implicit submits; do not save. Enter is handled on the input below.
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+  // SAVE-NAME-FAST-TYPING: the Save button commits only on a real click: a trusted pointer
+  // click, or Enter/Space on the button after the player moved focus there themselves (Tab
+  // or a press). A script click, or Enter/Space reaching the button because focus slipped
+  // onto it mid-name, puts the caret back in the field instead of saving a partial name.
+  saveBtn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const deliberate = ev.isTrusted && (ev.detail > 0 || app.isDeliberateFocus(saveBtn));
+    if (!deliberate) {
+      refocusField();
+      return;
+    }
+    commitNamed();
+  });
+  // SAVE-NAME-DIGITS-HYPHEN: Enter (or the Save button) is the only key that commits. Digits,
+  // '-', '=', letters, space and Backspace only edit the field. An IME composition's Enter or a
+  // held-down auto-repeating Enter never commits; Esc closes Save/Load from inside the field.
+  nameInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      // SAVE-NAME-FAST-TYPING: a script-dispatched Enter never commits either.
+      if (!ev.isTrusted || ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
+      commitNamed();
+      return;
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+      return;
+    }
+    ev.stopPropagation();
+  });
+  // SAVE-NAME-FAST-TYPING: the field's keyup / keypress never reach a global handler either.
+  for (const t of ['keyup', 'keypress'] as const) nameInput.addEventListener(t, (ev) => ev.stopPropagation());
+}
+
 /** Save / Load screen. `fromTitle` hides saving (no game) and loads straight into play. */
 export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boolean } = {}): void {
   const g = app.game;
@@ -468,21 +582,28 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         </div>
       </div>
     </div>${opts.fromTitle ? '</div>' : ''}`;
-  // SAVE-NAME-DIGITS-HYPHEN: a rebuild while the player is mid-name (an armed overwrite, an
-  // export, a late re-render) keeps what they typed, the caret and the focus.
-  const prevInput = host.querySelector('[data-testid="save-name-input"]') as HTMLInputElement | null;
+  // SAVES-SCROLL-RESET (#85): a rebuild (arming an overwrite, saving, deleting) keeps the list
+  // where the player had scrolled it instead of jumping back to the top (phone, 390x844).
+  // Read before either rebuild path: the kept-form path empties the same .sv-body first,
+  // which clamps its scrollTop.
+  const prevSvBody = host.querySelector('.sv-body') as HTMLElement | null;
+  const prevScroll = prevSvBody && (opts.fromTitle || wasOpen) ? prevSvBody.scrollTop : 0;
+  // SAVE-NAME-FAST-TYPING: a rebuild of the open Save/Load screen (an armed overwrite or
+  // delete, a list refresh after a save, a late re-render) swaps everything around the name
+  // form but keeps the form itself: the same <input> node, so its value, caret and focus are
+  // never replaced or reset mid-burst, and focus can never land on the Save button.
+  const prevForm = wasOpen && canSave ? (host.querySelector('[data-testid="save-named-form"]') as HTMLFormElement | null) : null;
+  const kept = !!prevForm && keepSaveForm(host, prevForm, body);
+  // SAVE-NAME-DIGITS-HYPHEN: fallback for a full rebuild while the player is mid-name.
+  const prevInput = kept ? null : (host.querySelector('[data-testid="save-name-input"]') as HTMLInputElement | null);
   const draft =
     wasOpen && prevInput && prevInput.isConnected && opts.focusName !== false
       ? { value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd, focused: document.activeElement === prevInput }
       : null;
-  // SAVES-SCROLL-RESET: a rebuild (arming an overwrite, saving, deleting) keeps the list where
-  // the player had scrolled it instead of jumping back to the top (phone, 390x844).
-  const prevBody = host.querySelector('.sv-body') as HTMLElement | null;
-  const prevScroll = prevBody && (opts.fromTitle || wasOpen) ? prevBody.scrollTop : 0;
-  host.innerHTML = body;
+  if (!kept) host.innerHTML = body;
   if (prevScroll > 0) {
-    const nextBody = host.querySelector('.sv-body') as HTMLElement | null;
-    if (nextBody) nextBody.scrollTop = prevScroll;
+    const nextSvBody = host.querySelector('.sv-body') as HTMLElement | null;
+    if (nextSvBody) nextSvBody.scrollTop = prevScroll;
   }
   const close = () => {
     app.saveArmed = null;
@@ -521,44 +642,14 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   const form = host.querySelector('[data-testid="save-named-form"]') as HTMLFormElement | null;
   const nameInput = host.querySelector('[data-testid="save-name-input"]') as HTMLInputElement | null;
   const saveBtn = host.querySelector('[data-testid="save-named-btn"]') as HTMLButtonElement | null;
-  // SAVE-NAME-FIRST-KEY-COMMITS: only an explicit Save click or Enter commits. Never the
-  // first letter, and never a mid-name form submit / rebuild that truncates "fgb114-end"
-  // to a toast Saved "fgb". After save, reopen without focusName so we do not select-all
-  // on top of leftover keystrokes.
-  const commitNamed = () => {
-    const r = saveNamed(app, nameInput?.value ?? '');
-    app.showToast(r.ok ? `Saved “${(nameInput?.value ?? '').trim() || defaultSaveName(app)}”` : r.error || 'Save failed');
-    app.saveArmed = null;
-    showSaves(app, { ...opts, focusName: false });
-  };
-  form?.addEventListener('submit', (ev) => {
-    // Swallow implicit submits; do not save. Enter is handled on the input below.
-    ev.preventDefault();
-    ev.stopPropagation();
-  });
-  saveBtn?.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    commitNamed();
-  });
-  // SAVE-NAME-DIGITS-HYPHEN: Enter (or the Save button) is the only key that commits. Digits,
-  // '-', '=', letters, space and Backspace only edit the field. An IME composition's Enter or a
-  // held-down auto-repeating Enter never commits; Esc closes Save/Load from inside the field.
-  nameInput?.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
-      commitNamed();
-      return;
+  if (form && nameInput && saveBtn) {
+    // A kept form already has its listeners; they read the latest opts from here.
+    saveFormOpts.set(form, opts);
+    if (!saveFormBound.has(form)) {
+      saveFormBound.add(form);
+      bindSaveForm(app, host, form, nameInput, saveBtn);
     }
-    if (ev.key === 'Escape') {
-      ev.preventDefault();
-      ev.stopPropagation();
-      close();
-      return;
-    }
-    ev.stopPropagation();
-  });
+  }
   if (draft && nameInput) {
     nameInput.value = draft.value;
     if (draft.focused) {
@@ -569,7 +660,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         /* ignore */
       }
     }
-  } else if (opts.focusName && nameInput) {
+  } else if (opts.focusName && nameInput && document.activeElement !== nameInput) {
     // Focus now (no 30ms race that select()-wipes mid-typing). Only select-all when the
     // field is still the untouched default suggestion.
     const def = defaultSaveName(app);
