@@ -5690,9 +5690,10 @@ export class Game {
     const where = plan.undefended ? this.cityAt(plan.undefended.x, plan.undefended.y) : null;
     const undefended = plan.undefended && plan.undefended !== ghost && where ? `, leaving ${where.name} undefended` : '';
     if (newGoes && !others.length) return `${head}: ${name} can't be supported and will be disbanded next turn ${fix}.`;
-    const names = others.map((u) => this.getUnitType(u.typeId).name).join(', ');
-    if (newGoes) return `${head}: ${name} and ${names} can't all be supported and will be disbanded next turn ${fix}${undefended}.`;
-    if (others.length) return `${head}: with ${name}, ${names} can't be supported and will be disbanded next turn ${fix}${undefended}.`;
+    // An older unit of the same type reads "an older Warrior", not "with Warrior, Warrior".
+    const names = others.map((u) => (u.typeId === typeId ? 'an older ' : '') + this.getUnitType(u.typeId).name).join(', ');
+    if (newGoes) return `${head}: the new ${name} and ${names} can't all be supported and will be disbanded next turn ${fix}${undefended}.`;
+    if (others.length) return `${head}: with the new ${name}, ${names} can't be supported and will be disbanded next turn ${fix}${undefended}.`;
     return `${head}: ${name} can't be supported.`;
   }
 
