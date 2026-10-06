@@ -4829,6 +4829,8 @@ export class App {
       for (let i = worth.length - 1; i >= 0; i--) {
         const p = worth[i]!;
         const text = p.text.replace(/^⚠\s*/, '');
+        // Space-arrival toast already pushed a stack pill with onOpen → Space Race.
+        if (/colony ship reached the Far Star \(after the game's end/i.test(text)) continue;
         const cityAt = p.cityId === undefined && p.x !== undefined ? g.cityAt(p.x, p.y!) : undefined;
         this.notifs.push({
           id: `t${g.turn}-${text.slice(0, 60)}`,
@@ -7293,6 +7295,26 @@ export class App {
   }
 
   /**
+   * SPACESHIP-ARRIVAL-QUIET-AFTER-CONTINUE: a colony ship that lands after Continue playing
+   * gets a one-shot toast (and a stack pill). The turn report still carries the same line;
+   * victory / defeat is not reopened.
+   */
+  announceSpaceArrivals(): void {
+    const g = this.game;
+    if (!g || !Array.isArray(g.playerSpaceArrivals) || !g.playerSpaceArrivals.length) return;
+    const lines = g.playerSpaceArrivals.splice(0);
+    this.showToast(lines.join(' '), 5000);
+    for (const text of lines) {
+      this.notifs?.push({
+        id: `space-arriv-${g.turn}-${text.slice(0, 48)}`,
+        kind: 'science',
+        text,
+        onOpen: () => this.showSpaceship(),
+      });
+    }
+  }
+
+  /**
    * CITY-DESTROYED-NO-FEEDBACK: a city the player just took or razed says so at once — a
    * toast with the plunder (and any advance seized) and a pill in the notification stack.
    * The matching log line (Game.captureCity) carries the player's civ, so it also lands
@@ -7409,6 +7431,7 @@ export class App {
     if (Array.isArray(g.playerHutFinds) && g.playerHutFinds.length) this.showToast(g.playerHutFinds.splice(0).join(' '));
     this.announceTechGains();
     this.announceConquests();
+    this.announceSpaceArrivals();
     // Always refresh turn/year so victory modal and header cannot desync
     // (endTurn increments turn before evaluateVictory; syncEndGameUi used to early-return).
     this.syncHudClock();
