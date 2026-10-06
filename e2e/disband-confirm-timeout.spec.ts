@@ -1,0 +1,98 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/**
+ * DISBAND-CONFIRM-TIMEOUT — the first Disband press arms an 8 s window that is visible
+ * (the button reads 'Confirm? (Ns)' and counts down, with a draining bar); a second press
+ * inside it disbands; when it lapses the button reverts and a toast says Disband was
+ * cancelled; a press after that re-arms with the same feedback instead of doing nothing.
+ * Same flow on the bar, in the More sheet (#79) and with Shift+D.
+ */
+type W = Window & { __epochGame: any; __epochApp: any };
+
+async function boot(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+    localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+    localStorage.setItem('epoch-ii-lp-hint', '9');
+  });
+  await page.goto('/?scenario=tiny');
+  await page.getByTestId('play-screen').waitFor({ timeout: 30_000 });
+}
+
+const spawnWarrior = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const pid = g.config.playerCivId;
+    const city = g.cities.find((c: any) => c.civId === pid);
+    const u = g.spawnUnit(pid, 'warrior', city.x, city.y);
+    g.selectedUnitId = u.id;
+    (window as unknown as W).__epochApp.updateHUD();
+    return u.id as number;
+  });
+const alive = (page: Page, id: number) => page.evaluate((id) => (window as unknown as W).__epochGame.units.some((u: any) => u.id === id), id);
+const openMore = '[data-testid="action-sheet-more"]:not([hidden])';
+const disbandBtn = (page: Page) => page.locator(`${openMore} [data-testid="btn-disband"], [data-testid="action-buttons"] [data-testid="btn-disband"]`).first();
+const secondsLeft = async (page: Page) => Number(/Confirm\? \((\d+)s\)/.exec((await disbandBtn(page).textContent()) ?? '')?.[1] ?? NaN);
+
+test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
+  test.describe.configure({ timeout: 60_000 });
+
+  test('armed Disband shows a countdown and still confirms after 5 s', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await boot(page);
+    const id = await spawnWarrior(page);
+    await page.getByTestId('btn-sheet-more').click();
+    await disbandBtn(page).click();
+    await expect(disbandBtn(page)).toContainText(/Confirm\? \(8s\)/);
+    await expect(disbandBtn(page)).toHaveClass(/armed/);
+    await expect(page.getByTestId('ui-toast')).toContainText('within 8 s');
+    const first = await secondsLeft(page);
+    await page.waitForTimeout(2200);
+    const later = await secondsLeft(page);
+    expect(later).toBeLessThan(first);
+    expect(later).toBeGreaterThanOrEqual(5);
+    // Past the old 3.5 s window: Confirm? still disbands.
+    await page.waitForTimeout(2800);
+    expect(await alive(page, id)).toBe(true);
+    await expect(disbandBtn(page)).toContainText('Confirm?');
+    await disbandBtn(page).click();
+    await expect.poll(() => alive(page, id)).toBe(false);
+  });
+
+  test('when the arm lapses the button reverts with a toast, and the next press re-arms visibly', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await boot(page);
+    const id = await spawnWarrior(page);
+    await page.evaluate(() => (window as unknown as W).__epochApp.focusPlayShell?.());
+    await page.keyboard.press('Shift+D');
+    await expect(disbandBtn(page)).toContainText('Confirm? (8s)');
+    // Lapse: the toast says so and no Confirm? is left anywhere.
+    await expect(page.getByTestId('ui-toast')).toContainText('Disband cancelled', { timeout: 11_000 });
+    await expect(page.locator('[data-testid="btn-disband"]').filter({ hasText: 'Confirm?' })).toHaveCount(0);
+    await expect(page.locator('[data-testid="btn-disband"].armed')).toHaveCount(0);
+    expect(await alive(page, id)).toBe(true);
+    // A press after expiry re-arms (countdown + hint), it does not silently do nothing.
+    await page.evaluate(() => (window as unknown as W).__epochApp.focusPlayShell?.());
+    await page.keyboard.press('Shift+D');
+    await expect(disbandBtn(page)).toContainText('Confirm? (8s)');
+    await expect(page.getByTestId('ui-toast')).toContainText('Disband again');
+    expect(await alive(page, id)).toBe(true);
+    await page.keyboard.press('Shift+D');
+    await expect.poll(() => alive(page, id)).toBe(false);
+  });
+
+  test('phone: the More-sheet Confirm? counts down and lapses back with a toast', async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await boot(page);
+    const id = await spawnWarrior(page);
+    await page.getByTestId('btn-sheet-more').tap();
+    await page.locator(`${openMore} [data-testid="btn-disband"]`).tap();
+    await expect(page.locator(`${openMore} [data-testid="btn-disband"]`)).toContainText(/Confirm\? \([78]s\)/);
+    await expect(page.getByTestId('ui-toast')).toContainText('Disband cancelled', { timeout: 11_000 });
+    await expect(page.locator('[data-testid="btn-disband"]').filter({ hasText: 'Confirm?' })).toHaveCount(0);
+    expect(await alive(page, id)).toBe(true);
+    await ctx.close();
+  });
+});

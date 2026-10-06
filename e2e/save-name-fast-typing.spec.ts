@@ -139,6 +139,57 @@ test.describe('SAVE-NAME-FAST-TYPING', () => {
     expect(await input.inputValue()).not.toContain(def);
   });
 
+  test('toast + autosave + list rebuild landing on every key of the burst (sync and async) lose nothing', async ({ page }) => {
+    // QA saw the stray save intermittently (T987 yes, T995 no): force the timing instead of
+    // hoping for it. Every keydown / keyup of the burst writes an autosave, shows a toast and
+    // rebuilds Save/Load, right away, in a microtask and on the next task; right after '3'
+    // the rebuild also drops focus on the Save button (where a key in flight would hit it).
+    await boot(page);
+    const { input } = await openSave(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W & { __hits: number; __swaps: number };
+      w.__hits = 0;
+      w.__swaps = 0;
+      const orig = document.querySelector('[data-testid="save-name-input"]');
+      const hit = () => {
+        w.__hits++;
+        w.__epochGame.autosave?.();
+        w.__epochApp.showToast('Autosaved');
+        w.__epochApp.showSaves();
+        if (document.querySelector('[data-testid="save-name-input"]') !== orig) w.__swaps++;
+      };
+      let ups = 0;
+      window.addEventListener('keydown', () => queueMicrotask(hit), true);
+      window.addEventListener(
+        'keyup',
+        () => {
+          hit();
+          setTimeout(hit, 0);
+          if (++ups === 6) {
+            (document.querySelector('[data-testid="save-named-btn"]') as HTMLElement).focus();
+          }
+        },
+        true
+      );
+    });
+    await page.keyboard.type('fgb143', { delay: 0 });
+    await page.waitForTimeout(20);
+    // A key in flight right as focus lands on Save: Enter, then Space.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('-end', { delay: 0 });
+    await page.waitForTimeout(50);
+    expect(await namedSaves(page)).toEqual([]);
+    await expect(input).toHaveValue('fgb143-end');
+    await expect(input).toBeFocused();
+    const r = await page.evaluate(() => ({ hits: (window as any).__hits as number, swaps: (window as any).__swaps as number }));
+    expect(r.hits).toBeGreaterThan(30);
+    expect(r.swaps).toBe(0);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => namedSaves(page)).toEqual(['fgb143-end']);
+  });
+
   test('one fast burst (type delay 0 and per-key press) saves exactly the typed name', async ({ page }) => {
     await boot(page);
     // A busy Save/Load list (thumbnails, many cards) like a long game.

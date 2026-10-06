@@ -439,6 +439,9 @@ export function cityLossFootnotes(messages: string[]): string[] {
   return notes;
 }
 
+/** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
+const DISBAND_ARM_MS = 8000;
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -576,6 +579,9 @@ export class App {
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
   disbandArmTimer: number | null = null;
+  /** DISBAND-CONFIRM-TIMEOUT: when the armed Disband lapses, and the 1 s countdown ticker. */
+  disbandArmUntil = 0;
+  disbandArmTick: number | null = null;
   /** The More sheet was opened by arming Disband (Shift+D) and folds when the arm lapses. */
   disbandOpenedSheet = false;
   /** Turn report entries shown after End Turn. */
@@ -1934,6 +1940,50 @@ export class App {
     this.updateHUD();
     installMenus(this);
     requestAnimationFrame(() => this.focusPlayShell());
+  }
+
+  /** DISBAND-CONFIRM-TIMEOUT: 'Confirm? (Ns)' while Disband is armed. */
+  disbandArmLabel(): string {
+    const left = Math.max(1, Math.ceil((this.disbandArmUntil - performance.now()) / 1000));
+    return `Confirm? (${left}s)`;
+  }
+
+  clearDisbandArmTimers(): void {
+    if (this.disbandArmTimer !== null) window.clearTimeout(this.disbandArmTimer);
+    if (this.disbandArmTick !== null) window.clearInterval(this.disbandArmTick);
+    this.disbandArmTimer = null;
+    this.disbandArmTick = null;
+  }
+
+  /** Tick the armed Disband countdown in place (bar and More sheet); revert stale labels. */
+  syncDisbandCountdown(): void {
+    const armed = this.disbandArmedId !== null && this.game?.selectedUnitId === this.disbandArmedId;
+    this.root.querySelectorAll<HTMLElement>('[data-action="disband"]').forEach((b) => {
+      const label = b.querySelector('.act-label');
+      if (!label) return;
+      const want = armed ? this.disbandArmLabel() : 'Disband';
+      if (label.textContent !== want) label.textContent = want;
+      b.classList.toggle('armed', armed);
+      if (armed) b.style.setProperty('--arm-left', String(Math.max(0, (this.disbandArmUntil - performance.now()) / DISBAND_ARM_MS)));
+      else b.style.removeProperty('--arm-left');
+    });
+  }
+
+  /** The Disband arm lapsed: revert the button (and a sheet opened just for it) and say so. */
+  expireDisbandArm(): void {
+    const id = this.disbandArmedId;
+    this.clearDisbandArmTimers();
+    this.disbandArmedId = null;
+    // A sheet opened only to show the confirmation folds away again.
+    if (this.disbandOpenedSheet && this.actionSheet === 'more') this.actionSheet = null;
+    this.disbandOpenedSheet = false;
+    this.renderActionBar();
+    this.syncDisbandCountdown();
+    const g = this.game;
+    const u = id !== null && g ? g.units.find((x) => x.id === id) : undefined;
+    if (u && g && !g.gameOver && g.selectedUnitId === id) {
+      this.showToast(`Disband cancelled: ${g.getUnitType(u.typeId)?.name ?? 'the unit'} stays. Press Disband to start again.`);
+    }
   }
 
   /** True when `el` has focus because the player tabbed to it or pressed it (not a script / rebuild). */
@@ -5112,18 +5162,17 @@ export class App {
           const onBar = !!this.root.querySelector('[data-testid="action-buttons"] [data-action="disband"]');
           if (!onBar) this.actionSheet = 'more';
           this.disbandOpenedSheet = !onBar && sheetWas !== 'more';
-          if (this.disbandArmTimer !== null) window.clearTimeout(this.disbandArmTimer);
-          this.disbandArmTimer = window.setTimeout(() => {
-            this.disbandArmedId = null;
-            // A sheet opened only to show the confirmation folds away again.
-            if (this.disbandOpenedSheet && this.actionSheet === 'more') this.actionSheet = null;
-            this.disbandOpenedSheet = false;
-            this.renderActionBar();
-          }, 3500);
+          // DISBAND-CONFIRM-TIMEOUT: an 8 s window with a visible countdown on the button
+          // ('Confirm? (8s)'); when it lapses the button reverts and a toast says so.
+          this.clearDisbandArmTimers();
+          this.disbandArmUntil = performance.now() + DISBAND_ARM_MS;
+          this.disbandArmTimer = window.setTimeout(() => this.expireDisbandArm(), DISBAND_ARM_MS);
+          this.disbandArmTick = window.setInterval(() => this.syncDisbandCountdown(), 250);
           this.renderActionBar();
-          this.showToast(`Disband again (tap, or Shift+D) to dismiss ${ut?.name ?? 'the unit'}.`);
+          this.showToast(`Disband again (tap, or Shift+D) within ${Math.round(DISBAND_ARM_MS / 1000)} s to dismiss ${ut?.name ?? 'the unit'}.`);
           return;
         }
+        this.clearDisbandArmTimers();
         this.disbandArmedId = null;
         this.disbandOpenedSheet = false;
         // Civ II: disbanding inside a city adds half the unit's shields to production.
@@ -6196,7 +6245,7 @@ export class App {
           title: `Send all ${stackN} units on this tile to one destination (Goto for the whole stack)`,
         });
       }
-      S[S.length] = btn('disband', this.disbandArmedId === u.id ? 'Confirm?' : 'Disband', glyph('disband'), {
+      S[S.length] = btn('disband', this.disbandArmedId === u.id ? this.disbandArmLabel() : 'Disband', glyph('disband'), {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
         title: 'Disband this unit (Shift+D)',
       });
