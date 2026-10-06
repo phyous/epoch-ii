@@ -310,13 +310,15 @@ test.describe('play86 city + government text', () => {
     const m = /\((-?\d+) − (\d+) unit upkeep\)/.exec(txt);
     expect(m).not.toBeNull();
     expect(Number(m![2])).toBeGreaterThan(0);
-    const rate = Number((await page.getByTestId('yield-shield-rate').innerText()).replace('+', ''));
-    expect(rate).toBe(Math.max(0, Number(m![1]) - Number(m![2])));
+    // LAST-DEFENDER-NO-WARNING: the real net, a shortfall shown as a negative rate.
+    const rate = Number((await page.getByTestId('yield-shield-rate').innerText()).replace('+', '').replace('−', '-'));
+    expect(rate).toBe(Number(m![1]) - Number(m![2]));
     expect(await line.getAttribute('title')).toMatch(/Supported units/);
-    // Ten supported Warriors cost at least the gross: the hint shows, with the reason.
-    expect(rate).toBe(0);
+    // Ten supported Warriors cost more than the gross: the hint says which units End Turn disbands.
+    expect(rate).toBeLessThan(0);
     const hint = page.getByTestId('upkeep-hint');
-    await expect(hint).toContainText('Unit upkeep uses all shields');
+    await expect(hint).toContainText(`cannot pay unit upkeep (${rate} shields): Warrior`);
+    await expect(hint).toContainText('will be disbanded next turn.');
     expect(await hint.getAttribute('title')).toMatch(/Rehome or disband/);
   });
 });

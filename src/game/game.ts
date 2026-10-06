@@ -395,6 +395,24 @@ export const EXPLAINED_REMOVALS: ReadonlySet<UnitRemovalReason> = new Set<UnitRe
 export type TechGainVia = 'bought' | 'traded' | 'gift' | 'surrender' | 'seized' | 'stolen' | 'village' | 'free' | 'archive' | 'cheat';
 
 /** A city the player's units took or razed, waiting for the UI to announce it (toast). */
+/** One city's unit-support outcome for the next End Turn (Game.cityUpkeepPlan). */
+export interface UpkeepPlan {
+  /** The city yield the plan was made from (shields already net of upkeep). */
+  yld: CityYield;
+  /** Shields before unit upkeep. */
+  gross: number;
+  /** Shields owed for supported units. */
+  upkeep: number;
+  /** gross − upkeep: negative is a shortfall. */
+  net: number;
+  /** Shields short (0 when upkeep is paid). */
+  deficit: number;
+  /** Units End Turn disbands, in order. */
+  disband: Unit[];
+  /** The disbanded unit that is a city's only defender (that city is left undefended), if any. */
+  undefended: Unit | null;
+}
+
 /**
  * PILLAGE-MISATTRIBUTION: why a tile lost an improvement, road or railroad. The turn report
  * names a pillager only for a real 'pillage' (with that event's actor); terrain changes get
@@ -4607,6 +4625,14 @@ export class Game {
       }
     }
     u.knownFoes = [...new Set([...(u.knownFoes ?? []), foe.id])].slice(-40);
+    // AUTO-STOP-LOG-DUPES: re-Auto, the next-unit pick and the turn's standing orders can all
+    // stop the same crew again; it is said once per crew per turn.
+    const turn = this.logTurn();
+    if (this.autoWorkStopLogged.get(u.id) === turn) return true;
+    this.autoWorkStopLogged.set(u.id, turn);
+    if (this.autoWorkStopLogged.size > 400) {
+      for (const [id, t] of this.autoWorkStopLogged) if (t < turn) this.autoWorkStopLogged.delete(id);
+    }
     const msg = `Auto-work ${name} at ${at} stopped: ${foeName} sighted at (${foe.x},${foe.y})${fell}.`;
     if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, foe.civId]);
     else this.logQuiet(msg, 'combat', u, [u.civId, foe.civId]);
@@ -4770,6 +4796,8 @@ export class Game {
 
   /** AUTO-ENGINEERS-WALK-INTO-BARBS: the unit autoWorkGuard last stopped (runAutoWork reads it). */
   private autoWorkHalted: number | null = null;
+  /** AUTO-STOP-LOG-DUPES: unit id → the turn its "Auto-work … stopped" line was logged (per session). */
+  private autoWorkStopLogged = new Map<number, number>();
 
   runAutoWork(u: Unit): void {
     if (u.orders !== 'auto') return;
@@ -5562,20 +5590,80 @@ export class Game {
   }
 
   /**
+   * LAST-DEFENDER-NO-WARNING: the one unit-support calculation. processCity (what End Turn
+   * does), the foresight warning, the city screen and the Buy dialog all read it, so a
+   * warning shows exactly when a disband will happen.
+   *
+   * Civ II rule: unit upkeep is paid in shields and a city disbands the units it cannot pay
+   * for — one unit per shield short, least valuable first, a city's last defender last
+   * (UPKEEP-DISBANDS-LAST-DEFENDER). Nothing else (shield box, treasury) covers a shortfall.
+   * When the pick reaches a city's only defender, the plan says that city is left undefended.
+   */
+  cityUpkeepPlan(city: City, opts: { extra?: Unit; yld?: CityYield } = {}): UpkeepPlan {
+    const civ = this.civs[city.civId];
+    const yld = opts.yld ?? (civ ? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities) : null);
+    const empty: UpkeepPlan = { yld: yld as CityYield, gross: 0, upkeep: 0, net: 0, deficit: 0, disband: [], undefended: null };
+    if (!civ || !yld) return empty;
+    const upkeep = Math.max(0, yld.upkeepShields ?? 0);
+    const net = yld.shields;
+    const plan: UpkeepPlan = { ...empty, yld, gross: net + upkeep, upkeep, net, deficit: Math.max(0, -net) };
+    if (!plan.deficit || civ.isBarbarian) return plan;
+    plan.disband = this.upkeepDisbandPick(city, plan.deficit, opts.extra);
+    // The city a picked defender stands in is left undefended when no defender stays there
+    // (two Warriors both disbanded empty it as surely as one).
+    const gone = new Set(plan.disband);
+    plan.undefended =
+      plan.disband.find((u) => {
+        const at = this.cityAt(u.x, u.y);
+        if (!at || at.civId !== u.civId || !this.isCityDefender(u)) return false;
+        const stays = (o: Unit) => o.civId === u.civId && !gone.has(o) && this.isCityDefender(o);
+        if (opts.extra && opts.extra.x === at.x && opts.extra.y === at.y && stays(opts.extra)) return false;
+        return !this.unitsAt(at.x, at.y).some(stays);
+      }) ?? null;
+    return plan;
+  }
+
+  /**
+   * The player-facing line for a plan with a shortfall (foresight, notifications, city
+   * screen), or '' when upkeep is paid. Names the units End Turn disbands and says so when
+   * the city is left undefended.
+   */
+  upkeepPlanText(city: City, plan: UpkeepPlan): string {
+    if (!plan.deficit) return '';
+    const head = `${city.name} cannot pay unit upkeep (${plan.net} shields)`;
+    if (plan.disband.length) {
+      const who = this.upkeepPlanNames(plan);
+      if (plan.undefended) {
+        const where = this.cityAt(plan.undefended.x, plan.undefended.y) ?? city;
+        return `${head}: ${who} will be disbanded next turn, leaving ${where.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`;
+      }
+      return `${head}: ${who} will be disbanded next turn.`;
+    }
+    return `${head}.`;
+  }
+
+  /** "Warrior, its only defender," / "Warrior, Settlers": the units a plan disbands, the lone defender marked. */
+  upkeepPlanNames(plan: UpkeepPlan, extra?: Unit): string {
+    return plan.disband
+      .map((u) => this.getUnitType(u.typeId).name + (u === plan.undefended && this.isLastDefender(u, extra) ? ', its only defender,' : ''))
+      .join(', ');
+  }
+
+  /**
    * Buy dialog: if finishing unit `typeId` in `city` would leave its shields unable to pay
    * upkeep, how short it would be and which units would then be disbanded. Null if fine
    * (or the item is not a unit).
    */
-  upkeepShortfallIfCompleted(city: City, typeId: string): { deficit: number; units: Unit[] } | null {
+  upkeepShortfallIfCompleted(city: City, typeId: string): { deficit: number; units: Unit[]; plan: UpkeepPlan } | null {
     const civ = this.civs[city.civId];
     const ut = UNIT_TYPES.find((u) => u.id === typeId);
     if (!civ || !ut || civ.isBarbarian) return null;
     const ghost = { id: Number.MAX_SAFE_INTEGER, typeId, civId: city.civId, homeCityId: city.id, x: city.x, y: city.y } as unknown as Unit;
     this.units.push(ghost);
     try {
-      const y = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
-      if (y.shields >= 0) return null;
-      return { deficit: -y.shields, units: this.upkeepDisbandPick(city, -y.shields) };
+      const plan = this.cityUpkeepPlan(city, { extra: ghost });
+      if (!plan.deficit) return null;
+      return { deficit: plan.deficit, units: plan.disband, plan };
     } finally {
       const i = this.units.indexOf(ghost);
       if (i >= 0) this.units.splice(i, 1);
@@ -5746,13 +5834,14 @@ export class Game {
   }
 
   /** Disband one unit for lack of support, with a log line for the owner. */
-  private disbandForSupport(u: Unit, city: City, why: 'shields' | 'food'): void {
+  private disbandForSupport(u: Unit, city: City, why: 'shields' | 'food', lastDefender = false): void {
     const name = this.getUnitType(u.typeId).name;
+    const stood = lastDefender ? this.cityAt(u.x, u.y) : undefined;
     this.removeUnit(u, 'support');
     if (this.selectedUnitId === u.id) this.selectedUnitId = null;
     const msg =
       why === 'shields'
-        ? `${city.name} cannot support ${name} — unit disbanded.`
+        ? `${city.name} cannot support ${name} — unit disbanded.${stood ? ` ${stood.name} is undefended.` : ''}`
         : `${city.name} cannot feed ${name} — unit disbanded.`;
     if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
@@ -6335,8 +6424,10 @@ export class Game {
 
     // Unit support: shield shortfall disbands the least valuable units first
     // (UPKEEP-DISBANDS-NEW-UNIT: obsolete, cheapest, weakest, oldest; see upkeepDisbandOrder).
+    // LAST-DEFENDER-NO-WARNING: the same plan the foresight and the city screen show.
     if (yld.shields < 0) {
-      for (const u of this.upkeepDisbandPick(city, -yld.shields)) this.disbandForSupport(u, city, 'shields');
+      const plan = this.cityUpkeepPlan(city, { yld });
+      for (const u of plan.disband) this.disbandForSupport(u, city, 'shields', u === plan.undefended);
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
 
@@ -8105,6 +8196,7 @@ export class Game {
     g.cityShieldsThisTurn = new Map();
     g.unitRemovals = new Map();
     g.autoWorkHalted = null;
+    g.autoWorkStopLogged = new Map();
     g.landChanges = [];
     g.landChangeSeq = 0;
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
