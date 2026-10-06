@@ -351,6 +351,20 @@ const saveFormBound = new WeakSet<HTMLFormElement>();
 const saveFormOpts = new WeakMap<HTMLFormElement, { fromTitle?: boolean; focusName?: boolean }>();
 
 /**
+ * SAVE-NAME-GARBLED-TYPING: live draft for the open Save/Load name field.
+ * The input is uncontrolled — we never re-apply a React-style value from app state on
+ * each keystroke. This string is the only seed used when the dialog rebuilds (armed
+ * overwrite / delete / list refresh), so a mid-burst full rebuild cannot reset the field
+ * to defaultSaveName and scramble the caret. Cleared when Save/Load closes.
+ */
+let saveNameLive: string | null = null;
+
+/** Clear the live save-name draft (Save/Load closed or a named save committed). */
+export function clearSaveNameDraft(): void {
+  saveNameLive = null;
+}
+
+/**
  * SAVE-NAME-FAST-TYPING: rebuild the open Save/Load screen around its existing name form.
  * Everything else (title bar, lists, notes) is replaced with the fresh markup; the form node
  * stays in the document untouched, so a focused field keeps its focus, value and caret.
@@ -391,6 +405,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   const opts = () => saveFormOpts.get(form) ?? {};
   const close = () => {
     app.saveArmed = null;
+    clearSaveNameDraft();
     if (opts().fromTitle) {
       playExit(host);
       host.hidden = true;
@@ -416,8 +431,15 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
     const r = saveNamed(app, typed);
     app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”` : r.error || 'Save failed');
     app.saveArmed = null;
+    // After a save the next default name is the seed; clear the live draft so a rebuild
+    // does not keep the just-saved string as the only seed when the field is not focused.
+    if (document.activeElement === nameInput) saveNameLive = typed;
+    else clearSaveNameDraft();
     showSaves(app, { ...opts(), focusName: false });
-    if (nameInput.isConnected && document.activeElement !== nameInput && nameInput.value === typed) nameInput.value = defaultSaveName(app);
+    if (nameInput.isConnected && document.activeElement !== nameInput && nameInput.value === typed) {
+      nameInput.value = defaultSaveName(app);
+      saveNameLive = nameInput.value;
+    }
   };
   form.addEventListener('submit', (ev) => {
     // Swallow implicit submits; do not save. Enter is handled on the input below.
@@ -455,7 +477,20 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
       close();
       return;
     }
+    // SAVE-NAME-GARBLED-TYPING: Ctrl/Cmd+A must select the whole name even when a parent
+    // has user-select:none or a capture-phase handler would otherwise swallow it.
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      nameInput.select();
+      return;
+    }
     ev.stopPropagation();
+  });
+  // SAVE-NAME-GARBLED-TYPING: keep the live draft in sync with what the player typed. Never
+  // write nameInput.value from app state while they are editing — only seed on open/rebuild.
+  nameInput.addEventListener('input', () => {
+    saveNameLive = nameInput.value;
   });
   // SAVE-NAME-FAST-TYPING: the field's keyup / keypress never reach a global handler either.
   for (const t of ['keyup', 'keypress'] as const) nameInput.addEventListener(t, (ev) => ev.stopPropagation());
@@ -472,6 +507,8 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   const wasOpen = !opts.fromTitle && app.screen === 'saves' && !host.hidden;
   if (!opts.fromTitle) app.screen = 'saves';
   host.hidden = false;
+  // SAVE-NAME-GARBLED-TYPING: opening fresh (not a mid-edit rebuild) starts from the default.
+  if (!wasOpen) clearSaveNameDraft();
   const saves = new Map(listSaves().map((m) => [m.key, m]));
   const armed = app.saveArmed;
   // One primary per view: Save (named form) in game; from the title, Load on the newest save.
@@ -543,7 +580,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
             ? `<form class="save-named-form sv-form" data-testid="save-named-form">
             <label class="sv-section" for="save-name-input">Save game as</label>
             <div class="save-named-row sv-form-row">
-              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
+              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
               <button type="button" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
           </form>`
@@ -596,9 +633,16 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   const kept = !!prevForm && keepSaveForm(host, prevForm, body);
   // SAVE-NAME-DIGITS-HYPHEN: fallback for a full rebuild while the player is mid-name.
   const prevInput = kept ? null : (host.querySelector('[data-testid="save-name-input"]') as HTMLInputElement | null);
+  // Prefer the live draft (updated on every input) over a stale DOM read when a full rebuild
+  // races with a keystroke still in flight.
   const draft =
     wasOpen && prevInput && prevInput.isConnected && opts.focusName !== false
-      ? { value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd, focused: document.activeElement === prevInput }
+      ? {
+          value: saveNameLive ?? prevInput.value,
+          start: prevInput.selectionStart,
+          end: prevInput.selectionEnd,
+          focused: document.activeElement === prevInput,
+        }
       : null;
   if (!kept) host.innerHTML = body;
   if (prevScroll > 0) {
@@ -607,6 +651,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   }
   const close = () => {
     app.saveArmed = null;
+    clearSaveNameDraft();
     if (opts.fromTitle) {
       playExit(host);
       host.hidden = true;
@@ -649,6 +694,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       saveFormBound.add(form);
       bindSaveForm(app, host, form, nameInput, saveBtn);
     }
+    if (saveNameLive === null) saveNameLive = nameInput.value;
   }
   if (draft && nameInput) {
     nameInput.value = draft.value;

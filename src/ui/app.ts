@@ -40,6 +40,7 @@ import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
   showSaves,
+  clearSaveNameDraft,
   spaceFlights,
   renderLogTab,
   bindLogTab,
@@ -3699,6 +3700,9 @@ export class App {
     if (!g) return;
     const city = g.cities.find((c) => c.id === id);
     if (!city || city.civId !== g.config.playerCivId) return;
+    // SHOWME-CARD-OVER-CITY: never leave a volunteered advisor card (z-index 800) drawn over
+    // the city screen (overlay z-index 100).
+    this.root.querySelector('[data-testid="advisor-popup"]')?.remove();
     g.selectedCityId = city.id;
     g.selectedUnitId = null;
     g.cameraX = city.x;
@@ -3859,30 +3863,69 @@ export class App {
     }
     // SAVE-NAME-FIRST-KEY-COMMITS: also trust document.activeElement (capture-phase target
     // can disagree); never treat keys as hotkeys while a field is focused.
+    // SAVE-NAME-GARBLED-TYPING: Ctrl/Cmd+A always selects the save-name field contents while
+    // Save/Load is open (even if focus slipped off the input).
+    const nameFieldEarly = this.saveNameField();
+    if (nameFieldEarly && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopPropagation();
+      nameFieldEarly.focus({ preventScroll: true });
+      nameFieldEarly.select();
+      return;
+    }
     if (this.isTypingTarget(e.target)) return;
-    // SAVE-NAME-DIGITS-HYPHEN / SAVE-NAME-FAST-TYPING: Save/Load is open but focus slipped off
-    // its name field (a click on the backdrop, a late focus call, a rebuild): a plain printable
-    // key goes back into the field instead of being dropped, and is never a hotkey. Enter or
-    // Space on a button only activates it when the player put focus there (Tab or a press);
-    // otherwise Enter is swallowed and Space is typed into the field, so a partial name is
-    // never saved by a stray Save-button activation. No other plain key is a map hotkey here.
+    // SAVE-NAME-DIGITS-HYPHEN / SAVE-NAME-FAST-TYPING / SAVE-NAME-GARBLED-TYPING: Save/Load is
+    // open but focus slipped off its name field. Do not jump the caret to the end (that
+    // scrambled fast typing). Insert / delete at the current selection instead, and never
+    // treat the key as a map hotkey. Enter or Space on a button only activates it when the
+    // player put focus there (Tab or a press).
     const nameField = this.saveNameField();
     if (nameField && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== 'Escape') {
       const a = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const activates = (e.key === ' ' || e.key === 'Enter') && !!a && !!a.closest('button, a, [role="button"]') && this.isDeliberateFocus(a);
       if (activates) return;
-      if (e.key.length === 1 || e.key === 'Enter') {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-        }
+      const editAtCaret = (mutate: (v: string, start: number, end: number) => { value: string; caret: number } | null) => {
+        e.preventDefault();
+        e.stopPropagation();
         nameField.focus({ preventScroll: true });
-        const n = nameField.value.length;
+        const start = nameField.selectionStart ?? nameField.value.length;
+        const end = nameField.selectionEnd ?? nameField.value.length;
+        const next = mutate(nameField.value, start, end);
+        if (!next) return;
+        const max = nameField.maxLength > 0 ? nameField.maxLength : 48;
+        nameField.value = next.value.slice(0, max);
+        const caret = Math.min(next.caret, nameField.value.length);
         try {
-          nameField.setSelectionRange(n, n);
+          nameField.setSelectionRange(caret, caret);
         } catch {
           /* ignore */
         }
+        nameField.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        nameField.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key.length === 1) {
+        editAtCaret((v, start, end) => ({ value: v.slice(0, start) + e.key + v.slice(end), caret: start + e.key.length }));
+        return;
+      }
+      if (e.key === 'Backspace') {
+        editAtCaret((v, start, end) => {
+          if (start !== end) return { value: v.slice(0, start) + v.slice(end), caret: start };
+          if (start <= 0) return null;
+          return { value: v.slice(0, start - 1) + v.slice(start), caret: start - 1 };
+        });
+        return;
+      }
+      if (e.key === 'Delete') {
+        editAtCaret((v, start, end) => {
+          if (start !== end) return { value: v.slice(0, start) + v.slice(end), caret: start };
+          if (start >= v.length) return null;
+          return { value: v.slice(0, start) + v.slice(start + 1), caret: start };
+        });
         return;
       }
       return;
@@ -12244,6 +12287,7 @@ export class App {
 
   /** Close the current modal and return to the map. */
   closeOverlayToMap(): void {
+    if (this.screen === 'saves') clearSaveNameDraft();
     this.hideOverlay();
     if (this.game) this.game.screen = 'playing';
     this.screen = 'playing';
