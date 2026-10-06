@@ -111,7 +111,8 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opt
     tone = 'warn';
   } else if (opts.raptureGrows) {
     // FOOD-WLTKD-WORDING: a celebrating Senate / Commonwealth city grows next turn (rapture).
-    eta = 'Grows next turn (rapture): <strong data-testid="food-turns">1</strong> turn';
+    // FOOD-RAPTURE-WORDING: "next turn" already says when ("…(rapture): 1 turn" said it twice).
+    eta = 'Grows <strong data-testid="food-turns" data-turns="1">next turn</strong> (rapture)';
   } else if (foodPerTurn > 0) {
     const n = Math.max(1, Math.ceil((needed - city.food) / foodPerTurn));
     eta = `Grows in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`;
