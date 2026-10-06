@@ -245,7 +245,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
-import { plural, nounFor, aOrAn } from './plural';
+import { plural, nounFor, aOrAn, wasWere } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -418,6 +418,9 @@ export interface PlayerTechGain {
   /** It was the advance the player was researching. */
   wasResearching: boolean;
 }
+
+/** AUTO-ENGINEERS-WALK-INTO-BARBS: how far to look for hostiles that could reach an automated worker. */
+const AUTO_THREAT_SCAN = 3;
 
 export class Game {
   config: GameConfig;
@@ -1080,6 +1083,16 @@ export class Game {
     this.log(text, kind);
     const e = this.logEntries[this.logEntries.length - 1];
     if (e && e.text === text) e.tag = 'world';
+  }
+
+  /**
+   * BARB-ULTIMATUM-REFUSAL-REPORT-LATE: tag the log line just written (if it is `text`). The
+   * answer to a barbarian ultimatum is the player's own act, toasted and logged under the
+   * turn it happened; tagged 'told' so the next turn report does not re-announce it.
+   */
+  tagLastLog(text: string, tag: NonNullable<GameLogEntry['tag']>): void {
+    const e = this.logEntries[this.logEntries.length - 1];
+    if (e && e.text === text) e.tag = tag;
   }
 
   /** Changed tiles within a player city's work radius. */
@@ -2636,7 +2649,7 @@ export class Game {
         const risk = triremeLossRisk(this.civs[civId]!);
         if (this.rng.chance(risk)) {
           const lost = this.landCargo(u).length;
-          this.log(`${this.unitLabel(u)} was lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} (${u.x},${u.y}).`, 'combat', u, [civId]);
+          this.log(`${this.unitLabel(u)} ${wasWere(this.unitLabel(u))} lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} (${u.x},${u.y}).`, 'combat', u, [civId]);
           this.removeUnit(u, 'sea');
           if (this.selectedUnitId === u.id) this.selectedUnitId = null;
         }
@@ -3213,12 +3226,14 @@ export class Game {
     if (!accept || civ.gold < gold) {
       const msg = accept ? `We cannot pay the ${gold} gold the barbarians demand.` : `We refuse the barbarians' demand for ${gold} gold.`;
       this.logFor(msg, 'combat', city, [city.civId]);
+      this.tagLastLog(msg, 'told');
       return msg;
     }
     civ.gold -= gold;
     for (const u of raidersNear(this, city.x, city.y, 2)) this.removeUnit(u);
     const msg = `${city.name} paid the barbarians ${gold} gold; the raiders withdraw.`;
     this.logFor(msg, 'combat', city, [city.civId]);
+    this.tagLastLog(msg, 'told');
     return msg;
   }
 
@@ -4408,6 +4423,12 @@ export class Game {
     for (const u of this.units) {
       if (u.civId !== civId || u.embarkedOn !== null) continue;
       if (u.orders !== 'explore' && u.orders !== 'goto' && u.orders !== 'auto') continue;
+      // AUTO-ENGINEERS-WALK-INTO-BARBS: automated workers use the reach-based check (every
+      // visible hostile that could attack them this turn, seen before or not).
+      if (u.orders === 'auto' && this.getUnitType(u.typeId).settler) {
+        if (this.autoWorkGuard(u)) hit.push(u);
+        continue;
+      }
       if (this.checkOrderInterrupt(u)) hit.push(u);
     }
     return hit;
@@ -4452,6 +4473,81 @@ export class Game {
       if (odds < 0.5) return true;
     }
     return false;
+  }
+
+  /**
+   * AUTO-ENGINEERS-WALK-INTO-BARBS: a visible hostile that could attack a unit of `u`'s civ
+   * standing on (x,y) within one turn: within its move range (Barbarian Cavalry: 2 tiles),
+   * not just adjacent. Barbarians count. Own city tiles count as safe. Cheap: one pass over
+   * the units within AUTO_THREAT_SCAN tiles.
+   */
+  autoWorkThreat(u: Unit, x = u.x, y = u.y): Unit | null {
+    const city = this.cityAt(x, y);
+    if (city && city.civId === u.civId) return null;
+    const tile = tileAt(this.map, x, y);
+    if (!tile) return null;
+    const atSea = isOcean(tile);
+    let best: Unit | null = null;
+    let bestD = Infinity;
+    for (const o of this.enemiesNear(u.civId, x, y, AUTO_THREAT_SCAN)) {
+      const ft = this.getUnitType(o.typeId);
+      if (ft.attack <= 0) continue;
+      if (atSea && ft.domain === 'land') continue;
+      if (!atSea && ft.domain === 'sea') {
+        // Ships only reach the shore next to them.
+        if (cheb(this.map, o.x, o.y, x, y) > 1) continue;
+      }
+      const reach = ft.domain === 'sea' ? 1 : Math.max(1, Math.ceil(this.unitMaxMoves(o.civId, o.typeId)));
+      const d = cheb(this.map, o.x, o.y, x, y);
+      if (d > reach || d >= bestD) continue;
+      best = o;
+      bestD = d;
+    }
+    return best;
+  }
+
+  /**
+   * AUTO-ENGINEERS-WALK-INTO-BARBS: an automated worker within reach of a visible hostile
+   * stops (log: "… stopped: Barbarian Cavalry sighted …") and falls back to a nearby city of
+   * ours when one is close enough to reach. Returns true when it stopped.
+   */
+  autoWorkGuard(u: Unit, seen?: Unit): boolean {
+    // `seen`: a hostile the auto-work walk stopped short of (the walk has already reset the
+    // unit's orders, so they are not checked then).
+    if ((!seen && u.orders !== 'auto') || !this.units.includes(u)) return false;
+    const foe = seen ?? this.autoWorkThreat(u);
+    if (!foe) return false;
+    this.autoWorkHalted = u.id;
+    const name = this.getUnitType(u.typeId).name;
+    const foeName = `${CIVS[foe.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(foe.typeId).name}`;
+    const at = `(${u.x},${u.y})`;
+    this.clearGoto(u);
+    this.clearActivity(u);
+    u.orders = 'none';
+    // Fall back: the nearest own city within this turn's moves that is not itself in reach.
+    const moves = Math.max(1, Math.floor(this.unitMoveAllowance(u)));
+    const home = this.cities
+      .filter((c) => c.civId === u.civId && cheb(this.map, c.x, c.y, u.x, u.y) <= moves)
+      .sort((a, b) => cheb(this.map, a.x, a.y, u.x, u.y) - cheb(this.map, b.x, b.y, u.x, u.y) || a.id - b.id)[0];
+    let fell = '';
+    if (home && u.movesLeft > 0) {
+      const path = this.findUnitPath(u, home.x, home.y, { optimistic: false });
+      if (path.length && path.length <= moves) {
+        for (const step of path) {
+          if (u.movesLeft <= 0 || !this.units.includes(u)) break;
+          if (this.unitsAt(step.x, step.y).some((o) => o.civId !== u.civId)) break;
+          // From a safe tile, never step into a hostile's reach (own city tiles are safe).
+          if (!this.autoWorkThreat(u) && this.autoWorkThreat(u, step.x, step.y)) break;
+          if (!this.moveUnit(u, step.x, step.y)) break;
+        }
+        if (u.x === home.x && u.y === home.y) fell = `; fell back to ${home.name}`;
+      }
+    }
+    u.knownFoes = [...new Set([...(u.knownFoes ?? []), foe.id])].slice(-40);
+    const msg = `Auto-work ${name} at ${at} stopped: ${foeName} sighted at (${foe.x},${foe.y})${fell}.`;
+    if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, foe.civId]);
+    else this.logQuiet(msg, 'combat', u, [u.civId, foe.civId]);
+    return true;
   }
 
   /**
@@ -4609,12 +4705,23 @@ export class Game {
     return true;
   }
 
+  /** AUTO-ENGINEERS-WALK-INTO-BARBS: the unit autoWorkGuard last stopped (runAutoWork reads it). */
+  private autoWorkHalted: number | null = null;
+
   runAutoWork(u: Unit): void {
-    if (u.orders !== 'auto' || u.activity || u.movesLeft <= 0) return;
+    if (u.orders !== 'auto') return;
+    // AUTO-ENGINEERS-WALK-INTO-BARBS: never start (or keep) a job within a hostile's reach.
+    if (this.autoWorkGuard(u)) return;
+    if (u.activity || u.movesLeft <= 0) return;
+    this.autoWorkHalted = null;
     autoWorkUnit(this, u);
+    // Stopped on the way (a hostile came into view): it stays stopped.
+    if (this.autoWorkHalted === u.id) return;
     // improveTile marks the unit 'work'; keep it automated for the next job.
     const now = u.orders as Unit['orders'];
     if (this.units.includes(u) && (now === 'work' || now === 'none')) u.orders = 'auto';
+    // Walking can bring a hostile into view mid-route.
+    if (this.units.includes(u)) this.autoWorkGuard(u);
   }
 
   /** Civ owning a tile's work radius (nearest city within the 21-tile radius), if any. */
@@ -5343,13 +5450,45 @@ export class Game {
     };
     const key = (u: Unit) => {
       const ut = this.getUnitType(u.typeId);
-      return { obsolete: this.upgradeTarget(u) ? 0 : 1, cost: ut.cost, strength: ut.attack + ut.defense, id: u.id };
+      return {
+        // UPKEEP-DISBANDS-LAST-DEFENDER: a city's last defender goes after every other unit.
+        lastDefender: this.isLastDefender(u, extra) ? 1 : 0,
+        obsolete: this.upgradeTarget(u) ? 0 : 1,
+        cost: ut.cost,
+        strength: ut.attack + ut.defense,
+        id: u.id,
+      };
     };
     return units
       .filter((u) => !freeUnit(u))
       .map((u) => ({ u, k: key(u) }))
-      .sort((a, b) => a.k.obsolete - b.k.obsolete || a.k.cost - b.k.cost || a.k.strength - b.k.strength || a.k.id - b.k.id)
+      .sort(
+        (a, b) =>
+          a.k.lastDefender - b.k.lastDefender ||
+          a.k.obsolete - b.k.obsolete ||
+          a.k.cost - b.k.cost ||
+          a.k.strength - b.k.strength ||
+          a.k.id - b.k.id
+      )
       .map((x) => x.u);
+  }
+
+  /** A land unit that can hold a city (not a civilian, caravan, envoy or spy). */
+  isCityDefender(u: Unit): boolean {
+    const ut = this.getUnitType(u.typeId);
+    return ut.domain === 'land' && ut.defense > 0 && ut.role === 'military' && !ut.settler && !ut.caravan && !ut.spy && u.embarkedOn === null;
+  }
+
+  /**
+   * UPKEEP-DISBANDS-LAST-DEFENDER: `u` stands in one of its civ's cities and is the only
+   * unit there able to defend it (`extra`: a hypothetical unit about to be completed there).
+   */
+  isLastDefender(u: Unit, extra?: Unit): boolean {
+    const city = this.cityAt(u.x, u.y);
+    if (!city || city.civId !== u.civId || !this.isCityDefender(u)) return false;
+    const here = this.unitsAt(city.x, city.y).filter((o) => o.civId === u.civId && o !== u && this.isCityDefender(o));
+    if (here.length) return false;
+    return !(extra && extra !== u && extra.x === city.x && extra.y === city.y && this.isCityDefender(extra));
   }
 
   /** Units the next upkeep shortfall of `deficit` shields would disband (same pick as processCity). */
@@ -6006,7 +6145,7 @@ export class Game {
       if (!drain || this.cityAt(u.x, u.y)?.civId === u.civId || this.carrierAt(u.civId, u.x, u.y)) continue;
       u.hp -= drain;
       if (u.hp <= 0) {
-        if (u.civId === this.config.playerCivId) this.log(`${this.getUnitType(u.typeId).name} was lost to wear.`, 'combat', u);
+        if (u.civId === this.config.playerCivId) this.log(`${this.getUnitType(u.typeId).name} ${wasWere(this.getUnitType(u.typeId).name)} lost to wear.`, 'combat', u);
         this.removeUnit(u, 'wear');
         if (this.selectedUnitId === u.id) this.selectedUnitId = null;
       }
@@ -7847,6 +7986,7 @@ export class Game {
     g.lastInvestigation = null;
     g.cityShieldsThisTurn = new Map();
     g.unitRemovals = new Map();
+    g.autoWorkHalted = null;
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.
     if (typeof g.philosophyClaimed !== 'boolean') g.philosophyClaimed = g.civs.some((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));

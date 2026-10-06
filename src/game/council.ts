@@ -13,7 +13,7 @@ import { estimateResearchTurns } from './tech';
 import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
 import { cheb } from './geo';
-import { plural } from './plural';
+import { plural, isAre } from './plural';
 import { signed } from './numfmt';
 
 export type AdvisorId = 'domestic' | 'trade' | 'science' | 'military' | 'foreign';
@@ -97,7 +97,7 @@ export function domesticAdvice(game: Game): CouncilLine {
     return {
       id: 'domestic',
       mood: 'worried',
-      text: `${s}, the granaries of ${starving.name} are empty. Put its people to work on farmland before ${unitName ? `its ${unitName} is disbanded` : 'it shrinks'}.`,
+      text: `${s}, the granaries of ${starving.name} are empty. Put its people to work on farmland before ${unitName ? `its ${unitName} ${isAre(unitName)} disbanded` : 'it shrinks'}.`,
       facts,
       urgency: 2,
       topic: `starve-${starving.id}`,

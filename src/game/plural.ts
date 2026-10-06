@@ -31,3 +31,28 @@ export function articleFor(word: string): 'a' | 'an' {
   if (/^(uni|use|usu|uti|eu|ewe|one\b|once)/.test(w)) return 'a';
   return /^[aeiou]/.test(w) ? 'an' : 'a';
 }
+
+/**
+ * UNIT-PLURAL-GRAMMAR: unit names that are grammatically plural ("Engineers", "Dragoons",
+ * "Alpine Troops", "Paratroopers", "Fanatics"; a trailing veteran '*' or a leading adjective
+ * does not matter), so "Your Engineers were destroyed", not "was".
+ */
+export function isPluralName(name: string): boolean {
+  const n = String(name ?? '').replace(/\*+$/, '').trim();
+  return /(Engineers|Dragoons|Troops|Paratroopers|Fanatics|Marines|Partisans)$/.test(n);
+}
+
+/** "was" / "were" for a unit name (see isPluralName). */
+export function wasWere(name: string): 'was' | 'were' {
+  return isPluralName(name) ? 'were' : 'was';
+}
+
+/** "has" / "have" for a unit name (see isPluralName). */
+export function hasHave(name: string): 'has' | 'have' {
+  return isPluralName(name) ? 'have' : 'has';
+}
+
+/** "is" / "are" for a unit name (see isPluralName). */
+export function isAre(name: string): 'is' | 'are' {
+  return isPluralName(name) ? 'are' : 'is';
+}

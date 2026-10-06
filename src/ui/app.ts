@@ -86,7 +86,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand } from '../game/economy';
-import { plural, nounFor, aOrAn } from '../game/plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
@@ -2617,7 +2617,7 @@ export class App {
       const ship = g.units.find((o) => o.id === u.embarkedOn);
       if (!ship || g.unloadBlock(ship, x, y)) return false; // enemies: attack flow (Landing Corps)
       if (u.movesLeft <= 0) {
-        this.showToast(`${ut.name} has no moves left this turn.`);
+        this.showToast(`${ut.name} ${hasHave(ut.name)} no moves left this turn.`);
         return true;
       }
       if (g.disembarkUnit(u, x, y)) {
@@ -2670,7 +2670,7 @@ export class App {
     const reach = ut.domain === 'air' ? Math.max(1, Math.floor(Math.min(u.movesLeft, u.maxFuel ? u.fuel : 99))) : 1;
     if (dist > reach) return false; // far: Goto (touch) / path move (mouse)
     if (u.movesLeft <= 0) {
-      this.showToast(`${ut.name} has no moves left this turn.`);
+      this.showToast(`${ut.name} ${hasHave(ut.name)} no moves left this turn.`);
       return true;
     }
     // Caravan: step into the city; the arrival dialog offers route / market / wonder.
@@ -3275,7 +3275,7 @@ export class App {
       return true;
     }
     if (u.movesLeft <= 0) {
-      this.showToast(`${ut.name} has no moves left this turn.`);
+      this.showToast(`${ut.name} ${hasHave(ut.name)} no moves left this turn.`);
       return true;
     }
     if (g.moveUnit(u, x, y) && u.embarkedOn === ship.id) {
@@ -4090,7 +4090,7 @@ export class App {
     if (x < 0 || y < 0 || x >= g.map.width || y >= g.map.height) return;
     const ut = g.getUnitType(u.typeId);
     if (u.movesLeft <= 0) {
-      this.showToast(`${ut.name} has no moves left this turn.`);
+      this.showToast(`${ut.name} ${hasHave(ut.name)} no moves left this turn.`);
       return;
     }
     this.clearAttackPreview();
@@ -4326,17 +4326,23 @@ export class App {
   }
 
   /** Empire income per turn: city gold minus building upkeep (engine formulas). */
-  netGold(): { income: number; upkeep: number; net: number } {
+  netGold(): { income: number; upkeep: number; net: number; coinage: number } {
     const g = this.game;
-    if (!g) return { income: 0, upkeep: 0, net: 0 };
+    if (!g) return { income: 0, upkeep: 0, net: 0, coinage: 0 };
     const civ = g.playerCiv;
     let income = 0;
+    // GOLD-FORECAST-COINAGE: End Turn also turns a Coinage city's shields into gold
+    // (processCity); the forecast counts them so it matches what the treasury gains.
+    let coinage = 0;
     for (const c of g.cities) {
       if (c.civId !== civ.id || isInDisorder(c)) continue;
-      income += Math.max(0, calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities).gold);
+      const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
+      income += Math.max(0, y.gold);
+      if (c.production && BUILDINGS.find((b) => b.id === c.production)?.coinage) coinage += Math.max(0, y.shields);
     }
+    income += coinage;
     const upkeep = civBuildingMaintenance(g.cities, civ.id, civ);
-    return { income, upkeep, net: income - upkeep };
+    return { income, upkeep, net: income - upkeep, coinage };
   }
 
   /** Warnings the player should see before the next turn goes wrong. */
@@ -4355,9 +4361,15 @@ export class App {
       const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
       if (y.shields < 0) {
         // UPKEEP-DISBANDS-NEW-UNIT: name the unit(s) processCity will actually disband.
-        const who = g.upkeepDisbandPick(c, -y.shields).map((u) => g.getUnitType(u.typeId).name);
+        // UPKEEP-DISBANDS-LAST-DEFENDER: say so when the pick is the city's only defender.
+        const pick = g.upkeepDisbandPick(c, -y.shields);
+        const lastDef = pick.find((u) => g.isLastDefender(u));
+        const who = pick.map((u) => g.getUnitType(u.typeId).name + (u === lastDef ? `, its only defender,` : ''));
         const names = who.length ? who.join(', ') : 'a unit';
-        out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): ${names} will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
+        const tail = lastDef
+          ? ` will be disbanded next turn, leaving ${c.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`
+          : ' will be disbanded next turn.';
+        out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): ${names}${tail}`, x: c.x, y: c.y, cityId: c.id });
       }
       if (y.food < 0) {
         // GROWTH-REPORT-STARVING-MISMATCH: the same net food as the city list (calcCityYield,
@@ -4587,6 +4599,8 @@ export class App {
     const me = CIVS[pid];
     // `gained`: advances won this turn outside research (bought, traded, stolen…) — their lines too.
     return entries.filter((e) => {
+      // BARB-ULTIMATUM-REFUSAL-REPORT-LATE: the player's own answer, already toasted then.
+      if (e.tag === 'told') return false;
       const civIds = (e as { civIds?: unknown }).civIds;
       if (Array.isArray(civIds) && civIds.includes(pid)) return true;
       const text = String(e.text ?? '');
@@ -5021,7 +5035,7 @@ export class App {
       if (weAttacked) {
         const mine = `Your ${b.attackerName}`;
         if (b.attackerWins) text = b.defenderDied ? `${mine} destroyed ${foe}.` : `${mine} damaged ${foe}.`;
-        else if (b.attackerDied) text = `${mine} was destroyed attacking ${foe}.`;
+        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}.`;
         else text = `${mine} attacked ${foe}; both units survived.`;
       } else {
         const mine = `Your ${b.defenderName}`;
@@ -5032,7 +5046,7 @@ export class App {
         const killed = sheltered ? 0 : Math.max(0, Number(b.stackLost) || 0);
         const extra = !weWon && b.defenderDied && killed > 0 ? ` — ${killed + 1} units lost in the stack` : '';
         if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
-        else text = b.defenderDied ? `${mine} was destroyed by ${foe}${extra}.` : `${mine} was damaged by ${foe}.`;
+        else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${extra}.` : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
       }
       const sub = `ATK ${b.attack} vs DEF ${b.defense} · ${b.attackerName} −${b.damageToAttacker} HP · ${b.defenderName} −${b.damageToDefender} HP`;
@@ -5048,7 +5062,7 @@ export class App {
       if (!foes && !(city && city.civId !== pid)) continue;
       const names = us.map((u) => g.getUnitType(u.typeId).name);
       out.push({
-        text: us.length === 1 ? `Your ${names[0]} was lost at (${x}, ${y}).` : `${us.length} of your units were lost at (${x}, ${y}): ${names.slice(0, 3).join(', ')}${us.length > 3 ? '…' : ''}.`,
+        text: us.length === 1 ? `Your ${names[0]} ${wasWere(names[0]!)} lost at (${x}, ${y}).` : `${us.length} of your units were lost at (${x}, ${y}): ${names.slice(0, 3).join(', ')}${us.length > 3 ? '…' : ''}.`,
         kind: 'combat',
         x,
         y,
