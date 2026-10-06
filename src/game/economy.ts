@@ -6,7 +6,7 @@ import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } fr
 import { tradeRouteBonus, routeTradeValue } from './trade';
 import { techMineBonus, techTempleRelief } from './techBonuses';
 import { tileAt, wrapX } from './geo';
-import { aOrAn } from './plural';
+import { aOrAn, plural } from './plural';
 
 export interface CityYield {
   food: number;
@@ -1109,14 +1109,14 @@ export function tileImprovementAdds(tile: Tile, civ: CivState): string[] {
   if (sp) {
     const bits: string[] = [];
     if (sp.food) bits.push(`+${sp.food} food`);
-    if (sp.shields) bits.push(`+${sp.shields} shields`);
+    if (sp.shields) bits.push(`+${plural(sp.shields, 'shield')}`);
     if (sp.trade) bits.push(`+${sp.trade} trade`);
     lines.push(`${sp.name} ${bits.join(' ')}`);
   } else if (grassShieldAt(tile)) lines.push('Shield grassland +1 shield');
   if (tile.improvement === 'irrigation') lines.push(`Irrigation +${irrigationBonus(tile)} food`);
   if (tile.improvement === 'farmland') lines.push(`Farmland +${irrigationBonus(tile)} food (+50% with a Supermarket)`);
   if (tile.improvement === 'mine') {
-    lines.push(`Mine +${mineBonus(tile) + techMineBonus(civ)} shields`);
+    lines.push(`Mine +${plural(mineBonus(tile) + techMineBonus(civ), 'shield')}`);
   }
   if (tile.improvement === 'fortress') lines.push('Fortress');
   const roadTrade = tile.terrain === 'grassland' || tile.terrain === 'plains' || tile.terrain === 'desert' || tile.terrain === 'river';
@@ -1603,7 +1603,7 @@ export function updateHappiness(
     const before = Math.min(workers, Math.max(0, c.contentBase));
     trace.push({
       id: 'base',
-      label: `Base: ${before} of ${workers} working citizens content${specs ? ` (+${specs} specialist${specs > 1 ? 's' : ''})` : ''}`,
+      label: `Base: ${before} of ${plural(workers, 'working citizen')} content${specs ? ` (+${specs} specialist${specs > 1 ? 's' : ''})` : ''}`,
       happy: 0,
       content: before,
       unhappy: workers - before,

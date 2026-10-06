@@ -4250,14 +4250,14 @@ test.describe('Epoch II', () => {
     await expect(worked).toBeVisible();
     await expect(worked.locator('.tile-tip')).toHaveCount(1);
     const tipTitle = await worked.getAttribute('aria-label');
-    expect(tipTitle || '').toMatch(/\d+ food, \d+ shields, \d+ trade/);
+    expect(tipTitle || '').toMatch(/\d+ food, \d+ shields?, \d+ trade/);
     expect(tipTitle || '').toMatch(/Stop working: becomes Entertainer/);
     expect(await worked.getAttribute('data-action')).toBe('unwork');
 
     const idle = page.locator('.mini-cell.idle.clickable').first();
     if (await idle.count()) {
       const idleTitle = await idle.getAttribute('aria-label');
-      expect(idleTitle || '').toMatch(/\d+ food, \d+ shields, \d+ trade/);
+      expect(idleTitle || '').toMatch(/\d+ food, \d+ shields?, \d+ trade/);
       expect(idleTitle || '').toMatch(/Work this tile/);
       const idleAction = await idle.getAttribute('data-action');
       expect(idleAction === 'work' || idleAction === 'swap').toBeTruthy();

@@ -4,6 +4,7 @@
  * (separate from saves, so it survives new games).
  */
 import { formatYear } from '../game/year';
+import { plural } from '../game/plural';
 import type { FinalScore } from '../game/types';
 import { SCORE_RULES } from '../game/victory';
 import { emptyState } from './emptyState';
@@ -33,8 +34,8 @@ export function scoreLines(b: Breakdown): { key: string; label: string; detail: 
     },
     { key: 'wonders', label: 'Wonders', detail: `${b.wonders} × ${R.wonder}`, pts: b.wonderPts },
     { key: 'future', label: 'Future Technology', detail: `${b.futureTechs} × ${R.futureTech}`, pts: b.futurePts },
-    { key: 'peace', label: 'Peace', detail: `${b.peaceTurns} peaceful turns × ${R.peacePerTurn} (max ${R.peaceMax})`, pts: b.peacePts },
-    { key: 'pollution', label: 'Pollution', detail: `${b.pollutedTiles} polluted tiles × ${R.pollution}`, pts: b.pollutionPts },
+    { key: 'peace', label: 'Peace', detail: `${plural(b.peaceTurns, 'peaceful turn')} × ${R.peacePerTurn} (max ${R.peaceMax})`, pts: b.peacePts },
+    { key: 'pollution', label: 'Pollution', detail: `${plural(b.pollutedTiles, 'polluted tile')} × ${R.pollution}`, pts: b.pollutionPts },
     { key: 'space', label: 'Spaceship', detail: b.colonists ? `${b.colonists.toLocaleString('en-US')} colonists arrived` : 'No colonists arrived', pts: b.spacePts },
     { key: 'barbarians', label: 'Barbarians', detail: BARB_LABEL[b.barbarians] ?? b.barbarians, pts: b.barbarianPts },
   ];

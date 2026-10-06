@@ -559,14 +559,14 @@ function demographics(g: Game): Demo[] {
   return [
     { id: 'population', label: 'Population', unit: (v) => v.toLocaleString(), value: pop },
     { id: 'approval', label: 'Approval rating', unit: (v) => `${v}%`, value: approval },
-    { id: 'life', label: 'Life expectancy', unit: (v) => `${v} years`, value: (id) => 25 + Math.round(g.civs[id]!.techs.length * 0.6 + share(id, 'aqueduct') * 10) },
+    { id: 'life', label: 'Life expectancy', unit: (v) => plural(v, 'year'), value: (id) => 25 + Math.round(g.civs[id]!.techs.length * 0.6 + share(id, 'aqueduct') * 10) },
     { id: 'family', label: 'Family size', unit: (v) => `${(v / 10).toFixed(1)} children`, value: (id) => Math.max(10, 18 + Math.round((y(id).food / Math.max(1, citiesOf(id).length)) * 4)) },
     { id: 'military', label: 'Military service', unit: (v) => `${v} months`, value: (id) => Math.round((units(id) / Math.max(1, citizens(id))) * 24), lowIsGood: true },
     { id: 'income', label: 'Annual income', unit: (v) => `${v} gold`, value: (id) => y(id).gold },
-    { id: 'productivity', label: 'Productivity', unit: (v) => `${v} shields`, value: (id) => y(id).shields },
+    { id: 'productivity', label: 'Productivity', unit: (v) => plural(v, 'shield'), value: (id) => y(id).shields },
     { id: 'literacy', label: 'Literacy', unit: (v) => `${v}%`, value: (id) => Math.min(100, Math.round(share(id, 'library') * 60 + share(id, 'university') * 30 + Math.min(10, g.civs[id]!.techs.length / 4))) },
     { id: 'disease', label: 'Disease', unit: (v) => `${v}%`, value: (id) => Math.max(0, 30 - Math.round(share(id, 'aqueduct') * 20) - Math.round(g.civs[id]!.techs.length / 5)), lowIsGood: true },
-    { id: 'pollution', label: 'Pollution', unit: (v) => `${v} tiles`, value: (id) => countCivPollution(g.map, g.cities, id), lowIsGood: true },
+    { id: 'pollution', label: 'Pollution', unit: (v) => plural(v, 'tile'), value: (id) => countCivPollution(g.map, g.cities, id), lowIsGood: true },
     {
       id: 'land',
       label: 'Land area',
@@ -576,7 +576,7 @@ function demographics(g: Game): Demo[] {
         return landCache.get(id)!;
       },
     },
-    { id: 'science', label: 'Scientific output', unit: (v) => `${v} bulbs`, value: (id) => y(id).sci },
+    { id: 'science', label: 'Scientific output', unit: (v) => plural(v, 'bulb'), value: (id) => y(id).sci },
   ];
 }
 

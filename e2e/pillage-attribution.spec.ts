@@ -106,7 +106,7 @@ test.describe('PILLAGE-MISATTRIBUTION', () => {
     expect(all).toContain(`Global warming ruined your irrigation at (${f.x}, ${f.y}).`);
     // A neutral line, not a combat card.
     await expect(page.getByTestId('turn-report-battle').filter({ hasText: `(${f.x}, ${f.y})` })).toHaveCount(0);
-    expect(all).toMatch(/Global warming! \d+ fertile tiles/);
+    expect(all).toMatch(/Global warming! \d+ fertile tiles?/);
   });
 
   test('a real enemy pillage during End Turn is still reported, naming the unit that did it', async ({ page }) => {
