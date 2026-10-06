@@ -66,7 +66,10 @@ function runAction(app: App, l: CouncilLine): void {
       const c = g?.cities.find((x) => x.id === l.cityId);
       if (!g || !c) return;
       app.hideOverlay();
+      // ADVISOR-SHOWME-DOESNT-OPEN-CITY: every city line (disorder, starving, threatened or
+      // undefended) needs action inside the city: pan there AND open its city screen.
       app.jumpTo(c.x, c.y, -1);
+      if (c.civId === g.config.playerCivId) app.openCityById(c.id);
       return;
     }
     case 'tech':

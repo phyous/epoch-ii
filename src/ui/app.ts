@@ -7075,9 +7075,11 @@ export class App {
         ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
         : TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
       : 'No research';
-    // Belt-and-suspenders: truncate stem so a crushed flex layout still shows a name
-    const techStem =
-      techFull.length > 14 ? `${techFull.slice(0, 12)}…` : techFull;
+    // HUD-TECH-PILL-TRUNCATED: the pill shows the whole name (it used to cut every name past
+    // 14 characters, 'Nuclear Fiss…', at any width). The well sizes to it and the bar's fit
+    // levels compact other chips first; CSS ellipsis is the last resort, with the full name
+    // and turns in the title / aria-label.
+    const techStem = techFull;
     const sciEl = this.root.querySelector('[data-testid="hud-science"]');
     if (sciEl) {
       const warn = !civ.researching ? ' hud-science-warn' : '';
@@ -7114,6 +7116,7 @@ export class App {
       })();
       const goalTech = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : undefined;
       if (goalTech) sciEl.setAttribute('title', `${fullLabel} · Goal: ${goalTech.name}`);
+      sciEl.setAttribute('aria-label', civ.researching ? `Research: ${techFull}${prog ? `, ${prog.replace(/[()]/g, '').trim()} to discovery` : ''}` : 'Research: none chosen');
       sciEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('science', 'Science')}</span><span class="hud-science-copy"><span class="hud-science-label${warn}">${techStem}</span><span class="hud-science-eta" data-testid="hud-science-eta"${noSci ? ` title="${escAttr(noSci)}"` : ''}>${prog.replace(/[()]/g, '').trim()}</span><span class="hud-science-eta-short" aria-hidden="true">${etaShort}</span></span><span class="hud-science-meter" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
     }
   }
@@ -7633,10 +7636,46 @@ export class App {
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     toast.textContent = message;
     toast.classList.remove('hidden');
+    this.placeToast(toast);
     this.toastTimer = window.setTimeout(() => {
       toast.classList.add('hidden');
       this.toastTimer = null;
     }, ms);
+  }
+
+  /**
+   * QUEUE-TOAST-COVERS-TABS-390: over the city screen a toast never sits on its primary
+   * controls (title bar, tab bar, Done/Buy bar). If the default spot overlaps one, it moves
+   * just below the title and tab bars (or above the action bar when that is the only room).
+   */
+  placeToast(toast: HTMLElement): void {
+    toast.style.top = '';
+    toast.style.bottom = '';
+    const modal = this.root.querySelector('[data-testid="city-modal"]') as HTMLElement | null;
+    const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0 && (el as HTMLElement).getBoundingClientRect().width > 0;
+    // UPKEEP-NOTICE-TRUNCATED-390: on the map, a toast ("Game loaded") stacks below the
+    // notices that are unfolded for reading instead of covering them.
+    const controls = visible(modal)
+      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, .city-land-tools, [data-testid="prod-tabs"], [data-testid="city-actions"]')].filter(visible).map((el) => el.getBoundingClientRect())
+      : [...this.root.querySelectorAll('.notif-stack.is-fresh .notif-item.unfold .notif, .notif-stack.is-fresh .notif-item:first-child .notif')]
+          .filter(visible)
+          .map((el) => el.getBoundingClientRect())
+          .filter((r) => r.width > 60);
+    if (!controls.length) return;
+    const hits = (r: DOMRect) => controls.some((c) => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
+    let tr = toast.getBoundingClientRect();
+    if (!hits(tr)) return;
+    const host = (toast.offsetParent as HTMLElement | null)?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    const actions = controls.filter((c) => c.top > window.innerHeight / 2);
+    const topBars = controls.filter((c) => c.top <= window.innerHeight / 2);
+    const below = Math.max(...topBars.map((c) => c.bottom), host.top) + 8;
+    toast.style.bottom = 'auto';
+    toast.style.top = `${Math.round(below - host.top)}px`;
+    tr = toast.getBoundingClientRect();
+    if (hits(tr) && actions.length) {
+      const above = Math.min(...actions.map((c) => c.top)) - tr.height - 8;
+      toast.style.top = `${Math.round(above - host.top)}px`;
+    }
   }
 
   /** Hide the toast now (only when `only` matches its text, if given). */
@@ -8611,7 +8650,9 @@ export class App {
                     const queued = (city.queue ?? []).includes(id);
                     // QUEUE-DUPLICATE-IMPROVEMENT: an improvement / wonder already current, queued
                     // or built is greyed out (a tap says why); units queue any number of times.
-                    const qBlock = city.production ? g.queueBlockReason(city, id) : null;
+                    // LOCKED-ITEM-PLUS-MISLEADING: a locked row (Needs Factory, coast, an advance…)
+                    // greys its + too, with the specific reason as tooltip and tap toast.
+                    const qBlock = g.queueRefusal(city, id);
                     const qTitle = qBlock ?? (coinage ? `Add ${name} to the build queue (Coinage never finishes; change the build to start it)` : `Add ${name} to the build queue`);
                     return `<div class="prod-item"><button type="button" data-prod="${id}" class="prod-row${extraClass}${active}" title="${tip}" data-testid="prod-row-${id}"${locked ? ' disabled aria-disabled="true"' : ''}>
                       <span class="prod-icon">${iconHtml}</span>
@@ -8873,10 +8914,17 @@ export class App {
         const u = UNIT_TYPES.find((x) => x.id === id);
         const b = BUILDINGS.find((x) => x.id === id);
         const art = u ? `<span class="prod-unit-sprite" style="${this.unitSpriteStyle(id, 32, city.civId)}"></span>` : `<span class="bld-icon${b?.wonder ? ' wonder-art' : ''}" style="${this.buildingIconStyle(id, 32)}"></span>`;
-        const sub = waits ? 'Waits — Coinage runs until you change it' : u ? `Defence ${u.defense}` : (b?.effect || '').replace(/^Wonder:\s*/, '');
-        return `<li class="city-q-row" data-testid="queue-item" title="${escAttr(`${u?.name ?? b?.name ?? id}${sub ? ` — ${sub}` : ''}`)}">
+        // COINAGE-WAITS-TRUNCATED-390: a short subline that fits a phone (and wraps if not);
+        // tapping it says the whole rule (tooltips do nothing on touch).
+        const sub = waits ? 'Waits — change Coinage to start' : u ? `Defence ${u.defense}` : (b?.effect || '').replace(/^Wonder:\s*/, '');
+        const itemName = u?.name ?? b?.name ?? id;
+        const waitInfo = `${itemName} waits: Coinage never finishes, so the queue only moves on when you change the build.`;
+        const subHtml = waits
+          ? `<button type="button" class="city-q-sub city-q-info" data-queue-info="${escAttr(waitInfo)}" data-testid="queue-wait-info" aria-label="${escAttr(waitInfo)}">${escAttr(sub)} <span aria-hidden="true">ⓘ</span></button>`
+          : `<span class="city-q-sub">${escAttr(sub)}</span>`;
+        return `<li class="city-q-row${waits ? ' city-q-waits' : ''}" data-testid="queue-item" title="${escAttr(waits ? waitInfo : `${itemName}${sub ? ` — ${sub}` : ''}`)}">
             ${art}
-            <span class="queue-name"><span class="city-q-name">${escAttr(u?.name ?? b?.name ?? id)}</span><span class="city-q-sub">${escAttr(sub)}</span></span>
+            <span class="queue-name"><span class="city-q-name">${escAttr(itemName)}</span>${subHtml}</span>
             <span class="city-q-eta queue-cost" data-testid="queue-eta">${eta}</span>
             <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-up="${i}" aria-label="Move up" title="Move up" ${i === 0 ? 'disabled' : ''}>${glyph('up')}</button>
             <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-del="${i}" aria-label="Remove" title="Remove">${glyph('close')}</button>
@@ -9031,6 +9079,12 @@ export class App {
         }
         this.showCity();
         this.updateHUD();
+      })
+    );
+    overlay.querySelectorAll('[data-queue-info]').forEach((b) =>
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.showToast((b as HTMLElement).dataset.queueInfo!, 4000);
       })
     );
     overlay.querySelectorAll('[data-queue-del]').forEach((b) =>

@@ -172,9 +172,13 @@
 .hud2 .hud-mood-well .hud-num + .sheet-icon { margin-left: 4px; }
 .hud2 .hud-mood-riot { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--war-400); }
 
-/* Research well: name + turns over a thin science bar (fixed width: never stretches) */
+/* Research well: name + turns over a thin science bar. HUD-TECH-PILL-TRUNCATED: it sizes to
+ * the full tech name (never below the old fixed width, never past 300px); the fit levels
+ * below compact other chips before they narrow it. */
 .hud2 .hud-stat-well[data-testid='hud-science'] {
-  width: clamp(150px, 16vw, 232px);
+  width: auto;
+  min-width: clamp(150px, 16vw, 232px);
+  max-width: 300px;
   flex: 0 0 auto;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -316,7 +320,11 @@
 .hud2 .hud-top.fit-2 .hud-civ { padding-right: var(--sp-3); }
 .hud2 .hud-top.fit-2 .hud-actions .hud-nav-btn { padding: 0 6px; }
 .hud2 .hud-top.fit-3 .hud-civ-name { max-width: 7em; }
-.hud2 .hud-top.fit-4 .hud-stat-well[data-testid='hud-science'] { width: 160px; }
+/* HUD-TECH-PILL-TRUNCATED: compact the research turns to "12t" and drop the well's minimum
+ * before anything narrows the tech name itself (that waits until fit-9). */
+.hud2 .hud-top.fit-4 .hud-stat-well[data-testid='hud-science'] { min-width: 0; }
+.hud2 .hud-top.fit-4 .hud-science-eta { display: none; }
+.hud2 .hud-top.fit-4 .hud-science-eta-short { display: inline; flex: none; margin-left: auto; font-size: var(--fs-caption); font-weight: 500; color: var(--ink-on-oak-muted); }
 /* HUD-TURN-HIDDEN-WITH-SPACE-CHIP: never drop the turn. Shorten it to "T963" and the space
  * chip to its icon + turns (the rival is named in its tooltip) instead. */
 .hud2 .hud-top.fit-5 .hud-when-well .hud-turn-lbl,
@@ -330,7 +338,7 @@
 .hud2 .hud-top.fit-6 .hud-actions .hud-nav-btn .hud-btn-label { display: none; }
 .hud2 .hud-top.fit-7 .hud-civ-copy { display: none; }
 .hud2 .hud-top.fit-8 .hud-mood-well { display: none; }
-.hud2 .hud-top.fit-9 .hud-stat-well[data-testid='hud-science'] { width: 120px; }
+.hud2 .hud-top.fit-9 .hud-stat-well[data-testid='hud-science'] { width: 120px; min-width: 0; }
 /* Last resort (narrow tablets with every chip at its worst): clip the chip row, never overlap */
 .hud2 .hud-top.fit-10 .hud-stats { overflow: hidden; }
 
@@ -1136,6 +1144,17 @@
     border-radius: 22px 22px 22px 22px;
   }
   .hud2 .notif-stack.is-fresh .notif-item:first-child .notif-text { display: block; }
+  /* UPKEEP-NOTICE-TRUNCATED-390: important notices unfold on up to 3 wrapped lines */
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif {
+    width: auto;
+    max-width: calc(100vw - 40px);
+    padding: 0 var(--sp-3) 0 0;
+    gap: var(--sp-2);
+    border-radius: 22px;
+  }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif-text { display: block; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold.is-important .notif { height: auto; min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold.is-important .notif-text { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
   .hud2 .notif-more { height: 28px; min-height: 28px; }
 
   /* Bottom panel: unit head + a row of 58px tiles */
@@ -1298,6 +1317,9 @@
   .hud2 .notif-when { display: none; }
   .hud2 .notif-stack.is-fresh .notif-item:first-child .notif { width: auto; padding: 0 var(--sp-3) 0 0; border-radius: 22px; }
   .hud2 .notif-stack.is-fresh .notif-item:first-child .notif-text { display: block; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif { width: auto; padding: 4px var(--sp-3) 4px 0; border-radius: 22px; height: auto; min-height: 44px; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif-text { display: block; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold.is-important .notif-text { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
 
   /* Left rail: unit on top, orders as a 2×3 grid */
   .hud2 .hud-unit {
@@ -1383,8 +1405,10 @@
 }
 /* While the turn report is up on a phone, notifications stay folded to discs beside it */
 @media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
-  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif { width: 44px; padding: 0; border-radius: 50%; }
-  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif-text { display: none; }
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif,
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item.unfold .notif { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif-text,
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item.unfold .notif-text { display: none; }
 }
 @media (max-height: 500px) and (min-width: 460px) {
   .hud2 .goto-hint,

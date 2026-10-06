@@ -58,6 +58,32 @@ export function notifKindFor(text: string, kind = ''): NotifKind {
   return 'info';
 }
 
+/**
+ * UPKEEP-NOTICE-TRUNCATED-390: notices the player must act on before next turn (a unit
+ * disbanded for upkeep, a city left undefended, starvation). On a phone they unfold on
+ * 2-3 lines (not one clipped line) and stay up long enough to read.
+ */
+export function isImportantNotif(text: string): boolean {
+  return /cannot pay unit upkeep|undefended|starv|famine|will be disbanded/i.test(text);
+}
+
+/**
+ * A short phone form that leads with the key fact, or null to show the text as is:
+ * "Byblos cannot pay unit upkeep (-1 shields): Warrior, its only defender, will be disbanded
+ * next turn, leaving Byblos undefended. …" → "Byblos: Warrior (only defender) will be
+ * disbanded next turn".
+ */
+export function shortNotifText(text: string): string | null {
+  const m = /^(.+?) cannot pay unit upkeep \([^)]*\): (.+?) will be disbanded ([^.]*?)(?:, leaving [^.]*)?\.(?:\s|$)/.exec(text);
+  if (!m) return null;
+  const who = m[2]!.replace(/,\s*its only defender,?/g, ' (only defender)').replace(/,\s*$/, '').trim();
+  return `${m[1]}: ${who} will be disbanded ${m[3]!.trim()}`;
+}
+
+/** How long a fresh notice stays unfolded on a phone (ms); important ones longer. */
+const FOLD_MS = 3200;
+const FOLD_IMPORTANT_MS = 9000;
+
 export class Notifications {
   items: Notif[] = [];
   private host: NotifHost;
@@ -114,13 +140,15 @@ export class Notifications {
     return n.turn >= t ? 'now' : `T${n.turn}`;
   }
 
-  private row(n: Notif): string {
+  private row(n: Notif, unfold = false): string {
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     const jump = n.x !== undefined || n.cityId !== undefined || !!n.onOpen;
-    return `<li class="notif-item notif--${n.kind}${n.unread ? ' is-unread' : ''}" data-notif="${esc(n.id)}" data-testid="notif">
+    const important = isImportantNotif(n.text);
+    const shown = important && this.host.isCompact() ? shortNotifText(n.text) ?? n.text : n.text;
+    return `<li class="notif-item notif--${n.kind}${n.unread ? ' is-unread' : ''}${important ? ' is-important' : ''}${unfold ? ' unfold' : ''}" data-notif="${esc(n.id)}" data-testid="notif">
       <button type="button" class="notif" data-notif-open="${esc(n.id)}" title="${esc(n.text)}${jump ? ' — show' : ''}" aria-label="${esc(n.text)}">
         <span class="notif-ico" aria-hidden="true">${this.icon(n)}</span>
-        <span class="notif-text">${esc(n.text)}</span>
+        <span class="notif-text" data-testid="notif-text">${esc(shown)}</span>
         <span class="notif-when">${this.when(n)}</span>
       </button>
       <button type="button" class="notif-x" data-notif-x="${esc(n.id)}" aria-label="Dismiss" title="Dismiss">${glyph('close')}</button>
@@ -132,8 +160,14 @@ export class Notifications {
     if (!el) return;
     const shown = this.listOpen ? this.items : this.items.slice(0, MAX_SHOWN);
     const extra = this.items.length - shown.length;
+    // The newest item unfolds when fresh, plus (phone) up to two unread important notices.
+    const unfold = new Set<Notif>(shown.slice(0, 1));
+    for (const n of shown) {
+      if (unfold.size >= 3) break;
+      if (n.unread && isImportantNotif(n.text)) unfold.add(n);
+    }
     el.innerHTML = shown.length
-      ? `<ul class="notif-list">${shown.map((n) => this.row(n)).join('')}</ul>${
+      ? `<ul class="notif-list">${shown.map((n) => this.row(n, unfold.has(n))).join('')}</ul>${
           extra > 0
             ? `<button type="button" class="notif-more" data-notif-more data-testid="notif-more" aria-label="${extra} more notifications">+${extra}</button>`
             : this.listOpen && this.items.length > MAX_SHOWN
@@ -147,10 +181,12 @@ export class Notifications {
       // Phone: the newest item unfolds its text for a moment.
       el.classList.add('is-fresh');
       if (this.foldTimer !== null) window.clearTimeout(this.foldTimer);
+      const important = shown.some((n) => n.unread && isImportantNotif(n.text));
+      el.classList.toggle('has-important', important);
       this.foldTimer = window.setTimeout(() => {
-        this.el()?.classList.remove('is-fresh');
+        this.el()?.classList.remove('is-fresh', 'has-important');
         this.foldTimer = null;
-      }, 3200);
+      }, important ? FOLD_IMPORTANT_MS : FOLD_MS);
     }
   }
 

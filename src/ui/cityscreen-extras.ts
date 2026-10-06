@@ -102,6 +102,10 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opt
   const granaryPct = needed > 0 ? Math.round((kept / needed) * 100) : 0;
   let eta: string;
   let tone = '';
+  // GRANARY-NOTE-WHILE-STARVING: the Granary only keeps food when the city grows (game.ts
+  // growth branch; starving empties the box, rapture never resets it), so the note shows
+  // only while the box is actually filling towards growth.
+  let granaryNote = false;
   if (!canGrow(city) && foodPerTurn >= 0) {
     eta = `Size capped: needs ${city.size >= 16 ? 'a Sewer System' : 'an Aqueduct'} to grow`;
     tone = 'warn';
@@ -111,6 +115,7 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opt
   } else if (foodPerTurn > 0) {
     const n = Math.max(1, Math.ceil((needed - city.food) / foodPerTurn));
     eta = `Grows in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`;
+    granaryNote = kept > 0;
   } else if (foodPerTurn < 0 && (city.size > 1 || opts.settlers || opts.foodUnitName)) {
     // STARVE-WARN-SIZE1-NEVER-SHRINKS / STARVE-WARN-WRONG-UNIT: empty granary disbands the
     // supported Settler/Engineers the engine would pick; only size > 1 shrinks.
@@ -140,7 +145,7 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opt
       ${kept ? `<div class="granary-line" data-testid="granary-line" style="left:${granaryPct}%" title="Granary: keeps ${kept} food when the city grows"><span>Granary</span></div>` : ''}
     </div>
     <div class="box-nums">${city.food} / ${needed} <span class="muted">· ${signed(foodPerTurn)}/turn</span></div>
-    <div class="fb-eta fb-${tone || 'ok'}" data-testid="food-eta">${eta}${kept ? ` · <span class="muted">Granary keeps ${kept}</span>` : ''}</div>
+    <div class="fb-eta fb-${tone || 'ok'}" data-testid="food-eta">${eta}${granaryNote ? ` · <span class="muted" data-testid="granary-note">Granary keeps ${kept} when it grows</span>` : ''}</div>
   </div>`;
 }
 
