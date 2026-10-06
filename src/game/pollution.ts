@@ -145,7 +145,20 @@ export function warmingRisk(map: GameMap, state?: WarmingState | null): number {
  * `solarPlants`: Solar Plants in the world (Civ II: each lowers the warming risk) —
  * every plant absorbs one polluted tile's worth of pressure per turn.
  */
-export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, solarPlants = 0): string[] {
+/** What one tickGlobalWarming call did (WARMING-EVENT-INVISIBLE: the UI's climate card). */
+export interface WarmingReport {
+  /** The 60% "climate scientists warn" line fired this tick. */
+  warned?: boolean;
+  /** Global warming struck this tick. */
+  struck?: boolean;
+  polluted?: number;
+  desert?: number;
+  flooded?: number;
+  /** Tiles the event changed. */
+  tiles?: { x: number; y: number }[];
+}
+
+export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, solarPlants = 0, report?: WarmingReport): string[] {
   const msgs: string[] = [];
   const st = state ?? { pressure: 0, events: 0 };
   let land = 0;
@@ -170,11 +183,16 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
   const limit = Math.max(400, land * 2.5);
   if (before < limit * 0.6 && st.pressure >= limit * 0.6) {
     msgs.push(`Climate scientists warn of global warming: ${total} polluted tiles. Clean them up!`);
+    if (report) {
+      report.warned = true;
+      report.polluted = total;
+    }
   }
   if (st.pressure < limit) return msgs;
   st.pressure = 0;
   st.events++;
   const flips = Math.max(2, Math.round(land * 0.03));
+  if (report) report.tiles = [];
   let desert = 0;
   let flooded = 0;
   for (let i = 0; i < flips * 4 && desert + flooded < flips; i++) {
@@ -186,6 +204,7 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
       t.terrain = rng.chance(0.7) ? 'desert' : 'swamp';
       t.improvement = null;
       desert++;
+      report?.tiles?.push({ x, y });
     } else if (t.terrain === 'swamp' || t.terrain === 'desert') {
       let nearOcean = false;
       for (const [dx, dy] of [
@@ -204,9 +223,11 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
         t.rail = false;
         t.improvement = null;
         flooded++;
+        report?.tiles?.push({ x, y });
       }
     }
   }
+  if (report) Object.assign(report, { struck: true, polluted: total, desert, flooded });
   msgs.push(`Global warming! ${desert} fertile tiles turned to desert or swamp and ${flooded} coastal tiles flooded.`);
   return msgs;
 }
