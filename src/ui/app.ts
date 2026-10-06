@@ -4341,8 +4341,7 @@ export class App {
       if (c.production && BUILDINGS.find((b) => b.id === c.production)?.coinage) coinage += Math.max(0, y.shields);
     }
     income += coinage;
-    // LAST-DEFENDER-NO-WARNING: gold End Turn pays to keep a city's last defender.
-    const upkeep = civBuildingMaintenance(g.cities, civ.id, civ) + this.upkeepPlans().reduce((a, p) => a + g.upkeepPlanGold(p.plan), 0);
+    const upkeep = civBuildingMaintenance(g.cities, civ.id, civ);
     return { income, upkeep, net: income - upkeep, coinage };
   }
 
@@ -4400,28 +4399,17 @@ export class App {
     return [...urgent, ...out];
   }
 
-  /**
-   * LAST-DEFENDER-NO-WARNING: Game.cityUpkeepPlan for each of the player's cities, in End
-   * Turn's processing order, with the treasury budgeted across them as processCity spends it.
-   */
+  /** LAST-DEFENDER-NO-WARNING: Game.cityUpkeepPlan (what End Turn will do) for each of the player's cities. */
   upkeepPlans(): { city: City; plan: UpkeepPlan }[] {
     const g = this.game;
     if (!g) return [];
-    const civ = g.playerCiv;
-    let gold = civ.gold;
-    const out: { city: City; plan: UpkeepPlan }[] = [];
-    for (const c of g.cities) {
-      if (c.civId !== civ.id) continue;
-      const plan = g.cityUpkeepPlan(c, { gold });
-      gold -= g.upkeepPlanGold(plan);
-      out.push({ city: c, plan });
-    }
-    return out;
+    const pid = g.playerCiv.id;
+    return g.cities.filter((c) => c.civId === pid).map((c) => ({ city: c, plan: g.cityUpkeepPlan(c) }));
   }
 
-  /** The plan for one player city (same budget as the foresight). */
+  /** The plan for one city (the one processCity follows). */
   upkeepPlanFor(city: City): UpkeepPlan | null {
-    return this.upkeepPlans().find((p) => p.city === city)?.plan ?? null;
+    return this.game ? this.game.cityUpkeepPlan(city) : null;
   }
 
   /**
@@ -9119,17 +9107,10 @@ export class App {
       const btn = ev.currentTarget as HTMLElement;
       // UPKEEP-DISBANDS-NEW-UNIT: warn when the finished unit would leave the city short of
       // shields for upkeep, naming what would be disbanded (the same pick as the engine).
-      const short = city.production ? g.upkeepShortfallIfCompleted(city, city.production, { gold: g.playerCiv.gold - hurry.cost }) : null;
-      // LAST-DEFENDER-NO-WARNING: the same plan End Turn follows (a kept last defender costs gold).
-      const keptGold = short ? g.upkeepPlanGold(short.plan) : 0;
+      const short = city.production ? g.upkeepShortfallIfCompleted(city, city.production) : null;
+      // LAST-DEFENDER-NO-WARNING: the same plan End Turn follows, the undefended case named.
       const upkeepWarn = short
-        ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${
-            short.units.length
-              ? `${short.units.map((u) => g.getUnitType(u.typeId).name + (u === short.plan.undefended ? ', its only defender,' : '')).join(', ')} would be disbanded${short.plan.undefended ? `, leaving ${city.name} undefended` : ''}.`
-              : keptGold
-                ? `its only defender would be kept for ${keptGold} gold a turn.`
-                : 'its only defender would be kept, paid from the shield box.'
-          }`
+        ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${g.upkeepPlanNames(short.plan) || 'a unit'} would be disbanded${short.plan.undefended ? `, leaving ${city.name} undefended` : ''}.`
         : '';
       // BUY-CONFIRM-WINDOW-SHORT: touch arms for 8 s with 'Confirm? (Ns)' on the button, a
       // hint toast for the whole window (carrying any upkeep warning) and a visible revert.

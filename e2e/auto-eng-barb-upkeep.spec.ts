@@ -290,8 +290,6 @@ async function lastDefenderFixture(page: Page, o: { outside: number }) {
     g.units = g.units.filter((u: any) => u.homeCityId !== city.id && !(u.x === city.x && u.y === city.y));
     city.production = 'warrior';
     city.shields = 0;
-    // LAST-DEFENDER-NO-WARNING: an empty treasury (and shield box) cannot keep the defender.
-    g.playerCiv.gold = 0;
     const spawn = (x: number, y: number) => {
       const u = g.spawnUnit(city.civId, 'warrior', x, y);
       u.homeCityId = city.id;

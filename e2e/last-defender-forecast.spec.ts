@@ -30,7 +30,7 @@ async function tiny(page: Page): Promise<void> {
  * polluted jungle centre and a worked ocean tile (0 shields gross), one homed Warrior inside.
  * `gold`: the treasury; `box`: shields in the production box (then building Warriors).
  */
-async function byblos(page: Page, o: { gold: number; box?: number; field?: number }) {
+async function byblos(page: Page, o: { gold: number; box?: number; field?: number; forest?: boolean; inside?: number }) {
   return page.evaluate((o) => {
     const w = window as unknown as W;
     const g = w.__epochGame;
@@ -69,7 +69,14 @@ async function byblos(page: Page, o: { gold: number; box?: number; field?: numbe
       u.homeCityId = city.id;
       field.push(u.id);
     }
-    return { id: city.id, name: city.name, warrior: warrior.id, field, x: city.x, y: city.y };
+    const inside: number[] = [];
+    for (let i = 0; i < (o.inside ?? 0); i++) {
+      const u = g.spawnUnit(pid, 'warrior', city.x, city.y);
+      u.homeCityId = city.id;
+      inside.push(u.id);
+    }
+    if (o.forest) Object.assign(g.map.tiles[city.y + 1][city.x - 1], { terrain: 'forest' });
+    return { id: city.id, name: city.name, warrior: warrior.id, field, inside, x: city.x, y: city.y };
   }, o);
 }
 
@@ -80,7 +87,7 @@ const warnFor = (page: Page, id: number) =>
   );
 
 test.describe('LAST-DEFENDER-NO-WARNING', () => {
-  test('QA Byblos with an empty treasury: the city screen shows −1 and the undefended warning, and End Turn does exactly that', async ({ page }) => {
+  test('QA Byblos: the city screen shows −1 and the undefended warning, and End Turn does exactly that', async ({ page }) => {
     await tiny(page);
     const f = await byblos(page, { gold: 0 });
     await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), f.id);
@@ -106,32 +113,35 @@ test.describe('LAST-DEFENDER-NO-WARNING', () => {
     expect(r.lines).toContain(`${f.name} cannot support Warrior — unit disbanded. ${f.name} is undefended.`);
   });
 
-  test('a last defender is kept while the treasury can pay its shield (2 gold), and the forecast says so', async ({ page }) => {
+  test('Civ II: a full treasury does not keep the last defender; it is disbanded, with the warning the turn before', async ({ page }) => {
     await tiny(page);
     const f = await byblos(page, { gold: 100 });
-    const warn = await warnFor(page, f.id);
-    expect(warn).toEqual([`${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, is kept — the treasury pays 2 gold a turn instead. Work a tile with more shields or rehome a unit to stop it.`]);
-    const net0 = await page.evaluate(() => (window as unknown as W).__epochApp.netGold());
+    const undefended = `${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`;
+    expect(await warnFor(page, f.id)).toEqual([undefended]);
+    // The treasury forecast has no upkeep gold in it.
+    const net = await page.evaluate(() => {
+      const w = window as unknown as W;
+      return { upkeep: w.__epochApp.netGold().upkeep };
+    });
+    expect(net.upkeep).toBe(0);
+    await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), f.id);
+    await expect(page.getByTestId('upkeep-hint')).toContainText(undefended);
+    await expect(page.getByTestId('upkeep-hint')).toHaveAttribute('data-undefended', '1');
+    await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
     const r = await page.evaluate((f) => {
       const g = (window as unknown as W).__epochGame;
       const city = g.cities.find((c: any) => c.id === f.id);
       g.processCity(city);
       return { alive: g.units.some((u: any) => u.id === f.warrior), gold: g.playerCiv.gold };
     }, f);
-    expect(r.alive).toBe(true);
-    expect(r.gold).toBe(98);
-    // The treasury forecast counts it.
-    expect(net0.upkeep).toBeGreaterThanOrEqual(2);
-    await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), f.id);
-    await expect(page.getByTestId('upkeep-hint')).toContainText('its only defender, is kept — the treasury pays 2 gold a turn');
-    await expect(page.getByTestId('upkeep-hint')).toHaveAttribute('data-undefended', '0');
+    expect(r).toEqual({ alive: false, gold: 100 });
   });
 
-  test('the shield box pays a last defender\'s shield before the treasury', async ({ page }) => {
+  test('Civ II: shields in the production box do not keep the last defender either', async ({ page }) => {
     await tiny(page);
     const f = await byblos(page, { gold: 100, box: 3 });
     expect(await warnFor(page, f.id)).toEqual([
-      `${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, is kept — its shield box pays 1 shield a turn instead. Work a tile with more shields or rehome a unit to stop it.`,
+      `${f.name} cannot pay unit upkeep (-1 shields): Warrior, its only defender, will be disbanded next turn, leaving ${f.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`,
     ]);
     const r = await page.evaluate((f) => {
       const g = (window as unknown as W).__epochGame;
@@ -139,18 +149,22 @@ test.describe('LAST-DEFENDER-NO-WARNING', () => {
       g.processCity(city);
       return { alive: g.units.some((u: any) => u.id === f.warrior), box: city.shields, gold: g.playerCiv.gold };
     }, f);
-    expect(r).toEqual({ alive: true, box: 2, gold: 100 });
+    expect(r).toEqual({ alive: false, box: 3, gold: 100 });
   });
 
   test('forecast and End Turn share one plan: what the warning names is exactly what gets disbanded', async ({ page }) => {
     await tiny(page);
+    // forest: the worked tile makes 2 shields (so only part of the upkeep is short);
+    // inside: more Warriors in the city besides the fortified one.
     const cases = [
       { gold: 0, field: 0 },
       { gold: 0, field: 2 },
-      { gold: 1, field: 1 },
-      { gold: 3, field: 0 },
       { gold: 50, field: 3 },
       { gold: 0, box: 1, field: 2 },
+      { gold: 0, forest: true, field: 2 },
+      { gold: 0, forest: true, field: 1, inside: 1 },
+      { gold: 0, inside: 2 },
+      { gold: 0, forest: true, inside: 1, field: 2 },
     ];
     for (const c of cases) {
       const f = await byblos(page, c);
@@ -160,15 +174,16 @@ test.describe('LAST-DEFENDER-NO-WARNING', () => {
         const city = g.cities.find((c: any) => c.id === f.id);
         const plan = w.__epochApp.upkeepPlanFor(city);
         const said = w.__epochApp.foresightWarnings().filter((x: any) => x.cityId === f.id && /unit upkeep/.test(x.text)).map((x: any) => x.text);
-        const ids = [f.warrior, ...f.field];
+        const ids = [f.warrior, ...f.field, ...f.inside];
         g.processCity(city);
         const gone = ids.filter((id: number) => !g.units.some((u: any) => u.id === id));
-        return { planned: plan.disband.map((u: any) => u.id).sort(), gone: gone.sort(), said, undefended: !!plan.undefended, warriorGone: gone.includes(f.warrior) };
+        const defended = g.units.some((u: any) => u.x === city.x && u.y === city.y && u.civId === city.civId && g.isCityDefender(u));
+        return { planned: plan.disband.map((u: any) => u.id).sort(), gone: gone.sort(), said, undefended: !!plan.undefended, defended, deficit: plan.deficit };
       }, f);
       expect(r.gone, JSON.stringify({ c, r })).toEqual(r.planned);
-      expect(r.said.length, JSON.stringify({ c, r })).toBe(1);
-      expect(/leaving .* undefended/.test(r.said[0]), JSON.stringify({ c, r })).toBe(r.warriorGone);
-      expect(r.undefended).toBe(r.warriorGone);
+      expect(r.said.length, JSON.stringify({ c, r })).toBe(r.deficit > 0 ? 1 : 0);
+      if (r.said.length) expect(/leaving .* undefended/.test(r.said[0]), JSON.stringify({ c, r })).toBe(!r.defended);
+      expect(r.undefended, JSON.stringify({ c, r })).toBe(!r.defended);
     }
   });
 

@@ -395,12 +395,6 @@ export const EXPLAINED_REMOVALS: ReadonlySet<UnitRemovalReason> = new Set<UnitRe
 export type TechGainVia = 'bought' | 'traded' | 'gift' | 'surrender' | 'seized' | 'stolen' | 'village' | 'free' | 'archive' | 'cheat';
 
 /** A city the player's units took or razed, waiting for the UI to announce it (toast). */
-/**
- * LAST-DEFENDER-NO-WARNING: gold a city pays per shield of unit upkeep it cannot make when
- * the only unit left to give up is a city's last defender (the Civ II buy rate for units).
- */
-export const LAST_DEFENDER_GOLD_PER_SHIELD = 2;
-
 /** One city's unit-support outcome for the next End Turn (Game.cityUpkeepPlan). */
 export interface UpkeepPlan {
   /** The city yield the plan was made from (shields already net of upkeep). */
@@ -417,8 +411,6 @@ export interface UpkeepPlan {
   disband: Unit[];
   /** The disbanded unit that is a city's only defender (that city is left undefended), if any. */
   undefended: Unit | null;
-  /** Last defenders kept by paying their shield from the city's shield box or the treasury. */
-  kept: { unit: Unit; from: 'box' | 'gold'; amount: number }[];
 }
 
 /**
@@ -5602,49 +5594,33 @@ export class Game {
    * does), the foresight warning, the city screen and the Buy dialog all read it, so a
    * warning shows exactly when a disband will happen.
    *
-   * Civ II takes unit upkeep in shields and disbands units the city cannot pay for. Epoch
-   * keeps that, with one guard: the least valuable units go first and a city's last
-   * defender goes last (UPKEEP-DISBANDS-LAST-DEFENDER), and when the shortfall reaches that
-   * defender its shield is paid instead — from the city's shield box first, then from the
-   * treasury at LAST_DEFENDER_GOLD_PER_SHIELD gold. Only when neither can pay is it
-   * disbanded, and then the plan says the city is left undefended.
-   *
-   * `gold`: treasury to budget against (default the owner's gold; the foresight passes what
-   * is left after earlier cities, the Buy dialog the gold after the purchase).
+   * Civ II rule: unit upkeep is paid in shields and a city disbands the units it cannot pay
+   * for — one unit per shield short, least valuable first, a city's last defender last
+   * (UPKEEP-DISBANDS-LAST-DEFENDER). Nothing else (shield box, treasury) covers a shortfall.
+   * When the pick reaches a city's only defender, the plan says that city is left undefended.
    */
-  cityUpkeepPlan(city: City, opts: { extra?: Unit; gold?: number; yld?: CityYield } = {}): UpkeepPlan {
+  cityUpkeepPlan(city: City, opts: { extra?: Unit; yld?: CityYield } = {}): UpkeepPlan {
     const civ = this.civs[city.civId];
     const yld = opts.yld ?? (civ ? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities) : null);
-    const empty: UpkeepPlan = { yld: yld as CityYield, gross: 0, upkeep: 0, net: 0, deficit: 0, disband: [], undefended: null, kept: [] };
+    const empty: UpkeepPlan = { yld: yld as CityYield, gross: 0, upkeep: 0, net: 0, deficit: 0, disband: [], undefended: null };
     if (!civ || !yld) return empty;
     const upkeep = Math.max(0, yld.upkeepShields ?? 0);
     const net = yld.shields;
     const plan: UpkeepPlan = { ...empty, yld, gross: net + upkeep, upkeep, net, deficit: Math.max(0, -net) };
     if (!plan.deficit || civ.isBarbarian) return plan;
-    let box = Math.max(0, Math.floor(city.shields ?? 0));
-    let gold = Math.max(0, Math.floor(opts.gold ?? civ.gold ?? 0));
-    for (const u of this.upkeepDisbandPick(city, plan.deficit, opts.extra)) {
-      if (this.isLastDefender(u, opts.extra)) {
-        if (box >= 1) {
-          box -= 1;
-          plan.kept.push({ unit: u, from: 'box', amount: 1 });
-          continue;
-        }
-        if (gold >= LAST_DEFENDER_GOLD_PER_SHIELD) {
-          gold -= LAST_DEFENDER_GOLD_PER_SHIELD;
-          plan.kept.push({ unit: u, from: 'gold', amount: LAST_DEFENDER_GOLD_PER_SHIELD });
-          continue;
-        }
-        plan.undefended = u;
-      }
-      plan.disband.push(u);
-    }
+    plan.disband = this.upkeepDisbandPick(city, plan.deficit, opts.extra);
+    // The city a picked defender stands in is left undefended when no defender stays there
+    // (two Warriors both disbanded empty it as surely as one).
+    const gone = new Set(plan.disband);
+    plan.undefended =
+      plan.disband.find((u) => {
+        const at = this.cityAt(u.x, u.y);
+        if (!at || at.civId !== u.civId || !this.isCityDefender(u)) return false;
+        const stays = (o: Unit) => o.civId === u.civId && !gone.has(o) && this.isCityDefender(o);
+        if (opts.extra && opts.extra.x === at.x && opts.extra.y === at.y && stays(opts.extra)) return false;
+        return !this.unitsAt(at.x, at.y).some(stays);
+      }) ?? null;
     return plan;
-  }
-
-  /** Gold `plan` takes from the treasury at End Turn. */
-  upkeepPlanGold(plan: UpkeepPlan): number {
-    return plan.kept.reduce((a, k) => a + (k.from === 'gold' ? k.amount : 0), 0);
   }
 
   /**
@@ -5655,21 +5631,22 @@ export class Game {
   upkeepPlanText(city: City, plan: UpkeepPlan): string {
     if (!plan.deficit) return '';
     const head = `${city.name} cannot pay unit upkeep (${plan.net} shields)`;
-    const name = (u: Unit) => this.getUnitType(u.typeId).name;
     if (plan.disband.length) {
-      const who = plan.disband.map((u) => name(u) + (u === plan.undefended ? ', its only defender,' : '')).join(', ');
+      const who = this.upkeepPlanNames(plan);
       if (plan.undefended) {
         const where = this.cityAt(plan.undefended.x, plan.undefended.y) ?? city;
         return `${head}: ${who} will be disbanded next turn, leaving ${where.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`;
       }
       return `${head}: ${who} will be disbanded next turn.`;
     }
-    if (plan.kept.length) {
-      const k = plan.kept[0]!;
-      const pay = k.from === 'box' ? 'its shield box pays 1 shield' : `the treasury pays ${this.upkeepPlanGold(plan)} gold`;
-      return `${head}: ${name(k.unit)}, its only defender, is kept — ${pay} a turn instead. Work a tile with more shields or rehome a unit to stop it.`;
-    }
     return `${head}.`;
+  }
+
+  /** "Warrior, its only defender," / "Warrior, Settlers": the units a plan disbands, the lone defender marked. */
+  upkeepPlanNames(plan: UpkeepPlan, extra?: Unit): string {
+    return plan.disband
+      .map((u) => this.getUnitType(u.typeId).name + (u === plan.undefended && this.isLastDefender(u, extra) ? ', its only defender,' : ''))
+      .join(', ');
   }
 
   /**
@@ -5677,14 +5654,14 @@ export class Game {
    * upkeep, how short it would be and which units would then be disbanded. Null if fine
    * (or the item is not a unit).
    */
-  upkeepShortfallIfCompleted(city: City, typeId: string, opts: { gold?: number } = {}): { deficit: number; units: Unit[]; plan: UpkeepPlan } | null {
+  upkeepShortfallIfCompleted(city: City, typeId: string): { deficit: number; units: Unit[]; plan: UpkeepPlan } | null {
     const civ = this.civs[city.civId];
     const ut = UNIT_TYPES.find((u) => u.id === typeId);
     if (!civ || !ut || civ.isBarbarian) return null;
     const ghost = { id: Number.MAX_SAFE_INTEGER, typeId, civId: city.civId, homeCityId: city.id, x: city.x, y: city.y } as unknown as Unit;
     this.units.push(ghost);
     try {
-      const plan = this.cityUpkeepPlan(city, { extra: ghost, gold: opts.gold });
+      const plan = this.cityUpkeepPlan(city, { extra: ghost });
       if (!plan.deficit) return null;
       return { deficit: plan.deficit, units: plan.disband, plan };
     } finally {
@@ -6446,14 +6423,9 @@ export class Game {
 
     // Unit support: shield shortfall disbands the least valuable units first
     // (UPKEEP-DISBANDS-NEW-UNIT: obsolete, cheapest, weakest, oldest; see upkeepDisbandOrder).
-    // LAST-DEFENDER-NO-WARNING: the same plan the foresight and the city screen show — a
-    // last defender is kept while its city's shield box or the treasury can pay its shield.
+    // LAST-DEFENDER-NO-WARNING: the same plan the foresight and the city screen show.
     if (yld.shields < 0) {
       const plan = this.cityUpkeepPlan(city, { yld });
-      for (const k of plan.kept) {
-        if (k.from === 'box') city.shields = Math.max(0, city.shields - k.amount);
-        else civ.gold -= k.amount;
-      }
       for (const u of plan.disband) this.disbandForSupport(u, city, 'shields', u === plan.undefended);
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
