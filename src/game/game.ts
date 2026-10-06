@@ -6226,6 +6226,7 @@ export class Game {
     if (!civ || !civ.alive || civ.isBarbarian) return;
     // INLAND-CITY-HAS-PORT-FACILITY (main): drop illegal completed coastal buildings
     this.scrubIllegalBuildings(city);
+    this.pruneProductionQueue(city);
     const gov = activeGovernment(civ);
     let yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     // Industrial pollution reads this turn's shield output (processCivEconomy runs after).
@@ -6543,6 +6544,8 @@ export class Game {
       }
     }
     city.production = null;
+    // QUEUE-DUPLICATE-IMPROVEMENT: the finished improvement (and any copy) leaves the queue.
+    this.pruneProductionQueue(city);
     if (this.startQueuedProduction(city, finishedName)) return;
     this.notePlayerProductionIdle(city, id, finishedName);
   }
@@ -6574,6 +6577,8 @@ export class Game {
       if (!this.cityCanProduce(city, next)) continue;
       city.production = next;
       city.queue = q;
+      // QUEUE-DUPLICATE-IMPROVEMENT: the promoted improvement leaves no copy behind.
+      this.pruneProductionQueue(city);
       if (city.civId === this.config.playerCivId) {
         const name = UNIT_TYPES.find((u) => u.id === next)?.name ?? b?.name ?? next;
         this.log(`${city.name}${finishedName ? ` finished ${finishedName} and` : ''} started ${name} from the queue.`, 'city', city);
@@ -6585,16 +6590,56 @@ export class Game {
     return false;
   }
 
+  /**
+   * QUEUE-DUPLICATE-IMPROVEMENT: why an improvement or wonder cannot join this city's queue
+   * (already built here, being built now, or already queued). Units (and spaceship parts)
+   * may be queued any number of times: null.
+   */
+  queueBlockReason(city: City, prodId: string): string | null {
+    const b = BUILDINGS.find((x) => x.id === prodId);
+    if (!b || b.spacePart) return null;
+    if (city.buildings.includes(prodId)) return `${b.name} is already built here.`;
+    if (city.production === prodId) return `${b.name} is already being built.`;
+    if (Array.isArray(city.queue) && city.queue.includes(prodId)) return `${b.name} is already in the queue.`;
+    return null;
+  }
+
+  /**
+   * QUEUE-DUPLICATE-IMPROVEMENT: drop queued improvements / wonders that are the current
+   * build, appear twice, are already built here, or (wonders) stand anywhere in the world.
+   * Units and spaceship parts are kept. Called whenever production or buildings change
+   * (switch, promotion from the queue, completion, purchase, wonder built) and on load.
+   * Returns the removed ids.
+   */
+  pruneProductionQueue(city: City): string[] {
+    if (!Array.isArray(city.queue) || !city.queue.length) return [];
+    const seen = new Set<string>();
+    const removed: string[] = [];
+    const kept = city.queue.filter((id) => {
+      const b = BUILDINGS.find((x) => x.id === id);
+      if (!b || b.spacePart) return true;
+      const drop =
+        id === city.production ||
+        seen.has(id) ||
+        city.buildings.includes(id) ||
+        (b.wonder && this.cities.some((c) => c.buildings.includes(id)));
+      seen.add(id);
+      if (drop) removed.push(id);
+      return !drop;
+    });
+    if (removed.length) city.queue = kept;
+    return removed;
+  }
+
   /** Append to a player city's build queue (max QUEUE_MAX). Returns a status message. */
   enqueueProduction(cityId: number, prodId: string): string {
     const city = this.cities.find((c) => c.id === cityId);
     if (!city || city.civId !== this.config.playerCivId) return 'Cannot queue there.';
     const q = Array.isArray(city.queue) ? city.queue : (city.queue = []);
-    if (!this.cityCanProduce(city, prodId)) return 'That cannot be built here.';
     const b = BUILDINGS.find((x) => x.id === prodId);
-    if (b && !b.spacePart && (city.production === prodId || q.includes(prodId) || city.buildings.includes(prodId))) {
-      return `${b.name} is already planned.`;
-    }
+    const dup = this.queueBlockReason(city, prodId);
+    if (dup) return dup;
+    if (!this.cityCanProduce(city, prodId)) return 'That cannot be built here.';
     if (!city.production) {
       this.setProduction(city.id, prodId);
       return `${city.name} producing ${UNIT_TYPES.find((u) => u.id === prodId)?.name ?? b?.name ?? prodId}.`;
@@ -6632,6 +6677,8 @@ export class Game {
     if (id === 'apollo') {
       for (const c of this.civs) if (c.alive && !c.isBarbarian) this.applyWonderUpkeep(c);
     } else if (id === 'marco_polo' || id === 'united_nations' || id === 'great_library') this.applyWonderUpkeep(civ);
+    // QUEUE-DUPLICATE-IMPROVEMENT: the wonder leaves every city's queue.
+    for (const c of this.cities) this.pruneProductionQueue(c);
     // Other cities racing for the same wonder must switch (see loseWonderRace).
     for (const other of this.cities) {
       if (other.id === city.id || other.production !== id) continue;
@@ -7306,6 +7353,9 @@ export class Game {
     city.production = prod;
     this.reconcileProductionSwitch(city);
     this.clearPlayerProductionIdle(cityId);
+    // QUEUE-DUPLICATE-IMPROVEMENT: switching to an improvement that is also queued
+    // (QA: Walls current and Walls again in the queue) drops the queued copy.
+    this.pruneProductionQueue(city);
   }
 
   /**
@@ -7509,6 +7559,7 @@ export class Game {
     city.shieldCat = prodCategory(city.production!);
     city.preSwitchShields = null;
     city.boughtTurn = this.turn;
+    this.pruneProductionQueue(city);
     return info;
   }
 
@@ -8057,6 +8108,9 @@ export class Game {
     while (g.cityNameIdx.length < CIVS.length) g.cityNameIdx.push(0);
     g.installRules();
     for (const c of g.cities) g.refreshCityMood(c);
+    // QUEUE-DUPLICATE-IMPROVEMENT: saves made before the guard (QA fgb164: El-Amarna
+    // building Walls with Walls queued again) lose the duplicate / already-built entries.
+    for (const c of g.cities) g.pruneProductionQueue(c);
     // BARB-CITY-NO-LABEL: saves from before `seen` existed learn the known (explored) foreign
     // cities once, so their fogged labels are not blank.
     if (!g.cities.some((c) => c.seen !== undefined)) {

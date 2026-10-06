@@ -648,6 +648,7 @@
   text-shadow: none;
 }
 .city-v2 .prod-queue-add.queued { color: var(--go-600); }
+.city-v2 .prod-queue-add.is-blocked { opacity: 0.35; cursor: not-allowed; }
 
 /* Improvements: a gallery of built pieces */
 .city-v2 .bld-list {
