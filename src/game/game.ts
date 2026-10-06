@@ -1182,7 +1182,10 @@ export class Game {
       let idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
       while (idx.length > cap) {
         const older = idx.length - Math.floor(cap / 2);
-        let pick = idx.findIndex((k, n) => n < older && !(Array.isArray(this.logEntries[k]!.civIds) && this.logEntries[k]!.civIds!.includes(pid)));
+        // The player's own entries and rare global world events (global warming, its
+        // warning, nuclear winter) outlast routine lines (CLIMATE-WARNING-LOG-TRIMMED).
+        const keep = (e: GameLogEntry) => (Array.isArray(e.civIds) && e.civIds.includes(pid)) || e.tag === 'world';
+        let pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
         if (pick < 0) pick = 0;
         this.logEntries.splice(idx[pick]!, 1);
         idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
