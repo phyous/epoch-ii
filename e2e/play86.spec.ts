@@ -317,7 +317,7 @@ test.describe('play86 city + government text', () => {
     // Ten supported Warriors cost more than the gross: the hint says which units End Turn disbands.
     expect(rate).toBeLessThan(0);
     const hint = page.getByTestId('upkeep-hint');
-    await expect(hint).toContainText(`cannot pay unit upkeep (${rate} shields): Warrior`);
+    await expect(hint).toContainText(`cannot pay unit upkeep (−${-rate} shield${rate === -1 ? '' : 's'}): Warrior`);
     await expect(hint).toContainText('will be disbanded next turn.');
     expect(await hint.getAttribute('title')).toMatch(/Rehome or disband/);
   });

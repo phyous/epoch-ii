@@ -205,7 +205,7 @@ export function showSpaceship(app: App): void {
         : r.arrived
           ? '<span class="ss-done">arrived</span>'
           : r.launched
-          ? `<span class="ss-warn">in flight · <strong>${r.turnsToArrival}</strong> turns · ${Math.round(r.success * 100)}%</span>`
+          ? `<span class="ss-warn">in flight · <strong>${r.turnsToArrival}</strong> ${nounFor(r.turnsToArrival ?? 0, 'turn')} · ${Math.round(r.success * 100)}%</span>`
           : `building · ${r.structure}/${r.component}/${r.module}`;
       return `<li class="ss-rival" data-testid="ss-rival-${c.id}"><span class="civ-swatch" style="background:${met ? def.color : '#777'}"></span>
         <strong>${met ? esc(def.name) : 'Unknown civilization'}</strong> <span class="ss-rival-state">${state}</span></li>`;

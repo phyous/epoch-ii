@@ -5891,7 +5891,7 @@ export class App {
       title: `Report: ${escAttr(r.name)}`,
       meta: `size ${r.size}`,
       closeId: 'spy-report-x',
-      body: `<p><strong>Building:</strong> ${escAttr(prod)} (${r.shields} shields stored)</p>
+      body: `<p><strong>Building:</strong> ${escAttr(prod)} (${plural(r.shields, 'shield')} stored)</p>
           <p><strong>Improvements:</strong> ${blds.length ? escAttr(blds.join(', ')) : 'none'}</p>
           <p><strong>Units inside:</strong> ${r.units.length ? escAttr(r.units.join(', ')) : 'none'}</p>
           <p><strong>Treasury:</strong> ${r.gold} gold</p>`,
@@ -5989,7 +5989,7 @@ export class App {
           <ul class="choice-list">
             ${row('trade', 'Establish Trade Route', co.trade.ok, `+${co.trade.bonus} gold`, 'Gold and science now, trade every turn')}
             ${row('market', 'Enter Marketplace', co.market.ok, `+${co.market.bonus} gold`, `Sell the ${co.market.commodity}${co.market.demanded ? ' (in demand)' : ''}`)}
-            ${row('wonder', `Help build ${escAttr(wName)}`, co.wonder.ok, `+${co.wonder.shields} shields`, 'The caravan joins the work')}
+            ${row('wonder', `Help build ${escAttr(wName)}`, co.wonder.ok, `+${plural(co.wonder.shields, 'shield')}`, 'The caravan joins the work')}
           </ul>`,
       foot: '<button type="button" class="btn btn--secondary" data-testid="caravan-keep">Keep moving</button>',
     });
@@ -6381,8 +6381,8 @@ export class App {
           const wName = BUILDINGS.find((b) => b.id === co.wonder.wonderId)?.name ?? 'wonder';
           P[P.length] = btn('helpwonder', 'Help Wonder', glyph('build'), {
             testid: 'btn-help-wonder',
-            sub: `+${co.wonder.shields} shields`,
-            title: `Add ${co.wonder.shields} shields to ${wName} in ${co.city?.name ?? 'this city'}`,
+            sub: `+${plural(co.wonder.shields, 'shield')}`,
+            title: `Add ${plural(co.wonder.shields, 'shield')} to ${wName} in ${co.city?.name ?? 'this city'}`,
             cls: 'act-primary-soft',
           });
         }
@@ -7425,7 +7425,7 @@ export class App {
         }
         moodEl.innerHTML = `${this.sheetIcon('happy', 'Happy')}<span class="hud-num">${happy}</span>${this.sheetIcon('unhappy', 'Unhappy')}<span class="hud-num">${unhappy}</span>`;
         moodEl.classList.toggle('hud-mood-riot', riot > 0);
-        moodEl.title = `${happy} happy · ${unhappy} unhappy citizens${riot ? ` · ${riot} cit${riot === 1 ? 'y' : 'ies'} in disorder` : ''} — open the Domestic advisor`;
+        moodEl.title = `${happy} happy · ${unhappy} unhappy ${nounFor(unhappy, 'citizen')}${riot ? ` · ${riot} cit${riot === 1 ? 'y' : 'ies'} in disorder` : ''} — open the Domestic advisor`;
       }
     }
     const set = (sel: string, t: string) => {
@@ -8111,7 +8111,7 @@ export class App {
       `<img class="pix-icon ${cls}" src="./assets/city-ui/${kind}.png" alt="" width="16" height="16" />`;
     const YK = [
       ['food', 'food', 'food'],
-      ['shields', 'shield', 'shields'],
+      ['shields', 'shield', 'shield'],
       ['trade', 'trade', 'trade'],
     ] as const;
     /** "+2 [food] +1 [shield]" — non-zero yields only. */
@@ -8121,7 +8121,7 @@ export class App {
         .join(' ') || '<span class="cg-yp">nothing</span>';
     const yieldWords = (y: { food: number; shields: number; trade: number }, sign: boolean) =>
       YK.filter(([k]) => y[k] !== 0)
-        .map(([k, , word]) => `${sign && y[k] > 0 ? '+' : ''}${y[k]} ${word}`)
+        .map(([k, , word]) => `${sign && y[k] > 0 ? '+' : ''}${y[k]} ${word === 'shield' ? nounFor(y[k], word) : word}`)
         .join(' ') || 'nothing';
     const specLux: Record<string, string> = { entertainer: '+2 lux', taxman: '+1 gold', scientist: '+1 science' };
     const specName = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
@@ -8291,7 +8291,7 @@ export class App {
         ]
           .filter(Boolean)
           .join(' ');
-        const plainYield = `${absY.food} food, ${absY.shields} shields, ${absY.trade} trade`;
+        const plainYield = `${absY.food} food, ${plural(absY.shields, 'shield')}, ${absY.trade} trade`;
         const aria = escAttr(
           state === 'fog' ? `Unexplored tile. ${actionText}` : `${tilePlainText(t)} — ${plainYield}. ${actionText}`
         );
@@ -8699,8 +8699,8 @@ export class App {
                   const repSw = rep ? g.productionSwitchPreview(city, rep) : null;
                   const keeps =
                     bought && repSw?.penalty
-                      ? `keeps ${repSw.shields} of the ${repSw.from} shields from before it (category change halves them)`
-                      : `keeps the ${bought?.shields ?? 0} shields from before it`;
+                      ? `keeps ${repSw.shields} of the ${plural(repSw.from, 'shield')} from before it (category change halves them)`
+                      : `keeps the ${plural(bought?.shields ?? 0, 'shield')} from before it`;
                   const boughtNote = bought
                     ? `<p class="prod-bought-note muted" data-testid="prod-bought-note">Bought this turn: switching cancels the purchase (${bought.gold} gold back) and ${keeps}.</p>`
                     : '';
@@ -8715,7 +8715,7 @@ export class App {
                           const ut = UNIT_TYPES.find((x) => x.id === u.typeId);
                           const name = ut?.name ?? u.typeId;
                           const here = u.x === city.x && u.y === city.y;
-                          const where = here ? 'in city' : `${cheb(g.map, u.x, u.y, city.x, city.y)} tiles away`;
+                          const where = here ? 'in city' : `${plural(cheb(g.map, u.x, u.y, city.x, city.y), 'tile')} away`;
                           const cost = [shield ? `${shield} shield${shield === 1 ? '' : 's'}` : '', food ? `${food} food` : ''].filter(Boolean).join(' · ') || 'free';
                           // SUPPORTED-UNIT-ROW-NOT-CLICKABLE: a row is a button — show the unit on the map.
                           return `<li class="support-unit-item" data-testid="support-unit"><button type="button" class="support-unit-row" data-support-unit="${u.id}" title="${escAttr(`${name} — ${where} — upkeep ${cost}. Show on the map`)}" aria-label="${escAttr(`Show ${name} on the map, ${where}, upkeep ${cost}`)}">
@@ -11692,7 +11692,7 @@ export class App {
       const coin = !!BUILDINGS.find((b) => b.id === id)?.coinage;
       // BUY-SWITCH-PENALTY-WORDING: the switch outcome is never cut off; only the blurb is.
       const refund = sw.refund ? `refunds this turn's purchase (${sw.refund} gold) · ` : '';
-      const keeps = sw.penalty ? `keeps ${sw.shields} of ${sw.from} shields (category change halves them)` : sw.refund ? `keeps the ${sw.from} shields` : '';
+      const keeps = sw.penalty ? `keeps ${sw.shields} of ${plural(sw.from, 'shield')} (category change halves them)` : sw.refund ? `keeps the ${plural(sw.from, 'shield')}` : '';
       const head = coin ? `+${shieldPerTurn} gold/turn` : `${refund}${keeps}`;
       const room = Math.max(0, 60 - head.length - (head ? 3 : 0));
       const blurbShort = coin ? '' : blurbSafe.length > room ? (room > 8 ? `${blurbSafe.slice(0, room - 1).trimEnd()}…` : '') : blurbSafe;

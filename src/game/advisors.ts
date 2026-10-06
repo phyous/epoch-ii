@@ -296,7 +296,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       ),
       ...cities.map((c) =>
         line(
-          `${c.name}: ${routesOf(c, game.cities).length} routes · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
+          `${c.name}: ${plural(routesOf(c, game.cities).length, 'route')} · building ${BUILDINGS.find((b) => b.id === c.production)?.name ?? UNIT_TYPES.find((u) => u.id === c.production)?.name ?? c.production ?? '—'}`,
           { link: { label: `Open ${c.name}`, panel: 'city', cityId: c.id } }
         )
       ),
