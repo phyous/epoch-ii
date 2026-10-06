@@ -801,13 +801,19 @@
   border-bottom-color: var(--chrome-oak);
 }
 .saves-body > .section-title .muted { color: var(--ink-muted); text-transform: none; letter-spacing: 0; }
-.title-modal-host .saves-modal { margin: auto; }
+.title-modal-host .saves-modal {
+  /* TITLE-LOAD-LIST-NOSCROLL: match .overlay > .modal — cap height so .sv-body
+     (overflow:auto) is the scrollport. Title-screen is overflow:hidden, so an
+     uncapped modal grows past the viewport and Load buttons below the fold are unreachable. */
+  margin: auto;
+  width: min(var(--win-w), 100%);
+  max-width: 100%;
+  max-height: 100%;
+}
 .mood-breakdown summary { list-style: none; }
 .mood-breakdown summary::-webkit-details-marker { display: none; }
 .mood-breakdown summary::before { content: '▸'; color: var(--accent-brass); }
 .mood-breakdown[open] summary::before { content: '▾'; }
-
-.title-modal-host .saves-modal { }
 .c-mood { display: inline-flex; gap: 0.35rem; }
 @media (max-width: 640px) { .c-mood { flex-wrap: wrap; } }
 .mil-deploy {

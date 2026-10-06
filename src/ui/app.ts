@@ -7650,9 +7650,12 @@ export class App {
   }
 
   /**
-   * QUEUE-TOAST-COVERS-TABS-390: over the city screen a toast never sits on its primary
-   * controls (title bar, tab bar, Done/Buy bar). If the default spot overlaps one, it moves
-   * just below the title and tab bars (or above the action bar when that is the only room).
+   * QUEUE-TOAST-COVERS-TABS-390 / QUEUE-TOAST-TOP-WHEN-MIDSCROLLED: over the city screen a
+   * toast never sits on its primary controls (title bar, tab bar, Done/Buy bar). Phone CSS
+   * parks toasts at the top by default; we always prefer the fixed bottom safe zone above
+   * Done/Buy (it does not move when .city-body scrolls). Only when that spot is blocked do
+   * we flip under the top bars — never leave the toast at the default top just because a
+   * mid-scroll left that default clear of the tools.
    */
   placeToast(toast: HTMLElement): void {
     toast.style.top = '';
@@ -7687,7 +7690,6 @@ export class App {
     if (!controls.length) return;
     const hits = (r: DOMRect) => controls.some((c) => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
     let tr = toast.getBoundingClientRect();
-    if (!hits(tr)) return;
     const host = (toast.offsetParent as HTMLElement | null)?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
     const actions = controls.filter((c) => c.top > window.innerHeight / 2);
     const topBars = controls.filter((c) => c.top <= window.innerHeight / 2);
@@ -7697,10 +7699,6 @@ export class App {
       tr = toast.getBoundingClientRect();
       return !hits(tr);
     };
-    // QUEUE-TOAST-OVERLAP-390: over the city screen the first choice is a fixed safe zone just
-    // above the pinned action bar (or the bottom safe area): it does not move when the screen
-    // scrolls, so a toast placed there stays clear of the title, tab and map-tool bars. Only
-    // when a control is in that spot does it go under the top bars instead.
     if (visible(modal)) {
       const safeBottom = parseFloat(getComputedStyle(this.root).getPropertyValue('--safe-bottom')) || 0;
       // Only the pinned action bar (Done / Buy) is a floor; a tab bar that happens to sit low
@@ -7708,10 +7706,13 @@ export class App {
       const bar = modal.querySelector('[data-testid="city-actions"]');
       const floor = Math.min(visible(bar) ? resting(bar).top : Infinity, window.innerHeight - safeBottom, resting(modal).bottom - safeBottom);
       const zone = floor - tr.height - 8;
-      if (at(zone) || at(Math.max(...topBars.map((c) => c.bottom), host.top) + 8)) return;
+      if (at(zone)) return;
+      if (topBars.length && at(Math.max(...topBars.map((c) => c.bottom), host.top) + 8)) return;
       at(zone);
       return;
     }
+    // Map / notices: only reposition when the default spot overlaps something.
+    if (!hits(tr)) return;
     const below = Math.max(...topBars.map((c) => c.bottom), host.top) + 8;
     if (!at(below) && actions.length) at(Math.min(...actions.map((c) => c.top)) - tr.height - 8);
   }
