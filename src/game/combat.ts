@@ -1,7 +1,6 @@
 import type { Unit, City, Tile, UnitType } from './types';
 import { UNIT_TYPES, TERRAIN_YIELD, BUILDINGS } from './types';
 import type { RNG } from './rng';
-import { isAre, isPluralName } from './plural';
 
 /**
  * Civ II-style combat.
@@ -38,13 +37,15 @@ export interface CombatResult {
 }
 
 /**
- * COMBAT-PROMOTED-AMBIGUOUS: the clause that says which unit was promoted — the winner — e.g.
- * "the Artillery is now a veteran", "your Marines are now veterans". `owner` is the word
- * before the name ("the", "your").
+ * COMBAT-PROMOTED-AMBIGUOUS / PROMOTED-ENGINEERS-PLURAL: the clause that says which unit was
+ * promoted — the winner — e.g. "the Artillery is now a veteran", "your Engineers is now a
+ * veteran". One unit is promoted even when its type name looks plural (Engineers, Alpine
+ * Troops, Fanatics). `owner` is the word before the name ("the", "your"). Stack losses
+ * ("2 units lost") use was/were separately, not this clause.
  */
 export function promotedClause(unitName: string, owner = 'the'): string {
   const name = String(unitName ?? '').replace(/\*+$/, '').trim();
-  return `${owner} ${name} ${isAre(name)} now ${isPluralName(name) ? 'veterans' : 'a veteran'}`;
+  return `${owner} ${name} is now a veteran`;
 }
 
 /**

@@ -81,7 +81,7 @@ export function unitsPresentHtml(app: App, city: City): string {
         <span class="present-acts">
           <button type="button" data-present-act="activate" data-unit-id="${u.id}" data-testid="present-activate" title="Activate (select on the map)">Activate</button>
           <button type="button" data-present-act="sentry" data-unit-id="${u.id}" data-testid="present-sentry" title="Sentry" aria-pressed="${u.orders === 'sentry'}"${u.orders === 'sentry' ? ' class="on"' : ''}>${glyph('sentry')}</button>
-          ${canFort ? `<button type="button" data-present-act="fortify" data-unit-id="${u.id}" data-testid="present-fortify" title="Fortify" aria-pressed="${u.fortified}"${u.fortified ? ' class="on"' : ''}>${glyph('fortify')}</button>` : ''}
+          ${canFort ? `<button type="button" data-present-act="fortify" data-unit-id="${u.id}" data-testid="present-fortify" title="${u.fortified ? 'Unfortify' : 'Fortify'}" aria-pressed="${u.fortified}"${u.fortified ? ' class="on"' : ''}>${glyph('fortify')}</button>` : ''}
         </span>
       </li>`;
     })
