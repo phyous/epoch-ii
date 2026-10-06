@@ -1421,3 +1421,9 @@
 /* The controls strip belongs to the map: it steps aside while a moment or window is up. */
 .play-root:has(> .mo-layer) .coach-strip,
 #app:has([data-testid="overlay"]:not(.hidden)) .coach-strip { visibility: hidden; }
+
+/* BUY-UNSUPPORTABLE-UNIT: a warning toast (the risky Buy's 8 s hint on touch). */
+.hud2 .ui-toast.ui-toast--danger {
+  background: linear-gradient(rgba(142, 42, 28, 0.6), rgba(142, 42, 28, 0.6)), var(--woodgrain), var(--oak-800);
+  box-shadow: 0 0 0 2px #c0392b, var(--e2);
+}

@@ -804,7 +804,8 @@ export function cityRows(g: Game): CityRow[] {
       const shields = disorder ? 0 : Math.max(0, y.shields);
       // FOOD-DISPLAY-ZERO-STILL-STARVES: match engine foodGain (rapture ≠ +1 food).
       const food = y.food;
-      const turns = city.production ? (shields > 0 ? Math.max(1, Math.ceil(Math.max(0, g.prodCost(city.production) - city.shields) / shields)) : null) : null;
+      // BOUGHT-ETA-INFINITE: a bought (full) box completes at turn end whatever the rate.
+      const turns = g.productionTurns(city, shields);
       // FOOD-WLTKD-WORDING: a rapture-growing city grows next turn.
       const grow = city.celebrating && g.raptureOutlook(city, food, disorder)?.grows ? 1 : food > 0 && canGrow(city) ? Math.max(1, Math.ceil(Math.max(0, foodNeeded(city) - city.food) / food)) : null;
       return {
@@ -871,7 +872,7 @@ export function renderCitiesTab(app: App): string {
         <td data-label="Shields" class="num">${icon('shield')}${r.shields}</td>
         <td data-label="Trade" class="num">${icon('trade')}${r.trade}</td>
         <td data-label="Building" class="c-prod">${esc(r.prod)}</td>
-        <td data-label="Done in" class="num">${r.turns == null ? (r.city.production ? '∞' : '—') : `${r.turns}t`}</td>
+        <td data-label="Done in" class="num" data-testid="city-list-eta">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.city.production ? (BUILDINGS.find((b) => b.id === r.city.production)?.coinage ? '—' : '∞') : '—') : `${r.turns}t`}</td>
         <td data-label="Grows in" class="num">${
           r.grow != null
             ? `${r.grow}t`

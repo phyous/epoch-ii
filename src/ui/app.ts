@@ -7630,11 +7630,12 @@ export class App {
   }
 
   /** Brief toast; `ms` keeps it up longer (e.g. for as long as a confirm window lasts). */
-  showToast(message: string, ms = 1800): void {
+  showToast(message: string, ms = 1800, opts: { danger?: boolean } = {}): void {
     const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
     if (!toast) return;
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     toast.textContent = message;
+    toast.classList.toggle('ui-toast--danger', !!opts.danger);
     toast.classList.remove('hidden');
     this.placeToast(toast);
     this.toastTimer = window.setTimeout(() => {
@@ -8102,13 +8103,11 @@ export class App {
     const perTurn = shieldPerTurn;
     // Coinage never completes: its shields become gold each turn.
     const coinage = !!BUILDINGS.find((b) => b.id === prodId)?.coinage;
-    const turnsLeft = coinage
-      ? '—'
-      : prodId && perTurn > 0
-        ? Math.max(1, Math.ceil((prodCost - shields) / perTurn))
-        : prodId
-          ? '∞'
-          : '—';
+    // BOUGHT-ETA-INFINITE: a full box (bought this turn) completes at turn end whatever the
+    // rate (Game.productionTurns), so it reads 'next turn', never '∞'.
+    const readyNow = g.productionReadyAtTurnEnd(city);
+    const prodTurnsN = prodId ? g.productionTurns(city, perTurn) : null;
+    const turnsLeft: number | string = coinage ? '—' : readyNow ? 'next turn' : prodTurnsN !== null ? prodTurnsN : prodId ? '∞' : '—';
     const hurry = g.hurryInfo(city);
     const hurryLabel = hurry.ok
       ? `Buy for ${hurry.cost} gold`
@@ -8481,10 +8480,12 @@ export class App {
     const etaForCost = (cost: number, id?: string): string => {
       // COINAGE-ETA: Coinage never completes (shields → gold every turn).
       if (id && BUILDINGS.find((b) => b.id === id)?.coinage) return '—';
-      if (perTurn <= 0) return '∞';
+      // BOUGHT-ETA-INFINITE: the bought build completes at turn end, whatever the rate.
+      if (id === city.production && readyNow) return 'next turn';
       const have = id && id !== city.production ? g.productionSwitchPreview(city, id).shields : shields;
       const remain = Math.max(0, cost - have);
       if (remain === 0) return '1t';
+      if (perTurn <= 0) return '∞';
       return `${Math.max(1, Math.ceil(remain / perTurn))}t`;
     };
     const foodProducedPct = grossFood > 0 ? Math.min(100, Math.floor((grossFood / Math.max(grossFood, eaten, 1)) * 100)) : 0;
@@ -8643,10 +8644,11 @@ export class App {
                     blurb: string,
                     extraClass = '',
                     note = '',
-                    locked = false
+                    locked = false,
+                    noteTip = ''
                   ) => {
                     const active = city.production === id ? ' active' : '';
-                    const tip = escAttr(blurb ? `${name} — ${blurb}${note ? ` — ${note}` : ''}` : name);
+                    const tip = escAttr(blurb ? `${name} — ${blurb}${note ? ` — ${noteTip || note}` : ''}` : name);
                     const queued = (city.queue ?? []).includes(id);
                     // QUEUE-DUPLICATE-IMPROVEMENT: an improvement / wonder already current, queued
                     // or built is greyed out (a tap says why); units queue any number of times.
@@ -8659,7 +8661,7 @@ export class App {
                       <span class="prod-meta">
                         <span class="prod-name">${name}</span>
                         ${blurb ? `<span class="prod-sub muted">${escAttr(blurb)}</span>` : ''}
-                        ${note ? `<span class="prod-note">${escAttr(note)}</span>` : ''}
+                        ${note ? `<span class="prod-note"${noteTip ? ` title="${escAttr(noteTip)}" data-testid="prod-support-flag-${id}"` : ''}>${escAttr(note)}</span>` : ''}
                       </span>
                       <span class="prod-cost cost">(${cost})</span>
                       <span class="prod-eta" data-testid="prod-eta-${id}">${etaForCost(cost, id)}</span>
@@ -8670,7 +8672,10 @@ export class App {
                       const u = UNIT_TYPES.find((x) => x.id === id)!;
                       const icon = `<span class="prod-unit-sprite" style="${unitIconStyle(id)}"></span>`;
                       const blurb = `Att ${u.attack} · Def ${u.defense} · Mov ${u.moves}`;
-                      return prodRow(id, u.name, u.cost, icon, blurb);
+                      // BUY-UNSUPPORTABLE-UNIT: flag a unit this city could not support once
+                      // built (the reason in the tooltip; choosing it shows it on the city screen).
+                      const sup = g.unitSupportWarning(city, id);
+                      return prodRow(id, u.name, u.cost, icon, blurb, sup ? ' prod-unsupported' : '', sup ? "⚠ Can't support" : '', false, sup);
                     })
                     .join('');
                   const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
@@ -8878,6 +8883,9 @@ export class App {
       : prodB
         ? (prodB.effect || '').replace(/^Wonder:\s*/, '')
         : 'Nothing is being built. Choose what to make next.';
+    // BUY-UNSUPPORTABLE-UNIT: a unit build the city could not support once finished says so
+    // here too (the same line the Buy dialog leads with).
+    const supportWarn = prodU ? g.unitSupportWarning(city, prodU.id) : '';
     const projPct = coinage ? 0 : pctOf(Math.min(perTurn, Math.max(0, prodCost - shields)), prodCost);
     const buildSec = `<section class="city-sec city-now storage-box prod-box" data-tab="production" data-testid="yield-shields">
         <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate"${shieldNet < 0 ? ' class="yield-neg"' : ''}>${shieldNetText}</span> ${nounFor(Math.abs(shieldNet), 'shield')}/turn ${upkeepLine}${wasteLine}</span></div>
@@ -8888,8 +8896,9 @@ export class App {
             <h3 class="city-now-name">${escAttr(prodName)}${isInDisorder(city) ? ' <span class="yield-chip yield-chip-bad" data-testid="shield-chip-disorder">frozen</span>' : ''}</h3>
             <p class="city-now-blurb">${escAttr(prodBlurb)}</p>
             <div class="prog-track city-bar city-bar--shield city-bar--thick"><div class="prog-fill shield-fill" style="width:${shieldPct}%"></div>${projPct > 0 ? `<b style="left:${shieldPct}%;width:${Math.min(projPct, 100 - shieldPct)}%"></b>` : ''}</div>
-            <div class="box-nums city-line"><span>${faceIco('shield')} ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}</span>${coinage ? '' : `<strong>${turnsLeft === '—' ? '—' : `${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}`}</strong>`}</div>
+            <div class="box-nums city-line"><span>${faceIco('shield')} ${coinage ? `+${perTurn} gold/turn` : `${shields} / ${prodCost || '—'}`}</span>${coinage ? '' : `<strong data-testid="prod-turns">${typeof turnsLeft === 'string' ? turnsLeft : `${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}`}</strong>`}</div>
             ${upkeepHint}
+            ${supportWarn ? `<p class="city-upkeep-hint city-upkeep-hint--undefended city-support-warn" data-testid="prod-support-warn" role="note">⚠ ${escAttr(supportWarn)}</p>` : ''}
           </div>
         </div>
         ${spaceLink}
@@ -9171,30 +9180,32 @@ export class App {
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', (ev) => {
       // CSC-08: Buy asks first (dialog on desktop, second tap on touch) and names the cost.
       const btn = ev.currentTarget as HTMLElement;
-      // UPKEEP-DISBANDS-NEW-UNIT: warn when the finished unit would leave the city short of
-      // shields for upkeep, naming what would be disbanded (the same pick as the engine).
-      const short = city.production ? g.upkeepShortfallIfCompleted(city, city.production) : null;
-      // LAST-DEFENDER-NO-WARNING: the same plan End Turn follows, the undefended case named.
-      const upkeepWarn = short
-        ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${g.upkeepPlanNames(short.plan) || 'a unit'} would be disbanded${short.plan.undefended ? `, leaving ${city.name} undefended` : ''}.`
-        : '';
+      // UPKEEP-DISBANDS-NEW-UNIT / BUY-UNSUPPORTABLE-UNIT: when the finished unit would leave
+      // the city short of shields for upkeep (Game.unitSupportWarning: cityUpkeepPlan with the
+      // new unit, the plan End Turn follows), the warning leads the dialog, before the price,
+      // in danger styling, and names the unit that would really be disbanded. Buying stays
+      // the player's choice.
+      const upkeepWarn = city.production && UNIT_TYPES.some((u) => u.id === city.production) ? g.unitSupportWarning(city, city.production) : '';
       // BUY-CONFIRM-WINDOW-SHORT: touch arms for 8 s with 'Confirm? (Ns)' on the button, a
       // hint toast for the whole window (carrying any upkeep warning) and a visible revert.
       const armSecs = Math.round(BUY_ARM_MS / 1000);
+      const price = `Spend <strong data-testid="buy-cost">${hurry.cost} gold</strong> to finish ${escAttr(prodName)} in ${escAttr(city.name)} next turn. Treasury: ${g.playerCiv.gold} gold → ${g.playerCiv.gold - hurry.cost}.`;
       confirmAction(
         this,
         btn,
         {
-          title: `Buy ${escAttr(prodName)}?`,
-          body: `Spend <strong data-testid="buy-cost">${hurry.cost} gold</strong> to finish ${escAttr(prodName)} in ${escAttr(city.name)} next turn. Treasury: ${g.playerCiv.gold} gold → ${g.playerCiv.gold - hurry.cost}.${upkeepWarn ? `<br><span class="buy-upkeep-warn" data-testid="buy-upkeep-warn">⚠ ${escAttr(upkeepWarn)}</span>` : ''}`,
-          confirmLabel: `Buy for ${hurry.cost}g`,
+          title: upkeepWarn ? `Buy ${escAttr(prodName)}? It can't be supported` : `Buy ${escAttr(prodName)}?`,
+          body: upkeepWarn ? `<span class="buy-upkeep-warn" data-testid="buy-upkeep-warn" role="alert">⚠ ${escAttr(upkeepWarn)}</span><br>${price}` : price,
+          confirmLabel: upkeepWarn ? `Buy anyway for ${hurry.cost}g` : `Buy for ${hurry.cost}g`,
+          danger: !!upkeepWarn,
           testId: 'buy-confirm',
           armedLabel: `Tap again: spend ${hurry.cost} gold`,
           arm: {
             ms: BUY_ARM_MS,
-            label: (s) => `Confirm? (${s}s) · ${hurry.cost} gold`,
-            hint: `${upkeepWarn ? `${upkeepWarn} ` : ''}Tap Buy again within ${armSecs} s to spend ${hurry.cost} gold on ${prodName}.`,
+            label: (s) => `${upkeepWarn ? '⚠ ' : ''}Confirm? (${s}s) · ${hurry.cost} gold`,
+            hint: `${upkeepWarn ? `⚠ ${upkeepWarn} ` : ''}Tap Buy again within ${armSecs} s to spend ${hurry.cost} gold on ${prodName}.`,
             expired: `Purchase not made: ${prodName} was not bought. Tap Buy to start again.`,
+            danger: !!upkeepWarn,
           },
         },
         () => doBuy(),
@@ -11723,9 +11734,11 @@ export class App {
     const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
     const etaForCost = (cost: number, id?: string): string => {
       if (id && BUILDINGS.find((b) => b.id === id)?.coinage) return '—';
-      if (shieldPerTurn <= 0) return '∞';
+      if (id && id === city.production && g.productionReadyAtTurnEnd(city)) return 'next turn';
       const have = id ? g.productionSwitchPreview(city, id).shields : city.shields;
       const remain = Math.max(0, cost - have);
+      if (remain === 0) return '1t';
+      if (shieldPerTurn <= 0) return '∞';
       return `${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
     };
 
@@ -11753,6 +11766,8 @@ export class App {
       const note = coin ? head : [head, blurbSafe].filter(Boolean).join(' · ');
       const short = coin ? head : [head, blurbShort].filter(Boolean).join(' · ');
       const isUnit = UNIT_TYPES.some((u) => u.id === id);
+      // BUY-UNSUPPORTABLE-UNIT: the same flag as the city screen's catalogue.
+      const supWarn = isUnit ? g.unitSupportWarning(city, id) : '';
       const art = isUnit
         ? `<span class="prod-pick-art" aria-hidden="true" style="display:block;${this.unitSpriteStyle(id, 40, city.civId)}"></span>`
         : `<span class="prod-pick-art" aria-hidden="true" style="display:block;${this.buildingIconStyle(id, 32)}"></span>`;
@@ -11760,7 +11775,7 @@ export class App {
           <span style="grid-row:1 / span 3;display:flex;align-items:center;justify-content:center;width:40px">${art}</span>
           <span class="science-pick-main" style="grid-column:2">
             <span class="science-pick-name">${escAttr(name)}</span>
-            <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost, id)}`}</span>
+            <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost, id)}`}${supWarn ? ` · <span class="prod-support-flag" data-testid="prod-support-flag-${id}" title="${escAttr(supWarn)}">⚠ can't support</span>` : ''}</span>
           </span>
           <span class="science-pick-blurb" style="grid-column:2"${short !== note ? ` title="${escAttr(note)}"` : ''}>${escAttr(short)}</span>
           ${raceHtml ? raceHtml.replace('<span class="prod-race"', '<span style="grid-column:2" class="prod-race"') : ''}

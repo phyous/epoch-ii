@@ -5536,7 +5536,8 @@ export class Game {
     if (!civ) return [];
     const gov = activeGovernment(civ);
     const units = this.units.filter((u) => u.homeCityId === city.id && u.civId === city.civId);
-    if (extra) units.push(extra);
+    // The Buy check also lists its hypothetical unit in `units`: count it once.
+    if (extra && !units.includes(extra)) units.push(extra);
     const freeUnit = (u: Unit): boolean => {
       const ut = this.getUnitType(u.typeId);
       return !!(gov.freeGovUnits && ut.govOnly && ut.govOnly === civ.government && civ.anarchyTurns <= 0);
@@ -5654,7 +5655,7 @@ export class Game {
    * upkeep, how short it would be and which units would then be disbanded. Null if fine
    * (or the item is not a unit).
    */
-  upkeepShortfallIfCompleted(city: City, typeId: string): { deficit: number; units: Unit[]; plan: UpkeepPlan } | null {
+  upkeepShortfallIfCompleted(city: City, typeId: string): { deficit: number; units: Unit[]; plan: UpkeepPlan; ghost: Unit } | null {
     const civ = this.civs[city.civId];
     const ut = UNIT_TYPES.find((u) => u.id === typeId);
     if (!civ || !ut || civ.isBarbarian) return null;
@@ -5663,11 +5664,60 @@ export class Game {
     try {
       const plan = this.cityUpkeepPlan(city, { extra: ghost });
       if (!plan.deficit) return null;
-      return { deficit: plan.deficit, units: plan.disband, plan };
+      return { deficit: plan.deficit, units: plan.disband, plan, ghost };
     } finally {
       const i = this.units.indexOf(ghost);
       if (i >= 0) this.units.splice(i, 1);
     }
+  }
+
+  /**
+   * BUY-UNSUPPORTABLE-UNIT: the warning for completing unit `typeId` in `city` when its
+   * shields could not pay the upkeep afterwards, or '' when they can. Read from
+   * upkeepShortfallIfCompleted (cityUpkeepPlan with the new unit: the plan End Turn follows,
+   * free units per government, units that cost no shields), and names the unit that would
+   * really be disbanded: the new one, or another the city supports.
+   */
+  unitSupportWarning(city: City, typeId: string): string {
+    const short = this.upkeepShortfallIfCompleted(city, typeId);
+    if (!short) return '';
+    const { plan, ghost } = short;
+    const name = this.getUnitType(typeId).name;
+    const head = `${city.name} makes ${plan.gross} shield${plan.gross === 1 ? '' : 's'}, upkeep would be ${plan.upkeep}`;
+    const fix = `unless you work ${plan.deficit === 1 ? 'a shield tile' : 'more shield tiles'}`;
+    const others = plan.disband.filter((u) => u !== ghost);
+    const newGoes = plan.disband.includes(ghost);
+    const where = plan.undefended ? this.cityAt(plan.undefended.x, plan.undefended.y) : null;
+    const undefended = plan.undefended && plan.undefended !== ghost && where ? `, leaving ${where.name} undefended` : '';
+    if (newGoes && !others.length) return `${head}: ${name} can't be supported and will be disbanded next turn ${fix}.`;
+    const names = others.map((u) => this.getUnitType(u.typeId).name).join(', ');
+    if (newGoes) return `${head}: ${name} and ${names} can't all be supported and will be disbanded next turn ${fix}${undefended}.`;
+    if (others.length) return `${head}: with ${name}, ${names} can't be supported and will be disbanded next turn ${fix}${undefended}.`;
+    return `${head}: ${name} can't be supported.`;
+  }
+
+  /**
+   * BOUGHT-ETA-INFINITE: turns until `prodId` completes in `city` at `perTurn` shields with
+   * `have` in the box. A full box (bought this turn, or carried over) completes at this
+   * turn's end whatever the rate (processCity), so it is 1. Null when it never will:
+   * Coinage, no shields coming in, or a Settler held until the city grows.
+   */
+  productionTurns(city: City, perTurn: number, prodId: string | null = city.production, have = city.shields): number | null {
+    if (!prodId || BUILDINGS.find((b) => b.id === prodId)?.coinage) return null;
+    const remain = Math.max(0, this.prodCost(prodId) - have);
+    if (remain === 0) {
+      const popCost = UNIT_TYPES.find((u) => u.id === prodId)?.popCost ?? 0;
+      return popCost > 0 && city.size <= popCost ? null : 1;
+    }
+    if (perTurn <= 0) return null;
+    return Math.max(1, Math.ceil(remain / perTurn));
+  }
+
+  /** The current build's box is full (bought this turn): it completes at turn end. */
+  productionReadyAtTurnEnd(city: City): boolean {
+    const id = city.production;
+    if (!id || BUILDINGS.find((b) => b.id === id)?.coinage) return false;
+    return city.shields >= this.prodCost(id) && this.productionTurns(city, 0) === 1;
   }
 
   /**

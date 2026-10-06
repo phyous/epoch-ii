@@ -918,3 +918,8 @@ button.support-unit-row {
 .city-v2 button.support-unit-row { border-bottom: var(--hairline-parch); }
 button.support-unit-row:hover { background: rgba(0, 0, 0, 0.05); }
 button.support-unit-row:focus-visible { outline: 2px solid var(--brass-600, #a07a2c); outline-offset: -2px; }
+
+/* BUY-UNSUPPORTABLE-UNIT: a unit the city could not support once built. */
+.city-v2 .prod-unsupported .prod-note,
+.prod-support-flag { color: var(--danger, #9a2f1f); font-weight: 700; cursor: help; }
+.city-v2 .city-support-warn { cursor: default; }
