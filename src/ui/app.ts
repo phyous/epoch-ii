@@ -74,7 +74,7 @@ import { installMenus, toggleMenuPanel } from './menus';
 import { Moments, reduceMotion } from './moments';
 import { Notifications, notifKindFor } from './notify';
 import { townStripHtml, bindTownStrip } from './townStrip';
-import { watchWindows } from './windows';
+import { watchWindows, tag as tagWindow } from './windows';
 import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
 import { startCombatBeat } from './combatBeat';
@@ -471,6 +471,12 @@ export class App {
   cityTileFocus: { cityId: number; dx: number; dy: number } | null = null;
   /** City screen: the focused tile was previewed by a tap and awaits a second tap / Confirm. */
   cityTilePending = false;
+  /**
+   * PICKER-PLUS-SCROLL-RESET: until this time (performance.now) taps on the city work grid
+   * are ignored: a queue tap rebuilds the city screen, and a stray / compat click from the
+   * same touch must never land on a tile (it opened 'Stop working: becomes Entertainer').
+   */
+  cityGridGuardUntil = 0;
   /** City screen: show yield pips on unworked tiles too (planner view). */
   cityShowAllYields = (() => {
     try {
@@ -4425,7 +4431,7 @@ export class App {
     if (!g || !this.notifs) return;
     for (const w of this.foresightWarnings().reverse()) {
       if (!/cannot pay unit upkeep/.test(w.text)) continue;
-      this.notifs.push({ id: `t${g.turn}-${w.text.slice(0, 60)}`, kind: /undefended/.test(w.text) ? 'war' : 'shield', text: w.text, x: w.x, y: w.y, cityId: w.cityId });
+      this.notifs.push({ id: `t${g.turn}-${w.text.slice(0, 60)}`, kind: notifKindFor(w.text, 'warn'), text: w.text, x: w.x, y: w.y, cityId: w.cityId });
     }
   }
 
@@ -7655,8 +7661,25 @@ export class App {
     const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0 && (el as HTMLElement).getBoundingClientRect().width > 0;
     // UPKEEP-NOTICE-TRUNCATED-390: on the map, a toast ("Game loaded") stacks below the
     // notices that are unfolded for reading instead of covering them.
+    // QUEUE-TOAST-OVERLAP-390: while the window's open animation runs (a 24px slide on phones)
+    // its bars are not where they will settle; measure them at their resting place.
+    const slide = (() => {
+      if (!visible(modal)) return { x: 0, y: 0 };
+      const t = getComputedStyle(modal).transform;
+      if (!t || t === 'none') return { x: 0, y: 0 };
+      try {
+        const m = new DOMMatrixReadOnly(t);
+        return { x: m.m41, y: m.m42 };
+      } catch {
+        return { x: 0, y: 0 };
+      }
+    })();
+    const resting = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return new DOMRect(r.x - slide.x, r.y - slide.y, r.width, r.height);
+    };
     const controls = visible(modal)
-      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, .city-land-tools, [data-testid="prod-tabs"], [data-testid="city-actions"]')].filter(visible).map((el) => el.getBoundingClientRect())
+      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, .city-land-tools, [data-testid="prod-tabs"], [data-testid="city-actions"]')].filter(visible).map(resting)
       : [...this.root.querySelectorAll('.notif-stack.is-fresh .notif-item.unfold .notif, .notif-stack.is-fresh .notif-item:first-child .notif')]
           .filter(visible)
           .map((el) => el.getBoundingClientRect())
@@ -7668,14 +7691,29 @@ export class App {
     const host = (toast.offsetParent as HTMLElement | null)?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
     const actions = controls.filter((c) => c.top > window.innerHeight / 2);
     const topBars = controls.filter((c) => c.top <= window.innerHeight / 2);
-    const below = Math.max(...topBars.map((c) => c.bottom), host.top) + 8;
-    toast.style.bottom = 'auto';
-    toast.style.top = `${Math.round(below - host.top)}px`;
-    tr = toast.getBoundingClientRect();
-    if (hits(tr) && actions.length) {
-      const above = Math.min(...actions.map((c) => c.top)) - tr.height - 8;
-      toast.style.top = `${Math.round(above - host.top)}px`;
+    const at = (y: number) => {
+      toast.style.bottom = 'auto';
+      toast.style.top = `${Math.round(y - host.top)}px`;
+      tr = toast.getBoundingClientRect();
+      return !hits(tr);
+    };
+    // QUEUE-TOAST-OVERLAP-390: over the city screen the first choice is a fixed safe zone just
+    // above the pinned action bar (or the bottom safe area): it does not move when the screen
+    // scrolls, so a toast placed there stays clear of the title, tab and map-tool bars. Only
+    // when a control is in that spot does it go under the top bars instead.
+    if (visible(modal)) {
+      const safeBottom = parseFloat(getComputedStyle(this.root).getPropertyValue('--safe-bottom')) || 0;
+      // Only the pinned action bar (Done / Buy) is a floor; a tab bar that happens to sit low
+      // on the screen scrolls away and is just a control to keep clear of.
+      const bar = modal.querySelector('[data-testid="city-actions"]');
+      const floor = Math.min(visible(bar) ? resting(bar).top : Infinity, window.innerHeight - safeBottom, resting(modal).bottom - safeBottom);
+      const zone = floor - tr.height - 8;
+      if (at(zone) || at(Math.max(...topBars.map((c) => c.bottom), host.top) + 8)) return;
+      at(zone);
+      return;
     }
+    const below = Math.max(...topBars.map((c) => c.bottom), host.top) + 8;
+    if (!at(below) && actions.length) at(Math.min(...actions.map((c) => c.top)) - tr.height - 8);
   }
 
   /** Hide the toast now (only when `only` matches its text, if given). */
@@ -7996,6 +8034,8 @@ export class App {
       el.addEventListener('blur', () => restore());
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        // PICKER-PLUS-SCROLL-RESET: a click that belongs to a queue tap just handled is dropped.
+        if (performance.now() < this.cityGridGuardUntil) return;
         const touch = lastPointer === 'touch' || lastPointer === 'pen';
         lastPointer = 'mouse';
         const armed = focused() === el && this.cityTilePending;
@@ -8027,6 +8067,48 @@ export class App {
       btn.setAttribute('aria-pressed', String(this.cityShowAllYields));
       btn.textContent = this.cityShowAllYields ? 'Hide unworked yields' : 'Show all yields';
     });
+  }
+
+  /**
+   * PICKER-PLUS-SCROLL-RESET: rebuild the open city screen but keep every scrolled box in it
+   * (the city body on a phone, the columns and the production list on wider screens) where
+   * it was. showCity replaces the whole window, which reset them all to the top.
+   */
+  showCityKeepScroll(anchor?: string): void {
+    const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+    const anchorTop = () => (anchor ? (overlay?.querySelector(anchor) as HTMLElement | null)?.getBoundingClientRect().top : undefined);
+    const before = anchorTop();
+    const keyOf = (el: HTMLElement) => `${el.tagName}|${el.dataset.testid ?? ''}|${[...el.classList].filter((c) => !/^(is-|has-)/.test(c)).sort().join('.')}`;
+    const saved = new Map<string, { top: number; left: number }[]>();
+    const list = () => (overlay ? [...overlay.querySelectorAll<HTMLElement>('[data-testid="city-modal"], [data-testid="city-modal"] *')] : []);
+    for (const el of list()) {
+      const k = keyOf(el);
+      const arr = saved.get(k) ?? [];
+      arr.push({ top: el.scrollTop, left: el.scrollLeft });
+      saved.set(k, arr);
+    }
+    this.showCity();
+    // The window-size class (win--full) arrives from a MutationObserver after this task; until
+    // then the window is shorter, so restored offsets would be clamped and then shift.
+    if (overlay) tagWindow(overlay);
+    const seen = new Map<string, number>();
+    for (const el of list()) {
+      const k = keyOf(el);
+      const i = seen.get(k) ?? 0;
+      seen.set(k, i + 1);
+      const s = saved.get(k)?.[i];
+      if (!s || (!s.top && !s.left)) continue;
+      el.scrollTop = s.top;
+      el.scrollLeft = s.left;
+    }
+    // The row just tapped stays under the finger (a queue row added above it would shift it).
+    if (before === undefined) return;
+    for (let el = (overlay?.querySelector(anchor!) as HTMLElement | null)?.parentElement; el && el !== overlay; el = el.parentElement) {
+      const after = anchorTop();
+      if (after === undefined || Math.abs(after - before) < 1) return;
+      if (el.scrollHeight <= el.clientHeight + 1 || !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) continue;
+      el.scrollTop += after - before;
+    }
   }
 
   showCity(): void {
@@ -9073,11 +9155,16 @@ export class App {
         ev.stopPropagation();
         const id = (b as HTMLElement).dataset.enqueue!;
         const msg = g.enqueueProduction(city.id, id);
-        this.showToast(msg);
         if (this.productionPickerGate && this.productionPickerCityId === city.id && city.production) {
           this.dismissProductionPickerGate();
         }
-        this.showCity();
+        // PICKER-PLUS-SCROLL-RESET: queuing keeps the city screen and the picker list where they
+        // were (the rebuild used to jump both back to the top) and shields the work grid from
+        // the rest of this tap.
+        this.cityGridGuardUntil = performance.now() + 500;
+        this.showCityKeepScroll(`[data-enqueue="${CSS.escape(id)}"]`);
+        // QUEUE-TOAST-OVERLAP-390: the toast is placed against the rebuilt layout, not the old one.
+        this.showToast(msg);
         this.updateHUD();
       })
     );
@@ -9092,7 +9179,7 @@ export class App {
         const q = Array.isArray(city.queue) ? city.queue : [];
         q.splice(Number((b as HTMLElement).dataset.queueDel), 1);
         city.queue = q;
-        this.showCity();
+        this.showCityKeepScroll();
       })
     );
     overlay.querySelectorAll('[data-queue-up]').forEach((b) =>
@@ -9101,7 +9188,7 @@ export class App {
         const i = Number((b as HTMLElement).dataset.queueUp);
         if (i > 0) [q[i - 1], q[i]] = [q[i]!, q[i - 1]!];
         city.queue = q;
-        this.showCity();
+        this.showCityKeepScroll();
       })
     );
     overlay.querySelector('[data-queue-clear]')?.addEventListener('click', () => {

@@ -21,7 +21,8 @@ export function windowSize(el: Element): WinSize {
   return 'md';
 }
 
-function tag(host: HTMLElement): void {
+/** Tag the host's window now (the observer does it a microtask later; callers measuring layout right after a rebuild need it at once). */
+export function tag(host: HTMLElement): void {
   for (const el of host.children) {
     if (!(el.classList.contains('modal') || el.classList.contains('win'))) continue;
     const size = windowSize(el);
