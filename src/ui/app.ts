@@ -5,7 +5,7 @@ import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game, PlayerTechGain } from '../game/game';
-import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS } from '../game/game';
+import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
 import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
@@ -4629,8 +4629,15 @@ export class App {
     };
     const battleTiles = new Set<string>();
     const lead: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; card?: boolean }[] = [];
+    // PILLAGE-MISATTRIBUTION: land lost to global warming / flooding / nuclear winter is a
+    // neutral world line (after the world event itself), not a combat card.
+    const terrainLines: { text: string; kind: string; x?: number; y?: number }[] = [];
     if (diff) {
       for (const b of this.describeTurnDiff(diff, entries)) {
+        if (b.terrain) {
+          terrainLines.push({ text: b.text, kind: b.kind, x: b.x, y: b.y });
+          continue;
+        }
         lead.push(b);
         if (b.x !== undefined) battleTiles.add(`${b.x},${b.y}`);
       }
@@ -4645,7 +4652,7 @@ export class App {
     // dedupe below used to fold them into one (so the 3-job group never formed).
     const workSeen = new Set<string>();
     const battleFollow: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
-    const world: { text: string; kind: string }[] = [];
+    const world: { text: string; kind: string; x?: number; y?: number }[] = [];
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
       if (!text) continue;
@@ -4770,7 +4777,7 @@ export class App {
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
     // World events (global warming, nuclear winter) come right after the battles.
-    picks.unshift(...world);
+    picks.unshift(...world, ...terrainLines);
     // Attacks on us, stack losses and pillage always lead (never trimmed away); each
     // battle's consequences sit right under its card.
     const ordered: typeof picks = [...lead];
@@ -4819,7 +4826,7 @@ export class App {
       return;
     }
     el.classList.remove('turn-report--quiet');
-    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + 3));
+    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + terrainLines.length + 3));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
     el.innerHTML = `
@@ -4988,6 +4995,8 @@ export class App {
   snapshotPlayer(): {
     units: { id: number; typeId: string; x: number; y: number; hp: number }[];
     land: Map<string, { imp: string | null; road: boolean; rail: boolean }>;
+    /** PILLAGE-MISATTRIBUTION: Game.landChangeSeq at the snapshot (later land changes carry their cause). */
+    landSeq: number;
   } {
     const g = this.game!;
     const pid = g.config.playerCivId;
@@ -5003,14 +5012,14 @@ export class App {
         }
       }
     }
-    return { units, land };
+    return { units, land, landSeq: g.landChangeSeq || 0 };
   }
 
   /** Battle cards, stack losses and pillage of our land since the snapshot. */
-  describeTurnDiff(diff: NonNullable<App['lastTurnDiff']>, entries: GameLogEntry[] = []): { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] {
+  describeTurnDiff(diff: NonNullable<App['lastTurnDiff']>, _entries: GameLogEntry[] = []): { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean; terrain?: boolean }[] {
     const g = this.game!;
     const pid = g.config.playerCivId;
-    const out: { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean }[] = [];
+    const out: { text: string; kind: string; x?: number; y?: number; sub?: string; card?: boolean; terrain?: boolean }[] = [];
     const civAdj = (id: number) => (id === BARBARIAN_CIV_ID || g.civs[id]?.isBarbarian ? 'Barbarian' : CIVS[id]?.adjective ?? 'Enemy');
     const alive = new Set(g.units.map((u) => u.id));
     // TURN-REPORT-DISBAND-SHOWN-AS-LOST / CARAVAN-TRADE-SHOWN-AS-LOST: units the engine
@@ -5072,34 +5081,55 @@ export class App {
         card: true,
       });
     }
-    const pil: { x: number; y: number; what: string }[] = [];
+    // PILLAGE-MISATTRIBUTION: our land that lost an improvement, road or railroad during End
+    // Turn is explained by the engine's recorded cause for that tile (Game.landChanges), never
+    // by whatever foreign unit happens to stand there. A pillage card only for a real pillage,
+    // named after its actor; global warming, flooding and nuclear winter get neutral grouped
+    // lines; finished terrain work (a mine over irrigation, a transform) is already reported.
+    const changes = (Array.isArray(g.landChanges) ? g.landChanges : []).filter((c) => c.seq > (diff.snap.landSeq ?? Infinity));
+    const pil: { x: number; y: number; what: string; actor: string }[] = [];
+    const terrain = new Map<string, { x: number; y: number; what: string }[]>();
+    const and = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
     for (const [k, before] of diff.snap.land) {
       const [x, y] = k.split(',').map(Number) as [number, number];
       const t = tileAt(g.map, x, y);
       if (!t) continue;
-      const what = before.imp && t.improvement !== before.imp && !(before.imp === 'irrigation' && t.improvement === 'farmland')
-        ? before.imp
-        : before.rail && !t.rail
-          ? 'railroad'
-          : before.road && !t.road
-            ? 'road'
-            : '';
-      if (what) pil.push({ x, y, what });
+      const lost = landLost(before, t);
+      if (!lost.length) continue;
+      const here = changes.filter((c) => c.x === t.x && c.y === t.y);
+      const raid = [...here].reverse().find((c) => c.cause === 'pillage');
+      if (raid) {
+        const what = lost.filter((w) => raid.lost.includes(w));
+        const actor = `${civAdj(raid.civId ?? -1)} ${raid.unitTypeId ? g.getUnitType(raid.unitTypeId).name : 'unit'}${raid.veteran ? '*' : ''}`;
+        pil.push({ x, y, what: and(what.length ? what : lost), actor });
+        continue;
+      }
+      const nature = [...here].reverse().find((c) => c.cause === 'warming' || c.cause === 'flood' || c.cause === 'winter');
+      if (nature) {
+        terrain.set(nature.cause, [...(terrain.get(nature.cause) ?? []), { x, y, what: and(lost) }]);
+        continue;
+      }
+      // Our own (or anyone's) finished terrain work: reported as work, not a loss.
+      if (here.some((c) => c.cause === 'work')) continue;
+      // No recorded cause: say what is gone, blame nobody.
+      terrain.set('unknown', [...(terrain.get('unknown') ?? []), { x, y, what: and(lost) }]);
     }
     for (const p of pil.slice(0, 3)) {
-      // Name the raider from the engine's log line when it has one ("Chinese Legion pillaged…").
-      const logged = entries.find((e) => /pillag/i.test(String(e.text)) && e.x === p.x && e.y === p.y);
-      const actor = logged ? /^(.*?)\s+pillaged/i.exec(String(logged.text))?.[1] : undefined;
-      const by = g.units.find((o) => o.civId !== pid && o.x === p.x && o.y === p.y);
-      out.push({
-        text: `${actor ?? (by ? `${civAdj(by.civId)} ${g.getUnitType(by.typeId).name}` : 'Raiders')} pillaged your ${p.what} at (${p.x}, ${p.y}).`,
-        kind: 'combat',
-        x: p.x,
-        y: p.y,
-        card: true,
-      });
+      out.push({ text: `${p.actor} pillaged your ${p.what} at (${p.x}, ${p.y}).`, kind: 'combat', x: p.x, y: p.y, card: true });
     }
     if (pil.length > 3) out.push({ text: `${pil.length - 3} more of your tiles were pillaged.`, kind: 'combat' });
+    const verb: Record<string, string> = {
+      warming: 'Global warming ruined',
+      flood: 'Rising seas (global warming) flooded',
+      winter: 'Nuclear winter froze out',
+    };
+    for (const [cause, tiles] of terrain) {
+      const list = tiles.slice(0, 3).map((t) => `your ${t.what} at (${t.x}, ${t.y})`);
+      const more = tiles.length > 3 ? ` and ${tiles.length - 3} more of your tiles` : '';
+      const body = more ? `${list.join(', ')}${more}` : and(list);
+      const text = cause === 'unknown' ? `${body.charAt(0).toUpperCase()}${body.slice(1)} ${tiles.length === 1 ? 'is' : 'are'} gone.` : `${verb[cause]} ${body}.`;
+      out.push({ text, kind: cause === 'unknown' ? 'info' : 'pollution', x: tiles[0]!.x, y: tiles[0]!.y, terrain: true });
+    }
     return out;
   }
 
