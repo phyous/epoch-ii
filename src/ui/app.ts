@@ -4,7 +4,7 @@ import './newgame-world.css';
 import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
-import type { Game, PlayerTechGain } from '../game/game';
+import type { Game, PlayerTechGain, UpkeepPlan } from '../game/game';
 import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
@@ -4356,21 +4356,17 @@ export class App {
       const turns = Math.floor(civ.gold / -net);
       if (turns <= 5) out.push({ text: turns <= 0 ? `Treasury is empty (${net} gold/turn): buildings will be sold next turn!` : `Treasury will be empty in ${turns} turn${turns === 1 ? '' : 's'} (${net} gold/turn); buildings will then be sold.` });
     }
+    // LAST-DEFENDER-NO-WARNING: a city about to be left undefended leads the list, so the
+    // report's first rows and the notification stack always carry it.
+    const urgent: typeof out = [];
+    const plans = new Map(this.upkeepPlans().map((p) => [p.city, p.plan]));
     for (const c of g.cities) {
       if (c.civId !== civ.id) continue;
       const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
-      if (y.shields < 0) {
-        // UPKEEP-DISBANDS-NEW-UNIT: name the unit(s) processCity will actually disband.
-        // UPKEEP-DISBANDS-LAST-DEFENDER: say so when the pick is the city's only defender.
-        const pick = g.upkeepDisbandPick(c, -y.shields);
-        const lastDef = pick.find((u) => g.isLastDefender(u));
-        const who = pick.map((u) => g.getUnitType(u.typeId).name + (u === lastDef ? `, its only defender,` : ''));
-        const names = who.length ? who.join(', ') : 'a unit';
-        const tail = lastDef
-          ? ` will be disbanded next turn, leaving ${c.name} undefended. Work a tile with more shields (city screen) or rehome a unit to another city.`
-          : ' will be disbanded next turn.';
-        out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): ${names}${tail}`, x: c.x, y: c.y, cityId: c.id });
-      }
+      // UPKEEP-DISBANDS-NEW-UNIT / UPKEEP-DISBANDS-LAST-DEFENDER: the units processCity will
+      // actually disband, from the plan End Turn itself follows (Game.cityUpkeepPlan).
+      const plan = plans.get(c);
+      if (plan?.deficit) (plan.undefended ? urgent : out).push({ text: g.upkeepPlanText(c, plan), x: c.x, y: c.y, cityId: c.id });
       if (y.food < 0) {
         // GROWTH-REPORT-STARVING-MISMATCH: the same net food as the city list (calcCityYield,
         // after upkeep and the tiles as they are now), with the turns until the granary runs
@@ -4400,7 +4396,34 @@ export class App {
         out.push({ text: `${c.name} is in civil disorder${why ? `: ${why}` : ''}.`, x: c.x, y: c.y, cityId: c.id });
       }
     }
-    return out;
+    return [...urgent, ...out];
+  }
+
+  /** LAST-DEFENDER-NO-WARNING: Game.cityUpkeepPlan (what End Turn will do) for each of the player's cities. */
+  upkeepPlans(): { city: City; plan: UpkeepPlan }[] {
+    const g = this.game;
+    if (!g) return [];
+    const pid = g.playerCiv.id;
+    return g.cities.filter((c) => c.civId === pid).map((c) => ({ city: c, plan: g.cityUpkeepPlan(c) }));
+  }
+
+  /** The plan for one city (the one processCity follows). */
+  upkeepPlanFor(city: City): UpkeepPlan | null {
+    return this.game ? this.game.cityUpkeepPlan(city) : null;
+  }
+
+  /**
+   * LAST-DEFENDER-NO-WARNING: the look-ahead warnings only reached the player through the
+   * start-of-turn report, so a loaded game (no report) showed none. Put the ones that cost
+   * a unit on the notification stack too.
+   */
+  notifyUpkeepForesight(): void {
+    const g = this.game;
+    if (!g || !this.notifs) return;
+    for (const w of this.foresightWarnings().reverse()) {
+      if (!/cannot pay unit upkeep/.test(w.text)) continue;
+      this.notifs.push({ id: `t${g.turn}-${w.text.slice(0, 60)}`, kind: /undefended/.test(w.text) ? 'war' : 'shield', text: w.text, x: w.x, y: w.y, cityId: w.cityId });
+    }
   }
 
   /**
@@ -8004,6 +8027,10 @@ export class App {
     // FOOD-DISPLAY-ZERO-STILL-STARVES: celebrating is rapture (size +1), not +1 food.
     const foodPerTurn = yld.food;
     const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
+    // LAST-DEFENDER-NO-WARNING: the shield line shows the real net, a shortfall included
+    // ("−1 shields/turn (0 − 1 unit upkeep)"), not a clamped +0 (ETAs still use shieldPerTurn).
+    const shieldNet = disorder ? 0 : yld.shields;
+    const shieldNetText = shieldNet < 0 ? `−${-shieldNet}` : `+${shieldNet}`;
     // INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: hide sea units and
     // Port Facility in inland cities (match "Inland" label / isCoastal).
     const coastalCity = isCoastal(g.map, city.x, city.y);
@@ -8441,8 +8468,13 @@ export class App {
     const upkeepLine = upkeepSh
       ? `<span class="muted" data-testid="yield-upkeep" title="${upkeepTip}">(${yld.shields + upkeepSh} − ${upkeepSh} unit upkeep)</span>`
       : '';
-    const upkeepHint =
-      upkeepSh && !disorder && yld.shields <= 0
+    // LAST-DEFENDER-NO-WARNING: a shortfall says what End Turn will do (Game.cityUpkeepPlan,
+    // the plan processCity follows), the undefended case included, even in disorder.
+    const upkeepPlan = this.upkeepPlanFor(city);
+    const upkeepPlanLine = upkeepPlan?.deficit ? g.upkeepPlanText(city, upkeepPlan) : '';
+    const upkeepHint = upkeepPlanLine
+      ? `<p class="city-upkeep-hint${upkeepPlan!.undefended ? ' city-upkeep-hint--undefended' : ''}" data-testid="upkeep-hint" data-undefended="${upkeepPlan!.undefended ? '1' : '0'}" title="${upkeepTip}">⚠ ${escAttr(upkeepPlanLine)}</p>`
+      : upkeepSh && !disorder && yld.shields <= 0
         ? `<p class="city-upkeep-hint" data-testid="upkeep-hint" title="${upkeepTip}">⚠ Unit upkeep uses all shields</p>`
         : '';
 
@@ -8711,7 +8743,7 @@ export class App {
       `<img class="pix-icon" src="${['happy', 'content', 'unhappy', 'entertainer', 'taxman', 'scientist'].includes(k) ? citizenSrc(k as Parameters<typeof citizenSrc>[0], g) : `./assets/city-ui/${k}.png`}" alt="" width="16" height="16" />`;
     const wells = `<div class="city-wells" aria-label="City yields">
         <span class="city-well" title="Food: ${grossFood} harvested, ${foodConsumed} eaten">${faceIco('food')}<b>${grossFood}</b><i class="${foodPerTurn >= 0 ? 'up' : 'down'}">${signed(foodPerTurn)}</i></span>
-        <span class="city-well" title="Shields per turn${disorder ? ' (frozen by disorder)' : ''}">${faceIco('shield')}<b>${shieldPerTurn}</b></span>
+        <span class="city-well" data-testid="city-well-shields" title="Shields per turn${disorder ? ' (frozen by disorder)' : shieldNet < 0 ? ' (short of unit upkeep)' : ''}">${faceIco('shield')}<b${shieldNet < 0 ? ' class="yield-neg"' : ''}>${shieldNet < 0 ? shieldNetText : shieldPerTurn}</b></span>
         <span class="city-well" title="Trade per turn">${faceIco('trade')}<b>${yld.trade}</b></span>
         <span class="city-well city-well-mood" title="${city.happy} happy · ${city.content} content · ${city.unhappy} unhappy">${faceIco('happy')}<b>${city.happy}</b>${faceIco('content')}<b>${city.content}</b>${faceIco('unhappy')}<b>${city.unhappy}</b></span>
       </div>`;
@@ -8796,7 +8828,7 @@ export class App {
         : 'Nothing is being built. Choose what to make next.';
     const projPct = coinage ? 0 : pctOf(Math.min(perTurn, Math.max(0, prodCost - shields)), prodCost);
     const buildSec = `<section class="city-sec city-now storage-box prod-box" data-tab="production" data-testid="yield-shields">
-        <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate">+${shieldPerTurn}</span> ${nounFor(shieldPerTurn, 'shield')}/turn ${upkeepLine}${wasteLine}</span></div>
+        <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate"${shieldNet < 0 ? ' class="yield-neg"' : ''}>${shieldNetText}</span> ${nounFor(Math.abs(shieldNet), 'shield')}/turn ${upkeepLine}${wasteLine}</span></div>
         <span class="sr-only" data-testid="city-prod-title">Production — ${prodName}${isInDisorder(city) ? ' (frozen)' : ''}</span>
         <div class="city-now-card">
           <div class="city-now-art">${prodArt}</div>
@@ -9076,8 +9108,9 @@ export class App {
       // UPKEEP-DISBANDS-NEW-UNIT: warn when the finished unit would leave the city short of
       // shields for upkeep, naming what would be disbanded (the same pick as the engine).
       const short = city.production ? g.upkeepShortfallIfCompleted(city, city.production) : null;
+      // LAST-DEFENDER-NO-WARNING: the same plan End Turn follows, the undefended case named.
       const upkeepWarn = short
-        ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${short.units.map((u) => g.getUnitType(u.typeId).name).join(', ') || 'a unit'} would be disbanded.`
+        ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${g.upkeepPlanNames(short.plan) || 'a unit'} would be disbanded${short.plan.undefended ? `, leaving ${city.name} undefended` : ''}.`
         : '';
       // BUY-CONFIRM-WINDOW-SHORT: touch arms for 8 s with 'Confirm? (Ns)' on the button, a
       // hint toast for the whole window (carrying any upkeep warning) and a visible revert.
@@ -12150,6 +12183,7 @@ export class App {
     cancelAnimationFrame(this.raf);
     this.attachGame(loaded);
     this.updateHUD();
+    this.notifyUpkeepForesight();
     this.showToast('Game loaded');
     return true;
   }
