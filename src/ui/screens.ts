@@ -475,7 +475,15 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     wasOpen && prevInput && prevInput.isConnected && opts.focusName !== false
       ? { value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd, focused: document.activeElement === prevInput }
       : null;
+  // SAVES-SCROLL-RESET: a rebuild (arming an overwrite, saving, deleting) keeps the list where
+  // the player had scrolled it instead of jumping back to the top (phone, 390x844).
+  const prevBody = host.querySelector('.sv-body') as HTMLElement | null;
+  const prevScroll = prevBody && (opts.fromTitle || wasOpen) ? prevBody.scrollTop : 0;
   host.innerHTML = body;
+  if (prevScroll > 0) {
+    const nextBody = host.querySelector('.sv-body') as HTMLElement | null;
+    if (nextBody) nextBody.scrollTop = prevScroll;
+  }
   const close = () => {
     app.saveArmed = null;
     if (opts.fromTitle) {

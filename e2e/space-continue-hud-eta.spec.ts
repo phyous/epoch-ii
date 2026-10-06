@@ -349,3 +349,27 @@ test.describe('RESEARCH-TOOLTIP-PHONE', () => {
     await expect(why).toContainText('rise when you gain another advance');
   });
 });
+
+test.describe('SAVES-SCROLL-RESET (phone)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test('re-rendering the Save/Load list keeps its scroll position', async ({ page }) => {
+    await boot(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      for (let i = 1; i <= 5; i++) g.saveToSlot('slot' + i);
+      g.save();
+      w.__epochApp.showSaves();
+    });
+    const body = page.locator('.sv-body');
+    await expect(body).toBeVisible();
+    const before = await body.evaluate((b: HTMLElement) => {
+      b.scrollTop = b.scrollHeight;
+      return b.scrollTop;
+    });
+    expect(before).toBeGreaterThan(0);
+    await page.getByTestId('save-to-epoch-ii-slot-3').tap();
+    await page.waitForTimeout(200);
+    expect(await body.evaluate((b: HTMLElement) => b.scrollTop)).toBe(before);
+  });
+});
