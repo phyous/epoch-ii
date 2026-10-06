@@ -154,8 +154,19 @@ export interface WarmingReport {
   polluted?: number;
   desert?: number;
   flooded?: number;
-  /** Tiles the event changed. */
-  tiles?: { x: number; y: number }[];
+  /** Tiles the event changed (`before`: the tile's improvement, road and rail before it; `flooded`: sank). */
+  tiles?: { x: number; y: number; before?: LandAssets; flooded?: boolean }[];
+}
+
+/** PILLAGE-MISATTRIBUTION: what a tile carried before a change (for the turn report's cause). */
+export interface LandAssets {
+  imp: string | null;
+  road: boolean;
+  rail: boolean;
+}
+
+export function landAssets(t: { improvement: string | null; road: boolean; rail: boolean }): LandAssets {
+  return { imp: t.improvement ?? null, road: !!t.road, rail: !!t.rail };
 }
 
 export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, solarPlants = 0, report?: WarmingReport): string[] {
@@ -201,10 +212,11 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
     const t = tileAt(map, x, y)!;
     if (!isLand(t)) continue;
     if (t.terrain === 'grassland' || t.terrain === 'plains' || t.terrain === 'forest') {
+      const before = landAssets(t);
       t.terrain = rng.chance(0.7) ? 'desert' : 'swamp';
       t.improvement = null;
       desert++;
-      report?.tiles?.push({ x, y });
+      report?.tiles?.push({ x, y, before });
     } else if (t.terrain === 'swamp' || t.terrain === 'desert') {
       let nearOcean = false;
       for (const [dx, dy] of [
@@ -217,13 +229,14 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
         if (n?.terrain === 'ocean') nearOcean = true;
       }
       if (nearOcean) {
+        const before = landAssets(t);
         t.terrain = 'ocean';
         t.pollution = false;
         t.road = false;
         t.rail = false;
         t.improvement = null;
         flooded++;
-        report?.tiles?.push({ x, y });
+        report?.tiles?.push({ x, y, before, flooded: true });
       }
     }
   }
