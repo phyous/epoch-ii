@@ -4403,13 +4403,14 @@ export class Game {
     for (const k of ['road', 'rail', 'irrigation', 'mine', 'farmland', 'fortress', 'clean', 'transform'] as TerrainJob[]) {
       if (this.jobCheck({ ...unit, movesLeft: Math.max(1, unit.movesLeft) }, k).ok) turns[k] = this.jobTurns(unit, k);
     }
-    const t = (k: TerrainJob) => (turns[k] ? ` · ${turns[k]}t` : '');
+    // Yield first (+1 shield), then turns once — titles use the label as-is (no doubled "· Nt · N turns").
+    const turnBit = (k: TerrainJob) => (turns[k] ? ` · ${plural(turns[k]!, 'turn')}` : '');
     const label = (v: number | Terrain | null, what: string, k: TerrainJob) =>
-      v === null ? null : (typeof v === 'number' ? `${what} +${v}` : `→ ${TERRAIN_NAMES[v]}`) + t(k);
+      v === null ? null : (typeof v === 'number' ? `+${plural(v, what)}` : `→ ${TERRAIN_NAMES[v]}`) + turnBit(k);
     return {
       irrigate: label(tf.irrigate, 'food', 'irrigation'),
-      mine: label(tf.mine, 'shields', 'mine'),
-      transform: ut.engineer && tf.transform ? `→ ${TERRAIN_NAMES[tf.transform]}${t('transform')}` : null,
+      mine: label(tf.mine, 'shield', 'mine'),
+      transform: ut.engineer && tf.transform ? `→ ${TERRAIN_NAMES[tf.transform]}${turnBit('transform')}` : null,
       turns,
     };
   }
