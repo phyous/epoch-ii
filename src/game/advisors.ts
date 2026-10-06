@@ -5,7 +5,7 @@ import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_L
 import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from './economy';
 import { countGlobalPollution, countCivPollution } from './pollution';
-import { COMMODITIES, citySupplies, cityDemands, routesOf } from './trade';
+import { COMMODITIES, citySupplies, cityDemands, routesOf, uniqueRoutesTouching } from './trade';
 import { relationLabel } from './diplomacy';
 import { availableTechs, techNodeState } from './tech';
 import { dist } from './geo';
@@ -266,7 +266,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     links: [diploLink, ...(militaryCityLink ? [militaryCityLink] : [])],
   };
 
-  const routes = cities.reduce((n, c) => n + routesOf(c, game.cities).length, 0);
+  // TRADE-ROUTES-COUNT-MISMATCH: unique routes that touch our cities (incoming + outgoing).
+  const routes = uniqueRoutesTouching(cities, game.cities).length;
   // Civ II "Supply and Demand": which of our cities supply / demand each commodity.
   const supplyDemand = COMMODITIES.map((com) => {
     const sup = cities.filter((c) => citySupplies(c, game.map).includes(com.id)).map((c) => c.name);

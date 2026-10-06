@@ -787,7 +787,11 @@ interface CityRow {
   science: number;
   prod: string;
   turns: number | null;
+  /** CITIES-COINAGE-SHOWS-1T: Coinage never finishes — Done column shows "—". */
+  coinage: boolean;
   grow: number | null;
+  /** CITIES-SHRINKS-IGNORES-SETTLER: food-eating Settler/Engineers the engine would disband first. */
+  starveUnit: string | null;
   happy: number;
   unhappy: number;
   disorder: boolean;
@@ -804,9 +808,20 @@ export function cityRows(g: Game): CityRow[] {
       const shields = disorder ? 0 : Math.max(0, y.shields);
       // FOOD-DISPLAY-ZERO-STILL-STARVES: match engine foodGain (rapture ≠ +1 food).
       const food = y.food;
-      const turns = city.production ? (shields > 0 ? Math.max(1, Math.ceil(Math.max(0, g.prodCost(city.production) - city.shields) / shields)) : null) : null;
+      const coinage = !!city.production && !!BUILDINGS.find((b) => b.id === city.production)?.coinage;
+      // CITIES-COINAGE-SHOWS-1T: Coinage cost is 0 so ceil((0−shields)/rate) was 1t; treat as never-done.
+      const turns = coinage
+        ? null
+        : city.production
+          ? shields > 0
+            ? Math.max(1, Math.ceil(Math.max(0, g.prodCost(city.production) - city.shields) / shields))
+            : null
+          : null;
       // FOOD-WLTKD-WORDING: a rapture-growing city grows next turn.
       const grow = city.celebrating && g.raptureOutlook(city, food, disorder)?.grows ? 1 : food > 0 && canGrow(city) ? Math.max(1, Math.ceil(Math.max(0, foodNeeded(city) - city.food) / food)) : null;
+      // CITIES-SHRINKS-IGNORES-SETTLER: same pick as processCity / city screen (first supported settler).
+      const foodUnit = food < 0 ? g.supportedUnits(city).find((u) => g.getUnitType(u.typeId).settler) : undefined;
+      const starveUnit = foodUnit ? g.getUnitType(foodUnit.typeId).name : null;
       return {
         city,
         food,
@@ -816,7 +831,9 @@ export function cityRows(g: Game): CityRow[] {
         science: y.science,
         prod: prodName(city.production),
         turns,
+        coinage,
         grow,
+        starveUnit,
         happy: city.happy,
         unhappy: city.unhappy,
         disorder,
@@ -856,6 +873,17 @@ export function renderCitiesTab(app: App): string {
   const icon = (k: string) => `<img class="pix-icon" src="./assets/city-ui/${k}.png" alt="" width="16" height="16" />`;
   const face = (k: string, n: number) =>
     n > 0 ? `<span class="mood-face mood-${k}" title="${n} ${k}"><img class="pix-icon" src="${citizenSrc(k as CitizenKind, g)}" alt="${k}" width="16" height="16" />${n}</span>` : '';
+  const growCell = (r: CityRow): string => {
+    if (r.grow != null) return `${r.grow}t`;
+    if (r.food < 0) {
+      const n = Math.max(1, Math.ceil((r.city.food + 1) / -r.food));
+      const when = plural(n, 'turn');
+      return r.starveUnit
+        ? `<span class="neg" title="${esc(r.starveUnit)} disbanded when the food box empties (${when})">${esc(r.starveUnit)} lost in ${n}t</span>`
+        : `<span class="neg" title="Food box empties in ${when}">shrinks ${n}t</span>`;
+    }
+    return canGrow(r.city) ? '—' : 'capped';
+  };
   const body = rows
     .map(
       (r) => `<tr class="city-row${r.disorder ? ' is-disorder' : ''}${r.city.celebrating ? ' is-celebrating' : ''}" data-city-open="${r.city.id}" data-testid="city-list-row" tabindex="0">
@@ -871,14 +899,8 @@ export function renderCitiesTab(app: App): string {
         <td data-label="Shields" class="num">${icon('shield')}${r.shields}</td>
         <td data-label="Trade" class="num">${icon('trade')}${r.trade}</td>
         <td data-label="Building" class="c-prod">${esc(r.prod)}</td>
-        <td data-label="Done in" class="num">${r.turns == null ? (r.city.production ? '∞' : '—') : `${r.turns}t`}</td>
-        <td data-label="Grows in" class="num">${
-          r.grow != null
-            ? `${r.grow}t`
-            : r.food < 0
-              ? `<span class="neg" title="Food box empties in ${plural(Math.max(1, Math.ceil((r.city.food + 1) / -r.food)), 'turn')}">shrinks ${Math.max(1, Math.ceil((r.city.food + 1) / -r.food))}t</span>`
-              : canGrow(r.city) ? '—' : 'capped'
-        }</td>
+        <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${r.turns == null ? (r.coinage || !r.city.production ? '—' : '∞') : `${r.turns}t`}</td>
+        <td data-label="Grows in" class="num" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
         <td data-label="Mood" class="num"><span class="c-mood">${face('happy', r.happy)}${face('content', r.city.content)}${face('unhappy', r.unhappy)}</span></td>
       </tr>`
     )
