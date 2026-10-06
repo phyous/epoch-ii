@@ -574,6 +574,11 @@ export class Game {
   playerTechGains: PlayerTechGain[] = [];
   /** CITY-DESTROYED-NO-FEEDBACK: the player's captures / razings this session, for the toast. */
   playerConquests: PlayerConquest[] = [];
+  /**
+   * SPACESHIP-ARRIVAL-QUIET-AFTER-CONTINUE: post-game colony-ship landings (after Continue
+   * playing) waiting for a one-shot toast. Not persisted.
+   */
+  playerSpaceArrivals: string[] = [];
   /** Spoils of the capture being resolved (captureSpoils → captureCity). */
   private lastSpoils: { plunder: number; tech?: string } = { plunder: 0 };
   /**
@@ -7369,6 +7374,8 @@ export class Game {
             const msg = `${mine ? 'Our' : `The ${name}`} colony ship reached the Far Star (after the game's end: the result stands).`;
             this.addMilestone('space', msg, [civ.id]);
             this.log(msg, 'victory');
+            // One-shot toast so the landing is not only a quiet turn-report line.
+            (this.playerSpaceArrivals ??= []).push(msg);
             continue;
           }
           this.victory = {
@@ -8325,6 +8332,7 @@ export class Game {
     g.playerHutFinds = [];
     g.playerTechGains = [];
     g.playerConquests = [];
+    g.playerSpaceArrivals = [];
     g.lastSpoils = { plunder: 0 };
     g.premadeStarts = null;
     g.endTurnLogTurn = null;
