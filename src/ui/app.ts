@@ -7650,8 +7650,14 @@ export class App {
     toast.style.bottom = '';
     const modal = this.root.querySelector('[data-testid="city-modal"]') as HTMLElement | null;
     const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0 && (el as HTMLElement).getBoundingClientRect().width > 0;
-    if (!visible(modal)) return;
-    const controls = [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, [data-testid="city-actions"]')].filter(visible).map((el) => el.getBoundingClientRect());
+    // UPKEEP-NOTICE-TRUNCATED-390: on the map, a toast ("Game loaded") stacks below the
+    // notices that are unfolded for reading instead of covering them.
+    const controls = visible(modal)
+      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, [data-testid="city-actions"]')].filter(visible).map((el) => el.getBoundingClientRect())
+      : [...this.root.querySelectorAll('.notif-stack.is-fresh .notif-item.unfold .notif, .notif-stack.is-fresh .notif-item:first-child .notif')]
+          .filter(visible)
+          .map((el) => el.getBoundingClientRect())
+          .filter((r) => r.width > 60);
     if (!controls.length) return;
     const hits = (r: DOMRect) => controls.some((c) => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
     let tr = toast.getBoundingClientRect();

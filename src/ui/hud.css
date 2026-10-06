@@ -1136,6 +1136,17 @@
     border-radius: 22px 22px 22px 22px;
   }
   .hud2 .notif-stack.is-fresh .notif-item:first-child .notif-text { display: block; }
+  /* UPKEEP-NOTICE-TRUNCATED-390: important notices unfold on up to 3 wrapped lines */
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif {
+    width: auto;
+    max-width: calc(100vw - 40px);
+    padding: 0 var(--sp-3) 0 0;
+    gap: var(--sp-2);
+    border-radius: 22px;
+  }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif-text { display: block; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold.is-important .notif { height: auto; min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold.is-important .notif-text { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
   .hud2 .notif-more { height: 28px; min-height: 28px; }
 
   /* Bottom panel: unit head + a row of 58px tiles */
@@ -1298,6 +1309,9 @@
   .hud2 .notif-when { display: none; }
   .hud2 .notif-stack.is-fresh .notif-item:first-child .notif { width: auto; padding: 0 var(--sp-3) 0 0; border-radius: 22px; }
   .hud2 .notif-stack.is-fresh .notif-item:first-child .notif-text { display: block; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif { width: auto; padding: 4px var(--sp-3) 4px 0; border-radius: 22px; height: auto; min-height: 44px; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold .notif-text { display: block; }
+  .hud2 .notif-stack.is-fresh .notif-item.unfold.is-important .notif-text { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
 
   /* Left rail: unit on top, orders as a 2×3 grid */
   .hud2 .hud-unit {
@@ -1383,8 +1397,10 @@
 }
 /* While the turn report is up on a phone, notifications stay folded to discs beside it */
 @media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
-  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif { width: 44px; padding: 0; border-radius: 50%; }
-  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif-text { display: none; }
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif,
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item.unfold .notif { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item:first-child .notif-text,
+  .hud2:has(> .turn-report:not(.hidden)) .notif-stack.is-fresh .notif-item.unfold .notif-text { display: none; }
 }
 @media (max-height: 500px) and (min-width: 460px) {
   .hud2 .goto-hint,
