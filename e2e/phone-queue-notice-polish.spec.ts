@@ -208,8 +208,8 @@ test.describe('COINAGE-WAITS-TRUNCATED-390', () => {
     for (const s of await subs.all()) {
       await s.scrollIntoViewIfNeeded();
       const m = await s.evaluate((el: HTMLElement) => ({ sw: el.scrollWidth, cw: el.clientWidth, text: el.textContent ?? '' }));
-      expect(m.text).toMatch(/change Coinage to start/);
       expect(m.sw).toBeLessThanOrEqual(m.cw + 1);
+      expect(m.text).toMatch(/change Coinage to start/);
     }
     await subs.first().click();
     await expect(page.getByTestId('ui-toast')).toBeVisible();
@@ -218,17 +218,28 @@ test.describe('COINAGE-WAITS-TRUNCATED-390', () => {
 });
 
 test.describe('QUEUE-TOAST-COVERS-TABS-390', () => {
-  const controls = ['.city-head', '.city-tabs', '.city-land-tools', '[data-testid="prod-tabs"]', '[data-testid="city-actions"]'];
-  for (const view of ['catalogue', 'city'] as const) {
+  const controls = ['.city-tabs', '.city-head', '.city-land-tools', '[data-testid="prod-tabs"]', '[data-testid="city-actions"]'];
+  for (const view of ['catalogue', 'scrolled', 'city'] as const) {
     test(`a toast on the city screen (${view}) never overlaps the title, tab or action bars`, async ({ page }) => {
       await boot(page, PHONE);
       const c = await city(page, { production: 'warrior' });
       if (view === 'catalogue') {
         await openCatalog(page, c.id, 'Units');
-        const plus = page.getByTestId('city-catalog').locator('[data-testid^="enqueue-"]:not(.is-blocked)').first();
+        const plus = page.getByTestId('city-catalog').locator('[data-testid^="enqueue-"]:not(.is-blocked)').last();
         await plus.scrollIntoViewIfNeeded();
         await plus.click();
         await expect(page.getByTestId('ui-toast')).toHaveText(/^Queued /);
+      } else if (view === 'scrolled') {
+        // The QA case: scrolled down the list, so the tab bar is pinned under the title.
+        await openCatalog(page, c.id, 'Units');
+        const scrolled = await page.evaluate(() => {
+          const b = document.querySelector('[data-testid="city-modal"] .city-body') as HTMLElement;
+          b.scrollTop = b.scrollHeight;
+          return b.scrollTop;
+        });
+        expect(scrolled).toBeGreaterThan(100);
+        await expect(page.locator('[data-testid="city-modal"] .city-tabs')).toBeInViewport();
+        await page.evaluate(() => (window as unknown as W).__epochApp.showToast('Queued Rifleman.'));
       } else {
         await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), c.id);
         await expect(page.getByTestId('city-modal')).toBeVisible();
@@ -240,12 +251,14 @@ test.describe('QUEUE-TOAST-COVERS-TABS-390', () => {
       expect(t.top).toBeGreaterThanOrEqual(0);
       expect(t.bottom).toBeLessThanOrEqual(PHONE.height);
       let seen = 0;
+      const covered: string[] = [];
       for (const sel of controls) {
         const r = await rect(page, `[data-testid="city-modal"] ${sel}`);
         if (!r || r.width === 0) continue;
         seen++;
-        expect(overlaps(t, r), `toast over ${sel}`).toBe(false);
+        if (overlaps(t, r)) covered.push(sel);
       }
+      expect(covered, 'controls under the toast').toEqual([]);
       expect(seen).toBeGreaterThanOrEqual(2);
     });
   }
