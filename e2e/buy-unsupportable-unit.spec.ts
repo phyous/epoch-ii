@@ -193,3 +193,38 @@ test.describe('BOUGHT-ETA-INFINITE', () => {
     });
   }
 });
+
+test.describe('END-TURN-RAF-VIOLATION', () => {
+  test('with Moments on, End Turn runs as its own task after "Waiting…" paints, not inside an animation frame', async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as W & { __epochMoments?: string; __inRaf?: number };
+      w.__epochMoments = 'brief';
+      w.__inRaf = 0;
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb: FrameRequestCallback) =>
+        raf((t) => {
+          w.__inRaf!++;
+          try {
+            cb(t);
+          } finally {
+            w.__inRaf!--;
+          }
+        });
+    });
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W & { __inRaf?: number; __endTurnInRaf?: boolean[] };
+      const g = w.__epochGame;
+      w.__endTurnInRaf = [];
+      const end = g.endTurn.bind(g);
+      g.endTurn = (...a: unknown[]) => {
+        w.__endTurnInRaf!.push((w.__inRaf ?? 0) > 0);
+        return end(...a);
+      };
+      w.__epochApp.hideOverlay();
+      w.__epochApp.doEndTurn();
+    });
+    await expect.poll(() => page.evaluate(() => (window as unknown as W & { __endTurnInRaf?: boolean[] }).__endTurnInRaf?.length ?? 0)).toBe(1);
+    expect(await page.evaluate(() => (window as unknown as W & { __endTurnInRaf?: boolean[] }).__endTurnInRaf)).toEqual([false]);
+  });
+});
