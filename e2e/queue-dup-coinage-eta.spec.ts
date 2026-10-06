@@ -152,7 +152,7 @@ test.describe('QUEUE-AFTER-COINAGE-ETA', () => {
         app.showCity();
       }, c.id);
       await expect(page.getByTestId('city-modal')).toBeVisible();
-      const etas = page.getByTestId('city-queue').getByTestId('queue-eta');
+      const etas = page.getByTestId('city-queue').locator('.city-q-eta');
       await expect(etas).toHaveCount(2);
       expect(await etas.allTextContents()).toEqual(['waits', 'waits']);
       await expect(page.getByTestId('city-queue').getByTestId('queue-item').first()).toContainText('Waits — Coinage runs until you change it');
@@ -165,7 +165,7 @@ test.describe('QUEUE-AFTER-COINAGE-ETA', () => {
     await tiny(page);
     const c = await fixture(page, { production: 'warrior', queue: ['barracks', 'coinage', 'warrior'] });
     await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), c.id);
-    const etas = page.getByTestId('city-queue').getByTestId('queue-eta');
+    const etas = page.getByTestId('city-queue').locator('.city-q-eta');
     await expect(etas).toHaveCount(3);
     const t = await etas.allTextContents();
     expect(t[0]).toMatch(/^\d+ turns?$/);
