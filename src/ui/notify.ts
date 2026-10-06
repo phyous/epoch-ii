@@ -45,6 +45,9 @@ const PIXEL: Partial<Record<NotifKind, string>> = {
 /** Pick an icon from the wording of a report line. */
 export function notifKindFor(text: string, kind = ''): NotifKind {
   const t = text.toLowerCase();
+  // NOTICE-ICON-MISMATCH: a unit lost to upkeep reads the same after End Turn as after a load
+  // (the load path set war / shield itself; the turn report path fell through to info).
+  if (/cannot pay unit upkeep|will be disbanded|unit disbanded/.test(t)) return /undefended/.test(t) ? 'war' : 'shield';
   if (/\b(built|builds|completed?|finished|produced)\b/.test(t) && !/captur|destroy/.test(t)) return 'shield';
   if (kind === 'diplomacy' || /treaty|peace|alliance|embassy|audience|envoy|ceasefire|cease-fire/.test(t)) return 'diplo';
   if (/captur|destroy|lost|attack|barbarian|raid|pillag|war\b|defeat|killed|sunk/.test(t)) return 'war';
@@ -64,7 +67,17 @@ export function notifKindFor(text: string, kind = ''): NotifKind {
  * 2-3 lines (not one clipped line) and stay up long enough to read.
  */
 export function isImportantNotif(text: string): boolean {
-  return /cannot pay unit upkeep|undefended|starv|famine|will be disbanded/i.test(text);
+  return /cannot pay unit upkeep|undefended|starv|famine|will be disbanded/i.test(text) || notifRank(text) === 0;
+}
+
+/**
+ * NOTICE-SLOT-PRIORITY: how urgent a notice is, for the visible slots and the unfolded ones.
+ * 0 = losing a unit or a city, 1 = starving / shrinking, 2 = everything else (news, info).
+ */
+export function notifRank(text: string): number {
+  if (/cannot pay unit upkeep|will be disbanded|unit disbanded|undefended|\bhas fallen to\b|\brevolted and joined\b|^civil war!|\b(we|you) lost\b/i.test(text)) return 0;
+  if (/starv|famine|shrink/i.test(text)) return 1;
+  return 2;
 }
 
 /**
@@ -158,14 +171,20 @@ export class Notifications {
   render(fresh = false): void {
     const el = this.el();
     if (!el) return;
-    const shown = this.listOpen ? this.items : this.items.slice(0, MAX_SHOWN);
+    // NOTICE-SLOT-PRIORITY: unread notices that cost a unit or a city lead, then starvation,
+    // then news; newest first within each. (Newest-first alone let a climate note push
+    // 'X is starving… shrink next turn' out of the unfolded slots.)
+    const rank = (n: Notif) => (n.unread ? notifRank(n.text) : 2);
+    const ordered = this.items.map((n, i) => ({ n, i })).sort((a, b) => rank(a.n) - rank(b.n) || a.i - b.i).map((x) => x.n);
+    const shown = this.listOpen ? ordered : ordered.slice(0, MAX_SHOWN);
     const extra = this.items.length - shown.length;
-    // The newest item unfolds when fresh, plus (phone) up to two unread important notices.
-    const unfold = new Set<Notif>(shown.slice(0, 1));
+    // Up to 3 unfold when fresh (phone): unread important notices in that order, then the newest.
+    const unfold = new Set<Notif>();
     for (const n of shown) {
       if (unfold.size >= 3) break;
       if (n.unread && isImportantNotif(n.text)) unfold.add(n);
     }
+    if (unfold.size < 3 && shown[0]) unfold.add(shown.includes(this.items[0]!) ? this.items[0]! : shown[0]);
     el.innerHTML = shown.length
       ? `<ul class="notif-list">${shown.map((n) => this.row(n, unfold.has(n))).join('')}</ul>${
           extra > 0
