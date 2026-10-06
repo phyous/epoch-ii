@@ -7986,6 +7986,7 @@ export class Game {
     g.lastInvestigation = null;
     g.cityShieldsThisTurn = new Map();
     g.unitRemovals = new Map();
+    g.autoWorkHalted = null;
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.
     if (typeof g.philosophyClaimed !== 'boolean') g.philosophyClaimed = g.civs.some((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));
