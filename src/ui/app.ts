@@ -470,6 +470,9 @@ export class App {
     }
   })();
   keys = new Set<string>();
+  /** SAVE-NAME-FAST-TYPING: last Tab / pointer press, and the element it focused right after. */
+  private focusIntentAt = -1e9;
+  private deliberateFocusEl: Element | null = null;
   /** Tech tree scrollport offsets (R-01); applied as scrollLeft/scrollTop. */
   techTreePanX = 0;
   techTreePanY = 0;
@@ -643,6 +646,14 @@ export class App {
     }
     window.addEventListener('keydown', (e) => this.onKeyDown(e), true);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    // SAVE-NAME-FAST-TYPING: remember which element the player focused themselves (Tab or a
+    // press) so Enter / Space on a button that a rebuild or focus slip landed on is not a click.
+    window.addEventListener('pointerdown', () => (this.focusIntentAt = performance.now()), true);
+    window.addEventListener(
+      'focusin',
+      (e) => (this.deliberateFocusEl = performance.now() - this.focusIntentAt < 500 && e.target instanceof Element ? e.target : null),
+      true
+    );
     // Every save (quick, slot, autosave, named) carries a minimap thumbnail for its card.
     setSaveThumbProvider(() => saveThumbnail(this));
   }
@@ -1923,6 +1934,11 @@ export class App {
     this.updateHUD();
     installMenus(this);
     requestAnimationFrame(() => this.focusPlayShell());
+  }
+
+  /** True when `el` has focus because the player tabbed to it or pressed it (not a script / rebuild). */
+  isDeliberateFocus(el: Element): boolean {
+    return document.activeElement === el && this.deliberateFocusEl === el;
   }
 
   isTypingTarget(t: EventTarget | null): boolean {
@@ -3757,6 +3773,7 @@ export class App {
   }
 
   onKeyDown(e: KeyboardEvent): void {
+    if (e.key === 'Tab') this.focusIntentAt = performance.now();
     if (e.key === 'Escape' && this.escCloseTitleModal()) {
       e.preventDefault();
       e.stopPropagation();
@@ -3765,14 +3782,22 @@ export class App {
     // SAVE-NAME-FIRST-KEY-COMMITS: also trust document.activeElement (capture-phase target
     // can disagree); never treat keys as hotkeys while a field is focused.
     if (this.isTypingTarget(e.target)) return;
-    // SAVE-NAME-DIGITS-HYPHEN: Save/Load is open but focus slipped off its name field (a click
-    // on the backdrop, a late focus call): a plain printable key goes back into the field
-    // instead of being dropped, and is never a hotkey. Enter here does nothing (only Enter in
-    // the field, or the Save button, commits).
+    // SAVE-NAME-DIGITS-HYPHEN / SAVE-NAME-FAST-TYPING: Save/Load is open but focus slipped off
+    // its name field (a click on the backdrop, a late focus call, a rebuild): a plain printable
+    // key goes back into the field instead of being dropped, and is never a hotkey. Enter or
+    // Space on a button only activates it when the player put focus there (Tab or a press);
+    // otherwise Enter is swallowed and Space is typed into the field, so a partial name is
+    // never saved by a stray Save-button activation. No other plain key is a map hotkey here.
     const nameField = this.saveNameField();
-    if (nameField && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const a = document.activeElement;
-      if (!(a instanceof HTMLElement) || !a.closest('button, a, [role="button"]') || e.key !== ' ') {
+    if (nameField && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== 'Escape') {
+      const a = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const activates = (e.key === ' ' || e.key === 'Enter') && !!a && !!a.closest('button, a, [role="button"]') && this.isDeliberateFocus(a);
+      if (activates) return;
+      if (e.key.length === 1 || e.key === 'Enter') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+        }
         nameField.focus({ preventScroll: true });
         const n = nameField.value.length;
         try {
@@ -3782,6 +3807,7 @@ export class App {
         }
         return;
       }
+      return;
     }
     // Civ II menu hotkeys, view mode and city ←/→ (src/ui/commands.ts).
     if (handleHotkey(this, e)) return;
