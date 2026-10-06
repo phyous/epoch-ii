@@ -279,11 +279,18 @@ export function showAdvisorPopup(app: App, l: CouncilLine): void {
       </div>
     </div>`;
   host.appendChild(el);
-  const close = () => {
+  const close = (immediate = false) => {
+    // SHOWME-CARD-OVER-CITY: when navigating into a city (or any panel), remove at once —
+    // the popup sits at z-index 800 above the overlay (100), so a 160 ms fade would leave
+    // the card drawn over the city screen.
+    if (immediate) {
+      el.remove();
+      return;
+    }
     el.classList.add('is-out');
     window.setTimeout(() => el.remove(), 160);
   };
-  const timer = window.setTimeout(close, 16000);
+  const timer = window.setTimeout(() => close(), 16000);
   el.querySelector('[data-testid="advisor-popup-dismiss"]')!.addEventListener('click', () => {
     window.clearTimeout(timer);
     sfxUiClick();
@@ -299,7 +306,11 @@ export function showAdvisorPopup(app: App, l: CouncilLine): void {
   el.querySelector('[data-testid="advisor-popup-act"]')?.addEventListener('click', () => {
     window.clearTimeout(timer);
     sfxUiClick();
-    close();
+    close(true);
     runAction(app, l);
   });
 }
+
+/** E2E / debug: real volunteer-popup entry point (SHOWME-CARD-OVER-CITY). */
+(window as unknown as { __epochShowAdvisorPopup: typeof showAdvisorPopup }).__epochShowAdvisorPopup = showAdvisorPopup;
+

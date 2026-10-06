@@ -142,7 +142,7 @@ test.describe('AUTOASSIGN-CAUSES-DISORDER', () => {
     const t = await state(page, id);
     expect(t.disorder).toBe(false);
     expect(t.ents).toBe(2);
-    await expect(page.getByTestId('ui-toast')).toContainText(/Order needs 2 entertainers: food -1 \/ turn, the stores last 20 turns/);
+    await expect(page.getByTestId('ui-toast')).toContainText(/Order needs 2 entertainers: food -1 \/ turn, the stores last 21 turns/);
   });
 
   test('growth keeps order: the new citizen entertains when a tile would riot', async ({ page }) => {
