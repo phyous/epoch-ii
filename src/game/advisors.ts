@@ -234,7 +234,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     title: 'Military Advisor',
     urgency: militaryUrgency,
     lines: [
-      line(`Forces: ${militaryUnits.length} combat units · ${units.length} total`, {
+      line(`Forces: ${plural(militaryUnits.length, 'combat unit')} · ${units.length} total`, {
         tone: militaryUnits.length === 0 ? 'warn' : undefined,
       }),
       line(`At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {

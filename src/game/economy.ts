@@ -1603,7 +1603,7 @@ export function updateHappiness(
     const before = Math.min(workers, Math.max(0, c.contentBase));
     trace.push({
       id: 'base',
-      label: `Base: ${before} of ${workers} working citizens content${specs ? ` (+${specs} specialist${specs > 1 ? 's' : ''})` : ''}`,
+      label: `Base: ${before} of ${plural(workers, 'working citizen')} content${specs ? ` (+${specs} specialist${specs > 1 ? 's' : ''})` : ''}`,
       happy: 0,
       content: before,
       unhappy: workers - before,

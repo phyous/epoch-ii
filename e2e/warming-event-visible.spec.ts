@@ -58,7 +58,7 @@ test.describe('WARMING-EVENT-INVISIBLE', () => {
     await expect(page.getByTestId('world-event-card-hint')).toContainText('Mass Transit, Solar Plant');
     await expect(page.getByTestId('world-event-card-hint')).toContainText('clean up polluted tiles');
     const texts = await reportTexts(page);
-    expect(texts.some((t) => /^Global warming! \d+ fertile tiles/.test(t))).toBe(true);
+    expect(texts.some((t) => /^Global warming! \d+ fertile tiles?/.test(t))).toBe(true);
     await expect(page.locator('[data-testid="notif"]', { hasText: 'Global warming!' }).first()).toBeAttached();
     await page.getByTestId('world-event-card-ok').click();
     await expect(card).toHaveCount(0);
@@ -104,7 +104,7 @@ test.describe('WARMING-EVENT-INVISIBLE (engine)', () => {
     expect(found).toBeTruthy();
     const e = g.logEntries.find((x: any) => x.text.startsWith('Nuclear winter!'));
     expect(e?.tag).toBe('world');
-    expect(found.text).toMatch(/^Nuclear winter! Fallout darkens the skies and \d+ land tiles freeze\.$/);
+    expect(found.text).toMatch(/^Nuclear winter! Fallout darkens the skies and \d+ land tiles? freezes?\.$/);
   });
 
   test('global warming and its warning are tagged world events', () => {
