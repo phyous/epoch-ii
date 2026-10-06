@@ -7656,7 +7656,7 @@ export class App {
     // UPKEEP-NOTICE-TRUNCATED-390: on the map, a toast ("Game loaded") stacks below the
     // notices that are unfolded for reading instead of covering them.
     const controls = visible(modal)
-      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, [data-testid="city-actions"]')].filter(visible).map((el) => el.getBoundingClientRect())
+      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, .city-land-tools, [data-testid="prod-tabs"], [data-testid="city-actions"]')].filter(visible).map((el) => el.getBoundingClientRect())
       : [...this.root.querySelectorAll('.notif-stack.is-fresh .notif-item.unfold .notif, .notif-stack.is-fresh .notif-item:first-child .notif')]
           .filter(visible)
           .map((el) => el.getBoundingClientRect())
