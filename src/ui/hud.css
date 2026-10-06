@@ -1418,6 +1418,11 @@
 @media (pointer: coarse) {
   .hud2:not(.show-zoom) .map-controls .map-ctl-zoom { display: none; }
 }
+/* COACH-COVERS-NOTICE-390: on a phone the unfolded notices (an upkeep or starvation warning
+ * after a load or End Turn) run under the controls strip; the strip waits until they fold. */
+@media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
+  .hud2:has(.notif-stack.is-fresh:not(.hidden) .notif-item.unfold) .coach-strip { visibility: hidden; }
+}
 /* The controls strip belongs to the map: it steps aside while a moment or window is up. */
 .play-root:has(> .mo-layer) .coach-strip,
 #app:has([data-testid="overlay"]:not(.hidden)) .coach-strip { visibility: hidden; }
