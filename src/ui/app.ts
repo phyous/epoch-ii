@@ -7661,8 +7661,25 @@ export class App {
     const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0 && (el as HTMLElement).getBoundingClientRect().width > 0;
     // UPKEEP-NOTICE-TRUNCATED-390: on the map, a toast ("Game loaded") stacks below the
     // notices that are unfolded for reading instead of covering them.
+    // QUEUE-TOAST-OVERLAP-390: while the window's open animation runs (a 24px slide on phones)
+    // its bars are not where they will settle; measure them at their resting place.
+    const slide = (() => {
+      if (!visible(modal)) return { x: 0, y: 0 };
+      const t = getComputedStyle(modal).transform;
+      if (!t || t === 'none') return { x: 0, y: 0 };
+      try {
+        const m = new DOMMatrixReadOnly(t);
+        return { x: m.m41, y: m.m42 };
+      } catch {
+        return { x: 0, y: 0 };
+      }
+    })();
+    const resting = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return new DOMRect(r.x - slide.x, r.y - slide.y, r.width, r.height);
+    };
     const controls = visible(modal)
-      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, .city-land-tools, [data-testid="prod-tabs"], [data-testid="city-actions"]')].filter(visible).map((el) => el.getBoundingClientRect())
+      ? [...modal.querySelectorAll('.modal-titlebar, .city-head, .city-tabs, .city-land-tools, [data-testid="prod-tabs"], [data-testid="city-actions"]')].filter(visible).map(resting)
       : [...this.root.querySelectorAll('.notif-stack.is-fresh .notif-item.unfold .notif, .notif-stack.is-fresh .notif-item:first-child .notif')]
           .filter(visible)
           .map((el) => el.getBoundingClientRect())
@@ -7686,7 +7703,10 @@ export class App {
     // when a control is in that spot does it go under the top bars instead.
     if (visible(modal)) {
       const safeBottom = parseFloat(getComputedStyle(this.root).getPropertyValue('--safe-bottom')) || 0;
-      const floor = actions.length ? Math.min(...actions.map((c) => c.top)) : Math.min(window.innerHeight, modal.getBoundingClientRect().bottom) - safeBottom;
+      // Only the pinned action bar (Done / Buy) is a floor; a tab bar that happens to sit low
+      // on the screen scrolls away and is just a control to keep clear of.
+      const bar = modal.querySelector('[data-testid="city-actions"]');
+      const floor = Math.min(visible(bar) ? resting(bar).top : Infinity, window.innerHeight - safeBottom, resting(modal).bottom - safeBottom);
       const zone = floor - tr.height - 8;
       if (at(zone) || at(Math.max(...topBars.map((c) => c.bottom), host.top) + 8)) return;
       at(zone);
