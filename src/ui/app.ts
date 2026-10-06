@@ -446,6 +446,9 @@ const BUY_ARM_MS = 8000;
 /** DISBAND-CONFIRM-TOAST: the toast shown on the first Disband press. */
 const isDisbandArmHint = (t: string) => t.startsWith('Disband again (tap, or Shift+D)');
 
+/** QUEUE-AFTER-COINAGE-ETA: Coinage is a perpetual build; queued items wait until the player changes it. */
+const COINAGE_QUEUE_NOTE = 'Coinage never finishes; change the build to start it';
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -8558,6 +8561,10 @@ export class App {
 
     // Build queue
     const queue = Array.isArray(city.queue) ? city.queue : [];
+    // QUEUE-AFTER-COINAGE-ETA: Coinage never completes, so whatever waits behind it (current
+    // build, or a Coinage entry earlier in the queue) has no turn count: it waits.
+    const isCoinage = (id: string | null | undefined) => !!id && !!BUILDINGS.find((b) => b.id === id)?.coinage;
+    const coinageWait = (i: number): boolean => isCoinage(city.production) || queue.slice(0, i).some(isCoinage);
     const queueHtml = `<div class="queue-box" data-testid="city-queue">
         <div class="queue-head">${glyph('queue')} Queue <span class="muted">${queue.length}/${GameClass.QUEUE_MAX}</span>${queue.length ? `<button type="button" class="queue-clear" data-queue-clear data-testid="btn-queue-clear">Clear</button>` : ''}</div>
         ${
@@ -8566,13 +8573,13 @@ export class App {
                 .map(
                   (id, i) => `<li data-testid="queue-item">
                     <span class="queue-name">${escAttr(UNIT_TYPES.find((u) => u.id === id)?.name ?? BUILDINGS.find((b) => b.id === id)?.name ?? id)}</span>
-                    <span class="muted queue-cost">${g.prodCost(id)}</span>
+                    <span class="muted queue-cost">${coinageWait(i) ? 'waits' : g.prodCost(id)}</span>
                     <button type="button" data-queue-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>${glyph('up')}</button>
                     <button type="button" data-queue-del="${i}" aria-label="Remove">${glyph('close')}</button>
                   </li>`
                 )
                 .join('')}</ol>`
-            : `<div class="muted queue-empty">Tap <strong>+</strong> beside an item to queue it after ${escAttr(prodName)}.</div>`
+            : `<div class="muted queue-empty">Tap <strong>+</strong> beside an item to queue it after ${escAttr(prodName)}${coinage ? ` (${COINAGE_QUEUE_NOTE})` : ''}.</div>`
         }
       </div>`;
     const spaceLink = (() => {
@@ -8602,6 +8609,10 @@ export class App {
                     const active = city.production === id ? ' active' : '';
                     const tip = escAttr(blurb ? `${name} — ${blurb}${note ? ` — ${note}` : ''}` : name);
                     const queued = (city.queue ?? []).includes(id);
+                    // QUEUE-DUPLICATE-IMPROVEMENT: an improvement / wonder already current, queued
+                    // or built is greyed out (a tap says why); units queue any number of times.
+                    const qBlock = city.production ? g.queueBlockReason(city, id) : null;
+                    const qTitle = qBlock ?? (coinage ? `Add ${name} to the build queue (Coinage never finishes; change the build to start it)` : `Add ${name} to the build queue`);
                     return `<div class="prod-item"><button type="button" data-prod="${id}" class="prod-row${extraClass}${active}" title="${tip}" data-testid="prod-row-${id}"${locked ? ' disabled aria-disabled="true"' : ''}>
                       <span class="prod-icon">${iconHtml}</span>
                       <span class="prod-meta">
@@ -8611,7 +8622,7 @@ export class App {
                       </span>
                       <span class="prod-cost cost">(${cost})</span>
                       <span class="prod-eta" data-testid="prod-eta-${id}">${etaForCost(cost, id)}</span>
-                    </button><button type="button" class="pedia-help prod-help" data-pedia-open="${id}" data-testid="prod-help-${id}" title="${escAttr(name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(name)}">?</button><button type="button" class="prod-queue-add${queued ? ' queued' : ''}" data-enqueue="${id}" data-testid="enqueue-${id}" title="Add ${escAttr(name)} to the build queue" aria-label="Queue ${escAttr(name)}">+</button></div>`;
+                    </button><button type="button" class="pedia-help prod-help" data-pedia-open="${id}" data-testid="prod-help-${id}" title="${escAttr(name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(name)}">?</button><button type="button" class="prod-queue-add${queued ? ' queued' : ''}${qBlock ? ' is-blocked' : ''}" data-enqueue="${id}" data-testid="enqueue-${id}" title="${escAttr(qTitle)}" aria-label="Queue ${escAttr(name)}"${qBlock ? ` aria-disabled="true" data-queue-block="${escAttr(qBlock)}"` : ''}>+</button></div>`;
                   };
                   const unitBtns = units
                     .map((id) => {
@@ -8856,16 +8867,17 @@ export class App {
     const queueRows = queue
       .map((id, i) => {
         const cost = g.prodCost(id);
-        const eta = turnsFor(cost, ahead);
+        const waits = coinageWait(i);
+        const eta = waits ? 'waits' : isCoinage(id) ? 'never ends' : turnsFor(cost, ahead);
         ahead += cost;
         const u = UNIT_TYPES.find((x) => x.id === id);
         const b = BUILDINGS.find((x) => x.id === id);
         const art = u ? `<span class="prod-unit-sprite" style="${this.unitSpriteStyle(id, 32, city.civId)}"></span>` : `<span class="bld-icon${b?.wonder ? ' wonder-art' : ''}" style="${this.buildingIconStyle(id, 32)}"></span>`;
-        const sub = u ? `Defence ${u.defense}` : (b?.effect || '').replace(/^Wonder:\s*/, '');
+        const sub = waits ? 'Waits — Coinage runs until you change it' : u ? `Defence ${u.defense}` : (b?.effect || '').replace(/^Wonder:\s*/, '');
         return `<li class="city-q-row" data-testid="queue-item" title="${escAttr(`${u?.name ?? b?.name ?? id}${sub ? ` — ${sub}` : ''}`)}">
             ${art}
             <span class="queue-name"><span class="city-q-name">${escAttr(u?.name ?? b?.name ?? id)}</span><span class="city-q-sub">${escAttr(sub)}</span></span>
-            <span class="city-q-eta queue-cost">${eta}</span>
+            <span class="city-q-eta queue-cost" data-testid="queue-eta">${eta}</span>
             <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-up="${i}" aria-label="Move up" title="Move up" ${i === 0 ? 'disabled' : ''}>${glyph('up')}</button>
             <button type="button" class="btn btn--ghost btn--icon city-q-btn" data-queue-del="${i}" aria-label="Remove" title="Remove">${glyph('close')}</button>
           </li>`;
@@ -8889,7 +8901,7 @@ export class App {
         </div>
       </section>`;
     const catalogSec = `<section class="city-sec city-catalog" data-tab="production" data-testid="city-catalog"${this.cityCatalog ? '' : ' hidden'}>
-        <div class="city-eyebrow"><span>Change production</span><span class="city-eyebrow-r">+ queues after ${escAttr(prodName)}</span></div>
+        <div class="city-eyebrow"><span>Change production</span><span class="city-eyebrow-r" data-testid="queue-after-hint">+ queues after ${escAttr(prodName)}${coinage ? ` (${COINAGE_QUEUE_NOTE})` : ''}</span></div>
         <div class="prod-tabs city-subtabs" data-testid="prod-tabs" role="group" aria-label="Catalogue">
           <button type="button" data-prod-tab="units" aria-pressed="${this.cityProdTab === 'units'}" class="${this.cityProdTab === 'units' ? 'active' : ''}">Units</button>
           <button type="button" data-prod-tab="buildings" aria-pressed="${this.cityProdTab === 'buildings'}" class="${this.cityProdTab === 'buildings' ? 'active' : ''}">Buildings</button>

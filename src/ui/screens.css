@@ -286,6 +286,8 @@
   line-height: 1;
 }
 .prod-queue-add.queued { color: var(--accent-brass); }
+/* QUEUE-DUPLICATE-IMPROVEMENT: already current / queued / built: greyed, a tap says why. */
+.prod-queue-add.is-blocked { opacity: 0.35; cursor: not-allowed; }
 .prod-note {
   font-size: var(--fs-caption);
   color: var(--negative);
