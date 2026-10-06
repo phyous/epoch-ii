@@ -666,7 +666,8 @@ export function arrangeCity(city: City, map: GameMap, opts: { civ?: CivState } =
       }
       // Order first — also when it costs food (both placements starve, or the stores cover it).
       apply(worked, ents);
-      const lasts = m.food < 0 ? Math.floor(box / -m.food) : 0;
+      // AUTOASSIGN-STARVE-ETA-MISMATCH: same ETA as the Growth line / turn report (not floor(box/deficit)).
+      const lasts = m.food < 0 ? starveTurnsLeft(box, m.food) : 0;
       // AUTOARRANGE-ORDER-NEEDS-0-ENTERTAINERS: with no entertainer the deficit is the land's,
       // not order's. STARVE-WARN-SIZE1-NEVER-SHRINKS: a size-1 city never starves smaller.
       const stores = `the stores last ${lasts} turn${lasts === 1 ? '' : 's'}`;
@@ -1470,6 +1471,17 @@ export function setFoodRow(row: number): void {
 
 export function foodNeeded(city: City): number {
   return (city.size + 1) * foodRow;
+}
+
+/**
+ * AUTOASSIGN-STARVE-ETA-MISMATCH / GROWTH-REPORT-STARVING-MISMATCH: turns until processCity
+ * empties the food box and shrinks the city (or disbands a food unit). Matches the Growth
+ * line (`ceil((food + 1) / -net)`) and the turn-report foresight (`floor(food / -net) + 1`).
+ * `foodPerTurn` must be negative; otherwise returns 0.
+ */
+export function starveTurnsLeft(food: number, foodPerTurn: number): number {
+  if (!(foodPerTurn < 0)) return 0;
+  return Math.max(1, Math.ceil((Math.max(0, food) + 1) / -foodPerTurn));
 }
 
 /** Food kept in the box after growing (Granary keeps half the box). */

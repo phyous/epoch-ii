@@ -7,7 +7,7 @@
 import type { App } from './app';
 import type { City } from '../game/types';
 import { UNIT_TYPES } from '../game/types';
-import { arrangeCity, canGrow, foodKeptOnGrowth, ensureWorkedTiles } from '../game/economy';
+import { arrangeCity, canGrow, foodKeptOnGrowth, ensureWorkedTiles, starveTurnsLeft } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
 import { emptyState } from './emptyState';
@@ -120,7 +120,7 @@ export function foodBoxHtml(city: City, foodPerTurn: number, needed: number, opt
   } else if (foodPerTurn < 0 && (city.size > 1 || opts.settlers || opts.foodUnitName)) {
     // STARVE-WARN-SIZE1-NEVER-SHRINKS / STARVE-WARN-WRONG-UNIT: empty granary disbands the
     // supported Settler/Engineers the engine would pick; only size > 1 shrinks.
-    const n = Math.max(1, Math.ceil((city.food + 1) / -foodPerTurn));
+    const n = starveTurnsLeft(city.food, foodPerTurn);
     const unit = opts.foodUnitName || (opts.settlers ? 'Settler' : '');
     eta = unit
       ? `${unit} disbanded in <strong data-testid="food-turns">${n}</strong> turn${n === 1 ? '' : 's'}`

@@ -14,7 +14,7 @@ import { citizenSrc, type CitizenKind } from './eraArt';
 import { playExit } from './motion';
 import { SPACE_CAPS, SPACE_PART_IDS, MODULE_LABEL, MODULE_KINDS, MODULE_KIND_CAP, nextModuleKind, type SpacePartSlot } from '../game/space';
 import type { SpaceModuleKind } from '../game/types';
-import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp } from '../game/economy';
+import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp, starveTurnsLeft } from '../game/economy';
 import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } from '../game/government';
 import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
@@ -922,7 +922,7 @@ export function renderCitiesTab(app: App): string {
   const growCell = (r: CityRow): string => {
     if (r.grow != null) return `${r.grow}t`;
     if (r.food < 0) {
-      const n = Math.max(1, Math.ceil((r.city.food + 1) / -r.food));
+      const n = starveTurnsLeft(r.city.food, r.food);
       const when = plural(n, 'turn');
       return r.starveUnit
         ? `<span class="neg" title="${esc(r.starveUnit)} disbanded when the food box empties (${when})">${esc(r.starveUnit)} lost in ${n}t</span>`
