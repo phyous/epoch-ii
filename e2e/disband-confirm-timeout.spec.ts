@@ -95,4 +95,48 @@ test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
     expect(await alive(page, id)).toBe(true);
     await ctx.close();
   });
+
+  test('DISBAND-CONFIRM-TOAST: the arming hint goes as soon as the unit is disbanded, or the arm is cancelled', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await boot(page);
+    const toast = page.getByTestId('ui-toast');
+    // Disbanded: the hint is gone at once (it used to linger for its full 1.8 s).
+    let id = await spawnWarrior(page);
+    await page.evaluate(() => (window as unknown as W).__epochApp.focusPlayShell?.());
+    await page.keyboard.press('Shift+D');
+    await expect(toast).toBeVisible();
+    await expect(toast).toContainText('Disband again (tap, or Shift+D)');
+    await page.keyboard.press('Shift+D');
+    await expect.poll(() => alive(page, id)).toBe(false);
+    await expect(toast).toBeHidden({ timeout: 400 });
+    // Cancelled by selecting another unit: the hint goes with the arm.
+    id = await spawnWarrior(page);
+    const other = await spawnWarrior(page);
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      w.__epochGame.selectedUnitId = id;
+      w.__epochApp.updateHUD();
+      w.__epochApp.focusPlayShell?.();
+    }, id);
+    await page.keyboard.press('Shift+D');
+    await expect(toast).toContainText('Disband again');
+    await page.evaluate((o) => {
+      const w = window as unknown as W;
+      w.__epochGame.selectedUnitId = o;
+      w.__epochApp.updateHUD();
+    }, other);
+    await expect(toast).toBeHidden({ timeout: 800 });
+    await expect(page.locator('[data-testid="btn-disband"]').filter({ hasText: 'Confirm?' })).toHaveCount(0);
+    expect(await alive(page, id)).toBe(true);
+    // Back on the first unit, one press arms afresh (it is not still half-armed).
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      w.__epochGame.selectedUnitId = id;
+      w.__epochApp.updateHUD();
+      w.__epochApp.focusPlayShell?.();
+    }, id);
+    await page.keyboard.press('Shift+D');
+    await expect(disbandBtn(page)).toContainText('Confirm? (8s)');
+    expect(await alive(page, id)).toBe(true);
+  });
 });

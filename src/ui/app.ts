@@ -441,6 +441,8 @@ export function cityLossFootnotes(messages: string[]): string[] {
 
 /** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
 const DISBAND_ARM_MS = 8000;
+/** DISBAND-CONFIRM-TOAST: the toast shown on the first Disband press. */
+const isDisbandArmHint = (t: string) => t.startsWith('Disband again (tap, or Shift+D)');
 
 export class App {
   root: HTMLElement;
@@ -1957,6 +1959,11 @@ export class App {
 
   /** Tick the armed Disband countdown in place (bar and More sheet); revert stale labels. */
   syncDisbandCountdown(): void {
+    // DISBAND-CONFIRM-TOAST: selecting another unit (or losing this one) cancels the arm.
+    if (this.disbandArmedId !== null && this.disbandArmTick !== null && this.game?.selectedUnitId !== this.disbandArmedId) {
+      this.expireDisbandArm();
+      return;
+    }
     const armed = this.disbandArmedId !== null && this.game?.selectedUnitId === this.disbandArmedId;
     this.root.querySelectorAll<HTMLElement>('[data-action="disband"]').forEach((b) => {
       const label = b.querySelector('.act-label');
@@ -1981,6 +1988,9 @@ export class App {
     this.syncDisbandCountdown();
     const g = this.game;
     const u = id !== null && g ? g.units.find((x) => x.id === id) : undefined;
+    // DISBAND-CONFIRM-TOAST: never leave the arming hint up after the arm is gone; the
+    // 'Disband cancelled' toast replaces it when the unit is still the one selected.
+    this.hideToast(isDisbandArmHint);
     if (u && g && !g.gameOver && g.selectedUnitId === id) {
       this.showToast(`Disband cancelled: ${g.getUnitType(u.typeId)?.name ?? 'the unit'} stays. Press Disband to start again.`);
     }
@@ -4733,8 +4743,7 @@ export class App {
       this.turnReportItems = [];
       el.classList.add('turn-report--quiet');
       el.classList.remove('hidden');
-      if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
-      this.turnReportTimer = window.setTimeout(() => this.hideTurnReport(), 3500);
+      this.armTurnReportFade(3500);
       return;
     }
     el.classList.remove('turn-report--quiet');
@@ -4759,9 +4768,48 @@ export class App {
       ${more > 0 ? `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">+${more} more — open the log</button>` : `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">Open the full log</button>`}`;
     this.turnReportItems = shown;
     el.classList.remove('hidden');
-    if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
     // Auto-fade after a while so it never parks over the map forever.
-    this.turnReportTimer = window.setTimeout(() => this.hideTurnReport(), 14000);
+    this.armTurnReportFade(14000);
+  }
+
+  /**
+   * TURN-REPORT-AUTOCLOSE: the report's auto-fade only counts down while nothing covers it.
+   * afterTurn() opens an AI audience (tribute demand, herald), an engine prompt or a picker
+   * and the report is shown right behind it; its fade used to run under the popup, so the
+   * report vanished just as the player answered. While a popup is up the clock is held, and
+   * once the last one closes the report gets its full reading time again.
+   */
+  armTurnReportFade(ms: number): void {
+    if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
+    let left = ms;
+    let covered = false;
+    const step = 250;
+    const tick = () => {
+      if (this.turnReportCovered()) {
+        covered = true;
+      } else if (covered) {
+        covered = false;
+        left = ms;
+      } else {
+        left -= step;
+        if (left <= 0) {
+          this.turnReportTimer = null;
+          this.hideTurnReport();
+          return;
+        }
+      }
+      this.turnReportTimer = window.setTimeout(tick, step);
+    };
+    covered = this.turnReportCovered();
+    this.turnReportTimer = window.setTimeout(tick, step);
+  }
+
+  /** A modal, audience, moment card or confirm is over the map (the report is not readable). */
+  turnReportCovered(): boolean {
+    const ov = this.root.querySelector('[data-testid="overlay"]');
+    if (ov && !ov.classList.contains('hidden')) return true;
+    if (this.root.querySelector('[data-testid="moment-layer"]:not(.hidden), [data-testid="herald"], .confirm-layer')) return true;
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
   }
 
   turnReportItems: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
@@ -5175,6 +5223,8 @@ export class App {
         this.clearDisbandArmTimers();
         this.disbandArmedId = null;
         this.disbandOpenedSheet = false;
+        // DISBAND-CONFIRM-TOAST: the arming hint goes as soon as the unit is gone.
+        this.hideToast(isDisbandArmHint);
         // Civ II: disbanding inside a city adds half the unit's shields to production.
         const dmsg = g.disbandUnit(u);
         g.selectedUnitId = null;
@@ -7367,6 +7417,16 @@ export class App {
       toast.classList.add('hidden');
       this.toastTimer = null;
     }, 1800);
+  }
+
+  /** Hide the toast now (only when `only` matches its text, if given). */
+  hideToast(only?: (text: string) => boolean): void {
+    const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
+    if (!toast || toast.classList.contains('hidden')) return;
+    if (only && !only(toast.textContent ?? '')) return;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = null;
+    toast.classList.add('hidden');
   }
 
   /** Brief Oak & Brass ATK→DEF combat panel when lastCombatFeedback is new. */
