@@ -5274,8 +5274,8 @@ export class Game {
   }
 
   /**
-   * Units a city pays for, cheapest-to-lose first (furthest from home first).
-   * Homeless units (start units, barbarians) are free.
+   * Units a city pays for (furthest from home first). Homeless units (start units,
+   * barbarians) are free. The shield-upkeep disband order is upkeepDisbandOrder.
    */
   supportedUnits(city: City): Unit[] {
     return this.units
@@ -5285,6 +5285,61 @@ export class Game {
           cheb(this.map, b.x, b.y, city.x, city.y) -
             cheb(this.map, a.x, a.y, city.x, city.y) || b.id - a.id
       );
+  }
+
+  /**
+   * UPKEEP-DISBANDS-NEW-UNIT: the order a city gives up units when its shields cannot pay
+   * upkeep — least valuable first: obsolete units, then the lowest build cost, then the
+   * weakest, then the oldest (so a just-built or just-bought unit goes last among equals).
+   * Units that cost no shields (Fanatics under Fundamentalism) are never picked: losing
+   * them would not help. Used by processCity, the foresight warning and the Buy dialog
+   * (with `extra`, a hypothetical unit about to be completed), so all three agree.
+   */
+  upkeepDisbandOrder(city: City, extra?: Unit): Unit[] {
+    const civ = this.civs[city.civId];
+    if (!civ) return [];
+    const gov = activeGovernment(civ);
+    const units = this.units.filter((u) => u.homeCityId === city.id && u.civId === city.civId);
+    if (extra) units.push(extra);
+    const freeUnit = (u: Unit): boolean => {
+      const ut = this.getUnitType(u.typeId);
+      return !!(gov.freeGovUnits && ut.govOnly && ut.govOnly === civ.government && civ.anarchyTurns <= 0);
+    };
+    const key = (u: Unit) => {
+      const ut = this.getUnitType(u.typeId);
+      return { obsolete: this.upgradeTarget(u) ? 0 : 1, cost: ut.cost, strength: ut.attack + ut.defense, id: u.id };
+    };
+    return units
+      .filter((u) => !freeUnit(u))
+      .map((u) => ({ u, k: key(u) }))
+      .sort((a, b) => a.k.obsolete - b.k.obsolete || a.k.cost - b.k.cost || a.k.strength - b.k.strength || a.k.id - b.k.id)
+      .map((x) => x.u);
+  }
+
+  /** Units the next upkeep shortfall of `deficit` shields would disband (same pick as processCity). */
+  upkeepDisbandPick(city: City, deficit: number, extra?: Unit): Unit[] {
+    return deficit > 0 ? this.upkeepDisbandOrder(city, extra).slice(0, deficit) : [];
+  }
+
+  /**
+   * Buy dialog: if finishing unit `typeId` in `city` would leave its shields unable to pay
+   * upkeep, how short it would be and which units would then be disbanded. Null if fine
+   * (or the item is not a unit).
+   */
+  upkeepShortfallIfCompleted(city: City, typeId: string): { deficit: number; units: Unit[] } | null {
+    const civ = this.civs[city.civId];
+    const ut = UNIT_TYPES.find((u) => u.id === typeId);
+    if (!civ || !ut || civ.isBarbarian) return null;
+    const ghost = { id: Number.MAX_SAFE_INTEGER, typeId, civId: city.civId, homeCityId: city.id, x: city.x, y: city.y } as unknown as Unit;
+    this.units.push(ghost);
+    try {
+      const y = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+      if (y.shields >= 0) return null;
+      return { deficit: -y.shields, units: this.upkeepDisbandPick(city, -y.shields) };
+    } finally {
+      const i = this.units.indexOf(ghost);
+      if (i >= 0) this.units.splice(i, 1);
+    }
   }
 
   /**
@@ -6016,14 +6071,10 @@ export class Game {
       city.disorderTurns = 0;
     }
 
-    // Unit support: shield shortfall disbands units (furthest from home first).
+    // Unit support: shield shortfall disbands the least valuable units first
+    // (UPKEEP-DISBANDS-NEW-UNIT: obsolete, cheapest, weakest, oldest; see upkeepDisbandOrder).
     if (yld.shields < 0) {
-      let deficit = -yld.shields;
-      for (const u of this.supportedUnits(city)) {
-        if (deficit <= 0) break;
-        this.disbandForSupport(u, city, 'shields');
-        deficit -= 1;
-      }
+      for (const u of this.upkeepDisbandPick(city, -yld.shields)) this.disbandForSupport(u, city, 'shields');
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
 

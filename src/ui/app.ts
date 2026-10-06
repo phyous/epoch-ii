@@ -4265,7 +4265,12 @@ export class App {
     for (const c of g.cities) {
       if (c.civId !== civ.id) continue;
       const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
-      if (y.shields < 0) out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): a unit will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
+      if (y.shields < 0) {
+        // UPKEEP-DISBANDS-NEW-UNIT: name the unit(s) processCity will actually disband.
+        const who = g.upkeepDisbandPick(c, -y.shields).map((u) => g.getUnitType(u.typeId).name);
+        const names = who.length ? who.join(', ') : 'a unit';
+        out.push({ text: `${c.name} cannot pay unit upkeep (${y.shields} shields): ${names} will be disbanded next turn.`, x: c.x, y: c.y, cityId: c.id });
+      }
       if (c.food + y.food < 0) {
         // STARVE-WARN-WRONG-UNIT: same pick as processCity (first supported settler-flagged
         // unit — Settler or Engineers), not a hard-coded "Settler".
@@ -8744,12 +8749,20 @@ export class App {
     overlay.querySelector('[data-testid="btn-hurry"]')?.addEventListener('click', (ev) => {
       // CSC-08: Buy asks first (dialog on desktop, second tap on touch) and names the cost.
       const btn = ev.currentTarget as HTMLElement;
+      // UPKEEP-DISBANDS-NEW-UNIT: warn when the finished unit would leave the city short of
+      // shields for upkeep, naming what would be disbanded (the same pick as the engine).
+      const short = city.production ? g.upkeepShortfallIfCompleted(city, city.production) : null;
+      const upkeepWarn = short
+        ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${short.units.map((u) => g.getUnitType(u.typeId).name).join(', ') || 'a unit'} would be disbanded.`
+        : '';
+      const pt = (ev as PointerEvent).pointerType;
+      if (upkeepWarn && btn.dataset.armed !== '1' && (pt === 'touch' || pt === 'pen' || (!pt && this.usesTouch()))) this.showToast(upkeepWarn);
       confirmAction(
         this,
         btn,
         {
           title: `Buy ${escAttr(prodName)}?`,
-          body: `Spend <strong data-testid="buy-cost">${hurry.cost} gold</strong> to finish ${escAttr(prodName)} in ${escAttr(city.name)} next turn. Treasury: ${g.playerCiv.gold} gold → ${g.playerCiv.gold - hurry.cost}.`,
+          body: `Spend <strong data-testid="buy-cost">${hurry.cost} gold</strong> to finish ${escAttr(prodName)} in ${escAttr(city.name)} next turn. Treasury: ${g.playerCiv.gold} gold → ${g.playerCiv.gold - hurry.cost}.${upkeepWarn ? `<br><span class="buy-upkeep-warn" data-testid="buy-upkeep-warn">⚠ ${escAttr(upkeepWarn)}</span>` : ''}`,
           confirmLabel: `Buy for ${hurry.cost}g`,
           testId: 'buy-confirm',
           armedLabel: `Tap again: spend ${hurry.cost} gold`,

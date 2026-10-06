@@ -373,3 +373,73 @@ test.describe('SAVES-SCROLL-RESET (phone)', () => {
     expect(await body.evaluate((b: HTMLElement) => b.scrollTop)).toBe(before);
   });
 });
+
+/** A city whose shields exactly pay upkeep for its homed Warriors (net 0); then optionally a new Rifleman. */
+async function upkeepFixture(page: Page, opts: { ai?: boolean; rifleman?: boolean }) {
+  return page.evaluate((o) => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    w.__epochApp.hideOverlay();
+    const pid = g.config.playerCivId;
+    const city = g.cities.find((c: any) => (o.ai ? c.civId !== pid && c.civId !== 19 : c.civId === pid))!;
+    for (const u of [...g.units]) if (u.homeCityId === city.id) g.removeUnit(u, 'disband');
+    city.production = 'warrior';
+    city.shields = 0;
+    const spawn = (type: string) => {
+      const u = g.spawnUnit(city.civId, type, city.x, city.y);
+      u.homeCityId = city.id;
+      return u;
+    };
+    if (o.ai) {
+      // AI: plenty of Warriors, well beyond what its shields pay for.
+      for (let i = 0; i < 30; i++) spawn('warrior');
+    } else {
+      // Player: add Warriors until the foresight warning appears, then drop the last (net 0).
+      const short = () => w.__epochApp.foresightWarnings().some((x: any) => x.cityId === city.id && /unit upkeep/.test(x.text));
+      let guard = 0;
+      let last: any = null;
+      while (!short() && guard++ < 60) last = spawn('warrior');
+      if (last) g.removeUnit(last, 'disband');
+    }
+    if (o.rifleman) spawn('rifleman');
+    return { id: city.id, name: city.name, warriors: g.units.filter((u: any) => u.homeCityId === city.id && u.typeId === 'warrior').length };
+  }, opts);
+}
+
+test.describe('UPKEEP-DISBANDS-NEW-UNIT', () => {
+  for (const ai of [false, true]) {
+    test(`${ai ? 'an AI' : 'a player'} city short of upkeep disbands an old Warrior, not the new Rifleman${ai ? '' : '; the warning names it'}`, async ({ page }) => {
+      await boot(page);
+      const f = await upkeepFixture(page, { ai, rifleman: true });
+      expect(f.warriors).toBeGreaterThan(0);
+      if (!ai) {
+        const warn = await page.evaluate(() => (window as unknown as W).__epochApp.foresightWarnings().map((x: any) => x.text));
+        expect(warn).toContain(`${f.name} cannot pay unit upkeep (-1 shields): Warrior will be disbanded next turn.`);
+      }
+      const r = await page.evaluate((id) => {
+        const g = (window as unknown as W).__epochGame;
+        const city = g.cities.find((c: any) => c.id === id)!;
+        g.processCity(city);
+        const left = g.units.filter((u: any) => u.homeCityId === id);
+        return { rifle: left.filter((u: any) => u.typeId === 'rifleman').length, warriors: left.filter((u: any) => u.typeId === 'warrior').length };
+      }, f.id);
+      expect(r.rifle).toBe(1);
+      if (ai) expect(r.warriors).toBeLessThan(f.warriors);
+      else expect(r.warriors).toBe(f.warriors - 1);
+    });
+  }
+
+  test('the Buy dialog warns when the bought unit would leave upkeep unpaid, naming what would be disbanded', async ({ page }) => {
+    await boot(page);
+    const f = await upkeepFixture(page, {});
+    await page.evaluate((id) => {
+      const w = window as unknown as W;
+      w.__epochGame.playerCiv.gold = 5000;
+      w.__epochApp.openCityById(id);
+    }, f.id);
+    await page.getByTestId('btn-hurry').click();
+    const warn = page.getByTestId('buy-upkeep-warn');
+    await expect(warn).toBeVisible();
+    await expect(warn).toContainText(`${f.name} could not pay unit upkeep with it (−1 shield): Warrior would be disbanded.`);
+  });
+});
