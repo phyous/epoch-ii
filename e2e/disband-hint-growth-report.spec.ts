@@ -136,3 +136,124 @@ test.describe('CLIMATE-WARNING-LOG-TRIMMED', () => {
     await expect(page.getByTestId('log-view')).toContainText('Climate scientists warn of global warming');
   });
 });
+
+/** Pollute a clean land tile 1 from the city of `which` during the next End Turn. */
+async function polluteDuringEndTurn(page: Page, which: 'mine' | 'rival', withLog: boolean) {
+  return page.evaluate(
+    ({ which, withLog }) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      w.__epochApp.hideOverlay();
+      const pid = g.config.playerCivId;
+      const c = g.cities.find((x: any) => (which === 'mine' ? x.civId === pid : x.civId !== pid && x.civId !== 19));
+      let t: any = null;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+        const cand = g.map.tiles[c.y + dy]?.[c.x + dx];
+        if (cand && cand.terrain !== 'ocean' && !cand.pollution) {
+          t = cand;
+          break;
+        }
+      }
+      if (which === 'rival') {
+        // Keep it away from our cities.
+        for (const m of g.cities.filter((x: any) => x.civId === pid)) if (Math.max(Math.abs(m.x - t.x), Math.abs(m.y - t.y)) <= 2) return null;
+      }
+      const orig = g.endTurn.bind(g);
+      g.endTurn = () => {
+        const r = orig();
+        t.pollution = true;
+        if (withLog) g.log(`Pollution near ${c.name}.`, 'pollution', null, which === 'mine' ? undefined : [c.civId]);
+        delete g.endTurn;
+        return r;
+      };
+      w.__epochApp.doEndTurn();
+      return c.name as string;
+    },
+    { which, withLog }
+  );
+}
+
+test.describe('QUIET-YEAR-WITH-POLLUTION', () => {
+  test('new pollution near our city is a report item with a hint, not a quiet year', async ({ page }) => {
+    await boot(page);
+    const name = await polluteDuringEndTurn(page, 'mine', false);
+    await expect(page.getByTestId('turn-report')).toBeVisible();
+    await expect(page.getByTestId('turn-report-quiet')).toHaveCount(0);
+    const item = page.locator('[data-testid="turn-report"] .turn-report-text', { hasText: `Pollution appeared near ${name}.` });
+    await expect(item).toHaveCount(1);
+    await expect(item).toContainText('Settlers or Engineers clean them (p)');
+    await expect(page.locator('[data-testid="notif"]', { hasText: `Pollution appeared near ${name}` }).first()).toBeAttached();
+  });
+
+  test("with the engine's log line too it is listed once", async ({ page }) => {
+    await boot(page);
+    const name = await polluteDuringEndTurn(page, 'mine', true);
+    await expect(page.getByTestId('turn-report')).toBeVisible();
+    const texts = await page.locator('[data-testid="turn-report"] .turn-report-text').allTextContents();
+    expect(texts.filter((t) => t.includes(`Pollution appeared near ${name}.`)).length).toBe(1);
+    expect(texts.some((t) => t === `Pollution near ${name}.`)).toBe(false);
+  });
+
+  test('rival-only pollution stays out of the report', async ({ page }) => {
+    await boot(page);
+    const name = await polluteDuringEndTurn(page, 'rival', true);
+    test.skip(!name, 'rival city too close to ours in this map');
+    await expect(page.getByTestId('turn-report')).toBeVisible();
+    const texts = await page.locator('[data-testid="turn-report"] .turn-report-text').allTextContents();
+    expect(texts.join(' | ')).not.toContain('Pollution');
+  });
+});
+
+test.describe('BUY-CONFIRM-WINDOW-SHORT (phone)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test.describe.configure({ timeout: 60_000 });
+
+  const openBuy = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      w.__epochApp.hideOverlay();
+      const city = g.cities.find((c: any) => c.civId === g.config.playerCivId)!;
+      const imp = ['library', 'temple', 'granary', 'barracks', 'marketplace', 'city_walls'].find((id) => !city.buildings.includes(id) && g.cityCanProduce(city, id))!;
+      g.setProduction(city.id, imp);
+      city.shields = 0;
+      city.boughtTurn = undefined;
+      city.completedTurn = undefined;
+      g.playerCiv.gold = 5000;
+      w.__epochApp.openCityById(city.id);
+      return city.id;
+    });
+  const gold = (page: Page) => page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold as number);
+
+  test('the armed Buy counts down from 8 s, the hint lasts, and a tap 5 s later still buys', async ({ page }) => {
+    await boot(page);
+    await openBuy(page);
+    const buy = page.getByTestId('btn-hurry');
+    await buy.scrollIntoViewIfNeeded();
+    await buy.tap();
+    await expect(buy).toContainText(/Confirm\? \(8s\) · \d+ gold/);
+    const toast = page.getByTestId('ui-toast');
+    await expect(toast).toContainText('Tap Buy again within 8 s');
+    const g0 = await gold(page);
+    await page.waitForTimeout(5000);
+    expect(await toast.isVisible()).toBe(true);
+    expect(await buy.textContent()).toMatch(/Confirm\? \([1-3]s\)/);
+    expect(await gold(page)).toBe(g0);
+    await buy.tap();
+    await expect.poll(() => gold(page)).toBeLessThan(g0);
+  });
+
+  test('when the window lapses the button reverts visibly and nothing is bought', async ({ page }) => {
+    await boot(page);
+    await openBuy(page);
+    const buy = page.getByTestId('btn-hurry');
+    await buy.scrollIntoViewIfNeeded();
+    const g0 = await gold(page);
+    await buy.tap();
+    await expect(buy).toContainText('Confirm?');
+    await expect(page.getByTestId('ui-toast')).toContainText('Purchase not made', { timeout: 10_000 });
+    await expect(buy).not.toContainText('Confirm?');
+    await expect(buy).not.toHaveClass(/armed/);
+    expect(await gold(page)).toBe(g0);
+  });
+});

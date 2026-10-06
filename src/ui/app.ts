@@ -441,6 +441,8 @@ export function cityLossFootnotes(messages: string[]): string[] {
 
 /** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
 const DISBAND_ARM_MS = 8000;
+/** BUY-CONFIRM-WINDOW-SHORT: the touch Buy tap-again window (same as Disband). */
+const BUY_ARM_MS = 8000;
 /** DISBAND-CONFIRM-TOAST: the toast shown on the first Disband press. */
 const isDisbandArmHint = (t: string) => t.startsWith('Disband again (tap, or Shift+D)');
 
@@ -4531,6 +4533,7 @@ export class App {
     this.clearAttackPreview();
     const seqBefore = g.combatFeedbackSeq;
     const snap = this.snapshotPlayer();
+    const pollBefore = this.pollutedNearMine();
     // NO-TOAST-DISCOVERY / GOV-TAKES-EFFECT: what End Turn gave the player lands in the stack.
     const techsBefore = new Set(g.playerCiv.techs);
     const govBefore = g.playerCiv.government;
@@ -4550,7 +4553,8 @@ export class App {
     // Every fight since the last report: your own attacks this turn (after the fact)
     // and everything the AI did to you during End Turn.
     const since = this.reportBattleSeq;
-    this.lastTurnDiff = { snap, battles: this.combatHistory.filter((b) => b.seq > since) };
+    const pollution = [...this.pollutedNearMine()].filter(([k]) => !pollBefore.has(k)).map(([, v]) => v);
+    this.lastTurnDiff = { snap, battles: this.combatHistory.filter((b) => b.seq > since), pollution };
     this.reportBattleSeq = this.battleSeq;
     this.runAutosave();
     // Year ribbon and queued moments (tech, wonder, era, palace…) play before the report.
@@ -4699,6 +4703,24 @@ export class App {
           ? { text, kind: e.kind, x: at.x, y: at.y, cityId: at.cityId }
           : { text, kind: e.kind, x: city?.x, y: city?.y, cityId: city?.id }
       );
+    }
+    // QUIET-YEAR-WITH-POLLUTION: new pollution near our cities is a report item (from the
+    // map itself, so it never depends on a log line surviving), with what to do about it.
+    if (diff?.pollution?.length) {
+      const byCity = new Map<number, { name: string; tiles: { x: number; y: number }[] }>();
+      for (const p of diff.pollution) {
+        const e = byCity.get(p.cityId) ?? { name: p.cityName, tiles: [] };
+        e.tiles.push({ x: p.x, y: p.y });
+        byCity.set(p.cityId, e);
+      }
+      for (const { name, tiles } of byCity.values()) {
+        const text = tiles.length === 1 ? `Pollution appeared near ${name}.` : `Pollution appeared near ${name} (${tiles.length} tiles).`;
+        if (!cityReportAllows(text) || seen.has(text)) continue;
+        // The engine's own 'Pollution near X.' line says the same thing.
+        for (let i = picks.length - 1; i >= 0; i--) if (picks[i]!.text === `Pollution near ${name}.`) picks.splice(i, 1);
+        seen.add(text);
+        picks.push({ text, kind: 'pollution', x: tiles[0]!.x, y: tiles[0]!.y, sub: 'Polluted tiles yield less and feed global warming: Settlers or Engineers clean them (p).' });
+      }
     }
     // Routine work goes last; three or more jobs in one turn share a single line.
     if (work.length >= 3) {
@@ -4868,7 +4890,37 @@ export class App {
     /** Units that died with the defender (the engine's stack kill; 0 in a city or fortress). */
     stackLost?: number;
   }[] = [];
-  lastTurnDiff: { snap: ReturnType<App['snapshotPlayer']>; battles: App['combatHistory'] } | null = null;
+  lastTurnDiff: {
+    snap: ReturnType<App['snapshotPlayer']>;
+    battles: App['combatHistory'];
+    /** QUIET-YEAR-WITH-POLLUTION: tiles near our cities polluted during End Turn. */
+    pollution?: { x: number; y: number; cityId: number; cityName: string }[];
+  } | null = null;
+
+  /** Polluted tiles within 2 of the player's cities, keyed "x,y" → nearest city. */
+  pollutedNearMine(): Map<string, { x: number; y: number; cityId: number; cityName: string }> {
+    const g = this.game;
+    const out = new Map<string, { x: number; y: number; cityId: number; cityName: string }>();
+    if (!g) return out;
+    const pid = g.config.playerCivId;
+    const dist = new Map<string, number>();
+    for (const c of g.cities) {
+      if (c.civId !== pid) continue;
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const x = ((c.x + dx) % g.map.width + g.map.width) % g.map.width;
+          const t = g.map.tiles[c.y + dy]?.[x];
+          if (!t?.pollution) continue;
+          const k = `${x},${c.y + dy}`;
+          const d = cheb(g.map, c.x, c.y, x, c.y + dy);
+          if (!out.has(k) || d < (dist.get(k) ?? 99)) {
+            out.set(k, { x, y: c.y + dy, cityId: c.id, cityName: c.name });
+            dist.set(k, d);
+          }
+        }
+    }
+    return out;
+  }
 
   /** Record every player-involved fight (the engine keeps only the last one). */
   captureCombats(game: Game): void {
@@ -8983,8 +9035,9 @@ export class App {
       const upkeepWarn = short
         ? `${city.name} could not pay unit upkeep with it (−${short.deficit} shield${short.deficit === 1 ? '' : 's'}): ${short.units.map((u) => g.getUnitType(u.typeId).name).join(', ') || 'a unit'} would be disbanded.`
         : '';
-      const pt = (ev as PointerEvent).pointerType;
-      if (upkeepWarn && btn.dataset.armed !== '1' && (pt === 'touch' || pt === 'pen' || (!pt && this.usesTouch()))) this.showToast(upkeepWarn);
+      // BUY-CONFIRM-WINDOW-SHORT: touch arms for 8 s with 'Confirm? (Ns)' on the button, a
+      // hint toast for the whole window (carrying any upkeep warning) and a visible revert.
+      const armSecs = Math.round(BUY_ARM_MS / 1000);
       confirmAction(
         this,
         btn,
@@ -8994,6 +9047,12 @@ export class App {
           confirmLabel: `Buy for ${hurry.cost}g`,
           testId: 'buy-confirm',
           armedLabel: `Tap again: spend ${hurry.cost} gold`,
+          arm: {
+            ms: BUY_ARM_MS,
+            label: (s) => `Confirm? (${s}s) · ${hurry.cost} gold`,
+            hint: `${upkeepWarn ? `${upkeepWarn} ` : ''}Tap Buy again within ${armSecs} s to spend ${hurry.cost} gold on ${prodName}.`,
+            expired: `Purchase not made: ${prodName} was not bought. Tap Buy to start again.`,
+          },
         },
         () => doBuy(),
         ev
