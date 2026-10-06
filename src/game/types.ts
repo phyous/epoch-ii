@@ -430,8 +430,18 @@ export interface City {
    * shields may move to an improvement without the switch penalty (once).
    */
   freeBuildingSwitch?: boolean;
+  /**
+   * BARB-CITY-NO-LABEL: what the human player last saw of this foreign city (owner, size,
+   * turn). Fogged map labels show this, never the live state. Optional for old saves.
+   */
+  seen?: { civId: number; size: number; turn: number } | null;
   /** Turn the city last bought production (once per turn). */
   boughtTurn?: number;
+  /**
+   * BUILD-LIST-1T-AFTER-BUY: the box before this turn's purchase. The bought shields belong
+   * to the bought item; switching away this turn refunds the gold and restores this box.
+   */
+  boughtFrom?: { prod: string; shields: number; preSwitchShields: number | null; shieldCat: City['shieldCat']; gold: number; turn: number } | null;
   /** Turn the city last completed an item (no buying that turn). */
   completedTurn?: number;
   /** Civs whose Diplomats already stole a tech here (Civ II: once per city). Optional for old saves. */

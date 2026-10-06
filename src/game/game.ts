@@ -1505,7 +1505,17 @@ export class Game {
       for (const c of this.cities.filter((x) => x.civId === civ.id)) {
         revealAround(this.map, civ.id, c.x, c.y, 2);
       }
+      if (civ.id === this.config.playerCivId) {
+        for (const c of this.cities) if (c.civId !== civ.id && this.map.tiles[c.y]?.[c.x]?.visible[civ.id]) this.noteCitySeen(c);
+      }
     }
+  }
+
+  /** BARB-CITY-NO-LABEL: remember what the player sees of a city (fogged labels use it). */
+  noteCitySeen(city: City): void {
+    const s = city.seen;
+    if (s && s.civId === city.civId && s.size === city.size && s.turn === this.turn) return;
+    city.seen = { civId: city.civId, size: city.size, turn: this.turn };
   }
 
   /** Civ II sight: 1 tile for most units; 2 for aircraft and the ships/Spies flagged `vision`. */
@@ -3266,6 +3276,8 @@ export class Game {
     const wasCapital = city.buildings.includes('palace');
     this.applyCaptureBuildingRules(city);
     city.civId = newCiv;
+    // The player always learns who took a city of theirs (or that they took one).
+    if (oldCiv === this.config.playerCivId || newCiv === this.config.playerCivId) this.noteCitySeen(city);
     city.production = 'warrior';
     city.shields = 0;
     city.tradeRoutes = [];
@@ -5262,8 +5274,8 @@ export class Game {
   }
 
   /**
-   * Units a city pays for, cheapest-to-lose first (furthest from home first).
-   * Homeless units (start units, barbarians) are free.
+   * Units a city pays for (furthest from home first). Homeless units (start units,
+   * barbarians) are free. The shield-upkeep disband order is upkeepDisbandOrder.
    */
   supportedUnits(city: City): Unit[] {
     return this.units
@@ -5273,6 +5285,61 @@ export class Game {
           cheb(this.map, b.x, b.y, city.x, city.y) -
             cheb(this.map, a.x, a.y, city.x, city.y) || b.id - a.id
       );
+  }
+
+  /**
+   * UPKEEP-DISBANDS-NEW-UNIT: the order a city gives up units when its shields cannot pay
+   * upkeep — least valuable first: obsolete units, then the lowest build cost, then the
+   * weakest, then the oldest (so a just-built or just-bought unit goes last among equals).
+   * Units that cost no shields (Fanatics under Fundamentalism) are never picked: losing
+   * them would not help. Used by processCity, the foresight warning and the Buy dialog
+   * (with `extra`, a hypothetical unit about to be completed), so all three agree.
+   */
+  upkeepDisbandOrder(city: City, extra?: Unit): Unit[] {
+    const civ = this.civs[city.civId];
+    if (!civ) return [];
+    const gov = activeGovernment(civ);
+    const units = this.units.filter((u) => u.homeCityId === city.id && u.civId === city.civId);
+    if (extra) units.push(extra);
+    const freeUnit = (u: Unit): boolean => {
+      const ut = this.getUnitType(u.typeId);
+      return !!(gov.freeGovUnits && ut.govOnly && ut.govOnly === civ.government && civ.anarchyTurns <= 0);
+    };
+    const key = (u: Unit) => {
+      const ut = this.getUnitType(u.typeId);
+      return { obsolete: this.upgradeTarget(u) ? 0 : 1, cost: ut.cost, strength: ut.attack + ut.defense, id: u.id };
+    };
+    return units
+      .filter((u) => !freeUnit(u))
+      .map((u) => ({ u, k: key(u) }))
+      .sort((a, b) => a.k.obsolete - b.k.obsolete || a.k.cost - b.k.cost || a.k.strength - b.k.strength || a.k.id - b.k.id)
+      .map((x) => x.u);
+  }
+
+  /** Units the next upkeep shortfall of `deficit` shields would disband (same pick as processCity). */
+  upkeepDisbandPick(city: City, deficit: number, extra?: Unit): Unit[] {
+    return deficit > 0 ? this.upkeepDisbandOrder(city, extra).slice(0, deficit) : [];
+  }
+
+  /**
+   * Buy dialog: if finishing unit `typeId` in `city` would leave its shields unable to pay
+   * upkeep, how short it would be and which units would then be disbanded. Null if fine
+   * (or the item is not a unit).
+   */
+  upkeepShortfallIfCompleted(city: City, typeId: string): { deficit: number; units: Unit[] } | null {
+    const civ = this.civs[city.civId];
+    const ut = UNIT_TYPES.find((u) => u.id === typeId);
+    if (!civ || !ut || civ.isBarbarian) return null;
+    const ghost = { id: Number.MAX_SAFE_INTEGER, typeId, civId: city.civId, homeCityId: city.id, x: city.x, y: city.y } as unknown as Unit;
+    this.units.push(ghost);
+    try {
+      const y = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+      if (y.shields >= 0) return null;
+      return { deficit: -y.shields, units: this.upkeepDisbandPick(city, -y.shields) };
+    } finally {
+      const i = this.units.indexOf(ghost);
+      if (i >= 0) this.units.splice(i, 1);
+    }
   }
 
   /**
@@ -5924,10 +5991,12 @@ export class Game {
   raptureOutlook(
     city: City,
     foodGain?: number,
-    disorder?: boolean
+    disorder?: boolean,
+    opts: { ifCelebrating?: boolean } = {}
   ): { grows: boolean; reason: 'grows' | 'disorder' | 'small' | 'capped' | 'no-surplus' | 'would-starve'; grownFood?: number } | null {
     const civ = this.civs[city.civId];
-    if (!civ || !city.celebrating || civ.anarchyTurns > 0) return null;
+    // `ifCelebrating`: what a celebration would do (the city screen's celebration hint).
+    if (!civ || (!city.celebrating && !opts.ifCelebrating) || civ.anarchyTurns > 0) return null;
     const gov = activeGovernment(civ);
     if (!gov.raptureGrow) return null;
     if (disorder ?? isInDisorder(city)) return { grows: false, reason: 'disorder' };
@@ -6002,14 +6071,10 @@ export class Game {
       city.disorderTurns = 0;
     }
 
-    // Unit support: shield shortfall disbands units (furthest from home first).
+    // Unit support: shield shortfall disbands the least valuable units first
+    // (UPKEEP-DISBANDS-NEW-UNIT: obsolete, cheapest, weakest, oldest; see upkeepDisbandOrder).
     if (yld.shields < 0) {
-      let deficit = -yld.shields;
-      for (const u of this.supportedUnits(city)) {
-        if (deficit <= 0) break;
-        this.disbandForSupport(u, city, 'shields');
-        deficit -= 1;
-      }
+      for (const u of this.upkeepDisbandPick(city, -yld.shields)) this.disbandForSupport(u, city, 'shields');
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
 
@@ -6160,6 +6225,7 @@ export class Game {
     city.civId = dest;
     // Belt-and-suspenders: never announce a join if ownership did not stick.
     if (Number(city.civId) !== dest) return false;
+    if (oldCiv === this.config.playerCivId || dest === this.config.playerCivId) this.noteCitySeen(city);
     city.production = 'warrior';
     city.shields = 0;
     dropRoutesTo(city, this.cities);
@@ -6776,8 +6842,11 @@ export class Game {
     if (civId === this.config.playerCivId) {
       this.log(`Our spaceship lifts off from ${cap.name}! Arrival in ${plural(st.flightTurns, 'turn')} (${pct}% success).`, 'victory', cap);
     } else {
+      // After "Continue playing" the race no longer decides the game: no game-ending stake.
       this.log(
-        `WARNING: the ${name} launched a spaceship from ${cap.name}! It arrives in ${plural(st.flightTurns, 'turn')} (${pct}% success) — capture ${cap.name} to stop it.`,
+        this.victory && this.continuedAfterVictory
+          ? `The ${name} launched a spaceship from ${cap.name}. It arrives in ${plural(st.flightTurns, 'turn')} (${pct}% success); the game is already decided.`
+          : `WARNING: the ${name} launched a spaceship from ${cap.name}! It arrives in ${plural(st.flightTurns, 'turn')} (${pct}% success) — capture ${cap.name} to stop it.`,
         'victory',
         cap
       );
@@ -6787,9 +6856,13 @@ export class Game {
 
   /** Per-turn: lose ships whose launch city fell, resolve arrivals, let AI civs launch. */
   tickSpaceRace(): void {
+    // SPACESHIP-STUCK-AFTER-CONTINUE: after "Continue playing" a ship still lands, as a
+    // post-game event (no second victory / defeat, the stored result stands).
+    const postGame = !!this.victory && this.continuedAfterVictory;
+    if (this.victory && !postGame) return;
     for (const civ of this.civs) {
       const sp = civ.space;
-      if (!sp || sp.lost) continue;
+      if (!sp || sp.lost || sp.arrived) continue;
       if (sp.launchedTurn == null) continue;
       const home = this.cities.find((c) => c.id === sp.launchCityId);
       if (!home || home.civId !== civ.id) {
@@ -6797,11 +6870,18 @@ export class Game {
         this.log(`The ${CIVS[civ.id]!.adjective} spaceship was lost when its capital fell.`, 'victory');
         continue;
       }
-      if (sp.arrivalTurn != null && this.turn >= sp.arrivalTurn && !this.victory) {
+      if (sp.arrivalTurn != null && this.turn >= sp.arrivalTurn) {
         if (this.rng.next() < sp.successAtLaunch) {
           const name = CIVS[civ.id]!.adjective;
           sp.arrived = true;
           sp.colonists = spaceshipReport(sp).population;
+          if (postGame) {
+            const mine = civ.id === this.config.playerCivId;
+            const msg = `${mine ? 'Our' : `The ${name}`} colony ship reached the Far Star (after the game's end: the result stands).`;
+            this.addMilestone('space', msg, [civ.id]);
+            this.log(msg, 'victory');
+            continue;
+          }
           this.victory = {
             type: 'science',
             winnerCivId: civ.id,
@@ -7027,6 +7107,7 @@ export class Game {
       this.log(block, 'info');
       return;
     }
+    this.undoPurchaseOnSwitch(city, prod);
     city.production = prod;
     this.reconcileProductionSwitch(city);
     this.clearPlayerProductionIdle(cityId);
@@ -7220,6 +7301,14 @@ export class Game {
     if (!info.ok) return info;
     const civ = this.civs[city.civId]!;
     this.reconcileProductionSwitch(city);
+    city.boughtFrom = {
+      prod: city.production!,
+      shields: city.shields,
+      preSwitchShields: city.preSwitchShields ?? null,
+      shieldCat: city.shieldCat ?? null,
+      gold: info.cost,
+      turn: this.turn,
+    };
     civ.gold -= info.cost;
     city.shields = this.prodCost(city.production!);
     city.shieldCat = prodCategory(city.production!);
@@ -7275,8 +7364,40 @@ export class Game {
     city.shields = Math.floor(city.preSwitchShields / 2);
   }
 
+  /** This turn's purchase, if the city bought something this turn (BUILD-LIST-1T-AFTER-BUY). */
+  purchaseThisTurn(city: City): NonNullable<City['boughtFrom']> | null {
+    const b = city.boughtFrom;
+    return b && city.boughtTurn === this.turn && b.turn === this.turn && city.production === b.prod ? b : null;
+  }
+
+  /**
+   * BUILD-LIST-1T-AFTER-BUY: the bought shield box belongs to the bought item. Switching to
+   * something else the same turn cancels the purchase — the gold comes back and the box is
+   * what it was before buying — and the usual switch rules then apply to that box.
+   */
+  undoPurchaseOnSwitch(city: City, prod: string): void {
+    const b = this.purchaseThisTurn(city);
+    if (!b || prod === b.prod) return;
+    const civ = this.civs[city.civId];
+    if (civ) civ.gold += b.gold;
+    city.shields = b.shields;
+    city.preSwitchShields = b.preSwitchShields;
+    city.shieldCat = b.shieldCat;
+    city.boughtTurn = undefined;
+    city.boughtFrom = null;
+    const name = UNIT_TYPES.find((u) => u.id === b.prod)?.name ?? BUILDINGS.find((x) => x.id === b.prod)?.name ?? b.prod;
+    if (city.civId === this.config.playerCivId) this.log(`Purchase of ${name} in ${city.name} canceled: ${b.gold} gold refunded.`, 'city', city);
+  }
+
   /** Shields the city would keep if it switched to `prodId` now (UI preview). */
-  productionSwitchPreview(city: City, prodId: string): { shields: number; penalty: boolean } {
+  productionSwitchPreview(city: City, prodId: string): { shields: number; penalty: boolean; refund?: number } {
+    if (prodId === city.production) return { shields: city.shields, penalty: false };
+    const bought = this.purchaseThisTurn(city);
+    if (bought) {
+      // Preview on the pre-purchase box (the purchase would be refunded).
+      const r = this.productionSwitchPreview({ ...city, production: null, boughtFrom: null, shields: bought.shields, preSwitchShields: bought.preSwitchShields, shieldCat: bought.shieldCat }, prodId);
+      return { ...r, refund: bought.gold };
+    }
     const base = city.shieldCat ?? null;
     const full = city.preSwitchShields ?? city.shields;
     const coin = !!BUILDINGS.find((b) => b.id === prodId)?.coinage;
@@ -7736,6 +7857,15 @@ export class Game {
     while (g.cityNameIdx.length < CIVS.length) g.cityNameIdx.push(0);
     g.installRules();
     for (const c of g.cities) g.refreshCityMood(c);
+    // BARB-CITY-NO-LABEL: saves from before `seen` existed learn the known (explored) foreign
+    // cities once, so their fogged labels are not blank.
+    if (!g.cities.some((c) => c.seen !== undefined)) {
+      const pid = g.config.playerCivId;
+      for (const c of g.cities) {
+        if (c.civId !== pid && g.map.tiles[c.y]?.[c.x]?.explored[pid]) g.noteCitySeen(c);
+        else c.seen = null;
+      }
+    }
     if (!hasCam) g.centerOnPlayer();
     else {
       g.cameraX = wrapCamX(g.map, g.cameraX);

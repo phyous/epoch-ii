@@ -283,7 +283,9 @@
 @media (max-width: 1180px) {
   .hud2 .hud-civ-copy { display: none; }
   .hud2 .hud-civ { padding-right: var(--sp-3); }
-  .hud2 .hud-when-well .hud-turn { display: none; }
+  /* HUD-TURN-HIDDEN-WITH-SPACE-CHIP: the turn stays, compacted to "T963". */
+  .hud2 .hud-when-well .hud-turn-lbl { display: none; }
+  .hud2 .hud-when-well .hud-turn-num::before { content: 'T'; }
 }
 /* Tablet: nav collapses to icons with the label under them (12/700) */
 @media (max-width: 1040px) {
@@ -315,7 +317,11 @@
 .hud2 .hud-top.fit-2 .hud-actions .hud-nav-btn { padding: 0 6px; }
 .hud2 .hud-top.fit-3 .hud-civ-name { max-width: 7em; }
 .hud2 .hud-top.fit-4 .hud-stat-well[data-testid='hud-science'] { width: 160px; }
-.hud2 .hud-top.fit-5 .hud-when-well .hud-turn { display: none; }
+/* HUD-TURN-HIDDEN-WITH-SPACE-CHIP: never drop the turn. Shorten it to "T963" and the space
+ * chip to its icon + turns (the rival is named in its tooltip) instead. */
+.hud2 .hud-top.fit-5 .hud-when-well .hud-turn-lbl,
+.hud2 .hud-top.fit-5 .hud-space-who { display: none; }
+.hud2 .hud-top.fit-5 .hud-when-well .hud-turn-num::before { content: 'T'; }
 .hud2 .hud-top.fit-6 .hud-actions .hud-nav-btn {
   flex-direction: row;
   height: 44px;
@@ -323,8 +329,7 @@
 }
 .hud2 .hud-top.fit-6 .hud-actions .hud-nav-btn .hud-btn-label { display: none; }
 .hud2 .hud-top.fit-7 .hud-civ-copy { display: none; }
-.hud2 .hud-top.fit-8 .hud-mood-well,
-.hud2 .hud-top.fit-8 .hud-space-who { display: none; }
+.hud2 .hud-top.fit-8 .hud-mood-well { display: none; }
 .hud2 .hud-top.fit-9 .hud-stat-well[data-testid='hud-science'] { width: 120px; }
 /* Last resort (narrow tablets with every chip at its worst): clip the chip row, never overlap */
 .hud2 .hud-top.fit-10 .hud-stats { overflow: hidden; }
