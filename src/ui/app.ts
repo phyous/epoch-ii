@@ -428,6 +428,36 @@ function techGainHow(x: PlayerTechGain): string {
  * (destroyCity adds them to lostWonders: never rebuilt); a civil war hands the breakaway
  * cities over whole, units and wonders included.
  */
+/**
+ * POSTGAME-ELIMINATION-NO-SCREEN: the end-screen copy for a player wiped out after playing
+ * on: how they fell (lead), the result that was already stored (who won, how and when) and
+ * the timeline line. HTML-escaped.
+ */
+export function eliminationCopy(
+  g: Game,
+  elim: NonNullable<Game['playerEliminated']>,
+  v: NonNullable<Game['victory']>,
+  final: { score: number; year: number; turn: number }
+): { lead: string; result: string; milestone: string } {
+  const pid = g.config.playerCivId;
+  const when = `${fmtYear(elim.year)} (turn ${elim.turn})`;
+  const by = typeof elim.byCivId === 'number' ? CIVS[elim.byCivId]?.name : undefined;
+  const how = elim.lastCity
+    ? `${elim.lastCity}, your last city, ${by ? `fell to the ${by}` : 'was lost'} in ${when}.`
+    : `Your last cities and settlers were gone by ${when}.`;
+  const lead = `You have been eliminated. ${how}`;
+  const kind: Record<string, string> = { conquest: 'a conquest', science: 'a science', score: 'a time', wonder: 'a wonder' };
+  const decidedAt = `${fmtYear(final.year)} (turn ${final.turn})`;
+  const winner = v.winnerCivId === pid ? 'you' : `the ${CIVS[v.winnerCivId]?.name ?? 'rivals'}`;
+  const outcome =
+    v.type === 'retired'
+      ? `you retired in ${decidedAt}${v.winnerCivId === pid ? ', leading history' : `, with the ${CIVS[v.winnerCivId]?.name ?? 'rivals'} leading history`}`
+      : `${winner} won ${kind[v.type] ?? 'a'} victory in ${decidedAt}`;
+  const result = `The game was already decided: ${outcome}. That result and your final score of ${final.score} stand.`;
+  const milestone = `The ${CIVS[pid]?.name ?? 'player'} were eliminated${elim.lastCity ? ` (${elim.lastCity} fell)` : ''}`;
+  return { lead: esc(lead), result: esc(result), milestone };
+}
+
 export function cityLossFootnotes(messages: string[]): string[] {
   const notes: string[] = [];
   const add = (n: string) => {
@@ -4372,11 +4402,23 @@ export class App {
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     const city = g.cities.find((c) => messages.some((m) => m.startsWith(c.name)));
+    // POSTGAME-ELIMINATION-NO-SCREEN: say so when the lost city was the player's last one.
+    const pid = g.config.playerCivId;
+    const lastLost = g.playerLastCityLost;
+    const wasLast =
+      !!lastLost && !g.cities.some((c) => Number(c.civId) === pid) && messages.some((m) => m.startsWith(lastLost.name));
+    const fate = !wasLast
+      ? ''
+      : g.civs[pid]?.alive === false
+        ? 'With no cities or settlers left, your civilization has been eliminated.'
+        : 'Your Settlers can still found a new city.';
     overlay.innerHTML = `
       <div class="modal loss-modal" data-testid="city-loss-alert" role="alertdialog" aria-modal="true">
         ${this.modalTitlebar('City lost', '', 'btn-loss-x')}
         <div class="modal-body">
           ${messages.map((m) => `<p class="loss-line">${escAttr(m)}</p>`).join('')}
+          ${wasLast ? `<p class="loss-line" data-testid="city-loss-last"><strong>${escAttr(lastLost!.name)} was your last city.</strong></p>` : ''}
+          ${fate ? `<p data-testid="city-loss-fate">${escAttr(fate)}</p>` : ''}
           ${cityLossFootnotes(messages)
             .map((n) => `<p class="muted" data-testid="city-loss-note">${escAttr(n)}</p>`)
             .join('')}
@@ -7129,6 +7171,19 @@ export class App {
     const g = this.game;
     if (!g?.gameOver) return false;
     if (this.screen === 'victory' || this.screen === 'defeat') return true;
+    // POSTGAME-ELIMINATION-NO-SCREEN: when the player falls after playing on, the City Lost
+    // dialog for the city that ended it comes first; the end screen follows when it closes.
+    if (g.playerEliminated) {
+      if (this.root.querySelector('[data-testid="city-loss-alert"]')) return true;
+      const losses = (Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []).filter(
+        (m) => m && !this.shownLossAlerts.has(m)
+      );
+      if (losses.length) {
+        for (const m of losses) this.shownLossAlerts.add(m);
+        this.showCityLossAlert(losses, () => this.syncEndGameUi());
+        return true;
+      }
+    }
     this.screen = g.screen === 'defeat' ? 'defeat' : 'victory';
     // DEFEAT-SUMMARY-DESYNC: wipe selection so ORDERS cannot show a ghost unit
     // after checkAlive removed the player's army (stats already read 0/0).
@@ -12143,7 +12198,10 @@ export class App {
     if (playArrivalOnce(this, () => this.showEndScreen())) return;
     const g = this.game!;
     const v = g.victory!;
-    const win = v.winnerCivId === g.config.playerCivId;
+    // POSTGAME-ELIMINATION-NO-SCREEN: wiped out after playing on — a defeat screen that keeps
+    // the stored result (and its Hall of Fame entry) and offers no Continue Playing.
+    const elim = g.playerEliminated ?? null;
+    const win = !elim && v.winnerCivId === g.config.playerCivId;
     this.screen = win ? 'victory' : 'defeat';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
@@ -12180,15 +12238,23 @@ export class App {
     const keepPlaying = () => {
       sfxUiConfirm();
       g.continuePlaying();
+      // POSTGAME-ELIMINATION-NO-SCREEN: a fallen civilization cannot play on; the screen
+      // turns into its final, Eliminated form instead of opening a live HUD.
+      if (g.gameOver) {
+        for (const m of g.playerCityLossAlerts ?? []) this.shownLossAlerts.add(m);
+        this.showEndScreen();
+        return;
+      }
       this.hideOverlay();
       this.screen = 'playing';
       this.updateHUD();
       this.showToast('Playing on — the score is final.');
     };
-    const heading = v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
+    const heading = elim ? 'Eliminated' : v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
     const leader = g.leaderOf(g.config.playerCivId);
     const fy = fmtYear;
     const kindLabel: Record<string, string> = { conquest: 'A conquest', science: 'A science', score: 'A time', retired: 'A retirement', wonder: 'A wonder' };
+    const elimHtml = elim ? eliminationCopy(g, elim, v, final) : null;
     // History chart (score per civ over time), top 5 cities, wonders ledger, milestones.
     const pid = g.config.playerCivId;
     g.sampleScoreHistory();
@@ -12217,15 +12283,22 @@ export class App {
     const milestones = (g.milestones ?? []).filter(
       (m) => m.kind === 'space' || m.kind === 'fall' || m.civIds.includes(pid) || m.kind === 'city'
     );
-    milestones.push({ turn: g.turn, year: g.year, kind: 'end', text: v.message.replace(/<[^>]+>/g, ''), civIds: [pid] });
+    if (elim) {
+      // The stored result where it happened, then the fall (captureCity / revolt log their own).
+      const at = milestones.findIndex((m) => m.turn > final.turn);
+      milestones.splice(at < 0 ? milestones.length : at, 0, { turn: final.turn, year: final.year, kind: 'end', text: v.message.replace(/<[^>]+>/g, ''), civIds: [pid] });
+      if (!milestones.some((m) => m.kind === 'fall' && m.civIds.includes(pid) && m.turn >= final.turn))
+        milestones.push({ turn: elim.turn, year: elim.year, kind: 'fall', text: elimHtml!.milestone, civIds: [pid] });
+    } else milestones.push({ turn: g.turn, year: g.year, kind: 'end', text: v.message.replace(/<[^>]+>/g, ''), civIds: [pid] });
     overlay.classList.add('endgame-host');
     overlay.innerHTML = `
-      <div class="eg ds ${win ? 'eg--victory' : 'eg--defeat'}" data-testid="${win ? 'victory-screen' : 'defeat-screen'}" role="dialog" aria-label="${heading}">
+      <div class="eg ds ${win ? 'eg--victory' : 'eg--defeat'}" data-testid="${win ? 'victory-screen' : 'defeat-screen'}"${elim ? ' data-eliminated="1"' : ''} role="dialog" aria-label="${heading}">
         <div class="eg__inner">
           <header class="eg__hero">
-            <div class="t-eyebrow">${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}</div>
+            <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}`}</div>
             <h1 class="t-hero eg__title">${heading}</h1>
-            <p class="t-lead eg__msg" data-testid="victory-message">${v.message}</p>
+            <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : v.message}</p>
+            ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}
             <p class="eg__meta">Type: ${v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
             ${barbNote}
             <div class="eg__rating" data-testid="end-rating">
@@ -12275,20 +12348,22 @@ export class App {
         <footer class="eg__dock">
           <button data-testid="btn-title" class="btn btn--secondary">Title Screen</button>
           <span class="spacer"></span>
-          <button data-testid="btn-play-again" class="btn btn--secondary">Play Again</button>
-          <button data-testid="btn-continue-playing" class="btn btn--primary btn--lg" title="Keep playing this world; nothing more is scored">Continue Playing</button>
+          <button data-testid="btn-play-again" class="btn ${elim ? 'btn--primary btn--lg' : 'btn--secondary'}">Play Again</button>
+          ${elim ? '' : '<button data-testid="btn-continue-playing" class="btn btn--primary btn--lg" title="Keep playing this world; nothing more is scored">Continue Playing</button>'}
         </footer>
       </div>`;
     overlay.querySelector('[data-testid="btn-title"]')!.addEventListener('click', goTitle);
     overlay.querySelector('[data-testid="btn-play-again"]')!.addEventListener('click', playAgain);
-    overlay.querySelector('[data-testid="btn-continue-playing"]')!.addEventListener('click', keepPlaying);
+    overlay.querySelector('[data-testid="btn-continue-playing"]')?.addEventListener('click', keepPlaying);
     this.bindModalClose(overlay, goTitle);
     // DEFEAT-SUMMARY-DESYNC: clear ghost ORDERS (updateHUD early-returns on endgame)
     const up = this.root.querySelector('[data-testid="unit-panel"]');
     if (up) {
-      up.innerHTML = win
-        ? `<h3 data-testid="endgame-orders">Victory</h3><p class="muted">The campaign is over.</p>`
-        : `<h3 data-testid="endgame-orders">Defeat</h3><p class="muted">Your civilization has fallen.</p>`;
+      up.innerHTML = elim
+        ? `<h3 data-testid="endgame-orders">Eliminated</h3><p class="muted">Your civilization has been eliminated.</p>`
+        : win
+          ? `<h3 data-testid="endgame-orders">Victory</h3><p class="muted">The campaign is over.</p>`
+          : `<h3 data-testid="endgame-orders">Defeat</h3><p class="muted">Your civilization has fallen.</p>`;
     }
     // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: the disc goes quiet under victory/defeat
     this.syncEndTurnToast();

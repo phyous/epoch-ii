@@ -634,6 +634,17 @@ export class Game {
    * nothing is scored any more (the final score stays in `victory.final`). Persisted.
    */
   continuedAfterVictory = false;
+  /**
+   * POSTGAME-ELIMINATION-NO-SCREEN: the player was wiped out after "Continue playing".
+   * The stored victory stays as it was; this only ends the game for good (no more turns,
+   * no Continue Playing). Set by checkPlayerElimination. Persisted.
+   */
+  playerEliminated: { turn: number; year: number; lastCity?: string; byCivId?: number } | null = null;
+  /**
+   * The player's city whose loss left them with no city at all (name and new owner, if
+   * any). Read by the City Lost dialog and the elimination record. Not persisted.
+   */
+  playerLastCityLost: { name: string; civId?: number } | null = null;
   /** Palace, historians, advisor-popup pacing and other set-piece state (presentation.ts). Persisted. */
   presentation: PresentationState = defaultPresentation();
 
@@ -1314,6 +1325,12 @@ export class Game {
   notePlayerCityLoss(message: string, kind: GameLogEntry['kind'] = 'combat', at?: City): void {
     this.log(message, kind, at);
     this.playerCityLossAlerts.push(message);
+    // POSTGAME-ELIMINATION-NO-SCREEN: remember the city that was the player's last one.
+    const pid = this.config.playerCivId;
+    if (at && !this.cities.some((c) => Number(c.civId) === pid)) {
+      const owner = Number(at.civId);
+      this.playerLastCityLost = { name: at.name, ...(owner !== pid && this.cities.includes(at) ? { civId: owner } : {}) };
+    }
     // Stale "repelled" combat panel must not outrank the city-lost notice.
     this.lastCombatFeedback = null;
   }
@@ -3582,6 +3599,7 @@ export class Game {
     this.log(`${CIVS[civId]!.name} eliminated!`, 'victory');
     this.addMilestone('fall', `The ${CIVS[civId]!.name} were eliminated`, [civId]);
     this.restartEliminated(civId);
+    this.checkPlayerElimination();
   }
 
   /**
@@ -3733,6 +3751,8 @@ export class Game {
     if (last && !ending && (last.t === this.turn || this.turn - last.t < Game.SCORE_SAMPLE_EVERY)) return;
     // The end screen asks again: the final point is already there.
     if (last && ending && !final && last.t === this.turn && last.fin) return;
+    // POSTGAME-ELIMINATION-NO-SCREEN: the result was settled before; the chart stays as it was.
+    if (this.playerEliminated && !final) return;
     const pid = this.config.playerCivId;
     const finalScore = ending ? this.victory?.final?.score : undefined;
     const row: Record<number, number> = {};
@@ -3761,7 +3781,53 @@ export class Game {
 
   /** The game has ended and the player has not chosen to play on. */
   get gameOver(): boolean {
-    return !!this.victory && !this.continuedAfterVictory;
+    return !!this.victory && (!this.continuedAfterVictory || !!this.playerEliminated);
+  }
+
+  /**
+   * POSTGAME-ELIMINATION-NO-SCREEN: the one check for the player's own elimination once a
+   * result is stored and they chose "Continue playing" (evaluateVictory returns before
+   * checkVictory then, so nothing else would notice). Every path that can leave the player
+   * with no city and no settler — capture, destruction, revolt, incite, nukes, a lost last
+   * settler — reaches it through evaluateVictory, checkAlive or checkCivFallen, and a
+   * loaded save runs it too. It marks the player fallen (as checkAlive would), records
+   * when and how, and switches to the defeat screen; the stored victory is left untouched.
+   * AI eliminations are not its business. Returns whether the player is eliminated.
+   */
+  checkPlayerElimination(opts?: { quiet?: boolean }): boolean {
+    if (!this.victory || !this.continuedAfterVictory) return false;
+    if (this.playerEliminated) {
+      this.screen = 'defeat';
+      return true;
+    }
+    const pid = this.config.playerCivId;
+    const civ = this.civs[pid];
+    if (!civ || civ.isBarbarian) return false;
+    if (civ.alive) {
+      const hasCity = this.cities.some((c) => Number(c.civId) === pid);
+      const hasSettler = this.units.some((u) => Number(u.civId) === pid && u.typeId === 'settler');
+      if (hasCity || hasSettler) return false;
+      civ.alive = false;
+      this.units = this.units.filter((u) => Number(u.civId) !== pid);
+      this.log(`The ${CIVS[pid]?.name ?? 'player'} have fallen.`, 'victory');
+    }
+    if (this.selectedUnitId !== null && !this.units.some((u) => u.id === this.selectedUnitId)) this.selectedUnitId = null;
+    this.selectedCityId = null;
+    const last = this.playerLastCityLost;
+    // Mid End Turn (the AI phase) the fall is dated like its log lines: the turn about to open.
+    const inTurn = this.endTurnLogTurn != null;
+    this.playerEliminated = {
+      turn: this.logTurn(),
+      year: inTurn ? this.advanceYear(this.year) : this.year,
+      ...(last ? { lastCity: last.name } : {}),
+      ...(last && typeof last.civId === 'number' ? { byCivId: last.civId } : {}),
+    };
+    this.screen = 'defeat';
+    if (!opts?.quiet) {
+      this.log('You have been eliminated. The game is over.', 'victory');
+      stingerDefeat();
+    }
+    return true;
   }
 
   /** World facts for the Civ II score (pollution, peace turns, barbarian setting). */
@@ -3848,10 +3914,16 @@ export class Game {
     this.continuedAfterVictory = true;
     this.screen = 'playing';
     this.log('The game goes on — nothing is scored any more.', 'info');
+    // POSTGAME-ELIMINATION-NO-SCREEN: a fallen player cannot play on (no spectating).
+    this.checkPlayerElimination({ quiet: true });
   }
 
   evaluateVictory(): void {
-    if (this.victory) return;
+    if (this.victory) {
+      // A result is stored (the player played on): only the player's own fall still matters.
+      this.checkPlayerElimination();
+      return;
+    }
     this.checkAlive();
     this.updateCivScores();
     const v = checkVictory(this.civs, this.cities, this.units, this.config.playerCivId, {
@@ -5530,6 +5602,7 @@ export class Game {
         this.units = this.units.filter((u) => u.civId !== civ.id);
       }
     }
+    this.checkPlayerElimination();
   }
 
   /**
@@ -8083,6 +8156,7 @@ export class Game {
       nextPromptId: this.nextPromptId,
       peaceTurns: this.peaceTurns,
       continuedAfterVictory: this.continuedAfterVictory,
+      playerEliminated: this.playerEliminated ?? null,
       scoreHistory: this.scoreHistory,
       lostWonders: Array.isArray(this.lostWonders) ? this.lostWonders : [],
       milestones: this.milestones,
@@ -8395,6 +8469,11 @@ export class Game {
         ? 'victory'
         : 'defeat'
       : 'playing';
+    // POSTGAME-ELIMINATION-NO-SCREEN: a save where the player already fell after playing on
+    // (including ones written before this check existed) opens on the defeat screen.
+    if (!g.playerEliminated || typeof g.playerEliminated !== 'object') g.playerEliminated = null;
+    g.playerLastCityLost = null;
+    g.checkPlayerElimination({ quiet: true });
     ensureBarbarianCiv(g);
     // Saves from before the Carthaginians/Sioux (ids 20, 21): pad with civs that never played.
     g.ensureLateCivs(false);
