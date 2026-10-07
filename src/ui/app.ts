@@ -35,7 +35,7 @@ import {
   TECH_NODE_W,
   TECH_NODE_H,
 } from '../game/tech';
-import { hasSave, latestSave, listSaves, setSaveThumbProvider } from '../game/save';
+import { hasSave, latestSave, listSaves, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
@@ -676,6 +676,15 @@ export class App {
     );
     // Every save (quick, slot, autosave, named) carries a minimap thumbnail for its card.
     setSaveThumbProvider(() => saveThumbnail(this));
+    // SAVE-STORAGE-FULL: upgrade an older save store (smaller bodies, thumbnails out of the
+    // index) in the background; an open Save/Load list then shows the freed space.
+    (window as unknown as { __epochSaveStore: typeof saveStoreDebug }).__epochSaveStore = saveStoreDebug;
+    scheduleSaveMigration(() => {
+      const host = this.root.querySelector('[data-testid="saves-modal"]');
+      if (!host) return;
+      if (this.screen === 'saves') this.showSaves();
+      else if (this.screen === 'title') this.showSaves(true);
+    });
   }
 
   start(): void {
@@ -1508,6 +1517,11 @@ export class App {
             </div>
           </nav>
         </header>
+        <div class="save-warn-strip" data-testid="autosave-warning" role="alert" hidden>
+          <span class="save-warn-ico" aria-hidden="true">${glyph('save')}</span>
+          <span class="save-warn-text"><strong>Autosave is off: storage is full.</strong> <span class="save-warn-sub">Delete old saves in Save / Load to turn it back on.</span></span>
+          <button type="button" class="btn btn--sm btn--secondary" data-testid="autosave-warning-open">Save / Load</button>
+        </div>
         <div class="coach-strip" data-testid="coach-strip" hidden>
           <span class="coach-text coach-text-desk">Select · Move · RMB Goto · <kbd>B</kbd> found · <kbd>F</kbd> fortify · <kbd>Space</kbd> skip · <kbd>Tab</kbd> cycle · <kbd>Enter</kbd> next</span>
           <span class="coach-text coach-text-touch">Tap a unit, then tap next to it to move · tap far away to preview a route, tap again to go · pinch to zoom · long-press for tile info</span>
@@ -1868,13 +1882,22 @@ export class App {
       if ((e as KeyboardEvent).key === 'Enter') this.showSpaceship();
     });
     this.root.querySelector('[data-testid="btn-save"]')!.addEventListener('click', () => {
+      const r = g.save();
+      if (!r.ok) {
+        this.showToast(`Quick save failed — ${r.error ?? 'storage unavailable'}`, 4000, { danger: true });
+        return;
+      }
       sfxUiConfirm();
-      g.save();
       // LOAD-STATUS-STALE follow-up: refresh ticker so prior lines (e.g. barb spot)
       // do not remain visible after Save — statusMessage is already "Game saved."
       this.updateHUD();
       this.showToast('Game saved');
     });
+    this.root.querySelector('[data-testid="autosave-warning-open"]')?.addEventListener('click', () => {
+      sfxUiOpenModal();
+      this.showSaves();
+    });
+    this.refreshSaveWarning();
     this.root.querySelector('[data-testid="btn-load"]')?.addEventListener('click', () => {
       sfxUiClick();
       // attachGame→mountPlayUI updates the HUD; loadFromSlot re-syncs the ticker to "Game loaded."
@@ -12451,15 +12474,35 @@ export class App {
     return true;
   }
 
-  /** Write the rotating autosave after a turn; surface storage problems once. */
+  /**
+   * SAVE-STORAGE-FULL: why the last autosave could not be written (null = fine). Shown as a
+   * persistent strip on the map (not a per-turn toast) until an autosave succeeds again.
+   */
+  autosaveBlocked: string | null = null;
+
+  /** Write the rotating autosave after a turn; a full store raises the persistent warning. */
   runAutosave(): void {
     const g = this.game;
     if (!g || g.gameOver) return;
     // GEN-21: "Autosave each turn" can be switched off.
     if (!gamePref('autosave')) return;
     const r = g.autosave();
-    if (!r.ok) this.showToast(`Autosave skipped — ${r.error ?? 'storage unavailable'}`);
+    const was = this.autosaveBlocked;
+    this.autosaveBlocked = r.ok ? null : r.error ?? 'storage unavailable';
+    if (!r.ok && !r.full) this.showToast(`Autosave skipped — ${r.error ?? 'storage unavailable'}`);
+    else if (r.ok && was) this.showToast('Autosave is back on.');
     else if (r.evicted?.length) this.showToast('Storage nearly full — an old autosave was removed.');
+    this.refreshSaveWarning();
+  }
+
+  /** After the player freed space (a delete in Save/Load): try the blocked autosave again. */
+  retryBlockedAutosave(): void {
+    if (this.autosaveBlocked && this.game) this.runAutosave();
+  }
+
+  refreshSaveWarning(): void {
+    const el = this.root.querySelector('[data-testid="autosave-warning"]') as HTMLElement | null;
+    if (el) el.hidden = !this.autosaveBlocked;
   }
 
   showSpaceship(): void {

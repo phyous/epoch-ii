@@ -1423,9 +1423,52 @@
 @media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
   .hud2:has(.notif-stack.is-fresh:not(.hidden) .notif-item.unfold) .coach-strip { visibility: hidden; }
 }
+/* SAVE-STORAGE-FULL: autosave could not be written (storage full). Stays until it can. */
+.hud2 .save-warn-strip {
+  position: absolute;
+  z-index: 27;
+  top: calc(var(--hud-h) + var(--hud-edge));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: max-content;
+  max-width: min(640px, calc(100% - 2 * var(--hud-edge) - 120px));
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  border-radius: var(--r-2);
+  background: var(--woodgrain), var(--oak-800);
+  box-shadow: 0 0 0 1px var(--war-400), 0 0 0 2px var(--oak-950), var(--e2);
+  color: var(--ink-on-oak);
+  font-size: var(--fs-small);
+  line-height: 1.3;
+}
+.hud2 .save-warn-strip[hidden] { display: none; }
+.hud2 .save-warn-ico { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; color: #fff1e6; background: var(--war-600); }
+.hud2 .save-warn-ico .glyph { width: 16px; height: 16px; }
+.hud2 .save-warn-text strong { color: #ffd9cf; }
+.hud2 .save-warn-strip .btn { flex: none; min-height: 36px; }
+.hud2:has(.save-warn-strip:not([hidden])) .coach-strip { visibility: hidden; }
+@media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
+  .hud2 .save-warn-strip {
+    top: calc(var(--hud-h) + 10px);
+    left: 10px;
+    transform: none;
+    width: calc(100% - 20px - 68px);
+    max-width: calc(100% - 20px - 68px);
+    gap: var(--sp-2);
+    font-size: var(--fs-caption);
+  }
+  .hud2 .save-warn-sub { display: none; }
+}
+@media (max-height: 500px) and (min-width: 460px) {
+  .hud2 .save-warn-strip { top: calc(var(--hud-h) + 8px); max-width: calc(100% - 140px); }
+  .hud2 .save-warn-sub { display: none; }
+}
 /* The controls strip belongs to the map: it steps aside while a moment or window is up. */
 .play-root:has(> .mo-layer) .coach-strip,
-#app:has([data-testid="overlay"]:not(.hidden)) .coach-strip { visibility: hidden; }
+#app:has([data-testid="overlay"]:not(.hidden)) .coach-strip,
+#app:has([data-testid="overlay"]:not(.hidden)) .save-warn-strip { visibility: hidden; }
 
 /* BUY-UNSUPPORTABLE-UNIT: a warning toast (the risky Buy's 8 s hint on touch). */
 .hud2 .ui-toast.ui-toast--danger {

@@ -5,20 +5,27 @@
 import { formatYear } from '../game/year';
 import type { App } from './app';
 import { CIVS } from '../game/types';
-import { writeSlot, readSlot, newNamedSlotKey, listSaves, type SaveMeta } from '../game/save';
+import { writeSlot, readSlot, readThumb, newNamedSlotKey, listSaves, type SaveMeta } from '../game/save';
 import { confirmDialog } from './confirm';
 import { sfxUiConfirm } from '../game/sound';
 
 const FILE_FORMAT = 'epoch-ii-save';
 
-/** Thumbnail size in CSS px (stored at 2x for sharp cards on HiDPI screens). */
+/** Thumbnail size in CSS px (stored at 1.5x; the card draws it pixelated). */
 export const THUMB_W = 120;
 export const THUMB_H = 80;
+const THUMB_SCALE = 1.5;
+/**
+ * SAVE-STORAGE-FULL: thumbnails are stored per save, so they count against the quota.
+ * Measured on a T300 medium map: 240×160 webp q0.72 = 6.6K chars (the old setting);
+ * 180×120 webp q0.5 = 4.0K (jpeg fallback, Safari: 4.6K). The card shows 120×80 CSS px.
+ */
+const THUMB_MAX = 5000;
 
 /**
  * Minimap thumbnail of the running game for the Save/Load cards: the explored part of the
  * world, framed at 3:2 on abyss, as a small webp (jpeg where webp is unavailable) data URL
- * of at most ~8 kB. Registered with save.ts by the App so every save path gets one.
+ * of at most ~5K chars. Registered with save.ts by the App so every save path gets one.
  */
 export function saveThumbnail(app: App): string | undefined {
   const g = app.game;
@@ -69,8 +76,8 @@ export function saveThumbnail(app: App): string | undefined {
     return undefined;
   }
   const out = document.createElement('canvas');
-  out.width = THUMB_W * 2;
-  out.height = THUMB_H * 2;
+  out.width = THUMB_W * THUMB_SCALE;
+  out.height = THUMB_H * THUMB_SCALE;
   const ctx = out.getContext('2d');
   if (!ctx) return undefined;
   ctx.fillStyle = '#0a0f16';
@@ -80,10 +87,10 @@ export function saveThumbnail(app: App): string | undefined {
   const dw = sw * k;
   const dh = sh * k;
   ctx.drawImage(full, sx * px, sy * px, sw * px, sh * px, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh);
-  for (const q of [0.72, 0.6, 0.48, 0.36]) {
+  for (const q of [0.5, 0.4, 0.3]) {
     let url = out.toDataURL('image/webp', q);
     if (!url.startsWith('data:image/webp')) url = out.toDataURL('image/jpeg', q);
-    if (url.length <= 8 * 1024 * 1.37) return url;
+    if (url.length <= THUMB_MAX) return url;
   }
   return undefined;
 }
@@ -134,7 +141,8 @@ export function exportPayload(app: App, key: string | null): { filename: string;
   let meta: Partial<SaveMeta> | undefined;
   if (key) {
     data = readSlot<unknown>(key);
-    meta = listSaves().find((m) => m.key === key);
+    const m = listSaves().find((x) => x.key === key);
+    meta = m ? { ...m, thumb: readThumb(key, m) } : undefined;
   } else if (g) {
     data = g.serialize();
     meta = { ...g.saveMeta(), name: defaultSaveName(app) };
