@@ -448,6 +448,9 @@ test.describe('AUTOASSIGN-FOREIGN-TILE', () => {
     const e = await cityNow(page, 'Elephantine');
     for (const k of ['1,-2', '2,1', '-2,0']) expect(e.worked).not.toContain(k);
     expect(e.worked.length + e.specs).toBe(9);
+    // Re-placed after every city let go (Palmyra freed our Grassland (2,−1)): no worse fed
+    // than the save's −2, though three of its tiles were foreign.
+    expect(e.food).toBeGreaterThanOrEqual(-2);
     // End Turn keeps it that way (turn start re-checks every city).
     await page.evaluate(() => (window as unknown as W).__epochGame.endTurn());
     expect(await foreignWorked(page)).toEqual([]);

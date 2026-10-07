@@ -942,6 +942,40 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
   }
 }
 
+/**
+ * AUTOASSIGN-FOREIGN-TILE: every city lets go of the tiles it may no longer work (other
+ * civs' land, another city's tile, a foreign unit: ensureWorkedTiles), and only then are the
+ * citizens that moved placed again — so a city that gives up a tile in our land frees it
+ * before our city, released from theirs, looks for a new tile (load and turn start).
+ */
+export function settleWorkedTiles(cities: City[], map: GameMap): void {
+  const moved: { city: City; added: WorkedOffset[] }[] = [];
+  for (const c of cities) {
+    const before = new Set(coerceCityArray(c, 'worked').filter((o) => o && typeof o.dx === 'number' && typeof o.dy === 'number').map(offsetKey));
+    ensureWorkedTiles(c, map);
+    if (!before.size) continue;
+    const now = coerceCityArray(c, 'worked');
+    const nowKeys = new Set(now.map(offsetKey));
+    const added = now.filter((o) => !before.has(offsetKey(o)));
+    if (added.length && [...before].some((k) => !nowKeys.has(k))) moved.push({ city: c, added });
+  }
+  for (const { city, added } of moved) {
+    const keep = coerceCityArray(city, 'worked').filter((o) => !added.includes(o));
+    try {
+      city.worked = keep;
+    } catch {
+      continue;
+    }
+    for (let i = 0; i < added.length; i++) {
+      const n = coerceCityArray(city, 'worked').length;
+      onCityGrowthAssign(city, map);
+      if (coerceCityArray(city, 'worked').length === n) break;
+    }
+    const idle = idleCitizens(city);
+    if (idle > 0) city.specialists.entertainer += idle;
+  }
+}
+
 function trimWorstWorked(city: City, map: GameMap, count: number): void {
   const worked = coerceCityArray(city, 'worked');
   if (count <= 0 || worked.length === 0) return;

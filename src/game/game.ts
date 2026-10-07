@@ -118,6 +118,7 @@ import {
   sellBuildingRefund,
   foodKeptOnGrowth,
   isWorkableOffset,
+  settleWorkedTiles,
   registerCityRules,
   defaultHappinessContext,
   hooverPowers,
@@ -6141,6 +6142,9 @@ export class Game {
     sfxEndTurn();
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
+    // AUTOASSIGN-FOREIGN-TILE: land that changed hands since (a city founded, taken or lost)
+    // releases the tiles its neighbours may no longer work before any city is processed.
+    if (this.map) settleWorkedTiles(this.cities, this.map);
     const pid = this.config.playerCivId;
     // End of the player's turn: aircraft out of range crash, Triremes at sea may sink.
     this.safely('player hazards', () => this.endOfTurnHazards(pid));
@@ -8480,6 +8484,10 @@ export class Game {
     g.ensureLateCivs(false);
     while (g.cityNameIdx.length < CIVS.length) g.cityNameIdx.push(0);
     g.installRules();
+    // AUTOASSIGN-FOREIGN-TILE: with the tile rules bound, tiles an older build let a city work
+    // (another civ's land, another city's tile) are released everywhere first, then their
+    // citizens re-placed — before any yield read releases them one city at a time.
+    settleWorkedTiles(g.cities, g.map);
     for (const c of g.cities) g.refreshCityMood(c);
     // QUEUE-DUPLICATE-IMPROVEMENT: saves made before the guard (QA fgb164: El-Amarna
     // building Walls with Walls queued again) lose the duplicate / already-built entries.
