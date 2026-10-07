@@ -742,6 +742,55 @@ button.sv-empty:active { transform: translateY(1px); }
 .sv-note { font-size: var(--fs-caption); color: var(--ink-500); }
 .sv-body .empty-state { margin: var(--sp-2) 0 0; }
 
+/* SAVE-STORAGE-FULL: storage meter, per-save size, named-save sort, failed-save message */
+.sv-storage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--sp-2);
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-caption);
+  color: var(--ink-700);
+}
+.sv-storage-label { font-weight: 800; font-size: var(--fs-micro); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-500); }
+.sv-meter {
+  position: relative;
+  flex: 1 1 120px;
+  max-width: 260px;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(90, 65, 15, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.3);
+}
+.sv-meter > span { position: absolute; inset: 0 auto 0 0; background: var(--brass-500); border-radius: 4px; }
+.sv-storage.is-warn .sv-meter > span { background: #c08a1e; }
+.sv-storage.is-full .sv-meter > span { background: var(--war-600); }
+.sv-storage-num { font-weight: 700; color: var(--ink-900); font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+.sv-storage-hint { flex: 1 1 100%; color: var(--ink-700); }
+.sv-storage.is-full .sv-storage-hint,
+.sv-storage.is-warn .sv-storage-hint { color: var(--war-600); font-weight: 700; }
+.sv-error { margin: var(--sp-1) 0 0; font-size: var(--fs-small); font-weight: 700; color: var(--war-600); }
+.sv-bytes { white-space: nowrap; }
+.sv-section .sv-grow { flex: 1 1 auto; }
+.sv-sort-label { font-weight: 700; letter-spacing: 0.04em; text-transform: none; font-size: var(--fs-caption); color: var(--ink-500); }
+.sv-sort {
+  min-height: 28px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-1);
+  font: 700 var(--fs-caption)/1 var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-900);
+  background: rgba(255, 250, 235, 0.75);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.45);
+}
+@media (max-width: 600px) {
+  .sv-meter { max-width: none; }
+  .sv-sort { min-height: 36px; }
+}
+
 @media (max-width: 600px) {
   .sv-card { grid-template-columns: 96px minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-2); }
   .sv-thumb { width: 96px; height: 64px; }
