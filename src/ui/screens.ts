@@ -855,14 +855,8 @@ export function cityRows(g: Game): CityRow[] {
       // FOOD-DISPLAY-ZERO-STILL-STARVES: match engine foodGain (rapture ≠ +1 food).
       const food = y.food;
       const coinage = !!city.production && !!BUILDINGS.find((b) => b.id === city.production)?.coinage;
-      // CITIES-COINAGE-SHOWS-1T: Coinage cost is 0 so ceil((0−shields)/rate) was 1t; treat as never-done.
-      const turns = coinage
-        ? null
-        : city.production
-          ? shields > 0
-            ? Math.max(1, Math.ceil(Math.max(0, g.prodCost(city.production) - city.shields) / shields))
-            : null
-          : null;
+      // BOUGHT-ETA-INFINITE: productionTurns already nulls Coinage; a full box is 1 (turn end).
+      const turns = g.productionTurns(city, shields);
       // FOOD-WLTKD-WORDING: a rapture-growing city grows next turn.
       const grow = city.celebrating && g.raptureOutlook(city, food, disorder)?.grows ? 1 : food > 0 && canGrow(city) ? Math.max(1, Math.ceil(Math.max(0, foodNeeded(city) - city.food) / food)) : null;
       // CITIES-SHRINKS-IGNORES-SETTLER: same pick as processCity / city screen (first supported settler).
@@ -945,7 +939,7 @@ export function renderCitiesTab(app: App): string {
         <td data-label="Shields" class="num">${icon('shield')}${r.shields}</td>
         <td data-label="Trade" class="num">${icon('trade')}${r.trade}</td>
         <td data-label="Building" class="c-prod">${esc(r.prod)}</td>
-        <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${r.turns == null ? (r.coinage || !r.city.production ? '—' : '∞') : `${r.turns}t`}</td>
+        <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.coinage || !r.city.production ? '—' : '∞') : `${r.turns}t`}</td>
         <td data-label="Grows in" class="num" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
         <td data-label="Mood" class="num"><span class="c-mood">${face('happy', r.happy)}${face('content', r.city.content)}${face('unhappy', r.unhappy)}</span></td>
       </tr>`
