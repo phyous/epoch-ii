@@ -338,25 +338,47 @@ export const ADVICE_TOPIC_GAP = 25;
  * The advisor who should speak up unasked this turn (ADV-09), or null. Rate-limited:
  * at most one popup every ADVICE_GAP turns, the same topic at most every
  * ADVICE_TOPIC_GAP turns, only urgent items, never in the first 5 turns.
- * Records the pick so the next call respects the limits.
+ * Pure: STEWARD-CARD-VANISHES — the pick is recorded (recordVolunteeredAdvice) only once
+ * the card is really on screen, so a card held back under a dialog is never "seen".
  */
-export function volunteeredAdvice(game: Game, beakers: number): CouncilLine | null {
+export function pickVolunteeredAdvice(game: Game, beakers: number): CouncilLine | null {
   const p = ensurePresentation(game);
   if (p.adviceOff || game.turn < 5) return null;
   if (game.turn - p.adviceTurn < ADVICE_GAP) return null;
   const lines = councilAdvice(game, beakers).filter((l) => l.urgency >= 2 && l.id !== 'science');
   for (const l of lines) {
-    const key = `${l.id}:${l.topic}`;
-    const last = p.adviceTopics[key];
+    const last = p.adviceTopics[`${l.id}:${l.topic}`];
     if (last !== undefined && game.turn - last < ADVICE_TOPIC_GAP) continue;
-    p.adviceTurn = game.turn;
-    p.adviceTopics[key] = game.turn;
-    // Keep the topic map small.
-    const keys = Object.keys(p.adviceTopics);
-    if (keys.length > 40) for (const k of keys.slice(0, keys.length - 40)) delete p.adviceTopics[k];
     return l;
   }
   return null;
+}
+
+/** Note a volunteered line as shown, so the rate limits above respect it. */
+export function recordVolunteeredAdvice(game: Game, l: CouncilLine): void {
+  const p = ensurePresentation(game);
+  p.adviceTurn = game.turn;
+  p.adviceTopics[`${l.id}:${l.topic}`] = game.turn;
+  // Keep the topic map small.
+  const keys = Object.keys(p.adviceTopics);
+  if (keys.length > 40) for (const k of keys.slice(0, keys.length - 40)) delete p.adviceTopics[k];
+}
+
+/** Pick and record in one step (callers that show the line at once). */
+export function volunteeredAdvice(game: Game, beakers: number): CouncilLine | null {
+  const l = pickVolunteeredAdvice(game, beakers);
+  if (l) recordVolunteeredAdvice(game, l);
+  return l;
+}
+
+/**
+ * STEWARD-CARD-VANISHES: whether a volunteered line still holds — the advisor would say
+ * the same thing (same topic) now. A card held back under a dialog is dropped otherwise.
+ */
+export function adviceStillHolds(game: Game, beakers: number, l: CouncilLine): boolean {
+  if (ensurePresentation(game).adviceOff) return false;
+  const now = councilAdvice(game, beakers).find((x) => x.id === l.id);
+  return !!now && now.topic === l.topic;
 }
 
 /* ------------------------------------------------------------------ */
