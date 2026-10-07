@@ -13,7 +13,7 @@ import { estimateResearchTurns, unlockedUnits } from './tech';
 import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
 import { cheb } from './geo';
-import { plural, nounFor, isAre, isPluralName } from './plural';
+import { plural, nounFor, isAre, isPluralName, aOrAn } from './plural';
 import { signed } from './numfmt';
 
 export type AdvisorId = 'domestic' | 'trade' | 'science' | 'military' | 'foreign';
@@ -59,15 +59,12 @@ function isDefender(game: Game, typeId: string): boolean {
 }
 
 /**
- * ADVISOR-SPEARMAN-ANACHRONISM: the Marshal's advice for an undefended city. Names the best
- * defender the city can build now (highest defense among the land units the production
- * picker offers — unlockedUnits + Game.cityCanProduce — that can hold a city, cheapest on
- * a tie), and only one it can support (Game.unitSupportWarning, the picker's
- * "Can't support" flag). When every candidate would be disbanded for upkeep (Civ II: a
- * shortfall disbands units, no treasury fallback), advise moving in a unit another city
- * supports instead — or rehoming one of the city's own units elsewhere to free support.
+ * ADVISOR-SPEARMAN-ANACHRONISM: the defenders `city` can build now, best first (highest
+ * defense among the land units the production picker offers — unlockedUnits +
+ * Game.cityCanProduce — that can hold a city, cheapest on a tie), and the best of them it
+ * can support (Game.unitSupportWarning, the picker's "Can't support" flag), or null.
  */
-function emptyCityRemedy(game: Game, city: City, solo: boolean): string {
+function defenderChoice(game: Game, city: City): { candidates: number; best: string | null } {
   const civ = game.civs[city.civId];
   const candidates = (civ ? unlockedUnits(civ) : [])
     .filter((id) => game.cityCanProduce(city, id))
@@ -75,12 +72,22 @@ function emptyCityRemedy(game: Game, city: City, solo: boolean): string {
     .filter((t) => t.domain === 'land' && game.isCityDefender({ typeId: t.id, embarkedOn: null } as unknown as Unit))
     .sort((a, b) => b.defense - a.defense || a.cost - b.cost);
   const best = candidates.find((t) => !game.unitSupportWarning(city, t.id));
-  if (best) {
-    const name = nounFor(1, best.name);
-    // "A single Mech. Infantry", but "A single unit of Alpine Troops" (UNIT-PLURAL-GRAMMAR).
-    return `A single ${isPluralName(name) ? `unit of ${name}` : name} would do.`;
-  }
-  if (!candidates.length) return 'A single defender would do.';
+  if (!best) return { candidates: candidates.length, best: null };
+  const name = nounFor(1, best.name);
+  // "Mech. Infantry", but "unit of Alpine Troops" (UNIT-PLURAL-GRAMMAR).
+  return { candidates: candidates.length, best: isPluralName(name) ? `unit of ${name}` : name };
+}
+
+/**
+ * The Marshal's advice for an undefended city: "A single <best defender> would do." When
+ * every candidate would be disbanded for upkeep (Civ II: a shortfall disbands units, no
+ * treasury fallback), advise moving in a unit another city supports instead — or
+ * rehoming one of the city's own units elsewhere to free support.
+ */
+function emptyCityRemedy(game: Game, city: City, solo: boolean): string {
+  const { candidates, best } = defenderChoice(game, city);
+  if (best) return `A single ${best} would do.`;
+  if (!candidates) return 'A single defender would do.';
   // Units this city pays support for (Game.upkeepDisbandOrder skips free ones): rehoming
   // one to another city frees the support a defender here would need.
   const rehome = game.upkeepDisbandOrder(city).length > 0;
@@ -454,7 +461,7 @@ export function councilDebate(game: Game, lines: CouncilLine[]): CouncilDebate |
         lines: [
           { id: 'domestic', mood: 'worried', text: `${s}, ${where} is in uproar. Raise the luxury rate above ${luxPct}% or build a temple there.` },
           { id: 'military', mood: 'neutral', text: `A few soldiers in the square keep order cheaper than any temple. Send me to ${where}.` },
-          { id: 'domestic', mood: 'worried', text: `Spears quiet a street, not a people. They will riot again the moment you march away.` },
+          { id: 'domestic', mood: 'worried', text: `Soldiers quiet a street, not a people. They will riot again the moment you march away.` },
         ],
       };
     }
@@ -521,6 +528,11 @@ export function councilDebate(game: Game, lines: CouncilLine[]): CouncilDebate |
   // 5. Undefended cities in peacetime: the Marshal wants garrisons; the Steward wants growth.
   if (mil.topic.startsWith('empty')) {
     const where = cityName(mil.cityId);
+    // COUNCIL-SPEARMAN-LINE: the best defender the city can build and support (as the
+    // Marshal's own advice), else a generic garrison — never a Spearman in AD 2900.
+    const emptyCity = game.cities.find((c) => c.id === mil.cityId);
+    const best = emptyCity ? defenderChoice(game, emptyCity).best : null;
+    const garrison = best ? aOrAn(best, true) : 'A garrison';
     return {
       topic: 'guard-growth',
       title: 'Garrisons or growth',
@@ -529,7 +541,7 @@ export function councilDebate(game: Game, lines: CouncilLine[]): CouncilDebate |
       lines: [
         { id: 'military', mood: 'worried', text: `${s}, ${where} stands without a single defender. One raid and it is lost.` },
         { id: 'domestic', mood: 'neutral', text: `We are at peace. Soldiers eat and build nothing; ${where} needs settlers and granaries.` },
-        { id: 'military', mood: 'worried', text: `Peace is what you call the years before the barbarians come. A spearman costs little.` },
+        { id: 'military', mood: 'worried', text: `Peace is what you call the years before the barbarians come. ${garrison} costs little.` },
       ],
     };
   }
