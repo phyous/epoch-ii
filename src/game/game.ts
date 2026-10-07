@@ -3426,8 +3426,8 @@ export class Game {
    * wherever they stand. SILENT-DISBAND-ON-CAPTURE: the owner is told which units went and
    * where they stood — one line per unit type and place ("Alpine Troops in Memphis
    * (supported by Giza) disbanded.", "2 Riflemen at (75,24) (supported by Giza) disbanded.")
-   * — and, like an upkeep disband, "<City> is undefended." on the last line for each of
-   * their cities the disband left without a defender. The player's lines also go to the
+   * — and, like an upkeep disband, "<City> is undefended." for each of their cities the
+   * disband left without a defender, once, on the last line that took a defender from it. The player's lines also go to the
    * City lost dialog (playerLossDisbands). Returns the lines.
    */
   private disbandHomedUnits(city: City, oldCivId: number): string[] {
@@ -3450,7 +3450,7 @@ export class Game {
     }
     const list = [...groups.values()];
     const emptied = (c: City) => !this.unitsAt(c.x, c.y).some((o) => o.civId === oldCivId && this.isCityDefender(o));
-    // "<City> is undefended." once per city, on the last line about that city.
+    // "<City> is undefended." once per emptied city, on its last line that removed a defender.
     const lastFor = new Map<City, Group>();
     for (const g of list) if (g.defender && g.at && emptied(g.at)) lastFor.set(g.at, g);
     const lines = list.map((g) => {
