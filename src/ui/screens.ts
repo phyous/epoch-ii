@@ -16,7 +16,7 @@ import { SPACE_CAPS, SPACE_PART_IDS, MODULE_LABEL, MODULE_KINDS, MODULE_KIND_CAP
 import type { SpaceModuleKind } from '../game/types';
 import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp, starveTurnsLeft } from '../game/economy';
 import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } from '../game/government';
-import { listSaves, deleteSlot, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
+import { listSaves, deleteSlot, readThumb, saveCost, storageUsage, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
 import { emptyState, emptyRow } from './emptyState';
@@ -341,8 +341,9 @@ function crest(civId: number, cls = ''): string {
 
 /** Card art: the stored minimap thumbnail, or an abyss plate with the crest (older saves). */
 function thumbHtml(m: SaveMeta): string {
-  if (m.thumb && /^data:image\/(webp|jpeg|png);base64,/.test(m.thumb)) {
-    return `<span class="sv-thumb"><img src="${m.thumb}" alt="" width="120" height="80" loading="lazy" decoding="async" /></span>`;
+  const thumb = readThumb(m.key, m);
+  if (thumb && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(thumb)) {
+    return `<span class="sv-thumb"><img src="${thumb}" alt="" width="120" height="80" loading="lazy" decoding="async" /></span>`;
   }
   return `<span class="sv-thumb sv-thumb--none">${crest(m.civId, 'sv-crest--lg')}</span>`;
 }
@@ -358,10 +359,53 @@ const saveFormOpts = new WeakMap<HTMLFormElement, { fromTitle?: boolean; focusNa
  * to defaultSaveName and scramble the caret. Cleared when Save/Load closes.
  */
 let saveNameLive: string | null = null;
+/** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
+let saveErrorLive: string | null = null;
+/** Named-save order in Save/Load (kept for the session). */
+type NamedSort = 'newest' | 'oldest' | 'largest';
+let namedSort: NamedSort = 'newest';
 
 /** Clear the live save-name draft (Save/Load closed or a named save committed). */
 export function clearSaveNameDraft(): void {
   saveNameLive = null;
+  saveErrorLive = null;
+}
+
+/** "26 KB" / "1.2 MB" for storage cost units (≈ chars; see save.ts strCost). */
+function fmtStore(units: number): string {
+  if (units >= 1024 * 1024) return `${(units / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(units / 1024))} KB`;
+}
+
+function namedSortHtml(): string {
+  const opts: [NamedSort, string][] = [
+    ['newest', 'Newest'],
+    ['oldest', 'Oldest'],
+    ['largest', 'Largest'],
+  ];
+  return opts.map(([v, l]) => `<option value="${v}"${namedSort === v ? ' selected' : ''}>${l}</option>`).join('');
+}
+
+/** Compact storage meter for Save/Load: "Storage 2.4 / 5 MB", a bar, and what to do when full. */
+function storageHtml(app: App): string {
+  const { used, quota } = storageUsage();
+  const pct = Math.min(100, (used / quota) * 100);
+  const level = pct >= 97 ? 'full' : pct >= 85 ? 'warn' : 'ok';
+  const mb = (n: number) => {
+    const v = n / (1024 * 1024);
+    return v > 0 && v < 0.1 ? v.toFixed(2) : v.toFixed(1).replace(/\.0$/, '');
+  };
+  const hint = app.autosaveBlocked
+    ? 'Autosave is off until there is room: delete saves you no longer need (sort by Largest or Oldest).'
+    : level !== 'ok'
+      ? 'Nearly full: delete saves you no longer need (sort by Largest or Oldest).'
+      : '';
+  return `<div class="sv-storage is-${level}" data-testid="save-storage" data-used="${used}" data-quota="${quota}">
+    <span class="sv-storage-label">Storage</span>
+    <span class="sv-meter" role="meter" aria-label="Browser storage used" aria-valuemin="0" aria-valuemax="${quota}" aria-valuenow="${used}" aria-valuetext="${mb(used)} of ${mb(quota)} MB"><span style="width:${pct.toFixed(1)}%"></span></span>
+    <span class="sv-storage-num num" data-testid="save-storage-text">${mb(used)} / ${mb(quota)} MB</span>
+    ${hint ? `<span class="sv-storage-hint" data-testid="save-storage-hint">${esc(hint)}</span>` : ''}
+  </div>`;
 }
 
 /**
@@ -429,8 +473,17 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   const commitNamed = () => {
     const typed = nameInput.value;
     const r = saveNamed(app, typed);
-    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”` : r.error || 'Save failed');
+    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”` : r.error || 'Save failed', r.ok ? undefined : 4000, { danger: !r.ok });
     app.saveArmed = null;
+    if (!r.ok) {
+      // SAVE-STORAGE-FULL (a): a failed save keeps the typed name (and says why, in place).
+      saveErrorLive = r.error || 'Save failed';
+      saveNameLive = typed;
+      showSaves(app, { ...opts(), focusName: false });
+      if (nameInput.isConnected && nameInput.value !== typed) nameInput.value = typed;
+      return;
+    }
+    saveErrorLive = null;
     // After a save the next default name is the seed; clear the live draft so a rebuild
     // does not keep the just-saved string as the only seed when the field is not focused.
     if (document.activeElement === nameInput) saveNameLive = typed;
@@ -557,18 +610,26 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         <div class="sv-title">${kind === 'named' ? `<span class="sv-name">${title}</span>` : `${crest(m.civId)}<span class="sv-name">${civName}</span>${leader ? `<span class="sv-leader">${leader}</span>` : ''}`}</div>
         ${kind === 'named' ? `<div class="sv-civ">${crest(m.civId)}<span>${civName}${leader ? ` · ${leader}` : ''}</span></div>` : ''}
         <div class="sv-meta"><span class="num">Turn ${m.turn}</span> · <span>${fmtYear(m.year)}</span>${m.mapSize ? ` · <span class="sv-size">${esc(m.mapSize)} map</span>` : ''}</div>
-        <div class="sv-when">${esc(relativeTime(m.date))}</div>
+        <div class="sv-when">${esc(relativeTime(m.date))} · <span class="sv-bytes num" data-testid="save-bytes-${key}" title="Browser storage this save takes">${fmtStore(cost.get(key) ?? 0)}</span></div>
       </div>
       <div class="sv-actions">${delBtn}${expBtn}${saveBtn}${loadBtn}</div>
     </li>`;
   };
-  const named = [...saves.values()].filter((m) => m.kind === 'named').sort((a, b) => b.date - a.date);
+  const cost = new Map([...saves.values()].map((m) => [m.key, saveCost(m.key, m)]));
+  const named = [...saves.values()]
+    .filter((m) => m.kind === 'named')
+    .sort((a, b) =>
+      namedSort === 'largest'
+        ? (cost.get(b.key) ?? 0) - (cost.get(a.key) ?? 0) || a.date - b.date
+        : namedSort === 'oldest'
+          ? a.date - b.date
+          : b.date - a.date
+    );
   // Autosaves rotate through their slots: list them newest first (empty slots last) and
   // number them in that order, so "Autosave 1" is always the latest.
   const autoKeys = AUTO_SLOTS.map((k, i) => ({ k, i, m: saves.get(k) }))
     .sort((a, b) => (b.m?.date ?? -1) - (a.m?.date ?? -1) || (b.m?.turn ?? -1) - (a.m?.turn ?? -1) || a.i - b.i)
     .map((x) => x.k);
-  const used = [...saves.values()].reduce((a, m) => a + (m.size || 0), 0);
   const nothing = !saves.size;
   const body = `
     ${opts.fromTitle ? '<div class="title-modal-backdrop" data-testid="title-saves-backdrop">' : ''}
@@ -583,9 +644,11 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
               <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
               <button type="button" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
-          </form>`
+          </form>
+          ${saveErrorLive ? `<p class="sv-error" role="alert" data-testid="save-error">${esc(saveErrorLive)}</p>` : ''}`
             : ''
         }
+        ${storageHtml(app)}
         ${
           nothing
             ? emptyState({
@@ -598,7 +661,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         }
         ${
           named.length
-            ? `<div class="sv-section">Named saves <span class="sv-count">${named.length}</span></div>
+            ? `<div class="sv-section">Named saves <span class="sv-count">${named.length}</span><span class="sv-grow"></span><label class="sv-sort-label" for="named-sort">Sort</label><select id="named-sort" name="named-sort" class="sv-sort" data-testid="named-sort">${namedSortHtml()}</select></div>
         <ul class="sv-list save-list" data-testid="named-saves">${named.map((m) => row(m.key, 'named')).join('')}</ul>`
             : ''
         }
@@ -615,7 +678,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
           ${canSave ? `<button type="button" class="btn btn--sm btn--ghost" data-testid="export-current" title="Download the game in progress as a JSON file">${glyph('unload')}Export game to file</button>` : ''}
           <button type="button" class="btn btn--sm btn--ghost" data-testid="import-save" title="Load a save file (.json) exported from Epoch II">${glyph('load')}Import from file…</button>
           <span class="sv-spacer"></span>
-          <span class="save-note sv-note" data-testid="save-storage">${(used / 1024).toFixed(0)} KB of browser storage · autosaves are cleared first when it fills</span>
+          <span class="save-note sv-note">Autosaves are cleared first when storage fills</span>
         </div>
       </div>
     </div>${opts.fromTitle ? '</div>' : ''}`;
@@ -669,9 +732,10 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         return;
       }
       app.saveArmed = null;
-      const r = key === QUICK_SLOT ? (g!.save(), { ok: true, error: '' }) : g!.saveToSlot(key);
-      sfxUiConfirm();
-      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}` : r.error || 'Save failed');
+      const r = key === QUICK_SLOT ? g!.save() : g!.saveToSlot(key);
+      if (r.ok) sfxUiConfirm();
+      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}` : r.error || 'Save failed', r.ok ? undefined : 4000, { danger: !r.ok });
+      saveErrorLive = r.ok ? null : r.error || 'Save failed';
       showSaves(app, opts);
     })
   );
@@ -713,6 +777,10 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     nameInput.focus();
     if (nameInput.value === def) nameInput.select();
   }
+  host.querySelector('[data-testid="named-sort"]')?.addEventListener('change', (ev) => {
+    namedSort = (ev.target as HTMLSelectElement).value as NamedSort;
+    showSaves(app, { ...opts, focusName: false });
+  });
   host.querySelector('[data-testid="export-current"]')?.addEventListener('click', () => exportSave(app, null));
   host.querySelector('[data-testid="import-save"]')?.addEventListener('click', () => pickImportFile(app, !!opts.fromTitle, () => showSaves(app, opts)));
   host.querySelectorAll('[data-export]').forEach((b) => b.addEventListener('click', () => exportSave(app, (b as HTMLElement).dataset.export!)));
@@ -727,6 +795,9 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       app.saveArmed = null;
       deleteSlot(key);
       sfxUiClick();
+      saveErrorLive = null;
+      // Room again: a blocked autosave is retried right away.
+      if (!opts.fromTitle) app.retryBlockedAutosave();
       showSaves(app, opts);
     })
   );

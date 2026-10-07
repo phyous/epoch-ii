@@ -396,7 +396,8 @@ test.describe('UI wiring (desktop)', () => {
       return { auto, raw: auto ? localStorage.getItem(auto.key)?.slice(0, 4) : null };
     });
     expect(saved.auto.turn).toBe(201);
-    expect(saved.raw).toBe('LZ1:');
+    // SAVE-STORAGE-FULL: bodies are DEFLATE-packed now (old LZ1: bodies still load).
+    expect(saved.raw).toBe('DF1:');
     // Manual slot from the Save/Load screen
     await (await hudItem(page, 'btn-saves')).click();
     await expect(page.getByTestId('saves-modal')).toBeVisible();
@@ -415,7 +416,7 @@ test.describe('UI wiring (desktop)', () => {
     expect(await page.evaluate(() => (window as unknown as W).__epochGame.turn)).toBe(201);
   });
 
-  test('autosave: full storage is handled with a notice (no crash)', async ({ page }) => {
+  test('autosave: full storage is handled with a persistent notice (no crash)', async ({ page }) => {
     await tiny(page);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -430,7 +431,9 @@ test.describe('UI wiring (desktop)', () => {
       };
       w.__epochApp.runAutosave();
     });
-    await expect(page.getByTestId('ui-toast')).toContainText(/Autosave skipped/);
+    // SAVE-STORAGE-FULL: a strip that stays on the map, not a toast that is easy to miss.
+    await expect(page.getByTestId('autosave-warning')).toBeVisible();
+    await expect(page.getByTestId('autosave-warning')).toContainText(/storage is full/i);
     expect(errors).toEqual([]);
   });
 
