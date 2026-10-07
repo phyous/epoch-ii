@@ -8471,6 +8471,7 @@ export class Game {
     // POSTGAME-ELIMINATION-NO-SCREEN: a save where the player already fell after playing on
     // (including ones written before this check existed) opens on the defeat screen.
     if (!g.playerEliminated || typeof g.playerEliminated !== 'object') g.playerEliminated = null;
+    g.playerLastCityLost = null;
     g.checkPlayerElimination({ quiet: true });
     ensureBarbarianCiv(g);
     // Saves from before the Carthaginians/Sioux (ids 20, 21): pad with civs that never played.

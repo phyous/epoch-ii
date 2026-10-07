@@ -120,8 +120,7 @@ test.describe('POSTGAME-ELIMINATION-NO-SCREEN', () => {
     await expect(alert).toBeVisible();
     await expect(alert).toContainText(`${s.cityName} has fallen to the`);
     await expect(page.getByTestId('city-loss-last')).toHaveText(`${s.cityName} was your last city.`);
-    await expect(alert).toContainText('your civilization has been eliminated');
-    await expect(alert).not.toContainText('Units supported by a lost city are disbanded');
+    await expect(page.getByTestId('city-loss-fate')).toHaveText('With no cities or settlers left, your civilization has been eliminated.');
     await expect(page.getByTestId('defeat-screen')).toHaveCount(0);
     await expect(endTurnDisc(page)).toBeDisabled();
 

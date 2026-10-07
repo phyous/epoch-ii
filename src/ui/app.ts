@@ -4383,17 +4383,21 @@ export class App {
     const lastLost = g.playerLastCityLost;
     const wasLast =
       !!lastLost && !g.cities.some((c) => Number(c.civId) === pid) && messages.some((m) => m.startsWith(lastLost.name));
-    const fallen = wasLast && g.civs[pid]?.alive === false;
-    const notes = fallen
-      ? ['With no cities or settlers left, your civilization has been eliminated.']
-      : [...(wasLast ? ['Your Settlers can still found a new city.'] : []), ...cityLossFootnotes(messages)];
+    const fate = !wasLast
+      ? ''
+      : g.civs[pid]?.alive === false
+        ? 'With no cities or settlers left, your civilization has been eliminated.'
+        : 'Your Settlers can still found a new city.';
     overlay.innerHTML = `
       <div class="modal loss-modal" data-testid="city-loss-alert" role="alertdialog" aria-modal="true">
         ${this.modalTitlebar('City lost', '', 'btn-loss-x')}
         <div class="modal-body">
           ${messages.map((m) => `<p class="loss-line">${escAttr(m)}</p>`).join('')}
           ${wasLast ? `<p class="loss-line" data-testid="city-loss-last"><strong>${escAttr(lastLost!.name)} was your last city.</strong></p>` : ''}
-          ${notes.map((n) => `<p class="muted" data-testid="city-loss-note">${escAttr(n)}</p>`).join('')}
+          ${fate ? `<p data-testid="city-loss-fate">${escAttr(fate)}</p>` : ''}
+          ${cityLossFootnotes(messages)
+            .map((n) => `<p class="muted" data-testid="city-loss-note">${escAttr(n)}</p>`)
+            .join('')}
           <div class="btn-row">
             ${city ? `<button type="button" data-testid="btn-loss-show">Show on map</button>` : ''}
             <button type="button" class="primary" data-testid="btn-loss-ok">Understood</button>
