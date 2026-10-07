@@ -7,20 +7,29 @@
 import type { App } from './app';
 import type { City } from '../game/types';
 import { UNIT_TYPES } from '../game/types';
-import { arrangeCity, canGrow, foodKeptOnGrowth, ensureWorkedTiles, starveTurnsLeft } from '../game/economy';
+import { arrangeCity, canGrow, foodKeptOnGrowth, ensureWorkedTiles, starveTurnsLeft, coerceCityArray } from '../game/economy';
 import { esc } from './screens';
 import { glyph } from './glyphs';
 import { emptyState } from './emptyState';
 import { sfxUiClick, sfxUnitSelect } from '../game/sound';
 import { signed } from '../game/numfmt';
 
-/** Own cities in a stable order (capital first, then founding order). */
+/**
+ * CITY-CYCLE-SKIPS-CITIES: every city the player currently owns, recomputed each call.
+ * Capital first, then founding order (id). Uses Number() so a string civId from a save
+ * still counts as ours (map colours already treat CIVS["1"] as Egypt).
+ */
 export function ownCityCycle(app: App): City[] {
   const g = app.game!;
-  const pid = g.config.playerCivId;
+  const pid = Number(g.config.playerCivId);
   return g.cities
-    .filter((c) => c.civId === pid)
-    .sort((a, b) => (b.buildings.includes('palace') ? 1 : 0) - (a.buildings.includes('palace') ? 1 : 0) || a.id - b.id);
+    .filter((c) => Number(c.civId) === pid)
+    .sort(
+      (a, b) =>
+        Number(coerceCityArray(b, 'buildings').includes('palace')) -
+          Number(coerceCityArray(a, 'buildings').includes('palace')) ||
+        Number(a.id) - Number(b.id)
+    );
 }
 
 export function cycleCity(app: App, dir: 1 | -1): boolean {
@@ -29,7 +38,10 @@ export function cycleCity(app: App, dir: 1 | -1): boolean {
   if (!g || !cur) return false;
   const list = ownCityCycle(app);
   if (list.length < 2) return false;
-  const i = list.findIndex((c) => c.id === cur.id);
+  let i = list.findIndex((c) => Number(c.id) === Number(cur.id));
+  // If the open city is missing from the list (stale id), start from the end so Next
+  // still walks every owned city.
+  if (i < 0) i = dir > 0 ? -1 : 0;
   const next = list[(i + dir + list.length) % list.length]!;
   sfxUiClick();
   app.cityTileFocus = null;
@@ -52,12 +64,13 @@ export function cityNavHtml(app: App, city: City): string {
   const list = ownCityCycle(app);
   const big = `<button type="button" class="city-nav-btn city-big-btn" data-city-big data-testid="city-enlarge" aria-pressed="${cityBig()}" title="${cityBig() ? 'Normal city window' : 'Large city window'} (View ▸ City Window)" aria-label="${cityBig() ? 'Normal city window' : 'Large city window'}">${glyph(cityBig() ? 'collapse' : 'expand')}</button>`;
   if (list.length < 2) return `<div class="city-nav" data-testid="city-nav">${big}</div>`;
-  const i = list.findIndex((c) => c.id === city.id);
+  let i = list.findIndex((c) => Number(c.id) === Number(city.id));
+  if (i < 0) i = 0;
   const prev = list[(i - 1 + list.length) % list.length]!;
   const next = list[(i + 1) % list.length]!;
   return `<div class="city-nav" data-testid="city-nav">
     <button type="button" class="city-nav-btn" data-city-step="-1" data-testid="city-prev" aria-label="Previous city: ${esc(prev.name)}" title="Previous city: ${esc(prev.name)} (←)">${glyph('chevleft')}<span>${esc(prev.name)}</span></button>
-    <span class="city-nav-pos muted">${i + 1} / ${list.length}</span>
+    <span class="city-nav-pos muted" data-testid="city-nav-pos">${i + 1} / ${list.length}</span>
     <button type="button" class="city-nav-btn" data-city-step="1" data-testid="city-next" aria-label="Next city: ${esc(next.name)}" title="Next city: ${esc(next.name)} (→)"><span>${esc(next.name)}</span>${glyph('chevright')}</button>
     ${big}
   </div>`;
