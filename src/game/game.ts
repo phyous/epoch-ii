@@ -8166,9 +8166,10 @@ export class Game {
     };
   }
 
-  save(): void {
-    saveGame(this.serialize(), this.saveMeta());
-    this.log('Game saved.', 'info');
+  save(): WriteResult {
+    const r = saveGame(this.serialize(), this.saveMeta());
+    if (r.ok) this.log('Game saved.', 'info');
+    return r;
   }
 
   /** Metadata shown in the Save/Load screen. */
