@@ -6,14 +6,14 @@
  * `councilAdvice` is pure apart from reading the game; the UI renders it.
  */
 import type { Game } from './game';
-import type { City } from './types';
+import type { City, Unit } from './types';
 import { CIVS, TECHS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, foodNeeded } from './economy';
-import { estimateResearchTurns } from './tech';
+import { estimateResearchTurns, unlockedUnits } from './tech';
 import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
 import { cheb } from './geo';
-import { plural, isAre } from './plural';
+import { plural, nounFor, isAre, isPluralName } from './plural';
 import { signed } from './numfmt';
 
 export type AdvisorId = 'domestic' | 'trade' | 'science' | 'military' | 'foreign';
@@ -56,6 +56,36 @@ function yieldOf(game: Game, c: City) {
 function isDefender(game: Game, typeId: string): boolean {
   const t = game.getUnitType(typeId);
   return t.domain === 'land' && t.defense > 0 && !t.settler;
+}
+
+/**
+ * ADVISOR-SPEARMAN-ANACHRONISM: the Marshal's advice for an undefended city. Names the best
+ * defender the city can build now (highest defense among the land units the production
+ * picker offers — unlockedUnits + Game.cityCanProduce — that can hold a city, cheapest on
+ * a tie), and only one it can support (Game.unitSupportWarning, the picker's
+ * "Can't support" flag). When every candidate would be disbanded for upkeep (Civ II: a
+ * shortfall disbands units, no treasury fallback), advise moving in a unit another city
+ * supports instead — or rehoming one of the city's own units elsewhere to free support.
+ */
+function emptyCityRemedy(game: Game, city: City, solo: boolean): string {
+  const civ = game.civs[city.civId];
+  const candidates = (civ ? unlockedUnits(civ) : [])
+    .filter((id) => game.cityCanProduce(city, id))
+    .map((id) => game.getUnitType(id))
+    .filter((t) => t.domain === 'land' && game.isCityDefender({ typeId: t.id, embarkedOn: null } as unknown as Unit))
+    .sort((a, b) => b.defense - a.defense || a.cost - b.cost);
+  const best = candidates.find((t) => !game.unitSupportWarning(city, t.id));
+  if (best) {
+    const name = nounFor(1, best.name);
+    // "A single Mech. Infantry", but "A single unit of Alpine Troops" (UNIT-PLURAL-GRAMMAR).
+    return `A single ${isPluralName(name) ? `unit of ${name}` : name} would do.`;
+  }
+  if (!candidates.length) return 'A single defender would do.';
+  // Units this city pays support for (Game.upkeepDisbandOrder skips free ones): rehoming
+  // one to another city frees the support a defender here would need.
+  const rehome = game.upkeepDisbandOrder(city).length > 0;
+  // Alone it reads "It cannot…"; after "X and 2 other cities", the city is named.
+  return `${solo ? 'It' : city.name} cannot support a new unit; move in one that another city supports${rehome ? ', or rehome one of its units to another city' : ''}.`;
 }
 
 export function domesticAdvice(game: Game): CouncilLine {
@@ -227,7 +257,7 @@ export function militaryAdvice(game: Game): CouncilLine {
     return {
       id: 'military',
       mood: civ.atWar.length ? 'worried' : 'neutral',
-      text: `${s}, ${empty[0]!.name}${empty.length > 1 ? ` and ${empty.length - 1} other cit${empty.length === 2 ? 'y' : 'ies'}` : ''} ${empty.length > 1 ? 'stand' : 'stands'} undefended. A single spearman would do.`,
+      text: `${s}, ${empty[0]!.name}${empty.length > 1 ? ` and ${empty.length - 1} other cit${empty.length === 2 ? 'y' : 'ies'}` : ''} ${empty.length > 1 ? 'stand' : 'stands'} undefended. ${emptyCityRemedy(game, empty[0]!, empty.length === 1)}`,
       facts,
       urgency: civ.atWar.length ? 2 : 1,
       topic: `empty-${empty[0]!.id}`,

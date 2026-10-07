@@ -5403,11 +5403,15 @@ export class Game {
     if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
     const cargo = commodityName(caravan.commodity);
+    if (caravan.civId !== this.config.playerCivId) {
+      // FOREIGN-CARAVAN-SALE-MSG: another civ's delivery — named, without its amounts.
+      const msg = `${this.unitLabel(caravan)} opened a trade route from ${from.name} to ${dest.name} (${cargo}${opts.market.demanded ? ', in demand' : ''}).`;
+      this.logQuiet(msg, 'city', from, [caravan.civId, dest.civId]);
+      return msg;
+    }
     const msg = `Trade route: ${from.name} → ${dest.name} (${cargo}${opts.market.demanded ? ', in demand' : ''}). Delivery bonus: ${bonus} gold${civ.researching ? ` and ${plural(bonus, 'beaker')}` : ''}.`;
-    if (caravan.civId === this.config.playerCivId) {
-      this.log(msg, 'city', from);
-      sfxCity();
-    } else this.logQuiet(msg, 'city', from);
+    this.log(msg, 'city', from);
+    sfxCity();
     return msg;
   }
 
@@ -5427,11 +5431,16 @@ export class Game {
     this.removeUnit(caravan, 'trade');
     if (this.selectedUnitId === caravan.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === caravan.id) this.pendingArrival = null;
+    if (caravan.civId !== this.config.playerCivId) {
+      // FOREIGN-CARAVAN-SALE-MSG: the bonus goes to the seller's civ. Logged unnamed with
+      // its amounts, a sale in one of our cities read as our income in the turn report.
+      const msg = `${this.unitLabel(caravan)} sold ${commodityName(opts.market.commodity)} in ${dest.name}${opts.market.demanded ? ' (in demand)' : ''}.`;
+      this.logQuiet(msg, 'city', dest, [caravan.civId, dest.civId]);
+      return msg;
+    }
     const msg = `${commodityName(opts.market.commodity)} sold in ${dest.name}${opts.market.demanded ? ' (in demand)' : ''}: ${bonus} gold${civ.researching ? ` and ${plural(bonus, 'beaker')}` : ''}.`;
-    if (caravan.civId === this.config.playerCivId) {
-      this.log(msg, 'city', dest);
-      sfxCity();
-    } else this.logQuiet(msg, 'city', dest);
+    this.log(msg, 'city', dest);
+    sfxCity();
     return msg;
   }
 
@@ -5451,10 +5460,13 @@ export class Game {
     this.removeUnit(unit, 'wonder');
     if (this.selectedUnitId === unit.id) this.selectedUnitId = null;
     if (this.pendingArrival?.unitId === unit.id) this.pendingArrival = null;
+    if (unit.civId !== this.config.playerCivId) {
+      // FOREIGN-CARAVAN-SALE-MSG: another civ's wonder help — named, without the shields.
+      this.logQuiet(`${this.unitLabel(unit)} helps build a wonder in ${city.name}.`, 'city', city, [unit.civId]);
+      return true;
+    }
     const name = BUILDINGS.find((b) => b.id === opts.wonder.wonderId)?.name ?? opts.wonder.wonderId;
-    const msg = `${this.getUnitType(unit.typeId).name} helps build ${name} in ${city.name} (+${plural(opts.wonder.shields, 'shield')}).`;
-    if (unit.civId === this.config.playerCivId) this.log(msg, 'city', city);
-    else this.logQuiet(msg, 'city', city);
+    this.log(`${this.getUnitType(unit.typeId).name} helps build ${name} in ${city.name} (+${plural(opts.wonder.shields, 'shield')}).`, 'city', city);
     return true;
   }
 
