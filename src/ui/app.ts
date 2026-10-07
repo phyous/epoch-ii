@@ -8389,6 +8389,7 @@ export class App {
     // AUTOASSIGN-FOREIGN-TILE: which tiles this city may work comes from the engine's one rule
     // (economy.tileWorkBlock over Game.blockedTiles), the same one Auto-assign, growth and the
     // AI place citizens by — so the grid never shows "Can't work" on a tile the engine works.
+    for (const c of g.cities) if (c.id !== city.id && adx(g.map, c.x, city.x) <= 4 && Math.abs(c.y - city.y) <= 4) ensureWorkedTiles(c, g.map);
     const workBlocks = g.blockedTiles(city);
     type GridState = 'center' | 'worked' | 'free' | 'locked' | 'blocked' | 'fog';
     const gridCells: { dx: number; dy: number; state: GridState }[] = [];
