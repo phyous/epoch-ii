@@ -410,7 +410,7 @@ export interface UpkeepPlan {
   deficit: number;
   /** Units End Turn disbands, in order. */
   disband: Unit[];
-  /** The disbanded unit that is a city's only defender (that city is left undefended), if any. */
+  /** Last planned disband that leaves its tile with no defender (log "undefended" on that line only). */
   undefended: Unit | null;
 }
 
@@ -5596,9 +5596,23 @@ export class Game {
     return !(extra && extra !== u && extra.x === city.x && extra.y === city.y && this.isCityDefender(extra));
   }
 
-  /** Units the next upkeep shortfall of `deficit` shields would disband (same pick as processCity). */
+  /**
+   * Units a shield shortfall of `deficit` would disband, simulating End Turn one by one:
+   * each disband frees that unit's upkeep (1 shield), so we stop as soon as the remaining
+   * support fits — never list units that would survive (UPKEEP-WARN-COUNT-MISMATCH).
+   */
   upkeepDisbandPick(city: City, deficit: number, extra?: Unit): Unit[] {
-    return deficit > 0 ? this.upkeepDisbandOrder(city, extra).slice(0, deficit) : [];
+    if (deficit <= 0) return [];
+    const order = this.upkeepDisbandOrder(city, extra);
+    const disband: Unit[] = [];
+    let need = deficit;
+    for (const u of order) {
+      if (need <= 0) break;
+      disband.push(u);
+      // Civ II: each non-free unit costs 1 shield beyond the free allowance.
+      need -= 1;
+    }
+    return disband;
   }
 
   /**
@@ -5620,18 +5634,26 @@ export class Game {
     const net = yld.shields;
     const plan: UpkeepPlan = { ...empty, yld, gross: net + upkeep, upkeep, net, deficit: Math.max(0, -net) };
     if (!plan.deficit || civ.isBarbarian) return plan;
+    // UPKEEP-WARN-COUNT-MISMATCH: same sequential pick End Turn follows (each disband frees 1 shield).
     plan.disband = this.upkeepDisbandPick(city, plan.deficit, opts.extra);
-    // The city a picked defender stands in is left undefended when no defender stays there
-    // (two Warriors both disbanded empty it as surely as one).
+    // Undefended note belongs on the LAST disband that empties a city of defenders — and only
+    // when no defender remains after every planned disband (a survivor in the city means defended).
     const gone = new Set(plan.disband);
-    plan.undefended =
-      plan.disband.find((u) => {
-        const at = this.cityAt(u.x, u.y);
-        if (!at || at.civId !== u.civId || !this.isCityDefender(u)) return false;
-        const stays = (o: Unit) => o.civId === u.civId && !gone.has(o) && this.isCityDefender(o);
-        if (opts.extra && opts.extra.x === at.x && opts.extra.y === at.y && stays(opts.extra)) return false;
-        return !this.unitsAt(at.x, at.y).some(stays);
-      }) ?? null;
+    const leavesUndefended = (u: Unit): boolean => {
+      const at = this.cityAt(u.x, u.y);
+      if (!at || at.civId !== u.civId || !this.isCityDefender(u)) return false;
+      const stays = (o: Unit) => o.civId === u.civId && !gone.has(o) && this.isCityDefender(o);
+      if (opts.extra && opts.extra.x === at.x && opts.extra.y === at.y && stays(opts.extra)) return false;
+      return !this.unitsAt(at.x, at.y).some(stays);
+    };
+    plan.undefended = null;
+    for (let i = plan.disband.length - 1; i >= 0; i--) {
+      const u = plan.disband[i]!;
+      if (leavesUndefended(u)) {
+        plan.undefended = u;
+        break;
+      }
+    }
     return plan;
   }
 
