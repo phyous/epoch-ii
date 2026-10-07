@@ -9,7 +9,8 @@ import './council.css';
 import type { App } from './app';
 import type { Moments } from './moments';
 import { escHtml as esc, reduceMotion } from './moments';
-import { ADVISORS, councilAdvice, councilDebate, volunteeredAdvice, type AdvisorId, type AdvisorMood, type CouncilDebate, type CouncilLine } from '../game/council';
+import { prerollActive } from './presShared';
+import { ADVISORS, councilAdvice, councilDebate, pickVolunteeredAdvice, recordVolunteeredAdvice, adviceStillHolds, type AdvisorId, type AdvisorMood, type CouncilDebate, type CouncilLine } from '../game/council';
 import { ART_ERAS, ART_ERA_LABEL, playerArtEra, type ArtEra } from './eraArt';
 import { ensurePresentation } from '../game/presentation';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
@@ -252,13 +253,32 @@ export function maybeVolunteerAdvice(m: Moments): void {
   // Never on top of a dialog or picker.
   const overlay = app.root.querySelector('[data-testid="overlay"]');
   if (overlay && !overlay.classList.contains('hidden')) return;
-  const l = volunteeredAdvice(g, app.playerEmpireBeakers());
+  const l = pickVolunteeredAdvice(g, app.playerEmpireBeakers());
   if (!l) return;
-  showAdvisorPopup(app, l);
+  // STEWARD-CARD-VANISHES: recorded (rate limit, topic dedupe) when it is really shown —
+  // under a herald or dialog it waits, and is dropped unrecorded if it no longer holds.
+  showAdvisorPopup(app, l, { onShown: () => recordVolunteeredAdvice(g, l) });
 }
 
-export function showAdvisorPopup(app: App, l: CouncilLine): void {
+/** Visible time before a volunteered card fades by itself. */
+const ADVISOR_CARD_MS = 16000;
+
+/**
+ * STEWARD-CARD-VANISHES: something modal owns the screen — a dialog in the overlay
+ * (diplomacy audience, first contact, pickers, city screen…), a herald / pre-roll, or a
+ * moment (tech, wonder…). The card (z-index 800) must neither sit over a dialog nor
+ * time out unseen beneath a herald or moment.
+ */
+function screenCovered(app: App): boolean {
+  const overlay = app.root.querySelector('[data-testid="overlay"]');
+  if (overlay && !overlay.classList.contains('hidden')) return true;
+  if (prerollActive()) return true;
+  return !!app.root.querySelector('[data-testid="moment-layer"]');
+}
+
+export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () => void } = {}): void {
   const host = (app.root.querySelector('.play-root') as HTMLElement | null) ?? app.root;
+  // One card at a time: a new one replaces any card on screen or held back.
   host.querySelector('[data-testid="advisor-popup"]')?.remove();
   const a = advisorMeta(l.id);
   const act = actionLabel(l);
@@ -279,7 +299,20 @@ export function showAdvisorPopup(app: App, l: CouncilLine): void {
       </div>
     </div>`;
   host.appendChild(el);
+  const g = app.game;
+  // STEWARD-CARD-VANISHES: the card used to fade 16 s after it appeared whatever covered
+  // it, so a herald + diplomacy audience (or any dialog) opening over it swallowed it,
+  // and its topic was already counted as seen. Now it is held back (hidden, clock stopped)
+  // while the screen is covered, and comes back once it clears — unless its condition no
+  // longer holds, in which case it is dropped (and, never shown, never recorded).
+  let shownMs = 0;
+  let last = performance.now();
+  let parked = false;
+  let seen = false;
+  let timer = 0;
+  const stop = () => window.clearInterval(timer);
   const close = (immediate = false) => {
+    stop();
     // SHOWME-CARD-OVER-CITY: when navigating into a city (or any panel), remove at once —
     // the popup sits at z-index 800 above the overlay (100), so a 160 ms fade would leave
     // the card drawn over the city screen.
@@ -290,7 +323,43 @@ export function showAdvisorPopup(app: App, l: CouncilLine): void {
     el.classList.add('is-out');
     window.setTimeout(() => el.remove(), 160);
   };
-  const timer = window.setTimeout(() => close(), 16000);
+  const tick = () => {
+    const now = performance.now();
+    const dt = now - last;
+    last = now;
+    if (!el.isConnected || app.game !== g) {
+      stop();
+      el.remove();
+      return;
+    }
+    if (screenCovered(app)) {
+      if (!parked) {
+        parked = true;
+        el.classList.add('is-parked');
+        el.setAttribute('aria-hidden', 'true');
+      }
+      return;
+    }
+    if (parked) {
+      parked = false;
+      if (g && !adviceStillHolds(g, app.playerEmpireBeakers(), l)) {
+        close(true);
+        return;
+      }
+      el.classList.remove('is-parked');
+      el.removeAttribute('aria-hidden');
+      shownMs = 0;
+      return;
+    }
+    if (!seen) {
+      seen = true;
+      opts.onShown?.();
+    }
+    shownMs += dt;
+    if (shownMs >= ADVISOR_CARD_MS) close();
+  };
+  tick();
+  timer = window.setInterval(tick, 200);
   el.querySelector('[data-testid="advisor-popup-dismiss"]')!.addEventListener('click', () => {
     window.clearTimeout(timer);
     sfxUiClick();
@@ -313,4 +382,6 @@ export function showAdvisorPopup(app: App, l: CouncilLine): void {
 
 /** E2E / debug: real volunteer-popup entry point (SHOWME-CARD-OVER-CITY). */
 (window as unknown as { __epochShowAdvisorPopup: typeof showAdvisorPopup }).__epochShowAdvisorPopup = showAdvisorPopup;
+/** E2E / debug: the real "advisor speaks up unasked" step (pick, show, record when seen). */
+(window as unknown as { __epochVolunteerAdvice: (app: App) => void }).__epochVolunteerAdvice = (app: App) => maybeVolunteerAdvice(app.moments);
 

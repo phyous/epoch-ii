@@ -868,6 +868,8 @@
   animation: mo-pop-in 240ms var(--mo-ease-out) both;
 }
 .adv-pop.is-out { animation: mo-pop-out 150ms var(--mo-ease-in) both; }
+/* STEWARD-CARD-VANISHES: held back while a dialog, herald or moment owns the screen. */
+.adv-pop.is-parked { display: none; }
 @keyframes mo-pop-in { from { opacity: 0; transform: translateY(-10px); } }
 @keyframes mo-pop-out { to { opacity: 0; transform: translateY(-8px); } }
 .adv-pop-face {
