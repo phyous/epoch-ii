@@ -1,4 +1,4 @@
-import { deflateSync, inflateSync, strToU8, strFromU8 } from 'fflate';
+import { deflateSync, inflateSync, strToU8, strFromU8, Deflate, Inflate, DecodeUTF8 } from 'fflate';
 
 /**
  * SAVE-STORAGE-FULL: save bodies as raw DEFLATE packed 15 bits per UTF-16 char.
@@ -75,4 +75,69 @@ export function inflate16(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Input bytes compressed per step of deflate16Steps (~1–3 ms each). */
+const DEFLATE_STEP = 16 * 1024;
+/** Compressed bytes inflated per step of inflate16Steps (~25–50K chars of JSON). */
+const INFLATE_STEP = 2 * 1024;
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  if (parts.length === 1) return parts[0]!;
+  const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+/**
+ * SAVE-STORAGE follow-ups (MIGRATION-JANK): deflate16 as a generator that yields between
+ * 16K-byte blocks (fflate's streaming Deflate, same level), for the background migration. The
+ * body differs from deflate16's only in its block boundaries; it is the same `DF1:` format
+ * and inflate16 reads it (the migration checks that before it stores anything).
+ */
+export function* deflate16Steps(text: string): Generator<undefined, string, unknown> {
+  const bytes = strToU8(text);
+  yield undefined;
+  const parts: Uint8Array[] = [];
+  const d = new Deflate({ level: 9 }, (chunk) => {
+    parts.push(chunk);
+  });
+  if (!bytes.length) d.push(bytes, true);
+  for (let i = 0; i < bytes.length; i += DEFLATE_STEP) {
+    d.push(bytes.subarray(i, i + DEFLATE_STEP), i + DEFLATE_STEP >= bytes.length);
+    yield undefined;
+  }
+  const out = concat(parts);
+  return `${DF_PREFIX}${out.length.toString(36)}:${packBytes(out)}`;
+}
+
+/** inflate16 as a generator that yields between 2K-byte blocks (null when unreadable). */
+export function* inflate16Steps(raw: string): Generator<undefined, string | null, unknown> {
+  if (!raw.startsWith(DF_PREFIX)) return null;
+  const colon = raw.indexOf(':', DF_PREFIX.length);
+  if (colon < 0) return null;
+  const n = parseInt(raw.slice(DF_PREFIX.length, colon), 36);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const bytes = unpackBytes(raw, n, colon + 1);
+  if (!bytes) return null;
+  const text: string[] = [];
+  let ended = false;
+  const dec = new DecodeUTF8((s, final) => {
+    text.push(s);
+    if (final) ended = true;
+  });
+  const inf = new Inflate((chunk, final) => dec.push(chunk, final));
+  try {
+    for (let i = 0; i < bytes.length; i += INFLATE_STEP) {
+      inf.push(bytes.subarray(i, i + INFLATE_STEP), i + INFLATE_STEP >= bytes.length);
+      yield undefined;
+    }
+  } catch {
+    return null;
+  }
+  return ended ? text.join('') : null;
 }

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
+import { readQuickSave, writeLegacyQuickSave } from './save-helpers';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -3868,15 +3869,14 @@ test.describe('Epoch II', () => {
     expect(after.cameraY).toBeCloseTo(7, 1);
 
     // Legacy save without zoom → Tiny default 1.45 (not 1.0)
-    await page.evaluate(() => {
-      const raw = localStorage.getItem('epoch-ii-save');
-      if (!raw) throw new Error('no save');
-      const data = JSON.parse(raw) as Record<string, unknown>;
+    {
+      const data = await readQuickSave(page);
+      if (!data) throw new Error('no save');
       delete data.zoom;
       delete data.cameraX;
       delete data.cameraY;
-      localStorage.setItem('epoch-ii-save', JSON.stringify(data));
-    });
+      await writeLegacyQuickSave(page, data);
+    }
     await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();
     await expect(page.getByTestId('ui-toast')).toHaveText(/Game loaded/i);
@@ -5721,18 +5721,17 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('log-panel')).toHaveText(/Game saved/i);
     await expect(page.getByTestId('log-panel')).not.toContainText(/Barbarians spotted/);
 
-    const afterSave = await page.evaluate(() => {
+    const saved = await readQuickSave<{ logEntries: { text: string }[] }>(page);
+    const afterSave = await page.evaluate((saved) => {
       const g = (window as unknown as { __epochGame: { statusMessage: string; logEntries: { text: string }[] } })
         .__epochGame;
-      const raw = localStorage.getItem('epoch-ii-save');
-      const saved = raw ? (JSON.parse(raw) as { logEntries: { text: string }[] }) : null;
       return {
         statusMessage: g.statusMessage,
         ticker: document.querySelector('[data-testid="log-panel"]')?.textContent ?? '',
         // Persist path still stores the barb line as last entry (Game saved. is post-serialize)
         saveLast: saved?.logEntries[saved.logEntries.length - 1]?.text ?? '',
       };
-    });
+    }, saved);
     expect(afterSave.statusMessage).toMatch(/Game saved/i);
     expect(afterSave.ticker).toMatch(/Game saved/i);
     expect(afterSave.saveLast).toMatch(/Barbarians spotted near \(3,13\)!/);
@@ -6824,13 +6823,12 @@ test.describe('Epoch II', () => {
     });
 
     // Legacy save without playerProductionIdleQueue (pre-PR #22 schema) must hydrate
-    await page.evaluate(() => {
-      const raw = localStorage.getItem('epoch-ii-save');
-      if (!raw) throw new Error('no save');
-      const data = JSON.parse(raw) as Record<string, unknown>;
+    {
+      const data = await readQuickSave(page);
+      if (!data) throw new Error('no save');
       delete data.playerProductionIdleQueue;
-      localStorage.setItem('epoch-ii-save', JSON.stringify(data));
-    });
+      await writeLegacyQuickSave(page, data);
+    }
 
     await (await hudItem(page, 'btn-load')).click();
     await page.getByTestId('load-confirm-yes').click();

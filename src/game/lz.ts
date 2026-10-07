@@ -10,10 +10,31 @@ export function compressToUTF16(input: string): string {
 }
 
 export function decompressFromUTF16(compressed: string): string | null {
+  return drain(decompressFromUTF16Steps(compressed));
+}
+
+/**
+ * SAVE-STORAGE follow-ups (MIGRATION-JANK): the same decoder as a generator that yields every
+ * few thousand codes, so the background save migration can spread one old body (~45 ms in one
+ * go) over idle slices of a few ms each. decompressFromUTF16 runs it to the end in one call:
+ * there is a single decoder, so both paths always produce the same text.
+ */
+export function* decompressFromUTF16Steps(compressed: string): Generator<undefined, string | null, unknown> {
   if (compressed == null) return '';
   if (compressed === '') return null;
-  return decompress(compressed.length, 16384, (i) => compressed.charCodeAt(i) - 32);
+  return yield* decompress(compressed.length, 16384, (i) => compressed.charCodeAt(i) - 32);
 }
+
+/** Run a step generator to its end. */
+export function drain<T>(g: Generator<unknown, T, unknown>): T {
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Codes decoded between two yields of the stepwise decoder (~1–3 ms of work). */
+const DECODE_STEP = 1024;
 
 function compress(uncompressed: string, bitsPerChar: number, getCharFromInt: (n: number) => string): string {
   const dictionary = new Map<string, number>();
@@ -95,7 +116,7 @@ function compress(uncompressed: string, bitsPerChar: number, getCharFromInt: (n:
   return data.join('');
 }
 
-function decompress(length: number, resetValue: number, getNextValue: (i: number) => number): string | null {
+function* decompress(length: number, resetValue: number, getNextValue: (i: number) => number): Generator<undefined, string | null, unknown> {
   const dictionary: string[] = [];
   let enlargeIn = 4;
   let dictSize = 4;
@@ -138,7 +159,12 @@ function decompress(length: number, resetValue: number, getNextValue: (i: number
   dictionary[3] = c;
   let w = c;
   result.push(c);
+  let step = 0;
   for (;;) {
+    if (++step === DECODE_STEP) {
+      step = 0;
+      yield undefined;
+    }
     if (data.index > length) return '';
     let cc = readBits(numBits);
     switch (cc) {

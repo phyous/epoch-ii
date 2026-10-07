@@ -763,9 +763,18 @@ button.sv-empty:active { transform: translateY(1px); }
   background: rgba(90, 65, 15, 0.14);
   box-shadow: inset 0 0 0 1px rgba(90, 65, 15, 0.3);
 }
-.sv-meter > span { position: absolute; inset: 0 auto 0 0; background: var(--brass-500); border-radius: 4px; }
-.sv-storage.is-warn .sv-meter > span { background: #c08a1e; }
-.sv-storage.is-full .sv-meter > span { background: var(--war-600); }
+/* METER-AMBER-CONTRAST: three states that read apart at a glance: blue, amber, hatched red
+ * (the number turns amber / red too, and a hint says what to do). Measured on the dialog's
+ * parchment (#ebdfc2): blue 6.8:1, amber 3.75:1, red 6.6–8.7:1, all over the 3:1 for graphics;
+ * blue vs amber 1.8:1 and amber vs red 1.75–2.3:1 in lightness as well as hue. The old
+ * brass #b08632 and amber #c08a1e were 2.5:1 and 2.3:1 on the dialog and 1.09:1 apart. */
+.sv-meter > span { position: absolute; inset: 0 auto 0 0; background: var(--lapis-600, #24497f); border-radius: 4px; }
+.sv-storage.is-warn .sv-meter > span { background: #a85d00; }
+.sv-storage.is-full .sv-meter > span {
+  background: repeating-linear-gradient(135deg, #8e2419 0 5px, #6e1a12 5px 8px);
+}
+.sv-storage.is-warn .sv-storage-num { color: #8a4b00; }
+.sv-storage.is-full .sv-storage-num { color: var(--war-600); }
 .sv-storage-num { font-weight: 700; color: var(--ink-900); font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
 .sv-storage-hint { flex: 1 1 100%; color: var(--ink-700); }
 .sv-storage.is-full .sv-storage-hint,

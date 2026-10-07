@@ -361,6 +361,11 @@ const saveFormOpts = new WeakMap<HTMLFormElement, { fromTitle?: boolean; focusNa
 let saveNameLive: string | null = null;
 /** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
 let saveErrorLive: string | null = null;
+/** LOAD-FAIL-SILENT: why the last Load did not open the save, shown at the top of the list. */
+let loadErrorLive: string | null = null;
+export function setSaveLoadError(msg: string | null): void {
+  loadErrorLive = msg;
+}
 /** Named-save order in Save/Load (kept for the session). */
 type NamedSort = 'newest' | 'oldest' | 'largest';
 let namedSort: NamedSort = 'newest';
@@ -450,6 +455,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   const close = () => {
     app.saveArmed = null;
     clearSaveNameDraft();
+    loadErrorLive = null;
     if (opts().fromTitle) {
       playExit(host);
       host.hidden = true;
@@ -648,6 +654,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
           ${saveErrorLive ? `<p class="sv-error" role="alert" data-testid="save-error">${esc(saveErrorLive)}</p>` : ''}`
             : ''
         }
+        ${loadErrorLive ? `<p class="sv-error sv-load-error" role="alert" data-testid="load-error">${esc(loadErrorLive)}</p>` : ''}
         ${storageHtml(app)}
         ${
           nothing
@@ -715,6 +722,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   const close = () => {
     app.saveArmed = null;
     clearSaveNameDraft();
+    loadErrorLive = null;
     if (opts.fromTitle) {
       playExit(host);
       host.hidden = true;
