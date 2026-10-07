@@ -131,6 +131,8 @@ export interface ArmCountdown {
   hint?: string;
   /** Toast shown when the window lapses (the button reverts visibly). */
   expired?: string;
+  /** BUY-UNSUPPORTABLE-UNIT: a risky confirm — the armed button and its hint toast use danger styling. */
+  danger?: boolean;
 }
 
 const countdownTimers = new WeakMap<HTMLElement, { t: number; iv: number }>();
@@ -158,6 +160,7 @@ export function armOrConfirmCountdown(btn: HTMLElement, o: ArmCountdown, onExpir
   const until = performance.now() + o.ms;
   btn.dataset.armed = '1';
   btn.classList.add('armed');
+  btn.classList.toggle('armed-danger', !!o.danger);
   btn.setAttribute('aria-live', 'polite');
   const paint = () => {
     const left = Math.max(0, until - performance.now());
@@ -178,7 +181,7 @@ export function armOrConfirmCountdown(btn: HTMLElement, o: ArmCountdown, onExpir
     stop();
     if (!btn.isConnected) return;
     delete btn.dataset.armed;
-    btn.classList.remove('armed');
+    btn.classList.remove('armed', 'armed-danger');
     btn.style.removeProperty('--arm-left');
     btn.innerHTML = original;
     onExpire?.();
@@ -203,7 +206,7 @@ export function confirmAction(app: App, btn: HTMLElement, o: ConfirmOpts & { arm
     ) {
       app.hideToast(isHint);
       onYes();
-    } else if (arm.hint) app.showToast(arm.hint, arm.ms);
+    } else if (arm.hint) app.showToast(arm.hint, arm.ms, { danger: arm.danger });
     return;
   }
   if (touch) {

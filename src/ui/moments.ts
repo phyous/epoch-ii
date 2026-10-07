@@ -187,8 +187,12 @@ export class Moments {
     this.busy = true;
     holdStingers(true);
     this.setWaiting(true);
+    // END-TURN-RAF-VIOLATION: the turn (every AI move, a second or more on a big late map) runs
+    // as its own task just after "Waiting…" is painted, not inside an animation-frame
+    // callback, where it held the frame ('[Violation] requestAnimationFrame handler took
+    // 2559ms') and every rAF-driven animation queued behind it.
     requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+      window.setTimeout(() => {
         try {
           run();
         } catch (e) {
@@ -197,7 +201,7 @@ export class Moments {
           this.setWaiting(false);
           throw e;
         }
-      })
+      }, 0)
     );
     return true;
   }

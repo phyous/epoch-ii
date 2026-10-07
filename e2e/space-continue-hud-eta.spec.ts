@@ -440,6 +440,7 @@ test.describe('UPKEEP-DISBANDS-NEW-UNIT', () => {
     await page.getByTestId('btn-hurry').click();
     const warn = page.getByTestId('buy-upkeep-warn');
     await expect(warn).toBeVisible();
-    await expect(warn).toContainText(`${f.name} could not pay unit upkeep with it (−1 shield): Warrior would be disbanded.`);
+    // BUY-UNSUPPORTABLE-UNIT: the warning leads the dialog and names the unit End Turn disbands.
+    await expect(warn).toContainText(`with the new Warrior, an older Warrior can't be supported and will be disbanded next turn unless you work a shield tile.`);
   });
 });

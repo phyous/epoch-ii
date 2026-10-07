@@ -924,3 +924,17 @@ button.btn.armed {
   .top5-wonders:empty { display: none; }
   .top5-wonders { grid-column: 2 / -1; grid-row: 2; }
 }
+
+/* BUY-UNSUPPORTABLE-UNIT: the upkeep risk leads the Buy confirm, before the price. */
+.confirm-body .buy-upkeep-warn {
+  display: block;
+  margin: 0 0 0.6rem;
+  padding: 6px 10px;
+  border-left: 4px solid var(--danger, #9a2f1f);
+  border-radius: 3px;
+  background: rgba(154, 47, 31, 0.1);
+  color: var(--danger, #9a2f1f);
+  font-weight: 700;
+}
+/* Touch: the armed Buy button of a risky purchase. */
+.btn.armed.armed-danger { background: #8e2a1c; color: #fff; box-shadow: 0 0 0 2px #c0392b; }
