@@ -47,7 +47,8 @@ export function notifKindFor(text: string, kind = ''): NotifKind {
   const t = text.toLowerCase();
   // NOTICE-ICON-MISMATCH: a unit lost to upkeep reads the same after End Turn as after a load
   // (the load path set war / shield itself; the turn report path fell through to info).
-  if (/cannot pay unit upkeep|will be disbanded|unit disbanded/.test(t)) return /undefended/.test(t) ? 'war' : 'shield';
+  // SILENT-DISBAND-ON-CAPTURE: "Alpine Troops in Memphis (supported by Giza) disbanded."
+  if (/cannot pay unit upkeep|will be disbanded|unit disbanded|\(supported by [^)]*\) disbanded/.test(t)) return /undefended/.test(t) ? 'war' : 'shield';
   if (/\b(built|builds|completed?|finished|produced)\b/.test(t) && !/captur|destroy/.test(t)) return 'shield';
   if (kind === 'diplomacy' || /treaty|peace|alliance|embassy|audience|envoy|ceasefire|cease-fire/.test(t)) return 'diplo';
   if (/captur|destroy|lost|attack|barbarian|raid|pillag|war\b|defeat|killed|sunk/.test(t)) return 'war';
@@ -75,7 +76,7 @@ export function isImportantNotif(text: string): boolean {
  * 0 = losing a unit or a city, 1 = starving / shrinking, 2 = everything else (news, info).
  */
 export function notifRank(text: string): number {
-  if (/cannot pay unit upkeep|will be disbanded|unit disbanded|undefended|\bhas fallen to\b|\brevolted and joined\b|^civil war!|\b(we|you) lost\b/i.test(text)) return 0;
+  if (/cannot pay unit upkeep|will be disbanded|unit disbanded|\(supported by [^)]*\) disbanded|undefended|\bhas fallen to\b|\brevolted and joined\b|^civil war!|\b(we|you) lost\b/i.test(text)) return 0;
   if (/starv|famine|shrink/i.test(text)) return 1;
   return 2;
 }

@@ -1,6 +1,6 @@
 import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialists } from './types';
 import type { GameMap } from './map';
-import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, activeSpecial, grassShieldAt, GRASS_SHIELD, RIVER_TRADE } from './types';
+import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, CIVS, activeSpecial, grassShieldAt, GRASS_SHIELD, RIVER_TRADE } from './types';
 import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonderCity } from './wonders';
 import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } from './government';
 import { tradeRouteBonus, routeTradeValue } from './trade';
@@ -97,7 +97,21 @@ export interface BlockedTiles {
   others: Map<string, number>;
   /** Tiles with a foreign, non-allied unit on them. */
   units: Set<string>;
+  /**
+   * AUTOASSIGN-FOREIGN-TILE: radius tiles inside another civ's land (Game.tileOwner: the
+   * nearest city whose radius covers the tile), tile → that civ. Optional for bare test maps.
+   */
+  foreign?: Map<string, number>;
 }
+
+/**
+ * AUTOASSIGN-FOREIGN-TILE: why a city may not work a radius tile — the one rule the engine
+ * (Auto-assign, growth, evictions, AI cities) and the city grid both read, so they agree.
+ *   'unit'    a foreign, non-allied unit stands there;
+ *   'city'    another city works it (`cityId`), or another city stands there (`cityId` −1);
+ *   'foreign' it lies inside another civ's land (`civId`).
+ */
+export type TileWorkBlock = { kind: 'unit' } | { kind: 'city'; cityId: number } | { kind: 'foreign'; civId: number };
 
 /** Per-game rules hooks the pure yield/happiness helpers need (keyed by map object). */
 export interface CityRulesProvider {
@@ -414,18 +428,39 @@ function blockedFor(city: City, map: GameMap): BlockedTiles | null {
 }
 
 /**
- * Why this city cannot work the tile at (dx,dy) now, or null (Civ II: one city per tile,
- * no tile under a foreign unit). `keeping` = the city already works it: a tie with
- * another city working the same tile goes to the lower city id.
+ * What stops this city working the tile at (dx,dy) now, or null (Civ II: one city per tile,
+ * no tile under a foreign unit; AUTOASSIGN-FOREIGN-TILE: none inside another civ's land).
+ * `keeping` = the city already works it: a tie with another city working the same tile goes
+ * to the lower city id.
  */
-export function tileBlockReason(city: City, map: GameMap, dx: number, dy: number, keeping = false, b?: BlockedTiles | null): string | null {
+export function tileWorkBlock(city: City, map: GameMap, dx: number, dy: number, keeping = false, b?: BlockedTiles | null): TileWorkBlock | null {
   const blocked = b === undefined ? blockedFor(city, map) : b;
   if (!blocked) return null;
   const k = `${wrapX(map, city.x + dx)},${city.y + dy}`;
-  if (blocked.units.has(k)) return 'A foreign unit stands on that tile.';
+  if (blocked.units.has(k)) return { kind: 'unit' };
   const other = blocked.others.get(k);
-  if (other !== undefined && (!keeping || other < city.id)) return 'Another city works that tile.';
+  if (other !== undefined && (!keeping || other < city.id)) return { kind: 'city', cityId: other };
+  const owner = blocked.foreign?.get(k);
+  if (owner !== undefined) return { kind: 'foreign', civId: owner };
   return null;
+}
+
+/** AUTOASSIGN-FOREIGN-TILE: the shared yes/no form of {@link tileWorkBlock}. */
+export function canWorkTile(city: City, map: GameMap, dx: number, dy: number, keeping = false, b?: BlockedTiles | null): boolean {
+  return !tileWorkBlock(city, map, dx, dy, keeping, b);
+}
+
+/**
+ * Why this city cannot work the tile at (dx,dy) now, or null — {@link tileWorkBlock} in
+ * words (the city-screen click and toggle messages).
+ */
+export function tileBlockReason(city: City, map: GameMap, dx: number, dy: number, keeping = false, b?: BlockedTiles | null): string | null {
+  const why = tileWorkBlock(city, map, dx, dy, keeping, b);
+  if (!why) return null;
+  if (why.kind === 'unit') return 'A foreign unit stands on that tile.';
+  if (why.kind === 'city') return why.cityId < 0 ? 'Another city stands on that tile.' : 'Another city works that tile.';
+  const adj = CIVS[why.civId]?.adjective;
+  return adj ? `That tile is inside ${adj} land.` : 'That tile is inside foreign land.';
 }
 
 /** All valid radius candidates (excluding city center and tiles other cities / foreign units hold), with scores. */
@@ -440,7 +475,7 @@ export function listWorkCandidates(
       if (!isWorkableOffset(dx, dy)) continue;
       const tile = tileAtOffset(city, map, dx, dy);
       if (!tile) continue;
-      if (blocked && tileBlockReason(city, map, dx, dy, false, blocked)) continue;
+      if (blocked && !canWorkTile(city, map, dx, dy, false, blocked)) continue;
       out.push({ dx, dy, tile, score: tileWorkScore(tile) });
     }
   }
@@ -482,8 +517,10 @@ const PLAN_FALLBACK_CIV = { government: 'despotism', anarchyTurns: 0, techs: [] 
  * with the city's flags; food weighs most while the city is not growing, shields while it
  * cannot cover unit support), but never a tile that would leave the city at zero or negative
  * food surplus when some choice for the remaining citizens still gives a positive one. With
- * no such choice (every free tile 0 food) it still takes the best tile. Returns the chosen
- * offsets (not including `fixed`), best first.
+ * no such choice the city is starving or standing still, and the plan is food-max
+ * (AUTOASSIGN-STARVE-WORSE): each citizen takes a tile that keeps the best reachable food,
+ * the weighted score only breaking ties (every free tile 0 food: still the best tile).
+ * Returns the chosen offsets (not including `fixed`), best first.
  */
 export function planWorkedTiles(city: City, map: GameMap, workers: number, opts: WorkPlanOptions = {}): WorkedOffset[] {
   if (!(workers > 0)) return [];
@@ -554,15 +591,21 @@ export function planWorkedTiles(city: City, map: GameMap, workers: number, opts:
   const total = Math.min(workers, pool.length);
   for (let i = 0; i < total; i++) {
     const left = total - i - 1;
+    // The most food this citizen and the rest can still bring the city to.
+    const reach = food + topFood(pool, left + 1, -1);
     // Can this citizen and the rest still put the city in surplus?
-    const canGrow = food + topFood(pool, left + 1, -1) > 0;
+    const canGrow = reach > 0;
     // Food is worth more while the city is not growing.
     const fw = food <= 0 ? 4.5 : food <= 2 ? 3.2 : 2.2;
     const sw = shields < shieldNeed ? 3.2 : 2;
     let bi = -1;
     let bs = -Infinity;
     pool.forEach((c, j) => {
-      if (canGrow && food + c.f + topFood(pool, left, j) <= 0) return;
+      // AUTOASSIGN-STARVE-WORSE: with no surplus in reach the city is starving (or at best
+      // standing still): food first, outright — never a tile that leaves less food than the
+      // best reachable (Thebes: Desert 0/1/3 used to beat Swamp 1/0/0 on shields and trade
+      // and turn 0/turn into −1). Ties among the food-max choices still go by the score.
+      if (canGrow ? food + c.f + topFood(pool, left, j) <= 0 : food + c.f + topFood(pool, left, j) < reach) return;
       const v = c.f * fw + c.s * sw + c.t * tw;
       const b = bi >= 0 ? pool[bi]! : null;
       if (v > bs || (v === bs && b && (c.dx < b.dx || (c.dx === b.dx && c.dy < b.dy)))) {
@@ -617,16 +660,21 @@ const moodInOrder = (m: ArrangementMood) => m.unhappy + 2 * m.angry <= m.happy;
  * city at the next turn (box + net food < 0) while the food-first placement (k = 0) keeps
  * it fed, the city is placed for survival and warned (disorder freezes production, not
  * food, so a fed city in disorder keeps its size). If both starve, order wins. When no
- * arrangement gives order, the city is placed for food and survival (k = 0) and warned.
+ * arrangement gives order, the city is placed for food and survival (k = 0) and warned
+ * (unless its own current layout is in order: then that is kept).
+ *
+ * AUTOASSIGN-STARVE-WORSE: when the order arrangement starves (net food < 0), the city is
+ * placed for the most food that still keeps order (feedInOrder), the score only breaking
+ * ties, and never for less food than its current layout while that is in order.
  *
  * Mutates `city.worked` and `city.specialists`; callers refresh the city's mood.
  */
 export function arrangeCity(city: City, map: GameMap, opts: { civ?: CivState } = {}): ArrangeResult {
   hydrateCity(city);
   const size = Math.max(0, city.size | 0);
-  const apply = (worked: WorkedOffset[], ents: number) => {
+  const apply = (worked: WorkedOffset[], spec: CitySpecialists | number) => {
     city.worked = worked;
-    city.specialists = { entertainer: ents, taxman: 0, scientist: 0 };
+    city.specialists = typeof spec === 'number' ? { entertainer: spec, taxman: 0, scientist: 0 } : { ...spec };
   };
   const mood = moodHook(map);
   const plan = (workers: number, tradeWeight?: number) => planWorkedTiles(city, map, workers, { civ: opts.civ, tradeWeight });
@@ -635,52 +683,145 @@ export function arrangeCity(city: City, map: GameMap, opts: { civ?: CivState } =
     apply(survival, Math.max(0, size - survival.length));
     return { entertainers: Math.max(0, size - survival.length), order: true, food: NaN, warning: null };
   }
-  let lux = 0;
+  let owner: CivState | undefined = opts.civ;
   try {
-    lux = (opts.civ ?? rulesByMap.get(map)?.civOf?.(city.civId))?.luxRate ?? 0;
+    owner ??= rulesByMap.get(map)?.civOf?.(city.civId);
   } catch {
-    lux = 0;
+    owner = undefined;
   }
-  const evalAt = (worked: WorkedOffset[], ents: number) =>
-    mood(scratchCity(city, worked, { entertainer: ents, taxman: 0, scientist: 0 }));
+  const lux = owner?.luxRate ?? 0;
+  const ents0 = (n: number): CitySpecialists => ({ entertainer: n, taxman: 0, scientist: 0 });
+  const evalSpec = (worked: WorkedOffset[], spec: CitySpecialists) => mood(scratchCity(city, worked, spec));
+  const evalAt = (worked: WorkedOffset[], ents: number) => evalSpec(worked, ents0(ents));
+  type Layout = { worked: WorkedOffset[]; spec: CitySpecialists; m: ArrangementMood };
+  const box = Math.max(0, city.food ?? 0);
+
+  // AUTOASSIGN-STARVE-WORSE: the city as it is now (citizens on legal tiles), the floor a
+  // starving city's Auto-assign must not fall below while it is in order.
+  ensureWorkedTiles(city, map);
+  const nowWorked = coerceCityArray(city, 'worked').map((o) => ({ dx: o.dx, dy: o.dy }));
+  ensureSpecialistsShape(city);
+  const nowSpec: CitySpecialists = { ...city.specialists };
+  const nowMood = evalSpec(nowWorked, nowSpec);
+  const current: Layout | null = moodInOrder(nowMood) ? { worked: nowWorked, spec: nowSpec, m: nowMood } : null;
+
+  // Tile yields (as the planner sees them) for tie-breaks and the hill-climb.
+  const flags = cityTileFlags(city, owner ?? PLAN_FALLBACK_CIV);
+  const yieldOf = (o: WorkedOffset) => {
+    const t = tileAtOffset(city, map, o.dx, o.dy);
+    return t ? tileBaseYield(t, owner ?? PLAN_FALLBACK_CIV, flags) : { food: 0, shields: 0, trade: 0 };
+  };
+  const tieScore = (l: Layout) => l.worked.reduce((a, o) => {
+    const y = yieldOf(o);
+    return a + y.shields * 2 + y.trade * 1.6;
+  }, 0);
+  const better = (a: Layout, b: Layout) => a.m.food > b.m.food || (a.m.food === b.m.food && tieScore(a) > tieScore(b));
+
+  /**
+   * AUTOASSIGN-STARVE-WORSE: a starving city (net food < 0 on the order arrangement) is
+   * placed for the most food that keeps order — the existing happiness test, no disorder —
+   * the score only breaking ties: the food-max plans for every entertainer count, the
+   * current layout (never return less food than it while it is in order), then swaps that
+   * add food (a tile for a poorer one, or a specialist back onto a tile) while order holds.
+   */
+  const feedInOrder = (start: Layout, fromK: number): Layout => {
+    let best = start;
+    const consider = (l: Layout | null) => {
+      if (l && moodInOrder(l.m) && better(l, best)) best = l;
+    };
+    consider(current);
+    for (let k = fromK; k <= size; k++) {
+      for (const tw of lux > 0 && k < size ? [undefined, 4.5] : [undefined]) {
+        const worked = plan(size - k, tw);
+        const spec = ents0(size - worked.length);
+        consider({ worked, spec, m: evalSpec(worked, spec) });
+      }
+    }
+    const legal = listWorkCandidates(city, map).map((c) => ({ dx: c.dx, dy: c.dy, y: yieldOf(c) }));
+    for (let step = 0; step < size * 2; step++) {
+      const on = new Set(best.worked.map(offsetKey));
+      const spare = best.spec.taxman + best.spec.scientist + best.spec.entertainer;
+      type Move = { add: WorkedOffset; drop: WorkedOffset | null; gain: number; tie: number };
+      const moves: Move[] = [];
+      for (const f of legal) {
+        if (on.has(offsetKey(f))) continue;
+        if (spare > 0 && f.y.food > 0) moves.push({ add: f, drop: null, gain: f.y.food, tie: f.y.shields * 2 + f.y.trade * 1.6 });
+        for (const w of best.worked) {
+          const wy = yieldOf(w);
+          if (f.y.food > wy.food) moves.push({ add: f, drop: w, gain: f.y.food - wy.food, tie: (f.y.shields - wy.shields) * 2 + (f.y.trade - wy.trade) * 1.6 });
+        }
+      }
+      moves.sort((a, b) => b.gain - a.gain || b.tie - a.tie);
+      let moved = false;
+      for (const mv of moves) {
+        const worked = (mv.drop ? best.worked.filter((o) => o !== mv.drop) : best.worked).concat({ dx: mv.add.dx, dy: mv.add.dy });
+        const spec = { ...best.spec };
+        if (!mv.drop) {
+          // A specialist goes back to the land: taxmen and scientists before entertainers.
+          if (spec.taxman > 0) spec.taxman--;
+          else if (spec.scientist > 0) spec.scientist--;
+          else spec.entertainer--;
+        }
+        const l: Layout = { worked, spec, m: evalSpec(worked, spec) };
+        if (moodInOrder(l.m) && l.m.food > best.m.food) {
+          best = l;
+          moved = true;
+          break;
+        }
+      }
+      if (!moved) break;
+    }
+    return best;
+  };
+
+  /** Place `pick` (in order), with the survival exception and the player-facing warning. */
+  const finish = (pick: Layout): ArrangeResult => {
+    const { worked, m } = pick;
+    // Radius tiles can run out (tiny island): extra citizens entertain.
+    const ents = size - worked.length;
+    const sm = m.food < 0 && box + m.food < 0 ? evalAt(survival, size - survival.length) : null;
+    if (sm && box + sm.food >= 0) {
+      // Order would shrink the city at the next turn but the food-first placement feeds
+      // it: survival first (disorder freezes production, not food).
+      apply(survival, size - survival.length);
+      return {
+        entertainers: size - survival.length,
+        order: moodInOrder(sm),
+        food: sm.food,
+        warning: `Cannot keep order without starving: ${city.name} needs ${ents} entertainer${ents === 1 ? '' : 's'}, which leaves ${m.food} food / turn.`,
+      };
+    }
+    // Order first — also when it costs food (both placements starve, or the stores cover it).
+    apply(worked, pick.spec);
+    // AUTOASSIGN-STARVE-ETA-MISMATCH: same ETA as the Growth line / turn report (not floor(box/deficit)).
+    const lasts = m.food < 0 ? starveTurnsLeft(box, m.food) : 0;
+    // AUTOARRANGE-ORDER-NEEDS-0-ENTERTAINERS: with no entertainer the deficit is the land's,
+    // not order's. STARVE-WARN-SIZE1-NEVER-SHRINKS: a size-1 city never starves smaller.
+    const stores = `the stores last ${lasts} turn${lasts === 1 ? '' : 's'}`;
+    const outlook = (who: string) => (size <= 1 ? `${who} cannot grow` : lasts > 0 ? stores : `${who} will starve`);
+    const warning =
+      m.food < 0
+        ? ents === 0
+          ? `${city.name} has a food deficit (${m.food} / turn) on its best tiles: ${outlook('it')}.`
+          : `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, ${outlook(city.name)}.`
+        : null;
+    return { entertainers: pick.spec.entertainer, order: true, food: m.food, warning };
+  };
+
   for (let k = 0; k <= size; k++) {
     const variants = [plan(size - k)];
     if (lux > 0 && k < size) variants.push(plan(size - k, 4.5));
     for (const worked of variants) {
-      // Radius tiles can run out (tiny island): extra citizens entertain.
-      const ents = size - worked.length;
-      const m = evalAt(worked, ents);
+      const spec = ents0(size - worked.length);
+      const m = evalSpec(worked, spec);
       if (!moodInOrder(m)) continue;
-      const box = Math.max(0, city.food ?? 0);
-      const sm = m.food < 0 && box + m.food < 0 ? evalAt(survival, size - survival.length) : null;
-      if (sm && box + sm.food >= 0) {
-        // Order would shrink the city at the next turn but the food-first placement feeds
-        // it: survival first (disorder freezes production, not food).
-        apply(survival, size - survival.length);
-        return {
-          entertainers: size - survival.length,
-          order: moodInOrder(sm),
-          food: sm.food,
-          warning: `Cannot keep order without starving: ${city.name} needs ${ents} entertainer${ents === 1 ? '' : 's'}, which leaves ${m.food} food / turn.`,
-        };
-      }
-      // Order first — also when it costs food (both placements starve, or the stores cover it).
-      apply(worked, ents);
-      // AUTOASSIGN-STARVE-ETA-MISMATCH: same ETA as the Growth line / turn report (not floor(box/deficit)).
-      const lasts = m.food < 0 ? starveTurnsLeft(box, m.food) : 0;
-      // AUTOARRANGE-ORDER-NEEDS-0-ENTERTAINERS: with no entertainer the deficit is the land's,
-      // not order's. STARVE-WARN-SIZE1-NEVER-SHRINKS: a size-1 city never starves smaller.
-      const stores = `the stores last ${lasts} turn${lasts === 1 ? '' : 's'}`;
-      const outlook = (who: string) => (size <= 1 ? `${who} cannot grow` : lasts > 0 ? stores : `${who} will starve`);
-      const warning =
-        m.food < 0
-          ? ents === 0
-            ? `${city.name} has a food deficit (${m.food} / turn) on its best tiles: ${outlook('it')}.`
-            : `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, ${outlook(city.name)}.`
-          : null;
-      return { entertainers: ents, order: true, food: m.food, warning };
+      const pick: Layout = { worked, spec, m };
+      return finish(m.food < 0 ? feedInOrder(pick, k) : pick);
     }
   }
+  // No placement of ours keeps order, but the city's own layout does: keep it (fed as well
+  // as order allows) rather than hand the city to disorder.
+  if (current) return finish(current.m.food < 0 ? feedInOrder(current, size + 1) : current);
   const sm = evalAt(survival, size - survival.length);
   apply(survival, size - survival.length);
   return {
@@ -742,7 +883,10 @@ export function ensureWorkedTiles(city: City, map: GameMap): void {
     const k = offsetKey(o);
     if (seen.has(k)) continue;
     seen.add(k);
-    if (blocked && tileBlockReason(city, map, o.dx, o.dy, true, blocked)) {
+    // AUTOASSIGN-FOREIGN-TILE: a tile that became foreign land (or that an older build let
+    // the city work) is released here too — on load, at turn start and on every yield read —
+    // and its citizen re-placed below.
+    if (blocked && !canWorkTile(city, map, o.dx, o.dy, true, blocked)) {
       evicted++;
       continue;
     }

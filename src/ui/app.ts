@@ -86,7 +86,7 @@ import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft } from '../game/economy';
+import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
 import { plural, nounFor, aOrAn, wasWere, hasHave } from '../game/plural';
 import type { Tile, GameLogEntry, City } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
@@ -4339,6 +4339,15 @@ export class App {
     }, 0);
   }
 
+  /**
+   * SILENT-DISBAND-ON-CAPTURE: the disband lines (Game.playerLossDisbands) for one City lost
+   * message — "Giza has fallen…", "Giza was destroyed…", "Giza revolted and joined…".
+   */
+  lossDisbandsFor(message: string): { text: string; x: number; y: number; cityId?: number }[] {
+    const list = Array.isArray(this.game?.playerLossDisbands) ? this.game!.playerLossDisbands : [];
+    return list.filter((e) => e && message.startsWith(`${e.city} `)).flatMap((e) => e.lines);
+  }
+
   /** Loss alerts already shown (the engine keeps them until the next End Turn). */
   shownLossAlerts = new Set<string>();
 
@@ -4352,7 +4361,16 @@ export class App {
       <div class="modal loss-modal" data-testid="city-loss-alert" role="alertdialog" aria-modal="true">
         ${this.modalTitlebar('City lost', '', 'btn-loss-x')}
         <div class="modal-body">
-          ${messages.map((m) => `<p class="loss-line">${escAttr(m)}</p>`).join('')}
+          ${messages
+            .map((m) => {
+              const gone = this.lossDisbandsFor(m);
+              return `<p class="loss-line">${escAttr(m)}</p>${
+                gone.length
+                  ? `<ul class="loss-disbanded" data-testid="city-loss-disbanded">${gone.map((d) => `<li>${escAttr(d.text)}</li>`).join('')}</ul>`
+                  : ''
+              }`;
+            })
+            .join('')}
           ${cityLossFootnotes(messages)
             .map((n) => `<p class="muted" data-testid="city-loss-note">${escAttr(n)}</p>`)
             .join('')}
@@ -4836,10 +4854,21 @@ export class App {
         work: true,
       });
     } else for (const w of work) picks.push({ ...w, work: true });
+    // SILENT-DISBAND-ON-CAPTURE: under each lost city, the units it supported that were
+    // disbanded and where they stood ("… Memphis is undefended."), kept in view below.
+    const lossItems: typeof picks = [];
     for (const alert of Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []) {
       if (alert && !seen.has(alert)) {
         seen.add(alert);
-        picks.unshift({ text: alert, kind: 'combat' });
+        const group: typeof picks = [{ text: alert, kind: 'combat' }];
+        for (const d of this.lossDisbandsFor(alert)) {
+          const i = picks.findIndex((p) => p.text === d.text);
+          const item = i >= 0 ? picks.splice(i, 1)[0]! : { text: d.text, kind: 'city', x: d.x, y: d.y, cityId: d.cityId };
+          seen.add(d.text);
+          group.push(item);
+        }
+        lossItems.push(...group);
+        picks.unshift(...group);
       }
     }
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
@@ -4900,7 +4929,8 @@ export class App {
       return;
     }
     el.classList.remove('turn-report--quiet');
-    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + terrainLines.length + 3));
+    const lastLoss = lossItems.length ? Math.max(...lossItems.map((it) => picks.indexOf(it))) + 1 : 0;
+    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + terrainLines.length + 3, lastLoss));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
     el.innerHTML = `
@@ -8356,13 +8386,10 @@ export class App {
     const radiusTh = radiusTw / 2;
     const gridW = radiusTw * 4;
     const gridH = radiusTh * 4 + 6;
-    // Tiles another city works (any civ) and who works them.
-    const otherWorker = new Map<string, City>();
-    for (const c of g.cities) {
-      if (c.id === city.id) continue;
-      if (adx(g.map, c.x, city.x) > 4 || Math.abs(c.y - city.y) > 4) continue;
-      for (const t of workedTiles(c, g.map)) if (!(t.x === c.x && t.y === c.y)) otherWorker.set(`${t.x},${t.y}`, c);
-    }
+    // AUTOASSIGN-FOREIGN-TILE: which tiles this city may work comes from the engine's one rule
+    // (economy.tileWorkBlock over Game.blockedTiles), the same one Auto-assign, growth and the
+    // AI place citizens by — so the grid never shows "Can't work" on a tile the engine works.
+    const workBlocks = g.blockedTiles(city);
     type GridState = 'center' | 'worked' | 'free' | 'locked' | 'blocked' | 'fog';
     const gridCells: { dx: number; dy: number; state: GridState }[] = [];
     const focus = this.cityTileFocus?.cityId === city.id ? this.cityTileFocus : null;
@@ -8384,9 +8411,8 @@ export class App {
         const key = `${x},${y}`;
         const isCity = dx === 0 && dy === 0;
         const isWorked = workedSet.has(key);
-        const worker = otherWorker.get(key);
-        const owner = g.tileOwner(x, y);
-        const enemyUnit = g.units.some((u) => u.x === x && u.y === y && u.civId !== city.civId);
+        const block = isCity || isWorked ? null : tileWorkBlock(city, g.map, dx, dy, false, workBlocks);
+        const worker = block?.kind === 'city' && block.cityId >= 0 ? g.cities.find((c) => c.id === block.cityId) : undefined;
         const state: GridState = isCity
           ? 'center'
           : isWorked
@@ -8395,7 +8421,7 @@ export class App {
               ? 'fog'
               : worker
                 ? 'locked'
-                : (owner !== null && owner !== city.civId) || enemyUnit
+                : block
                   ? 'blocked'
                   : 'free';
         gridCells.push({ dx, dy, state });
@@ -8431,8 +8457,12 @@ export class App {
           actionHtml = `${escAttr(worker?.name ?? 'Another city')} already works this tile. Free it there first.`;
           actionText = `Worked by ${worker?.name ?? 'another city'}`;
         } else if (state === 'blocked') {
-          const who = owner !== null && owner !== city.civId ? CIVS[owner]?.adjective : null;
-          actionHtml = who ? `Inside ${escAttr(who)} land — can’t be worked.` : 'An enemy unit stands here — can’t be worked.';
+          const who = block?.kind === 'foreign' ? CIVS[block.civId]?.adjective ?? 'foreign' : null;
+          actionHtml = who
+            ? `Inside ${escAttr(who)} land — can’t be worked.`
+            : block?.kind === 'city'
+              ? 'Another city stands here — can’t be worked.'
+              : 'An enemy unit stands here — can’t be worked.';
           actionText = 'Cannot be worked';
         } else {
           const preview = previewYieldIfToggle(city, g.map, civ, dist, g.cities, dx, dy);

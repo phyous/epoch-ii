@@ -248,7 +248,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
-import { plural, nounFor, aOrAn, wasWere } from './plural';
+import { plural, nounFor, aOrAn, wasWere, unitPlural } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -501,6 +501,12 @@ export class Game {
    * Cleared at the start of each endTurn. Not persisted.
    */
   playerCityLossAlerts: string[] = [];
+  /**
+   * SILENT-DISBAND-ON-CAPTURE: for each player city lost this End Turn (capture, revolt,
+   * razing), the lines naming the units it supported that were disbanded (disbandHomedUnits),
+   * for the City lost dialog and the turn report. Cleared with playerCityLossAlerts. Not saved.
+   */
+  playerLossDisbands: { cityId: number; city: string; lines: { text: string; x: number; y: number; cityId?: number }[] }[] = [];
   /**
    * WARMING-EVENT-INVISIBLE: the last global climate event (global warming or nuclear
    * winter) from endTurn, for the UI's climate card. Not saved; the UI clears it.
@@ -1033,12 +1039,20 @@ export class Game {
     return u;
   }
 
-  /** Tiles `city` may not work: other cities' centres and worked tiles, tiles under foreign units (Civ II). */
+  /**
+   * Tiles `city` may not work: other cities' centres and worked tiles, tiles under foreign
+   * units (Civ II), and (AUTOASSIGN-FOREIGN-TILE) radius tiles inside another civ's land —
+   * tileOwner's rule, which the city grid shows as "Inside … land". Read through
+   * economy.tileWorkBlock / canWorkTile by every placement path and by the grid.
+   */
   blockedTiles(city: City): BlockedTiles {
     const others = new Map<string, number>();
+    // Cities whose radius can reach this city's radius (tileOwner candidates, this city included).
+    const near: City[] = [city];
     for (const c of this.cities) {
       if (c.id === city.id) continue;
       if (cheb(this.map, c.x, c.y, city.x, city.y) > 4) continue;
+      near.push(c);
       others.set(`${c.x},${c.y}`, -1);
       for (const o of Array.isArray(c.worked) ? c.worked : []) {
         const k = `${wrapX(this.map, c.x + o.dx)},${c.y + o.dy}`;
@@ -1055,7 +1069,32 @@ export class Game {
       if (UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air') continue;
       units.add(`${u.x},${u.y}`);
     }
-    return { others, units };
+    // Same answer as tileOwner(x, y) (nearest covering city, ties to the lower id), limited
+    // to the cities that can cover this radius.
+    const foreign = new Map<string, number>();
+    if (near.length > 1) {
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (!isWorkableOffset(dx, dy)) continue;
+          const x = wrapX(this.map, city.x + dx);
+          const y = city.y + dy;
+          let best: City | null = null;
+          let bestD = Infinity;
+          for (const c of near) {
+            const ox = dxw(this.map, c.x, x);
+            const oy = y - c.y;
+            if (!(ox === 0 && oy === 0) && !isWorkableOffset(ox, oy)) continue;
+            const d = ox * ox + oy * oy;
+            if (d < bestD || (d === bestD && best && c.id < best.id)) {
+              best = c;
+              bestD = d;
+            }
+          }
+          if (best && best.civId !== city.civId) foreign.set(`${x},${y}`, best.civId);
+        }
+      }
+    }
+    return { others, units, foreign };
   }
 
   /** A foreign unit stands on (x,y): cities of other civs working that tile move the citizen. */
@@ -3381,13 +3420,53 @@ export class Game {
     return parts.length ? ` The ${CIVS[newCivId]?.name ?? 'captors'} ${parts.join(' and ')}.` : '';
   }
 
-  /** Civ II: units supported by a city that changes hands are disbanded. */
-  private disbandHomedUnits(city: City, oldCivId: number): void {
+  /**
+   * Civ II: units supported by a city that changes hands (capture, revolt) are disbanded,
+   * wherever they stand. SILENT-DISBAND-ON-CAPTURE: the owner is told which units went and
+   * where they stood — one line per unit type and place ("Alpine Troops in Memphis
+   * (supported by Giza) disbanded.", "2 Riflemen at (75,24) (supported by Giza) disbanded.")
+   * — and, like an upkeep disband, "<City> is undefended." on the last line for each of
+   * their cities the disband left without a defender. The player's lines also go to the
+   * City lost dialog (playerLossDisbands). Returns the lines.
+   */
+  private disbandHomedUnits(city: City, oldCivId: number): string[] {
     const homed = this.units.filter((u) => u.homeCityId === city.id && u.civId === oldCivId);
-    for (const u of homed) this.removeUnit(u);
-    if (homed.length && oldCivId === this.config.playerCivId) {
-      this.log(`${homed.length} unit${homed.length > 1 ? 's' : ''} supported by ${city.name} disbanded.`, 'combat', city);
+    if (!homed.length) return [];
+    type Group = { name: string; n: number; x: number; y: number; at: City | undefined; defender: boolean };
+    const groups = new Map<string, Group>();
+    for (const u of homed) {
+      const key = `${u.typeId}@${u.x},${u.y}`;
+      const at = this.cityAt(u.x, u.y);
+      const g = groups.get(key) ?? { name: this.getUnitType(u.typeId).name, n: 0, x: u.x, y: u.y, at, defender: false };
+      g.n += 1;
+      // Only a defender standing in one of the owner's other cities can leave it undefended.
+      if (at && at !== city && at.civId === oldCivId && this.isCityDefender(u)) g.defender = true;
+      groups.set(key, g);
     }
+    for (const u of homed) {
+      this.removeUnit(u);
+      if (this.selectedUnitId === u.id) this.selectedUnitId = null;
+    }
+    const list = [...groups.values()];
+    const emptied = (c: City) => !this.unitsAt(c.x, c.y).some((o) => o.civId === oldCivId && this.isCityDefender(o));
+    // "<City> is undefended." once per city, on the last line about that city.
+    const lastFor = new Map<City, Group>();
+    for (const g of list) if (g.defender && g.at && emptied(g.at)) lastFor.set(g.at, g);
+    const lines = list.map((g) => {
+      const who = g.n > 1 ? plural(g.n, g.name, unitPlural(g.name)) : g.name;
+      const where = g.at ? `in ${g.at.name}` : `at (${g.x},${g.y})`;
+      const bare = lastFor.get(g.at!) === g;
+      return { g, text: `${who} ${where} (supported by ${city.name}) disbanded.${bare ? ` ${g.at!.name} is undefended.` : ''}` };
+    });
+    if (oldCivId === this.config.playerCivId) {
+      for (const { g, text } of lines) this.log(text, 'city', g.at ?? { x: g.x, y: g.y }, [oldCivId]);
+      (this.playerLossDisbands ??= []).push({
+        cityId: city.id,
+        city: city.name,
+        lines: lines.map(({ g, text }) => ({ text, x: g.x, y: g.y, ...(g.at ? { cityId: g.at.id } : {}) })),
+      });
+    }
+    return lines.map((l) => l.text);
   }
 
   captureCity(city: City, by: Unit): void {
@@ -6058,6 +6137,7 @@ export class Game {
   private endTurnSteps(): void {
     // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
     this.playerCityLossAlerts = [];
+    this.playerLossDisbands = [];
     sfxEndTurn();
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
@@ -8357,6 +8437,7 @@ export class Game {
     g.logEntries = Array.isArray(g.logEntries) ? g.logEntries.slice() : [];
     g.lastCombatFeedback = null;
     g.playerCityLossAlerts = [];
+    g.playerLossDisbands = [];
     g.pendingWorldEvent = null;
     g.combatFeedbackSeq = 0;
     // BUY-CURRENT-RESEARCH-CRASH: a loaded game is built with Object.create, so class field
