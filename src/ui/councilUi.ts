@@ -9,7 +9,7 @@ import './council.css';
 import type { App } from './app';
 import type { Moments } from './moments';
 import { escHtml as esc, reduceMotion } from './moments';
-import { prerollActive } from './presShared';
+import { screenCovered } from './covered';
 import { ADVISORS, councilAdvice, councilDebate, pickVolunteeredAdvice, recordVolunteeredAdvice, adviceStillHolds, type AdvisorId, type AdvisorMood, type CouncilDebate, type CouncilLine } from '../game/council';
 import { ART_ERAS, ART_ERA_LABEL, playerArtEra, type ArtEra } from './eraArt';
 import { ensurePresentation } from '../game/presentation';
@@ -262,19 +262,8 @@ export function maybeVolunteerAdvice(m: Moments): void {
 
 /** Visible time before a volunteered card fades by itself. */
 const ADVISOR_CARD_MS = 16000;
-
-/**
- * STEWARD-CARD-VANISHES: something modal owns the screen — a dialog in the overlay
- * (diplomacy audience, first contact, pickers, city screen…), a herald / pre-roll, or a
- * moment (tech, wonder…). The card (z-index 800) must neither sit over a dialog nor
- * time out unseen beneath a herald or moment.
- */
-function screenCovered(app: App): boolean {
-  const overlay = app.root.querySelector('[data-testid="overlay"]');
-  if (overlay && !overlay.classList.contains('hidden')) return true;
-  if (prerollActive()) return true;
-  return !!app.root.querySelector('[data-testid="moment-layer"]');
-}
+/** Visible time a card gets at least, each time it comes back from under a cover. */
+const ADVISOR_CARD_RESTORE_MS = 5000;
 
 export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () => void } = {}): void {
   const host = (app.root.querySelector('.play-root') as HTMLElement | null) ?? app.root;
@@ -303,14 +292,22 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
   // STEWARD-CARD-VANISHES: the card used to fade 16 s after it appeared whatever covered
   // it, so a herald + diplomacy audience (or any dialog) opening over it swallowed it,
   // and its topic was already counted as seen. Now it is held back (hidden, clock stopped)
-  // while the screen is covered, and comes back once it clears — unless its condition no
-  // longer holds, in which case it is dropped (and, never shown, never recorded).
+  // while the screen is covered (covered.ts: dialogs, moments, heralds, confirm windows
+  // such as the world-event report, the ☰ menu / drawer, a hidden tab), and comes back
+  // once it clears — unless its condition no longer holds, in which case it is dropped
+  // (and, never shown, never recorded).
   let shownMs = 0;
   let last = performance.now();
   let parked = false;
   let seen = false;
   let timer = 0;
-  const stop = () => window.clearInterval(timer);
+  // A hidden tab pauses the clock at once (timers are throttled there), and showing it
+  // again resumes without counting the time away.
+  const onVisibility = () => tick();
+  const stop = () => {
+    window.clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVisibility);
+  };
   const close = (immediate = false) => {
     stop();
     // SHOWME-CARD-OVER-CITY: when navigating into a city (or any panel), remove at once —
@@ -325,14 +322,15 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
   };
   const tick = () => {
     const now = performance.now();
-    const dt = now - last;
+    // Never more than a couple of ticks' worth at once (a throttled or frozen timer).
+    const dt = Math.min(Math.max(0, now - last), 1000);
     last = now;
     if (!el.isConnected || app.game !== g) {
       stop();
       el.remove();
       return;
     }
-    if (screenCovered(app)) {
+    if (screenCovered(app.root, { menus: true })) {
       if (!parked) {
         parked = true;
         el.classList.add('is-parked');
@@ -348,7 +346,10 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
       }
       el.classList.remove('is-parked');
       el.removeAttribute('aria-hidden');
-      shownMs = 0;
+      // ADVISOR-CARD-REMAINING-TIME: keep the time it had left (so opening and closing
+      // dialogs cannot keep it up forever), but never less than 5 s to read it again. A
+      // card never visible before it was covered still has its full 16 s (shownMs 0).
+      shownMs = Math.min(shownMs, ADVISOR_CARD_MS - ADVISOR_CARD_RESTORE_MS);
       return;
     }
     if (!seen) {
@@ -360,6 +361,7 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
   };
   tick();
   timer = window.setInterval(tick, 200);
+  document.addEventListener('visibilitychange', onVisibility);
   el.querySelector('[data-testid="advisor-popup-dismiss"]')!.addEventListener('click', () => {
     window.clearTimeout(timer);
     sfxUiClick();

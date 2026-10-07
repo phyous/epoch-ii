@@ -170,7 +170,7 @@ test.describe('STEWARD-CARD-VANISHES', () => {
     await expect(card(page)).toHaveCount(1);
     await expect(card(page)).toBeVisible();
     await expect(card(page).locator('.adv-pop-line')).toHaveText(text);
-    // A fresh full showing afterwards, then it fades as before.
+    // Barely seen before the dialog, so nearly its full 16 s left (covering-gaps spec), then it fades.
     await page.clock.runFor(10_000);
     await expect(card(page)).toBeVisible();
     await page.clock.runFor(8_000);
