@@ -56,6 +56,7 @@ import {
   type CitySortKey,
 } from './screens';
 import { areAtWar, relationLabel, ceasefireLeftText, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
+import { screenCovered } from './covered';
 import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
@@ -4982,10 +4983,8 @@ export class App {
 
   /** A modal, audience, moment card or confirm is over the map (the report is not readable). */
   turnReportCovered(): boolean {
-    const ov = this.root.querySelector('[data-testid="overlay"]');
-    if (ov && !ov.classList.contains('hidden')) return true;
-    if (this.root.querySelector('[data-testid="moment-layer"]:not(.hidden), [data-testid="herald"], .confirm-layer')) return true;
-    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    // WORLDEVENT-REPORT-HIDES-CARD: the same test the advisor card uses (covered.ts).
+    return screenCovered(this.root);
   }
 
   turnReportItems: { text: string; kind: string; x?: number; y?: number; cityId?: number }[] = [];
