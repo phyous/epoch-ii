@@ -1468,7 +1468,7 @@ export class Game {
 
   selectedCity(): City | null {
     const cities = Array.isArray(this.cities) ? this.cities : [];
-    return cities.find((c) => Number(c.id) === Number(this.selectedCityId)) ?? null;
+    return cities.find((c) => c.id === this.selectedCityId) ?? null;
   }
 
   getUnitType(id: string) {
@@ -5640,8 +5640,8 @@ export class Game {
     const gone = new Set(plan.disband);
     const leavesUndefended = (u: Unit): boolean => {
       const at = this.cityAt(u.x, u.y);
-      if (!at || Number(at.civId) !== Number(u.civId) || !this.isCityDefender(u)) return false;
-      const stays = (o: Unit) => Number(o.civId) === Number(u.civId) && !gone.has(o) && this.isCityDefender(o);
+      if (!at || at.civId !== u.civId || !this.isCityDefender(u)) return false;
+      const stays = (o: Unit) => o.civId === u.civId && !gone.has(o) && this.isCityDefender(o);
       if (opts.extra && opts.extra.x === at.x && opts.extra.y === at.y && stays(opts.extra)) return false;
       return !this.unitsAt(at.x, at.y).some(stays);
     };
@@ -8139,9 +8139,6 @@ export class Game {
     }
     const cities = data.cities as City[];
     for (const c of cities) {
-      // CITY-CYCLE-SKIPS-CITIES: JSON / older paths can leave civId as a string; coerce so
-      // ownership checks (=== playerCivId) and Prev/Next agree with the map colours.
-      if (c.civId != null) c.civId = Number(c.civId);
       if (!Array.isArray(c.queue)) c.queue = [];
       hydrateCity(c);
       if (c.pollutionLocal === undefined) c.pollutionLocal = 0;

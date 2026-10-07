@@ -3698,9 +3698,8 @@ export class App {
   openCityById(id: number): void {
     const g = this.game;
     if (!g) return;
-    // CITY-CYCLE-SKIPS-CITIES: match by Number() so string ids/civIds from saves still open.
-    const city = g.cities.find((c) => Number(c.id) === Number(id));
-    if (!city || Number(city.civId) !== Number(g.config.playerCivId)) return;
+    const city = g.cities.find((c) => c.id === id);
+    if (!city || city.civId !== g.config.playerCivId) return;
     // SHOWME-CARD-OVER-CITY: never leave a volunteered advisor card (z-index 800) drawn over
     // the city screen (overlay z-index 100).
     this.root.querySelector('[data-testid="advisor-popup"]')?.remove();
