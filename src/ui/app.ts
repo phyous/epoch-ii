@@ -8338,15 +8338,16 @@ export class App {
     const cap = cities.find(
       (c) => c.civId === city.civId && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = cap ? tileDist(g.map, cap.x, cap.y, city.x, city.y) : 0;
-    const yld = calcCityYield(city, g.map, civ, dist, cities);
+    // SHIELD-OFF-BY-ONE: the engine's yield (its capital distance), not a local recompute.
+    const dist = g.capitalDistance(city);
+    const yld = g.cityYield(city);
     // Refresh mood with the engine's full context (martial law, empire size, units abroad…)
     g.refreshCityMood(city, yld);
     const disorder = isInDisorder(city);
     // Disorder freezes shields only — food net is unchanged (CITY-CIVIL-DISORDER-POP-LOSS)
     // FOOD-DISPLAY-ZERO-STILL-STARVES: celebrating is rapture (size +1), not +1 food.
     const foodPerTurn = yld.food;
-    const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
+    const shieldPerTurn = g.cityNetShields(city, yld, city.production, disorder);
     // LAST-DEFENDER-NO-WARNING: the shield line shows the real net, a shortfall included
     // ("−1 shields/turn (0 − 1 unit upkeep)"), not a clamped +0 (ETAs still use shieldPerTurn).
     const shieldNet = disorder ? 0 : yld.shields;
@@ -9638,8 +9639,7 @@ export class App {
       .filter((c) => c.civId === civ.id)
       .reduce(
         (acc, c) => {
-          const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
-          const yld = calcCityYield(c, g.map, civ, dist, g.cities);
+          const yld = g.cityYield(c);
           acc.science += yld.science;
           acc.gold += yld.gold;
           acc.trade += yld.trade;
@@ -9966,8 +9966,7 @@ export class App {
         .filter((c) => c.civId === civ.id)
         .reduce(
           (acc, c) => {
-            const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
-            const cy = calcCityYield(c, g.map, civ, dist, g.cities);
+            const cy = g.cityYield(c);
             acc.science += cy.science;
             acc.gold += cy.gold;
             acc.trade += cy.trade;
@@ -12018,17 +12017,17 @@ export class App {
     const capital = cities.find(
       (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = capital ? tileDist(g.map, capital.x, capital.y, city.x, city.y) : 0;
-    const yld = calcCityYield(city, g.map, civ, dist, cities);
-    const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
+    const yld = g.cityYield(city);
+    const shieldPerTurn = g.cityNetShields(city, yld, null);
     const etaForCost = (cost: number, id?: string): string => {
       if (id && BUILDINGS.find((b) => b.id === id)?.coinage) return '—';
       if (id && id === city.production && g.productionReadyAtTurnEnd(city)) return 'next turn';
       const have = id ? g.productionSwitchPreview(city, id).shields : city.shields;
       const remain = Math.max(0, cost - have);
       if (remain === 0) return '1t';
-      if (shieldPerTurn <= 0) return '∞';
-      return `${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
+      const per = id ? g.cityNetShields(city, yld, id) : shieldPerTurn;
+      if (per <= 0) return '∞';
+      return `${Math.max(1, Math.ceil(remain / per))}t`;
     };
 
     const lead = this.productionPickerLead

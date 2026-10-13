@@ -91,9 +91,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   let foodNet = 0;
   let shieldNet = 0;
   for (const city of cities) {
-    const cap = cities.find((c) => hasBld(c, 'palace'));
-    const capD = cap ? dist(game.map, cap.x, cap.y, city.x, city.y) : 0;
-    const y = calcCityYield(city, game.map, civ, capD, game.cities);
+    const y = game.cityYield(city);
     game.refreshCityMood(city, y);
     foodNet += y.food;
     shieldNet += y.shields;
