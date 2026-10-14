@@ -474,6 +474,9 @@ export interface PlayerTechGain {
 /** AUTO-ENGINEERS-WALK-INTO-BARBS: how far to look for hostiles that could reach an automated worker. */
 const AUTO_THREAT_SCAN = 3;
 
+/** Civ II sight: cities 2 tiles, most units 1 (see unitVision). */
+export const CITY_SIGHT = 2;
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -1697,7 +1700,8 @@ export class Game {
         revealAround(this.map, civ.id, u.x, u.y, aiSight ? Math.max(2, r) : r);
       }
       for (const c of this.cities.filter((x) => x.civId === civ.id)) {
-        revealAround(this.map, civ.id, c.x, c.y, 2);
+        // Cities see radius 2 (the whole 5×5 around the centre, Civ II city sight).
+        revealAround(this.map, civ.id, c.x, c.y, CITY_SIGHT, true);
       }
       if (civ.id === this.config.playerCivId) {
         for (const c of this.cities) if (c.civId !== civ.id && this.map.tiles[c.y]?.[c.x]?.visible[civ.id]) this.noteCitySeen(c);
@@ -2281,7 +2285,9 @@ export class Game {
     let moved = false;
     let repaths = 0;
     const repath = (avoid?: { x: number; y: number }): boolean => {
-      if (repaths++ >= 3 || unit.movesLeft <= 0) return false;
+      // MOVE-INTO-UNEXPLORED (b): re-planning costs no moves. Requiring moves left dropped
+      // the order whenever the last step of a turn revealed water on the planned route.
+      if (repaths++ >= 3) return false;
       const retry = this.findUnitPath(unit, goal.x, goal.y, { optimistic: true });
       if (!retry.length) return false;
       if (avoid && retry[0]!.x === avoid.x && retry[0]!.y === avoid.y && retry.length > 1) return false;
@@ -2336,6 +2342,7 @@ export class Game {
         if (!repath()) {
           this.clearGoto(unit);
           this.log(`${ut.name} Goto blocked: no route to (${goal.x},${goal.y}).`, 'info', unit);
+          if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No land route to (${goal.x},${goal.y}): the way turned out to be water.` };
           break;
         }
       }
@@ -4865,6 +4872,7 @@ export class Game {
     seen[q[0]!] = 0;
     let best: { x: number; y: number } | null = null;
     let bs = Infinity;
+    const sight = this.unitVision(u.typeId);
     const passable = (x: number, y: number): boolean => {
       const t = tiles[y]![x]!;
       if (!t.explored[civ]) return false;
@@ -4884,20 +4892,20 @@ export class Game {
       const x = i % w;
       const y = (i / w) | 0;
       const d = seen[i]!;
-      if (d > bs) break;
+      if (d - 3 > bs) break;
       if (d > 0) {
         const t = tiles[y]![x]!;
-        let frontier = false;
-        for (let dy = -1; dy <= 1 && !frontier; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
+        // EXPLORE-STALLS: rank frontier tiles by how much they reveal, not just distance.
+        // A plain "nearest tile next to the unknown" walked the scout back to fill the
+        // corners of the capital's view (1 new tile) instead of pushing on (3+ per step).
+        let unknown = 0;
+        for (let dy = -sight; dy <= sight; dy++) {
+          for (let dx = -sight; dx <= sight; dx++) {
             const n = tileAt(this.map, x + dx, y + dy);
-            if (n && !n.explored[civ]) {
-              frontier = true;
-              break;
-            }
+            if (n && !n.explored[civ]) unknown++;
           }
         }
-        const s = t.hut && ut.domain === 'land' ? d - 3 : frontier ? d : Infinity;
+        const s = t.hut && ut.domain === 'land' ? d - 3 : unknown ? d - Math.min(unknown, 12) / 4 : Infinity;
         if (s < bs) {
           bs = s;
           best = { x, y };
@@ -4934,8 +4942,11 @@ export class Game {
         return;
       }
       const step = path[0]!;
+      const status = this.statusMessage;
       if (!this.moveUnit(u, step.x, step.y, { keepGoto: true })) {
-        // Terrain cost exceeds the moves left: resume next turn.
+        // Terrain cost exceeds the moves left: resume next turn. EXPLORE-STALLS: an automated
+        // order is not the player's move, so no "Not enough movement points" status line.
+        this.statusMessage = status;
         return;
       }
       if (this.units.includes(u) && u.orders === 'explore' && this.checkOrderInterrupt(u)) return;

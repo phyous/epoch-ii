@@ -2674,7 +2674,19 @@ export class App {
       this.updateHUD();
       return;
     }
+    const before = mine ? { x: mine.x, y: mine.y, moves: mine.movesLeft } : null;
+    const prevStatus = g.statusMessage;
+    g.statusMessage = '';
     g.selectTile(x, y);
+    // MOVE-INTO-UNEXPLORED (a): a click next to the selected unit is a move. When it is
+    // refused (dark tile that is really water, an edge, zone of control) say why; it used
+    // to only outline the tile.
+    if (mine && before && cheb(g.map, before.x, before.y, x, y) === 1 && g.units.includes(mine) && mine.x === before.x && mine.y === before.y && g.selectedUnitId === mine.id) {
+      const ut = g.getUnitType(mine.typeId);
+      const why = mine.movesLeft <= 0 && before.moves <= 0 ? `${ut.name} ${hasHave(ut.name)} no moves left this turn.` : g.statusMessage || g.stepBlockReason(mine, x, y) || (before.moves > mine.movesLeft ? 'Not enough movement points: the unit stops here.' : `${ut.name} cannot move there.`);
+      this.showToast(why);
+    }
+    if (!g.statusMessage) g.statusMessage = prevStatus;
     if (g.screen === 'city') this.showCity();
     this.updateHUD();
     this.maybeAutoAdvance();
@@ -4227,7 +4239,8 @@ export class App {
     const prevStatus = g.statusMessage;
     g.statusMessage = '';
     const ok = g.tryMoveOrAttack(u, x, y);
-    if (!ok && g.units.includes(u) && before.x === u.x && before.y === u.y && g.statusMessage) this.showToast(g.statusMessage);
+    // MOVE-INTO-UNEXPLORED (c): a refused step always says why (water used to fail silently).
+    if (!ok && g.units.includes(u) && before.x === u.x && before.y === u.y) this.showToast(g.statusMessage || g.stepBlockReason(u, x, y) || `${ut.name} cannot move there.`);
     if (!g.statusMessage) g.statusMessage = prevStatus;
     if (g.units.includes(u)) {
       g.cameraX = u.x;

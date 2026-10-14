@@ -1229,9 +1229,11 @@ export function revealAround(
   civId: number,
   cx: number,
   cy: number,
-  radius: number
+  radius: number,
+  /** Whole (2r+1)² square (city sight) instead of the rounded disc. */
+  square = false
 ): void {
-  const rr = radius * radius + 1;
+  const rr = square ? Infinity : radius * radius + 1;
   forEachInRadius(
     map,
     cx,
