@@ -39,6 +39,14 @@ const known = (page: Page) =>
   });
 
 /** Screen point (page coords) of a tile centre, with the camera on `cam`. */
+/** FOG-390-CAMERA: only points where the map canvas itself is on top (not the unit panel / HUD). */
+async function mapVisible(page: Page, pts: { x: number; y: number }[]): Promise<boolean[]> {
+  return page.evaluate((pts) => {
+    const c = (window as unknown as W).__epochApp.renderer.canvas;
+    return pts.map((p) => p.x >= 4 && p.y >= 4 && p.x < innerWidth - 4 && p.y < innerHeight - 4 && document.elementFromPoint(p.x, p.y) === c);
+  }, pts);
+}
+
 async function tilePoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
   return page.evaluate(([x, y]) => {
     const a = (window as unknown as W).__epochApp;
@@ -84,7 +92,9 @@ test.describe('FOG-NOT-LIFTING', () => {
     expect(res.status).not.toContain('Not enough movement points');
   });
 
-  test('render: the outer ring of a 3×3 view is drawn solid, not faded to the abyss', async ({ page }) => {
+  for (const vw of [1280, 390] as const)
+  test(`render @${vw}: the outer ring of a 3×3 view is drawn solid, not faded to the abyss`, async ({ page }) => {
+    if (vw === 390) await page.setViewportSize({ width: 390, height: 844 });
     await start(page, 4242);
     await page.evaluate(() => {
       const a = (window as unknown as W).__epochApp;
@@ -115,14 +125,18 @@ test.describe('FOG-NOT-LIFTING', () => {
         }
       return sum / n;
     };
-    const centre = await tilePoint(page, u.x, u.y + 0); // under the unit: use a neighbour instead
-    void centre;
-    const abyss = await tilePoint(page, u.x + 4, u.y + 4);
-    const edges: number[] = [];
+    const abyssAll = await Promise.all([[4, 4], [-4, -4], [4, -4], [-4, 4]].map(([dx, dy]) => tilePoint(page, u.x + dx!, u.y + dy!)));
+    const abyssSeen = await mapVisible(page, abyssAll);
+    const abyss = abyssAll.find((_, i) => abyssSeen[i])!;
+    expect(abyss).toBeTruthy();
+    const ringPts: { x: number; y: number }[] = [];
     for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
       const p = await tilePoint(page, u.x + dx!, u.y + dy!);
-      edges.push(lum(p.x, p.y + 6));
+      ringPts.push({ x: p.x, y: p.y + 6 });
     }
+    const ringSeen = await mapVisible(page, ringPts);
+    expect(ringSeen.filter(Boolean).length).toBeGreaterThanOrEqual(5);
+    const edges = ringPts.filter((_, i) => ringSeen[i]).map((p) => lum(p.x, p.y));
     const dark = lum(abyss.x, abyss.y);
     // Every explored neighbour reads clearly brighter than the unexplored abyss.
     for (const e of edges) expect(e - dark, `edges ${edges.map((v) => v.toFixed(0)).join(',')} abyss ${dark.toFixed(0)}`).toBeGreaterThan(25);

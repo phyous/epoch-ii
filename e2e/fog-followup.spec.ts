@@ -49,6 +49,14 @@ async function tilePoint(page: Page, x: number, y: number): Promise<{ x: number;
 }
 
 
+/** FOG-390-CAMERA: only points where the map canvas itself is on top (not the unit panel / HUD). */
+async function mapVisible(page: Page, pts: { x: number; y: number }[]): Promise<boolean[]> {
+  return page.evaluate((pts) => {
+    const c = (window as unknown as W).__epochApp.renderer.canvas;
+    return pts.map((p) => p.x >= 4 && p.y >= 4 && p.x < innerWidth - 4 && p.y < innerHeight - 4 && document.elementFromPoint(p.x, p.y) === c);
+  }, pts);
+}
+
 /** Every own city's 5×5: how many tiles are known. */
 const cityBoxes = (page: Page) =>
   page.evaluate(() => {
@@ -123,7 +131,9 @@ test.describe('FOG-FOLLOWUP', () => {
     for (const n of await cityBoxes(page)) expect(n).toBe(25);
   });
 
-  test("render: a new city's whole 5×5 is drawn (outer ring and corners), unknown beyond stays dark", async ({ page }) => {
+  for (const vw of [1280, 390] as const)
+  test(`render @${vw}: a new city's whole 5×5 is drawn (outer ring and corners), unknown beyond stays dark`, async ({ page }) => {
+    if (vw === 390) await page.setViewportSize({ width: 390, height: 844 });
     await start(page, 4242);
     const c = await page.evaluate(() => {
       const a = (window as unknown as W).__epochApp;
@@ -143,9 +153,15 @@ test.describe('FOG-FOLLOWUP', () => {
     await page.waitForTimeout(900);
     const ring: { x: number; y: number }[] = [];
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === 2) ring.push({ x: c.x + dx, y: c.y + dy });
-    const pts = await Promise.all(ring.map((t) => tilePoint(page, t.x, t.y)));
-    const far = await Promise.all([[4, 0], [0, 4], [-4, 0], [0, -4]].map(([dx, dy]) => tilePoint(page, c.x + dx!, c.y + dy!)));
-    const lit = await lumAt(page, pts.map((p) => ({ x: p.x, y: p.y + 4 })));
+    const all = (await Promise.all(ring.map((t) => tilePoint(page, t.x, t.y)))).map((p) => ({ x: p.x, y: p.y + 4 }));
+    const seen = await mapVisible(page, all);
+    const pts = all.filter((_, i) => seen[i]);
+    expect(pts.length).toBeGreaterThanOrEqual(8); // most of the ring is on screen
+    const farAll = await Promise.all([[4, 0], [0, 4], [-4, 0], [0, -4], [3, 0], [0, -3], [-3, 0], [0, 3], [3, -3], [-3, 3]].map(([dx, dy]) => tilePoint(page, c.x + dx!, c.y + dy!)));
+    const farSeen = await mapVisible(page, farAll);
+    const far = farAll.filter((_, i) => farSeen[i]);
+    expect(far.length).toBeGreaterThanOrEqual(2);
+    const lit = await lumAt(page, pts);
     const dark = await lumAt(page, far);
     const abyss = Math.max(...dark);
     // Every tile of the outer ring (corners included) reads clearly brighter than the abyss.
@@ -317,4 +333,39 @@ test.describe('FOG-FOLLOWUP', () => {
       expect(u.screen).toBe('playing');
     });
   }
+
+  test('FOG-390-CAMERA: at 390 a newly founded city sits above the unit panel with its 5×5 on screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 600 });
+    await start(page, 4242);
+    await page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp;
+      const g = a.game;
+      const s = g.units.find((u: any) => u.civId === g.config.playerCivId && u.typeId === 'settler');
+      g.selectedUnitId = s.id;
+      a.updateHUD();
+      a.runUnitAction('found');
+      a.hideOverlay?.();
+      a.screen = 'playing';
+      g.screen = 'playing';
+      a.updateHUD();
+      a.requestRender();
+    });
+    await page.waitForTimeout(600);
+    const city = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+      return { x: c.x, y: c.y };
+    });
+    const panelTop = await page.getByTestId('unit-panel').evaluate((el) => el.getBoundingClientRect().top);
+    const pts: { x: number; y: number }[] = [];
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) pts.push(await tilePoint(page, city.x + dx, city.y + dy));
+    const centre = await tilePoint(page, city.x, city.y);
+    expect(centre.y).toBeLessThan(panelTop - 40);
+    // The south ring (iso bottom: dx + dy ≥ 2) is on the map, not under the panel. The far
+    // east/west corners may sit past a 390 screen's sides; at least 23 of 25 are visible.
+    const seen = await mapVisible(page, pts);
+    const south = pts.map((_, i) => ({ dx: (i % 5) - 2, dy: Math.floor(i / 5) - 2 })).map((d, i) => (d.dx + d.dy >= 2 ? seen[i] : true));
+    expect(south.every(Boolean), `visible ${seen.map((v) => (v ? 1 : 0)).join('')}`).toBe(true);
+    expect(seen.filter(Boolean).length).toBeGreaterThanOrEqual(23);
+  });
 });
