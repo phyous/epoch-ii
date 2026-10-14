@@ -10,7 +10,7 @@ import type { Game } from '../game/game';
 import type { City, TechDef } from '../game/types';
 import { BUILDINGS, CIVS, TECHS, UNIT_TYPES } from '../game/types';
 import { GOVERNMENTS } from '../game/government';
-import { availableTechs, estimateResearchTurns, FUTURE_TECH_ID } from '../game/tech';
+import { researchableTechs, estimateResearchTurns, FUTURE_TECH_ID } from '../game/tech';
 import { techFlavor, wonderFlavor, ERA_TITLE, type EraId } from '../game/techFlavor';
 import { historiansReport, markHistoriansShown, HISTORY_TOPICS, ensurePresentation } from '../game/presentation';
 import { sfxTech, stingerWonder, sfxUiConfirm, sfxUiClick, playEraBed } from '../game/sound';
@@ -129,9 +129,12 @@ const at = (d: number) => `style="--d:${d}ms"`;
 /* Tech discovered (task 11)                                           */
 /* ------------------------------------------------------------------ */
 
+/** Recommended picks shown up front in the discovery card. */
+export const NEXT_RECOMMENDED = 3;
+
 function nextOptions(game: Game, beakers: number): { tech: TechDef; turns: number; caption: string }[] {
   const civ = game.playerCiv;
-  const avail = availableTechs(civ);
+  const avail = researchableTechs(civ);
   const scored = avail.map((tech) => {
     const turns = beakers > 0 ? estimateResearchTurns(civ, tech, beakers, game.researchCost(civ, tech.id)) : Infinity;
     const u = techUnlocks(tech.id);
@@ -141,7 +144,15 @@ function nextOptions(game: Game, beakers: number): { tech: TechDef; turns: numbe
     return { tech, turns, caption, value };
   });
   scored.sort((a, b) => b.value - a.value || a.turns - b.turns || a.tech.name.localeCompare(b.tech.name));
-  return scored.slice(0, 3);
+  // Every researchable advance; the first NEXT_RECOMMENDED are shown, the rest sit under "More…".
+  return scored;
+}
+
+function optHtml(o: { tech: TechDef; turns: number; caption: string }, sel: boolean): string {
+  return `<button type="button" role="radio" class="mo-opt${sel ? ' is-sel' : ''}" aria-checked="${sel}" data-tech="${o.tech.id}" data-testid="moment-next-${o.tech.id}">
+                    <span class="mo-radio" aria-hidden="true"></span><b>${esc(o.tech.name)}</b>
+                    <span class="mo-opt-cap"><span>${esc(o.caption)}</span><span class="mo-opt-turns">${Number.isFinite(o.turns) ? `${o.turns} turn${o.turns === 1 ? '' : 's'}` : 'stalled'}</span></span>
+                  </button>`;
 }
 
 export function techMoment(m: Moments, learned: string[], eyebrowText?: string): MomentSpec {
@@ -186,14 +197,15 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
         needsChoice && opts.length
           ? `<div class="mo-next mo-in" ${at(1000)} role="radiogroup" aria-label="What shall we study next?">
               <span class="mo-label">What shall we study next?</span>
-              ${opts
-                .map(
-                  (o, i) => `<button type="button" role="radio" class="mo-opt${i === 0 ? ' is-sel' : ''}" aria-checked="${i === 0}" data-tech="${o.tech.id}" data-testid="moment-next-${o.tech.id}">
-                    <span class="mo-radio" aria-hidden="true"></span><b>${esc(o.tech.name)}</b>
-                    <span class="mo-opt-cap"><span>${esc(o.caption)}</span><span class="mo-opt-turns">${Number.isFinite(o.turns) ? `${o.turns} turn${o.turns === 1 ? '' : 's'}` : 'stalled'}</span></span>
-                  </button>`
-                )
-                .join('')}
+              ${opts.slice(0, NEXT_RECOMMENDED).map((o, i) => optHtml(o, i === 0)).join('')}
+              ${
+                opts.length > NEXT_RECOMMENDED
+                  ? `<details class="mo-more" data-testid="moment-next-more"><summary>More… (${opts.length - NEXT_RECOMMENDED})</summary>${opts
+                      .slice(NEXT_RECOMMENDED)
+                      .map((o) => optHtml(o, false))
+                      .join('')}</details>`
+                  : ''
+              }
             </div>
             <div class="mo-actions mo-in" ${at(1060)}>
               <button type="button" class="btn btn--secondary btn--lg mo-tree" data-testid="moment-tech-tree">Tech tree</button>
@@ -232,7 +244,7 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
       );
       primary?.addEventListener('click', () => {
         if (!pick) return;
-        if (!availableTechs(civ).some((t) => t.id === pick)) return;
+        if (!researchableTechs(civ).some((t) => t.id === pick)) return;
         const chosen = pick;
         // RESEARCH-SWITCH-NO-WARNING: only asks if another advance already has beakers.
         m.app.confirmResearchSwitch(chosen, () => {

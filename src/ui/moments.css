@@ -373,6 +373,8 @@
 .mo-opt.is-sel .mo-radio { box-shadow: inset 0 0 0 5px var(--mo-brass-600); }
 .mo-opt-cap { margin-left: auto; text-align: right; font: 400 var(--fs-caption)/1.3 var(--mo-ui); color: var(--mo-ink-500); }
 .mo-opt-cap > span { display: block; }
+.mo-more > summary { cursor: pointer; padding: 6px 4px; font: 600 var(--fs-caption)/1.3 var(--mo-ui); color: var(--mo-ink-500); }
+.mo-more[open] { display: flex; flex-direction: column; gap: inherit; max-height: 40vh; overflow-y: auto; }
 .mo-continues { margin-right: auto; font: 400 var(--fs-small)/1.3 var(--mo-ui); color: var(--mo-ink-700); text-align: left; }
 
 /* ------------------------------------------------------------------ */
