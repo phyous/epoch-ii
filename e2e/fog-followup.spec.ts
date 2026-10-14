@@ -267,4 +267,54 @@ test.describe('FOG-FOLLOWUP', () => {
     const u = await page.evaluate((id) => (window as unknown as W).__epochGame.units.find((x: any) => x.id === id), w.id);
     expect(u.x !== w.x || u.y !== w.y || u.orders === 'goto').toBe(true);
   });
+
+  for (const which of ['own', 'label'] as const) {
+    test(`TRADE-ROUTE-NO-DEST: after Trade Route, a click on a city (${which === 'own' ? 'its tile' : 'its name plate'}) sets the route and Goto`, async ({ page }) => {
+      await start(page, 4242);
+      const r = await page.evaluate(() => {
+        const a = (window as unknown as W).__epochApp;
+        const g = a.game;
+        const p = g.config.playerCivId;
+        const s = g.units.find((u: any) => u.civId === p && u.typeId === 'settler');
+        g.foundCity(s);
+        const home = g.cities.find((c: any) => c.civId === p);
+        // Second city 11 tiles east (domestic routes need distance) on open land, all known.
+        for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 14; dx++) {
+          const t = g.map.tiles[home.y + dy][home.x + dx];
+          if (dx !== 0 || dy !== 0) { t.terrain = 'grassland'; t.special = null; t.hut = false; }
+          t.explored[p] = true;
+        }
+        g.units = g.units.filter((u: any) => u.civId === p || Math.max(Math.abs(u.x - home.x), Math.abs(u.y - home.y)) > 14);
+        const dest = g.spawnCity(p, home.x + 11, home.y);
+        g.refreshVision(p);
+        const c = g.spawnUnit(p, 'caravan', home.x + 1, home.y);
+        c.homeCityId = home.id;
+        g.selectedUnitId = c.id;
+        g.beginTradeRoute(c);
+        g.cameraX = home.x + 8;
+        g.cameraY = home.y;
+        a.updateHUD();
+        a.requestRender();
+        return { id: c.id, pending: g.pendingTradeUnitId, dest: { x: dest.x, y: dest.y } };
+      });
+      expect(r.pending).toBe(r.id);
+      await page.waitForTimeout(500);
+      const pt = await tilePoint(page, r.dest.x, r.dest.y);
+      if (which === 'label') {
+        const box = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.cityLabelRects?.length ?? 0);
+        void box;
+      }
+      await page.mouse.click(pt.x, pt.y + (which === 'label' ? 10 : 0));
+      await page.waitForTimeout(400);
+      const u = await page.evaluate((id) => {
+        const g = (window as unknown as W).__epochGame;
+        const c = g.units.find((x: any) => x.id === id);
+        return { orders: c.orders, action: c.arrivalAction, pending: g.pendingTradeUnitId, screen: (window as unknown as W).__epochApp.screen };
+      }, r.id);
+      expect(u.pending).toBeNull();
+      expect(u.orders).toBe('goto');
+      expect(u.action).toBe('trade');
+      expect(u.screen).toBe('playing');
+    });
+  }
 });

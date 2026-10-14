@@ -2608,6 +2608,27 @@ export class App {
       return;
     }
     if (viewTap(this, t.x, t.y, e.clientX, e.clientY)) return;
+    // TRADE-ROUTE-NO-DEST: Caravan > Trade Route waits for a destination. A click on a city
+    // (name plate, own city or foreign) sets the route + Goto; the own-city / foreign-tap
+    // handlers below used to swallow it (select / open the city) and no route was set.
+    if (g.pendingTradeUnitId !== null) {
+      const caravan = g.units.find((u) => u.id === g.pendingTradeUnitId);
+      const dest = g.cityAt(t.x, t.y);
+      if (!caravan) g.pendingTradeUnitId = null;
+      else if (dest) {
+        g.finishTradeRoute(caravan, dest);
+        const last = g.logEntries[g.logEntries.length - 1]?.text;
+        if (caravan.orders !== 'goto' && last && !(caravan.x === dest.x && caravan.y === dest.y)) this.showToast(last);
+        this.updateHUD();
+        this.maybeAutoAdvance();
+        this.requestRender();
+        return;
+      } else {
+        // Anywhere else cancels the pick (the click then acts as usual).
+        g.pendingTradeUnitId = null;
+        this.showToast('Trade route cancelled: no city there.');
+      }
+    }
     // PLAY99 (CITY-LABEL-WITH-UNITS): our city's name plate always opens the city; the
     // tile itself keeps the units-here panel when units are inside.
     if (t.label && !this.gotoMode) {
