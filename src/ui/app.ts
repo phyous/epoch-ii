@@ -2641,7 +2641,8 @@ export class App {
         this.showToast('Unexplored land. Select a unit, then tap here to send it.');
         return;
       }
-      if (cheb(g.map, mine.x, mine.y, x, y) > 1) {
+      // A move dot this turn (TRIREME-DOTS-UNEXPLORED) stays a real one-click move.
+      if (cheb(g.map, mine.x, mine.y, x, y) > 1 && !(mine.movesLeft > 0 && g.moveAttackHints(mine).move.some((m) => m.x === x && m.y === y))) {
         this.previewGotoTo(x, y);
         return;
       }
