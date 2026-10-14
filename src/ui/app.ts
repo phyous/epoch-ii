@@ -2571,6 +2571,34 @@ export class App {
     this.zoomAround(next, r.viewW / 2, r.viewH / 2 + 20);
   }
 
+  /**
+   * FOG-390-CAMERA: on phones the unit panel covers the bottom of the map, so a tile at the
+   * canvas centre loses its south ring under it. Put (x, y) mid-way between the top of the
+   * canvas and the top of the panel (desktop: plain centre).
+   */
+  centerAbovePanel(x: number, y: number): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return;
+    g.cameraX = x;
+    g.cameraY = y;
+    const panel = this.root.querySelector('[data-testid="unit-panel"]') as HTMLElement | null;
+    if (!this.isCompact() || !panel) return void this.requestRender();
+    const rc = r.canvas.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    if (!pr.height || pr.top >= rc.bottom) return void this.requestRender();
+    const target = (Math.max(rc.top, 0) + pr.top) / 2 - rc.top;
+    const at = (cx: number, cy: number) => r.tileToScreen(x, y, cx, cy, g.zoom, r.viewW / 2, r.viewH / 2 + 20).y;
+    // One step of cameraX and cameraY together moves the tile straight up by `per` px.
+    const per = at(x, y) - at(x + 1, y + 1);
+    if (per > 0) {
+      const k = (at(x, y) - target) / per;
+      g.cameraX = x + k;
+      g.cameraY = Math.max(0, Math.min(g.map.height - 1, y + k));
+    }
+    this.requestRender();
+  }
+
   centerOnSelection(): void {
     const g = this.game;
     if (!g) return;
@@ -5476,6 +5504,7 @@ export class App {
         ).length;
         const ok = g.foundCity(u);
         if (ok) this.namePromptCityId = g.selectedCityId;
+        if (ok) this.centerAbovePanel(u.x, u.y);
         if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
         if (ok) sfxUiConfirm();
         // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
