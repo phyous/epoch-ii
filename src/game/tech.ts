@@ -111,10 +111,35 @@ export function canResearch(civ: CivState, techId: string): boolean {
   return reqs.every((r) => techs.includes(r));
 }
 
-export function availableTechs(civ: CivState): TechDef[] {
-  // Exclude in-progress target — "available" means choosable alternatives.
-  // Callers that need the current node use techNodeState / civ.researching.
+/**
+ * STUDY-NEXT-INCOMPLETE: the one list of advances a civ can start now, straight from
+ * the prerequisite table (every prereq known, not yet known). The discovery popup,
+ * Advisors > Science and the tech tree all read it, so none of them may drop entries.
+ * The in-progress target is excluded: "researchable" means choosable alternatives.
+ */
+export function researchableTechs(civ: CivState): TechDef[] {
   return TECHS.filter((t) => canResearch(civ, t.id) && t.id !== civ.researching);
+}
+
+/** Legacy name for researchableTechs (engine/AI callers). */
+export function availableTechs(civ: CivState): TechDef[] {
+  return researchableTechs(civ);
+}
+
+/**
+ * Cost an advance will have when the civ actually starts it: the count-based cost after
+ * its missing prerequisites are learned (Civ II costs rise with techs known), so a locked
+ * advance no longer shows today's flat price. null for an advance already known.
+ */
+export function costWhenReached(
+  civ: CivState,
+  techId: string,
+  costFn: (c: CivState, id: string) => number
+): number | null {
+  const techs = civTechs(civ);
+  if (techs.includes(techId) && techId !== FUTURE_TECH_ID) return null;
+  const path = techPathTo(civ, techId).filter((id) => id !== techId);
+  return costFn(path.length ? { ...civ, techs: [...techs, ...path] } : civ, techId);
 }
 
 /**
