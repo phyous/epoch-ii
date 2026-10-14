@@ -38,7 +38,7 @@ windows ending at T100/T200/T300), the slowest turn, seat-0 AI time and the cost
 With `profileFromTurn` it also writes `/tmp/epoch-perf-<size>-<seed>.cpuprofile` (open in Chrome
 DevTools or speedscope).
 
-Checks: `rules-check.ts`, `rules2-check.ts`, `content-check.ts`, `gaps-check.ts`,
+Checks: `rules-check.ts`, `rules2-check.ts`, `shield-net-check.ts`, `content-check.ts`, `gaps-check.ts`,
 `engine3-check.ts`, `wrap-check.ts` (moves, paths, vision, ZOC, city radius, continents, trade,
 nukes and saves across the east–west seam) and `geo-check.ts` exit non-zero on failure.
 

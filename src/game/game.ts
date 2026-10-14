@@ -6024,6 +6024,33 @@ export class Game {
   }
 
   /** Capital distance used for corruption (Infinity-safe). */
+  /**
+   * SHIELD-OFF-BY-ONE: THE city yield — the one turn processing uses. Every screen (city
+   * window, production picker, advisors) must read this, never call calcCityYield with its
+   * own capital distance: a civ without a Palace is at distance 12 here, and the UI's old
+   * "0 when no palace" fallback skipped waste and showed one shield more than End Turn adds.
+   */
+  cityYield(city: City): CityYield {
+    const civ = this.civs[city.civId]!;
+    return calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+  }
+
+  /**
+   * Shields End Turn adds to `city`'s box (net of unit upkeep, never negative; 0 in
+   * disorder; AI difficulty; Port ×1.5 for ships). Shared by turn processing, the city
+   * window, the production picker ETA and the advisors.
+   */
+  cityNetShields(city: City, yld: CityYield = this.cityYield(city), prodId: string | null = city.production, disorder = isInDisorder(city)): number {
+    if (disorder) return 0;
+    let shields = Math.max(0, yld.shields);
+    if (city.civId !== this.config.playerCivId) {
+      shields = Math.floor(shields * difficultyProfile(this.config.difficulty).aiProduction);
+    }
+    const ut = prodId ? UNIT_TYPES.find((u) => u.id === prodId) : undefined;
+    if (ut?.domain === 'sea' && (Array.isArray(city.buildings) ? city.buildings : []).includes('port')) shields = Math.floor(shields * 1.5);
+    return shields;
+  }
+
   capitalDistance(city: City): number {
     const cap = this.cities.find((c) => c.civId === city.civId && c.buildings.includes('palace'));
     return cap ? dist(this.map, cap.x, cap.y, city.x, city.y) : 12;
@@ -6747,16 +6774,7 @@ export class Game {
       if (this.scrubIllegalProduction(city)) {
         return;
       }
-      let shields = disorder ? 0 : Math.max(0, yld.shields);
-      if (city.civId !== this.config.playerCivId) {
-        shields = Math.floor(shields * difficultyProfile(this.config.difficulty).aiProduction);
-      }
-      if (!disorder) {
-        const ut = UNIT_TYPES.find((u) => u.id === city.production);
-        if (ut?.domain === 'sea' && city.buildings.includes('port')) {
-          shields = Math.floor(shields * 1.5);
-        }
-      }
+      const shields = this.cityNetShields(city, yld, city.production, disorder);
       // Coinage: this turn's shields become gold; stored shields wait untouched.
       if (BUILDINGS.find((b) => b.id === city.production)?.coinage) {
         civ.gold += shields;
