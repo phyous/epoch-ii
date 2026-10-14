@@ -4887,17 +4887,31 @@ export class Game {
       }
       return false;
     };
-    for (let qi = 0; qi < q.length; qi++) {
-      const i = q[qi]!;
+    // FOG-FOLLOWUP: Dijkstra over the unit's real step cost (forest/hills/roads), in turns of
+    // movement. A frontier tile scores turns − reveal/2: the scout goes where one move charts
+    // the most unknown, and never targets explored land with nothing new around it.
+    const full = Math.max(1, this.unitMoveAllowance(u));
+    const dist = new Float64Array(w * h).fill(Infinity);
+    dist[q[0]!] = 0;
+    const heap: [number, number][] = [[0, q[0]!]];
+    const pop = (): [number, number] | undefined => {
+      let bi = 0;
+      for (let k = 1; k < heap.length; k++) if (heap[k]![0] < heap[bi]![0]) bi = k;
+      const top = heap[bi]!;
+      heap[bi] = heap[heap.length - 1]!;
+      heap.pop();
+      return top;
+    };
+    const REVEAL_W = 0.5;
+    const maxBonus = REVEAL_W * (2 * sight + 1) ** 2 + 3;
+    while (heap.length) {
+      const [d, i] = pop()!;
+      if (d > dist[i]!) continue;
+      if (d - maxBonus > bs) break;
       const x = i % w;
       const y = (i / w) | 0;
-      const d = seen[i]!;
-      if (d - 3 > bs) break;
-      if (d > 0) {
+      if (i !== q[0]) {
         const t = tiles[y]![x]!;
-        // EXPLORE-STALLS: rank frontier tiles by how much they reveal, not just distance.
-        // A plain "nearest tile next to the unknown" walked the scout back to fill the
-        // corners of the capital's view (1 new tile) instead of pushing on (3+ per step).
         let unknown = 0;
         for (let dy = -sight; dy <= sight; dy++) {
           for (let dx = -sight; dx <= sight; dx++) {
@@ -4905,7 +4919,7 @@ export class Game {
             if (n && !n.explored[civ]) unknown++;
           }
         }
-        const s = t.hut && ut.domain === 'land' ? d - 3 : unknown ? d - Math.min(unknown, 12) / 4 : Infinity;
+        const s = t.hut && ut.domain === 'land' ? d - 3 : unknown ? d - unknown * REVEAL_W : Infinity;
         if (s < bs) {
           bs = s;
           best = { x, y };
@@ -4918,12 +4932,17 @@ export class Game {
           const ny = y + dy;
           if (!inMap(this.map, nx, ny)) continue;
           const ni = ny * w + nx;
-          if (seen[ni]! >= 0 || !passable(nx, ny)) continue;
-          seen[ni] = d + 1;
-          q.push(ni);
+          if (!passable(nx, ny)) continue;
+          // A step costs at most a whole turn (Civ II: a full-move unit always gets in).
+          const c = Math.min(1, this.stepCost(u, x, y, nx, ny) / full) + 1e-3;
+          if (d + c < dist[ni]!) {
+            dist[ni] = d + c;
+            heap.push([d + c, ni]);
+          }
         }
       }
     }
+    void seen;
     return best;
   }
 
@@ -8618,6 +8637,9 @@ export class Game {
       // restored; the player lands on their active unit or capital instead.
       if (!g.cameraNearPlayer()) g.focusPlayerHome();
     }
+    // FOG-FOLLOWUP: saves made before city sight became the full 5×5 (PR #112) still hold
+    // the old 21-tile disc; recompute vision on load so every city's 5×5 is known at once.
+    g.refreshVision();
     return g;
   }
 }

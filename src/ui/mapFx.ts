@@ -225,6 +225,8 @@ export function drawAbyssThrough(ctx: CanvasRenderingContext2D, mask: HTMLCanvas
 
 /** Neighbour offsets in feather-mask order: edges N E S W, then corners T R B L. */
 const FEATHER_D: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]];
+/** How far into an explored tile the chart-edge fade reaches (tile-local units, 0.5 = centre). */
+export const FEATHER_DEPTH = 0.3;
 /** 4×4 Bayer matrix: a faint ordered dither so the fade reads as pixel art, not airbrush. */
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
@@ -236,7 +238,7 @@ const featherCache = new Map<string, FeatherSet>();
  * amount of the explored tile to fade towards the unknown on that side. `erase` masks are
  * drawn with destination-out into transparent terrain chunks (the abyss shows through);
  * `tint` masks are the same ramps in abyss colour for direct drawing on the map.
- * The ramp runs one tile deep, eased, with a light 2-art-pixel ordered dither.
+ * The ramp covers the outer FEATHER_DEPTH of the tile (the centre stays solid), eased, with a light 2-art-pixel ordered dither.
  */
 export function featherMasks(tw: number, th: number, dpr: number): FeatherSet {
   const key = `${tw.toFixed(3)}|${th.toFixed(3)}|${dpr}`;
@@ -267,12 +269,15 @@ export function featherMasks(tw: number, th: number, dpr: number): FeatherSet {
         const my = sy - sx;
         if (Math.abs(mx) > lim || Math.abs(my) > lim) continue;
         let a: number;
+        // FOG-FOLLOWUP: the ramp stays in the outer FEATHER_DEPTH of the tile. It ran a whole
+        // tile deep, so a tile with unknown on several sides (a city's 5×5 corners, a 1-sight
+        // scout's strip) stacked 3-5 ramps and was erased to the abyss although known.
         if (corner) {
           const d = Math.hypot(mx - 0.5 * dx, my - 0.5 * dy);
-          a = Math.max(0, 1 - d / 0.75);
+          a = Math.max(0, 1 - d / (FEATHER_DEPTH * 1.2));
         } else {
           const d = 0.5 - (mx * dx + my * dy);
-          a = Math.max(0, 1 - d / 0.95);
+          a = Math.max(0, 1 - d / FEATHER_DEPTH);
         }
         a = a * a * (3 - 2 * a); // smoothstep
         if (a <= 0) continue;
