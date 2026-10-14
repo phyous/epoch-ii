@@ -529,7 +529,8 @@ export class App {
 
   /**
    * Tree cost text: today's cost for researchable/current advances; for a locked one the
-   * cost once its prerequisites are learned (marked "~"), so it no longer shows the flat
+   * cost once its prerequisites are learned (marked "≥": a floor, since other advances
+   * learned first raise it; no "~" per play84), so it no longer shows the flat
    * price every next advance shares; "—" for advances already known.
    */
   treeCostLabel(civ: CivState, techId: string): string {
@@ -538,7 +539,7 @@ export class App {
     if (state === 'discovered') return '—';
     if (state !== 'locked') return String(g.researchCost(civ, techId));
     const c = costWhenReached(civ, techId, (cv, id) => g.researchCost(cv, id));
-    return c === null ? '—' : `~${c}`;
+    return c === null ? '—' : `≥${c}`;
   }
   techSelectedId: string | null = null;
   techFocusEdges = true;

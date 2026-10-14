@@ -120,7 +120,7 @@ test.describe('study next: every researchable advance is reachable', () => {
       return { avail: meta('currency'), locked: meta('monarchy'), known: meta('alphabet') };
     });
     const num = (s: string) => Number(/\d+/.exec(s)![0]);
-    expect(r.locked.startsWith('~')).toBe(true);
+    expect(r.locked.startsWith('≥')).toBe(true);
     expect(num(r.locked)).toBeGreaterThan(num(r.avail));
     expect(r.known.startsWith('—')).toBe(true);
   });
