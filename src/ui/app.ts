@@ -29,6 +29,7 @@ import {
   nextGoalStep,
   ensureResearching,
   availableTechs,
+  costWhenReached,
   getTech,
   leadsTo,
   effectBlurb,
@@ -89,7 +90,7 @@ import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
 import { plural, nounFor, aOrAn, wasWere, hasHave } from '../game/plural';
-import type { Tile, GameLogEntry, City } from '../game/types';
+import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
 import { cityPollution, warmingRisk } from '../game/pollution';
@@ -525,6 +526,20 @@ export class App {
   techTreePanX = 0;
   techTreePanY = 0;
   techHideDiscovered = false;
+
+  /**
+   * Tree cost text: today's cost for researchable/current advances; for a locked one the
+   * cost once its prerequisites are learned (marked "~"), so it no longer shows the flat
+   * price every next advance shares; "—" for advances already known.
+   */
+  treeCostLabel(civ: CivState, techId: string): string {
+    const g = this.game!;
+    const state = techNodeState(civ, techId);
+    if (state === 'discovered') return '—';
+    if (state !== 'locked') return String(g.researchCost(civ, techId));
+    const c = costWhenReached(civ, techId, (cv, id) => g.researchCost(cv, id));
+    return c === null ? '—' : `~${c}`;
+  }
   techSelectedId: string | null = null;
   techFocusEdges = true;
   techHoverId: string | null = null;
@@ -9688,7 +9703,7 @@ export class App {
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
         const tip = [
           tech.name,
-          `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
+          `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           unlock.text,
         ].join('\n');
@@ -9703,6 +9718,7 @@ export class App {
               ? `<span class="tech-node-mark is-goal" aria-hidden="true">${glyph('goal')}</span>`
               : '';
         const cost = g.researchCost(civ, tech.id);
+        const costLbl = this.treeCostLabel(civ, tech.id);
         const prog =
           state === 'researching'
             ? `<span class="tech-node-prog" aria-hidden="true"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, cost))) * 100)}%"></i></span>`
@@ -9711,7 +9727,7 @@ export class App {
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
           ${mark}${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${tech.name}</span>
-          <span class="tech-node-meta">${cost}${turnsLabel}</span>${prog}
+          <span class="tech-node-meta">${costLbl}${turnsLabel}</span>${prog}
         </button>`;
       })
       .join('');
@@ -9847,7 +9863,7 @@ export class App {
                     <button type="button" class="pedia-help" data-pedia-open="${selectedTech.id}" data-testid="tech-pedia-btn" title="Open ${escAttr(selectedTech.name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(selectedTech.name)}">?</button>
                     <span class="tech-detail-era">${selectedTech.era}</span>
                   </div>
-                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
+                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${this.treeCostLabel(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
                 </div>
                 <div class="tech-sheet-cta">${cta}</div>
               </div>
@@ -10033,12 +10049,12 @@ export class App {
         const turnsLabel =
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
         const meta = el.querySelector('.tech-node-meta');
-        if (meta) meta.textContent = `${g.researchCost(civ, tech.id)}${turnsLabel}`;
+        if (meta) meta.textContent = `${this.treeCostLabel(civ, tech.id)}${turnsLabel}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
         const unlock = unlockSummary(tech.id);
         el.title = [
           tech.name,
-          `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
+          `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           unlock.text,
         ].join('\n');
@@ -10062,7 +10078,7 @@ export class App {
               : !Number.isFinite(turns)
                 ? ' · ∞ turns at current rate'
                 : ` · ${plural(turns, 'turn')}`;
-          detailCost.innerHTML = `Cost ${g.researchCost(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
+          detailCost.innerHTML = `Cost ${this.treeCostLabel(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
           // TREE-DETAIL-STALE-ETA: the progress row under it follows the same rate.
           const progEta = overlay.querySelector('[data-testid="tech-detail-prog-eta"]');
           if (progEta && selState === 'researching') progEta.textContent = techProgEta(turns);
