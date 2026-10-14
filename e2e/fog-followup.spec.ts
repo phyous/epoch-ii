@@ -214,4 +214,57 @@ test.describe('FOG-FOLLOWUP', () => {
     // PR #112 doubled back over explored forest here (two turns, +0 each).
     for (let i = 1; i < seq.length; i++) expect(seq[i]!, `known per turn ${seq.join(',')}`).toBeGreaterThan(seq[i - 1]!);
   });
+
+  /** Warrior with everything 2+ away dark and a hidden water channels 2 tiles east and west (every row: no real land route out). */
+  async function hiddenChannel(page: Page): Promise<{ id: number; x: number; y: number }> {
+    return page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp;
+      const g = a.game;
+      const p = g.config.playerCivId;
+      const w = g.units.find((u: any) => u.civId === p && u.typeId === 'warrior');
+      g.units = g.units.filter((u: any) => u.civId === p || Math.max(Math.abs(u.x - w.x), Math.abs(u.y - w.y)) > 10);
+      for (const row of g.map.tiles)
+        for (const t of row) {
+          const dx = t.x - w.x;
+          if (dx >= -2 && dx <= 7) { t.terrain = Math.abs(dx) === 2 ? 'ocean' : 'grassland'; t.special = null; t.hut = false; } // a strip walled by water, top to bottom
+          if (Math.max(Math.abs(dx), Math.abs(t.y - w.y)) >= 2) { t.explored[p] = false; t.visible[p] = false; }
+        }
+      g.selectedUnitId = w.id;
+      g.cameraX = w.x + 2;
+      g.cameraY = w.y;
+      a.updateHUD();
+      a.requestRender();
+      return { id: w.id, x: w.x, y: w.y };
+    });
+  }
+
+  test('GOTO-PREVIEW-LEAKS-HIDDEN-WATER: G + click on a dark tile previews through the unknown', async ({ page }) => {
+    await start(page, 4242);
+    const w = await hiddenChannel(page);
+    await page.waitForTimeout(400);
+    await page.keyboard.press('g');
+    await page.waitForTimeout(200);
+    const pt = await tilePoint(page, w.x + 4, w.y);
+    await page.mouse.click(pt.x, pt.y);
+    await page.waitForTimeout(300);
+    const pv = await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview);
+    // The real map has no land route (the channel); the preview must not reveal that.
+    expect(pv).not.toBeNull();
+    await expect(page.getByTestId('goto-hint')).toContainText('into the unknown');
+  });
+
+  test('TAP-FAR-DARK-NO-FEEDBACK: a click on a dark tile 3+ away starts an optimistic Goto preview', async ({ page }) => {
+    await start(page, 4242);
+    const w = await hiddenChannel(page);
+    await page.waitForTimeout(400);
+    const pt = await tilePoint(page, w.x + 4, w.y);
+    await page.mouse.click(pt.x, pt.y);
+    await page.waitForTimeout(300);
+    const pv = await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview);
+    expect(pv).toMatchObject({ unitId: w.id, x: w.x + 4, y: w.y });
+    await page.mouse.click(pt.x, pt.y); // tap again to go
+    await page.waitForTimeout(300);
+    const u = await page.evaluate((id) => (window as unknown as W).__epochGame.units.find((x: any) => x.id === id), w.id);
+    expect(u.x !== w.x || u.y !== w.y || u.orders === 'goto').toBe(true);
+  });
 });
