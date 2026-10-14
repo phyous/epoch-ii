@@ -2608,6 +2608,27 @@ export class App {
       return;
     }
     if (viewTap(this, t.x, t.y, e.clientX, e.clientY)) return;
+    // TRADE-ROUTE-NO-DEST: Caravan > Trade Route waits for a destination. A click on a city
+    // (name plate, own city or foreign) sets the route + Goto; the own-city / foreign-tap
+    // handlers below used to swallow it (select / open the city) and no route was set.
+    if (g.pendingTradeUnitId !== null) {
+      const caravan = g.units.find((u) => u.id === g.pendingTradeUnitId);
+      const dest = g.cityAt(t.x, t.y);
+      if (!caravan) g.pendingTradeUnitId = null;
+      else if (dest) {
+        g.finishTradeRoute(caravan, dest);
+        const last = g.logEntries[g.logEntries.length - 1]?.text;
+        if (caravan.orders !== 'goto' && last && !(caravan.x === dest.x && caravan.y === dest.y)) this.showToast(last);
+        this.updateHUD();
+        this.maybeAutoAdvance();
+        this.requestRender();
+        return;
+      } else {
+        // Anywhere else cancels the pick (the click then acts as usual).
+        g.pendingTradeUnitId = null;
+        this.showToast('Trade route cancelled: no city there.');
+      }
+    }
     // PLAY99 (CITY-LABEL-WITH-UNITS): our city's name plate always opens the city; the
     // tile itself keeps the units-here panel when units are inside.
     if (t.label && !this.gotoMode) {
@@ -2632,6 +2653,12 @@ export class App {
     if (this.handleUnloadTap(t.x, t.y)) return;
     if (this.handleForeignTap(t.x, t.y, touch)) return;
     if (this.handleGotoTap(e, t)) return;
+    // TAP-FAR-DARK-NO-FEEDBACK: the second click on a dark-tile Goto preview confirms it.
+    const pv = this.gotoPreview;
+    if (pv && pv.x === t.x && pv.y === t.y && pv.unitId === g.selectedUnitId) {
+      this.confirmGotoPreview();
+      return;
+    }
     this.clearGotoPreview();
     this.clearAttackPreview();
     this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
@@ -2642,9 +2669,22 @@ export class App {
     const g = this.game!;
     const pid = g.config.playerCivId;
     const tile = tileAt(g.map, x, y);
-    if (!tile?.explored[pid] && !g.selectedUnit()) return;
     const sel = g.selectedUnit();
     const mine = sel && sel.civId === pid ? sel : null;
+    // TAP-FAR-DARK-NO-FEEDBACK: a dark tile 2+ away previews an optimistic Goto (tap again to
+    // go); with nothing selected it says what it is instead of doing nothing.
+    if (tile && !tile.explored[pid]) {
+      if (!mine) {
+        this.showToast('Unexplored land. Select a unit, then tap here to send it.');
+        return;
+      }
+      // A move dot this turn (TRIREME-DOTS-UNEXPLORED) stays a real one-click move.
+      if (cheb(g.map, mine.x, mine.y, x, y) > 1 && !(mine.movesLeft > 0 && g.moveAttackHints(mine).move.some((m) => m.x === x && m.y === y))) {
+        this.previewGotoTo(x, y);
+        return;
+      }
+    }
+    if (!tile?.explored[pid] && !sel) return;
     const city = g.cityAt(x, y);
     if (city && city.civId === pid) {
       // Adjacent selected unit with moves steps into its own city; otherwise the
@@ -3185,7 +3225,7 @@ export class App {
         if (!tileAt(g.map, ax, ay) || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
         const c = g.cityAt(ax, ay);
         if (c && c.civId !== u.civId) continue;
-        const p = g.findUnitPath(u, ax, ay);
+        const p = g.findUnitPath(u, ax, ay, { optimistic: true });
         if (p.length && (!best || p.length < best.len)) best = { x: ax, y: ay, len: p.length };
       }
       if (!best) {
@@ -3197,7 +3237,9 @@ export class App {
       gx = best.x;
       gy = best.y;
     }
-    const path = g.findUnitPath(u, gx, gy);
+    // GOTO-PREVIEW-LEAKS-HIDDEN-WATER: preview plans like the order itself (setGoto): dark
+    // tiles count as open, so the route never reveals hidden water or lands.
+    const path = g.findUnitPath(u, gx, gy, { optimistic: true });
     if (!path.length) {
       this.clearGotoPreview();
       this.showToast('No route to that tile.');
@@ -3212,7 +3254,7 @@ export class App {
       for (const id of stackIds) {
         const o = id === u.id ? u : g.units.find((v) => v.id === id);
         if (!o) continue;
-        const p = o === u ? path : g.findUnitPath(o, gx, gy);
+        const p = o === u ? path : g.findUnitPath(o, gx, gy, { optimistic: true });
         if (!p.length) continue;
         stackN++;
         turns = Math.max(turns, this.gotoEtaTurns(o, p));
