@@ -108,7 +108,7 @@ export function saveThumbnail(app: App): string | undefined {
 }
 
 /** Save the running game under a player-chosen name. Same name = overwrite that save. */
-export function saveNamed(app: App, rawName: string): { ok: boolean; key?: string; error?: string } {
+export function saveNamed(app: App, rawName: string): { ok: boolean; key?: string; error?: string; evicted?: string[] } {
   const g = app.game;
   if (!g) return { ok: false, error: 'No game in progress.' };
   const name = rawName.trim().slice(0, 48) || defaultSaveName(app);
@@ -116,7 +116,17 @@ export function saveNamed(app: App, rawName: string): { ok: boolean; key?: strin
   const key = existing?.key ?? newNamedSlotKey();
   const r = writeSlot(key, g.serialize(), { ...g.saveMeta(), name });
   if (r.ok) sfxUiConfirm();
-  return { ok: r.ok, key, error: r.error };
+  return { ok: r.ok, key, error: r.error, evicted: r.evicted };
+}
+
+/**
+ * NAMED-SAVE-EVICTS-AUTOSAVE-SILENTLY: what a successful save cost, for its toast
+ * ("" when nothing was removed).
+ */
+export function evictedNote(evicted?: string[]): string {
+  const n = evicted?.length ?? 0;
+  if (!n) return '';
+  return n === 1 ? ' — storage was full, so an old autosave was removed.' : ` — storage was full, so ${n} old autosaves were removed.`;
 }
 
 export function defaultSaveName(app: App): string {

@@ -6117,6 +6117,15 @@ export class Game {
   }
 
   /**
+   * HASTINGS-SILENT-STARVE: net food of each of the player's cities as End Turn processed it,
+   * and the cities that went from fed to starving over the turn (a foreign unit blocking a
+   * worked tile, a lost tile…). The turn report names them even when the granary lasts more
+   * than the usual 5-turn look-ahead. Not saved: it describes the turn just played.
+   */
+  foodAtTurnEnd = new Map<number, number>();
+  newlyStarving = new Set<number>();
+
+  /**
    * TURN-REARRANGE-STARVES-CITY — the turn's check of a city's citizen layout. Every turn-time
    * re-placement goes through the one optimiser the Auto-assign button uses (arrangeCity):
    *
@@ -6130,8 +6139,101 @@ export class Game {
    *   order or food).
    *
    * Returns true when the layout changed.
+   *
+   * BLOCKED-TILE-NO-FALLBACK: when a unit on a worked tile leaves the city starving and no
+   * layout of its own free tiles feeds it, a tile a neighbouring city of ours works is
+   * borrowed if that feeds it and the neighbour stays fed and in order
+   * ({@link borrowSharedTile}).
    */
   governCity(city: City, known?: CityYield): boolean {
+    const changed = this.governCityLayout(city, known);
+    if (!(Array.isArray(city.displaced) && city.displaced.length) || !this.map) return changed;
+    const civ = this.civs[city.civId];
+    if (!civ || !civ.alive || civ.isBarbarian) return changed;
+    if (calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food >= 0) return changed;
+    return this.borrowSharedTile(city) || changed;
+  }
+
+  /**
+   * BLOCKED-TILE-NO-FALLBACK: try each tile in `city`'s radius that another of our cities
+   * works; move it over (both cities re-placed by arrangeCity) when that feeds `city` and the
+   * lender stays fed (or no worse), in order (if it was) and paying its upkeep (if it did).
+   * Returns true when a tile changed hands.
+   */
+  borrowSharedTile(city: City): boolean {
+    const map = this.map;
+    const civ = this.civs[city.civId];
+    if (!map || !civ) return false;
+    const snap = (c: City) => ({ worked: c.worked.map((o) => ({ ...o })), specialists: { ...c.specialists } });
+    const restore = (c: City, s: ReturnType<typeof snap>) => {
+      c.worked = s.worked;
+      c.specialists = s.specialists;
+    };
+    const inOrder = (m: ArrangementMood) => m.unhappy + 2 * m.angry <= m.happy;
+    const moodOf = (c: City) => this.arrangementMood({ ...c, worked: c.worked.map((o) => ({ ...o })), specialists: { ...c.specialists } });
+    const box = Math.max(0, city.food ?? 0);
+    const shrinks = (m: ArrangementMood) => city.size > 1 && m.food < 0 && box + m.food < 0;
+    const cur = moodOf(city);
+    for (const lender of this.cities) {
+      if (lender === city || lender.civId !== city.civId || !(lender.size > 0) || !Array.isArray(lender.worked)) continue;
+      if (Math.abs(lender.y - city.y) > 4 || Math.abs(dxw(map, city.x, lender.x)) > 4) continue;
+      const lenderCur = moodOf(lender);
+      for (const o of lender.worked.slice()) {
+        const tx = wrapX(map, lender.x + o.dx);
+        const ty = lender.y + o.dy;
+        const dx = dxw(map, city.x, tx);
+        const dy = ty - city.y;
+        if (!isWorkableOffset(dx, dy)) continue;
+        const mine = snap(city);
+        const theirs = snap(lender);
+        lender.worked = lender.worked.filter((w) => w.dx !== o.dx || w.dy !== o.dy);
+        if (tileWorkBlock(city, map, dx, dy)) {
+          restore(lender, theirs);
+          continue;
+        }
+        arrangeCity(city, map);
+        const took = city.worked.some((w) => w.dx === dx && w.dy === dy);
+        if (took) arrangeCity(lender, map);
+        const next = took ? moodOf(city) : cur;
+        const lenderNext = took ? moodOf(lender) : lenderCur;
+        const ok =
+          took &&
+          (next.food >= 0 || (shrinks(cur) && !shrinks(next))) &&
+          next.food > cur.food &&
+          (!inOrder(cur) || inOrder(next)) &&
+          lenderNext.food >= Math.min(0, lenderCur.food) &&
+          (!inOrder(lenderCur) || inOrder(lenderNext)) &&
+          ((lenderCur.shields ?? 0) < 0 || (lenderNext.shields ?? 0) >= 0) &&
+          !lender.worked.some((w) => wrapX(map, lender.x + w.dx) === tx && lender.y + w.dy === ty);
+        if (!ok) {
+          restore(city, mine);
+          restore(lender, theirs);
+          continue;
+        }
+        this.refreshCityMood(city);
+        this.refreshCityMood(lender);
+        if (city.civId === this.config.playerCivId) {
+          this.logQuiet(`${city.name}: a tile was taken over from ${lender.name} to avoid starvation.`, 'city', city);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * BLOCKED-TILE-NO-FALLBACK: the best net food any layout of this city's own free tiles
+   * (specialists included) reaches now — what Auto-assign would get. Does not mutate the city.
+   */
+  bestLayoutFood(city: City): number {
+    const civ = this.civs[city.civId];
+    if (!civ || !this.map) return 0;
+    const trial: City = { ...city, worked: city.worked.map((o) => ({ ...o })), specialists: { ...city.specialists } };
+    arrangeCity(trial, this.map);
+    return calcCityYield(trial, this.map, civ, this.capitalDistance(trial), this.cities).food;
+  }
+
+  private governCityLayout(city: City, known?: CityYield): boolean {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
     ensureWorkedTiles(city, this.map);
@@ -6338,6 +6440,8 @@ export class Game {
     // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
     this.playerCityLossAlerts = [];
     this.playerLossDisbands = [];
+    this.foodAtTurnEnd.clear();
+    this.newlyStarving.clear();
     sfxEndTurn();
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
@@ -6434,6 +6538,14 @@ export class Game {
     this.safely('city layouts', () => {
       // AI cities re-plan every citizen on their own turn (ai.manageMood → arrangeCity).
       for (const city of this.cities) if (city.civId === pid || city.displaced?.length) this.governCity(city);
+      // HASTINGS-SILENT-STARVE: fed when the turn was processed, starving now.
+      for (const city of this.cities) {
+        if (city.civId !== pid) continue;
+        const was = this.foodAtTurnEnd.get(city.id);
+        if (was === undefined || was < 0) continue;
+        const civ = this.civs[pid];
+        if (civ && calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food < 0) this.newlyStarving.add(city.id);
+      }
     });
 
     // Sentries / field fortifications wake when an enemy comes within 2 tiles.
@@ -6780,6 +6892,7 @@ export class Game {
     if ((yld.food < 0 || yld.shields < 0 || city.displaced?.length) && this.governCity(city, city.displaced?.length ? undefined : yld)) {
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
+    if (city.civId === this.config.playerCivId) this.foodAtTurnEnd.set(city.id, yld.food);
     // Industrial pollution reads this turn's shield output (processCivEconomy runs after).
     this.cityShieldsThisTurn.set(city.id, yld.shields);
 
@@ -7704,7 +7817,11 @@ export class Game {
           this.victory = {
             type: 'science',
             winnerCivId: civ.id,
-            message: `The ${name} colony ship reached the Far Star — Science Victory!`,
+            // MILESTONE-SCIENCE-VICTORY-ON-DEFEAT: a rival's landing is their win, not ours.
+            message:
+              civ.id === this.config.playerCivId
+                ? `The ${name} colony ship reached the Far Star — Science Victory!`
+                : `The ${name} colony ship reached the Far Star — the ${CIVS[civ.id]?.name ?? name} won the space race.`,
           };
           this.screen = civ.id === this.config.playerCivId ? 'victory' : 'defeat';
           this.finalScore();
@@ -8674,6 +8791,8 @@ export class Game {
     g.premadeStarts = null;
     g.endTurnLogTurn = null;
     g.cityIndex = null;
+    g.foodAtTurnEnd = new Map();
+    g.newlyStarving = new Set();
     // LOG-DIPLOMACY-HISTORY-LOST: saves before treaty history know today's status but not
     // when it began — record it with no turn (the card then shows nothing, not a wrong turn).
     if (!g.treatySince || typeof g.treatySince !== 'object' || Array.isArray(g.treatySince)) {
