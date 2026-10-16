@@ -6117,6 +6117,15 @@ export class Game {
   }
 
   /**
+   * HASTINGS-SILENT-STARVE: net food of each of the player's cities as End Turn processed it,
+   * and the cities that went from fed to starving over the turn (a foreign unit blocking a
+   * worked tile, a lost tile…). The turn report names them even when the granary lasts more
+   * than the usual 5-turn look-ahead. Not saved: it describes the turn just played.
+   */
+  foodAtTurnEnd = new Map<number, number>();
+  newlyStarving = new Set<number>();
+
+  /**
    * TURN-REARRANGE-STARVES-CITY — the turn's check of a city's citizen layout. Every turn-time
    * re-placement goes through the one optimiser the Auto-assign button uses (arrangeCity):
    *
@@ -6338,6 +6347,8 @@ export class Game {
     // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
     this.playerCityLossAlerts = [];
     this.playerLossDisbands = [];
+    this.foodAtTurnEnd.clear();
+    this.newlyStarving.clear();
     sfxEndTurn();
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
@@ -6434,6 +6445,14 @@ export class Game {
     this.safely('city layouts', () => {
       // AI cities re-plan every citizen on their own turn (ai.manageMood → arrangeCity).
       for (const city of this.cities) if (city.civId === pid || city.displaced?.length) this.governCity(city);
+      // HASTINGS-SILENT-STARVE: fed when the turn was processed, starving now.
+      for (const city of this.cities) {
+        if (city.civId !== pid) continue;
+        const was = this.foodAtTurnEnd.get(city.id);
+        if (was === undefined || was < 0) continue;
+        const civ = this.civs[pid];
+        if (civ && calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food < 0) this.newlyStarving.add(city.id);
+      }
     });
 
     // Sentries / field fortifications wake when an enemy comes within 2 tiles.
@@ -6780,6 +6799,7 @@ export class Game {
     if ((yld.food < 0 || yld.shields < 0 || city.displaced?.length) && this.governCity(city, city.displaced?.length ? undefined : yld)) {
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
+    if (city.civId === this.config.playerCivId) this.foodAtTurnEnd.set(city.id, yld.food);
     // Industrial pollution reads this turn's shield output (processCivEconomy runs after).
     this.cityShieldsThisTurn.set(city.id, yld.shields);
 

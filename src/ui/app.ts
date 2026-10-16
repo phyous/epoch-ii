@@ -4686,11 +4686,18 @@ export class App {
         // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
         // (a size-1 city's granary just stays empty), so it is said once the box is empty.
         // Look-ahead like the treasury warning: up to 5 turns out.
+        // HASTINGS-SILENT-STARVE: a city that went from fed to starving over the last End Turn
+        // is named at once, however long its granary lasts — with the unit that blocks a
+        // worked tile when that is why (BLOCKED-TILE-NO-FALLBACK).
+        const fresh = g.newlyStarving.has(c.id);
+        const soon = turns <= 5 || fresh;
+        const blocker = Array.isArray(c.displaced) && c.displaced.length ? c.displaced[0]! : null;
+        const why = blocker ? ` ${this.unitOnTileLabel(c, wrapX(g.map, c.x + blocker.dx), c.y + blocker.dy)} stands on one of its worked tiles.` : '';
         const text = foodUnit
-          ? turns <= 5 ? `${head}: ${foodWho} will be disbanded ${when}.` : ''
+          ? soon ? `${head}: ${foodWho} will be disbanded ${when}.${why}` : ''
           : c.size > 1
-            ? turns <= 5 ? `${head}: it will shrink ${when}.` : ''
-            : turns === 1 ? `${head}: at size 1 it does not shrink, but it cannot grow.` : '';
+            ? soon ? `${head}: it will shrink ${when}.${why}` : ''
+            : turns === 1 || fresh ? `${head}: at size 1 it does not shrink, but it cannot grow.${why}` : '';
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
@@ -8713,7 +8720,7 @@ export class App {
             ? `Inside ${escAttr(who)} land — can’t be worked.`
             : block?.kind === 'city'
               ? 'Another city stands here — can’t be worked.'
-              : 'An enemy unit stands here — can’t be worked.';
+              : `${this.unitOnTileLabel(city, wrapX(g.map, city.x + dx), city.y + dy)} stands here — can’t be worked.`;
           actionText = 'Cannot be worked';
         } else {
           const preview = previewYieldIfToggle(city, g.map, civ, dist, g.cities, dx, dy);
@@ -12647,6 +12654,23 @@ export class App {
       overlay.innerHTML = '';
     }
     this.syncEndTurnToast();
+  }
+
+  /**
+   * PEACE-UNIT-LABELLED-ENEMY: who blocks a city tile — "An enemy Egyptian unit" only at war
+   * (or barbarians), else "An Egyptian unit"; "A foreign unit" when it cannot be told.
+   */
+  unitOnTileLabel(city: { civId: number }, x: number, y: number): string {
+    const g = this.game;
+    const u = g?.units.find((v) => v.x === x && v.y === y && v.civId !== city.civId && v.embarkedOn === null);
+    if (!g || !u) return 'A foreign unit';
+    const me = g.civs[city.civId];
+    const them = g.civs[u.civId];
+    const barb = u.civId === BARBARIAN_CIV_ID || !!them?.isBarbarian;
+    const adj = barb ? 'barbarian' : CIVS[u.civId]?.adjective;
+    if (!adj) return 'A foreign unit';
+    const war = barb || (!!me && !!them && areAtWar(me, them));
+    return aOrAn(`${war && !barb ? 'enemy ' : ''}${adj} unit`, true);
   }
 
   /** Close the current modal and return to the map. */
