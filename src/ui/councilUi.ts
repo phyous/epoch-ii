@@ -10,6 +10,7 @@ import type { App } from './app';
 import type { Moments } from './moments';
 import { escHtml as esc, reduceMotion } from './moments';
 import { screenCovered } from './covered';
+import { noteSurfaceAutoClosed } from './mapShield';
 import { ADVISORS, councilAdvice, councilDebate, pickVolunteeredAdvice, recordVolunteeredAdvice, adviceStillHolds, type AdvisorId, type AdvisorMood, type CouncilDebate, type CouncilLine } from '../game/council';
 import { ART_ERAS, ART_ERA_LABEL, playerArtEra, type ArtEra } from './eraArt';
 import { ensurePresentation } from '../game/presentation';
@@ -357,7 +358,11 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
       opts.onShown?.();
     }
     shownMs += dt;
-    if (shownMs >= ADVISOR_CARD_MS) close();
+    if (shownMs >= ADVISOR_CARD_MS) {
+      // PANEL-X-CLICKTHROUGH-MAP: a press aimed at a button as the card times out is not a map tap.
+      noteSurfaceAutoClosed(el);
+      close();
+    }
   };
   tick();
   timer = window.setInterval(tick, 200);

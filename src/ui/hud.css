@@ -861,6 +861,11 @@
   overflow: hidden;
 }
 .hud2 .turn-report.hidden { display: none; }
+/* GOTO-CANCEL-X-IGNORED: the Goto / attack / target banner and the turn report share the top
+   centre (phone: the same corner), and the report (z 38) sat over the banner (z 28) — its X
+   took the press meant for the banner's Cancel, so the route stayed armed. While a banner is
+   up it owns that spot: the report steps aside (and comes back when the banner closes). */
+.hud2:has(.goto-hint:not(.hidden)) .turn-report { visibility: hidden; pointer-events: none; }
 @keyframes turn-report-in {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to { opacity: 1; transform: translate(-50%, 0); }

@@ -58,6 +58,7 @@ import {
 } from './screens';
 import { areAtWar, relationLabel, ceasefireLeftText, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { screenCovered } from './covered';
+import { installMapShield, mapShieldBlocks, mapShieldBlocksFollowUp, noteSurfaceAutoClosed } from './mapShield';
 import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
@@ -716,6 +717,8 @@ export class App {
     // SAVE-NAME-FAST-TYPING: remember which element the player focused themselves (Tab or a
     // press) so Enter / Space on a button that a rebuild or focus slip landed on is not a click.
     window.addEventListener('pointerdown', () => (this.focusIntentAt = performance.now()), true);
+    // PANEL-X-CLICKTHROUGH-MAP: one guard for every panel over the map (mapShield.ts).
+    installMapShield((t) => t instanceof HTMLCanvasElement && t.id === 'map-canvas');
     window.addEventListener(
       'focusin',
       (e) => (this.deliberateFocusEl = performance.now() - this.focusIntentAt < 500 && e.target instanceof Element ? e.target : null),
@@ -2278,6 +2281,8 @@ export class App {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // PANEL-X-CLICKTHROUGH-MAP: a right press right after a panel closed is not a map order.
+    if (mapShieldBlocksFollowUp(e.clientX, e.clientY)) return;
     const u = g.selectedUnit();
     // View Pieces mode, or no unit of ours selected: right-click inspects the tile (PRES-25).
     if (view.pieces || !u || u.civId !== g.config.playerCivId) {
@@ -2351,6 +2356,14 @@ export class App {
     if (!canvas || this.screen !== 'playing') return;
     // GOTO-CONFIRM-CLICKTHROUGH: a press on (or just after) the Goto banner is never a map press.
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // PANEL-X-CLICKTHROUGH-MAP: only a press that starts on the map is a map gesture, and a
+    // press right after a panel closed (its button's double click, a stale aim at a panel
+    // that just faded) belongs to that panel: no tap, no drag, no dblclick follows.
+    if (e.target !== canvas || mapShieldBlocks(e.clientX, e.clientY)) {
+      this.mapDrag = null;
+      this.clearLongPress();
+      return;
+    }
     this.lastPointerType = e.pointerType;
     this.sawPointer = true;
     // Middle-button drag pans the map (never a tap); other non-left buttons are ignored.
@@ -3880,6 +3893,8 @@ export class App {
     const r = this.renderer;
     if (!g || !r || this.screen !== 'playing') return;
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // PANEL-X-CLICKTHROUGH-MAP: a double click whose first click closed a panel.
+    if (mapShieldBlocksFollowUp(e.clientX, e.clientY)) return;
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
     const city = g.cityAt(tile.x, tile.y);
@@ -5142,6 +5157,8 @@ export class App {
         left -= step;
         if (left <= 0) {
           this.turnReportTimer = null;
+          // PANEL-X-CLICKTHROUGH-MAP: a press aimed at the report as it fades is not a map tap.
+          noteSurfaceAutoClosed(this.root.querySelector('[data-testid="turn-report"]'));
           this.hideTurnReport();
           return;
         }

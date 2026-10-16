@@ -1,0 +1,363 @@
+import { test, expect, type Page, type Browser } from '@playwright/test';
+
+/**
+ * PANEL-X-CLICKTHROUGH-MAP (QA High, b175 T148: the Turn Report X moved the selected Caravan,
+ * which barbarians then killed). A press meant for a panel over the map must never act on the
+ * map: no step, no Goto preview, no "No route" / "Unexplored land" toast, no city opening.
+ * The panels close on click, so the second press of a double click / double tap (and a press
+ * aimed at a panel that fades by itself just before it lands) used to reach the canvas.
+ *
+ * GOTO-CANCEL-X-IGNORED: the turn report sat over the Goto banner, so its Cancel X was
+ * unreachable and the route stayed armed.
+ * Merchant "Tax rates" on the advisor card opens the tax screen.
+ */
+type W = Window & { __epochGame: any; __epochApp: any; __epochShowAdvisorPopup: any };
+
+const VIEWPORTS = [
+  { name: '1280 mouse', touch: false, viewport: { width: 1280, height: 800 } },
+  { name: '390 touch', touch: true, viewport: { width: 390, height: 844 } },
+];
+
+async function open(browser: Browser, touch: boolean, viewport: { width: number; height: number }) {
+  const ctx = await browser.newContext(touch ? { viewport, hasTouch: true, isMobile: true } : { viewport });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+    localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+    localStorage.setItem('epoch-ii-lp-hint', '9');
+    (window as any).__epochMoments = 'full';
+  });
+  await page.goto('/?scenario=tiny');
+  await page.getByTestId('play-screen').waitFor({ timeout: 30_000 });
+  await page.evaluate(() => {
+    const w = window as unknown as W;
+    const app = w.__epochApp;
+    app.startGame({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 7 });
+    const g = w.__epochGame;
+    const pid = g.config.playerCivId;
+    for (const row of g.map.tiles) for (const t of row) t.explored[pid] = true;
+    const settler = g.units.find((u: any) => u.civId === pid && u.typeId === 'settler');
+    if (settler) g.foundCity(settler);
+    const city = g.cities.find((c: any) => c.civId === pid);
+    // A fresh Warrior next to the city (moves left), selected; the camera on it.
+    let spot = { x: city.x, y: city.y };
+    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1]]) {
+      const t = g.map.tiles[city.y + dy]?.[city.x + dx];
+      if (t && t.terrain !== 'ocean' && !g.unitsAt(city.x + dx, city.y + dy).length) {
+        spot = { x: city.x + dx, y: city.y + dy };
+        break;
+      }
+    }
+    const u = g.spawnUnit(pid, 'warrior', spot.x, spot.y);
+    (window as any).__unitId = u.id;
+    (window as any).__cityId = city.id;
+    const ai = g.civs.find((c: any) => c.id !== pid && c.alive && !c.isBarbarian);
+    if (!g.playerCiv.met.includes(ai.id)) g.playerCiv.met.push(ai.id);
+    if (!ai.met.includes(pid)) ai.met.push(pid);
+    (window as any).__aiId = ai.id;
+    if (!g.playerCiv.researching) g.playerCiv.researching = 'alphabet';
+    app.productionPickerGate = false;
+    app.sciencePickerGate = false;
+    app.moments.reset?.();
+    app.hideOverlay?.();
+    app.screen = 'playing';
+    g.screen = 'playing';
+    g.selectedUnitId = u.id;
+    app.updateHUD();
+    // A camera where the whole viewport is map, so every panel button sits over real tiles.
+    const fits = () => {
+      for (let i = 0; i <= 8; i++)
+        for (let j = 0; j <= 8; j++) if (!app.tileFromClient((innerWidth * i) / 8, (innerHeight * j) / 8)) return false;
+      return true;
+    };
+    const cx = Math.floor(g.map.width / 2);
+    const cy = Math.floor(g.map.height / 2);
+    let ok = false;
+    for (const z of [g.zoom, 1.5, 2, 2.5]) {
+      if (ok) break;
+      g.zoom = z;
+      for (let r = 0; r < Math.max(g.map.width, g.map.height) && !ok; r++)
+        for (let dx = -r; dx <= r && !ok; dx++)
+          for (const dy of [-r + Math.abs(dx), r - Math.abs(dx)]) {
+            g.cameraX = cx + dx;
+            g.cameraY = Math.max(0, Math.min(g.map.height - 1, cy + dy));
+            if (fits()) {
+              ok = true;
+              break;
+            }
+          }
+    }
+    (window as any).__cameraFits = { ok, zoom: g.zoom };
+    app.requestRender();
+    // Every map-tap branch is counted from here on.
+    (window as any).__mapTaps = [];
+    for (const k of ['onMapTap', 'handleForeignTap', 'handleGotoTap', 'pressOwnTile', 'previewGotoTo', 'showTileInfo', 'showUnitsHere', 'openCityById']) {
+      const orig = app[k].bind(app);
+      app[k] = (...a: unknown[]) => {
+        (window as any).__mapTaps.push(k);
+        return orig(...a);
+      };
+    }
+  });
+  return { ctx, page };
+}
+
+/** Back to the plain map with the Warrior selected, after any shield has lapsed. */
+async function reset(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as W;
+    const app = w.__epochApp;
+    const g = w.__epochGame;
+    app.hideOverlay?.();
+    app.hideTurnReport?.();
+    document.querySelectorAll('[data-testid="advisor-popup"]').forEach((e) => e.remove());
+    app.screen = 'playing';
+    g.screen = 'playing';
+    g.selectedUnitId = (window as any).__unitId;
+    app.clearGotoPreview();
+    app.updateHUD();
+  });
+  await page.waitForTimeout(800);
+}
+
+const unitState = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const u = g.units.find((v: any) => v.id === (window as any).__unitId);
+    return { x: u.x, y: u.y, moves: u.movesLeft, orders: u.orders, selected: g.selectedUnitId === u.id };
+  });
+
+async function pressTwice(page: Page, touch: boolean, p: { x: number; y: number }) {
+  if (touch) {
+    await page.touchscreen.tap(p.x, p.y);
+    await page.waitForTimeout(90);
+    await page.touchscreen.tap(p.x, p.y);
+  } else {
+    await page.mouse.dblclick(p.x, p.y);
+  }
+}
+
+/** Centre of a control, asserting a real map tile lies under it (the bug's setting). */
+async function overMap(page: Page, testId: string, within?: string, label = testId) {
+  const loc = within ? page.getByTestId(within).getByTestId(testId).first() : page.getByTestId(testId).first();
+  await expect(loc).toBeVisible();
+  const b = (await loc.boundingBox())!;
+  const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  const under = await page.evaluate(([x, y]) => (window as unknown as W).__epochApp.tileFromClient(x, y), [c.x, c.y]);
+  expect(under, `${label}: a map tile under ${testId}`).not.toBeNull();
+  return c;
+}
+
+async function expectMapUntouched(page: Page, label: string, before: Awaited<ReturnType<typeof unitState>>) {
+  await page.waitForTimeout(450);
+  expect(await page.evaluate(() => (window as any).__mapTaps), `${label}: no map tap`).toEqual([]);
+  expect(await unitState(page), `${label}: unit not moved, still selected`).toEqual(before);
+  expect(await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview), `${label}: no Goto preview`).toBeNull();
+  await expect(page.getByTestId('goto-hint'), `${label}: no Goto banner`).toHaveClass(/hidden/);
+  await expect(page.getByTestId('ui-toast'), `${label}: no map toast`).toHaveClass(/hidden/);
+}
+
+/** Every overlay type, each closed by a double press on its close / action button. */
+const SURFACES: { name: string; open: (page: Page) => Promise<void>; button: string; within?: string; after?: (page: Page) => Promise<void> }[] = [
+  {
+    name: 'Turn Report X',
+    open: (page) =>
+      page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        w.__epochApp.showTurnReport([{ text: 'The Babylonians sent an envoy.', kind: 'diplomacy', turn: g.turn, civIds: [0] }], g.turn);
+      }),
+    button: 'btn-turn-report-close',
+  },
+  {
+    name: "Turn Report 'open the log' then the log's X",
+    open: async (page) => {
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        w.__epochApp.showTurnReport([{ text: 'The Babylonians sent an envoy.', kind: 'diplomacy', turn: g.turn, civIds: [0] }], g.turn);
+      });
+      await page.getByTestId('btn-turn-report-log').click();
+      await expect(page.getByTestId('overlay')).not.toHaveClass(/hidden/);
+      await page.waitForTimeout(800);
+    },
+    button: 'btn-modal-close',
+  },
+  {
+    name: "Advisor card 'Thank you'",
+    open: (page) =>
+      page.evaluate(() => {
+        const w = window as unknown as W;
+        w.__epochShowAdvisorPopup(w.__epochApp, { id: 'military', mood: 'worried', text: 'Our cities need defenders.', facts: [], urgency: 2, topic: 'probe-a' });
+      }),
+    button: 'advisor-popup-dismiss',
+  },
+  {
+    name: "Advisor card 'Don't advise me'",
+    open: (page) =>
+      page.evaluate(() => {
+        const w = window as unknown as W;
+        w.__epochShowAdvisorPopup(w.__epochApp, { id: 'domestic', mood: 'worried', text: 'The granaries are thin.', facts: [], urgency: 2, topic: 'probe-b' });
+      }),
+    button: 'advisor-popup-off',
+  },
+  { name: 'Save / Load X', open: (page) => page.evaluate(() => (window as unknown as W).__epochApp.showSaves()), button: 'btn-modal-close' },
+  { name: 'Diplomacy X', open: (page) => page.evaluate(() => (window as unknown as W).__epochApp.showDiplo()), button: 'btn-modal-close' },
+  {
+    name: 'Audience (Declare War flow) X',
+    open: async (page) => {
+      await page.evaluate(() => (window as unknown as W).__epochApp.showDiplo());
+      await page.getByTestId(`diplo-meet-${await page.evaluate(() => (window as any).__aiId)}`).click();
+      await expect(page.getByTestId('diplo-meeting')).toBeVisible();
+      await page.waitForTimeout(800);
+    },
+    button: 'btn-modal-close',
+    within: 'diplo-meeting',
+  },
+  {
+    name: 'City window X',
+    open: (page) => page.evaluate(() => (window as unknown as W).__epochApp.openCityById((window as any).__cityId)),
+    button: 'btn-modal-close',
+    within: 'city-modal',
+  },
+  { name: 'Science (tech) X', open: (page) => page.evaluate(() => (window as unknown as W).__epochApp.showTech()), button: 'btn-modal-close' },
+  {
+    name: 'Discovery moment Continue',
+    open: async (page) => {
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const civ = w.__epochGame.playerCiv;
+        if (!civ.techs.includes('bronze_working')) civ.techs.push('bronze_working');
+        void w.__epochApp.moments.techGained(['bronze_working'], 'Your scholars have discovered');
+      });
+      await expect(page.getByTestId('moment-layer')).toBeVisible();
+      await page.waitForTimeout(900);
+    },
+    button: 'moment-continue',
+  },
+];
+
+for (const vp of VIEWPORTS) {
+  test.describe(`PANEL-X-CLICKTHROUGH-MAP @ ${vp.name}`, () => {
+    test.describe.configure({ timeout: 180_000 });
+
+    test('closing every overlay type never reaches the map under its button', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      for (const s of SURFACES) {
+        await reset(page);
+        await s.open(page);
+        await page.evaluate(() => {
+          const w = window as unknown as W;
+          w.__epochGame.selectedUnitId = (window as any).__unitId;
+        });
+        const p = await overMap(page, s.button, s.within, s.name);
+        // Let enter animations finish so the press lands on the settled button.
+        await page.waitForTimeout(300);
+        const before = await unitState(page);
+        expect(before.selected, `${s.name}: the unit is selected`).toBe(true);
+        expect(before.moves, `${s.name}: the unit has moves`).toBeGreaterThan(0);
+        await page.evaluate(() => {
+          (window as any).__mapTaps = [];
+          document.querySelector('[data-testid="ui-toast"]')?.classList.add('hidden');
+        });
+        await pressTwice(page, vp.touch, p);
+        await expectMapUntouched(page, s.name, before);
+      }
+      await ctx.close();
+    });
+
+    test('a press aimed at the Turn Report as it fades by itself does not act on the map', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      await reset(page);
+      await SURFACES[0]!.open(page);
+      const p = await overMap(page, 'btn-turn-report-close');
+      const before = await unitState(page);
+      await page.evaluate(() => {
+        (window as any).__mapTaps = [];
+        (window as unknown as W).__epochApp.armTurnReportFade(250);
+      });
+      await page.waitForFunction(() => document.querySelector('[data-testid="turn-report"]')?.classList.contains('hidden'), null, { polling: 'raf' });
+      if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+      else await page.mouse.click(p.x, p.y);
+      await expectMapUntouched(page, 'auto-faded report', before);
+      // The shield is short: a real map press a moment later works again (on the Warrior).
+      await page.waitForTimeout(800);
+      const m = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const r = w.__epochApp.renderer;
+        const u = g.selectedUnit();
+        const s = r.tileToScreen(u.x, u.y, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+        const rect = r.canvas.getBoundingClientRect();
+        return { x: rect.left + s.x, y: rect.top + s.y };
+      });
+      if (vp.touch) await page.touchscreen.tap(m.x, m.y);
+      else await page.mouse.click(m.x, m.y);
+      await page.waitForTimeout(200);
+      expect((await page.evaluate(() => (window as any).__mapTaps)).length).toBeGreaterThan(0);
+      await ctx.close();
+    });
+
+    test("the Merchant's 'Tax rates' opens the tax screen; the press never reaches the map", async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      await reset(page);
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        w.__epochShowAdvisorPopup(w.__epochApp, { id: 'trade', mood: 'worried', text: 'The treasury runs dry.', facts: [], urgency: 2, topic: 'probe-tax', panel: 'tax' });
+      });
+      const p = await overMap(page, 'advisor-popup-act');
+      await expect(page.getByTestId('advisor-popup-act')).toHaveText('Tax rates');
+      await page.waitForTimeout(300);
+      const before = await unitState(page);
+      await page.evaluate(() => ((window as any).__mapTaps = []));
+      await pressTwice(page, vp.touch, p);
+      await expect(page.getByTestId('tax-row-tax')).toBeVisible();
+      expect(await page.evaluate(() => (window as unknown as W).__epochApp.screen)).toBe('tax');
+      await page.waitForTimeout(400);
+      expect(await page.evaluate(() => (window as any).__mapTaps)).toEqual([]);
+      expect(await unitState(page)).toEqual(before);
+      await ctx.close();
+    });
+
+    test('GOTO-CANCEL-X-IGNORED: the Goto banner X cancels the route even with the turn report up', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      await reset(page);
+      await SURFACES[0]!.open(page);
+      const dest = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const u = g.selectedUnit();
+        for (let r = 3; r < 7; r++)
+          for (const [dx, dy] of [[r, 0], [0, r], [-r, 0], [0, -r], [r, r], [-r, -r]]) {
+            const x = u.x + dx;
+            const y = u.y + dy;
+            const t = g.map.tiles[y]?.[x];
+            if (t && t.terrain !== 'ocean' && !g.cityAt(x, y) && g.findUnitPath(u, x, y).length) {
+              w.__epochApp.previewGotoTo(x, y);
+              return { x, y };
+            }
+          }
+        return null;
+      });
+      expect(dest).not.toBeNull();
+      await expect(page.getByTestId('btn-goto-cancel')).toBeVisible();
+      const b = (await page.getByTestId('btn-goto-cancel').boundingBox())!;
+      const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      // Nothing (the turn report) sits over the banner's X.
+      const top = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'), [c.x, c.y]);
+      expect(top).toBe('btn-goto-cancel');
+      const before = await unitState(page);
+      if (vp.touch) await page.touchscreen.tap(c.x, c.y);
+      else await page.mouse.click(c.x, c.y);
+      await expect(page.getByTestId('goto-hint')).toHaveClass(/hidden/);
+      expect(await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview)).toBeNull();
+      const after = await unitState(page);
+      expect({ x: after.x, y: after.y, orders: after.orders }).toEqual({ x: before.x, y: before.y, orders: before.orders });
+      // The report comes back once the banner is gone.
+      await expect(page.getByTestId('turn-report')).toBeVisible();
+      await ctx.close();
+    });
+  });
+}

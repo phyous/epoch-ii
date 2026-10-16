@@ -1,0 +1,190 @@
+/**
+ * PANEL-X-CLICKTHROUGH-MAP: a press meant for a panel must never become a map order.
+ *
+ * Root cause. The map canvas only acts on a pointer sequence that starts on it, and none of
+ * the panels over the map is inside the canvas, so a single click on a panel button never
+ * reached the map. What did reach it was the press right after a panel vanished: every
+ * panel closes synchronously on click (the Turn Report X, the advisor card buttons, Save /
+ * Load, Diplomacy, the City window, the modal X…), and the closing window's fade-out copy
+ * (motion.ts) is `pointer-events: none`. So
+ *   - the second click of a double click (or a quick second tap, or a press that was aimed
+ *     while the fade was still showing) went straight to the canvas under it: a Goto
+ *     preview, a "No route" / "Unexplored land" toast, a real step for the selected unit,
+ *     and through `dblclick` the city under the button opened;
+ *   - a panel that closes by itself (the 14 s Turn Report fade, the 3.5 s quiet-year note,
+ *     the advisor card's timeout) could vanish between aiming and pressing, and the press
+ *     landed on the map where its button had been.
+ *
+ * The same press can instead land on a HUD control that the closed panel covered (the ☰
+ * menu under a dialog's X on a phone); inside the pressed control's rectangle that whole
+ * press sequence is swallowed too.
+ *
+ * The fix is one guard in the map's own input path (App.onMapPointerDown / onMapDblClick /
+ * onMapContextMenu ask `mapShieldBlocks`), armed centrally:
+ *   - a press on any page element that is not the map canvas remembers its control's
+ *     rectangle (capture phase, so it is recorded before the handler closes the panel);
+ *   - one MutationObserver sees any map-covering surface close (hidden / removed / faded),
+ *     whoever closed it. A close that follows a press on a control arms the shield; so does
+ *     a surface that closed by itself (`noteSurfaceAutoClosed`, called by the fade timers).
+ * While armed, map presses are swallowed for ~300 ms anywhere, and for longer where the
+ * pressed / vanished control stood (a slow double click, a stale aim). A swallowed press
+ * also voids the dblclick / contextmenu that follows it.
+ */
+
+type Rect = { left: number; top: number; right: number; bottom: number };
+
+/** Surfaces that sit over the map and close (a close is what lets a press fall through). */
+export const MAP_SURFACES = [
+  '[data-testid="overlay"]',
+  '[data-testid="turn-report"]',
+  '[data-testid="advisor-popup"]',
+  '[data-testid="goto-hint"]',
+  '[data-testid="tile-info"]',
+  '[data-testid="units-here"]',
+  '[data-testid="moment-layer"]',
+  '[data-testid="herald"]',
+  '[data-testid="menu-panel"]',
+  '[data-testid="coach-mark"]',
+  '.confirm-layer',
+  '.title-modal-host',
+].join(', ');
+
+/** Anywhere on the map after a surface closed. */
+export const SHIELD_ANY_MS = 300;
+/** Over the pressed control / the vanished surface (covers a slow double click). */
+export const SHIELD_RECT_MS = 650;
+/** A press that follows a surface closing this soon after a control press "caused" it. */
+const PRESS_TO_CLOSE_MS = 400;
+
+const st = {
+  anyUntil: 0,
+  rects: [] as { r: Rect; until: number }[],
+  pressAt: -1e9,
+  pressRect: null as Rect | null,
+  swallowedAt: -1e9,
+  /** A HUD / panel press swallowed at pointerdown: its pointerup / click go too. */
+  uiSwallowAt: -1e9,
+  installed: false,
+};
+
+const now = () => performance.now();
+
+function inflate(r: DOMRect | Rect, by: number): Rect {
+  return { left: r.left - by, top: r.top - by, right: r.right + by, bottom: r.bottom + by };
+}
+
+function inShieldRect(x: number, y: number, t: number): boolean {
+  return st.rects.some((s) => t < s.until && x >= s.r.left && x <= s.r.right && y >= s.r.top && y <= s.r.bottom);
+}
+
+function arm(rect: Rect | null): void {
+  const t = now();
+  st.anyUntil = Math.max(st.anyUntil, t + SHIELD_ANY_MS);
+  st.rects = st.rects.filter((x) => x.until > t);
+  if (rect && rect.right > rect.left && rect.bottom > rect.top) st.rects.push({ r: rect, until: t + SHIELD_RECT_MS });
+}
+
+/** True when a map press at (x, y) belongs to a panel that just closed (and records it). */
+export function mapShieldBlocks(x: number, y: number): boolean {
+  const t = now();
+  let hit = t < st.anyUntil;
+  if (!hit) hit = inShieldRect(x, y, t);
+  if (hit) st.swallowedAt = t;
+  return hit;
+}
+
+/** A dblclick / contextmenu whose press was swallowed (or that came right after a close). */
+export function mapShieldBlocksFollowUp(x: number, y: number): boolean {
+  if (now() - st.swallowedAt < 700) return true;
+  return mapShieldBlocks(x, y);
+}
+
+/** A surface closed by itself (timer): presses aimed at it must not hit the map. */
+export function noteSurfaceAutoClosed(el: Element | null | undefined): void {
+  let rect: Rect | null = null;
+  if (el && el.isConnected) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) rect = inflate(r, 6);
+  }
+  arm(rect);
+}
+
+function visibleBefore(oldClass: string | null): boolean {
+  return !/\b(hidden|is-parked|is-out)\b/.test(oldClass ?? '');
+}
+
+function closedNow(el: Element): boolean {
+  return el.classList.contains('hidden') || el.classList.contains('is-parked') || el.classList.contains('is-out') || el.hasAttribute('hidden');
+}
+
+/**
+ * Install once. `isMap(target)` tells the map canvas apart from every other element: presses
+ * there are map presses, anything else is a panel / HUD control.
+ */
+export function installMapShield(isMap: (t: EventTarget | null) => boolean): void {
+  if (st.installed || typeof window === 'undefined') return;
+  st.installed = true;
+  const swallow = (e: Event) => {
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.cancelable) e.preventDefault();
+  };
+  const onPress = (e: Event) => {
+    if (isMap(e.target)) return;
+    const el = e.target instanceof Element ? e.target : null;
+    if (!el) return;
+    // The second press of a double click / double tap on a control that just closed its
+    // panel lands on whatever was under it (the ☰ menu, a HUD button, the next dialog):
+    // that press belongs to the closed control, not to the new target.
+    const pe = e as PointerEvent;
+    if (inShieldRect(pe.clientX, pe.clientY, now())) {
+      st.uiSwallowAt = now();
+      swallow(e);
+      return;
+    }
+    st.pressAt = now();
+    const ctl = el.closest('button, a, [role="button"], input, label, li') ?? el;
+    const r = ctl.getBoundingClientRect();
+    st.pressRect = r.width > 0 && r.height > 0 ? inflate(r, 8) : null;
+  };
+  window.addEventListener('pointerdown', onPress, true);
+  const rest = (e: Event) => {
+    if (now() - st.uiSwallowAt > 1000) return;
+    swallow(e);
+  };
+  for (const type of ['pointerup', 'mousedown', 'mouseup', 'touchend', 'dblclick']) window.addEventListener(type, rest, { capture: true, passive: false });
+  window.addEventListener('click', (e) => {
+    if (now() - st.uiSwallowAt < 1000) {
+      swallow(e);
+      st.uiSwallowAt = -1e9;
+      return;
+    }
+    if (isMap(e.target)) return;
+    // The click (after pointerup) is when most panels close: keep the press "fresh".
+    if (now() - st.pressAt < 2000) st.pressAt = now();
+  }, true);
+  if (typeof MutationObserver === 'undefined' || !document.body) return;
+  new MutationObserver((records) => {
+    let closed = false;
+    for (const r of records) {
+      if (r.type === 'attributes') {
+        const t = r.target as Element;
+        if (!t.matches?.(MAP_SURFACES)) continue;
+        if (r.attributeName === 'hidden' ? r.oldValue === null && t.hasAttribute('hidden') : visibleBefore(r.oldValue) && closedNow(t)) closed = true;
+      } else {
+        for (const n of r.removedNodes) {
+          if (!(n instanceof Element)) continue;
+          if ((n.matches(MAP_SURFACES) && !closedNow(n)) || (r.target instanceof Element && r.target.matches('[data-testid="overlay"]') && n.matches('.modal, .ds, [role="dialog"]'))) closed = true;
+        }
+      }
+      if (closed) break;
+    }
+    if (!closed) return;
+    if (now() - st.pressAt < PRESS_TO_CLOSE_MS) arm(st.pressRect);
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'], attributeOldValue: true, childList: true });
+}
+
+/** E2E / debug. */
+export function mapShieldState() {
+  return { anyUntil: st.anyUntil, rects: st.rects.length, now: now() };
+}
