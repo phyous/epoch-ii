@@ -816,23 +816,29 @@ function arrangeCityNow(city: City, map: GameMap, opts: { civ?: CivState }): Arr
   const foodValue = (f: number) => (f <= 0 ? 0 : grows ? Math.min(f, 4) * 3 + Math.max(0, f - 4) * 1.5 : f * 0.5);
   const scoreOf = (food: number, shields: number, trade: number, celebrates: boolean) =>
     foodValue(food) + shields * 2 + trade * 1.6 + (raptureGov && celebrates && food >= 1 ? 12 : 0);
-  type Key = [number, number, number, number, number];
+  type Key = [number, number, number, number, number, number];
   const keyFrom = (food: number, shields: number, trade: number, order: boolean, celebrates: boolean): Key => [
     size > 1 && food < 0 && box + food < 0 ? 1 : 0,
     order ? 0 : 1,
     Math.max(0, -food),
     Math.max(0, -shields),
+    // CITY-AUTOASSIGN-ZERO-FOOD: a city that can grow is not left at a standstill (0 food)
+    // when a layout gives it a surplus (rapture growth needs +1 too).
+    grows && food <= 0 ? 1 : 0,
     -scoreOf(food, shields, trade, celebrates),
   ];
   const celebratesM = (m: ArrangementMood) => isCelebrationMood(size, m.happy, m.unhappy + m.angry);
   const keyOf = (l: Layout): Key => keyFrom(l.m.food, l.m.shields ?? 0, l.m.trade ?? 0, moodInOrder(l.m), celebratesM(l.m));
   const less = (a: Key, b: Key) => {
-    for (let i = 0; i < 4; i++) if (a[i] !== b[i]) return a[i]! < b[i]!;
-    return a[4] < b[4] - 1e-6;
+    for (let i = 0; i < 5; i++) if (a[i] !== b[i]) return a[i]! < b[i]!;
+    return a[5] < b[5] - 1e-6;
   };
   const polish = (start: Layout): Layout => {
     let best = start;
     let bestKey = keyOf(best);
+    // Order versus food is decided by the caller (finish: the survival exception); a layout
+    // in order is only ever improved into another one in order.
+    const keepOrder = moodInOrder(start.m);
     const legal = listWorkCandidates(city, map).map((c) => ({ dx: c.dx, dy: c.dy, y: yieldOf(c) }));
     const specCount = (sp: CitySpecialists) => sp.entertainer + sp.taxman + sp.scientist;
     for (let step = 0; step < size * 2 + 4; step++) {
@@ -868,6 +874,7 @@ function arrangeCityNow(city: City, map: GameMap, opts: { civ?: CivState }): Arr
         // Ranked by the estimate: once a move is not even estimated better, none below is.
         if (!less(mv.est, bestKey)) break;
         const l: Layout = { worked: mv.worked, spec: mv.spec, m: evalSpec(mv.worked, mv.spec) };
+        if (keepOrder && !moodInOrder(l.m)) continue;
         const k = keyOf(l);
         if (less(k, bestKey)) {
           best = l;
@@ -882,7 +889,8 @@ function arrangeCityNow(city: City, map: GameMap, opts: { civ?: CivState }): Arr
   };
 
   /** Place `pick` (in order), with the survival exception and the player-facing warning. */
-  const finish = (pick: Layout): ArrangeResult => {
+  const finish = (start: Layout): ArrangeResult => {
+    const pick = polish(start);
     const { worked, m } = pick;
     // Radius tiles can run out (tiny island): extra citizens entertain.
     const ents = size - worked.length;
@@ -890,11 +898,12 @@ function arrangeCityNow(city: City, map: GameMap, opts: { civ?: CivState }): Arr
     if (sm && box + sm.food >= 0) {
       // Order would shrink the city at the next turn but the food-first placement feeds
       // it: survival first (disorder freezes production, not food).
-      apply(survival, size - survival.length);
+      const fed = polish({ worked: survival, spec: ents0(size - survival.length), m: sm });
+      apply(fed.worked, fed.spec);
       return {
-        entertainers: size - survival.length,
-        order: moodInOrder(sm),
-        food: sm.food,
+        entertainers: fed.spec.entertainer,
+        order: moodInOrder(fed.m),
+        food: fed.m.food,
         warning: `Cannot keep order without starving: ${city.name} needs ${ents} entertainer${ents === 1 ? '' : 's'}, which leaves ${m.food} food / turn.`,
       };
     }
@@ -923,12 +932,12 @@ function arrangeCityNow(city: City, map: GameMap, opts: { civ?: CivState }): Arr
       const m = evalSpec(worked, spec);
       if (!moodInOrder(m)) continue;
       const pick: Layout = { worked, spec, m };
-      return finish(polish(m.food < 0 ? feedInOrder(pick, k) : pick));
+      return finish(m.food < 0 ? feedInOrder(pick, k) : pick);
     }
   }
   // No placement of ours keeps order, but the city's own layout does: keep it (fed as well
   // as order allows) rather than hand the city to disorder.
-  if (current) return finish(polish(current.m.food < 0 ? feedInOrder(current, size + 1) : current));
+  if (current) return finish(current.m.food < 0 ? feedInOrder(current, size + 1) : current);
   const fed = polish({ worked: survival, spec: ents0(size - survival.length), m: evalAt(survival, size - survival.length) });
   const sm = fed.m;
   apply(fed.worked, fed.spec);
