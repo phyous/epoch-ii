@@ -170,6 +170,8 @@ test.describe('PLURAL-SHIELDS', () => {
           const t = g.map.tiles[city.y + dy]?.[city.x + dx];
           if (t && (dx || dy)) Object.assign(t, { terrain: 'plains', pollution: false, special: null, river: false, improvement: null, road: false, rail: false, hut: false });
         }
+      // A forest to swap in: TILE-SWAP-DELTA-ABSOLUTE shows the change (0 food +1 shield).
+      Object.assign(g.map.tiles[city.y][city.x - 1], { terrain: 'forest' });
       city.size = 1;
       city.worked = [{ dx: 1, dy: 0 }];
       city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
@@ -183,7 +185,7 @@ test.describe('PLURAL-SHIELDS', () => {
     const tile = page.locator('[data-testid="worked-tile"][data-dx="1"][data-dy="0"]');
     await expect(tile).toHaveAttribute('aria-label', /— 1 food, 1 shield, 0 trade\./);
     const idle = page.locator('[data-testid="worked-tile"][data-dx="-1"][data-dy="0"]');
-    await expect(idle).toHaveAttribute('aria-label', /\+1 food \+1 shield\b(?!s)/);
+    await expect(idle).toHaveAttribute('aria-label', /Work this tile: 0 food \+1 shield\b(?!s), replaces Plains \(1 food 1 shield\)/);
     const html = await page.evaluate(() => document.querySelector('[data-testid="city-modal"]')?.outerHTML ?? document.body.outerHTML);
     expect(html).not.toMatch(/\b1 (shields|tiles|turns|citizens|beakers|bulbs|routes)\b/);
   });

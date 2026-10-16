@@ -8824,7 +8824,7 @@ export class App {
                 const shown = YK.filter(([k]) => absY[k] !== 0 || dy2[k] !== 0);
                 const sgn = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
                 gainHtml = shown.map(([k, icon]) => `<span class="cg-yp">${sgn(gain[k])}${ico(icon)}</span>`).join(' ') || '<span class="cg-yp">no change</span>';
-                gainText = shown.map(([k, , word]) => `${sgn(gain[k])} ${word === 'shield' ? nounFor(gain[k], word) : word}`).join(' ') || 'no change';
+                gainText = shown.map(([k, , word]) => `${sgn(gain[k])} ${word === 'shield' ? nounFor(Math.abs(gain[k]), word) : word}`).join(' ') || 'no change';
                 tail = `, replaces ${escAttr(capitalizeTerrain(dt.terrain))} (${yieldPhrase(dy2, false)})`;
                 tailText = `, replaces ${capitalizeTerrain(dt.terrain)} (${yieldWords(dy2, false)})`;
               }
