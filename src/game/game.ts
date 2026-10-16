@@ -487,6 +487,13 @@ export const GOTO_GIVE_UP_TURNS = 4;
 const LEND_COOLDOWN_TURNS = 10;
 /** TILE-PINGPONG: End Turn checks in a row a borrowed tile must be unneeded before it goes back. */
 const RETURN_HOLD_TURNS = 2;
+/**
+ * LENDER-STARVES-3: turns a city End Turn processed starving lends nothing (the turn it
+ * starved and the next two). A city that just shrank and re-placed its citizens reads "fed"
+ * a moment later; it used to lend at once (QA b175-34-end T411: Nottingham, starved 6→5,
+ * "lent a tile to Canterbury").
+ */
+const STARVED_LEND_COOLDOWN_TURNS = 3;
 
 export class Game {
   config: GameConfig;
@@ -6230,13 +6237,14 @@ export class Game {
    * The starvation warning names them all ("3 of its tiles are worked by Liverpool (1) and
    * Canterbury (2)"). Ordered by the city working them, then by food gained.
    */
-  starvingTakenTiles(city: City): { dx: number; dy: number; by: City; gain: number }[] {
+  starvingTakenTiles(city: City): { dx: number; dy: number; by: City; gain: number; spare: boolean; canLend: boolean }[] {
     const map = this.map;
     const civ = this.civs[city.civId];
     if (!map || !civ || !Array.isArray(city.worked)) return [];
     const now = this.bestLayoutFood(city);
     const lent = new Set(this.borrowersOf(city).map(({ e }) => `${e.x},${e.y}`));
-    const out: { dx: number; dy: number; by: City; gain: number }[] = [];
+    const out: { dx: number; dy: number; by: City; gain: number; spare: boolean; canLend: boolean }[] = [];
+    const willTake = this.rebalanceWouldTake(city);
     for (let dy = -2; dy <= 2; dy++)
       for (let dx = -2; dx <= 2; dx++) {
         if (!isWorkableOffset(dx, dy)) continue;
@@ -6247,14 +6255,54 @@ export class Game {
         const keep = other.worked;
         other.worked = keep.filter((w) => !(wrapX(map, other.x + w.dx) === tx && other.y + w.dy === ty));
         let gain = 0;
+        let canLend = false;
         try {
           if (!tileWorkBlock(city, map, dx, dy, false, this.blockedTiles(city))) gain = this.bestLayoutFood(city) - now;
+          // LENDER-STARVES-3 (c): can the city working it lend it (it stays fed without it, and
+          // is not borrowing, lately starved or just reclaimed)? The warning says when not.
+          canLend =
+            gain > 0 &&
+            !other.borrowed?.length &&
+            !this.starvedLately(other) &&
+            !(other.reclaimedTurn !== undefined && this.turn - other.reclaimedTurn < LEND_COOLDOWN_TURNS) &&
+            this.bestLayoutFood(other) >= 0;
         } finally {
           other.worked = keep;
         }
-        if (gain > 0 || lent.has(`${tx},${ty}`)) out.push({ dx, dy, by: other, gain });
+        if (gain > 0 || lent.has(`${tx},${ty}`)) out.push({ dx, dy, by: other, gain, spare: willTake.has(`${tx},${ty}`), canLend });
       }
     return out.sort((p, q) => p.by.id - q.by.id || q.gain - p.gain || p.dy - q.dy || p.dx - q.dx);
+  }
+
+  /**
+   * LENDER-STARVES-3 (c): the tiles End Turn's rebalance would move to this starving city now
+   * ("x,y"), found by a dry run that is undone (layouts, borrows, moods; nothing logged).
+   */
+  rebalanceWouldTake(city: City): Set<string> {
+    const out = new Set<string>();
+    const map = this.map;
+    if (!map || this.cityFood(city) >= 0) return out;
+    const mine = this.cities.filter((c) => c.civId === city.civId && c.size > 0 && Array.isArray(c.worked));
+    const snaps = mine.map((c) => ({ c, worked: c.worked.map((o) => ({ ...o })), specialists: { ...c.specialists }, borrowed: c.borrowed ? c.borrowed.map((e) => ({ ...e })) : undefined, reclaimed: c.reclaimedTurn }));
+    const logQuiet = this.logQuiet;
+    const moves = this.loggedTileMoves;
+    this.logQuiet = (() => undefined) as typeof this.logQuiet;
+    try {
+      const foods = new Map(mine.map((c) => [c.id, this.cityFood(c)]));
+      if (this.takeSharedTile(city, mine, foods)) for (const e of city.borrowed ?? []) out.add(`${e.x},${e.y}`);
+    } finally {
+      this.logQuiet = logQuiet;
+      this.loggedTileMoves = moves;
+      for (const s0 of snaps) {
+        s0.c.worked = s0.worked;
+        s0.c.specialists = s0.specialists;
+        if (s0.borrowed) s0.c.borrowed = s0.borrowed;
+        else delete s0.c.borrowed;
+        s0.c.reclaimedTurn = s0.reclaimed;
+        this.refreshCityMood(s0.c);
+      }
+    }
+    return out;
   }
 
   /** LENDER-CITY-STARVES: the first of {@link starvingTakenTiles} (a tile it lent out first). */
@@ -6303,7 +6351,13 @@ export class Game {
     const worksAt = (c: City, x: number, y: number) => c.worked.some((w) => wrapX(map, c.x + w.dx) === x && c.y + w.dy === y);
     city.borrowed = city.borrowed.filter((e) => {
       const lender = this.cities.find((c) => c.id === e.from);
-      return !!lender && lender.civId === city.civId && worksAt(city, e.x, e.y);
+      const holds = !!lender && lender.civId === city.civId && worksAt(city, e.x, e.y);
+      // LENDER-STARVES-3: a borrow that lapsed (the tile changed hands by other means) is said.
+      if (!holds && lender && lender.civId === city.civId && city.civId === this.config.playerCivId) {
+        this.logQuiet(`${city.name} no longer works the tile it borrowed from ${lender.name}.`, 'city', city);
+        this.logQuiet(`${lender.name}'s tile lent to ${city.name} is free again.`, 'city', lender);
+      }
+      return holds;
     });
     const b = this.blockedTiles(city);
     const stillBlocked = (city.displaced ?? []).some((o) => tileWorkBlock(city, map, o.dx, o.dy, false, b)?.kind === 'unit');
@@ -6323,6 +6377,12 @@ export class Game {
         // The lender would not work it anyway: no flip between two fed cities — the tile
         // stays put as an ordinary overlap tile and the borrow (and its no-lending rule) ends.
         city.borrowed = city.borrowed!.filter((x) => x !== e);
+        // LENDER-STARVES-3 (QA #124 item 3): the borrow ends — said by both cities.
+        const lender = this.cities.find((c) => c.id === e.from);
+        if (lender && city.civId === this.config.playerCivId) {
+          this.logQuiet(`${city.name} keeps the tile it borrowed from ${lender.name}: ${lender.name} would not work it now.`, 'city', city);
+          this.logQuiet(`${lender.name} no longer lends a tile to ${city.name}.`, 'city', lender);
+        }
       }
     }
     if (city.borrowed && !city.borrowed.length) delete city.borrowed;
@@ -6369,6 +6429,7 @@ export class Game {
   /** Give one borrowed tile back (both cities re-placed), logged by both cities. */
   private returnBorrowed(borrower: City, e: TileBorrow, reclaimed: boolean): void {
     const lender = this.cities.find((c) => c.id === e.from);
+    this.loggedTileMoves?.add(`${e.x},${e.y}`);
     borrower.borrowed = (borrower.borrowed ?? []).filter((x) => x !== e);
     if (!borrower.borrowed.length) delete borrower.borrowed;
     if (lender) {
@@ -6417,6 +6478,9 @@ export class Game {
     if (mine.length < 2) return false;
     let changed = false;
     for (let iter = 0; iter < mine.length * 3; iter++) {
+      // LENDER-STARVES-3: a city whose own free tiles feed it re-places its citizens first —
+      // it is not "starving" (and takes nothing) on a layout it has not re-planned yet.
+      for (const c of mine) if (this.cityFood(c) < 0 && this.bestLayoutFood(c) >= 0 && this.governCityLayout(c)) changed = true;
       const foods = new Map(mine.map((c) => [c.id, this.cityFood(c)]));
       const starving = mine.filter((c) => foods.get(c.id)! < 0).sort((p, q) => foods.get(p.id)! - foods.get(q.id)! || p.id - q.id);
       let moved = false;
@@ -6455,6 +6519,19 @@ export class Game {
     const near = mine.filter((c) => c !== city && Math.abs(c.y - city.y) <= 8 && Math.abs(dxw(map, city.x, c.x)) <= 8);
     const start = moodOf(city);
     const before = new Map([city, ...near].map((c) => [c.id, snap(c)]));
+    // LENDER-STARVES-3: what each neighbour's own best layout feeds it now. The lender's
+    // re-placement must not eat a free tile a third city needs: one that can feed itself must
+    // still be able to, one that cannot must not lose more (QA T408→409: Canterbury lent to
+    // London, re-placed, and took the grassland Nottingham's best layout used — Nottingham
+    // read "starving" only because its own re-placement had not run yet).
+    const bestBefore = new Map(near.map((c) => [c.id, this.bestLayoutFood(c)]));
+    const thirdOk = (lender: City) =>
+      near.every((c) => {
+        if (c === lender) return true;
+        const b = bestBefore.get(c.id)!;
+        const a = this.bestLayoutFood(c);
+        return b >= 0 ? a >= 0 : a >= b;
+      });
     type Move = { lender: City; o: WorkedOffset; tx: number; ty: number; food: number; loss: number };
     // One tile: `city` must eat more, the lender stay fed, in order (if it was) and paying its
     // upkeep (if it did), and no other city of ours that was fed may go hungry.
@@ -6484,7 +6561,8 @@ export class Game {
             (!inOrder(lenderCur) || inOrder(lenderNext)) &&
             ((lenderCur.shields ?? 0) < 0 || (lenderNext.shields ?? 0) >= 0) &&
             !lender.worked.some((w) => wrapX(map, lender.x + w.dx) === tx && lender.y + w.dy === ty) &&
-            near.every((c) => c === lender || (foods.get(c.id) ?? 0) < 0 || this.cityFood(c) >= 0);
+            near.every((c) => c === lender || (foods.get(c.id) ?? 0) < 0 || this.cityFood(c) >= 0) &&
+            thirdOk(lender);
         }
       }
       const move = ok ? { lender, o, tx, ty, food: next.food, loss: lenderCur.food - lenderNext.food } : null;
@@ -6504,6 +6582,7 @@ export class Game {
         if (!(lender.size > 0) || (foods.get(lender.id) ?? 0) < 0) continue;
         if (lender.borrowed?.length) continue;
         if (lender.reclaimedTurn !== undefined && this.turn - lender.reclaimedTurn < LEND_COOLDOWN_TURNS) continue;
+        if (this.starvedLately(lender)) continue;
         for (const o of lender.worked.slice()) {
           const tx = wrapX(map, lender.x + o.dx);
           const ty = lender.y + o.dy;
@@ -6525,6 +6604,7 @@ export class Game {
       return false;
     }
     for (const m of done) {
+      this.loggedTileMoves?.add(`${m.tx},${m.ty}`);
       (city.borrowed ??= []).push({ from: m.lender.id, x: m.tx, y: m.ty, turn: this.turn });
       this.refreshCityMood(m.lender);
       if (city.civId === this.config.playerCivId) {
@@ -6536,10 +6616,124 @@ export class Game {
     return true;
   }
 
+  /** LENDER-STARVES-3: End Turn processed this city starving this turn or lately — it lends nothing. */
+  starvedLately(c: City): boolean {
+    return c.starvedTurn !== undefined && this.turn - c.starvedTurn < STARVED_LEND_COOLDOWN_TURNS;
+  }
+
   /** BLOCKED-TILE-NO-FALLBACK (kept for callers): rebalance this city's civ while it starves. */
   borrowSharedTile(city: City): boolean {
     if (!this.map || this.cityFood(city) >= 0) return false;
     return this.rebalanceSharedTiles(city.civId);
+  }
+
+  /** The displaced tiles governCityLayout just found free again (scratch for the log line). */
+  declare private freedDisplaced?: WorkedOffset[];
+  /** "turn:city:dx,dy" retake lines already said this turn (several passes per End Turn). */
+  declare private retakeLogged?: Set<string>;
+
+  /**
+   * LENDER-STARVES-3 (b): while `city` re-places its citizens on its own (a blocked tile came
+   * free, it grew, the turn's layout check), the free overlap tiles a starving neighbour of
+   * ours would work in its own best layout are held for that neighbour — a fed city's
+   * re-placement must not eat a starving neighbour's food (QA b175-34-end T410: Canterbury,
+   * fed, re-optimised after a barbarian left and took the grassland Nottingham, starving,
+   * had just freed by shrinking — with no log line). Only the rebalance moves food between
+   * cities, and it logs every move.
+   */
+  withNeighbourHolds<T>(city: City, target: City, fn: () => T): T {
+    const map = this.map;
+    if (!map) return fn();
+    const near = this.cities.filter(
+      (n) => n !== city && n.civId === city.civId && n.size > 0 && Array.isArray(n.worked) && Math.abs(n.y - city.y) <= 4 && Math.abs(dxw(map, city.x, n.x)) <= 4
+    );
+    if (!near.length) return fn();
+    const bestOf = (n: City) => {
+      const trial: City = { ...n, worked: n.worked.map((o) => ({ ...o })), specialists: { ...n.specialists } };
+      arrangeCity(trial, map);
+      return { trial, food: calcCityYield(trial, map, this.civs[n.civId]!, this.capitalDistance(trial), this.cities).food };
+    };
+    const before = new Map(near.map((n) => [n.id, bestOf(n)]));
+    // The free tiles of `n`'s best layout that `city` could work (and does not yet).
+    const freeOf = (n: City) =>
+      before.get(n.id)!.trial.worked.filter((w) => {
+        if (n.worked.some((o) => o.dx === w.dx && o.dy === w.dy)) return false;
+        const tx = wrapX(map, n.x + w.dx);
+        const ty = n.y + w.dy;
+        const dx = dxw(map, city.x, tx);
+        const dy = ty - city.y;
+        return isWorkableOffset(dx, dy) && !city.worked.some((o) => o.dx === dx && o.dy === dy);
+      });
+    const run = (held: City[]): T => {
+      const holds: { c: City; n: number }[] = [];
+      try {
+        for (const n of held) {
+          const add = freeOf(n);
+          if (!add.length) continue;
+          n.worked = [...n.worked, ...add.map((o) => ({ ...o }))];
+          holds.push({ c: n, n: add.length });
+        }
+        return fn();
+      } finally {
+        for (const h of holds) h.c.worked = h.c.worked.slice(0, h.c.worked.length - h.n);
+      }
+    };
+    const snap = { worked: target.worked.map((o) => ({ ...o })), specialists: { ...target.specialists } };
+    // Starving neighbours keep their best layout's free tiles; a fed one that this
+    // re-placement would leave starving (it just shrank and freed a tile) is held on a retry.
+    let held = near.filter((n) => before.get(n.id)!.food < 0 || this.cityFood(n) < 0);
+    let r = run(held);
+    const hurt = near.filter((n) => !held.includes(n) && before.get(n.id)!.food >= 0 && this.bestLayoutFood(n) < 0);
+    if (hurt.length) {
+      target.worked = snap.worked.map((o) => ({ ...o }));
+      target.specialists = { ...snap.specialists };
+      held = [...held, ...hurt];
+      r = run(held);
+    }
+    return r;
+  }
+
+  /**
+   * LENDER-STARVES-3 (b): who of a civ works each tile two or more of its cities could work
+   * ("x,y" → city id). End Turn compares it before and after, so every shared tile that
+   * changed hands is logged, whichever path moved it.
+   */
+  sharedTileOwners(civId: number): Map<string, number> {
+    const map = this.map;
+    const out = new Map<string, number>();
+    if (!map) return out;
+    const mine = this.cities.filter((c) => c.civId === civId && c.size > 0 && Array.isArray(c.worked));
+    for (const c of mine) {
+      for (const w of c.worked) {
+        const tx = wrapX(map, c.x + w.dx);
+        const ty = c.y + w.dy;
+        const shared = mine.some((o) => o !== c && isWorkableOffset(dxw(map, o.x, tx), ty - o.y));
+        if (shared) out.set(`${tx},${ty}`, c.id);
+      }
+    }
+    return out;
+  }
+
+  /** Shared tiles the take / return code already logged this End Turn ("x,y"). */
+  declare private loggedTileMoves?: Set<string>;
+
+  /** Log every shared tile that went from one of the player's cities to another since `before`. */
+  private logSharedTileMoves(civId: number, before: Map<string, number>): void {
+    const map = this.map;
+    if (!map || civId !== this.config.playerCivId) return;
+    const after = this.sharedTileOwners(civId);
+    for (const [k, fromId] of before) {
+      const toId = after.get(k);
+      if (toId === undefined || toId === fromId || this.loggedTileMoves?.has(k)) continue;
+      const from = this.cities.find((c) => c.id === fromId);
+      const to = this.cities.find((c) => c.id === toId);
+      if (!from || !to) continue;
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      const t = map.tiles[y]?.[x];
+      const name = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'a').toLowerCase() : 'a';
+      this.logQuiet(`${to.name} now works the ${name} tile ${from.name} worked.`, 'city', to);
+      this.logQuiet(`${from.name}: ${to.name} now works one of its tiles (${name}).`, 'city', from);
+    }
   }
 
   /**
@@ -6559,12 +6753,16 @@ export class Game {
     if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
     ensureWorkedTiles(city, this.map);
     let invalid = false;
+    this.freedDisplaced = [];
     if (Array.isArray(city.displaced) && city.displaced.length) {
       const b = this.blockedTiles(city);
       const still: WorkedOffset[] = [];
       for (const o of city.displaced) {
         const why = tileWorkBlock(city, this.map, o.dx, o.dy, false, b);
-        if (!why) invalid = true; // the unit has gone: the tile is free again
+        if (!why) {
+          invalid = true; // the unit has gone: the tile is free again
+          (this.freedDisplaced ??= []).push({ dx: o.dx, dy: o.dy });
+        }
         else if (why.kind === 'unit') still.push(o);
         // taken by another city / now foreign land: a lasting change, forget it
       }
@@ -6573,8 +6771,25 @@ export class Game {
     }
     const before = JSON.stringify([city.worked, city.specialists]);
     if (invalid) {
-      arrangeCity(city, this.map);
+      const freed = (this.freedDisplaced ?? []).filter((o) => !city.worked.some((w) => w.dx === o.dx && w.dy === o.dy));
+      this.withNeighbourHolds(city, city, () => arrangeCity(city, this.map!));
       this.refreshCityMood(city);
+      // LENDER-STARVES-3 (c): the unit that blocked a tile left and the city works it again —
+      // said, so a starving city that recovers does not do so silently.
+      if (city.civId === this.config.playerCivId) {
+        for (const o of freed) {
+          if (!city.worked.some((w) => w.dx === o.dx && w.dy === o.dy)) continue;
+          const key = `${this.turn}:${city.id}:${o.dx},${o.dy}`;
+          const said = (this.retakeLogged ??= new Set<string>());
+          if (said.has(key)) continue;
+          for (const k of said) if (!k.startsWith(`${this.turn}:`)) said.delete(k);
+          said.add(key);
+          const t = this.map.tiles[city.y + o.dy]?.[wrapX(this.map, city.x + o.dx)];
+          const name = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'its').toLowerCase() : 'its';
+          const dir = `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
+          this.logQuiet(`${city.name} works its ${name} tile to the ${dir} again: the unit that blocked it has left.`, 'city', city);
+        }
+      }
       return JSON.stringify([city.worked, city.specialists]) !== before;
     }
     // Cheap check first (no mood): most cities are fed and pay their upkeep.
@@ -6583,7 +6798,7 @@ export class Game {
     const cur = this.arrangementMood({ ...city, worked: city.worked.map((o) => ({ ...o })), specialists: { ...city.specialists } });
     const curShields = cur.shields ?? 0;
     const trial: City = { ...city, worked: city.worked.map((o) => ({ ...o })), specialists: { ...city.specialists } };
-    arrangeCity(trial, this.map);
+    this.withNeighbourHolds(city, trial, () => arrangeCity(trial, this.map!));
     const next = this.arrangementMood({ ...trial, worked: trial.worked.map((o) => ({ ...o })), specialists: { ...trial.specialists } });
     const inOrder = (m: ArrangementMood) => m.unhappy + 2 * m.angry <= m.happy;
     const box = Math.max(0, city.food ?? 0);
@@ -6781,6 +6996,9 @@ export class Game {
     });
     this.safely('terrain work', () => this.processTerrainWork());
 
+    // LENDER-STARVES-3: who works each shared tile as the turn ends; compared after the AI phase.
+    this.loggedTileMoves = new Set();
+    const sharedBefore = this.sharedTileOwners(pid);
     // LENDER-STARVES-STILL: before any food is counted, the shared tiles among each civ's
     // cities are rebalanced in one pass, so the result does not depend on city order.
     this.safely('shared tiles', () => {
@@ -6865,6 +7083,7 @@ export class Game {
       // AI cities re-plan every citizen on their own turn (ai.manageMood → arrangeCity).
       for (const city of this.cities) if (city.civId === pid || city.displaced?.length || this.hasBorrowLinks(city)) this.governCity(city);
       this.rebalanceSharedTiles(pid);
+      this.logSharedTileMoves(pid, sharedBefore);
       // HASTINGS-SILENT-STARVE: fed when the turn was processed, starving now.
       for (const city of this.cities) {
         if (city.civId !== pid) continue;
@@ -7220,6 +7439,7 @@ export class Game {
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
     if (city.civId === this.config.playerCivId) this.foodAtTurnEnd.set(city.id, yld.food);
+    if (yld.food < 0) city.starvedTurn = this.turn;
     // Industrial pollution reads this turn's shield output (processCivEconomy runs after).
     this.cityShieldsThisTurn.set(city.id, yld.shields);
 
@@ -7287,7 +7507,7 @@ export class Game {
       // Rapture growth: celebrating Senate/Commonwealth cities grow each turn.
       city.food = Math.min(city.food, needed);
       city.size += 1;
-      arrangeOnGrowth(city, this.map);
+      this.withNeighbourHolds(city, city, () => arrangeOnGrowth(city, this.map!));
       this.log(`${city.name} celebrates and grows to size ${city.size} (rapture).`, 'city', city);
       if (city.civId === this.config.playerCivId) sfxCityGrowth();
     } else if (city.food >= needed) {
@@ -7295,7 +7515,7 @@ export class Game {
         city.food = city.food - needed + foodKeptOnGrowth(city, needed);
         city.size += 1;
         city.food = Math.min(city.food, foodNeeded(city) - 1);
-        arrangeOnGrowth(city, this.map);
+        this.withNeighbourHolds(city, city, () => arrangeOnGrowth(city, this.map!));
         this.log(`${city.name} grew to size ${city.size}.`, 'city', city);
         if (city.civId === this.config.playerCivId) sfxCityGrowth();
       } else {
