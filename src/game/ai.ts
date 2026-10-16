@@ -11,7 +11,7 @@ import { UNIT_TYPES, BUILDINGS, BARBARIAN_CIV_ID, TECHS, TERRAIN_YIELD } from '.
 import type { Game } from './game';
 import { findPath, landStepCost } from './pathfinding';
 import { isLand, isCoastal, isOcean } from './map';
-import { unlockedUnits, unlockedBuildings, availableTechs, ensureResearching } from './tech';
+import { unlockedUnits, unlockedBuildings, availableTechs, ensureResearching, RESEARCH_GOALS, SPACE_GOALS } from './tech';
 import {
   areAtWar,
   declareWar,
@@ -506,61 +506,6 @@ function manageGovernment(ctx: Ctx): void {
   startRevolution(civ, pick as CivState['government']);
   mem.lastGovChange = game.turn;
 }
-
-const RESEARCH_GOALS = [
-  'bronze_working',
-  'alphabet',
-  'ceremonial_burial',
-  'masonry',
-  'pottery',
-  'warrior_code',
-  'writing',
-  'code_of_laws',
-  'monarchy',
-  'currency',
-  'masonry',
-  'horseback_riding',
-  'the_wheel',
-  'polytheism',
-  'literacy',
-  'mathematics',
-  'philosophy',
-  'construction',
-  'trade',
-  'the_republic',
-  'iron_working',
-  'monotheism',
-  'feudalism',
-  'astronomy',
-  'university',
-  'banking',
-  'invention',
-  'gunpowder',
-  'sanitation',
-  'theology',
-  'navigation',
-  'physics',
-  'economics',
-  'democracy',
-  'theory_of_gravity',
-  'railroad',
-  'industrialization',
-  'conscription',
-  'electricity',
-  'the_corporation',
-  'refining',
-  'steel',
-  'electronics',
-  'automobile',
-  'computers',
-  'space_flight',
-  // Space race parts: drives and habitat modules.
-  'plastics',
-  'superconductor',
-];
-
-/** Late-game research plan: the spaceship's advances (tune). */
-const SPACE_GOALS = ['computers', 'space_flight', 'plastics', 'superconductor'];
 
 const MILITARY_GOALS = ['bronze_working', 'warrior_code', 'iron_working', 'feudalism', 'gunpowder', 'conscription'];
 
