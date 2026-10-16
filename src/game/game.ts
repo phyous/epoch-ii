@@ -8694,6 +8694,8 @@ export class Game {
     g.premadeStarts = null;
     g.endTurnLogTurn = null;
     g.cityIndex = null;
+    g.foodAtTurnEnd = new Map();
+    g.newlyStarving = new Set();
     // LOG-DIPLOMACY-HISTORY-LOST: saves before treaty history know today's status but not
     // when it began — record it with no turn (the card then shows nothing, not a wrong turn).
     if (!g.treatySince || typeof g.treatySince !== 'object' || Array.isArray(g.treatySince)) {

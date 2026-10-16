@@ -4689,7 +4689,7 @@ export class App {
         // HASTINGS-SILENT-STARVE: a city that went from fed to starving over the last End Turn
         // is named at once, however long its granary lasts — with the unit that blocks a
         // worked tile when that is why (BLOCKED-TILE-NO-FALLBACK).
-        const fresh = g.newlyStarving.has(c.id);
+        const fresh = !!g.newlyStarving?.has(c.id);
         const soon = turns <= 5 || fresh;
         const blocker = Array.isArray(c.displaced) && c.displaced.length ? c.displaced[0]! : null;
         const why = blocker ? ` ${this.unitOnTileLabel(c, wrapX(g.map, c.x + blocker.dx), c.y + blocker.dy)} stands on one of its worked tiles.` : '';
