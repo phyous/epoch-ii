@@ -3194,11 +3194,13 @@ export class MapRenderer {
     return frac * width + this.minimapOffsetX;
   }
 
+  /** Draws the minimap; returns the wrap rotation (tile columns) it was drawn with, so a save
+   * thumbnail can place its city markers in the same rotated columns. */
   renderMinimap(
     game: Game,
     canvas: HTMLCanvasElement,
     opts: { thumb?: boolean } = {}
-  ): void {
+  ): number {
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
     const h = canvas.height;
@@ -3298,7 +3300,7 @@ export class MapRenderer {
       ctx.stroke();
     }
     // Save thumbnails (saves2.ts) stop here: no camera rect, and the live rects stay intact.
-    if (opts.thumb) return;
+    if (opts.thumb) return off;
     // Viewport outline: the screen's true footprint (a skewed quad: the map is a diamond
     // projection). Drawn once, shifted into the rotated picture and clipped to the minimap,
     // so it can run off an edge but never doubles back on itself.
@@ -3324,6 +3326,7 @@ export class MapRenderer {
     ctx.lineWidth = 1.5 * k;
     ctx.stroke();
     ctx.restore();
+    return off;
   }
 }
 

@@ -431,7 +431,11 @@ export function refreshSavesInPlace(app: App): void {
       const m = metas.get(key);
       if (!m) continue;
       const raw = readThumb(key, m);
-      if (raw && THUMB_RE.test(raw) && thumbImgs.get(key)?.raw !== raw) {
+      // THUMB-PREDECODE-STALE: compare with the picture the card actually shows. The idle
+      // prewarm runs alongside and may already have cached the new picture under this key,
+      // so the cache alone said "unchanged" and ~200 of 342 cards kept the old one.
+      const shown = frame.firstElementChild instanceof HTMLImageElement ? frame.firstElementChild.getAttribute('src') : null;
+      if (raw && THUMB_RE.test(raw) && shown !== raw) {
         const img = thumbImage(key, raw);
         // Swap once decoded, so the old picture stays until the new one can paint.
         img.decode().then(
