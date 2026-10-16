@@ -11,16 +11,25 @@ import { sfxUiConfirm } from '../game/sound';
 
 const FILE_FORMAT = 'epoch-ii-save';
 
-/** Thumbnail size in CSS px (stored at 1.5x; the card draws it pixelated). */
+/** Thumbnail frame in CSS px (3:2). The card shows it at 120x80 (96x64 on phones). */
 export const THUMB_W = 120;
 export const THUMB_H = 80;
-const THUMB_SCALE = 1.5;
 /**
- * SAVE-STORAGE-FULL: thumbnails are stored per save, so they count against the quota.
- * Measured on a T300 medium map: 240×160 webp q0.72 = 6.6K chars (the old setting);
- * 180×120 webp q0.5 = 4.0K (jpeg fallback, Safari: 4.6K). The card shows 120×80 CSS px.
+ * THUMB-HALF-SIZE: stored at 90x60 (0.75x of the card), smoothed up by the card's CSS.
+ * Measured: a T421 late game 180x120 webp q0.5 = 3,079 chars, 90x60 = 1,535 (-50%); QA's
+ * prod thumbnails averaged 3.6K chars, 27% of the store. Saves written before this are
+ * re-encoded in the background (thumbShrink.ts).
  */
-const THUMB_MAX = 5000;
+const THUMB_SCALE = 0.75;
+/** Stored thumbnail size; mirrored by thumbShrink.ts. */
+export const THUMB_STORE_W = Math.round(THUMB_W * THUMB_SCALE);
+export const THUMB_STORE_H = Math.round(THUMB_H * THUMB_SCALE);
+/**
+ * SAVE-STORAGE-FULL: thumbnails count against the quota. 90x60 webp q0.5 is ~0.8K (early
+ * game) to ~2.5K chars (a crowded long game); the jpeg fallback (Safari) ~1.1K to 2.8K.
+ * Anything above this cap tries a lower quality, then stores no picture.
+ */
+const THUMB_MAX = 3000;
 
 /**
  * Minimap thumbnail of the running game for the Save/Load cards: the explored part of the
@@ -76,13 +85,16 @@ export function saveThumbnail(app: App): string | undefined {
     return undefined;
   }
   const out = document.createElement('canvas');
-  out.width = THUMB_W * THUMB_SCALE;
-  out.height = THUMB_H * THUMB_SCALE;
+  out.width = THUMB_STORE_W;
+  out.height = THUMB_STORE_H;
   const ctx = out.getContext('2d');
   if (!ctx) return undefined;
   ctx.fillStyle = '#0a0f16';
   ctx.fillRect(0, 0, out.width, out.height);
-  ctx.imageSmoothingEnabled = false;
+  // THUMB-HALF-SIZE: ~1 px per tile now, so the 4 px/tile minimap is averaged down
+  // (nearest-neighbour would drop whole tiles and coastlines).
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   const k = Math.min(out.width / sw, out.height / sh);
   const dw = sw * k;
   const dh = sh * k;

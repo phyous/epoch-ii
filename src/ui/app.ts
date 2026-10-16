@@ -36,6 +36,7 @@ import {
   TECH_NODE_W,
   TECH_NODE_H,
 } from '../game/tech';
+import { scheduleThumbShrink, thumbShrinkDebug } from './thumbShrink';
 import { hasSave, latestSave, listSaves, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
@@ -774,6 +775,14 @@ export class App {
     // index) in the background; an open Save/Load list then shows the freed space.
     (window as unknown as { __epochSaveStore: typeof saveStoreDebug }).__epochSaveStore = saveStoreDebug;
     scheduleSaveMigration(() => {
+      const host = this.root.querySelector('[data-testid="saves-modal"]');
+      if (!host) return;
+      if (this.screen === 'saves') this.showSaves();
+      else if (this.screen === 'title') this.showSaves(true);
+    });
+    // THUMB-HALF-SIZE: older 180x120 thumbnails are re-encoded at 90x60 in idle slices.
+    (window as unknown as { __epochThumbShrink: typeof thumbShrinkDebug }).__epochThumbShrink = thumbShrinkDebug;
+    scheduleThumbShrink(() => {
       const host = this.root.querySelector('[data-testid="saves-modal"]');
       if (!host) return;
       if (this.screen === 'saves') this.showSaves();
