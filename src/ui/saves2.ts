@@ -118,7 +118,7 @@ export function saveThumbnail(app: App): string | undefined {
 /**
  * THUMB-HALF-SIZE-SOFT: at 90x60 the minimap's city icons blur away, so the player's cities
  * are drawn again on top of the downscaled picture, crisp: a 2x2 dot in the civ colour, and the
- * capital (Palace) as a gold 6 px star with a thin dark outline.
+ * capital (Palace) as a gold ringed dot with a thin dark outline.
  */
 function drawThumbCityMarkers(
   ctx: CanvasRenderingContext2D,
@@ -133,7 +133,12 @@ function drawThumbCityMarkers(
   // Even pixel positions: a 2x2 dot then fills one whole chroma block of the webp/jpeg
   // encoding (4:2:0) instead of being smeared across four.
   const even = (v: number) => Math.round(v / 2) * 2;
-  const at = (c: { x: number; y: number }) => [even(f.ox + (f.mx(c.x) - f.sx + 0.5) * f.k), even(f.oy + (c.y - f.sy + 0.5) * f.k)] as const;
+  // Clamped inside the frame (with room for the capital mark's outline), never cut off.
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const at = (c: { x: number; y: number }) =>
+    [clamp(even(f.ox + (f.mx(c.x) - f.sx + 0.5) * f.k), 2, W - 6), clamp(even(f.oy + (c.y - f.sy + 0.5) * f.k), 2, H - 6)] as const;
   const capital = mine.find((c) => c.buildings.includes('palace')) ?? null;
   for (const c of mine) {
     if (c === capital) continue;
@@ -144,7 +149,8 @@ function drawThumbCityMarkers(
     ctx.fillRect(x, y, 2, 2);
   }
   if (capital) {
-    // A gold 4x4 star (corners cut) on a dark backing.
+    // A ringed dot: a gold ring (6 px, corners cut) with a dark centre, on a dark outline.
+    // At 90x60 a 5-point star is a blob; the ring reads as "capital", unlike a gold square.
     const [x, y] = at(capital);
     ctx.fillStyle = 'rgba(6, 8, 12, 0.85)';
     ctx.fillRect(x - 1, y - 2, 6, 8);
@@ -152,6 +158,8 @@ function drawThumbCityMarkers(
     ctx.fillStyle = '#ffd34d';
     ctx.fillRect(x, y - 1, 4, 6);
     ctx.fillRect(x - 1, y, 6, 4);
+    ctx.fillStyle = '#140f08';
+    ctx.fillRect(x + 1, y + 1, 2, 2);
   }
   ctx.restore();
 }

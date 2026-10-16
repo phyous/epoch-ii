@@ -159,13 +159,13 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         ctx.drawImage(img, 0, 0);
         const d = ctx.getImageData(0, 0, c.width, c.height).data;
         let gold = 0;
-        for (let i = 0; i < d.length; i += 4) if (d[i]! > 200 && d[i + 1]! > 160 && d[i + 2]! < 140 && d[i]! - d[i + 2]! > 110) gold++;
+        for (let i = 0; i < d.length; i += 4) if (d[i]! > 180 && d[i + 1]! > 150 && d[i + 2]! < 150 && d[i]! - d[i + 2]! > 60) gold++;
         (window as unknown as { __thumbUrl: string }).__thumbUrl = t;
         // THUMB-MARKERS-IGNORE-WRAP-ROTATION: where the capital is in the picture. Round maps
         // are drawn rotated with the capital mid-map; the picture is the explored box (in those
         // rotated columns), padded by 2 and grown to 3:2, fitted into 90x60.
         const goldAt: { x: number; y: number }[] = [];
-        for (let i = 0, p = 0; i < d.length; i += 4, p++) if (d[i]! > 200 && d[i + 1]! > 160 && d[i + 2]! < 140 && d[i]! - d[i + 2]! > 110) goldAt.push({ x: p % c.width, y: Math.floor(p / c.width) });
+        for (let i = 0, p = 0; i < d.length; i += 4, p++) if (d[i]! > 180 && d[i + 1]! > 150 && d[i + 2]! < 150 && d[i]! - d[i + 2]! > 60) goldAt.push({ x: p % c.width, y: Math.floor(p / c.width) });
         const g = (window as unknown as W).__epochGame;
         const pid = g.config.playerCivId;
         const W0 = g.map.width;
@@ -181,7 +181,7 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         else { const want = Math.min(H0, Math.ceil(sw / 1.5)); sy = Math.max(0, Math.min(H0 - want, sy - Math.floor((want - sh) / 2))); sh = want; }
         const k = Math.min(90 / sw, 60 / sh);
         const capPx = cap ? { x: (90 - sw * k) / 2 + (mx(cap.x) - sx + 0.5) * k, y: (60 - sh * k) / 2 + (cap.y - sy + 0.5) * k } : null;
-        // The star (about 20 gold px) covers the capital's pixel and the 4 px below / right of it.
+        // The capital's gold ring (about 16 px) covers its pixel and the 4 px below / right of it.
         const onCap = capPx ? goldAt.filter((q) => q.x >= capPx.x - 3 && q.x <= capPx.x + 5 && q.y >= capPx.y - 3 && q.y <= capPx.y + 5).length : 0;
         return { len: t.length, w: img.naturalWidth, h: img.naturalHeight, gold, wrap: !!g.map.wrap, onCap, capPx };
       });
