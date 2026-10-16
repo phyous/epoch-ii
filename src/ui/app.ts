@@ -1933,6 +1933,11 @@ export class App {
       );
     }
     this.root.querySelector('[data-testid="units-here"]')!.addEventListener('click', (ev) => this.onUnitsHereClick(ev));
+    // GOTO-ZERO-MOVE-DESELECT: the 450 ms hop to the next unit after an order is for a player
+    // who waits. Any press or key after the order (selecting a unit, pressing Goto) is the
+    // player acting, so the pending hop is dropped: it must never switch the unit under them.
+    // Capture phase: runs before the handler, which may arm a new hop for its own order.
+    for (const type of ['pointerdown', 'keydown'] as const) this.root.addEventListener(type, () => this.cancelAutoAdvance(), true);
     this.root.querySelector('[data-testid="coach-mark-x"]')!.addEventListener('click', (ev) => {
       if (this.tipShown) markTipSeen(this.tipShown.id);
       this.hideTip();
@@ -3169,7 +3174,7 @@ export class App {
     this.autoAdvanceTimer = window.setTimeout(() => {
       this.autoAdvanceTimer = null;
       const g2 = this.game;
-      if (!g2 || this.screen !== 'playing' || this.targetMode || this.pendingAttack || this.gotoPreview) return;
+      if (!g2 || this.screen !== 'playing' || this.targetMode || this.pendingAttack || this.gotoPreview || this.gotoMode) return;
       if (g2.selectedUnitId !== id) return;
       const cur = g2.selectedUnit();
       if (cur && cur.movesLeft > 0) return;
@@ -3178,6 +3183,12 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+
+  cancelAutoAdvance(): void {
+    if (this.autoAdvanceTimer === null) return;
+    window.clearTimeout(this.autoAdvanceTimer);
+    this.autoAdvanceTimer = null;
+  }
 
   /** Goto that ends next to a foreign city / enemy: act when the unit arrives. */
   /** Act-on-arrival targets; `gx, gy` is where the Goto itself ends (beside the target). */
@@ -3451,7 +3462,10 @@ export class App {
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
       hint.classList.remove('odds-mode');
-      hint.innerHTML = `<span class="goto-hint-text">Goto: tap / click a destination</span>
+      // GOTO-ZERO-MOVE-DESELECT: a unit with no moves left is re-targeted all the same; the
+      // new destination applies from next turn, and the hint says so.
+      const later = u.movesLeft <= 0 ? ' · no moves left: it sets off next turn' : '';
+      hint.innerHTML = `<span class="goto-hint-text">Goto: tap / click a destination${later}</span>
         <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel goto">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
       hint.querySelector('[data-testid="btn-goto-cancel"]')!.addEventListener('click', (ev) => {
@@ -4745,13 +4759,15 @@ export class App {
             // LENDER-STARVES-3 (c): say when the neighbour cannot spare it (QA T418: London named
             // Canterbury's grassland, which Canterbury needed, and never took it).
             const t0 = all[0]!;
-            return `its ${p.terrain} tile to the ${p.dir} is worked by ${t0.by.name}${t0.spare ? '' : t0.canLend ? ', but that tile alone would not feed it' : ', which cannot spare it'}`;
+            return `its ${p.terrain} tile to the ${p.dir} is worked by ${t0.by.name}${t0.spare ? '' : ', which would starve without it'}`;
           }
           const by = new Map<string, number>();
           for (const t of all) by.set(t.by.name, (by.get(t.by.name) ?? 0) + 1);
           const names = [...by].map(([n, k]) => (by.size > 1 ? `${n} (${k})` : n));
           const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-          return `${all.length} of its tiles are worked by ${list}${all.some((t) => t.spare) ? '' : all.some((t) => t.canLend) ? ', but they would not feed it' : ', which cannot spare them'}`;
+          // STARVE-WARN-WHY-NOT-TAKEN (Overseer): one phrasing for why a neighbour's tile is not
+          // taken — the city working it would starve too.
+          return `${all.length} of its tiles are worked by ${list}${all.some((t) => t.spare) ? '' : ', which would starve without them'}`;
         };
         if (blocked.length) {
           const w = blocked.map((o) => {

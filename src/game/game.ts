@@ -482,6 +482,8 @@ export const CITY_SIGHT = 2;
 
 /** GOTO-UNEXPLORED-WANDERS: turns a Goto through the unknown may go without getting closer. */
 export const GOTO_GIVE_UP_TURNS = 4;
+/** GOTO-SEA-WANDER: path cost of an unexplored tile with no known land beside it, for a coast-only ship. */
+export const SEA_GUESS_COST = 1.5;
 
 /** LENDER-CITY-STARVES: turns a city that took a lent tile back is not asked to lend again. */
 const LEND_COOLDOWN_TURNS = 10;
@@ -2151,6 +2153,29 @@ export class Game {
     const optimistic = !!opts?.optimistic && !this.civs[civ]?.isBarbarian;
     const unknown = (t: { explored: boolean[] }) => optimistic && !t.explored[civ];
     gx = wrapX(this.map, gx);
+    // The Trireme's coast rule (Seafaring / Lighthouse lift it).
+    const coastRule = ut.domain === 'sea' && !!ut.coastalOnly && !techOpenOcean(this.civs[civ]!) && !this.hasWonder(civ, 'lighthouse');
+    // GOTO-SEA-WANDER: findPath lets any unit onto its goal tile (attacks, cities), so a known
+    // open-sea goal was accepted, previewed and only failed on the last step. The player's
+    // coast-only ship is refused it up front ("No route").
+    const goalTile = tileAt(this.map, gx, gy);
+    if (coastRule && civ === this.config.playerCivId && goalTile && goalTile.explored[civ] && isOcean(goalTile) && !this.nearLand(gx, gy)) return [];
+    // GOTO-SEA-WANDER: an unexplored tile is a guess. For a coast-only ship a guess with no
+    // known land beside it is likely open sea it may not enter; at cost 1 the plan kept
+    // betting on the nearest unseen gap, and each reveal sent the ship further along the
+    // coast and back (b176-8: an Eridu Trireme looping round the city for a tile 2 east).
+    // Such guesses cost more, so known coastal water and guesses along the known coast win
+    // (1.5: on 362 synthetic coasts it cut the wandering turns most; dearer guesses made the
+    // ship swing between both ends of a coast instead).
+    const knownLandBeside = (x: number, y: number): boolean => {
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const n = tileAt(this.map, wrapX(this.map, x + dx), y + dy);
+          if (n && n.explored[civ] && !isOcean(n)) return true;
+        }
+      return false;
+    };
     return findPath(
       this.map,
       unit.x,
@@ -2160,12 +2185,7 @@ export class Game {
       (t) => {
         if (unknown(t)) return true;
         if (!this.canUnitEnter(unit, t.x, t.y)) return false;
-        if (
-          ut.domain === 'sea' &&
-          ut.coastalOnly &&
-          !techOpenOcean(this.civs[unit.civId]!) &&
-          !this.hasWonder(unit.civId, 'lighthouse')
-        ) {
+        if (coastRule) {
           // Stay near coast unless Seafaring. The player's goal too (strict coast rule);
           // AI planners may still aim a Trireme at an open-sea tile.
           const goalOk = unit.civId !== this.config.playerCivId && t.x === gx && t.y === gy;
@@ -2180,7 +2200,7 @@ export class Game {
         return !(c && !alliedCity && !(ut.spy || ut.caravan) && !(t.x === gx && t.y === gy));
       },
       (t, from) => {
-        if (unknown(t)) return 1;
+        if (unknown(t)) return coastRule && !knownLandBeside(t.x, t.y) ? SEA_GUESS_COST : 1;
         if (ut.domain === 'sea' || ut.domain === 'air') return 1;
         // Rail is free in play; give it a tiny path cost so A* still prefers short routes.
         return Math.max(
@@ -6627,10 +6647,41 @@ export class Game {
     return this.rebalanceSharedTiles(city.civId);
   }
 
-  /** The displaced tiles governCityLayout just found free again (scratch for the log line). */
-  declare private freedDisplaced?: WorkedOffset[];
-  /** "turn:city:dx,dy" retake lines already said this turn (several passes per End Turn). */
-  declare private retakeLogged?: Set<string>;
+  /**
+   * BLOCKER-LEFT-SPURIOUS: the player's cities' blocked tiles as the player saw them when End
+   * Turn was pressed (persisted `displaced`), with the tiles each worked then. A unit walking
+   * across a worked tile during the AI phase blocks it only for a moment; the city puts the
+   * citizen back on its own, and that is no news.
+   */
+  private blockedAtTurnStart(): Map<number, { blocked: WorkedOffset[]; worked: Set<string> }> {
+    const out = new Map<number, { blocked: WorkedOffset[]; worked: Set<string> }>();
+    const pid = this.config.playerCivId;
+    for (const c of this.cities) {
+      if (c.civId !== pid || !Array.isArray(c.displaced) || !c.displaced.length || !Array.isArray(c.worked)) continue;
+      out.set(c.id, { blocked: c.displaced.map((o) => ({ dx: o.dx, dy: o.dy })), worked: new Set(c.worked.map((w) => `${w.dx},${w.dy}`)) });
+    }
+    return out;
+  }
+
+  /**
+   * LENDER-STARVES-3 (c) / BLOCKER-LEFT-SPURIOUS: after End Turn, each tile that was blocked by
+   * a unit when the player pressed it, and that the city works again now, is said once.
+   */
+  private logBlockedTilesRetaken(before: Map<number, { blocked: WorkedOffset[]; worked: Set<string> }>): void {
+    if (!this.map) return;
+    for (const [id, b] of before) {
+      const city = this.cities.find((c) => c.id === id && c.civId === this.config.playerCivId);
+      if (!city || !Array.isArray(city.worked)) continue;
+      for (const o of b.blocked) {
+        if (b.worked.has(`${o.dx},${o.dy}`)) continue;
+        if (!city.worked.some((w) => w.dx === o.dx && w.dy === o.dy)) continue;
+        const t = this.map.tiles[city.y + o.dy]?.[wrapX(this.map, city.x + o.dx)];
+        const name = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'its').toLowerCase() : 'its';
+        const dir = `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
+        this.logQuiet(`${city.name} works its ${name} tile to the ${dir} again: the unit that blocked it has left.`, 'city', city);
+      }
+    }
+  }
 
   /**
    * LENDER-STARVES-3 (b): while `city` re-places its citizens on its own (a blocked tile came
@@ -6753,7 +6804,6 @@ export class Game {
     if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
     ensureWorkedTiles(city, this.map);
     let invalid = false;
-    this.freedDisplaced = [];
     if (Array.isArray(city.displaced) && city.displaced.length) {
       const b = this.blockedTiles(city);
       const still: WorkedOffset[] = [];
@@ -6761,7 +6811,6 @@ export class Game {
         const why = tileWorkBlock(city, this.map, o.dx, o.dy, false, b);
         if (!why) {
           invalid = true; // the unit has gone: the tile is free again
-          (this.freedDisplaced ??= []).push({ dx: o.dx, dy: o.dy });
         }
         else if (why.kind === 'unit') still.push(o);
         // taken by another city / now foreign land: a lasting change, forget it
@@ -6771,25 +6820,10 @@ export class Game {
     }
     const before = JSON.stringify([city.worked, city.specialists]);
     if (invalid) {
-      const freed = (this.freedDisplaced ?? []).filter((o) => !city.worked.some((w) => w.dx === o.dx && w.dy === o.dy));
       this.withNeighbourHolds(city, city, () => arrangeCity(city, this.map!));
       this.refreshCityMood(city);
-      // LENDER-STARVES-3 (c): the unit that blocked a tile left and the city works it again —
-      // said, so a starving city that recovers does not do so silently.
-      if (city.civId === this.config.playerCivId) {
-        for (const o of freed) {
-          if (!city.worked.some((w) => w.dx === o.dx && w.dy === o.dy)) continue;
-          const key = `${this.turn}:${city.id}:${o.dx},${o.dy}`;
-          const said = (this.retakeLogged ??= new Set<string>());
-          if (said.has(key)) continue;
-          for (const k of said) if (!k.startsWith(`${this.turn}:`)) said.delete(k);
-          said.add(key);
-          const t = this.map.tiles[city.y + o.dy]?.[wrapX(this.map, city.x + o.dx)];
-          const name = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'its').toLowerCase() : 'its';
-          const dir = `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
-          this.logQuiet(`${city.name} works its ${name} tile to the ${dir} again: the unit that blocked it has left.`, 'city', city);
-        }
-      }
+      // The tile coming free is said once per End Turn (logBlockedTilesRetaken), not here:
+      // this runs on several passes, and for units that only walked across.
       return JSON.stringify([city.worked, city.specialists]) !== before;
     }
     // Cheap check first (no mood): most cities are fed and pay their upkeep.
@@ -6923,8 +6957,10 @@ export class Game {
     // Treaty changes the player made this turn are dated this turn.
     this.syncTreatyHistory();
     this.endTurnLogTurn = this.turn + 1;
+    const blocked = this.blockedAtTurnStart();
     try {
       this.endTurnSteps();
+      this.logBlockedTilesRetaken(blocked);
     } finally {
       this.endTurnLogTurn = null;
     }

@@ -1,0 +1,233 @@
+import { test, expect, type Page } from '@playwright/test';
+import * as fs from 'fs';
+import { fileURLToPath } from 'url';
+import { Game } from '../src/game/game';
+import { resolveDiploEvent } from '../src/game/diplomacy';
+
+/**
+ * fix/goto-zero-move-followups
+ *  GOTO-ZERO-MOVE-DESELECT (QA b176-4 ~T78, prod #125/#126 notes): a settler on Goto with 0
+ *    moves left, Goto pressed — the selection jumped to the next unit (a Warrior) and that unit
+ *    went into Goto mode. The 450 ms hop to the next unit armed by the last order fired after
+ *    the player had pressed Goto. The unit stays selected, can be re-targeted, and the hint says
+ *    the new goal applies next turn.
+ *  BLOCKER-LEFT-SPURIOUS (#127 follow-up, QA b175-34-end T408→420): "…works its X tile to the D
+ *    again: the unit that blocked it has left." for tiles no unit had blocked when End Turn was
+ *    pressed (AI units crossing worked tiles mid-turn), and repeated. Said only for a tile that
+ *    was blocked at End Turn and is worked again after it.
+ *  GOTO-SEA-WANDER (b176-8 ~T122–127, Eridu Trireme to a tile 2 east, pre-existing — same on
+ *    eafc33e): a known open-sea goal was accepted for a coast-only ship (findPath always lets a
+ *    unit onto its goal) and failed only on the last step; unexplored tiles were planned as cheap
+ *    open water, so each reveal sent the Trireme further along the coast and back.
+ * (The one starvation phrasing, ", which would starve without it", is checked in
+ *  lender-city-starves.spec.ts.)
+ */
+type W = Window & { __epochGame: any; __epochApp: any };
+
+async function boot(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+    localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?scenario=tiny');
+  await page.getByTestId('play-screen').waitFor({ timeout: 30_000 });
+}
+
+async function tileClient(page: Page, x: number, y: number) {
+  return page.evaluate(([tx, ty]) => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const r = w.__epochApp.renderer;
+    const s = r.tileToScreen(tx, ty, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    const rect = r.canvas.getBoundingClientRect();
+    return { x: rect.left + s.x, y: rect.top + s.y };
+  }, [x, y]);
+}
+
+test.describe('GOTO-ZERO-MOVE-DESELECT', () => {
+  test('Goto on a 0-move unit already on Goto keeps it selected and re-targets it (no hop to the next unit)', async ({ page }) => {
+    await boot(page);
+    const ids = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const a = w.__epochApp;
+      const p = g.config.playerCivId;
+      a.hideOverlay();
+      const c = g.cities.find((x: any) => x.civId === p);
+      for (const u of g.units) if (u.civId === p) Object.assign(u, { movesLeft: 0, orders: 'fortify' });
+      const s = g.spawnUnit(p, 'settler', c.x + 1, c.y);
+      const wr = g.spawnUnit(p, 'warrior', c.x, c.y);
+      s.movesLeft = 0;
+      for (const [dx, dy] of [[4, 1], [4, -1], [-4, 1], [-4, -1], [3, 3], [-3, -3], [0, 4], [0, -4]]) if (g.setGoto(s, c.x + dx, c.y + dy)) break;
+      g.selectedUnitId = s.id;
+      g.cameraX = s.x;
+      g.cameraY = s.y;
+      a.updateHUD();
+      a.renderActionBar();
+      // The last order armed the hop to the next unit (as Go / a confirmed Goto does).
+      a.maybeAutoAdvance();
+      return { s: s.id, w: wr.id, sx: s.x, sy: s.y, goal: s.gotoPath?.[s.gotoPath.length - 1] ?? null, orders: s.orders };
+    });
+    expect(ids.orders).toBe('goto');
+    await page.locator('[data-action="goto"]:visible').first().click();
+    await page.waitForTimeout(1000);
+    const st = await page.evaluate(() => {
+      const w = window as unknown as W;
+      return { sel: w.__epochGame.selectedUnitId, gotoMode: w.__epochApp.gotoMode, hint: document.querySelector('[data-testid="goto-hint"]')?.textContent ?? '' };
+    });
+    expect(st.sel).toBe(ids.s);
+    expect(st.gotoMode).toBe(true);
+    expect(st.hint).toContain('no moves left: it sets off next turn');
+    // Re-target: preview, then confirm with a second tap on the same tile.
+    const tgt = await page.evaluate(({ id, goal }) => {
+      const g = (window as unknown as W).__epochGame;
+      const u = g.units.find((v: any) => v.id === id);
+      for (const [dx, dy] of [[-2, 0], [2, 0], [0, 2], [0, -2], [-2, 1], [2, -1], [-1, 2], [1, -2]]) {
+        const x = u.x + dx;
+        const y = u.y + dy;
+        if (goal && x === goal.x && y === goal.y) continue;
+        if (g.findUnitPath(u, x, y, { optimistic: true }).length) return { x, y };
+      }
+      return null;
+    }, { id: ids.s, goal: ids.goal });
+    expect(tgt).not.toBeNull();
+    const pt = await tileClient(page, tgt!.x, tgt!.y);
+    await page.mouse.click(pt.x, pt.y);
+    await page.waitForTimeout(500);
+    await page.mouse.click(pt.x, pt.y);
+    await page.waitForTimeout(1000);
+    const after = await page.evaluate((id) => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const u = g.units.find((v: any) => v.id === id);
+      return { sel: g.selectedUnitId, x: u.x, y: u.y, orders: u.orders, goal: u.gotoPath?.[u.gotoPath.length - 1] ?? null };
+    }, ids.s);
+    expect([after.x, after.y]).toEqual([ids.sx, ids.sy]);
+    expect(after.orders).toBe('goto');
+    expect(after.goal).toEqual(tgt);
+  });
+});
+
+function loadReal(): any {
+  const exp = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/b175-34-end.save.json', import.meta.url)), 'utf8'));
+  const store = new Map<string, string>(Object.entries(exp.items as Record<string, string>));
+  store.set('epoch-ii-save-index', JSON.stringify({ [exp.entry.key]: { ...exp.entry } }));
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+  };
+  const g = (Game as any).tryLoad(exp.entry.key);
+  if (!g) throw new Error('b175-34-end did not load');
+  return g;
+}
+
+const dirOf = (o: { dx: number; dy: number }) => `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
+
+test.describe('BLOCKER-LEFT-SPURIOUS: the real b175-34-end save, T408 → T420', () => {
+  test('"…again: the unit that blocked it has left." only for a tile blocked at End Turn and worked after it, never twice', () => {
+    test.setTimeout(240_000);
+    const g = loadReal();
+    expect(g.turn).toBe(408);
+    const pid = g.config.playerCivId;
+    const snap = () =>
+      new Map<string, { blocked: { dx: number; dy: number }[]; worked: { dx: number; dy: number }[] }>(
+        g.cities.filter((c: any) => c.civId === pid).map((c: any) => [c.name, { blocked: [...(c.displaced ?? [])], worked: [...(c.worked ?? [])] }])
+      );
+    const seen = new Set(g.logEntries ?? []);
+    const bad: string[] = [];
+    let said = 0;
+    let before = snap();
+    while (g.turn < 420) {
+      g.endTurn();
+      for (const d of [...(g.pendingDiplomacy ?? [])]) resolveDiploEvent(g, d, true);
+      const fresh = (g.logEntries ?? []).filter((e: any) => !seen.has(e));
+      for (const e of fresh) seen.add(e);
+      const civP = g.civs[pid];
+      if (!civP.researching && civP.techs.includes('the_corporation') && !civP.techs.includes('genetic_engineering')) civP.researching = 'genetic_engineering';
+      const bristol = g.cities.find((c: any) => c.civId === pid && c.name === 'Bristol');
+      if (bristol && !bristol.production) g.setProduction(bristol.id, 'university');
+      const after = snap();
+      const lines = fresh.map((e: any) => String(e.text)).filter((t: string) => / again: the unit that blocked it has left\.$/.test(t));
+      if (new Set(lines).size !== lines.length) bad.push(`T${g.turn}: repeated: ${lines.join(' | ')}`);
+      for (const l of lines) {
+        said++;
+        const m = /^(.+?) works its .+ tile to the ([a-z-]+) again/.exec(l);
+        const city = m?.[1] ?? '';
+        const dir = m?.[2] ?? '';
+        const b = before.get(city);
+        const a = after.get(city);
+        const has = (list: { dx: number; dy: number }[] | undefined, o: { dx: number; dy: number }) => !!list?.some((w) => w.dx === o.dx && w.dy === o.dy);
+        const real = b?.blocked.some((o) => dirOf(o) === dir && !has(b.worked, o) && has(a?.worked, o));
+        if (!real) bad.push(`T${g.turn}: ${l} (no tile ${dir} of ${city} was blocked at End Turn and worked after it)`);
+      }
+      before = after;
+    }
+    expect(bad).toEqual([]);
+    // The real ones are still said (London / Oxford / Hastings got their tiles back).
+    expect(said).toBeGreaterThan(0);
+  });
+});
+
+/** A small all-ocean, unexplored world with a landmass x 4..20, y 4..20 and a city at (20,12). */
+function seaWorld(extraLand: [number, number][] = [], water: [number, number][] = []) {
+  const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 7, barbarians: 'off' } as any) as any;
+  const m = g.map;
+  for (const row of m.tiles) for (const t of row) Object.assign(t, { terrain: 'ocean', improvement: null, special: null, river: false, road: false, rail: false, hut: false, explored: t.explored.map(() => false) });
+  g.units = [];
+  g.cities = [];
+  for (let y = 4; y <= 20; y++) for (let x = 4; x <= 20; x++) m.tiles[y][x].terrain = 'grassland';
+  for (const [x, y] of extraLand) m.tiles[y][x].terrain = 'grassland';
+  for (const [x, y] of water) m.tiles[y][x].terrain = 'ocean';
+  const cx = 20;
+  const cy = 12;
+  g.foundCity(g.spawnUnit(0, 'settler', cx, cy));
+  for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++) m.tiles[y][x].explored[0] = true;
+  const tri = g.spawnUnit(0, 'trireme', cx, cy);
+  tri.movesLeft = g.unitMoveAllowance(tri);
+  return { g, tri, cx, cy };
+}
+
+test.describe('GOTO-SEA-WANDER', () => {
+  test('a known open-sea goal is no route for the player\'s Trireme: no preview path, the order is refused', () => {
+    const { g, tri, cx, cy } = seaWorld();
+    // (23,12): three tiles off the coast, explored, no land beside it.
+    g.map.tiles[cy][cx + 3].explored[0] = true;
+    expect(g.nearLand(cx + 3, cy)).toBe(false);
+    expect(g.findUnitPath(tri, cx + 3, cy, { optimistic: true })).toEqual([]);
+    expect(g.setGoto(tri, cx + 3, cy)).toBe(false);
+    expect([tri.x, tri.y, tri.orders]).toEqual([cx, cy, 'none']);
+    // A coastal goal is still fine.
+    expect(g.findUnitPath(tri, cx + 1, cy + 2, { optimistic: true }).length).toBeGreaterThan(0);
+  });
+
+  test('Goto 3 tiles east across a strip of open sea: the Trireme keeps near the city and arrives (main: 9 tiles south and back, 8 turns)', () => {
+    // A synthetic coast like Eridu's: open sea one tile off the coast between the city and the
+    // goal, the goal itself unexplored beside unseen land (seed case k48 of 362).
+    const { g, tri, cx, cy } = seaWorld(
+      [[23, 7], [24, 10], [24, 11], [25, 14], [26, 15], [25, 16]],
+      [[19, 10], [19, 11], [19, 14], [18, 15], [20, 15], [18, 16]]
+    );
+    const gx = cx + 3;
+    const gy = cy;
+    expect(g.setGoto(tri, gx, gy)).toBe(true);
+    let far = Math.abs(tri.y - cy);
+    let t = 0;
+    for (; t < 30 && tri.orders === 'goto'; t++) {
+      g.turn++;
+      tri.movesLeft = g.unitMoveAllowance(tri);
+      g.advanceGoto(tri);
+      far = Math.max(far, Math.abs(tri.y - cy));
+    }
+    expect([tri.x, tri.y]).toEqual([gx, gy]);
+    expect(t).toBeLessThanOrEqual(6);
+    expect(far).toBeLessThanOrEqual(6);
+  });
+});
