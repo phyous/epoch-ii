@@ -479,6 +479,9 @@ const AUTO_THREAT_SCAN = 3;
 /** Civ II sight: cities 2 tiles, most units 1 (see unitVision). */
 export const CITY_SIGHT = 2;
 
+/** GOTO-UNEXPLORED-WANDERS: turns a Goto through the unknown may go without getting closer. */
+export const GOTO_GIVE_UP_TURNS = 4;
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -584,6 +587,8 @@ export class Game {
   playerHutFinds: string[] = [];
   /** Advances the player gained outside their own research, for the UI to announce (gainTech). Not persisted. */
   playerTechGains: PlayerTechGain[] = [];
+  /** VILLAGE-TECH-SCHOLARS-TEXT: how the player gained each advance not from research (this session). */
+  techGainVia = new Map<string, TechGainVia>();
   /** CITY-DESTROYED-NO-FEEDBACK: the player's captures / razings this session, for the toast. */
   playerConquests: PlayerConquest[] = [];
   /**
@@ -2208,6 +2213,10 @@ export class Game {
   clearGoto(unit: Unit): void {
     if (unit.gotoPath) unit.gotoPath = null;
     if (unit.orders === 'goto') unit.orders = 'none';
+    delete unit.gotoLen;
+    delete unit.gotoBest;
+    delete unit.gotoStall;
+    delete unit.gotoTurn;
   }
 
   /**
@@ -2237,6 +2246,10 @@ export class Game {
     this.clearActivity(unit);
     unit.orders = 'goto';
     unit.gotoPath = path;
+    delete unit.gotoLen;
+    delete unit.gotoBest;
+    delete unit.gotoStall;
+    delete unit.gotoTurn;
     this.noteKnownFoes(unit);
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
@@ -2350,6 +2363,13 @@ export class Game {
       }
       if (unit.civId === this.config.playerCivId && unit.gotoPath?.length && this.checkOrderInterrupt(unit)) break;
     }
+    if (unit.orders === 'goto' && unit.gotoPath?.length && this.gotoGivesUp(unit, moved)) {
+      this.clearGoto(unit);
+      const why = `No way to (${goal.x},${goal.y}) has turned up through the unexplored land.`;
+      this.log(`${ut.name} gave up its Goto to (${goal.x},${goal.y}): no way there has turned up through the unexplored land.`, 'info', unit);
+      if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why };
+      return moved;
+    }
     if (unit.orders === 'goto' && (!unit.gotoPath || unit.gotoPath.length === 0)) {
       unit.gotoPath = null;
       unit.orders = 'none';
@@ -2357,6 +2377,32 @@ export class Game {
       if (this.units.includes(unit)) this.noteArrival(unit);
     }
     return moved;
+  }
+
+  /**
+   * GOTO-UNEXPLORED-WANDERS: Goto plans optimistically through unexplored tiles (Civ II) and
+   * re-plans as they are revealed. When the hoped-for land keeps turning out to be water, each
+   * step reveals a longer way round: the unit walks on while its route never gets shorter —
+   * on an island it walked the whole coast for dozens of turns, never arriving. Counted once
+   * per turn the unit moved: a route that runs through the unknown, is no shorter than at
+   * the end of the last turn, and leaves the unit no nearer the goal than it has been is a
+   * stalled turn; GOTO_GIVE_UP_TURNS of them in a row and the
+   * order is given up (with a message). A detour that really closes in (the route shrinks
+   * every turn) and any route over known land are always followed to the end.
+   */
+  private gotoGivesUp(unit: Unit, moved: boolean): boolean {
+    if (unit.gotoTurn === this.turn || !moved) return false;
+    const path = unit.gotoPath ?? [];
+    const throughUnknown = path.some((p) => !tileAt(this.map, p.x, p.y)?.explored[unit.civId]);
+    // Steps to the goal along both axes, the short way round a round world.
+    const goal = path[path.length - 1];
+    const d = goal ? Math.abs(dxw(this.map, unit.x, goal.x)) + Math.abs(goal.y - unit.y) : 0;
+    const stalled = throughUnknown && unit.gotoLen !== undefined && path.length >= unit.gotoLen && d >= (unit.gotoBest ?? Infinity);
+    unit.gotoStall = stalled ? (unit.gotoStall ?? 0) + 1 : 0;
+    unit.gotoLen = path.length;
+    unit.gotoBest = Math.min(unit.gotoBest ?? Infinity, d);
+    unit.gotoTurn = this.turn;
+    return unit.gotoStall >= GOTO_GIVE_UP_TURNS;
   }
 
   /**
@@ -7449,6 +7495,7 @@ export class Game {
     }
     if (player) {
       (this.playerTechGains ??= []).push({ tech: id, via, from: fromCivId, midTurn: (this.endTurnLogTurn ?? null) === null, wasResearching });
+      (this.techGainVia ??= new Map()).set(id, via);
       this.checkGovernmentPrompt();
     }
     return true;
@@ -8785,6 +8832,7 @@ export class Game {
     g.lastCombatAt = null;
     g.playerHutFinds = [];
     g.playerTechGains = [];
+    g.techGainVia = new Map();
     g.playerConquests = [];
     g.playerSpaceArrivals = [];
     g.lastSpoils = { plunder: 0 };
