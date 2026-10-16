@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'fs';
 import { gunzipSync } from 'zlib';
 import { seedThumbStore } from './thumb-half-size-fixture';
 import { hudItem } from './hud-helpers';
+import { CIVS } from '../src/game/types';
 
 /**
  * #119 polish (QA / Overseer Lows):
@@ -72,7 +73,7 @@ test.describe('THUMB-DONE-RERENDER-LONGTASK', () => {
         new PerformanceObserver((l) => { for (const e of l.getEntries()) w.__longTasks.push({ start: e.startTime, dur: e.duration }); }).observe({ type: 'longtask', buffered: true });
       } catch { /* unsupported */ }
     });
-    await seedThumbStore(page, { count: 340 });
+    await seedThumbStore(page, { count: 342 });
     await page.goto('/');
     await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('btn-title-load').click();
@@ -82,7 +83,7 @@ test.describe('THUMB-DONE-RERENDER-LONGTASK', () => {
       cards.forEach((c, i) => ((c as unknown as { __tag: number }).__tag = i + 1));
       return { n: cards.length, meter: document.querySelector('[data-testid="save-storage-text"]')!.textContent, done: (window as unknown as W).__epochThumbShrink.stats()?.done ?? false };
     });
-    expect(before.n).toBe(340);
+    expect(before.n).toBe(342);
     expect(before.done).toBe(false);
     await waitShrunk(page);
     // In place: the meter drops and the first cards show their new 90x60 pictures.
@@ -111,10 +112,10 @@ test.describe('THUMB-DONE-RERENDER-LONGTASK', () => {
         const stale = frames.filter((f) => f.querySelector('img')?.getAttribute('src') !== localStorage.getItem(`epoch-ii-thumb-${f.dataset.thumbKey}`));
         return { frames: frames.length, stale: stale.length };
       }), { timeout: 60_000 })
-      .toEqual({ frames: 340, stale: 0 });
+      .toEqual({ frames: 342, stale: 0 });
     console.log(`[thumb-polish] long tasks after the re-encode finished: ${JSON.stringify(after.longAfterDone)}`);
-    expect(after.n).toBe(340);
-    expect(after.tagged).toBe(340);
+    expect(after.n).toBe(342);
+    expect(after.tagged).toBe(342);
     expect(after.longAfterDone.filter((d) => d > 50)).toEqual([]);
   });
 });
@@ -145,6 +146,10 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         });
       }
       await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay?.());
+      // The player's civ colour (the markers' own palette).
+      const civColor = CIVS[await page.evaluate(() => (window as unknown as W).__epochGame.config.playerCivId as number)]?.color ?? null;
+      expect(civColor, 'civ colour').toBeTruthy();
+      await page.evaluate((c) => ((window as unknown as { __epochCivColor?: string }).__epochCivColor = c as string), civColor);
       await (await hudItem(page, 'btn-save')).click();
       await expect(page.getByTestId('ui-toast')).toHaveText(/Game saved/i);
       const r = await page.evaluate(async () => {
@@ -183,7 +188,29 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         const capPx = cap ? { x: (90 - sw * k) / 2 + (mx(cap.x) - sx + 0.5) * k, y: (60 - sh * k) / 2 + (cap.y - sy + 0.5) * k } : null;
         // The capital's gold ring (about 16 px) covers its pixel and the 4 px below / right of it.
         const onCap = capPx ? goldAt.filter((q) => q.x >= capPx.x - 3 && q.x <= capPx.x + 5 && q.y >= capPx.y - 3 && q.y <= capPx.y + 5).length : 0;
-        return { len: t.length, w: img.naturalWidth, h: img.naturalHeight, gold, wrap: !!g.map.wrap, onCap, capPx };
+        // Every other city of the player: its 2x2 civ-colour dot is drawn on the city's own
+        // pixel (rotated column), inside the frame.
+        const civHex: string = (window as unknown as { __epochCivColor?: string }).__epochCivColor ?? '';
+        const civRgb = civHex ? [1, 3, 5].map((i) => parseInt(civHex.slice(i, i + 2), 16)) : null;
+        const even = (v: number) => Math.round(v / 2) * 2;
+        const ox = (90 - sw * k) / 2;
+        const oy = (60 - sh * k) / 2;
+        const dots = g.cities
+          .filter((x: any) => x.civId === pid && x !== cap && mx(x.x) >= sx && mx(x.x) < sx + sw && x.y >= sy && x.y < sy + sh)
+          .map((x: any) => {
+            const px = even(ox + (mx(x.x) - sx + 0.5) * k);
+            const py = even(oy + (x.y - sy + 0.5) * k);
+            const inside = px >= 0 && px + 1 < 90 && py >= 0 && py + 1 < 60;
+            let near = Infinity;
+            if (inside && civRgb) for (const [ddx, ddy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+              const i = ((py + ddy!) * c.width + px + ddx!) * 4;
+              near = Math.min(near, Math.hypot(d[i]! - civRgb[0]!, d[i + 1]! - civRgb[1]!, d[i + 2]! - civRgb[2]!));
+            }
+            // A dot under the capital's ring (drawn last) is covered by it.
+            const underCap = !!capPx && Math.abs(px - capPx.x) <= 5 && Math.abs(py - capPx.y) <= 5;
+            return { inside, near: underCap ? 0 : near };
+          });
+        return { len: t.length, w: img.naturalWidth, h: img.naturalHeight, gold, wrap: !!g.map.wrap, onCap, capPx, dots };
       });
       if (process.env.THUMB_SHOT_DIR) {
         const url = await page.evaluate(() => (window as unknown as { __thumbUrl: string }).__thumbUrl);
@@ -202,6 +229,11 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         expect(r.capPx!.x).toBeGreaterThan(3);
         expect(r.capPx!.x).toBeLessThan(85);
         expect(r.onCap).toBeGreaterThanOrEqual(10);
+        const onColour = r.dots.filter((q: { near: number }) => q.near < 60).length;
+        console.log(`[thumb-polish] ${which}: ${r.dots.length} city dots, ${onColour} in the civ colour on the city's pixel`);
+        expect(r.dots.length).toBeGreaterThan(0);
+        expect(r.dots.every((q: { inside: boolean }) => q.inside)).toBe(true);
+        expect(onColour / r.dots.length).toBeGreaterThanOrEqual(0.75);
       }
     });
   }
