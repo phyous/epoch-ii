@@ -2372,7 +2372,8 @@ export class Game {
     if (unit.orders === 'goto' && unit.gotoPath?.length && this.gotoGivesUp(unit, moved)) {
       this.clearGoto(unit);
       const why = `No way to (${goal.x},${goal.y}) has turned up through the unexplored land.`;
-      this.log(`${ut.name} gave up its Goto to (${goal.x},${goal.y}): no way there has turned up through the unexplored land.`, 'info', unit);
+      // GOTO-GIVEUP-MSG-HIDDEN: tagged with the owner so the turn report and ticker show it.
+      this.log(`${ut.name} gave up its Goto to (${goal.x},${goal.y}): no way there has turned up through the unexplored land.`, 'info', unit, [unit.civId]);
       if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why };
       return moved;
     }
@@ -2408,7 +2409,20 @@ export class Game {
     unit.gotoLen = path.length;
     unit.gotoBest = Math.min(unit.gotoBest ?? Infinity, d);
     unit.gotoTurn = this.turn;
-    return unit.gotoStall >= GOTO_GIVE_UP_TURNS;
+    if (unit.gotoStall < GOTO_GIVE_UP_TURNS) return false;
+    // GOTO-GIVEUP-REACHABLE: a stall alone is not proof. Walking round an unexplored inlet or
+    // channel looks exactly like circling an island from the unit's side (the route stays
+    // as long and the unit drifts away from the goal for as long as the inlet is deep), so
+    // no turn count tells them apart. A land unit whose goal is on its own landmass always
+    // has a way there; it keeps following the coast and arrives (as before #123).
+    return !(goal && this.sameLandmass(unit, goal.x, goal.y));
+  }
+
+  /** A land unit standing on land, with the goal on the same landmass (always walkable). */
+  private sameLandmass(unit: Unit, gx: number, gy: number): boolean {
+    if (this.getUnitType(unit.typeId).domain !== 'land') return false;
+    const here = continentId(this.map, unit.x, unit.y);
+    return here >= 0 && here === continentId(this.map, gx, gy);
   }
 
   /**
