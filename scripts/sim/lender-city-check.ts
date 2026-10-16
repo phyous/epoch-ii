@@ -130,16 +130,23 @@ function grow(g: Game, c: City) {
   const { g, city, fol, hy } = setup(true);
   g.governCity(city);
   const first = city.borrowed?.[0]?.from;
-  check('Dover borrows (from Folkestone, scanned first)', first === fol.id, `from ${first}`);
+  // LENDER-STARVES-STILL: the lender that loses least gives the tile (Hythe has spare
+  // grassland, Folkestone only forest), not the one scanned first.
+  check('Dover borrows from the neighbour that loses least (Hythe)', first === hy!.id, `from ${first}`);
   let n = 0;
   while (yld(g, fol).food >= 0 && n++ < 6) grow(g, fol);
   for (let t = 0; t < 3; t++) g.endTurn();
-  check('Dover slipped back, then borrowed from Hythe instead', city.borrowed?.length === 1 && city.borrowed[0]!.from === hy!.id && yld(g, city).food >= 0, `borrowed ${JSON.stringify(city.borrowed)}, Dover food ${yld(g, city).food}`);
+  check('Dover still borrows from Hythe while Folkestone grows', city.borrowed?.length === 1 && city.borrowed[0]!.from === hy!.id && yld(g, city).food >= 0, `borrowed ${JSON.stringify(city.borrowed)}, Dover food ${yld(g, city).food}`);
   check('both lenders fed', yld(g, fol).food >= 0 && yld(g, hy!).food >= 0, `Folkestone ${yld(g, fol).food}, Hythe ${yld(g, hy!).food}`);
-  // The unit leaves: every borrowed tile goes back.
+  // The unit leaves: every borrowed tile goes back — after two End Turn checks in a row
+  // without need (TILE-PINGPONG hysteresis).
   g.units = g.units.filter((u) => u.civId !== 1 || Math.max(Math.abs(u.x - city.x), Math.abs(u.y - city.y)) > 2);
   g.endTurn();
-  check('unit gone: Dover gives the tile back and works its own grassland', !city.borrowed?.length && has(city, 1, 0) && owner(g, city.x - 1, city.y + 2) === 'Hythe' && yld(g, city).food >= 0, `Dover food ${yld(g, city).food}, (-1,2) by ${owner(g, city.x - 1, city.y + 2)}`);
+  check('TILE-PINGPONG: one turn after the unit left, Dover still holds the tile', city.borrowed?.length === 1, JSON.stringify(city.borrowed));
+  g.endTurn();
+  // Hythe has grassland to spare and would not work (-1,2) again: no flip between two fed
+  // cities — the borrow ends and the tile stays put.
+  check('unit gone: Dover works its own grassland again and the borrow ends', !city.borrowed?.length && has(city, 1, 0) && yld(g, city).food >= 0 && yld(g, hy!).food >= 0, `Dover food ${yld(g, city).food}, (-1,2) by ${owner(g, city.x - 1, city.y + 2)}, borrowed ${JSON.stringify(city.borrowed)}`);
 }
 
 {
