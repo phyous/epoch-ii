@@ -555,10 +555,92 @@ export function advanceResearchGoal(civ: CivState): string | null {
  * TECH-PICKER-HIDES-SUGGESTED: the science advisor's pick for the next advance, with the
  * advance it leads to. Civ II's advisors (and its AI) put leaving Despotism first: while the
  * civ is under Autocracy (Despotism) and does not know Monarchy, the next step toward it
- * (Code of Laws, then Monarchy). Null when there is no such advice.
+ * (Code of Laws, then Monarchy); otherwise the next step of the research plan (below).
+ * Null only when nothing is left to research.
  */
 export function adviseResearch(civ: CivState): { step: string; toward: string } | null {
-  if (civ.government !== 'autocracy' || civTechs(civ).includes('monarchy')) return null;
-  const step = nextGoalStep(civ, 'monarchy');
-  return step ? { step, toward: 'monarchy' } : null;
+  const known = civTechs(civ);
+  if (civ.government === 'autocracy' && !known.includes('monarchy')) {
+    const step = nextGoalStep(civ, 'monarchy');
+    if (step) return { step, toward: 'monarchy' };
+  }
+  // TECH-PICKER-ADVISED-NO-GOAL: otherwise the advisor reads the Civ II research plan (as the
+  // AI does): the next steps toward the first few unknown goals, weighed by AI value, earlier
+  // goals first. So the picker always has an advised advance to lead with and pre-select.
+  const goals = known.includes('electricity') ? [...SPACE_GOALS, ...RESEARCH_GOALS] : RESEARCH_GOALS;
+  const cands: { step: string; toward: string }[] = [];
+  for (const g of goals) {
+    if (known.includes(g)) continue;
+    const step = nextGoalStep(civ, g);
+    if (step && !cands.some((c) => c.step === step)) cands.push({ step, toward: g });
+    if (cands.length >= 3) break;
+  }
+  let best: { step: string; toward: string } | null = null;
+  let bs = -Infinity;
+  cands.forEach((c, i) => {
+    const s = (TECHS.find((t) => t.id === c.step)?.aiValue ?? 3) - i * 2;
+    if (s > bs) {
+      bs = s;
+      best = c;
+    }
+  });
+  return best;
 }
+
+/** Civ II AI research plan (goal list, in order); the AI and the science advisor share it. */
+export const RESEARCH_GOALS = [
+  'bronze_working',
+  'alphabet',
+  'ceremonial_burial',
+  'masonry',
+  'pottery',
+  'warrior_code',
+  'writing',
+  'code_of_laws',
+  'monarchy',
+  'currency',
+  'masonry',
+  'horseback_riding',
+  'the_wheel',
+  'polytheism',
+  'literacy',
+  'mathematics',
+  'philosophy',
+  'construction',
+  'trade',
+  'the_republic',
+  'iron_working',
+  'monotheism',
+  'feudalism',
+  'astronomy',
+  'university',
+  'banking',
+  'invention',
+  'gunpowder',
+  'sanitation',
+  'theology',
+  'navigation',
+  'physics',
+  'economics',
+  'democracy',
+  'theory_of_gravity',
+  'railroad',
+  'industrialization',
+  'conscription',
+  'electricity',
+  'the_corporation',
+  'refining',
+  'steel',
+  'electronics',
+  'automobile',
+  'computers',
+  'space_flight',
+  // Space race parts: drives and habitat modules.
+  'plastics',
+  'superconductor',
+];
+
+/** Late-game research plan: the spaceship's advances (tune). */
+export const SPACE_GOALS = ['computers', 'space_flight', 'plastics', 'superconductor'];
+
+

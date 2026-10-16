@@ -347,11 +347,124 @@ function crest(civId: number, cls = ''): string {
   return `<span class="sv-crest${cls ? ` ${cls}` : ''}" style="--crest:${c}" aria-hidden="true">${glyph('crown')}</span>`;
 }
 
-/** Card art: the stored minimap thumbnail, or an abyss plate with the crest (older saves). */
-function thumbHtml(m: SaveMeta): string {
+/**
+ * THUMBS-BLACK-ON-REOPEN: every Save/Load (re)build used to emit a fresh
+ * `<img src="data:…" loading="lazy" decoding="async">` per card, so each open re-ran
+ * lazy-load, the data-URL fetch and an async decode for every visible thumbnail, painting
+ * the frame's abyss-black background until each finished (1–2 s in a busy game). Now the
+ * decoded <img> element of each save is kept per key and moved into the new card, so a
+ * reopen shows the picture in the first frame; it is replaced only when the stored
+ * thumbnail changes. A picture still decoding sits on parchment, not black.
+ */
+const thumbImgs = new Map<string, { raw: string; img: HTMLImageElement }>();
+const THUMB_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+
+function thumbImage(key: string, raw: string): HTMLImageElement {
+  const hit = thumbImgs.get(key);
+  if (hit && hit.raw === raw) return hit.img;
+  const img = new Image(120, 80);
+  img.alt = '';
+  img.decoding = 'async';
+  img.src = raw;
+  thumbImgs.set(key, { raw, img });
+  img.decode().catch(() => undefined);
+  return img;
+}
+
+/** Put each card's (cached, decoded) picture into its frame. */
+function mountThumbs(root: ParentNode, raws: Map<string, string>): void {
+  root.querySelectorAll<HTMLElement>('.sv-thumb[data-thumb-key]').forEach((frame) => {
+    const key = frame.dataset.thumbKey!;
+    const raw = raws.get(key);
+    if (!raw) return;
+    setFrameImage(frame, thumbImage(key, raw));
+  });
+}
+
+function setFrameImage(frame: HTMLElement, img: HTMLImageElement): void {
+  const ready = img.complete && img.naturalWidth > 0;
+  frame.classList.toggle('is-loading', !ready);
+  if (!ready) img.addEventListener('load', () => frame.classList.remove('is-loading'), { once: true });
+  if (frame.firstElementChild !== img) frame.replaceChildren(img);
+}
+
+/**
+ * Decode every save's thumbnail ahead of the first Save/Load open, a few per idle slice
+ * (the app calls this once the game or title is up).
+ */
+export function prewarmSaveThumbs(): void {
+  const metas = listSaves();
+  let i = 0;
+  const step = (d?: { timeRemaining(): number }) => {
+    const t0 = performance.now();
+    while (i < metas.length && performance.now() - t0 < 6 && (!d || d.timeRemaining() > 1)) {
+      const m = metas[i++]!;
+      const raw = readThumb(m.key, m);
+      if (raw && THUMB_RE.test(raw)) thumbImage(m.key, raw);
+    }
+    if (i < metas.length) idleSlice(step);
+  };
+  idleSlice(step);
+}
+
+function idleSlice(cb: (d?: { timeRemaining(): number }) => void): void {
+  const ric = (globalThis as { requestIdleCallback?: (cb: (d: { timeRemaining(): number }) => void, o?: { timeout: number }) => number }).requestIdleCallback;
+  if (typeof ric === 'function') ric.call(globalThis, cb, { timeout: 1000 });
+  else setTimeout(() => cb(), 16);
+}
+
+/**
+ * THUMB-DONE-RERENDER-LONGTASK: after the background thumbnail re-encode, an open Save/Load
+ * screen updates in place (the storage meter, each card's size and the pictures that
+ * changed, a batch per idle slice) instead of rebuilding all ~340 cards in one task.
+ */
+export function refreshSavesInPlace(app: App): void {
+  const modal = app.root.querySelector('[data-testid="saves-modal"]') as HTMLElement | null;
+  if (!modal) return;
+  const meter = modal.querySelector('[data-testid="save-storage"]');
+  if (meter) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = storageHtml(app).trim();
+    if (tpl.content.firstElementChild) meter.replaceWith(tpl.content.firstElementChild);
+  }
+  const metas = new Map(listSaves().map((m) => [m.key, m]));
+  const frames = [...modal.querySelectorAll<HTMLElement>('.sv-thumb[data-thumb-key]')];
+  let i = 0;
+  const step = (d?: { timeRemaining(): number }) => {
+    const t0 = performance.now();
+    while (i < frames.length && performance.now() - t0 < 6 && (!d || d.timeRemaining() > 1)) {
+      const frame = frames[i++]!;
+      if (!frame.isConnected) continue;
+      const key = frame.dataset.thumbKey!;
+      const m = metas.get(key);
+      if (!m) continue;
+      const raw = readThumb(key, m);
+      // THUMB-PREDECODE-STALE: compare with the picture the card actually shows. The idle
+      // prewarm runs alongside and may already have cached the new picture under this key,
+      // so the cache alone said "unchanged" and ~200 of 342 cards kept the old one.
+      const shown = frame.firstElementChild instanceof HTMLImageElement ? frame.firstElementChild.getAttribute('src') : null;
+      if (raw && THUMB_RE.test(raw) && shown !== raw) {
+        const img = thumbImage(key, raw);
+        // Swap once decoded, so the old picture stays until the new one can paint.
+        img.decode().then(
+          () => frame.isConnected && setFrameImage(frame, img),
+          () => undefined
+        );
+      }
+      const bytes = modal.querySelector(`[data-testid="save-bytes-${key}"]`);
+      if (bytes) bytes.textContent = fmtStore(saveCost(key, m));
+    }
+    if (i < frames.length) idleSlice(step);
+  };
+  idleSlice(step);
+}
+
+/** Card art: the save's minimap thumbnail (mounted by mountThumbs), or an abyss plate with the crest (older saves). */
+function thumbHtml(m: SaveMeta, raws: Map<string, string>): string {
   const thumb = readThumb(m.key, m);
-  if (thumb && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(thumb)) {
-    return `<span class="sv-thumb"><img src="${thumb}" alt="" width="120" height="80" loading="lazy" decoding="async" /></span>`;
+  if (thumb && THUMB_RE.test(thumb)) {
+    raws.set(m.key, thumb);
+    return `<span class="sv-thumb" data-thumb-key="${esc(m.key)}"></span>`;
   }
   return `<span class="sv-thumb sv-thumb--none">${crest(m.civId, 'sv-crest--lg')}</span>`;
 }
@@ -589,6 +702,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   // One primary per view: Save (named form) in game; from the title, Load on the newest save.
   const newest = [...saves.values()].sort((a, b) => b.date - a.date || b.turn - a.turn)[0]?.key ?? null;
   const primaryLoad = !canSave ? newest : null;
+  const raws = new Map<string, string>();
   const row = (key: string, kind: 'quick' | 'manual' | 'auto' | 'named', label?: string) => {
     const m = saves.get(key);
     const title = esc(label ?? slotTitle(key, m));
@@ -626,7 +740,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     const expBtn = `<button type="button" class="btn btn--icon btn--sm btn--ghost sv-icon save-export" data-export="${key}" data-testid="export-${key}" title="Download this save as a file" aria-label="Export ${title} to a file">${glyph('unload')}</button>`;
     const kindLabel = kind === 'named' ? 'Named save' : kind === 'auto' ? 'Autosave' : kind === 'quick' ? 'Quick save' : 'Slot';
     return `<li class="sv-card${kind === 'named' ? ' named' : ''}${primaryLoad === key ? ' is-newest' : ''}" data-testid="save-row-${key}" style="--crest:${def?.color ?? '#8a7a5a'}">
-      ${thumbHtml(m)}
+      ${thumbHtml(m, raws)}
       <div class="sv-info">
         <div class="sv-eyebrow">${kind === 'named' ? kindLabel : title}</div>
         <div class="sv-title">${kind === 'named' ? `<span class="sv-name">${title}</span>` : `${crest(m.civId)}<span class="sv-name">${civName}</span>${leader ? `<span class="sv-leader">${leader}</span>` : ''}`}</div>
@@ -732,6 +846,8 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         }
       : null;
   if (!kept) host.innerHTML = body;
+  mountThumbs(host, raws);
+  for (const k of [...thumbImgs.keys()]) if (!saves.has(k)) thumbImgs.delete(k);
   if (prevScroll > 0) {
     const nextSvBody = host.querySelector('.sv-body') as HTMLElement | null;
     if (nextSvBody) nextSvBody.scrollTop = prevScroll;

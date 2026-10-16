@@ -153,7 +153,7 @@ function nextOptions(game: Game, beakers: number): { tech: TechDef; turns: numbe
   const goalStep = nextGoalStep(civ, goal);
   if (goal && goalStep) pinned.push({ id: goalStep, caption: goalStep === goal ? 'Your research goal' : `Toward your goal, ${name(goal)}` });
   const advice = adviseResearch(civ);
-  if (advice && !pinned.some((p) => p.id === advice.step)) pinned.push({ id: advice.step, caption: advice.step === advice.toward ? 'Advised: a better government than Despotism' : `Advised: leads to ${name(advice.toward)}` });
+  if (advice && !pinned.some((p) => p.id === advice.step)) pinned.push({ id: advice.step, caption: advice.step !== advice.toward ? `Advised: leads to ${name(advice.toward)}` : advice.toward === 'monarchy' ? 'Advised: a better government than Despotism' : 'Advised next' });
   const front = pinned.flatMap((p) => {
     const o = scored.find((x) => x.tech.id === p.id);
     return o ? [{ ...o, caption: p.caption }] : [];
