@@ -7,6 +7,7 @@
 import type { Game } from './game';
 import type { City, CivState, Unit } from './types';
 import { BARBARIAN_CIV_ID, CIVS, UNIT_TYPES } from './types';
+import { onCityShrinkAssign } from './economy';
 import { isLand } from './map';
 import { adjustAttitude, adjustReputation, areAtWar, declareWar } from './diplomacy';
 import { tileAt, wrapX, cheb } from './geo';
@@ -73,6 +74,7 @@ export function detonate(game: Game, x: number, y: number, byCivId: number): str
         c.size = Math.max(1, Math.ceil(c.size / 2));
         c.food = 0;
         c.worked = c.worked.slice(0, c.size);
+        onCityShrinkAssign(c, game.map); // TURN-REARRANGE-STARVES-CITY: size changed
       }
       if (isLand(t) && !c && game.rng.chance(FALLOUT_CHANCE)) t.fallout = true;
     }
@@ -150,8 +152,9 @@ export function checkMeltdowns(game: Game, civ: CivState, inDisorder: (c: City) 
     if (c.civId !== civ.id || !c.buildings.includes('nuclear_plant') || !inDisorder(c)) continue;
     if (!game.rng.chance(1 / 3)) continue;
     c.size = Math.max(1, Math.ceil(c.size / 2));
-    c.worked = c.worked.slice(0, c.size);
     c.buildings = c.buildings.filter((b) => b !== 'nuclear_plant');
+    c.worked = c.worked.slice(0, c.size);
+    onCityShrinkAssign(c, game.map); // TURN-REARRANGE-STARVES-CITY: size changed
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         const t = tileAt(game.map, c.x + dx, c.y + dy);
