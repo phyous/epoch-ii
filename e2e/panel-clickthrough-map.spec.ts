@@ -300,6 +300,41 @@ for (const vp of VIEWPORTS) {
       await ctx.close();
     });
 
+    test('TURNREPORT-X-CLICKTHROUGH (b176-5): a press on the X a beat after the report faded by itself is not a map tap', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      await reset(page);
+      await SURFACES[0]!.open(page);
+      const p = await overMap(page, 'btn-turn-report-close');
+      const before = await unitState(page);
+      if (!vp.touch) await page.mouse.move(2, vp.viewport.height - 2);
+      await page.evaluate(() => {
+        (window as any).__mapTaps = [];
+        (window as unknown as W).__epochApp.armTurnReportFade(250);
+      });
+      await page.waitForFunction(() => document.querySelector('[data-testid="turn-report"]')?.classList.contains('hidden'), null, { polling: 'raf' });
+      // Past the 400 ms rect / 300 ms map shields: the pointer was still on its way to the X.
+      await page.waitForTimeout(700);
+      if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+      else await page.mouse.click(p.x, p.y);
+      await expectMapUntouched(page, 'X pressed after the auto-fade', before);
+      await ctx.close();
+    });
+
+    if (!vp.touch)
+      test('TURNREPORT-X-CLICKTHROUGH (b176-5): the report never fades out from under the mouse', async ({ browser }) => {
+        const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+        await reset(page);
+        await SURFACES[0]!.open(page);
+        const b = (await page.getByTestId('turn-report').boundingBox())!;
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        await page.evaluate(() => (window as unknown as W).__epochApp.armTurnReportFade(250));
+        await page.waitForTimeout(1200);
+        await expect(page.getByTestId('turn-report')).not.toHaveClass(/hidden/);
+        await page.mouse.move(2, vp.viewport.height - 2);
+        await expect(page.getByTestId('turn-report')).toHaveClass(/hidden/, { timeout: 4000 });
+        await ctx.close();
+      });
+
     test("the Merchant's 'Tax rates' opens the tax screen; the press never reaches the map", async ({ browser }) => {
       const { ctx, page } = await open(browser, vp.touch, vp.viewport);
       await reset(page);

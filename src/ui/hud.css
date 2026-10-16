@@ -1490,3 +1490,14 @@
   background: linear-gradient(rgba(142, 42, 28, 0.6), rgba(142, 42, 28, 0.6)), var(--woodgrain), var(--oak-800);
   box-shadow: 0 0 0 2px #c0392b, var(--e2);
 }
+
+/* STORAGE-FULL-TOAST-COVERS-HEADER-390: on a phone the Save / Load sheet rises to just under
+   the top bar, where toasts sit — a save toast covered its title and save count. While that
+   sheet is open the toast drops to the bottom edge (over the list, which scrolls). */
+@media (max-width: 699px) and (min-height: 501px) {
+  .hud2 .ui-toast:has(~ .overlay:not(.hidden) > .saves-modal) {
+    top: auto;
+    bottom: calc(var(--safe-bottom, 0px) + 16px);
+    animation-name: toast-in;
+  }
+}

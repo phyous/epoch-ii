@@ -359,7 +359,9 @@ export function traitLabels(civId: number): string[] {
   return [
     p.aggression > 0 ? 'Aggressive' : p.aggression < 0 ? 'Peaceful' : 'Measured',
     p.expansion > 0 ? 'Expansionist' : p.expansion < 0 ? 'Perfectionist' : 'Balanced',
-    p.militarism > 0 ? 'Militaristic' : p.militarism < 0 ? 'Civilized' : 'Pragmatic',
+    // LEADER-TRAITS-CONTRADICT: this axis is what a leader builds (arms or improvements), not
+    // war-mindedness (that is aggression) — "Peaceful · Militaristic" read as a contradiction.
+    p.militarism > 0 ? 'Arms-first' : p.militarism < 0 ? 'Culture-first' : 'Pragmatic',
   ];
 }
 
@@ -1409,6 +1411,8 @@ export function withdrawTroops(game: Game, civId: number, hostId: number): numbe
   let n = 0;
   for (const u of troopsInTerritory(game, civId, hostId)) {
     const home = [...own].sort((a, b) => cheb(game.map, a.x, a.y, u.x, u.y) - cheb(game.map, b.x, b.y, u.x, u.y) || a.id - b.id)[0]!;
+    // GOTO-SILENT-DROP: the player's Goto ends here — named in the log.
+    game.noteGotoDropped(u, `stopped: withdrawn to ${home.name}`);
     u.x = home.x;
     u.y = home.y;
     u.movesLeft = 0;
@@ -1421,7 +1425,7 @@ export function withdrawTroops(game: Game, civId: number, hostId: number): numbe
   return n;
 }
 
-/** Refused proposals an AI tolerates from the human in one window (DIP-05). */
+/** Proposals an AI hears from the human in one window (DIP-05; refused or accepted). */
 export const PATIENCE_LIMIT = 3;
 /** Turns the AI refuses further talks once its patience is exhausted. */
 export const PATIENCE_WINDOW = 5;
@@ -1483,6 +1487,9 @@ export function proposeDeal(
   } catch (err) {
     console.error('executeProposal failed after the deal was accepted', err);
   }
+  // DIPLO-ALLIANCE-UNDER-PEACE: Civ II's patience counts every envoy, not just refusals —
+  // the Audience's "N of 3 proposals" drops when a treaty is signed too.
+  if (human && !gift) notePatience(game, toId);
   invalidateDiploCache(game);
   return { accepted: true, reason: v.reason, message };
 }

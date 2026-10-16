@@ -1286,6 +1286,9 @@ export class Game {
    * when the player knows every subject civ (so third-party contact/war/combat needs
    * both sides known), or when it happens on a tile the player can see right now.
    */
+  /** LOG-FOG-LEAK: a city's internal news (only an embassy reports it for a foreign city). */
+  static readonly CITY_INTERNAL_LOG = /\b(grew to size|grows to size|starved to size|built |must grow|is in civil disorder|restored order|from the queue|cannot continue|Production idle|founded!)/;
+
   logVisibleToPlayer(text: string, kind: GameLogEntry['kind'], at?: LogAt | City | Unit, civIds?: number[]): boolean {
     if (kind === 'victory') return true;
     const pid = this.config.playerCivId;
@@ -1295,7 +1298,14 @@ export class Game {
       if (typeof owner === 'number' && Number.isInteger(owner) && owner >= 0) subjects = [owner];
     }
     if (!subjects.length || subjects.includes(pid)) return true;
-    if (subjects.every((c) => this.playerKnowsCiv(c))) return true;
+    // LOG-FOG-LEAK: a foreign city's own affairs (growth, builds, starvation, disorder, its
+    // founding) are what a Civ II embassy reports — contact alone does not tell them. Seen
+    // on the map they still show; world news (wonders, captures, revolts) is unaffected.
+    const internal = kind === 'city' && Game.CITY_INTERNAL_LOG.test(text);
+    const me = this.civs[pid];
+    const knows = (c: number) =>
+      internal ? c === BARBARIAN_CIV_ID || !this.civs[c] || !!this.civs[c]!.isBarbarian || (Array.isArray(me?.embassies) && me!.embassies.includes(c)) : this.playerKnowsCiv(c);
+    if (subjects.every(knows)) return true;
     const pos = Game.logPos(at, text);
     if (pos.x !== undefined && pos.y !== undefined && this.map) {
       const t = this.map.tiles[pos.y]?.[pos.x];
@@ -2216,6 +2226,19 @@ export class Game {
     return unit.orders === 'goto' && (unit.gotoPath?.length ?? 0) > 0;
   }
 
+  /**
+   * GOTO-SILENT-DROP: a player's Goto that ends for a reason other than arrival or the
+   * player's own new order is named in the log ("Settlers' Goto to (12,8) stopped: …"),
+   * like the #115 'stopped' lines. Call before clearGoto. True when a line was logged.
+   */
+  noteGotoDropped(unit: Unit, why: string): boolean {
+    if (unit.civId !== this.config.playerCivId || !this.hasActiveGoto(unit)) return false;
+    const goal = unit.gotoPath![unit.gotoPath!.length - 1]!;
+    const name = this.getUnitType(unit.typeId).name;
+    this.log(`${name.endsWith('s') ? `${name}'` : `${name}'s`} Goto to (${goal.x},${goal.y}) ${why}.`, 'info', unit);
+    return true;
+  }
+
   clearGoto(unit: Unit): void {
     if (unit.gotoPath) unit.gotoPath = null;
     if (unit.orders === 'goto') unit.orders = 'none';
@@ -2298,6 +2321,11 @@ export class Game {
   /** Spend remaining moves along stored Goto path; clear on arrive / block. */
   advanceGoto(unit: Unit): boolean {
     if (unit.orders !== 'goto' || !unit.gotoPath?.length) {
+      // GOTO-SILENT-DROP: a Goto order left without a route says so.
+      if (unit.orders === 'goto' && unit.civId === this.config.playerCivId) {
+        const nm = this.getUnitType(unit.typeId).name;
+        this.log(`${nm.endsWith('s') ? `${nm}'` : `${nm}'s`} Goto was cancelled: it had no route left.`, 'info', unit);
+      }
       this.clearGoto(unit);
       return false;
     }
@@ -3169,6 +3197,7 @@ export class Game {
       pickDefender(unit, atWarDefs.length ? atWarDefs : defenders, tile, defCity, (d) =>
         techDefenseBonus(defenderCivOf(d), d, !!defCity)
       ) ?? defenders[0]!;
+    this.noteGotoDropped(defender, `stopped: attacked by ${CIVS[unit.civId] && unit.civId !== BARBARIAN_CIV_ID ? `the ${CIVS[unit.civId]!.adjective}` : 'Barbarian'} ${this.getUnitType(unit.typeId).name}`);
     this.clearGoto(defender);
     const result = resolveCombat(
       unit,
@@ -4251,13 +4280,15 @@ export class Game {
     const ut = UNIT_TYPES.find((u) => u.id === unit.typeId)!;
     unit.fortified = false;
     unit.fortifyTurns = 0;
+    // GOTO-SILENT-DROP: waking a unit on its way cancels the Goto — said, not just "awake".
+    const hadGoto = this.noteGotoDropped(unit, 'cancelled: the unit is awake and awaits orders');
     this.clearGoto(unit);
     this.clearActivity(unit);
     unit.orders = 'none';
     const saved = unit.movesBeforeOrder;
     if (unit.movesLeft <= 0 && saved && saved.turn === this.turn) unit.movesLeft = Math.max(0, saved.moves);
     unit.movesBeforeOrder = null;
-    this.log(`${ut.name} awake.`, 'info');
+    if (!hadGoto) this.log(`${ut.name} awake.`, 'info');
   }
 
   /**
@@ -6540,6 +6571,35 @@ export class Game {
     return calcCityYield(trial, this.map, civ, this.capitalDistance(trial), this.cities).food;
   }
 
+  /**
+   * WARN-DISBAND-FALSE-ALARM: true when End Turn's own layout check (governCity, run before
+   * the city's food is counted) will re-place this starving city's citizens so it is fed —
+   * the same decision governCityLayout makes, without changing anything. The look-ahead
+   * warning then has no shrink / disband to forecast.
+   */
+  turnCheckFeeds(city: City): boolean {
+    const civ = this.civs[city.civId];
+    if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
+    const clone = (c: City): City => ({ ...c, worked: c.worked.map((o) => ({ ...o })), specialists: { ...c.specialists } });
+    const foodOf = (c: City) => calcCityYield(c, this.map, civ, this.capitalDistance(c), this.cities).food;
+    if (Array.isArray(city.displaced) && city.displaced.length) {
+      const b = this.blockedTiles(city);
+      if (city.displaced.some((o) => !tileWorkBlock(city, this.map, o.dx, o.dy, false, b))) {
+        const t = clone(city);
+        arrangeCity(t, this.map);
+        return foodOf(t) >= 0;
+      }
+    }
+    if (foodOf(city) >= 0) return true;
+    const cur = this.arrangementMood(clone(city));
+    const trial = clone(city);
+    arrangeCity(trial, this.map);
+    const next = this.arrangementMood(clone(trial));
+    const inOrder = (m: ArrangementMood) => m.unhappy + 2 * m.angry <= m.happy;
+    if (inOrder(cur) && !inOrder(next)) return false;
+    return next.food >= 0;
+  }
+
   private governCityLayout(city: City, known?: CityYield): boolean {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
@@ -7332,10 +7392,18 @@ export class Game {
         if (popCost > 0 && city.size <= popCost) {
           // Civ II: a size-1 city cannot finish Settlers — hold the shields until it grows.
           city.shields = cost;
-          if (city.civId === this.config.playerCivId && city.disorderTurns === 0) {
-            this.log(`${city.name} must grow to size ${popCost + 1} before completing ${pt!.name}.`, 'city', city);
+          // SIZE2-NOTICE-SPAM: said once per hold (with what to do), not every turn.
+          if (city.civId === this.config.playerCivId && city.disorderTurns === 0 && city.popHoldNoted !== city.production) {
+            city.popHoldNoted = city.production!;
+            const left = Math.max(0, foodNeeded(city) - city.food);
+            const grows = foodGain > 0 ? Math.max(1, Math.ceil(left / foodGain)) : null;
+            const how = grows !== null
+              ? `it grows in ${plural(grows, 'turn')}; switch production meanwhile to use the shields`
+              : 'it is not growing: work more food tiles or switch production';
+            this.log(`${city.name} must grow to size ${popCost + 1} before completing ${pt!.name} — ${how}.`, 'city', city);
           }
         } else {
+          delete city.popHoldNoted;
           // Overflow carries into the next item (Civ II).
           city.shields -= cost;
           this.completeProduction(city);
@@ -7343,7 +7411,7 @@ export class Game {
           city.shieldCat = null;
           city.completedTurn = this.turn + 1;
         }
-      }
+      } else if (city.popHoldNoted) delete city.popHoldNoted;
     }
   }
 

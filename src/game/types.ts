@@ -446,6 +446,11 @@ export interface City {
    */
   displaced?: WorkedOffset[];
   /**
+   * SIZE2-NOTICE-SPAM: the build (a Settler-type unit) whose "must grow to size N" notice was
+   * already logged for this hold, so it is said once, not every turn (optional; old saves omit it).
+   */
+  popHoldNoted?: string;
+  /**
    * LENDER-CITY-STARVES: tiles this city borrowed from another of its civ's cities because a
    * foreign unit blocked one of its own (Game.borrowSharedTile). Absolute map coordinates; the
    * lender takes a tile back as soon as it would starve, and every tile goes back once the

@@ -215,6 +215,10 @@ test.describe('STARVE-WARN-WRONG-UNIT', () => {
       city.worked = [];
       city.specialists = { entertainer: city.size, taxman: 0, scientist: 0 };
       g.refreshCityMood(city);
+      // WARN-DISBAND-FALSE-ALARM (b176-4): all-entertainer layouts are re-arranged (and fed) by
+      // the engine at End Turn, so foresight rightly stays quiet; this test is about which unit
+      // is named, so take the deficit as one the turn check cannot fix.
+      g.turnCheckFeeds = () => false;
       const warns = app.foresightWarnings().map((w: any) => w.text);
       // Engine pick matches the warning.
       const pick = g.supportedUnits(city).find((u: any) => g.getUnitType(u.typeId).settler);

@@ -16,7 +16,15 @@ import { SPACE_CAPS, SPACE_PART_IDS, MODULE_LABEL, MODULE_KINDS, MODULE_KIND_CAP
 import type { SpaceModuleKind } from '../game/types';
 import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp, starveTurnsLeft } from '../game/economy';
 import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } from '../game/government';
-import { listSaves, deleteSlot, readThumb, saveCost, storageUsage, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
+import { listSaves, deleteSlot, readThumb, saveCost, storageUsage, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, STORAGE_FULL_MSG, type SaveMeta } from '../game/save';
+
+/**
+ * STORAGE-FULL-TOAST-COVERS-HEADER-390: inside Save / Load the full error is said in place
+ * (save-error); the toast keeps to its first sentence so it never covers the window's title.
+ */
+function saveToastText(err: string): string {
+  return err.startsWith(STORAGE_FULL_MSG) ? STORAGE_FULL_MSG : err;
+}
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
 import { saveNamed, defaultSaveName, exportSave, pickImportFile, evictedNote } from './saves2';
 import { emptyState, emptyRow } from './emptyState';
@@ -487,7 +495,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   const commitNamed = () => {
     const typed = nameInput.value;
     const r = saveNamed(app, typed);
-    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : r.error || 'Save failed', r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
+    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
     app.saveArmed = null;
     if (!r.ok) {
       // SAVE-STORAGE-FULL (a): a failed save keeps the typed name (and says why, in place).
@@ -756,7 +764,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       app.saveArmed = null;
       const r = key === QUICK_SLOT ? g!.save() : g!.saveToSlot(key);
       if (r.ok) sfxUiConfirm();
-      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : r.error || 'Save failed', r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
+      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
       saveErrorLive = r.ok ? null : r.error || 'Save failed';
       showSaves(app, opts);
     })

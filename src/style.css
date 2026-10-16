@@ -2295,6 +2295,17 @@ button[data-testid="btn-found"]:disabled {
   font-size: var(--fs-caption);
   line-height: 1;
 }
+.gov-lock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--ink-muted);
+}
+.gov-lock .glyph {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
 .gov-lock-label {
   font-size: var(--fs-micro);
   text-transform: uppercase;
@@ -2445,6 +2456,12 @@ button[data-testid="btn-found"]:disabled {
   color: var(--chrome-ink);
   /* Tall enough for 2×2 cards + deep-links; body flex-scrolls inside */
   max-height: 92dvh;
+}
+/* ADVISORS-DIALOG-JUMPS: a fixed height (the body scrolls), so the window's top stays put
+   from tab to tab and whatever the number of cities — it no longer re-centres on content.
+   Phones already show it full-screen (win--lg), so this is the desktop / tablet window. */
+@media (min-width: 700px) and (min-height: 501px) {
+  .overlay > .advisors-modal { height: min(820px, 92dvh); }
 }
 /* Modal max-height + titlebar used to clip modal-body bottom (overflow:hidden on .modal)
    even when the body scrollbar sat at the end — flex fill + no body max-height fixes it. */

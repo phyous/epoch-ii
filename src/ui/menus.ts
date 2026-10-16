@@ -67,10 +67,12 @@ function panelHtml(app: App): string {
           <span class="mi-check" aria-hidden="true">${chk ? glyph('check') : ''}</span><span class="mi-label">${esc(c.label)}</span>${key ? `<kbd class="mi-key">${esc(key)}</kbd>` : ''}</button></li>`;
       })
       .join('');
-    const unitHead = gr.id === 'orders' ? `<li class="mi-sub">${orders ? 'Active unit' : 'No unit selected'}</li>${orders}${cmds.length ? '<li class="mi-sep" role="separator"></li>' : ''}` : '';
+    // END-TURN-NOW-MOVES: the fixed orders (Next Unit … End Turn Now) come first, so they keep
+    // their place whatever unit is selected; the active unit's own orders follow.
+    const unitTail = gr.id === 'orders' ? `${cmds.length ? '<li class="mi-sep" role="separator"></li>' : ''}<li class="mi-sub">${orders ? 'Active unit' : 'No unit selected'}</li>${orders}` : '';
     return `<section class="menu-group" data-menu-group="${gr.id}" data-testid="menu-group-${gr.id}" aria-label="${gr.label}">
       <h3 class="menu-title">${gr.label}</h3>
-      <ul role="menu">${unitHead}${items}</ul>
+      <ul role="menu">${items}${unitTail}</ul>
     </section>`;
   }).join('');
 }

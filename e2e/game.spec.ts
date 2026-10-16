@@ -11394,7 +11394,8 @@ test.describe('play82: log fog + advisor ETA', () => {
     await expect(page.getByTestId('log-view')).not.toContainText(' meets ');
     await page.getByTestId('btn-modal-close').click();
 
-    // After contact with A, A's events show (log + ticker); B stays unknown, so A↔B news still hides.
+    // After contact with A, A's diplomacy shows; its city affairs need an embassy (LOG-FOG-LEAK).
+    // B stays unknown, so A↔B news still hides.
     const after = await page.evaluate(
       ([aId, bId]) => {
         const w = window as any;
@@ -11404,6 +11405,12 @@ test.describe('play82: log fog + advisor ETA', () => {
         me.met.push(aId);
         g.civs[aId].met.push(p);
         const cityA = g.cities.find((c: any) => c.civId === aId);
+        // LOG-FOG-LEAK: contact alone does not report A's city affairs (Civ II: an embassy does).
+        cityA.food = 9999;
+        g.processCity(cityA);
+        const hidden = `${cityA.name} grew to size ${cityA.size}.`;
+        if (g.logEntries.some((e: any) => e.text === hidden)) return { grew: 'LEAKED: ' + hidden, logs: [], status: '' };
+        (me.embassies ??= []).push(aId);
         cityA.food = 9999;
         g.processCity(cityA);
         const grew = `${cityA.name} grew to size ${cityA.size}.`;

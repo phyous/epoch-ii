@@ -517,6 +517,8 @@ export function cityLossFootnotes(messages: string[]): string[] {
 
 /** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
 const DISBAND_ARM_MS = 8000;
+/** SETTLER-JOIN-CITY-NO-CONFIRM: how long a first Join City tap waits for the second. */
+const JOIN_ARM_MS = 5000;
 /** BUY-CONFIRM-WINDOW-SHORT: the touch Buy tap-again window (same as Disband). */
 const BUY_ARM_MS = 8000;
 /** DISBAND-CONFIRM-TOAST: the toast shown on the first Disband press. */
@@ -685,6 +687,16 @@ export class App {
   } = null;
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
+  /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
+  joinArmedId: number | null = null;
+  joinArmTimer: number | null = null;
+  joinOpenedSheet = false;
+  clearJoinArm(): void {
+    if (this.joinArmTimer !== null) window.clearTimeout(this.joinArmTimer);
+    this.joinArmTimer = null;
+    this.joinArmedId = null;
+    this.joinOpenedSheet = false;
+  }
   disbandArmTimer: number | null = null;
   /** DISBAND-CONFIRM-TIMEOUT: when the armed Disband lapses, and the 1 s countdown ticker. */
   disbandArmUntil = 0;
@@ -1338,7 +1350,7 @@ export class App {
       const p = LEADER_TRAITS[c.id];
       const word = (v: number, hi: string, mid: string, lo: string) => (v > 0 ? hi : v < 0 ? lo : mid);
       const temper = p
-        ? [word(p.aggression, 'Aggressive', 'Measured', 'Peaceful'), word(p.expansion, 'Expansionist', 'Balanced', 'Perfectionist'), word(p.militarism, 'Militaristic', 'Pragmatic', 'Civilized')]
+        ? [word(p.aggression, 'Aggressive', 'Measured', 'Peaceful'), word(p.expansion, 'Expansionist', 'Balanced', 'Perfectionist'), word(p.militarism, 'Arms-first', 'Pragmatic', 'Culture-first')]
         : [];
       const chips = this.root.querySelector('[data-testid="ng-trait-chips"]');
       if (chips) {
@@ -2213,7 +2225,28 @@ export class App {
   /** Units put off with Wait ('w') this turn: the queue offers them again last (Civ II). */
   waitedUnits: { turn: number; ids: number[] } = { turn: 0, ids: [] };
 
-  selectNextMovableUnit(): boolean {
+  /**
+   * GOTO-CONFIRM-MAP-JUMPS: true when tile (x, y) sits comfortably inside the visible map —
+   * a tile's width from the edges, and above the phone's unit panel.
+   */
+  tileComfortablyOnScreen(x: number, y: number): boolean {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || !r.viewW || !r.viewH) return false;
+    const s = r.tileToScreen(x, y, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    const mx = 64 * g.zoom;
+    const my = 48 * g.zoom;
+    let bottom = r.viewH - my;
+    const panel = this.root.querySelector('[data-testid="unit-panel"]') as HTMLElement | null;
+    if (this.isCompact() && panel) {
+      const rc = r.canvas.getBoundingClientRect();
+      const pr = panel.getBoundingClientRect();
+      if (rc.height && pr.height && pr.top < rc.bottom) bottom = Math.min(bottom, ((pr.top - rc.top) * r.viewH) / rc.height - my);
+    }
+    return s.x >= mx && s.x <= r.viewW - mx && s.y >= my + 40 && s.y <= bottom;
+  }
+
+  selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean }): boolean {
     const g = this.game;
     if (!g) return false;
     if (this.waitedUnits.turn !== g.turn) this.waitedUnits = { turn: g.turn, ids: [] };
@@ -2229,8 +2262,12 @@ export class App {
     const idx = movable.findIndex((u) => u.id === cur);
     const next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
     g.selectedUnitId = next.id;
-    g.cameraX = next.x;
-    g.cameraY = next.y;
+    // GOTO-CONFIRM-MAP-JUMPS (Civ II): moving on to the next unit after an order recentres
+    // only when that unit is off screen (or near the edge) — the map no longer jumps.
+    if (!(opts?.keepCameraIfVisible && this.tileComfortablyOnScreen(next.x, next.y))) {
+      g.cameraX = next.x;
+      g.cameraY = next.y;
+    }
     sfxUnitSelect();
     return true;
   }
@@ -3169,7 +3206,7 @@ export class App {
       if (g2.selectedUnitId !== id) return;
       const cur = g2.selectedUnit();
       if (cur && cur.movesLeft > 0) return;
-      if (this.selectNextMovableUnit()) this.updateHUD();
+      if (this.selectNextMovableUnit({ keepCameraIfVisible: true })) this.updateHUD();
     }, 450);
   }
 
@@ -4753,10 +4790,17 @@ export class App {
           });
           const first = w[0]!;
           const lower = (u: string) => u.charAt(0).toLowerCase() + u.slice(1);
+          // MULTI-BLOCKED-WORDING: directions once each, as a list ("south, north-east and
+          // east"); when tiles share a direction the count leads ("4 of its tiles, to the …").
+          const dirs = [...new Set(w.map((x) => x.dir))];
+          const dirList = dirs.length > 1 ? `${dirs.slice(0, -1).join(', ')} and ${dirs[dirs.length - 1]}` : dirs[0];
+          const whoMany = w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units';
           const by_ =
             w.length === 1
               ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.unit)}`
-              : `its tiles to the ${w.map((x) => x.dir).join(' and ')} are blocked by ${w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units'}`;
+              : dirs.length === w.length
+                ? `its tiles to the ${dirList} are blocked by ${whoMany}`
+                : `${w.length} of its tiles, to the ${dirList}, are blocked by ${whoMany}`;
           // LENDER-CITY-STARVES: a tile it could fall back on that a neighbour needs is named too.
           const taken = fed ? '' : takenPhrase();
           cause = `${by_}, ${fed ? 'but Auto-assign can feed it' : taken ? `and ${taken}` : 'and no layout feeds it'}`;
@@ -4768,7 +4812,11 @@ export class App {
         // BLOCKED-TILE-NO-FALLBACK: a unit on the tile that fed the city — said every turn,
         // whatever the granary holds; otherwise up to 5 turns out (or at once when fresh).
         const soon = turns <= 5 || fresh || blocked.length > 0;
-        const show = foodUnit || c.size > 1 ? soon : turns === 1 || fresh || blocked.length > 0;
+        // WARN-DISBAND-FALSE-ALARM: End Turn re-places a starving city's citizens before its
+        // food is counted (Game.governCity, the Auto-assign optimiser). When that check will
+        // feed it, nothing shrinks or is disbanded — no threat to forecast.
+        const endTurnFeeds = fed && g.turnCheckFeeds(c);
+        const show = endTurnFeeds ? false : foodUnit || c.size > 1 ? soon : turns === 1 || fresh || blocked.length > 0;
         const text = show ? `${head}: ${cause} — ${tail}.` : '';
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
@@ -4946,6 +4994,22 @@ export class App {
     const midTurn = logs.slice(markAt + 1).filter((e) => e.turn === turnBefore);
     const gainedNames = [...this.midTurnTechNames];
     this.midTurnTechNames.clear();
+    // GOTO-SILENT-DROP: a route still on screen ("tap again to go") when the turn ends is the
+    // player's order (Civ II sets a Goto with one click): keep it rather than drop it unsaid.
+    const pv = this.gotoPreview;
+    if (pv && !pv.intent) {
+      const pu = g.units.find((x) => x.id === pv.unitId);
+      if (pu && pu.civId === g.config.playerCivId && (pv.gx !== pu.x || pv.gy !== pu.y)) {
+        const stack = this.stackMove && this.stackMove.ids.includes(pu.id) ? this.stackMove.ids : [pu.id];
+        for (const id of stack) {
+          const o = g.units.find((v) => v.id === id);
+          if (o && o.civId === g.config.playerCivId) g.setGoto(o, pv.gx, pv.gy);
+        }
+      }
+    } else if (pv?.intent) {
+      const pu = g.units.find((x) => x.id === pv.unitId);
+      if (pu) g.log(`${g.getUnitType(pu.typeId).name}: the Goto to (${pv.gx},${pv.gy}) was not confirmed, so no order was given.`, 'info', pu);
+    }
     this.clearGotoPreview();
     this.gotoMode = false;
     this.hideTileInfo();
@@ -5289,6 +5353,10 @@ export class App {
       } else if (covered) {
         covered = false;
         left = ms;
+      } else if (this.root.querySelector('[data-testid="turn-report"]:hover')) {
+        // TURNREPORT-X-CLICKTHROUGH: never fade out from under the mouse (it may be on the X);
+        // after it leaves, a short grace before the fade.
+        left = Math.max(left, 1500);
       } else {
         left -= step;
         if (left <= 0) {
@@ -5622,6 +5690,7 @@ export class App {
     // Any real order closes the phone sub-sheet (arming Disband reopens More below).
     const sheetWas = this.actionSheet;
     this.actionSheet = null;
+    if (action !== 'join' && this.joinArmedId !== null) this.clearJoinArm();
     // PLAY86 (ODDS-PREVIEW-STUCK): a command (Fortify, Sentry, Skip…) ends the odds preview.
     this.clearAttackPreview();
     if (action !== 'goto' && action !== 'improve-toggle' && action !== 'spy-menu') {
@@ -5862,6 +5931,27 @@ export class App {
         break;
       case 'join': {
         const city = g.cityAt(u.x, u.y);
+        // SETTLER-JOIN-CITY-NO-CONFIRM: a tap (or click) arms; the second tap within a few
+        // seconds joins. The J key (no event) joins at once, as Civ II does.
+        if (ev && this.joinArmedId !== u.id && u.movesLeft > 0 && city) {
+          this.joinArmedId = u.id;
+          if (this.joinArmTimer !== null) window.clearTimeout(this.joinArmTimer);
+          this.joinArmTimer = window.setTimeout(() => {
+            this.joinArmTimer = null;
+            if (this.joinArmedId === null) return;
+            this.joinArmedId = null;
+            if (this.actionSheet === 'more' && this.joinOpenedSheet) this.actionSheet = null;
+            this.joinOpenedSheet = false;
+            this.renderActionBar();
+          }, JOIN_ARM_MS);
+          const onBar = !!this.root.querySelector('[data-testid="action-buttons"] [data-action="join"]');
+          if (!onBar) this.actionSheet = 'more';
+          this.joinOpenedSheet = !onBar && sheetWas !== 'more';
+          this.renderActionBar();
+          this.showToast(`Tap Join City again to add ${plural(ut?.popCost ?? 1, 'citizen')} to ${city.name} (or press J).`, JOIN_ARM_MS);
+          return;
+        }
+        this.clearJoinArm();
         if (g.joinCity(u)) {
           sfxUiConfirm();
           this.selectNextMovableUnit();
@@ -6656,14 +6746,17 @@ export class App {
 
       // ——— Unit-specific orders ———
       // Join City (settlers in an own city)
+      // SETTLER-JOIN-CITY-NO-CONFIRM: Civ II keeps Join City in the Orders menu, away from
+      // Goto, so it lives in More here; a tap asks once more (the J key acts at once, as in Civ II).
       if (ut.popCost && ownCityHere) {
         const room = u.movesLeft > 0;
-        P[P.length] = btn('join', 'Join City', glyph('join'), {
+        const armed = this.joinArmedId === u.id && room;
+        S[S.length] = btn('join', armed ? 'Join? Tap again' : 'Join City', glyph('join'), {
           key: 'J',
           title: `Add ${ut.popCost} population to ${ownCityHere.name}`,
           disabled: !room,
           reason: room ? undefined : 'No moves left this turn.',
-          cls: 'act-primary-soft',
+          cls: armed ? 'act-primary-soft armed' : 'act-primary-soft',
         });
       }
       // Pillage (land military; PLAY99: every unit keeps the slot, disabled with the reason)
@@ -7862,7 +7955,17 @@ export class App {
       /* history is cosmetic */
     }
     // PLAY83: a village the player's unit entered (gold, mercenaries, scrolls…) always says so.
-    if (Array.isArray(g.playerHutFinds) && g.playerHutFinds.length) this.showToast(g.playerHutFinds.splice(0).join(' '));
+    if (Array.isArray(g.playerHutFinds) && g.playerHutFinds.length) {
+      const finds = g.playerHutFinds.splice(0);
+      this.showToast(finds.join(' '));
+      // VILLAGE-EVENT-REPEATED: a village found during the turn was told by this toast (Civ II
+      // shows the village's message once, when it happens) — the next turn report skips it.
+      const logs = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+      for (let i = logs.length - 1, n = 0; i >= 0 && n < 80; i--, n++) {
+        const e = logs[i]!;
+        if (e.turn === g.turn && !e.tag && finds.includes(String(e.text ?? ''))) e.tag = 'told';
+      }
+    }
     this.announceTechGains();
     this.announceConquests();
     this.announceSpaceArrivals();
@@ -7915,7 +8018,10 @@ export class App {
         }
         moodEl.innerHTML = `${this.sheetIcon('happy', 'Happy')}<span class="hud-num">${happy}</span>${this.sheetIcon('unhappy', 'Unhappy')}<span class="hud-num">${unhappy}</span>`;
         moodEl.classList.toggle('hud-mood-riot', riot > 0);
-        moodEl.title = `${happy} happy · ${unhappy} unhappy ${nounFor(unhappy, 'citizen')}${riot ? ` · ${riot} cit${riot === 1 ? 'y' : 'ies'} in disorder` : ''} — open the Domestic advisor`;
+        // HUD-MOOD-AFTER-ANARCHY: the counts are live; in anarchy all trade goes to luxuries
+        // (happy faces), which ends with the new government's rates — said so they read right.
+        const anarchyLux = g.playerCiv.anarchyTurns > 0 ? ' · Anarchy: all trade goes to luxuries until order returns' : '';
+        moodEl.title = `${happy} happy · ${unhappy} unhappy ${nounFor(unhappy, 'citizen')}${riot ? ` · ${riot} cit${riot === 1 ? 'y' : 'ies'} in disorder` : ''}${anarchyLux} — open the Domestic advisor`;
       }
     }
     const set = (sel: string, t: string) => {
@@ -7938,6 +8044,9 @@ export class App {
         const vet = VETERAN_LABELS[u.veteran] ?? 'Recruit';
         const home = g.cities.find((c) => c.id === u.homeCityId);
         const ship = u.embarkedOn !== null ? g.units.find((o) => o.id === u.embarkedOn) : undefined;
+        // SENTRY-COSTS-MOVE (Civ II): Sentry takes the unit out of the queue without spending
+        // its moves — the card shows the moves it keeps (waking gives them back this turn).
+        const sentryMoves = u.orders === 'sentry' && u.movesBeforeOrder && u.movesBeforeOrder.turn === g.turn ? Math.max(0, u.movesBeforeOrder.moves) : null;
         const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / Math.max(1, u.maxHp)) * 100)));
         const hpTone = hpPct > 60 ? 'go' : hpPct > 30 ? 'ochre' : 'war';
         const state = [
@@ -7954,11 +8063,11 @@ export class App {
                 <h3 class="uc-name" data-testid="unit-name">${ut.name}</h3>
                 ${u.veteran > 0 ? `<span class="uc-chip">${vet}</span>` : ''}
                 ${state.map((t) => `<span class="uc-chip uc-chip-state">${t}</span>`).join('')}
-                <span class="uc-home" title="Home city">${home ? escAttr(home.name) : 'No home'}</span>
+                <span class="uc-home" data-testid="unit-home" title="Home city (supports this unit)">${home ? `Home: ${escAttr(home.name)}` : 'No home city'}</span>
               </div>
               <div class="uc-stats">
                 <span>ATK <b>${ut.attack}</b></span><span>DEF <b>${ut.defense}</b></span>
-                <span>MOVES <b><span data-testid="unit-moves">${fmtMoves(u.movesLeft)}</span>/${g.unitMaxMoves(u.civId, u.typeId)}</b></span>
+                <span>MOVES <b><span data-testid="unit-moves">${fmtMoves(sentryMoves ?? u.movesLeft)}</span>/${g.unitMaxMoves(u.civId, u.typeId)}</b></span>
                 ${ut.firepower && ut.firepower > 1 ? `<span>FP <b>${ut.firepower}</b></span>` : ''}
                 ${ut.domain === 'air' ? `<span>FUEL <b>${u.fuel}/${u.maxFuel}</b></span>` : ''}
               </div>
@@ -8650,7 +8759,10 @@ export class App {
     // rate (Game.productionTurns), so it reads 'next turn', never '∞'.
     const readyNow = g.productionReadyAtTurnEnd(city);
     const prodTurnsN = prodId ? g.productionTurns(city, perTurn) : null;
-    const turnsLeft: number | string = coinage ? '—' : readyNow ? 'next turn' : prodTurnsN !== null ? prodTurnsN : prodId ? '∞' : '—';
+    // SIZE2-NOTICE-SPAM: a Settler-type build held for growth says what it waits for, not '∞'.
+    const holdPop = UNIT_TYPES.find((u) => u.id === prodId)?.popCost ?? 0;
+    const heldForSize = holdPop > 0 && city.size <= holdPop && prodTurnsN === null;
+    const turnsLeft: number | string = coinage ? '—' : readyNow ? 'next turn' : prodTurnsN !== null ? prodTurnsN : heldForSize ? `waits for size ${holdPop + 1}` : prodId ? '∞' : '—';
     const hurry = g.hurryInfo(city);
     const hurryLabel = hurry.ok
       ? `Buy for ${hurry.cost} gold`
@@ -9880,7 +9992,7 @@ export class App {
 
   /**
    * SUPPORTED-UNIT-ROW-NOT-CLICKABLE: a city's supported-unit row closes the city screen,
-   * centres the map on the unit and selects it (woken from Sentry / Fortify / sleep / Goto).
+   * centres the map on the unit and selects it (woken from Sentry / Fortify / sleep; a Goto is kept).
    */
   focusSupportedUnit(id: number): void {
     const g = this.game;
@@ -9891,7 +10003,8 @@ export class App {
     this.hideOverlay();
     g.screen = 'playing';
     this.screen = 'playing';
-    if (u.fortified || u.orders === 'sentry' || u.orders === 'sleep' || g.hasActiveGoto(u)) g.wakeUnit(u);
+    // GOTO-SILENT-DROP: a unit on its way keeps its Goto (selecting it is not an order).
+    if (u.fortified || u.orders === 'sentry' || u.orders === 'sleep') g.wakeUnit(u);
     g.selectedUnitId = u.id;
     g.cameraX = u.x;
     g.cameraY = u.y;
@@ -11069,7 +11182,10 @@ export class App {
         `<strong class="gov-name">${gov.name}</strong>`,
         isCurrent ? '<span class="gov-current-pip" title="Current">Current</span>' : '',
         isPending ? '<span class="gov-pending-pip" title="After anarchy">Next</span>' : '',
-        !unlocked ? `<span class="gov-lock" aria-hidden="true">▣</span><span class="gov-lock-label">${escAttr(reqTech?.name ?? 'Locked')}</span>` : '',
+        // GOV-LOCK-LABEL: a locked government says so, and what it needs ("Needs Monarchy").
+        !unlocked
+          ? `<span class="gov-lock-chip" data-testid="gov-lock-${gov.id}"><span class="gov-lock" aria-hidden="true">${glyph('lock')}</span><span class="gov-lock-label">${reqTech ? `Needs ${escAttr(reqTech.name)}` : 'Locked'}</span></span>`
+          : '',
       ]
         .filter(Boolean)
         .join('');
@@ -11111,7 +11227,12 @@ export class App {
         <div class="modal-body">
         <p data-testid="gov-current">Current: <strong>${curLabel}</strong>${anarchyNote}</p>
         <p class="gov-current-desc muted">${inAnarchy ? 'Civil disorder — no government until order is restored.' : cur.desc}</p>
-        <p class="gov-hint muted" data-testid="gov-anarchy-len">A revolution now means ${plural(anarchyLen, 'turn')} of anarchy${liberty ? ' (Hall of Free Assembly)' : ' (anarchy ends on the next Oedo year, every 4th turn)'}. Tap a government to compare, then confirm.</p>
+        <p class="gov-hint muted" data-testid="gov-anarchy-len">${
+          // GOV-ANARCHY-HINT-STALE: in anarchy the hint is the countdown, not the cost of a revolution.
+          inAnarchy
+            ? `Anarchy ends in ${plural(civ.anarchyTurns, 'turn')}${civ.pendingGovernment ? `; then ${getGovernment(civ.pendingGovernment).name} takes effect` : ''}.`
+            : `A revolution now means ${plural(anarchyLen, 'turn')} of anarchy${liberty ? ' (Hall of Free Assembly)' : ' (anarchy ends on the next Oedo year, every 4th turn)'}. Tap a government to compare, then confirm.`
+        }</p>
         <div class="gov-grid" data-testid="gov-grid">
           ${cards}
         </div>
@@ -11671,6 +11792,7 @@ export class App {
       this.pediaSelectedId = discTech?.id ?? null;
       this.showPedia();
     });
+    this.syncSciencePickerSelection(overlay);
   }
 
   /** Science picker: highlight the chosen row and enable Begin Research, in place. */
@@ -11679,6 +11801,13 @@ export class App {
     overlay.querySelectorAll<HTMLElement>('.science-pick-row').forEach((el) => el.classList.toggle('selected', !!sel && el.dataset.tech === sel));
     const begin = overlay.querySelector<HTMLButtonElement>('[data-testid="science-begin"]');
     if (begin) begin.disabled = !sel;
+    // RESEARCH-HINT-STALE: once a goal is picked the hint says what Begin Research does.
+    const hint = overlay.querySelector<HTMLElement>('[data-testid="science-picker-hint"]');
+    if (hint) {
+      const name = sel ? TECHS.find((t) => t.id === sel)?.name : null;
+      const want = name ? `Begin Research to study ${name}.` : 'Choose a research goal to continue.';
+      if (hint.textContent !== want) hint.textContent = want;
+    }
   }
 
   /**
@@ -12311,6 +12440,15 @@ export class App {
       if (per <= 0) return '∞';
       return `${Math.max(1, Math.ceil(remain / per))}t`;
     };
+    // BUILD-ETA-ROUNDS-DOWN: the ETA is ceil((cost − stored) / rate); show the stored shields
+    // it counts ("1/10 · 3t") so a 10-shield Warrior at +3 doesn't read as rounding down.
+    const costEta = (cost: number, id: string): string => {
+      const eta = etaForCost(cost, id);
+      const have = Math.min(cost, Math.max(0, g.productionSwitchPreview(city, id).shields));
+      const per = g.cityNetShields(city, yld, id);
+      const why = `${have} of ${plural(cost, 'shield')} stored · +${per}/turn`;
+      return `<span class="prod-cost-eta" data-testid="prod-cost-eta-${id}" title="${escAttr(why)}">${have > 0 ? `${have}/${cost}` : cost} · ${eta}</span>`;
+    };
 
     const lead = this.productionPickerLead
       ? `${this.productionPickerLead} What shall we build next?`
@@ -12345,7 +12483,7 @@ export class App {
           <span style="grid-row:1 / span 3;display:flex;align-items:center;justify-content:center;width:40px">${art}</span>
           <span class="science-pick-main" style="grid-column:2">
             <span class="science-pick-name">${escAttr(name)}</span>
-            <span class="science-pick-meta">${coin ? 'shields → gold' : `${cost} · ${etaForCost(cost, id)}`}${supWarn ? ` · <span class="prod-support-flag" data-testid="prod-support-flag-${id}" title="${escAttr(supWarn)}">⚠ can't support</span>` : ''}</span>
+            <span class="science-pick-meta">${coin ? 'shields → gold' : costEta(cost, id)}${supWarn ? ` · <span class="prod-support-flag" data-testid="prod-support-flag-${id}" title="${escAttr(supWarn)}">⚠ can't support</span>` : ''}</span>
           </span>
           <span class="science-pick-blurb" style="grid-column:2"${short !== note ? ` title="${escAttr(note)}"` : ''}>${escAttr(short)}</span>
           ${raceHtml ? raceHtml.replace('<span class="prod-race"', '<span style="grid-column:2" class="prod-race"') : ''}

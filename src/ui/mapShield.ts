@@ -86,15 +86,15 @@ function inflate(r: DOMRect | Rect, by: number): Rect {
   return { left: r.left - by, top: r.top - by, right: r.right + by, bottom: r.bottom + by };
 }
 
-function inShieldRect(x: number, y: number, t: number, ms = SHIELD_RECT_MS): boolean {
-  return st.rects.some((s) => t < Math.min(s.until, s.since + ms) && x >= s.r.left && x <= s.r.right && y >= s.r.top && y <= s.r.bottom);
+function inShieldRect(x: number, y: number, t: number): boolean {
+  return st.rects.some((s) => t < s.until && x >= s.r.left && x <= s.r.right && y >= s.r.top && y <= s.r.bottom);
 }
 
-function arm(rect: Rect | null, anywhere: boolean): void {
+function arm(rect: Rect | null, anywhere: boolean, ms = SHIELD_RECT_MS): void {
   const t = now();
   if (anywhere) st.anyUntil = Math.max(st.anyUntil, t + SHIELD_ANY_MS);
   st.rects = st.rects.filter((x) => x.until > t);
-  if (rect && rect.right > rect.left && rect.bottom > rect.top) st.rects.push({ r: rect, until: t + SHIELD_RECT_MS, since: t });
+  if (rect && rect.right > rect.left && rect.bottom > rect.top) st.rects.push({ r: rect, until: t + ms, since: t });
 }
 
 /** True when a map press at (x, y) belongs to a panel that just closed (and records it). */
@@ -118,12 +118,24 @@ export function mapShieldBlocksFollowUp(x: number, y: number): boolean {
   return mapShieldBlocks(x, y);
 }
 
+/**
+ * TURNREPORT-X-CLICKTHROUGH: a surface that closes by itself vanishes under a pointer already
+ * travelling to its close button; that press comes well after the 400 ms rect shield (QA: the
+ * Turn Report's X, then "No route to that tile."). Its X stays shielded this long.
+ */
+export const SHIELD_AUTO_CLOSE_X_MS = 1200;
+const CLOSE_CONTROLS = '[data-testid$="-close"], [data-testid$="-x"], .turn-report-x, [aria-label="Close"]';
+
 /** A surface closed by itself (timer): presses aimed at it must not hit the map. */
 export function noteSurfaceAutoClosed(el: Element | null | undefined): void {
   let rect: Rect | null = null;
   if (el && el.isConnected) {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) rect = inflate(r, 6);
+    el.querySelectorAll(CLOSE_CONTROLS).forEach((x) => {
+      const xr = x.getBoundingClientRect();
+      if (xr.width > 0 && xr.height > 0) arm(inflate(xr, 10), false, SHIELD_AUTO_CLOSE_X_MS);
+    });
   }
   arm(rect, true);
 }

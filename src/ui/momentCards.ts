@@ -477,7 +477,7 @@ export function palaceMoment(m: Moments, reasons: string[]): MomentSpec {
 
 export function historiansHtml(game: Game, rep = historiansReport(game)): string {
   const topic = HISTORY_TOPICS[rep.metric];
-  const max = Math.max(1, ...rep.rows.map((r) => r.value));
+  const max = Math.max(1, ...rep.rows.filter((r) => !r.hidden).map((r) => r.value));
   return `
     <div class="mo-eyebrow mo-eyebrow--ink">The historians' report · ${yearLabel(rep.year)}</div>
     <h1 class="mo-title">${esc(topic.title)}</h1>
@@ -485,11 +485,11 @@ export function historiansHtml(game: Game, rep = historiansReport(game)): string
     <ol class="mo-hist" data-testid="historians-list">
       ${rep.rows
         .map(
-          (r, i) => `<li class="mo-hist-row${r.isPlayer ? ' is-player' : ''}" style="--civ:${r.known ? CIVS[r.civId]?.color ?? '#888' : '#9a8a70'};--w:${Math.max(4, Math.round((r.value / max) * 100))}%;--d:${300 + i * 90}ms">
+          (r, i) => `<li class="mo-hist-row${r.isPlayer ? ' is-player' : ''}" style="--civ:${r.known ? CIVS[r.civId]?.color ?? '#888' : '#9a8a70'};--w:${r.hidden ? 0 : Math.max(4, Math.min(100, Math.round((r.value / max) * 100)))}%;--d:${300 + i * 90}ms">
             <span class="mo-hist-rank">${i + 1}</span>
             <span class="mo-hist-name">${r.known ? esc(r.name) : 'An unknown people'}${r.isPlayer ? ' <em>(you)</em>' : ''}</span>
             <span class="mo-hist-bar" aria-hidden="true"><i></i></span>
-            <span class="mo-hist-val">${r.value.toLocaleString()} ${esc(topic.unit)}</span>
+            ${r.hidden ? `<span class="mo-hist-val is-hidden" data-testid="hist-val-${r.civId}" title="Establish an embassy to see their figures">Unknown</span>` : `<span class="mo-hist-val" data-testid="hist-val-${r.civId}">${r.value.toLocaleString()} ${esc(topic.unit)}</span>`}
           </li>`
         )
         .join('')}
