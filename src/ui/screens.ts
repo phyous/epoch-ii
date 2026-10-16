@@ -1019,7 +1019,7 @@ export function renderCitiesTab(app: App): string {
         <td data-label="Trade" class="num">${icon('trade')}${r.trade}</td>
         <td data-label="Building" class="c-prod">${esc(r.prod)}</td>
         <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.coinage || !r.city.production ? '—' : '∞') : `${r.turns}t`}</td>
-        <td data-label="Grows in" class="num" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
+        <td data-label="Grows in" class="num c-grow" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
         <td data-label="Mood" class="num"><span class="c-mood">${face('happy', r.happy)}${face('content', r.city.content)}${face('unhappy', r.unhappy)}</span></td>
       </tr>`
     )

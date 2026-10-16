@@ -6139,8 +6139,101 @@ export class Game {
    *   order or food).
    *
    * Returns true when the layout changed.
+   *
+   * BLOCKED-TILE-NO-FALLBACK: when a unit on a worked tile leaves the city starving and no
+   * layout of its own free tiles feeds it, a tile a neighbouring city of ours works is
+   * borrowed if that feeds it and the neighbour stays fed and in order
+   * ({@link borrowSharedTile}).
    */
   governCity(city: City, known?: CityYield): boolean {
+    const changed = this.governCityLayout(city, known);
+    if (!(Array.isArray(city.displaced) && city.displaced.length) || !this.map) return changed;
+    const civ = this.civs[city.civId];
+    if (!civ || !civ.alive || civ.isBarbarian) return changed;
+    if (calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food >= 0) return changed;
+    return this.borrowSharedTile(city) || changed;
+  }
+
+  /**
+   * BLOCKED-TILE-NO-FALLBACK: try each tile in `city`'s radius that another of our cities
+   * works; move it over (both cities re-placed by arrangeCity) when that feeds `city` and the
+   * lender stays fed (or no worse), in order (if it was) and paying its upkeep (if it did).
+   * Returns true when a tile changed hands.
+   */
+  borrowSharedTile(city: City): boolean {
+    const map = this.map;
+    const civ = this.civs[city.civId];
+    if (!map || !civ) return false;
+    const snap = (c: City) => ({ worked: c.worked.map((o) => ({ ...o })), specialists: { ...c.specialists } });
+    const restore = (c: City, s: ReturnType<typeof snap>) => {
+      c.worked = s.worked;
+      c.specialists = s.specialists;
+    };
+    const inOrder = (m: ArrangementMood) => m.unhappy + 2 * m.angry <= m.happy;
+    const moodOf = (c: City) => this.arrangementMood({ ...c, worked: c.worked.map((o) => ({ ...o })), specialists: { ...c.specialists } });
+    const box = Math.max(0, city.food ?? 0);
+    const shrinks = (m: ArrangementMood) => city.size > 1 && m.food < 0 && box + m.food < 0;
+    const cur = moodOf(city);
+    for (const lender of this.cities) {
+      if (lender === city || lender.civId !== city.civId || !(lender.size > 0) || !Array.isArray(lender.worked)) continue;
+      if (Math.abs(lender.y - city.y) > 4 || Math.abs(dxw(map, city.x, lender.x)) > 4) continue;
+      const lenderCur = moodOf(lender);
+      for (const o of lender.worked.slice()) {
+        const tx = wrapX(map, lender.x + o.dx);
+        const ty = lender.y + o.dy;
+        const dx = dxw(map, city.x, tx);
+        const dy = ty - city.y;
+        if (!isWorkableOffset(dx, dy)) continue;
+        const mine = snap(city);
+        const theirs = snap(lender);
+        lender.worked = lender.worked.filter((w) => w.dx !== o.dx || w.dy !== o.dy);
+        if (tileWorkBlock(city, map, dx, dy)) {
+          restore(lender, theirs);
+          continue;
+        }
+        arrangeCity(city, map);
+        const took = city.worked.some((w) => w.dx === dx && w.dy === dy);
+        if (took) arrangeCity(lender, map);
+        const next = took ? moodOf(city) : cur;
+        const lenderNext = took ? moodOf(lender) : lenderCur;
+        const ok =
+          took &&
+          (next.food >= 0 || (shrinks(cur) && !shrinks(next))) &&
+          next.food > cur.food &&
+          (!inOrder(cur) || inOrder(next)) &&
+          lenderNext.food >= Math.min(0, lenderCur.food) &&
+          (!inOrder(lenderCur) || inOrder(lenderNext)) &&
+          ((lenderCur.shields ?? 0) < 0 || (lenderNext.shields ?? 0) >= 0) &&
+          !lender.worked.some((w) => wrapX(map, lender.x + w.dx) === tx && lender.y + w.dy === ty);
+        if (!ok) {
+          restore(city, mine);
+          restore(lender, theirs);
+          continue;
+        }
+        this.refreshCityMood(city);
+        this.refreshCityMood(lender);
+        if (city.civId === this.config.playerCivId) {
+          this.logQuiet(`${city.name}: a tile was taken over from ${lender.name} to avoid starvation.`, 'city', city);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * BLOCKED-TILE-NO-FALLBACK: the best net food any layout of this city's own free tiles
+   * (specialists included) reaches now — what Auto-assign would get. Does not mutate the city.
+   */
+  bestLayoutFood(city: City): number {
+    const civ = this.civs[city.civId];
+    if (!civ || !this.map) return 0;
+    const trial: City = { ...city, worked: city.worked.map((o) => ({ ...o })), specialists: { ...city.specialists } };
+    arrangeCity(trial, this.map);
+    return calcCityYield(trial, this.map, civ, this.capitalDistance(trial), this.cities).food;
+  }
+
+  private governCityLayout(city: City, known?: CityYield): boolean {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
     ensureWorkedTiles(city, this.map);

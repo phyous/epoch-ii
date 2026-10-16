@@ -484,7 +484,8 @@
 .city-row { cursor: pointer; }
 .city-row:hover, .city-row:focus-visible { background: rgba(228, 208, 158, 0.1); outline: none; }
 .city-row.is-disorder { background: rgba(172, 42, 42, 0.18); }
-.city-row.is-celebrating .c-name strong { color: #ffe08a; }
+/* CELEBRATING-NAME-INVISIBLE: the rows are cream (theme.css); pale yellow could not be read. */
+.city-row.is-celebrating .c-name strong { color: var(--ochre-600, #8a5a0e); }
 .c-prod { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap-tag { color: #e8c86a; }
 .riot-tag, .celeb-tag {
@@ -747,6 +748,8 @@
   .city-table td.c-name { grid-column: 1 / -1; font-size: var(--fs-body); }
   .city-table td.c-name::before { display: none; }
   .city-table td.c-prod { grid-column: span 2; max-width: none; }
+  /* GROW-CELL-CLIPPED-390: "Engineers lost in 3t" did not fit a quarter of the card. */
+  .city-table td.c-grow { grid-column: span 2; white-space: normal; }
   .mil-table td:first-child { grid-column: 1 / -1; }
   .mil-table td:first-child::before { display: none; }
   .city-list-sort-note { display: block; }

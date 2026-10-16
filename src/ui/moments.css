@@ -982,6 +982,9 @@
   .mo-hist-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
   .mo-hist-bar { grid-column: 2 / 4; grid-row: 2; margin-bottom: 6px; }
   .mo-ribbon { font-size: var(--fs-body); padding: 8px 22px 10px; }
+  /* RIBBON-OVER-REPORT-390: the turn report opens at the top of a phone while the ribbon
+     still shows; the ribbon plays low on the map instead, above the unit panel. */
+  .mo-ribbon { top: auto; bottom: max(204px, calc(env(safe-area-inset-bottom) + 196px)); }
   .mo-notice { padding: 10px 12px 10px 10px; }
   .mo-layer.is-sheet .mo-stage { padding-bottom: max(236px, calc(env(safe-area-inset-bottom) + 228px)); }
   .ldg-grid { grid-template-columns: 1fr; }

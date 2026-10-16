@@ -210,7 +210,7 @@ export const COMMANDS: Command[] = [
   { id: 'nextunit', group: 'orders', label: 'Next Unit', keys: [k('Tab')], mapOnly: true, run: (a) => a.selectNextMovableUnit() && a.updateHUD(), hint: 'handled by the map' },
   { id: 'skip', group: 'orders', label: 'Skip Unit', keys: [k('Space')], mapOnly: true, run: (a) => (a.skipSelectedUnitMoves(), a.updateHUD()), hint: 'handled by the map' },
   { id: 'endturn', group: 'orders', label: 'End Turn', keys: [k('Enter')], mapOnly: true, run: (a) => click(a, 'btn-endturn'), hint: 'handled by the map' },
-  { id: 'endturn-now', group: 'orders', label: 'End Turn Now', keys: [k('n', { ctrl: true })], desktopOnly: true, run: (a) => a.doEndTurn(), hint: 'handled by the map' },
+  { id: 'endturn-now', group: 'orders', label: 'End Turn Now', keys: [k('n', { ctrl: true })], run: (a) => a.doEndTurn(), hint: 'handled by the map' },
   // Advisors
   { id: 'citystatus', group: 'advisors', label: 'City Status', keys: [k('F1')], run: (a) => a.showAdvisors('cities') },
   { id: 'defense', group: 'advisors', label: 'Defense Minister', keys: [k('F2')], run: (a) => a.showAdvisors('military') },

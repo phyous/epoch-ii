@@ -105,12 +105,14 @@ export function loadHallOfFame(): HallEntry[] {
 const rank = (a: HallEntry, b: HallEntry) => b.rating - a.rating || b.score - a.score || a.date.localeCompare(b.date);
 
 /**
- * Add a finished game (once per id). Keeps the top 5 by rating; returns the stored list
+ * Add a finished game (one row per id). Keeps the top 5 by rating; returns the stored list
  * and this game's place (1-based, or null when it did not make the top 5).
+ * HOF-STALE-ON-REPLAY: the same game ending again (a save from before the ending loaded and
+ * played out) replaces its row, so the Hall of Fame shows the result the end screen shows.
  */
 export function recordHallOfFame(entry: HallEntry): { entries: HallEntry[]; place: number | null } {
-  const list = loadHallOfFame();
-  if (!list.some((e) => e.id === entry.id)) list.push(entry);
+  const list = loadHallOfFame().filter((e) => e.id !== entry.id);
+  list.push(entry);
   list.sort(rank);
   const top = list.slice(0, HALL_SIZE);
   const st = storage();

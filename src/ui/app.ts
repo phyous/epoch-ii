@@ -12,7 +12,7 @@ import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './
 import { CITY_STYLE_LABELS, defaultCityStyle } from '../game/cityStyle';
 import { pickWorldFile } from './premadeUi';
 import type { PremadeWorld } from '../game/premade';
-import { applyTribeNames, CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
+import { applyTribeNames, CIVS, PLAYABLE_CIVS, UNIT_TYPES, BUILDINGS, TECHS, VETERAN_LABELS, BARBARIAN_LEVEL_LABELS, BARBARIAN_CIV_ID, TERRAIN_NAMES, maxOpponents, MIN_OPPONENTS, CITY_NAMES, CUSTOM_MAP_LIMITS, customMapError } from '../game/types';
 import { computeEmpireStats, countBarbarianCities, civilizationRating, rulerTitle as ratingTitle } from '../game/victory';
 import { scoreTableHtml, recordHallOfFame, loadHallOfFame, hallOfFameHtml, historyChartSvg, wonderLedgerHtml, timelineHtml, type HallEntry } from './scoreUi';
 import {
@@ -476,7 +476,7 @@ export function defeatLine(g: Game, v: NonNullable<Game['victory']>): string {
   const pid = g.config.playerCivId;
   const name = CIVS[v.winnerCivId]?.name ?? 'rivals';
   const mine = g.cities.filter((c) => c.civId === pid).length;
-  const stand = mine ? ` Your ${plural(mine, 'city', 'cities')} still stand.` : '';
+  const stand = mine ? ` Your ${plural(mine, 'city', 'cities')} still ${mine === 1 ? 'stands' : 'stand'}.` : '';
   switch (v.type) {
     case 'science':
       return `The ${name} won the space race.${stand}`;
@@ -4690,14 +4690,42 @@ export class App {
         // is named at once, however long its granary lasts — with the unit that blocks a
         // worked tile when that is why (BLOCKED-TILE-NO-FALLBACK).
         const fresh = !!g.newlyStarving?.has(c.id);
+        const blocked = Array.isArray(c.displaced) ? c.displaced : [];
+        // BLOCKED-TILE-NO-FALLBACK: a unit on the tile that fed the city, and no layout that
+        // feeds it — said every turn, plainly, whatever the granary holds.
+        let blockedText = '';
+        if (blocked.length) {
+          const where = (o: { dx: number; dy: number }) => {
+            const x = wrapX(g.map, c.x + o.dx);
+            const y = c.y + o.dy;
+            const t = g.map.tiles[y]?.[x];
+            const terrain = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'food').toLowerCase() : 'food';
+            const dir = `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
+            return { terrain, dir, unit: this.unitOnTileLabel(c, x, y) };
+          };
+          const w = blocked.map(where);
+          const first = w[0]!;
+          const lower = (u: string) => u.charAt(0).toLowerCase() + u.slice(1);
+          const by_ =
+            w.length === 1
+              ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.unit)}`
+              : `its tiles to the ${w.map((x) => x.dir).join(' and ')} are blocked by ${w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units'}`;
+          const fed = g.bestLayoutFood(c) >= 0;
+          const tail = foodUnit
+            ? `${foodWho} will be disbanded ${when}`
+            : c.size > 1
+              ? `it will shrink ${when}`
+              : 'at size 1 it does not shrink, but it cannot grow';
+          blockedText = `${head}: ${by_}, ${fed ? 'but Auto-assign can feed it' : 'and no layout feeds it'} — ${tail}.`;
+        }
         const soon = turns <= 5 || fresh;
-        const blocker = Array.isArray(c.displaced) && c.displaced.length ? c.displaced[0]! : null;
-        const why = blocker ? ` ${this.unitOnTileLabel(c, wrapX(g.map, c.x + blocker.dx), c.y + blocker.dy)} stands on one of its worked tiles.` : '';
-        const text = foodUnit
-          ? soon ? `${head}: ${foodWho} will be disbanded ${when}.${why}` : ''
-          : c.size > 1
-            ? soon ? `${head}: it will shrink ${when}.${why}` : ''
-            : turns === 1 || fresh ? `${head}: at size 1 it does not shrink, but it cannot grow.${why}` : '';
+        const text = blockedText
+          ? blockedText
+          : foodUnit
+            ? soon ? `${head}: ${foodWho} will be disbanded ${when}.` : ''
+            : c.size > 1
+              ? soon ? `${head}: it will shrink ${when}.` : ''
+              : turns === 1 || fresh ? `${head}: at size 1 it does not shrink, but it cannot grow.` : '';
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
@@ -8638,8 +8666,13 @@ export class App {
       const t = (TILE_W * s) / dpr;
       if (t * 4 <= gridAvail + 8) radiusTw = t;
     }
-    // Too small for 42px-tall targets: take the next whole-pixel scale up (the well may clip a sliver).
-    if (radiusTw < 84) radiusTw = (TILE_W * Math.ceil((84 * dpr) / TILE_W)) / dpr;
+    // Too small for 42px-tall targets: take the next whole-pixel scale up (the well may clip a
+    // sliver). CITY-GRID-STRIP-390: at 390px and 1x pixels that next scale was 512px wide and
+    // clipped a quarter of the grid — fit the width instead when that still gives 42px targets.
+    if (radiusTw < 84) {
+      const fit = Math.floor(Math.min(gridAvail, window.innerWidth - 8) / 4);
+      radiusTw = fit >= 84 ? fit : (TILE_W * Math.ceil((84 * dpr) / TILE_W)) / dpr;
+    }
     const radiusTh = radiusTw / 2;
     const gridW = radiusTw * 4;
     const gridH = radiusTh * 4 + 6;
@@ -12500,6 +12533,11 @@ export class App {
       if (!milestones.some((m) => m.kind === 'fall' && m.civIds.includes(pid) && m.turn >= final.turn))
         milestones.push({ turn: elim.turn, year: elim.year, kind: 'fall', text: elimHtml!.milestone, civIds: [pid] });
     } else milestones.push({ turn: g.turn, year: g.year, kind: 'end', text: v.message.replace(/<[^>]+>/g, ''), civIds: [pid] });
+    // SPACE-LOSS-CITIES-LINE-MISSING: "Your N cities still stand" was only in the sidebar's
+    // orders panel, under the end screen (and not shown at all on a phone). A defeat that left
+    // the civilization standing says so on the end screen itself.
+    const myCities = g.cities.filter((c) => c.civId === pid).length;
+    const standing = !win && !elim && v.type !== 'retired' && myCities ? `Your ${plural(myCities, 'city', 'cities')} still ${myCities === 1 ? 'stands' : 'stand'}.` : '';
     overlay.classList.add('endgame-host');
     overlay.innerHTML = `
       <div class="eg ds ${win ? 'eg--victory' : 'eg--defeat'}" data-testid="${win ? 'victory-screen' : 'defeat-screen'}"${elim ? ' data-eliminated="1"' : ''} role="dialog" aria-label="${heading}">
@@ -12509,6 +12547,7 @@ export class App {
             <h1 class="t-hero eg__title">${heading}</h1>
             <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : win || v.type === 'retired' ? v.message : esc(defeatLead(g, v))}</p>
             ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}
+            ${standing ? `<p class="eg__msg" data-testid="defeat-cities">${esc(standing)}</p>` : ''}
             <p class="eg__meta">Type: ${v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
             ${barbNote}
             <div class="eg__rating" data-testid="end-rating">

@@ -84,11 +84,40 @@ function duringAiPhase(g: Game, fn: () => void) {
   const workable = listWorkCandidates(city, g.map);
   check('London: no tile left to fall back to (every workable tile is worked)', workable.every((c) => has(city, c.dx, c.dy)), `${workable.length} workable`);
   const changed = g.governCity(city);
-  check('London: the turn check correctly leaves it (nothing better exists)', !changed && yld(g, city).food === f1);
+  check('London: the turn check correctly leaves it (nothing better exists, even borrowing one of Cambridge\'s tiles)', !changed && yld(g, city).food === f1 && cam.worked.length === 2);
+  check('London: the best layout Auto-assign can reach is still −3', (g as any).bestLayoutFood?.(city) === f1, `${(g as any).bestLayoutFood?.(city)}`);
   check('London: the blocked tile is remembered', !!city.displaced?.some((o) => o.dx === 1 && o.dy === 1));
   g.units = g.units.filter((u) => u !== freight);
   g.governCity(city);
   check('London: once the freight leaves, the tile is taken back and food is 0 again', has(city, 1, 1) && yld(g, city).food === f0 && city.specialists.entertainer === 0, `food ${yld(g, city).food}`);
+}
+
+{
+  // BLOCKED-TILE-NO-FALLBACK, the case a fed layout exists: Dover (size 6) works three
+  // grassland and three forest tiles (12 / 12); Folkestone works Dover's fourth grassland
+  // tile, though it has free grassland of its own. A unit on Dover's (1,0) grassland leaves
+  // only forest, so Dover borrows Folkestone's tile and Folkestone moves to its own grassland.
+  const { g, city } = base('monarchy');
+  const fol = g.spawnCity(0, city.x + 3, city.y);
+  fol.name = 'Folkestone';
+  paint(g, fol, () => ['grassland', null]);
+  paint(g, city, (dx, dy) => ((dx === -1 && dy === 0) || (dx === 0 && dy === 1) || (dx === 1 && (dy === 0 || dy === 1)) ? ['grassland', null] : ['forest', null]));
+  Object.assign(city, { name: 'Dover', size: 6, food: 30, worked: [{ dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 1, dy: 0 }, { dx: -1, dy: -1 }, { dx: 0, dy: -1 }, { dx: 1, dy: -1 }], specialists: { entertainer: 0, taxman: 0, scientist: 0 }, buildings: ['palace', 'temple', 'marketplace', 'colosseum'], production: 'coinage', queue: [], tradeRoutes: [] });
+  Object.assign(fol, { size: 1, worked: [{ dx: -2, dy: 1 }], specialists: { entertainer: 0, taxman: 0, scientist: 0 }, buildings: ['temple'] });
+  g.installRules();
+  g.refreshCityMood(city);
+  g.refreshCityMood(fol);
+  const f0 = yld(g, city).food;
+  const fo0 = yld(g, fol).food;
+  check('Dover: fed before the unit arrives', f0 === 0, `food ${f0}, Folkestone ${fo0}`);
+  g.spawnUnit(1, 'warrior', city.x + 1, city.y);
+  const f1 = yld(g, city).food;
+  check('Dover: pushed onto forest, starving', f1 < 0, `food ${f1}`);
+  const changed = g.governCity(city);
+  const f2 = yld(g, city).food;
+  const fo2 = yld(g, fol).food;
+  check('BLOCKED-TILE-NO-FALLBACK: a fed layout exists (borrow Folkestone\'s tile) and is used', changed && f2 >= 0 && has(city, 1, 1), `food ${f1} -> ${f2}`);
+  check('Folkestone stays fed, on its own grassland', fo2 >= 0 && fol.worked.length === 1 && !(fol.worked[0]!.dx === -2 && fol.worked[0]!.dy === 1), `food ${fo0} -> ${fo2}`);
 }
 
 {
