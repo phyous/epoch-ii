@@ -721,3 +721,129 @@ for (const vp of VIEWPORTS) {
     });
   });
 }
+
+/** Client point of a map tile's centre. */
+const tileToClient = (page: Page, x: number, y: number) =>
+  page.evaluate(([x, y]) => {
+    const app = (window as unknown as W).__epochApp;
+    const g = (window as unknown as W).__epochGame;
+    // Search the client grid for the point whose tile is (x, y), nearest the tile's centre.
+    const rc = app.renderer.canvas.getBoundingClientRect();
+    const hits: { px: number; py: number }[] = [];
+    for (let py = rc.top + 4; py < rc.bottom; py += 4) for (let px = rc.left + 4; px < rc.right; px += 4) {
+      const t = app.tileFromClient(px, py);
+      if (t && t.x === x && t.y === y) hits.push({ px, py });
+    }
+    if (!hits.length) return null;
+    const cx = hits.reduce((a, h) => a + h.px, 0) / hits.length;
+    const cy = hits.reduce((a, h) => a + h.py, 0) / hits.length;
+    void g;
+    return { x: cx, y: cy };
+  }, [x, y]);
+
+test.describe('PANEL-X-CLICKTHROUGH-MAP @ 390 touch: the ☰ drawer', () => {
+  test.describe.configure({ timeout: 90_000 });
+
+  test('DRAWER-SCRIM-DOUBLETAP-MOVES: a double tap on the backdrop over a land tile next to the unit closes the drawer and never moves the unit; a tap 1 s later does', async ({ browser }) => {
+    const { ctx, page } = await open(browser, true, { width: 390, height: 844 });
+    await reset(page);
+    await page.getByTestId('btn-menu').tap();
+    await expect(page.locator('#game')).toHaveClass(/drawer-open/);
+    await page.waitForTimeout(400);
+    // A land tile next to the Warrior that only the dark backdrop covers.
+    const aim = await (async () => {
+      const u = await unitState(page);
+      for (const [cx, cy] of [[0, 0], [-2, 0], [-3, 0], [-4, 0], [-3, -2], [-3, 2], [2, 0], [0, 3], [0, -3]]) {
+      await page.evaluate(([x, y]) => {
+        const g = (window as unknown as W).__epochGame;
+        g.cameraX = x;
+        g.cameraY = y;
+        (window as unknown as W).__epochApp.requestRender();
+      }, [u.x + cx, u.y + cy]);
+      await page.waitForTimeout(100);
+      for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const tx = u.x + dx;
+        const ty = u.y + dy;
+        const land = await page.evaluate(([x, y]) => {
+          const g = (window as unknown as W).__epochGame;
+          const t = g.map.tiles[y]?.[x];
+          return !!t && t.terrain !== 'ocean' && !g.cityAt(x, y) && !g.unitsAt(x, y).length;
+        }, [tx, ty]);
+        if (!land) continue;
+        const p = await tileToClient(page, tx, ty);
+        if (!p) continue;
+        const top = await page.evaluate(([x, y]) => (document.elementFromPoint(x, y) as HTMLElement | null)?.dataset.testid, [p.x, p.y]);
+        if (top === 'drawer-scrim') return { p, t: { x: tx, y: ty } };
+      }
+      }
+      return null;
+    })();
+    expect(aim, 'a land tile next to the unit under the backdrop').not.toBeNull();
+    const before = await unitState(page);
+    await page.evaluate(() => ((window as any).__mapTaps = []));
+    await pressTwice(page, true, aim!.p);
+    await expect(page.locator('#game')).not.toHaveClass(/drawer-open/);
+    await expectMapUntouched(page, 'drawer backdrop double tap', before);
+    // A deliberate tap on the same tile a beat later is a normal map tap.
+    await page.waitForTimeout(1000);
+    await page.touchscreen.tap(aim!.p.x, aim!.p.y);
+    await expect.poll(() => page.evaluate(() => (window as any).__mapTaps as string[]), { timeout: 2000 }).toContain('onMapTap');
+    await ctx.close();
+  });
+
+  test("DRAWER-X-DOUBLETAP-OPENS-SCIENCE: a double tap on the drawer's X closes it and opens nothing underneath", async ({ browser }) => {
+    const { ctx, page } = await open(browser, true, { width: 390, height: 844 });
+    await reset(page);
+    await page.getByTestId('btn-menu').tap();
+    await expect(page.locator('#game')).toHaveClass(/drawer-open/);
+    await page.waitForTimeout(400);
+    const b = (await page.getByTestId('btn-drawer-close').boundingBox())!;
+    const p = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    const before = await unitState(page);
+    await page.evaluate(() => ((window as any).__mapTaps = []));
+    await pressTwice(page, true, p);
+    await page.waitForTimeout(500);
+    await expect(page.locator('#game')).not.toHaveClass(/drawer-open/);
+    expect(await page.evaluate(() => (window as unknown as W).__epochApp.screen), 'no screen opened by the second tap').toBe('playing');
+    await expect(page.getByTestId('overlay')).toHaveClass(/hidden/);
+    await expectMapUntouched(page, 'drawer X double tap', before);
+    // A deliberate tap on what lies under the X, a beat later, works.
+    await page.waitForTimeout(1000);
+    const top = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y) as HTMLElement | null; return e?.closest('[data-testid]')?.getAttribute('data-testid') ?? null; }, [p.x, p.y]);
+    if (top && top !== 'map-canvas') {
+      await page.touchscreen.tap(p.x, p.y);
+      await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochApp.screen), { message: `a later tap on ${top} acts` }).not.toBe('playing');
+    }
+    await ctx.close();
+  });
+});
+
+for (const vp of VIEWPORTS) {
+  test.describe(`DISBAND-CONFIRM-REARM @ ${vp.name}`, () => {
+    test.describe.configure({ timeout: 90_000 });
+    for (const gap of [150, 1000]) {
+      test(`More → Disband → one deliberate press on 'Confirm?' ${gap} ms later disbands (never re-arms)`, async ({ browser }) => {
+        const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+        await reset(page);
+        const id = await page.evaluate(() => (window as any).__unitId as number);
+        const tap = async (p: { x: number; y: number }) => (vp.touch ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y));
+        const centre = async (sel: string) => {
+          const b = (await page.locator(sel).first().boundingBox())!;
+          return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        };
+        if (await page.getByTestId('btn-sheet-more').isVisible()) {
+          await tap(await centre('[data-testid="btn-sheet-more"]'));
+          await page.waitForTimeout(400);
+        }
+        const p = await centre('[data-testid="btn-disband"]:visible');
+        await tap(p);
+        await expect(page.locator('[data-testid="btn-disband"]:visible').first()).toContainText(/Confirm\? \([78]s\)/);
+        await page.waitForTimeout(gap);
+        await tap(p);
+        await expect.poll(() => page.evaluate((id) => (window as unknown as W).__epochGame.units.some((u: any) => u.id === id), id), { message: 'disbanded by the one Confirm press', timeout: 2000 }).toBe(false);
+        expect(await page.evaluate(() => (window as unknown as W).__epochApp.disbandArmedId)).toBeNull();
+        await ctx.close();
+      });
+    }
+  });
+}

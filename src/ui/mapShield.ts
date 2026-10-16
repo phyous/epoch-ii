@@ -36,6 +36,9 @@
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
+const DRAWER_SURFACES = '[data-testid="hud-drawer"], [data-testid="drawer-scrim"]';
+const NOTIF_STACK = '[data-testid="notif-stack"]';
+
 /** Surfaces that sit over the map and close (a close is what lets a press fall through). */
 export const MAP_SURFACES = [
   '[data-testid="overlay"]',
@@ -50,6 +53,12 @@ export const MAP_SURFACES = [
   '[data-testid="coach-mark"]',
   '.confirm-layer',
   '.title-modal-host',
+  // DRAWER-SCRIM-DOUBLETAP-MOVES / DRAWER-X-DOUBLETAP-OPENS-SCIENCE: the phone ☰ drawer and
+  // its dark backdrop (open while #game has .drawer-open), the unit's More / Build action
+  // sheets, and the notification list (open while the stack has .is-list).
+  DRAWER_SURFACES,
+  '[data-testid="action-sheet-host"]',
+  NOTIF_STACK,
 ].join(', ');
 
 /** Anywhere on the map after a surface closed. */
@@ -127,6 +136,21 @@ function closedNow(el: Element): boolean {
   return el.classList.contains('hidden') || el.classList.contains('is-parked') || el.classList.contains('is-out') || el.hasAttribute('hidden');
 }
 
+/** Is this surface open (on screen over the map) right now? */
+function openNow(el: Element): boolean {
+  if (!el.isConnected) {
+    // Swapped for a fresh copy (a re-render) is not a close.
+    const id = el.getAttribute('data-testid');
+    const again = id ? document.querySelector(`[data-testid="${id}"]`) : null;
+    return !!again && again !== el && openNow(again);
+  }
+  // The drawer and its backdrop are always in the DOM: open is a class on the shell.
+  if (el.matches(DRAWER_SURFACES)) return !!el.closest('.drawer-open');
+  // The notification stack stays on screen; only its expanded list covers the map.
+  if (el.matches(NOTIF_STACK)) return el.classList.contains('is-list') && !closedNow(el);
+  return !closedNow(el);
+}
+
 /**
  * Install once. `isMap(target)` tells the map canvas apart from every other element: presses
  * there are map presses, anything else is a panel / HUD control.
@@ -145,7 +169,8 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
     if (!el) return;
     st.pressAt = now();
     st.pressSurfaces = [];
-    for (let a: Element | null = el.closest(MAP_SURFACES); a; a = a.parentElement?.closest(MAP_SURFACES) ?? null) st.pressSurfaces.push(a);
+    // Only a surface that is open at the press can be closed by it.
+    for (let a: Element | null = el.closest(MAP_SURFACES); a; a = a.parentElement?.closest(MAP_SURFACES) ?? null) if (openNow(a)) st.pressSurfaces.push(a);
     const ctl = el.closest('button, a, [role="button"], input, label, li') ?? el;
     const r = ctl.getBoundingClientRect();
     st.pressRect = r.width > 0 && r.height > 0 ? inflate(r, 8) : null;
@@ -159,7 +184,9 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
       // closed its panel lands on whatever was under it (the ☰ menu, a HUD button, the next
       // dialog): it belongs to the closed control, not to the new target. Separate clicks
       // (detail 1) always go through, however quick.
-      if (e.detail >= 2 && inShieldRect(e.clientX, e.clientY, now())) {
+      // DISBAND-CONFIRM-REARM: an armed confirm ('Confirm? (8s)') always takes its press.
+      const armedConfirm = e.target instanceof Element && !!e.target.closest('[data-action].armed');
+      if (e.detail >= 2 && !armedConfirm && inShieldRect(e.clientX, e.clientY, now())) {
         swallow(e);
         return;
       }
@@ -170,35 +197,15 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
   );
   if (typeof MutationObserver === 'undefined' || !document.body) return;
   // A re-render (hide + show, or a node swapped for a fresh copy) is not a close: only a
-  // surface that is still gone when the observer runs counts.
-  const stillGone = (el: Element): boolean => {
-    if (el.isConnected) return closedNow(el);
-    const id = el.getAttribute('data-testid');
-    if (!id) return true;
-    const again = document.querySelector(`[data-testid="${id}"]`);
-    return !again || closedNow(again);
-  };
-  new MutationObserver((records) => {
+  // surface still gone when the observer runs counts. Only the panel the press was in counts
+  // (its X, its buttons, the drawer's backdrop): another surface closing at the same moment
+  // (a menu folding as a HUD button is pressed) is not this press's doing.
+  new MutationObserver(() => {
     if (now() - st.pressAt >= PRESS_TO_CLOSE_MS || !st.pressSurfaces.length) return;
-    // Only the panel the press was in counts (its X, its buttons): another surface closing at
-    // the same moment (a menu folding as a HUD button is pressed) is not this press's doing.
-    const own = (el: Element) => st.pressSurfaces.includes(el);
-    let closed = false;
-    for (const r of records) {
-      if (r.type === 'attributes') {
-        const t = r.target as Element;
-        if (!t.matches?.(MAP_SURFACES) || !own(t)) continue;
-        const wasOpen = r.attributeName === 'hidden' ? r.oldValue === null : visibleBefore(r.oldValue);
-        if (wasOpen && stillGone(t)) closed = true;
-      } else {
-        for (const n of r.removedNodes) {
-          if (n instanceof Element && n.matches(MAP_SURFACES) && own(n) && !closedNow(n) && stillGone(n)) closed = true;
-        }
-      }
-      if (closed) break;
-    }
+    if (!st.pressSurfaces.some((el) => !openNow(el))) return;
+    st.pressSurfaces = [];
     // Closed by a press on one of its controls: that control's spot is shielded.
-    if (closed) arm(st.pressRect, false);
+    arm(st.pressRect, false);
   }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'], attributeOldValue: true, childList: true });
 }
 

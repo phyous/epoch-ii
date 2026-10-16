@@ -3141,6 +3141,8 @@ export class App {
       // sighted") or cancelled never arrived: its act-on-arrival must not fire later.
       if (t.gx !== undefined && t.gy !== undefined && (u.x !== t.gx || u.y !== t.gy)) {
         this.gotoIntents.delete(id);
+        // GOTO-DROPPED-NEAR-DEST: never drop the order on arrival in silence.
+        if (u.civId === g.config.playerCivId) g.log(`${g.getUnitType(u.typeId).name} stopped at (${u.x},${u.y}), short of (${t.gx},${t.gy}): its order on arrival is cancelled.`, 'info', u);
         continue;
       }
       const dist = cheb(g.map, u.x, u.y, t.x, t.y);
