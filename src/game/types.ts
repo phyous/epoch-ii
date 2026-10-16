@@ -91,6 +91,19 @@ export interface GovernmentDef {
   freeGovUnits?: boolean;
 }
 
+/**
+ * LENDER-CITY-STARVES / LENDER-STARVES-STILL: a tile one city works out of another of its
+ * civ's cities' share (absolute map coordinates). `turn`: when it was taken; `okSince`: the
+ * turn since which the borrower has not needed it (TILE-PINGPONG hysteresis).
+ */
+export interface TileBorrow {
+  from: number;
+  x: number;
+  y: number;
+  turn?: number;
+  okSince?: number;
+}
+
 export interface Tile {
   x: number;
   y: number;
@@ -428,7 +441,7 @@ export interface City {
    * lender takes a tile back as soon as it would starve, and every tile goes back once the
    * borrower's blocked tiles are free (optional; old saves omit it).
    */
-  borrowed?: { from: number; x: number; y: number }[];
+  borrowed?: TileBorrow[];
   /** LENDER-CITY-STARVES: the turn this city last took a lent tile back (no re-borrow for a while). */
   reclaimedTurn?: number;
   /** Player build queue: started in order when current production completes (optional; old saves omit it). */
