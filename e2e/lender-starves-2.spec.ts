@@ -148,6 +148,6 @@ test.describe('city tile tooltips (desktop)', () => {
     for (const k of ['food', 'shield'] as const) expect(delta[k] ?? 0, k).toBe((own[k] ?? 0) - (dropped[k] ?? 0));
     expect(m![2]).not.toBe(m![1]);
     await forest.hover();
-    await expect(page.getByTestId('city-tile-detail').getByTestId('tile-action')).toContainText(/Work this tile: [+−0]/);
+    await expect(page.getByTestId('city-tile-detail').getByTestId('tile-action')).toContainText(/Work this tile: (?:[+−±]|no change)/);
   });
 });

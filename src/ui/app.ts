@@ -4738,13 +4738,16 @@ export class App {
           if (!all.length) return '';
           if (all.length === 1) {
             const p = where(all[0]!);
-            return `its ${p.terrain} tile to the ${p.dir} is worked by ${all[0]!.by.name}`;
+            // LENDER-STARVES-3 (c): say when the neighbour cannot spare it (QA T418: London named
+            // Canterbury's grassland, which Canterbury needed, and never took it).
+            const t0 = all[0]!;
+            return `its ${p.terrain} tile to the ${p.dir} is worked by ${t0.by.name}${t0.spare ? '' : t0.canLend ? ', but that tile alone would not feed it' : ', which cannot spare it'}`;
           }
           const by = new Map<string, number>();
           for (const t of all) by.set(t.by.name, (by.get(t.by.name) ?? 0) + 1);
           const names = [...by].map(([n, k]) => (by.size > 1 ? `${n} (${k})` : n));
           const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-          return `${all.length} of its tiles are worked by ${list}`;
+          return `${all.length} of its tiles are worked by ${list}${all.some((t) => t.spare) ? '' : all.some((t) => t.canLend) ? ', but they would not feed it' : ', which cannot spare them'}`;
         };
         if (blocked.length) {
           const w = blocked.map((o) => {
@@ -8835,8 +8838,11 @@ export class App {
               if (dt) {
                 const dy2 = tileBaseYield(dt, civ, yieldFlags);
                 gain = { food: absY.food - dy2.food, shields: absY.shields - dy2.shields, trade: absY.trade - dy2.trade };
-                const shown = YK.filter(([k]) => absY[k] !== 0 || dy2[k] !== 0);
-                const sgn = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+                // TILE-SWAP-ZERO (QA #124): "±0" like the city's per-turn line; a swap that changes
+                // nothing says "no change" rather than "0 food 0 shields 0 trade".
+                const same = YK.every(([k]) => gain[k] === 0);
+                const shown = same ? [] : YK.filter(([k]) => absY[k] !== 0 || dy2[k] !== 0);
+                const sgn = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '±0');
                 gainHtml = shown.map(([k, icon]) => `<span class="cg-yp">${sgn(gain[k])}${ico(icon)}</span>`).join(' ') || '<span class="cg-yp">no change</span>';
                 gainText = shown.map(([k, , word]) => `${sgn(gain[k])} ${word === 'shield' ? nounFor(Math.abs(gain[k]), word) : word}`).join(' ') || 'no change';
                 tail = `, replaces ${escAttr(capitalizeTerrain(dt.terrain))} (${yieldPhrase(dy2, false)})`;
