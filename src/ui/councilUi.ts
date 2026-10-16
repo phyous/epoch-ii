@@ -61,17 +61,24 @@ function actionLabel(l: CouncilLine): string | null {
   }
 }
 
-function runAction(app: App, l: CouncilLine): void {
+function runAction(app: App, l: CouncilLine, cityName?: string): void {
   switch (l.panel) {
     case 'city': {
       const g = app.game;
-      const c = g?.cities.find((x) => x.id === l.cityId);
-      if (!g || !c) return;
+      if (!g) return;
+      const c = g.cities.find((x) => x.id === l.cityId);
+      // QA b175-17: the card used to close and do nothing at all when its city was gone
+      // (starved out, razed) — the press looked swallowed. Say why instead.
+      if (!c) {
+        app.showToast(`${cityName ?? 'That city'} is no longer on the map.`, 2600);
+        return;
+      }
       app.hideOverlay();
       // ADVISOR-SHOWME-DOESNT-OPEN-CITY: every city line (disorder, starving, threatened or
       // undefended) needs action inside the city: pan there AND open its city screen.
       app.jumpTo(c.x, c.y, -1);
       if (c.civId === g.config.playerCivId) app.openCityById(c.id);
+      else app.showToast(`${c.name} is no longer yours.`, 2600);
       return;
     }
     case 'tech':
@@ -269,7 +276,12 @@ const ADVISOR_CARD_RESTORE_MS = 5000;
 export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () => void } = {}): void {
   const host = (app.root.querySelector('.play-root') as HTMLElement | null) ?? app.root;
   // One card at a time: a new one replaces any card on screen or held back.
-  host.querySelector('[data-testid="advisor-popup"]')?.remove();
+  const prev = host.querySelector('[data-testid="advisor-popup"]');
+  // PANEL-X-CLICKTHROUGH-MAP: a card that vanishes without being pressed (replaced, parked
+  // under a cover, dropped, timed out) leaves its spot shielded, so a press aimed at its
+  // buttons (Show me, Tax rates…) never lands on the map (QA b175-17: a Caravan walked off).
+  if (prev && !prev.classList.contains('is-parked')) noteSurfaceAutoClosed(prev);
+  prev?.remove();
   const a = advisorMeta(l.id);
   const act = actionLabel(l);
   lastEra = playerArtEra(app.game);
@@ -290,6 +302,13 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
     </div>`;
   host.appendChild(el);
   const g = app.game;
+  const cityName = l.panel === 'city' ? g?.cities.find((c) => c.id === l.cityId)?.name : undefined;
+  /** A city card whose city is gone or no longer ours has nothing left to show. */
+  const cityLost = () => {
+    if (l.panel !== 'city' || !g) return false;
+    const c = g.cities.find((x) => x.id === l.cityId);
+    return !c || c.civId !== g.config.playerCivId;
+  };
   // STEWARD-CARD-VANISHES: the card used to fade 16 s after it appeared whatever covered
   // it, so a herald + diplomacy audience (or any dialog) opening over it swallowed it,
   // and its topic was already counted as seen. Now it is held back (hidden, clock stopped)
@@ -328,11 +347,13 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
     last = now;
     if (!el.isConnected || app.game !== g) {
       stop();
+      if (el.isConnected && !parked) noteSurfaceAutoClosed(el);
       el.remove();
       return;
     }
     if (screenCovered(app.root, { menus: true })) {
       if (!parked) {
+        noteSurfaceAutoClosed(el);
         parked = true;
         el.classList.add('is-parked');
         el.setAttribute('aria-hidden', 'true');
@@ -351,6 +372,13 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
       // dialogs cannot keep it up forever), but never less than 5 s to read it again. A
       // card never visible before it was covered still has its full 16 s (shownMs 0).
       shownMs = Math.min(shownMs, ADVISOR_CARD_MS - ADVISOR_CARD_RESTORE_MS);
+      return;
+    }
+    if (cityLost()) {
+      // QA b175-17: drop a stale city card (its spot stays shielded, so a press aimed at
+      // its Show me never lands on the map and walks the selected unit off).
+      noteSurfaceAutoClosed(el);
+      close(true);
       return;
     }
     if (!seen) {
@@ -383,7 +411,7 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
     window.clearTimeout(timer);
     sfxUiClick();
     close(true);
-    runAction(app, l);
+    runAction(app, l, cityName);
   });
 }
 

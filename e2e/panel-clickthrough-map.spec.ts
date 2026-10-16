@@ -526,5 +526,167 @@ for (const vp of VIEWPORTS) {
       }
       await ctx.close();
     });
+
+    for (const twice of [false, true]) {
+      test(`QA b175-17: Steward 'Show me' (${twice ? 'double' : 'single'} press) with a Caravan selected opens the starving city; the Caravan stays put`, async ({ browser }) => {
+        const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+        await reset(page);
+        const ids = await page.evaluate(() => {
+          const w = window as unknown as W;
+          const g = w.__epochGame;
+          const app = w.__epochApp;
+          const pid = g.config.playerCivId;
+          const warrior = g.units.find((u: any) => u.id === (window as any).__unitId);
+          const cv = g.spawnUnit(pid, 'caravan', warrior.x, warrior.y);
+          g.selectedUnitId = cv.id;
+          (window as any).__unitId = cv.id;
+          const city = g.cities.find((c: any) => c.id === (window as any).__cityId);
+          app.updateHUD();
+          // The Steward's starving-city card (panel 'city': Show me).
+          w.__epochShowAdvisorPopup(app, { id: 'domestic', mood: 'worried', text: `${city.name} is starving.`, facts: [], urgency: 2, topic: `starve-${city.id}`, panel: 'city', cityId: city.id });
+          return { cv: cv.id, city: city.id };
+        });
+        await expect(page.getByTestId('advisor-popup-act')).toHaveText('Show me');
+        const p = await overMap(page, 'advisor-popup-act');
+        await page.waitForTimeout(300);
+        const before = await page.evaluate((id) => {
+          const u = (window as unknown as W).__epochGame.units.find((v: any) => v.id === id);
+          return { x: u.x, y: u.y, moves: u.movesLeft, orders: u.orders };
+        }, ids.cv);
+        await page.evaluate(() => ((window as any).__mapTaps = []));
+        if (twice) await pressTwice(page, vp.touch, p);
+        else if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+        else await page.mouse.click(p.x, p.y);
+        await expect(page.getByTestId('city-modal')).toBeVisible();
+        await page.waitForTimeout(450);
+        expect(await page.evaluate(() => (window as unknown as W).__epochGame.selectedCityId)).toBe(ids.city);
+        await expect(page.getByTestId('city-modal')).toBeVisible();
+        const after = await page.evaluate((id) => {
+          const u = (window as unknown as W).__epochGame.units.find((v: any) => v.id === id);
+          return { x: u.x, y: u.y, moves: u.movesLeft, orders: u.orders };
+        }, ids.cv);
+        expect(after, 'the Caravan did not move').toEqual(before);
+        expect(await page.evaluate(() => (window as any).__mapTaps.filter((k: string) => k !== 'openCityById'))).toEqual([]);
+        expect(await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview)).toBeNull();
+        await expect(page.getByTestId('goto-hint')).toHaveClass(/hidden/);
+        await ctx.close();
+      });
+    }
+
+    for (const lost of ['gone', 'captured'] as const) {
+      for (const twice of [false, true]) {
+        test(`QA b175-17: 'Show me' (${twice ? 'double' : 'single'} press) on a card whose city is ${lost} says so and never moves the selected Caravan`, async ({ browser }) => {
+          const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+          await reset(page);
+          const ids = await page.evaluate(() => {
+            const w = window as unknown as W;
+            const g = w.__epochGame;
+            const app = w.__epochApp;
+            const warrior = g.units.find((u: any) => u.id === (window as any).__unitId);
+            const cv = g.spawnUnit(g.config.playerCivId, 'caravan', warrior.x, warrior.y);
+            g.selectedUnitId = cv.id;
+            (window as any).__unitId = cv.id;
+            const city = g.cities.find((c: any) => c.id === (window as any).__cityId);
+            app.updateHUD();
+            w.__epochShowAdvisorPopup(app, { id: 'domestic', mood: 'worried', text: `${city.name} is starving.`, facts: [], urgency: 2, topic: `starve-${city.id}`, panel: 'city', cityId: city.id });
+            return { cv: cv.id, city: city.id, name: city.name as string };
+          });
+          const p = await overMap(page, 'advisor-popup-act');
+          await page.waitForTimeout(300);
+          const before = await unitState(page);
+          // The city starves out / falls between the card appearing and the press landing.
+          await page.evaluate((lost) => {
+            const g = (window as unknown as W).__epochGame;
+            const i = g.cities.findIndex((c: any) => c.id === (window as any).__cityId);
+            if (lost === 'gone') g.cities.splice(i, 1);
+            else g.cities[i].civId = g.civs.find((c: any) => c.id !== g.config.playerCivId).id;
+            (window as any).__mapTaps = [];
+          }, lost);
+          if (twice) await pressTwice(page, vp.touch, p);
+          else if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+          else await page.mouse.click(p.x, p.y);
+          await page.waitForTimeout(450);
+          await expect(page.getByTestId('advisor-popup')).toHaveCount(0);
+          expect(await page.evaluate(() => (window as any).__mapTaps.filter((k: string) => k !== 'openCityById'))).toEqual([]);
+          const after = await unitState(page);
+          expect({ x: after.x, y: after.y, moves: after.moves, orders: after.orders }, 'the Caravan did not move').toEqual({ x: before.x, y: before.y, moves: before.moves, orders: before.orders });
+          expect(await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview)).toBeNull();
+          await expect(page.getByTestId('goto-hint')).toHaveClass(/hidden/);
+          await expect(page.getByTestId('city-modal')).toHaveCount(0);
+          expect(ids.cv).toBeGreaterThan(0);
+          await ctx.close();
+        });
+      }
+    }
+
+    test("QA b175-17: a press aimed at 'Show me' just as the card is hidden (parked under a cover) never moves the Caravan", async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      await reset(page);
+      const cvId = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const app = w.__epochApp;
+        const warrior = g.units.find((u: any) => u.id === (window as any).__unitId);
+        const cv = g.spawnUnit(g.config.playerCivId, 'caravan', warrior.x, warrior.y);
+        g.selectedUnitId = cv.id;
+        (window as any).__unitId = cv.id;
+        const city = g.cities.find((c: any) => c.id === (window as any).__cityId);
+        app.updateHUD();
+        w.__epochShowAdvisorPopup(app, { id: 'domestic', mood: 'worried', text: `${city.name} is starving.`, facts: [], urgency: 2, topic: `starve-${city.id}`, panel: 'city', cityId: city.id });
+        return cv.id as number;
+      });
+      const p = await overMap(page, 'advisor-popup-act');
+      await page.waitForTimeout(300);
+      const before = await unitState(page);
+      // Something covers the screen (a herald / pre-roll here; the ☰ menu, a moment, a confirm
+      // window do the same): the card is parked (hidden) on its next tick…
+      await page.evaluate(() => {
+        (window as any).__mapTaps = [];
+        const h = document.createElement('div');
+        h.dataset.testid = 'herald';
+        h.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;pointer-events:none';
+        (window as unknown as W).__epochApp.root.appendChild(h);
+      });
+      await expect(page.getByTestId('advisor-popup')).toHaveClass(/is-parked/, { timeout: 2000 });
+      // …and the press aimed at its Show me lands where it was.
+      if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+      else await page.mouse.click(p.x, p.y);
+      await page.waitForTimeout(450);
+      await page.evaluate(() => (window as unknown as W).__epochApp.root.querySelector(':scope > [data-testid="herald"]')?.remove());
+      expect(await page.evaluate(() => (window as any).__mapTaps)).toEqual([]);
+      const after = await unitState(page);
+      expect({ x: after.x, y: after.y, moves: after.moves, orders: after.orders }).toEqual({ x: before.x, y: before.y, moves: before.moves, orders: before.orders });
+      expect(await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview)).toBeNull();
+      expect(cvId).toBeGreaterThan(0);
+      await ctx.close();
+    });
+
+    test('every advisor-card action button runs its action (the card closing first never eats it)', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      for (const [panel, label, screen] of [
+        ['tech', 'Science', 'tech'],
+        ['tax', 'Tax rates', 'tax'],
+        ['diplomacy', 'Diplomacy', 'diplomacy'],
+        ['gov', 'Government', 'gov'],
+      ] as const) {
+        await reset(page);
+        await page.evaluate((panel) => {
+          const w = window as unknown as W;
+          w.__epochShowAdvisorPopup(w.__epochApp, { id: 'trade', mood: 'worried', text: 'Sire.', facts: [], urgency: 2, topic: `probe-${panel}`, panel });
+        }, panel);
+        await expect(page.getByTestId('advisor-popup-act')).toHaveText(label);
+        const p = await overMap(page, 'advisor-popup-act');
+        await page.waitForTimeout(300);
+        const before = await unitState(page);
+        await page.evaluate(() => ((window as any).__mapTaps = []));
+        if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+        else await page.mouse.click(p.x, p.y);
+        await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochApp.screen), { message: label }).toBe(screen);
+        await expect(page.getByTestId('overlay')).not.toHaveClass(/hidden/);
+        expect(await page.evaluate(() => (window as any).__mapTaps)).toEqual([]);
+        expect(await unitState(page)).toEqual(before);
+      }
+      await ctx.close();
+    });
   });
 }
