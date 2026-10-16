@@ -23,8 +23,11 @@ const BARB_LABEL: Record<string, string> = {
 };
 
 /** Score lines (label, detail, points) in Civ II order. */
-export function scoreLines(b: Breakdown): { key: string; label: string; detail: string; pts: number }[] {
+export function scoreLines(b: Breakdown, opts: { techs?: number } = {}): { key: string; label: string; detail: string; pts: number }[] {
   const R = SCORE_RULES;
+  // POSTGAME-SCORE-BREAKDOWN-EMPTY: Civ II scores Future Technology only; known techs are
+  // named so the "Techs" chip and the table do not look like they disagree.
+  const known = opts.techs != null ? ` · ${plural(opts.techs, 'tech')} known (only Future Tech scores)` : '';
   return [
     {
       key: 'citizens',
@@ -33,7 +36,7 @@ export function scoreLines(b: Breakdown): { key: string; label: string; detail: 
       pts: b.citizenPts,
     },
     { key: 'wonders', label: 'Wonders', detail: `${b.wonders} × ${R.wonder}`, pts: b.wonderPts },
-    { key: 'future', label: 'Future Technology', detail: `${b.futureTechs} × ${R.futureTech}`, pts: b.futurePts },
+    { key: 'future', label: 'Future Technology', detail: `${b.futureTechs} × ${R.futureTech}${known}`, pts: b.futurePts },
     { key: 'peace', label: 'Peace', detail: `${plural(b.peaceTurns, 'peaceful turn')} × ${R.peacePerTurn} (max ${R.peaceMax})`, pts: b.peacePts },
     { key: 'pollution', label: 'Pollution', detail: `${plural(b.pollutedTiles, 'polluted tile')} × ${R.pollution}`, pts: b.pollutionPts },
     { key: 'space', label: 'Spaceship', detail: b.colonists ? `${b.colonists.toLocaleString('en-US')} colonists arrived` : 'No colonists arrived', pts: b.spacePts },
@@ -42,8 +45,8 @@ export function scoreLines(b: Breakdown): { key: string; label: string; detail: 
 }
 
 /** The breakdown as a table (data-testid score-table / score-row-<key> / score-total). */
-export function scoreTableHtml(b: Breakdown, opts: { total?: number; conquestBonus?: number } = {}): string {
-  const rows = scoreLines(b)
+export function scoreTableHtml(b: Breakdown, opts: { total?: number; conquestBonus?: number; techs?: number } = {}): string {
+  const rows = scoreLines(b, { techs: opts.techs })
     .map(
       (l) => `<tr data-testid="score-row-${l.key}"><th scope="row">${esc(l.label)}</th><td class="score-detail">${esc(l.detail)}</td><td class="score-pts">${l.pts > 0 ? '+' : ''}${l.pts}</td></tr>`
     )
