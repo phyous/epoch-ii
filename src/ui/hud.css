@@ -1454,6 +1454,16 @@
 .hud2 .save-warn-text strong { color: #ffd9cf; }
 .hud2 .save-warn-strip .btn { flex: none; min-height: 36px; }
 .hud2:has(.save-warn-strip:not([hidden])) .coach-strip { visibility: hidden; }
+/* STRIP-UNDER-TURN-REPORT: the strip keeps its band under the top bar, and what floats in
+ * that band (the turn report, the notices, the goto hint, a top toast on phones) starts
+ * below it, so the report never hides the strip's text and the strip never covers the
+ * report or an unfolded notice. --save-warn-push is the strip's height + a gap (set by
+ * refreshSaveWarning while it shows); a margin moves an absolutely placed box by that much
+ * in every layout (desktop, phone, landscape) without restating their `top`s. */
+.hud2.save-warn-on > .turn-report,
+.hud2.save-warn-on .notif-stack,
+.hud2.save-warn-on .goto-hint,
+.hud2.save-warn-on .ui-toast { margin-top: var(--save-warn-push, 0px); }
 @media (max-width: 699px) and (min-height: 501px), (max-width: 459px) {
   .hud2 .save-warn-strip {
     top: calc(var(--hud-h) + 10px);

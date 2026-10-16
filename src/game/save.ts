@@ -1,21 +1,27 @@
-import { compressToUTF16, decompressFromUTF16 } from './lz';
-import { DF_PREFIX, deflate16, inflate16 } from './deflate16';
+import { compressToUTF16, decompressFromUTF16, decompressFromUTF16Steps, drain } from './lz';
+import { DF_PREFIX, deflate16, inflate16, deflate16Steps, inflate16Steps } from './deflate16';
 import { CIVS } from './types';
 
 /**
  * Save storage (localStorage).
- *   epoch-ii-save            quick save (plain JSON; legacy key, HUD Save/Load buttons)
+ *   epoch-ii-save            quick save (HUD Save/Load buttons)
  *   epoch-ii-slot-1..3       manual slots
  *   epoch-ii-auto-0..2       rotating autosave ring, written every turn
  *   epoch-ii-named-<id>      named saves (any number; name in the index)
  *   epoch-ii-save-index      metadata for the Save/Load screen and title Continue
  *   epoch-ii-thumb-<key>     the save's minimap thumbnail (a small image data URL)
  *
- * Bodies other than the quick save are compressed. SAVE-STORAGE-FULL: new bodies are
- * `DF1:` (raw DEFLATE, 15 bits per char; deflate16.ts), about 40% of the chars of the old
- * `LZ1:` (LZ-String) bodies, which still load unchanged. Thumbnails used to sit inside the
- * index (~7K chars each, so 90 saves made a 659K-char index that was rewritten on every
- * save); they now live in their own keys and are written smaller.
+ * Every body is compressed. SAVE-STORAGE-FULL: new bodies are `DF1:` (raw DEFLATE, 15 bits
+ * per char; deflate16.ts), about 40% of the chars of the old `LZ1:` (LZ-String) bodies, which
+ * still load unchanged. Thumbnails used to sit inside the index (~7K chars each, so 90 saves
+ * made a 659K-char index that was rewritten on every save); they now live in their own keys
+ * and are written smaller. SAVE-QUICK-UNCOMPRESSED: the quick save used to stay plain JSON
+ * (a late game: 514K chars, ~10% of the quota); it is `DF1:` too now (~22K), and plain JSON
+ * bodies still load.
+ *
+ * Format marker: an index entry written by this build carries `fmt: SAVE_FORMAT`, and a
+ * body's codec is its `XX1:` prefix. A later build that changes the format bumps them, so
+ * this one can tell "from a newer version" apart from "damaged" (slotProblem).
  *
  * Old stores are upgraded by migrateSaveStorage(): see there for the no-data-loss rules.
  */
@@ -26,6 +32,15 @@ export const THUMB_PREFIX = 'epoch-ii-thumb-';
 /** Verified new-format copy of a body while it is being migrated (see migrateSaveStorage). */
 export const MIG_TMP_PREFIX = 'epoch-ii-migtmp-';
 const PROBE_KEY = 'epoch-ii-probe';
+
+/**
+ * Save store format of this build (index entries carry it as `fmt`). 1: `DF1:` or `LZ1:` or
+ * plain-JSON bodies, thumbnails under THUMB_PREFIX. Bump it only with a format change older
+ * builds cannot read; they then report such a save as from a newer version.
+ */
+export const SAVE_FORMAT = 1;
+/** A body codec prefix (`DF1:`, `LZ1:`, a later `DF2:`…); plain JSON bodies start with `{`. */
+const CODEC_RE = /^[A-Z]{2,4}\d{1,3}:/;
 
 export const QUICK_SLOT = SAVE_KEY;
 export const MANUAL_SLOTS = ['epoch-ii-slot-1', 'epoch-ii-slot-2', 'epoch-ii-slot-3'] as const;
@@ -50,6 +65,8 @@ export interface SaveMeta {
   size: number;
   /** Player-given name (named saves and imports). */
   name?: string;
+  /** Save store format that wrote this save (SAVE_FORMAT; absent = written before it existed). */
+  fmt?: number;
   /**
    * Minimap thumbnail as a small image data URL. Only older indexes carry it here (new
    * saves keep it under THUMB_PREFIX + key); use readThumb().
@@ -57,7 +74,7 @@ export interface SaveMeta {
   thumb?: string;
 }
 
-export type SaveMetaInput = Omit<SaveMeta, 'key' | 'kind' | 'size' | 'date'>;
+export type SaveMetaInput = Omit<SaveMeta, 'key' | 'kind' | 'size' | 'date' | 'fmt'>;
 
 export interface WriteResult {
   ok: boolean;
@@ -233,19 +250,27 @@ function writeIndex(idx: Record<string, SaveMeta>): void {
 
 // ---- Bodies ----
 
-/** Encode a body (verified: it decodes back to the very same JSON text). */
-function encodeBody(key: string, json: string): string {
-  if (key === QUICK_SLOT) return json;
+/**
+ * Encode a body (verified: it decodes back to the very same JSON text). Every slot, the
+ * quick save included (SAVE-QUICK-UNCOMPRESSED).
+ */
+function encodeBody(json: string): string {
   const body = deflate16(json);
   if (inflate16(body) !== json) throw new Error('compression check failed');
   return body;
 }
 
-/** Body → JSON text (plain, LZ1: or DF1:); null when unreadable. */
+/** Body → JSON text (plain, LZ1: or DF1:); null when unreadable (or a codec of a later build). */
 function decodeBody(raw: string): string | null {
   if (raw.startsWith(DF_PREFIX)) return inflate16(raw);
   if (raw.startsWith(LZ_PREFIX)) return decompressFromUTF16(raw.slice(LZ_PREFIX.length));
+  if (CODEC_RE.test(raw)) return null;
   return raw;
+}
+
+/** A body in an older format the migration upgrades: `LZ1:`, or plain JSON (the old quick save). */
+function isOldBody(raw: string): boolean {
+  return raw.startsWith(LZ_PREFIX) || raw.startsWith('{');
 }
 
 /** Autosaves that may be evicted to make room for `target`, oldest first. */
@@ -298,20 +323,25 @@ function putWithRoom(ls: Storage, key: string, payload: string, evicted: string[
   return 'full';
 }
 
+/** Bumped by every write or delete in this tab (the background migration re-reads the index). */
+let writeGen = 0;
+
 /**
- * Write a save to a slot. The quick slot stays plain JSON (legacy key); others are
- * compressed. All or nothing for the player: when the body is stored but its index entry
- * cannot be, a new save is rolled back (an overwritten one gets its old body back) and
- * the failure is reported, so no save is left out of the Save/Load list.
+ * Write a save to a slot (compressed, the quick slot too). All or nothing for the player:
+ * when the body is stored but its index entry cannot be, a new save is rolled back (an
+ * overwritten one gets its old body and thumbnail back) and the failure is reported, so no
+ * save is left out of the Save/Load list. The new thumbnail is written only once the index
+ * entry is in (OVERWRITE-FAIL-DROPS-THUMB).
  */
 export function writeSlot(key: string, data: unknown, meta?: SaveMetaInput): WriteResult {
   const ls = storage();
   if (!ls) return { ok: false, error: 'Storage unavailable.' };
+  writeGen++;
   let payload: string;
   try {
     const json = JSON.stringify(data);
     if (typeof json !== 'string') throw new Error('nothing to save');
-    payload = encodeBody(key, json);
+    payload = encodeBody(json);
   } catch (e) {
     return { ok: false, error: `Could not encode save (${(e as Error)?.message ?? e}).` };
   }
@@ -325,26 +355,24 @@ export function writeSlot(key: string, data: unknown, meta?: SaveMetaInput): Wri
   }
   const evicted: string[] = [];
   const before = get(ls, key);
+  const tk = THUMB_PREFIX + key;
+  // The overwritten save's picture stays until the new index entry is in (or comes back).
+  const beforeThumb = get(ls, tk);
   const hadEntry = !!readIndex()[key];
   const w = putWithRoom(ls, key, payload, evicted);
   if (w === 'error') return { ok: false, error: 'Save failed (storage error).', evicted };
   if (w === 'full') return { ok: false, full: true, error: STORAGE_FULL_MSG, evicted };
-  // The thumbnail is best effort: a save never fails for its picture.
-  const tk = THUMB_PREFIX + key;
-  if (meta && thumb && thumb.length <= THUMB_MAX_CHARS) {
-    if (put(ls, tk, thumb) !== 'ok') remove(ls, tk);
-  } else remove(ls, tk);
   remove(ls, MIG_TMP_PREFIX + key);
   const idx = readIndex();
   for (const k of evicted) delete idx[k];
   if (meta) {
-    const entry: SaveMeta = { ...meta, key, kind: slotKind(key), date: Date.now(), size: payload.length };
+    const entry: SaveMeta = { ...meta, key, kind: slotKind(key), date: Date.now(), size: payload.length, fmt: SAVE_FORMAT };
     delete entry.thumb;
     idx[key] = entry;
   } else delete idx[key];
   let indexed = putIndex(ls, idx);
   if (!indexed) {
-    // Room for the index: the picture first, then another autosave (same rules as above).
+    // Room for the index: the old picture first, then another autosave (same rules as above).
     remove(ls, tk);
     indexed = putIndex(ls, idx);
     for (const v of indexed ? [] : evictableAutos(ls, key)) {
@@ -355,16 +383,27 @@ export function writeSlot(key: string, data: unknown, meta?: SaveMetaInput): Wri
     }
   }
   if (!indexed && meta) {
-    // Roll back: a new save is removed again, an overwritten one gets its old body back.
+    // Roll back: a new save is removed again, an overwritten one gets its old body and
+    // picture back (they fit: the store holds what it held before, minus any evictions).
     if (before === null) {
       remove(ls, key);
       return { ok: false, full: true, error: STORAGE_FULL_MSG, evicted };
     }
-    if (put(ls, key, before) === 'ok') return { ok: false, full: true, error: STORAGE_FULL_MSG, evicted };
+    if (put(ls, key, before) === 'ok') {
+      if (beforeThumb !== null && get(ls, tk) !== beforeThumb && put(ls, tk, beforeThumb) !== 'ok') remove(ls, tk);
+      return { ok: false, full: true, error: STORAGE_FULL_MSG, evicted };
+    }
     // The old body no longer fits back, so the new one stays: listed with its old details
     // (or, with no entry at all, rebuilt by listSaves as a recovered save).
+    if (beforeThumb !== null && get(ls, tk) === null && put(ls, tk, beforeThumb) !== 'ok') remove(ls, tk);
     if (!hadEntry) return { ok: true, evicted, error: 'Saved, but the save list could not be updated.' };
+    return { ok: true, evicted };
   }
+  // The thumbnail is best effort: a save never fails for its picture. Written after the
+  // index commit, so a failed save never costs the old one its picture.
+  if (meta && thumb && thumb.length <= THUMB_MAX_CHARS) {
+    if (put(ls, tk, thumb) !== 'ok') remove(ls, tk);
+  } else remove(ls, tk);
   return { ok: true, evicted };
 }
 
@@ -392,6 +431,7 @@ export function readThumb(key: string, meta?: SaveMeta): string | undefined {
 export function deleteSlot(key: string): void {
   const ls = storage();
   if (!ls) return;
+  writeGen++;
   remove(ls, key);
   remove(ls, THUMB_PREFIX + key);
   remove(ls, MIG_TMP_PREFIX + key);
@@ -451,7 +491,7 @@ export function listSaves(): SaveMeta[] {
       const data = readSlot<{
         turn?: number;
         year?: number;
-        config?: { playerCivId?: number; mapSize?: string; leaderName?: string };
+        config?: { playerCivId?: number; mapSize?: string; leaderName?: string; leaderFemale?: boolean };
         civs?: { leaderName?: string }[];
       }>(key);
       if (!data) continue;
@@ -463,7 +503,8 @@ export function listSaves(): SaveMeta[] {
         kind,
         civId,
         civName: CIVS[civId]?.name ?? '',
-        leader: data.civs?.[civId]?.leaderName?.trim() || data.config?.leaderName?.trim() || '',
+        // RECOVERED-SAVE-LEADER: the same name the game shows (a female leader included).
+        leader: savedLeaderName(data, civId),
         turn: data.turn ?? 0,
         year: data.year ?? 0,
         mapSize: data.config?.mapSize ?? '',
@@ -478,6 +519,52 @@ export function listSaves(): SaveMeta[] {
   }
   if (dirty) writeIndex(idx);
   return out;
+}
+
+/**
+ * The player's leader in a saved game, as Game.leaderOf names it: an Edit King rename, the
+ * name typed at New Game, else the chosen gender's leader, else the civ default.
+ */
+export function savedLeaderName(data: { config?: unknown; civs?: unknown[] }, civId: number): string {
+  const def = CIVS[civId];
+  if (!def) return '';
+  const cfg = (data.config ?? {}) as { leaderName?: string; leaderFemale?: boolean };
+  const civ = (data.civs?.[civId] ?? null) as { leaderName?: string } | null;
+  return (
+    civ?.leaderName?.trim() ||
+    cfg.leaderName?.trim() ||
+    (cfg.leaderFemale === true ? def.leaderFemale : cfg.leaderFemale === false ? def.leaderMale : def.leader)
+  );
+}
+
+/** Why a slot cannot be loaded: nothing there, written by a newer build, or unreadable. */
+export type SlotProblem = 'missing' | 'newer' | 'corrupt';
+
+/**
+ * LOAD-FAIL-SILENT: what is wrong with a save that does not load (null when it reads fine).
+ * `newer` when its index entry or its body's codec comes from a later format than this build
+ * knows; `corrupt` when it does not decode to a JSON object.
+ */
+export function slotProblem(key: string): SlotProblem | null {
+  const ls = storage();
+  if (!ls) return 'missing';
+  const raw = get(ls, key);
+  if (raw === null || raw === '') return 'missing';
+  if (isNewerFormat(key, raw)) return 'newer';
+  try {
+    const json = decodeBody(raw);
+    const data = json ? (JSON.parse(json) as unknown) : null;
+    return data && typeof data === 'object' ? null : 'corrupt';
+  } catch {
+    return 'corrupt';
+  }
+}
+
+/** Written in a later format than this build knows (index `fmt`, or an unknown body codec). */
+function isNewerFormat(key: string, raw: string): boolean {
+  if (CODEC_RE.test(raw) && !raw.startsWith(DF_PREFIX) && !raw.startsWith(LZ_PREFIX)) return true;
+  const fmt = readIndex()[key]?.fmt;
+  return typeof fmt === 'number' && fmt > SAVE_FORMAT;
 }
 
 /** Most recently written save (autosave, manual or quick) — title Continue. */
@@ -537,7 +624,7 @@ function tempKeys(ls: Storage): string[] {
 
 function needsBody(ls: Storage, key: string): boolean {
   const raw = get(ls, key);
-  return !!raw && raw.startsWith(LZ_PREFIX) && !unreadableBodies.has(`${key}:${raw.length}`);
+  return !!raw && isOldBody(raw) && !unreadableBodies.has(`${key}:${raw.length}`);
 }
 
 /** Anything left to migrate (old bodies, thumbnails in the index, interrupted copies)? */
@@ -553,8 +640,11 @@ export function migrationPending(): boolean {
   return pending;
 }
 
+type BodyStep = 'done' | 'skip' | 'quota' | 'unreadable';
+
 /**
- * One body LZ1 → DF1, never without a verified copy in storage:
+ * One body LZ1 (or plain JSON: the old quick save) → DF1, never without a verified copy in
+ * storage:
  *  - decode the old body; leave it alone if it does not decode to valid JSON;
  *  - encode the new body and check, in memory, that it decodes to the identical JSON text;
  *  - write it to MIG_TMP_PREFIX + key and read it back (the old body is untouched);
@@ -563,15 +653,21 @@ export function migrationPending(): boolean {
  * With no room for the temporary copy the in-memory-verified body replaces the old one
  * directly (it is smaller, so it fits) and is read back; on any mismatch the old body is
  * written back. Every step is idempotent: a run cut short anywhere is finished by the next.
+ *
+ * MIGRATION-JANK: a generator that yields between small pieces of the decode/encode/check
+ * work (each a few ms), so the background run can spread one body over idle slices. Nothing
+ * is written before the last step, and that step re-reads the body: if the game saved over
+ * it meanwhile, the newer save wins and this copy is dropped. The synchronous path
+ * (migrateSaveStorage) runs the same steps to the end in one go.
  */
-function migrateBody(ls: Storage, key: string): 'done' | 'skip' | 'quota' | 'unreadable' {
+function* migrateBodySteps(ls: Storage, key: string): Generator<undefined, BodyStep, unknown> {
   const tk = MIG_TMP_PREFIX + key;
   const old = get(ls, key);
-  if (old === null || !old.startsWith(LZ_PREFIX)) {
+  if (old === null || !isOldBody(old)) {
     remove(ls, tk); // finished earlier (or the save was deleted): the copy is stale
     return 'skip';
   }
-  const json = decompressFromUTF16(old.slice(LZ_PREFIX.length));
+  const json = old.startsWith(LZ_PREFIX) ? yield* decompressFromUTF16Steps(old.slice(LZ_PREFIX.length)) : old;
   let valid = !!json;
   try {
     if (valid) JSON.parse(json!);
@@ -582,20 +678,23 @@ function migrateBody(ls: Storage, key: string): 'done' | 'skip' | 'quota' | 'unr
     unreadableBodies.add(`${key}:${old.length}`);
     return 'unreadable';
   }
+  yield undefined;
   let next: string;
   try {
-    next = encodeBody(key, json!);
+    next = yield* deflate16Steps(json!);
+    if ((yield* inflate16Steps(next)) !== json) throw new Error('compression check failed');
   } catch {
     unreadableBodies.add(`${key}:${old.length}`);
     return 'unreadable';
   }
+  yield undefined;
   let staged = get(ls, tk) === next;
   if (!staged) {
     const r = put(ls, tk, next);
     if (r === 'ok') staged = get(ls, tk) === next;
     if (!staged) remove(ls, tk);
   }
-  // Someone (another tab) rewrote the save meanwhile: theirs wins; drop our copy.
+  // Someone (this game, another tab) rewrote the save meanwhile: theirs wins; drop our copy.
   if (get(ls, key) !== old) {
     remove(ls, tk);
     return 'skip';
@@ -616,13 +715,15 @@ function migrateBody(ls: Storage, key: string): 'done' | 'skip' | 'quota' | 'unr
 
 /**
  * Upgrade an older save store, safely and resumably:
- *  1. bodies LZ1 → DF1 (migrateBody), which frees ~55% of their space;
+ *  1. bodies LZ1 / plain JSON → DF1 (migrateBodySteps), which frees ~55% (LZ1) or ~95%
+ *     (plain) of their space;
  *  2. thumbnails out of the index into their own keys: each is written and read back
  *     before it is dropped from the index, and the index is written only after that;
  *  3. sizes in the index refreshed.
  * Nothing here deletes a save or a body key. A quota error stops that step with the old
  * data intact; the rest is retried by the next run (on the next start, or when a save hits
- * the quota). `maxBodies` limits the bodies per call (the background runs a few per tick).
+ * the quota). `maxBodies` limits the bodies per call. Synchronous: the storage-full path of
+ * a save runs it to make room at once (the background run is scheduleSaveMigration).
  */
 export function migrateSaveStorage(opts: { maxBodies?: number } = {}): MigrationReport {
   const rep: MigrationReport = { bodies: 0, thumbs: 0, remaining: false, unreadable: 0 };
@@ -634,15 +735,12 @@ export function migrateSaveStorage(opts: { maxBodies?: number } = {}): Migration
     if (!needsBody(ls, key)) remove(ls, tk);
   }
   const max = opts.maxBodies ?? Infinity;
-  const pending = bodyKeys().filter((k) => needsBody(ls, k));
-  // Smallest first: each one done frees room for the temporary copy of the next.
-  pending.sort((a, b) => (get(ls, a)?.length ?? 0) - (get(ls, b)?.length ?? 0));
-  for (const key of pending) {
+  for (const key of pendingBodies(ls)) {
     if (rep.bodies >= max) {
       rep.remaining = true;
       break;
     }
-    const r = migrateBody(ls, key);
+    const r = drain(migrateBodySteps(ls, key));
     if (r === 'done') rep.bodies++;
     else if (r === 'quota') rep.remaining = true;
     else if (r === 'unreadable') rep.unreadable++;
@@ -682,24 +780,167 @@ export function migrateSaveStorage(opts: { maxBodies?: number } = {}): Migration
   return rep;
 }
 
+/** Bodies still in an older format, smallest first (each one done frees room for the next copy). */
+function pendingBodies(ls: Storage): string[] {
+  const sized: [string, number][] = [];
+  for (const k of bodyKeys()) {
+    const raw = get(ls, k);
+    if (raw && isOldBody(raw) && !unreadableBodies.has(`${k}:${raw.length}`)) sized.push([k, raw.length]);
+  }
+  return sized.sort((a, b) => a[1] - b[1]).map(([k]) => k);
+}
+
+/** Work per background slice before it yields to the page (MIGRATION-JANK). */
+export const MIGRATION_SLICE_MS = 8;
+
+type IdleLike = { timeRemaining(): number; didTimeout?: boolean };
+
+/** requestIdleCallback, or (Safari has none) a short timeout with the same slice budget. */
+function requestSlice(cb: (d: IdleLike) => void): void {
+  const ric = (globalThis as { requestIdleCallback?: (cb: (d: IdleLike) => void, o?: { timeout: number }) => number }).requestIdleCallback;
+  if (typeof ric === 'function') {
+    ric.call(globalThis, cb, { timeout: 1000 });
+    return;
+  }
+  setTimeout(() => {
+    const end = now() + MIGRATION_SLICE_MS;
+    cb({ timeRemaining: () => Math.max(0, end - now()) });
+  }, 20);
+}
+
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+/** The last background run, for e2e and support: idle slices used and the longest one. */
+interface MigrationStats {
+  slices: number;
+  maxSliceMs: number;
+  /** The longest single step and the phase it was in. */
+  maxStepMs: number;
+  maxStepPhase: string;
+  workMs: number;
+  done: boolean;
+  report: MigrationReport;
+}
+let migrationStats: MigrationStats | null = null;
+let migrationPhase = '';
+
+/** Yielded by the background run when a body is finished: the slice ends there. */
+const BODY_DONE = 'body';
+
 /**
- * Run the migration in the background, a couple of bodies per tick, so the title screen
- * stays responsive (an old body takes ~40 ms). Saving meanwhile is safe: each step reads
- * the body fresh, and a write that hits the quota finishes the migration first.
+ * The background migration as small steps (see scheduleSaveMigration). Same work and same
+ * rules as migrateSaveStorage: bodies smallest first; thumbnails only once every body is done
+ * (each written to its own key and read back before the final index write drops it from the
+ * index); then that synchronous pass, now cheap, refreshes the sizes and commits the index.
  */
-export function scheduleSaveMigration(onDone?: (r: MigrationReport) => void): void {
-  if (!migrationPending()) return;
+function* backgroundMigration(total: MigrationReport): Generator<typeof BODY_DONE | undefined, boolean, unknown> {
+  const ls = storage();
+  migrationPhase = 'check';
+  if (!ls || !migrationPending()) return false;
+  yield undefined;
+  migrationPhase = 'scan';
+  for (const tk of tempKeys(ls)) {
+    if (!needsBody(ls, tk.slice(MIG_TMP_PREFIX.length))) remove(ls, tk);
+  }
+  const keys = pendingBodies(ls);
+  yield undefined;
+  let quota = false;
+  for (const key of keys) {
+    if (migrationClean) break; // a save's storage-full path finished it meanwhile
+    migrationPhase = 'body';
+    const r = yield* migrateBodySteps(ls, key);
+    if (r === 'done') total.bodies++;
+    else if (r === 'quota') quota = true;
+    else if (r === 'unreadable') total.unreadable++;
+    yield BODY_DONE;
+  }
+  if (quota) {
+    total.remaining = true;
+    return true;
+  }
+  // Thumbnails into their own keys, a few per slice. A save in this tab (writeGen) rewrites
+  // the index, so it is read again: a save that was overwritten meanwhile keeps its new picture.
+  migrationPhase = 'thumbs';
+  let gen = writeGen;
+  let idx = readIndex();
+  yield undefined;
+  for (const key of Object.keys(idx)) {
+    if (migrationClean) break;
+    if (gen !== writeGen) {
+      gen = writeGen;
+      idx = readIndex();
+      yield undefined;
+    }
+    const thumb = idx[key]?.thumb;
+    if (typeof thumb !== 'string' || !thumb || get(ls, key) === null) continue;
+    const tk = THUMB_PREFIX + key;
+    if (get(ls, tk) !== null) continue;
+    if (put(ls, tk, thumb) !== 'ok' || get(ls, tk) !== thumb) {
+      remove(ls, tk);
+      break; // no room: the final pass below retries it and reports what is left
+    }
+    total.thumbs++;
+    yield undefined;
+  }
+  migrationPhase = 'commit';
+  const r = migrateSaveStorage({ maxBodies: 0 });
+  total.thumbs += r.thumbs;
+  total.unreadable += r.unreadable;
+  total.remaining = r.remaining;
+  return true;
+}
+
+/**
+ * Run the migration in the background so the title screen and the game stay responsive
+ * (MIGRATION-JANK: an old body is ~100 ms of decode, encode and check in one go). Each idle
+ * slice (requestIdleCallback; a timeout on Safari) does at most one body's worth of steps and
+ * yields once it has used MIGRATION_SLICE_MS. Saving meanwhile is safe: each body is re-read
+ * before it is replaced, and a write that hits the quota finishes the migration first
+ * (synchronously). `onDone` runs only when there was something to migrate.
+ */
+export function scheduleSaveMigration(onDone?: (r: MigrationReport) => void, opts: { budgetMs?: number; delayMs?: number } = {}): void {
+  const budget = opts.budgetMs ?? MIGRATION_SLICE_MS;
   const total: MigrationReport = { bodies: 0, thumbs: 0, remaining: false, unreadable: 0 };
-  const tick = () => {
-    const r = migrateSaveStorage({ maxBodies: 2 });
-    total.bodies += r.bodies;
-    total.thumbs += r.thumbs;
-    total.unreadable = r.unreadable;
-    total.remaining = r.remaining;
-    if (r.remaining && r.bodies > 0) setTimeout(tick, 30);
-    else onDone?.(total);
+  const job = backgroundMigration(total);
+  const stats: MigrationStats = { slices: 0, maxSliceMs: 0, maxStepMs: 0, maxStepPhase: '', workMs: 0, done: false, report: total };
+  migrationStats = stats;
+  const slice = (d: IdleLike) => {
+    const t0 = now();
+    stats.slices++;
+    const end = () => {
+      const ms = now() - t0;
+      stats.workMs += ms;
+      if (ms > stats.maxSliceMs) stats.maxSliceMs = ms;
+    };
+    for (;;) {
+      let r: IteratorResult<typeof BODY_DONE | undefined, boolean>;
+      const s0 = now();
+      try {
+        r = job.next();
+        const ms = now() - s0;
+        if (ms > stats.maxStepMs) {
+          stats.maxStepMs = ms;
+          stats.maxStepPhase = migrationPhase;
+        }
+      } catch (e) {
+        end();
+        console.warn('Save migration stopped', e);
+        return;
+      }
+      if (r.done) {
+        end();
+        stats.done = true;
+        if (r.value) onDone?.(total);
+        return;
+      }
+      if (r.value === BODY_DONE || now() - t0 >= budget || (!d.didTimeout && d.timeRemaining() <= 0)) break;
+    }
+    end();
+    requestSlice(slice);
   };
-  setTimeout(tick, 200);
+  setTimeout(() => requestSlice(slice), opts.delayMs ?? 200);
 }
 
 // ---- Quick-save API (HUD Save / Load buttons) ----
@@ -710,7 +951,11 @@ export function saveGame(data: unknown, meta?: SaveMetaInput): WriteResult {
   return r;
 }
 
+/** A save to play (null when missing or unreadable, or written in a newer format: see slotProblem). */
 export function loadGame<T>(key: string = SAVE_KEY): T | null {
+  const ls = storage();
+  const raw = ls ? get(ls, key) : null;
+  if (raw && isNewerFormat(key, raw)) return null;
   return readSlot<T>(key);
 }
 
@@ -738,5 +983,8 @@ export const saveStoreDebug = {
   migrateSaveStorage,
   migrationPending,
   writeSlot,
+  slotProblem,
+  SAVE_FORMAT,
+  migrationStats: () => migrationStats,
   compressLegacy: (json: string) => LZ_PREFIX + compressToUTF16(json),
 };

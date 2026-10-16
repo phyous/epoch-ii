@@ -8535,6 +8535,11 @@ export class Game {
     if (cfg) cfg.world = resolveWorld(cfg.world);
   }
 
+  /** Game data format this build writes and reads (`saveVersion` in every save). */
+  static readonly SAVE_VERSION = 2;
+  /** The last tryLoad refused the save because a newer build wrote it. */
+  static lastLoadNewer = false;
+
   static tryLoad(key?: string): Game | null {
     type SaveData = {
       saveVersion?: number;
@@ -8559,8 +8564,14 @@ export class Game {
         finishedName: string;
       }[];
     };
+    Game.lastLoadNewer = false;
     const data = loadGame<SaveData>(key);
     if (!data || !data.config) return null;
+    // LOAD-FAIL-SILENT: a save from a later build (a newer data format) is not guessed at.
+    if (typeof data.saveVersion === 'number' && data.saveVersion > Game.SAVE_VERSION) {
+      Game.lastLoadNewer = true;
+      return null;
+    }
     Game.migrateSave(data as unknown as Record<string, unknown>);
     const g = Object.create(Game.prototype) as Game;
     Object.assign(g, data);

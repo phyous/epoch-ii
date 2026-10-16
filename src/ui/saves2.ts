@@ -5,7 +5,7 @@
 import { formatYear } from '../game/year';
 import type { App } from './app';
 import { CIVS } from '../game/types';
-import { writeSlot, readSlot, readThumb, newNamedSlotKey, listSaves, type SaveMeta } from '../game/save';
+import { writeSlot, readSlot, readThumb, newNamedSlotKey, listSaves, savedLeaderName, type SaveMeta } from '../game/save';
 import { confirmDialog } from './confirm';
 import { sfxUiConfirm } from '../game/sound';
 
@@ -163,22 +163,6 @@ export function exportSave(app: App, key: string | null): boolean {
   download(p.filename, p.text);
   app.showToast(`Exported ${p.filename}`);
   return true;
-}
-
-/**
- * The player's leader in a saved game, as Game.leaderOf names it: an Edit King rename, the
- * name typed at New Game, else the chosen gender's leader, else the civ default.
- */
-function savedLeaderName(data: { config?: unknown; civs?: unknown[] }, civId: number): string {
-  const def = CIVS[civId];
-  if (!def) return '';
-  const cfg = (data.config ?? {}) as { leaderName?: string; leaderFemale?: boolean };
-  const civ = (data.civs?.[civId] ?? null) as { leaderName?: string } | null;
-  return (
-    civ?.leaderName?.trim() ||
-    cfg.leaderName?.trim() ||
-    (cfg.leaderFemale === true ? def.leaderFemale : cfg.leaderFemale === false ? def.leaderMale : def.leader)
-  );
 }
 
 /**

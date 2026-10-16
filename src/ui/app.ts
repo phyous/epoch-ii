@@ -36,7 +36,7 @@ import {
   TECH_NODE_W,
   TECH_NODE_H,
 } from '../game/tech';
-import { hasSave, latestSave, listSaves, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug } from '../game/save';
+import { hasSave, latestSave, listSaves, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
@@ -53,6 +53,7 @@ import {
   citySupportRows,
   govEffectRows,
   fmtYear,
+  setSaveLoadError,
   type LogFilter,
   type CitySortKey,
 } from './screens';
@@ -482,6 +483,9 @@ const isDisbandArmHint = (t: string) => t.startsWith('Disband again (tap, or Shi
 
 /** QUEUE-AFTER-COINAGE-ETA: Coinage is a perpetual build; queued items wait until the player changes it. */
 const COINAGE_QUEUE_NOTE = 'Coinage never finishes; change the build to start it';
+
+/** Autosave-warning strips whose height is tracked (STRIP-UNDER-TURN-REPORT). */
+const saveWarnObserved = new WeakSet<HTMLElement>();
 
 export class App {
   root: HTMLElement;
@@ -12658,6 +12662,11 @@ export class App {
       this.loadFromSlot(key);
       return;
     }
+    // LOAD-FAIL-SILENT: a save that cannot be opened says so now, not after "Load?".
+    if (slotProblem(key ?? QUICK_SLOT)) {
+      this.reportLoadProblem(key);
+      return;
+    }
     this.root.querySelector('[data-testid="load-confirm"]')?.remove();
     const layer = document.createElement('div');
     layer.className = 'confirm-layer';
@@ -12701,11 +12710,18 @@ export class App {
 
   /** Load a save slot (title Continue / Save-Load screen / HUD Load). */
   loadFromSlot(key?: string): boolean {
-    const loaded = GameClass.tryLoad(key);
+    let loaded: GameClass | null = null;
+    try {
+      loaded = GameClass.tryLoad(key);
+    } catch (e) {
+      // A save that decodes but does not hydrate (damaged, or a shape this build does not know).
+      console.warn('Load failed', e);
+    }
     if (!loaded) {
-      this.showToast('No save found');
+      this.reportLoadProblem(key);
       return false;
     }
+    setSaveLoadError(null);
     sfxUiConfirm();
     cancelAnimationFrame(this.raf);
     this.attachGame(loaded);
@@ -12713,6 +12729,29 @@ export class App {
     this.notifyUpkeepForesight();
     this.showToast('Game loaded');
     return true;
+  }
+
+  /**
+   * LOAD-FAIL-SILENT: a save that will not load says why (a toast on the map, and in the
+   * Save/Load list, which the title's Continue opens for it) instead of doing nothing.
+   */
+  reportLoadProblem(key?: string): void {
+    const problem = GameClass.lastLoadNewer ? 'newer' : (slotProblem(key ?? QUICK_SLOT) ?? 'corrupt');
+    const msg =
+      problem === 'missing'
+        ? 'No save found.'
+        : problem === 'newer'
+          ? 'This save can’t be opened. It is from a newer version of Epoch II.'
+          : 'This save can’t be opened. It may be damaged, or from a newer version of Epoch II.';
+    sfxUiCancel();
+    if (this.root.querySelector('[data-testid="ui-toast"]')) this.showToast(msg, 6000, { danger: true });
+    const savesOpen = !!this.root.querySelector('[data-testid="saves-modal"]');
+    if (problem === 'missing' && !savesOpen) return;
+    setSaveLoadError(msg);
+    if (savesOpen) {
+      if (this.screen === 'saves') this.showSaves();
+      else this.showSaves(true);
+    } else if (this.screen === 'title') this.showSaves(true);
   }
 
   /**
@@ -12743,7 +12782,21 @@ export class App {
 
   refreshSaveWarning(): void {
     const el = this.root.querySelector('[data-testid="autosave-warning"]') as HTMLElement | null;
-    if (el) el.hidden = !this.autosaveBlocked;
+    if (!el) return;
+    el.hidden = !this.autosaveBlocked;
+    // STRIP-UNDER-TURN-REPORT: the turn report and notices start below the strip (hud.css).
+    const hud = el.parentElement;
+    if (!hud) return;
+    const sync = () => {
+      const h = el.hidden ? 0 : Math.ceil(el.getBoundingClientRect().height);
+      hud.style.setProperty('--save-warn-push', h ? `${h + 8}px` : '0px');
+    };
+    hud.classList.toggle('save-warn-on', !el.hidden);
+    sync();
+    if (!el.hidden && typeof ResizeObserver !== 'undefined' && !saveWarnObserved.has(el)) {
+      saveWarnObserved.add(el);
+      new ResizeObserver(sync).observe(el);
+    }
   }
 
   showSpaceship(): void {
