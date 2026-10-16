@@ -27,9 +27,10 @@
  *     whoever closed it. A close of the panel a control was just pressed in arms the shield; so does
  *     a surface that closed by itself (`noteSurfaceAutoClosed`, called by the fade timers).
  * A surface closed by a press on one of its controls shields that control's spot (inflated a
- * little) for 650 ms: the rest of the screen stays live, so a deliberate quick press
- * elsewhere still works. A surface that closed by itself shields its whole former rectangle
- * for 650 ms and the whole map for 300 ms, since nobody chose that moment. A swallowed press
+ * little) for 400 ms: the rest of the screen stays live, so a deliberate quick press
+ * elsewhere still works, and a deliberate tap on the same spot a moment later (≥ 400 ms, on
+ * touch or mouse) is a normal map tap again. A surface that closed by itself shields its whole
+ * former rectangle for 400 ms and the whole map for 300 ms, since nobody chose that moment. A swallowed press
  * also voids the dblclick / contextmenu that follows it.
  */
 
@@ -53,8 +54,9 @@ export const MAP_SURFACES = [
 
 /** Anywhere on the map after a surface closed. */
 export const SHIELD_ANY_MS = 300;
-/** Over the pressed control / the vanished surface (covers a slow double click). */
-export const SHIELD_RECT_MS = 650;
+/** Over the pressed control / the vanished surface: the trailing second press of a double
+ *  click / tap (≈ 90–300 ms), never a deliberate tap a beat later (Overseer c10b: ≤ 400 ms). */
+export const SHIELD_RECT_MS = 400;
 /** A press that follows a surface closing this soon after a control press "caused" it. */
 const PRESS_TO_CLOSE_MS = 400;
 

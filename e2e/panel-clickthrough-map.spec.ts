@@ -573,6 +573,37 @@ for (const vp of VIEWPORTS) {
       });
     }
 
+    // Overseer c10b: the shield eats only the trailing press of the closing gesture — a
+    // deliberate tap on the same spot a beat later (450 ms, 1 s) is a normal map tap.
+    for (const delay of [450, 1000]) {
+      test(`a deliberate tap on the Turn Report X's spot ${delay} ms after closing it reaches the map`, async ({ browser }) => {
+        const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+        await reset(page);
+        await page.evaluate(() => {
+          const w = window as unknown as W;
+          const g = w.__epochGame;
+          w.__epochApp.showTurnReport([{ text: 'The Babylonians sent an envoy.', kind: 'diplomacy', turn: g.turn, civIds: [0] }], g.turn);
+        });
+        const p = await overMap(page, 'btn-turn-report-close');
+        await page.waitForTimeout(300);
+        await page.evaluate(() => ((window as any).__mapTaps = []));
+        if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+        else await page.mouse.click(p.x, p.y);
+        await expect(page.getByTestId('turn-report')).toBeHidden();
+        // (On a phone the report's line then shows in the notification stack, which can sit on
+        // that spot: a press on it is a HUD press, not a map tap. Keep it out of the way here.)
+        await page.evaluate(() => document.querySelectorAll<HTMLElement>('.notif-stack').forEach((e) => (e.style.display = 'none')));
+        await page.waitForTimeout(delay - 50);
+        const top = await page.evaluate(([x, y]) => (document.elementFromPoint(x, y) as HTMLElement | null)?.dataset.testid ?? document.elementFromPoint(x, y)?.tagName, [p.x, p.y]);
+        expect(top, 'the spot is plain map now').toBe('map-canvas');
+        expect(await page.evaluate(() => (window as any).__mapTaps), 'the closing press itself never reached the map').toEqual([]);
+        if (vp.touch) await page.touchscreen.tap(p.x, p.y);
+        else await page.mouse.click(p.x, p.y);
+        await expect.poll(() => page.evaluate(() => (window as any).__mapTaps as string[]), { timeout: 2000 }).toContain('onMapTap');
+        await ctx.close();
+      });
+    }
+
     for (const lost of ['gone', 'captured'] as const) {
       for (const twice of [false, true]) {
         test(`QA b175-17: 'Show me' (${twice ? 'double' : 'single'} press) on a card whose city is ${lost} says so and never moves the selected Caravan`, async ({ browser }) => {
