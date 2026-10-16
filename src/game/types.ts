@@ -335,6 +335,16 @@ export interface Unit {
   orders: 'none' | 'fortify' | 'sentry' | 'goto' | 'sleep' | 'work' | 'explore' | 'auto';
   /** Remaining waypoints for Civ-style Goto (exclusive of current tile). */
   gotoPath: { x: number; y: number }[] | null;
+  /**
+   * GOTO-UNEXPLORED-WANDERS: progress of a Goto routed through unexplored land — the route's
+   * length (steps) at the last turn counted, the nearest it has come to the goal, the turns in
+   * a row it moved without either improving, and the turn last counted (optional; old saves
+   * omit them).
+   */
+  gotoLen?: number;
+  gotoBest?: number;
+  gotoStall?: number;
+  gotoTurn?: number;
   /** Cargo unit ids aboard this transport */
   cargo: number[];
   /** Transport unit id if embarked */

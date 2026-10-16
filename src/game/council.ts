@@ -9,7 +9,7 @@ import type { Game } from './game';
 import type { City, Unit } from './types';
 import { CIVS, TECHS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, foodNeeded } from './economy';
-import { estimateResearchTurns, unlockedUnits } from './tech';
+import { estimateResearchTurns, unlockedUnits, adviseResearch } from './tech';
 import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
 import { cheb } from './geo';
@@ -217,7 +217,10 @@ export function scienceAdvice(game: Game, beakers: number): CouncilLine {
   const rivals = game.civs.filter((c) => c && c.alive && !c.isBarbarian && c.id !== civ.id && c.inGame !== false && civ.met.includes(c.id));
   const ahead = rivals.filter((c) => c.techs.length > civ.techs.length + 2);
   if (!civ.researching) {
-    return { id: 'science', mood: 'worried', text: `${s}, our scholars sit idle. Tell them what to study next.`, facts, urgency: 2, topic: 'idle', panel: 'tech' };
+    // TECH-PICKER-HIDES-SUGGESTED: the advisor names the advance the picker leads with.
+    const advice = adviseResearch(civ);
+    const tip = advice ? ` I advise ${TECHS.find((t) => t.id === advice.step)?.name}${advice.step === advice.toward ? '' : `, the way to ${TECHS.find((t) => t.id === advice.toward)?.name}`}.` : '';
+    return { id: 'science', mood: 'worried', text: `${s}, our scholars sit idle. Tell them what to study next.${tip}`, facts, urgency: 2, topic: 'idle', panel: 'tech' };
   }
   const tech = TECHS.find((t) => t.id === civ.researching);
   const turns = tech && beakers > 0 ? estimateResearchTurns(civ, tech, beakers, game.researchCost(civ, tech.id)) : Infinity;

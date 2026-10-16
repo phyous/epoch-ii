@@ -550,3 +550,15 @@ export function advanceResearchGoal(civ: CivState): string | null {
   // Keep surplus beakers carried over from the advance just finished.
   return step;
 }
+
+/**
+ * TECH-PICKER-HIDES-SUGGESTED: the science advisor's pick for the next advance, with the
+ * advance it leads to. Civ II's advisors (and its AI) put leaving Despotism first: while the
+ * civ is under Autocracy (Despotism) and does not know Monarchy, the next step toward it
+ * (Code of Laws, then Monarchy). Null when there is no such advice.
+ */
+export function adviseResearch(civ: CivState): { step: string; toward: string } | null {
+  if (civ.government !== 'autocracy' || civTechs(civ).includes('monarchy')) return null;
+  const step = nextGoalStep(civ, 'monarchy');
+  return step ? { step, toward: 'monarchy' } : null;
+}

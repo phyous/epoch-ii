@@ -4854,6 +4854,10 @@ export class App {
       if (this.renderDirty || panning || pulse || since > 500) {
         this.renderDirty = false;
         this.lastRenderAt = now;
+        // GOTO-REUSES-OLD-DEST: while a new destination is picked (Goto mode or a route
+        // preview), the unit's old route stays off the map.
+        const picking = (this.gotoMode || this.gotoPreview) && sel && sel.civId === g.config.playerCivId;
+        this.renderer.gotoPickingFor = picking ? new Set([sel.id, ...(this.stackMove?.ids ?? [])]) : new Set();
         this.renderer.render(g);
         this.miniDirty = true;
       }
@@ -4961,6 +4965,7 @@ export class App {
     // (the full updateHUD runs in afterTurn once the moments finish).
     this.syncHudClock();
     this.syncHudResearch();
+    this.syncHudGold();
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
@@ -7491,6 +7496,37 @@ export class App {
     }
   }
 
+  /**
+   * Treasury well (gold, net per turn, government, warming sun). HISTORIANS-GOLD-MISMATCH:
+   * also refreshed right after End Turn, so the cards that play before the full HUD update
+   * (the Historians' wealth ranking reads the new treasury) do not sit over last turn's gold.
+   */
+  syncHudGold(): void {
+    const g = this.game;
+    if (!g) return;
+    const civ = g.playerCiv;
+    const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
+    if (goldEl) {
+      const ng = this.netGold();
+      const runway = ng.net < 0 ? Math.floor(civ.gold / -ng.net) : Infinity;
+      const warn = runway <= 5;
+      goldEl.classList.toggle('hud-gold-warn', warn);
+      // Civ II global-warming "sun" (inside the gold well so the HUD row never grows):
+      // hidden until pollution exists, then yellow → orange → red with warming pressure.
+      const risk = warmingRisk(g.map, g.warming);
+      const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
+      const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
+      const sun = level
+        ? `<span class="hud-warming hud-sun hud-sun-${level}" data-testid="hud-warming" data-level="${level}" title="Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world">☀</span>`
+        : '';
+      goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${signed(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
+      goldEl.setAttribute(
+        'title',
+        `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${signed(ng.net)}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
+      );
+    }
+  }
+
   /** Research well (tech name, ETA, meter). Also refreshed right after End Turn so the
    *  finished tech's "1 turn" does not linger behind the discovery popup (play82). */
   syncHudResearch(): void {
@@ -7886,29 +7922,7 @@ export class App {
       const el = this.root.querySelector(sel);
       if (el) el.textContent = t;
     };
-    {
-      const goldEl = this.root.querySelector('[data-testid="hud-gold"]');
-      if (goldEl) {
-        const ng = this.netGold();
-        const runway = ng.net < 0 ? Math.floor(civ.gold / -ng.net) : Infinity;
-        const warn = runway <= 5;
-        goldEl.classList.toggle('hud-gold-warn', warn);
-        // Civ II global-warming "sun" (inside the gold well so the HUD row never grows):
-        // hidden until pollution exists, then yellow → orange → red with warming pressure.
-        const risk = warmingRisk(g.map, g.warming);
-        const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
-        const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
-        const sun = level
-          ? `<span class="hud-warming hud-sun hud-sun-${level}" data-testid="hud-warming" data-level="${level}" title="Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world">☀</span>`
-          : '';
-        goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${signed(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
-        goldEl.setAttribute(
-          'title',
-          `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${signed(ng.net)}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
-        );
-      }
-
-    }
+    this.syncHudGold();
     this.syncHudResearch();
     this.syncStatusTicker(g);
     this.syncSpaceChip(g);
