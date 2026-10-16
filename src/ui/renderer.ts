@@ -176,6 +176,14 @@ export class MapRenderer {
   previewPath: { x: number; y: number }[] | null = null;
   /** Estimated turns for previewPath (label on the destination). */
   previewTurns = 0;
+  /**
+   * GOTO-REUSES-OLD-DEST: units whose new Goto destination is being picked. Their standing
+   * route and destination marker are not drawn meanwhile (Civ II asks for a fresh
+   * destination; the old route read as if it had been picked up again).
+   */
+  gotoPickingFor: ReadonlySet<number> = new Set();
+  /** Units whose standing Goto route / destination marker the last frame drew (tests). */
+  lastGotoDrawn: number[] = [];
   /** View ▸ Show Hidden Terrain (t): skip units and cities so the land shows. */
   hideUnitsAndCities = false;
   /**
@@ -915,8 +923,11 @@ export class MapRenderer {
     outline: string
   ): void {
     const { ctx } = this;
+    this.lastGotoDrawn = [];
     for (const unit of game.units) {
       if (unit.civId !== pid || unit.orders !== 'goto' || !unit.gotoPath?.length) continue;
+      if (this.gotoPickingFor.has(unit.id)) continue;
+      this.lastGotoDrawn.push(unit.id);
       const path = unit.gotoPath;
       const selected = unit.id === game.selectedUnitId;
       const dest = path[path.length - 1]!;

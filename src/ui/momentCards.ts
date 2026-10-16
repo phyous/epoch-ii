@@ -10,7 +10,7 @@ import type { Game } from '../game/game';
 import type { City, TechDef } from '../game/types';
 import { BUILDINGS, CIVS, TECHS, UNIT_TYPES } from '../game/types';
 import { GOVERNMENTS } from '../game/government';
-import { researchableTechs, estimateResearchTurns, FUTURE_TECH_ID } from '../game/tech';
+import { researchableTechs, estimateResearchTurns, FUTURE_TECH_ID, adviseResearch, nextGoalStep } from '../game/tech';
 import { techFlavor, wonderFlavor, ERA_TITLE, type EraId } from '../game/techFlavor';
 import { historiansReport, markHistoriansShown, HISTORY_TOPICS, ensurePresentation } from '../game/presentation';
 import { sfxTech, stingerWonder, sfxUiConfirm, sfxUiClick, playEraBed } from '../game/sound';
@@ -144,8 +144,22 @@ function nextOptions(game: Game, beakers: number): { tech: TechDef; turns: numbe
     return { tech, turns, caption, value };
   });
   scored.sort((a, b) => b.value - a.value || a.turns - b.turns || a.tech.name.localeCompare(b.tech.name));
+  // TECH-PICKER-HIDES-SUGGESTED: the next step of the player's research goal and the science
+  // advisor's pick (Civ II pre-selects the advised advance) lead the list, so they are never
+  // hidden under "More…"; the goal step is pre-selected first.
+  const name = (id: string) => TECHS.find((t) => t.id === id)?.name ?? id;
+  const pinned: { id: string; caption: string }[] = [];
+  const goal = civ.researchGoal ?? null;
+  const goalStep = nextGoalStep(civ, goal);
+  if (goal && goalStep) pinned.push({ id: goalStep, caption: goalStep === goal ? 'Your research goal' : `Toward your goal, ${name(goal)}` });
+  const advice = adviseResearch(civ);
+  if (advice && !pinned.some((p) => p.id === advice.step)) pinned.push({ id: advice.step, caption: advice.step === advice.toward ? 'Advised: a better government than Despotism' : `Advised: leads to ${name(advice.toward)}` });
+  const front = pinned.flatMap((p) => {
+    const o = scored.find((x) => x.tech.id === p.id);
+    return o ? [{ ...o, caption: p.caption }] : [];
+  });
   // Every researchable advance; the first NEXT_RECOMMENDED are shown, the rest sit under "More…".
-  return scored;
+  return [...front, ...scored.filter((o) => !front.some((f) => f.tech.id === o.tech.id))];
 }
 
 function optHtml(o: { tech: TechDef; turns: number; caption: string }, sel: boolean): string {

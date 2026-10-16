@@ -295,7 +295,10 @@ export class Moments {
     }
     // Advances learned this turn (any source), batched into one card.
     const learned = g.playerCiv.techs.filter((t) => !before.techs.has(t) && TECHS.some((x) => x.id === t));
-    if (learned.length) out.push(techMoment(this, learned));
+    // VILLAGE-TECH-SCHOLARS-TEXT: scrolls a unit found in a village during End Turn are not
+    // the scholars' work — the card says where the advance came from.
+    const village = learned.length > 0 && learned.every((t) => g.techGainVia?.get(t) === 'village');
+    if (learned.length) out.push(techMoment(this, learned, village ? (learned.length === 1 ? 'The villagers share the secret of' : 'The villagers share their secrets') : undefined));
     // A rival (with an embassy) started a wonder we are building (PRES-08).
     out.push(...this.rivalStarts());
     // Graphic Options ▸ Throne Room off: the palace still grows, without the scene.
