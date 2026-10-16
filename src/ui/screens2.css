@@ -626,7 +626,9 @@
   background: #0a0f16;
   box-shadow: 0 0 0 1px var(--oak-950), 0 0 0 2px rgba(176, 134, 50, 0.55);
 }
-.sv-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+/* THUMB-HALF-SIZE: thumbnails are stored at 90x60 and shown at 120x80 (96x64 on phones),
+   a non-integer scale: smooth scaling keeps coastlines even (pixelated doubles some rows). */
+.sv-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; aspect-ratio: 3 / 2; }
 .sv-thumb::after {
   content: '';
   position: absolute;
