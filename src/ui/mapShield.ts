@@ -95,6 +95,12 @@ export function mapShieldBlocks(x: number, y: number): boolean {
   return hit;
 }
 
+/** The shield is up at (x, y) (no side effect): the hover outline waits too. */
+export function mapShieldCovers(x: number, y: number): boolean {
+  const t = now();
+  return t < st.anyUntil || inShieldRect(x, y, t) || t - st.swallowedAt < 400;
+}
+
 /** A dblclick / contextmenu whose press was swallowed (or that came right after a close). */
 export function mapShieldBlocksFollowUp(x: number, y: number): boolean {
   if (now() - st.swallowedAt < 700) return true;

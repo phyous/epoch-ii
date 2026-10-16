@@ -4829,6 +4829,9 @@ export class Game {
     this.clearGoto(u);
     this.clearActivity(u);
     u.orders = 'none';
+    // GOTO-STOPPED-RESUMES: a stopped Goto drops what it was going to do on arrival (a
+    // Caravan's trade route), so a later manual step never finishes the old order.
+    u.arrivalAction = null;
     const msg = `${what} ${name} at (${u.x},${u.y}) stopped: ${foeName} sighted at (${fresh.x},${fresh.y}).`;
     if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, fresh.civId]);
     else this.logQuiet(msg, 'combat', u, [u.civId, fresh.civId]);

@@ -58,7 +58,7 @@ import {
 } from './screens';
 import { areAtWar, relationLabel, ceasefireLeftText, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { screenCovered } from './covered';
-import { installMapShield, mapShieldBlocks, mapShieldBlocksFollowUp, noteSurfaceAutoClosed } from './mapShield';
+import { installMapShield, mapShieldBlocks, mapShieldBlocksFollowUp, mapShieldCovers, noteSurfaceAutoClosed } from './mapShield';
 import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
@@ -3123,7 +3123,8 @@ export class App {
   autoAdvanceTimer: number | null = null;
 
   /** Goto that ends next to a foreign city / enemy: act when the unit arrives. */
-  gotoIntents = new Map<number, { x: number; y: number }>();
+  /** Act-on-arrival targets; `gx, gy` is where the Goto itself ends (beside the target). */
+  gotoIntents = new Map<number, { x: number; y: number; gx?: number; gy?: number }>();
 
   /** Units whose Goto reached the tile beside their target: prompt the action. */
   checkGotoIntents(): void {
@@ -3136,6 +3137,12 @@ export class App {
         continue;
       }
       if (g.hasActiveGoto(u)) continue;
+      // GOTO-STOPPED-RESUMES: a Goto stopped on the way ("… stopped: Barbarian Archer
+      // sighted") or cancelled never arrived: its act-on-arrival must not fire later.
+      if (t.gx !== undefined && t.gy !== undefined && (u.x !== t.gx || u.y !== t.gy)) {
+        this.gotoIntents.delete(id);
+        continue;
+      }
       const dist = cheb(g.map, u.x, u.y, t.x, t.y);
       if (dist > 1) {
         this.gotoIntents.delete(id);
@@ -3345,7 +3352,7 @@ export class App {
     g.lastMoveBlock = null;
     g.setGoto(u, pv.gx, pv.gy);
     if (!stack) this.toastMoveBlock(u.id);
-    if (pv.intent) this.gotoIntents.set(u.id, pv.intent);
+    if (pv.intent) this.gotoIntents.set(u.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
     if (stack) {
       let n = 1;
       for (const id of stack) {
@@ -3354,7 +3361,7 @@ export class App {
         if (!o || o.civId !== g.config.playerCivId) continue;
         if (g.setGoto(o, pv.gx, pv.gy)) {
           n++;
-          if (pv.intent) this.gotoIntents.set(o.id, pv.intent);
+          if (pv.intent) this.gotoIntents.set(o.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
         }
       }
       this.showToast(`${n} unit${n === 1 ? '' : 's'} on the move.`);
@@ -3910,6 +3917,16 @@ export class App {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r) return;
+    // PANEL-X-CLICKTHROUGH-MAP: where a panel just closed under the pointer, no tile
+    // outline / odds badge either; the hover comes back with the next move after it.
+    if (mapShieldCovers(e.clientX, e.clientY)) {
+      if (r.hoverX !== -1 || r.hoverY !== -1) {
+        r.hoverX = -1;
+        r.hoverY = -1;
+        this.requestRender();
+      }
+      return;
+    }
     const canvas = r.canvas;
     const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
     const tile = r.screenToTile(sx, sy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);

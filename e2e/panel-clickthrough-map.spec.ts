@@ -359,5 +359,172 @@ for (const vp of VIEWPORTS) {
       await expect(page.getByTestId('turn-report')).toBeVisible();
       await ctx.close();
     });
+
+    test('QA (a): with NO unit selected, closing the Turn Report X gives no tile feedback (no tap, outline or toast)', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      await reset(page);
+      await SURFACES[0]!.open(page);
+      const p = await overMap(page, 'btn-turn-report-close');
+      // The tiles under the X are dark: a tap there would say "Unexplored land. Select a unit…".
+      await page.evaluate(([x, y]) => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const app = w.__epochApp;
+        const t = app.tileFromClient(x, y);
+        for (let dy = -2; dy <= 2; dy++)
+          for (let dx = -2; dx <= 2; dx++) {
+            const tile = g.map.tiles[t.y + dy]?.[t.x + dx];
+            if (tile && !g.cityAt(t.x + dx, t.y + dy) && !g.unitsAt(t.x + dx, t.y + dy).length) tile.explored[g.config.playerCivId] = false;
+          }
+        g.selectedUnitId = null;
+        app.updateHUD();
+        app.requestRender();
+        (window as any).__mapTaps = [];
+        document.querySelector('[data-testid="ui-toast"]')?.classList.add('hidden');
+      }, [p.x, p.y]);
+      await page.waitForTimeout(300);
+      const sel = () => page.evaluate(() => { const g = (window as unknown as W).__epochGame; return { u: g.selectedUnitId, c: g.selectedCityId }; });
+      const before = await sel();
+      await pressTwice(page, vp.touch, p);
+      await page.waitForTimeout(450);
+      expect(await page.evaluate(() => (window as any).__mapTaps)).toEqual([]);
+      await expect(page.getByTestId('ui-toast')).toHaveClass(/hidden/);
+      expect(await sel()).toEqual(before);
+      const hover = await page.evaluate(([x, y]) => {
+        const w = window as unknown as W;
+        const r = w.__epochApp.renderer;
+        const t = w.__epochApp.tileFromClient(x, y);
+        return r.hoverX === t.x && r.hoverY === t.y;
+      }, [p.x, p.y]);
+      expect(hover, 'no outline on the tile under the X').toBe(false);
+      await ctx.close();
+    });
+
+    test('QA (b): a Caravan whose Goto was stopped never moves: preview cancelled, End Turn, report X; the Goto does not resume', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      await reset(page);
+      const setup = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const app = w.__epochApp;
+        const pid = g.config.playerCivId;
+        // Keep End Turn quiet around the Caravan: no barbarians anywhere.
+        g.units = g.units.filter((u: any) => u.civId !== 19);
+        const warrior = g.units.find((u: any) => u.id === (window as any).__unitId);
+        const cv = g.spawnUnit(pid, 'caravan', warrior.x, warrior.y);
+        let dest: { x: number; y: number } | null = null;
+        for (let r = 4; r <= 7 && !dest; r++)
+          for (const [dx, dy] of [[r, 0], [0, r], [-r, 0], [0, -r], [r, r], [-r, -r]]) {
+            const t = g.map.tiles[cv.y + dy]?.[cv.x + dx];
+            if (t && t.terrain !== 'ocean' && !g.cityAt(cv.x + dx, cv.y + dy) && g.findUnitPath(cv, cv.x + dx, cv.y + dy).length > 3) {
+              dest = { x: cv.x + dx, y: cv.y + dy };
+              break;
+            }
+          }
+        g.setGoto(cv, dest!.x, dest!.y);
+        // setGoto may already have walked this turn; give it its move back for the test.
+        cv.movesLeft = 1;
+        cv.arrivalAction = 'trade';
+        // A Barbarian Archer comes into view right beside it: the Goto stops.
+        let spot: { x: number; y: number } | null = null;
+        for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+          const t = g.map.tiles[cv.y + dy]?.[cv.x + dx];
+          if (t && t.terrain !== 'ocean' && !g.cityAt(cv.x + dx, cv.y + dy) && !g.unitsAt(cv.x + dx, cv.y + dy).length) {
+            spot = { x: cv.x + dx, y: cv.y + dy };
+            break;
+          }
+        }
+        const archer = g.spawnUnit(19, 'archer', spot!.x, spot!.y);
+        const hit = g.interruptOrdersNearEnemies(pid).map((u: any) => u.id);
+        const log = g.logEntries.slice(-3).map((e: any) => e.text).join(' | ');
+        g.removeUnit(archer);
+        g.selectedUnitId = cv.id;
+        app.updateHUD();
+        (window as any).__unitId = cv.id;
+        return { id: cv.id, hit, log, orders: cv.orders, arrival: cv.arrivalAction, dest };
+      });
+      expect(setup.hit).toContain(setup.id);
+      expect(setup.log).toMatch(/Goto Caravan .* stopped: Barbarian Archer sighted/);
+      expect(setup.orders).toBe('none');
+      expect(setup.arrival).toBeNull();
+      // A new Goto preview, cancelled with the banner X.
+      await page.evaluate((d) => (window as unknown as W).__epochApp.previewGotoTo(d.x, d.y), setup.dest!);
+      const xb = (await page.getByTestId('btn-goto-cancel').boundingBox())!;
+      if (vp.touch) await page.touchscreen.tap(xb.x + xb.width / 2, xb.y + xb.height / 2);
+      else await page.mouse.click(xb.x + xb.width / 2, xb.y + xb.height / 2);
+      await expect(page.getByTestId('goto-hint')).toHaveClass(/hidden/);
+      const at = await unitState(page);
+      expect(at.orders).toBe('none');
+      // End Turn, then the turn report's X.
+      await page.evaluate(async () => {
+        const w = window as unknown as W;
+        await w.__epochApp.doEndTurn();
+      });
+      await page.waitForFunction(() => (window as unknown as W).__epochApp.screen === 'playing' && !(window as unknown as W).__epochGame.endTurnBusy, null, { timeout: 30_000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const app = w.__epochApp;
+        app.hideOverlay?.();
+        app.screen = 'playing';
+        w.__epochGame.screen = 'playing';
+        w.__epochGame.selectedUnitId = (window as any).__unitId;
+        app.updateHUD();
+        if (!document.querySelector('[data-testid="btn-turn-report-close"]') || document.querySelector('[data-testid="turn-report"]')?.classList.contains('hidden')) {
+          const g = w.__epochGame;
+          app.showTurnReport([{ text: 'The Babylonians sent an envoy.', kind: 'diplomacy', turn: g.turn, civIds: [0] }], g.turn);
+        }
+      });
+      const afterEnd = await unitState(page);
+      expect({ x: afterEnd.x, y: afterEnd.y, orders: afterEnd.orders }, 'End Turn did not resume the stopped Goto').toEqual({ x: at.x, y: at.y, orders: 'none' });
+      const p = await overMap(page, 'btn-turn-report-close');
+      await page.waitForTimeout(300);
+      const before = await unitState(page);
+      await page.evaluate(() => ((window as any).__mapTaps = []));
+      await pressTwice(page, vp.touch, p);
+      await expectMapUntouched(page, 'Caravan: report X', before);
+      // And the next turn start does not pick the old route up either.
+      await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        g.runStandingOrders(g.config.playerCivId);
+      });
+      const later = await unitState(page);
+      expect({ x: later.x, y: later.y, orders: later.orders }).toEqual({ x: at.x, y: at.y, orders: 'none' });
+      await ctx.close();
+    });
+
+    test('QA (c): the Goto preview X (single and double press) cancels with no move', async ({ browser }) => {
+      const { ctx, page } = await open(browser, vp.touch, vp.viewport);
+      for (const twice of [false, true]) {
+        await reset(page);
+        const dest = await page.evaluate(() => {
+          const w = window as unknown as W;
+          const g = w.__epochGame;
+          const u = g.selectedUnit();
+          for (let r = 3; r < 7; r++)
+            for (const [dx, dy] of [[r, 0], [0, r], [-r, 0], [0, -r], [r, r], [-r, -r]]) {
+              const x = u.x + dx;
+              const y = u.y + dy;
+              const t = g.map.tiles[y]?.[x];
+              if (t && t.terrain !== 'ocean' && !g.cityAt(x, y) && g.findUnitPath(u, x, y).length) {
+                w.__epochApp.previewGotoTo(x, y);
+                return { x, y };
+              }
+            }
+          return null;
+        });
+        expect(dest).not.toBeNull();
+        const b = (await page.getByTestId('btn-goto-cancel').boundingBox())!;
+        const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        const before = await unitState(page);
+        await page.evaluate(() => ((window as any).__mapTaps = []));
+        if (twice) await pressTwice(page, vp.touch, c);
+        else if (vp.touch) await page.touchscreen.tap(c.x, c.y);
+        else await page.mouse.click(c.x, c.y);
+        await expectMapUntouched(page, `Goto X ${twice ? 'double' : 'single'}`, before);
+      }
+      await ctx.close();
+    });
   });
 }
