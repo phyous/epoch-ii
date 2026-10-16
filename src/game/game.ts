@@ -650,6 +650,8 @@ export class Game {
   scoreHistory: { t: number; y: number; s: Record<number, number>; fin?: true }[] = [];
   /** Wonders lost for ever when their city was destroyed (Civ II WON-05). Persisted. */
   lostWonders: string[] = [];
+  /** CITY-FOUNDED-DUPLICATE: names of destroyed cities, never handed out again (Civ II). Persisted. */
+  retiredCityNames: string[] = [];
   /** Timeline of the game's big moments (first city, wonders, wars, launches…). Persisted. */
   milestones: Milestone[] = [];
   /**
@@ -1158,7 +1160,7 @@ export class Game {
    * order, then the shared overflow pool, then "New <own name>" (then numbered).
    */
   nextCityName(civId: number): string {
-    const used = new Set(this.cities.map((c) => c.name));
+    const used = new Set([...this.cities.map((c) => c.name), ...(Array.isArray(this.retiredCityNames) ? this.retiredCityNames : [])]);
     const own = CITY_NAMES[civId] ?? CITY_NAMES[0]!;
     for (const n of own) if (!used.has(n)) return n;
     for (const n of OVERFLOW_CITY_NAMES) if (!used.has(n)) return n;
@@ -1212,6 +1214,11 @@ export class Game {
 
   logTurn(): number {
     return this.endTurnLogTurn ?? this.turn;
+  }
+
+  /** The year of logTurn(): mid End Turn, before the turn advances, the year about to open. */
+  logYear(): number {
+    return this.endTurnLogTurn != null && this.turn < this.endTurnLogTurn ? this.advanceYear(this.year) : this.year;
   }
 
   /**
@@ -1435,10 +1442,19 @@ export class Game {
         defenderCivId,
       };
     } else {
+      // LOG-FOG-LEAK: a battle between two other powers (barbarians included) is news only
+      // when the player sees it happen (Civ II reports no unseen AI battles). Peace score
+      // still counts it.
+      this.lastBattleTurn = this.turn;
+      const pos = at ? { x: at.x, y: at.y } : undefined;
+      const seen = !!pos && !!this.map?.tiles[pos.y]?.[pos.x]?.visible?.[player];
       // Keep history without stomping HUD / player combat-feedback readout
-      this.logQuiet(result.log, 'combat', at, civIds);
+      if (seen) this.logQuiet(result.log, 'combat', at, civIds);
     }
   }
+
+  /** The last turn any two powers fought (peace score), seen or not. */
+  declare lastBattleTurn?: number;
 
   /** Tally combat deaths, all civs, for the Defense Minister and casualty timeline (never throws). */
   noteCasualties(
@@ -1454,9 +1470,11 @@ export class Game {
       const y = at?.y ?? detail?.defender?.y ?? -1;
       const push = (civId: number, lost: Unit | undefined, foe: Unit | undefined, byCivId: number, n: number) => {
         if (!lost || n <= 0) return;
+        // CASUALTY-DATE-BEHIND (b176-6): AI-phase losses are dated like their log lines (the
+        // turn the player sees them), not the turn that just ended.
         this.casualties.push({
-          turn: this.turn,
-          year: this.year,
+          turn: this.logTurn(),
+          year: this.logYear(),
           civId,
           typeId: lost.typeId,
           x,
@@ -3456,7 +3474,9 @@ export class Game {
     }
     const wasWar = areAtWar(a, b);
     const r = proposeDeal(this, a.id, targetId, proposal);
-    if (r.accepted && r.message) this.log(r.message, 'diplomacy');
+    // PEACE-NOT-LOGGED (b176-7): tagged with both civs, so the next turn report (which keeps
+    // mid-turn lines that involve the player) lists the treaty, not only the toast.
+    if (r.accepted && r.message) this.log(r.message, 'diplomacy', undefined, [a.id, targetId]);
     if (wasWar && !areAtWar(a, b)) this.notifyDiplomacyAudio('peace');
     return r;
   }
@@ -3680,6 +3700,9 @@ export class Game {
   /** Remove a city from the map (size-1 capture). Units homed there are already gone. */
   destroyCity(city: City, message: string, civIds: number[]): void {
     this.cities = this.cities.filter((c) => c !== city);
+    // CITY-FOUNDED-DUPLICATE: a razed city's name is not reused ("Rostov founded!" twice).
+    if (!Array.isArray(this.retiredCityNames)) this.retiredCityNames = [];
+    if (!this.retiredCityNames.includes(city.name)) this.retiredCityNames.push(city.name);
     // Civ II: wonders in a destroyed city are lost for ever and can never be rebuilt.
     const gone = city.buildings.filter((b) => isWonderId(b));
     if (gone.length) {
@@ -4037,7 +4060,7 @@ export class Game {
     const fought = this.logEntries.some(
       (e) => e.turn === this.turn && e.kind === 'combat' && Array.isArray(e.civIds) && e.civIds.length >= 2 && e.civIds[0] !== e.civIds[1]
     );
-    if (!fought) this.peaceTurns = (this.peaceTurns ?? 0) + 1;
+    if (!fought && this.lastBattleTurn !== this.turn) this.peaceTurns = (this.peaceTurns ?? 0) + 1;
   }
 
   /**
@@ -7573,7 +7596,9 @@ export class Game {
         onCityShrinkAssign(city, this.map);
       }
       this.spawnUnit(city.civId, id, city.x, city.y);
-      this.log(`${city.name} built ${ut.name}.`, 'city', city);
+      // SETTLER-POP-COST-SIZE1 / REPORT-ORDER-GROW-BUILD: a unit that costs population says
+      // so, so "grew to size 2" then "built Settlers (size 2 → 1)" reads as one story.
+      this.log(popCost > 0 ? `${city.name} built ${ut.name} (size ${city.size + popCost} → ${city.size}).` : `${city.name} built ${ut.name}.`, 'city', city);
       if (city.civId === this.config.playerCivId) sfxUnitBuilt();
     } else {
       const b = BUILDINGS.find((x) => x.id === id);
@@ -8439,9 +8464,21 @@ export class Game {
       this.log(block, 'info');
       return;
     }
+    const fromId = city.production;
+    const shieldsBefore = city.shields;
     this.undoPurchaseOnSwitch(city, prod);
     city.production = prod;
     this.reconcileProductionSwitch(city);
+    // SWITCH-PENALTY-SILENT (b176-7, Eridu Marketplace → Trireme 10 → 5): say what the
+    // Civ II category change cost, in the log and the ticker.
+    if (fromId && fromId !== prod && city.shields < shieldsBefore) {
+      const nm = (id: string) => UNIT_TYPES.find((u) => u.id === id)?.name ?? BUILDINGS.find((b) => b.id === id)?.name ?? id;
+      this.log(
+        `${city.name} switched from ${nm(fromId)} to ${nm(prod)}: a change of category keeps ${city.shields} of ${shieldsBefore} shields (${shieldsBefore - city.shields} lost).`,
+        'info',
+        city
+      );
+    }
     this.clearPlayerProductionIdle(cityId);
     // QUEUE-DUPLICATE-IMPROVEMENT: switching to an improvement that is also queued
     // (QA: Walls current and Walls again in the queue) drops the queued copy.
@@ -8888,6 +8925,7 @@ export class Game {
       playerEliminated: this.playerEliminated ?? null,
       scoreHistory: this.scoreHistory,
       lostWonders: Array.isArray(this.lostWonders) ? this.lostWonders : [],
+      retiredCityNames: Array.isArray(this.retiredCityNames) ? this.retiredCityNames : [],
       milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
       presentation: this.presentation,
@@ -9205,6 +9243,7 @@ export class Game {
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
     if (!Array.isArray(g.scoreHistory)) g.scoreHistory = [];
     if (!Array.isArray(g.lostWonders)) g.lostWonders = [];
+    if (!Array.isArray(g.retiredCityNames)) g.retiredCityNames = [];
     if (!Array.isArray(g.milestones)) g.milestones = [];
     ensurePresentation(g);
     g.continuedAfterVictory = !!g.continuedAfterVictory;

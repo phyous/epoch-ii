@@ -866,6 +866,11 @@
    took the press meant for the banner's Cancel, so the route stayed armed. While a banner is
    up it owns that spot: the report steps aside (and comes back when the banner closes). */
 .hud2:has(.goto-hint:not(.hidden)) .turn-report { visibility: hidden; pointer-events: none; }
+/* PRODDIALOG-BLOCKS-REPORT-X: the City Production / Science pickers open at turn start under a
+   dimming backdrop that sits over the report — its X looked live but the backdrop took the
+   press. While a picker is up the report steps aside (its fade clock is held: covered.ts) and
+   comes back when the picker closes. */
+.hud2:has(.overlay:not(.hidden) .science-picker-modal) .turn-report { visibility: hidden; pointer-events: none; }
 @keyframes turn-report-in {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to { opacity: 1; transform: translate(-50%, 0); }

@@ -4025,7 +4025,11 @@ export class App {
     }
     const canvas = r.canvas;
     const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const tile = r.screenToTile(sx, sy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    // GOTO-HOVER-OFF-BY-ONE (b176-6, Goto to Eridu): the hover took the raw iso tile while a tap
+    // takes pickTile (a city's name plate, drawn over the tile below, is the city), so the Goto
+    // highlight sat one tile south of where the order would go. Hover what a tap would pick.
+    const picked = r.pickTile(sx, sy, g);
+    const tile = { x: picked.x, y: picked.y };
     if (tile.x !== r.hoverX || tile.y !== r.hoverY) this.requestRender();
     r.hoverX = tile.x;
     r.hoverY = tile.y;
@@ -4743,7 +4747,10 @@ export class App {
         const foodUnitName = foodUnit ? g.getUnitType(foodUnit.typeId).name : '';
         // "a Settler" / "Engineers" (already plural).
         const foodWho = foodUnitName.endsWith('s') ? foodUnitName : aOrAn(foodUnitName);
-        const head = `${c.name} is starving (${net} food/turn)`;
+        // SIZE1-STARVING-FALSE: a size-1 city with no Settlers to disband cannot starve — it
+        // only cannot grow (as Auto-assign and the city screen say), told once, not each turn.
+        const stalled = !foodUnit && c.size <= 1;
+        const head = stalled ? `${c.name} cannot grow (${net} food/turn)` : `${c.name} is starving (${net} food/turn)`;
         // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
         // (a size-1 city's granary just stays empty), so it is said once the box is empty.
         // Look-ahead like the treasury warning: up to 5 turns out.
@@ -4768,7 +4775,7 @@ export class App {
           ? `${foodWho} will be disbanded ${when}`
           : c.size > 1
             ? `it will shrink ${when}`
-            : 'at size 1 it does not shrink, but it cannot grow';
+            : 'at size 1 it does not shrink';
         const fed = g.bestLayoutFood(c) >= 0;
         let cause = '';
         // WARNING-CAUSE-INCOMPLETE: every tile of its radius another of our cities works that
@@ -4820,7 +4827,7 @@ export class App {
         // food is counted (Game.governCity, the Auto-assign optimiser). When that check will
         // feed it, nothing shrinks or is disbanded — no threat to forecast.
         const endTurnFeeds = fed && g.turnCheckFeeds(c);
-        const show = endTurnFeeds ? false : foodUnit || c.size > 1 ? soon : turns === 1 || fresh || blocked.length > 0;
+        const show = endTurnFeeds ? false : foodUnit || c.size > 1 ? soon : fresh;
         const text = show ? `${head}: ${cause} — ${tail}.` : '';
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
@@ -6219,6 +6226,34 @@ export class App {
    * (bottom sheet on phones). A destructive confirm sits far left in madder; otherwise
    * the confirm is the brass primary on the right. Esc or Cancel closes it without acting.
    */
+  /**
+   * ZERO-SHIELD-INFINITE-NO-HINT: why every build reads ∞ (no net shields), or '' when the
+   * city makes shields.
+   */
+  /** A building's one-line effect, as it reads for this city (PALACE-MOVES-CAPITAL). */
+  buildingBlurb(city: City, id: string): string {
+    const b = BUILDINGS.find((x) => x.id === id);
+    if (!b) return '';
+    if (id === 'palace' && this.game && !city.buildings.includes('palace')) {
+      const cap = this.game.cities.find((c) => c.civId === city.civId && c.id !== city.id && c.buildings.includes('palace'));
+      return cap
+        ? `Moves your capital here from ${cap.name}: no corruption or waste here; elsewhere they grow with distance from ${city.name}.`
+        : `Makes ${city.name} your capital: no corruption or waste here; elsewhere they grow with distance.`;
+    }
+    return b.effect || '';
+  }
+
+  zeroShieldReason(city: City): string {
+    const g = this.game;
+    if (!g) return '';
+    const yld = g.cityYield(city);
+    if (g.cityNetShields(city, yld, null) > 0) return '';
+    if (isInDisorder(city)) return 'No shields while the city is in civil disorder — every build shows ∞.';
+    const up = Math.max(0, yld.upkeepShields ?? 0);
+    if (up > 0) return `0 shields after unit support (${plural(up, 'shield')} a turn pay for units from here) — every build shows ∞. Rehome or disband a unit, or work a forest or hills tile.`;
+    return 'This city makes no shields — every build shows ∞. Work a forest, hills or mine tile.';
+  }
+
   showConfirmDialog(
     opts: { testid: string; title: string; body: string; confirm: string; cancel?: string; danger?: boolean },
     onYes: () => void,
@@ -9373,9 +9408,9 @@ export class App {
                       const b = BUILDINGS.find((x) => x.id === id)!;
                       const icon = `<span class="bld-icon prod-bld-icon" data-bld="${id}" style="${this.buildingIconStyle(id, 32)}"></span>`;
                       const needs = b.needs && !cityBuildings.includes(b.needs) ? BUILDINGS.find((x) => x.id === b.needs)?.name ?? b.needs : '';
-                      if (needs) return prodRow(id, b.name, b.cost, icon, b.effect || '', ' prod-locked', `Needs ${needs}`, true);
+                      if (needs) return prodRow(id, b.name, b.cost, icon, this.buildingBlurb(city, id), ' prod-locked', `Needs ${needs}`, true);
                       const hint = idleHint(id);
-                      return prodRow(id, b.name, b.cost, icon, b.effect || '', hint ? ' prod-idle' : '', hint);
+                      return prodRow(id, b.name, b.cost, icon, this.buildingBlurb(city, id), hint ? ' prod-idle' : '', hint);
                     })
                     .join('');
                   // Who else is racing for each wonder (own cities, and rivals we have an embassy with)
@@ -9454,7 +9489,21 @@ export class App {
     // sticky Change / Buy dock. Sections carry data-tab; CSS picks what shows where.
     const pctOf = (a: number, b: number) => (b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0);
     const capCity = cap && cap.id !== city.id ? cap : null;
-    const coastWord = isCoastal(g.map, city.x, city.y) ? 'Coastal port' : hasOceanInWorkRadius(g.map, city.x, city.y) ? 'Inland (near water)' : 'Inland';
+    // COASTAL-LABEL: "Inland (near water)" read as a contradiction beside visible water. Coastal
+    // (Harbor, ships) needs ocean on one of the 8 adjacent tiles, as in Civ2; say what is near.
+    const coastal = isCoastal(g.map, city.x, city.y);
+    const oceanInReach = !coastal && hasOceanInWorkRadius(g.map, city.x, city.y);
+    const onRiver = !!g.map.tiles[city.y]?.[city.x]?.river;
+    const coastWord = coastal
+      ? 'Coastal port'
+      : oceanInReach
+        ? `Inland (ocean 2 tiles away${onRiver ? ', on a river' : ''})`
+        : onRiver
+          ? 'Inland (on a river)'
+          : 'Inland';
+    const coastTitle = coastal
+      ? 'Ocean touches the city: it can build a Harbor and ships.'
+      : 'Not coastal: no ocean on the 8 tiles around the city, so no Harbor or ships.';
     const metaBits = [
       city.civId === pid ? governmentLabel(civ) : civDef.name,
       cap && cap.id === city.id ? 'capital' : capCity ? `${Math.round(dist)} tile${Math.round(dist) === 1 ? '' : 's'} from ${escAttr(capCity.name)}` : '',
@@ -9485,7 +9534,7 @@ export class App {
         <span class="title-meta sr-only">Size ${city.size}</span>
         <div class="city-id">
           <span class="title-text city-title">${escAttr(city.name)}</span>
-          <span class="city-sub"><span class="city-sub-wide"><span data-testid="city-coast-label">${coastWord}</span> · ${metaBits.join(' · ')}</span><span class="city-sub-phone">${moodWord}${growTurns ? ` · grows in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : sizeCapped && foodPerTurn >= 0 ? ' · size capped' : ''}</span></span>
+          <span class="city-sub"><span class="city-sub-wide"><span data-testid="city-coast-label" title="${escAttr(coastTitle)}">${coastWord}</span> · ${metaBits.join(' · ')}</span><span class="city-sub-phone">${moodWord}${growTurns ? ` · grows in ${growTurns} turn${growTurns === 1 ? '' : 's'}` : sizeCapped && foodPerTurn >= 0 ? ' · size capped' : ''}</span></span>
         </div>
         ${wells}
         ${cityNavHtml(this, city)}
@@ -9640,6 +9689,7 @@ export class App {
           <button type="button" data-prod-tab="buildings" aria-pressed="${this.cityProdTab === 'buildings'}" class="${this.cityProdTab === 'buildings' ? 'active' : ''}">Buildings</button>
           <button type="button" data-prod-tab="wonders" aria-pressed="${this.cityProdTab === 'wonders'}" class="${this.cityProdTab === 'wonders' ? 'active' : ''}">Wonders</button>
         </div>
+        ${this.zeroShieldReason(city) ? `<p class="muted prod-zero-hint" data-testid="prod-zero-hint">${escAttr(this.zeroShieldReason(city))}</p>` : ''}
         <div class="prod-list" data-testid="prod-list">${catalogList}</div>
       </section>`;
     const improvSec = `<section class="city-sec city-improv" data-tab="buildings">
@@ -9819,6 +9869,35 @@ export class App {
               isBuilding
                 ? 'Port Facility requires a coastal city.'
                 : 'Naval units require a coastal city.'
+            );
+            return;
+          }
+          // PROD-ROW-SINGLECLICK-COMMIT: a switch that costs shields (Civ II's 50% category
+          // change) asks first, showing the loss; a free switch still takes one click.
+          const sw = g.productionSwitchPreview(city, prodId);
+          if (sw.penalty && sw.from > sw.shields && !(btn as HTMLElement).dataset.prodConfirmed) {
+            const toName = UNIT_TYPES.find((u) => u.id === prodId)?.name ?? BUILDINGS.find((b) => b.id === prodId)?.name ?? prodId;
+            const fromName = UNIT_TYPES.find((u) => u.id === city.production)?.name ?? BUILDINGS.find((b) => b.id === city.production)?.name ?? 'the current build';
+            this.showConfirmDialog(
+              {
+                testid: 'prod-switch-confirm',
+                title: 'Change production?',
+                body: `<p data-testid="prod-switch-confirm-body">Switching ${escAttr(city.name)} from ${escAttr(fromName)} to ${escAttr(toName)} changes category: it keeps ${sw.shields} of ${plural(sw.from, 'shield')} and loses ${plural(sw.from - sw.shields, 'shield')}.</p>`,
+                confirm: `Switch (lose ${sw.from - sw.shields})`,
+                cancel: `Keep ${fromName}`,
+                danger: true,
+              },
+              () => {
+                const before = city.shields;
+                g.setProduction(city.id, prodId);
+                this.cityCatalogPref = false;
+                const lost = Math.max(0, before - city.shields);
+                g.statusMessage = lost ? `${city.name} producing ${toName}: ${plural(lost, 'shield')} lost to the change of category.` : `${city.name} producing ${toName}.`;
+                if (lost) this.showToast(g.statusMessage);
+                this.showCity();
+                this.updateHUD();
+              },
+              () => this.showCity()
             );
             return;
           }
@@ -11021,6 +11100,8 @@ export class App {
 
   /** Locked sliders in the Tax Rates dialog (Civ II Lock toggles); persists while the game runs. */
   taxLocks: { tax: boolean; lux: boolean; sci: boolean } = { tax: false, lux: false, sci: false };
+  /** The ledger before the last slider move (TAX-SLIDER-NO-EFFECT); cleared when the dialog opens. */
+  taxPrev: { net: number; beakers: number; lux: number; sci: number; luxRate: number } | null = null;
 
   /**
    * Civ II Tax Rate dialog: tax / luxury / science sliders (each capped live by the
@@ -11030,7 +11111,10 @@ export class App {
   showTaxRates(): void {
     const g = this.game!;
     const civ = g.playerCiv;
-    if (this.screen !== 'tax') sfxUiOpenModal();
+    if (this.screen !== 'tax') {
+      sfxUiOpenModal();
+      this.taxPrev = null;
+    }
     this.screen = 'tax';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
@@ -11042,18 +11126,30 @@ export class App {
     const totals = () => {
       let beakers = 0;
       let lux = 0;
+      let trade = 0;
+      let n = 0;
       for (const c of g.cities) {
         if (c.civId !== civ.id || isInDisorder(c)) continue;
         const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
         beakers += Math.max(0, y.science);
         lux += Math.max(0, y.luxuries);
+        trade += Math.max(0, y.trade ?? 0);
+        n += 1;
       }
       const ng = this.netGold();
       const cur = civ.researching ? getTech(civ.researching) : undefined;
       const turns = cur && beakers > 0 ? estimateResearchTurns(civ, cur, beakers, g.researchCost(civ, cur.id)) : null;
-      return { ...ng, beakers, lux, cur, turns };
+      return { ...ng, beakers, lux, cur, turns, trade, n };
     };
     const t = totals();
+    // TAX-SLIDER-NO-EFFECT (b176-7): as in Civ II each city splits and rounds its own trade, so
+    // with a few trade a city a 10% step can move nothing. Say so instead of looking broken.
+    const prev = this.taxPrev;
+    const noChange = !!prev && (prev.sci !== civ.scienceRate || prev.luxRate !== civ.luxRate) && prev.net === t.net && prev.beakers === t.beakers && prev.lux === t.lux;
+    const perCity = t.n ? Math.round(t.trade / t.n) : 0;
+    const noChangeHint = noChange
+      ? `<p class="muted tax-no-change" data-testid="tax-no-change">No change at this trade level: each city rounds its own split of trade (Civ II), and with about ${plural(perCity, 'trade')} a city this 10% step moves less than one gold or beaker. Larger steps, or more trade (roads, rivers, ocean), will show.</p>`
+      : '';
     const slider = (key: 'tax' | 'lux' | 'sci', label: string, value: number) => `
       <div class="tax-row" data-testid="tax-row-${key}">
         <label class="tax-label" for="tax-${key}">${label}</label>
@@ -11076,10 +11172,12 @@ export class App {
             <div><dt>Science</dt><dd data-testid="tax-beakers">${plural(t.beakers, 'beaker')} / turn${t.cur ? ` → ${escAttr(t.cur.name)}${t.turns != null && Number.isFinite(t.turns) ? ` in ${plural(t.turns, 'turn')}` : ''}` : ''}</dd></div>
             <div><dt>Luxuries</dt><dd data-testid="tax-lux">${t.lux} / turn</dd></div>
           </dl>
+          ${noChangeHint}
           <div class="btn-row"><button type="button" data-testid="btn-tax-done">Done</button></div>
         </div>
       </div>`;
     const apply = (key: 'tax' | 'lux' | 'sci', raw: number) => {
+      this.taxPrev = { net: t.net, beakers: t.beakers, lux: t.lux, sci: civ.scienceRate, luxRate: civ.luxRate };
       // Civ II: a moved slider takes its share from the unlocked one(s); nothing may exceed the cap.
       let v = Math.max(0, Math.min(max, Math.round(raw)));
       const cur = { tax: 10 - civ.scienceRate - civ.luxRate, lux: civ.luxRate, sci: civ.scienceRate };
@@ -11421,8 +11519,8 @@ export class App {
 
   showAdvisors(tab?: AdvisorTab): void {
     const g = this.game!;
+    // ADVISORS-LAST-TAB (b176-6): the Advisors button reopens the tab last viewed, not Overview.
     if (tab) this.advisorTab = tab;
-    else if (this.screen !== 'advisors') this.advisorTab = 'overview';
     if (this.maybeShowSciencePicker()) return;
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: do not re-trap idle cities here —
     // player may have deferred production to fix civil disorder via Advisors.
@@ -12517,7 +12615,7 @@ export class App {
         bldOnly
           .map((id) => {
             const b = BUILDINGS.find((x) => x.id === id)!;
-            return row(id, b.name, b.cost, b.effect || '');
+            return row(id, b.name, b.cost, this.buildingBlurb(city, id));
           })
           .join('') || '<span class="muted">No buildings available</span>';
     }
@@ -12533,6 +12631,7 @@ export class App {
         </div>
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="production-picker-lead">${escAttr(lead)}</p>
+          ${this.zeroShieldReason(city) ? `<p class="muted prod-zero-hint" data-testid="production-picker-zero-hint">${escAttr(this.zeroShieldReason(city))}</p>` : ''}
           <div class="prod-tabs" data-testid="production-picker-tabs">
             <button type="button" data-prod-pick-tab="units" class="${tab === 'units' ? 'active' : ''}">Units</button>
             <button type="button" data-prod-pick-tab="buildings" class="${tab === 'buildings' ? 'active' : ''}">Buildings</button>

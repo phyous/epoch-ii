@@ -3017,6 +3017,12 @@ button.science-pick-row.selected:hover:not(:disabled) {
 .science-picker-actions [data-testid="production-begin"] {
   margin-left: auto;
 }
+/* PROD-DIALOG-LAYOUT-SHIFT (b176-6): the list kept its content height, so a short tab (no
+   wonders yet) shrank the centred dialog and the tabs jumped. One height for every tab. */
+.production-picker-modal .science-pick-list {
+  height: min(42dvh, 360px);
+  flex-shrink: 0;
+}
 
 /* ---- Build 2 dialogs (spy, caravan, confirmations): DIRECTION.md §5.1 buttons, §5.2 windows ----
  * A scoped port of docs/design/mock/epoch-ds.css: `.ds` carries the design tokens, `.win*` the

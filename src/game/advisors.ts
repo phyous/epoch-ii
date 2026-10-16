@@ -90,12 +90,28 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   // engine / city screen (CONTENT-CITY-REVOLT-TO-BARBARIANS).
   let foodNet = 0;
   let shieldNet = 0;
+  // ADVISOR-SETTLER-FOOD-HINT: small cities whose home Settlers eat the whole surplus.
+  const settlerFed: { city: City; food: number; eat: number }[] = [];
   for (const city of cities) {
     const y = game.cityYield(city);
     game.refreshCityMood(city, y);
     foodNet += y.food;
     shieldNet += y.shields;
+    const eat = Math.max(0, y.upkeepFood ?? 0);
+    if (city.size <= 2 && eat > 0 && y.food <= 0 && y.food + eat > 0) settlerFed.push({ city, food: y.food, eat });
   }
+  const settlerLine = (() => {
+    const first = settlerFed[0];
+    if (!first) return null;
+    const pid2 = game.config.playerCivId;
+    const homed = game.units.filter((u) => u.civId === pid2 && u.homeCityId === first.city.id && (game.getUnitType(u.typeId).popCost ?? 0) > 0);
+    const who = homed.length ? game.getUnitType(homed[0]!.typeId).name : 'Settlers';
+    const more = settlerFed.length > 1 ? ` (${plural(settlerFed.length - 1, 'more city', 'more cities')} likewise)` : '';
+    return line(
+      `${first.city.name} (size ${first.city.size}) is stalled at ${signed(first.food)} food: its ${who} eat ${first.eat} food a turn. Found a city with them, or join them to a city${more}.`,
+      { tone: 'warn', link: { label: `Open ${first.city.name}`, panel: 'city', cityId: first.city.id } }
+    );
+  })();
   const disorderCities = cities.filter((c) => isInDisorder(c));
   const unhappyCities = disorderCities.length;
   const firstDisorder = disorderCities[0] ?? null;
@@ -132,6 +148,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
               : govLink,
           })
         : line('People are content.', { tone: 'ok' }),
+      ...(settlerLine ? [settlerLine] : []),
       line(`Treasury: ${civ.gold} gold · Building maint ${minus(civBuildingMaintenance(game.cities, pid, civ))}/turn.`),
       line(`Pollution tiles: ${countCivPollution(game.map, game.cities, pid)} near our cities (${countGlobalPollution(game.map)} worldwide).`),
     ],

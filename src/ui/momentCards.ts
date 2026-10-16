@@ -36,6 +36,8 @@ export interface MomentSpec {
   briefMs?: number;
   /** Always the brief presentation (rival notices). */
   forceBrief?: boolean;
+  /** Open in the final state (no staggered rise): a card the player must act on at once. */
+  startFinal?: boolean;
   /** A small sheet instead of a full-screen ceremony. */
   sheet?: boolean;
   /** Survives "Skip all" (moments that carry a decision). */
@@ -236,7 +238,8 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
     kind: 'tech',
     label: `${eyebrow}: ${name}`,
     html,
-    keepOnSkipAll: false,
+    // TECH-DISCOVERY-NO-NOTICE: a discovery that needs a research choice survives Skip all.
+    keepOnSkipAll: needsChoice,
     briefMs: needsChoice ? 0 : 2200,
     onShow: () => {
       if (m.takeStinger('tech')) sfxTech();
@@ -439,6 +442,8 @@ export function palaceMoment(m: Moments, reasons: string[]): MomentSpec {
     kind: 'palace',
     label: 'The people honour you: improve your palace',
     blocking: true,
+    // TECH-DISCOVERY-NO-NOTICE (palace): its chooser rose in over ~1s, so the card read blank.
+    startFinal: true,
     keepOnSkipAll: false,
     briefMs: 0,
     html: `

@@ -480,6 +480,8 @@ const saveFormOpts = new WeakMap<HTMLFormElement, { fromTitle?: boolean; focusNa
  * to defaultSaveName and scramble the caret. Cleared when Save/Load closes.
  */
 let saveNameLive: string | null = null;
+/** SAVE-NAME-RESETS: the name of the last named save this session — the next seed (Civ II). */
+let lastSaveName: string | null = null;
 /** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
 let saveErrorLive: string | null = null;
 /** LOAD-FAIL-SILENT: why the last Load did not open the save, shown at the top of the list. */
@@ -621,13 +623,11 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
     saveErrorLive = null;
     // After a save the next default name is the seed; clear the live draft so a rebuild
     // does not keep the just-saved string as the only seed when the field is not focused.
-    if (document.activeElement === nameInput) saveNameLive = typed;
-    else clearSaveNameDraft();
+    // SAVE-NAME-RESETS: the field keeps the name just used (the next save offers it again).
+    lastSaveName = typed.trim() || null;
+    saveNameLive = typed;
     showSaves(app, { ...opts(), focusName: false });
-    if (nameInput.isConnected && document.activeElement !== nameInput && nameInput.value === typed) {
-      nameInput.value = defaultSaveName(app);
-      saveNameLive = nameInput.value;
-    }
+    if (nameInput.isConnected && nameInput.value !== typed) nameInput.value = typed;
   };
   form.addEventListener('submit', (ev) => {
     // Swallow implicit submits; do not save. Enter is handled on the input below.
@@ -778,7 +778,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
             ? `<form class="save-named-form sv-form" data-testid="save-named-form">
             <label class="sv-section" for="save-name-input">Save game as</label>
             <div class="save-named-row sv-form-row">
-              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
+              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? lastSaveName ?? defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
               <button type="button" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
           </form>
@@ -921,7 +921,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     // field is still the untouched default suggestion.
     const def = defaultSaveName(app);
     nameInput.focus();
-    if (nameInput.value === def) nameInput.select();
+    if (nameInput.value === def || (lastSaveName && nameInput.value === lastSaveName)) nameInput.select();
   }
   host.querySelector('[data-testid="named-sort"]')?.addEventListener('change', (ev) => {
     namedSort = (ev.target as HTMLSelectElement).value as NamedSort;
@@ -1135,6 +1135,9 @@ export function renderCitiesTab(app: App): string {
     if (r.food < 0) {
       const n = starveTurnsLeft(r.city.food, r.food);
       const when = plural(n, 'turn');
+      // SIZE1-STARVING-FALSE: a size-1 city with no Settlers to lose never shrinks — it just
+      // cannot grow (the city screen and Auto-assign say the same).
+      if (!r.starveUnit && r.city.size <= 1) return `<span class="muted" title="A size 1 city does not shrink; with a food deficit it cannot grow" data-testid="city-grow-stalled">stalled</span>`;
       return r.starveUnit
         ? `<span class="neg" title="${esc(r.starveUnit)} disbanded when the food box empties (${when})">${esc(r.starveUnit)} lost in ${n}t</span>`
         : `<span class="neg" title="Food box empties in ${when}">shrinks ${n}t</span>`;
@@ -1145,8 +1148,10 @@ export function renderCitiesTab(app: App): string {
     .map(
       (r) => `<tr class="city-row${r.disorder ? ' is-disorder' : ''}${r.city.celebrating ? ' is-celebrating' : ''}" data-city-open="${r.city.id}" data-testid="city-list-row" tabindex="0">
         <td class="c-name" data-label="City"><strong>${esc(r.city.name)}</strong>${r.city.buildings.includes('palace') ? ' <span class="cap-tag" title="Capital">★</span>' : ''}${r.disorder ? ' <span class="riot-tag" data-testid="city-flag-disorder">Riot</span>' : r.city.celebrating ? ' <span class="celeb-tag">Celebrating</span>' : ''}${
-          r.food < 0
-            ? ` <span class="city-flag flag-starving" data-testid="city-flag-starving" title="${r.city.size > 1 ? 'Eats more than it grows: the city will shrink' : 'Eats more than it grows: a size 1 city cannot grow (it does not shrink)'}">Starving</span>`
+          r.food < 0 && r.city.size <= 1 && !r.starveUnit
+            ? ' <span class="city-flag flag-stagnant" data-testid="city-flag-cannot-grow" title="Food deficit: a size 1 city cannot grow (it does not shrink)">Cannot grow</span>'
+            : r.food < 0
+            ? ` <span class="city-flag flag-starving" data-testid="city-flag-starving" title="${r.starveUnit ? `Eats more than it grows: ${esc(r.starveUnit)} will be disbanded` : 'Eats more than it grows: the city will shrink'}">Starving</span>`
             : r.food === 0 && canGrow(r.city)
               ? ' <span class="city-flag flag-stagnant" data-testid="city-flag-stagnant" title="No food surplus: the city will not grow">Stagnant</span>'
               : ''

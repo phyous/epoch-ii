@@ -127,6 +127,8 @@ function logMoment(kind: string): void {
 }
 
 /** Priority order (lower plays first): DIRECTION §7 victory, era, wonder, tech, city. */
+/** HISTORIANS-SWALLOWS-CLICK: how long a fresh moment card ignores presses on its body. */
+export const MOMENT_CLICK_GRACE_MS = 600;
 const PRIORITY: Record<string, number> = { intro: 0, era: 1, wonder: 2, 'rival-wonder': 3, tech: 4, 'rival-start': 5, palace: 6, historians: 7 };
 
 export class Moments {
@@ -402,7 +404,7 @@ export class Moments {
         <div class="mo-stage" data-testid="moment-${spec.kind}">${spec.html}</div>
         ${controls}`;
     logMoment(spec.kind);
-    const state = { spec, final: mode === 'brief' || reduced, timer: null as number | null, finish: () => {} };
+    const state = { spec, final: mode === 'brief' || reduced || !!spec.startFinal, timer: null as number | null, finish: () => {} };
     this.current = state;
     if (state.final) layer.classList.add('is-final');
     let closed = false;
@@ -425,8 +427,17 @@ export class Moments {
       layer.classList.add('is-final');
       return true;
     };
+    // HISTORIANS-SWALLOWS-CLICK: a card that opens under a press meant for the map (it can
+    // arrive ~1s after End Turn) must not take it: for a short grace a press on the card
+    // itself neither finishes nor dismisses it. Its buttons answer at once.
+    const openedAt = performance.now();
+    layer.dataset.armedAt = String(Math.round(openedAt));
     layer.onclick = (e) => {
       const t = e.target as HTMLElement;
+      if (performance.now() - openedAt < MOMENT_CLICK_GRACE_MS && !t.closest('button, a, input, select, label, [data-mo-interactive]')) {
+        e.stopPropagation();
+        return;
+      }
       if (t.closest('[data-testid="moment-skip"]')) {
         sfxUiClick();
         advance();
@@ -724,10 +735,23 @@ export class Moments {
   private placeAnchored(): void {
     const host = (this.app.root.querySelector('.map-stage') as HTMLElement | null) ?? this.app.root;
     const hr = host.getBoundingClientRect();
+    // FOUND-BANNER-CLIPPED (b176-6, over Ashur): a city near the top or side of the view pushed
+    // its banner under the top bar / off the stage. Keep a banner's box on the visible stage.
+    const top = this.app.root.querySelector('.hud-top') as HTMLElement | null;
+    const topInset = Math.max(8, (top ? top.getBoundingClientRect().bottom - hr.top : 0) + 8);
     for (const a of this.anchored) {
       const p = this.tileClient(a.x, a.y);
       if (!p) continue;
-      a.el.style.transform = `translate3d(${Math.round(p.x - hr.left)}px, ${Math.round(p.y - hr.top + a.dy * p.scale)}px, 0)`;
+      let x = p.x - hr.left;
+      let y = p.y - hr.top + a.dy * p.scale;
+      const box = a.el.querySelector('.mo-found-ribbon') as HTMLElement | null;
+      if (box) {
+        const w = box.offsetWidth;
+        const h = box.offsetHeight;
+        if (w > 0 && hr.width > w + 16) x = Math.min(Math.max(x, w / 2 + 8), hr.width - w / 2 - 8);
+        if (h > 0) y = Math.min(Math.max(y, topInset + h), hr.height - 8);
+      }
+      a.el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
     }
   }
 

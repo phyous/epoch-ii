@@ -1706,7 +1706,8 @@ export function resolveDiploEvent(game: Game, ev: DiploEvent, accept: boolean): 
       break;
   }
   invalidateDiploCache(game);
-  if (msg) game.log(msg, 'diplomacy');
+  // PEACE-NOT-LOGGED: both civs tagged, so the turn report keeps the player's answer.
+  if (msg) game.log(msg, 'diplomacy', undefined, [ev.from, pid]);
   return msg;
 }
 

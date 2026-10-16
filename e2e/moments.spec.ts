@@ -146,6 +146,8 @@ test.describe('Moments', () => {
     await endTurn(page);
     const layer = page.getByTestId('moment-layer');
     await expect(page.getByTestId('moment-tech')).toBeVisible();
+    // HISTORIANS-SWALLOWS-CLICK: a fresh card ignores presses on its body for a short grace.
+    await page.waitForTimeout(650);
     await page.mouse.click(20, 400);
     await expect(layer).toHaveClass(/is-final/);
     await page.mouse.click(20, 400);

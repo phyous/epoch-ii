@@ -300,6 +300,8 @@ for (const vp of VIEWPORTS) {
       await ctx.close();
     });
 
+    // Mouse only: a touch tap there was already ignored before this fix (base check).
+    if (!vp.touch)
     test('TURNREPORT-X-CLICKTHROUGH (b176-5): a press on the X a beat after the report faded by itself is not a map tap', async ({ browser }) => {
       const { ctx, page } = await open(browser, vp.touch, vp.viewport);
       await reset(page);

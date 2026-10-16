@@ -10592,12 +10592,12 @@ test.describe('Epoch II', () => {
     expect(result.shieldsKept).toBe(5);
     expect(result.inlandTriremeHidden).toBe(true);
     expect(result.inlandWarriorShown).toBe(true);
-    expect(result.inlandLabel).toBe('Inland');
+    expect(result.inlandLabel).toMatch(/^Inland( \(on a river\))?$/);
     // Ocean in work radius at dist 2 is visible in the city grid but is not a port
     // (ships can only leave onto adjacent ocean).
     expect(result.nearWaterRejected).toBe(true);
     expect(result.nearWaterTriremeHidden).toBe(true);
-    expect(result.nearWaterLabel).toBe('Inland (near water)');
+    expect(result.nearWaterLabel).toMatch(/^Inland \(ocean 2 tiles away(, on a river)?\)$/);
     expect(result.coastalAccepted).toBe(true);
     expect(result.coastalTriremeShown).toBe(true);
     expect(result.coastalLabel).toBe('Coastal port');
