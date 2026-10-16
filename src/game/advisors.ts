@@ -7,7 +7,7 @@ import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from
 import { countGlobalPollution, countCivPollution } from './pollution';
 import { COMMODITIES, citySupplies, cityDemands, routesOf, uniqueRoutesTouching } from './trade';
 import { relationLabel } from './diplomacy';
-import { availableTechs, techNodeState } from './tech';
+import { researchableTechs, techNodeState } from './tech';
 import { dist } from './geo';
 import { plural } from './plural';
 import { signed, minus } from './numfmt';
@@ -91,9 +91,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   let foodNet = 0;
   let shieldNet = 0;
   for (const city of cities) {
-    const cap = cities.find((c) => hasBld(c, 'palace'));
-    const capD = cap ? dist(game.map, cap.x, cap.y, city.x, city.y) : 0;
-    const y = calcCityYield(city, game.map, civ, capD, game.cities);
+    const y = game.cityYield(city);
     game.refreshCityMood(city, y);
     foodNet += y.food;
     shieldNet += y.shields;
@@ -144,7 +142,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     ? TECHS.find((t) => t.id === civ.researching)
     : null;
   // SCIENCE-ADVISOR-AVAILABLE-CURRENT: "Available next" is alternatives, not current
-  const avail = availableTechs(civ).filter(
+  const avail = researchableTechs(civ).filter(
     (t) => t.id !== civ.researching && techNodeState(civ, t.id) !== 'researching'
   );
   // BALANCE-EARLY: never mention Library/Libraries until Writing is known
@@ -187,7 +185,6 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       ),
       line(
         `Available next: ${avail
-          .slice(0, 5)
           .map((t) => t.name)
           .join(', ') || '—'}`,
         { link: techLink }

@@ -29,6 +29,7 @@ import {
   nextGoalStep,
   ensureResearching,
   availableTechs,
+  costWhenReached,
   getTech,
   leadsTo,
   effectBlurb,
@@ -58,6 +59,7 @@ import {
 } from './screens';
 import { areAtWar, relationLabel, ceasefireLeftText, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { screenCovered } from './covered';
+import { installMapShield, mapShieldBlocks, mapShieldBlocksFollowUp, mapShieldCovers, noteSurfaceAutoClosed } from './mapShield';
 import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
@@ -88,9 +90,9 @@ import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
-import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft } from '../game/economy';
+import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
 import { plural, nounFor, aOrAn, wasWere, hasHave } from '../game/plural';
-import type { Tile, GameLogEntry, City } from '../game/types';
+import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
 import { cityPollution, warmingRisk } from '../game/pollution';
@@ -529,6 +531,21 @@ export class App {
   techTreePanX = 0;
   techTreePanY = 0;
   techHideDiscovered = false;
+
+  /**
+   * Tree cost text: today's cost for researchable/current advances; for a locked one the
+   * cost once its prerequisites are learned (marked "≥": a floor, since other advances
+   * learned first raise it; no "~" per play84), so it no longer shows the flat
+   * price every next advance shares; "—" for advances already known.
+   */
+  treeCostLabel(civ: CivState, techId: string): string {
+    const g = this.game!;
+    const state = techNodeState(civ, techId);
+    if (state === 'discovered') return '—';
+    if (state !== 'locked') return String(g.researchCost(civ, techId));
+    const c = costWhenReached(civ, techId, (cv, id) => g.researchCost(cv, id));
+    return c === null ? '—' : `≥${c}`;
+  }
   techSelectedId: string | null = null;
   techFocusEdges = true;
   techHoverId: string | null = null;
@@ -704,6 +721,8 @@ export class App {
     // SAVE-NAME-FAST-TYPING: remember which element the player focused themselves (Tab or a
     // press) so Enter / Space on a button that a rebuild or focus slip landed on is not a click.
     window.addEventListener('pointerdown', () => (this.focusIntentAt = performance.now()), true);
+    // PANEL-X-CLICKTHROUGH-MAP: one guard for every panel over the map (mapShield.ts).
+    installMapShield((t) => t instanceof HTMLCanvasElement && t.id === 'map-canvas');
     window.addEventListener(
       'focusin',
       (e) => (this.deliberateFocusEl = performance.now() - this.focusIntentAt < 500 && e.target instanceof Element ? e.target : null),
@@ -2266,6 +2285,8 @@ export class App {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // PANEL-X-CLICKTHROUGH-MAP: a right press right after a panel closed is not a map order.
+    if (mapShieldBlocksFollowUp(e.clientX, e.clientY)) return;
     const u = g.selectedUnit();
     // View Pieces mode, or no unit of ours selected: right-click inspects the tile (PRES-25).
     if (view.pieces || !u || u.civId !== g.config.playerCivId) {
@@ -2339,6 +2360,14 @@ export class App {
     if (!canvas || this.screen !== 'playing') return;
     // GOTO-CONFIRM-CLICKTHROUGH: a press on (or just after) the Goto banner is never a map press.
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // PANEL-X-CLICKTHROUGH-MAP: only a press that starts on the map is a map gesture, and a
+    // press right after a panel closed (its button's double click, a stale aim at a panel
+    // that just faded) belongs to that panel: no tap, no drag, no dblclick follows.
+    if (e.target !== canvas || mapShieldBlocks(e.clientX, e.clientY)) {
+      this.mapDrag = null;
+      this.clearLongPress();
+      return;
+    }
     this.lastPointerType = e.pointerType;
     this.sawPointer = true;
     // Middle-button drag pans the map (never a tap); other non-left buttons are ignored.
@@ -2559,6 +2588,34 @@ export class App {
     this.zoomAround(next, r.viewW / 2, r.viewH / 2 + 20);
   }
 
+  /**
+   * FOG-390-CAMERA: on phones the unit panel covers the bottom of the map, so a tile at the
+   * canvas centre loses its south ring under it. Put (x, y) mid-way between the top of the
+   * canvas and the top of the panel (desktop: plain centre).
+   */
+  centerAbovePanel(x: number, y: number): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r) return;
+    g.cameraX = x;
+    g.cameraY = y;
+    const panel = this.root.querySelector('[data-testid="unit-panel"]') as HTMLElement | null;
+    if (!this.isCompact() || !panel) return void this.requestRender();
+    const rc = r.canvas.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    if (!pr.height || pr.top >= rc.bottom) return void this.requestRender();
+    const target = (Math.max(rc.top, 0) + pr.top) / 2 - rc.top;
+    const at = (cx: number, cy: number) => r.tileToScreen(x, y, cx, cy, g.zoom, r.viewW / 2, r.viewH / 2 + 20).y;
+    // One step of cameraX and cameraY together moves the tile straight up by `per` px.
+    const per = at(x, y) - at(x + 1, y + 1);
+    if (per > 0) {
+      const k = (at(x, y) - target) / per;
+      g.cameraX = x + k;
+      g.cameraY = Math.max(0, Math.min(g.map.height - 1, y + k));
+    }
+    this.requestRender();
+  }
+
   centerOnSelection(): void {
     const g = this.game;
     if (!g) return;
@@ -2596,6 +2653,27 @@ export class App {
       return;
     }
     if (viewTap(this, t.x, t.y, e.clientX, e.clientY)) return;
+    // TRADE-ROUTE-NO-DEST: Caravan > Trade Route waits for a destination. A click on a city
+    // (name plate, own city or foreign) sets the route + Goto; the own-city / foreign-tap
+    // handlers below used to swallow it (select / open the city) and no route was set.
+    if (g.pendingTradeUnitId !== null) {
+      const caravan = g.units.find((u) => u.id === g.pendingTradeUnitId);
+      const dest = g.cityAt(t.x, t.y);
+      if (!caravan) g.pendingTradeUnitId = null;
+      else if (dest) {
+        g.finishTradeRoute(caravan, dest);
+        const last = g.logEntries[g.logEntries.length - 1]?.text;
+        if (caravan.orders !== 'goto' && last && !(caravan.x === dest.x && caravan.y === dest.y)) this.showToast(last);
+        this.updateHUD();
+        this.maybeAutoAdvance();
+        this.requestRender();
+        return;
+      } else {
+        // Anywhere else cancels the pick (the click then acts as usual).
+        g.pendingTradeUnitId = null;
+        this.showToast('Trade route cancelled: no city there.');
+      }
+    }
     // PLAY99 (CITY-LABEL-WITH-UNITS): our city's name plate always opens the city; the
     // tile itself keeps the units-here panel when units are inside.
     if (t.label && !this.gotoMode) {
@@ -2620,6 +2698,12 @@ export class App {
     if (this.handleUnloadTap(t.x, t.y)) return;
     if (this.handleForeignTap(t.x, t.y, touch)) return;
     if (this.handleGotoTap(e, t)) return;
+    // TAP-FAR-DARK-NO-FEEDBACK: the second click on a dark-tile Goto preview confirms it.
+    const pv = this.gotoPreview;
+    if (pv && pv.x === t.x && pv.y === t.y && pv.unitId === g.selectedUnitId) {
+      this.confirmGotoPreview();
+      return;
+    }
     this.clearGotoPreview();
     this.clearAttackPreview();
     this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
@@ -2630,9 +2714,22 @@ export class App {
     const g = this.game!;
     const pid = g.config.playerCivId;
     const tile = tileAt(g.map, x, y);
-    if (!tile?.explored[pid] && !g.selectedUnit()) return;
     const sel = g.selectedUnit();
     const mine = sel && sel.civId === pid ? sel : null;
+    // TAP-FAR-DARK-NO-FEEDBACK: a dark tile 2+ away previews an optimistic Goto (tap again to
+    // go); with nothing selected it says what it is instead of doing nothing.
+    if (tile && !tile.explored[pid]) {
+      if (!mine) {
+        this.showToast('Unexplored land. Select a unit, then tap here to send it.');
+        return;
+      }
+      // A move dot this turn (TRIREME-DOTS-UNEXPLORED) stays a real one-click move.
+      if (cheb(g.map, mine.x, mine.y, x, y) > 1 && !(mine.movesLeft > 0 && g.moveAttackHints(mine).move.some((m) => m.x === x && m.y === y))) {
+        this.previewGotoTo(x, y);
+        return;
+      }
+    }
+    if (!tile?.explored[pid] && !sel) return;
     const city = g.cityAt(x, y);
     if (city && city.civId === pid) {
       // Adjacent selected unit with moves steps into its own city; otherwise the
@@ -2662,7 +2759,19 @@ export class App {
       this.updateHUD();
       return;
     }
+    const before = mine ? { x: mine.x, y: mine.y, moves: mine.movesLeft } : null;
+    const prevStatus = g.statusMessage;
+    g.statusMessage = '';
     g.selectTile(x, y);
+    // MOVE-INTO-UNEXPLORED (a): a click next to the selected unit is a move. When it is
+    // refused (dark tile that is really water, an edge, zone of control) say why; it used
+    // to only outline the tile.
+    if (mine && before && cheb(g.map, before.x, before.y, x, y) === 1 && g.units.includes(mine) && mine.x === before.x && mine.y === before.y && g.selectedUnitId === mine.id) {
+      const ut = g.getUnitType(mine.typeId);
+      const why = mine.movesLeft <= 0 && before.moves <= 0 ? `${ut.name} ${hasHave(ut.name)} no moves left this turn.` : g.statusMessage || g.stepBlockReason(mine, x, y) || (before.moves > mine.movesLeft ? 'Not enough movement points: the unit stops here.' : `${ut.name} cannot move there.`);
+      this.showToast(why);
+    }
+    if (!g.statusMessage) g.statusMessage = prevStatus;
     if (g.screen === 'city') this.showCity();
     this.updateHUD();
     this.maybeAutoAdvance();
@@ -3018,7 +3127,8 @@ export class App {
   autoAdvanceTimer: number | null = null;
 
   /** Goto that ends next to a foreign city / enemy: act when the unit arrives. */
-  gotoIntents = new Map<number, { x: number; y: number }>();
+  /** Act-on-arrival targets; `gx, gy` is where the Goto itself ends (beside the target). */
+  gotoIntents = new Map<number, { x: number; y: number; gx?: number; gy?: number }>();
 
   /** Units whose Goto reached the tile beside their target: prompt the action. */
   checkGotoIntents(): void {
@@ -3031,6 +3141,14 @@ export class App {
         continue;
       }
       if (g.hasActiveGoto(u)) continue;
+      // GOTO-STOPPED-RESUMES: a Goto stopped on the way ("… stopped: Barbarian Archer
+      // sighted") or cancelled never arrived: its act-on-arrival must not fire later.
+      if (t.gx !== undefined && t.gy !== undefined && (u.x !== t.gx || u.y !== t.gy)) {
+        this.gotoIntents.delete(id);
+        // GOTO-DROPPED-NEAR-DEST: never drop the order on arrival in silence.
+        if (u.civId === g.config.playerCivId) g.log(`${g.getUnitType(u.typeId).name} stopped at (${u.x},${u.y}), short of (${t.gx},${t.gy}): its order on arrival is cancelled.`, 'info', u);
+        continue;
+      }
       const dist = cheb(g.map, u.x, u.y, t.x, t.y);
       if (dist > 1) {
         this.gotoIntents.delete(id);
@@ -3161,7 +3279,7 @@ export class App {
         if (!tileAt(g.map, ax, ay) || g.unitsAt(ax, ay).some((o) => o.civId !== u.civId)) continue;
         const c = g.cityAt(ax, ay);
         if (c && c.civId !== u.civId) continue;
-        const p = g.findUnitPath(u, ax, ay);
+        const p = g.findUnitPath(u, ax, ay, { optimistic: true });
         if (p.length && (!best || p.length < best.len)) best = { x: ax, y: ay, len: p.length };
       }
       if (!best) {
@@ -3173,7 +3291,9 @@ export class App {
       gx = best.x;
       gy = best.y;
     }
-    const path = g.findUnitPath(u, gx, gy);
+    // GOTO-PREVIEW-LEAKS-HIDDEN-WATER: preview plans like the order itself (setGoto): dark
+    // tiles count as open, so the route never reveals hidden water or lands.
+    const path = g.findUnitPath(u, gx, gy, { optimistic: true });
     if (!path.length) {
       this.clearGotoPreview();
       this.showToast('No route to that tile.');
@@ -3188,7 +3308,7 @@ export class App {
       for (const id of stackIds) {
         const o = id === u.id ? u : g.units.find((v) => v.id === id);
         if (!o) continue;
-        const p = o === u ? path : g.findUnitPath(o, gx, gy);
+        const p = o === u ? path : g.findUnitPath(o, gx, gy, { optimistic: true });
         if (!p.length) continue;
         stackN++;
         turns = Math.max(turns, this.gotoEtaTurns(o, p));
@@ -3238,7 +3358,7 @@ export class App {
     g.lastMoveBlock = null;
     g.setGoto(u, pv.gx, pv.gy);
     if (!stack) this.toastMoveBlock(u.id);
-    if (pv.intent) this.gotoIntents.set(u.id, pv.intent);
+    if (pv.intent) this.gotoIntents.set(u.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
     if (stack) {
       let n = 1;
       for (const id of stack) {
@@ -3247,7 +3367,7 @@ export class App {
         if (!o || o.civId !== g.config.playerCivId) continue;
         if (g.setGoto(o, pv.gx, pv.gy)) {
           n++;
-          if (pv.intent) this.gotoIntents.set(o.id, pv.intent);
+          if (pv.intent) this.gotoIntents.set(o.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
         }
       }
       this.showToast(`${n} unit${n === 1 ? '' : 's'} on the move.`);
@@ -3786,6 +3906,8 @@ export class App {
     const r = this.renderer;
     if (!g || !r || this.screen !== 'playing') return;
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // PANEL-X-CLICKTHROUGH-MAP: a double click whose first click closed a panel.
+    if (mapShieldBlocksFollowUp(e.clientX, e.clientY)) return;
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
     const city = g.cityAt(tile.x, tile.y);
@@ -3801,6 +3923,16 @@ export class App {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r) return;
+    // PANEL-X-CLICKTHROUGH-MAP: where a panel just closed under the pointer, no tile
+    // outline / odds badge either; the hover comes back with the next move after it.
+    if (mapShieldCovers(e.clientX, e.clientY)) {
+      if (r.hoverX !== -1 || r.hoverY !== -1) {
+        r.hoverX = -1;
+        r.hoverY = -1;
+        this.requestRender();
+      }
+      return;
+    }
     const canvas = r.canvas;
     const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
     const tile = r.screenToTile(sx, sy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
@@ -4215,7 +4347,8 @@ export class App {
     const prevStatus = g.statusMessage;
     g.statusMessage = '';
     const ok = g.tryMoveOrAttack(u, x, y);
-    if (!ok && g.units.includes(u) && before.x === u.x && before.y === u.y && g.statusMessage) this.showToast(g.statusMessage);
+    // MOVE-INTO-UNEXPLORED (c): a refused step always says why (water used to fail silently).
+    if (!ok && g.units.includes(u) && before.x === u.x && before.y === u.y) this.showToast(g.statusMessage || g.stepBlockReason(u, x, y) || `${ut.name} cannot move there.`);
     if (!g.statusMessage) g.statusMessage = prevStatus;
     if (g.units.includes(u)) {
       g.cameraX = u.x;
@@ -4397,6 +4530,15 @@ export class App {
     }, 0);
   }
 
+  /**
+   * SILENT-DISBAND-ON-CAPTURE: the disband lines (Game.playerLossDisbands) for one City lost
+   * message — "Giza has fallen…", "Giza was destroyed…", "Giza revolted and joined…".
+   */
+  lossDisbandsFor(message: string): { text: string; x: number; y: number; cityId?: number }[] {
+    const list = Array.isArray(this.game?.playerLossDisbands) ? this.game!.playerLossDisbands : [];
+    return list.filter((e) => e && message.startsWith(`${e.city} `)).flatMap((e) => e.lines);
+  }
+
   /** Loss alerts already shown (the engine keeps them until the next End Turn). */
   shownLossAlerts = new Set<string>();
 
@@ -4420,7 +4562,16 @@ export class App {
       <div class="modal loss-modal" data-testid="city-loss-alert" role="alertdialog" aria-modal="true">
         ${this.modalTitlebar('City lost', '', 'btn-loss-x')}
         <div class="modal-body">
-          ${messages.map((m) => `<p class="loss-line">${escAttr(m)}</p>`).join('')}
+          ${messages
+            .map((m) => {
+              const gone = this.lossDisbandsFor(m);
+              return `<p class="loss-line">${escAttr(m)}</p>${
+                gone.length
+                  ? `<ul class="loss-disbanded" data-testid="city-loss-disbanded">${gone.map((d) => `<li>${escAttr(d.text)}</li>`).join('')}</ul>`
+                  : ''
+              }`;
+            })
+            .join('')}
           ${wasLast ? `<p class="loss-line" data-testid="city-loss-last"><strong>${escAttr(lastLost!.name)} was your last city.</strong></p>` : ''}
           ${fate ? `<p data-testid="city-loss-fate">${escAttr(fate)}</p>` : ''}
           ${cityLossFootnotes(messages)
@@ -4906,10 +5057,21 @@ export class App {
         work: true,
       });
     } else for (const w of work) picks.push({ ...w, work: true });
+    // SILENT-DISBAND-ON-CAPTURE: under each lost city, the units it supported that were
+    // disbanded and where they stood ("… Memphis is undefended."), kept in view below.
+    const lossItems: typeof picks = [];
     for (const alert of Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []) {
       if (alert && !seen.has(alert)) {
         seen.add(alert);
-        picks.unshift({ text: alert, kind: 'combat' });
+        const group: typeof picks = [{ text: alert, kind: 'combat' }];
+        for (const d of this.lossDisbandsFor(alert)) {
+          const i = picks.findIndex((p) => p.text === d.text);
+          const item = i >= 0 ? picks.splice(i, 1)[0]! : { text: d.text, kind: 'city', x: d.x, y: d.y, cityId: d.cityId };
+          seen.add(d.text);
+          group.push(item);
+        }
+        lossItems.push(...group);
+        picks.unshift(...group);
       }
     }
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
@@ -4970,7 +5132,8 @@ export class App {
       return;
     }
     el.classList.remove('turn-report--quiet');
-    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + terrainLines.length + 3));
+    const lastLoss = lossItems.length ? Math.max(...lossItems.map((it) => picks.indexOf(it))) + 1 : 0;
+    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + terrainLines.length + 3, lastLoss));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
     el.innerHTML = `
@@ -5017,6 +5180,8 @@ export class App {
         left -= step;
         if (left <= 0) {
           this.turnReportTimer = null;
+          // PANEL-X-CLICKTHROUGH-MAP: a press aimed at the report as it fades is not a map tap.
+          noteSurfaceAutoClosed(this.root.querySelector('[data-testid="turn-report"]'));
           this.hideTurnReport();
           return;
         }
@@ -5379,6 +5544,7 @@ export class App {
         ).length;
         const ok = g.foundCity(u);
         if (ok) this.namePromptCityId = g.selectedCityId;
+        if (ok) this.centerAbovePanel(u.x, u.y);
         if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
         if (ok) sfxUiConfirm();
         // SETTLER-NOT-CONSUMED: always refresh ORDERS so the consumed settler
@@ -8312,15 +8478,16 @@ export class App {
     const cap = cities.find(
       (c) => c.civId === city.civId && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = cap ? tileDist(g.map, cap.x, cap.y, city.x, city.y) : 0;
-    const yld = calcCityYield(city, g.map, civ, dist, cities);
+    // SHIELD-OFF-BY-ONE: the engine's yield (its capital distance), not a local recompute.
+    const dist = g.capitalDistance(city);
+    const yld = g.cityYield(city);
     // Refresh mood with the engine's full context (martial law, empire size, units abroad…)
     g.refreshCityMood(city, yld);
     const disorder = isInDisorder(city);
     // Disorder freezes shields only — food net is unchanged (CITY-CIVIL-DISORDER-POP-LOSS)
     // FOOD-DISPLAY-ZERO-STILL-STARVES: celebrating is rapture (size +1), not +1 food.
     const foodPerTurn = yld.food;
-    const shieldPerTurn = disorder ? 0 : Math.max(0, yld.shields);
+    const shieldPerTurn = g.cityNetShields(city, yld, city.production, disorder);
     // LAST-DEFENDER-NO-WARNING: the shield line shows the real net, a shortfall included
     // ("−1 shields/turn (0 − 1 unit upkeep)"), not a clamped +0 (ETAs still use shieldPerTurn).
     const shieldNet = disorder ? 0 : yld.shields;
@@ -8437,13 +8604,11 @@ export class App {
     const radiusTh = radiusTw / 2;
     const gridW = radiusTw * 4;
     const gridH = radiusTh * 4 + 6;
-    // Tiles another city works (any civ) and who works them.
-    const otherWorker = new Map<string, City>();
-    for (const c of g.cities) {
-      if (c.id === city.id) continue;
-      if (adx(g.map, c.x, city.x) > 4 || Math.abs(c.y - city.y) > 4) continue;
-      for (const t of workedTiles(c, g.map)) if (!(t.x === c.x && t.y === c.y)) otherWorker.set(`${t.x},${t.y}`, c);
-    }
+    // AUTOASSIGN-FOREIGN-TILE: which tiles this city may work comes from the engine's one rule
+    // (economy.tileWorkBlock over Game.blockedTiles), the same one Auto-assign, growth and the
+    // AI place citizens by — so the grid never shows "Can't work" on a tile the engine works.
+    for (const c of g.cities) if (c.id !== city.id && adx(g.map, c.x, city.x) <= 4 && Math.abs(c.y - city.y) <= 4) ensureWorkedTiles(c, g.map);
+    const workBlocks = g.blockedTiles(city);
     type GridState = 'center' | 'worked' | 'free' | 'locked' | 'blocked' | 'fog';
     const gridCells: { dx: number; dy: number; state: GridState }[] = [];
     const focus = this.cityTileFocus?.cityId === city.id ? this.cityTileFocus : null;
@@ -8465,9 +8630,8 @@ export class App {
         const key = `${x},${y}`;
         const isCity = dx === 0 && dy === 0;
         const isWorked = workedSet.has(key);
-        const worker = otherWorker.get(key);
-        const owner = g.tileOwner(x, y);
-        const enemyUnit = g.units.some((u) => u.x === x && u.y === y && u.civId !== city.civId);
+        const block = isCity || isWorked ? null : tileWorkBlock(city, g.map, dx, dy, false, workBlocks);
+        const worker = block?.kind === 'city' && block.cityId >= 0 ? g.cities.find((c) => c.id === block.cityId) : undefined;
         const state: GridState = isCity
           ? 'center'
           : isWorked
@@ -8476,7 +8640,7 @@ export class App {
               ? 'fog'
               : worker
                 ? 'locked'
-                : (owner !== null && owner !== city.civId) || enemyUnit
+                : block
                   ? 'blocked'
                   : 'free';
         gridCells.push({ dx, dy, state });
@@ -8512,8 +8676,12 @@ export class App {
           actionHtml = `${escAttr(worker?.name ?? 'Another city')} already works this tile. Free it there first.`;
           actionText = `Worked by ${worker?.name ?? 'another city'}`;
         } else if (state === 'blocked') {
-          const who = owner !== null && owner !== city.civId ? CIVS[owner]?.adjective : null;
-          actionHtml = who ? `Inside ${escAttr(who)} land — can’t be worked.` : 'An enemy unit stands here — can’t be worked.';
+          const who = block?.kind === 'foreign' ? CIVS[block.civId]?.adjective ?? 'foreign' : null;
+          actionHtml = who
+            ? `Inside ${escAttr(who)} land — can’t be worked.`
+            : block?.kind === 'city'
+              ? 'Another city stands here — can’t be worked.'
+              : 'An enemy unit stands here — can’t be worked.';
           actionText = 'Cannot be worked';
         } else {
           const preview = previewYieldIfToggle(city, g.map, civ, dist, g.cities, dx, dy);
@@ -9611,8 +9779,7 @@ export class App {
       .filter((c) => c.civId === civ.id)
       .reduce(
         (acc, c) => {
-          const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
-          const yld = calcCityYield(c, g.map, civ, dist, g.cities);
+          const yld = g.cityYield(c);
           acc.science += yld.science;
           acc.gold += yld.gold;
           acc.trade += yld.trade;
@@ -9661,7 +9828,7 @@ export class App {
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
         const tip = [
           tech.name,
-          `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
+          `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           unlock.text,
         ].join('\n');
@@ -9676,6 +9843,7 @@ export class App {
               ? `<span class="tech-node-mark is-goal" aria-hidden="true">${glyph('goal')}</span>`
               : '';
         const cost = g.researchCost(civ, tech.id);
+        const costLbl = this.treeCostLabel(civ, tech.id);
         const prog =
           state === 'researching'
             ? `<span class="tech-node-prog" aria-hidden="true"><i style="width:${Math.round(Math.max(0, Math.min(1, civ.researchProgress / Math.max(1, cost))) * 100)}%"></i></span>`
@@ -9684,7 +9852,7 @@ export class App {
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
           ${mark}${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${tech.name}</span>
-          <span class="tech-node-meta">${cost}${turnsLabel}</span>${prog}
+          <span class="tech-node-meta">${costLbl}${turnsLabel}</span>${prog}
         </button>`;
       })
       .join('');
@@ -9820,7 +9988,7 @@ export class App {
                     <button type="button" class="pedia-help" data-pedia-open="${selectedTech.id}" data-testid="tech-pedia-btn" title="Open ${escAttr(selectedTech.name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(selectedTech.name)}">?</button>
                     <span class="tech-detail-era">${selectedTech.era}</span>
                   </div>
-                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${g.researchCost(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
+                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${this.treeCostLabel(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
                 </div>
                 <div class="tech-sheet-cta">${cta}</div>
               </div>
@@ -9939,8 +10107,7 @@ export class App {
         .filter((c) => c.civId === civ.id)
         .reduce(
           (acc, c) => {
-            const dist = capital ? tileDist(g.map, capital.x, capital.y, c.x, c.y) : 0;
-            const cy = calcCityYield(c, g.map, civ, dist, g.cities);
+            const cy = g.cityYield(c);
             acc.science += cy.science;
             acc.gold += cy.gold;
             acc.trade += cy.trade;
@@ -10007,12 +10174,12 @@ export class App {
         const turnsLabel =
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
         const meta = el.querySelector('.tech-node-meta');
-        if (meta) meta.textContent = `${g.researchCost(civ, tech.id)}${turnsLabel}`;
+        if (meta) meta.textContent = `${this.treeCostLabel(civ, tech.id)}${turnsLabel}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
         const unlock = unlockSummary(tech.id);
         el.title = [
           tech.name,
-          `Cost ${g.researchCost(civ, tech.id)}${turnsLabel}`,
+          `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           unlock.text,
         ].join('\n');
@@ -10036,7 +10203,7 @@ export class App {
               : !Number.isFinite(turns)
                 ? ' · ∞ turns at current rate'
                 : ` · ${plural(turns, 'turn')}`;
-          detailCost.innerHTML = `Cost ${g.researchCost(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
+          detailCost.innerHTML = `Cost ${this.treeCostLabel(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
           // TREE-DETAIL-STALE-ETA: the progress row under it follows the same rate.
           const progEta = overlay.querySelector('[data-testid="tech-detail-prog-eta"]');
           if (progEta && selState === 'researching') progEta.textContent = techProgEta(turns);
@@ -11991,17 +12158,17 @@ export class App {
     const capital = cities.find(
       (c) => c.civId === civ.id && coerceCityArray(c, 'buildings').includes('palace')
     );
-    const dist = capital ? tileDist(g.map, capital.x, capital.y, city.x, city.y) : 0;
-    const yld = calcCityYield(city, g.map, civ, dist, cities);
-    const shieldPerTurn = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
+    const yld = g.cityYield(city);
+    const shieldPerTurn = g.cityNetShields(city, yld, null);
     const etaForCost = (cost: number, id?: string): string => {
       if (id && BUILDINGS.find((b) => b.id === id)?.coinage) return '—';
       if (id && id === city.production && g.productionReadyAtTurnEnd(city)) return 'next turn';
       const have = id ? g.productionSwitchPreview(city, id).shields : city.shields;
       const remain = Math.max(0, cost - have);
       if (remain === 0) return '1t';
-      if (shieldPerTurn <= 0) return '∞';
-      return `${Math.max(1, Math.ceil(remain / shieldPerTurn))}t`;
+      const per = id ? g.cityNetShields(city, yld, id) : shieldPerTurn;
+      if (per <= 0) return '∞';
+      return `${Math.max(1, Math.ceil(remain / per))}t`;
     };
 
     const lead = this.productionPickerLead

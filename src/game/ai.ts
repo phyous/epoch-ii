@@ -2545,7 +2545,7 @@ function topShieldCity(ctx: Ctx): number {
 
 function capitalDist(ctx: Ctx, city: City): number {
   const cap = ctx.cities.find((c) => c.buildings.includes('palace'));
-  return cap ? dist(ctx.game.map, cap.x, cap.y, city.x, city.y) : 5;
+  return cap ? dist(ctx.game.map, cap.x, cap.y, city.x, city.y) : ctx.game.capitalDistance(city);
 }
 
 /** Buy an emergency defender with gold (Civ II AI does this constantly). */

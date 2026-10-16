@@ -118,6 +118,7 @@ import {
   sellBuildingRefund,
   foodKeptOnGrowth,
   isWorkableOffset,
+  settleWorkedTiles,
   registerCityRules,
   defaultHappinessContext,
   hooverPowers,
@@ -248,7 +249,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
-import { plural, nounFor, aOrAn, wasWere } from './plural';
+import { plural, nounFor, aOrAn, wasWere, unitPlural } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -473,6 +474,9 @@ export interface PlayerTechGain {
 /** AUTO-ENGINEERS-WALK-INTO-BARBS: how far to look for hostiles that could reach an automated worker. */
 const AUTO_THREAT_SCAN = 3;
 
+/** Civ II sight: cities 2 tiles, most units 1 (see unitVision). */
+export const CITY_SIGHT = 2;
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -501,6 +505,12 @@ export class Game {
    * Cleared at the start of each endTurn. Not persisted.
    */
   playerCityLossAlerts: string[] = [];
+  /**
+   * SILENT-DISBAND-ON-CAPTURE: for each player city lost this End Turn (capture, revolt,
+   * razing), the lines naming the units it supported that were disbanded (disbandHomedUnits),
+   * for the City lost dialog and the turn report. Cleared with playerCityLossAlerts. Not saved.
+   */
+  playerLossDisbands: { cityId: number; city: string; lines: { text: string; x: number; y: number; cityId?: number }[] }[] = [];
   /**
    * WARMING-EVENT-INVISIBLE: the last global climate event (global warming or nuclear
    * winter) from endTurn, for the UI's climate card. Not saved; the UI clears it.
@@ -1044,12 +1054,20 @@ export class Game {
     return u;
   }
 
-  /** Tiles `city` may not work: other cities' centres and worked tiles, tiles under foreign units (Civ II). */
+  /**
+   * Tiles `city` may not work: other cities' centres and worked tiles, tiles under foreign
+   * units (Civ II), and (AUTOASSIGN-FOREIGN-TILE) radius tiles inside another civ's land —
+   * tileOwner's rule, which the city grid shows as "Inside … land". Read through
+   * economy.tileWorkBlock / canWorkTile by every placement path and by the grid.
+   */
   blockedTiles(city: City): BlockedTiles {
     const others = new Map<string, number>();
+    // Cities whose radius can reach this city's radius (tileOwner candidates, this city included).
+    const near: City[] = [city];
     for (const c of this.cities) {
       if (c.id === city.id) continue;
       if (cheb(this.map, c.x, c.y, city.x, city.y) > 4) continue;
+      near.push(c);
       others.set(`${c.x},${c.y}`, -1);
       for (const o of Array.isArray(c.worked) ? c.worked : []) {
         const k = `${wrapX(this.map, c.x + o.dx)},${c.y + o.dy}`;
@@ -1066,7 +1084,32 @@ export class Game {
       if (UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air') continue;
       units.add(`${u.x},${u.y}`);
     }
-    return { others, units };
+    // Same answer as tileOwner(x, y) (nearest covering city, ties to the lower id), limited
+    // to the cities that can cover this radius.
+    const foreign = new Map<string, number>();
+    if (near.length > 1) {
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (!isWorkableOffset(dx, dy)) continue;
+          const x = wrapX(this.map, city.x + dx);
+          const y = city.y + dy;
+          let best: City | null = null;
+          let bestD = Infinity;
+          for (const c of near) {
+            const ox = dxw(this.map, c.x, x);
+            const oy = y - c.y;
+            if (!(ox === 0 && oy === 0) && !isWorkableOffset(ox, oy)) continue;
+            const d = ox * ox + oy * oy;
+            if (d < bestD || (d === bestD && best && c.id < best.id)) {
+              best = c;
+              bestD = d;
+            }
+          }
+          if (best && best.civId !== city.civId) foreign.set(`${x},${y}`, best.civId);
+        }
+      }
+    }
+    return { others, units, foreign };
   }
 
   /** A foreign unit stands on (x,y): cities of other civs working that tile move the citizen. */
@@ -1657,7 +1700,8 @@ export class Game {
         revealAround(this.map, civ.id, u.x, u.y, aiSight ? Math.max(2, r) : r);
       }
       for (const c of this.cities.filter((x) => x.civId === civ.id)) {
-        revealAround(this.map, civ.id, c.x, c.y, 2);
+        // Cities see radius 2 (the whole 5×5 around the centre, Civ II city sight).
+        revealAround(this.map, civ.id, c.x, c.y, CITY_SIGHT, true);
       }
       if (civ.id === this.config.playerCivId) {
         for (const c of this.cities) if (c.civId !== civ.id && this.map.tiles[c.y]?.[c.x]?.visible[civ.id]) this.noteCitySeen(c);
@@ -2241,7 +2285,9 @@ export class Game {
     let moved = false;
     let repaths = 0;
     const repath = (avoid?: { x: number; y: number }): boolean => {
-      if (repaths++ >= 3 || unit.movesLeft <= 0) return false;
+      // MOVE-INTO-UNEXPLORED (b): re-planning costs no moves. Requiring moves left dropped
+      // the order whenever the last step of a turn revealed water on the planned route.
+      if (repaths++ >= 3) return false;
       const retry = this.findUnitPath(unit, goal.x, goal.y, { optimistic: true });
       if (!retry.length) return false;
       if (avoid && retry[0]!.x === avoid.x && retry[0]!.y === avoid.y && retry.length > 1) return false;
@@ -2296,6 +2342,7 @@ export class Game {
         if (!repath()) {
           this.clearGoto(unit);
           this.log(`${ut.name} Goto blocked: no route to (${goal.x},${goal.y}).`, 'info', unit);
+          if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No land route to (${goal.x},${goal.y}): the way turned out to be water.` };
           break;
         }
       }
@@ -3398,13 +3445,53 @@ export class Game {
     return parts.length ? ` The ${CIVS[newCivId]?.name ?? 'captors'} ${parts.join(' and ')}.` : '';
   }
 
-  /** Civ II: units supported by a city that changes hands are disbanded. */
-  private disbandHomedUnits(city: City, oldCivId: number): void {
+  /**
+   * Civ II: units supported by a city that changes hands (capture, revolt) are disbanded,
+   * wherever they stand. SILENT-DISBAND-ON-CAPTURE: the owner is told which units went and
+   * where they stood — one line per unit type and place ("Alpine Troops in Memphis
+   * (supported by Giza) disbanded.", "2 Riflemen at (75,24) (supported by Giza) disbanded.")
+   * — and, like an upkeep disband, "<City> is undefended." for each of their cities the
+   * disband left without a defender, once, on the last line that took a defender from it. The player's lines also go to the
+   * City lost dialog (playerLossDisbands). Returns the lines.
+   */
+  private disbandHomedUnits(city: City, oldCivId: number): string[] {
     const homed = this.units.filter((u) => u.homeCityId === city.id && u.civId === oldCivId);
-    for (const u of homed) this.removeUnit(u);
-    if (homed.length && oldCivId === this.config.playerCivId) {
-      this.log(`${homed.length} unit${homed.length > 1 ? 's' : ''} supported by ${city.name} disbanded.`, 'combat', city);
+    if (!homed.length) return [];
+    type Group = { name: string; n: number; x: number; y: number; at: City | undefined; defender: boolean };
+    const groups = new Map<string, Group>();
+    for (const u of homed) {
+      const key = `${u.typeId}@${u.x},${u.y}`;
+      const at = this.cityAt(u.x, u.y);
+      const g = groups.get(key) ?? { name: this.getUnitType(u.typeId).name, n: 0, x: u.x, y: u.y, at, defender: false };
+      g.n += 1;
+      // Only a defender standing in one of the owner's other cities can leave it undefended.
+      if (at && at !== city && at.civId === oldCivId && this.isCityDefender(u)) g.defender = true;
+      groups.set(key, g);
     }
+    for (const u of homed) {
+      this.removeUnit(u);
+      if (this.selectedUnitId === u.id) this.selectedUnitId = null;
+    }
+    const list = [...groups.values()];
+    const emptied = (c: City) => !this.unitsAt(c.x, c.y).some((o) => o.civId === oldCivId && this.isCityDefender(o));
+    // "<City> is undefended." once per emptied city, on its last line that removed a defender.
+    const lastFor = new Map<City, Group>();
+    for (const g of list) if (g.defender && g.at && emptied(g.at)) lastFor.set(g.at, g);
+    const lines = list.map((g) => {
+      const who = g.n > 1 ? plural(g.n, g.name, unitPlural(g.name)) : g.name;
+      const where = g.at ? `in ${g.at.name}` : `at (${g.x},${g.y})`;
+      const bare = lastFor.get(g.at!) === g;
+      return { g, text: `${who} ${where} (supported by ${city.name}) disbanded.${bare ? ` ${g.at!.name} is undefended.` : ''}` };
+    });
+    if (oldCivId === this.config.playerCivId) {
+      for (const { g, text } of lines) this.log(text, 'city', g.at ?? { x: g.x, y: g.y }, [oldCivId]);
+      (this.playerLossDisbands ??= []).push({
+        cityId: city.id,
+        city: city.name,
+        lines: lines.map(({ g, text }) => ({ text, x: g.x, y: g.y, ...(g.at ? { cityId: g.at.id } : {}) })),
+      });
+    }
+    return lines.map((l) => l.text);
   }
 
   captureCity(city: City, by: Unit): void {
@@ -4742,6 +4829,9 @@ export class Game {
     this.clearGoto(u);
     this.clearActivity(u);
     u.orders = 'none';
+    // GOTO-STOPPED-RESUMES: a stopped Goto drops what it was going to do on arrival (a
+    // Caravan's trade route), so a later manual step never finishes the old order.
+    u.arrivalAction = null;
     const msg = `${what} ${name} at (${u.x},${u.y}) stopped: ${foeName} sighted at (${fresh.x},${fresh.y}).`;
     if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, fresh.civId]);
     else this.logQuiet(msg, 'combat', u, [u.civId, fresh.civId]);
@@ -4785,6 +4875,7 @@ export class Game {
     seen[q[0]!] = 0;
     let best: { x: number; y: number } | null = null;
     let bs = Infinity;
+    const sight = this.unitVision(u.typeId);
     const passable = (x: number, y: number): boolean => {
       const t = tiles[y]![x]!;
       if (!t.explored[civ]) return false;
@@ -4799,25 +4890,39 @@ export class Game {
       }
       return false;
     };
-    for (let qi = 0; qi < q.length; qi++) {
-      const i = q[qi]!;
+    // FOG-FOLLOWUP: Dijkstra over the unit's real step cost (forest/hills/roads), in turns of
+    // movement. A frontier tile scores turns − reveal/2: the scout goes where one move charts
+    // the most unknown, and never targets explored land with nothing new around it.
+    const full = Math.max(1, this.unitMoveAllowance(u));
+    const dist = new Float64Array(w * h).fill(Infinity);
+    dist[q[0]!] = 0;
+    const heap: [number, number][] = [[0, q[0]!]];
+    const pop = (): [number, number] | undefined => {
+      let bi = 0;
+      for (let k = 1; k < heap.length; k++) if (heap[k]![0] < heap[bi]![0]) bi = k;
+      const top = heap[bi]!;
+      heap[bi] = heap[heap.length - 1]!;
+      heap.pop();
+      return top;
+    };
+    const REVEAL_W = 0.5;
+    const maxBonus = REVEAL_W * (2 * sight + 1) ** 2 + 3;
+    while (heap.length) {
+      const [d, i] = pop()!;
+      if (d > dist[i]!) continue;
+      if (d - maxBonus > bs) break;
       const x = i % w;
       const y = (i / w) | 0;
-      const d = seen[i]!;
-      if (d > bs) break;
-      if (d > 0) {
+      if (i !== q[0]) {
         const t = tiles[y]![x]!;
-        let frontier = false;
-        for (let dy = -1; dy <= 1 && !frontier; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
+        let unknown = 0;
+        for (let dy = -sight; dy <= sight; dy++) {
+          for (let dx = -sight; dx <= sight; dx++) {
             const n = tileAt(this.map, x + dx, y + dy);
-            if (n && !n.explored[civ]) {
-              frontier = true;
-              break;
-            }
+            if (n && !n.explored[civ]) unknown++;
           }
         }
-        const s = t.hut && ut.domain === 'land' ? d - 3 : frontier ? d : Infinity;
+        const s = t.hut && ut.domain === 'land' ? d - 3 : unknown ? d - unknown * REVEAL_W : Infinity;
         if (s < bs) {
           bs = s;
           best = { x, y };
@@ -4830,12 +4935,17 @@ export class Game {
           const ny = y + dy;
           if (!inMap(this.map, nx, ny)) continue;
           const ni = ny * w + nx;
-          if (seen[ni]! >= 0 || !passable(nx, ny)) continue;
-          seen[ni] = d + 1;
-          q.push(ni);
+          if (!passable(nx, ny)) continue;
+          // A step costs at most a whole turn (Civ II: a full-move unit always gets in).
+          const c = Math.min(1, this.stepCost(u, x, y, nx, ny) / full) + 1e-3;
+          if (d + c < dist[ni]!) {
+            dist[ni] = d + c;
+            heap.push([d + c, ni]);
+          }
         }
       }
     }
+    void seen;
     return best;
   }
 
@@ -4854,8 +4964,11 @@ export class Game {
         return;
       }
       const step = path[0]!;
+      const status = this.statusMessage;
       if (!this.moveUnit(u, step.x, step.y, { keepGoto: true })) {
-        // Terrain cost exceeds the moves left: resume next turn.
+        // Terrain cost exceeds the moves left: resume next turn. EXPLORE-STALLS: an automated
+        // order is not the player's move, so no "Not enough movement points" status line.
+        this.statusMessage = status;
         return;
       }
       if (this.units.includes(u) && u.orders === 'explore' && this.checkOrderInterrupt(u)) return;
@@ -5944,6 +6057,33 @@ export class Game {
   }
 
   /** Capital distance used for corruption (Infinity-safe). */
+  /**
+   * SHIELD-OFF-BY-ONE: THE city yield — the one turn processing uses. Every screen (city
+   * window, production picker, advisors) must read this, never call calcCityYield with its
+   * own capital distance: a civ without a Palace is at distance 12 here, and the UI's old
+   * "0 when no palace" fallback skipped waste and showed one shield more than End Turn adds.
+   */
+  cityYield(city: City): CityYield {
+    const civ = this.civs[city.civId]!;
+    return calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+  }
+
+  /**
+   * Shields End Turn adds to `city`'s box (net of unit upkeep, never negative; 0 in
+   * disorder; AI difficulty; Port ×1.5 for ships). Shared by turn processing, the city
+   * window, the production picker ETA and the advisors.
+   */
+  cityNetShields(city: City, yld: CityYield = this.cityYield(city), prodId: string | null = city.production, disorder = isInDisorder(city)): number {
+    if (disorder) return 0;
+    let shields = Math.max(0, yld.shields);
+    if (city.civId !== this.config.playerCivId) {
+      shields = Math.floor(shields * difficultyProfile(this.config.difficulty).aiProduction);
+    }
+    const ut = prodId ? UNIT_TYPES.find((u) => u.id === prodId) : undefined;
+    if (ut?.domain === 'sea' && (Array.isArray(city.buildings) ? city.buildings : []).includes('port')) shields = Math.floor(shields * 1.5);
+    return shields;
+  }
+
   capitalDistance(city: City): number {
     const cap = this.cities.find((c) => c.civId === city.civId && c.buildings.includes('palace'));
     return cap ? dist(this.map, cap.x, cap.y, city.x, city.y) : 12;
@@ -6131,9 +6271,13 @@ export class Game {
   private endTurnSteps(): void {
     // Prior turn's city-lost stickies were shown after the last endTurn; clear for this phase.
     this.playerCityLossAlerts = [];
+    this.playerLossDisbands = [];
     sfxEndTurn();
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
+    // AUTOASSIGN-FOREIGN-TILE: land that changed hands since (a city founded, taken or lost)
+    // releases the tiles its neighbours may no longer work before any city is processed.
+    if (this.map) settleWorkedTiles(this.cities, this.map);
     const pid = this.config.playerCivId;
     // End of the player's turn: aircraft out of range crash, Triremes at sea may sink.
     this.safely('player hazards', () => this.endOfTurnHazards(pid));
@@ -6663,16 +6807,7 @@ export class Game {
       if (this.scrubIllegalProduction(city)) {
         return;
       }
-      let shields = disorder ? 0 : Math.max(0, yld.shields);
-      if (city.civId !== this.config.playerCivId) {
-        shields = Math.floor(shields * difficultyProfile(this.config.difficulty).aiProduction);
-      }
-      if (!disorder) {
-        const ut = UNIT_TYPES.find((u) => u.id === city.production);
-        if (ut?.domain === 'sea' && city.buildings.includes('port')) {
-          shields = Math.floor(shields * 1.5);
-        }
-      }
+      const shields = this.cityNetShields(city, yld, city.production, disorder);
       // Coinage: this turn's shields become gold; stored shields wait untouched.
       if (BUILDINGS.find((b) => b.id === city.production)?.coinage) {
         civ.gold += shields;
@@ -8443,6 +8578,7 @@ export class Game {
     g.logEntries = Array.isArray(g.logEntries) ? g.logEntries.slice() : [];
     g.lastCombatFeedback = null;
     g.playerCityLossAlerts = [];
+    g.playerLossDisbands = [];
     g.pendingWorldEvent = null;
     g.combatFeedbackSeq = 0;
     // BUY-CURRENT-RESEARCH-CRASH: a loaded game is built with Object.create, so class field
@@ -8490,6 +8626,10 @@ export class Game {
     g.ensureLateCivs(false);
     while (g.cityNameIdx.length < CIVS.length) g.cityNameIdx.push(0);
     g.installRules();
+    // AUTOASSIGN-FOREIGN-TILE: with the tile rules bound, tiles an older build let a city work
+    // (another civ's land, another city's tile) are released everywhere first, then their
+    // citizens re-placed — before any yield read releases them one city at a time.
+    settleWorkedTiles(g.cities, g.map);
     for (const c of g.cities) g.refreshCityMood(c);
     // QUEUE-DUPLICATE-IMPROVEMENT: saves made before the guard (QA fgb164: El-Amarna
     // building Walls with Walls queued again) lose the duplicate / already-built entries.
@@ -8511,6 +8651,9 @@ export class Game {
       // restored; the player lands on their active unit or capital instead.
       if (!g.cameraNearPlayer()) g.focusPlayerHome();
     }
+    // FOG-FOLLOWUP: saves made before city sight became the full 5×5 (PR #112) still hold
+    // the old 21-tile disc; recompute vision on load so every city's 5×5 is known at once.
+    g.refreshVision();
     return g;
   }
 }

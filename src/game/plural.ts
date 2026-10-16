@@ -56,3 +56,18 @@ export function hasHave(name: string): 'has' | 'have' {
 export function isAre(name: string): 'is' | 'are' {
   return isPluralName(name) ? 'are' : 'is';
 }
+
+/**
+ * SILENT-DISBAND-ON-CAPTURE: a unit name's plural for counted groups, used with plural():
+ * plural(2, 'Rifleman', unitPlural('Rifleman')) → "2 Riflemen". Names already plural
+ * ("Alpine Troops", "Engineers") and mass nouns ("Armor", "Mech. Infantry", "Cavalry")
+ * stay as they are.
+ */
+export function unitPlural(name: string): string {
+  const n = String(name ?? '').trim();
+  if (!n || isPluralName(n) || /(Armor|Infantry|Cavalry|Artillery|Corps|Freight)$/.test(n)) return n;
+  if (/man$/.test(n)) return n.replace(/man$/, 'men');
+  if (/(s|x|ch|sh)$/.test(n)) return `${n}es`;
+  if (/[^aeiou]y$/.test(n)) return `${n.slice(0, -1)}ies`;
+  return `${n}s`;
+}

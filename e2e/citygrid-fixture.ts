@@ -68,7 +68,9 @@ export async function midGameCity(page: Page): Promise<number> {
     const other = g.spawnCity(p, city.x + 4, city.y + 1, 3);
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++) g.map.tiles[other.y + dy][other.x + dx].explored[p] = true;
-    other.worked = [{ dx: -2, dy: 0 }, { dx: 1, dy: 0 }, { dx: 0, dy: 1 }];
+    // AUTOASSIGN-FOREIGN-TILE: not (1,0) — that tile is as near the Thebes next door, which
+    // (lower id) owns it, so Caesarea may not work it.
+    other.worked = [{ dx: -2, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }];
     city.size = 7;
     city.specialists = { entertainer: 1, taxman: 0, scientist: 0 };
     city.worked = [
