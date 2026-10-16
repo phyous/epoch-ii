@@ -286,6 +286,19 @@ function evictableAutos(ls: Storage, target: string): string[] {
   return autos.filter((k) => k !== newest);
 }
 
+/** Added to the full-storage error when the only autosave left is the newest one, kept on purpose. */
+export const NEWEST_AUTO_KEPT_MSG = 'Your newest autosave is kept on purpose, so there is always one to go back to.';
+
+/**
+ * The full-storage error for a write to `key`: says so when the newest autosave is all that
+ * is left of the autosaves (it is never evicted, so deleting it is the player's call).
+ */
+function fullMsg(ls: Storage, key: string): string {
+  const autos = AUTO_SLOTS.filter((k) => get(ls, k) !== null);
+  const onlyNewest = autos.length > 0 && !AUTO_SLOTS.includes(key as (typeof AUTO_SLOTS)[number]) && evictableAutos(ls, key).length === 0;
+  return onlyNewest ? `${STORAGE_FULL_MSG} ${NEWEST_AUTO_KEPT_MSG}` : STORAGE_FULL_MSG;
+}
+
 function evictAuto(ls: Storage, key: string): void {
   remove(ls, key);
   remove(ls, THUMB_PREFIX + key);
@@ -363,7 +376,7 @@ export function writeSlot(key: string, data: unknown, meta?: SaveMetaInput): Wri
   const hadEntry = !!readIndex()[key];
   const w = putWithRoom(ls, key, payload, evicted);
   if (w === 'error') return { ok: false, error: 'Save failed (storage error).', evicted };
-  if (w === 'full') return { ok: false, full: true, error: STORAGE_FULL_MSG, evicted };
+  if (w === 'full') return { ok: false, full: true, error: fullMsg(ls, key), evicted };
   remove(ls, MIG_TMP_PREFIX + key);
   const idx = readIndex();
   for (const k of evicted) delete idx[k];
@@ -389,11 +402,11 @@ export function writeSlot(key: string, data: unknown, meta?: SaveMetaInput): Wri
     // picture back (they fit: the store holds what it held before, minus any evictions).
     if (before === null) {
       remove(ls, key);
-      return { ok: false, full: true, error: STORAGE_FULL_MSG, evicted };
+      return { ok: false, full: true, error: fullMsg(ls, key), evicted };
     }
     if (put(ls, key, before) === 'ok') {
       if (beforeThumb !== null && get(ls, tk) !== beforeThumb && put(ls, tk, beforeThumb) !== 'ok') remove(ls, tk);
-      return { ok: false, full: true, error: STORAGE_FULL_MSG, evicted };
+      return { ok: false, full: true, error: fullMsg(ls, key), evicted };
     }
     // The old body no longer fits back, so the new one stays: listed with its old details
     // (or, with no entry at all, rebuilt by listSaves as a recovered save).
