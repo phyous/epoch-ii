@@ -479,6 +479,9 @@ const AUTO_THREAT_SCAN = 3;
 /** Civ II sight: cities 2 tiles, most units 1 (see unitVision). */
 export const CITY_SIGHT = 2;
 
+/** LENDER-CITY-STARVES: turns a city that took a lent tile back is not asked to lend again. */
+const LEND_COOLDOWN_TURNS = 10;
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -6146,19 +6149,142 @@ export class Game {
    * ({@link borrowSharedTile}).
    */
   governCity(city: City, known?: CityYield): boolean {
-    const changed = this.governCityLayout(city, known);
-    if (!(Array.isArray(city.displaced) && city.displaced.length) || !this.map) return changed;
+    let changed = this.settleBorrows(city);
+    changed = this.governCityLayout(city, changed ? undefined : known) || changed;
+    if (!this.map) return changed;
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian) return changed;
-    if (calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food >= 0) return changed;
-    return this.borrowSharedTile(city) || changed;
+    const food = () => calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food;
+    // LENDER-CITY-STARVES: a lender that would starve takes its tiles back first.
+    if (food() < 0 && this.reclaimLentTiles(city)) changed = true;
+    // A borrower still short (a first borrow, or one that slipped back after growing or after
+    // its lender reclaimed) tries again, a tile at a time.
+    for (let i = 0; i < 3 && Array.isArray(city.displaced) && city.displaced.length && food() < 0; i++) {
+      if (!this.borrowSharedTile(city)) break;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
+   * LENDER-CITY-STARVES: the tile in this starving city's radius that another of our cities
+   * works and that would feed it best — a tile it lent out first, otherwise (when no layout of
+   * its own free tiles feeds it) the one worth the most food. Null when no such tile helps.
+   * The starvation warning names it ("its grassland tile to the west is worked by London").
+   */
+  starvingTakenTile(city: City): { dx: number; dy: number; by: City } | null {
+    const map = this.map;
+    const civ = this.civs[city.civId];
+    if (!map || !civ) return null;
+    const lent = this.borrowersOf(city)[0];
+    if (lent) return { dx: dxw(map, city.x, lent.e.x), dy: lent.e.y - city.y, by: lent.city };
+    const own = this.bestLayoutFood(city);
+    if (own >= 0) return null;
+    const b = this.blockedTiles(city);
+    let best: { dx: number; dy: number; by: City } | null = null;
+    let bestFood = own;
+    for (let dy = -2; dy <= 2; dy++)
+      for (let dx = -2; dx <= 2; dx++) {
+        if (!isWorkableOffset(dx, dy)) continue;
+        const why = tileWorkBlock(city, map, dx, dy, false, b);
+        if (why?.kind !== 'city' || why.cityId < 0) continue;
+        const other = this.cities.find((c) => c.id === why.cityId);
+        if (!other || other.civId !== city.civId || !Array.isArray(other.worked)) continue;
+        const tx = wrapX(map, city.x + dx);
+        const ty = city.y + dy;
+        const keep = other.worked;
+        other.worked = keep.filter((w) => !(wrapX(map, other.x + w.dx) === tx && other.y + w.dy === ty));
+        const trial: City = { ...city, worked: city.worked.map((o) => ({ ...o })), specialists: { ...city.specialists } };
+        arrangeCity(trial, map);
+        const food = calcCityYield(trial, map, civ, this.capitalDistance(trial), this.cities).food;
+        other.worked = keep;
+        if (food > bestFood) {
+          bestFood = food;
+          best = { dx, dy, by: other };
+        }
+      }
+    return best;
+  }
+
+  /** LENDER-CITY-STARVES: true when the city holds borrowed tiles or has lent some out. */
+  hasBorrowLinks(city: City): boolean {
+    return !!city.borrowed?.length || this.cities.some((c) => c.borrowed?.some((e) => e.from === city.id));
+  }
+
+  /** LENDER-CITY-STARVES: the cities holding tiles lent by `lender`, with those entries. */
+  private borrowersOf(lender: City): { city: City; e: { from: number; x: number; y: number } }[] {
+    const out: { city: City; e: { from: number; x: number; y: number } }[] = [];
+    for (const c of this.cities) for (const e of c.borrowed ?? []) if (e.from === lender.id) out.push({ city: c, e });
+    return out;
+  }
+
+  /**
+   * LENDER-CITY-STARVES: drop borrow records that no longer hold (the lender lost, the tile no
+   * longer worked) and give every tile back once the borrower's blocked tiles are free again —
+   * a borrow lasts only while the unit stands there. Returns true when a layout changed.
+   */
+  private settleBorrows(city: City): boolean {
+    const map = this.map;
+    if (!map || !Array.isArray(city.borrowed) || !city.borrowed.length) {
+      if (city.borrowed && !city.borrowed.length) delete city.borrowed;
+      return false;
+    }
+    const worksAt = (c: City, x: number, y: number) => c.worked.some((w) => wrapX(map, c.x + w.dx) === x && c.y + w.dy === y);
+    city.borrowed = city.borrowed.filter((e) => {
+      const lender = this.cities.find((c) => c.id === e.from);
+      return !!lender && lender.civId === city.civId && worksAt(city, e.x, e.y);
+    });
+    const b = this.blockedTiles(city);
+    const stillBlocked = (city.displaced ?? []).some((o) => tileWorkBlock(city, map, o.dx, o.dy, false, b)?.kind === 'unit');
+    if (stillBlocked || !city.borrowed.length) {
+      if (!city.borrowed.length) delete city.borrowed;
+      return false;
+    }
+    for (const e of city.borrowed.slice()) this.returnBorrowed(city, e, false);
+    return true;
+  }
+
+  /** Give one borrowed tile back: the borrower lets go of it, then both cities re-place. */
+  private returnBorrowed(borrower: City, e: { from: number; x: number; y: number }, reclaimed: boolean): void {
+    const map = this.map!;
+    const lender = this.cities.find((c) => c.id === e.from);
+    borrower.worked = borrower.worked.filter((w) => !(wrapX(map, borrower.x + w.dx) === e.x && borrower.y + w.dy === e.y));
+    borrower.borrowed = (borrower.borrowed ?? []).filter((x) => x !== e);
+    if (!borrower.borrowed.length) delete borrower.borrowed;
+    if (lender) {
+      arrangeCity(lender, map);
+      this.refreshCityMood(lender);
+      if (reclaimed) lender.reclaimedTurn = this.turn;
+    }
+    arrangeCity(borrower, map);
+    this.refreshCityMood(borrower);
+    if (lender && borrower.civId === this.config.playerCivId) {
+      this.logQuiet(
+        reclaimed ? `${lender.name} took back its tile from ${borrower.name} to avoid starvation.` : `${borrower.name} gave its borrowed tile back to ${lender.name}.`,
+        'city',
+        reclaimed ? lender : borrower
+      );
+    }
+  }
+
+  /**
+   * LENDER-CITY-STARVES: a city that lent tiles and is now starving (it grew, lost a tile, a
+   * unit blocks it…) takes them back — the lender is fed first. Returns true when it did.
+   */
+  private reclaimLentTiles(lender: City): boolean {
+    const held = this.borrowersOf(lender);
+    if (!held.length) return false;
+    for (const { city, e } of held) this.returnBorrowed(city, e, true);
+    return true;
   }
 
   /**
    * BLOCKED-TILE-NO-FALLBACK: try each tile in `city`'s radius that another of our cities
-   * works; move it over (both cities re-placed by arrangeCity) when that feeds `city` and the
-   * lender stays fed (or no worse), in order (if it was) and paying its upkeep (if it did).
-   * Returns true when a tile changed hands.
+   * works; move it over (both cities re-placed by arrangeCity) when that feeds `city` (or
+   * saves it from shrinking) and the lender stays fed, in order (if it was) and paying its
+   * upkeep (if it did). LENDER-CITY-STARVES: the lender must end fed (food ≥ 0, not merely
+   * "no worse"), a city that borrowed does not lend, and a lender that took a tile back is
+   * left alone for a while (no ping-pong). Returns true when a tile changed hands.
    */
   borrowSharedTile(city: City): boolean {
     const map = this.map;
@@ -6177,7 +6303,10 @@ export class Game {
     for (const lender of this.cities) {
       if (lender === city || lender.civId !== city.civId || !(lender.size > 0) || !Array.isArray(lender.worked)) continue;
       if (Math.abs(lender.y - city.y) > 4 || Math.abs(dxw(map, city.x, lender.x)) > 4) continue;
+      if (lender.borrowed?.length) continue;
+      if (lender.reclaimedTurn !== undefined && this.turn - lender.reclaimedTurn < LEND_COOLDOWN_TURNS) continue;
       const lenderCur = moodOf(lender);
+      if (lenderCur.food < 0) continue;
       for (const o of lender.worked.slice()) {
         const tx = wrapX(map, lender.x + o.dx);
         const ty = lender.y + o.dy;
@@ -6201,7 +6330,7 @@ export class Game {
           (next.food >= 0 || (shrinks(cur) && !shrinks(next))) &&
           next.food > cur.food &&
           (!inOrder(cur) || inOrder(next)) &&
-          lenderNext.food >= Math.min(0, lenderCur.food) &&
+          lenderNext.food >= 0 &&
           (!inOrder(lenderCur) || inOrder(lenderNext)) &&
           ((lenderCur.shields ?? 0) < 0 || (lenderNext.shields ?? 0) >= 0) &&
           !lender.worked.some((w) => wrapX(map, lender.x + w.dx) === tx && lender.y + w.dy === ty);
@@ -6210,6 +6339,7 @@ export class Game {
           restore(lender, theirs);
           continue;
         }
+        (city.borrowed ??= []).push({ from: lender.id, x: tx, y: ty });
         this.refreshCityMood(city);
         this.refreshCityMood(lender);
         if (city.civId === this.config.playerCivId) {
@@ -6537,7 +6667,7 @@ export class Game {
     // so the turn opens on the layout the next End Turn will process.
     this.safely('city layouts', () => {
       // AI cities re-plan every citizen on their own turn (ai.manageMood → arrangeCity).
-      for (const city of this.cities) if (city.civId === pid || city.displaced?.length) this.governCity(city);
+      for (const city of this.cities) if (city.civId === pid || city.displaced?.length || this.hasBorrowLinks(city)) this.governCity(city);
       // HASTINGS-SILENT-STARVE: fed when the turn was processed, starving now.
       for (const city of this.cities) {
         if (city.civId !== pid) continue;
@@ -6889,7 +7019,7 @@ export class Game {
     let yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     // TURN-REARRANGE-STARVES-CITY: take back tiles a passing unit blocked, and never process
     // a starving (or upkeep-short) layout when the optimiser has a fed one.
-    if ((yld.food < 0 || yld.shields < 0 || city.displaced?.length) && this.governCity(city, city.displaced?.length ? undefined : yld)) {
+    if ((yld.food < 0 || yld.shields < 0 || city.displaced?.length || city.borrowed?.length) && this.governCity(city, city.displaced?.length || city.borrowed?.length ? undefined : yld)) {
       yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     }
     if (city.civId === this.config.playerCivId) this.foodAtTurnEnd.set(city.id, yld.food);

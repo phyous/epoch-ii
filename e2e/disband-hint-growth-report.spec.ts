@@ -75,7 +75,7 @@ test.describe('GROWTH-REPORT-STARVING-MISMATCH', () => {
     await boot(page);
     const a = await starve(page, { size: 1, food: 0 });
     const line = a.warn.find((t: string) => t.startsWith(a.name));
-    expect(line).toMatch(new RegExp(`^${a.name} is starving \\(-\\d+ food/turn\\): at size 1 it does not shrink, but it cannot grow\\.$`));
+    expect(line).toMatch(new RegExp(`^${a.name} is starving \\(-\\d+ food/turn\\): (?:no layout feeds it|Auto-assign can feed it|its \\w+ tile to the [a-z-]+ is worked by \\w+(?:, but Auto-assign can feed it)?) — at size 1 it does not shrink, but it cannot grow\\.$`));
     expect(a.warn.join(' | ')).not.toContain('no food surplus');
   });
 
@@ -113,7 +113,8 @@ test.describe('GROWTH-REPORT-STARVING-MISMATCH', () => {
       return { name: c.name, net, warn, sizes };
     });
     expect(r.net).toBeLessThan(0);
-    expect(r.warn).toContain(`${r.name} is starving (${r.net} food/turn): it will shrink in 3 turns.`);
+    // LENDER-CITY-STARVES: the warning names its cause between the head and the tail.
+    expect(r.warn.find((t: string) => t.startsWith(`${r.name} is starving (${r.net} food/turn): `))).toMatch(/: (?:no layout feeds it|Auto-assign can feed it) — it will shrink in 3 turns\.$/);
     expect(r.sizes).toEqual([3, 3, 2]);
   });
 });
