@@ -16,9 +16,8 @@
  *     landed on the map where its button had been.
  *
  * The same press can instead land on a HUD control that the closed panel covered (the ☰
- * menu under a dialog's X on a phone); inside the pressed control's rectangle, for 300 ms
- * (a double click's second press, not a deliberate next step), that whole press sequence
- * is swallowed too.
+ * menu under a dialog's X on a phone); inside the pressed control's rectangle the second
+ * click of that double click / double tap (click detail ≥ 2) is swallowed too.
  *
  * The fix is one guard in the map's own input path (App.onMapPointerDown / onMapDblClick /
  * onMapContextMenu ask `mapShieldBlocks`), armed centrally:
@@ -56,11 +55,6 @@ export const MAP_SURFACES = [
 export const SHIELD_ANY_MS = 300;
 /** Over the pressed control / the vanished surface (covers a slow double click). */
 export const SHIELD_RECT_MS = 650;
-/**
- * Over the pressed control, for a press on another page control (HUD, the next dialog):
- * only the second press of a real double click / double tap, never a deliberate next step.
- */
-export const SHIELD_UI_MS = 300;
 /** A press that follows a surface closing this soon after a control press "caused" it. */
 const PRESS_TO_CLOSE_MS = 400;
 
@@ -72,8 +66,6 @@ const st = {
   /** The map-covering surfaces the last press was inside (its own panel, outermost last). */
   pressSurfaces: [] as Element[],
   swallowedAt: -1e9,
-  /** A HUD / panel press swallowed at pointerdown: its pointerup / click go too. */
-  uiSwallowAt: -1e9,
   installed: false,
 };
 
@@ -143,15 +135,6 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
     if (isMap(e.target)) return;
     const el = e.target instanceof Element ? e.target : null;
     if (!el) return;
-    // The second press of a double click / double tap on a control that just closed its
-    // panel lands on whatever was under it (the ☰ menu, a HUD button, the next dialog):
-    // that press belongs to the closed control, not to the new target.
-    const pe = e as PointerEvent;
-    if (inShieldRect(pe.clientX, pe.clientY, now(), SHIELD_UI_MS)) {
-      st.uiSwallowAt = now();
-      swallow(e);
-      return;
-    }
     st.pressAt = now();
     st.pressSurfaces = [];
     for (let a: Element | null = el.closest(MAP_SURFACES); a; a = a.parentElement?.closest(MAP_SURFACES) ?? null) st.pressSurfaces.push(a);
@@ -160,21 +143,23 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
     st.pressRect = r.width > 0 && r.height > 0 ? inflate(r, 8) : null;
   };
   window.addEventListener('pointerdown', onPress, true);
-  const rest = (e: Event) => {
-    if (now() - st.uiSwallowAt > 1000) return;
-    swallow(e);
-  };
-  for (const type of ['pointerup', 'mousedown', 'mouseup', 'touchend', 'dblclick']) window.addEventListener(type, rest, { capture: true, passive: false });
-  window.addEventListener('click', (e) => {
-    if (now() - st.uiSwallowAt < 1000) {
-      swallow(e);
-      st.uiSwallowAt = -1e9;
-      return;
-    }
-    if (isMap(e.target)) return;
-    // The click (after pointerup) is when most panels close: keep the press "fresh".
-    if (now() - st.pressAt < 2000) st.pressAt = now();
-  }, true);
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (isMap(e.target)) return;
+      // The second click of a double click / double tap (detail ≥ 2) on a control that just
+      // closed its panel lands on whatever was under it (the ☰ menu, a HUD button, the next
+      // dialog): it belongs to the closed control, not to the new target. Separate clicks
+      // (detail 1) always go through, however quick.
+      if (e.detail >= 2 && inShieldRect(e.clientX, e.clientY, now())) {
+        swallow(e);
+        return;
+      }
+      // The click (after pointerup) is when most panels close: keep the press "fresh".
+      if (now() - st.pressAt < 2000) st.pressAt = now();
+    },
+    true
+  );
   if (typeof MutationObserver === 'undefined' || !document.body) return;
   // A re-render (hide + show, or a node swapped for a fresh copy) is not a close: only a
   // surface that is still gone when the observer runs counts.
