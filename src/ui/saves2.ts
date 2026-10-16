@@ -43,6 +43,19 @@ export function saveThumbnail(app: App): string | undefined {
   const W = g.map.width;
   const H = g.map.height;
   const pid = g.config.playerCivId;
+  const px = 4;
+  const full = document.createElement('canvas');
+  full.width = W * px;
+  full.height = H * px;
+  let off = 0;
+  try {
+    off = r.renderMinimap(g, full, { thumb: true }) || 0;
+  } catch {
+    return undefined;
+  }
+  // THUMB-MARKERS-IGNORE-WRAP-ROTATION: on round maps the minimap is drawn rotated (capital
+  // mid-picture), so the crop box and the city markers both work in rotated columns.
+  const mx = (x: number) => (((x - off) % W) + W) % W;
   let x0 = W;
   let y0 = H;
   let x1 = -1;
@@ -52,8 +65,9 @@ export function saveThumbnail(app: App): string | undefined {
     if (!row) continue;
     for (let x = 0; x < W; x++) {
       if (!row[x]?.explored[pid]) continue;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
+      const rx = mx(x);
+      if (rx < x0) x0 = rx;
+      if (rx > x1) x1 = rx;
       if (y < y0) y0 = y;
       if (y > y1) y1 = y;
     }
@@ -75,15 +89,6 @@ export function saveThumbnail(app: App): string | undefined {
     sy = Math.max(0, Math.min(H - want, sy - Math.floor((want - sh) / 2)));
     sh = want;
   }
-  const px = 4;
-  const full = document.createElement('canvas');
-  full.width = W * px;
-  full.height = H * px;
-  try {
-    r.renderMinimap(g, full, { thumb: true });
-  } catch {
-    return undefined;
-  }
   const out = document.createElement('canvas');
   out.width = THUMB_STORE_W;
   out.height = THUMB_STORE_H;
@@ -101,7 +106,7 @@ export function saveThumbnail(app: App): string | undefined {
   const ox = (out.width - dw) / 2;
   const oy = (out.height - dh) / 2;
   ctx.drawImage(full, sx * px, sy * px, sw * px, sh * px, ox, oy, dw, dh);
-  drawThumbCityMarkers(ctx, g, { sx, sy, sw, sh, ox, oy, k });
+  drawThumbCityMarkers(ctx, g, { sx, sy, sw, sh, ox, oy, k, mx });
   for (const q of [0.5, 0.4, 0.3]) {
     let url = out.toDataURL('image/webp', q);
     if (!url.startsWith('data:image/webp')) url = out.toDataURL('image/jpeg', q);
@@ -113,22 +118,27 @@ export function saveThumbnail(app: App): string | undefined {
 /**
  * THUMB-HALF-SIZE-SOFT: at 90x60 the minimap's city icons blur away, so the player's cities
  * are drawn again on top of the downscaled picture, crisp: a 2x2 dot in the civ colour, and the
- * capital (Palace) as a gold 6 px star with a thin dark outline.
+ * capital (Palace) as a gold ringed dot with a thin dark outline.
  */
 function drawThumbCityMarkers(
   ctx: CanvasRenderingContext2D,
   g: NonNullable<App['game']>,
-  f: { sx: number; sy: number; sw: number; sh: number; ox: number; oy: number; k: number }
+  f: { sx: number; sy: number; sw: number; sh: number; ox: number; oy: number; k: number; mx: (x: number) => number }
 ): void {
   const pid = g.config.playerCivId;
   const color = CIVS[pid]?.color ?? '#f0e6c8';
   ctx.save();
   ctx.imageSmoothingEnabled = false;
-  const mine = g.cities.filter((c) => c.civId === pid && c.x >= f.sx && c.x < f.sx + f.sw && c.y >= f.sy && c.y < f.sy + f.sh);
+  const mine = g.cities.filter((c) => c.civId === pid && f.mx(c.x) >= f.sx && f.mx(c.x) < f.sx + f.sw && c.y >= f.sy && c.y < f.sy + f.sh);
   // Even pixel positions: a 2x2 dot then fills one whole chroma block of the webp/jpeg
   // encoding (4:2:0) instead of being smeared across four.
   const even = (v: number) => Math.round(v / 2) * 2;
-  const at = (c: { x: number; y: number }) => [even(f.ox + (c.x - f.sx + 0.5) * f.k), even(f.oy + (c.y - f.sy + 0.5) * f.k)] as const;
+  // Clamped inside the frame (with room for the capital mark's outline), never cut off.
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const at = (c: { x: number; y: number }) =>
+    [clamp(even(f.ox + (f.mx(c.x) - f.sx + 0.5) * f.k), 2, W - 6), clamp(even(f.oy + (c.y - f.sy + 0.5) * f.k), 2, H - 6)] as const;
   const capital = mine.find((c) => c.buildings.includes('palace')) ?? null;
   for (const c of mine) {
     if (c === capital) continue;
@@ -139,7 +149,8 @@ function drawThumbCityMarkers(
     ctx.fillRect(x, y, 2, 2);
   }
   if (capital) {
-    // A gold 4x4 star (corners cut) on a dark backing.
+    // A ringed dot: a gold ring (6 px, corners cut) with a dark centre, on a dark outline.
+    // At 90x60 a 5-point star is a blob; the ring reads as "capital", unlike a gold square.
     const [x, y] = at(capital);
     ctx.fillStyle = 'rgba(6, 8, 12, 0.85)';
     ctx.fillRect(x - 1, y - 2, 6, 8);
@@ -147,6 +158,8 @@ function drawThumbCityMarkers(
     ctx.fillStyle = '#ffd34d';
     ctx.fillRect(x, y - 1, 4, 6);
     ctx.fillRect(x - 1, y, 6, 4);
+    ctx.fillStyle = '#140f08';
+    ctx.fillRect(x + 1, y + 1, 2, 2);
   }
   ctx.restore();
 }
