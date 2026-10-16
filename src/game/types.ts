@@ -676,6 +676,11 @@ export interface VictoryInfo {
   scores?: { civId: number; score: number }[];
   /** The player's final Civ II score, rating and title (set when the game ends). */
   final?: FinalScore;
+  /**
+   * SPACE-DEFEAT-NO-FINAL-SAVE: the game-over state was written to the autosave ring once
+   * ('result' when the game ended, 'eliminated' when the player then fell after playing on).
+   */
+  finalSaved?: 'result' | 'eliminated';
 }
 
 /** One entry of the game's timeline (end screen). */

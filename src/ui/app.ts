@@ -461,6 +461,35 @@ export function eliminationCopy(
   return { lead: esc(lead), result: esc(result), milestone };
 }
 
+/**
+ * SPACE-DEFEAT-TEXT: what a defeat screen says when the player lost without falling. A
+ * science defeat (a rival's colony ship landed) leaves the civilization standing, so it is
+ * not "Your civilization has fallen." Plain text (callers escape).
+ */
+export function defeatLead(g: Game, v: NonNullable<Game['victory']>): string {
+  if (v.type !== 'science') return v.message.replace(/<[^>]+>/g, '');
+  const def = CIVS[v.winnerCivId];
+  return `The ${def?.adjective ?? 'rival'} colony ship reached the Far Star first. The space race is lost.`;
+}
+
+export function defeatLine(g: Game, v: NonNullable<Game['victory']>): string {
+  const pid = g.config.playerCivId;
+  const name = CIVS[v.winnerCivId]?.name ?? 'rivals';
+  const mine = g.cities.filter((c) => c.civId === pid).length;
+  const stand = mine ? ` Your ${plural(mine, 'city', 'cities')} still stand.` : '';
+  switch (v.type) {
+    case 'science':
+      return `The ${name} won the space race.${stand}`;
+    case 'score':
+    case 'retired':
+      return `The ${name} lead history.${stand}`;
+    case 'wonder':
+      return `The ${name} won a wonder victory.${stand}`;
+    default:
+      return 'Your civilization has fallen.';
+  }
+}
+
 export function cityLossFootnotes(messages: string[]): string[] {
   const notes: string[] = [];
   const add = (n: string) => {
@@ -7732,6 +7761,9 @@ export class App {
     // including when endgame UI takes over — otherwise city-lost / capture lines
     // written during the AI phase stay buried under a stale combat notice.
     this.syncStatusTicker(g);
+    // SPACE-COUNTDOWN-STALE-AFTER-ARRIVAL: the countdown drops a ship the moment it lands,
+    // also when that landing ends the game (the rest of updateHUD is skipped then).
+    this.syncSpaceChip(g);
     if (this.syncEndGameUi()) {
       this.syncEndTurnToast();
       return;
@@ -12468,7 +12500,7 @@ export class App {
           <header class="eg__hero">
             <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}`}</div>
             <h1 class="t-hero eg__title">${heading}</h1>
-            <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : v.message}</p>
+            <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : win || v.type === 'retired' ? v.message : esc(defeatLead(g, v))}</p>
             ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}
             <p class="eg__meta">Type: ${v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
             ${barbNote}
@@ -12501,10 +12533,10 @@ export class App {
                 <span class="chip" data-testid="end-stat-techs">Techs ${stats.techs}</span>
                 <span class="chip" data-testid="end-stat-units">Units ${stats.units}</span>
               </div>
-              <details class="end-score-details" data-testid="end-score-details">
-                <summary>Score breakdown</summary>
-                ${scoreTableHtml(final.breakdown, { total: final.score, conquestBonus: final.conquestBonus })}
-              </details>
+              <div class="end-score-details" data-testid="end-score-details">
+                <div class="t-eyebrow end-score-head">Score breakdown</div>
+                ${scoreTableHtml(final.breakdown, { total: final.score, conquestBonus: final.conquestBonus, techs: g.playerCiv.techs.length })}
+              </div>
             </section>
             <section class="eg__panel s-parch">
               <div class="t-eyebrow">Milestones</div>
@@ -12534,8 +12566,12 @@ export class App {
         ? `<h3 data-testid="endgame-orders">Eliminated</h3><p class="muted">Your civilization has been eliminated.</p>`
         : win
           ? `<h3 data-testid="endgame-orders">Victory</h3><p class="muted">The campaign is over.</p>`
-          : `<h3 data-testid="endgame-orders">Defeat</h3><p class="muted">Your civilization has fallen.</p>`;
+          : `<h3 data-testid="endgame-orders">Defeat</h3><p class="muted" data-testid="endgame-orders-text">${esc(defeatLine(g, v))}</p>`;
     }
+    // SPACE-COUNTDOWN-STALE-AFTER-ARRIVAL: the ship that just landed leaves the top bar.
+    this.syncSpaceChip(g);
+    // SPACE-DEFEAT-NO-FINAL-SAVE: the finished game is in the autosave ring (once).
+    this.runAutosave();
     // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: the disc goes quiet under victory/defeat
     this.syncEndTurnToast();
     animateEndScreen(overlay, g.scoreHistory, hall.place);
@@ -12763,10 +12799,20 @@ export class App {
   /** Write the rotating autosave after a turn; a full store raises the persistent warning. */
   runAutosave(): void {
     const g = this.game;
-    if (!g || g.gameOver) return;
+    if (!g) return;
     // GEN-21: "Autosave each turn" can be switched off.
     if (!gamePref('autosave')) return;
+    // SPACE-DEFEAT-NO-FINAL-SAVE: once the game is over (any result, or the player's fall
+    // after playing on) the final state is autosaved once, like a turn's autosave; nothing
+    // after that, so reopening a finished game never rotates the ring again.
+    const v = g.gameOver ? g.victory : null;
+    const stage = g.playerEliminated ? 'eliminated' : 'result';
+    if (v) {
+      if (v.finalSaved === stage) return;
+      v.finalSaved = stage;
+    }
     const r = g.autosave();
+    if (v && !r.ok) delete v.finalSaved;
     const was = this.autosaveBlocked;
     this.autosaveBlocked = r.ok ? null : r.error ?? 'storage unavailable';
     if (!r.ok && !r.full) this.showToast(`Autosave skipped — ${r.error ?? 'storage unavailable'}`);
