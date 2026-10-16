@@ -11,6 +11,7 @@ import type { City, CivState, Unit } from './types';
 import { CIVS, UNIT_TYPES, TECHS } from './types';
 import type { Game } from './game';
 import { performSpyAction, inciteCost, type SpyAction } from './espionage';
+import { onCityShrinkAssign } from './economy';
 import { adjustAttitude, areAtWar, effectiveAttitude, treatyState } from './diplomacy';
 import { landPath } from './aiNav';
 import { sharesLandmass } from './aiNaval';
@@ -79,6 +80,8 @@ export function aiSpyAct(game: Game, u: Unit, city: City, action: SpyAction): vo
   const actor = game.civs[u.civId]!;
   const target = game.civs[city.civId]!;
   const r = performSpyAction(u, city, action, actor, target, game.rng, inciteCost(city, target));
+  // TURN-REARRANGE-STARVES-CITY: a poisoned city shrank — re-place its citizens.
+  if (action === 'poison' && r.success) onCityShrinkAssign(city, game.map);
   const who = `${CIVS[actor.id]?.adjective ?? 'Foreign'} ${UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? 'spy'}`;
   if (action === 'embassy' && r.success) {
     logSpy(game, actor, target, city, `The ${CIVS[actor.id]!.name} establish an embassy in ${city.name}.`);

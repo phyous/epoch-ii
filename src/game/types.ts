@@ -416,6 +416,12 @@ export interface City {
   worked: WorkedOffset[];
   /** Citizens not working tiles: entertainers (+happy), taxmen (+gold), scientists (+beakers). */
   specialists: CitySpecialists;
+  /**
+   * TURN-REARRANGE-STARVES-CITY / CITY-NO-RETILE-AFTER-ENEMY-LEAVES: worked tiles a foreign
+   * unit pushed the city's citizens off. When one is workable again the city re-optimises
+   * (Game.governCity); entries go once the unit is gone (optional; old saves omit it).
+   */
+  displaced?: WorkedOffset[];
   /** Player build queue: started in order when current production completes (optional; old saves omit it). */
   queue?: string[];
   /**
