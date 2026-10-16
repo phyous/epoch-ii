@@ -459,6 +459,8 @@ export interface City {
   borrowed?: TileBorrow[];
   /** LENDER-CITY-STARVES: the turn this city last took a lent tile back (no re-borrow for a while). */
   reclaimedTurn?: number;
+  /** LENDER-STARVES-3: the last turn End Turn processed this city starving (it lends nothing for a while). */
+  starvedTurn?: number;
   /** Player build queue: started in order when current production completes (optional; old saves omit it). */
   queue?: string[];
   /**

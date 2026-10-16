@@ -185,7 +185,7 @@ test.describe('PLURAL-SHIELDS', () => {
     const tile = page.locator('[data-testid="worked-tile"][data-dx="1"][data-dy="0"]');
     await expect(tile).toHaveAttribute('aria-label', /— 1 food, 1 shield, 0 trade\./);
     const idle = page.locator('[data-testid="worked-tile"][data-dx="-1"][data-dy="0"]');
-    await expect(idle).toHaveAttribute('aria-label', /Work this tile: 0 food \+1 shield\b(?!s), replaces Plains \(1 food 1 shield\)/);
+    await expect(idle).toHaveAttribute('aria-label', /Work this tile: ±0 food \+1 shield\b(?!s), replaces Plains \(1 food 1 shield\)/);
     const html = await page.evaluate(() => document.querySelector('[data-testid="city-modal"]')?.outerHTML ?? document.body.outerHTML);
     expect(html).not.toMatch(/\b1 (shields|tiles|turns|citizens|beakers|bulbs|routes)\b/);
   });

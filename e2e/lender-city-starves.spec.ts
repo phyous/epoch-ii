@@ -120,7 +120,7 @@ test.describe('LENDER-CITY-STARVES', () => {
     expect(s.log).toContain('Folkestone took back its tile from Dover to avoid starvation.');
     expect(s.warnings.some((t) => t.startsWith('Folkestone is starving'))).toBe(false);
     const warn = s.warnings.find((t) => t.startsWith('Dover is starving'));
-    expect(warn).toMatch(/^Dover is starving \(-\d+ food\/turn\): its grassland tile to the east is blocked by an? [A-Z][a-z]+ (?:unit|Warrior), and its grassland tile to the south-east is worked by Folkestone — it will shrink (next turn|in \d+ turns)\.$/);
+    expect(warn).toMatch(/^Dover is starving \(-\d+ food\/turn\): its grassland tile to the east is blocked by an? [A-Z][a-z]+ (?:unit|Warrior), and its grassland tile to the south-east is worked by Folkestone, which cannot spare it — it will shrink (next turn|in \d+ turns)\.$/);
   });
 
   test('a city starving because a neighbour works its tile says so (Nottingham at prod T409)', async ({ page }) => {
