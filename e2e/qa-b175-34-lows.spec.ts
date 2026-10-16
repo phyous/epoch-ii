@@ -235,3 +235,135 @@ test.describe('390 polish', () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.turn)).toBe(t0 + 1);
   });
 });
+
+/**
+ * QA on #117 / #118 (pr117-118-notes.md):
+ *  - LOAD-ERROR-OFFSCREEN: the load-failure message sat at the top of the scrolled list.
+ *  - CONQUEST-BREAKDOWN-USED-INSTEAD-HIDDEN-390 and the 'Score 330' chip.
+ *  - METER-HINT-NEARLY-FULL-WHEN-FULL, NAMED-SAVE-EVICTS-AUTOSAVE-SILENTLY.
+ *  - MILESTONE-SCIENCE-VICTORY-ON-DEFEAT.
+ */
+test.describe('QA #117 / #118 leftovers', () => {
+  for (const vp of [{ width: 1280, height: 800 }, PHONE]) {
+    test(`a damaged save low in the Load list says why next to its row, in view (${vp.width})`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem('leo-seeded')) return;
+        sessionStorage.setItem('leo-seeded', '1');
+        localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+        localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+        const meta = { kind: 'named', civId: 0, civName: 'Romans', leader: 'Caesar', turn: 300, year: 1500, mapSize: 'classic_normal', size: 10 };
+        const idx: Record<string, unknown> = {};
+        for (let i = 0; i < 12; i++) {
+          const key = `epoch-ii-named-17000000000${String(i).padStart(2, '0')}`;
+          localStorage.setItem(key, 'DF1:zz:garbage');
+          idx[key] = { ...meta, key, name: i === 0 ? 'Damaged oldest' : `Save ${i}`, date: 1700000000000 + i * 1000 };
+        }
+        localStorage.setItem('epoch-ii-save-index', JSON.stringify(idx));
+      });
+      await page.goto('/');
+      await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId('btn-title-load').click();
+      const key = 'epoch-ii-named-1700000000000';
+      await page.getByTestId(`load-${key}`).click();
+      const err = page.getByTestId('load-error');
+      await expect(err).toHaveCount(1);
+      await expect(err).toHaveText(/This save can’t be opened/);
+      await expect(err).toBeInViewport();
+      // It is the damaged save's own row that says so.
+      await expect(page.getByTestId(`save-row-${key}`).getByTestId('load-error')).toHaveCount(1);
+    });
+  }
+
+  test('conquest: the replaced lines are marked at 390, a note says why, and the chip is the final score', async ({ page }) => {
+    await boot(page, PHONE);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      g.updateCivScores();
+      g.victory = { type: 'conquest', winnerCivId: g.config.playerCivId, message: 'You have conquered the world!' };
+      g.finalScore();
+      w.__epochApp.showEndScreen();
+    });
+    await expect(page.getByTestId('victory-screen')).toBeVisible();
+    const table = page.locator('[data-testid="end-score-details"] [data-testid="score-table"]');
+    await expect(table.getByTestId('score-row-conquest')).toBeVisible();
+    const total = await page.getByTestId('end-final-score').textContent();
+    await expect(table.getByTestId('score-total')).toHaveText(total!);
+    await expect(table.getByTestId('score-row-conquest').locator('.score-pts')).toHaveText(total!);
+    // The base lines read as replaced, not added (struck through), at 390.
+    const deco = await table.getByTestId('score-row-citizens').locator('.score-pts').evaluate((el) => getComputedStyle(el).textDecorationLine);
+    expect(deco).toContain('line-through');
+    const note = page.getByTestId('score-conquest-note');
+    await note.scrollIntoViewIfNeeded();
+    await expect(note).toBeVisible();
+    await expect(note).toContainText(new RegExp(`World conquest scores ${total} instead of the lines above \\(-?\\d+\\); they are not added together\\.`));
+    await expect(page.getByTestId('end-stat-score')).toHaveText(`Score ${total}`);
+  });
+
+  test('a full store: named saves say when an autosave made room, never take the newest, and the meter says Full', async ({ page }) => {
+    await boot(page);
+    const fill = (leave: number) =>
+      page.evaluate((leave) => {
+        localStorage.removeItem('epoch-ii-test-rest');
+        let lo = 0;
+        let hi = 6_000_000;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          try {
+            localStorage.setItem('epoch-ii-test-rest', 'x'.repeat(mid));
+            lo = mid;
+          } catch {
+            hi = mid - 1;
+          }
+        }
+        localStorage.setItem('epoch-ii-test-rest', 'x'.repeat(Math.max(0, lo - leave)));
+      }, leave);
+    const autos = () => page.evaluate(() => ['epoch-ii-auto-0', 'epoch-ii-auto-1', 'epoch-ii-auto-2'].filter((k) => localStorage.getItem(k) !== null));
+    await page.evaluate(async () => {
+      const w = window as unknown as W;
+      w.__epochApp.runAutosave(); // auto-0
+      await new Promise((r) => setTimeout(r, 20));
+      w.__epochApp.runAutosave(); // auto-1 (newest)
+    });
+    expect(await autos()).toEqual(['epoch-ii-auto-0', 'epoch-ii-auto-1']);
+    await fill(200);
+    await page.keyboard.press('Control+s');
+    const input = page.getByTestId('save-name-input');
+    await input.fill('First');
+    await page.getByTestId('save-named-btn').click();
+    await expect(page.getByTestId('ui-toast')).toContainText('Saved “First” — storage was full, so an old autosave was removed.');
+    expect(await autos()).toEqual(['epoch-ii-auto-1']);
+    // Only the newest autosave is left: a named save does not take it.
+    await fill(200);
+    await input.fill('Second');
+    await page.getByTestId('save-named-btn').click();
+    await expect(page.getByTestId('save-error')).toContainText(/Storage is full/);
+    expect(await autos()).toEqual(['epoch-ii-auto-1']);
+    await expect(page.getByTestId('save-storage-hint')).toHaveText(/^Full: /);
+    await page.evaluate(() => localStorage.removeItem('epoch-ii-test-rest'));
+  });
+
+  test('a rival’s colony ship: the milestone names the winner and is not our Science Victory', async ({ page }) => {
+    await boot(page);
+    const rival = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const pid = g.config.playerCivId;
+      const cap = g.cities.find((c: any) => c.civId !== pid && c.civId !== 19);
+      if (!cap.buildings.includes('palace')) cap.buildings.push('palace');
+      const civ = g.civs[cap.civId];
+      civ.space = { structure: 9, component: 2, module: 3, launchedTurn: g.turn - 5, arrivalTurn: g.turn + 1, successAtLaunch: 1, launchCityId: cap.id };
+      if (!g.playerCiv.met.includes(civ.id)) g.playerCiv.met.push(civ.id);
+      w.__epochApp.hideOverlay();
+      for (const u of g.units.filter((x: any) => x.civId === pid)) u.movesLeft = 0;
+      w.__epochApp.doEndTurnNow();
+      return civ.id as number;
+    });
+    await expect(page.getByTestId('defeat-screen')).toBeVisible({ timeout: 60_000 });
+    const tl = page.locator('.eg__timeline');
+    await expect(tl).not.toContainText('Science Victory');
+    await expect(tl).toContainText(/colony ship reached the Far Star — the \S+ won the space race\./);
+    expect(rival).toBeGreaterThan(0);
+  });
+});

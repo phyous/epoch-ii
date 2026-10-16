@@ -486,7 +486,9 @@ test.describe('Epoch II', () => {
     });
 
     await expect(page.getByTestId('victory-screen')).toBeVisible();
-    await expect(page.getByTestId('end-stat-score')).toContainText(String(expected.score));
+    // CONQUEST-BREAKDOWN-USED-INSTEAD-HIDDEN-390: the chip shows the final score (the breakdown's
+    // total), not the running in-game score.
+    await expect(page.getByTestId('end-stat-score')).toHaveText(`Score ${await page.getByTestId('end-final-score').textContent()}`);
     await expect(page.getByTestId('end-stat-cities')).toContainText(String(expected.cities));
     await expect(page.getByTestId('end-stat-units')).toContainText(String(expected.units));
     await expect(page.getByTestId('end-stat-techs')).toContainText(String(expected.techs));

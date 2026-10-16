@@ -84,7 +84,7 @@ import { momentsOptionsHtml, bindMomentsOptions } from './momentsOptions';
 import { installMoveTracking, applyOpeningZoom, viewTap, viewHover, view } from './mapview';
 import { startCombatBeat } from './combatBeat';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
-import { quitFlow, saveThumbnail } from './saves2';
+import { quitFlow, saveThumbnail, evictedNote } from './saves2';
 import { checkTutorial, firstRunHelpOn, setFirstRunHelp } from './tutorial';
 import { decorateAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
@@ -470,6 +470,17 @@ export function defeatLead(g: Game, v: NonNullable<Game['victory']>): string {
   if (v.type !== 'science') return v.message.replace(/<[^>]+>/g, '');
   const def = CIVS[v.winnerCivId];
   return `The ${def?.adjective ?? 'rival'} colony ship reached the Far Star first. The space race is lost.`;
+}
+
+/**
+ * MILESTONE-SCIENCE-VICTORY-ON-DEFEAT: the end-screen milestone for the result. A rival's
+ * landing stored before this fix read "…reached the Far Star — Science Victory!".
+ */
+export function resultMilestoneText(g: Game, v: NonNullable<Game['victory']>): string {
+  const plain = v.message.replace(/<[^>]+>/g, '');
+  if (v.type !== 'science' || v.winnerCivId === g.config.playerCivId) return plain;
+  const def = CIVS[v.winnerCivId];
+  return `The ${def?.adjective ?? 'rival'} colony ship reached the Far Star — the ${def?.name ?? 'rivals'} won the space race.`;
 }
 
 export function defeatLine(g: Game, v: NonNullable<Game['victory']>): string {
@@ -1974,7 +1985,7 @@ export class App {
       // LOAD-STATUS-STALE follow-up: refresh ticker so prior lines (e.g. barb spot)
       // do not remain visible after Save — statusMessage is already "Game saved."
       this.updateHUD();
-      this.showToast('Game saved');
+      this.showToast(`Game saved${evictedNote(r.evicted)}`, r.evicted?.length ? 5000 : undefined);
     });
     this.root.querySelector('[data-testid="autosave-warning-open"]')?.addEventListener('click', () => {
       sfxUiOpenModal();
@@ -12529,10 +12540,10 @@ export class App {
     if (elim) {
       // The stored result where it happened, then the fall (captureCity / revolt log their own).
       const at = milestones.findIndex((m) => m.turn > final.turn);
-      milestones.splice(at < 0 ? milestones.length : at, 0, { turn: final.turn, year: final.year, kind: 'end', text: v.message.replace(/<[^>]+>/g, ''), civIds: [pid] });
+      milestones.splice(at < 0 ? milestones.length : at, 0, { turn: final.turn, year: final.year, kind: 'end', text: resultMilestoneText(g, v), civIds: [pid] });
       if (!milestones.some((m) => m.kind === 'fall' && m.civIds.includes(pid) && m.turn >= final.turn))
         milestones.push({ turn: elim.turn, year: elim.year, kind: 'fall', text: elimHtml!.milestone, civIds: [pid] });
-    } else milestones.push({ turn: g.turn, year: g.year, kind: 'end', text: v.message.replace(/<[^>]+>/g, ''), civIds: [pid] });
+    } else milestones.push({ turn: g.turn, year: g.year, kind: 'end', text: resultMilestoneText(g, v), civIds: [pid] });
     // SPACE-LOSS-CITIES-LINE-MISSING: "Your N cities still stand" was only in the sidebar's
     // orders panel, under the end screen (and not shown at all on a phone). A defeat that left
     // the civilization standing says so on the end screen itself.
@@ -12574,7 +12585,7 @@ export class App {
               ${wonderLedgerHtml(ledger, pid, (id) => this.buildingIconStyle(id, 32))}
               <hr class="rule" />
               <div class="eg__stats end-stats" data-testid="end-stats">
-                <span class="chip" data-testid="end-stat-score">Score ${stats.score}</span>
+                <span class="chip" data-testid="end-stat-score" title="The final score (the breakdown below). The running score during play was ${stats.score}.">Score ${final.score}</span>
                 <span class="chip" data-testid="end-stat-cities">Cities ${stats.cities}</span>
                 <span class="chip" data-testid="end-stat-techs">Techs ${stats.techs}</span>
                 <span class="chip" data-testid="end-stat-units">Units ${stats.units}</span>
@@ -12846,7 +12857,7 @@ export class App {
     if (this.root.querySelector('[data-testid="ui-toast"]')) this.showToast(msg, 6000, { danger: true });
     const savesOpen = !!this.root.querySelector('[data-testid="saves-modal"]');
     if (problem === 'missing' && !savesOpen) return;
-    setSaveLoadError(msg);
+    setSaveLoadError(msg, key ?? QUICK_SLOT);
     if (savesOpen) {
       if (this.screen === 'saves') this.showSaves();
       else this.showSaves(true);

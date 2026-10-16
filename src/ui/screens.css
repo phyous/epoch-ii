@@ -941,6 +941,8 @@
 }
 .score-table .score-detail { color: var(--ink-muted); font-size: var(--fs-small); }
 .score-table .score-pts { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.score-table tr.is-replaced th, .score-table tr.is-replaced .score-pts { color: var(--ink-muted); text-decoration: line-through; font-weight: 500; }
+.score-note { margin: 0.3rem 0 0; font-size: var(--fs-small); }
 .score-table tfoot th,
 .score-table tfoot td { border-top: 2px solid var(--chrome-brass, #a8844a); border-bottom: none; font-size: var(--fs-body); }
 .score-headline { margin: 0.2rem 0 0.4rem; }

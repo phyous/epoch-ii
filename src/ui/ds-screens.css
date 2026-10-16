@@ -251,6 +251,8 @@
 .ds .score-table th { font-weight: 700; color: var(--ink-900); }
 .ds .score-table .score-detail { color: var(--ink-500); font-size: var(--fs-caption); }
 .ds .score-table .score-pts { text-align: right; font-weight: 700; white-space: nowrap; }
+.ds .score-table tr.is-replaced th, .ds .score-table tr.is-replaced .score-pts { color: var(--ink-500); text-decoration: line-through; font-weight: 500; }
+.ds .score-note { margin: var(--sp-2) 0 0; font-size: var(--fs-small); color: var(--ink-700); }
 .ds .score-table tfoot th, .ds .score-table tfoot td { border-top: 2px solid var(--brass-500); border-bottom: 0; font: 700 var(--fs-h3)/1.2 var(--font-display); }
 .ds .score-rivals { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .ds .score-rivals .civ-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }

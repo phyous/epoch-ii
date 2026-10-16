@@ -7817,7 +7817,11 @@ export class Game {
           this.victory = {
             type: 'science',
             winnerCivId: civ.id,
-            message: `The ${name} colony ship reached the Far Star — Science Victory!`,
+            // MILESTONE-SCIENCE-VICTORY-ON-DEFEAT: a rival's landing is their win, not ours.
+            message:
+              civ.id === this.config.playerCivId
+                ? `The ${name} colony ship reached the Far Star — Science Victory!`
+                : `The ${name} colony ship reached the Far Star — the ${CIVS[civ.id]?.name ?? name} won the space race.`,
           };
           this.screen = civ.id === this.config.playerCivId ? 'victory' : 'defeat';
           this.finalScore();
