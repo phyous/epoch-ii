@@ -2,6 +2,7 @@ import { defaultPresentation, ensurePresentation, civEra, type PresentationState
 import { formatYear } from './year';
 import type {
   City,
+  WorkedOffset,
   Tile,
   CivState,
   GameConfig,
@@ -104,6 +105,7 @@ import {
   arrangeOnGrowth,
   type ArrangementMood,
   onCityShrinkAssign,
+  tileWorkBlock,
   ensureWorkedTiles,
   hydrateCity,
   coerceArrayProp,
@@ -5259,6 +5261,8 @@ export class Game {
     const target = this.civs[city.civId]!;
     const cost = action === 'subvert' ? subvertCost(city, target) : inciteCost(city, target);
     const result = performSpyAction(unit, city, action, actor, target, this.rng, cost, opts);
+    // TURN-REARRANGE-STARVES-CITY: a poisoned city shrank — re-place its citizens.
+    if (action === 'poison' && result.success) onCityShrinkAssign(city, this.map);
     if (actor.id === this.config.playerCivId) this.checkGovernmentPrompt();
     const civIds = [actor.id, target.id];
     if (result.report) this.lastInvestigation = result.report;
@@ -6109,7 +6113,69 @@ export class Game {
     const y = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
     const ctx = this.cityMoodContext(city);
     updateHappiness(city, y.luxuries, !!ctx.oracle, 0, false, civ.anarchyTurns > 0 ? 'anarchy' : civ.government, 0, undefined, 0, ctx);
-    return { happy: city.happy ?? 0, content: city.content ?? 0, unhappy: city.unhappy ?? 0, angry: city.angry ?? 0, food: y.food };
+    return { happy: city.happy ?? 0, content: city.content ?? 0, unhappy: city.unhappy ?? 0, angry: city.angry ?? 0, food: y.food, shields: y.shields, trade: y.trade };
+  }
+
+  /**
+   * TURN-REARRANGE-STARVES-CITY — the turn's check of a city's citizen layout. Every turn-time
+   * re-placement goes through the one optimiser the Auto-assign button uses (arrangeCity):
+   *
+   * - A tile a foreign unit pushed the city off (`city.displaced`, CITY-NO-RETILE-AFTER-
+   *   ENEMY-LEAVES) is workable again: the layout was invalidated, so the whole city is
+   *   re-optimised. An AI stack walking through our land used to evict a citizen onto a
+   *   1-food tile at every step and the city never took the 3-food tile back, starving a
+   *   stable city turn after turn while Auto-assign "fixed" it each time.
+   * - Otherwise the player's layout is kept unless it starves (net food < 0) or cannot pay
+   *   its unit shield upkeep while the optimiser finds one that does not (and is no worse on
+   *   order or food).
+   *
+   * Returns true when the layout changed.
+   */
+  governCity(city: City, known?: CityYield): boolean {
+    const civ = this.civs[city.civId];
+    if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
+    ensureWorkedTiles(city, this.map);
+    let invalid = false;
+    if (Array.isArray(city.displaced) && city.displaced.length) {
+      const b = this.blockedTiles(city);
+      const still: WorkedOffset[] = [];
+      for (const o of city.displaced) {
+        const why = tileWorkBlock(city, this.map, o.dx, o.dy, false, b);
+        if (!why) invalid = true; // the unit has gone: the tile is free again
+        else if (why.kind === 'unit') still.push(o);
+        // taken by another city / now foreign land: a lasting change, forget it
+      }
+      city.displaced = still.length ? still : undefined;
+      if (!still.length) delete city.displaced;
+    }
+    const before = JSON.stringify([city.worked, city.specialists]);
+    if (invalid) {
+      arrangeCity(city, this.map);
+      this.refreshCityMood(city);
+      return JSON.stringify([city.worked, city.specialists]) !== before;
+    }
+    // Cheap check first (no mood): most cities are fed and pay their upkeep.
+    const y = known ?? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    if (y.food >= 0 && y.shields >= 0) return false;
+    const cur = this.arrangementMood({ ...city, worked: city.worked.map((o) => ({ ...o })), specialists: { ...city.specialists } });
+    const curShields = cur.shields ?? 0;
+    const trial: City = { ...city, worked: city.worked.map((o) => ({ ...o })), specialists: { ...city.specialists } };
+    arrangeCity(trial, this.map);
+    const next = this.arrangementMood({ ...trial, worked: trial.worked.map((o) => ({ ...o })), specialists: { ...trial.specialists } });
+    const inOrder = (m: ArrangementMood) => m.unhappy + 2 * m.angry <= m.happy;
+    const box = Math.max(0, city.food ?? 0);
+    const shrinks = (m: ArrangementMood) => city.size > 1 && m.food < 0 && box + m.food < 0;
+    if (inOrder(cur) && !inOrder(next)) return false;
+    const fixesFood = cur.food < 0 && (next.food >= 0 || (shrinks(cur) && !shrinks(next)));
+    const fixesShields = curShields < 0 && (next.shields ?? 0) >= 0 && next.food >= Math.min(0, cur.food);
+    if (!fixesFood && !fixesShields) return false;
+    city.worked = trial.worked;
+    city.specialists = trial.specialists;
+    this.refreshCityMood(city);
+    if (city.civId === this.config.playerCivId) {
+      this.logQuiet(`${city.name}: citizens moved to ${fixesFood ? 'avoid starvation' : 'pay unit upkeep'}.`, 'city', city);
+    }
+    return true;
   }
 
   /**
@@ -6359,6 +6425,15 @@ export class Game {
         u.movesLeft = this.unitMoveAllowance(u);
       }
       runBarbarians(this);
+    });
+
+    // TURN-REARRANGE-STARVES-CITY: units have moved (AI stacks walk through our land, units
+    // were built, cities grew): every city takes back the tiles a passing unit blocked and
+    // leaves a layout that starves or cannot pay upkeep when the optimiser has a better one,
+    // so the turn opens on the layout the next End Turn will process.
+    this.safely('city layouts', () => {
+      // AI cities re-plan every citizen on their own turn (ai.manageMood → arrangeCity).
+      for (const city of this.cities) if (city.civId === pid || city.displaced?.length) this.governCity(city);
     });
 
     // Sentries / field fortifications wake when an enemy comes within 2 tiles.
@@ -6700,6 +6775,11 @@ export class Game {
     this.pruneProductionQueue(city);
     const gov = activeGovernment(civ);
     let yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    // TURN-REARRANGE-STARVES-CITY: take back tiles a passing unit blocked, and never process
+    // a starving (or upkeep-short) layout when the optimiser has a fed one.
+    if ((yld.food < 0 || yld.shields < 0 || city.displaced?.length) && this.governCity(city, city.displaced?.length ? undefined : yld)) {
+      yld = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    }
     // Industrial pollution reads this turn's shield output (processCivEconomy runs after).
     this.cityShieldsThisTurn.set(city.id, yld.shields);
 
@@ -6795,6 +6875,7 @@ export class Game {
       if (city.size > 1) {
         city.size -= 1;
         onCityShrinkAssign(city, this.map);
+        this.refreshCityMood(city);
         this.log(`${city.name} starved to size ${city.size}.`, 'city', city);
       }
     }

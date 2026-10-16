@@ -1204,6 +1204,10 @@ test.describe('Epoch II', () => {
       civ.luxRate = 0;
       civ.scienceRate = 5;
       city.size = 8;
+      // Every citizen on a tile (food first), so the city is fed: the turn's layout check
+      // (TURN-REARRANGE-STARVES-CITY) only re-places a starving city — this one riots.
+      (city as unknown as { worked: unknown[] }).worked = [];
+      (city as unknown as { specialists: unknown }).specialists = { entertainer: 0, taxman: 0, scientist: 0 };
       city.shields = 0;
       city.food = 5;
       city.production = 'armor'; // costly — will not complete in one turn (Build 2: Tank is legacy)
