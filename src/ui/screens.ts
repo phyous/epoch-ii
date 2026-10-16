@@ -18,7 +18,7 @@ import { calcCityYield, foodNeeded, isInDisorder, canGrow, coerceArrayProp, star
 import { freeUnitsPerCity, getGovernment, GOVERNMENTS, MAX_RATE, rulerTitle } from '../game/government';
 import { listSaves, deleteSlot, readThumb, saveCost, storageUsage, MANUAL_SLOTS, AUTO_SLOTS, QUICK_SLOT, type SaveMeta } from '../game/save';
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
-import { saveNamed, defaultSaveName, exportSave, pickImportFile } from './saves2';
+import { saveNamed, defaultSaveName, exportSave, pickImportFile, evictedNote } from './saves2';
 import { emptyState, emptyRow } from './emptyState';
 import { playLaunch } from './launchUi';
 import { plural, nounFor } from '../game/plural';
@@ -363,8 +363,11 @@ let saveNameLive: string | null = null;
 let saveErrorLive: string | null = null;
 /** LOAD-FAIL-SILENT: why the last Load did not open the save, shown at the top of the list. */
 let loadErrorLive: string | null = null;
-export function setSaveLoadError(msg: string | null): void {
+/** LOAD-ERROR-OFFSCREEN: the save the last Load failed on (its row carries the message). */
+let loadErrorKey: string | null = null;
+export function setSaveLoadError(msg: string | null, key: string | null = null): void {
   loadErrorLive = msg;
+  loadErrorKey = msg ? key : null;
 }
 /** Named-save order in Save/Load (kept for the session). */
 type NamedSort = 'newest' | 'oldest' | 'largest';
@@ -402,9 +405,13 @@ function storageHtml(app: App): string {
   };
   const hint = app.autosaveBlocked
     ? 'Autosave is off until there is room: delete saves you no longer need (sort by Largest or Oldest).'
-    : level !== 'ok'
-      ? 'Nearly full: delete saves you no longer need (sort by Largest or Oldest).'
-      : '';
+    : level === 'full' || /full/i.test(saveErrorLive ?? '')
+      ? // METER-HINT-NEARLY-FULL-WHEN-FULL: at the top of the meter (or once a save failed for
+        // room) it is full, not "nearly" full.
+        'Full: new saves fail until you delete saves you no longer need (sort by Largest or Oldest).'
+      : level !== 'ok'
+        ? 'Nearly full: delete saves you no longer need (sort by Largest or Oldest).'
+        : '';
   return `<div class="sv-storage is-${level}" data-testid="save-storage" data-used="${used}" data-quota="${quota}">
     <span class="sv-storage-label">Storage</span>
     <span class="sv-meter" role="meter" aria-label="Browser storage used" aria-valuemin="0" aria-valuemax="${quota}" aria-valuenow="${used}" aria-valuetext="${mb(used)} of ${mb(quota)} MB"><span style="width:${pct.toFixed(1)}%"></span></span>
@@ -456,6 +463,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
     app.saveArmed = null;
     clearSaveNameDraft();
     loadErrorLive = null;
+    loadErrorKey = null;
     if (opts().fromTitle) {
       playExit(host);
       host.hidden = true;
@@ -479,7 +487,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   const commitNamed = () => {
     const typed = nameInput.value;
     const r = saveNamed(app, typed);
-    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”` : r.error || 'Save failed', r.ok ? undefined : 4000, { danger: !r.ok });
+    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : r.error || 'Save failed', r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
     app.saveArmed = null;
     if (!r.ok) {
       // SAVE-STORAGE-FULL (a): a failed save keeps the typed name (and says why, in place).
@@ -619,6 +627,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         <div class="sv-when">${esc(relativeTime(m.date))} · <span class="sv-bytes num" data-testid="save-bytes-${key}" title="Browser storage this save takes">${fmtStore(cost.get(key) ?? 0)}</span></div>
       </div>
       <div class="sv-actions">${delBtn}${expBtn}${saveBtn}${loadBtn}</div>
+      ${loadErrorLive && loadErrorKey === key ? `<p class="sv-error sv-row-error" role="alert" data-testid="load-error">${esc(loadErrorLive)}</p>` : ''}
     </li>`;
   };
   const cost = new Map([...saves.values()].map((m) => [m.key, saveCost(m.key, m)]));
@@ -654,7 +663,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
           ${saveErrorLive ? `<p class="sv-error" role="alert" data-testid="save-error">${esc(saveErrorLive)}</p>` : ''}`
             : ''
         }
-        ${loadErrorLive ? `<p class="sv-error sv-load-error" role="alert" data-testid="load-error">${esc(loadErrorLive)}</p>` : ''}
+        ${loadErrorLive && !(loadErrorKey && saves.has(loadErrorKey)) ? `<p class="sv-error sv-load-error" role="alert" data-testid="load-error">${esc(loadErrorLive)}</p>` : ''}
         ${storageHtml(app)}
         ${
           nothing
@@ -719,10 +728,15 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     const nextSvBody = host.querySelector('.sv-body') as HTMLElement | null;
     if (nextSvBody) nextSvBody.scrollTop = prevScroll;
   }
+  // LOAD-ERROR-OFFSCREEN: the failed save's row says why, and is brought into view (the
+  // message used to sit at the top of the list, out of sight for a save further down).
+  const rowErr = host.querySelector('.sv-row-error') as HTMLElement | null;
+  rowErr?.scrollIntoView({ block: 'nearest' });
   const close = () => {
     app.saveArmed = null;
     clearSaveNameDraft();
     loadErrorLive = null;
+    loadErrorKey = null;
     if (opts.fromTitle) {
       playExit(host);
       host.hidden = true;
@@ -742,7 +756,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       app.saveArmed = null;
       const r = key === QUICK_SLOT ? g!.save() : g!.saveToSlot(key);
       if (r.ok) sfxUiConfirm();
-      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}` : r.error || 'Save failed', r.ok ? undefined : 4000, { danger: !r.ok });
+      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : r.error || 'Save failed', r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
       saveErrorLive = r.ok ? null : r.error || 'Save failed';
       showSaves(app, opts);
     })
@@ -1019,7 +1033,7 @@ export function renderCitiesTab(app: App): string {
         <td data-label="Trade" class="num">${icon('trade')}${r.trade}</td>
         <td data-label="Building" class="c-prod">${esc(r.prod)}</td>
         <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.coinage || !r.city.production ? '—' : '∞') : `${r.turns}t`}</td>
-        <td data-label="Grows in" class="num" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
+        <td data-label="Grows in" class="num c-grow" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
         <td data-label="Mood" class="num"><span class="c-mood">${face('happy', r.happy)}${face('content', r.city.content)}${face('unhappy', r.unhappy)}</span></td>
       </tr>`
     )

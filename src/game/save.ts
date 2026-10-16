@@ -278,10 +278,12 @@ function evictableAutos(ls: Storage, target: string): string[] {
   const idx = readIndex();
   const autos = AUTO_SLOTS.filter((k) => k !== target && get(ls, k) !== null);
   autos.sort((a, b) => (idx[a]?.date ?? 0) - (idx[b]?.date ?? 0));
-  // An autosave never costs the player their newest autosave: if the new one cannot be
-  // written, the last good one is still there.
-  if (slotKind(target) === 'auto' && autos.length) autos.pop();
-  return autos;
+  // A save never costs the player their newest autosave: if the new one cannot be written,
+  // the last good one is still there. NAMED-SAVE-EVICTS-AUTOSAVE-SILENTLY: a named, quick or
+  // slot save used to take the newest (and last) autosave too.
+  const ls2 = AUTO_SLOTS.filter((k) => get(ls, k) !== null).sort((a, b) => (idx[a]?.date ?? 0) - (idx[b]?.date ?? 0));
+  const newest = ls2[ls2.length - 1];
+  return autos.filter((k) => k !== newest);
 }
 
 function evictAuto(ls: Storage, key: string): void {

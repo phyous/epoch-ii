@@ -46,19 +46,29 @@ export function scoreLines(b: Breakdown, opts: { techs?: number } = {}): { key: 
 
 /** The breakdown as a table (data-testid score-table / score-row-<key> / score-total). */
 export function scoreTableHtml(b: Breakdown, opts: { total?: number; conquestBonus?: number; techs?: number } = {}): string {
-  const rows = scoreLines(b, { techs: opts.techs })
+  // CONQUEST-BREAKDOWN-USED-INSTEAD-HIDDEN-390: on a conquest ending the World conquest line
+  // replaces the score lines (it is not added to them). The replaced lines are struck through
+  // and greyed, and a note under the table says so at every width (the detail column, where
+  // "(used instead)" was, is folded under each line on a phone).
+  const replaced = !!opts.conquestBonus;
+  const lines = scoreLines(b, { techs: opts.techs });
+  const rows = lines
     .map(
-      (l) => `<tr data-testid="score-row-${l.key}"><th scope="row">${esc(l.label)}</th><td class="score-detail">${esc(l.detail)}</td><td class="score-pts">${l.pts > 0 ? '+' : ''}${l.pts}</td></tr>`
+      (l) => `<tr data-testid="score-row-${l.key}"${replaced ? ' class="is-replaced"' : ''}><th scope="row">${esc(l.label)}</th><td class="score-detail">${esc(l.detail)}</td><td class="score-pts">${l.pts > 0 ? '+' : ''}${l.pts}</td></tr>`
     )
     .join('');
+  const base = lines.reduce((a, l) => a + l.pts, 0);
   const bonus = opts.conquestBonus
-    ? `<tr data-testid="score-row-conquest"><th scope="row">World conquest</th><td class="score-detail">1000 + 175 per rival − 2.5 per turn after 250 (used instead)</td><td class="score-pts">${opts.conquestBonus}</td></tr>`
+    ? `<tr data-testid="score-row-conquest" class="is-used"><th scope="row">World conquest</th><td class="score-detail">1000 + 175 per rival − 2.5 per turn after 250 (used instead)</td><td class="score-pts">${opts.conquestBonus}</td></tr>`
+    : '';
+  const note = opts.conquestBonus
+    ? `<p class="score-note" data-testid="score-conquest-note">World conquest scores ${opts.conquestBonus} <em>instead of</em> the lines above (${base}); they are not added together.</p>`
     : '';
   const total = opts.total ?? b.total;
   return `<table class="score-table" data-testid="score-table">
     <tbody>${rows}${bonus}</tbody>
     <tfoot><tr><th scope="row">Total</th><td class="score-detail"></td><td class="score-pts" data-testid="score-total">${total}</td></tr></tfoot>
-  </table>`;
+  </table>${note}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,12 +115,14 @@ export function loadHallOfFame(): HallEntry[] {
 const rank = (a: HallEntry, b: HallEntry) => b.rating - a.rating || b.score - a.score || a.date.localeCompare(b.date);
 
 /**
- * Add a finished game (once per id). Keeps the top 5 by rating; returns the stored list
+ * Add a finished game (one row per id). Keeps the top 5 by rating; returns the stored list
  * and this game's place (1-based, or null when it did not make the top 5).
+ * HOF-STALE-ON-REPLAY: the same game ending again (a save from before the ending loaded and
+ * played out) replaces its row, so the Hall of Fame shows the result the end screen shows.
  */
 export function recordHallOfFame(entry: HallEntry): { entries: HallEntry[]; place: number | null } {
-  const list = loadHallOfFame();
-  if (!list.some((e) => e.id === entry.id)) list.push(entry);
+  const list = loadHallOfFame().filter((e) => e.id !== entry.id);
+  list.push(entry);
   list.sort(rank);
   const top = list.slice(0, HALL_SIZE);
   const st = storage();

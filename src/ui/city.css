@@ -821,10 +821,15 @@
   .city-v2 .city-head [data-testid='city-next'] { margin-left: auto; }
   /* The name block takes the free width so the close X sits at the right edge even when a
      lone city has no prev / next arrows. */
-  .city-v2 .city-head .city-id { flex: 1 1 auto; min-width: 0; }
+  .city-v2 .city-head .city-id { flex: 1 1 auto; min-width: 0; max-width: none; }
+  /* CITY-NAME-CLIPPED-390: the name had at most 42% of the bar ('NOTTINGH…'). */
+  .city-v2 .city-head .city-title { letter-spacing: 0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .city-v2 .city-sub-phone { display: inline; }
   .city-v2 .city-sub-wide { display: none; }
   .city-v2 .city-sub { font-size: var(--fs-caption); }
+  /* CITY-TILE-CARD-COVERS-GRID-390: the tile card sat over the bottom of the grid; it now
+     sits below the land, in the flow, so every tile stays visible and tappable. */
+  .city-v2 .city-land .city-tile-detail:has(.cg-d-action) { position: static; grid-row: 2; justify-self: center; width: calc(100vw - 24px); max-width: none; margin: var(--sp-2) 0 0; }
   .overlay > .city-v2.win--full > .civ2-titlebar .modal-x { order: 9; margin-left: 0; }
   .overlay > .city-v2.win--full > .civ2-titlebar .modal-x .glyph { display: block; }
   .overlay > .city-v2.win--full > .civ2-titlebar .modal-x::before { display: none; }

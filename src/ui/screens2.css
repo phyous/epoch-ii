@@ -780,6 +780,7 @@ button.sv-empty:active { transform: translateY(1px); }
 .sv-storage.is-full .sv-storage-hint,
 .sv-storage.is-warn .sv-storage-hint { color: var(--war-600); font-weight: 700; }
 .sv-error { margin: var(--sp-1) 0 0; font-size: var(--fs-small); font-weight: 700; color: var(--war-600); }
+.sv-row-error { grid-column: 1 / -1; margin: 0; }
 .sv-bytes { white-space: nowrap; }
 .sv-section .sv-grow { flex: 1 1 auto; }
 .sv-sort-label { font-weight: 700; letter-spacing: 0.04em; text-transform: none; font-size: var(--fs-caption); color: var(--ink-500); }
