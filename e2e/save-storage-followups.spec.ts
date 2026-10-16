@@ -1,7 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { prefs, OLD_BODIES, type W } from './save-storage-fixture';
-import { quickSaveMigrationTests, waitMigrated } from './save-storage-followups-fixture';
+import { quickSaveMigrationTests, waitMigrated, LATE_JSON } from './save-storage-followups-fixture';
+import { deflate16 } from '../src/game/deflate16';
+import { compressToUTF16 } from '../src/game/lz';
 import { QUICK_SAVE_KEY, readQuickSave } from './save-helpers';
 import { hudItem } from './hud-helpers';
 
@@ -405,5 +407,164 @@ test.describe('LOAD-FAIL-SILENT', () => {
     await expect(page.getByTestId('play-screen')).toBeVisible();
     expect(await readQuickSave(page)).not.toBeNull();
     expect(QUICK_SAVE_KEY).toBe('epoch-ii-save');
+  });
+});
+
+/**
+ * PROD-NEARLY-FULL: prod's store was at 4.3 / 5 MB ("Nearly full") with many large QA saves,
+ * and deleting any of them is not an option. A store like that (an uncompressed quick save,
+ * old LZ1 autosaves and named saves next to already-compressed ones, thumbnails in the index
+ * and in their own keys) is compressed in the background: it shrinks, every save still decodes
+ * to exactly the game it held and loads, and an autosave afterwards touches only its own ring.
+ */
+test.describe('PROD-NEARLY-FULL', () => {
+  test('a ~4.3 MB store of uncompressed saves shrinks, loses nothing, and every save still loads', async ({ page }) => {
+    test.setTimeout(300_000);
+    const variants = [0, 1, 2, 3].map((i) => {
+      const d = JSON.parse(LATE_JSON) as { turn: number };
+      d.turn += i;
+      return JSON.stringify(d);
+    });
+    const lz = variants.map((j) => 'LZ1:' + compressToUTF16(j));
+    const df = variants.map((j) => deflate16(j));
+    const target = Math.round(4.3 * 1024 * 1024);
+    await prefs(page);
+    await page.addInitScript(
+      ({ variants, lz, df, target }) => {
+        if (sessionStorage.getItem('pnf-seeded')) return;
+        sessionStorage.setItem('pnf-seeded', '1');
+        let x = 777;
+        const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+        const thumb = (n: number) => {
+          const out: string[] = ['data:image/webp;base64,'];
+          for (let i = 0; i < n; i++) out.push(abc[(x = (x * 1103515245 + 12345) & 0x7fffffff) >> 25]!);
+          return out.join('');
+        };
+        const meta = { civId: 0, civName: 'Romans', leader: 'Caesar', year: 1920, mapSize: 'classic_normal' };
+        const idx: Record<string, Record<string, unknown>> = {};
+        const want: Record<string, number> = {};
+        const now = Date.now();
+        // The quick save in plain JSON (QA: 514K chars), its picture inside the index.
+        localStorage.setItem('epoch-ii-save', variants[0]!);
+        idx['epoch-ii-save'] = { ...meta, turn: 421, key: 'epoch-ii-save', kind: 'quick', date: now - 1000, size: variants[0]!.length, thumb: thumb(7300) };
+        want['epoch-ii-save'] = 0;
+        // The autosave ring in the old LZ1 format.
+        for (let a = 0; a < 3; a++) {
+          const k = `epoch-ii-auto-${a}`;
+          localStorage.setItem(k, lz[a + 1]!);
+          idx[k] = { ...meta, turn: 422 + a, key: k, kind: 'auto', date: now - 10_000 + a, size: lz[a + 1]!.length };
+          want[k] = a + 1;
+        }
+        let used = 0;
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i)!;
+          used += k.length + (localStorage.getItem(k) ?? '').length;
+        }
+        // Named saves up to ~4.3 MB: every third one already DF1 with its own thumbnail key,
+        // the others LZ1 with the thumbnail inside the index.
+        const base = now - 200 * 86_400_000;
+        for (let n = 0; used + JSON.stringify(idx).length < target; n++) {
+          const k = `epoch-ii-named-${base + n * 3_600_000}`;
+          const v = n % 4;
+          const isDf = n % 3 === 2;
+          const body = isDf ? df[v]! : lz[v]!;
+          localStorage.setItem(k, body);
+          used += k.length + body.length;
+          const e: Record<string, unknown> = { ...meta, turn: 421 + v, key: k, kind: 'named', name: `QA save ${n + 1}`, date: base + n * 3_600_000, size: body.length };
+          const t = thumb(7300);
+          if (isDf) {
+            e.fmt = 1;
+            localStorage.setItem(`epoch-ii-thumb-${k}`, t);
+            used += 15 + k.length + t.length;
+          } else e.thumb = t;
+          idx[k] = e;
+          want[k] = v;
+        }
+        localStorage.setItem('epoch-ii-save-index', JSON.stringify(idx));
+        sessionStorage.setItem('pnf-want', JSON.stringify(want));
+      },
+      { variants, lz, df, target }
+    );
+    await page.goto('/');
+    await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+    const before = await page.evaluate(() => {
+      let chars = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)!;
+        chars += k.length + (localStorage.getItem(k) ?? '').length;
+      }
+      return { chars, n: Object.keys(JSON.parse(sessionStorage.getItem('pnf-want')!)).length };
+    });
+    // The seeded store is "Nearly full" like prod's: ~4.3 of 5 MB.
+    expect(before.chars).toBeGreaterThan(4.2 * 1024 * 1024);
+    expect(before.n).toBeGreaterThan(40);
+    await waitMigrated(page);
+    const check = () =>
+      page.evaluate(
+        ({ variants }) => {
+          const s = (window as unknown as W).__epochSaveStore;
+          const want = JSON.parse(sessionStorage.getItem('pnf-want')!) as Record<string, number>;
+          const idx = s.readIndex();
+          const bad: string[] = [];
+          const fmts: Record<string, number> = {};
+          let chars = 0;
+          const keys: string[] = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i)!;
+            keys.push(k);
+            chars += k.length + (localStorage.getItem(k) ?? '').length;
+          }
+          for (const [k, v] of Object.entries(want)) {
+            const raw = localStorage.getItem(k);
+            if (!raw) {
+              bad.push(`${k}: missing`);
+              continue;
+            }
+            fmts[raw.slice(0, 4)] = (fmts[raw.slice(0, 4)] ?? 0) + 1;
+            if (!idx[k]) bad.push(`${k}: not listed`);
+            if (JSON.stringify(s.readSlot(k)) !== variants[v]) bad.push(`${k}: body differs`);
+            if (!localStorage.getItem(`epoch-ii-thumb-${k}`) && k !== 'epoch-ii-auto-0' && k !== 'epoch-ii-auto-1' && k !== 'epoch-ii-auto-2') bad.push(`${k}: thumbnail lost`);
+          }
+          return {
+            bad: bad.slice(0, 5),
+            fmts,
+            chars,
+            temps: keys.filter((k) => k.startsWith('epoch-ii-migtmp-')),
+            indexThumbs: (localStorage.getItem('epoch-ii-save-index')!.match(/"thumb"/g) ?? []).length,
+            usage: s.storageUsage(),
+          };
+        },
+        { variants }
+      );
+    const after = await check();
+    console.log(`[prod-nearly-full] ${before.n} saves: ${before.chars} → ${after.chars} chars (${((after.usage.used / 1048576) as number).toFixed(2)} MB used)`);
+    expect(after.bad).toEqual([]);
+    expect(after.fmts).toEqual({ 'DF1:': before.n });
+    expect(after.temps).toEqual([]);
+    expect(after.indexThumbs).toBe(0);
+    // Real space back: well under the "Nearly full" mark.
+    expect(after.chars).toBeLessThan(before.chars * 0.6);
+    expect(after.usage.used / after.usage.quota).toBeLessThan(0.6);
+    // Every save is still in Save/Load and opens: the quick save and the oldest named save.
+    const named = Object.keys(JSON.parse((await page.evaluate(() => sessionStorage.getItem('pnf-want')))!)).filter((k) => k.startsWith('epoch-ii-named-'));
+    for (const key of [QUICK_SAVE_KEY, named[0]!]) {
+      await page.goto('/');
+      await expect(page.getByTestId('title-screen')).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId('btn-title-load').click();
+      expect(await page.evaluate(() => (window as unknown as W).__epochSaveStore.listSaves().length)).toBe(before.n);
+      await page.getByTestId(`load-${key}`).scrollIntoViewIfNeeded();
+      await page.getByTestId(`load-${key}`).click();
+      await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 60_000 });
+      expect(await page.evaluate(() => (window as unknown as W).__epochGame.turn)).toBe(421);
+    }
+    // An autosave now: written into its own ring; no named save or the quick save is touched.
+    const auto = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const r = w.__epochSaveStore.writeSlot('epoch-ii-auto-0', w.__epochGame.serialize(), { civId: 0, civName: 'Romans', leader: 'Caesar', turn: 999, year: 1920, mapSize: 'classic_normal' });
+      return { ok: r.ok, evicted: r.evicted };
+    });
+    expect(auto).toEqual({ ok: true, evicted: [] });
+    const final = await check();
+    expect(final.bad.filter((b: string) => !b.startsWith('epoch-ii-auto-0'))).toEqual([]);
   });
 });
