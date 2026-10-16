@@ -98,13 +98,57 @@ export function saveThumbnail(app: App): string | undefined {
   const k = Math.min(out.width / sw, out.height / sh);
   const dw = sw * k;
   const dh = sh * k;
-  ctx.drawImage(full, sx * px, sy * px, sw * px, sh * px, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh);
+  const ox = (out.width - dw) / 2;
+  const oy = (out.height - dh) / 2;
+  ctx.drawImage(full, sx * px, sy * px, sw * px, sh * px, ox, oy, dw, dh);
+  drawThumbCityMarkers(ctx, g, { sx, sy, sw, sh, ox, oy, k });
   for (const q of [0.5, 0.4, 0.3]) {
     let url = out.toDataURL('image/webp', q);
     if (!url.startsWith('data:image/webp')) url = out.toDataURL('image/jpeg', q);
     if (url.length <= THUMB_MAX) return url;
   }
   return undefined;
+}
+
+/**
+ * THUMB-HALF-SIZE-SOFT: at 90x60 the minimap's city icons blur away, so the player's cities
+ * are drawn again on top of the downscaled picture, crisp: a 2x2 dot in the civ colour, and the
+ * capital (Palace) as a gold 6 px star with a thin dark outline.
+ */
+function drawThumbCityMarkers(
+  ctx: CanvasRenderingContext2D,
+  g: NonNullable<App['game']>,
+  f: { sx: number; sy: number; sw: number; sh: number; ox: number; oy: number; k: number }
+): void {
+  const pid = g.config.playerCivId;
+  const color = CIVS[pid]?.color ?? '#f0e6c8';
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  const mine = g.cities.filter((c) => c.civId === pid && c.x >= f.sx && c.x < f.sx + f.sw && c.y >= f.sy && c.y < f.sy + f.sh);
+  // Even pixel positions: a 2x2 dot then fills one whole chroma block of the webp/jpeg
+  // encoding (4:2:0) instead of being smeared across four.
+  const even = (v: number) => Math.round(v / 2) * 2;
+  const at = (c: { x: number; y: number }) => [even(f.ox + (c.x - f.sx + 0.5) * f.k), even(f.oy + (c.y - f.sy + 0.5) * f.k)] as const;
+  const capital = mine.find((c) => c.buildings.includes('palace')) ?? null;
+  for (const c of mine) {
+    if (c === capital) continue;
+    // No dark backing: an empire's cities sit ~2 px apart here, and backings would merge
+    // into one dark blot over the player's land.
+    const [x, y] = at(c);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  if (capital) {
+    // A gold 4x4 star (corners cut) on a dark backing.
+    const [x, y] = at(capital);
+    ctx.fillStyle = 'rgba(6, 8, 12, 0.85)';
+    ctx.fillRect(x - 1, y - 2, 6, 8);
+    ctx.fillRect(x - 2, y - 1, 8, 6);
+    ctx.fillStyle = '#ffd34d';
+    ctx.fillRect(x, y - 1, 4, 6);
+    ctx.fillRect(x - 1, y, 6, 4);
+  }
+  ctx.restore();
 }
 
 /** Save the running game under a player-chosen name. Same name = overwrite that save. */

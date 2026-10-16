@@ -42,6 +42,8 @@ import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
   showSaves,
+  refreshSavesInPlace,
+  prewarmSaveThumbs,
   clearSaveNameDraft,
   spaceFlights,
   renderLogTab,
@@ -783,11 +785,13 @@ export class App {
     // THUMB-HALF-SIZE: older 180x120 thumbnails are re-encoded at 90x60 in idle slices.
     (window as unknown as { __epochThumbShrink: typeof thumbShrinkDebug }).__epochThumbShrink = thumbShrinkDebug;
     scheduleThumbShrink(() => {
-      const host = this.root.querySelector('[data-testid="saves-modal"]');
-      if (!host) return;
-      if (this.screen === 'saves') this.showSaves();
-      else if (this.screen === 'title') this.showSaves(true);
+      // THUMB-DONE-RERENDER-LONGTASK: an open Save/Load updates in place (meter, sizes,
+      // changed pictures), never a rebuild of every card.
+      refreshSavesInPlace(this);
+      prewarmSaveThumbs();
     });
+    // THUMBS-BLACK-ON-REOPEN: the cards' pictures are decoded before Save/Load first opens.
+    setTimeout(() => prewarmSaveThumbs(), 2500);
   }
 
   start(): void {

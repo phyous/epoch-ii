@@ -629,6 +629,9 @@
 /* THUMB-HALF-SIZE: thumbnails are stored at 90x60 and shown at 120x80 (96x64 on phones),
    a non-integer scale: smooth scaling keeps coastlines even (pixelated doubles some rows). */
 .sv-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; aspect-ratio: 3 / 2; }
+/* THUMBS-BLACK-ON-REOPEN: a picture still decoding sits on parchment, never a black box. */
+.sv-thumb[data-thumb-key] { background: #e3d5b4; }
+.sv-thumb.is-loading { background: linear-gradient(135deg, #eadfc4, #d8c8a2); }
 .sv-thumb::after {
   content: '';
   position: absolute;
