@@ -4734,6 +4734,22 @@ export class App {
             : 'at size 1 it does not shrink, but it cannot grow';
         const fed = g.bestLayoutFood(c) >= 0;
         let cause = '';
+        // WARNING-CAUSE-INCOMPLETE: every tile of its radius another of our cities works that
+        // would feed it — one named in full, several counted by city: "3 of its tiles are
+        // worked by Liverpool (1) and Canterbury (2)".
+        const takenPhrase = (): string => {
+          const all = g.starvingTakenTiles(c);
+          if (!all.length) return '';
+          if (all.length === 1) {
+            const p = where(all[0]!);
+            return `its ${p.terrain} tile to the ${p.dir} is worked by ${all[0]!.by.name}`;
+          }
+          const by = new Map<string, number>();
+          for (const t of all) by.set(t.by.name, (by.get(t.by.name) ?? 0) + 1);
+          const names = [...by].map(([n, k]) => (by.size > 1 ? `${n} (${k})` : n));
+          const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+          return `${all.length} of its tiles are worked by ${list}`;
+        };
         if (blocked.length) {
           const w = blocked.map((o) => {
             const p = where(o);
@@ -4746,15 +4762,12 @@ export class App {
               ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.unit)}`
               : `its tiles to the ${w.map((x) => x.dir).join(' and ')} are blocked by ${w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units'}`;
           // LENDER-CITY-STARVES: a tile it could fall back on that a neighbour needs is named too.
-          const taken = fed ? null : g.starvingTakenTile(c);
-          const tp = taken ? where(taken) : null;
-          cause = `${by_}, ${fed ? 'but Auto-assign can feed it' : taken && tp ? `and its ${tp.terrain} tile to the ${tp.dir} is worked by ${taken.by.name}` : 'and no layout feeds it'}`;
+          const taken = fed ? '' : takenPhrase();
+          cause = `${by_}, ${fed ? 'but Auto-assign can feed it' : taken ? `and ${taken}` : 'and no layout feeds it'}`;
         } else {
-          const taken = g.starvingTakenTile(c);
-          if (taken) {
-            const p = where(taken);
-            cause = `its ${p.terrain} tile to the ${p.dir} is worked by ${taken.by.name}${fed ? ', but Auto-assign can feed it' : ''}`;
-          } else cause = fed ? 'Auto-assign can feed it' : 'no layout feeds it';
+          const taken = takenPhrase();
+          if (taken) cause = `${taken}${fed ? ', but Auto-assign can feed it' : ''}`;
+          else cause = fed ? 'Auto-assign can feed it' : 'no layout feeds it';
         }
         // BLOCKED-TILE-NO-FALLBACK: a unit on the tile that fed the city — said every turn,
         // whatever the granary holds; otherwise up to 5 turns out (or at once when fresh).
@@ -8784,12 +8797,14 @@ export class App {
           actionText = `Worked by ${worker?.name ?? 'another city'}`;
         } else if (state === 'blocked') {
           const who = block?.kind === 'foreign' ? CIVS[block.civId]?.adjective ?? 'foreign' : null;
-          actionHtml = who
-            ? `Inside ${escAttr(who)} land — can’t be worked.`
+          // BLOCKED-TILE-TIP-NO-CAUSE: the desktop text names the cause like the phone sheet.
+          const why = who
+            ? `Inside ${who} land — can’t be worked.`
             : block?.kind === 'city'
               ? 'Another city stands here — can’t be worked.'
               : `${this.unitOnTileLabel(city, wrapX(g.map, city.x + dx), city.y + dy)} stands here — can’t be worked.`;
-          actionText = 'Cannot be worked';
+          actionHtml = escAttr(why);
+          actionText = why;
         } else {
           const preview = previewYieldIfToggle(city, g.map, civ, dist, g.cities, dx, dy);
           tipAction = preview.action;
@@ -8801,10 +8816,19 @@ export class App {
           } else if (preview.action === 'work' || preview.action === 'swap') {
             let tail = '';
             let tailText = '';
+            // TILE-SWAP-DELTA-ABSOLUTE: a swap shows the change against the tile it replaces.
+            let gain: { food: number; shields: number; trade: number } = absY;
+            let gainHtml = '';
+            let gainText = '';
             if (preview.action === 'swap' && preview.dropped) {
               const dt = tileAt(g.map, city.x + preview.dropped.dx, city.y + preview.dropped.dy);
               if (dt) {
                 const dy2 = tileBaseYield(dt, civ, yieldFlags);
+                gain = { food: absY.food - dy2.food, shields: absY.shields - dy2.shields, trade: absY.trade - dy2.trade };
+                const shown = YK.filter(([k]) => absY[k] !== 0 || dy2[k] !== 0);
+                const sgn = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+                gainHtml = shown.map(([k, icon]) => `<span class="cg-yp">${sgn(gain[k])}${ico(icon)}</span>`).join(' ') || '<span class="cg-yp">no change</span>';
+                gainText = shown.map(([k, , word]) => `${sgn(gain[k])} ${word === 'shield' ? nounFor(Math.abs(gain[k]), word) : word}`).join(' ') || 'no change';
                 tail = `, replaces ${escAttr(capitalizeTerrain(dt.terrain))} (${yieldPhrase(dy2, false)})`;
                 tailText = `, replaces ${capitalizeTerrain(dt.terrain)} (${yieldWords(dy2, false)})`;
               }
@@ -8815,8 +8839,8 @@ export class App {
               tail = ', uses an idle citizen';
               tailText = tail;
             }
-            actionHtml = `<b>Work this tile:</b> ${yieldPhrase(absY, true)}${tail}`;
-            actionText = `Work this tile: ${yieldWords(absY, true)}${tailText}`;
+            actionHtml = `<b>Work this tile:</b> ${gainHtml || yieldPhrase(gain, true)}${tail}`;
+            actionText = `Work this tile: ${gainText || yieldWords(gain, true)}${tailText}`;
             confirmLabel = 'Work this tile';
           } else {
             actionHtml = 'No citizen can be moved here right now.';

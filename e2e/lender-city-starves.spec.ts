@@ -139,7 +139,8 @@ test.describe('LENDER-CITY-STARVES', () => {
     const s = await state(page, ids);
     expect(s.fol).toBeLessThan(0);
     const warn = s.warnings.find((t) => t.startsWith('Folkestone is starving'));
-    // Either of Dover's two east grassland tiles (Folkestone's west / south-west) would feed it.
-    expect(warn).toMatch(new RegExp(`^Folkestone is starving \\(${s.fol} food/turn\\): its grassland tile to the (?:west|south-west) is worked by Dover — it will shrink next turn\\.$`));
+    // Both of Dover's east grassland tiles (Folkestone's west / south-west) would feed it:
+    // WARNING-CAUSE-INCOMPLETE counts every one.
+    expect(warn).toMatch(new RegExp(`^Folkestone is starving \\(${s.fol} food/turn\\): 2 of its tiles are worked by Dover — it will shrink next turn\\.$`));
   });
 });
