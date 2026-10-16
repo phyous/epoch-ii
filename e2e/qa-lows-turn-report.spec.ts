@@ -373,7 +373,7 @@ test.describe('research, food and arrangement wording', () => {
         return { name: c.name, warn };
       }, withSettler);
     const a = await stage(false);
-    expect(a.warn.some((t: string) => new RegExp(`^${a.name} is starving \\(-\\d+ food/turn\\): at size 1 it does not shrink, but it cannot grow\\.$`).test(t))).toBe(true);
+    expect(a.warn.some((t: string) => new RegExp(`^${a.name} is starving \\(-\\d+ food/turn\\): (?:no layout feeds it|Auto-assign can feed it) — at size 1 it does not shrink, but it cannot grow\\.$`).test(t))).toBe(true);
     expect(a.warn.join(' | ')).not.toMatch(/will shrink/);
     const box = page.getByTestId('food-box');
     await expect(box).toContainText('Food deficit: a size 1 city cannot grow');
@@ -381,7 +381,7 @@ test.describe('research, food and arrangement wording', () => {
     await expect(page.locator('.city-growth .city-eyebrow-r')).toHaveText('not growing');
     // A supported Settler is disbanded instead (engine and text agree).
     const b = await stage(true);
-    expect(b.warn.some((t: string) => t.startsWith(`${b.name} is starving (`) && t.endsWith('): a Settler will be disbanded next turn.'))).toBe(true);
+    expect(b.warn.some((t: string) => t.startsWith(`${b.name} is starving (`) && /\): (?:no layout feeds it|Auto-assign can feed it) — a Settler will be disbanded next turn\.$/.test(t))).toBe(true);
     await expect(page.getByTestId('food-box')).toContainText(/Settler disbanded in \d+ turn/);
     const gone = await page.evaluate(() => {
       const g = (window as unknown as W).__epochGame;
