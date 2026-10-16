@@ -4713,39 +4713,50 @@ export class App {
         const blocked = Array.isArray(c.displaced) ? c.displaced : [];
         // BLOCKED-TILE-NO-FALLBACK: a unit on the tile that fed the city, and no layout that
         // feeds it — said every turn, plainly, whatever the granary holds.
-        let blockedText = '';
+        // LENDER-CITY-STARVES: every starvation warning names its cause — a blocked tile and its
+        // unit, a tile another of our cities works, or that no layout feeds it.
+        const where = (o: { dx: number; dy: number }) => {
+          const x = wrapX(g.map, c.x + o.dx);
+          const y = c.y + o.dy;
+          const t = g.map.tiles[y]?.[x];
+          const terrain = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'food').toLowerCase() : 'food';
+          const dir = `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
+          return { terrain, dir, x, y };
+        };
+        const tail = foodUnit
+          ? `${foodWho} will be disbanded ${when}`
+          : c.size > 1
+            ? `it will shrink ${when}`
+            : 'at size 1 it does not shrink, but it cannot grow';
+        const fed = g.bestLayoutFood(c) >= 0;
+        let cause = '';
         if (blocked.length) {
-          const where = (o: { dx: number; dy: number }) => {
-            const x = wrapX(g.map, c.x + o.dx);
-            const y = c.y + o.dy;
-            const t = g.map.tiles[y]?.[x];
-            const terrain = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'food').toLowerCase() : 'food';
-            const dir = `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
-            return { terrain, dir, unit: this.unitOnTileLabel(c, x, y) };
-          };
-          const w = blocked.map(where);
+          const w = blocked.map((o) => {
+            const p = where(o);
+            return { ...p, unit: this.unitOnTileLabel(c, p.x, p.y) };
+          });
           const first = w[0]!;
           const lower = (u: string) => u.charAt(0).toLowerCase() + u.slice(1);
           const by_ =
             w.length === 1
               ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.unit)}`
               : `its tiles to the ${w.map((x) => x.dir).join(' and ')} are blocked by ${w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units'}`;
-          const fed = g.bestLayoutFood(c) >= 0;
-          const tail = foodUnit
-            ? `${foodWho} will be disbanded ${when}`
-            : c.size > 1
-              ? `it will shrink ${when}`
-              : 'at size 1 it does not shrink, but it cannot grow';
-          blockedText = `${head}: ${by_}, ${fed ? 'but Auto-assign can feed it' : 'and no layout feeds it'} — ${tail}.`;
+          // LENDER-CITY-STARVES: a tile it could fall back on that a neighbour needs is named too.
+          const taken = fed ? null : g.starvingTakenTile(c);
+          const tp = taken ? where(taken) : null;
+          cause = `${by_}, ${fed ? 'but Auto-assign can feed it' : taken && tp ? `and its ${tp.terrain} tile to the ${tp.dir} is worked by ${taken.by.name}` : 'and no layout feeds it'}`;
+        } else {
+          const taken = g.starvingTakenTile(c);
+          if (taken) {
+            const p = where(taken);
+            cause = `its ${p.terrain} tile to the ${p.dir} is worked by ${taken.by.name}${fed ? ', but Auto-assign can feed it' : ''}`;
+          } else cause = fed ? 'Auto-assign can feed it' : 'no layout feeds it';
         }
-        const soon = turns <= 5 || fresh;
-        const text = blockedText
-          ? blockedText
-          : foodUnit
-            ? soon ? `${head}: ${foodWho} will be disbanded ${when}.` : ''
-            : c.size > 1
-              ? soon ? `${head}: it will shrink ${when}.` : ''
-              : turns === 1 || fresh ? `${head}: at size 1 it does not shrink, but it cannot grow.` : '';
+        // BLOCKED-TILE-NO-FALLBACK: a unit on the tile that fed the city — said every turn,
+        // whatever the granary holds; otherwise up to 5 turns out (or at once when fresh).
+        const soon = turns <= 5 || fresh || blocked.length > 0;
+        const show = foodUnit || c.size > 1 ? soon : turns === 1 || fresh || blocked.length > 0;
+        const text = show ? `${head}: ${cause} — ${tail}.` : '';
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {

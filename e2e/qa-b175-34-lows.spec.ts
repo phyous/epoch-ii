@@ -338,7 +338,8 @@ test.describe('QA #117 / #118 leftovers', () => {
     await fill(200);
     await input.fill('Second');
     await page.getByTestId('save-named-btn').click();
-    await expect(page.getByTestId('save-error')).toContainText(/Storage is full/);
+    // QA on #120: the error says why the remaining autosave was not used to make room.
+    await expect(page.getByTestId('save-error')).toContainText('Storage is full — delete a save slot to make room. Your newest autosave is kept on purpose, so there is always one to go back to.');
     expect(await autos()).toEqual(['epoch-ii-auto-1']);
     await expect(page.getByTestId('save-storage-hint')).toHaveText(/^Full: /);
     await page.evaluate(() => localStorage.removeItem('epoch-ii-test-rest'));

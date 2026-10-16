@@ -432,6 +432,15 @@ export interface City {
    * (Game.governCity); entries go once the unit is gone (optional; old saves omit it).
    */
   displaced?: WorkedOffset[];
+  /**
+   * LENDER-CITY-STARVES: tiles this city borrowed from another of its civ's cities because a
+   * foreign unit blocked one of its own (Game.borrowSharedTile). Absolute map coordinates; the
+   * lender takes a tile back as soon as it would starve, and every tile goes back once the
+   * borrower's blocked tiles are free (optional; old saves omit it).
+   */
+  borrowed?: { from: number; x: number; y: number }[];
+  /** LENDER-CITY-STARVES: the turn this city last took a lent tile back (no re-borrow for a while). */
+  reclaimedTurn?: number;
   /** Player build queue: started in order when current production completes (optional; old saves omit it). */
   queue?: string[];
   /**
