@@ -98,8 +98,10 @@ test.describe('LOG-FOG-ALLOWLIST', () => {
       const barb = g.civs.find((c: any) => c.isBarbarian)?.id ?? 99;
       const e = (o: any) => g.logEntryVisible({ turn: 1, kind: 'info', ...o });
       return {
-        untagged: e({ text: 'Teotihuacan needs an Aqueduct to grow.', kind: 'city' }),
-        untaggedTech: e({ text: 'The Aztecs learned Bronze Working.', kind: 'tech' }),
+        // Old untagged lines (LOG-FOG-UNTAGGED-DEFAULT): hidden only when provably foreign.
+        untagged: e({ legacy: true, text: `${g.cities.find((c: any) => c.civId === other).name} needs an Aqueduct to grow.`, kind: 'city' }),
+        untaggedTech: e({ legacy: true, text: `The ${(window as any).__epochCivs?.[other]?.name ?? g.leaderOf(other)} learned Bronze Working.`.replace(/^The (\S+) learned/, `${g.leaderOf(other)} learned`), kind: 'tech' }),
+        untaggedOwn: e({ legacy: true, text: 'Spearman embarked on Trireme.' }),
         mine: e({ text: 'Babylon grew to size 3.', kind: 'city', civIds: [p] }),
         theirCity: e({ text: 'Pharsalos cannot feed a Settler.', kind: 'city', civIds: [other] }),
         theirHut: e({ text: 'The Mongols found 50 gold.', civIds: [other], type: 'hut' }),
@@ -107,7 +109,7 @@ test.describe('LOG-FOG-ALLOWLIST', () => {
         seenCombat: e({ text: 'X defeated Barbarian Archer.', kind: 'combat', civIds: [other], seen: true }),
       };
     });
-    expect(r).toEqual({ untagged: false, untaggedTech: false, mine: true, theirCity: false, theirHut: false, unseenCombat: false, seenCombat: true });
+    expect(r).toEqual({ untagged: false, untaggedTech: false, untaggedOwn: true, mine: true, theirCity: false, theirHut: false, unseenCombat: false, seenCombat: true });
   });
 
   for (const save of ['b176-16-end', 'b176-17-130']) {
@@ -222,4 +224,121 @@ test.describe('PR #130/#131 QA Lows (b176-11-end, real save)', () => {
     expect(r.ownOld).toBe(true);
   });
 
+});
+
+test.describe('LOG-FOG-UNTAGGED-DEFAULT (pre-#132 saves keep their own history)', () => {
+  test('b176-16-end: our own untagged lines show; untagged foreign news stays hidden', async ({ page }) => {
+    test.setTimeout(90_000);
+    await importSave(page, 'b176-16-end');
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const vis = (re: RegExp) => g.logEntries.filter((e: any) => re.test(e.text)).map((e: any) => [e.text, !e.civIds?.length, g.logEntryVisible(e)]);
+      return {
+        mine: [
+          ...vis(/^Babylonians discovered Mathematics!/),
+          ...vis(/^The Babylonians and the Russians sign a peace treaty\./),
+          ...vis(/^Spearman embarked on Trireme\./),
+          ...vis(/^Game loaded\./),
+        ],
+        foreign: [
+          ...vis(/^Rhodes built Spearman|^Pharsalos cannot feed|^Sacked in Charleston|^Barbarian Archer defeated Russian Settler|Barbarians spotted near \(62,30\)|near \(10,20\)/),
+        ],
+      };
+    });
+    const old = r.mine.filter((x: any) => x[1]);
+    expect(old.length).toBeGreaterThanOrEqual(4);
+    expect(old.filter((x: any) => !x[2]).map((x: any) => x[0])).toEqual([]);
+    expect(r.foreign.length).toBeGreaterThan(0);
+    expect(r.foreign.filter((x: any) => x[2]).map((x: any) => x[0])).toEqual([]);
+  });
+});
+
+test.describe('LOG-TAG-STRICT (Overseer review of #134)', () => {
+  test('a new untagged foreign-sounding line is hidden; the same text from an old save shows', async ({ page }) => {
+    test.setTimeout(90_000);
+    await importSave(page, 'b176-16-end');
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const text = 'A Wonder was completed in a distant land.';
+      const fresh = g.makeLogEntry(text, 'city');
+      const old = { ...fresh, legacy: true };
+      const n0 = g.logEntries.length;
+      g.log(text, 'city');
+      const stored = g.logEntries.slice(n0).some((e: any) => e.text === text);
+      // Lines that came with this pre-#132 save are the legacy ones.
+      const untagged = g.logEntries.filter((e: any) => !(e.civIds?.length));
+      return {
+        fresh: g.logEntryVisible(fresh),
+        old: g.logEntryVisible(old),
+        stored,
+        legacyMarked: untagged.length > 0 && untagged.every((e: any) => e.legacy === true),
+      };
+    });
+    expect(r).toEqual({ fresh: false, old: true, stored: false, legacyMarked: true });
+  });
+
+  test('a save written by this build marks nothing legacy on reload', async ({ page }) => {
+    await tiny(page);
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const data = JSON.parse(JSON.stringify(g.serialize()));
+      data.logEntries.push({ turn: g.turn, kind: 'city', text: 'A Wonder was completed in a distant land.' });
+      return { v: data.logTagV };
+    });
+    expect(r.v).toBe(1);
+  });
+
+  test("b175-36-end: every visible foreign line has an embassy with a side (Celts–Chinese via China)", async ({ page }) => {
+    test.setTimeout(90_000);
+    await importSave(page, 'b175-36-end');
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const p = g.config.playerCivId;
+      const emb: number[] = g.playerCiv.embassies ?? [];
+      const barb = (c: number) => !!g.civs[c]?.isBarbarian;
+      const bad: string[] = [];
+      let foreign = 0;
+      for (const e of g.logEntries) {
+        if (!g.logEntryVisible(e) || e.kind === 'victory') continue;
+        let ids: number[] = (e.civIds ?? []).filter((c: number) => !barb(c));
+        if (!ids.length && Number.isInteger(e.cityId)) {
+          const c = g.cities.find((x: any) => x.id === e.cityId);
+          if (c) ids = [c.civId];
+        }
+        if (!ids.length || ids.includes(p)) continue;
+        foreign++;
+        const ok = e.kind === 'diplomacy' ? ids.some((c) => emb.includes(c)) : ids.every((c) => emb.includes(c));
+        if (!ok) bad.push(`T${e.turn} ${e.text}`);
+      }
+      const celtsChina = g.logEntries.filter((e: any) => /The Celts declare war on the Chinese!/.test(e.text));
+      const neither = g.logEntries.filter((e: any) => (e.civIds ?? []).length >= 2 && e.civIds.every((c: number) => !emb.includes(c) && c !== p && !barb(c)));
+      return { foreign, bad, celtsChina: celtsChina.map((e: any) => g.logEntryVisible(e)), neitherShown: neither.filter((e: any) => g.logEntryVisible(e)).map((e: any) => e.text), neither: neither.length };
+    });
+    expect(r.foreign).toBeGreaterThan(30);
+    expect(r.bad).toEqual([]);
+    expect(r.celtsChina.length).toBeGreaterThan(0);
+    expect(r.celtsChina.every(Boolean)).toBe(true);
+    expect(r.neither).toBeGreaterThan(0);
+    expect(r.neitherShown).toEqual([]);
+  });
+});
+
+test.describe('UPRISING-OUT-OF-VIEW-DROPPED', () => {
+  test('b176-16-end: an uprising on an explored tile shows (out of view); on an unexplored tile it stays hidden', async ({ page }) => {
+    test.setTimeout(90_000);
+    await importSave(page, 'b176-16-end');
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const p = g.config.playerCivId;
+      const barb = g.civs.find((c: any) => c.isBarbarian).id;
+      const t = g.map.tiles[43][54];
+      let dark: [number, number] | null = null;
+      for (let y = 0; y < g.map.height && !dark; y++) for (let x = 0; x < g.map.width && !dark; x++) if (!g.map.tiles[y][x].explored?.[p]) dark = [x, y];
+      const line = (x: number, y: number) => `An uprising! Barbarians rise in the hills near (${x},${y})! The Huns threaten our lands.`;
+      const seen = g.makeLogEntry(line(54, 43), 'combat', { x: 54, y: 43 }, [barb]);
+      const unseen = g.makeLogEntry(line(dark![0], dark![1]), 'combat', { x: dark![0], y: dark![1] }, [barb]);
+      return { explored: !!t.explored?.[p], inView: !!t.visible?.[p], seen: g.logEntryVisible(seen), unseen: g.logEntryVisible(unseen) };
+    });
+    expect(r).toEqual({ explored: true, inView: false, seen: true, unseen: false });
+  });
 });
