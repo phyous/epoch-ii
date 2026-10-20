@@ -1336,6 +1336,46 @@ export class Game {
    *    · combat between others: seen on a tile in view when it happened.
    * An untagged line (no civs) is hidden.
    */
+  /**
+   * An old untagged line: shown by default. Hidden only when it resolves to news we would not
+   * have: a foreign civ (named by civ, adjective, leader or city) we have no embassy with, a
+   * dead city with no known owner, or a barbarian / tile line on a tile we have never explored.
+   */
+  private untaggedLineVisible(e: GameLogEntry, text: string): boolean {
+    const pid = this.config.playerCivId;
+    if (e.type === 'hut') return false;
+    if (/^(You|Your|Our|We|Us)\b/.test(text)) return true;
+    const me = this.civs[pid];
+    const embassy = (c: number) => Array.isArray(me?.embassies) && me!.embassies.includes(c);
+    const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const named = new Set<number>();
+    for (const civ of this.civs) {
+      if (!civ || civ.isBarbarian || civ.id === BARBARIAN_CIV_ID) continue;
+      const d = CIVS[civ.id];
+      const words = [d?.name, d?.adjective, this.leaderOf(civ.id)].filter((w): w is string => !!w && w.length > 2);
+      if (words.length && new RegExp(`\\b(${words.map(esc).join('|')})\\b`).test(text)) named.add(civ.id);
+    }
+    if (named.has(pid)) return true;
+    if (Number.isInteger(e.cityId) && !this.cities.some((c) => c.id === e.cityId)) {
+      // The city is gone; its name may now belong to someone else's city (Rhodes).
+      const same = this.cities.find((c) => text.includes(c.name));
+      if (!same || same.civId !== pid) return false;
+      return true;
+    }
+    for (const c of this.cities) if (new RegExp(`\\b${esc(c.name)}\\b`).test(text)) named.add(c.civId);
+    if (named.has(pid)) return true;
+    const foreign = [...named].filter((c) => c !== pid && c !== BARBARIAN_CIV_ID && !this.civs[c]?.isBarbarian);
+    if (foreign.some((c) => !embassy(c))) return false;
+    if (/Barbarian|uprising/i.test(text) || Game.RAID_LOG.test(text)) {
+      const m = /(?:off|near) ([^(]+?) \(/.exec(text);
+      const city = m ? this.cities.find((c) => c.name === m[1]) : undefined;
+      const at = city ?? (e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : null);
+      if (!at) return true;
+      return !!(this.map?.tiles[at.y]?.[at.x] as { explored?: Record<number, boolean> } | undefined)?.explored?.[pid];
+    }
+    return true;
+  }
+
   logEntryVisible(e: GameLogEntry): boolean {
     const kind = e.kind;
     const text = typeof e.text === 'string' ? e.text : '';
@@ -1350,7 +1390,9 @@ export class Game {
       if (c) subj = [c.civId];
     }
     if (subj.includes(pid)) return true;
-    if (!subj.length) return false;
+    // LOG-FOG-UNTAGGED-DEFAULT: most lines saved before #132 carry no civ tags, our own history
+    // included. An untagged line shows unless it can be shown to be foreign news.
+    if (!subj.length) return this.untaggedLineVisible(e, text);
     if (e.type === 'hut') return false;
     const me = this.civs[pid];
     const barb = (c: number) => c === BARBARIAN_CIV_ID || !!this.civs[c]?.isBarbarian;

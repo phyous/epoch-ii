@@ -98,8 +98,10 @@ test.describe('LOG-FOG-ALLOWLIST', () => {
       const barb = g.civs.find((c: any) => c.isBarbarian)?.id ?? 99;
       const e = (o: any) => g.logEntryVisible({ turn: 1, kind: 'info', ...o });
       return {
-        untagged: e({ text: 'Teotihuacan needs an Aqueduct to grow.', kind: 'city' }),
-        untaggedTech: e({ text: 'The Aztecs learned Bronze Working.', kind: 'tech' }),
+        // Old untagged lines (LOG-FOG-UNTAGGED-DEFAULT): hidden only when provably foreign.
+        untagged: e({ text: `${g.cities.find((c: any) => c.civId === other).name} needs an Aqueduct to grow.`, kind: 'city' }),
+        untaggedTech: e({ text: `The ${(window as any).__epochCivs?.[other]?.name ?? g.leaderOf(other)} learned Bronze Working.`.replace(/^The (\S+) learned/, `${g.leaderOf(other)} learned`), kind: 'tech' }),
+        untaggedOwn: e({ text: 'Spearman embarked on Trireme.' }),
         mine: e({ text: 'Babylon grew to size 3.', kind: 'city', civIds: [p] }),
         theirCity: e({ text: 'Pharsalos cannot feed a Settler.', kind: 'city', civIds: [other] }),
         theirHut: e({ text: 'The Mongols found 50 gold.', civIds: [other], type: 'hut' }),
@@ -107,7 +109,7 @@ test.describe('LOG-FOG-ALLOWLIST', () => {
         seenCombat: e({ text: 'X defeated Barbarian Archer.', kind: 'combat', civIds: [other], seen: true }),
       };
     });
-    expect(r).toEqual({ untagged: false, untaggedTech: false, mine: true, theirCity: false, theirHut: false, unseenCombat: false, seenCombat: true });
+    expect(r).toEqual({ untagged: false, untaggedTech: false, untaggedOwn: true, mine: true, theirCity: false, theirHut: false, unseenCombat: false, seenCombat: true });
   });
 
   for (const save of ['b176-16-end', 'b176-17-130']) {
@@ -222,4 +224,31 @@ test.describe('PR #130/#131 QA Lows (b176-11-end, real save)', () => {
     expect(r.ownOld).toBe(true);
   });
 
+});
+
+test.describe('LOG-FOG-UNTAGGED-DEFAULT (pre-#132 saves keep their own history)', () => {
+  test('b176-16-end: our own untagged lines show; untagged foreign news stays hidden', async ({ page }) => {
+    test.setTimeout(90_000);
+    await importSave(page, 'b176-16-end');
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const vis = (re: RegExp) => g.logEntries.filter((e: any) => re.test(e.text)).map((e: any) => [e.text, !e.civIds?.length, g.logEntryVisible(e)]);
+      return {
+        mine: [
+          ...vis(/^Babylonians discovered Mathematics!/),
+          ...vis(/^The Babylonians and the Russians sign a peace treaty\./),
+          ...vis(/^Spearman embarked on Trireme\./),
+          ...vis(/^Game loaded\./),
+        ],
+        foreign: [
+          ...vis(/^Rhodes built Spearman|^Pharsalos cannot feed|^Sacked in Charleston|^Barbarian Archer defeated Russian Settler|Barbarians spotted near \(62,30\)|near \(10,20\)/),
+        ],
+      };
+    });
+    const old = r.mine.filter((x: any) => x[1]);
+    expect(old.length).toBeGreaterThanOrEqual(4);
+    expect(old.filter((x: any) => !x[2]).map((x: any) => x[0])).toEqual([]);
+    expect(r.foreign.length).toBeGreaterThan(0);
+    expect(r.foreign.filter((x: any) => x[2]).map((x: any) => x[0])).toEqual([]);
+  });
 });
