@@ -62,6 +62,28 @@ test.describe('WONDER-EMBASSY-LOST', () => {
     expect(r.granted).toBe(true);
     expect(r.after).toEqual(r.before);
   });
+
+  test('a Diplomat embassy over a wonder-granted one is real: it outlasts the wonder', async ({ page }) => {
+    await importSave(page, 'b176-27-end');
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame as any;
+      const me = g.playerCiv;
+      const ours = g.cities.find((c: any) => c.civId === me.id);
+      const usa = g.cities.find((c: any) => c.civId === 4);
+      // The wonder now sits in barbarian-held Babylon; hand it to one of our cities.
+      for (const c of g.cities) c.buildings = c.buildings.filter((b: string) => b !== 'marco_polo');
+      ours.buildings.push('marco_polo');
+      g.applyWonderUpkeep(me);
+      const granted = me.embassies.includes(4) && me.embassies.includes(9);
+      const offered = !!g.spyMenu(g.spawnUnit(me.id, 'envoy', usa.x, usa.y))?.missions.some((m: any) => m.id === 'embassy');
+      const env = g.units.filter((u: any) => u.civId === me.id && u.typeId === 'envoy').pop();
+      g.doSpy(env, 'embassy');
+      ours.buildings = ours.buildings.filter((b: string) => b !== 'marco_polo');
+      g.applyWonderUpkeep(me);
+      return { granted, offered, usa: me.embassies.includes(4), ger: me.embassies.includes(9), shape: Array.isArray(me.embassies) && me.embassies.every(Number.isInteger) };
+    });
+    expect(r).toEqual({ granted: true, offered: true, usa: true, ger: false, shape: true });
+  });
 });
 
 test('MOMENT-NO-X: the historians report closes from an X', async ({ page }) => {

@@ -156,7 +156,7 @@ export function spyActionsAvailable(unit: Unit, city: City, actor?: CivState, ta
   if (city.civId === unit.civId) return [];
   const agent = isAgent(unit);
   const acts: SpyAction[] = [];
-  if (!actor || !actor.embassies.includes(city.civId)) acts.push('embassy');
+  if (!actor || !actor.embassies.includes(city.civId) || actor.wonderEmbassies?.includes(city.civId)) acts.push('embassy');
   acts.push('investigate');
   if (!actor || !target || stealableTechs(actor, target).length) {
     if (agent || !actor || !cityRobbedBy(city, actor.id)) acts.push('steal_tech');
@@ -242,6 +242,12 @@ export function performSpyAction(
   if (action === 'embassy') {
     if (target.isBarbarian) {
       return { success: true, consumed: !agent, message: `Our ${name} meets the barbarian chieftain, Attila. There is no one to treat with.` };
+    }
+    // WONDER-EMBASSY-LOST: a Diplomat embassy is permanent (Civ II). One over a wonder-granted
+    // embassy becomes real, so it outlasts the wonder.
+    if (actor.wonderEmbassies?.includes(target.id)) {
+      actor.wonderEmbassies = actor.wonderEmbassies.filter((id) => id !== target.id);
+      return { success: true, consumed: !agent, message: `Embassy established with the ${civName}.` };
     }
     if (actor.embassies.includes(target.id)) {
       return { success: false, consumed: false, message: 'Embassy already established.' };
