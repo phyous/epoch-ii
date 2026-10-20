@@ -50,6 +50,18 @@ export const COMMODITIES: Commodity[] = [
   { id: 'uranium', name: 'Uranium', mult: 4 },
 ];
 
+/**
+ * TRADE-ANACHRONISTIC-GOODS (b176-8): goods a report names only once the player can know of
+ * them (Oil at AD381 read as a leak). Caravan delivery itself is unchanged.
+ */
+export const COMMODITY_TECH: Partial<Record<string, string>> = { oil: 'refining', uranium: 'atomic_theory' };
+
+/** Whether this civ knows of a commodity (for reports). */
+export function commodityKnown(techs: readonly string[], id: string): boolean {
+  const t = COMMODITY_TECH[id];
+  return !t || techs.includes(t);
+}
+
 export function commodityName(id: string | null | undefined): string {
   return COMMODITIES.find((c) => c.id === id)?.name ?? 'Hides';
 }

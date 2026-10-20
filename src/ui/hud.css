@@ -870,7 +870,10 @@
    dimming backdrop that sits over the report — its X looked live but the backdrop took the
    press. While a picker is up the report steps aside (its fade clock is held: covered.ts) and
    comes back when the picker closes. */
-.hud2:has(.overlay:not(.hidden) .science-picker-modal) .turn-report { visibility: hidden; pointer-events: none; }
+/* SAVE-DIALOG-REPORT-SHOWS-THROUGH (b176-8): the Save / Load window fades in over the map; the
+   report must not read through it either. */
+.hud2:has(.overlay:not(.hidden) .science-picker-modal) .turn-report,
+.hud2:has(.overlay:not(.hidden) [data-testid="saves-modal"]) .turn-report { visibility: hidden; pointer-events: none; }
 @keyframes turn-report-in {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to { opacity: 1; transform: translate(-50%, 0); }

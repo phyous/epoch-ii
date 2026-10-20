@@ -433,7 +433,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const atWar = st === 'war';
   const tribute = tributeAmount(g, pid, civId);
   const treasury = Math.max(0, Math.floor(me.gold));
-  const giftAmts = [25, 50, 100, 200].filter((n) => n <= treasury);
+  // GIFT-DEFAULTS-TO-TREASURY (b176-8): with 15 gold the only choice was "All (15)". Offer
+  // small sums below the treasury; the smallest is the default, "All" is always last.
+  const giftAmts = [1, 5, 10, 25, 50, 100, 200].filter((n) => n < treasury && (n >= 5 || treasury < 10));
   const buyFirst = takeList[0];
   const sellFirst = giveList[0];
   const ask = buyFirst ? techAskPrice(g, civId, pid, buyFirst) : 0;

@@ -610,7 +610,8 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   const commitNamed = () => {
     const typed = nameInput.value;
     const r = saveNamed(app, typed);
-    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
+    // SAVE-TOAST-MISSED (b176-8): 1.8 s was gone before a slow glance; a save confirms for 3.5 s.
+    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok });
     app.saveArmed = null;
     if (!r.ok) {
       // SAVE-STORAGE-FULL (a): a failed save keeps the typed name (and says why, in place).
@@ -880,7 +881,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       app.saveArmed = null;
       const r = key === QUICK_SLOT ? g!.save() : g!.saveToSlot(key);
       if (r.ok) sfxUiConfirm();
-      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : undefined) : 4000, { danger: !r.ok });
+      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok });
       saveErrorLive = r.ok ? null : r.error || 'Save failed';
       showSaves(app, opts);
     })
@@ -1058,6 +1059,9 @@ interface CityRow {
   happy: number;
   unhappy: number;
   disorder: boolean;
+  /** Shields / food a turn spent on units from here (SUMER-STAGNANT-NO-REASON). */
+  upkeepShields: number;
+  upkeepFood: number;
 }
 
 export function cityRows(g: Game): CityRow[] {
@@ -1094,6 +1098,8 @@ export function cityRows(g: Game): CityRow[] {
         happy: city.happy,
         unhappy: city.unhappy,
         disorder,
+        upkeepShields: Math.max(0, y.upkeepShields ?? 0),
+        upkeepFood: Math.max(0, y.upkeepFood ?? 0),
       };
     });
 }
@@ -1153,7 +1159,7 @@ export function renderCitiesTab(app: App): string {
             : r.food < 0
             ? ` <span class="city-flag flag-starving" data-testid="city-flag-starving" title="${r.starveUnit ? `Eats more than it grows: ${esc(r.starveUnit)} will be disbanded` : 'Eats more than it grows: the city will shrink'}">Starving</span>`
             : r.food === 0 && canGrow(r.city)
-              ? ' <span class="city-flag flag-stagnant" data-testid="city-flag-stagnant" title="No food surplus: the city will not grow">Stagnant</span>'
+              ? ` <span class="city-flag flag-stagnant" data-testid="city-flag-stagnant" title="${r.upkeepFood ? `No food surplus: its units eat ${r.upkeepFood} food a turn` : 'No food surplus: its citizens eat all the food it grows'} — the city will not grow">Stagnant</span>`
               : ''
         }${!r.city.production ? ' <span class="city-flag flag-idle" data-testid="city-flag-idle">Idle</span>' : ''}</td>
         <td data-label="Size" class="num">${r.city.size}</td>
@@ -1161,7 +1167,7 @@ export function renderCitiesTab(app: App): string {
         <td data-label="Shields" class="num">${icon('shield')}${r.shields}</td>
         <td data-label="Trade" class="num">${icon('trade')}${r.trade}</td>
         <td data-label="Building" class="c-prod">${esc(r.prod)}</td>
-        <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.coinage || !r.city.production ? '—' : '∞') : `${r.turns}t`}</td>
+        <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.coinage || !r.city.production ? '—' : r.shields <= 0 && r.upkeepShields > 0 && !r.disorder ? `<span class="neg" data-testid="city-done-upkeep" title="0 shields: unit upkeep takes all ${plural(r.upkeepShields, 'shield')} it makes. Rehome or disband a unit.">∞ upkeep</span>` : r.disorder ? '<span class="neg" title="No shields in civil disorder">∞ disorder</span>' : '∞') : `${r.turns}t`}</td>
         <td data-label="Grows in" class="num c-grow" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
         <td data-label="Mood" class="num"><span class="c-mood">${face('happy', r.happy)}${face('content', r.city.content)}${face('unhappy', r.unhappy)}</span></td>
       </tr>`

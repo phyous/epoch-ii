@@ -97,7 +97,7 @@ import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcC
 import { plural, nounFor, aOrAn, wasWere, hasHave } from '../game/plural';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
-import { citySupplies, cityDemands, commodityName, routesOf } from '../game/trade';
+import { citySupplies, cityDemands, commodityName, commodityKnown, routesOf } from '../game/trade';
 import { cityPollution, warmingRisk } from '../game/pollution';
 import { techTempleRelief, techHappyFlat, techAttackBonus, techDefenseBonus } from '../game/techBonuses';
 import * as combatMod from '../game/combat';
@@ -9243,8 +9243,9 @@ export class App {
       verdant: g.hasWonder(civ.id, 'verdant'),
       cleanPower: city.buildings.includes('factory') && hooverPowers(city, civ, g.map, g.cities),
     }).total;
-    const supplies = citySupplies(city, g.map).map(commodityName).join(', ');
-    const demands = cityDemands(city, g.map).map(commodityName).join(', ');
+    const knownGood = (id: string) => commodityKnown(Array.isArray(civ.techs) ? civ.techs : [], id);
+    const supplies = citySupplies(city, g.map).filter(knownGood).map(commodityName).join(', ');
+    const demands = cityDemands(city, g.map).filter(knownGood).map(commodityName).join(', ');
     const routeList = routesOf(city, g.cities)
       .map((r) => {
         const other = g.cities.find((c) => c.id === r.partnerId);

@@ -857,10 +857,20 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
   const theirs = game.cities.filter((c) => c.civId === bId);
   // Shared borders.
   let minD = Infinity;
-  for (const x of mine) for (const y of theirs) minD = Math.min(minD, cheb(game.map, x.x, x.y, y.x, y.y));
+  let pair: [string, string] | null = null;
+  for (const x of mine)
+    for (const y of theirs) {
+      const d = cheb(game.map, x.x, x.y, y.x, y.y);
+      if (d < minD) {
+        minD = d;
+        pair = [x.name, y.name];
+      }
+    }
   const borderW = 1 + Math.max(0, pa.expansion) * 0.5;
-  if (minD <= 5) add('borders', 'Crowded borders', -12 * borderW);
-  else if (minD <= 8) add('borders', 'Close borders', -6 * borderW);
+  // CROWDED-BORDERS-UNEXPLAINED (b176-8, Greeks −18): name the two cities that crowd each other.
+  const where = pair ? ` (${pair[0]} ${minD} tiles from ${pair[1]})` : '';
+  if (minD <= 5) add('borders', `Crowded borders${where}`, -12 * borderW);
+  else if (minD <= 8) add('borders', `Close borders${where}`, -6 * borderW);
   // Military buildup near our cities.
   let near = 0;
   if (mine.length) {
