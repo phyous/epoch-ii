@@ -6663,7 +6663,7 @@ test.describe('Epoch II', () => {
     await expect(sel).toBeVisible();
     await expect(send).toBeEnabled();
     const selected = await sel.inputValue();
-    expect(['5', 'all']).toContain(selected);
+    expect(['1', '5', 'all']).toContain(selected); // b176-12: shared builder, smallest amount first
     // No unaffordable preset selected by default
     expect(selected).not.toBe('50');
     expect(selected).not.toBe('100');
@@ -11414,6 +11414,8 @@ test.describe('play82: log fog + advisor ETA', () => {
         const hidden = `${cityA.name} grew to size ${cityA.size}.`;
         if (g.logEntries.some((e: any) => e.text === hidden)) return { grew: 'LEAKED: ' + hidden, logs: [], status: '' };
         (me.embassies ??= []).push(aId);
+        // b176-11 ruling: an embassy AND the city in view.
+        g.map.tiles[cityA.y][cityA.x].visible[p] = true;
         cityA.food = 9999;
         g.processCity(cityA);
         const grew = `${cityA.name} grew to size ${cityA.size}.`;

@@ -147,7 +147,7 @@ test.describe('b176-5', () => {
     g.completeProduction(c);
     const lines = g.logEntries.slice(n0).map((e) => e.text);
     expect(c.size).toBe(1);
-    expect(lines.some((t) => t === `${c.name} built Settler (size 2 → 1).`), JSON.stringify(lines)).toBe(true);
+    expect(lines.some((t) => t.startsWith(`${c.name} built Settler (size 2 → 1).`)), JSON.stringify(lines)).toBe(true);
   });
 
   test('LOG-FOG-LEAK: a battle between two other powers is logged only where the player sees it', () => {

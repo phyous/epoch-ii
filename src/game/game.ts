@@ -1317,7 +1317,33 @@ export class Game {
       const owner = (at as { civId?: unknown }).civId;
       if (typeof owner === 'number' && Number.isInteger(owner) && owner >= 0) subjects = [owner];
     }
+    const internal0 = kind === 'city' && Game.CITY_INTERNAL_LOG.test(text);
+    const pos0 = Game.logPos(at, text);
+    // LOG-FOG (b176-11): an old line pinned to a foreign city but saved without its civ.
+    if (!subjects.length && (internal0 || kind === 'tech') && pos0.x !== undefined && pos0.y !== undefined) {
+      const c = this.cities.find((q) => q.x === pos0.x && q.y === pos0.y);
+      if (c) subjects = [c.civId];
+    }
+    // BARB-SEA-RAID-FOG-LEAK: older saves keep raid lines without their target's civ.
+    if (!subjects.length) {
+      const m = /Barbarian ships sighted off (.+?) \(/.exec(text);
+      const c = m ? this.cities.find((q) => q.name === m[1]) : undefined;
+      if (c) subjects = [BARBARIAN_CIV_ID, c.civId];
+    }
     if (!subjects.length || subjects.includes(pid)) return true;
+    const me0 = this.civs[pid];
+    const barb = (c: number) => c === BARBARIAN_CIV_ID || !this.civs[c] || !!this.civs[c]!.isBarbarian;
+    const embassy = (c: number) => barb(c) || (Array.isArray(me0?.embassies) && me0!.embassies.includes(c));
+    // LOG-FOG (b176-11, Overseer's ruling): a foreign civ's discoveries are news only through
+    // an embassy; its cities' growth, builds and disorder only through an embassy AND only
+    // for a city the player can see now. Contact alone tells neither.
+    if (kind === 'tech') return subjects.every(embassy);
+    if (internal0) {
+      if (!subjects.every(embassy)) return false;
+      if (pos0.x === undefined || pos0.y === undefined || !this.map) return true;
+      const t = this.map.tiles[pos0.y]?.[pos0.x];
+      return !!(t && Array.isArray(t.visible) && t.visible[pid]);
+    }
     // LOG-FOG-LEAK: a foreign city's own affairs (growth, builds, starvation, disorder, its
     // founding) are what a Civ II embassy reports — contact alone does not tell them. Seen
     // on the map they still show; world news (wonders, captures, revolts) is unaffected.
@@ -1332,6 +1358,13 @@ export class Game {
       if (t && Array.isArray(t.visible) && t.visible[pid]) return true;
     }
     return false;
+  }
+
+  /** The one filter for stored log lines (Advisors → Log and the turn report): lines saved
+   * before a fog rule existed are judged by the same rule as new ones. */
+  logEntryVisible(e: GameLogEntry): boolean {
+    const at = e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : undefined;
+    return this.logVisibleToPlayer(e.text, e.kind, at, e.civIds);
   }
 
   /**
@@ -2367,6 +2400,22 @@ export class Game {
       this.clearGoto(unit);
       return this.gotoFinalStep(unit, gx, gy);
     }
+    // GOTO-ENDS-IN-CITY (b176-9): a land unit sent onto open sea (no ship with room there)
+    // walked to the nearest coast, here into Babylon, and stopped without a word. Civ II
+    // refuses such an order, so do we, and say why. (Sea the player cannot see now may have
+    // been land when last seen: that Goto runs and reports where it was blocked.)
+    const ut0 = this.getUnitType(unit.typeId);
+    const goalTile = this.map.tiles[gy]?.[gx];
+    if (ut0.domain === 'land' && goalTile && isOcean(goalTile) && Array.isArray(goalTile.visible) && goalTile.visible[unit.civId] && !this.cityAt(gx, gy) && !this.canUnitEnter(unit, gx, gy)) {
+      if (unit.civId === this.config.playerCivId) {
+        const msg = `${ut0.name} cannot cross water without a ship.`;
+        this.log(msg, 'info', unit);
+        this.statusMessage = msg;
+      }
+      return false;
+    }
+    // Then GOTO-UNKNOWN-LANDMASS / GOTO-SEA-WANDER: a known open-sea goal for a coast-only ship has no
+    // path (findUnitPath refuses it); an unexplored goal with no way known runs to a stand-in.
     let path = this.findUnitPath(unit, gx, gy, { optimistic: true });
     let far: { x: number; y: number } | undefined;
     if (!path.length) {
@@ -7267,7 +7316,10 @@ export class Game {
 
     this.safely('barbarian spawn', () => {
       const barbMsg = spawnBarbarians(this);
-      if (barbMsg) this.log(barbMsg, 'combat'); // "(x,y)" in the text pins the spot
+      // BARB-SEA-RAID-FOG-LEAK (b176-13): a raid on another civ's city is news only under the
+      // same fog rule as every log line: its owner known, or the landing spot in view.
+      const target = barbMsg ? this.cities.find((c) => barbMsg.includes(` off ${c.name} (`) || barbMsg.includes(` near ${c.name}`)) : undefined;
+      if (barbMsg) this.log(barbMsg, 'combat', undefined, target ? [BARBARIAN_CIV_ID, target.civId] : undefined); // "(x,y)" in the text pins the spot
     });
 
     this.safely('diplomacy', () => diplomacyTick(this));
@@ -7948,10 +8000,20 @@ export class Game {
         city.food = Math.min(city.food, foodNeeded(city) - 1);
         onCityShrinkAssign(city, this.map);
       }
+      const mine = city.civId === this.config.playerCivId;
+      const upBefore = mine ? Math.max(0, this.cityYield(city).upkeepShields ?? 0) : 0;
       this.spawnUnit(city.civId, id, city.x, city.y);
+      // EXPLAIN-SHIELD-DROP (b176-9, Eridu 2 → 1 at T140): a new unit past the government's
+      // free support costs a shield a turn; the build line says so, so the drop has a cause.
+      const upAfter = mine ? Math.max(0, this.cityYield(city).upkeepShields ?? 0) : 0;
+      const upNote = upAfter > upBefore ? ` Unit upkeep now ${upAfter} shield${upAfter === 1 ? '' : 's'}/turn (+${upAfter - upBefore}).` : '';
       // SETTLER-POP-COST-SIZE1 / REPORT-ORDER-GROW-BUILD: a unit that costs population says
       // so, so "grew to size 2" then "built Settlers (size 2 → 1)" reads as one story.
-      this.log(popCost > 0 ? `${city.name} built ${ut.name} (size ${city.size + popCost} → ${city.size}).` : `${city.name} built ${ut.name}.`, 'city', city);
+      this.log(
+        (popCost > 0 ? `${city.name} built ${ut.name} (size ${city.size + popCost} → ${city.size}).` : `${city.name} built ${ut.name}.`) + upNote,
+        'city',
+        city
+      );
       if (city.civId === this.config.playerCivId) sfxUnitBuilt();
     } else {
       const b = BUILDINGS.find((x) => x.id === id);

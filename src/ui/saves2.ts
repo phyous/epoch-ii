@@ -57,22 +57,43 @@ export function saveThumbnail(app: App): string | undefined {
   // THUMB-MARKERS-IGNORE-WRAP-ROTATION: on round maps the minimap is drawn rotated (capital
   // mid-picture), so the crop box and the city markers both work in rotated columns.
   const mx = (x: number) => (((x - off) % W) + W) % W;
-  let x0 = W;
-  let y0 = H;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = 0; y < H; y++) {
-    const row = g.map.tiles[y];
-    if (!row) continue;
-    for (let x = 0; x < W; x++) {
-      if (!row[x]?.explored[pid]) continue;
-      const rx = mx(x);
-      if (rx < x0) x0 = rx;
-      if (rx > x1) x1 = rx;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
+  // THUMB-MOSTLY-BLACK: frame the player's home, not every explored tile. A ship's trail
+  // along a coast (b176, T136+) explored a one-tile strip round the whole world, the box
+  // grew to the full map and the island shrank to a dot on black. Only explored tiles within
+  // HOME_R of the player's cities (units when there are none) are framed; all of them only
+  // when nothing is near.
+  const HOME_R = 10;
+  const anchors: { x: number; y: number }[] = g.cities.filter((c) => c.civId === pid);
+  if (!anchors.length) anchors.push(...g.units.filter((u) => u.civId === pid));
+  const near = (x: number, y: number) =>
+    anchors.some((a) => {
+      let dx = Math.abs(a.x - x);
+      if (g.map.wrap) dx = Math.min(dx, W - dx);
+      return dx <= HOME_R && Math.abs(a.y - y) <= HOME_R;
+    });
+  const frame = (homeOnly: boolean) => {
+    let x0 = W;
+    let y0 = H;
+    let x1 = -1;
+    let y1 = -1;
+    for (let y = 0; y < H; y++) {
+      const row = g.map.tiles[y];
+      if (!row) continue;
+      for (let x = 0; x < W; x++) {
+        if (!row[x]?.explored[pid]) continue;
+        if (homeOnly && !near(x, y)) continue;
+        const rx = mx(x);
+        if (rx < x0) x0 = rx;
+        if (rx > x1) x1 = rx;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
     }
-  }
+    return { x0, y0, x1, y1 };
+  };
+  let box = anchors.length ? frame(true) : frame(false);
+  if (box.x1 < 0) box = frame(false);
+  const { x0, y0, x1, y1 } = box;
   if (x1 < 0) return undefined;
   // Pad the explored box, then grow it to the card's 3:2 aspect (clamped to the map).
   const pad = 2;
