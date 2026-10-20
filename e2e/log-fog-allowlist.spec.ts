@@ -196,3 +196,30 @@ test.describe('b176-16/17 UI Lows', () => {
     expect(r!.got, r!.text).toBe(r!.want);
   });
 });
+
+test.describe('PR #130/#131 QA Lows (b176-11-end, real save)', () => {
+  test('LOG-FOG-STALE-CITYID + BARB-SPOTTED-FAR-AWAY: stale-city and unseen barbarian lines stay hidden', async ({ page }) => {
+    test.setTimeout(90_000);
+    await importSave(page, 'b176-11-end');
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const pat = /^Rhodes built Spearman\.|Barbarians spotted near \(62,30\)|Barbarians rise in the hills near \(10,20\)/;
+      const stored = g.logEntries.filter((e: any) => pat.test(e.text));
+      const rhodes = stored.find((e: any) => /^Rhodes built/.test(e.text));
+      w.__epochApp.showAdvisors('log');
+      const ui = [...document.querySelectorAll('[data-testid="log-view"] li')].map((x) => (x as HTMLElement).innerText).filter((t) => pat.test(t));
+      // A live city of ours still resolves by its stored id when a line is untagged.
+      const mine = g.cities.find((c: any) => c.civId === g.config.playerCivId);
+      const ownOld = g.logEntryVisible({ turn: 1, kind: 'city', text: `${mine.name} built Warriors.`, x: mine.x, y: mine.y, cityId: mine.id });
+      return { n: stored.length, rhodesCity: rhodes?.cityId, rhodesLive: g.cities.some((c: any) => c.id === rhodes?.cityId), vis: stored.filter((e: any) => g.logEntryVisible(e)).map((e: any) => e.text), ui, ownOld };
+    });
+    expect(r.n).toBeGreaterThanOrEqual(3);
+    expect(r.rhodesCity).toBe(151);
+    expect(r.rhodesLive).toBe(false);
+    expect(r.vis).toEqual([]);
+    expect(r.ui).toEqual([]);
+    expect(r.ownOld).toBe(true);
+  });
+
+});

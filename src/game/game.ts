@@ -1341,7 +1341,14 @@ export class Game {
     const text = typeof e.text === 'string' ? e.text : '';
     if (kind === 'victory' || e.tag === 'world') return true;
     const pid = this.config.playerCivId;
-    const subj = Array.isArray(e.civIds) ? e.civIds.filter((c) => Number.isInteger(c)) : [];
+    let subj = Array.isArray(e.civIds) ? e.civIds.filter((c) => Number.isInteger(c)) : [];
+    // LOG-FOG-STALE-CITYID: an old untagged line resolves by its stored city id (never by the
+    // tile, which may hold another city now). A city that no longer exists has no known owner
+    // (saves keep no owner history), so the line stays hidden.
+    if (!subj.length && Number.isInteger(e.cityId)) {
+      const c = this.cities.find((x) => x.id === e.cityId);
+      if (c) subj = [c.civId];
+    }
     if (subj.includes(pid)) return true;
     if (!subj.length) return false;
     if (e.type === 'hut') return false;
