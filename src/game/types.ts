@@ -675,6 +675,8 @@ export interface GameLogEntry {
   seen?: boolean;
   /** LOG-FOG-ALLOWLIST: a message type that is never someone else's news ('hut'). */
   type?: 'hut';
+  /** Loaded from a save made before log lines carried civ tags (pre-#132): default-show applies. */
+  legacy?: boolean;
 }
 
 /**

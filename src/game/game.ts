@@ -1319,7 +1319,7 @@ export class Game {
   /** LOG-FOG-LEAK: a city's internal news (an embassy reports it for a foreign city). */
   static readonly CITY_LOG = /\b(grew to size|grows to size|starved to size|built |must grow|is in civil disorder|restored order|from the queue|cannot continue|Production idle|founded!|needs an Aqueduct|needs a Sewer|cannot feed|cannot support|Sacked|sacked|destroyed by|was destroyed|razed|celebrat|famine|plague|flood|disbanded)/;
   /** Barbarian raid / sighting lines (the named city's tile must be explored). */
-  static readonly RAID_LOG = /Barbarian ships sighted off|Barbarians spotted near|Barbarians? (land|uprising)/;
+  static readonly RAID_LOG = /Barbarian ships sighted off|Barbarians spotted near|Barbarians? (land|uprising)|An uprising!|Barbarians rise in the hills/;
 
   /**
    * LOG-FOG-ALLOWLIST (b176-16, Overseer's rule): the one test for every log line, new or
@@ -1341,6 +1341,20 @@ export class Game {
    * have: a foreign civ (named by civ, adjective, leader or city) we have no embassy with, a
    * dead city with no known owner, or a barbarian / tile line on a tile we have never explored.
    */
+  /** An untagged old line that is provably the player's own (You/Our…, our civ or a live city of ours). */
+  untaggedIsOurs(e: GameLogEntry): boolean {
+    const text = typeof e.text === 'string' ? e.text : '';
+    const pid = this.config.playerCivId;
+    if (/^(You|Your|Our|We|Us)\b/.test(text)) return true;
+    if (Number.isInteger(e.cityId)) {
+      const c = this.cities.find((x) => x.id === e.cityId);
+      if (c) return c.civId === pid;
+    }
+    const d = CIVS[pid];
+    const words = [d?.name, d?.adjective, this.leaderOf(pid)].filter((w): w is string => !!w && w.length > 2);
+    return words.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text));
+  }
+
   private untaggedLineVisible(e: GameLogEntry, text: string): boolean {
     const pid = this.config.playerCivId;
     if (e.type === 'hut') return false;
@@ -1392,13 +1406,16 @@ export class Game {
     if (subj.includes(pid)) return true;
     // LOG-FOG-UNTAGGED-DEFAULT: most lines saved before #132 carry no civ tags, our own history
     // included. An untagged line shows unless it can be shown to be foreign news.
-    if (!subj.length) return this.untaggedLineVisible(e, text);
+    if (!subj.length) return e.legacy === true && this.untaggedLineVisible(e, text);
     if (e.type === 'hut') return false;
     const me = this.civs[pid];
     const barb = (c: number) => c === BARBARIAN_CIV_ID || !!this.civs[c]?.isBarbarian;
     const embassy = (c: number) => Array.isArray(me?.embassies) && me!.embassies.includes(c);
     const others = subj.filter((c) => !barb(c));
-    if (Game.RAID_LOG.test(text)) {
+    // UPRISING-OUT-OF-VIEW-DROPPED: a line whose only subject is the barbarians, pinned to a
+    // tile (sighting, landing, uprising), follows the explored-tile rule like a raid.
+    const barbOnly = subj.every(barb) && e.x !== undefined && e.y !== undefined;
+    if (Game.RAID_LOG.test(text) || barbOnly) {
       const m = /(?:off|near) ([^(]+?) \(/.exec(text);
       const city = m ? this.cities.find((c) => c.name === m[1]) : undefined;
       const at = city ?? (e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : null);
@@ -1455,7 +1472,11 @@ export class Game {
         const older = idx.length - Math.floor(cap / 2);
         // The player's own entries and rare global world events (global warming, its
         // warning, nuclear winter) outlast routine lines (CLIMATE-WARNING-LOG-TRIMMED).
-        const keep = (e: GameLogEntry) => (Array.isArray(e.civIds) && e.civIds.includes(pid) && e.tag !== 'work') || e.tag === 'world';
+        const keep = (e: GameLogEntry) =>
+          (Array.isArray(e.civIds) && e.civIds.includes(pid) && e.tag !== 'work') ||
+          e.tag === 'world' ||
+          // OWN-LOG-GAPS: an old untagged line of ours (pre-#132 saves) outlasts routine news too.
+          (e.legacy === true && !(Array.isArray(e.civIds) && e.civIds.length) && e.tag !== 'work' && this.untaggedIsOurs(e));
         let pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
         if (pick < 0) pick = 0;
         this.logEntries.splice(idx[pick]!, 1);
@@ -9229,6 +9250,8 @@ export class Game {
   serialize(): unknown {
     return {
       saveVersion: this.saveVersion,
+      // LOG-TAG-STRICT: lines in this save were written by the tagged log (#132+).
+      logTagV: 1,
       config: this.config,
       turn: this.turn,
       year: this.year,
@@ -9551,6 +9574,11 @@ export class Game {
     // Do not leave statusMessage undefined/empty (falsy → updateHUD falls back to the
     // last saved log line, e.g. "Barbarians spotted…").
     g.logEntries = Array.isArray(g.logEntries) ? g.logEntries.slice() : [];
+    // LOG-TAG-STRICT: a save from before the tagged log marks its untagged lines as legacy
+    // once; only those get the default-show rule. New lines stay tag-strict.
+    if ((data as { logTagV?: number }).logTagV !== 1) {
+      for (const e of g.logEntries) if (e && !(Array.isArray(e.civIds) && e.civIds.length)) e.legacy = true;
+    }
     g.lastCombatFeedback = null;
     g.playerCityLossAlerts = [];
     g.playerLossDisbands = [];
