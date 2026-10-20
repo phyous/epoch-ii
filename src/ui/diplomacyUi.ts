@@ -35,6 +35,7 @@ import {
   techAskPrice,
   techBidPrice,
   techName,
+  techSeenNameA,
   techValue,
   tradeableTechs,
   traitLabels,
@@ -386,6 +387,16 @@ let answeredCiv: number | null = null;
 /** Width of the footer button that was pressed: its placeholder keeps the spot exactly. */
 let answeredPrimaryW = 0;
 
+/**
+ * GIFT-DEFAULT (b176-8, b176-12): the gold-gift amounts below the whole treasury, smallest
+ * first. Both gift pickers (the audience and the Diplomacy screen's cards) use this, and
+ * add "All (n)" last, so the default (the first option) is never everything unless 1 gold.
+ */
+export function giftAmounts(treasury: number): number[] {
+  const t = Math.max(0, Math.floor(treasury));
+  return [1, 5, 10, 25, 50, 100, 200].filter((n) => n < t && (n >= 5 || t < 10));
+}
+
 export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: string, mood: MeetingState['mood'] = 'neutral'): void {
   const g = host.game;
   const overlay = overlayOf(host);
@@ -435,7 +446,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const treasury = Math.max(0, Math.floor(me.gold));
   // GIFT-DEFAULTS-TO-TREASURY (b176-8): with 15 gold the only choice was "All (15)". Offer
   // small sums below the treasury; the smallest is the default, "All" is always last.
-  const giftAmts = [1, 5, 10, 25, 50, 100, 200].filter((n) => n < treasury && (n >= 5 || treasury < 10));
+  const giftAmts = giftAmounts(treasury);
   const buyFirst = takeList[0];
   const sellFirst = giveList[0];
   const ask = buyFirst ? techAskPrice(g, civId, pid, buyFirst) : 0;
@@ -910,7 +921,7 @@ function eventDetails(g: Game, ev: DiploEvent): string {
     case 'demand-tribute':
       return `<p class="de-detail">Demand: <b>${ev.gold ?? 0} gold</b> · Our treasury: <b data-testid="de-treasury">${Math.floor(me.gold)}</b></p>`;
     case 'propose-tech-swap':
-      return `<p class="de-detail">They offer <b>${esc(techName(ev.giveTech ?? ''))}</b> for our <b>${esc(techName(ev.takeTech ?? ''))}</b>.</p>`;
+      return `<p class="de-detail">They offer <b>${esc(techSeenNameA(g, [ev.from], ev.giveTech ?? ''))}</b> for our <b>${esc(techName(ev.takeTech ?? ''))}</b>.</p>`;
     case 'propose-alliance':
       return ev.enemyId !== undefined
         ? `<p class="de-detail">Common enemy: <b>${esc(CIVS[ev.enemyId]?.name ?? '?')}</b></p>`

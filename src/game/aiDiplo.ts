@@ -27,6 +27,7 @@ import {
   troopsInTerritory,
   techAskPrice,
   techName,
+  techSeenNameA,
   techValue,
   tradeableTechs,
   treatyState,
@@ -409,7 +410,7 @@ export function aiContactHuman(game: Game, civ: CivState, firstWarTurn: number):
           kind: 'propose-tech-swap',
           giveTech: give,
           takeTech: take,
-          text: `Our scholars would share the secrets of ${techName(give)}, ${game.leaderOf(pid)}, in exchange for your ${techName(take)}.`,
+          text: `Our scholars would share the secrets of ${techSeenNameA(game, [civ.id], give)}, ${game.leaderOf(pid)}, in exchange for your ${techName(take)}.`,
         });
         return;
       }

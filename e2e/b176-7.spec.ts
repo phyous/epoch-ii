@@ -35,7 +35,9 @@ test.describe('b176-7', () => {
         el.value = String(sci + 1);
         el.dispatchEvent(new Event('change'));
         if (civ.scienceRate !== sci + 1) continue;
-        out.push({ same: ledger() === before, hint: !!document.querySelector('[data-testid="tax-no-change"]') });
+        // b176-12: the hint now also covers a step whose own column (beakers here) stays put.
+        const beakers = (t: string) => t.split('|')[1]!.replace(/→.*/, '');
+        out.push({ same: ledger() === before || beakers(ledger()) === beakers(before), hint: !!document.querySelector('[data-testid="tax-no-change"]') });
       }
       return out;
     });

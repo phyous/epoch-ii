@@ -986,10 +986,10 @@ export function renderLogTab(app: App): string {
   const f = app.logFilter;
   const entries = coerceArrayProp<GameLogEntry>(g, 'logEntries')
     .map((e, i) => ({ e, i }))
-    .filter(({ e }) => logMatches(e, f))
+    .filter(({ e }) => g.logEntryVisible(e) && logMatches(e, f))
     .reverse();
   const counts = new Map<LogFilter, number>();
-  for (const lf of LOG_FILTERS) counts.set(lf.id, coerceArrayProp<GameLogEntry>(g, 'logEntries').filter((e) => logMatches(e, lf.id)).length);
+  for (const lf of LOG_FILTERS) counts.set(lf.id, coerceArrayProp<GameLogEntry>(g, 'logEntries').filter((e) => g.logEntryVisible(e) && logMatches(e, lf.id)).length);
   const chips = LOG_FILTERS.map(
     (lf) =>
       `<button type="button" class="log-chip${f === lf.id ? ' active' : ''}" data-log-filter="${lf.id}" data-testid="log-filter-${lf.id}" aria-pressed="${f === lf.id}">${lf.label} <span class="log-chip-n">${counts.get(lf.id) ?? 0}</span></button>`
@@ -1167,7 +1167,7 @@ export function renderCitiesTab(app: App): string {
         <td data-label="Shields" class="num">${icon('shield')}${r.shields}</td>
         <td data-label="Trade" class="num">${icon('trade')}${r.trade}</td>
         <td data-label="Building" class="c-prod">${esc(r.prod)}</td>
-        <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.coinage || !r.city.production ? '—' : r.shields <= 0 && r.upkeepShields > 0 && !r.disorder ? `<span class="neg" data-testid="city-done-upkeep" title="0 shields: unit upkeep takes all ${plural(r.upkeepShields, 'shield')} it makes. Rehome or disband a unit.">∞ upkeep</span>` : r.disorder ? '<span class="neg" title="No shields in civil disorder">∞ disorder</span>' : '∞') : `${r.turns}t`}</td>
+        <td data-label="Done in" class="num" data-testid="city-done-${r.city.id}">${g.productionReadyAtTurnEnd(r.city) ? 'next turn' : r.turns == null ? (r.coinage || !r.city.production ? '—' : r.shields <= 0 && r.upkeepShields > 0 && !r.disorder ? `<span class="neg" data-testid="city-done-upkeep" title="0 shields: unit upkeep takes all ${plural(r.upkeepShields, 'shield')} it makes. Rehome or disband a unit.">∞ upkeep</span>` : r.disorder ? '<span class="neg" title="No shields in civil disorder">∞ disorder</span>' : `<span class="neg" data-testid="city-done-noshields" title="${esc(app.zeroShieldReason(r.city) || 'No shields reach the build this turn.')}">∞ no shields</span>`) : `${r.turns}t`}</td>
         <td data-label="Grows in" class="num c-grow" data-testid="city-grow-${r.city.id}">${growCell(r)}</td>
         <td data-label="Mood" class="num"><span class="c-mood">${face('happy', r.happy)}${face('content', r.city.content)}${face('unhappy', r.unhappy)}</span></td>
       </tr>`
