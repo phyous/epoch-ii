@@ -179,7 +179,10 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         const off = g.map.wrap && cap ? ((Math.round(cap.x + 0.5 - W0 / 2) % W0) + W0) % W0 : 0;
         const mx = (x: number) => (((x - off) % W0) + W0) % W0;
         let x0 = W0, y0 = H0, x1 = -1, y1 = -1;
-        for (let y = 0; y < H0; y++) for (let x = 0; x < W0; x++) if (g.map.tiles[y][x].explored[pid]) { const r = mx(x); x0 = Math.min(x0, r); x1 = Math.max(x1, r); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        // THUMB-MOSTLY-BLACK: only explored tiles within 10 of a player city are framed.
+        const homes = g.cities.filter((x: any) => x.civId === pid);
+        const near = (x: number, y: number) => !homes.length || homes.some((a: any) => { let dx = Math.abs(a.x - x); if (g.map.wrap) dx = Math.min(dx, W0 - dx); return dx <= 10 && Math.abs(a.y - y) <= 10; });
+        for (let y = 0; y < H0; y++) for (let x = 0; x < W0; x++) if (g.map.tiles[y][x].explored[pid] && near(x, y)) { const r = mx(x); x0 = Math.min(x0, r); x1 = Math.max(x1, r); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
         let sx = Math.max(0, x0 - 2), sy = Math.max(0, y0 - 2);
         let sw = Math.min(W0, x1 + 3) - sx, sh = Math.min(H0, y1 + 3) - sy;
         if (sw / sh < 1.5) { const want = Math.min(W0, Math.ceil(sh * 1.5)); sx = Math.max(0, Math.min(W0 - want, sx - Math.floor((want - sw) / 2))); sw = want; }
