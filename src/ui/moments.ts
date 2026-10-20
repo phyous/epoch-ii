@@ -395,6 +395,7 @@ export class Moments {
     const controls = `<div class="mo-controls">
         ${remaining > 0 ? `<span class="mo-count" aria-hidden="true">${remaining} more</span><button type="button" class="mo-skipall" data-testid="moment-skip-all">Skip all</button>` : ''}
         <button type="button" class="mo-skip" data-testid="moment-skip" aria-label="Skip">Skip <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 5l8 7-8 7zM14 5l6 7-6 7" fill="currentColor"/></svg></button>
+        <button type="button" class="mo-x" data-testid="moment-close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
       </div>`;
     // Sheets (rival notices) carry their Skip inside the card; ceremonies keep it top-right.
     layer.innerHTML = spec.sheet
@@ -438,7 +439,8 @@ export class Moments {
         e.stopPropagation();
         return;
       }
-      if (t.closest('[data-testid="moment-skip"]')) {
+      // MOMENT-NO-X: every card (the historians' report included) closes from an X like Skip.
+      if (t.closest('[data-testid="moment-skip"], [data-testid="moment-close"]')) {
         sfxUiClick();
         advance();
         return;

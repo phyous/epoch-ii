@@ -1399,6 +1399,9 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
     case 'embassy': {
       if (!from.embassies.includes(toId)) from.embassies.push(toId);
       if (!to.embassies.includes(fromId)) to.embassies.push(fromId);
+      // A real exchange outlives any wonder-granted embassy.
+      from.wonderEmbassies = (from.wonderEmbassies ?? []).filter((id) => id !== toId);
+      to.wonderEmbassies = (to.wonderEmbassies ?? []).filter((id) => id !== fromId);
       adjustAttitude(from, toId, 4);
       adjustAttitude(to, fromId, 4);
       return `The ${cf.name} and the ${ct.name} exchange embassies.`;

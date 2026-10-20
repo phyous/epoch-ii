@@ -8250,7 +8250,17 @@ export class Game {
     // Marco Polo (until Communism) and the Council of Nations (United Nations): an
     // embassy with every civilization.
     if (has('marco_polo') || has('united_nations')) {
-      for (const o of others) if (!civ.embassies.includes(o.id)) civ.embassies.push(o.id);
+      const granted = (civ.wonderEmbassies ??= []);
+      for (const o of others)
+        if (!civ.embassies.includes(o.id)) {
+          civ.embassies.push(o.id);
+          granted.push(o.id);
+        }
+    } else if (civ.wonderEmbassies?.length) {
+      // WONDER-EMBASSY-LOST: the envoys leave with the wonder (captured, sold or obsolete).
+      const gone = new Set(civ.wonderEmbassies);
+      civ.embassies = civ.embassies.filter((id) => !gone.has(id));
+      civ.wonderEmbassies = [];
     }
     if (has('great_library')) {
       const met = others.filter((o) => civ.met.includes(o.id));
@@ -9340,6 +9350,16 @@ export class Game {
       if (!c.alliances) c.alliances = [];
       if (!c.ceasefires) c.ceasefires = [];
       if (!c.embassies) c.embassies = [];
+      // WONDER-EMBASSY-LOST: saves before the fix kept Marco Polo's embassies after the wonder
+      // was lost. Without the wonder, an embassy with a civ never met can only be its leftover.
+      if (!Array.isArray(c.wonderEmbassies)) {
+        c.wonderEmbassies = [];
+        const met = Array.isArray(c.met) ? c.met : [];
+        const civRef = c as CivState;
+        const holds = ['marco_polo', 'united_nations'].some((w) => civHasWonder(civRef, (Array.isArray(data.cities) ? data.cities : []) as City[], w));
+        if (holds) c.wonderEmbassies = c.embassies.filter((id: number) => !met.includes(id));
+        else c.embassies = c.embassies.filter((id: number) => met.includes(id));
+      }
       if (!c.attitudes) c.attitudes = {};
       if (c.scienceRate === undefined) c.scienceRate = 5;
       if (c.luxRate === undefined) c.luxRate = 0;
