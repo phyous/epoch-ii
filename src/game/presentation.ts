@@ -212,6 +212,8 @@ export interface HistoryRow {
   value: number;
   known: boolean;
   isPlayer: boolean;
+  /** TREASURY-UNKNOWN-VS-HISTORIANS: the figure needs an embassy (as in Diplomacy); rank only. */
+  hidden?: boolean;
 }
 
 export interface HistoriansReport {
@@ -270,6 +272,9 @@ export function historiansReport(game: Game, metric?: HistoryMetric): Historians
       value,
       known: civ.id === pid || (me?.met ?? []).includes(civ.id),
       isPlayer: civ.id === pid,
+      // Civ II keeps a rival's treasury and advances behind an embassy; the historians rank
+      // them but do not publish the figure Diplomacy calls "Unknown".
+      hidden: civ.id !== pid && (m === 'wealth' || m === 'advanced') && !(me?.embassies ?? []).includes(civ.id),
     });
   }
   rows.sort((a, b) => b.value - a.value || a.civId - b.civId);

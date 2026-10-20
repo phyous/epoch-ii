@@ -66,6 +66,8 @@ async function starve(page: Page, o: { size: number; food: number }) {
     c.celebrating = false;
     c.worked = [];
     c.specialists = { entertainer: o.size, taxman: 0, scientist: 0 };
+    // SIZE1-STARVING-FALSE: a size-1 city's stall is told the turn it starts (fresh).
+    g.newlyStarving.add(c.id);
     return { name: c.name, warn: app.foresightWarnings().map((x: any) => x.text), id: c.id };
   }, o);
 }
@@ -75,7 +77,7 @@ test.describe('GROWTH-REPORT-STARVING-MISMATCH', () => {
     await boot(page);
     const a = await starve(page, { size: 1, food: 0 });
     const line = a.warn.find((t: string) => t.startsWith(a.name));
-    expect(line).toMatch(new RegExp(`^${a.name} is starving \\(-\\d+ food/turn\\): (?:no layout feeds it|Auto-assign can feed it|its \\w+ tile to the [a-z-]+ is worked by \\w+(?:, but Auto-assign can feed it)?) — at size 1 it does not shrink, but it cannot grow\\.$`));
+    expect(line).toMatch(new RegExp(`^${a.name} cannot grow \\(-\\d+ food/turn\\): (?:no layout feeds it|Auto-assign can feed it|its \\w+ tile to the [a-z-]+ is worked by \\w+(?:, but Auto-assign can feed it)?) — at size 1 it does not shrink\\.$`));
     expect(a.warn.join(' | ')).not.toContain('no food surplus');
   });
 

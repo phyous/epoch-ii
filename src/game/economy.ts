@@ -1,6 +1,6 @@
 import type { City, Tile, CivState, WorkedOffset, SpecialistKind, CitySpecialists } from './types';
 import type { GameMap } from './map';
-import { TERRAIN_YIELD, BUILDINGS, UNIT_TYPES, TERRAFORM, CIVS, activeSpecial, grassShieldAt, GRASS_SHIELD, RIVER_TRADE } from './types';
+import { TERRAIN_YIELD, TERRAIN_NAMES, BUILDINGS, UNIT_TYPES, TERRAFORM, CIVS, activeSpecial, grassShieldAt, GRASS_SHIELD, RIVER_TRADE } from './types';
 import { civHasWonder, cityHasActiveWonder, activeWonderCity, continentId, wonderCity } from './wonders';
 import { govModifiers, activeGovernment, corruptionRate, wasteRate, maxRate } from './government';
 import { tradeRouteBonus, routeTradeValue } from './trade';
@@ -1242,11 +1242,22 @@ export function toggleWorkedTile(
   if (city.worked.length === 0) {
     return { ok: false, message: 'No free citizens to assign.', kind: 'none' };
   }
+  // MANUAL-TILE-TOAST-WORDING: the player picked this tile; say which tile gave up its
+  // citizen (the one the city can best spare) instead of "from poorest tile".
+  const before = city.worked.map((o) => offsetKey(o));
   trimWorstWorked(city, map, 1);
+  const left = before.find((k) => !city.worked.some((o) => offsetKey(o) === k));
   city.worked.push({ dx, dy });
+  const nameAt = (ox: number, oy: number) => {
+    const t = tileAtOffset(city, map, ox, oy);
+    return t ? TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'tile' : 'tile';
+  };
+  const [lx, ly] = left ? left.split(',').map(Number) : [NaN, NaN];
+  const from = Number.isFinite(lx) ? nameAt(lx!, ly!) : null;
+  const to = nameAt(dx, dy);
   return {
     ok: true,
-    message: 'Reassigned citizen from poorest tile.',
+    message: from ? `Citizen moved from the ${from} to the ${to}.` : `Citizen moved to the ${to}.`,
     kind: 'swap',
   };
 }

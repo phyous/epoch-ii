@@ -271,6 +271,7 @@ export function renderTradeTab(app: App): string {
   // Upkeep is computed per city (some wonders/governments waive it); show the true total.
   const listed = [...byBld.entries()].reduce((a, [id, n]) => a + n * (BUILDINGS.find((x) => x.id === id && !x.wonder)?.maintenance ?? 0), 0);
   const waived = Math.max(0, listed - upkeep);
+  // TRADE-UPKEEP-SIGN: per-city upkeep is an unsigned cost, like the upkeep table ("1", not "−1" beside "0").
   const cityRows = ys
     .map(({ c, y, riot }) => {
       const nRoutes = routesOf(c, g.cities).length;
@@ -281,7 +282,7 @@ export function renderTradeTab(app: App): string {
         <td data-label="Tax" class="num">${icon('gold')}${riot ? 0 : y.gold}</td>
         <td data-label="Lux" class="num">${icon('luxury')}${y.luxuries}</td>
         <td data-label="Sci" class="num">${icon('science')}${riot ? 0 : y.science}</td>
-        <td data-label="Upkeep" class="num">${minus(cityBuildingMaintenance(c, false, civ))}</td>
+        <td data-label="Upkeep" class="num" data-testid="trade-city-upkeep-${c.id}">${cityBuildingMaintenance(c, false, civ)}</td>
         <td data-label="Routes" class="num" data-testid="trade-routes-count-${c.id}" title="${atCap ? `At the ${MAX_ROUTES}-route cap` : `${nRoutes} of ${MAX_ROUTES} routes`}">${nRoutes}${atCap ? ' <span class="muted">cap</span>' : ''}</td>
       </tr>`;
     })

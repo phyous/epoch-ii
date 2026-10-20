@@ -80,7 +80,7 @@ async function stackInCity(page: Page) {
 }
 
 test.describe('play83 turn report + anarchy (desktop)', () => {
-  test('turn report lists a tech discovered at End Turn and a village find made during the turn', async ({ page }) => {
+  test('turn report lists a tech discovered at End Turn, not a village find already toasted during the turn', async ({ page }) => {
     await tiny(page);
     // A village found by our own unit mid-turn (forced gold roll): logged, toasted, reported.
     const hut = await page.evaluate(() => {
@@ -128,7 +128,9 @@ test.describe('play83 turn report + anarchy (desktop)', () => {
     await expect(report).toBeVisible();
     await expect(page.getByTestId('turn-report-quiet')).toHaveCount(0);
     await expect(report).toContainText(/discovered/);
-    await expect(report).toContainText(/abandoned village/);
+    // VILLAGE-EVENT-REPEATED: the village gold was told by its toast when found (Civ II's
+    // one message) — the next turn report does not repeat it.
+    await expect(report).not.toContainText(/abandoned village/);
   });
 
   test('a turn report never names a civ the player has not met', async ({ page }) => {
