@@ -144,6 +144,8 @@ test.describe('play83 turn report + anarchy (desktop)', () => {
         const rivalCity = g.cities.find((c: any) => c.civId !== p && !g.civs[c.civId]?.isBarbarian);
         const others = (g.playerCiv.met ?? []).filter((id: number) => id !== rivalCity.civId);
         g.playerCiv.met = met ? [...others, rivalCity.civId] : others;
+        // LOG-FOG-ALLOWLIST: another civ's own diplomacy needs an embassy, not just contact.
+        g.playerCiv.embassies = met ? [rivalCity.civId] : [];
         app.lastTurnDiff = null;
         // Through the engine's log fog (unmet civs' news never reaches the log).
         const text = `Envoys from ${rivalCity.name} sign a treaty (${met ? 'met' : 'unmet'}).`;

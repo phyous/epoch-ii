@@ -269,7 +269,7 @@ export function tickCeasefires(civ: CivState): void {
     if (civ.id > c.id && other.alive && !other.isBarbarian) continue;
     const pid = g.config.playerCivId;
     const text = `The cease-fire between the ${CIVS[civ.id]!.name} and the ${CIVS[c.id]!.name} has expired: no treaty now stands between them.`;
-    if (civ.id === pid || c.id === pid) g.log(text, 'diplomacy');
+    if (civ.id === pid || c.id === pid) g.log(text, 'diplomacy', undefined, [civ.id, c.id]);
     else g.logQuiet(text, 'diplomacy', null, [civ.id, c.id]);
   }
 }

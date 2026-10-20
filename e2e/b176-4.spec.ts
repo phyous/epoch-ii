@@ -141,13 +141,10 @@ test.describe('b176-4', () => {
     g.log(`The Test completed Colossus in ${foe.name}.`, 'city', foe);
     const after = g.logEntries.slice(n0).map((x) => x.text);
     expect(after).toEqual([`The Test completed Colossus in ${foe.name}.`]);
-    // b176-11 ruling: an embassy AND a city in view (an embassy alone is not enough).
+    // LOG-FOG-ALLOWLIST (Overseer, supersedes b176-11): an embassy with the owner is enough.
     me.embassies = [...(me.embassies ?? []), e];
     g.log(`${foe.name} grew to size 4.`, 'city', foe);
-    expect(g.logEntries[g.logEntries.length - 1]!.text).not.toBe(`${foe.name} grew to size 4.`);
-    g.map.tiles[foe.y]![foe.x]!.visible[p] = true;
-    g.log(`${foe.name} grew to size 5.`, 'city', foe);
-    expect(g.logEntries[g.logEntries.length - 1]!.text).toBe(`${foe.name} grew to size 5.`);
+    expect(g.logEntries[g.logEntries.length - 1]!.text).toBe(`${foe.name} grew to size 4.`);
   });
 
   test('4–5 Government screen: the anarchy countdown, and locked governments say what they need', async ({ page }) => {

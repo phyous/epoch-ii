@@ -124,7 +124,7 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
         kind: 'senate-ceasefire',
         text: `${game.leaderOf(civ.id)} offers a cease-fire. Your ${gov} has accepted it on your behalf; the fighting stops.`,
       });
-      game.log(`Your ${gov} accepts the ${civAdj(civ.id)} cease-fire.`, 'diplomacy');
+      game.log(`Your ${gov} accepts the ${civAdj(civ.id)} cease-fire.`, 'diplomacy', undefined, [game.config.playerCivId, civ.id]);
       game.notifyDiplomacyAudio('peace');
       return true;
     }

@@ -673,6 +673,13 @@ export interface GameLogEntry {
    * prompt, e.g. a barbarian ultimatum); the next turn report does not repeat it as new.
    */
   tag?: 'work' | 'world' | 'told';
+  /**
+   * LOG-FOG-ALLOWLIST: the event's map tile was in the player's view when it happened
+   * (combat and destruction seen there). Optional; old saves omit it.
+   */
+  seen?: boolean;
+  /** LOG-FOG-ALLOWLIST: a message type that is never someone else's news ('hut'). */
+  type?: 'hut';
 }
 
 /**

@@ -176,6 +176,7 @@ test.describe('AI-GOV-OSCILLATION', () => {
       for (const c of g.cities) if (c.civId === foe.id) c.disorderTurns = 5;
       const me = g.civs[g.config.playerCivId];
       if (Array.isArray(me.met) && !me.met.includes(foe.id)) me.met.push(foe.id);
+      (me.embassies ??= []).push(foe.id); // LOG-FOG-ALLOWLIST: their city news needs an embassy
       g.logEntries = [];
       g.processCivEconomy(foe);
       return {
