@@ -444,7 +444,7 @@ test.describe('UI wiring (desktop)', () => {
       const g = w.__epochGame;
       const p = g.config.playerCivId;
       g.spawnCity(p, 5, 10, 2);
-      g.log('Test combat line at the front.', 'combat', { x: 10, y: 9 });
+      g.log('Test combat line at the front.', 'combat', { x: 10, y: 9 }, [g.config.playerCivId]);
       w.__epochApp.updateHUD();
     });
     await page.getByTestId('btn-advisors').click();

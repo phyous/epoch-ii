@@ -5715,7 +5715,8 @@ test.describe('Epoch II', () => {
         __epochApp: { updateHUD: () => void };
       };
       const g = w.__epochGame;
-      g.log('Barbarians spotted near (3,13)!', 'combat');
+      // LOG-FOG-ALLOWLIST: a line needs subjects; this one is about our land.
+      (g.log as (t: string, k: string, a?: unknown, c?: number[]) => void)('Barbarians spotted near (3,13)!', 'combat', undefined, [(g as any).config.playerCivId]);
       w.__epochApp.updateHUD();
     });
 
@@ -11411,20 +11412,22 @@ test.describe('play82: log fog + advisor ETA', () => {
         const hidden = `${cityA.name} grew to size ${cityA.size}.`;
         if (g.logEntries.some((e: any) => e.text === hidden)) return { grew: 'LEAKED: ' + hidden, logs: [], status: '' };
         (me.embassies ??= []).push(aId);
+        // A↔B diplomacy goes through the same gate (logged first so the ticker ends on the growth).
+        g.log('The A and B sign a test pact.', 'diplomacy', null, [aId, bId]);
         // b176-11 ruling: an embassy AND the city in view.
         g.map.tiles[cityA.y][cityA.x].visible[p] = true;
         cityA.food = 9999;
         g.processCity(cityA);
         const grew = `${cityA.name} grew to size ${cityA.size}.`;
         // A second A↔B line (cease-fire style diplomacy goes through the same gate).
-        g.log('The A and B sign a test pact.', 'diplomacy', null, [aId, bId]);
         w.__epochApp.updateHUD();
         return { grew, logs: g.logEntries.map((e: any) => e.text), status: g.statusMessage };
       },
       [setup.a, setup.b]
     );
     expect(after.logs).toContain(after.grew);
-    expect(after.logs).not.toContain('The A and B sign a test pact.');
+    // LOG-FOG-ALLOWLIST (Overseer): AI-to-AI diplomacy shows with an embassy on either side.
+    expect(after.logs).toContain('The A and B sign a test pact.');
     expect(after.status).toBe(after.grew);
     await expect(page.getByTestId('log-panel')).toHaveText(after.grew);
     await page.getByTestId('btn-advisors').click();

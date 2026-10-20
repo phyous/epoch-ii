@@ -201,7 +201,7 @@ export function enterHut(game: Game, unit: Unit): string | null {
   }
   // Tagged with the finder: a rival's village news stays hidden until we know them,
   // and the player's own finds reach the turn report and a toast (PLAY83).
-  game.log(msg, outcome === 'barbarians' ? 'combat' : 'info', { x: unit.x, y: unit.y }, [unit.civId]);
+  game.log(msg, outcome === 'barbarians' ? 'combat' : 'info', { x: unit.x, y: unit.y }, [unit.civId], { type: 'hut' });
   if (unit.civId === game.config.playerCivId) (game.playerHutFinds ??= []).push(msg);
   return msg;
 }

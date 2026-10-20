@@ -314,6 +314,8 @@ export function warConsequence(g: Game, tid: number): string {
 
 type AudienceTab = 'treaties' | 'knowledge' | 'envoys';
 
+let meetingFromList = false;
+
 interface MeetingState {
   civId: number;
   speech: string;
@@ -415,6 +417,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const keepBust = prevBust && prevBust.dataset.civ === String(civId) && prevBust.classList.contains('has-art') ? prevBust : null;
   const sameLeader = !!meeting && meeting.civId === civId;
   const tab: AudienceTab = sameLeader ? meeting!.tab : 'treaties';
+  // TAKE-LEAVE: remember whether the audience was opened from the Diplomacy list, so
+  // "Take leave" returns there instead of closing Diplomacy altogether.
+  if (!sameLeader) meetingFromList = host.screen === 'diplomacy' && !meeting;
   meeting = { civId, speech: speech ?? greeting(g, civId), mood, tab };
   host.screen = 'diplomacy';
   g.screen = 'diplomacy';
@@ -747,7 +752,11 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     host.updateHUD();
   };
   overlay.querySelector('[data-testid="btn-modal-close"]')?.addEventListener('click', close);
-  overlay.querySelector('[data-testid="dm-close"]')?.addEventListener('click', close);
+  overlay.querySelector('[data-testid="dm-close"]')?.addEventListener('click', () => {
+    if (!meetingFromList) return close();
+    meeting = null;
+    host.showDiplo();
+  });
   overlay.querySelector('[data-testid="dm-back"]')?.addEventListener('click', () => {
     meeting = null;
     host.showDiplo();
@@ -764,6 +773,18 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       if (on && focus) el.focus();
     }
     scene.querySelectorAll<HTMLElement>('.au-panel').forEach((p) => (p.hidden = p.dataset.panel !== t));
+    scopePrimary();
+  };
+  // ALLIANCE-BUTTON: the footer primary proposes only what is picked on the visible tab,
+  // so "Propose alliance" never sits beside the Knowledge tab's trade Propose.
+  const scopePrimary = () => {
+    const pb = overlay.querySelector('[data-testid="dm-primary"]') as HTMLButtonElement | null;
+    const k = pb?.dataset.dm;
+    if (!pb || !k) return;
+    const cur = meeting?.tab ?? tab;
+    const panel = scene.querySelector<HTMLElement>(`.au-panel[data-panel="${cur}"]`);
+    const onTab = !!panel?.querySelector(`[data-pick="${k}"],[data-row="${k}"]`);
+    pb.style.display = onTab ? '' : 'none';
   };
   tabEls.forEach((el, i) => {
     el.addEventListener('click', () => selectTab(el.dataset.tab as AudienceTab));
@@ -819,6 +840,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     });
     if (primaryBtn) {
       primaryBtn.dataset.dm = kind;
+      delete primaryBtn.dataset.armed;
       primaryBtn.textContent = primaryLabel[kind] ?? 'Propose';
       primaryBtn.hidden = false;
       primaryBtn.disabled = false;
@@ -826,7 +848,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       primaryBtn.style.minWidth = '';
     }
     leaveBtn?.classList.replace('btn--primary', 'btn--secondary');
+    scopePrimary();
   };
+  scopePrimary();
   overlay.querySelectorAll<HTMLButtonElement>('[data-pick]').forEach((el) => {
     el.addEventListener('click', () => {
       if (el.disabled) return;
@@ -850,9 +874,17 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       const kind = (el as HTMLElement).dataset.dm!;
       if (!kind) return;
       switch (kind) {
+        case 'alliance':
+          // A second, explicit click: an alliance drags us into their wars.
+          if ((el as HTMLElement).dataset.armed !== '1') {
+            (el as HTMLElement).dataset.armed = '1';
+            el.textContent = 'Confirm alliance';
+            break;
+          }
+          propose({ kind });
+          break;
         case 'ceasefire':
         case 'peace':
-        case 'alliance':
           propose({ kind });
           break;
         case 'war':
