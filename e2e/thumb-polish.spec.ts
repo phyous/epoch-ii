@@ -186,8 +186,8 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         else { const want = Math.min(H0, Math.ceil(sw / 1.5)); sy = Math.max(0, Math.min(H0 - want, sy - Math.floor((want - sh) / 2))); sh = want; }
         const k = Math.min(90 / sw, 60 / sh);
         const capPx = cap ? { x: (90 - sw * k) / 2 + (mx(cap.x) - sx + 0.5) * k, y: (60 - sh * k) / 2 + (cap.y - sy + 0.5) * k } : null;
-        // The capital's gold ring (about 16 px) covers its pixel and the 4 px below / right of it.
-        const onCap = capPx ? goldAt.filter((q) => q.x >= capPx.x - 3 && q.x <= capPx.x + 5 && q.y >= capPx.y - 3 && q.y <= capPx.y + 5).length : 0;
+        // The capital's gold ring (about 16 px) is centred on its pixel (THUMB-MARKER-OFF-CENTRE).
+        const onCap = capPx ? goldAt.filter((q) => q.x >= capPx.x - 4 && q.x <= capPx.x + 4 && q.y >= capPx.y - 4 && q.y <= capPx.y + 4).length : 0;
         // Every other city of the player: its 2x2 civ-colour dot is drawn on the city's own
         // pixel (rotated column), inside the frame.
         const civHex: string = (window as unknown as { __epochCivColor?: string }).__epochCivColor ?? '';
@@ -198,8 +198,9 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
         const dots = g.cities
           .filter((x: any) => x.civId === pid && x !== cap && mx(x.x) >= sx && mx(x.x) < sx + sw && x.y >= sy && x.y < sy + sh)
           .map((x: any) => {
-            const px = even(ox + (mx(x.x) - sx + 0.5) * k);
-            const py = even(oy + (x.y - sy + 0.5) * k);
+            // THUMB-MARKER-OFF-CENTRE: the 2x2 dot's top-left is half a dot up-left of the centre.
+            const px = even(ox + (mx(x.x) - sx + 0.5) * k - 1);
+            const py = even(oy + (x.y - sy + 0.5) * k - 1);
             const inside = px >= 0 && px + 1 < 90 && py >= 0 && py + 1 < 60;
             let near = Infinity;
             if (inside && civRgb) for (const [ddx, ddy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
@@ -207,7 +208,7 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
               near = Math.min(near, Math.hypot(d[i]! - civRgb[0]!, d[i + 1]! - civRgb[1]!, d[i + 2]! - civRgb[2]!));
             }
             // A dot under the capital's ring (drawn last) is covered by it.
-            const underCap = !!capPx && Math.abs(px - capPx.x) <= 5 && Math.abs(py - capPx.y) <= 5;
+            const underCap = !!capPx && Math.abs(px + 1 - capPx.x) <= 6 && Math.abs(py + 1 - capPx.y) <= 6;
             return { inside, near: underCap ? 0 : near };
           });
         return { len: t.length, w: img.naturalWidth, h: img.naturalHeight, gold, wrap: !!g.map.wrap, onCap, capPx, dots };

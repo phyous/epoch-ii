@@ -489,7 +489,7 @@ button.science-pick-row * {
   padding: 0 6px;
   border: 1px solid var(--brass-600, #b08a3a);
   border-radius: 999px;
-  font-size: var(--fs-micro, 11px);
+  font-size: var(--fs-micro);
   font-weight: 600;
   vertical-align: middle;
 }

@@ -4913,7 +4913,10 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('science-picker')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('science-picker-lead')).toContainText(/what shall we research/i);
     await expect(page.getByTestId('science-pick-alphabet')).toBeVisible();
-    await expect(page.getByTestId('science-begin')).toBeDisabled();
+    // #125 gap: the advised advance is marked and pre-selected (Civ II pre-selects it).
+    await expect(page.getByTestId('science-pick-advised')).toHaveCount(1);
+    await expect(page.locator('.science-pick-row.selected')).toHaveCount(1);
+    await expect(page.getByTestId('science-begin')).toBeEnabled();
     await expect(page.getByTestId('science-open-tree')).toBeVisible();
 
     // Esc must not dismiss — the inline hint (not a toast hidden under the overlay) explains why
