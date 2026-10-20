@@ -1300,7 +1300,9 @@ export function renderMilitaryTab(app: App): string {
       const dist = near ? cheb(g.map, near.x, near.y, x, y) : 0;
       const names = list.map((u) => g.getUnitType(u.typeId).name);
       const summary = [...new Set(names)].map((n) => `${names.filter((m) => m === n).length}× ${n}`).join(', ');
-      return `<li><button type="button" class="mil-deploy" data-jump-x="${x}" data-jump-y="${y}">
+      // MIL-ROW-SELECT: the row selects the unit it names, not just the map spot.
+      const pick = list.find((u) => u.movesLeft > 0 && !u.fortified) ?? list[0]!;
+      return `<li><button type="button" class="mil-deploy" data-jump-x="${x}" data-jump-y="${y}" data-jump-unit="${pick.id}">
         <span>${esc(summary)}</span>
         <span class="muted">${near ? `${dist} from ${esc(near.name)}` : `(${x}, ${y})`}${g.isAggressivelyDeployed(list[0]!) ? ' · abroad' : ''}</span>
       </button></li>`;
@@ -1350,6 +1352,13 @@ export function bindMilitaryTab(app: App, root: HTMLElement): void {
     b.addEventListener('click', () => {
       const el = b as HTMLElement;
       app.jumpTo(Number(el.dataset.jumpX), Number(el.dataset.jumpY));
+      const g = app.game;
+      const u = el.dataset.jumpUnit ? g?.units.find((x) => x.id === Number(el.dataset.jumpUnit)) : undefined;
+      if (g && u && u.civId === g.config.playerCivId && g.screen === 'playing') {
+        g.selectedUnitId = u.id;
+        app.updateHUD();
+        app.requestRender();
+      }
     })
   );
   root.querySelectorAll('.mil-view [data-city-open]').forEach((b) =>

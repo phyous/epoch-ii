@@ -2900,7 +2900,7 @@ export class App {
         return true;
       }
       if (g.disembarkUnit(u, x, y)) {
-        g.log(`${ut.name} landed.`, 'info', { x, y });
+        g.log(`${ut.name} landed.`, 'info', { x, y }, [u.civId]);
         sfxUiConfirm();
         this.updateHUD();
         this.maybeAutoAdvance();
@@ -5790,7 +5790,7 @@ export class App {
         u.fortified = false;
         u.orders = 'sentry';
         (u as { awaitShip?: boolean }).awaitShip = true;
-        g.log(`${ut?.name ?? 'Unit'} waits for a transport.`, 'info');
+        g.log(`${ut?.name ?? 'Unit'} waits for a transport.`, 'info', undefined, [g.config.playerCivId]);
         this.boardWaitingUnits();
         this.selectNextMovableUnit();
         break;
@@ -6207,7 +6207,7 @@ export class App {
       const city = g.cityAt(x, y);
       if (city && city.civId === u.civId) g.tryAirAction(u, x, y);
       else if (g.moveUnit(u, x, y) && u.embarkedOn !== null) {
-        g.log(`${g.getUnitType(u.typeId).name} landed on the carrier.`, 'info', { x, y });
+        g.log(`${g.getUnitType(u.typeId).name} landed on the carrier.`, 'info', { x, y }, [u.civId]);
       }
     }
     sfxUiConfirm();

@@ -727,7 +727,7 @@ export class Game {
     this.knownGovernments = availableGovernments(this.playerCiv).map((g) => g.id);
     this.refreshVision();
     this.centerOnPlayer();
-    this.log(`${formatYear(this.year)}. ${this.leaderOf(config.playerCivId)} rises.`, 'info');
+    this.log(`${formatYear(this.year)}. ${this.leaderOf(config.playerCivId)} rises.`, 'info', undefined, [this.config.playerCivId]);
   }
 
   /**
@@ -874,7 +874,7 @@ export class Game {
     this.year = 1800;
     this.turn = 200;
     this.zoom = 1.45;
-    this.log('Tiny Duel scenario: crush the rival or win the space race!', 'info');
+    this.log('Tiny Duel scenario: crush the rival or win the space race!', 'info', undefined, [this.config.playerCivId]);
   }
 
   private blankCiv(i: number): CivState {
@@ -1233,11 +1233,40 @@ export class Game {
    * so the turn report and log view can jump there; a "(x,y)" in the text is used
    * as a fallback.
    */
-  log(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
-    if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
-    this.logEntries.push({ turn: this.logTurn(), text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
+  log(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[], opts?: { tag?: GameLogEntry['tag']; type?: GameLogEntry['type'] }): void {
+    const e = this.makeLogEntry(text, kind, at, civIds, opts);
+    if (!this.logEntryVisible(e)) return;
+    this.logEntries.push(e);
     this.trimLog();
     this.statusMessage = text;
+  }
+
+  /**
+   * LOG-FOG-ALLOWLIST: a log entry with its structured subject, fixed when it happens:
+   * the civs involved (explicit, else the owner of the City/Unit it is pinned to, so a
+   * city destroyed later still belongs to its owner at the time), and whether its tile
+   * was in the player's view.
+   */
+  makeLogEntry(text: string, kind: GameLogEntry['kind'], at?: LogAt | City | Unit, civIds?: number[], opts?: { tag?: GameLogEntry['tag']; type?: GameLogEntry['type'] }): GameLogEntry {
+    let ids = Game.logCivs(civIds).civIds ?? [];
+    if (at && typeof at === 'object' && 'civId' in at) {
+      const owner = (at as { civId?: unknown }).civId;
+      if (typeof owner === 'number' && Number.isInteger(owner) && owner >= 0 && !ids.includes(owner)) ids = [...ids, owner];
+    }
+    const pos = Game.logPos(at, text);
+    const pid = this.config.playerCivId;
+    const t = pos.x !== undefined && pos.y !== undefined ? this.map?.tiles[pos.y]?.[pos.x] : undefined;
+    const seen = !!(t as { visible?: Record<number, boolean> } | undefined)?.visible?.[pid];
+    return {
+      turn: this.logTurn(),
+      text,
+      kind,
+      ...pos,
+      ...(ids.length ? { civIds: ids } : {}),
+      ...(seen ? { seen: true } : {}),
+      ...(opts?.tag ? { tag: opts.tag } : {}),
+      ...(opts?.type ? { type: opts.type } : {}),
+    };
   }
 
   /**
@@ -1245,9 +1274,7 @@ export class Game {
    * 'world' so the turn report and notification stack never drop it (WARMING-EVENT-INVISIBLE).
    */
   logWorld(text: string, kind: GameLogEntry['kind'] = 'pollution'): void {
-    this.log(text, kind);
-    const e = this.logEntries[this.logEntries.length - 1];
-    if (e && e.text === text) e.tag = 'world';
+    this.log(text, kind, undefined, undefined, { tag: 'world' });
   }
 
   /**
@@ -1269,8 +1296,9 @@ export class Game {
 
   /** History-only log line (AI-vs-AI events): does not touch the HUD ticker. */
   logQuiet(text: string, kind: GameLogEntry['kind'] = 'info', at?: LogAt | City | Unit, civIds?: number[]): void {
-    if (!this.logVisibleToPlayer(text, kind, at, civIds)) return;
-    this.logEntries.push({ turn: this.logTurn(), text, kind, ...Game.logPos(at, text), ...Game.logCivs(civIds) });
+    const e = this.makeLogEntry(text, kind, at, civIds);
+    if (!this.logEntryVisible(e)) return;
+    this.logEntries.push(e);
     this.trimLog();
   }
 
@@ -1288,77 +1316,63 @@ export class Game {
     return (Array.isArray(me.met) && me.met.includes(civId)) || (Array.isArray(me.embassies) && me.embassies.includes(civId));
   }
 
-  /**
-   * LOG-LEAKS-UNMET-CIV-EVENTS: the one fog-of-diplomacy rule for everything the log
-   * records (Advisors → Log, the HUD ticker, turn reports all read `logEntries` /
-   * `statusMessage`, so filtering here covers every view).
-   *
-   * An entry's subject civs are its `civIds`, else the civ owning the City/Unit it is
-   * pinned to. Untagged lines (UI feedback, world-wide weather) always show, and
-   * 'victory' lines are world news (eliminations, spaceships, victory). Otherwise the
-   * line shows when the player is a subject (your own events, combat against you),
-   * when the player knows every subject civ (so third-party contact/war/combat needs
-   * both sides known), or when it happens on a tile the player can see right now.
-   */
-  /** LOG-FOG-LEAK: a city's internal news (only an embassy reports it for a foreign city). */
-  static readonly CITY_INTERNAL_LOG = /\b(grew to size|grows to size|starved to size|built |must grow|is in civil disorder|restored order|from the queue|cannot continue|Production idle|founded!)/;
+  /** LOG-FOG-LEAK: a city's internal news (an embassy reports it for a foreign city). */
+  static readonly CITY_LOG = /\b(grew to size|grows to size|starved to size|built |must grow|is in civil disorder|restored order|from the queue|cannot continue|Production idle|founded!|needs an Aqueduct|needs a Sewer|cannot feed|cannot support|Sacked|sacked|destroyed by|was destroyed|razed|celebrat|famine|plague|flood|disbanded)/;
+  /** Barbarian raid / sighting lines (the named city's tile must be explored). */
+  static readonly RAID_LOG = /Barbarian ships sighted off|Barbarians spotted near|Barbarians? (land|uprising)/;
 
-  logVisibleToPlayer(text: string, kind: GameLogEntry['kind'], at?: LogAt | City | Unit, civIds?: number[]): boolean {
-    if (kind === 'victory') return true;
+  /**
+   * LOG-FOG-ALLOWLIST (b176-16, Overseer's rule): the one test for every log line, new or
+   * saved, applied when it is written and again when it is shown (Advisors → Log, the turn
+   * report, the ticker). Default hidden: a line shows only when
+   *  - it is world news ('victory' lines, 'world' tag), or involves the player's civ; or
+   *  - its subject is known well enough for its type:
+   *    · city news (growth, builds, Aqueduct cap, disbands, sacks, destruction): an embassy
+   *      with the owner at the time;
+   *    · advances: an embassy with every civ involved;
+   *    · barbarian raids and sightings: the named city's tile (or the spot) explored;
+   *    · AI-to-AI diplomacy (meetings, trades, treaties): an embassy with either side;
+   *    · another civ's village finds: never;
+   *    · combat between others: seen on a tile in view when it happened.
+   * An untagged line (no civs) is hidden.
+   */
+  logEntryVisible(e: GameLogEntry): boolean {
+    const kind = e.kind;
+    const text = typeof e.text === 'string' ? e.text : '';
+    if (kind === 'victory' || e.tag === 'world') return true;
     const pid = this.config.playerCivId;
-    let subjects = Game.logCivs(civIds).civIds ?? [];
-    if (!subjects.length && at && typeof at === 'object' && 'civId' in at) {
-      const owner = (at as { civId?: unknown }).civId;
-      if (typeof owner === 'number' && Number.isInteger(owner) && owner >= 0) subjects = [owner];
-    }
-    const internal0 = kind === 'city' && Game.CITY_INTERNAL_LOG.test(text);
-    const pos0 = Game.logPos(at, text);
-    // LOG-FOG (b176-11): an old line pinned to a foreign city but saved without its civ.
-    if (!subjects.length && (internal0 || kind === 'tech') && pos0.x !== undefined && pos0.y !== undefined) {
-      const c = this.cities.find((q) => q.x === pos0.x && q.y === pos0.y);
-      if (c) subjects = [c.civId];
-    }
-    // BARB-SEA-RAID-FOG-LEAK: older saves keep raid lines without their target's civ.
-    if (!subjects.length) {
-      const m = /Barbarian ships sighted off (.+?) \(/.exec(text);
-      const c = m ? this.cities.find((q) => q.name === m[1]) : undefined;
-      if (c) subjects = [BARBARIAN_CIV_ID, c.civId];
-    }
-    if (!subjects.length || subjects.includes(pid)) return true;
-    const me0 = this.civs[pid];
-    const barb = (c: number) => c === BARBARIAN_CIV_ID || !this.civs[c] || !!this.civs[c]!.isBarbarian;
-    const embassy = (c: number) => barb(c) || (Array.isArray(me0?.embassies) && me0!.embassies.includes(c));
-    // LOG-FOG (b176-11, Overseer's ruling): a foreign civ's discoveries are news only through
-    // an embassy; its cities' growth, builds and disorder only through an embassy AND only
-    // for a city the player can see now. Contact alone tells neither.
-    if (kind === 'tech') return subjects.every(embassy);
-    if (internal0) {
-      if (!subjects.every(embassy)) return false;
-      if (pos0.x === undefined || pos0.y === undefined || !this.map) return true;
-      const t = this.map.tiles[pos0.y]?.[pos0.x];
-      return !!(t && Array.isArray(t.visible) && t.visible[pid]);
-    }
-    // LOG-FOG-LEAK: a foreign city's own affairs (growth, builds, starvation, disorder, its
-    // founding) are what a Civ II embassy reports — contact alone does not tell them. Seen
-    // on the map they still show; world news (wonders, captures, revolts) is unaffected.
-    const internal = kind === 'city' && Game.CITY_INTERNAL_LOG.test(text);
+    const subj = Array.isArray(e.civIds) ? e.civIds.filter((c) => Number.isInteger(c)) : [];
+    if (subj.includes(pid)) return true;
+    if (!subj.length) return false;
+    if (e.type === 'hut') return false;
     const me = this.civs[pid];
-    const knows = (c: number) =>
-      internal ? c === BARBARIAN_CIV_ID || !this.civs[c] || !!this.civs[c]!.isBarbarian || (Array.isArray(me?.embassies) && me!.embassies.includes(c)) : this.playerKnowsCiv(c);
-    if (subjects.every(knows)) return true;
-    const pos = Game.logPos(at, text);
-    if (pos.x !== undefined && pos.y !== undefined && this.map) {
-      const t = this.map.tiles[pos.y]?.[pos.x];
-      if (t && Array.isArray(t.visible) && t.visible[pid]) return true;
+    const barb = (c: number) => c === BARBARIAN_CIV_ID || !!this.civs[c]?.isBarbarian;
+    const embassy = (c: number) => Array.isArray(me?.embassies) && me!.embassies.includes(c);
+    const others = subj.filter((c) => !barb(c));
+    if (Game.RAID_LOG.test(text)) {
+      const m = /(?:off|near) ([^(]+?) \(/.exec(text);
+      const city = m ? this.cities.find((c) => c.name === m[1]) : undefined;
+      const at = city ?? (e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : null);
+      const t = at ? this.map?.tiles[at.y]?.[at.x] : undefined;
+      return !!(t as { explored?: Record<number, boolean> } | undefined)?.explored?.[pid];
     }
+    // Wonders are world news (Civ II announces every completed wonder).
+    if (kind === 'city' && /^The .+ completed .+ in .+\.$/.test(text)) return true;
+    if (Game.CITY_LOG.test(text) || kind === 'city') return others.length > 0 && others.every(embassy);
+    if (kind === 'tech') return others.length > 0 && others.every(embassy);
+    // A rival's government (anarchy, order restored): Civ II reports it through an embassy.
+    if (/Order restored|Anarchy|now under /.test(text)) return others.length > 0 && others.every(embassy);
+    if (kind === 'diplomacy') return others.some(embassy);
+    // Combat, destruction and other unit sightings: only on a tile in view when it happened.
+    if (kind === 'combat' || kind === 'pollution') return e.seen === true;
+    // A foreign landing seen from our side of the fog (AI-DISEMBARK).
+    if (kind === 'info' && /\blanded\b/.test(text)) return e.seen === true;
     return false;
   }
 
-  /** The one filter for stored log lines (Advisors → Log and the turn report): lines saved
-   * before a fog rule existed are judged by the same rule as new ones. */
-  logEntryVisible(e: GameLogEntry): boolean {
-    const at = e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : undefined;
-    return this.logVisibleToPlayer(e.text, e.kind, at, e.civIds);
+  /** Kept for callers that test a line before writing it. */
+  logVisibleToPlayer(text: string, kind: GameLogEntry['kind'], at?: LogAt | City | Unit, civIds?: number[]): boolean {
+    return this.logEntryVisible(this.makeLogEntry(text, kind, at, civIds));
   }
 
   /**
@@ -1392,7 +1406,7 @@ export class Game {
         const older = idx.length - Math.floor(cap / 2);
         // The player's own entries and rare global world events (global warming, its
         // warning, nuclear winter) outlast routine lines (CLIMATE-WARNING-LOG-TRIMMED).
-        const keep = (e: GameLogEntry) => (Array.isArray(e.civIds) && e.civIds.includes(pid)) || e.tag === 'world';
+        const keep = (e: GameLogEntry) => (Array.isArray(e.civIds) && e.civIds.includes(pid) && e.tag !== 'work') || e.tag === 'world';
         let pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
         if (pick < 0) pick = 0;
         this.logEntries.splice(idx[pick]!, 1);
@@ -1436,7 +1450,7 @@ export class Game {
 
   /** Record a player-facing city loss (capture/revolt) that must stay visible. */
   notePlayerCityLoss(message: string, kind: GameLogEntry['kind'] = 'combat', at?: City): void {
-    this.log(message, kind, at);
+    this.log(message, kind, at, [this.config.playerCivId]);
     this.playerCityLossAlerts.push(message);
     // POSTGAME-ELIMINATION-NO-SCREEN: remember the city that was the player's last one.
     const pid = this.config.playerCivId;
@@ -1884,7 +1898,7 @@ export class Game {
       if (caravan && dest) {
         this.finishTradeRoute(caravan, dest);
       } else {
-        this.log('Select a city as trade destination.', 'info');
+        this.log('Select a city as trade destination.', 'info', undefined, [this.config.playerCivId]);
       }
       return;
     }
@@ -2103,7 +2117,7 @@ export class Game {
         this.pendingArrival = { unitId: unit.id, cityId: -1, kind: 'spy-unit', targetUnitId: enemy.id };
         return true;
       }
-      if (unit.civId === this.config.playerCivId) this.log('Only a lone unit can be bribed or sabotaged.', 'spy', { x, y });
+      if (unit.civId === this.config.playerCivId) this.log('Only a lone unit can be bribed or sabotaged.', 'spy', { x, y }, [unit.civId]);
       return false;
     }
 
@@ -2195,7 +2209,7 @@ export class Game {
         ]
           .filter(Boolean)
           .join(' or ');
-        this.log(`${ut.name} arrived in ${city.name}: ${choices}?`, 'city', city);
+        this.log(`${ut.name} arrived in ${city.name}: ${choices}?`, 'city', city, [unit.civId]);
       }
     }
   }
@@ -2339,7 +2353,7 @@ export class Game {
     }
     const path = this.findUnitPath(unit, gx, gy, { optimistic: true });
     if (!path.length) {
-      this.log('No path to that tile.', 'info');
+      this.log('No path to that tile.', 'info', undefined, [unit.civId]);
       return false;
     }
     unit.fortified = false;
@@ -2353,7 +2367,7 @@ export class Game {
     delete unit.gotoTurn;
     this.noteKnownFoes(unit);
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
-    this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
+    this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info', undefined, [unit.civId]);
     const moved = this.advanceGoto(unit);
     if (moved && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
     return true;
@@ -2658,7 +2672,7 @@ export class Game {
       unit.fortified = false;
       unit.fortifyTurns = 0;
       this.clearGoto(unit);
-      this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info');
+      this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info', undefined, [unit.civId]);
       this.refreshVision(unit.civId);
       return true;
     }
@@ -2715,7 +2729,7 @@ export class Game {
       // Civ II: aircraft flying over a village scatter it without a reward.
       if (tile.hut) {
         tile.hut = false;
-        if (unit.civId === this.config.playerCivId) this.log(`Our ${ut.name} scattered a village.`, 'info', { x, y });
+        if (unit.civId === this.config.playerCivId) this.log(`Our ${ut.name} scattered a village.`, 'info', { x, y }, [unit.civId]);
       }
     }
 
@@ -2997,7 +3011,7 @@ export class Game {
     unit.fuel = unit.maxFuel;
     unit.airTurns = 0;
     unit.movesLeft = 0;
-    this.log(`${this.getUnitType(unit.typeId).name} rebased at ${city.name}.`, 'info');
+    this.log(`${this.getUnitType(unit.typeId).name} rebased at ${city.name}.`, 'info', undefined, [unit.civId]);
   }
 
   /** Aircraft is out of range for this sortie (helicopters have no fuel limit). */
@@ -3018,7 +3032,7 @@ export class Game {
     const defenders = this.hostileUnitsAt(unit, x, y);
     if (!defenders.length) {
       if (city && !this.alliedWith(unit.civId, city.civId)) {
-        if (unit.civId === this.config.playerCivId) this.log('Aircraft cannot capture or land in enemy cities.', 'info');
+        if (unit.civId === this.config.playerCivId) this.log('Aircraft cannot capture or land in enemy cities.', 'info', undefined, [unit.civId]);
         return false;
       }
       return this.moveUnitAlongPath(unit, x, y);
@@ -3036,7 +3050,7 @@ export class Game {
         if (!this.units.includes(unit) || unit.embarkedOn !== null) return moved;
       }
       if (cheb(this.map, x, y, unit.x, unit.y) > 1 || unit.movesLeft <= 0 || this.outOfFuel(unit)) {
-        if (!moved && unit.civId === this.config.playerCivId) this.log('Out of range.', 'info');
+        if (!moved && unit.civId === this.config.playerCivId) this.log('Out of range.', 'info', undefined, [unit.civId]);
         return moved;
       }
     }
@@ -3045,7 +3059,7 @@ export class Game {
       const airTile = tileAt(this.map, x, y)!;
       const blocked = this.attackBlockReason(unit, x, y);
       if (blocked) {
-        if (unit.civId === this.config.playerCivId) this.log(blocked, 'info');
+        if (unit.civId === this.config.playerCivId) this.log(blocked, 'info', undefined, [unit.civId]);
         return moved;
       }
       const targets = this.attackableDefenders(unit, x, y);
@@ -3218,13 +3232,13 @@ export class Game {
     x = wrapX(this.map, x);
     const ut = this.getUnitType(unit.typeId);
     if (ut.attack <= 0) {
-      this.log('This unit cannot attack.', 'info');
+      this.log('This unit cannot attack.', 'info', undefined, [unit.civId]);
       return false;
     }
     if (unit.movesLeft <= 0) return false;
     // Civ II: land units cannot attack from a boat (Landing Corps excepted).
     if (unit.embarkedOn !== null && !ut.amphibious) {
-      if (unit.civId === this.config.playerCivId) this.log('Land units must disembark before attacking.', 'info');
+      if (unit.civId === this.config.playerCivId) this.log('Land units must disembark before attacking.', 'info', undefined, [unit.civId]);
       return false;
     }
     // Combat / attack cancels Goto
@@ -3240,7 +3254,7 @@ export class Game {
     if (hostile.length) {
       const block = this.attackBlockReason(unit, x, y);
       if (block) {
-        if (unit.civId === this.config.playerCivId) this.log(block, 'info');
+        if (unit.civId === this.config.playerCivId) this.log(block, 'info', undefined, [unit.civId]);
         return false;
       }
     }
@@ -3510,11 +3524,11 @@ export class Game {
     const chk = playerSneakAttack(this, targetId);
     if (!chk.ok) {
       this.statusMessage = chk.message;
-      this.log(chk.message, 'diplomacy');
+      this.log(chk.message, 'diplomacy', undefined, [a.id, b.id]);
       return false;
     }
     declareWar(a, b);
-    this.log(`War declared on ${CIVS[b.id]!.name}!`, 'diplomacy');
+    this.log(`War declared on ${CIVS[b.id]!.name}!`, 'diplomacy', undefined, [a.id, b.id]);
     this.notifyDiplomacyAudio('war');
     return true;
   }
@@ -3576,7 +3590,7 @@ export class Game {
     civ.gold += gold;
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
     const msg = `Barbarian leader captured at (${x},${y})! Ransom paid: ${gold} gold.`;
-    if (unit.civId === this.config.playerCivId) this.log(msg, 'combat', { x, y });
+    if (unit.civId === this.config.playerCivId) this.log(msg, 'combat', { x, y }, [unit.civId]);
     else this.logQuiet(msg, 'combat', { x, y }, [unit.civId]);
   }
 
@@ -4174,7 +4188,7 @@ export class Game {
     this.finalScore();
     this.continuedAfterVictory = true;
     this.screen = 'playing';
-    this.log('The game goes on — nothing is scored any more.', 'info');
+    this.log('The game goes on — nothing is scored any more.', 'info', undefined, [this.config.playerCivId]);
     // POSTGAME-ELIMINATION-NO-SCREEN: a fallen player cannot play on (no spectating).
     this.checkPlayerElimination({ quiet: true });
   }
@@ -4274,7 +4288,7 @@ export class Game {
     unit.orders = 'fortify';
     unit.movesLeft = 0;
     unit.fortifyTurns = Math.min(2, unit.fortifyTurns + 1);
-    this.log(`${UNIT_TYPES.find((u) => u.id === unit.typeId)!.name} fortified.`, 'info');
+    this.log(`${UNIT_TYPES.find((u) => u.id === unit.typeId)!.name} fortified.`, 'info', undefined, [unit.civId]);
   }
 
   /** Mark unit done for this turn (Space / Skip) — not fortified; cleared on next turn. */
@@ -4288,7 +4302,7 @@ export class Game {
     unit.orders = 'sleep';
     unit.movesLeft = 0;
     const name = UNIT_TYPES.find((u) => u.id === unit.typeId)?.name ?? unit.typeId;
-    this.log(`${name} skips remaining moves.`, 'info');
+    this.log(`${name} skips remaining moves.`, 'info', undefined, [unit.civId]);
   }
 
   /** Hostile (at war, or barbarian) units within `radius` tiles of (x, y) that `civId` can see. */
@@ -4379,7 +4393,7 @@ export class Game {
     const saved = unit.movesBeforeOrder;
     if (unit.movesLeft <= 0 && saved && saved.turn === this.turn) unit.movesLeft = Math.max(0, saved.moves);
     unit.movesBeforeOrder = null;
-    if (!hadGoto) this.log(`${ut.name} awake.`, 'info');
+    if (!hadGoto) this.log(`${ut.name} awake.`, 'info', undefined, [unit.civId]);
   }
 
   /**
@@ -4394,7 +4408,7 @@ export class Game {
     if (here && kind === 'irrigation' && here.improvement === 'irrigation' && this.jobCheck(unit, 'farmland').ok) kind = 'farmland';
     const chk = this.jobCheck(unit, kind);
     if (!chk.ok) {
-      if (chk.reason) this.log(chk.reason, 'info');
+      if (chk.reason) this.log(chk.reason, 'info', undefined, [unit.civId]);
       return false;
     }
     this.clearGoto(unit);
@@ -4681,8 +4695,8 @@ export class Game {
       where = c ? `near ${c.name}` : `at (${x},${y})`;
     }
     const text = `${msg} ${where}.`;
-    // Untagged by civ on purpose: routine work must not outlive real news when the log trims.
-    this.log(text, 'info', { x, y });
+    // Routine work: ours, but tagged 'work' so it never outlives real news when the log trims.
+    this.log(text, 'info', { x, y }, [pid], { tag: 'work' });
     const e = this.logEntries[this.logEntries.length - 1];
     if (e && e.text === text) e.tag = 'work';
   }
@@ -5028,7 +5042,7 @@ export class Game {
   setExplore(u: Unit): boolean {
     const ut = this.getUnitType(u.typeId);
     if (ut.domain === 'air' || u.embarkedOn !== null) {
-      if (u.civId === this.config.playerCivId) this.log('That unit cannot explore.', 'info');
+      if (u.civId === this.config.playerCivId) this.log('That unit cannot explore.', 'info', undefined, [u.civId]);
       return false;
     }
     this.clearGoto(u);
@@ -5154,7 +5168,7 @@ export class Game {
   /** Automated Settlers / Engineers (Civ II "K"): the AI worker logic runs the unit. */
   setAutoWork(u: Unit): boolean {
     if (!this.getUnitType(u.typeId).settler) {
-      if (u.civId === this.config.playerCivId) this.log('Only Settlers and Engineers can be automated.', 'info');
+      if (u.civId === this.config.playerCivId) this.log('Only Settlers and Engineers can be automated.', 'info', undefined, [u.civId]);
       return false;
     }
     this.clearGoto(u);
@@ -5244,7 +5258,7 @@ export class Game {
   pillage(unit: Unit): boolean {
     const info = this.pillageInfo(unit);
     if (!info.ok) {
-      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info');
+      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info', undefined, [unit.civId]);
       return false;
     }
     const t = tileAt(this.map, unit.x, unit.y)!;
@@ -5279,13 +5293,13 @@ export class Game {
   rehomeUnit(unit: Unit): boolean {
     const city = this.cityAt(unit.x, unit.y);
     if (!city || city.civId !== unit.civId) {
-      if (unit.civId === this.config.playerCivId) this.log('Move into one of your cities to rehome.', 'info');
+      if (unit.civId === this.config.playerCivId) this.log('Move into one of your cities to rehome.', 'info', undefined, [unit.civId]);
       return false;
     }
     if (unit.homeCityId === city.id) return false;
     unit.homeCityId = city.id;
     if (unit.civId === this.config.playerCivId) {
-      this.log(`${this.getUnitType(unit.typeId).name} now supported by ${city.name}.`, 'info');
+      this.log(`${this.getUnitType(unit.typeId).name} now supported by ${city.name}.`, 'info', undefined, [unit.civId]);
     }
     return true;
   }
@@ -5297,7 +5311,7 @@ export class Game {
     const pop = ut.popCost ?? 0;
     if (!pop || !city || city.civId !== unit.civId) return false;
     if (!canGrow({ ...city, size: city.size + pop - 1 })) {
-      if (unit.civId === this.config.playerCivId) this.log(`${city.name} needs an Aqueduct/Sewer to grow.`, 'info');
+      if (unit.civId === this.config.playerCivId) this.log(`${city.name} needs an Aqueduct/Sewer to grow.`, 'info', undefined, [unit.civId]);
       return false;
     }
     city.size += pop;
@@ -5372,7 +5386,7 @@ export class Game {
       msg += ' (Hall of Free Assembly: 1 turn.)';
     }
     for (const c of this.cities) if (c.civId === civ.id) c.celebrating = false;
-    this.log(msg, 'info');
+    this.log(msg, 'info', undefined, [this.config.playerCivId]);
   }
 
 
@@ -5428,7 +5442,7 @@ export class Game {
   doSpy(unit: Unit, action: SpyAction, opts: SpyOptions = {}): void {
     const city = this.cityAt(unit.x, unit.y);
     if (!city || city.civId === unit.civId) {
-      this.log('Move Envoy/Agent onto a foreign city first.', 'spy');
+      this.log('Move Envoy/Agent onto a foreign city first.', 'spy', undefined, [unit.civId]);
       return;
     }
     const actor = this.civs[unit.civId]!;
@@ -5445,7 +5459,7 @@ export class Game {
       // FALSE-REVOLT: never surface the espionage success line if ownership refused.
       const flipped = this.revoltCity(city, result.inciteToCivId, { incite: true, keepBuildings: !!result.keepBuildings });
       if (!flipped) {
-        this.log('Incite revolt failed to transfer ownership.', 'spy');
+        this.log('Incite revolt failed to transfer ownership.', 'spy', undefined, [unit.civId]);
       } else {
         // DIP-22: a civ whose city was incited away swears a vendetta.
         markVendetta(this, target.id, actor.id);
@@ -5547,7 +5561,7 @@ export class Game {
   bribeUnit(spy: Unit, target: Unit): boolean {
     const info = this.unitMissionInfo(spy, target);
     if (!info.bribe.ok) {
-      if (spy.civId === this.config.playerCivId) this.log(info.bribe.reason, 'spy');
+      if (spy.civId === this.config.playerCivId) this.log(info.bribe.reason, 'spy', undefined, [spy.civId]);
       return false;
     }
     const actor = this.civs[spy.civId]!;
@@ -5580,7 +5594,7 @@ export class Game {
   sabotageUnit(spy: Unit, target: Unit): boolean {
     const info = this.unitMissionInfo(spy, target);
     if (!info.sabotage.ok) {
-      if (spy.civId === this.config.playerCivId) this.log(info.sabotage.reason, 'spy');
+      if (spy.civId === this.config.playerCivId) this.log(info.sabotage.reason, 'spy', undefined, [spy.civId]);
       return false;
     }
     target.hp = Math.max(1, Math.floor(target.hp / 2));
@@ -5602,11 +5616,11 @@ export class Game {
     const owner = this.civs[target.civId];
     if (!ut.spy || !by || !owner || target.civId === byCivId) return false;
     if (areAtWar(by, owner)) {
-      if (byCivId === this.config.playerCivId) this.log('At war: attack the unit instead.', 'spy');
+      if (byCivId === this.config.playerCivId) this.log('At war: attack the unit instead.', 'spy', undefined, [byCivId]);
       return false;
     }
     if (this.tileOwner(target.x, target.y) !== byCivId) {
-      if (byCivId === this.config.playerCivId) this.log('That unit is not inside our borders.', 'spy');
+      if (byCivId === this.config.playerCivId) this.log('That unit is not inside our borders.', 'spy', undefined, [byCivId]);
       return false;
     }
     const cap = this.cities.find((c) => c.civId === target.civId && c.buildings.includes('palace'));
@@ -5635,7 +5649,7 @@ export class Game {
       return;
     }
     this.pendingTradeUnitId = unit.id;
-    this.log('Select a destination city: the caravan travels there and opens the route.', 'info');
+    this.log('Select a destination city: the caravan travels there and opens the route.', 'info', undefined, [this.config.playerCivId]);
   }
 
   /** City paying for a caravan's route: its home city, else the nearest own city. */
@@ -5752,7 +5766,7 @@ export class Game {
     const dest = opts.city;
     if (!dest || !opts.trade.ok) {
       const msg = opts.trade.reason || 'Cannot open a trade route here.';
-      if (caravan.civId === this.config.playerCivId) this.log(msg, 'info');
+      if (caravan.civId === this.config.playerCivId) this.log(msg, 'info', undefined, [caravan.civId]);
       return msg;
     }
     const from = this.cities.find((c) => c.id === opts.trade.fromCityId)!;
@@ -5773,7 +5787,7 @@ export class Game {
       return msg;
     }
     const msg = `Trade route: ${from.name} → ${dest.name} (${cargo}${opts.market.demanded ? ', in demand' : ''}). Delivery bonus: ${bonus} gold${civ.researching ? ` and ${plural(bonus, 'beaker')}` : ''}.`;
-    this.log(msg, 'city', from);
+    this.log(msg, 'city', from, [caravan.civId]);
     sfxCity();
     return msg;
   }
@@ -5784,7 +5798,7 @@ export class Game {
     const dest = opts.city;
     if (!dest || !opts.market.ok) {
       const msg = opts.market.reason || 'Cannot sell the cargo here.';
-      if (caravan.civId === this.config.playerCivId) this.log(msg, 'info');
+      if (caravan.civId === this.config.playerCivId) this.log(msg, 'info', undefined, [caravan.civId]);
       return msg;
     }
     const civ = this.civs[caravan.civId]!;
@@ -5802,7 +5816,7 @@ export class Game {
       return msg;
     }
     const msg = `${commodityName(opts.market.commodity)} sold in ${dest.name}${opts.market.demanded ? ' (in demand)' : ''}: ${bonus} gold${civ.researching ? ` and ${plural(bonus, 'beaker')}` : ''}.`;
-    this.log(msg, 'city', dest);
+    this.log(msg, 'city', dest, [caravan.civId]);
     sfxCity();
     return msg;
   }
@@ -5814,7 +5828,7 @@ export class Game {
   helpWonder(unit: Unit): boolean {
     const opts = this.caravanOptions(unit);
     if (!opts.city || !opts.wonder.ok) {
-      if (unit.civId === this.config.playerCivId) this.log(opts.wonder.reason, 'info');
+      if (unit.civId === this.config.playerCivId) this.log(opts.wonder.reason, 'info', undefined, [unit.civId]);
       return false;
     }
     const city = opts.city;
@@ -5829,7 +5843,7 @@ export class Game {
       return true;
     }
     const name = BUILDINGS.find((b) => b.id === opts.wonder.wonderId)?.name ?? opts.wonder.wonderId;
-    this.log(`${this.getUnitType(unit.typeId).name} helps build ${name} in ${city.name} (+${plural(opts.wonder.shields, 'shield')}).`, 'city', city);
+    this.log(`${this.getUnitType(unit.typeId).name} helps build ${name} in ${city.name} (+${plural(opts.wonder.shields, 'shield')}).`, 'city', city, [unit.civId]);
     return true;
   }
 
@@ -5847,7 +5861,7 @@ export class Game {
     const plan = from ? planRoute(from, dest, this.cities, (a, b) => this.routeValue(a, b), this.map) : null;
     const err = plan ? (plan.ok ? null : plan.reason) : 'No home city for route.';
     if (err) {
-      this.log(err, 'info');
+      this.log(err, 'info', undefined, [caravan.civId]);
       return;
     }
     caravan.arrivalAction = 'trade';
@@ -5856,7 +5870,7 @@ export class Game {
       return;
     }
     if (this.units.includes(caravan) && caravan.orders === 'goto') {
-      this.log(`Caravan heading to ${dest.name} to open a trade route.`, 'info', dest);
+      this.log(`Caravan heading to ${dest.name} to open a trade route.`, 'info', dest, [caravan.civId]);
     }
   }
 
@@ -7184,7 +7198,7 @@ export class Game {
       // BARB-SEA-RAID-FOG-LEAK (b176-13): a raid on another civ's city is news only under the
       // same fog rule as every log line: its owner known, or the landing spot in view.
       const target = barbMsg ? this.cities.find((c) => barbMsg.includes(` off ${c.name} (`) || barbMsg.includes(` near ${c.name}`)) : undefined;
-      if (barbMsg) this.log(barbMsg, 'combat', undefined, target ? [BARBARIAN_CIV_ID, target.civId] : undefined); // "(x,y)" in the text pins the spot
+      if (barbMsg) this.log(barbMsg, 'combat', undefined, target ? [BARBARIAN_CIV_ID, target.civId] : [BARBARIAN_CIV_ID]); // "(x,y)" in the text pins the spot
     });
 
     this.safely('diplomacy', () => diplomacyTick(this));
@@ -7330,10 +7344,10 @@ export class Game {
     if (done) {
       const name =
         done === 'future_tech' ? `Future Tech ${civ.futureTechs ?? 1}` : getTech(done)?.name ?? done.replace(/_/g, ' ');
-      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech');
+      if (civ.id === this.config.playerCivId) this.log(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech', undefined, [civ.id]);
       else this.logQuiet(`${CIVS[civ.id]!.name} discovered ${name}!`, 'tech', null, [civ.id]);
       if (done === 'future_tech' && civ.id === this.config.playerCivId) {
-        this.log(`+${FUTURE_TECH_SCORE} score.`, 'tech');
+        this.log(`+${FUTURE_TECH_SCORE} score.`, 'tech', undefined, [civ.id]);
       }
       if (civ.id === this.config.playerCivId) {
         sfxTech();
@@ -7345,7 +7359,7 @@ export class Game {
         const got = this.grantFreeTech(civ);
         if (got) {
           const msg = `${CIVS[civ.id]!.name}: Philosophy's first discoverers gain ${got} for free!`;
-          if (civ.id === this.config.playerCivId) this.log(msg, 'tech');
+          if (civ.id === this.config.playerCivId) this.log(msg, 'tech', undefined, [civ.id]);
           else this.logQuiet(msg, 'tech', null, [civ.id]);
         }
       }
@@ -7357,7 +7371,7 @@ export class Game {
         // RESEARCH-GOAL-SELF-STUDY-LINE: the last step is the goal itself.
         this.log(
           stepName === goalName ? `Now researching ${goalName}, our goal.` : `Research continues toward ${goalName}: now studying ${stepName}.`,
-          'tech'
+          'tech', undefined, [civ.id]
         );
         this.playerJustDiscovered = null;
       } else if (civ.id === this.config.playerCivId) {
@@ -8045,7 +8059,7 @@ export class Game {
   onWonderCompleted(city: City, id: string): void {
     const b = BUILDINGS.find((x) => x.id === id)!;
     const civName = CIVS[city.civId]?.name ?? 'Someone';
-    this.log(`The ${civName} completed ${b.name} in ${city.name}.`, 'city', city);
+    this.log(`The ${civName} completed ${b.name} in ${city.name}.`, 'city', city, undefined, { tag: 'world' });
     this.addMilestone('wonder', `The ${civName} completed ${b.name} in ${city.name}`, [city.civId]);
     const civ = this.civs[city.civId]!;
     if (id === 'darwin') {
@@ -8176,8 +8190,8 @@ export class Game {
       if (known) {
         this.gainTech(civ, known.id, 'archive');
         const msg = `Archive of Ages: the ${CIVS[civ.id]!.name} learned ${known.name}.`;
-        if (civ.id === this.config.playerCivId) this.log(msg, 'tech');
-        else this.logEntries.push({ turn: this.logTurn(), text: msg, kind: 'tech' });
+        if (civ.id === this.config.playerCivId) this.log(msg, 'tech', undefined, [civ.id]);
+        else this.logQuiet(msg, 'tech', undefined, [civ.id]);
       }
     }
     // Epoch Spire (Apollo Program, SPC-11): every city in the world is revealed to
@@ -8212,7 +8226,7 @@ export class Game {
         const msg = `Tinker's Workshop upgraded ${from} to ${to.name}.`;
         // LOG-AUDIT: pinned to the unit and tagged, so the turn report shows it.
         if (civ.id === this.config.playerCivId) this.log(msg, 'info', { x: cand.x, y: cand.y }, [civ.id]);
-        else this.logEntries.push({ turn: this.logTurn(), text: msg, kind: 'info' });
+        else this.logQuiet(msg, 'info', { x: cand.x, y: cand.y }, [civ.id]);
       }
     }
   }
@@ -8265,13 +8279,13 @@ export class Game {
   upgradeUnit(unit: Unit): boolean {
     const info = this.upgradeInfo(unit);
     if (!info.ok) {
-      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info');
+      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info', undefined, [unit.civId]);
       return false;
     }
     const from = this.getUnitType(unit.typeId).name;
     this.civs[unit.civId]!.gold -= info.cost;
     this.applyUpgrade(unit, UNIT_TYPES.find((u) => u.id === info.to)!);
-    if (unit.civId === this.config.playerCivId) this.log(`${from} upgraded to ${info.toName} for ${info.cost} gold.`, 'info');
+    if (unit.civId === this.config.playerCivId) this.log(`${from} upgraded to ${info.toName} for ${info.cost} gold.`, 'info', undefined, [unit.civId]);
     return true;
   }
 
@@ -8319,7 +8333,7 @@ export class Game {
     const info = this.airliftInfo(unit);
     const ok = info.ok && info.targets.some((c) => c.id === dest.id);
     if (!ok) {
-      if (unit.civId === this.config.playerCivId) this.log(info.ok ? `${dest.name} cannot receive an airlift.` : info.reason, 'info');
+      if (unit.civId === this.config.playerCivId) this.log(info.ok ? `${dest.name} cannot receive an airlift.` : info.reason, 'info', undefined, [unit.civId]);
       return false;
     }
     const from = this.cityAt(unit.x, unit.y)!;
@@ -8335,7 +8349,7 @@ export class Game {
     from.airliftTurn = this.turn;
     dest.airliftTurn = this.turn;
     if (unit.civId === this.config.playerCivId) {
-      this.log(`${this.getUnitType(unit.typeId).name} airlifted from ${from.name} to ${dest.name}.`, 'info', dest);
+      this.log(`${this.getUnitType(unit.typeId).name} airlifted from ${from.name} to ${dest.name}.`, 'info', dest, [unit.civId]);
     }
     this.refreshVision(unit.civId);
     return true;
@@ -8346,7 +8360,7 @@ export class Game {
     const home =
       this.cities.find((c) => c.id === unit.homeCityId && c.civId === unit.civId) ?? this.nearestOwnCity(unit.civId, unit.x, unit.y);
     if (!home) {
-      if (unit.civId === this.config.playerCivId) this.log('This unit has no home city.', 'info');
+      if (unit.civId === this.config.playerCivId) this.log('This unit has no home city.', 'info', undefined, [unit.civId]);
       return false;
     }
     if (home.x === unit.x && home.y === unit.y) return false;
@@ -8380,7 +8394,7 @@ export class Game {
     x = wrapX(this.map, x);
     const info = this.paradropInfo(unit, x, y);
     if (!info.ok) {
-      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info');
+      if (unit.civId === this.config.playerCivId) this.log(info.reason, 'info', undefined, [unit.civId]);
       return false;
     }
     this.clearGoto(unit);
@@ -8389,7 +8403,7 @@ export class Game {
     unit.movesLeft = 0;
     unit.fortified = false;
     unit.fortifyTurns = 0;
-    if (unit.civId === this.config.playerCivId) this.log('Paratroopers dropped behind the lines.', 'info');
+    if (unit.civId === this.config.playerCivId) this.log('Paratroopers dropped behind the lines.', 'info', undefined, [unit.civId]);
     this.refreshVision(unit.civId);
     this.checkContacts(unit);
     return true;
@@ -8724,7 +8738,7 @@ export class Game {
     // TECH-GATE: owning civ techs only — never unlock from rivals / world discovery.
     const owner = this.civs[city.civId];
     if (!owner || !canProduce(owner, prod)) {
-      this.log('That project requires technology we have not discovered.', 'info');
+      this.log('That project requires technology we have not discovered.', 'info', undefined, [city.civId]);
       return;
     }
     // INLAND-CITY-NAVAL-PRODUCTION / INLAND-CITY-PORT-FACILITY: refuse coastal
@@ -8735,13 +8749,13 @@ export class Game {
         isBuilding
           ? 'Port Facility requires a coastal city.'
           : 'Naval units require a coastal city.',
-        'info'
+        'info', undefined, [city.civId]
       );
       return;
     }
     const block = this.worldProductionBlock(city, prod);
     if (block) {
-      this.log(block, 'info');
+      this.log(block, 'info', undefined, [city.civId]);
       return;
     }
     const fromId = city.production;
@@ -8789,7 +8803,7 @@ export class Game {
         const name = BUILDINGS.find((b) => b.id === id)?.name ?? id;
         this.log(
           `${city.name} lost ${name} — not coastal (Port Facility needs a coastal city).`,
-          'city'
+          'city', undefined, [city.civId]
         );
       }
     }
@@ -9077,7 +9091,7 @@ export class Game {
       city.shields += add;
       msg = `${ut.name} disbanded in ${city.name}: +${plural(add, 'shield')} to production.`;
     }
-    if (unit.civId === this.config.playerCivId) this.log(msg, 'info', city ?? { x: unit.x, y: unit.y });
+    if (unit.civId === this.config.playerCivId) this.log(msg, 'info', city ?? { x: unit.x, y: unit.y }, [unit.civId]);
     return msg;
   }
 
@@ -9125,31 +9139,31 @@ export class Game {
       const chk = playerDeclareWarCheck(this, targetId);
       if (!chk.ok) {
         this.statusMessage = chk.message;
-        this.log(chk.message, 'diplomacy');
+        this.log(chk.message, 'diplomacy', undefined, [a.id, b.id]);
         return;
       }
       recordWarDeclaration(this, a.id, b.id, false);
-      this.log(declareWar(a, b), 'diplomacy');
+      this.log(declareWar(a, b), 'diplomacy', undefined, [a.id, b.id]);
       this.notifyDiplomacyAudio('war');
     } else if (action === 'peace') {
       const wasWar = areAtWar(a, b);
       const msg = makePeace(a, b);
-      this.log(msg, 'diplomacy');
+      this.log(msg, 'diplomacy', undefined, [a.id, b.id]);
       if (wasWar) this.notifyDiplomacyAudio('peace');
-    } else if (action === 'alliance') this.log(formAlliance(a, b), 'diplomacy');
+    } else if (action === 'alliance') this.log(formAlliance(a, b), 'diplomacy', undefined, [a.id, b.id]);
     else if (action === 'ceasefire') {
       const wasWar = areAtWar(a, b);
-      this.log(makeCeasefire(a, b), 'diplomacy');
+      this.log(makeCeasefire(a, b), 'diplomacy', undefined, [a.id, b.id]);
       if (wasWar) this.notifyDiplomacyAudio('peace');
     }
-    else if (action === 'gift') this.log(giftGold(a, b, amount), 'diplomacy');
+    else if (action === 'gift') this.log(giftGold(a, b, amount), 'diplomacy', undefined, [a.id, b.id]);
   }
 
   offerTechTrade(targetId: number, give: string, take: string): void {
     const b = this.civs[targetId];
     if (!b || !this.playerCiv.met.includes(targetId)) return;
     const r = this.playerPropose(targetId, { kind: 'tech-swap', give, take });
-    if (!r.accepted) this.log(`The ${CIVS[b.id]!.name} reject the tech trade: ${r.reason}`, 'diplomacy');
+    if (!r.accepted) this.log(`The ${CIVS[b.id]!.name} reject the tech trade: ${r.reason}`, 'diplomacy', undefined, [this.config.playerCivId, b.id]);
   }
 
   /** Fresh-start zoom for a config (Tiny Duel uses closer camera). */
@@ -9215,7 +9229,7 @@ export class Game {
 
   save(): WriteResult {
     const r = saveGame(this.serialize(), this.saveMeta());
-    if (r.ok) this.log('Game saved.', 'info');
+    if (r.ok) this.log('Game saved.', 'info', undefined, [this.config.playerCivId]);
     return r;
   }
 
@@ -9519,7 +9533,7 @@ export class Game {
       }
     }
     g.statusMessage = 'Game loaded.';
-    g.log('Game loaded.', 'info');
+    g.log('Game loaded.', 'info', undefined, [g.config.playerCivId]);
     if (typeof g.peaceTurns !== 'number') g.peaceTurns = 0;
     if (!Array.isArray(g.scoreHistory)) g.scoreHistory = [];
     if (!Array.isArray(g.lostWonders)) g.lostWonders = [];

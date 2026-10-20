@@ -149,7 +149,7 @@ test.describe('LOG-DIPLOMACY-HISTORY-LOST', () => {
       const foe = g.cities.find((c: any) => c.civId !== p).civId;
       g.log('First contact with the Testers.', 'diplomacy', undefined, [p, foe]);
       g.log('Roman Warrior defeated Tester Warrior.', 'combat', undefined, [p, foe]);
-      for (let i = 0; i < 300; i++) g.log(`Rome builds thing ${i}.`, 'city');
+      for (let i = 0; i < 300; i++) g.log(`Rome builds thing ${i}.`, 'city', undefined, [g.config.playerCivId]);
       const kept = g.logEntries.map((e: any) => e.text);
       g.save();
       w.__epochApp.loadFromSlot();

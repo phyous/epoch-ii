@@ -185,8 +185,9 @@ test.describe('Diplomacy desktop 1280x800', () => {
     await expect(page.getByTestId('dm-speech')).not.toHaveText('');
     await expect(page.locator('[data-testid="dm-portrait"] .civ-portrait-img.is-loaded')).toHaveCount(1);
     await page.screenshot({ path: path.join(SHOTS, 'meeting-reply-1280x800.png') });
+    // TAKE-LEAVE: an audience opened from the Diplomacy list returns to it.
     await page.getByTestId('dm-close').click();
-    await expect(page.getByTestId('overlay')).toHaveClass(/hidden/);
+    await expect(page.locator('[data-meet]').first()).toBeVisible();
   });
 });
 

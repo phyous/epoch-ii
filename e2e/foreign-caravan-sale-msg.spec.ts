@@ -124,6 +124,8 @@ test.describe('FOREIGN-CARAVAN-SALE-MSG', () => {
     for (const row of g.map.tiles) for (const t of row) { t.terrain = 'grassland'; t.hut = false; t.river = false; }
     g.civs[p]!.met.push(e);
     g.civs[e]!.met.push(p);
+    // LOG-FOG-ALLOWLIST: a rival's own city news needs an embassy.
+    (g.civs[p]!.embassies ??= []).push(e);
     const adj = CIVS[e]!.adjective;
     // Wonder help in the rival's own city.
     const theirs = g.cities.find((c) => c.civId === e)!;

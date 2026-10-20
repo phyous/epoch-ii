@@ -168,6 +168,10 @@ test.describe('play82 papercuts', () => {
         }
       if (spots.length < 2) return { err: 'no spots' };
       const out: string[] = [];
+      // LOG-FOG-ALLOWLIST: a rival's village find is never shown, so read what was written.
+      const made: any[] = [];
+      const mk = g.makeLogEntry.bind(g);
+      g.makeLogEntry = (...a: any[]) => { const e = mk(...a); made.push(e); return e; };
       const realNext = g.rng.next.bind(g.rng);
       for (const [i, civId] of [rival.id, pid].entries()) {
         const s = spots[i]!;
@@ -182,7 +186,7 @@ test.describe('play82 papercuts', () => {
         } finally {
           g.rng.next = realNext;
         }
-        const line = [...g.logEntries].reverse().find((e: any) => /friendly village/.test(e.text));
+        const line = [...made].reverse().find((e: any) => /friendly village/.test(e.text));
         out.push(line?.text ?? '');
       }
       return { rival: out[0], mine: out[1] };
