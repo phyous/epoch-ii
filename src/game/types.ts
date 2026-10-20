@@ -345,6 +345,8 @@ export interface Unit {
   gotoBest?: number;
   gotoStall?: number;
   gotoTurn?: number;
+  /** GOTO-SEA-WANDER: the route's length when the Goto was ordered (optional; old saves omit it). */
+  gotoLen0?: number;
   /** Cargo unit ids aboard this transport */
   cargo: number[];
   /** Transport unit id if embarked */

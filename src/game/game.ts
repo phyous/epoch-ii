@@ -484,6 +484,10 @@ export const CITY_SIGHT = 2;
 export const GOTO_GIVE_UP_TURNS = 4;
 /** GOTO-SEA-WANDER: path cost of an unexplored tile with no known land beside it, for a coast-only ship. */
 export const SEA_GUESS_COST = 1.5;
+/** GOTO-SEA-WANDER: a coast-only ship gives up a Goto whose route through unseen water grew past
+ *  this many times its ordered length (and past SEA_DETOUR_MIN steps). */
+export const SEA_DETOUR_FACTOR = 2;
+export const SEA_DETOUR_MIN = 9;
 
 /** LENDER-CITY-STARVES: turns a city that took a lent tile back is not asked to lend again. */
 const LEND_COOLDOWN_TURNS = 10;
@@ -2250,6 +2254,7 @@ export class Game {
     delete unit.gotoBest;
     delete unit.gotoStall;
     delete unit.gotoTurn;
+    delete unit.gotoLen0;
   }
 
   /**
@@ -2283,6 +2288,7 @@ export class Game {
     delete unit.gotoBest;
     delete unit.gotoStall;
     delete unit.gotoTurn;
+    unit.gotoLen0 = path.length;
     this.noteKnownFoes(unit);
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
@@ -2398,9 +2404,10 @@ export class Game {
     }
     if (unit.orders === 'goto' && unit.gotoPath?.length && this.gotoGivesUp(unit, moved)) {
       this.clearGoto(unit);
-      const why = `No way to (${goal.x},${goal.y}) has turned up through the unexplored land.`;
+      const through = ut.domain === 'sea' ? 'no coastal way there has turned up through the unexplored waters' : 'no way there has turned up through the unexplored land';
+      const why = ut.domain === 'sea' ? `No coastal way to (${goal.x},${goal.y}) has turned up through the unexplored waters.` : `No way to (${goal.x},${goal.y}) has turned up through the unexplored land.`;
       // GOTO-GIVEUP-MSG-HIDDEN: tagged with the owner so the turn report and ticker show it.
-      this.log(`${ut.name} gave up its Goto to (${goal.x},${goal.y}): no way there has turned up through the unexplored land.`, 'info', unit, [unit.civId]);
+      this.log(`${ut.name} gave up its Goto to (${goal.x},${goal.y}): ${through}.`, 'info', unit, [unit.civId]);
       if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why };
       return moved;
     }
@@ -2436,6 +2443,13 @@ export class Game {
     unit.gotoLen = path.length;
     unit.gotoBest = Math.min(unit.gotoBest ?? Infinity, d);
     unit.gotoTurn = this.turn;
+    // GOTO-SEA-WANDER (b176-8: Eridu Trireme, "2 turns" → Goto(11) → Goto(14)): a coast-only
+    // ship's route through unseen water that has grown to three times what was ordered (and
+    // past a short detour) is a guess that keeps failing — the goal is likely open sea it may
+    // never enter. It gives up instead of touring the coast. A route over known water is
+    // always followed.
+    const ut = this.getUnitType(unit.typeId);
+    if (throughUnknown && ut.domain === 'sea' && ut.coastalOnly && unit.gotoLen0 && path.length > Math.max(SEA_DETOUR_MIN, SEA_DETOUR_FACTOR * unit.gotoLen0)) return true;
     if (unit.gotoStall < GOTO_GIVE_UP_TURNS) return false;
     // GOTO-GIVEUP-REACHABLE: a stall alone is not proof. Walking round an unexplored inlet or
     // channel looks exactly like circling an island from the unit's side (the route stays

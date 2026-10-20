@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { fileURLToPath } from 'url';
 import { Game } from '../src/game/game';
 import { resolveDiploEvent } from '../src/game/diplomacy';
+import { writeSlot } from '../src/game/save';
 
 /**
  * fix/goto-zero-move-followups
@@ -229,5 +230,136 @@ test.describe('GOTO-SEA-WANDER', () => {
     expect([tri.x, tri.y]).toEqual([gx, gy]);
     expect(t).toBeLessThanOrEqual(6);
     expect(far).toBeLessThanOrEqual(6);
+  });
+
+  /** QA's b176-7-end (T120): Eridu at (53,39), open sea one tile off its east coast. */
+  function b1767(): any {
+    const wrap = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/b176-7-end.export.json', import.meta.url)), 'utf8'));
+    const store = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+    };
+    expect(writeSlot('epoch-ii-save-b1767', wrap.data, { ...wrap.meta, thumb: '' }).ok).toBe(true);
+    const g = (Game as any).tryLoad('epoch-ii-save-b1767');
+    expect(g.turn).toBe(120);
+    return g;
+  }
+
+  test('b176-7-end: the Eridu Trireme\'s Goto 2 east is "No route" when that tile is known open sea', () => {
+    const g = b1767();
+    const e = g.cities.find((c: any) => c.name === 'Eridu');
+    const tri = g.spawnUnit(g.config.playerCivId, 'trireme', e.x, e.y);
+    tri.movesLeft = g.unitMoveAllowance(tri);
+    expect(g.nearLand(e.x + 2, e.y)).toBe(false);
+    expect(g.findUnitPath(tri, e.x + 2, e.y, { optimistic: true })).toEqual([]);
+    expect(g.setGoto(tri, e.x + 2, e.y)).toBe(false);
+  });
+
+  test('b176-7-end: Goto to the unexplored tile 3 east, 1 north of Eridu ("2 turns") gives up within 3 turns instead of touring the coast (main: 10 turns, routes to 26 steps)', () => {
+    const g = b1767();
+    const pid = g.config.playerCivId;
+    const e = g.cities.find((c: any) => c.name === 'Eridu');
+    const tri = g.spawnUnit(pid, 'trireme', e.x, e.y);
+    tri.movesLeft = g.unitMoveAllowance(tri);
+    const gx = e.x + 3;
+    const gy = e.y - 1;
+    expect(g.map.tiles[gy][gx].explored[pid]).toBe(false);
+    // The "2 turns" QA saw: 4 steps through the unseen tile 3 east, which is open sea.
+    expect(g.findUnitPath(tri, gx, gy, { optimistic: true }).length).toBe(4);
+    expect(g.setGoto(tri, gx, gy)).toBe(true);
+    let longest = tri.gotoPath?.length ?? 0;
+    let t = 0;
+    for (; t < 20 && tri.orders === 'goto'; t++) {
+      g.turn++;
+      tri.movesLeft = g.unitMoveAllowance(tri);
+      g.advanceGoto(tri);
+      longest = Math.max(longest, tri.gotoPath?.length ?? 0);
+    }
+    expect(tri.orders).not.toBe('goto');
+    expect(t).toBeLessThanOrEqual(3);
+    expect(longest).toBeLessThanOrEqual(10);
+    expect(g.logEntries.some((x: any) => /Trireme gave up its Goto to \(\d+,\d+\): no coastal way there has turned up through the unexplored waters\./.test(x.text))).toBe(true);
+  });
+});
+
+test.describe('research picker', () => {
+  async function bootMoments(page: Page, mode: 'full' | 'off') {
+    await page.addInitScript((m) => {
+      (window as unknown as W & { __epochMoments?: string }).__epochMoments = m;
+      localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+      localStorage.setItem('epoch-ii-coach-dismissed', '1');
+      localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+    }, mode);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?scenario=tiny');
+    await page.getByTestId('play-screen').waitFor({ timeout: 30_000 });
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.__epochApp.startGame({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 7 });
+      w.__epochApp.moments.reset();
+      const g = w.__epochGame;
+      const a = w.__epochApp;
+      const pid = g.config.playerCivId;
+      if (!g.cities.some((c: any) => c.civId === pid)) g.foundCity(g.units.find((u: any) => u.civId === pid && g.getUnitType(u.typeId).settler));
+      for (const c of g.cities) if (c.civId === pid) c.production = 'warrior';
+      const civ = g.playerCiv;
+      // Monarchy known, no goal: the advisor reads the research plan (TECH-PICKER-ADVISED-NO-GOAL).
+      civ.techs = ['alphabet', 'ceremonial_burial', 'code_of_laws', 'monarchy', 'masonry', 'pottery'];
+      civ.government = 'monarchy';
+      civ.researchGoal = null;
+      civ.researching = 'bronze_working';
+      civ.researchProgress = g.researchCost(civ, 'bronze_working') + 5;
+      g.playerProductionIdleQueue = [];
+      g.pendingPrompts = [];
+      g.pendingDiplomacy = [];
+      a.productionPickerGate = false;
+      a.sciencePickerGate = false;
+      a.hideOverlay();
+      a.screen = 'playing';
+      g.screen = 'playing';
+      a.updateHUD();
+    });
+    await page.evaluate(() => (window as unknown as W).__epochApp.doEndTurn());
+  }
+
+  test('TECH-PICKER-SELECT-NO-REPAINT: a real click on another advance (or on More…) settles the card at once: the highlight moves, the decorative loops stop', async ({ page }) => {
+    await bootMoments(page, 'full');
+    // The era card (Classical Age) comes first: skip to the discovery card.
+    for (let i = 0; i < 4 && !(await page.getByTestId('moment-tech').isVisible()); i++) {
+      await page.getByTestId('moment-skip').click();
+      await page.waitForTimeout(400);
+    }
+    await expect(page.getByTestId('moment-tech')).toBeVisible();
+    // On "More…" the card settles too (QA b176-8 T130: More… (4) did not repaint).
+    await page.getByTestId('moment-next-more').locator('summary').click();
+    await expect(page.getByTestId('moment-layer')).toHaveClass(/is-final/);
+    const second = page.locator('.mo-next > .mo-opt').nth(1);
+    const id = await second.getAttribute('data-tech');
+    const b = (await second.boundingBox())!;
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await expect(second).toHaveClass(/is-sel/);
+    await expect(page.locator('.mo-opt.is-sel')).toHaveCount(1);
+    const st = await page.evaluate(() => {
+      const rays = document.querySelector('.mo-rays') as HTMLElement | null;
+      return { rays: rays ? getComputedStyle(rays).animationPlayState : 'none' };
+    });
+    expect(st.rays.split(',').every((s) => s.trim() === 'paused')).toBe(true);
+    expect(await page.getByTestId('moment-research').textContent()).toContain(await page.getByTestId(`moment-next-${id}`).locator('b').textContent());
+  });
+
+  test('#125 gap: with Moments Off the classic picker leads with the advised advance, marked and pre-selected', async ({ page }) => {
+    await bootMoments(page, 'off');
+    await expect(page.getByTestId('science-picker')).toBeVisible();
+    const first = page.locator('[data-testid="science-picker"] .science-pick-row').first();
+    await expect(first.getByTestId('science-pick-advised')).toBeVisible();
+    await expect(first).toHaveClass(/selected/);
+    await expect(page.locator('[data-testid="science-picker"] .science-pick-row.selected')).toHaveCount(1);
   });
 });

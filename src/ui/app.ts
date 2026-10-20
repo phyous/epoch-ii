@@ -27,6 +27,7 @@ import {
   advanceResearchGoal,
   techPathTo,
   nextGoalStep,
+  adviseResearch,
   ensureResearching,
   availableTechs,
   costWhenReached,
@@ -11609,6 +11610,15 @@ export class App {
     ) {
       this.sciencePickerSelected = null;
     }
+    // TECH-PICKER-ADVISED-NO-GOAL (#125 gap, Moments Off): the classic picker leads with the
+    // same pick as the discovery card — the next step of the research goal, else the science
+    // advisor's — marked and pre-selected (Civ II pre-selects the advised advance).
+    const goalStep = nextGoalStep(civ, civ.researchGoal ?? null);
+    const advice = adviseResearch(civ);
+    const leadId = [goalStep, advice?.step].find((id) => !!id && avail.some((t) => t.id === id)) ?? null;
+    const leadCaption = leadId && leadId === goalStep ? 'Your research goal' : 'Advised';
+    if (!this.sciencePickerSelected && leadId) this.sciencePickerSelected = leadId;
+    if (leadId) avail.sort((a, b) => (a.id === leadId ? -1 : b.id === leadId ? 1 : 0));
 
     // play84: a second open request (first city's delayed picker, HUD click, afterTurn) used
     // to rebuild the whole list; a rebuild between press and release swallowed that click.
@@ -11641,7 +11651,7 @@ export class App {
         const selected = tech.id === this.sciencePickerSelected ? ' selected' : '';
         return `<button type="button" class="science-pick-row${selected}" data-testid="science-pick-${tech.id}" data-tech="${tech.id}">
           <span class="science-pick-main">
-            <span class="science-pick-name">${escAttr(tech.name)}</span>
+            <span class="science-pick-name">${escAttr(tech.name)}${tech.id === leadId ? ` <span class="science-pick-advised" data-testid="science-pick-advised">${leadCaption}</span>` : ''}</span>
             <span class="science-pick-meta">${g.researchCost(civ, tech.id)} · <span class="science-pick-eta" data-testid="science-pick-eta"${etaTitle}>${turnsLabel}</span></span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
