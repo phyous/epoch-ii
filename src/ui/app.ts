@@ -63,7 +63,7 @@ import {
 import { areAtWar, relationLabel, ceasefireLeftText, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { screenCovered } from './covered';
 import { installMapShield, mapShieldBlocks, mapShieldBlocksFollowUp, mapShieldCovers, noteSurfaceAutoClosed } from './mapShield';
-import { showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
+import { giftAmounts, showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
 import { animateEndScreen } from './endAnim';
@@ -79,7 +79,17 @@ import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './ci
 import { cityViewButtonHtml, bindCityViewButton } from './cityView';
 import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
 import { installMenus, toggleMenuPanel } from './menus';
-import { Moments, reduceMotion } from './moments';
+import { Moments, reduceMotion, MOMENT_CLICK_GRACE_MS } from './moments';
+
+/** When the last pointer press began (PROD-DIALOG-CLICK-GRACE); -1 before any. */
+let lastPointerDownAt = -1;
+let pointerTracking = false;
+function trackPointerDowns(): void {
+  if (pointerTracking || typeof document === 'undefined') return;
+  pointerTracking = true;
+  document.addEventListener('pointerdown', () => (lastPointerDownAt = performance.now()), true);
+  document.addEventListener('mousedown', () => (lastPointerDownAt = performance.now()), true);
+}
 import { Notifications, notifKindFor } from './notify';
 import { townStripHtml, bindTownStrip } from './townStrip';
 import { watchWindows, tag as tagWindow } from './windows';
@@ -761,6 +771,8 @@ export class App {
   /** Engine-supplied picker heading (e.g. "X completed by the Chinese in Y; Z must choose…"). */
   productionPickerLead: string | null = null;
   productionPickerSelected: string | null = null;
+  /** When the production picker last opened fresh (PROD-DIALOG-CLICK-GRACE). */
+  productionPickerOpenedAt = 0;
   productionPickerTab: 'units' | 'buildings' | 'wonders' = 'units';
 
   constructor(root: HTMLElement, assets: AssetPack) {
@@ -3971,6 +3983,7 @@ export class App {
     // SHOWME-CARD-OVER-CITY: never leave a volunteered advisor card (z-index 800) drawn over
     // the city screen (overlay z-index 100).
     this.root.querySelector('[data-testid="advisor-popup"]')?.remove();
+    this.hideUnitsHere();
     g.selectedCityId = city.id;
     g.selectedUnitId = null;
     g.cameraX = city.x;
@@ -5047,7 +5060,7 @@ export class App {
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
     let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
     if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
-    const fresh = after.slice(idx + 1);
+    const fresh = after.slice(idx + 1).filter((e) => g.logEntryVisible(e));
     this.reportLogMark = after.length ? after[after.length - 1] : undefined;
     // Every fight since the last report: your own attacks this turn (after the fact)
     // and everything the AI did to you during End Turn.
@@ -10952,13 +10965,11 @@ export class App {
         const atWar = civ.atWar.includes(c.id);
         const parts = attitudeParts(g, c.id).slice(0, 3);
         const treasury = Math.max(0, Math.floor(civ.gold));
-        // DIPLO-GIFT-DEFAULT: only offer amounts ≤ treasury; default ≤ available.
-        const defaultAmt = treasury > 0 ? Math.min(50, treasury) : 0;
-        const amounts = [10, 50, 100].filter((n) => n <= treasury);
-        if (treasury > 0 && !amounts.includes(defaultAmt)) amounts.unshift(defaultAmt);
-        if (treasury > 0 && !amounts.includes(treasury) && treasury !== defaultAmt) amounts.push(treasury);
+        // DIPLO-GIFT-DEFAULT (b176-12): the same amounts as the audience, smallest first and
+        // selected; the whole treasury only as "All (n)" (it was the default: 31, 10, All (31)).
+        const amounts = giftAmounts(treasury);
         const giftOpts = treasury > 0
-          ? amounts.map((n) => `<option value="${n}"${n === defaultAmt ? ' selected' : ''}>${n}</option>`).join('') + `<option value="all">All (${treasury})</option>`
+          ? amounts.map((n, i) => `<option value="${n}"${i === 0 ? ' selected' : ''}>${n}</option>`).join('') + `<option value="all"${amounts.length ? '' : ' selected'}>All (${treasury})</option>`
           : '<option value="0" selected>0</option>';
         const canSend = treasury > 0;
         const sendTitle = canSend ? `Send gift (treasury ${treasury})` : 'Treasury empty — cannot send gift';
@@ -11109,6 +11120,8 @@ export class App {
   taxLocks: { tax: boolean; lux: boolean; sci: boolean } = { tax: false, lux: false, sci: false };
   /** The ledger before the last slider move (TAX-SLIDER-NO-EFFECT); cleared when the dialog opens. */
   taxPrev: { net: number; beakers: number; lux: number; sci: number; luxRate: number } | null = null;
+  /** The rates when the Tax Rates dialog opened, for its Cancel button (TAX-HINT b176-12). */
+  taxOpenRates: { sci: number; lux: number } | null = null;
 
   /**
    * Civ II Tax Rate dialog: tax / luxury / science sliders (each capped live by the
@@ -11121,6 +11134,7 @@ export class App {
     if (this.screen !== 'tax') {
       sfxUiOpenModal();
       this.taxPrev = null;
+      this.taxOpenRates = { sci: civ.scienceRate, lux: civ.luxRate };
     }
     this.screen = 'tax';
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
@@ -11152,10 +11166,19 @@ export class App {
     // TAX-SLIDER-NO-EFFECT (b176-7): as in Civ II each city splits and rounds its own trade, so
     // with a few trade a city a 10% step can move nothing. Say so instead of looking broken.
     const prev = this.taxPrev;
-    const noChange = !!prev && (prev.sci !== civ.scienceRate || prev.luxRate !== civ.luxRate) && prev.net === t.net && prev.beakers === t.beakers && prev.lux === t.lux;
+    // TAX-HINT (b176-12): shown when a rate moved but its own column did not (Tax → net gold,
+    // Luxury → luxuries, Science → beakers), not only when nothing at all changed: QA's
+    // Lux 0 → 10% at about 3 trade a city bought no luxury while the gold column fell.
     const perCity = t.n ? Math.round(t.trade / t.n) : 0;
-    const noChangeHint = noChange
-      ? `<p class="muted tax-no-change" data-testid="tax-no-change">No change at this trade level: each city rounds its own split of trade (Civ II), and with about ${plural(perCity, 'trade')} a city this 10% step moves less than one gold or beaker. Larger steps, or more trade (roads, rivers, ocean), will show.</p>`
+    const stuck: string[] = [];
+    if (prev) {
+      const prevTax = 10 - prev.sci - prev.luxRate;
+      if (prevTax !== tax && prev.net === t.net) stuck.push(`Tax ${prevTax * 10}% → ${tax * 10}% moved no gold`);
+      if (prev.luxRate !== civ.luxRate && prev.lux === t.lux) stuck.push(`Luxury ${prev.luxRate * 10}% → ${civ.luxRate * 10}% moved no luxuries`);
+      if (prev.sci !== civ.scienceRate && prev.beakers === t.beakers) stuck.push(`Science ${prev.sci * 10}% → ${civ.scienceRate * 10}% moved no beakers`);
+    }
+    const noChangeHint = stuck.length
+      ? `<p class="muted tax-no-change" data-testid="tax-no-change">${escAttr(stuck.join('; '))}. Each city rounds its own split of trade (Civ II), and with about ${perCity} trade a city a 10% step can move less than one. Larger steps, or more trade (roads, rivers, ocean), will show.</p>`
       : '';
     const slider = (key: 'tax' | 'lux' | 'sci', label: string, value: number) => `
       <div class="tax-row" data-testid="tax-row-${key}">
@@ -11180,7 +11203,7 @@ export class App {
             <div><dt>Luxuries</dt><dd data-testid="tax-lux">${t.lux} / turn</dd></div>
           </dl>
           ${noChangeHint}
-          <div class="btn-row"><button type="button" data-testid="btn-tax-done">Done</button></div>
+          <div class="btn-row"><button type="button" class="secondary" data-testid="btn-tax-cancel" title="Put the rates back as they were when this dialog opened">Cancel</button><button type="button" data-testid="btn-tax-done">Done</button></div>
         </div>
       </div>`;
     const apply = (key: 'tax' | 'lux' | 'sci', raw: number) => {
@@ -11244,6 +11267,16 @@ export class App {
       this.updateHUD();
     };
     overlay.querySelector('[data-testid="btn-tax-done"]')?.addEventListener('click', close);
+    overlay.querySelector('[data-testid="btn-tax-cancel"]')?.addEventListener('click', () => {
+      const o = this.taxOpenRates;
+      if (o) {
+        civ.scienceRate = o.sci;
+        civ.luxRate = o.lux;
+        normalizedRates(civ);
+        for (const c of g.cities) if (c.civId === civ.id) g.refreshCityMood(c);
+      }
+      close();
+    });
     this.bindModalClose(overlay, close);
   }
 
@@ -11525,6 +11558,8 @@ export class App {
   }
 
   showAdvisors(tab?: AdvisorTab): void {
+    // STALE-STACK-POPUP (b176-11): a map "N units here" sheet must not outlive the map view.
+    this.hideUnitsHere();
     const g = this.game!;
     // ADVISORS-LAST-TAB (b176-6): the Advisors button reopens the tab last viewed, not Overview.
     if (tab) this.advisorTab = tab;
@@ -12629,6 +12664,12 @@ export class App {
 
     const canBegin = !!this.productionPickerSelected;
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+    trackPointerDowns();
+    // PROD-DIALOG-CLICK-GRACE (b176-9): after End Turn the picker opens a moment later and
+    // caught a click meant for the map. Like the Historians card, clicks in its first
+    // MOMENT_CLICK_GRACE_MS are ignored (re-renders for a tab or a row keep the clock).
+    const fresh = overlay.classList.contains('hidden') || !overlay.querySelector('[data-testid="production-picker"]');
+    if (fresh) this.productionPickerOpenedAt = performance.now();
     overlay.classList.remove('hidden');
     overlay.innerHTML = `
       <div class="modal science-picker-modal production-picker-modal" data-testid="production-picker" role="dialog" aria-modal="true" aria-labelledby="production-picker-title">
@@ -12652,6 +12693,20 @@ export class App {
         </div>
       </div>`;
 
+    const pickerEl = overlay.querySelector('[data-testid="production-picker"]');
+    for (const type of ['click', 'dblclick'] as const)
+      pickerEl?.addEventListener(
+        type,
+        (ev) => {
+          // Only a click whose press began before the picker appeared (the End Turn click,
+          // or one meant for the map) and lands within the grace window is dropped.
+          if (lastPointerDownAt < this.productionPickerOpenedAt && performance.now() - this.productionPickerOpenedAt < MOMENT_CLICK_GRACE_MS) {
+            ev.preventDefault();
+            ev.stopPropagation();
+          }
+        },
+        true
+      );
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: ✕ defers (does not force a pick)
     overlay.querySelector('[data-testid="production-picker-x"]')?.addEventListener('click', (ev) => {
       ev.preventDefault();

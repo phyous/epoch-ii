@@ -1016,6 +1016,26 @@ export function techName(id: string): string {
   return TECH_BY_ID.get(id)?.name ?? id.replace(/_/g, ' ');
 }
 
+/**
+ * DIPLO-TECH-NAME-LEAK (b176-11): an advance as the human player may name it. Their own
+ * advances, and any held by a civ they have an embassy with, by name; others only by era
+ * ("an unknown Classical advance"), as in the trade dropdowns.
+ */
+export function techSeenName(game: Game, holderIds: number[], id: string): string {
+  const pid = game.config.playerCivId;
+  const me = game.civs[pid];
+  if (!me || me.techs.includes(id)) return techName(id);
+  if (holderIds.some((h) => h === pid || me.embassies.includes(h))) return techName(id);
+  const era = TECH_BY_ID.get(id)?.era ?? 'ancient';
+  return `unknown ${era[0]!.toUpperCase()}${era.slice(1)} advance`;
+}
+
+/** techSeenName for a sentence without a possessive: "an unknown Classical advance". */
+export function techSeenNameA(game: Game, holderIds: number[], id: string): string {
+  const n = techSeenName(game, holderIds, id);
+  return n.startsWith('unknown ') ? `an ${n}` : n;
+}
+
 export function techValue(id: string): number {
   return TECH_BY_ID.get(id)?.cost ?? 40;
 }
@@ -1259,7 +1279,7 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
       if (gain >= loss * margin) return { accept: true, reason: 'A fair exchange. Agreed.' };
       return {
         accept: false,
-        reason: `Your ${techName(p.give)} is not worth our ${techName(p.take)}, ${name}.`,
+        reason: `Your ${techSeenName(game, [fromId], p.give)} is not worth our ${techSeenName(game, [toId], p.take)}, ${name}.`,
       };
     }
     case 'buy-tech': {
@@ -1269,7 +1289,7 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
       if (att < -25) return { accept: false, reason: `No amount of gold will buy our secrets, ${name}.` };
       const ask = techAskPrice(game, toId, fromId, p.take);
       if (p.gold >= ask) return { accept: true, reason: 'Gold speaks clearly. Agreed.' };
-      return { accept: false, reason: `We want at least ${ask} gold for ${techName(p.take)}.` };
+      return { accept: false, reason: `We want at least ${ask} gold for ${techSeenNameA(game, [toId], p.take)}.` };
     }
     case 'sell-tech': {
       if (st === 'war') return { accept: false, reason: `We do not trade with enemies, ${name}.` };
@@ -1277,7 +1297,7 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
       if (to.gold < p.gold) return { accept: false, reason: 'Our treasury cannot bear it.', moot: true };
       const bid = techBidPrice(game, toId, fromId, p.give);
       if (bid > 0 && p.gold <= bid) return { accept: true, reason: 'Knowledge is worth the gold. Agreed.' };
-      return { accept: false, reason: bid > 0 ? `We would pay at most ${bid} gold for ${techName(p.give)}.` : 'We cannot spare the gold.' };
+      return { accept: false, reason: bid > 0 ? `We would pay at most ${bid} gold for ${techSeenNameA(game, [fromId], p.give)}.` : 'We cannot spare the gold.' };
     }
     case 'tribute': {
       if (st === 'war') return { accept: false, reason: 'We are at war — take it if you can!' };
@@ -1338,7 +1358,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
       adjustAttitude(from, toId, 6);
       adjustAttitude(to, fromId, 6);
       d.stats.techTrades++;
-      return `The ${cf.name} trade ${techName(p.give)} to the ${ct.name} for ${techName(p.take)}.`;
+      return `The ${cf.name} trade ${techSeenNameA(game, [fromId, toId], p.give)} to the ${ct.name} for ${techSeenNameA(game, [fromId, toId], p.take)}.`;
     }
     case 'buy-tech': {
       from.gold -= p.gold;
@@ -1346,7 +1366,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
       grantTech(game, from, p.take, 'bought', toId);
       adjustAttitude(to, fromId, 4);
       d.stats.techTrades++;
-      return `The ${cf.name} buy ${techName(p.take)} from the ${ct.name} for ${p.gold} gold.`;
+      return `The ${cf.name} buy ${techSeenNameA(game, [fromId, toId], p.take)} from the ${ct.name} for ${p.gold} gold.`;
     }
     case 'sell-tech': {
       to.gold -= p.gold;
@@ -1354,7 +1374,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
       grantTech(game, to, p.give, 'bought', fromId);
       adjustAttitude(to, fromId, 4);
       d.stats.techTrades++;
-      return `The ${cf.name} sell ${techName(p.give)} to the ${ct.name} for ${p.gold} gold.`;
+      return `The ${cf.name} sell ${techSeenNameA(game, [fromId, toId], p.give)} to the ${ct.name} for ${p.gold} gold.`;
     }
     case 'tribute': {
       const gold = Math.min(to.gold, p.gold);
@@ -1388,7 +1408,7 @@ export function executeProposal(game: Game, fromId: number, toId: number, p: Pro
     case 'gift-tech': {
       grantTech(game, to, p.give, 'gift', fromId);
       adjustAttitude(to, fromId, Math.min(20, Math.round(techValue(p.give) / 8)));
-      return `The ${cf.name} share ${techName(p.give)} with the ${ct.name}.`;
+      return `The ${cf.name} share ${techSeenNameA(game, [fromId, toId], p.give)} with the ${ct.name}.`;
     }
     case 'withdraw': {
       const n = withdrawTroops(game, toId, fromId);
