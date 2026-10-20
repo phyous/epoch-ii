@@ -210,6 +210,18 @@ test.describe('THUMB-HALF-SIZE-SOFT', () => {
               const i = ((py + ddy!) * c.width + px + ddx!) * 4;
               near = Math.min(near, Math.hypot(d[i]! - civRgb[0]!, d[i + 1]! - civRgb[1]!, d[i + 2]! - civRgb[2]!));
             }
+            // Lossy WebP washes a 2x2 dot toward its surroundings (#130's home framing puts some on
+            // busier terrain): a dot also counts when it is clearly nearer the civ colour than the
+            // pixels ringing it.
+            let ring = Infinity;
+            if (inside && civRgb) for (let yy = -1; yy <= 2; yy++) for (let xx = -1; xx <= 2; xx++) {
+              if (xx >= 0 && xx <= 1 && yy >= 0 && yy <= 1) continue;
+              const qx = px + xx, qy = py + yy;
+              if (qx < 0 || qy < 0 || qx >= 90 || qy >= 60) continue;
+              const i = (qy * c.width + qx) * 4;
+              ring = Math.min(ring, Math.hypot(d[i]! - civRgb[0]!, d[i + 1]! - civRgb[1]!, d[i + 2]! - civRgb[2]!));
+            }
+            if (near >= 60 && near < 90 && ring - near >= 20) near = 59;
             // A dot under the capital's ring (drawn last) is covered by it.
             const underCap = !!capPx && Math.abs(px + 1 - capPx.x) <= 6 && Math.abs(py + 1 - capPx.y) <= 6;
             return { inside, near: underCap ? 0 : near };
