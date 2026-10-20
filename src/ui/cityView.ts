@@ -347,7 +347,10 @@ export function showCityView(app: App, cityId?: number): void {
   };
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('resize', onResize);
-  layer.querySelector('[data-testid="btn-city-view-close"]')!.addEventListener('click', () => {
+  layer.querySelector('[data-testid="btn-city-view-close"]')!.addEventListener('click', (ev) => {
+    // CITY-X-OPENS-MENU: the X's click closes the view and goes no further.
+    ev.preventDefault();
+    ev.stopPropagation();
     sfxUiCancel();
     close();
   });

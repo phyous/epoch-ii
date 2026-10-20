@@ -2255,6 +2255,7 @@ export class Game {
     delete unit.gotoStall;
     delete unit.gotoTurn;
     delete unit.gotoLen0;
+    delete unit.gotoFar;
   }
 
   /**
@@ -2262,6 +2263,57 @@ export class Game {
    * The goal may be a foreign/enemy city or unit (the last step attacks, captures,
    * enters as a spy/caravan, or stops alongside when not at war) or an unexplored tile.
    */
+  /**
+   * GOTO-UNKNOWN-LANDMASS (b176 T130: a Warrior's Goto to an unexplored tile off its island was
+   * refused at once, "No route"): Civ II accepts a Goto into the unknown. When no way is known,
+   * the unit goes to the reachable tile nearest the goal and gives up there if none has turned
+   * up. Only explored tiles (and unexplored ones, taken as open) are read: nothing leaks.
+   * Null when the goal is explored, the unit is not a land unit, or it is already there.
+   */
+  gotoStandIn(unit: Unit, gx: number, gy: number): { x: number; y: number } | null {
+    const map = this.map;
+    gx = wrapX(map, gx);
+    const goal = tileAt(map, gx, gy);
+    const civ = unit.civId;
+    if (!goal || goal.explored[civ] || this.civs[civ]?.isBarbarian) return null;
+    if (this.getUnitType(unit.typeId).domain !== 'land' || unit.embarkedOn !== null) return null;
+    const ok = (x: number, y: number) => {
+      const t = tileAt(map, x, y);
+      if (!t) return false;
+      if (!t.explored[civ]) return true;
+      if (!this.canUnitEnter(unit, x, y)) return false;
+      const c = this.cityAt(x, y);
+      if (c && c.civId !== civ) return false;
+      return !this.unitsAt(x, y).some((u) => u.civId !== civ);
+    };
+    // Steps to the goal, then straight-line distance (the shore facing it, not a corner).
+    const dist = (x: number, y: number) => {
+      const ax = Math.abs(dxw(map, x, gx));
+      const ay = Math.abs(gy - y);
+      return Math.max(ax, ay) * 10000 + ax * ax + ay * ay;
+    };
+    const seen = new Set<number>([unit.y * map.width + unit.x]);
+    const queue: [number, number][] = [[unit.x, unit.y]];
+    let best: { x: number; y: number; d: number } = { x: unit.x, y: unit.y, d: dist(unit.x, unit.y) };
+    while (queue.length) {
+      const [x, y] = queue.shift()!;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = wrapX(map, x + dx);
+          const ny = y + dy;
+          if (ny < 0 || ny >= map.height) continue;
+          const k = ny * map.width + nx;
+          if (seen.has(k) || !ok(nx, ny)) continue;
+          seen.add(k);
+          queue.push([nx, ny]);
+          const d = dist(nx, ny);
+          if (d < best.d) best = { x: nx, y: ny, d };
+        }
+    }
+    return best.x === unit.x && best.y === unit.y ? null : { x: best.x, y: best.y };
+  }
+
   setGoto(unit: Unit, gx: number, gy: number): boolean {
     gx = wrapX(this.map, gx);
     if (gx === unit.x && gy === unit.y) return false;
@@ -2274,7 +2326,16 @@ export class Game {
       this.clearGoto(unit);
       return this.gotoFinalStep(unit, gx, gy);
     }
-    const path = this.findUnitPath(unit, gx, gy, { optimistic: true });
+    let path = this.findUnitPath(unit, gx, gy, { optimistic: true });
+    let far: { x: number; y: number } | undefined;
+    if (!path.length) {
+      // GOTO-UNKNOWN-LANDMASS: an unexplored goal with no way known yet is still an order.
+      const s = this.gotoStandIn(unit, gx, gy);
+      if (s) {
+        path = this.findUnitPath(unit, s.x, s.y, { optimistic: true });
+        far = { x: gx, y: gy };
+      }
+    }
     if (!path.length) {
       this.log('No path to that tile.', 'info');
       return false;
@@ -2289,6 +2350,8 @@ export class Game {
     delete unit.gotoStall;
     delete unit.gotoTurn;
     unit.gotoLen0 = path.length;
+    if (far) unit.gotoFar = far;
+    else delete unit.gotoFar;
     this.noteKnownFoes(unit);
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info');
@@ -2409,6 +2472,21 @@ export class Game {
       // GOTO-GIVEUP-MSG-HIDDEN: tagged with the owner so the turn report and ticker show it.
       this.log(`${ut.name} gave up its Goto to (${goal.x},${goal.y}): ${through}.`, 'info', unit, [unit.civId]);
       if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why };
+      return moved;
+    }
+    if (unit.orders === 'goto' && (!unit.gotoPath || unit.gotoPath.length === 0) && unit.gotoFar) {
+      // GOTO-UNKNOWN-LANDMASS: as far as it could go toward an unexplored goal; if a way has
+      // turned up on the way it goes on, else the order is given up and said.
+      const f = unit.gotoFar;
+      const on = this.findUnitPath(unit, f.x, f.y, { optimistic: true });
+      if (on.length) {
+        unit.gotoPath = on;
+        delete unit.gotoFar;
+        return this.advanceGoto(unit) || moved;
+      }
+      this.clearGoto(unit);
+      this.log(`${ut.name} gave up its Goto to (${f.x},${f.y}): no way there has turned up through the unexplored land.`, 'info', unit, [unit.civId]);
+      if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No way to (${f.x},${f.y}) has turned up through the unexplored land.` };
       return moved;
     }
     if (unit.orders === 'goto' && (!unit.gotoPath || unit.gotoPath.length === 0)) {
@@ -6683,6 +6761,7 @@ export class Game {
    */
   private logBlockedTilesRetaken(before: Map<number, { blocked: WorkedOffset[]; worked: Set<string> }>): void {
     if (!this.map) return;
+    const said = new Set<string>();
     for (const [id, b] of before) {
       const city = this.cities.find((c) => c.id === id && c.civId === this.config.playerCivId);
       if (!city || !Array.isArray(city.worked)) continue;
@@ -6692,7 +6771,11 @@ export class Game {
         const t = this.map.tiles[city.y + o.dy]?.[wrapX(this.map, city.x + o.dx)];
         const name = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'its').toLowerCase() : 'its';
         const dir = `${o.dy < 0 ? 'north' : o.dy > 0 ? 'south' : ''}${o.dy && o.dx ? '-' : ''}${o.dx < 0 ? 'west' : o.dx > 0 ? 'east' : ''}`;
-        this.logQuiet(`${city.name} works its ${name} tile to the ${dir} again: the unit that blocked it has left.`, 'city', city);
+        const line = `${city.name} works its ${name} tile to the ${dir} again: the unit that blocked it has left.`;
+        // Two blocked tiles in one direction (north-east and the knight's step beyond it) are one line.
+        if (said.has(line)) continue;
+        said.add(line);
+        this.logQuiet(line, 'city', city);
       }
     }
   }

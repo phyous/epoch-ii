@@ -347,6 +347,9 @@ export interface Unit {
   gotoTurn?: number;
   /** GOTO-SEA-WANDER: the route's length when the Goto was ordered (optional; old saves omit it). */
   gotoLen0?: number;
+  /** GOTO-UNKNOWN-LANDMASS: the unexplored goal a Goto heads for when no way there is known yet
+   *  (the route ends at the nearest reachable tile; arriving there gives the order up, said). */
+  gotoFar?: { x: number; y: number };
   /** Cargo unit ids aboard this transport */
   cargo: number[];
   /** Transport unit id if embarked */

@@ -3358,7 +3358,17 @@ export class App {
     }
     // GOTO-PREVIEW-LEAKS-HIDDEN-WATER: preview plans like the order itself (setGoto): dark
     // tiles count as open, so the route never reveals hidden water or lands.
-    const path = g.findUnitPath(u, gx, gy, { optimistic: true });
+    let path = g.findUnitPath(u, gx, gy, { optimistic: true });
+    // GOTO-UNKNOWN-LANDMASS: no way known to an unexplored goal yet — the route shown runs as
+    // far as the unit can go toward it (the order itself keeps the goal).
+    let farOnly = false;
+    if (!path.length && !intent) {
+      const s = g.gotoStandIn(u, gx, gy);
+      if (s) {
+        path = g.findUnitPath(u, s.x, s.y, { optimistic: true });
+        farOnly = path.length > 0;
+      }
+    }
     if (!path.length) {
       this.clearGotoPreview();
       this.showToast('No route to that tile.');
@@ -3384,7 +3394,7 @@ export class App {
     r.previewTurns = turns;
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
-      const tgt = intent ? ` · then ${escAttr(this.gotoIntentPhrase(u, x, y))}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
+      const tgt = intent ? ` · then ${escAttr(this.gotoIntentPhrase(u, x, y))}` : farOnly ? ' · into the unknown, no way known yet: as far as it can go' : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
       hint.classList.remove('odds-mode');
       hint.innerHTML = `
         <span class="goto-hint-text"><strong>${stackN > 1 ? `${stackN} units` : ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
@@ -8305,7 +8315,11 @@ export class App {
   bindModalClose(overlay: HTMLElement, onClose?: () => void): void {
     const btn = overlay.querySelector('[data-testid="btn-modal-close"]');
     if (!btn) return;
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (ev) => {
+      // CITY-X-OPENS-MENU (b176 T120: closing Kish with its X, under the ☰ button, opened the
+      // menu): the X's click is the X's alone. It closes the window and goes no further.
+      ev.preventDefault();
+      ev.stopPropagation();
       sfxUiCancel();
       if (onClose) onClose();
       else {

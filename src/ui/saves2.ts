@@ -2,6 +2,7 @@
  * Save extras (A4 SAVE-05/06, UI-07/10): named saves (any number), export to and
  * import from a JSON file, and the Quit flow with Save & Quit.
  */
+import { thumbMarkerAt } from './thumbMarkers';
 import { formatYear } from '../game/year';
 import type { App } from './app';
 import { CIVS } from '../game/types';
@@ -130,15 +131,9 @@ function drawThumbCityMarkers(
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   const mine = g.cities.filter((c) => c.civId === pid && f.mx(c.x) >= f.sx && f.mx(c.x) < f.sx + f.sw && c.y >= f.sy && c.y < f.sy + f.sh);
-  // Even pixel positions: a 2x2 dot then fills one whole chroma block of the webp/jpeg
-  // encoding (4:2:0) instead of being smeared across four.
-  const even = (v: number) => Math.round(v / 2) * 2;
-  // Clamped inside the frame (with room for the capital mark's outline), never cut off.
   const W = ctx.canvas.width;
   const H = ctx.canvas.height;
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-  const at = (c: { x: number; y: number }) =>
-    [clamp(even(f.ox + (f.mx(c.x) - f.sx + 0.5) * f.k), 2, W - 6), clamp(even(f.oy + (c.y - f.sy + 0.5) * f.k), 2, H - 6)] as const;
+  const at = (c: { x: number; y: number }, half = 1) => thumbMarkerAt(f, W, H, c, half);
   const capital = mine.find((c) => c.buildings.includes('palace')) ?? null;
   for (const c of mine) {
     if (c === capital) continue;
@@ -151,7 +146,7 @@ function drawThumbCityMarkers(
   if (capital) {
     // A ringed dot: a gold ring (6 px, corners cut) with a dark centre, on a dark outline.
     // At 90x60 a 5-point star is a blob; the ring reads as "capital", unlike a gold square.
-    const [x, y] = at(capital);
+    const [x, y] = at(capital, 2);
     ctx.fillStyle = 'rgba(6, 8, 12, 0.85)';
     ctx.fillRect(x - 1, y - 2, 6, 8);
     ctx.fillRect(x - 2, y - 1, 8, 6);

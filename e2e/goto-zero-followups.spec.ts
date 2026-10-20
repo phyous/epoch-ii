@@ -363,3 +363,76 @@ test.describe('research picker', () => {
     await expect(page.locator('[data-testid="science-picker"] .science-pick-row.selected')).toHaveCount(1);
   });
 });
+
+test.describe('GOTO-UNKNOWN-LANDMASS (b176 T130: a Warrior\'s Goto to an unexplored tile off its island was refused at once)', () => {
+  /** Island x 8..14, y 8..14, its coast ring explored; a second, unexplored island x 24..28. */
+  function islands() {
+    const g = new Game({ mapSize: 'small', difficulty: 'prince', playerCivId: 0, seed: 7, barbarians: 'off' } as any) as any;
+    const m = g.map;
+    for (const row of m.tiles) for (const t of row) Object.assign(t, { terrain: 'ocean', improvement: null, special: null, river: false, road: false, rail: false, hut: false, explored: t.explored.map(() => false) });
+    g.units = [];
+    g.cities = [];
+    for (let y = 8; y <= 14; y++) for (let x = 8; x <= 14; x++) m.tiles[y][x].terrain = 'grassland';
+    for (let y = 8; y <= 14; y++) for (let x = 24; x <= 28; x++) m.tiles[y][x].terrain = 'grassland';
+    for (let y = 7; y <= 15; y++) for (let x = 7; x <= 15; x++) m.tiles[y][x].explored[0] = true;
+    const u = g.spawnUnit(0, 'warrior', 10, 11);
+    return { g, u };
+  }
+
+  test('the order is accepted: the unit goes as far as it can toward the goal, then gives up with a line', () => {
+    const { g, u } = islands();
+    // No way is known (the island's coast is all explored water): the goal itself is unexplored.
+    expect(g.findUnitPath(u, 26, 11, { optimistic: true })).toEqual([]);
+    expect(g.setGoto(u, 26, 11)).toBe(true);
+    expect(u.orders).toBe('goto');
+    let t = 0;
+    for (; t < 10 && u.orders === 'goto'; t++) {
+      g.turn++;
+      u.movesLeft = g.unitMoveAllowance(u);
+      g.advanceGoto(u);
+    }
+    // It stands on the island's east shore, nearest the goal.
+    expect([u.x, u.y]).toEqual([14, 11]);
+    expect(u.orders).not.toBe('goto');
+    expect(g.logEntries.some((e: any) => /Warrior gave up its Goto to \(26,11\): no way there has turned up through the unexplored land\./.test(e.text))).toBe(true);
+    // Nothing leaks: the stand-in is chosen from explored tiles only, the same with any hidden land.
+    g.map.tiles[11][20].terrain = 'grassland';
+    const { g: g2, u: u2 } = islands();
+    g2.map.tiles[11][20].terrain = 'grassland';
+    expect(g2.gotoStandIn(u2, 26, 11)).toEqual(islands().g.gotoStandIn(islands().u, 26, 11));
+    // An explored goal with no way is still "No route".
+    const { g: g3, u: u3 } = islands();
+    g3.map.tiles[11][26].explored[0] = true;
+    expect(g3.setGoto(u3, 26, 11)).toBe(false);
+  });
+});
+
+test.describe('CITY-X-OPENS-MENU (b176 T120: closing Kish with its X opened the ☰ menu)', () => {
+  test("the city window's X click closes the city and goes no further (never reaches the ☰ menu)", async ({ page }) => {
+    await boot(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      w.__epochApp.hideOverlay();
+      const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+      w.__epochApp.openCityById(c.id);
+      (w as any).__beyondX = 0;
+      document.addEventListener('click', (e) => {
+        if ((e.target as Element | null)?.closest?.('[data-testid="btn-modal-close"]') || !(e.target as Element).isConnected) (w as any).__beyondX++;
+      });
+    });
+    const x = page.locator('[data-testid="overlay"] [data-testid="btn-modal-close"]').first();
+    await expect(x).toBeVisible();
+    const b = (await x.boundingBox())!;
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await page.waitForTimeout(300);
+    const st = await page.evaluate(() => ({
+      beyond: (window as any).__beyondX,
+      overlayHidden: document.querySelector('[data-testid="overlay"]')!.classList.contains('hidden'),
+      menuOpen: !(document.querySelector('[data-testid="menu-panel"]') as HTMLElement | null)?.hidden,
+    }));
+    expect(st.overlayHidden).toBe(true);
+    expect(st.beyond).toBe(0);
+    expect(st.menuOpen).toBe(false);
+  });
+});
