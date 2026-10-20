@@ -13,9 +13,9 @@ test.describe('OWN-LOG-GAPS', () => {
       // Old-save style: untagged own lines (adjective / "Our" / own city id), oldest first.
       const mine = g.cities.find((c: any) => c.civId === p);
       const oldOwn = [
-        { turn: 1, kind: 'tech', text: `Our test discovery line.` },
-        { turn: 1, kind: 'city', text: `${mine.name} built Test.`, cityId: mine.id },
-        { turn: 1, kind: 'info', text: `${ours}` },
+        { turn: 1, kind: 'tech', text: `Our test discovery line.`, legacy: true },
+        { turn: 1, kind: 'city', text: `${mine.name} built Test.`, cityId: mine.id, legacy: true },
+        { turn: 1, kind: 'info', text: `${ours}`, legacy: true },
       ];
       g.logEntries = [...oldOwn, ...g.logEntries];
       (g.playerCiv.embassies ??= []).push(other); // so their routine news is kept, and trims
