@@ -231,7 +231,7 @@ test.describe('SAVE-NAME-FAST-TYPING', () => {
     await page.keyboard.type('mouse-1', { delay: 0 });
     await page.getByTestId('save-named-btn').click();
     await expect.poll(() => namedSaves(page)).toEqual(['mouse-1', 'tab-enter', 'tab-space']);
-    // Not typing any more: the field offers the next default name.
-    await expect(input).not.toHaveValue('mouse-1');
+    // SAVE-NAME-RESETS (b176-5): the field keeps the name just used (Civ II), selected on reopen.
+    await expect(input).toHaveValue('mouse-1');
   });
 });

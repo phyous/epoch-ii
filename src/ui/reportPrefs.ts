@@ -58,7 +58,7 @@ export type CityReportKey = 'growth' | 'improvements' | 'units' | 'invalid' | 'd
 export const CITY_REPORT_OPTIONS: [CityReportKey, string, RegExp][] = [
   ['growth', 'City growth halted', /needs an? (Aqueduct|Sewer)/i],
   ['improvements', 'Show improvements built', new RegExp(` built (${improvementNames.join('|')})\\.`, 'i')],
-  ['units', 'Show non-combat units built', new RegExp(` built (${civilianNames.join('|')})\\.`, 'i')],
+  ['units', 'Show non-combat units built', new RegExp(` built (${civilianNames.join('|')})(?: \\(size \\d+ → \\d+\\))?\\.`, 'i')],
   ['invalid', 'Show invalid build instructions', /must grow|cannot build|can't build|must choose new production/i],
   ['disorder', 'Announce disorder', /civil disorder/i],
   ['order', 'Announce order restored', /restored order/i],

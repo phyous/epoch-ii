@@ -500,6 +500,9 @@
 .tech-tree-modal .tech-detail-head h3 { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.15; }
 @media (min-width: 901px) and (min-height: 501px) {
   .tech-tree-modal .tech-main > .tech-detail { flex: 0 0 320px !important; width: 320px !important; }
+  /* RESEARCH-PANEL-EMPTY-SPACE: the detail document ends with its content instead of
+     stretching to the board's height (the lower ~40% stood empty); long entries scroll. */
+  .tech-tree-modal .tech-main > .tech-detail { align-self: flex-start; height: auto !important; max-height: 100%; overflow-y: auto; }
 }
 .tech-tree-modal .tech-node.tech-discovered .tech-node-name { color: #e6d3a6 !important; }
 

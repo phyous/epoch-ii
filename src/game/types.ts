@@ -451,6 +451,11 @@ export interface City {
    */
   displaced?: WorkedOffset[];
   /**
+   * SIZE2-NOTICE-SPAM: the build (a Settler-type unit) whose "must grow to size N" notice was
+   * already logged for this hold, so it is said once, not every turn (optional; old saves omit it).
+   */
+  popHoldNoted?: string;
+  /**
    * LENDER-CITY-STARVES: tiles this city borrowed from another of its civ's cities because a
    * foreign unit blocked one of its own (Game.borrowSharedTile). Absolute map coordinates; the
    * lender takes a tile back as soon as it would starve, and every tile goes back once the
@@ -1111,7 +1116,7 @@ export const TECHS: TechDef[] = [
   { id: 'space_flight', name: 'Space Flight', cost: 240, requires: ['computers', 'rocketry'], unlocks: 'Epoch Spire / Space Truss', era: 'modern' },
   { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: 'Solar Plant / Verdant Accord; −50% pollution', era: 'modern' },
   { id: 'plastics', name: 'Plastics', cost: 246, requires: ['refining', 'space_flight'], unlocks: 'Drive Component; more population pollution', era: 'modern' },
-  { id: 'superconductor', name: 'Superconductor', cost: 252, requires: ['nuclear_power', 'laser'], unlocks: 'Habitat Module', era: 'modern' },
+  { id: 'superconductor', name: 'Superconductor', cost: 252, requires: ['laser', 'plastics'], unlocks: 'Habitat Module', era: 'modern' },
   { id: 'stealth', name: 'Stealth', cost: 258, requires: ['robotics', 'superconductor'], unlocks: 'Stealth Fighter / Stealth Bomber', era: 'modern' },
   { id: 'fusion_power', name: 'Fusion Power', cost: 258, requires: ['nuclear_power', 'superconductor'], unlocks: 'Spaceship flights 2 turns shorter, +10% success', era: 'modern' },
   { id: 'future_tech', name: 'Future Technology', cost: 264, requires: ['fusion_power', 'recycling'], unlocks: 'Repeatable: Future Tech 1, 2, 3 … (+5 score each)', era: 'modern' },

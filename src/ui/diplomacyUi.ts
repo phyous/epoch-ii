@@ -369,6 +369,11 @@ export function proposeAndAnswer(
     console.error('playerPropose failed', err);
   }
   // Always redraw from the game state: a deal that went through is no longer on offer.
+  // DIPLO-ALLIANCE-UNDER-PEACE: the redraw suggests nothing — no "Propose alliance" swapped
+  // into the button just pressed for peace; it stays in place, disabled, until a row is picked
+  // (so "Take leave" does not slide under the cursor either).
+  answeredCiv = civId;
+  answeredPrimaryW = (overlayOf(host)?.querySelector('[data-testid="dm-primary"]') as HTMLElement | null)?.offsetWidth ?? 0;
   showDiploMeeting(host, civId, r.reason, r.accepted ? 'yes' : 'no');
   if (r.accepted && r.message) host.showToast(r.message);
   // After the reply: an advance bought or traded is announced over it (discovery card / toast).
@@ -376,9 +381,17 @@ export function proposeAndAnswer(
   return r;
 }
 
+/** The leader just answered a proposal: the next redraw suggests nothing (see proposeAndAnswer). */
+let answeredCiv: number | null = null;
+/** Width of the footer button that was pressed: its placeholder keeps the spot exactly. */
+let answeredPrimaryW = 0;
+
 export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: string, mood: MeetingState['mood'] = 'neutral'): void {
   const g = host.game;
   const overlay = overlayOf(host);
+  const justAnswered = answeredCiv === civId;
+  const holdW = justAnswered ? answeredPrimaryW : 0;
+  answeredCiv = null;
   if (!g || !overlay) return;
   ensureDiplo(g);
   const pid = g.config.playerCivId;
@@ -420,7 +433,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const atWar = st === 'war';
   const tribute = tributeAmount(g, pid, civId);
   const treasury = Math.max(0, Math.floor(me.gold));
-  const giftAmts = [25, 50, 100, 200].filter((n) => n <= treasury);
+  // GIFT-DEFAULTS-TO-TREASURY (b176-8): with 15 gold the only choice was "All (15)". Offer
+  // small sums below the treasury; the smallest is the default, "All" is always last.
+  const giftAmts = [1, 5, 10, 25, 50, 100, 200].filter((n) => n < treasury && (n >= 5 || treasury < 10));
   const buyFirst = takeList[0];
   const sellFirst = giveList[0];
   const ask = buyFirst ? techAskPrice(g, civId, pid, buyFirst) : 0;
@@ -586,7 +601,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     const r = k ? byKind.get(k) : undefined;
     return !!r && r.enabled && !r.controls;
   };
-  const picked = pickable(meeting.pick) ? meeting.pick! : primaryKind;
+  const picked = pickable(meeting.pick) ? meeting.pick! : justAnswered ? null : primaryKind;
 
   const rowHtml = (r: OptRow): string => {
     const odds = r.enabled && r.proposal ? acceptanceOdds(g, civId, r.proposal) : null;
@@ -706,7 +721,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
           <button type="button" class="btn btn--danger au-foot__war" data-dm="war" data-testid="dm-war" ${atWar ? 'disabled title="Already at war"' : senate && (st === 'peace' || st === 'alliance' || st === 'ceasefire') ? 'title="The Senate will refuse to break a treaty"' : ''}>${glyph('sword')}<span class="au-lbl-long">Declare war</span><span class="au-lbl-short">War</span></button>
           <span class="au-foot__spacer"></span>
           <button type="button" class="btn ${picked ? 'btn--secondary' : 'btn--primary'}" data-testid="dm-close">Take leave</button>
-          <button type="button" class="btn btn--primary au-foot__primary" data-dm="${picked ?? ''}" data-testid="dm-primary"${picked ? '' : ' hidden'}>${picked ? primaryLabel[picked] ?? 'Propose' : 'Propose'}</button>
+          <button type="button" class="btn btn--primary au-foot__primary" data-dm="${picked ?? ''}" data-testid="dm-primary"${picked ? '' : justAnswered ? ` disabled title="Choose an offer first"${holdW > 0 ? ` style="min-width:${holdW}px"` : ''}` : ' hidden'}>${picked ? primaryLabel[picked] ?? 'Propose' : 'Propose'}</button>
         </footer>
       </section>
     </div>`;
@@ -795,6 +810,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       primaryBtn.dataset.dm = kind;
       primaryBtn.textContent = primaryLabel[kind] ?? 'Propose';
       primaryBtn.hidden = false;
+      primaryBtn.disabled = false;
+      primaryBtn.removeAttribute('title');
+      primaryBtn.style.minWidth = '';
     }
     leaveBtn?.classList.replace('btn--primary', 'btn--secondary');
   };

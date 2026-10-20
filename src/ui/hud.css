@@ -866,6 +866,14 @@
    took the press meant for the banner's Cancel, so the route stayed armed. While a banner is
    up it owns that spot: the report steps aside (and comes back when the banner closes). */
 .hud2:has(.goto-hint:not(.hidden)) .turn-report { visibility: hidden; pointer-events: none; }
+/* PRODDIALOG-BLOCKS-REPORT-X: the City Production / Science pickers open at turn start under a
+   dimming backdrop that sits over the report — its X looked live but the backdrop took the
+   press. While a picker is up the report steps aside (its fade clock is held: covered.ts) and
+   comes back when the picker closes. */
+/* SAVE-DIALOG-REPORT-SHOWS-THROUGH (b176-8): the Save / Load window fades in over the map; the
+   report must not read through it either. */
+.hud2:has(.overlay:not(.hidden) .science-picker-modal) .turn-report,
+.hud2:has(.overlay:not(.hidden) [data-testid="saves-modal"]) .turn-report { visibility: hidden; pointer-events: none; }
 @keyframes turn-report-in {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to { opacity: 1; transform: translate(-50%, 0); }
@@ -1489,4 +1497,15 @@
 .hud2 .ui-toast.ui-toast--danger {
   background: linear-gradient(rgba(142, 42, 28, 0.6), rgba(142, 42, 28, 0.6)), var(--woodgrain), var(--oak-800);
   box-shadow: 0 0 0 2px #c0392b, var(--e2);
+}
+
+/* STORAGE-FULL-TOAST-COVERS-HEADER-390: on a phone the Save / Load sheet rises to just under
+   the top bar, where toasts sit — a save toast covered its title and save count. While that
+   sheet is open the toast drops to the bottom edge (over the list, which scrolls). */
+@media (max-width: 699px) and (min-height: 501px) {
+  .hud2 .ui-toast:has(~ .overlay:not(.hidden) > .saves-modal) {
+    top: auto;
+    bottom: calc(var(--safe-bottom, 0px) + 16px);
+    animation-name: toast-in;
+  }
 }

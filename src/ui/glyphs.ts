@@ -87,6 +87,8 @@ const PATHS: Record<string, string> = {
   queue: '<path d="M4 6h16M4 12h16M4 18h10"/><path d="M17 16l3 2-3 2"/>',
   chevright: '<path d="M9 5l7 7-7 7"/>',
   expand: '<path d="M14 4h6v6"/><path d="M10 20H4v-6"/><path d="M20 4l-7 7M4 20l7-7"/>',
+  // GOV-LOCK-LABEL: a padlock (locked governments, advances still needed).
+  lock: '<rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 018 0v3"/>',
   collapse: '<path d="M20 10h-6V4"/><path d="M4 14h6v6"/><path d="M14 10l7-7M10 14l-7 7"/>',
 };
 

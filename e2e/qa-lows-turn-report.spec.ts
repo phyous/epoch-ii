@@ -368,12 +368,14 @@ test.describe('research, food and arrangement wording', () => {
         c.celebrating = false;
         c.worked = [];
         c.specialists = { entertainer: 1, taxman: 0, scientist: 0 };
+        // SIZE1-STARVING-FALSE: a size-1 city's stall is told the turn it starts (fresh).
+        g.newlyStarving.add(c.id);
         const warn = app.foresightWarnings().map((x: any) => x.text);
         app.openCityById(c.id);
         return { name: c.name, warn };
       }, withSettler);
     const a = await stage(false);
-    expect(a.warn.some((t: string) => new RegExp(`^${a.name} is starving \\(-\\d+ food/turn\\): (?:no layout feeds it|Auto-assign can feed it) — at size 1 it does not shrink, but it cannot grow\\.$`).test(t))).toBe(true);
+    expect(a.warn.some((t: string) => new RegExp(`^${a.name} cannot grow \\(-\\d+ food/turn\\): (?:no layout feeds it|Auto-assign can feed it) — at size 1 it does not shrink\\.$`).test(t))).toBe(true);
     expect(a.warn.join(' | ')).not.toMatch(/will shrink/);
     const box = page.getByTestId('food-box');
     await expect(box).toContainText('Food deficit: a size 1 city cannot grow');

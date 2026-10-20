@@ -359,7 +359,9 @@ export function traitLabels(civId: number): string[] {
   return [
     p.aggression > 0 ? 'Aggressive' : p.aggression < 0 ? 'Peaceful' : 'Measured',
     p.expansion > 0 ? 'Expansionist' : p.expansion < 0 ? 'Perfectionist' : 'Balanced',
-    p.militarism > 0 ? 'Militaristic' : p.militarism < 0 ? 'Civilized' : 'Pragmatic',
+    // LEADER-TRAITS-CONTRADICT: this axis is what a leader builds (arms or improvements), not
+    // war-mindedness (that is aggression) — "Peaceful · Militaristic" read as a contradiction.
+    p.militarism > 0 ? 'Arms-first' : p.militarism < 0 ? 'Culture-first' : 'Pragmatic',
   ];
 }
 
@@ -855,10 +857,20 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
   const theirs = game.cities.filter((c) => c.civId === bId);
   // Shared borders.
   let minD = Infinity;
-  for (const x of mine) for (const y of theirs) minD = Math.min(minD, cheb(game.map, x.x, x.y, y.x, y.y));
+  let pair: [string, string] | null = null;
+  for (const x of mine)
+    for (const y of theirs) {
+      const d = cheb(game.map, x.x, x.y, y.x, y.y);
+      if (d < minD) {
+        minD = d;
+        pair = [x.name, y.name];
+      }
+    }
   const borderW = 1 + Math.max(0, pa.expansion) * 0.5;
-  if (minD <= 5) add('borders', 'Crowded borders', -12 * borderW);
-  else if (minD <= 8) add('borders', 'Close borders', -6 * borderW);
+  // CROWDED-BORDERS-UNEXPLAINED (b176-8, Greeks −18): name the two cities that crowd each other.
+  const where = pair ? ` (${pair[0]} ${minD} tiles from ${pair[1]})` : '';
+  if (minD <= 5) add('borders', `Crowded borders${where}`, -12 * borderW);
+  else if (minD <= 8) add('borders', `Close borders${where}`, -6 * borderW);
   // Military buildup near our cities.
   let near = 0;
   if (mine.length) {
@@ -1409,6 +1421,8 @@ export function withdrawTroops(game: Game, civId: number, hostId: number): numbe
   let n = 0;
   for (const u of troopsInTerritory(game, civId, hostId)) {
     const home = [...own].sort((a, b) => cheb(game.map, a.x, a.y, u.x, u.y) - cheb(game.map, b.x, b.y, u.x, u.y) || a.id - b.id)[0]!;
+    // GOTO-SILENT-DROP: the player's Goto ends here — named in the log.
+    game.noteGotoDropped(u, `stopped: withdrawn to ${home.name}`);
     u.x = home.x;
     u.y = home.y;
     u.movesLeft = 0;
@@ -1421,7 +1435,7 @@ export function withdrawTroops(game: Game, civId: number, hostId: number): numbe
   return n;
 }
 
-/** Refused proposals an AI tolerates from the human in one window (DIP-05). */
+/** Proposals an AI hears from the human in one window (DIP-05; refused or accepted). */
 export const PATIENCE_LIMIT = 3;
 /** Turns the AI refuses further talks once its patience is exhausted. */
 export const PATIENCE_WINDOW = 5;
@@ -1483,6 +1497,9 @@ export function proposeDeal(
   } catch (err) {
     console.error('executeProposal failed after the deal was accepted', err);
   }
+  // DIPLO-ALLIANCE-UNDER-PEACE: Civ II's patience counts every envoy, not just refusals —
+  // the Audience's "N of 3 proposals" drops when a treaty is signed too.
+  if (human && !gift) notePatience(game, toId);
   invalidateDiploCache(game);
   return { accepted: true, reason: v.reason, message };
 }
@@ -1699,7 +1716,8 @@ export function resolveDiploEvent(game: Game, ev: DiploEvent, accept: boolean): 
       break;
   }
   invalidateDiploCache(game);
-  if (msg) game.log(msg, 'diplomacy');
+  // PEACE-NOT-LOGGED: both civs tagged, so the turn report keeps the player's answer.
+  if (msg) game.log(msg, 'diplomacy', undefined, [ev.from, pid]);
   return msg;
 }
 

@@ -5,7 +5,7 @@ import { CIVS, UNIT_TYPES, TECHS, BUILDINGS, BARBARIAN_CIV_ID, BARBARIAN_LEVEL_L
 import { getGovernment, governmentLabel } from './government';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from './economy';
 import { countGlobalPollution, countCivPollution } from './pollution';
-import { COMMODITIES, citySupplies, cityDemands, routesOf, uniqueRoutesTouching } from './trade';
+import { COMMODITIES, citySupplies, cityDemands, routesOf, uniqueRoutesTouching, commodityKnown } from './trade';
 import { relationLabel } from './diplomacy';
 import { researchableTechs, techNodeState } from './tech';
 import { dist } from './geo';
@@ -90,12 +90,28 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   // engine / city screen (CONTENT-CITY-REVOLT-TO-BARBARIANS).
   let foodNet = 0;
   let shieldNet = 0;
+  // ADVISOR-SETTLER-FOOD-HINT: small cities whose home Settlers eat the whole surplus.
+  const settlerFed: { city: City; food: number; eat: number }[] = [];
   for (const city of cities) {
     const y = game.cityYield(city);
     game.refreshCityMood(city, y);
     foodNet += y.food;
     shieldNet += y.shields;
+    const eat = Math.max(0, y.upkeepFood ?? 0);
+    if (city.size <= 2 && eat > 0 && y.food <= 0 && y.food + eat > 0) settlerFed.push({ city, food: y.food, eat });
   }
+  const settlerLine = (() => {
+    const first = settlerFed[0];
+    if (!first) return null;
+    const pid2 = game.config.playerCivId;
+    const homed = game.units.filter((u) => u.civId === pid2 && u.homeCityId === first.city.id && (game.getUnitType(u.typeId).popCost ?? 0) > 0);
+    const who = homed.length ? game.getUnitType(homed[0]!.typeId).name : 'Settlers';
+    const more = settlerFed.length > 1 ? ` (${plural(settlerFed.length - 1, 'more city', 'more cities')} likewise)` : '';
+    return line(
+      `${first.city.name} (size ${first.city.size}) is stalled at ${signed(first.food)} food: its ${who} eat ${first.eat} food a turn. Found a city with them, or join them to a city${more}.`,
+      { tone: 'warn', link: { label: `Open ${first.city.name}`, panel: 'city', cityId: first.city.id } }
+    );
+  })();
   const disorderCities = cities.filter((c) => isInDisorder(c));
   const unhappyCities = disorderCities.length;
   const firstDisorder = disorderCities[0] ?? null;
@@ -132,6 +148,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
               : govLink,
           })
         : line('People are content.', { tone: 'ok' }),
+      ...(settlerLine ? [settlerLine] : []),
       line(`Treasury: ${civ.gold} gold · Building maint ${minus(civBuildingMaintenance(game.cities, pid, civ))}/turn.`),
       line(`Pollution tiles: ${countCivPollution(game.map, game.cities, pid)} near our cities (${countGlobalPollution(game.map)} worldwide).`),
     ],
@@ -195,7 +212,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
             tone: 'ok',
             link: techLink,
           })
-        : line('Space Flight unlocks the Epoch Spire.', { link: techLink }),
+        : nearScienceHint(civ, tech),
     ],
     links: [techLink],
   };
@@ -266,7 +283,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   // TRADE-ROUTES-COUNT-MISMATCH: unique routes that touch our cities (incoming + outgoing).
   const routes = uniqueRoutesTouching(cities, game.cities).length;
   // Civ II "Supply and Demand": which of our cities supply / demand each commodity.
-  const supplyDemand = COMMODITIES.map((com) => {
+  const supplyDemand = COMMODITIES.filter((com) => commodityKnown(Array.isArray(civ.techs) ? civ.techs : [], com.id)).map((com) => {
     const sup = cities.filter((c) => citySupplies(c, game.map).includes(com.id)).map((c) => c.name);
     const dem = cities.filter((c) => cityDemands(c, game.map).includes(com.id)).map((c) => c.name);
     return { com, sup, dem };
@@ -316,4 +333,16 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   };
 
   return [domestic, science, military, trade];
+}
+
+/**
+ * OVERVIEW-SCIENCE-HINT-FAR: what the current research (else the research goal) brings —
+ * not the end-game Epoch Spire from the first turns. Read from the advance's own unlocks.
+ */
+function nearScienceHint(civ: { researchGoal?: string | null }, tech: { id: string; name: string; unlocks: string } | null | undefined): AdvisorLine {
+  const techLink: AdvisorLink = { label: 'Open Tech', panel: 'tech' };
+  const goal = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : null;
+  const pick = tech && tech.unlocks && tech.unlocks !== '—' ? tech : goal && goal.unlocks && goal.unlocks !== '—' ? goal : null;
+  if (!pick) return line(tech ? `${tech.name} leads on to new advances.` : 'Choose an advance to research.', { link: techLink });
+  return line(`${pick === goal && pick !== tech ? `Goal ${pick.name}` : pick.name} opens ${pick.unlocks.replace(/ \/ /g, ', ')}.`, { link: techLink });
 }

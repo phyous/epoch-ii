@@ -115,7 +115,9 @@ export class Notifications {
   /** Add (or refresh) a notification; newest first. */
   push(n: Omit<Notif, 'turn' | 'born' | 'unread'> & { turn?: number }): void {
     const turn = n.turn ?? this.host.game?.turn ?? 0;
-    this.items = this.items.filter((o) => o.id !== n.id);
+    // TICKER-DUPLICATES (b176-8, Kish starving each turn): the same notice again replaces the
+    // older copy instead of stacking (now · T121 · T122).
+    this.items = this.items.filter((o) => o.id !== n.id && o.text !== n.text);
     this.items.unshift({ ...n, turn, unread: true, born: performance.now() });
     if (this.items.length > 30) this.items.length = 30;
     this.render(true);
