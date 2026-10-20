@@ -1341,6 +1341,20 @@ export class Game {
    * have: a foreign civ (named by civ, adjective, leader or city) we have no embassy with, a
    * dead city with no known owner, or a barbarian / tile line on a tile we have never explored.
    */
+  /** An untagged old line that is provably the player's own (You/Our…, our civ or a live city of ours). */
+  untaggedIsOurs(e: GameLogEntry): boolean {
+    const text = typeof e.text === 'string' ? e.text : '';
+    const pid = this.config.playerCivId;
+    if (/^(You|Your|Our|We|Us)\b/.test(text)) return true;
+    if (Number.isInteger(e.cityId)) {
+      const c = this.cities.find((x) => x.id === e.cityId);
+      if (c) return c.civId === pid;
+    }
+    const d = CIVS[pid];
+    const words = [d?.name, d?.adjective, this.leaderOf(pid)].filter((w): w is string => !!w && w.length > 2);
+    return words.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text));
+  }
+
   private untaggedLineVisible(e: GameLogEntry, text: string): boolean {
     const pid = this.config.playerCivId;
     if (e.type === 'hut') return false;
@@ -1455,7 +1469,11 @@ export class Game {
         const older = idx.length - Math.floor(cap / 2);
         // The player's own entries and rare global world events (global warming, its
         // warning, nuclear winter) outlast routine lines (CLIMATE-WARNING-LOG-TRIMMED).
-        const keep = (e: GameLogEntry) => (Array.isArray(e.civIds) && e.civIds.includes(pid) && e.tag !== 'work') || e.tag === 'world';
+        const keep = (e: GameLogEntry) =>
+          (Array.isArray(e.civIds) && e.civIds.includes(pid) && e.tag !== 'work') ||
+          e.tag === 'world' ||
+          // OWN-LOG-GAPS: an old untagged line of ours (pre-#132 saves) outlasts routine news too.
+          (!(Array.isArray(e.civIds) && e.civIds.length) && e.tag !== 'work' && this.untaggedIsOurs(e));
         let pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
         if (pick < 0) pick = 0;
         this.logEntries.splice(idx[pick]!, 1);
