@@ -4922,7 +4922,7 @@ test.describe('Epoch II', () => {
     // Esc must not dismiss — the inline hint (not a toast hidden under the overlay) explains why
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('science-picker')).toBeVisible();
-    await expect(page.getByTestId('science-picker-hint')).toHaveText('Choose a research goal to continue.');
+    await expect(page.getByTestId('science-picker-hint')).toHaveText(/^Begin Research to study [A-Z][\w ']+\.$/); // the advised pick is pre-selected
 
     // Select (blue accent) then Begin Research — gold researching only after confirm
     await page.getByTestId('science-pick-alphabet').click();
@@ -5014,7 +5014,7 @@ test.describe('Epoch II', () => {
     await expect(picker.getByTestId('science-picker-x')).toHaveCount(0);
     await expect(picker.locator('.modal-x')).toHaveCount(0);
     await expect(picker.getByTestId('science-picker-hint')).toBeVisible();
-    await expect(picker.getByTestId('science-picker-hint')).toHaveText('Choose a research goal to continue.');
+    await expect(picker.getByTestId('science-picker-hint')).toHaveText(/^Begin Research to study [A-Z][\w ']+\.$/); // the advised pick is pre-selected
 
     // Escape (with and without a row selected) keeps it and flashes the hint; research stays unset.
     await page.keyboard.press('Escape');
