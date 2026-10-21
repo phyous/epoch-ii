@@ -3071,18 +3071,35 @@ export class App {
   }
 
   /** Hostile target the selected unit could strike at (x, y) this turn, with odds. */
-  attackPreviewAt(x: number, y: number): null | {
+  attackPreviewAt(x: number, y: number, hover = false): null | {
     unitId: number;
     kind: 'fight' | 'capture' | 'bombard' | 'blocked' | 'nuke';
     pct: number;
     label: string;
     reason: string;
     atWar: boolean;
+    noMoves?: boolean;
   } {
     const g = this.game;
     if (!g) return null;
     const u = g.selectedUnit();
-    if (!u || u.civId !== g.config.playerCivId || u.movesLeft <= 0) return null;
+    if (!u || u.civId !== g.config.playerCivId) return null;
+    // NO-ODDS-WHEN-NO-MOVES: on hover a unit with no moves left still shows the odds, greyed
+    // and labelled, so the badge does not just vanish; taps keep refusing.
+    const spent = u.movesLeft <= 0;
+    if (spent && !hover) return null;
+    if (spent) {
+      const was = u.movesLeft;
+      u.movesLeft = 1;
+      let pv: ReturnType<App['attackPreviewAt']> = null;
+      try {
+        pv = this.attackPreviewAt(x, y, false);
+      } finally {
+        u.movesLeft = was;
+      }
+      if (!pv || pv.kind === 'blocked') return pv;
+      return { ...pv, label: `No moves left · ${pv.label}`, reason: 'No moves left this turn', noMoves: true };
+    }
     const tile = tileAt(g.map, x, y);
     if (!tile || !tile.explored[g.config.playerCivId]) return null;
     const ut = g.getUnitType(u.typeId);
@@ -3125,7 +3142,7 @@ export class App {
     if (!r) return;
     const badge = pv.label.replace(/ — declares war.*$/, '');
     this.oddsUnitId = pv.unitId;
-    r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge };
+    r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge, ...(pv.noMoves ? { muted: true } : {}) };
     this.requestRender();
     if (!arm) return;
     this.pendingAttack = { unitId: pv.unitId, x, y };
@@ -4179,7 +4196,7 @@ export class App {
     }
     // Combat odds on hover (desktop): badge over the hostile tile; click attacks.
     if (!this.pendingAttack) {
-      const pv = this.attackPreviewAt(tile.x, tile.y);
+      const pv = this.attackPreviewAt(tile.x, tile.y, true);
       const cur = r.oddsPreview;
       if (pv && pv.kind !== 'blocked') {
         if (this.oddsClearTimer !== null) {
@@ -10176,19 +10193,40 @@ export class App {
         const id = (btn as HTMLElement).dataset.sell!;
         const name = BUILDINGS.find((b) => b.id === id)?.name ?? id;
         const refund = sellBuildingRefund(id);
+        // SELL-NO-UPKEEP-WARNING: say when the sale leaves too few shields for unit upkeep.
+        let upkeepWarn = '';
+        try {
+          const before = g.cityYield(city).shields;
+          const i = city.buildings.indexOf(id);
+          city.buildings.splice(i, 1);
+          let after = before;
+          try {
+            after = g.cityYield(city).shields;
+          } finally {
+            city.buildings.splice(i, 0, id);
+          }
+          if (after < 0 && after < before) {
+            upkeepWarn = ` <span class="sell-upkeep-warn" data-testid="sell-upkeep-warn">Without it ${escAttr(city.name)} cannot pay its unit upkeep (${after} shields): a unit will be disbanded.</span>`;
+          }
+        } catch {
+          /* estimate only */
+        }
         confirmAction(
           this,
           btn as HTMLElement,
           {
             title: `Sell ${escAttr(name)}?`,
-            body: `Sell the ${escAttr(name)} in ${escAttr(city.name)} for <strong data-testid="sell-refund">${refund} gold</strong>? It is gone for good; rebuilding costs full price.`,
+            body: `Sell the ${escAttr(name)} in ${escAttr(city.name)} for <strong data-testid="sell-refund">${refund} gold</strong>? It is gone for good; rebuilding costs full price.${upkeepWarn}`,
             confirmLabel: `Sell for ${refund}g`,
             danger: true,
             testId: 'sell-confirm',
             armedLabel: `Sell? ${refund}g`,
           },
           () => {
-            g.statusMessage = g.sellBuilding(city.id, id);
+            const msg = g.sellBuilding(city.id, id);
+            g.statusMessage = msg;
+            // SELL-LOG-LATE: the sale is told now, not in next turn's report.
+            this.showToast(msg);
             this.showCity();
             this.updateHUD();
           },

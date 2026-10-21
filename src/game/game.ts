@@ -2689,7 +2689,16 @@ export class Game {
     if (unit.orders === 'goto' && (!unit.gotoPath || unit.gotoPath.length === 0)) {
       unit.gotoPath = null;
       unit.orders = 'none';
-      this.log(`${ut.name} arrived at destination.`, 'info', unit);
+      // ARRIVE-NO-SIGHTED-ALERT: a Goto that ends beside new enemies says so, like a stop.
+      let sighted = '';
+      if (unit.civId === this.config.playerCivId && this.units.includes(unit)) {
+        const known = new Set(unit.knownFoes ?? []);
+        const foes = this.enemiesNear(unit.civId, unit.x, unit.y, 2);
+        const fresh = foes.find((o) => !known.has(o.id) && this.isThreatTo(o, unit)) ?? foes.find((o) => !known.has(o.id));
+        unit.knownFoes = [...new Set([...known, ...foes.map((o) => o.id)])].slice(-40);
+        if (fresh) sighted = ` ${CIVS[fresh.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(fresh.typeId).name} sighted at (${fresh.x},${fresh.y}).`;
+      }
+      this.log(`${ut.name} arrived at destination.${sighted}`, sighted ? 'combat' : 'info', unit);
       if (this.units.includes(unit)) this.noteArrival(unit);
     }
     return moved;

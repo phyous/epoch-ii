@@ -215,4 +215,76 @@ test.describe('b176-31-36', () => {
     await expect(meter).toHaveClass(/is-full/);
     await expect(page.getByTestId('save-storage-text')).toContainText('full');
   });
+  test('SELL-NO-UPKEEP-WARNING / SELL-LOG-LATE: the sell confirm warns of a disband; the sale is told at once', async ({ page }) => {
+    await tiny(page);
+    await page.evaluate(() => {
+      const w = window as W;
+      const g = w.__epochGame;
+      const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+      if (!c.buildings.includes('factory')) c.buildings.push('factory');
+      delete c.soldTurn;
+      const orig = g.cityYield.bind(g);
+      g.cityYield = (cc: any) => ({ ...orig(cc), shields: cc.id === c.id && !cc.buildings.includes('factory') ? -2 : 3 });
+      g.selectedCityId = c.id;
+      g.screen = 'city';
+      w.__epochApp.showCity();
+    });
+    await page.getByTestId('btn-sell-factory').click();
+    await expect(page.getByTestId('sell-upkeep-warn')).toContainText('disbanded');
+    await page.getByTestId('sell-confirm').getByRole('button', { name: /Sell for/ }).click();
+    await expect(page.getByTestId('ui-toast')).toContainText(/sold Factory/);
+  });
+
+  test('ARRIVE-NO-SIGHTED-ALERT: a Goto that arrives beside an enemy reports it sighted', async ({ page }) => {
+    await tiny(page);
+    const id = await rival(page, true);
+    const r = await page.evaluate((id) => {
+      const g = (window as W).__epochGame;
+      const p = g.config.playerCivId;
+      const u = g.units.find((x: any) => x.civId === p && g.getUnitType(x.typeId).domain === 'land');
+      const w = g.map.width;
+      const land = (x: number, y: number) => { const t = g.map.tiles[y]?.[x]; return !!t && t.terrain !== 'ocean' && t.terrain !== 'coast' && !g.cityAt(x, y) && !g.unitsAt(x, y).length; };
+      let dest: any = null;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+        const x = (u.x + dx + w) % w; const y = u.y + dy;
+        if (land(x, y)) { dest = { x, y }; break; }
+      }
+      const foe = g.spawnUnit(id, 'warrior', u.x, u.y + 0);
+      // put the foe two tiles past the destination on land, any free tile within 2
+      let placed = false;
+      for (let dx = -2; dx <= 2 && !placed; dx++) for (let dy = -2; dy <= 2 && !placed; dy++) {
+        const x = (dest.x + dx + w) % w; const y = dest.y + dy;
+        if ((x === u.x && y === u.y) || (x === dest.x && y === dest.y) || Math.max(Math.abs(dx), Math.abs(dy)) < 1) continue;
+        if (land(x, y)) { foe.x = x; foe.y = y; placed = true; }
+      }
+      u.knownFoes = [];
+      u.orders = 'goto';
+      u.gotoPath = [dest];
+      u.movesLeft = 1;
+      g.advanceGoto(u);
+      const last = g.logEntries.filter((e: any) => /arrived at destination/.test(e.text)).pop();
+      return last?.text ?? '';
+    }, id);
+    expect(r).toMatch(/sighted at/);
+  });
+
+  test('NO-ODDS-WHEN-NO-MOVES: hovering an enemy with a spent unit shows greyed odds, labelled', async ({ page }) => {
+    await tiny(page);
+    const id = await rival(page, true);
+    const pv = await page.evaluate((id) => {
+      const w = window as W;
+      const g = w.__epochGame;
+      const p = g.config.playerCivId;
+      const u = g.units.find((x: any) => x.civId === p && g.getUnitType(x.typeId).attack > 0 && g.getUnitType(x.typeId).domain === 'land');
+      const ww = g.map.width;
+      g.spawnUnit(id, 'warrior', (u.x + 1) % ww, u.y);
+      u.movesLeft = 0;
+      g.selectedUnitId = u.id;
+      return { hover: w.__epochApp.attackPreviewAt((u.x + 1) % ww, u.y, true), tap: w.__epochApp.attackPreviewAt((u.x + 1) % ww, u.y) };
+    }, id);
+    expect(pv.tap).toBeNull();
+    expect(pv.hover?.noMoves).toBe(true);
+    expect(pv.hover?.label).toMatch(/^No moves left/);
+  });
 });
+
