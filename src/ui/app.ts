@@ -2504,6 +2504,8 @@ export class App {
 
   onMapPointerDown(e: PointerEvent): void {
     const canvas = this.renderer?.canvas;
+    // MAP-AUTOPAN-AFTER-ACTION: touch and pen presses count as "working on the map" too.
+    this.mapPointerAt = performance.now();
     // Cheat "Pick on map": any button or tap picks the tile on release; nothing else happens.
     if (canvas && this.tilePick && (this.screen as string) === 'cheat-pick') {
       e.preventDefault();
@@ -2586,6 +2588,7 @@ export class App {
   }
 
   onMapPointerMove(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse' || e.buttons) this.mapPointerAt = performance.now();
     const g = this.game;
     if (!g) return;
     if (e.pointerType === 'mouse' && !e.buttons) {
@@ -2632,6 +2635,7 @@ export class App {
 
   onMapPointerUp(e: PointerEvent): void {
     const canvas = this.renderer?.canvas;
+    this.mapPointerAt = performance.now();
     if (this.tilePickPointer !== null && e.pointerId === this.tilePickPointer) {
       this.tilePickPointer = null;
       // Picked on release, so the reopened panel never receives this press.
@@ -2838,6 +2842,8 @@ export class App {
         return;
       }
     }
+    // OFFSCREEN-SELECT-GUARD (TRIREME-SELECTED-OFFSCREEN): this is the live tap path.
+    this.dropOffscreenSelection();
     const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
     // Pending two-tap attack on another tile: a tap elsewhere cancels it.
     if (this.pendingAttack && (this.pendingAttack.x !== t.x || this.pendingAttack.y !== t.y)) this.clearAttackPreview();
@@ -4115,6 +4121,30 @@ export class App {
     return s.x >= 0 && s.x <= r.viewW && s.y >= 0 && s.y <= r.viewH;
   }
 
+  /**
+   * TRIREME-SELECTED-OFFSCREEN / OFFSCREEN-SELECT-GUARD: selection and camera agree. A map
+   * click or tap while the selected unit is off screen (the view was panned away) is about
+   * the tile, not an order (no Goto preview) for a unit the player cannot see.
+   */
+  dropOffscreenSelection(): void {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || !r.viewW || !r.viewH) return;
+    const su = g.selectedUnit();
+    if (!su || su.civId !== g.config.playerCivId || this.gotoMode || this.targetMode || this.pendingAttack) return;
+    // Panned away, not just past the edge: a unit a few tiles beyond a phone's narrow view is
+    // still the one being ordered (a Goto a short way off); one panned well away is not.
+    if (this.tileOnScreen(su.x, su.y)) return;
+    const w = g.map.width;
+    let dx = Math.abs(su.x - Math.round(g.cameraX));
+    if (w) dx = Math.min(dx, w - dx);
+    const dy = Math.abs(su.y - Math.round(g.cameraY));
+    if (Math.max(dx, dy) > 8) {
+      g.selectedUnitId = null;
+      this.clearGotoPreview();
+    }
+  }
+
   /** Last time the pointer moved over the map (MAP-AUTOPAN-AFTER-ACTION). */
   mapPointerAt = -Infinity;
 
@@ -4126,11 +4156,7 @@ export class App {
     // TRIREME-SELECTED-OFFSCREEN: selection and camera agree. A click on the map while the
     // selected unit is off screen (the view was panned away) is about the tile clicked, not
     // an order for a unit the player cannot see.
-    const su = g.selectedUnit();
-    if (su && su.civId === g.config.playerCivId && !this.gotoMode && !this.targetMode && !this.pendingAttack && !this.tileOnScreen(su.x, su.y)) {
-      g.selectedUnitId = null;
-      this.clearGotoPreview();
-    }
+    this.dropOffscreenSelection();
     if (this.handleUnloadTap(t.x, t.y)) return;
     if (this.handleForeignTap(t.x, t.y, false)) return;
     this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
@@ -5543,7 +5569,6 @@ export class App {
         if (left <= 0) {
           this.turnReportTimer = null;
           // PANEL-X-CLICKTHROUGH-MAP: a press aimed at the report as it fades is not a map tap.
-          noteSurfaceAutoClosed(this.root.querySelector('[data-testid="turn-report"]'));
           this.hideTurnReport();
           return;
         }
@@ -5815,8 +5840,13 @@ export class App {
     return out;
   }
 
-  hideTurnReport(): void {
-    this.root.querySelector('[data-testid="turn-report"]')?.classList.add('hidden');
+  hideTurnReport(byUser = false): void {
+    const rep = this.root.querySelector('[data-testid="turn-report"]');
+    // REPORT-X-CLICKTHROUGH (1920, 3 in 12 turns): the report also goes when the game hides it
+    // (a unit selected, a Goto hint, the next turn's panels), often just as the pointer reaches
+    // its X; that press is aimed at the report, not the map. Only its own X/Log close is "by user".
+    if (!byUser && rep && !rep.classList.contains('hidden')) noteSurfaceAutoClosed(rep);
+    rep?.classList.add('hidden');
     if (this.turnReportTimer !== null) {
       window.clearTimeout(this.turnReportTimer);
       this.turnReportTimer = null;
@@ -5826,12 +5856,12 @@ export class App {
   onTurnReportClick(ev: Event): void {
     const t = ev.target as HTMLElement;
     if (t.closest('[data-testid="btn-turn-report-close"]')) {
-      this.hideTurnReport();
+      this.hideTurnReport(true);
       this.focusPlayShell();
       return;
     }
     if (t.closest('[data-testid="btn-turn-report-log"]')) {
-      this.hideTurnReport();
+      this.hideTurnReport(true);
       this.showAdvisors('log');
       return;
     }
@@ -5842,7 +5872,7 @@ export class App {
     if (!p || !g || p.x === undefined || p.y === undefined) return;
     const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
     if (overlayOpen) return;
-    this.hideTurnReport();
+    this.hideTurnReport(true);
     this.jumpTo(p.x, p.y, p.cityId);
   }
 
@@ -11170,7 +11200,7 @@ export class App {
           </div>
           <div class="dl-actions">
             <button type="button" class="btn btn--secondary btn--sm dl-meet diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}" aria-label="Meet ${escAttr(g.leaderOf(c.id))} of the ${escAttr(c.name)}">${glyph('diplo')}Meet</button>
-            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}" aria-label="Peace with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Already at peace"'}>Peace</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}" aria-label="Cease-fire with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Already at peace"'}>Cease-fire</button>
             <button type="button" class="btn btn--secondary btn--sm" data-cease="${c.id}" data-testid="diplo-cease-${c.id}" aria-label="Cease-fire with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Not at war"'}>Cease-fire</button>
             ${hasEmbassy && !atWar ? `<button type="button" class="btn btn--secondary btn--sm" data-ally="${c.id}" data-testid="diplo-ally-${c.id}" aria-label="Alliance with the ${escAttr(c.name)}: open the audience">Alliance</button>` : ''}
             ${atWar ? '' : `<button type="button" class="btn btn--danger btn--sm" data-war="${c.id}" data-testid="diplo-war-${c.id}" aria-label="Declare war on the ${escAttr(c.name)}">${glyph('sword')}War</button>`}
@@ -12860,6 +12890,8 @@ export class App {
     }
 
     const canBegin = !!this.productionPickerSelected;
+    // PROD-ALL-UNSUPPORTED: every unit flagged "can't support" needs a way out on the spot.
+    const noSupport = tab === 'units' && units.length > 0 && units.every((id) => !!g.unitSupportWarning(city, id));
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     trackPointerDowns();
     // PROD-DIALOG-CLICK-GRACE (b176-9): after End Turn the picker opens a moment later and
@@ -12885,6 +12917,7 @@ export class App {
             <button type="button" data-prod-pick-tab="buildings" class="${tab === 'buildings' ? 'active' : ''}">Buildings</button>
             <button type="button" data-prod-pick-tab="wonders" class="${tab === 'wonders' ? 'active' : ''}">Wonders</button>
           </div>
+          ${noSupport ? `<p class="muted prod-no-support" data-testid="production-no-support">No unit here can be supported by ${escAttr(city.name)}. ${bldOnly.includes('coinage') ? '<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-coinage">Build Coinage</button> ' : ''}<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-keep">${city.production ? `Keep ${escAttr(UNIT_TYPES.find((u) => u.id === city.production)?.name ?? BUILDINGS.find((b) => b.id === city.production)?.name ?? city.production)}` : 'Close, decide later'}</button></p>` : ''}
           <div class="science-pick-list" data-testid="production-pick-list">${rows}</div>
           <div class="btn-row science-picker-actions">
             <button type="button" class="advisor-deep-link" data-testid="production-open-city">Open City…</button>
@@ -12923,6 +12956,8 @@ export class App {
         },
         true
       );
+    overlay.querySelector('[data-testid="production-no-support-keep"]')?.addEventListener('click', () => this.deferProductionPicker());
+    overlay.querySelector('[data-testid="production-no-support-coinage"]')?.addEventListener('click', () => this.beginProductionFromPicker('coinage'));
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: ✕ defers (does not force a pick)
     overlay.querySelector('[data-testid="production-picker-x"]')?.addEventListener('click', (ev) => {
       ev.preventDefault();

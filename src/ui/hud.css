@@ -1509,3 +1509,7 @@
     animation-name: toast-in;
   }
 }
+
+/* HISTORIANS-TOPBAR-UNDIMMED: the Historians' report dims the whole screen, top bar included
+   (a click there closes the report and runs the control: ledgerUi showHistorians). */
+.hud2:has(.overlay:not(.hidden) [data-testid="historians-report"]) .hud-top { filter: brightness(0.45) saturate(0.7); }
