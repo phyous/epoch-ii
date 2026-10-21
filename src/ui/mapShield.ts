@@ -77,6 +77,9 @@ const st = {
   /** The map-covering surfaces the last press was inside (its own panel, outermost last). */
   pressSurfaces: [] as Element[],
   swallowedAt: -1e9,
+  /** CLICKTHROUGH-TOAST: the pointer that pressed a panel control is still down/clicking. */
+  seqId: -1 as number,
+  seqClosed: false,
   installed: false,
 };
 
@@ -176,9 +179,15 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
     if (e.cancelable) e.preventDefault();
   };
   const onPress = (e: Event) => {
-    if (isMap(e.target)) return;
+    if (isMap(e.target)) {
+      st.seqId = -1;
+      st.seqClosed = false;
+      return;
+    }
     const el = e.target instanceof Element ? e.target : null;
     if (!el) return;
+    st.seqId = (e as PointerEvent).pointerId ?? 0;
+    st.seqClosed = false;
     st.pressAt = now();
     st.pressSurfaces = [];
     // Only a surface that is open at the press can be closed by it.
@@ -188,9 +197,33 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
     st.pressRect = r.width > 0 && r.height > 0 ? inflate(r, 8) : null;
   };
   window.addEventListener('pointerdown', onPress, true);
+  // CLICKTHROUGH-TOAST: a panel that closed during a press (its X) owns the rest of that
+  // pointer sequence: the pointerup and click that land on the map under it are swallowed,
+  // so no "Unexplored land" toast or order follows the close.
+  const tail = (e: Event) => {
+    if (st.seqId < 0) return;
+    const pe = e as PointerEvent;
+    const same = e.type === 'click' || e.type === 'mouseup' || (pe.pointerId ?? 0) === st.seqId;
+    if (!same) return;
+    if (!st.seqClosed && st.pressSurfaces.length && st.pressSurfaces.some((el) => !openNow(el))) st.seqClosed = true;
+    const closing = st.seqClosed;
+    if (e.type === 'click') {
+      st.seqId = -1;
+      st.seqClosed = false;
+    }
+    if (closing && isMap(e.target)) {
+      st.swallowedAt = now();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (e.cancelable) e.preventDefault();
+    }
+  };
+  window.addEventListener('pointerup', tail, true);
+  window.addEventListener('mouseup', tail, true);
   window.addEventListener(
     'click',
     (e) => {
+      tail(e);
       if (isMap(e.target)) return;
       // The second click of a double click / double tap (detail ≥ 2) on a control that just
       // closed its panel lands on whatever was under it (the ☰ menu, a HUD button, the next
@@ -215,6 +248,7 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
   new MutationObserver(() => {
     if (now() - st.pressAt >= PRESS_TO_CLOSE_MS || !st.pressSurfaces.length) return;
     if (!st.pressSurfaces.some((el) => !openNow(el))) return;
+    if (st.seqId >= 0) st.seqClosed = true;
     st.pressSurfaces = [];
     // Closed by a press on one of its controls: that control's spot is shielded.
     arm(st.pressRect, false);

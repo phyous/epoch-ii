@@ -480,6 +480,8 @@ const saveFormOpts = new WeakMap<HTMLFormElement, { fromTitle?: boolean; focusNa
  * to defaultSaveName and scramble the caret. Cleared when Save/Load closes.
  */
 let saveNameLive: string | null = null;
+/** SAVENAME-DROPS-LEADING-CHARS: the player has typed in the name field since Save/Load opened. */
+let saveNameEdited = false;
 /** SAVE-NAME-RESETS: the name of the last named save this session — the next seed (Civ II). */
 let lastSaveName: string | null = null;
 /** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
@@ -499,6 +501,7 @@ let namedSort: NamedSort = 'newest';
 /** Clear the live save-name draft (Save/Load closed or a named save committed). */
 export function clearSaveNameDraft(): void {
   saveNameLive = null;
+  saveNameEdited = false;
   saveErrorLive = null;
 }
 
@@ -682,6 +685,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   // SAVE-NAME-GARBLED-TYPING: keep the live draft in sync with what the player typed. Never
   // write nameInput.value from app state while they are editing — only seed on open/rebuild.
   nameInput.addEventListener('input', () => {
+    saveNameEdited = true;
     saveNameLive = nameInput.value;
   });
   // SAVE-NAME-FAST-TYPING: the field's keyup / keypress never reach a global handler either.
@@ -920,7 +924,10 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
         /* ignore */
       }
     }
-  } else if (opts.focusName && nameInput && document.activeElement !== nameInput) {
+  } else if ((opts.focusName || !wasOpen) && !saveNameEdited && nameInput && !opts.fromTitle && document.activeElement !== nameInput) {
+    // SAVENAME-DROPS-LEADING-CHARS: the field has focus before the first keystroke however
+    // Save/Load was opened (menu, button or Ctrl+S). Once the player typed, a rebuild never
+    // selects the field again (a select-all after "b1" made the next key replace it).
     // Focus now (no 30ms race that select()-wipes mid-typing). Only select-all when the
     // field is still the untouched default suggestion.
     const def = defaultSaveName(app);
