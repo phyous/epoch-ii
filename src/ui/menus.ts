@@ -244,16 +244,14 @@ export function installMenus(app: App): void {
     quick.className = 'menu-quick';
     quick.dataset.testid = 'menu-quick';
     panel.appendChild(quick);
-    // A quick-strip action closes the panel after firing (the audio toggles stay open).
+    // A quick-strip action closes the panel after firing; MENU-STAYS-OPEN: the audio
+    // toggles too, like every other menu item.
     quick.addEventListener('click', (ev) => {
       const b = (ev.target as HTMLElement).closest('button');
-      const id = b?.getAttribute('data-testid') ?? '';
-      if (!b || id === 'btn-mute-sfx' || id === 'btn-mute-music') {
-        if (b) window.setTimeout(() => refreshMenus(app), 0);
-        return;
-      }
+      if (!b) return;
       closeMenuPanel(app);
-    });
+      // Capture phase: the audio toggles redraw their icon, detaching the clicked target.
+    }, true);
     header.appendChild(panel);
     // Click outside closes it.
     document.addEventListener(

@@ -365,6 +365,8 @@ export interface Unit {
   workTurns?: number;
   /** Hostile unit ids already in view when an explore/goto/sentry order was last checked. */
   knownFoes?: number[];
+  /** WAKE-SPAM: the last wake-up (foe id and both positions), not repeated while unchanged. */
+  lastWake?: string;
   /** Caravan: what to do on reaching its Goto city (chosen before it set out). */
   arrivalAction?: 'trade' | 'wonder' | null;
   /** Barbarian leader (Civ II): captured alone for a ransom (own type and sprite 'barbarian_leader'). */

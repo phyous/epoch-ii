@@ -181,7 +181,7 @@ import {
 } from './victory';
 import { runAI, autoWorkUnit, siteScore } from './ai';
 import { importWorld, premadeError } from './premade';
-import { saveGame, loadGame, writeSlot, nextAutoSlot, type SaveMetaInput, type WriteResult } from './save';
+import { saveGame, loadGame, writeSlot, nextAutoSlot, markUnsaved, type SaveMetaInput, type WriteResult } from './save';
 import {
   startRevolution,
   tickAnarchy,
@@ -4542,13 +4542,18 @@ export class Game {
       const foe = foes.find(
         (o) =>
           this.isThreatTo(o, u) &&
-          (!known.has(o.id) || (cheb(this.map, o.x, o.y, u.x, u.y) <= 1 && !this.cityAt(o.x, o.y)))
+          (!known.has(o.id) ||
+            (cheb(this.map, o.x, o.y, u.x, u.y) <= 1 &&
+              !this.cityAt(o.x, o.y) &&
+              // WAKE-SPAM: the same foe still standing in the same place is reported once.
+              u.lastWake !== `${o.id}@${o.x},${o.y}|${u.x},${u.y}`))
       );
       for (const o of foes) known.add(o.id);
       u.knownFoes = [...known].slice(-40);
       if (!foe) continue;
       const name = this.getUnitType(u.typeId).name;
       const foeName = `${CIVS[foe.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(foe.typeId).name}`;
+      u.lastWake = `${foe.id}@${foe.x},${foe.y}|${u.x},${u.y}`;
       u.orders = 'none';
       u.fortified = false;
       u.fortifyTurns = 0;
@@ -9489,7 +9494,12 @@ export class Game {
   /** Autosave hook: write the rotating autosave slot (called by the UI after each turn). */
   autosave(): WriteResult & { key: string } {
     const key = nextAutoSlot();
-    return { ...this.saveToSlot(key), key };
+    const r = this.saveToSlot(key);
+    if (r.ok) return { ...r, key };
+    // STARTUP-LOADS-STALE-GAME: the title must not resume an older save as the latest play.
+    const m = this.saveMeta();
+    markUnsaved({ civId: m.civId, civName: m.civName, turn: m.turn, year: m.year });
+    return { ...r, key };
   }
 
   static migrateSave(data: Record<string, unknown>): void {

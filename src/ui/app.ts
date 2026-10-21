@@ -38,7 +38,7 @@ import {
   TECH_NODE_H,
 } from '../game/tech';
 import { scheduleThumbShrink, thumbShrinkDebug } from './thumbShrink';
-import { hasSave, latestSave, listSaves, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT } from '../game/save';
+import { hasSave, latestSave, listSaves, unsavedNewer, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
@@ -852,7 +852,12 @@ export class App {
       return `saved ${d} day${d === 1 ? '' : 's'} ago`;
     };
     const crest = m ? CIVS[m.civId]?.color ?? '#4a78b8' : '#4a78b8';
-    const contMeta = m
+    // STARTUP-LOADS-STALE-GAME: the last game played could not be saved (storage full), so
+    // Continue opens the save list instead of quietly resuming an older save.
+    const unsaved = m ? unsavedNewer() : null;
+    const contMeta = unsaved
+      ? [`${unsaved.civName} Turn ${unsaved.turn} was not saved (storage full)`, `latest save: Turn ${m!.turn}`].map((x) => escAttr(x)).join(' · ')
+      : m
       ? [m.civName, `Turn ${m.turn}`, fmtYear(m.year), ago(m.date)].filter(Boolean).map((x) => escAttr(String(x))).join(' · ')
       : '';
     const item = (testid: string, g: string, label: string, hint: string, extra = '') =>
@@ -872,7 +877,7 @@ export class App {
             <p class="subtitle">Build an empire to stand the test of time.</p>
             <div class="title-logo-rule" aria-hidden="true"></div>
             <nav class="title-menu" aria-label="Main menu">
-              <button type="button" data-testid="btn-continue" class="btn btn--primary btn--lg title-continue"${m ? '' : ' disabled hidden'}>
+              <button type="button" data-testid="btn-continue" class="btn btn--primary btn--lg title-continue"${m ? '' : ' disabled hidden'}${unsaved ? ' data-unsaved="1"' : ''}>
                 <span class="title-crest" style="--crest:${crest}" aria-hidden="true">${glyph('crown')}</span>
                 <span class="title-continue-lines"><span class="title-continue-label">Continue</span><span class="menu-sub">${contMeta}</span></span>
                 ${glyph('chevron', 'glyph title-continue-go')}
@@ -908,6 +913,10 @@ export class App {
     this.root.querySelector('[data-testid="btn-continue"]')!.addEventListener('click', () => {
       unlockAudio();
       sfxUiConfirm();
+      if (unsavedNewer()) {
+        this.showSaves(true);
+        return;
+      }
       const m = latestSave();
       this.loadFromSlot(m?.key);
     });
@@ -1821,7 +1830,7 @@ export class App {
       const btn = (ev.target as HTMLElement).closest('button');
       if (!btn) return;
       const id = btn.getAttribute('data-testid') ?? '';
-      if (id === 'btn-drawer-close' || id === 'btn-mute-sfx' || id === 'btn-mute-music') return;
+      if (id === 'btn-drawer-close') return;
       this.closeDrawer();
     });
     this.root.querySelector('[data-testid="btn-options"]')!.addEventListener('click', () => {
@@ -2268,7 +2277,7 @@ export class App {
     return s.x >= mx && s.x <= r.viewW - mx && s.y >= my + 40 && s.y <= bottom;
   }
 
-  selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean }): boolean {
+  selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean; cycle?: boolean }): boolean {
     const g = this.game;
     if (!g) return false;
     if (this.waitedUnits.turn !== g.turn) this.waitedUnits = { turn: g.turn, ids: [] };
@@ -2280,9 +2289,39 @@ export class App {
       ...all.filter((u) => !waited.includes(u.id)),
       ...waited.map((id) => all.find((u) => u.id === id)).filter((u): u is (typeof all)[number] => !!u),
     ];
+    // STACK-SELECT-TOP-ONLY: a stack's units sit together in the Tab order, so Tab works
+    // through the whole stack (the Catapult under the top unit) before moving on.
+    if (opts?.cycle) {
+      const head = movable.filter((u) => !waited.includes(u.id));
+      const tail = movable.filter((u) => waited.includes(u.id));
+      const tiles: string[] = [];
+      for (const u of head) if (!tiles.includes(`${u.x},${u.y}`)) tiles.push(`${u.x},${u.y}`);
+      movable.splice(0, movable.length, ...tiles.flatMap((t) => head.filter((u) => `${u.x},${u.y}` === t)), ...tail);
+    }
     const cur = g.selectedUnitId;
     const idx = movable.findIndex((u) => u.id === cur);
-    const next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
+    let next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
+    // CAMERA-JUMPS-TO-TRIREME (Civ II): after an order (not an explicit Tab cycle) the next
+    // unit is the nearest one still needing orders, so the view stays with the units at
+    // hand instead of jumping to a far-off idle ship. Waiting units still go last.
+    if (!opts?.cycle) {
+      const curU = g.units.find((u) => u.id === cur);
+      const ax = curU ? curU.x : g.cameraX;
+      const ay = curU ? curU.y : g.cameraY;
+      const fresh = movable.filter((u) => u.id !== cur && !waited.includes(u.id));
+      if (fresh.length) {
+        let best = fresh[0]!;
+        let bd = cheb(g.map, ax, ay, best.x, best.y);
+        for (const u of fresh) {
+          const d = cheb(g.map, ax, ay, u.x, u.y);
+          if (d < bd) {
+            best = u;
+            bd = d;
+          }
+        }
+        next = best;
+      }
+    }
     g.selectedUnitId = next.id;
     // GOTO-CONFIRM-MAP-JUMPS (Civ II): moving on to the next unit after an order recentres
     // only when that unit is off screen (or near the edge) — the map no longer jumps.
@@ -3233,6 +3272,7 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+  oddsClearTimer: number | null = null;
 
   cancelAutoAdvance(): void {
     if (this.autoAdvanceTimer === null) return;
@@ -4090,13 +4130,25 @@ export class App {
       const pv = this.attackPreviewAt(tile.x, tile.y);
       const cur = r.oddsPreview;
       if (pv && pv.kind !== 'blocked') {
+        if (this.oddsClearTimer !== null) {
+          window.clearTimeout(this.oddsClearTimer);
+          this.oddsClearTimer = null;
+        }
         if (!cur || cur.x !== tile.x || cur.y !== tile.y || cur.pct !== pv.pct) this.showAttackPreview(tile.x, tile.y, pv, false);
         canvas.style.cursor = 'crosshair';
         return;
       }
-      if (cur) {
-        r.oddsPreview = null;
-        this.requestRender();
+      // ODDS-BADGE-FLICKER: passing over a gap between hostile tiles (or a sprite edge) no
+      // longer blinks the badge out; it clears only once the pointer has stayed away.
+      if (cur && this.oddsClearTimer === null) {
+        this.oddsClearTimer = window.setTimeout(() => {
+          this.oddsClearTimer = null;
+          const rr = this.renderer;
+          if (!rr?.oddsPreview || this.pendingAttack) return;
+          if (rr.hoverX === rr.oddsPreview.x && rr.hoverY === rr.oddsPreview.y) return;
+          rr.oddsPreview = null;
+          this.requestRender();
+        }, 300);
       }
     }
     const hit = r.hitTest(sx, sy, g);
@@ -4365,7 +4417,7 @@ export class App {
     }
     if (k === 'tab' || k === '.') {
       e.preventDefault();
-      this.selectNextMovableUnit();
+      this.selectNextMovableUnit({ cycle: true });
       this.updateHUD();
       this.focusPlayShell();
       return;
@@ -12675,6 +12727,17 @@ export class App {
     };
 
     let rows = '';
+    // PROD-LIST-NO-HIGHLIGHT: a chosen item always sits on the tab shown, so Begin
+    // Production never acts on a row the player cannot see.
+    const sel = this.productionPickerSelected;
+    const opening = (() => {
+      const ov = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+      return !ov || ov.classList.contains('hidden') || !ov.querySelector('[data-testid="production-picker"]');
+    })();
+    if (sel && opening) {
+      const selTab = units.includes(sel) ? 'units' : wonderOnly.includes(sel) ? 'wonders' : 'buildings';
+      if (selTab !== this.productionPickerTab) this.productionPickerTab = selTab;
+    }
     const tab = this.productionPickerTab;
     if (tab === 'units') {
       rows =
@@ -12709,6 +12772,9 @@ export class App {
     // caught a click meant for the map. Like the Historians card, clicks in its first
     // MOMENT_CLICK_GRACE_MS are ignored (re-renders for a tab or a row keep the clock).
     const fresh = overlay.classList.contains('hidden') || !overlay.querySelector('[data-testid="production-picker"]');
+    const prevList = fresh ? null : (overlay.querySelector('[data-testid="production-pick-list"]') as HTMLElement | null);
+    const prevListScroll = prevList?.scrollTop ?? 0;
+    const prevListTab = prevList?.dataset.tab;
     if (fresh) this.productionPickerOpenedAt = performance.now();
     overlay.classList.remove('hidden');
     overlay.innerHTML = `
@@ -12734,6 +12800,22 @@ export class App {
       </div>`;
 
     const pickerEl = overlay.querySelector('[data-testid="production-picker"]');
+    // PROD-LIST-NO-HIGHLIGHT: a re-render keeps the list where it was, and the chosen row
+    // is scrolled into view (it may sit below the visible part of the list).
+    {
+      const list = overlay.querySelector('[data-testid="production-pick-list"]') as HTMLElement | null;
+      if (list) {
+        if (!fresh && prevListTab === tab) list.scrollTop = prevListScroll;
+        const selRow = list.querySelector('.science-pick-row.selected') as HTMLElement | null;
+        if (selRow) {
+          const lr = list.getBoundingClientRect();
+          const rr = selRow.getBoundingClientRect();
+          if (rr.top < lr.top) list.scrollTop -= lr.top - rr.top;
+          else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
+        }
+        list.dataset.tab = tab;
+      }
+    }
     for (const type of ['click', 'dblclick'] as const)
       pickerEl?.addEventListener(
         type,

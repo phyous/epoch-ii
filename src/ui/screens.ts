@@ -772,7 +772,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   const body = `
     ${opts.fromTitle ? '<div class="title-modal-backdrop" data-testid="title-saves-backdrop">' : ''}
     <div class="modal saves-modal sv-modal${opts.fromTitle ? ' title-saves' : ''}" data-testid="saves-modal">
-      ${app.modalTitlebar(opts.fromTitle ? 'Load Game' : 'Save / Load', `${saves.size} saved`)}
+      ${app.modalTitlebar(opts.fromTitle ? 'Load Game' : 'Save / Load', named.length && named.length !== saves.size ? `${saves.size} saved · ${named.length} named` : `${saves.size} saved`)}
       <div class="modal-body saves-body sv-body">
         ${
           canSave

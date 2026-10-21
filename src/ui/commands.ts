@@ -207,7 +207,7 @@ export const COMMANDS: Command[] = [
   { id: 'cityview', group: 'view', label: 'City View', sep: true, run: (a) => showCityView(a), enabled: (a) => !!cityViewTarget(a), hint: 'The selected city as a little town' },
   { id: 'anim', group: 'view', label: 'Animate Unit Moves', sep: true, run: (a) => cycleAnim(a), checked: () => animPref() !== 'off', hint: 'All · Own only · Off' },
   // Orders (static entries; the unit's own orders are added live from the order panel)
-  { id: 'nextunit', group: 'orders', label: 'Next Unit', keys: [k('Tab')], mapOnly: true, run: (a) => a.selectNextMovableUnit() && a.updateHUD(), hint: 'handled by the map' },
+  { id: 'nextunit', group: 'orders', label: 'Next Unit', keys: [k('Tab')], mapOnly: true, run: (a) => a.selectNextMovableUnit({ cycle: true }) && a.updateHUD(), hint: 'handled by the map' },
   { id: 'skip', group: 'orders', label: 'Skip Unit', keys: [k('Space')], mapOnly: true, run: (a) => (a.skipSelectedUnitMoves(), a.updateHUD()), hint: 'handled by the map' },
   { id: 'endturn', group: 'orders', label: 'End Turn', keys: [k('Enter')], mapOnly: true, run: (a) => click(a, 'btn-endturn'), hint: 'handled by the map' },
   { id: 'endturn-now', group: 'orders', label: 'End Turn Now', keys: [k('n', { ctrl: true })], run: (a) => a.doEndTurn(), hint: 'handled by the map' },
