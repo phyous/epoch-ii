@@ -235,4 +235,27 @@ test.describe('b176-30 follow-ups', () => {
     await page.mouse.move(pts.mine.x, pts.mine.y + 6);
     await expect.poll(() => page.evaluate(() => !!(window as W).__epochApp.renderer.oddsPreview)).toBe(false);
   });
+
+  test('STACK-SELECT-TOP-ONLY: Tab reaches every unit of a stack before moving on', async ({ page }) => {
+    await tiny(page);
+    const f = await setupField(page);
+    const r = await page.evaluate((f: any) => {
+      const w = window as W;
+      const g = w.__epochGame;
+      const app = w.__epochApp;
+      for (const u of g.units) if (u.civId === f.p) u.movesLeft = 0;
+      const s = f.spots[0];
+      const far = f.spots[f.spots.length - 1];
+      const top = g.spawnUnit(f.p, 'warrior', s.x, s.y);
+      const other = g.spawnUnit(f.p, 'warrior', far.x, far.y);
+      const cat = g.spawnUnit(f.p, 'catapult', s.x, s.y);
+      g.selectedUnitId = top.id;
+      app.selectNextMovableUnit({ cycle: true });
+      const second = g.selectedUnitId;
+      app.selectNextMovableUnit({ cycle: true });
+      return { second, third: g.selectedUnitId, cat: cat.id, other: other.id };
+    }, f);
+    expect(r.second).toBe(r.cat);
+    expect(r.third).toBe(r.other);
+  });
 });

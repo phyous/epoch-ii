@@ -2289,6 +2289,15 @@ export class App {
       ...all.filter((u) => !waited.includes(u.id)),
       ...waited.map((id) => all.find((u) => u.id === id)).filter((u): u is (typeof all)[number] => !!u),
     ];
+    // STACK-SELECT-TOP-ONLY: a stack's units sit together in the Tab order, so Tab works
+    // through the whole stack (the Catapult under the top unit) before moving on.
+    if (opts?.cycle) {
+      const head = movable.filter((u) => !waited.includes(u.id));
+      const tail = movable.filter((u) => waited.includes(u.id));
+      const tiles: string[] = [];
+      for (const u of head) if (!tiles.includes(`${u.x},${u.y}`)) tiles.push(`${u.x},${u.y}`);
+      movable.splice(0, movable.length, ...tiles.flatMap((t) => head.filter((u) => `${u.x},${u.y}` === t)), ...tail);
+    }
     const cur = g.selectedUnitId;
     const idx = movable.findIndex((u) => u.id === cur);
     let next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
