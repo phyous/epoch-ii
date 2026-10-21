@@ -1483,14 +1483,32 @@ export class Game {
           e.tag === 'world' ||
           // OWN-LOG-GAPS: an old untagged line of ours (pre-#132 saves) outlasts routine news too.
           (e.legacy === true && !(Array.isArray(e.civIds) && e.civIds.length) && e.tag !== 'work' && this.untaggedIsOurs(e));
-        let pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
+        // LOG-OWN-LINES-LOST: lines the player can't see go first, then routine news.
+        let pick = idx.findIndex((k, n) => n < older && !this.logEntryVisible(this.logEntries[k]!));
+        if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
+        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!));
+        // Only protected lines left: while the whole log is under its total, the bucket may
+        // borrow room (our own history is never dropped under the cap).
+        // LOG-DIPLOMACY-HISTORY-LOST: but no single kind may flood past the bucket cap
+        // (a run of city spam still trims oldest-first within its own kind).
+        if (pick < 0) {
+          const counts = new Map<string, number>();
+          for (const k of idx) { const kd = String(this.logEntries[k]!.kind); counts.set(kd, (counts.get(kd) ?? 0) + 1); }
+          const flood = [...counts].find(([, c]) => c > cap)?.[0];
+          if (flood !== undefined) pick = idx.findIndex((k) => String(this.logEntries[k]!.kind) === flood);
+          else if (this.logEntries.length <= total) break;
+        }
         if (pick < 0) pick = 0;
         this.logEntries.splice(idx[pick]!, 1);
         idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
       }
     }
     // Belt: never more than the sum of the caps.
-    if (this.logEntries.length > total) this.logEntries.splice(0, this.logEntries.length - total);
+    // Borrowed room is given back first, so diplomacy/combat/victory never pay for it.
+    while (this.logEntries.length > total) {
+      const k = this.logEntries.findIndex((e) => Game.logBucket(e?.kind) === 'general');
+      this.logEntries.splice(k >= 0 ? k : 0, 1);
+    }
   }
 
   /** Log to the ticker when the player is among `civIds`, else history only. */
@@ -8385,7 +8403,17 @@ export class Game {
     // Marco Polo (until Communism) and the Council of Nations (United Nations): an
     // embassy with every civilization.
     if (has('marco_polo') || has('united_nations')) {
-      for (const o of others) if (!civ.embassies.includes(o.id)) civ.embassies.push(o.id);
+      const granted = (civ.wonderEmbassies ??= []);
+      for (const o of others)
+        if (!civ.embassies.includes(o.id)) {
+          civ.embassies.push(o.id);
+          granted.push(o.id);
+        }
+    } else if (civ.wonderEmbassies?.length) {
+      // WONDER-EMBASSY-LOST: the envoys leave with the wonder (captured, sold or obsolete).
+      const gone = new Set(civ.wonderEmbassies);
+      civ.embassies = civ.embassies.filter((id) => !gone.has(id));
+      civ.wonderEmbassies = [];
     }
     if (has('great_library')) {
       const met = others.filter((o) => civ.met.includes(o.id));
@@ -9475,6 +9503,16 @@ export class Game {
       if (!c.alliances) c.alliances = [];
       if (!c.ceasefires) c.ceasefires = [];
       if (!c.embassies) c.embassies = [];
+      // WONDER-EMBASSY-LOST: saves before the fix kept Marco Polo's embassies after the wonder
+      // was lost. Without the wonder, an embassy with a civ never met can only be its leftover.
+      if (!Array.isArray(c.wonderEmbassies)) {
+        c.wonderEmbassies = [];
+        const met = Array.isArray(c.met) ? c.met : [];
+        const civRef = c as CivState;
+        const holds = ['marco_polo', 'united_nations'].some((w) => civHasWonder(civRef, (Array.isArray(data.cities) ? data.cities : []) as City[], w));
+        if (holds) c.wonderEmbassies = c.embassies.filter((id: number) => !met.includes(id));
+        else c.embassies = c.embassies.filter((id: number) => met.includes(id));
+      }
       if (!c.attitudes) c.attitudes = {};
       if (c.scienceRate === undefined) c.scienceRate = 5;
       if (c.luxRate === undefined) c.luxRate = 0;
