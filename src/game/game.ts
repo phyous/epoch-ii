@@ -1477,7 +1477,13 @@ export class Game {
           e.tag === 'world' ||
           // OWN-LOG-GAPS: an old untagged line of ours (pre-#132 saves) outlasts routine news too.
           (e.legacy === true && !(Array.isArray(e.civIds) && e.civIds.length) && e.tag !== 'work' && this.untaggedIsOurs(e));
-        let pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
+        // LOG-OWN-LINES-LOST: lines the player can't see go first, then routine news.
+        let pick = idx.findIndex((k, n) => n < older && !this.logEntryVisible(this.logEntries[k]!));
+        if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
+        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!));
+        // Only protected lines left: while the whole log is under its total, the bucket may
+        // borrow room (our own history is never dropped under the cap).
+        if (pick < 0 && this.logEntries.length <= total) break;
         if (pick < 0) pick = 0;
         this.logEntries.splice(idx[pick]!, 1);
         idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);

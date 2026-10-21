@@ -86,6 +86,28 @@ test.describe('WONDER-EMBASSY-LOST', () => {
   });
 });
 
+test('LOG-OWN-LINES-LOST: twelve turns from b176-27-end under the cap drop none of our own lines', async ({ page }) => {
+  test.setTimeout(300_000);
+  await importSave(page, 'b176-27-end');
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame as any;
+    const pid = g.config.playerCivId;
+    const key = (e: any) => `T${e.turn} ${e.text}`;
+    const own = () => g.logEntries.filter((e: any) => g.logEntryVisible(e) && (e.civIds ?? []).includes(pid)).map(key);
+    const before: string[] = own();
+    for (let i = 0; i < 12; i++) {
+      (w.__epochApp as any).doEndTurnNow();
+      (w.__epochApp as any).hideOverlay?.();
+    }
+    const after = new Set(own());
+    return { lost: before.filter((k) => !after.has(k)), n: g.logEntries.length, turn: g.turn };
+  });
+  expect(r.n).toBeLessThan(270);
+  expect(r.turn).toBeGreaterThanOrEqual(317);
+  expect(r.lost).toEqual([]);
+});
+
 test('MOMENT-NO-X: the historians report closes from an X', async ({ page }) => {
   await tiny(page, { moments: 'full' } as any);
   await page.evaluate(() => { void (window as unknown as W).__epochApp.moments.demo('historians'); });
