@@ -177,10 +177,15 @@ test.describe('b176-4', () => {
     });
     const picker = page.getByTestId('science-picker');
     await expect(picker).toBeVisible();
-    await expect(picker.getByTestId('science-picker-hint')).toHaveText('Choose a research goal to continue.');
-    const row = picker.locator('.science-pick-row').first();
+    // #125 gap (fix/goto-zero-move-followups): the advised advance is pre-selected, so the hint
+    // names it from the start; picking another one moves the hint with it.
+    const sel = picker.locator('.science-pick-row.selected .science-pick-name');
+    const first = ((await sel.textContent()) ?? '').replace(/(Advised|Your research goal)\s*$/, '').trim();
+    await expect(picker.getByTestId('science-picker-hint')).toHaveText(`Begin Research to study ${first}.`);
+    const row = picker.locator('.science-pick-row:not(.selected)').first();
     await row.click();
     await expect(picker.getByTestId('science-picker-hint')).toHaveText(/^Begin Research to study [A-Z][\w ']+\.$/);
+    await expect(picker.getByTestId('science-picker-hint')).not.toHaveText(`Begin Research to study ${first}.`);
   });
 
   test('7 Advisors: the window’s top stays put from tab to tab (desktop)', async ({ page }) => {
