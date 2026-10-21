@@ -536,6 +536,8 @@ export interface CivState {
   alliances: number[];
   ceasefires: { id: number; turns: number }[];
   embassies: number[];
+  /** WONDER-EMBASSY-LOST: embassies granted only by Marco Polo / the UN; they close with the wonder. */
+  wonderEmbassies?: number[];
   attitudes: AttitudeMap;
   government: GovernmentId;
   pendingGovernment: GovernmentId | null;
