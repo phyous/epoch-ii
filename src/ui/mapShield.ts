@@ -80,6 +80,8 @@ const st = {
   /** CLICKTHROUGH-TOAST: the pointer that pressed a panel control is still down/clicking. */
   seqId: -1 as number,
   seqClosed: false,
+  /** REPORT-X-CLICKTHROUGH: the control the sequence started on (any panel, listed or not). */
+  pressEl: null as Element | null,
   installed: false,
 };
 
@@ -151,6 +153,17 @@ function closedNow(el: Element): boolean {
   return el.classList.contains('hidden') || el.classList.contains('is-parked') || el.classList.contains('is-out') || el.hasAttribute('hidden');
 }
 
+/** The pressed control left the screen (removed, display:none, hidden or click-through fade). */
+function controlGone(el: Element): boolean {
+  if (!el.isConnected) return true;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return true;
+  for (let a: Element | null = el; a; a = a.parentElement) if (closedNow(a)) return true;
+  // visibility and pointer-events inherit: the control's own computed value says it all.
+  const cs = getComputedStyle(el);
+  return cs.visibility === 'hidden' || cs.pointerEvents === 'none';
+}
+
 /** Is this surface open (on screen over the map) right now? */
 function openNow(el: Element): boolean {
   if (!el.isConnected) {
@@ -188,6 +201,7 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
     if (!el) return;
     st.seqId = (e as PointerEvent).pointerId ?? 0;
     st.seqClosed = false;
+    st.pressEl = el.closest('button, a, [role="button"], [data-testid]') ?? el;
     st.pressAt = now();
     st.pressSurfaces = [];
     // Only a surface that is open at the press can be closed by it.
@@ -206,6 +220,9 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
     const same = e.type === 'click' || e.type === 'mouseup' || (pe.pointerId ?? 0) === st.seqId;
     if (!same) return;
     if (!st.seqClosed && st.pressSurfaces.length && st.pressSurfaces.some((el) => !openNow(el))) st.seqClosed = true;
+    // Document level: whatever panel it was in (listed surface or not), a pressed control
+    // that is gone by now (removed, hidden, faded) closed during this press.
+    if (!st.seqClosed && st.pressEl && controlGone(st.pressEl)) st.seqClosed = true;
     const closing = st.seqClosed;
     if (e.type === 'click') {
       st.seqId = -1;

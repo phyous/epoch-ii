@@ -106,6 +106,11 @@ export function showHistorians(app: App, metric?: HistoryMetric): void {
       }
       if (e.target !== overlay) return;
       (overlay.querySelector('[data-testid="historians-report"] [data-testid="btn-modal-close"]') as HTMLElement | null)?.click();
+      // HISTORIANS-TOPBAR-UNDIMMED: the top bar shows through the backdrop; a click on one of
+      // its controls (Menu, Science, Advisors…) closes the report and does what it says.
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const ctl = under?.closest('.hud-top button, .hud-top [role="button"]') as HTMLElement | null;
+      if (ctl && !overlay.contains(ctl)) ctl.click();
     };
     overlay.addEventListener('click', onBackdrop);
   }
