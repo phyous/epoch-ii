@@ -273,6 +273,8 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
           api.advance();
         });
       });
+      // TECH-PICKER-SELECT-NO-REPAINT: opening "More…" is choosing too: the card settles.
+      layer.querySelector('[data-testid="moment-next-more"]')?.addEventListener('toggle', () => api.toFinal());
       layer.querySelector('[data-testid="moment-continue"]')?.addEventListener('click', () => api.advance());
       // The full tree, to plan further ahead (research is picked there if not yet chosen).
       layer.querySelector('[data-testid="moment-tech-tree"]')?.addEventListener('click', () => {

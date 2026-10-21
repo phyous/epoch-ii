@@ -27,6 +27,7 @@ import {
   advanceResearchGoal,
   techPathTo,
   nextGoalStep,
+  adviseResearch,
   ensureResearching,
   availableTechs,
   costWhenReached,
@@ -1957,6 +1958,11 @@ export class App {
       );
     }
     this.root.querySelector('[data-testid="units-here"]')!.addEventListener('click', (ev) => this.onUnitsHereClick(ev));
+    // GOTO-ZERO-MOVE-DESELECT: the 450 ms hop to the next unit after an order is for a player
+    // who waits. Any press or key after the order (selecting a unit, pressing Goto) is the
+    // player acting, so the pending hop is dropped: it must never switch the unit under them.
+    // Capture phase: runs before the handler, which may arm a new hop for its own order.
+    for (const type of ['pointerdown', 'keydown'] as const) this.root.addEventListener(type, () => this.cancelAutoAdvance(), true);
     this.root.querySelector('[data-testid="coach-mark-x"]')!.addEventListener('click', (ev) => {
       if (this.tipShown) markTipSeen(this.tipShown.id);
       this.hideTip();
@@ -3218,7 +3224,7 @@ export class App {
     this.autoAdvanceTimer = window.setTimeout(() => {
       this.autoAdvanceTimer = null;
       const g2 = this.game;
-      if (!g2 || this.screen !== 'playing' || this.targetMode || this.pendingAttack || this.gotoPreview) return;
+      if (!g2 || this.screen !== 'playing' || this.targetMode || this.pendingAttack || this.gotoPreview || this.gotoMode) return;
       if (g2.selectedUnitId !== id) return;
       const cur = g2.selectedUnit();
       if (cur && cur.movesLeft > 0) return;
@@ -3227,6 +3233,12 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+
+  cancelAutoAdvance(): void {
+    if (this.autoAdvanceTimer === null) return;
+    window.clearTimeout(this.autoAdvanceTimer);
+    this.autoAdvanceTimer = null;
+  }
 
   /** Goto that ends next to a foreign city / enemy: act when the unit arrives. */
   /** Act-on-arrival targets; `gx, gy` is where the Goto itself ends (beside the target). */
@@ -3395,7 +3407,17 @@ export class App {
     }
     // GOTO-PREVIEW-LEAKS-HIDDEN-WATER: preview plans like the order itself (setGoto): dark
     // tiles count as open, so the route never reveals hidden water or lands.
-    const path = g.findUnitPath(u, gx, gy, { optimistic: true });
+    let path = g.findUnitPath(u, gx, gy, { optimistic: true });
+    // GOTO-UNKNOWN-LANDMASS: no way known to an unexplored goal yet — the route shown runs as
+    // far as the unit can go toward it (the order itself keeps the goal).
+    let farOnly = false;
+    if (!path.length && !intent) {
+      const s = g.gotoStandIn(u, gx, gy);
+      if (s) {
+        path = g.findUnitPath(u, s.x, s.y, { optimistic: true });
+        farOnly = path.length > 0;
+      }
+    }
     if (!path.length) {
       this.clearGotoPreview();
       this.showToast('No route to that tile.');
@@ -3421,7 +3443,7 @@ export class App {
     r.previewTurns = turns;
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
-      const tgt = intent ? ` · then ${escAttr(this.gotoIntentPhrase(u, x, y))}` : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
+      const tgt = intent ? ` · then ${escAttr(this.gotoIntentPhrase(u, x, y))}` : farOnly ? ' · into the unknown, no way known yet: as far as it can go' : !tile.explored[g.config.playerCivId] ? ' · into the unknown' : '';
       hint.classList.remove('odds-mode');
       hint.innerHTML = `
         <span class="goto-hint-text"><strong>${stackN > 1 ? `${stackN} units` : ut.name}</strong> → ${turns === 1 ? '1 turn' : `${turns} turns`}${tgt} · tap again to go</span>
@@ -3500,7 +3522,10 @@ export class App {
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
       hint.classList.remove('odds-mode');
-      hint.innerHTML = `<span class="goto-hint-text">Goto: tap / click a destination</span>
+      // GOTO-ZERO-MOVE-DESELECT: a unit with no moves left is re-targeted all the same; the
+      // new destination applies from next turn, and the hint says so.
+      const later = u.movesLeft <= 0 ? ' · no moves left: it sets off next turn' : '';
+      hint.innerHTML = `<span class="goto-hint-text">Goto: tap / click a destination${later}</span>
         <button type="button" data-testid="btn-goto-cancel" class="goto-cancel" aria-label="Cancel goto">${glyph('close')}</button>`;
       hint.classList.remove('hidden');
       hint.querySelector('[data-testid="btn-goto-cancel"]')!.addEventListener('click', (ev) => {
@@ -4802,13 +4827,15 @@ export class App {
             // LENDER-STARVES-3 (c): say when the neighbour cannot spare it (QA T418: London named
             // Canterbury's grassland, which Canterbury needed, and never took it).
             const t0 = all[0]!;
-            return `its ${p.terrain} tile to the ${p.dir} is worked by ${t0.by.name}${t0.spare ? '' : t0.canLend ? ', but that tile alone would not feed it' : ', which cannot spare it'}`;
+            return `its ${p.terrain} tile to the ${p.dir} is worked by ${t0.by.name}${t0.spare ? '' : ', which would starve without it'}`;
           }
           const by = new Map<string, number>();
           for (const t of all) by.set(t.by.name, (by.get(t.by.name) ?? 0) + 1);
           const names = [...by].map(([n, k]) => (by.size > 1 ? `${n} (${k})` : n));
           const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-          return `${all.length} of its tiles are worked by ${list}${all.some((t) => t.spare) ? '' : all.some((t) => t.canLend) ? ', but they would not feed it' : ', which cannot spare them'}`;
+          // STARVE-WARN-WHY-NOT-TAKEN (Overseer): one phrasing for why a neighbour's tile is not
+          // taken — the city working it would starve too.
+          return `${all.length} of its tiles are worked by ${list}${all.some((t) => t.spare) ? '' : ', which would starve without them'}`;
         };
         if (blocked.length) {
           const w = blocked.map((o) => {
@@ -8445,7 +8472,11 @@ export class App {
   bindModalClose(overlay: HTMLElement, onClose?: () => void): void {
     const btn = overlay.querySelector('[data-testid="btn-modal-close"]');
     if (!btn) return;
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (ev) => {
+      // CITY-X-OPENS-MENU (b176 T120: closing Kish with its X, under the ☰ button, opened the
+      // menu): the X's click is the X's alone. It closes the window and goes no further.
+      ev.preventDefault();
+      ev.stopPropagation();
       sfxUiCancel();
       if (onClose) onClose();
       else {
@@ -11848,6 +11879,15 @@ export class App {
     ) {
       this.sciencePickerSelected = null;
     }
+    // TECH-PICKER-ADVISED-NO-GOAL (#125 gap, Moments Off): the classic picker leads with the
+    // same pick as the discovery card — the next step of the research goal, else the science
+    // advisor's — marked and pre-selected (Civ II pre-selects the advised advance).
+    const goalStep = nextGoalStep(civ, civ.researchGoal ?? null);
+    const advice = adviseResearch(civ);
+    const leadId = [goalStep, advice?.step].find((id) => !!id && avail.some((t) => t.id === id)) ?? null;
+    const leadCaption = leadId && leadId === goalStep ? 'Your research goal' : 'Advised';
+    if (!this.sciencePickerSelected && leadId) this.sciencePickerSelected = leadId;
+    if (leadId) avail.sort((a, b) => (a.id === leadId ? -1 : b.id === leadId ? 1 : 0));
 
     // play84: a second open request (first city's delayed picker, HUD click, afterTurn) used
     // to rebuild the whole list; a rebuild between press and release swallowed that click.
@@ -11880,7 +11920,7 @@ export class App {
         const selected = tech.id === this.sciencePickerSelected ? ' selected' : '';
         return `<button type="button" class="science-pick-row${selected}" data-testid="science-pick-${tech.id}" data-tech="${tech.id}">
           <span class="science-pick-main">
-            <span class="science-pick-name">${escAttr(tech.name)}</span>
+            <span class="science-pick-name">${escAttr(tech.name)}${tech.id === leadId ? ` <span class="science-pick-advised" data-testid="science-pick-advised">${leadCaption}</span>` : ''}</span>
             <span class="science-pick-meta">${g.researchCost(civ, tech.id)} · <span class="science-pick-eta" data-testid="science-pick-eta"${etaTitle}>${turnsLabel}</span></span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>

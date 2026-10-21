@@ -98,6 +98,37 @@ function snapshot(g: any, lines: string[]): Turn {
 }
 
 const turns: Turn[] = [];
+/** Each starving city's neighbour-worked tiles, with the holder's best food without the tile
+ *  (the tile held by the borrower, so the holder cannot re-take it) and the borrower's best
+ *  food with every tile whose holder would stay at ≥ 0. */
+const spareChecks: { turn: number; city: string; by: string; spare: boolean; holderFood: number; holderWithout: number; borrowerWithSpareable: number }[] = [];
+function checkSpare(g: any): void {
+  const pid = g.config.playerCivId;
+  for (const c of g.cities.filter((x: any) => x.civId === pid && g.cityYield(x).food < 0)) {
+    const taken = g.starvingTakenTiles(c);
+    const rows = taken.map((t: any) => {
+      const W = g.map.width;
+      const tx = (((c.x + t.dx) % W) + W) % W;
+      const ty = c.y + t.dy;
+      const keepH = t.by.worked;
+      const keepC = c.worked;
+      t.by.worked = keepH.filter((w: any) => !((((t.by.x + w.dx) % W) + W) % W === tx && t.by.y + w.dy === ty));
+      c.worked = [...keepC, { dx: t.dx, dy: t.dy }];
+      const without = g.bestLayoutFood(t.by);
+      c.worked = keepC;
+      t.by.worked = keepH;
+      return { t, without };
+    });
+    const ok = rows.filter((r: any) => r.without >= 0);
+    const keep = ok.map((r: any) => [r.t.by, r.t.by.worked] as const);
+    const keepC = c.worked;
+    for (const r of ok) r.t.by.worked = r.t.by.worked.filter((w: any) => !(r.t.by.x + w.dx === c.x + r.t.dx && r.t.by.y + w.dy === c.y + r.t.dy));
+    const withAll = ok.length ? g.bestLayoutFood(c) : g.cityYield(c).food;
+    for (const [h, w] of keep) h.worked = w;
+    c.worked = keepC;
+    for (const r of rows) spareChecks.push({ turn: g.turn, city: c.name, by: r.t.by.name, spare: !!r.t.spare, holderFood: g.cityYield(r.t.by).food, holderWithout: r.without, borrowerWithSpareable: withAll });
+  }
+}
 /** Takes the engine committed, with the borrower's own best layout at that moment. */
 const takes: { turn: number; city: string; ownBest: number }[] = [];
 
@@ -118,6 +149,7 @@ test.describe('LENDER-STARVES-3: the real b175-34-end save, T408 → T420', () =
       };
     const seen = new Set(g.logEntries ?? []);
     turns.push(snapshot(g, []));
+    checkSpare(g);
     while (g.turn < 420) {
       g.endTurn();
       // QA paid Egypt's tribute and answered the Celts' declaration ("So be it"), as the
@@ -134,6 +166,7 @@ test.describe('LENDER-STARVES-3: the real b175-34-end save, T408 → T420', () =
       const bristol = g.cities.find((c: any) => c.civId === pid && c.name === 'Bristol');
       if (bristol && !bristol.production) g.setProduction(bristol.id, 'university');
       turns.push(snapshot(g, text));
+      checkSpare(g);
     }
   });
 
@@ -225,10 +258,33 @@ test.describe('LENDER-STARVES-3: the real b175-34-end save, T408 → T420', () =
     expect(silent).toEqual([]);
   });
 
-  test('outcome: Nottingham ends at size ≥ 7 (904115a: 7, b723983: 5) and our cities total ≥ 78', () => {
+  test('outcome (Overseer): every city within ±1 of QA\'s prod T420 sizes (rapture timing), Nottingham ≥ 7, total ≥ 78', () => {
+    // The old "≥ the sizes on 904115a" check is retired: Coventry 8 vs 9 is when We Love the
+    // King Day growth lands, not a lending bug.
     const end = turns.at(-1)!;
     expect(end.turn).toBe(420);
+    const prod: Record<string, number> = { London: 18, Nottingham: 7, Canterbury: 7, Liverpool: 3, Cambridge: 12 };
+    const off = Object.entries(prod).filter(([n, s]) => Math.abs((end.cities[n]?.size ?? 0) - s) > 1).map(([n, s]) => `${n} ${end.cities[n]?.size} (prod ${s})`);
+    expect(off).toEqual([]);
     expect(end.cities.Nottingham!.size).toBeGreaterThanOrEqual(7);
     expect(end.total, `start ${turns[0]!.total}`).toBeGreaterThanOrEqual(78);
+  });
+
+  test('(c) Overseer: "cannot spare" means freeing the tile would push the holder below 0 food; a holder that stays at ≥ 0 gives it up when that feeds the city', () => {
+    const bad: string[] = [];
+    for (const t of spareChecks) {
+      if (t.spare) continue;
+      // Not taken: the holder would starve without it, or the tiles holders could spare do not
+      // end the borrower's starvation (the take is all-or-nothing: it must end fed / stop shrinking).
+      if (t.holderWithout < 0) continue;
+      if (t.borrowerWithSpareable < 0) continue;
+      bad.push(`T${t.turn}: ${t.city}'s tile worked by ${t.by} (holder ${t.holderFood} → ${t.holderWithout} without it) was not taken`);
+    }
+    expect(bad).toEqual([]);
+    // T409 (QA): Canterbury holds London's grassland at 0 food but its best layout without it is
+    // below 0 (it re-places onto worse tiles), so it cannot spare it; Cambridge could (3 → 2), but
+    // that tile alone leaves London starving (−3 → −1).
+    const t409 = spareChecks.filter((x) => x.turn === 409 && x.city === 'London');
+    expect(t409.find((x) => x.by === 'Canterbury')?.holderWithout).toBeLessThan(0);
   });
 });

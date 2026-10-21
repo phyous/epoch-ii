@@ -482,6 +482,17 @@ button.science-pick-row * {
 .science-pick-blurb {
   color: var(--ink-muted);
 }
+/* TECH-PICKER-ADVISED-NO-GOAL: the advised / goal pick in the classic picker. */
+.science-pick-advised {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--brass-600, #b08a3a);
+  border-radius: 999px;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  vertical-align: middle;
+}
 
 /* ——— Tabs / chips on oak plates: bright ink; inactive = same ink, flatter plate ——— */
 .advisor-tab,

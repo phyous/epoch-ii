@@ -121,6 +121,11 @@
 .mo-layer.is-final .mo-rise,
 .mo-layer.is-final .mo-track,
 .mo-layer.is-final .mo-hist-row { animation: none !important; opacity: 1; }
+/* TECH-PICKER-SELECT-NO-REPAINT (b176-8 T130): once the player is choosing, the decorative
+   loops stop (the spinning rays over a blurred backdrop cost a full repaint per frame on a
+   software-rendered screen, so a click's highlight showed only frames later). */
+.mo-layer.is-final.mo-k-tech .mo-rays,
+.mo-layer.is-final.mo-k-tech .mo-stars i { animation-play-state: paused; }
 .mo-layer.is-brief .mo-stage { animation: mo-fade 150ms var(--mo-ease-out) both; }
 .mo-layer.is-reduced { animation-duration: 150ms; }
 .mo-layer.is-reduced .mo-rays,
