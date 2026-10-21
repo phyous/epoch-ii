@@ -1483,14 +1483,26 @@ export class Game {
         if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!));
         // Only protected lines left: while the whole log is under its total, the bucket may
         // borrow room (our own history is never dropped under the cap).
-        if (pick < 0 && this.logEntries.length <= total) break;
+        // LOG-DIPLOMACY-HISTORY-LOST: but no single kind may flood past the bucket cap
+        // (a run of city spam still trims oldest-first within its own kind).
+        if (pick < 0) {
+          const counts = new Map<string, number>();
+          for (const k of idx) { const kd = String(this.logEntries[k]!.kind); counts.set(kd, (counts.get(kd) ?? 0) + 1); }
+          const flood = [...counts].find(([, c]) => c > cap)?.[0];
+          if (flood !== undefined) pick = idx.findIndex((k) => String(this.logEntries[k]!.kind) === flood);
+          else if (this.logEntries.length <= total) break;
+        }
         if (pick < 0) pick = 0;
         this.logEntries.splice(idx[pick]!, 1);
         idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
       }
     }
     // Belt: never more than the sum of the caps.
-    if (this.logEntries.length > total) this.logEntries.splice(0, this.logEntries.length - total);
+    // Borrowed room is given back first, so diplomacy/combat/victory never pay for it.
+    while (this.logEntries.length > total) {
+      const k = this.logEntries.findIndex((e) => Game.logBucket(e?.kind) === 'general');
+      this.logEntries.splice(k >= 0 ? k : 0, 1);
+    }
   }
 
   /** Log to the ticker when the player is among `civIds`, else history only. */
