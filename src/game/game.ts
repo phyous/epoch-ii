@@ -4524,13 +4524,18 @@ export class Game {
       const foe = foes.find(
         (o) =>
           this.isThreatTo(o, u) &&
-          (!known.has(o.id) || (cheb(this.map, o.x, o.y, u.x, u.y) <= 1 && !this.cityAt(o.x, o.y)))
+          (!known.has(o.id) ||
+            (cheb(this.map, o.x, o.y, u.x, u.y) <= 1 &&
+              !this.cityAt(o.x, o.y) &&
+              // WAKE-SPAM: the same foe still standing in the same place is reported once.
+              u.lastWake !== `${o.id}@${o.x},${o.y}|${u.x},${u.y}`))
       );
       for (const o of foes) known.add(o.id);
       u.knownFoes = [...known].slice(-40);
       if (!foe) continue;
       const name = this.getUnitType(u.typeId).name;
       const foeName = `${CIVS[foe.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(foe.typeId).name}`;
+      u.lastWake = `${foe.id}@${foe.x},${foe.y}|${u.x},${u.y}`;
       u.orders = 'none';
       u.fortified = false;
       u.fortifyTurns = 0;

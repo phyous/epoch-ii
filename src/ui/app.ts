@@ -2277,7 +2277,7 @@ export class App {
     return s.x >= mx && s.x <= r.viewW - mx && s.y >= my + 40 && s.y <= bottom;
   }
 
-  selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean }): boolean {
+  selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean; cycle?: boolean }): boolean {
     const g = this.game;
     if (!g) return false;
     if (this.waitedUnits.turn !== g.turn) this.waitedUnits = { turn: g.turn, ids: [] };
@@ -2291,7 +2291,28 @@ export class App {
     ];
     const cur = g.selectedUnitId;
     const idx = movable.findIndex((u) => u.id === cur);
-    const next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
+    let next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
+    // CAMERA-JUMPS-TO-TRIREME (Civ II): after an order (not an explicit Tab cycle) the next
+    // unit is the nearest one still needing orders, so the view stays with the units at
+    // hand instead of jumping to a far-off idle ship. Waiting units still go last.
+    if (!opts?.cycle) {
+      const curU = g.units.find((u) => u.id === cur);
+      const ax = curU ? curU.x : g.cameraX;
+      const ay = curU ? curU.y : g.cameraY;
+      const fresh = movable.filter((u) => u.id !== cur && !waited.includes(u.id));
+      if (fresh.length) {
+        let best = fresh[0]!;
+        let bd = cheb(g.map, ax, ay, best.x, best.y);
+        for (const u of fresh) {
+          const d = cheb(g.map, ax, ay, u.x, u.y);
+          if (d < bd) {
+            best = u;
+            bd = d;
+          }
+        }
+        next = best;
+      }
+    }
     g.selectedUnitId = next.id;
     // GOTO-CONFIRM-MAP-JUMPS (Civ II): moving on to the next unit after an order recentres
     // only when that unit is off screen (or near the edge) — the map no longer jumps.
@@ -3242,6 +3263,7 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+  oddsClearTimer: number | null = null;
 
   cancelAutoAdvance(): void {
     if (this.autoAdvanceTimer === null) return;
@@ -4099,13 +4121,25 @@ export class App {
       const pv = this.attackPreviewAt(tile.x, tile.y);
       const cur = r.oddsPreview;
       if (pv && pv.kind !== 'blocked') {
+        if (this.oddsClearTimer !== null) {
+          window.clearTimeout(this.oddsClearTimer);
+          this.oddsClearTimer = null;
+        }
         if (!cur || cur.x !== tile.x || cur.y !== tile.y || cur.pct !== pv.pct) this.showAttackPreview(tile.x, tile.y, pv, false);
         canvas.style.cursor = 'crosshair';
         return;
       }
-      if (cur) {
-        r.oddsPreview = null;
-        this.requestRender();
+      // ODDS-BADGE-FLICKER: passing over a gap between hostile tiles (or a sprite edge) no
+      // longer blinks the badge out; it clears only once the pointer has stayed away.
+      if (cur && this.oddsClearTimer === null) {
+        this.oddsClearTimer = window.setTimeout(() => {
+          this.oddsClearTimer = null;
+          const rr = this.renderer;
+          if (!rr?.oddsPreview || this.pendingAttack) return;
+          if (rr.hoverX === rr.oddsPreview.x && rr.hoverY === rr.oddsPreview.y) return;
+          rr.oddsPreview = null;
+          this.requestRender();
+        }, 300);
       }
     }
     const hit = r.hitTest(sx, sy, g);
@@ -4374,7 +4408,7 @@ export class App {
     }
     if (k === 'tab' || k === '.') {
       e.preventDefault();
-      this.selectNextMovableUnit();
+      this.selectNextMovableUnit({ cycle: true });
       this.updateHUD();
       this.focusPlayShell();
       return;
