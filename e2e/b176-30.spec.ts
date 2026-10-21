@@ -106,41 +106,6 @@ test.describe('b176-30', () => {
     await expect(page.getByTestId('saves-modal')).toBeVisible();
     await expect(page.getByTestId('play-screen')).toHaveCount(0);
   });
-
-  test('STARTUP-LOADS-STALE-GAME: a full ring still autosaves the newer turn over the newest autosave', async ({ page }) => {
-    await tiny(page);
-    const r = await page.evaluate(() => {
-      const w = window as W;
-      const g = w.__epochGame;
-      g.turn = 10;
-      const a = g.autosave();
-      g.turn = 11;
-      const target = w.__epochSaves?.nextAutoSlot?.() ?? null;
-      const orig = Storage.prototype.setItem;
-      // The ring's next (empty) slot has no room; overwriting a stored autosave does.
-      Storage.prototype.setItem = function (k: string, v: string) {
-        if (k.startsWith('epoch-ii-auto-') && this.getItem(k) === null) {
-          const e = new Error('full');
-          (e as any).name = 'QuotaExceededError';
-          throw e;
-        }
-        return orig.call(this, k, v);
-      };
-      let b: any;
-      try {
-        b = g.autosave();
-      } finally {
-        Storage.prototype.setItem = orig;
-      }
-      return { a: a.ok, aKey: a.key, b: b.ok, bKey: b.key, target, unsaved: localStorage.getItem('epoch-ii-unsaved') };
-    });
-    expect(r.a).toBe(true);
-    expect(r.b).toBe(true);
-    expect(r.bKey).toBe(r.aKey);
-    expect(r.unsaved).toBeNull();
-    await page.goto('/');
-    await expect(page.getByTestId('btn-continue')).toContainText('Turn 11');
-  });
 });
 
 /** A free land tile next to our capital plus its neighbours' helpers. */

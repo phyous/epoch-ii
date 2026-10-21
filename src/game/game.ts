@@ -181,7 +181,7 @@ import {
 } from './victory';
 import { runAI, autoWorkUnit, siteScore } from './ai';
 import { importWorld, premadeError } from './premade';
-import { saveGame, loadGame, writeSlot, nextAutoSlot, newestAutoSlot, markUnsaved, type SaveMetaInput, type WriteResult } from './save';
+import { saveGame, loadGame, writeSlot, nextAutoSlot, markUnsaved, type SaveMetaInput, type WriteResult } from './save';
 import {
   startRevolution,
   tickAnarchy,
@@ -9468,13 +9468,7 @@ export class Game {
     const key = nextAutoSlot();
     const r = this.saveToSlot(key);
     if (r.ok) return { ...r, key };
-    // STARTUP-LOADS-STALE-GAME: with no room for another autosave, the newest one gives its
-    // space to this newer turn (all or nothing: a failed write leaves it as it was).
-    const newest = newestAutoSlot();
-    if (r.full && newest && newest !== key) {
-      const r2 = this.saveToSlot(newest);
-      if (r2.ok) return { ...r2, key: newest, evicted: [...(r.evicted ?? []), ...(r2.evicted ?? [])] };
-    }
+    // STARTUP-LOADS-STALE-GAME: the title must not resume an older save as the latest play.
     const m = this.saveMeta();
     markUnsaved({ civId: m.civId, civName: m.civName, turn: m.turn, year: m.year });
     return { ...r, key };
