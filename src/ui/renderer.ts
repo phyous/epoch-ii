@@ -205,7 +205,7 @@ export class MapRenderer {
   /** Paratrooper drop mode: tiles the selected unit may drop on. */
   paradropTargets: { x: number; y: number }[] | null = null;
   /** Combat odds preview over a hostile tile (hover / first tap). */
-  oddsPreview: { x: number; y: number; pct: number; label: string } | null = null;
+  oddsPreview: { x: number; y: number; pct: number; label: string; muted?: boolean } | null = null;
   /** Floating combat results (rise + fade). */
   floaters: MapFloater[] = [];
   /**
@@ -2329,7 +2329,7 @@ export class MapRenderer {
     const by = Math.round(scr.y - th / 2 - bh - 26 * zoom);
     ctx.fillStyle = 'rgba(20, 16, 12, 0.94)';
     ctx.fillRect(bx, by, bw, bh);
-    const col = o.pct >= 70 ? '#5CC06A' : o.pct >= 40 ? '#E8C040' : '#E85A48';
+    const col = o.muted ? '#8A8178' : o.pct >= 70 ? '#5CC06A' : o.pct >= 40 ? '#E8C040' : '#E85A48';
     ctx.strokeStyle = col;
     ctx.lineWidth = 2;
     ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);

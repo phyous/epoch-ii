@@ -64,7 +64,7 @@ import {
 import { areAtWar, relationLabel, ceasefireLeftText, attitudeLabel, effectiveAttitude, reputationLabel, reputationOf, traitLabels, LEADER_TRAITS, type DiploEventKind } from '../game/diplomacy';
 import { screenCovered } from './covered';
 import { installMapShield, mapShieldBlocks, mapShieldBlocksFollowUp, mapShieldCovers, noteSurfaceAutoClosed } from './mapShield';
-import { giftAmounts, showDiploMeeting, proposeAndAnswer, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
+import { giftAmounts, showDiploMeeting, showDiploMeetingOn, showNextDiploEvent, debugQueueDiploEvent, attitudeParts, attitudeTone, warConsequence } from './diplomacyUi';
 import { heraldPreroll } from './herald';
 import { playArrivalOnce, noticeAiLaunches } from './launchUi';
 import { animateEndScreen } from './endAnim';
@@ -2277,7 +2277,7 @@ export class App {
     return s.x >= mx && s.x <= r.viewW - mx && s.y >= my + 40 && s.y <= bottom;
   }
 
-  selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean; cycle?: boolean }): boolean {
+  selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean; cycle?: boolean; onlyIfVisible?: boolean }): boolean {
     const g = this.game;
     if (!g) return false;
     if (this.waitedUnits.turn !== g.turn) this.waitedUnits = { turn: g.turn, ids: [] };
@@ -2301,10 +2301,14 @@ export class App {
     const cur = g.selectedUnitId;
     const idx = movable.findIndex((u) => u.id === cur);
     let next = idx < 0 ? movable[0]! : movable[(idx + 1) % movable.length]!;
+    // GOTO-SIGHTED-NO-REPROMPT: a unit whose Goto a sighting just stopped is offered first.
+    const stopped = !opts?.cycle ? movable.find((u) => u.id !== cur && !waited.includes(u.id) && (g.orderStops?.turn === g.turn && g.orderStops.ids.includes(u.id))) : undefined;
     // CAMERA-JUMPS-TO-TRIREME (Civ II): after an order (not an explicit Tab cycle) the next
     // unit is the nearest one still needing orders, so the view stays with the units at
     // hand instead of jumping to a far-off idle ship. Waiting units still go last.
-    if (!opts?.cycle) {
+    if (stopped) {
+      next = stopped;
+    } else if (!opts?.cycle) {
       const curU = g.units.find((u) => u.id === cur);
       const ax = curU ? curU.x : g.cameraX;
       const ay = curU ? curU.y : g.cameraY;
@@ -2322,6 +2326,8 @@ export class App {
         next = best;
       }
     }
+    if (opts?.onlyIfVisible && !this.tileComfortablyOnScreen(next.x, next.y)) return false;
+    if (stopped) g.takeOrderStop(stopped.id);
     g.selectedUnitId = next.id;
     // GOTO-CONFIRM-MAP-JUMPS (Civ II): moving on to the next unit after an order recentres
     // only when that unit is off screen (or near the edge) — the map no longer jumps.
@@ -3065,18 +3071,35 @@ export class App {
   }
 
   /** Hostile target the selected unit could strike at (x, y) this turn, with odds. */
-  attackPreviewAt(x: number, y: number): null | {
+  attackPreviewAt(x: number, y: number, hover = false): null | {
     unitId: number;
     kind: 'fight' | 'capture' | 'bombard' | 'blocked' | 'nuke';
     pct: number;
     label: string;
     reason: string;
     atWar: boolean;
+    noMoves?: boolean;
   } {
     const g = this.game;
     if (!g) return null;
     const u = g.selectedUnit();
-    if (!u || u.civId !== g.config.playerCivId || u.movesLeft <= 0) return null;
+    if (!u || u.civId !== g.config.playerCivId) return null;
+    // NO-ODDS-WHEN-NO-MOVES: on hover a unit with no moves left still shows the odds, greyed
+    // and labelled, so the badge does not just vanish; taps keep refusing.
+    const spent = u.movesLeft <= 0;
+    if (spent && !hover) return null;
+    if (spent) {
+      const was = u.movesLeft;
+      u.movesLeft = 1;
+      let pv: ReturnType<App['attackPreviewAt']> = null;
+      try {
+        pv = this.attackPreviewAt(x, y, false);
+      } finally {
+        u.movesLeft = was;
+      }
+      if (!pv || pv.kind === 'blocked') return pv;
+      return { ...pv, label: `No moves left · ${pv.label}`, reason: 'No moves left this turn', noMoves: true };
+    }
     const tile = tileAt(g.map, x, y);
     if (!tile || !tile.explored[g.config.playerCivId]) return null;
     const ut = g.getUnitType(u.typeId);
@@ -3119,13 +3142,13 @@ export class App {
     if (!r) return;
     const badge = pv.label.replace(/ — declares war.*$/, '');
     this.oddsUnitId = pv.unitId;
-    r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge };
+    r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge, ...(pv.noMoves ? { muted: true } : {}) };
     this.requestRender();
     if (!arm) return;
     this.pendingAttack = { unitId: pv.unitId, x, y };
     const hint = this.root.querySelector('[data-testid="goto-hint"]') as HTMLElement | null;
     if (hint) {
-      const verb = !pv.atWar ? 'Declare war' : pv.kind === 'capture' ? 'Capture' : pv.kind === 'bombard' ? 'Bomb' : 'Attack';
+      const verb = !pv.atWar ? 'Declare war' : pv.kind === 'capture' ? (/^Destroy\b/.test(pv.reason) ? 'Destroy' : 'Capture') : pv.kind === 'bombard' ? 'Bomb' : 'Attack';
       const card = this.oddsCardHtml(x, y, pv);
       hint.innerHTML = `
         <div class="goto-hint-text odds-card" data-testid="odds-card">${card}</div>
@@ -3267,7 +3290,14 @@ export class App {
       if (g2.selectedUnitId !== id) return;
       const cur = g2.selectedUnit();
       if (cur && cur.movesLeft > 0) return;
-      if (this.selectNextMovableUnit({ keepCameraIfVisible: true })) this.updateHUD();
+      // MAP-AUTOPAN-AFTER-ACTION: never pan the map under a pointer that is working on it;
+      // an off-screen next unit waits for Next / Enter (the disc says so).
+      const busy = performance.now() - this.mapPointerAt < 1500;
+      if (this.selectNextMovableUnit({ keepCameraIfVisible: true, onlyIfVisible: busy })) this.updateHUD();
+      else if (busy) {
+        g2.selectedUnitId = null;
+        this.updateHUD();
+      }
     }, 450);
   }
 
@@ -3535,6 +3565,14 @@ export class App {
         }
       }
       this.showToast(`${n} unit${n === 1 ? '' : 's'} on the move.`);
+    }
+    // GOTO-SIGHTED-NO-REPROMPT: the Goto stopped at once (a foe came into view) and the
+    // unit can still move: keep it selected for new orders instead of moving on.
+    if (u.movesLeft > 0 && !g.hasActiveGoto(u) && g.takeOrderStop(u.id) && g.units.includes(u)) {
+      g.selectedUnitId = u.id;
+      this.updateHUD();
+      this.requestRender();
+      return;
     }
     this.updateHUD();
     if (pv.intent) this.checkGotoIntents();
@@ -3876,13 +3914,23 @@ export class App {
       }
       case 'fortify-all': {
         let n = 0;
+        let sent = 0;
         for (const u of top) {
           const ut = g.getUnitType(u.typeId);
-          if (u.fortified || ut.domain !== 'land' || ut.role !== 'military') continue;
+          if (u.fortified || ut.domain !== 'land') continue;
+          if (ut.role !== 'military') {
+            // FORTIFY-NEEDS-ORDERS-COUNT: units that cannot fortify (Envoys, Caravans…) stand
+            // sentry instead, so "Fortify all" leaves none of the stack needing orders.
+            if (u.orders !== 'sentry' && u.orders !== 'sleep' && u.civId === pid) {
+              g.sentryUnit(u);
+              sent++;
+            }
+            continue;
+          }
           g.fortifyUnit(u);
           n++;
         }
-        this.showToast(`${n} unit${n === 1 ? '' : 's'} fortified.`);
+        this.showToast(`${n} unit${n === 1 ? '' : 's'} fortified${sent ? `, ${sent} on sentry` : ''}.`);
         break;
       }
       case 'board-all': {
@@ -4058,11 +4106,31 @@ export class App {
     this.updateHUD();
   }
 
+  /** True when tile (x, y) is drawn anywhere inside the visible map. */
+  tileOnScreen(x: number, y: number): boolean {
+    const g = this.game;
+    const r = this.renderer;
+    if (!g || !r || !r.viewW || !r.viewH) return true;
+    const s = r.tileToScreen(x, y, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    return s.x >= 0 && s.x <= r.viewW && s.y >= 0 && s.y <= r.viewH;
+  }
+
+  /** Last time the pointer moved over the map (MAP-AUTOPAN-AFTER-ACTION). */
+  mapPointerAt = -Infinity;
+
   onMapClick(e: MouseEvent): void {
     const g = this.game;
     if (!g || !this.renderer || this.screen !== 'playing') return;
     const t = this.pressTile(e);
     if (!t) return;
+    // TRIREME-SELECTED-OFFSCREEN: selection and camera agree. A click on the map while the
+    // selected unit is off screen (the view was panned away) is about the tile clicked, not
+    // an order for a unit the player cannot see.
+    const su = g.selectedUnit();
+    if (su && su.civId === g.config.playerCivId && !this.gotoMode && !this.targetMode && !this.pendingAttack && !this.tileOnScreen(su.x, su.y)) {
+      g.selectedUnitId = null;
+      this.clearGotoPreview();
+    }
     if (this.handleUnloadTap(t.x, t.y)) return;
     if (this.handleForeignTap(t.x, t.y, false)) return;
     this.pressOwnTile(t.x, t.y, e.clientX, e.clientY);
@@ -4091,6 +4159,7 @@ export class App {
     const g = this.game;
     const r = this.renderer;
     if (!g || !r) return;
+    this.mapPointerAt = performance.now();
     // PANEL-X-CLICKTHROUGH-MAP: where a panel just closed under the pointer, no tile
     // outline / odds badge either; the hover comes back with the next move after it.
     if (mapShieldCovers(e.clientX, e.clientY)) {
@@ -4127,7 +4196,7 @@ export class App {
     }
     // Combat odds on hover (desktop): badge over the hostile tile; click attacks.
     if (!this.pendingAttack) {
-      const pv = this.attackPreviewAt(tile.x, tile.y);
+      const pv = this.attackPreviewAt(tile.x, tile.y, true);
       const cur = r.oddsPreview;
       if (pv && pv.kind !== 'blocked') {
         if (this.oddsClearTimer !== null) {
@@ -4534,13 +4603,19 @@ export class App {
     // MOVE-INTO-UNEXPLORED (c): a refused step always says why (water used to fail silently).
     if (!ok && g.units.includes(u) && before.x === u.x && before.y === u.y) this.showToast(g.statusMessage || g.stepBlockReason(u, x, y) || `${ut.name} cannot move there.`);
     if (!g.statusMessage) g.statusMessage = prevStatus;
-    if (g.units.includes(u)) {
+    if (g.units.includes(u) && !this.tileComfortablyOnScreen(u.x, u.y)) {
       g.cameraX = u.x;
       g.cameraY = u.y;
     }
     this.handlePendingArrival();
     this.updateHUD();
-    this.maybeAutoAdvance();
+    // NUMPAD-ZERO-MOVES-HANDOFF: a keypad step that spends the last move hands off to the
+    // next unit at once, like the click path (the next key press is for that unit, not a
+    // "no moves left" toast for this one).
+    if (ok && g.selectedUnitId === u.id && u.movesLeft <= 0 && this.screen === 'playing' && !g.pendingArrival && !this.pendingAttack) {
+      this.cancelAutoAdvance();
+      if (this.selectNextMovableUnit({ keepCameraIfVisible: true })) this.updateHUD();
+    } else this.maybeAutoAdvance();
     this.requestRender();
   }
 
@@ -10118,19 +10193,40 @@ export class App {
         const id = (btn as HTMLElement).dataset.sell!;
         const name = BUILDINGS.find((b) => b.id === id)?.name ?? id;
         const refund = sellBuildingRefund(id);
+        // SELL-NO-UPKEEP-WARNING: say when the sale leaves too few shields for unit upkeep.
+        let upkeepWarn = '';
+        try {
+          const before = g.cityYield(city).shields;
+          const i = city.buildings.indexOf(id);
+          city.buildings.splice(i, 1);
+          let after = before;
+          try {
+            after = g.cityYield(city).shields;
+          } finally {
+            city.buildings.splice(i, 0, id);
+          }
+          if (after < 0 && after < before) {
+            upkeepWarn = ` <span class="sell-upkeep-warn" data-testid="sell-upkeep-warn">Without it ${escAttr(city.name)} cannot pay its unit upkeep (${after} shields): a unit will be disbanded.</span>`;
+          }
+        } catch {
+          /* estimate only */
+        }
         confirmAction(
           this,
           btn as HTMLElement,
           {
             title: `Sell ${escAttr(name)}?`,
-            body: `Sell the ${escAttr(name)} in ${escAttr(city.name)} for <strong data-testid="sell-refund">${refund} gold</strong>? It is gone for good; rebuilding costs full price.`,
+            body: `Sell the ${escAttr(name)} in ${escAttr(city.name)} for <strong data-testid="sell-refund">${refund} gold</strong>? It is gone for good; rebuilding costs full price.${upkeepWarn}`,
             confirmLabel: `Sell for ${refund}g`,
             danger: true,
             testId: 'sell-confirm',
             armedLabel: `Sell? ${refund}g`,
           },
           () => {
-            g.statusMessage = g.sellBuilding(city.id, id);
+            const msg = g.sellBuilding(city.id, id);
+            g.statusMessage = msg;
+            // SELL-LOG-LATE: the sale is told now, not in next turn's report.
+            this.showToast(msg);
             this.showCity();
             this.updateHUD();
           },
@@ -11058,7 +11154,7 @@ export class App {
         const sendTitle = canSend ? `Send gift (treasury ${treasury})` : 'Treasury empty — cannot send gift';
         // Quick treaty buttons only show when they can act (the audience has the full terms).
         return `<article class="diplo-row dl-card dl-tone--${attitudeTone(att)}" data-testid="diplo-${c.id}" style="${style}">
-          <div class="dl-medal" data-medal="${c.id}" role="button" tabindex="0" aria-label="Meet ${escAttr(g.leaderOf(c.id))}">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
+          <div class="dl-medal" data-medal="${c.id}" aria-hidden="true">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
           <div class="dl-body">
             <h3 class="dl-name">${escAttr(g.leaderOf(c.id))}</h3>
             <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}" data-testid="diplo-treaty-${c.id}">${rel}${ceaseLeft ? ` · <span class="dl-pill__left" data-testid="diplo-cease-left-${c.id}">${ceaseLeft}</span>` : ''}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
@@ -11073,11 +11169,11 @@ export class App {
             }
           </div>
           <div class="dl-actions">
-            <button type="button" class="btn btn--secondary btn--sm dl-meet diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}">${glyph('diplo')}Meet</button>
-            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}"${atWar ? '' : ' disabled hidden title="Already at peace"'}>Peace</button>
-            <button type="button" class="btn btn--secondary btn--sm" data-cease="${c.id}" data-testid="diplo-cease-${c.id}"${atWar ? '' : ' disabled hidden title="Not at war"'}>Cease-fire</button>
-            ${hasEmbassy && !atWar ? `<button type="button" class="btn btn--secondary btn--sm" data-ally="${c.id}">Alliance</button>` : ''}
-            ${atWar ? '' : `<button type="button" class="btn btn--danger btn--sm" data-war="${c.id}" data-testid="diplo-war-${c.id}">${glyph('sword')}War</button>`}
+            <button type="button" class="btn btn--secondary btn--sm dl-meet diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}" aria-label="Meet ${escAttr(g.leaderOf(c.id))} of the ${escAttr(c.name)}">${glyph('diplo')}Meet</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}" aria-label="Peace with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Already at peace"'}>Peace</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-cease="${c.id}" data-testid="diplo-cease-${c.id}" aria-label="Cease-fire with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Not at war"'}>Cease-fire</button>
+            ${hasEmbassy && !atWar ? `<button type="button" class="btn btn--secondary btn--sm" data-ally="${c.id}" data-testid="diplo-ally-${c.id}" aria-label="Alliance with the ${escAttr(c.name)}: open the audience">Alliance</button>` : ''}
+            ${atWar ? '' : `<button type="button" class="btn btn--danger btn--sm" data-war="${c.id}" data-testid="diplo-war-${c.id}" aria-label="Declare war on the ${escAttr(c.name)}">${glyph('sword')}War</button>`}
           </div>
           <label class="dl-gift gift-wrap"><span>Gift</span>
             <select name="gift-amt-${c.id}" data-gift-amt="${c.id}" data-testid="gift-amt-${c.id}" ${canSend ? '' : 'disabled'}>${giftOpts}</select>
@@ -11111,13 +11207,11 @@ export class App {
     // DIPLO-CARD-PEACE-CEASEFIRE-SILENT: the answer used to be a toast hidden under this
     // window. The buttons now put the offer through the Audience's own proposal path, which
     // opens the Audience on the leader's reply (stamp, relation, patience) — one effect per click.
-    let proposing = false;
+    // CEASEFIRE-AUTO-PROPOSE / DIPLO-PEACE-BURNS-PATIENCE: these buttons open the Audience
+    // with the offer selected; proposing (which spends patience) takes the Audience's click.
     const proposeFromRow = (tid: number, kind: 'peace' | 'ceasefire' | 'alliance') => {
-      if (proposing) return;
-      proposing = true;
-      const r = proposeAndAnswer(this, tid, { kind });
-      if (r.accepted) sfxUiConfirm();
-      else sfxUiCancel();
+      sfxUiOpenModal();
+      showDiploMeetingOn(this, tid, kind);
     };
     const meet = (id: number) => {
       sfxUiOpenModal();

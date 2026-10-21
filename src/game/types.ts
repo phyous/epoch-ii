@@ -477,6 +477,8 @@ export interface City {
   shieldCat?: 'unit' | 'improvement' | 'wonder' | null;
   /** Shields before a penalized category switch this turn (switching back restores them). */
   preSwitchShields?: number | null;
+  /** PROD-PROMPT-EVERY-ENVOY: the unit this city last finished (null after a building). */
+  lastBuilt?: string | null;
   /**
    * Set when the city lost a wonder race to another city of the same civ: its wonder
    * shields may move to an improvement without the switch penalty (once).

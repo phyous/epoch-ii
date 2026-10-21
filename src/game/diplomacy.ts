@@ -569,6 +569,17 @@ export function pairKey(a: number, b: number): string {
   return a < b ? `${a}-${b}` : `${b}-${a}`;
 }
 
+/**
+ * Chance an AI declares war when the player refuses its tribute demand (Civ II: a refused
+ * demand is a casus belli, cease-fire or not). Shown on the demand before the player picks.
+ */
+export function tributeRefusalWarChance(game: Game, fromId: number): number {
+  const pid = game.config.playerCivId;
+  const ai = game.civs[fromId];
+  if (!ai) return 0;
+  return senateBlocksWar(game, ai, pid) ? 0 : 0.3 + personalityOf(fromId).aggression * 0.25;
+}
+
 export function hasCeasefire(a: CivState, bId: number): boolean {
   return a.ceasefires.some((c) => c.id === bId);
 }
@@ -1670,11 +1681,12 @@ export function resolveDiploEvent(game: Game, ev: DiploEvent, accept: boolean): 
       } else {
         d.stats.tributeRefused++;
         adjustAttitude(ai, pid, -20);
-        const pers = personalityOf(ev.from);
-        const pWar = senateBlocksWar(game, ai, pid) ? 0 : 0.3 + pers.aggression * 0.25;
+        const pWar = tributeRefusalWarChance(game, ev.from);
         if (game.rng.chance(pWar)) {
+          // TRIBUTE-REFUSE-NO-WARNING: say so when the war tears up a standing cease-fire.
+          const broke = hasCeasefire(ai, pid) ? `The ${CIVS[ev.from]!.name} broke the cease-fire. ` : '';
           recordWarDeclaration(game, ev.from, pid, false);
-          msg = `${leader}: "Then we will take it by force!" ${declareWar(ai, me)}`;
+          msg = `${broke}${leader}: "Then we will take it by force!" ${declareWar(ai, me)}`;
           game.notifyDiplomacyAudio('war');
         } else {
           msg = `${leader}: "You will regret this insolence."`;
