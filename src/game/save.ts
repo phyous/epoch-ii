@@ -419,7 +419,40 @@ export function writeSlot(key: string, data: unknown, meta?: SaveMetaInput): Wri
   if (meta && thumb && thumb.length <= THUMB_MAX_CHARS) {
     if (put(ls, tk, thumb) !== 'ok') remove(ls, tk);
   } else remove(ls, tk);
+  // STARTUP-LOADS-STALE-GAME: a stored save is the newest state again; no unsaved marker.
+  if (meta) remove(ls, UNSAVED_KEY);
   return { ok: true, evicted };
+}
+
+/**
+ * STARTUP-LOADS-STALE-GAME: set when the game in play could not be autosaved (storage
+ * full), so the title never silently resumes an older save as if it were the latest play.
+ * Tiny, so it fits where a save body does not; cleared by the next stored save.
+ */
+export const UNSAVED_KEY = 'epoch-ii-unsaved';
+export interface UnsavedMark {
+  civId: number;
+  civName: string;
+  turn: number;
+  year: number;
+  date: number;
+}
+export function markUnsaved(m: Omit<UnsavedMark, 'date'>): void {
+  const ls = storage();
+  if (ls) put(ls, UNSAVED_KEY, JSON.stringify({ ...m, date: Date.now() }));
+}
+/** The unsaved game newer than every stored save, if any. */
+export function unsavedNewer(): UnsavedMark | null {
+  const ls = storage();
+  const raw = ls ? get(ls, UNSAVED_KEY) : null;
+  if (!raw) return null;
+  try {
+    const m = JSON.parse(raw) as UnsavedMark;
+    const l = latestSave();
+    return m && typeof m.turn === 'number' && (!l || m.date > l.date) ? m : null;
+  } catch {
+    return null;
+  }
 }
 
 export function readSlot<T>(key: string): T | null {
@@ -587,6 +620,15 @@ export function latestSave(): SaveMeta | null {
   const all = listSaves();
   if (!all.length) return null;
   return [...all].sort((a, b) => b.date - a.date || b.turn - a.turn)[0]!;
+}
+
+/** Newest written autosave slot (null when none). */
+export function newestAutoSlot(): string | null {
+  const ls = storage();
+  const idx = readIndex();
+  const have = AUTO_SLOTS.filter((k) => ls && get(ls, k) !== null);
+  have.sort((a, b) => (idx[b]?.date ?? 0) - (idx[a]?.date ?? 0));
+  return have[0] ?? null;
 }
 
 /** Next autosave ring slot: the one after the most recent autosave. */

@@ -38,7 +38,7 @@ import {
   TECH_NODE_H,
 } from '../game/tech';
 import { scheduleThumbShrink, thumbShrinkDebug } from './thumbShrink';
-import { hasSave, latestSave, listSaves, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT } from '../game/save';
+import { hasSave, latestSave, listSaves, unsavedNewer, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
@@ -852,7 +852,12 @@ export class App {
       return `saved ${d} day${d === 1 ? '' : 's'} ago`;
     };
     const crest = m ? CIVS[m.civId]?.color ?? '#4a78b8' : '#4a78b8';
-    const contMeta = m
+    // STARTUP-LOADS-STALE-GAME: the last game played could not be saved (storage full), so
+    // Continue opens the save list instead of quietly resuming an older save.
+    const unsaved = m ? unsavedNewer() : null;
+    const contMeta = unsaved
+      ? [`${unsaved.civName} Turn ${unsaved.turn} was not saved (storage full)`, `latest save: Turn ${m!.turn}`].map((x) => escAttr(x)).join(' · ')
+      : m
       ? [m.civName, `Turn ${m.turn}`, fmtYear(m.year), ago(m.date)].filter(Boolean).map((x) => escAttr(String(x))).join(' · ')
       : '';
     const item = (testid: string, g: string, label: string, hint: string, extra = '') =>
@@ -872,7 +877,7 @@ export class App {
             <p class="subtitle">Build an empire to stand the test of time.</p>
             <div class="title-logo-rule" aria-hidden="true"></div>
             <nav class="title-menu" aria-label="Main menu">
-              <button type="button" data-testid="btn-continue" class="btn btn--primary btn--lg title-continue"${m ? '' : ' disabled hidden'}>
+              <button type="button" data-testid="btn-continue" class="btn btn--primary btn--lg title-continue"${m ? '' : ' disabled hidden'}${unsaved ? ' data-unsaved="1"' : ''}>
                 <span class="title-crest" style="--crest:${crest}" aria-hidden="true">${glyph('crown')}</span>
                 <span class="title-continue-lines"><span class="title-continue-label">Continue</span><span class="menu-sub">${contMeta}</span></span>
                 ${glyph('chevron', 'glyph title-continue-go')}
@@ -908,6 +913,10 @@ export class App {
     this.root.querySelector('[data-testid="btn-continue"]')!.addEventListener('click', () => {
       unlockAudio();
       sfxUiConfirm();
+      if (unsavedNewer()) {
+        this.showSaves(true);
+        return;
+      }
       const m = latestSave();
       this.loadFromSlot(m?.key);
     });
@@ -1821,7 +1830,7 @@ export class App {
       const btn = (ev.target as HTMLElement).closest('button');
       if (!btn) return;
       const id = btn.getAttribute('data-testid') ?? '';
-      if (id === 'btn-drawer-close' || id === 'btn-mute-sfx' || id === 'btn-mute-music') return;
+      if (id === 'btn-drawer-close') return;
       this.closeDrawer();
     });
     this.root.querySelector('[data-testid="btn-options"]')!.addEventListener('click', () => {
@@ -12675,6 +12684,17 @@ export class App {
     };
 
     let rows = '';
+    // PROD-LIST-NO-HIGHLIGHT: a chosen item always sits on the tab shown, so Begin
+    // Production never acts on a row the player cannot see.
+    const sel = this.productionPickerSelected;
+    const opening = (() => {
+      const ov = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+      return !ov || ov.classList.contains('hidden') || !ov.querySelector('[data-testid="production-picker"]');
+    })();
+    if (sel && opening) {
+      const selTab = units.includes(sel) ? 'units' : wonderOnly.includes(sel) ? 'wonders' : 'buildings';
+      if (selTab !== this.productionPickerTab) this.productionPickerTab = selTab;
+    }
     const tab = this.productionPickerTab;
     if (tab === 'units') {
       rows =
@@ -12709,6 +12729,9 @@ export class App {
     // caught a click meant for the map. Like the Historians card, clicks in its first
     // MOMENT_CLICK_GRACE_MS are ignored (re-renders for a tab or a row keep the clock).
     const fresh = overlay.classList.contains('hidden') || !overlay.querySelector('[data-testid="production-picker"]');
+    const prevList = fresh ? null : (overlay.querySelector('[data-testid="production-pick-list"]') as HTMLElement | null);
+    const prevListScroll = prevList?.scrollTop ?? 0;
+    const prevListTab = prevList?.dataset.tab;
     if (fresh) this.productionPickerOpenedAt = performance.now();
     overlay.classList.remove('hidden');
     overlay.innerHTML = `
@@ -12734,6 +12757,22 @@ export class App {
       </div>`;
 
     const pickerEl = overlay.querySelector('[data-testid="production-picker"]');
+    // PROD-LIST-NO-HIGHLIGHT: a re-render keeps the list where it was, and the chosen row
+    // is scrolled into view (it may sit below the visible part of the list).
+    {
+      const list = overlay.querySelector('[data-testid="production-pick-list"]') as HTMLElement | null;
+      if (list) {
+        if (!fresh && prevListTab === tab) list.scrollTop = prevListScroll;
+        const selRow = list.querySelector('.science-pick-row.selected') as HTMLElement | null;
+        if (selRow) {
+          const lr = list.getBoundingClientRect();
+          const rr = selRow.getBoundingClientRect();
+          if (rr.top < lr.top) list.scrollTop -= lr.top - rr.top;
+          else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
+        }
+        list.dataset.tab = tab;
+      }
+    }
     for (const type of ['click', 'dblclick'] as const)
       pickerEl?.addEventListener(
         type,
