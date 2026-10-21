@@ -119,8 +119,10 @@ test.describe('b176-31-36', () => {
   test('PROD-PROMPT-EVERY-ENVOY: choosing the finished unit again keeps building it without a prompt', async ({ page }) => {
     await tiny(page);
     const r = await page.evaluate(() => {
-      const g = (window as W).__epochGame;
+      const w = window as W;
+      const g = w.__epochGame;
       const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+      delete c.autoProd;
       c.production = 'warrior';
       c.shields = 10;
       g.completeProduction(c);
@@ -128,11 +130,12 @@ test.describe('b176-31-36', () => {
       g.setProduction(c.id, 'warrior');
       c.shields = 10;
       g.completeProduction(c);
-      const second = { prod: c.production, queued: g.playerProductionIdleQueue.some((e: any) => e.cityId === c.id) };
-      return { first, second };
+      w.__epochApp.afterTurn();
+      return { first, second: { prod: c.production, mode: w.__epochApp.cityAutoProd(c) } };
     });
     expect(r.first).toEqual({ prod: null, queued: true });
-    expect(r.second).toEqual({ prod: 'warrior', queued: false });
+    expect(r.second).toEqual({ prod: 'warrior', mode: 'repeat' });
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
   });
 
   test('CAPTURE-TOOLTIP-HIDES-DESTROY: an empty size-1 city reads Destroy, not Capture', async ({ page }) => {

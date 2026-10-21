@@ -5241,7 +5241,7 @@ export class Game {
    * GOTO-SIGHTED-NO-REPROMPT: player units whose standing order a sighting just stopped
    * (this turn). The UI offers them for orders first instead of skipping past them.
    */
-  orderStops?: { turn: number; ids: number[] };
+  declare orderStops?: { turn: number; ids: number[] };
 
   noteOrderStop(u: Unit): void {
     if (!this.orderStops || this.orderStops.turn !== this.turn) this.orderStops = { turn: this.turn, ids: [] };
@@ -8173,15 +8173,6 @@ export class Game {
     this.pruneProductionQueue(city);
     if (this.startQueuedProduction(city, finishedName)) return;
     city.lastBuilt = ut ? id : null;
-    // PROD-PROMPT-EVERY-ENVOY / ZERO-SHIELD-PROD-REPROMPT: once the player chose the same
-    // unit again after finishing one, the city keeps building it (Civ II) instead of asking
-    // after every Envoy.
-    if (ut && city.repeatUnit === id && city.civId === this.config.playerCivId) {
-      city.production = id;
-      this.reconcileProductionSwitch(city);
-      return;
-    }
-    city.repeatUnit = null;
     this.notePlayerProductionIdle(city, id, finishedName);
   }
 
@@ -9033,8 +9024,12 @@ export class Game {
     }
     const fromId = city.production;
     const shieldsBefore = city.shields;
-    // PROD-PROMPT-EVERY-ENVOY: picking the unit just finished again means "keep building it".
-    city.repeatUnit = !fromId && city.lastBuilt === prod && UNIT_TYPES.some((u) => u.id === prod) ? prod : null;
+    // PROD-PROMPT-EVERY-ENVOY / ZERO-SHIELD-PROD-REPROMPT: picking the unit just finished
+    // again means "keep building it" (Civ II repeats a unit build): the city's When done
+    // becomes Repeat (shown, and changeable, on the city screen) unless one was chosen.
+    if (!fromId && city.lastBuilt === prod && UNIT_TYPES.some((u) => u.id === prod) && (city as { autoProd?: string }).autoProd == null) {
+      (city as { autoProd?: string }).autoProd = 'repeat';
+    }
     this.undoPurchaseOnSwitch(city, prod);
     city.production = prod;
     this.reconcileProductionSwitch(city);
