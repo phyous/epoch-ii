@@ -49,6 +49,8 @@ import {
   treatyState,
   ceasefireLeftText,
   tributeAmount,
+  tributeRefusalWarChance,
+  hasCeasefire,
   type DiploEvent,
   type DiploEventKind,
   type Proposal,
@@ -399,6 +401,21 @@ export function giftAmounts(treasury: number): number[] {
   return [1, 5, 10, 25, 50, 100, 200].filter((n) => n < t && (n >= 5 || t < 10));
 }
 
+/**
+ * CEASEFIRE-AUTO-PROPOSE / DIPLO-PEACE-BURNS-PATIENCE: the Diplomacy list's Peace /
+ * Cease-fire / Alliance buttons open the Audience with that offer selected; nothing is
+ * proposed (and no patience spent) until the player clicks the Audience's Propose button.
+ */
+let pendingPick: string | null = null;
+export function showDiploMeetingOn(host: DiploUiHost, civId: number, kind: string): void {
+  pendingPick = kind;
+  try {
+    showDiploMeeting(host, civId);
+  } finally {
+    pendingPick = null;
+  }
+}
+
 export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: string, mood: MeetingState['mood'] = 'neutral'): void {
   const g = host.game;
   const overlay = overlayOf(host);
@@ -420,7 +437,8 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   // TAKE-LEAVE: remember whether the audience was opened from the Diplomacy list, so
   // "Take leave" returns there instead of closing Diplomacy altogether.
   if (!sameLeader) meetingFromList = host.screen === 'diplomacy' && !meeting;
-  meeting = { civId, speech: speech ?? greeting(g, civId), mood, tab };
+  meeting = { civId, speech: speech ?? greeting(g, civId), mood, tab, ...(pendingPick ? { pick: pendingPick } : {}) };
+  if (pendingPick && sameLeader) meeting.tab = 'treaties';
   host.screen = 'diplomacy';
   g.screen = 'diplomacy';
   overlay.classList.remove('hidden');
@@ -751,12 +769,19 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
     host.screen = 'playing';
     host.updateHUD();
   };
-  overlay.querySelector('[data-testid="btn-modal-close"]')?.addEventListener('click', close);
-  overlay.querySelector('[data-testid="dm-close"]')?.addEventListener('click', () => {
+  // DIPLO-X-CLOSES-ALL: the Audience's X closes the Audience only (back to the Diplomacy
+  // list when it was opened from there), like Take leave.
+  const leave = () => {
     if (!meetingFromList) return close();
     meeting = null;
     host.showDiplo();
+  };
+  overlay.querySelector('[data-testid="btn-modal-close"]')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    leave();
   });
+  overlay.querySelector('[data-testid="dm-close"]')?.addEventListener('click', leave);
   overlay.querySelector('[data-testid="dm-back"]')?.addEventListener('click', () => {
     meeting = null;
     host.showDiplo();
@@ -951,7 +976,16 @@ function eventDetails(g: Game, ev: DiploEvent): string {
   const me = g.civs[g.config.playerCivId]!;
   switch (ev.kind) {
     case 'demand-tribute':
-      return `<p class="de-detail">Demand: <b>${ev.gold ?? 0} gold</b> · Our treasury: <b data-testid="de-treasury">${Math.floor(me.gold)}</b></p>`;
+    {
+      // TRIBUTE-REFUSE-NO-WARNING: what refusing risks, before the player chooses.
+      const pct = Math.round(tributeRefusalWarChance(g, ev.from) * 100);
+      const cease = hasCeasefire(me, ev.from);
+      const risk = pct <= 0
+        ? 'Their Senate will not let them declare war over it.'
+        : `Refusing risks war (about ${pct}%)${cease ? ' and would break our cease-fire' : ''}.`;
+      return `<p class="de-detail">Demand: <b>${ev.gold ?? 0} gold</b> · Our treasury: <b data-testid="de-treasury">${Math.floor(me.gold)}</b></p>
+        <p class="de-detail de-warn" data-testid="de-refuse-warn">${esc(risk)}</p>`;
+    }
     case 'propose-tech-swap':
       return `<p class="de-detail">They offer <b>${esc(techSeenNameA(g, [ev.from], ev.giveTech ?? ''))}</b> for our <b>${esc(techName(ev.takeTech ?? ''))}</b>.</p>`;
     case 'propose-alliance':
@@ -1025,9 +1059,18 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
   overlay.querySelector('[data-testid="diplo-event-continue"]')?.addEventListener('click', finish);
   overlay.querySelector('[data-testid="diplo-event-accept"]')?.addEventListener('click', () => answer(true));
   overlay.querySelector('[data-testid="diplo-event-decline"]')?.addEventListener('click', () => answer(false));
-  overlay.querySelector('[data-testid="diplo-event-x"]')?.addEventListener('click', () => {
+  overlay.querySelector('[data-testid="diplo-event-x"]')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     if (outcome) finish();
-    else answer(!choices.decline);
+    else if (ev.kind === 'demand-tribute') {
+      // TRIBUTE-X-REFUSES: closing the demand is not an answer; ask for Pay or Refuse.
+      const row = overlay.querySelector('.de-actions');
+      if (row && !overlay.querySelector('[data-testid="de-need-choice"]')) {
+        row.insertAdjacentHTML('beforebegin', '<p class="de-detail de-warn" data-testid="de-need-choice" role="status">The envoy awaits an answer: pay or refuse.</p>');
+      }
+      (overlay.querySelector('[data-testid="diplo-event-decline"]') as HTMLElement | null)?.focus();
+    } else answer(!choices.decline);
   });
   (overlay.querySelector('[data-testid="diplo-event-continue"], [data-testid="diplo-event-accept"]') as HTMLElement | null)?.focus();
 }

@@ -520,8 +520,11 @@ function namedSortHtml(): string {
 /** Compact storage meter for Save/Load: "Storage 2.4 / 5 MB", a bar, and what to do when full. */
 function storageHtml(app: App): string {
   const { used, quota } = storageUsage();
-  const pct = Math.min(100, (used / quota) * 100);
-  const level = pct >= 97 ? 'full' : pct >= 85 ? 'warn' : 'ok';
+  // AUTOSAVE-OFF-AT-4.4MB: the browser refused the autosave, so the store is full whatever
+  // the nominal 5 MB says (its real limit is lower). The bar and its hint say full too.
+  const blocked = !!app.autosaveBlocked;
+  const pct = blocked ? 100 : Math.min(100, (used / quota) * 100);
+  const level = blocked || pct >= 97 ? 'full' : pct >= 85 ? 'warn' : 'ok';
   const mb = (n: number) => {
     const v = n / (1024 * 1024);
     return v > 0 && v < 0.1 ? v.toFixed(2) : v.toFixed(1).replace(/\.0$/, '');
@@ -538,7 +541,7 @@ function storageHtml(app: App): string {
   return `<div class="sv-storage is-${level}" data-testid="save-storage" data-used="${used}" data-quota="${quota}">
     <span class="sv-storage-label">Storage</span>
     <span class="sv-meter" role="meter" aria-label="Browser storage used" aria-valuemin="0" aria-valuemax="${quota}" aria-valuenow="${used}" aria-valuetext="${mb(used)} of ${mb(quota)} MB"><span style="width:${pct.toFixed(1)}%"></span></span>
-    <span class="sv-storage-num num" data-testid="save-storage-text">${mb(used)} / ${mb(quota)} MB</span>
+    <span class="sv-storage-num num" data-testid="save-storage-text">${blocked ? `${mb(used)} MB · full` : `${mb(used)} / ${mb(quota)} MB`}</span>
     ${hint ? `<span class="sv-storage-hint" data-testid="save-storage-hint">${esc(hint)}</span>` : ''}
   </div>`;
 }

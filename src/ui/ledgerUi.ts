@@ -94,6 +94,21 @@ export function showHistorians(app: App, metric?: HistoryMetric): void {
       </div>
     </div>`;
   app.bindModalClose(overlay);
+  // HISTORIANS-MODAL-BLOCKS-MENU: the report sits on the dimmed backdrop; a click on the
+  // backdrop (where the Menu button shows through) closes it, like its X.
+  if (!overlay.dataset.histBackdrop) {
+    overlay.dataset.histBackdrop = '1';
+    const onBackdrop = (e: MouseEvent) => {
+      if ((app as unknown as { screen: string }).screen !== 'historians' || !overlay.querySelector('[data-testid="historians-report"]')) {
+        overlay.removeEventListener('click', onBackdrop);
+        delete overlay.dataset.histBackdrop;
+        return;
+      }
+      if (e.target !== overlay) return;
+      (overlay.querySelector('[data-testid="historians-report"] [data-testid="btn-modal-close"]') as HTMLElement | null)?.click();
+    };
+    overlay.addEventListener('click', onBackdrop);
+  }
   overlay.querySelectorAll<HTMLElement>('[data-hist]').forEach((b) =>
     b.addEventListener('click', () => {
       sfxUiClick();

@@ -64,6 +64,11 @@ test.describe('DIPLO-CARD-PEACE-CEASEFIRE-SILENT', () => {
     let before = await rawAttitude(page, id);
     await page.getByTestId(`diplo-cease-${id}`).click();
     await expect(page.getByTestId('diplo-meeting')).toBeVisible();
+    // CEASEFIRE-AUTO-PROPOSE: the card opens the Audience with the offer picked; nothing
+    // is proposed (no patience, no mood) until Propose.
+    await expect(page.getByTestId('dm-primary')).toHaveText('Propose cease-fire');
+    expect(await rawAttitude(page, id)).toBe(before);
+    await page.getByTestId('dm-primary').click();
     await expect(speech).toContainText('The war has only just begun');
     await expect(speech).toContainText('Refused');
     await expect(page.getByTestId('dm-treaty')).toHaveText('At war');
@@ -74,13 +79,17 @@ test.describe('DIPLO-CARD-PEACE-CEASEFIRE-SILENT', () => {
     await back(page);
     before = await rawAttitude(page, id);
     await page.getByTestId(`diplo-peace-${id}`).click();
-    await expect(speech).toContainText('First let the guns fall silent');
+    // At war peace needs a cease-fire first (Civ II): the Audience offers that instead.
+    await expect(page.getByTestId('dm-primary')).toHaveText('Propose cease-fire');
+    expect(await rawAttitude(page, id)).toBe(before);
+    await page.getByTestId('dm-primary').click();
     await expect(speech).toContainText('Refused');
     await expect(page.getByTestId('dm-patience')).toHaveText('1 of 3 proposals');
     expect(await rawAttitude(page, id)).toBe(before - 1);
 
     await back(page);
     await page.getByTestId(`diplo-cease-${id}`).click();
+    await page.getByTestId('dm-primary').click();
     await expect(page.getByTestId('dm-patience')).toHaveText('Exhausted');
 
     // Patience exhausted: the card button still gives an answer, with no further penalty.
@@ -89,6 +98,7 @@ test.describe('DIPLO-CARD-PEACE-CEASEFIRE-SILENT', () => {
       before = await rawAttitude(page, id);
       await page.getByTestId(`diplo-${kind}-${id}`).click();
       await expect(page.getByTestId('diplo-meeting')).toBeVisible();
+      await page.getByTestId('dm-primary').click();
       await expect(speech).toContainText('Our patience is exhausted');
       await expect(speech).toContainText('Refused');
       await expect(page.getByTestId('dm-treaty')).toHaveText('At war');
@@ -101,6 +111,7 @@ test.describe('DIPLO-CARD-PEACE-CEASEFIRE-SILENT', () => {
     const id = await stageWar(page, true);
     await page.getByTestId(`diplo-cease-${id}`).click();
     await expect(page.getByTestId('diplo-meeting')).toBeVisible();
+    await page.getByTestId('dm-primary').click();
     await expect(page.getByTestId('dm-speech')).toContainText('Agreed');
     await expect(page.getByTestId('dm-treaty')).toHaveText('Cease-fire');
     const atWar = await page.evaluate((id) => (window as unknown as W).__epochGame.playerCiv.atWar.includes(id), id);

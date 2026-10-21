@@ -90,6 +90,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   // engine / city screen (CONTENT-CITY-REVOLT-TO-BARBARIANS).
   let foodNet = 0;
   let shieldNet = 0;
+  // OVERVIEW-SHIELDS-MISLEADING: cities whose surplus is zero (production never finishes).
+  const idleShieldCities: City[] = [];
   // ADVISOR-SETTLER-FOOD-HINT: small cities whose home Settlers eat the whole surplus.
   const settlerFed: { city: City; food: number; eat: number }[] = [];
   for (const city of cities) {
@@ -97,6 +99,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     game.refreshCityMood(city, y);
     foodNet += y.food;
     shieldNet += y.shields;
+    if (y.shields <= 0) idleShieldCities.push(city);
     const eat = Math.max(0, y.upkeepFood ?? 0);
     if (city.size <= 2 && eat > 0 && y.food <= 0 && y.food + eat > 0) settlerFed.push({ city, food: y.food, eat });
   }
@@ -140,6 +143,14 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         tone: foodNet < 0 ? 'warn' : undefined,
         link: domesticCityLink ?? undefined,
       }),
+      ...(idleShieldCities.length
+        ? [
+            line(
+              `${idleShieldCities.length === 1 ? `${idleShieldCities[0]!.name} makes` : `${plural(idleShieldCities.length, 'city', 'cities')} make`} no spare shields: ${idleShieldCities.length === 1 ? 'its' : 'their'} production never finishes.`,
+              { tone: 'warn', link: { label: `Open ${idleShieldCities[0]!.name}`, panel: 'city', cityId: idleShieldCities[0]!.id } }
+            ),
+          ]
+        : []),
       unhappyCities
         ? line(`${plural(unhappyCities, 'city', 'cities')} in disorder — raise luxuries or build temples.`, {
             tone: 'war',

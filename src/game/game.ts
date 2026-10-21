@@ -3411,7 +3411,8 @@ export class Game {
     const defenders = this.attackableDefenders(unit, x, y).filter((d) => this.subDetectedBy(d, unit.civId));
     if (!defenders.length) {
       return ut.domain === 'land'
-        ? { kind: 'capture', chance: 1, defender: null, reason: `Capture ${enemyCity!.name}` }
+        ? // CAPTURE-TOOLTIP-HIDES-DESTROY: taking a size-1 city destroys it (Civ II).
+          { kind: 'capture', chance: 1, defender: null, reason: enemyCity!.size <= 1 ? `Destroy ${enemyCity!.name} (size 1)` : `Capture ${enemyCity!.name}` }
         : { kind: 'blocked', chance: 0, defender: null, reason: 'Only land units take cities.' };
     }
     const tile = tileAt(this.map, x, y)!;
@@ -5230,8 +5231,30 @@ export class Game {
     // Caravan's trade route), so a later manual step never finishes the old order.
     u.arrivalAction = null;
     const msg = `${what} ${name} at (${u.x},${u.y}) stopped: ${foeName} sighted at (${fresh.x},${fresh.y}).`;
+    if (u.civId === this.config.playerCivId) this.noteOrderStop(u);
     if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, fresh.civId]);
     else this.logQuiet(msg, 'combat', u, [u.civId, fresh.civId]);
+    return true;
+  }
+
+  /**
+   * GOTO-SIGHTED-NO-REPROMPT: player units whose standing order a sighting just stopped
+   * (this turn). The UI offers them for orders first instead of skipping past them.
+   */
+  orderStops?: { turn: number; ids: number[] };
+
+  noteOrderStop(u: Unit): void {
+    if (!this.orderStops || this.orderStops.turn !== this.turn) this.orderStops = { turn: this.turn, ids: [] };
+    if (!this.orderStops.ids.includes(u.id)) this.orderStops.ids.push(u.id);
+  }
+
+  /** Take (and forget) the stopped-order mark for unit `id`; true when it was set this turn. */
+  takeOrderStop(id: number): boolean {
+    const st = this.orderStops;
+    if (!st || st.turn !== this.turn) return false;
+    const i = st.ids.indexOf(id);
+    if (i < 0) return false;
+    st.ids.splice(i, 1);
     return true;
   }
 
@@ -5673,7 +5696,9 @@ export class Game {
       }
     } else {
       const incident = result.incident ? this.spyIncident(actor.id, target.id, !!result.nuclearOutrage, true) : '';
-      this.logFor(incident ? `${result.message} ${incident}` : result.message, 'spy', city, civIds);
+      // EMBASSY-LOG: an embassy is diplomatic news (Log → Diplomacy, turn report), not a spy note.
+      const kind = action === 'embassy' && result.success && !target.isBarbarian ? 'diplomacy' : 'spy';
+      this.logFor(incident ? `${result.message} ${incident}` : result.message, kind, city, civIds);
     }
     if (result.detonate) this.detonateNuke(city.x, city.y, actor.id);
     if (!this.units.includes(unit)) {
@@ -8147,6 +8172,16 @@ export class Game {
     // QUEUE-DUPLICATE-IMPROVEMENT: the finished improvement (and any copy) leaves the queue.
     this.pruneProductionQueue(city);
     if (this.startQueuedProduction(city, finishedName)) return;
+    city.lastBuilt = ut ? id : null;
+    // PROD-PROMPT-EVERY-ENVOY / ZERO-SHIELD-PROD-REPROMPT: once the player chose the same
+    // unit again after finishing one, the city keeps building it (Civ II) instead of asking
+    // after every Envoy.
+    if (ut && city.repeatUnit === id && city.civId === this.config.playerCivId) {
+      city.production = id;
+      this.reconcileProductionSwitch(city);
+      return;
+    }
+    city.repeatUnit = null;
     this.notePlayerProductionIdle(city, id, finishedName);
   }
 
@@ -8998,6 +9033,8 @@ export class Game {
     }
     const fromId = city.production;
     const shieldsBefore = city.shields;
+    // PROD-PROMPT-EVERY-ENVOY: picking the unit just finished again means "keep building it".
+    city.repeatUnit = !fromId && city.lastBuilt === prod && UNIT_TYPES.some((u) => u.id === prod) ? prod : null;
     this.undoPurchaseOnSwitch(city, prod);
     city.production = prod;
     this.reconcileProductionSwitch(city);
