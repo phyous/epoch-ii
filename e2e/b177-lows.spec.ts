@@ -272,3 +272,26 @@ test('AUTO-BOARD-TOAST: walking a land unit onto our ship says it boarded', asyn
   expect(ok).toBe(true);
   await expect(page.getByTestId('ui-toast')).toContainText(/boarded the Trireme/);
 });
+
+test('ENEMY-CITY-HOVER-TIP: hovering a foreign city names it with no unit selected', async ({ page }) => {
+  await tiny(page);
+  const p = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const r = w.__epochApp.renderer;
+    const pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId !== pid);
+    for (const row of g.map.tiles) for (const t of row) t.explored[pid] = true;
+    g.selectedUnitId = null;
+    g.cameraX = c.x; g.cameraY = c.y;
+    w.__epochApp.updateHUD();
+    w.__epochApp.requestRender();
+    const s = r.tileToScreen(c.x, c.y, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    const rect = r.canvas.getBoundingClientRect();
+    return { x: rect.left + s.x, y: rect.top + s.y, name: c.name };
+  });
+  await page.waitForTimeout(200);
+  await page.mouse.move(p.x - 5, p.y - 5);
+  await page.mouse.move(p.x, p.y);
+  await expect(page.locator('canvas[data-hover-city]').first()).toHaveAttribute('data-hover-city', new RegExp(p.name));
+});

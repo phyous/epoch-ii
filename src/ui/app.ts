@@ -4247,6 +4247,16 @@ export class App {
       canvas.style.cursor = 'default';
       return;
     }
+    // ENEMY-CITY-HOVER-TIP (b177-6): a foreign city answers a hover (name, nation, size, war)
+    // even with no attacker selected.
+    {
+      const fc = g.cityAt(tile.x, tile.y);
+      const pid = g.config.playerCivId;
+      const seen = !!fc && fc.civId !== pid && !!g.map.tiles[tile.y]?.[tile.x]?.explored?.[pid];
+      const tip = seen ? `${fc!.name} (${CIVS[fc!.civId]?.adjective ?? 'foreign'}) · size ${fc!.size}${(g.playerCiv.atWar ?? []).includes(fc!.civId) ? ' · at war' : ''}` : '';
+      if (canvas.title !== tip) canvas.title = tip;
+      canvas.dataset.hoverCity = tip;
+    }
     if (viewHover(this, tile.x, tile.y)) {
       canvas.style.cursor = 'help';
       return;
