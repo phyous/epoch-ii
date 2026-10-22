@@ -425,7 +425,15 @@ export function refreshSavesInPlace(app: App): void {
   if (meter) {
     const tpl = document.createElement('template');
     tpl.innerHTML = storageHtml(app).trim();
-    if (tpl.content.firstElementChild) meter.replaceWith(tpl.content.firstElementChild);
+    // b183 SAVE-STORAGE-RACE: refresh the meter in place (same node, new attributes and
+    // children). Swapping the node made a just-opened Save/Load lose its storage bar
+    // mid-read, since a re-encode can finish right as the screen opens.
+    const fresh = tpl.content.firstElementChild;
+    if (fresh) {
+      for (const a of [...meter.attributes]) if (!fresh.hasAttribute(a.name)) meter.removeAttribute(a.name);
+      for (const a of [...fresh.attributes]) meter.setAttribute(a.name, a.value);
+      meter.replaceChildren(...fresh.childNodes);
+    }
   }
   const metas = new Map(listSaves().map((m) => [m.key, m]));
   const frames = [...modal.querySelectorAll<HTMLElement>('.sv-thumb[data-thumb-key]')];

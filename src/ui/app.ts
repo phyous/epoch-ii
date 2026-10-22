@@ -817,12 +817,9 @@ export class App {
     // SAVE-STORAGE-FULL: upgrade an older save store (smaller bodies, thumbnails out of the
     // index) in the background; an open Save/Load list then shows the freed space.
     (window as unknown as { __epochSaveStore: typeof saveStoreDebug }).__epochSaveStore = saveStoreDebug;
-    scheduleSaveMigration(() => {
-      const host = this.root.querySelector('[data-testid="saves-modal"]');
-      if (!host) return;
-      if (this.screen === 'saves') this.showSaves();
-      else if (this.screen === 'title') this.showSaves(true);
-    });
+    // b183 SAVE-STORAGE-RACE: update in place (meter, sizes, pictures); a full rebuild here
+    // could land right after Save/Load opens and pull its controls out from under a tap.
+    scheduleSaveMigration(() => refreshSavesInPlace(this));
     // THUMB-HALF-SIZE: older 180x120 thumbnails are re-encoded at 90x60 in idle slices.
     (window as unknown as { __epochThumbShrink: typeof thumbShrinkDebug }).__epochThumbShrink = thumbShrinkDebug;
     scheduleThumbShrink(() => {
