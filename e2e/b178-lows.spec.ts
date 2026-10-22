@@ -138,3 +138,20 @@ test('DEATH-NOTICE-LOCATION: the notice that one of our units died names where',
   expect(r.repelled).toContain(`near ${r.city}`);
   expect(r.won).not.toContain('near');
 });
+
+test('SETTLER-ARRIVED-TOO-CLOSE: a Settler Goto ending beside a city says why it cannot found there', async ({ page }) => {
+  await tiny(page);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const p = g.config.playerCivId;
+    const city = g.cities.find((c: any) => c.civId === p);
+    const s = g.spawnUnit(p, 'settler', city.x + 3, city.y);
+    s.movesLeft = 3;
+    g.setGoto(s, city.x + 1, city.y);
+    for (let i = 0; i < 3 && s.orders === 'goto'; i++) { s.movesLeft = 3; g.advanceGoto(s); }
+    const lines = g.logEntries.map((e: any) => e.text).filter((t: string) => /arrived at destination/.test(t));
+    return { at: [s.x - city.x, s.y - city.y], line: lines[lines.length - 1] ?? '', city: city.name };
+  });
+  expect(r.at).toEqual([1, 0]);
+  expect(r.line).toContain(`Too close to ${r.city} to found a city here.`);
+});

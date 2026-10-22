@@ -2733,7 +2733,14 @@ export class Game {
         unit.knownFoes = [...new Set([...known, ...foes.map((o) => o.id)])].slice(-40);
         if (fresh) sighted = ` ${CIVS[fresh.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(fresh.typeId).name} sighted at (${fresh.x},${fresh.y}).`;
       }
-      this.log(`${ut.name} arrived at destination.${sighted}`, sighted ? 'combat' : 'info', unit);
+      // SETTLER-ARRIVED-TOO-CLOSE (b178): a Settler that reaches a tile it cannot found on
+      // (a city within 1 tile) says why, instead of a bare "arrived".
+      let why = '';
+      if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) {
+        const near = this.cities.find((c) => cheb(this.map, c.x, c.y, unit.x, unit.y) < 2);
+        why = ` Too close to ${near ? near.name : 'another city'} to found a city here.`;
+      }
+      this.log(`${ut.name} arrived at destination.${why}${sighted}`, sighted ? 'combat' : 'info', unit);
       if (this.units.includes(unit)) this.noteArrival(unit);
     }
     return moved;
