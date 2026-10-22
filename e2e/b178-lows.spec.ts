@@ -156,7 +156,7 @@ test('SETTLER-ARRIVED-TOO-CLOSE: a Settler Goto ending beside a city says why it
   expect(r.line).toContain(`Too close to ${r.city} to found a city here.`);
 });
 
-test('NEXT-UNIT-AFTER-FORTIFY: fortifying hands the orders to the next unit', async ({ page }) => {
+test('NEXT-UNIT-AFTER-FORTIFY: fortifying with the F key hands the orders to the next unit', async ({ page }) => {
   await tiny(page);
   const ids = await page.evaluate(() => {
     const g = (window as unknown as W).__epochGame; const p = g.config.playerCivId;

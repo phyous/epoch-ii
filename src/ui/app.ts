@@ -788,7 +788,12 @@ export class App {
     } catch {
       this.coachDismissed = false;
     }
-    window.addEventListener('keydown', (e) => this.onKeyDown(e), true);
+    window.addEventListener('keydown', (e) => {
+      // NEXT-UNIT-AFTER-HOTKEY (b178): the key that gives an order (F, …) reaches this window
+      // listener first; the root's "player acted" cancel below must not drop the hop it armed.
+      this.orderKeyEvent = e;
+      this.onKeyDown(e);
+    }, true);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     // SAVE-NAME-FAST-TYPING: remember which element the player focused themselves (Tab or a
     // press) so Enter / Space on a button that a rebuild or focus slip landed on is not a click.
@@ -2006,7 +2011,11 @@ export class App {
     // who waits. Any press or key after the order (selecting a unit, pressing Goto) is the
     // player acting, so the pending hop is dropped: it must never switch the unit under them.
     // Capture phase: runs before the handler, which may arm a new hop for its own order.
-    for (const type of ['pointerdown', 'keydown'] as const) this.root.addEventListener(type, () => this.cancelAutoAdvance(), true);
+    for (const type of ['pointerdown', 'keydown'] as const)
+      this.root.addEventListener(type, (e) => {
+        if (e === this.orderKeyEvent) return;
+        this.cancelAutoAdvance();
+      }, true);
     this.root.querySelector('[data-testid="coach-mark-x"]')!.addEventListener('click', (ev) => {
       if (this.tipShown) markTipSeen(this.tipShown.id);
       this.hideTip();
@@ -3346,6 +3355,8 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+  /** The keydown being handled by onKeyDown (see NEXT-UNIT-AFTER-HOTKEY). */
+  orderKeyEvent: Event | null = null;
   oddsClearTimer: number | null = null;
 
   cancelAutoAdvance(): void {
@@ -6051,9 +6062,6 @@ export class App {
       }
       case 'fortify':
         g.fortifyUnit(u);
-        // NEXT-UNIT-AFTER-FORTIFY (b178): Civ II hands the orders to the next unit once one
-        // fortifies (as Sentry does); the fortified unit no longer holds the prompt.
-        if (u.fortified || u.orders === 'fortify') this.selectNextMovableUnit();
         break;
       case 'wake':
         delete (u as { awaitShip?: boolean }).awaitShip;
