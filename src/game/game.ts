@@ -700,6 +700,8 @@ export class Game {
     const civCount = CIVS.length; // visibility slots for every civ id incl. barbarians
     if (config.scenario === 'tiny') {
       this.initTinyScenario(civCount);
+    } else if (config.scenario === 'arena') {
+      this.initArenaScenario(civCount);
     } else {
       // World options: 'random' picks resolve with game.rng; the resolved values are saved.
       const world = resolveWorld(config.world, this.rng);
@@ -726,7 +728,7 @@ export class Game {
     }
     this.installRules();
     ensureDiplo(this);
-    if (config.scenario !== 'tiny') {
+    if (config.scenario !== 'tiny' && config.scenario !== 'arena') {
       rollPersonalities(
         this,
         this.civs.filter((c) => c.inGame && !c.isBarbarian && c.id !== this.config.playerCivId).map((c) => c.id)
@@ -801,7 +803,7 @@ export class Game {
    */
   get roundWorld(): boolean {
     const flat = this.config.rules?.flatWorld;
-    if (flat === undefined) return this.config.scenario !== 'tiny';
+    if (flat === undefined) return this.config.scenario !== 'tiny' && this.config.scenario !== 'arena';
     return !flat;
   }
 
@@ -883,6 +885,99 @@ export class Game {
     this.turn = 200;
     this.zoom = 1.45;
     this.log('Tiny Duel scenario: crush the rival or win the space race!', 'info', undefined, [this.config.playerCivId]);
+  }
+
+  /**
+   * Test-only land-war arena (`?scenario=arena`): two ancient-era rivals already at war on a
+   * flat grassland field, with mixed Warriors-to-Catapult armies (some veterans), walled and
+   * unwalled cities (one of size 1), and enough cities on each side that one capture does not
+   * end the game. Built for combat odds / capture / loss e2e; no Hall of Fame entry.
+   */
+  private initArenaScenario(civCount: number): void {
+    this.config.mapSize = 'tiny';
+    this.map = createMap('tiny', this.rng, civCount, null, null, this.roundWorld);
+    for (let y = 0; y < this.map.height; y++) {
+      for (let x = 0; x < this.map.width; x++) {
+        const t = tileAt(this.map, x, y)!;
+        const edge = y === 0 || y === this.map.height - 1;
+        t.terrain = edge ? 'ocean' : 'grassland';
+        t.hut = false;
+        if (!edge) { t.river = false; t.special = null; }
+      }
+    }
+    this.initCivs(BARBARIAN_CIV_ID);
+    ensureBarbarianCiv(this);
+    this.ensureLateCivs(true);
+    const p = this.config.playerCivId;
+    const e = (p + 1) % BARBARIAN_CIV_ID;
+    for (let i = 0; i < this.civs.length; i++) {
+      if (i === BARBARIAN_CIV_ID) continue;
+      const on = i === p || i === e;
+      this.civs[i]!.inGame = on;
+      if (!on) this.civs[i]!.alive = false;
+    }
+    const civP = this.civs[p]!;
+    const civE = this.civs[e]!;
+    civP.techs = [
+      'alphabet', 'bronze_working', 'warrior_code', 'horseback_riding', 'masonry', 'ceremonial_burial',
+      'iron_working', 'mathematics', 'the_wheel', 'code_of_laws', 'writing', 'pottery',
+    ];
+    civE.techs = [...civP.techs];
+    civP.gold = 150;
+    civE.gold = 150;
+    civP.researching = availableTechs(civP)[0]?.id ?? null;
+    civE.researching = availableTechs(civE)[0]?.id ?? null;
+
+    // Player (west): walled capital, unwalled town. Rival (east): walled capital, unwalled
+    // town, size-1 village. Rival front units stand adjacent to ours so attacks are open on turn 1.
+    const pCap = this.spawnCity(p, 4, 6, 4);
+    const pTown = this.spawnCity(p, 4, 10, 2);
+    const eCap = this.spawnCity(e, 15, 6, 4);
+    const eTown = this.spawnCity(e, 15, 10, 3);
+    const eVillage = this.spawnCity(e, 11, 8, 1);
+    pCap.buildings.push('walls', 'barracks');
+    eCap.buildings.push('walls', 'barracks');
+    pCap.production = 'catapult';
+    pTown.production = 'warrior';
+    eCap.production = 'catapult';
+    eTown.production = 'archer';
+    eVillage.production = 'warrior';
+    void pTown; void eTown;
+
+    const put = (civ: number, type: string, x: number, y: number, vet = false, fort = false): Unit => {
+      const u = this.spawnUnit(civ, type, x, y);
+      u.veteran = vet ? 1 : 0;
+      if (fort) { u.fortified = true; u.orders = 'fortify'; }
+      return u;
+    };
+    // Garrisons.
+    put(p, 'spearman', 4, 6, true, true);
+    put(p, 'warrior', 4, 10, false, true);
+    put(e, 'spearman', 15, 6, true, true);
+    put(e, 'archer', 15, 10, false, true);
+    put(e, 'warrior', 11, 8, false, true);
+    // Player field army (x 8-9).
+    put(p, 'warrior', 9, 7);
+    put(p, 'archer', 9, 8, true);
+    put(p, 'horseman', 9, 9);
+    put(p, 'swordsman', 8, 8);
+    put(p, 'swordsman', 8, 7, true);
+    put(p, 'catapult', 8, 9);
+    put(p, 'chariot', 9, 6);
+    // Rival field army (x 10-12), touching ours.
+    put(e, 'warrior', 10, 7);
+    put(e, 'archer', 10, 9, true);
+    put(e, 'spearman', 10, 8);
+    put(e, 'horseman', 12, 6);
+    put(e, 'swordsman', 12, 9, true);
+    put(e, 'catapult', 12, 8);
+
+    meet(civP, civE);
+    declareWar(civP, civE);
+    this.year = -1000;
+    this.turn = 100;
+    this.zoom = 1.45;
+    this.log('Arena scenario: two rivals at war. Take their cities!', 'info', undefined, [p]);
   }
 
   private blankCiv(i: number): CivState {
@@ -7696,7 +7791,7 @@ export class Game {
       } else if (civ.id === this.config.playerCivId) {
         // SP-07 / TECH-AUTOPICK-SEAFARING: Tiny Duel only — intentional autopick after discovery.
         // Non-tiny: leave researching null so the Science picker gates the human player.
-        if (this.config.scenario === 'tiny') {
+        if (this.config.scenario === 'tiny' || this.config.scenario === 'arena') {
           ensureResearching(civ, { autoPick: true });
         } else {
           this.playerJustDiscovered = done;
