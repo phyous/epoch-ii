@@ -126,3 +126,22 @@ test('GOTO-SURVIVES-UNLOAD: Unload all clears the Goto orders the cargo carried'
   expect(r!.orders).not.toBe('goto');
   expect(r!.path).toBeNull();
 });
+
+test('FOREIGN-STACK-SHARE: a foreign city destroyed in view of the player is in the player log', async ({ page }) => {
+  await tiny(page);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId !== pid);
+    const other = g.civs.find((v: any, i: number) => v && i !== pid && i !== c.civId && i < 8);
+    if (!c || !other) return null;
+    const oid = g.civs.indexOf(other);
+    g.map.tiles[c.y][c.x].visible[pid] = true;
+    c.size = 0;
+    const by = g.spawnUnit(oid, 'warrior', c.x, c.y);
+    g.captureCity(c, by);
+    return g.logEntries.filter((e: any) => /was destroyed by/.test(e.text) && (!e.civIds || e.civIds.includes(pid))).length;
+  });
+  test.skip(r === null, 'no third civ');
+  expect(r).toBeGreaterThan(0);
+});

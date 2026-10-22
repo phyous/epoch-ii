@@ -3920,6 +3920,10 @@ export class Game {
     // Civ II: routes to a captured or destroyed city are cancelled.
     dropRoutesTo(city, this.cities);
     const civIds = [newCiv, oldCiv];
+    // FOREIGN-STACK-SHARE (b177-8): a fall the player watched (city tile in view) is reported
+    // to them too; the city label used to vanish with no word of who took or razed it.
+    const pid = this.config.playerCivId;
+    if (!civIds.includes(pid) && tileAt(this.map, city.x, city.y)?.visible?.[pid]) civIds.push(pid);
     if (city.size <= 0) {
       // Civ II: a size-1 city that loses its last citizen is destroyed.
       const text = `${city.name} was destroyed by the ${CIVS[newCiv]?.name ?? 'invaders'}!${spoils}`;
