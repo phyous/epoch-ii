@@ -7397,6 +7397,24 @@ export class App {
       sheetHost.innerHTML = sheetHtml + hiddenSheetHtml;
       sheetHost.classList.toggle('hidden', !sheetHtml);
       this.root.querySelector('#game')?.classList.toggle('act-sheet-open', !!sheetHtml);
+      // MORE-SHEET-OFFSCREEN (b178): on a short phone (390x844 at 200% = 195x422) the sheet
+      // above the card ran off the top of the screen; slide it down over the card instead,
+      // and let it scroll if it is taller than the screen.
+      sheetHost.style.bottom = '';
+      sheetHost.style.maxHeight = '';
+      sheetHost.style.overflowY = '';
+      if (sheetHtml) {
+        const top = sheetHost.getBoundingClientRect().top;
+        if (top < 4) {
+          const h = sheetHost.offsetHeight;
+          const vh = typeof innerHeight === 'number' ? innerHeight : 844;
+          sheetHost.style.bottom = `calc(100% + 10px - ${Math.ceil(4 - top)}px)`;
+          if (h > vh - 8) {
+            sheetHost.style.maxHeight = `${vh - 8}px`;
+            sheetHost.style.overflowY = 'auto';
+          }
+        }
+      }
     }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
     // Phone: the disc rides on the panel's top edge; measure now (not a frame late).

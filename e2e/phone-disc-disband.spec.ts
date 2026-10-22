@@ -205,7 +205,9 @@ test.describe('PHONE-NEXT-DISC-COVERS-ACTION-ROW', () => {
     await page.getByTestId('btn-sheet-build').tap();
     await page.getByTestId('btn-sheet-more').tap();
     await expect(page.locator('[data-testid="action-sheet-more"]:not([hidden])')).toBeVisible();
-    await page.getByTestId('btn-sheet-more').tap();
+    // SETTLER-SENTRY-390 (b178): a settler's Skip ranks below Sentry, so it sits under More.
+    const sheetTop = await page.evaluate(() => document.querySelector('[data-testid="action-sheet-more"] .act-sheet, [data-testid="action-sheet-more"]')!.getBoundingClientRect().top);
+    expect(sheetTop).toBeGreaterThanOrEqual(0);
     await page.getByTestId('btn-skip').tap();
     expect(await page.evaluate((id) => (window as unknown as W).__epochGame.units.find((u: any) => u.id === id)?.orders, ids.settler)).toBe('sleep');
     await ctx.close();

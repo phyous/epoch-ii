@@ -203,7 +203,7 @@ test.describe('COMBAT-ATTACK-RESULT-AMBIGUOUS', () => {
     expect(notifs.some((t: string) => re.test(t))).toBe(true);
     // The log keeps the engine's own clear line ("X repelled Y").
     const log = await page.evaluate(() => (window as unknown as W).__epochGame.logEntries.map((e: any) => e.text));
-    expect(log.some((t: string) => /\w+ Spearman\*? repelled \w+ Archer\./.test(t))).toBe(true);
+    expect(log.some((t: string) => /\w+ Spearman\*? repelled \w+ Archer( (in|near) \w+| at \(\d+,\d+\))?\./.test(t))).toBe(true);
   });
 });
 
