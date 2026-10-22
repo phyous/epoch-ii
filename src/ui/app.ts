@@ -833,17 +833,6 @@ export class App {
   start(): void {
     const params = new URLSearchParams(location.search);
     const scenario = params.get('scenario');
-    // SCENARIO-URL-RESTARTS (b179): a test scenario starts once; the param leaves the URL so a
-    // refresh offers Continue (the autosave) instead of restarting the scenario at its start.
-    const dropScenarioParam = () => {
-      try {
-        params.delete('scenario');
-        const q = params.toString();
-        history.replaceState(history.state, '', `${location.pathname}${q ? `?${q}` : ''}${location.hash}`);
-      } catch {
-        /* history blocked: keep the URL */
-      }
-    };
     if (scenario === 'tiny' || scenario === 'tiny-duel') {
       this.startGame({
         mapSize: 'tiny',
@@ -852,12 +841,10 @@ export class App {
         seed: 42,
         scenario: 'tiny',
       });
-      dropScenarioParam();
       return;
     }
     if (scenario === 'arena') {
       this.startGame({ mapSize: 'tiny', difficulty: 'chieftain', playerCivId: 0, seed: 42, scenario: 'arena', barbarians: 'off' });
-      dropScenarioParam();
       return;
     }
     this.showTitle();

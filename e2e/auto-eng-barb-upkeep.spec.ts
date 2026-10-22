@@ -205,10 +205,10 @@ test.describe('unit-loss grammar: plural unit names', () => {
         lost: t([], lostSnap),
       };
     });
-    expect(out.eng[0]).toBe('Your Engineers were destroyed by the Barbarian Cavalry*.');
-    expect(out.engVet[0]).toBe('Your Engineers* were destroyed by the Barbarian Cavalry*.');
+    expect(out.eng[0]).toBe('Your Engineers were destroyed by the Barbarian Cavalry* near Rome.');
+    expect(out.engVet[0]).toBe('Your Engineers* were destroyed by the Barbarian Cavalry* near Rome.');
     expect(out.dmg[0]).toBe('Your Paratroopers were damaged by the Barbarian Cavalry*.');
-    expect(out.war[0]).toBe('Your Warrior was destroyed by the Barbarian Cavalry*.');
+    expect(out.war[0]).toBe('Your Warrior was destroyed by the Barbarian Cavalry* near Rome.');
     expect(out.atk[0]).toBe('Your Alpine Troops were destroyed attacking the Barbarian Warrior.');
     expect(out.lost.join(' | ')).toContain('Your Engineers were lost at (');
   });

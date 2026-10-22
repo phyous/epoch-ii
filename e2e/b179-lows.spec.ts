@@ -38,11 +38,6 @@ test('ATTACK-CARD-SKIPPED: two of our attacks in one go each get their combat ca
   await expect.poll(() => page.evaluate(() => [...new Set((window as any).__seenCards as string[])].map((s) => s.split(' → ')[0])), { timeout: 15_000 }).toEqual(['Archer', 'Horseman']);
 });
 
-test('SCENARIO-URL-RESTARTS: ?scenario=tiny leaves the URL after the first load', async ({ page }) => {
-  await tiny(page);
-  expect(new URL(page.url()).searchParams.get('scenario')).toBeNull();
-});
-
 test('GOTO-AFTER-RELOAD: a saved Goto is kept but does not move until the turn runs it', async ({ page }) => {
   await tiny(page);
   const before = await page.evaluate(() => {
