@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { asMainGame } from './b176-helpers';
 
 /**
  * QA on #116 (b175-34 / b175-prearrival-T428), the Lows folded into BLOCKED-TILE-NO-FALLBACK:
@@ -303,6 +304,7 @@ test.describe('QA #117 / #118 leftovers', () => {
 
   test('a full store: named saves say when an autosave made room, never take the newest, and the meter says Full', async ({ page }) => {
     await boot(page);
+    await asMainGame(page);
     const fill = (leave: number) =>
       page.evaluate((leave) => {
         localStorage.removeItem('epoch-ii-test-rest');

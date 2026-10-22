@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { asMainGame } from './b176-helpers';
 import { tiny } from './b176-helpers';
 
 type W = any;
@@ -76,6 +77,7 @@ test.describe('b176-30', () => {
 
   test('STARTUP-LOADS-STALE-GAME: an autosave that fails for room never lets Continue resume an older save', async ({ page }) => {
     await tiny(page);
+    await asMainGame(page);
     const r = await page.evaluate(() => {
       const w = window as W;
       const g = w.__epochGame;

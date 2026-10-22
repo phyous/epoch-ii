@@ -589,6 +589,7 @@
   min-width: 0;
 }
 .hud2 .action-scroll:empty { display: none; }
+.hud2 .action-scroll.act-fixed-slots { grid-template-columns: repeat(var(--act-slots, 5), minmax(0, 1fr)); }
 .hud2 .action-more-slot { display: grid; min-width: 0; }
 .hud2 .action-more-slot:empty,
 .hud2 .action-more-slot.hidden { display: none; }

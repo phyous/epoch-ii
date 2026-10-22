@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { asMainGame } from './b176-helpers';
 import { Game } from '../src/game/game';
 import { buildAdvisorReports } from '../src/game/advisors';
 import { traitLabels } from '../src/game/diplomacy';
@@ -386,6 +387,7 @@ test.describe('b176-4', () => {
 
   test('16 full storage at 390: the toast keeps to one sentence and clears the Save / Load title', async ({ page }) => {
     await tiny(page, { phone: true });
+    await asMainGame(page);
     await page.evaluate(() => {
       const w = window as unknown as W;
       w.__epochApp.runAutosave();
