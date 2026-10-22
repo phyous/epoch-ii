@@ -62,13 +62,15 @@ test('scenario=arena: two rivals at war, mixed armies, odds vary, a capture does
   expect(await page.evaluate(() => (window as unknown as W).__epochGame.victory ?? null)).toBeNull();
 });
 
-test('ARENA-URL-RESUME: after the arena starts, ?scenario=arena leaves the URL and a reload resumes the save', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
-    localStorage.setItem('epoch-ii-coach-dismissed', '1');
-    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
-    localStorage.setItem('epoch-ii-lp-hint', '9');
-  });
+const quiet = () => {
+  localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+  localStorage.setItem('epoch-ii-coach-dismissed', '1');
+  localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+  localStorage.setItem('epoch-ii-lp-hint', '9');
+};
+
+test('ARENA-URL-RESUME: after the arena starts, ?scenario=arena leaves the URL and a reload resumes the arena autosave', async ({ page }) => {
+  await page.addInitScript(quiet);
   await page.goto('/?scenario=arena');
   await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => new URL(page.url()).searchParams.get('scenario')).toBeNull();
@@ -77,15 +79,50 @@ test('ARENA-URL-RESUME: after the arena starts, ?scenario=arena leaves the URL a
     const p = g.config.playerCivId;
     const c = g.cities.find((x: any) => x.civId === p);
     const u = g.spawnUnit(p, 'warrior', c.x, c.y);
-    g.saveToSlot('epoch-ii-named-arenareload');
+    g.autosave();
     return u.id;
   });
   await page.reload();
-  await page.getByTestId('btn-continue').click({ timeout: 15_000 });
   await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
   const back = await page.evaluate((uid) => {
     const g = (window as unknown as W).__epochGame;
     return { arena: g.config.scenario, has: g.units.some((u: any) => u.id === uid) };
   }, id);
   expect(back).toEqual({ arena: 'arena', has: true });
+});
+
+test('AUTOSAVE-SHARED-ACROSS-GAMES: an arena in a second tab never touches the main autosave or Continue', async ({ context }) => {
+  await context.addInitScript(quiet);
+  const main = await context.newPage();
+  await main.goto('/');
+  await main.getByTestId('btn-new').click();
+  await main.getByTestId('btn-start').click();
+  await expect(main.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+  const before = await main.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    g.autosave();
+    const ring = ['epoch-ii-auto-0', 'epoch-ii-auto-1', 'epoch-ii-auto-2'].map((k) => localStorage.getItem(k));
+    return { ring, seed: g.config.seed, scenario: g.config.scenario ?? null };
+  });
+  expect(before.scenario).toBeNull();
+  const arena = await context.newPage();
+  await arena.goto('/?scenario=arena');
+  await expect(arena.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+  await arena.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    g.autosave();
+    g.autosave();
+    (window as unknown as W).__epochApp.doEndTurn();
+  });
+  await arena.waitForTimeout(1500);
+  const ring = await main.evaluate(() => ['epoch-ii-auto-0', 'epoch-ii-auto-1', 'epoch-ii-auto-2'].map((k) => localStorage.getItem(k)));
+  expect(ring).toEqual(before.ring);
+  await main.reload();
+  await main.getByTestId('btn-continue').click({ timeout: 15_000 });
+  await expect(main.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+  const back = await main.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    return { seed: g.config.seed, scenario: g.config.scenario ?? null };
+  });
+  expect(back).toEqual({ seed: before.seed, scenario: null });
 });
