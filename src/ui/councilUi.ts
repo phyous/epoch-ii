@@ -273,7 +273,8 @@ const ADVISOR_CARD_MS = 16000;
 /** Visible time a card gets at least, each time it comes back from under a cover. */
 const ADVISOR_CARD_RESTORE_MS = 5000;
 
-export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () => void } = {}): void {
+export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () => void; lifeMs?: number } = {}): void {
+  const lifeMs = opts.lifeMs ?? ADVISOR_CARD_MS;
   const host = (app.root.querySelector('.play-root') as HTMLElement | null) ?? app.root;
   // One card at a time: a new one replaces any card on screen or held back.
   const prev = host.querySelector('[data-testid="advisor-popup"]');
@@ -371,7 +372,7 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
       // ADVISOR-CARD-REMAINING-TIME: keep the time it had left (so opening and closing
       // dialogs cannot keep it up forever), but never less than 5 s to read it again. A
       // card never visible before it was covered still has its full 16 s (shownMs 0).
-      shownMs = Math.min(shownMs, ADVISOR_CARD_MS - ADVISOR_CARD_RESTORE_MS);
+      shownMs = Math.min(shownMs, Math.max(0, lifeMs - ADVISOR_CARD_RESTORE_MS));
       return;
     }
     if (cityLost()) {
@@ -386,7 +387,7 @@ export function showAdvisorPopup(app: App, l: CouncilLine, opts: { onShown?: () 
       opts.onShown?.();
     }
     shownMs += dt;
-    if (shownMs >= ADVISOR_CARD_MS) {
+    if (shownMs >= lifeMs) {
       // PANEL-X-CLICKTHROUGH-MAP: a press aimed at a button as the card times out is not a map tap.
       noteSurfaceAutoClosed(el);
       close();

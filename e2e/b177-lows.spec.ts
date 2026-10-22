@@ -312,3 +312,34 @@ test('ZERO-SHIELD-FIX-HINT: a 0-shield city names the units eating its shields a
   expect(t).toMatch(/Warriors/);
   expect(t).toMatch(/Fix: disband or rehome/);
 });
+
+test('ADVISOR-CARD-FORCE: the Marshal card can be forced; Thank you closes it without touching the map', async ({ page }) => {
+  await tiny(page);
+  await page.evaluate(() => void (window as unknown as W).__epochApp.moments.demo('advice-marshal'));
+  const pop = page.getByTestId('advisor-popup');
+  await expect(pop).toContainText('The Marshal');
+  const sel = await page.evaluate(() => (window as unknown as W).__epochGame.selectedUnitId);
+  await page.getByTestId('advisor-popup-dismiss').click();
+  await expect(pop).toHaveCount(0, { timeout: 2000 });
+  const after = await page.evaluate(() => ({ sel: (window as unknown as W).__epochGame.selectedUnitId, pv: !!(window as unknown as W).__epochApp.gotoPreview }));
+  expect(after).toEqual({ sel, pv: false });
+});
+
+test('ADVISOR-CARD-FORCE: a self-closing advisor card can be forced and closes by itself', async ({ page }) => {
+  await tiny(page);
+  await page.evaluate(() => void (window as unknown as W).__epochApp.moments.demo('advice-auto'));
+  const pop = page.getByTestId('advisor-popup');
+  await expect(pop).toBeVisible();
+  await expect(pop).toHaveCount(0, { timeout: 8000 });
+});
+
+test('SAVENAME-CLICK-IN-FOCUSED: one click in the untouched default name, then typing, replaces it', async ({ page }) => {
+  await tiny(page);
+  await page.keyboard.press('Control+s');
+  const input = page.getByTestId('save-name-input');
+  await expect(input).toBeFocused();
+  const b = (await input.boundingBox())!;
+  await page.mouse.click(b.x + b.width * 0.6, b.y + b.height / 2);
+  await page.keyboard.type('myname');
+  await expect(input).toHaveValue('myname');
+});

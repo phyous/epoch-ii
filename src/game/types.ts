@@ -914,7 +914,7 @@ export const UNIT_TYPES: UnitType[] = [
   { id: 'elephant', name: 'War Elephant', domain: 'land', attack: 4, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'polytheism', role: 'military', mounted: true, obsoleteBy: 'crusader' },
   { id: 'swordsman', name: 'Legion', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'musketman' },
   // Legacy Epoch unit (no Civ II counterpart; id 'swordsman' is Civ II's Legion and shows that name): kept for old saves, never built.
-  { id: 'legion', name: 'Legion (Epoch)', domain: 'land', attack: 5, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'the_republic', role: 'military', obsoleteBy: 'musketman', unbuildable: true },
+  { id: 'legion', name: 'Legion', domain: 'land', attack: 5, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'the_republic', role: 'military', obsoleteBy: 'musketman', unbuildable: true },
   { id: 'catapult', name: 'Catapult', domain: 'land', attack: 6, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'mathematics', role: 'military', obsoleteBy: 'cannon' },
   { id: 'knight', name: 'Knight', domain: 'land', attack: 4, defense: 2, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'chivalry', role: 'military', mounted: true, obsoleteBy: 'dragoons' },
   { id: 'crusader', name: 'Crusader', domain: 'land', attack: 5, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'monotheism', role: 'military', mounted: true, obsoleteBy: 'dragoons' },

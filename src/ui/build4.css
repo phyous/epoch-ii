@@ -938,4 +938,4 @@ button.btn.armed {
 }
 /* Touch: the armed Buy button of a risky purchase. */
 .btn.armed.armed-danger { background: #8e2a1c; color: #fff; box-shadow: 0 0 0 2px #c0392b; }
-.vet-badge { display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 3px; font-size: 0.7rem; font-weight: 800; line-height: 1.35; color: #2a1d05; background: #e8c86a; vertical-align: 1px; }
+.vet-badge { display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 3px; font-size: var(--fs-micro); font-weight: 800; line-height: 1.35; color: #2a1d05; background: #e8c86a; vertical-align: 1px; }

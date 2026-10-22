@@ -606,6 +606,16 @@ export class Moments {
       case 'historians-screen':
         showHistorians(this.app);
         return Promise.resolve();
+      // ADVISOR-CARD-FORCE (b177): the Marshal's card on demand, and a self-closing one with a
+      // short life (`advice-auto`), so the Thank-you / time-out click-through paths can be
+      // checked on any build: __epochApp.moments.demo('advice-marshal').
+      case 'advice-marshal':
+      case 'advice-auto': {
+        const lines = councilAdvice(g, this.app.playerEmpireBeakers());
+        const l = lines.find((x) => x.id === 'military') ?? lines[0]!;
+        showAdvisorPopup(this.app, { ...l, id: 'military', mood: 'worried' }, kind === 'advice-auto' ? { lifeMs: 2500 } : {});
+        return Promise.resolve();
+      }
       case 'advice': {
         const lines = councilAdvice(g, this.app.playerEmpireBeakers());
         const l = lines.find((x) => x.mood === 'worried') ?? lines[3]!;
