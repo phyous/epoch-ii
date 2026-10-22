@@ -101,3 +101,17 @@ for (const narrow of [false, true])
     );
     expect(cut).toEqual([]);
   });
+
+test('STALE-ADVANCE-TOAST: the "New advance" pill does not linger into the next turn', async ({ page }) => {
+  await tiny(page);
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const app = w.__epochApp;
+    const g = w.__epochGame;
+    app.notifyTechGained([{ tech: 'pottery' }]);
+    const shown = !!document.querySelector('[data-notif="tech-pottery"]');
+    app.notifs.newTurn(g.turn + 1);
+    return { shown, after: !!document.querySelector('[data-notif="tech-pottery"]') };
+  });
+  expect(r).toEqual({ shown: true, after: false });
+});
