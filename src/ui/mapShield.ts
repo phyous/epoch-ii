@@ -82,6 +82,8 @@ const st = {
   seqClosed: false,
   /** REPORT-X-CLICKTHROUGH: the control the sequence started on (any panel, listed or not). */
   pressEl: null as Element | null,
+  /** Last press that started on the map (its own panels re-render: not a panel close). */
+  mapPressAt: -1e9,
   installed: false,
 };
 
@@ -102,11 +104,56 @@ function arm(rect: Rect | null, anywhere: boolean, ms = SHIELD_RECT_MS): void {
   if (rect && rect.right > rect.left && rect.bottom > rect.top) st.rects.push({ r: rect, until: t + ms, since: t });
 }
 
+/**
+ * REPORT-X-CLICKTHROUGH (prod, ~1 in 12 closes after #140): a press aimed at a panel's X can
+ * reach the canvas while the panel is still sliding in (its entry animation moves the X under
+ * the pointer), or just after it re-rendered / closed under a slow press. Any open surface
+ * that is animating shields its rectangle; a surface that closed or re-rendered shields its
+ * last rectangle for SHIELD_SURFACE_MS.
+ */
+export const SHIELD_SURFACE_MS = 350;
+const surfaceRects = new Map<Element, Rect>();
+/** Map-only shields (a closed / re-rendered surface): never swallow a click on a panel. */
+const surfaceShields: { r: Rect; until: number }[] = [];
+function armSurface(r: Rect): void {
+  const t = now();
+  for (let i = surfaceShields.length - 1; i >= 0; i--) if (surfaceShields[i]!.until <= t) surfaceShields.splice(i, 1);
+  surfaceShields.push({ r, until: t + SHIELD_SURFACE_MS });
+}
+function inSurfaceShield(x: number, y: number): boolean {
+  const t = now();
+  return surfaceShields.some((s) => t < s.until && x >= s.r.left && x <= s.r.right && y >= s.r.top && y <= s.r.bottom);
+}
+
+function animating(el: Element): boolean {
+  try {
+    // Entry / exit transitions only (finite, short): a looping pulse on a badge is not motion.
+    return el.getAnimations({ subtree: false }).some((a) => {
+      if (a.playState !== 'running') return false;
+      const t = a.effect?.getComputedTiming();
+      return !!t && Number.isFinite(t.endTime as number) && Number(t.endTime) <= 1500;
+    });
+  } catch {
+    return false;
+  }
+}
+
+function inAnimatingSurface(x: number, y: number): boolean {
+  if (typeof document === 'undefined') return false;
+  for (const el of document.querySelectorAll(MAP_SURFACES)) {
+    if (!openNow(el) || !animating(el)) continue;
+    const r = inflate(el.getBoundingClientRect(), 24);
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}
+
 /** True when a map press at (x, y) belongs to a panel that just closed (and records it). */
 export function mapShieldBlocks(x: number, y: number): boolean {
   const t = now();
   let hit = t < st.anyUntil;
   if (!hit) hit = inShieldRect(x, y, t);
+  if (!hit) hit = inSurfaceShield(x, y) || inAnimatingSurface(x, y);
   if (hit) st.swallowedAt = t;
   return hit;
 }
@@ -130,6 +177,7 @@ export function mapShieldBlocksFollowUp(x: number, y: number): boolean {
  */
 export const SHIELD_AUTO_CLOSE_X_MS = 1200;
 const CLOSE_CONTROLS = '[data-testid$="-close"], [data-testid$="-x"], .turn-report-x, [aria-label="Close"]';
+const DISMISS_CONTROLS = 'button, [role="button"], a[href]';
 
 /** A surface closed by itself (timer): presses aimed at it must not hit the map. */
 export function noteSurfaceAutoClosed(el: Element | null | undefined): void {
@@ -137,7 +185,10 @@ export function noteSurfaceAutoClosed(el: Element | null | undefined): void {
   if (el && el.isConnected) {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) rect = inflate(r, 6);
-    el.querySelectorAll(CLOSE_CONTROLS).forEach((x) => {
+    // MARSHAL-THANKYOU-CLICKTHROUGH: not only an X: every button on a card that went by
+    // itself (Thank you, Don't advise me, Show me, a toast's or moment card's Continue…)
+    // may be what the pointer is travelling to.
+    el.querySelectorAll(`${CLOSE_CONTROLS}, ${DISMISS_CONTROLS}`).forEach((x) => {
       const xr = x.getBoundingClientRect();
       if (xr.width > 0 && xr.height > 0) arm(inflate(xr, 10), false, SHIELD_AUTO_CLOSE_X_MS);
     });
@@ -193,6 +244,7 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
   };
   const onPress = (e: Event) => {
     if (isMap(e.target)) {
+      st.mapPressAt = now();
       st.seqId = -1;
       st.seqClosed = false;
       return;
@@ -262,7 +314,33 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
   // surface still gone when the observer runs counts. Only the panel the press was in counts
   // (its X, its buttons, the drawer's backdrop): another surface closing at the same moment
   // (a menu folding as a HUD button is pressed) is not this press's doing.
-  new MutationObserver(() => {
+  new MutationObserver((muts) => {
+    // REPORT-X-CLICKTHROUGH: remember where each open surface sits; one that closes, or whose
+    // content is replaced (the turn report re-rendering under a held press), shields that spot.
+    const changed = new Set<Element>();
+    for (const m of muts) {
+      const host = m.target instanceof Element ? (m.target.matches(MAP_SURFACES) ? m.target : m.target.closest(MAP_SURFACES)) : null;
+      if (host) changed.add(host);
+    }
+    const byMap = now() - st.mapPressAt < 600;
+    // A surface the player just closed with one of its own buttons is covered by that
+    // button's press shield; this one is for closes nobody chose (timers, the game).
+    const byOwnButton = (el: Element) => now() - st.pressAt < PRESS_TO_CLOSE_MS && !!st.pressEl && (el.contains(st.pressEl) || st.pressSurfaces.includes(el) || !st.pressEl.isConnected);
+    for (const [el, r] of [...surfaceRects]) {
+      if (byOwnButton(el)) {
+        if (!openNow(el) || !el.isConnected) surfaceRects.delete(el);
+        continue;
+      }
+      if (!openNow(el) || !el.isConnected) {
+        surfaceRects.delete(el);
+        if (!byMap) armSurface(r);
+      } else if (changed.has(el) && !byMap) armSurface(r);
+    }
+    for (const el of changed) {
+      if (!el.isConnected || !openNow(el)) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width > 0 && b.height > 0) surfaceRects.set(el, inflate(b, 10));
+    }
     if (now() - st.pressAt >= PRESS_TO_CLOSE_MS || !st.pressSurfaces.length) return;
     if (!st.pressSurfaces.some((el) => !openNow(el))) return;
     if (st.seqId >= 0) st.seqClosed = true;
