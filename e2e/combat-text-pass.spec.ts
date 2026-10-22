@@ -149,7 +149,7 @@ test.describe('COMBAT-ATTACK-RESULT-AMBIGUOUS', () => {
     });
     const a = texts.adj;
     expect(texts.out).toEqual([
-      `Your Archer was destroyed attacking the ${a} Spearman.`,
+      expect.stringMatching(new RegExp(`^Your Archer was destroyed attacking the ${a} Spearman (in|near) \\w+\\.$|^Your Archer was destroyed attacking the ${a} Spearman at \\(0,0\\)\\.$`)),
       `Your Archer destroyed the ${a} Spearman.`,
       `Your Archer damaged the ${a} Spearman.`,
       `Your Spearman repelled the ${a} Catapult.`,
@@ -196,7 +196,7 @@ test.describe('COMBAT-ATTACK-RESULT-AMBIGUOUS', () => {
       a.hideOverlay();
       a.doEndTurn();
     });
-    const re = /Your Archer was destroyed attacking the \w+ Spearman\*?\./;
+    const re = /Your Archer was destroyed attacking the \w+ Spearman\*? (in|near) \w+\./;
     await expect(page.getByTestId('turn-report')).toContainText(re);
     await expect(page.getByTestId('turn-report')).not.toContainText(/: defeated/);
     const notifs = await page.evaluate(() => (window as unknown as W).__epochApp.notifs.items.map((n: any) => n.text));

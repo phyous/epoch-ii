@@ -1151,3 +1151,9 @@ html.reduce-motion .pl-hall.is-built { animation: none; }
   .mo-layer:not(.is-sheet) .mo-controls .mo-count { padding: 2px 0 0; text-align: center; }
   .mo-layer:not(.is-sheet) .mo-skip, .mo-layer:not(.is-sheet) .mo-skipall { justify-content: center; padding: 0 6px; }
 }
+
+/* TECH-PICK-TALLER-THAN-SCREEN (b179): on a phone the stage scrolls (above), but the card's
+   own scroll (max-height: 100%) used overscroll-behavior: none, so the wheel stopped
+   at the card's end and never reached the stage — the Research button stayed below the fold.
+   Chain to the stage (which contains it, so the page never bounces). */
+.mo-stage .mo-card { overscroll-behavior: auto; }

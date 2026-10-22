@@ -762,6 +762,8 @@ export class App {
   /** Right-edge notification stack (task 25). */
   notifs: Notifications | null = null;
   shownCombatFeedbackSeq = 0;
+  shownFeedbackSeqs = new Set<number>();
+  combatFeedbackRetry: number | null = null;
   /** Blocking Science picker gate while researching is null and techs are available. */
   sciencePickerGate = false;
   sciencePickerSelected: string | null = null;
@@ -831,6 +833,17 @@ export class App {
   start(): void {
     const params = new URLSearchParams(location.search);
     const scenario = params.get('scenario');
+    // SCENARIO-URL-RESTARTS (b179): a test scenario starts once; the param leaves the URL so a
+    // refresh offers Continue (the autosave) instead of restarting the scenario at its start.
+    const dropScenarioParam = () => {
+      try {
+        params.delete('scenario');
+        const q = params.toString();
+        history.replaceState(history.state, '', `${location.pathname}${q ? `?${q}` : ''}${location.hash}`);
+      } catch {
+        /* history blocked: keep the URL */
+      }
+    };
     if (scenario === 'tiny' || scenario === 'tiny-duel') {
       this.startGame({
         mapSize: 'tiny',
@@ -839,10 +852,12 @@ export class App {
         seed: 42,
         scenario: 'tiny',
       });
+      dropScenarioParam();
       return;
     }
     if (scenario === 'arena') {
       this.startGame({ mapSize: 'tiny', difficulty: 'chieftain', playerCivId: 0, seed: 42, scenario: 'arena', barbarians: 'off' });
+      dropScenarioParam();
       return;
     }
     this.showTitle();
@@ -1564,6 +1579,7 @@ export class App {
   attachGame(game: Game): void {
     // Per-game UI feedback state: a new or loaded game starts its counters again.
     this.shownCombatFeedbackSeq = 0;
+    this.shownFeedbackSeqs = new Set();
     this.aiFeedbackSeq = -1;
     this.shownNukeSeq = 0;
     this.midTurnTechNames.clear();
@@ -5870,7 +5886,7 @@ export class App {
       if (weAttacked) {
         const mine = `Your ${b.attackerName}`;
         if (b.attackerWins) text = b.defenderDied ? `${mine} destroyed ${foe}.` : `${mine} damaged ${foe}.`;
-        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}.`;
+        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}${b.at ? ` ${g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}.`; // ATTACK-LOSS-LOCATION (b179)
         else text = `${mine} attacked ${foe}; both units survived.`;
       } else {
         const mine = `Your ${b.defenderName}`;
@@ -8723,9 +8739,25 @@ export class App {
       this.renderer.bursts.push({ x: g.lastNuke.x, y: g.lastNuke.y, born: performance.now(), big: true });
       this.requestRender();
     }
-    const fb = g?.lastCombatFeedback ?? null;
-    if (!fb || fb.seq === this.shownCombatFeedbackSeq) return;
-    this.shownCombatFeedbackSeq = fb.seq;
+    // ATTACK-CARD-SKIPPED: our own attacks are queued so a later fight cannot take their card;
+    // one card at a time, oldest of ours first, then the latest fight.
+    const q = g?.playerAttackFeedbackQueue ?? [];
+    for (let i = q.length - 1; i >= 0; i--) if (this.shownFeedbackSeqs.has(q[i]!.seq)) q.splice(i, 1);
+    const last = g?.lastCombatFeedback ?? null;
+    const fb = q.find((x) => x.seq !== this.shownCombatFeedbackSeq && !this.shownFeedbackSeqs.has(x.seq)) ?? (last && last.seq !== this.shownCombatFeedbackSeq && !this.shownFeedbackSeqs.has(last.seq) ? last : null);
+    if (!fb) return;
+    // ATTACK-CARD-SKIPPED: a card that would play under the turn report or a moment card is
+    // held until they are gone (it used to expire unseen behind them).
+    if (this.root.querySelector('[data-testid="turn-report"]:not(.hidden), [data-testid="moment-layer"]')) {
+      if (this.combatFeedbackRetry === null) this.combatFeedbackRetry = window.setTimeout(() => { this.combatFeedbackRetry = null; this.syncCombatFeedback(); }, 400);
+      return;
+    }
+    if (this.combatFeedbackTimer !== null && fb !== last) return; // the card is busy; next one when it hides
+    const qi = q.indexOf(fb);
+    if (qi >= 0) q.splice(qi, 1);
+    this.shownFeedbackSeqs.add(fb.seq);
+    if (this.shownFeedbackSeqs.size > 50) this.shownFeedbackSeqs = new Set([...this.shownFeedbackSeqs].slice(-20));
+    this.shownCombatFeedbackSeq = Math.max(this.shownCombatFeedbackSeq, fb.seq);
     this.clearAttackPreview();
     if (g?.lastCombatAt && this.renderer) {
       const pid = g.config.playerCivId;
@@ -8786,6 +8818,7 @@ export class App {
       window.setTimeout(() => {
         panel.classList.add('hidden');
         panel.classList.remove('combat-feedback-out');
+        this.syncCombatFeedback();
       }, 280);
       this.combatFeedbackTimer = null;
     }, 2400);
