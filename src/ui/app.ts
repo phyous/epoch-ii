@@ -10083,6 +10083,23 @@ export class App {
       this.moodOpen = (ev.currentTarget as HTMLDetailsElement).open;
     });
     decorateAdvice(this, overlay, city);
+    // PROD-PENALTY-HINT (b177-4/9): a row whose switch costs shields says so before the click.
+    overlay.querySelectorAll<HTMLElement>('[data-testid="prod-list"] [data-prod]').forEach((row) => {
+      try {
+        const sw = g.productionSwitchPreview(city, row.dataset.prod!);
+        if (!sw.penalty || sw.from <= sw.shields || row.querySelector('.prod-penalty')) return;
+        const lose = sw.from - sw.shields;
+        const tag = document.createElement('span');
+        tag.className = 'prod-penalty';
+        tag.dataset.testid = 'prod-penalty';
+        tag.textContent = `−${lose}`;
+        tag.title = `Switching category loses ${plural(lose, 'shield')} (keeps ${sw.shields}).`;
+        row.appendChild(tag);
+        row.title = row.title ? `${row.title} · ${tag.title}` : tag.title;
+      } catch {
+        /* preview is advisory */
+      }
+    });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
         // NEXTIDLE follow-up3: never let city-panel prod clicks throw .length

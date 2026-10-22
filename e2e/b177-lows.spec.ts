@@ -174,3 +174,19 @@ test('SETTLER-SENTRY: a selected Settler has Sentry on the main bar, and Skip st
   expect(quiet.ticker).toBe(true);
   await expect(page.getByTestId('btn-sentry')).toBeVisible();
 });
+
+test('PROD-PENALTY-HINT: a production row that changes category shows the shield loss before the click', async ({ page }) => {
+  await tiny(page);
+  await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+    c.production = 'warrior'; c.shields = 10; c.shieldCat = 'unit'; c.preSwitchShields = null;
+    c.buildings = c.buildings.filter((b: string) => b !== 'barracks');
+    g.selectedCityId = c.id;
+    w.__epochApp.cityCatalog = true;
+    w.__epochApp.cityProdTab = 'buildings';
+    w.__epochApp.showCity();
+  });
+  await expect(page.locator('[data-testid="prod-list"] [data-prod="barracks"] [data-testid="prod-penalty"]').first()).toHaveText('−5');
+});
