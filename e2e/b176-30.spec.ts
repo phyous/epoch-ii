@@ -79,7 +79,6 @@ test.describe('b176-30', () => {
     const r = await page.evaluate(() => {
       const w = window as W;
       const g = w.__epochGame;
-      delete g.config.scenario; // a main game: test scenarios autosave apart (b181)
       const first = g.autosave();
       g.turn = 50;
       const orig = Storage.prototype.setItem;
