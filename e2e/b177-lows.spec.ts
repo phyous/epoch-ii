@@ -216,3 +216,30 @@ test('HISTORIANS-FIRST-MENU-CLICK: the first click on Menu over the Historians c
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByTestId('btn-menu')).toHaveAttribute('aria-expanded', 'true');
 });
+
+test('FORTIFY-AUTOADVANCE-MISCLICK: a double press on Fortify does not fortify the next unit too', async ({ page }) => {
+  await tiny(page);
+  const ids = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const pid = g.config.playerCivId;
+    for (const u of g.units) if (u.civId === pid) { u.movesLeft = 0; }
+    const c = g.cities.find((x: any) => x.civId === pid);
+    const a = g.spawnUnit(pid, 'warrior', c.x, c.y);
+    const b = g.spawnUnit(pid, 'warrior', c.x, c.y);
+    g.selectedUnitId = a.id;
+    w.__epochApp.updateHUD();
+    return { a: a.id, b: b.id };
+  });
+  await page.getByTestId('btn-fortify').click();
+  // The bar hands the selection to the next unit ~450 ms later; a second press just after.
+  await expect.poll(() => page.evaluate((b) => (window as unknown as W).__epochGame.selectedUnitId === b, ids.b), { intervals: [20] }).toBe(true);
+  await page.getByTestId('btn-fortify').click();
+  const r = await page.evaluate((ids) => {
+    const g = (window as unknown as W).__epochGame;
+    const f = (id: number) => g.units.find((u: any) => u.id === id).fortified;
+    return { a: f(ids.a), b: f(ids.b), sel: g.selectedUnitId };
+  }, ids);
+  expect(r.a).toBe(true);
+  expect(r.b).toBe(false);
+});

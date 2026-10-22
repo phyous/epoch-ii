@@ -543,6 +543,8 @@ const COINAGE_QUEUE_NOTE = 'Coinage never finishes; change the build to start it
 /** Autosave-warning strips whose height is tracked (STRIP-UNDER-TURN-REPORT). */
 const saveWarnObserved = new WeakSet<HTMLElement>();
 
+const ACT_ADVANCE_GUARD_MS = 600;
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -728,6 +730,8 @@ export class App {
   tilePickPointer: number | null = null;
   /** Map target mode for paradrop / air rebase (next tap picks the tile). */
   /** Map targeting: paradrop zone, airbase, or landing tile for cargo (`unitId` = the ship). */
+  actAdvanceGuard: { action: string; at: number; unitId: number } | null = null;
+  lastBarAction: string | null = null;
   targetMode: null | { kind: 'paradrop' | 'rebase' | 'unload' | 'airlift'; unitId: number; targets: { x: number; y: number }[]; cargoId?: number } = null;
   /** Touch combat preview: first tap shows odds, second tap on the same tile attacks. */
   pendingAttack: null | { unitId: number; x: number; y: number } = null;
@@ -1905,7 +1909,15 @@ export class App {
         this.afterOrdersUi(ev);
         return;
       }
-      this.runUnitAction(btn.dataset.action!, ev, btn);
+      // FORTIFY-AUTOADVANCE-MISCLICK (b177-6): an order that hands the selection to the next
+      // unit ignores a repeat of the same button for a moment, so a double press never gives
+      // the next unit an order meant for the last.
+      const act = btn.dataset.action!;
+      const guard = this.actAdvanceGuard;
+      if (guard && guard.action === act && performance.now() - guard.at < ACT_ADVANCE_GUARD_MS && this.game?.selectedUnitId !== guard.unitId) return;
+      this.actAdvanceGuard = null;
+      this.lastBarAction = act;
+      this.runUnitAction(act, ev, btn);
     });
     // PLAY99: a long-press on an order never opens the browser menu (or Lens); on a
     // disabled order it shows the reason, like a tap.
@@ -3299,7 +3311,10 @@ export class App {
       // MAP-AUTOPAN-AFTER-ACTION: never pan the map under a pointer that is working on it;
       // an off-screen next unit waits for Next / Enter (the disc says so).
       const busy = performance.now() - this.mapPointerAt < 1500;
-      if (this.selectNextMovableUnit({ keepCameraIfVisible: true, onlyIfVisible: busy })) this.updateHUD();
+      if (this.selectNextMovableUnit({ keepCameraIfVisible: true, onlyIfVisible: busy })) {
+        if (this.lastBarAction && g2.selectedUnitId !== id) this.actAdvanceGuard = { action: this.lastBarAction, at: performance.now(), unitId: id };
+        this.updateHUD();
+      }
       else if (busy) {
         g2.selectedUnitId = null;
         this.updateHUD();
