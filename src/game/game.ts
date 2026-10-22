@@ -4559,17 +4559,15 @@ export class Game {
   }
 
   /**
-   * Sentry hook (Civ II): sentried units — and fortified units standing outside a
-   * city — wake when an enemy comes within 2 tiles, with a log line pinned to the unit.
-   * City garrisons stay fortified (they keep their defense bonus).
+   * Sentry hook (Civ II): sentried units wake when an enemy comes within 2 tiles, with a
+   * log line pinned to the unit. FORTIFY-WAKE-EVERY-TURN (b178): as in Civ II, a fortified
+   * unit (in a city or in the field) never wakes by itself: it holds its post.
    */
   wakeSentriesNearEnemies(civId: number): Unit[] {
     const woken: Unit[] = [];
     for (const u of this.units) {
       if (u.civId !== civId || u.embarkedOn !== null) continue;
-      const sentry = u.orders === 'sentry';
-      const fieldFort = u.fortified && !this.cityAt(u.x, u.y);
-      if (!sentry && !fieldFort) continue;
+      if (u.orders !== 'sentry') continue;
       // Wake only for new threats: a static enemy garrison next door does not wake the
       // same sentry every turn (the foes seen at wake-up are remembered).
       const foes = this.enemiesNear(civId, u.x, u.y, 2);

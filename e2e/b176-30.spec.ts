@@ -133,7 +133,7 @@ async function setupField(page: Page): Promise<any> {
 }
 
 test.describe('b176-30 follow-ups', () => {
-  test('WAKE-SPAM: the same foe standing still beside a fortified unit wakes it once', async ({ page }) => {
+  test('WAKE-SPAM: the same foe standing still beside a sentry wakes it once', async ({ page }) => {
     await tiny(page);
     const r = await page.evaluate(() => {
       const w = window as W;
@@ -156,7 +156,7 @@ test.describe('b176-30 follow-ups', () => {
       const sp = g.spawnUnit(p, 'spearman', a.x, a.y);
       const foe = g.spawnUnit(19, 'musketman', b.x, b.y);
       for (const t of [tile(a.x, a.y), tile(b.x, b.y)]) { t.visible[p] = true; t.explored[p] = true; }
-      const fort = () => { sp.fortified = true; sp.orders = 'fortify'; };
+      const fort = () => { sp.fortified = false; sp.orders = 'sentry'; };
       fort();
       const n1 = g.wakeSentriesNearEnemies(p).length;
       fort();
