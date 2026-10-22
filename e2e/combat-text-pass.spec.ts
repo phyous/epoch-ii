@@ -153,7 +153,7 @@ test.describe('COMBAT-ATTACK-RESULT-AMBIGUOUS', () => {
       `Your Archer destroyed the ${a} Spearman.`,
       `Your Archer damaged the ${a} Spearman.`,
       `Your Spearman repelled the ${a} Catapult.`,
-      `Your Spearman was destroyed by the ${a} Catapult.`,
+      expect.stringMatching(new RegExp(`^Your Spearman was destroyed by the ${a} Catapult( (in|near) \\w+| at \\(0,0\\))\\.$`)),
     ]);
     for (const t of texts.out) expect(t).not.toMatch(/: (defeated|victory)/);
   });

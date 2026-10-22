@@ -284,7 +284,7 @@ test.describe('b176-31-36', () => {
     }, id);
     expect(pv.tap).toBeNull();
     expect(pv.hover?.noMoves).toBe(true);
-    expect(pv.hover?.label).toMatch(/^No moves left/);
+    expect(pv.hover?.label).toMatch(/^vs .+ · No moves left$/);
   });
 });
 

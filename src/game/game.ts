@@ -592,6 +592,11 @@ export class Game {
     attackerCivId?: number;
     defenderCivId?: number;
   }) | null = null;
+  /**
+   * ATTACK-CARD-SKIPPED (b179): our own attacks not yet shown on the combat card. A Goto or
+   * end-of-turn attack was overwritten by a later fight (or cleared) before the card showed.
+   */
+  playerAttackFeedbackQueue: NonNullable<Game['lastCombatFeedback']>[] = [];
   combatFeedbackSeq = 0;
   /**
    * Units lost in combat, all civs (Defense Minister casualties / casualty timeline).
@@ -1691,6 +1696,10 @@ export class Game {
         attackerCivId,
         defenderCivId,
       };
+      if (attackerCivId === player) {
+        this.playerAttackFeedbackQueue.push(this.lastCombatFeedback);
+        if (this.playerAttackFeedbackQueue.length > 6) this.playerAttackFeedbackQueue.shift();
+      }
     } else {
       // LOG-FOG-LEAK: a battle between two other powers (barbarians included) is news only
       // when the player sees it happen (Civ II reports no unseen AI battles). Peace score
@@ -4700,13 +4709,13 @@ export class Game {
       const foes = this.enemiesNear(civId, u.x, u.y, 2);
       if (!foes.length) continue;
       const known = new Set(u.knownFoes ?? []);
-      // …but a mobile threat stepping adjacent always wakes it (garrisons in their city do not).
+      // …but any threat adjacent always wakes it. SENTRY-ADJACENT-CITY (b179): as in Civ II,
+      // that includes an enemy garrison in a city next door (once per foe and position).
       const foe = foes.find(
         (o) =>
           this.isThreatTo(o, u) &&
           (!known.has(o.id) ||
             (cheb(this.map, o.x, o.y, u.x, u.y) <= 1 &&
-              !this.cityAt(o.x, o.y) &&
               // WAKE-SPAM: the same foe still standing in the same place is reported once.
               u.lastWake !== `${o.id}@${o.x},${o.y}|${u.x},${u.y}`))
       );
@@ -9956,6 +9965,7 @@ export class Game {
       for (const e of g.logEntries) if (e && !(Array.isArray(e.civIds) && e.civIds.length)) e.legacy = true;
     }
     g.lastCombatFeedback = null;
+    g.playerAttackFeedbackQueue = [];
     g.playerCityLossAlerts = [];
     g.playerLossDisbands = [];
     g.pendingWorldEvent = null;

@@ -254,12 +254,11 @@ test.describe('FOG-FOLLOWUP', () => {
     });
   }
 
-  test('GOTO-PREVIEW-LEAKS-HIDDEN-WATER: G + click on a dark tile previews through the unknown', async ({ page }) => {
+  test('GOTO-PREVIEW-LEAKS-HIDDEN-WATER: a far click on a dark tile previews through the unknown', async ({ page }) => {
+    // (G + click now sends at once with a mouse, GOTO-ONE-CLICK; a far click still previews.)
     await start(page, 4242);
     const w = await hiddenChannel(page);
     await page.waitForTimeout(400);
-    await page.keyboard.press('g');
-    await page.waitForTimeout(200);
     const pt = await tilePoint(page, w.x + 4, w.y);
     await page.mouse.click(pt.x, pt.y);
     await page.waitForTimeout(300);

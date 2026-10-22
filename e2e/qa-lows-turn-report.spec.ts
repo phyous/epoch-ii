@@ -103,7 +103,7 @@ test.describe('turn report: stack, disband and trade are not losses', () => {
       w.__epochApp.doEndTurn();
     }, s);
     const texts = await reportTexts(page);
-    const card = texts.find((t) => /^Your \w+\*? was destroyed by the \w+ Pikeman\*?\.ATK/.test(t));
+    const card = texts.find((t) => /^Your \w+\*? was destroyed by the \w+ Pikeman\*? (in|near) \w+\.ATK/.test(t));
     expect(card, texts.join(' | ')).toBeTruthy();
     expect(texts.join(' | ')).not.toMatch(/lost in the stack|was lost at|units were lost/);
   });
@@ -133,9 +133,9 @@ test.describe('turn report: stack, disband and trade are not losses', () => {
       const city = app.describeTurnDiff({ snap: { units: [], land: new Map() }, battles: [hb] }, []).map((r: any) => r.text);
       return { one, two, city };
     });
-    expect(out.one[0]).toMatch(/^Your Warrior was destroyed by the \w+ Archer\*\.$/);
-    expect(out.two[0]).toMatch(/^Your Warrior was destroyed by the \w+ Archer\* — 2 units lost in the stack\.$/);
-    expect(out.city[0]).toMatch(/^Your Warrior was destroyed by the \w+ Archer\*\.$/);
+    expect(out.one[0]).toMatch(/^Your Warrior was destroyed by the \w+ Archer\* near \w+\.$/);
+    expect(out.two[0]).toMatch(/^Your Warrior was destroyed by the \w+ Archer\* near \w+ — 2 units lost in the stack\.$/);
+    expect(out.city[0]).toMatch(/^Your Warrior was destroyed by the \w+ Archer\* in \w+\.$/);
   });
 
   test('TURN-REPORT-DISBAND-SHOWN-AS-LOST: a support disband beside a foreign unit is not "lost at"', async ({ page }) => {

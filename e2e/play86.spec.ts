@@ -65,8 +65,9 @@ async function finishBuild(page: Page, autoProd?: string) {
 }
 
 test.describe('play86 production', () => {
-  test('Choose Production opens the picker and nothing is auto-picked (default: Ask)', async ({ page }) => {
-    await tiny(page);
+  test('Choose Production opens the picker and nothing is auto-picked (Options: Always ask)', async ({ page }) => {
+    // REPEAT-DEFAULT: unset now repeats units; a chosen Always-ask is honoured.
+    await tiny(page, { prodAsk: 'always' });
     const d = await finishBuild(page);
     expect(d.prod).toBeNull();
     const picker = page.getByTestId('production-picker');

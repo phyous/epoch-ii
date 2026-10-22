@@ -762,6 +762,8 @@ export class App {
   /** Right-edge notification stack (task 25). */
   notifs: Notifications | null = null;
   shownCombatFeedbackSeq = 0;
+  shownFeedbackSeqs = new Set<number>();
+  combatFeedbackRetry: number | null = null;
   /** Blocking Science picker gate while researching is null and techs are available. */
   sciencePickerGate = false;
   sciencePickerSelected: string | null = null;
@@ -1564,6 +1566,7 @@ export class App {
   attachGame(game: Game): void {
     // Per-game UI feedback state: a new or loaded game starts its counters again.
     this.shownCombatFeedbackSeq = 0;
+    this.shownFeedbackSeqs = new Set();
     this.aiFeedbackSeq = -1;
     this.shownNukeSeq = 0;
     this.midTurnTechNames.clear();
@@ -3152,7 +3155,7 @@ export class App {
         u.movesLeft = was;
       }
       if (!pv || pv.kind === 'blocked') return pv;
-      return { ...pv, label: `No moves left · ${pv.label}`, reason: 'No moves left this turn', noMoves: true };
+      return { ...pv, label: `${pv.label} · No moves left`, reason: 'No moves left this turn', noMoves: true };
     }
     const tile = tileAt(g.map, x, y);
     if (!tile || !tile.explored[g.config.playerCivId]) return null;
@@ -3196,7 +3199,13 @@ export class App {
     if (!r) return;
     const badge = pv.label.replace(/ — declares war.*$/, '');
     this.oddsUnitId = pv.unitId;
-    r.oddsPreview = { x, y, pct: pv.pct, label: badge.length > 26 ? `${badge.slice(0, 24)}…` : badge, ...(pv.noMoves ? { muted: true } : {}) };
+    // ODDS-LABEL-ORDER (b179): "19% vs Spearman* · No moves left": the defender first, the
+    // no-moves note last, and a long name is shortened rather than the note.
+    const tail = pv.noMoves ? ' · No moves left' : '';
+    const head = tail && badge.endsWith(tail) ? badge.slice(0, -tail.length) : badge;
+    const cap = Math.max(10, 26 - (tail ? 6 : 0));
+    const shown = (head.length > cap ? `${head.slice(0, cap - 2)}…` : head) + (head === badge ? '' : tail);
+    r.oddsPreview = { x, y, pct: pv.pct, label: shown, ...(pv.noMoves ? { muted: true } : {}) };
     this.requestRender();
     if (!arm) return;
     this.pendingAttack = { unitId: pv.unitId, x, y };
@@ -3439,7 +3448,14 @@ export class App {
       if (cheb(g.map, hit.x, hit.y, u.x, u.y) <= 1) return false;
       if (u.movesLeft <= 0) return false;
     }
-    return this.previewGotoTo(hit.x, hit.y);
+    const used = this.previewGotoTo(hit.x, hit.y);
+    // GOTO-ONE-CLICK (b179): with a mouse, Goto mode (G / the Goto button) already says
+    // "the next click is the destination", as in Civ II: one click sends the unit. Touch
+    // keeps preview-then-confirm, since a tap is easy to misplace.
+    if (!touchLike && this.gotoPreview && this.gotoPreview.unitId === u.id && this.gotoPreview.x === hit.x && this.gotoPreview.y === hit.y) {
+      this.confirmGotoPreview();
+    }
+    return used;
   }
 
   /** Turns a unit needs to walk `path` (roads / rails / non-land domains), from its moves left. */
@@ -4577,6 +4593,14 @@ export class App {
         if (this.actionSheet) {
           this.actionSheet = null;
           this.renderActionBar();
+          return;
+        }
+        // ESC-DESELECT (b179): with nothing else to dismiss, Esc first lets go of the
+        // selected unit; a second Esc opens the game menu.
+        if (g.selectedUnitId != null) {
+          g.selectedUnitId = null;
+          this.updateHUD();
+          this.requestRender();
           return;
         }
         // Nothing left to dismiss: Esc opens the game menu (Options), like classic PC games.
@@ -5860,7 +5884,7 @@ export class App {
         const killed = sheltered ? 0 : Math.max(0, Number(b.stackLost) || 0);
         const extra = !weWon && b.defenderDied && killed > 0 ? ` — ${killed + 1} units lost in the stack` : '';
         if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
-        else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${extra}.` : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
+        else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${b.at ? ` ${g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}${extra}.` /* DEFENSE-LOSS-LOCATION (b179) */ : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
       }
       // Turn-report battle lines match the log/card: name the winner's promotion.
@@ -8702,9 +8726,25 @@ export class App {
       this.renderer.bursts.push({ x: g.lastNuke.x, y: g.lastNuke.y, born: performance.now(), big: true });
       this.requestRender();
     }
-    const fb = g?.lastCombatFeedback ?? null;
-    if (!fb || fb.seq === this.shownCombatFeedbackSeq) return;
-    this.shownCombatFeedbackSeq = fb.seq;
+    // ATTACK-CARD-SKIPPED: our own attacks are queued so a later fight cannot take their card;
+    // one card at a time, oldest of ours first, then the latest fight.
+    const q = g?.playerAttackFeedbackQueue ?? [];
+    for (let i = q.length - 1; i >= 0; i--) if (this.shownFeedbackSeqs.has(q[i]!.seq)) q.splice(i, 1);
+    const last = g?.lastCombatFeedback ?? null;
+    const fb = q.find((x) => x.seq !== this.shownCombatFeedbackSeq && !this.shownFeedbackSeqs.has(x.seq)) ?? (last && last.seq !== this.shownCombatFeedbackSeq && !this.shownFeedbackSeqs.has(last.seq) ? last : null);
+    if (!fb) return;
+    // ATTACK-CARD-SKIPPED: a card that would play under the turn report or a moment card is
+    // held until they are gone (it used to expire unseen behind them).
+    if (this.root.querySelector('[data-testid="turn-report"]:not(.hidden), [data-testid="moment-layer"]')) {
+      if (this.combatFeedbackRetry === null) this.combatFeedbackRetry = window.setTimeout(() => { this.combatFeedbackRetry = null; this.syncCombatFeedback(); }, 400);
+      return;
+    }
+    if (this.combatFeedbackTimer !== null && fb !== last) return; // the card is busy; next one when it hides
+    const qi = q.indexOf(fb);
+    if (qi >= 0) q.splice(qi, 1);
+    this.shownFeedbackSeqs.add(fb.seq);
+    if (this.shownFeedbackSeqs.size > 50) this.shownFeedbackSeqs = new Set([...this.shownFeedbackSeqs].slice(-20));
+    this.shownCombatFeedbackSeq = Math.max(this.shownCombatFeedbackSeq, fb.seq);
     this.clearAttackPreview();
     if (g?.lastCombatAt && this.renderer) {
       const pid = g.config.playerCivId;
@@ -8765,6 +8805,7 @@ export class App {
       window.setTimeout(() => {
         panel.classList.add('hidden');
         panel.classList.remove('combat-feedback-out');
+        this.syncCombatFeedback();
       }, 280);
       this.combatFeedbackTimer = null;
     }, 2400);
@@ -12746,13 +12787,22 @@ export class App {
   cityAutoProd(city: import('../game/types').City): 'ask' | 'repeat' | 'advisor' {
     const v = (city as { autoProd?: string }).autoProd;
     if (v === 'repeat' || v === 'advisor' || v === 'ask') return v;
-    let mode: 'always' | 'smart' | 'never' = 'always';
+    // REPEAT-DEFAULT (b179): a city and an Options setting that were never chosen default to
+    // Repeat (a finished unit is built again; improvements and wonders still ask). An Options
+    // choice the player made, Ask included, is honoured as before.
+    const set = this.storedProdAsk();
+    if (set === null) return 'repeat';
+    return set === 'always' ? 'ask' : 'advisor';
+  }
+
+  /** The Options → Ask for production value the player actually chose, or null if never set. */
+  storedProdAsk(): 'always' | 'smart' | 'never' | null {
     try {
-      mode = this.prefs().prodAsk;
+      const a = (JSON.parse(localStorage.getItem('epoch-ii-prefs') ?? '{}') as { prodAsk?: string }).prodAsk;
+      return a === 'always' || a === 'smart' || a === 'never' ? a : null;
     } catch {
-      /* storage blocked: ask */
+      return null;
     }
-    return mode === 'always' ? 'ask' : 'advisor';
   }
 
   /**
@@ -12840,12 +12890,18 @@ export class App {
       }
       // PLAY86: an Ask city is never auto-picked; it waits for the player's choice.
       if (flag === 'ask') continue;
+      // REPEAT-DEFAULT: the default Repeat only repeats units; a finished improvement or
+      // wonder (or nothing to repeat) still asks.
+      if (!pick && flag === 'repeat' && (city as { autoProd?: string }).autoProd == null && this.storedProdAsk() === null) continue;
       if (!pick) pick = this.suggestProduction(city);
       if (!pick && mode === 'never') {
         pick = canProduce(g.playerCiv, 'coinage') ? 'coinage' : null;
       }
       if (!pick) continue;
+      // An automatic pick must not turn an unset When done into a stored choice.
+      const unset = (city as { autoProd?: string }).autoProd == null;
       g.setProduction(city.id, pick);
+      if (unset) delete (city as { autoProd?: string }).autoProd;
       if (city.production !== pick) continue;
       const name = UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick;
       g.statusMessage = `${city.name} producing ${name}.`;
