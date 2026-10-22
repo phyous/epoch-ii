@@ -29,6 +29,8 @@ async function importSave(page: Page, phone = false): Promise<void> {
     if (await y.count()) await y.click().catch(() => {});
   }
   await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay?.());
+  // A map press right after a dialog closes belongs to that dialog (REPORT-X-CLICKTHROUGH).
+  await page.waitForTimeout(450);
 }
 
 /** Select warrior #277, pan the camera ~25 tiles away, return a visible land tile's client point. */
@@ -142,9 +144,10 @@ test.describe('b176-40 Lows', () => {
   test('at war the diplomacy card offers Cease-fire, not Peace', async ({ page }) => {
     await importSave(page);
     await page.evaluate(() => (window as unknown as W).__epochApp.showDiplo());
-    const btn = page.locator('[data-testid^="diplo-peace-"]:not([hidden])').first();
-    await expect(btn).toBeVisible();
-    await expect(btn).toHaveText('Cease-fire');
+    // DIPLO-DUPLICATE-CEASEFIRE: exactly one Cease-fire on a card at war, and no Peace.
+    const card = page.locator('article.dl-card:has([data-testid^="diplo-cease-"]:not([hidden]))').first();
+    await expect(card.getByRole('button', { name: /^Cease-fire/ })).toHaveCount(1);
+    await expect(card.locator('[data-testid^="diplo-peace-"]')).toBeHidden();
   });
 });
 

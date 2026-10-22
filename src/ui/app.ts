@@ -1919,6 +1919,29 @@ export class App {
       }
     });
     this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('click', (ev) => this.onTurnReportClick(ev));
+    // REPORT-X-CLICKTHROUGH: a slow press on the X while the report re-renders ends on a
+    // fresh X node (the click then targets the report itself): it still closes the report.
+    this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('pointerdown', (ev) => {
+      const xn = (ev.target as HTMLElement).closest?.('[data-testid="btn-turn-report-close"]') ?? null;
+      this.turnReportXNode = xn;
+      this.turnReportXPressAt = xn ? performance.now() : -1e9;
+    }, true);
+    // A press whose X was replaced gets no click at all (its target left the page): close on
+    // the release over the fresh X.
+    window.addEventListener('pointerup', (ev) => {
+      if (performance.now() - this.turnReportXPressAt >= 1500) return;
+      const x = this.root.querySelector('[data-testid="turn-report"]:not(.hidden) [data-testid="btn-turn-report-close"]');
+      const r = x?.getBoundingClientRect();
+      const inX = !!r && ev.clientX >= r.left - 6 && ev.clientX <= r.right + 6 && ev.clientY >= r.top - 6 && ev.clientY <= r.bottom + 6;
+      if (inX && this.turnReportXPressAt > 0) {
+        const pressedNode = this.turnReportXNode;
+        if (pressedNode && !pressedNode.isConnected) {
+          this.turnReportXPressAt = -1e9;
+          this.hideTurnReport(true);
+          this.focusPlayShell();
+        }
+      }
+    }, true);
     this.root.querySelector('[data-testid="tile-info"]')!.addEventListener('click', (ev) => {
       const t = ev.target as HTMLElement;
       if (t.closest('[data-tile-close]')) this.hideTileInfo();
@@ -3556,7 +3579,10 @@ export class App {
     const stack = this.stackMove && this.stackMove.ids.includes(u.id) ? this.stackMove.ids : null;
     this.stackMove = null;
     g.lastMoveBlock = null;
-    g.setGoto(u, pv.gx, pv.gy);
+    g.statusMessage = '';
+    const ordered = g.setGoto(u, pv.gx, pv.gy);
+    // SETTLER-GOTO-SILENT-DROP: a refused Goto never leaves the unit idle without a word.
+    if (!ordered && !pv.intent && !g.lastMoveBlock) this.showToast(g.statusMessage || `${g.getUnitType(u.typeId).name} cannot go to (${pv.gx}, ${pv.gy}).`, 3200);
     if (!stack) this.toastMoveBlock(u.id);
     if (pv.intent) this.gotoIntents.set(u.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
     if (stack) {
@@ -3633,7 +3659,8 @@ export class App {
     const g = this.game;
     if (!g) return [];
     const pid = g.config.playerCivId;
-    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null);
+    // STACK-LIST-STABLE (b177-5): a stable order (oldest first), not the order units last moved.
+    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null).sort((a, b) => a.id - b.id);
     const out: import('../game/types').Unit[] = [];
     for (const u of top) {
       out.push(u);
@@ -3798,6 +3825,10 @@ export class App {
     }
     const where = ownCity ? escAttr(ownCity.name) : `(${x}, ${y})`;
     delete box.dataset.armed;
+    // STACK-LIST-STABLE (b177-5): a re-render of the same tile keeps the list where it was.
+    const prevList = box.querySelector('.uh-list') as HTMLElement | null;
+    const keepScroll = prevList && box.dataset.at === `${x},${y}` ? prevList.scrollTop : 0;
+    box.dataset.at = `${x},${y}`;
     box.innerHTML = `
       <div class="uh-head">
         <span class="uh-title">${glyph('city')} ${where} <span class="muted">· ${units.length} unit${units.length === 1 ? '' : 's'} here</span></span>
@@ -3813,6 +3844,14 @@ export class App {
       <ul class="uh-list" data-testid="stack-picker">${rows}</ul>
       ${hint}`;
     box.classList.remove('hidden');
+    {
+      const list = box.querySelector('.uh-list') as HTMLElement | null;
+      if (list) {
+        if (keepScroll) list.scrollTop = keepScroll;
+        // The map's wheel zoom never takes a wheel meant for the list.
+        list.addEventListener('wheel', (ev) => ev.stopPropagation(), { passive: true });
+      }
+    }
     if (this.renderer) {
       this.renderer.inspectX = x;
       this.renderer.inspectY = y;
@@ -4069,6 +4108,10 @@ export class App {
         ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
     }
     delete box.dataset.armed;
+    // STACK-LIST-STABLE (b177-5): a re-render of the same tile keeps the list where it was.
+    const prevList = box.querySelector('.uh-list') as HTMLElement | null;
+    const keepScroll = prevList && box.dataset.at === `${x},${y}` ? prevList.scrollTop : 0;
+    box.dataset.at = `${x},${y}`;
     box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
     box.classList.remove('hidden');
     // Position near the finger, clamped inside the map stage.
@@ -5553,12 +5596,23 @@ export class App {
     if (this.turnReportTimer !== null) window.clearTimeout(this.turnReportTimer);
     let left = ms;
     let covered = false;
+    // PROD-CHOICE-REOPENS-REPORT: a production / research picker hides the report (CSS); once
+    // the player has answered it the report stays closed (its lines stay in the Log): only an
+    // audience, herald or prompt that interrupted it gives it back its reading time.
+    let pickerCover = false;
+    const picker = () => !!this.root.querySelector('[data-testid="overlay"]:not(.hidden) .science-picker-modal');
     const step = 250;
     const tick = () => {
       if (this.turnReportCovered()) {
         covered = true;
+        if (picker()) pickerCover = true;
       } else if (covered) {
         covered = false;
+        if (pickerCover) {
+          this.turnReportTimer = null;
+          this.hideTurnReport();
+          return;
+        }
         left = ms;
       } else if (this.root.querySelector('[data-testid="turn-report"]:hover')) {
         // TURNREPORT-X-CLICKTHROUGH: never fade out from under the mouse (it may be on the X);
@@ -5576,6 +5630,7 @@ export class App {
       this.turnReportTimer = window.setTimeout(tick, step);
     };
     covered = this.turnReportCovered();
+    pickerCover = covered && picker();
     this.turnReportTimer = window.setTimeout(tick, step);
   }
 
@@ -5853,9 +5908,16 @@ export class App {
     }
   }
 
+  turnReportXPressAt = -1e9;
+  turnReportXNode: Element | null = null;
+
   onTurnReportClick(ev: Event): void {
     const t = ev.target as HTMLElement;
-    if (t.closest('[data-testid="btn-turn-report-close"]')) {
+    const me = ev as MouseEvent;
+    const xNow = this.root.querySelector('[data-testid="btn-turn-report-close"]')?.getBoundingClientRect();
+    const onFreshX = performance.now() - this.turnReportXPressAt < 1500 && !!xNow && me.clientX >= xNow.left - 6 && me.clientX <= xNow.right + 6 && me.clientY >= xNow.top - 6 && me.clientY <= xNow.bottom + 6;
+    this.turnReportXPressAt = -1e9;
+    if (t.closest('[data-testid="btn-turn-report-close"]') || onFreshX) {
       this.hideTurnReport(true);
       this.focusPlayShell();
       return;
@@ -7256,7 +7318,13 @@ export class App {
         }
         if (improve && this.improveMenuOpen) sheetHtml = `<div class="act-sheet act-sheet-improve"><div class="act-sheet-title">Terrain work</div>${improve}</div>`;
         if (this.actionSheet === 'build' && B.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-build"><div class="act-sheet-title">Terrain work</div><div class="act-sheet-grid">${B.join('')}</div></div>`;
-        if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div><p class="act-sheet-why hidden" data-testid="act-sheet-why" role="status" aria-live="polite"></p></div>`;
+        // MOVE-ALL-NEXT-TO-DISBAND (b177-5): Disband never sits beside Move all: it closes the
+        // sheet, after a divider, styled as danger.
+        const isDisband = (h: string) => /data-action="disband"/.test(h);
+        const moreSafe = more.filter((h) => !isDisband(h));
+        const moreDanger = more.filter(isDisband);
+        const moreGrid = `${moreSafe.join('')}${moreDanger.length && moreSafe.length ? '<div class="act-sheet-divider" role="separator" data-testid="act-sheet-divider"></div>' : ''}${moreDanger.join('')}`;
+        if (this.actionSheet === 'more' && more.length) sheetHtml = `<div class="act-sheet" data-testid="action-sheet-more"><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${moreGrid}</div><p class="act-sheet-why hidden" data-testid="act-sheet-why" role="status" aria-live="polite"></p></div>`;
         // Closed, the More orders still live in the DOM (hidden): the ☰ Orders menu lists them.
         else if (more.length) hiddenSheetHtml = `<div class="act-sheet" data-testid="action-sheet-more" hidden><div class="act-sheet-title">More orders</div><div class="act-sheet-grid">${more.join('')}</div></div>`;
       }
@@ -11200,7 +11268,7 @@ export class App {
           </div>
           <div class="dl-actions">
             <button type="button" class="btn btn--secondary btn--sm dl-meet diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}" aria-label="Meet ${escAttr(g.leaderOf(c.id))} of the ${escAttr(c.name)}">${glyph('diplo')}Meet</button>
-            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}" aria-label="Cease-fire with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Already at peace"'}>Cease-fire</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}" aria-label="Peace with the ${escAttr(c.name)}: open the audience"${rel === 'Cease-fire' ? '' : ` disabled hidden title="${atWar ? 'A cease-fire comes first' : 'Already at peace'}"`}>Peace</button>
             <button type="button" class="btn btn--secondary btn--sm" data-cease="${c.id}" data-testid="diplo-cease-${c.id}" aria-label="Cease-fire with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Not at war"'}>Cease-fire</button>
             ${hasEmbassy && !atWar ? `<button type="button" class="btn btn--secondary btn--sm" data-ally="${c.id}" data-testid="diplo-ally-${c.id}" aria-label="Alliance with the ${escAttr(c.name)}: open the audience">Alliance</button>` : ''}
             ${atWar ? '' : `<button type="button" class="btn btn--danger btn--sm" data-war="${c.id}" data-testid="diplo-war-${c.id}" aria-label="Declare war on the ${escAttr(c.name)}">${glyph('sword')}War</button>`}
