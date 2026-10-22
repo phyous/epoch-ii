@@ -36,9 +36,10 @@ test.describe('b176-31-36', () => {
       const g = (window as W).__epochGame;
       return { refused: g.diplo.stats.tributeRefused, pending: g.pendingDiplomacy.length };
     });
-    await page.getByTestId('diplo-event-x').click();
+    // CEASEFIRE-NO-X (b180): the demand has no ✕ at all, and Esc is not an answer.
+    await expect(page.getByTestId('diplo-event-x')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(modal).toBeVisible();
-    await expect(page.getByTestId('de-need-choice')).toBeVisible();
     const after = await page.evaluate(() => {
       const g = (window as W).__epochGame;
       return { refused: g.diplo.stats.tributeRefused, pending: g.pendingDiplomacy.length };
