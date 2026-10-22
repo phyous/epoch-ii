@@ -55,3 +55,49 @@ test('FORTIFY-WAKE-EVERY-TURN / NEXT-UNIT-REPROMPT: a fortified unit in the fiel
   });
   expect(r).toEqual({ woke: 0, reprompt: 0, fortified: true, orders: 'fortify' });
 });
+
+for (const narrow of [false, true])
+  test(`CANT-SUPPORT-TRUNCATED (narrow=${narrow}): the "Can't support" flag is never cut off`, async ({ page }) => {
+    await tiny(page);
+    const id = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      w.__epochApp.hideOverlay();
+      const pid = g.config.playerCivId;
+      const civ = g.civs[pid];
+      civ.government = 'senate';
+      civ.anarchyTurns = 0;
+      for (const t of ['tactics', 'fundamentalism', 'ceremonial_burial', 'feudalism', 'iron_working', 'bronze_working', 'horseback_riding']) if (!civ.techs.includes(t)) civ.techs.push(t);
+      const city = g.cities.find((c: any) => c.civId === pid)!;
+      g.units = g.units.filter((u: any) => u.homeCityId !== city.id && !(u.x === city.x && u.y === city.y));
+      Object.assign(g.map.tiles[city.y][city.x], { terrain: 'jungle', pollution: true, special: null, river: false, road: false, rail: false, improvement: null });
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const t = g.map.tiles[city.y + dy]?.[city.x + dx];
+          if (t && (dx || dy)) Object.assign(t, { terrain: 'ocean', pollution: false, special: null, river: false, improvement: null, road: false, rail: false });
+        }
+      city.size = 2;
+      city.worked = [{ dx: -1, dy: 1 }, { dx: 1, dy: 1 }];
+      city.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+      city.buildings = ['palace', 'temple'];
+      city.production = 'warrior';
+      city.queue = [];
+      g.selectedCityId = city.id;
+      w.__epochApp.cityCatalog = true;
+      w.__epochApp.cityProdTab = 'units';
+      w.__epochApp.showCity();
+      return city.id;
+    });
+    void id;
+    const flags = page.locator('[data-testid^="prod-support-flag-"]');
+    await expect(flags.first()).toBeAttached();
+    // The catalogue column is narrow on small desktops / split windows: squeeze it.
+    if (narrow) await page.evaluate(() => { for (const l of document.querySelectorAll('[data-testid="prod-list"]')) (l as HTMLElement).style.width = '270px'; });
+    const cut = await flags.evaluateAll((els) =>
+      els
+        .filter((e) => (e as HTMLElement).offsetParent)
+        .map((e) => ({ t: e.textContent, sw: e.scrollWidth, cw: (e as HTMLElement).clientWidth }))
+        .filter((m) => m.sw > m.cw + 1)
+    );
+    expect(cut).toEqual([]);
+  });
