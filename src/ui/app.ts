@@ -4287,7 +4287,14 @@ export class App {
       const fc = g.cityAt(tile.x, tile.y);
       const pid = g.config.playerCivId;
       const seen = !!fc && fc.civId !== pid && !!g.map.tiles[tile.y]?.[tile.x]?.explored?.[pid];
-      const tip = seen ? `${fc!.name} (${CIVS[fc!.civId]?.adjective ?? 'foreign'}) · size ${fc!.size}${(g.playerCiv.atWar ?? []).includes(fc!.civId) ? ' · at war' : ''}` : '';
+      let tip = seen ? `${fc!.name} (${CIVS[fc!.civId]?.adjective ?? 'foreign'}) · size ${fc!.size}${(g.playerCiv.atWar ?? []).includes(fc!.civId) ? ' · at war' : ''}` : '';
+      // CITY-HOVER-NO-ODDS (b178): with an attacker beside it, the city's tip carries the odds
+      // against its best defender too (the tip must never stand in for the odds badge).
+      if (tip && !this.gotoMode && !this.targetMode) {
+        const pv = this.attackPreviewAt(tile.x, tile.y, true);
+        if (pv && pv.kind === 'fight') tip += ` · ${pv.pct}% ${pv.label.replace(/ — declares war.*$/, '')}`;
+        else if (pv && pv.kind === 'capture') tip += ` · ${pv.label}`;
+      }
       if (canvas.title !== tip) canvas.title = tip;
       canvas.dataset.hoverCity = tip;
     }
