@@ -243,3 +243,32 @@ test('FORTIFY-AUTOADVANCE-MISCLICK: a double press on Fortify does not fortify t
   expect(r.a).toBe(true);
   expect(r.b).toBe(false);
 });
+
+test('AUTO-BOARD-TOAST: walking a land unit onto our ship says it boarded', async ({ page }) => {
+  await tiny(page);
+  const ok = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const pid = g.config.playerCivId;
+    for (let y = 2; y < g.map.height - 2; y++)
+      for (let x = 2; x < g.map.width - 2; x++) {
+        const t = g.map.tiles[y][x];
+        if (t.terrain !== 'ocean' || g.unitsAt(x, y).length) continue;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const l = g.map.tiles[y + dy]?.[x + dx];
+          if (!l || l.terrain === 'ocean' || g.cityAt(x + dx, y + dy) || g.unitsAt(x + dx, y + dy).length) continue;
+          g.spawnUnit(pid, 'trireme', x, y);
+          const u = g.spawnUnit(pid, 'warrior', x + dx, y + dy);
+          u.movesLeft = 1;
+          g.selectedUnitId = u.id;
+          g.moveUnit(u, x, y);
+          w.__epochApp.updateHUD();
+          return u.embarkedOn != null;
+        }
+      }
+    return null;
+  });
+  test.skip(ok === null, 'no coast');
+  expect(ok).toBe(true);
+  await expect(page.getByTestId('ui-toast')).toContainText(/boarded the Trireme/);
+});

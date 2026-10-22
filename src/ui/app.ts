@@ -8221,6 +8221,13 @@ export class App {
   }
 
   updateHUD(): void {
+    {
+      const ab = this.game?.lastAutoBoard;
+      if (ab && this.game) {
+        this.game.lastAutoBoard = null;
+        this.showToast(ab.text, 3200);
+      }
+    }
     const g = this.game;
     if (!g) return;
     noticeAiLaunches(this);

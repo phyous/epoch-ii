@@ -655,6 +655,8 @@ export class Game {
   philosophyClaimed = false;
   saveVersion = 2;
   /** Turns with no combat anywhere (Civ II peace score, VIC-07). Persisted. */
+  /** Transient (not saved): the player's last walk-on boarding, for the UI to announce. */
+  declare lastAutoBoard?: { unitId: number; text: string } | null;
   peaceTurns = 0;
   /**
    * Score per seated civ over time, sampled every 5 turns (end-screen history chart,
@@ -2899,6 +2901,8 @@ export class Game {
       unit.fortifyTurns = 0;
       this.clearGoto(unit);
       this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info', undefined, [unit.civId]);
+      // AUTO-BOARD-SILENT (b177-6): the UI says so out loud (a toast), not only in the log.
+      if (unit.civId === this.config.playerCivId) this.lastAutoBoard = { unitId: unit.id, text: `${ut.name} boarded the ${this.getUnitType(transport.typeId).name} at (${x}, ${y}). Use Unload to land it.` };
       this.refreshVision(unit.civId);
       return true;
     }
