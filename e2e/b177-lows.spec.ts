@@ -145,3 +145,12 @@ test('FOREIGN-STACK-SHARE: a foreign city destroyed in view of the player is in 
   test.skip(r === null, 'no third civ');
   expect(r).toBeGreaterThan(0);
 });
+
+test('IRON-WORKING-LEGION: Iron Working unlocks the Legion (Civ II name), not a Swordsman', async ({ page }) => {
+  await tiny(page);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    return { name: g.getUnitType('swordsman').name };
+  });
+  expect(r.name).toBe('Legion');
+});
