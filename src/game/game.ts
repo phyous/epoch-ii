@@ -4749,7 +4749,8 @@ export class Game {
       u.fortified = false;
       u.fortifyTurns = 0;
       woken.push(u);
-      const msg = `${name} wakes: ${foeName} spotted nearby (${foe.x},${foe.y}).`;
+      // b183 SENTRY-WAKE-COORDS: say where as the death toasts do ('near Thebes'), not (x,y).
+      const msg = `${name} wakes: ${foeName} spotted ${this.combatPlaceLabel(foe.x, foe.y)}.`;
       if (civId === this.config.playerCivId) this.log(msg, 'combat', u);
       else this.logQuiet(msg, 'combat', u);
     }
