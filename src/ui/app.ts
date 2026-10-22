@@ -532,6 +532,8 @@ export function cityLossFootnotes(messages: string[]): string[] {
 const DISBAND_ARM_MS = 8000;
 /** SETTLER-JOIN-CITY-NO-CONFIRM: how long a first Join City tap waits for the second. */
 const JOIN_ARM_MS = 5000;
+/** b183 JOIN-TOAST-SHORT: the "grows to size" confirmation outlasts the 1.8s default. */
+const JOIN_DONE_TOAST_MS = 4000;
 /** BUY-CONFIRM-WINDOW-SHORT: the touch Buy tap-again window (same as Disband). */
 const BUY_ARM_MS = 8000;
 /** DISBAND-CONFIRM-TOAST: the toast shown on the first Disband press. */
@@ -815,12 +817,9 @@ export class App {
     // SAVE-STORAGE-FULL: upgrade an older save store (smaller bodies, thumbnails out of the
     // index) in the background; an open Save/Load list then shows the freed space.
     (window as unknown as { __epochSaveStore: typeof saveStoreDebug }).__epochSaveStore = saveStoreDebug;
-    scheduleSaveMigration(() => {
-      const host = this.root.querySelector('[data-testid="saves-modal"]');
-      if (!host) return;
-      if (this.screen === 'saves') this.showSaves();
-      else if (this.screen === 'title') this.showSaves(true);
-    });
+    // b183 SAVE-STORAGE-RACE: update in place (meter, sizes, pictures); a full rebuild here
+    // could land right after Save/Load opens and pull its controls out from under a tap.
+    scheduleSaveMigration(() => refreshSavesInPlace(this));
     // THUMB-HALF-SIZE: older 180x120 thumbnails are re-encoded at 90x60 in idle slices.
     (window as unknown as { __epochThumbShrink: typeof thumbShrinkDebug }).__epochThumbShrink = thumbShrinkDebug;
     scheduleThumbShrink(() => {
@@ -6330,7 +6329,7 @@ export class App {
         if (g.joinCity(u)) {
           sfxUiConfirm();
           this.selectNextMovableUnit();
-          if (city) this.showToast(`${city.name} grows to size ${city.size}.`);
+          if (city) this.showToast(`${city.name} grows to size ${city.size}.`, JOIN_DONE_TOAST_MS);
         } else {
           this.showToast(g.statusMessage || 'Cannot join this city.');
         }
