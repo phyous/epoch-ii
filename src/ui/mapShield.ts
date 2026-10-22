@@ -323,7 +323,14 @@ export function installMapShield(isMap: (t: EventTarget | null) => boolean): voi
       if (host) changed.add(host);
     }
     const byMap = now() - st.mapPressAt < 600;
+    // A surface the player just closed with one of its own buttons is covered by that
+    // button's press shield; this one is for closes nobody chose (timers, the game).
+    const byOwnButton = (el: Element) => now() - st.pressAt < PRESS_TO_CLOSE_MS && !!st.pressEl && (el.contains(st.pressEl) || st.pressSurfaces.includes(el) || !st.pressEl.isConnected);
     for (const [el, r] of [...surfaceRects]) {
+      if (byOwnButton(el)) {
+        if (!openNow(el) || !el.isConnected) surfaceRects.delete(el);
+        continue;
+      }
       if (!openNow(el) || !el.isConnected) {
         surfaceRects.delete(el);
         if (!byMap) armSurface(r);
