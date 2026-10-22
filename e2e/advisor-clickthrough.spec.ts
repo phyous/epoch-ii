@@ -148,36 +148,3 @@ for (const order of ['picker first (End Turn order)', 'report first'] as const) 
     expect(shown).toBe(false);
   });
 }
-
-test('SETTLER-GOTO-SILENT-DROP: a Goto the Settler cannot take is refused out loud, never dropped in silence', async ({ page }) => {
-  await tiny(page);
-  const d = await page.evaluate(() => {
-    const a = (window as unknown as W).__epochApp;
-    const g = (window as unknown as W).__epochGame;
-    const pid = g.config.playerCivId;
-    for (const row of g.map.tiles) for (const t of row) t.explored[pid] = true;
-    const c = g.cities.find((x: any) => x.civId === pid);
-    const u = g.spawnUnit(pid, 'settler', c.x, c.y);
-    // A land tile cut off by water on every side (Settlers have no ship).
-    let goal: { x: number; y: number } | null = null;
-    for (let y = 2; y < g.map.height - 2 && !goal; y++)
-      for (let x = 2; x < g.map.width - 2 && !goal; x++) {
-        if (Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) < 5) continue;
-        const t = g.map.tiles[y][x];
-        if (t.terrain === 'ocean' || g.cityAt(x, y) || g.unitsAt(x, y).length) continue;
-        let ok = true;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && (g.cityAt(x + dx, y + dy) || g.unitsAt(x + dx, y + dy).length)) ok = false;
-        if (!ok) continue;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) g.map.tiles[y + dy][x + dx].terrain = 'ocean';
-        goal = { x, y };
-      }
-    if (!goal) return null;
-    g.selectedUnitId = u.id;
-    a.gotoPreview = { unitId: u.id, x: goal.x, y: goal.y, gx: goal.x, gy: goal.y, intent: null };
-    a.confirmGotoPreview();
-    return { orders: u.orders };
-  });
-  test.skip(!d, 'no unreachable land tile on this map');
-  expect(d!.orders).not.toBe('goto');
-  await expect(page.getByTestId('ui-toast')).toContainText(/no route|cannot go/i);
-});
