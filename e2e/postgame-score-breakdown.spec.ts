@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { asMainGame } from './b176-helpers';
 
 /**
  * POSTGAME-SCORE-BREAKDOWN-EMPTY (b175, an AI space-race defeat): the end screen's
@@ -49,6 +50,7 @@ test.describe('POSTGAME-SCORE-BREAKDOWN-EMPTY + science defeat', () => {
   test('an AI colony ship landing: breakdown shown, science-defeat wording, countdown cleared, final autosave', async ({ page }) => {
     test.setTimeout(120_000);
     await boot(page);
+    await asMainGame(page);
     const s = await page.evaluate(() => {
       const w = window as unknown as W;
       const g = w.__epochGame;
@@ -112,6 +114,7 @@ test.describe('POSTGAME-SCORE-BREAKDOWN-EMPTY + science defeat', () => {
 
   test('victory and elimination screens show the breakdown too; elimination autosaves its final state once', async ({ page }) => {
     await boot(page);
+    await asMainGame(page);
     // A time victory for the player.
     await page.evaluate(() => {
       const w = window as unknown as W;

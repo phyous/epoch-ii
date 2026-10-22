@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { asMainGame } from './b176-helpers';
 import { PNG } from 'pngjs';
 import { prefs, OLD_BODIES, type W } from './save-storage-fixture';
 import { quickSaveMigrationTests, waitMigrated, LATE_JSON } from './save-storage-followups-fixture';
@@ -175,6 +176,7 @@ function overlap(a: { x: number; y: number; width: number; height: number }, b: 
 
 async function stripWithReport(page: Page): Promise<void> {
   await tiny(page);
+  await asMainGame(page);
   // Autosave fails at End Turn (storage full): the strip comes up, and the turn report too.
   await page.evaluate(() => {
     const w = window as unknown as W;

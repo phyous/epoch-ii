@@ -91,7 +91,7 @@ test('ARENA-URL-RESUME: after the arena starts, ?scenario=arena leaves the URL a
   expect(back).toEqual({ arena: 'arena', has: true });
 });
 
-test('AUTOSAVE-SHARED-ACROSS-GAMES: an arena in a second tab never touches the main autosave or Continue', async ({ context }) => {
+for (const sc of ['arena', 'tiny'] as const) test(`AUTOSAVE-SHARED-ACROSS-GAMES: ${sc} in a second tab never touches the main autosave or Continue`, async ({ context }) => {
   await context.addInitScript(quiet);
   const main = await context.newPage();
   await main.goto('/');
@@ -106,7 +106,7 @@ test('AUTOSAVE-SHARED-ACROSS-GAMES: an arena in a second tab never touches the m
   });
   expect(before.scenario).toBeNull();
   const arena = await context.newPage();
-  await arena.goto('/?scenario=arena');
+  await arena.goto(`/?scenario=${sc}`);
   await expect(arena.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
   await arena.evaluate(() => {
     const g = (window as unknown as W).__epochGame;
@@ -115,6 +115,7 @@ test('AUTOSAVE-SHARED-ACROSS-GAMES: an arena in a second tab never touches the m
     (window as unknown as W).__epochApp.doEndTurn();
   });
   await arena.waitForTimeout(1500);
+  expect(await arena.evaluate((k) => !!localStorage.getItem(k), `epoch-ii-scenario-auto-${sc}`)).toBe(true);
   const ring = await main.evaluate(() => ['epoch-ii-auto-0', 'epoch-ii-auto-1', 'epoch-ii-auto-2'].map((k) => localStorage.getItem(k)));
   expect(ring).toEqual(before.ring);
   await main.reload();
