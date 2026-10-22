@@ -7065,10 +7065,11 @@ export class App {
           disabled: ut.domain === 'air',
           reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
         });
-        P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
+        P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn', ...(ut.settler ? { cls: 'act-rank-lo' } : {}) });
         // SETTLER-SENTRY (b177-10): a Settler parked for later is put on Sentry from the main
         // bar (Skip only lasts a turn and re-prompts every turn).
-        (ut.settler ? P : S).push(btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' }));
+        // SETTLER-SENTRY-390 (b178): on a 4-slot phone bar Sentry outranks Skip (Space still skips).
+        (ut.settler ? P : S).push(btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles', ...(ut.settler ? { cls: 'act-rank-hi' } : {}) }));
       }
       if (ownCityHere && ut.domain === 'land' && u.embarkedOn === null && !(u as { awaitShip?: boolean }).awaitShip && this.isCoastal(u.x, u.y)) {
         S[S.length] = btn('await-ship', 'Wait for ship', glyph('sentry'), {
@@ -7463,6 +7464,9 @@ export class App {
     const a = m ? m[1]! : '';
     if (a === 'found') return 0;
     if (/aria-disabled="true"|\sdisabled[\s>]/.test(html.split('>')[0]!)) return 20;
+    const open = html.split('>')[0]!;
+    if (/act-rank-hi/.test(open)) return 2;
+    if (/act-rank-lo/.test(open)) return 7.5;
     const R: Record<string, number> = {
       found: 0,
       'spy-menu': 1,
