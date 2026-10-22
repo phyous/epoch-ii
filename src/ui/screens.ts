@@ -688,6 +688,16 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
     saveNameEdited = true;
     saveNameLive = nameInput.value;
   });
+  // SAVENAME-CLICK-IN-FOCUSED (b177-4/5): a click in the pre-selected, untouched default
+  // used to drop the selection (caret at the click), so typing appended to the date name.
+  // While the name is untouched, the first mouseup keeps the whole name selected.
+  let clickSelected = false;
+  nameInput.addEventListener('mouseup', (ev) => {
+    if (saveNameEdited || clickSelected) return;
+    clickSelected = true;
+    ev.preventDefault();
+    nameInput.select();
+  });
   // SAVE-NAME-FAST-TYPING: the field's keyup / keypress never reach a global handler either.
   for (const t of ['keyup', 'keypress'] as const) nameInput.addEventListener(t, (ev) => ev.stopPropagation());
 }

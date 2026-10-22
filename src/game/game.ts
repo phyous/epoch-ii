@@ -655,6 +655,8 @@ export class Game {
   philosophyClaimed = false;
   saveVersion = 2;
   /** Turns with no combat anywhere (Civ II peace score, VIC-07). Persisted. */
+  /** Transient (not saved): the player's last walk-on boarding, for the UI to announce. */
+  declare lastAutoBoard?: { unitId: number; text: string } | null;
   peaceTurns = 0;
   /**
    * Score per seated civ over time, sampled every 5 turns (end-screen history chart,
@@ -2490,6 +2492,19 @@ export class Game {
     return best.x === unit.x && best.y === unit.y ? null : { x: best.x, y: best.y };
   }
 
+  /**
+   * GOTO-WATER-BOARD-HINT (b177-5): Goto never plans a sea crossing (faithful), but a land
+   * unit refused one is told how to cross when an own ship with room is near.
+   */
+  boardHint(unit: Unit): string {
+    const ship = this.units.find((s) => {
+      if (s.civId !== unit.civId || s.id === unit.id) return false;
+      const room = this.getUnitType(s.typeId).transport ?? 0;
+      return room > (s.cargo?.length ?? 0) && cheb(this.map, s.x, s.y, unit.x, unit.y) <= 3;
+    });
+    return ship ? ` Move onto the ${this.getUnitType(ship.typeId).name} at (${ship.x}, ${ship.y}) to board.` : '';
+  }
+
   setGoto(unit: Unit, gx: number, gy: number): boolean {
     gx = wrapX(this.map, gx);
     if (gx === unit.x && gy === unit.y) return false;
@@ -2510,7 +2525,7 @@ export class Game {
     const goalTile = this.map.tiles[gy]?.[gx];
     if (ut0.domain === 'land' && goalTile && isOcean(goalTile) && Array.isArray(goalTile.visible) && goalTile.visible[unit.civId] && !this.cityAt(gx, gy) && !this.canUnitEnter(unit, gx, gy)) {
       if (unit.civId === this.config.playerCivId) {
-        const msg = `${ut0.name} cannot cross water without a ship.`;
+        const msg = `${ut0.name} cannot cross water without a ship.${this.boardHint(unit)}`;
         this.log(msg, 'info', unit);
         this.statusMessage = msg;
       }
@@ -2530,6 +2545,8 @@ export class Game {
     }
     if (!path.length) {
       this.log('No path to that tile.', 'info', undefined, [unit.civId]);
+      // SETTLER-GOTO-SILENT-DROP: the refusal is said, not only logged.
+      if (unit.civId === this.config.playerCivId) this.statusMessage = `${ut0.name}: no route to (${gx}, ${gy}).${ut0.domain === 'land' ? this.boardHint(unit) : ''}`;
       return false;
     }
     unit.fortified = false;
@@ -2884,6 +2901,8 @@ export class Game {
       unit.fortifyTurns = 0;
       this.clearGoto(unit);
       this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info', undefined, [unit.civId]);
+      // AUTO-BOARD-SILENT (b177-6): the UI says so out loud (a toast), not only in the log.
+      if (unit.civId === this.config.playerCivId) this.lastAutoBoard = { unitId: unit.id, text: `${ut.name} boarded the ${this.getUnitType(transport.typeId).name} at (${x}, ${y}). Use Unload to land it.` };
       this.refreshVision(unit.civId);
       return true;
     }
@@ -3058,6 +3077,9 @@ export class Game {
     u.movesLeft = 0;
     u.fortified = false;
     u.fortifyTurns = 0;
+    // GOTO-SURVIVES-UNLOAD (b177-7): a Goto queued before the landing must not re-fire next
+    // turn and walk the unit back aboard; landing is a fresh start (player units).
+    if (u.civId === this.config.playerCivId) this.clearGoto(u);
     if (u.orders === 'sentry' || u.orders === 'sleep') u.orders = 'none';
     // AI-DISEMBARK-LEAKS-TO-PLAYER-LOG: bare "Spearman disembarked." used to fire for every
     // civ and hijack the ticker / turn report (often from fog). Only report what the
@@ -3902,6 +3924,10 @@ export class Game {
     // Civ II: routes to a captured or destroyed city are cancelled.
     dropRoutesTo(city, this.cities);
     const civIds = [newCiv, oldCiv];
+    // FOREIGN-STACK-SHARE (b177-8): a fall the player watched (city tile in view) is reported
+    // to them too; the city label used to vanish with no word of who took or razed it.
+    const pid = this.config.playerCivId;
+    if (!civIds.includes(pid) && tileAt(this.map, city.x, city.y)?.visible?.[pid]) civIds.push(pid);
     if (city.size <= 0) {
       // Civ II: a size-1 city that loses its last citizen is destroyed.
       const text = `${city.name} was destroyed by the ${CIVS[newCiv]?.name ?? 'invaders'}!${spoils}`;
@@ -4514,7 +4540,8 @@ export class Game {
     unit.orders = 'sleep';
     unit.movesLeft = 0;
     const name = UNIT_TYPES.find((u) => u.id === unit.typeId)?.name ?? unit.typeId;
-    this.log(`${name} skips remaining moves.`, 'info', undefined, [unit.civId]);
+    // SETTLER-SKIP-LOG-SPAM (b177-9): history only; the ticker no longer repeats it every turn.
+    this.logQuiet(`${name} skips remaining moves.`, 'info', undefined, [unit.civId]);
   }
 
   /** Hostile (at war, or barbarian) units within `radius` tiles of (x, y) that `civId` can see. */

@@ -77,7 +77,7 @@ export function unitsPresentHtml(app: App, city: City): string {
       const canFort = !!ut && ut.domain === 'land' && !ut.settler && ut.role !== 'trade' && ut.role !== 'spy';
       return `<li class="present-row${u.id === g.selectedUnitId ? ' current' : ''}" data-testid="present-unit">
         <span class="prod-unit-sprite present-ico" style="${app.unitSpriteStyle(u.typeId, 32, u.civId)}"></span>
-        <span class="present-name">${esc(ut?.name ?? u.typeId)}${u.veteran ? '<span class="vet-star">★</span>' : ''}<span class="muted">${state} · ${home}${u.hp < u.maxHp ? ` · ${u.hp}/${u.maxHp} HP` : ''}</span></span>
+        <span class="present-name">${esc(ut?.name ?? u.typeId)}${u.veteran ? '<span class="vet-badge" data-testid="present-vet" title="Veteran: +50% attack and defense">Vet</span>' : ''}<span class="muted">${state} · ${home}${u.hp < u.maxHp ? ` · ${u.hp}/${u.maxHp} HP` : ''}</span></span>
         <span class="present-acts">
           <button type="button" data-present-act="activate" data-unit-id="${u.id}" data-testid="present-activate" title="Activate (select on the map)">Activate</button>
           <button type="button" data-present-act="sentry" data-unit-id="${u.id}" data-testid="present-sentry" title="Sentry" aria-pressed="${u.orders === 'sentry'}"${u.orders === 'sentry' ? ' class="on"' : ''}>${glyph('sentry')}</button>

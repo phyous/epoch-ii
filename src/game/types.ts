@@ -912,8 +912,8 @@ export const UNIT_TYPES: UnitType[] = [
   { id: 'horseman', name: 'Horseman', domain: 'land', attack: 2, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 20, requires: 'horseback_riding', role: 'military', mounted: true, obsoleteBy: 'knight' },
   { id: 'chariot', name: 'Chariot', domain: 'land', attack: 3, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 30, requires: 'the_wheel', role: 'military', mounted: true, obsoleteBy: 'elephant' },
   { id: 'elephant', name: 'War Elephant', domain: 'land', attack: 4, defense: 1, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'polytheism', role: 'military', mounted: true, obsoleteBy: 'crusader' },
-  { id: 'swordsman', name: 'Swordsman', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'musketman' },
-  // Legacy Epoch unit (no Civ II counterpart; the Swordsman is Civ II's Legion): kept for old saves, never built.
+  { id: 'swordsman', name: 'Legion', domain: 'land', attack: 4, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'iron_working', role: 'military', obsoleteBy: 'musketman' },
+  // Legacy Epoch unit (no Civ II counterpart; id 'swordsman' is Civ II's Legion and shows that name): kept for old saves, never built.
   { id: 'legion', name: 'Legion', domain: 'land', attack: 5, defense: 2, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'the_republic', role: 'military', obsoleteBy: 'musketman', unbuildable: true },
   { id: 'catapult', name: 'Catapult', domain: 'land', attack: 6, defense: 1, moves: 1, hp: 10, firepower: 1, cost: 40, requires: 'mathematics', role: 'military', obsoleteBy: 'cannon' },
   { id: 'knight', name: 'Knight', domain: 'land', attack: 4, defense: 2, moves: 2, hp: 10, firepower: 1, cost: 40, requires: 'chivalry', role: 'military', mounted: true, obsoleteBy: 'dragoons' },
@@ -1060,7 +1060,7 @@ export const TECHS: TechDef[] = [
   { id: 'currency', name: 'Currency', cost: 24, requires: ['bronze_working'], unlocks: 'Marketplace', era: 'ancient' },
   { id: 'the_wheel', name: 'The Wheel', cost: 24, requires: ['horseback_riding'], unlocks: 'Roads / Chariot', era: 'ancient' },
   { id: 'polytheism', name: 'Polytheism', cost: 24, requires: ['ceremonial_burial', 'horseback_riding'], unlocks: 'War Elephant', era: 'ancient' },
-  { id: 'iron_working', name: 'Iron Working', cost: 48, requires: ['bronze_working', 'warrior_code'], unlocks: 'Swordsman', era: 'classical' },
+  { id: 'iron_working', name: 'Iron Working', cost: 48, requires: ['bronze_working', 'warrior_code'], unlocks: 'Legion', era: 'classical' },
   { id: 'mathematics', name: 'Mathematics', cost: 48, requires: ['alphabet', 'masonry'], unlocks: 'Catapult', era: 'classical' },
   { id: 'construction', name: 'Construction', cost: 54, requires: ['currency', 'masonry'], unlocks: 'Aqueduct / Colosseum', era: 'classical' },
   { id: 'literacy', name: 'Literacy', cost: 54, requires: ['code_of_laws', 'writing'], unlocks: 'Archive of Ages', era: 'classical' },
@@ -1068,7 +1068,7 @@ export const TECHS: TechDef[] = [
   { id: 'trade', name: 'Trade', cost: 54, requires: ['code_of_laws', 'currency'], unlocks: 'Caravan / Caravanserai of Envoys', era: 'classical' },
   { id: 'seafaring', name: 'Seafaring', cost: 54, requires: ['map_making', 'pottery'], unlocks: 'Explorer / Harbor; Triremes sail open ocean', era: 'classical' },
   { id: 'astronomy', name: 'Astronomy', cost: 54, requires: ['mathematics', 'mysticism'], unlocks: 'Star Vault', era: 'classical' },
-  { id: 'the_republic', name: 'The Republic', cost: 60, requires: ['code_of_laws', 'literacy'], unlocks: 'Senate government / Legion', era: 'classical' },
+  { id: 'the_republic', name: 'The Republic', cost: 60, requires: ['code_of_laws', 'literacy'], unlocks: 'Senate government', era: 'classical' },
   { id: 'philosophy', name: 'Philosophy', cost: 60, requires: ['literacy', 'mysticism'], unlocks: 'First civilization to learn it gains a free advance', era: 'classical' },
   { id: 'feudalism', name: 'Feudalism', cost: 88, requires: ['monarchy', 'warrior_code'], unlocks: 'Pikeman / Drillfield of the Strategist', era: 'medieval' },
   { id: 'bridge_building', name: 'Bridge Building', cost: 88, requires: ['construction', 'iron_working'], unlocks: 'Roads across rivers', era: 'medieval' },

@@ -543,6 +543,8 @@ const COINAGE_QUEUE_NOTE = 'Coinage never finishes; change the build to start it
 /** Autosave-warning strips whose height is tracked (STRIP-UNDER-TURN-REPORT). */
 const saveWarnObserved = new WeakSet<HTMLElement>();
 
+const ACT_ADVANCE_GUARD_MS = 600;
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -728,6 +730,8 @@ export class App {
   tilePickPointer: number | null = null;
   /** Map target mode for paradrop / air rebase (next tap picks the tile). */
   /** Map targeting: paradrop zone, airbase, or landing tile for cargo (`unitId` = the ship). */
+  actAdvanceGuard: { action: string; at: number; unitId: number } | null = null;
+  lastBarAction: string | null = null;
   targetMode: null | { kind: 'paradrop' | 'rebase' | 'unload' | 'airlift'; unitId: number; targets: { x: number; y: number }[]; cargoId?: number } = null;
   /** Touch combat preview: first tap shows odds, second tap on the same tile attacks. */
   pendingAttack: null | { unitId: number; x: number; y: number } = null;
@@ -1905,7 +1909,15 @@ export class App {
         this.afterOrdersUi(ev);
         return;
       }
-      this.runUnitAction(btn.dataset.action!, ev, btn);
+      // FORTIFY-AUTOADVANCE-MISCLICK (b177-6): an order that hands the selection to the next
+      // unit ignores a repeat of the same button for a moment, so a double press never gives
+      // the next unit an order meant for the last.
+      const act = btn.dataset.action!;
+      const guard = this.actAdvanceGuard;
+      if (guard && guard.action === act && performance.now() - guard.at < ACT_ADVANCE_GUARD_MS && this.game?.selectedUnitId !== guard.unitId) return;
+      this.actAdvanceGuard = null;
+      this.lastBarAction = act;
+      this.runUnitAction(act, ev, btn);
     });
     // PLAY99: a long-press on an order never opens the browser menu (or Lens); on a
     // disabled order it shows the reason, like a tap.
@@ -3322,7 +3334,10 @@ export class App {
       // MAP-AUTOPAN-AFTER-ACTION: never pan the map under a pointer that is working on it;
       // an off-screen next unit waits for Next / Enter (the disc says so).
       const busy = performance.now() - this.mapPointerAt < 1500;
-      if (this.selectNextMovableUnit({ keepCameraIfVisible: true, onlyIfVisible: busy })) this.updateHUD();
+      if (this.selectNextMovableUnit({ keepCameraIfVisible: true, onlyIfVisible: busy })) {
+        if (this.lastBarAction && g2.selectedUnitId !== id) this.actAdvanceGuard = { action: this.lastBarAction, at: performance.now(), unitId: id };
+        this.updateHUD();
+      }
       else if (busy) {
         g2.selectedUnitId = null;
         this.updateHUD();
@@ -3579,7 +3594,10 @@ export class App {
     const stack = this.stackMove && this.stackMove.ids.includes(u.id) ? this.stackMove.ids : null;
     this.stackMove = null;
     g.lastMoveBlock = null;
-    g.setGoto(u, pv.gx, pv.gy);
+    g.statusMessage = '';
+    const ordered = g.setGoto(u, pv.gx, pv.gy);
+    // SETTLER-GOTO-SILENT-DROP: a refused Goto never leaves the unit idle without a word.
+    if (!ordered && !pv.intent && !g.lastMoveBlock) this.showToast(g.statusMessage || `${g.getUnitType(u.typeId).name} cannot go to (${pv.gx}, ${pv.gy}).`, 3200);
     if (!stack) this.toastMoveBlock(u.id);
     if (pv.intent) this.gotoIntents.set(u.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
     if (stack) {
@@ -3656,7 +3674,8 @@ export class App {
     const g = this.game;
     if (!g) return [];
     const pid = g.config.playerCivId;
-    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null);
+    // STACK-LIST-STABLE (b177-5): a stable order (oldest first), not the order units last moved.
+    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null).sort((a, b) => a.id - b.id);
     const out: import('../game/types').Unit[] = [];
     for (const u of top) {
       out.push(u);
@@ -3821,6 +3840,10 @@ export class App {
     }
     const where = ownCity ? escAttr(ownCity.name) : `(${x}, ${y})`;
     delete box.dataset.armed;
+    // STACK-LIST-STABLE (b177-5): a re-render of the same tile keeps the list where it was.
+    const prevList = box.querySelector('.uh-list') as HTMLElement | null;
+    const keepScroll = prevList && box.dataset.at === `${x},${y}` ? prevList.scrollTop : 0;
+    box.dataset.at = `${x},${y}`;
     box.innerHTML = `
       <div class="uh-head">
         <span class="uh-title">${glyph('city')} ${where} <span class="muted">· ${units.length} unit${units.length === 1 ? '' : 's'} here</span></span>
@@ -3836,6 +3859,14 @@ export class App {
       <ul class="uh-list" data-testid="stack-picker">${rows}</ul>
       ${hint}`;
     box.classList.remove('hidden');
+    {
+      const list = box.querySelector('.uh-list') as HTMLElement | null;
+      if (list) {
+        if (keepScroll) list.scrollTop = keepScroll;
+        // The map's wheel zoom never takes a wheel meant for the list.
+        list.addEventListener('wheel', (ev) => ev.stopPropagation(), { passive: true });
+      }
+    }
     if (this.renderer) {
       this.renderer.inspectX = x;
       this.renderer.inspectY = y;
@@ -4092,6 +4123,10 @@ export class App {
         ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
     }
     delete box.dataset.armed;
+    // STACK-LIST-STABLE (b177-5): a re-render of the same tile keeps the list where it was.
+    const prevList = box.querySelector('.uh-list') as HTMLElement | null;
+    const keepScroll = prevList && box.dataset.at === `${x},${y}` ? prevList.scrollTop : 0;
+    box.dataset.at = `${x},${y}`;
     box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
     box.classList.remove('hidden');
     // Position near the finger, clamped inside the map stage.
@@ -4234,6 +4269,16 @@ export class App {
     if (tile.x < 0 || tile.y < 0 || tile.x >= g.map.width || tile.y >= g.map.height) {
       canvas.style.cursor = 'default';
       return;
+    }
+    // ENEMY-CITY-HOVER-TIP (b177-6): a foreign city answers a hover (name, nation, size, war)
+    // even with no attacker selected.
+    {
+      const fc = g.cityAt(tile.x, tile.y);
+      const pid = g.config.playerCivId;
+      const seen = !!fc && fc.civId !== pid && !!g.map.tiles[tile.y]?.[tile.x]?.explored?.[pid];
+      const tip = seen ? `${fc!.name} (${CIVS[fc!.civId]?.adjective ?? 'foreign'}) · size ${fc!.size}${(g.playerCiv.atWar ?? []).includes(fc!.civId) ? ' · at war' : ''}` : '';
+      if (canvas.title !== tip) canvas.title = tip;
+      canvas.dataset.hoverCity = tip;
     }
     if (viewHover(this, tile.x, tile.y)) {
       canvas.style.cursor = 'help';
@@ -6492,8 +6537,18 @@ export class App {
     if (g.cityNetShields(city, yld, null) > 0) return '';
     if (isInDisorder(city)) return 'No shields while the city is in civil disorder — every build shows ∞.';
     const up = Math.max(0, yld.upkeepShields ?? 0);
-    if (up > 0) return `0 shields after unit support (${plural(up, 'shield')} a turn pay for units from here) — every build shows ∞. Rehome or disband a unit, or work a forest or hills tile.`;
-    return 'This city makes no shields — every build shows ∞. Work a forest, hills or mine tile.';
+    // ZERO-SHIELD-FIX-HINT (b177): name the units eating the shields and the two ways out.
+    if (up > 0) {
+      const homed = g.units.filter((u) => u.homeCityId === city.id && u.civId === city.civId && this.game!.getUnitType(u.typeId).role !== 'trade');
+      const counts = new Map<string, number>();
+      for (const u of homed) {
+        const n = g.getUnitType(u.typeId).name;
+        counts.set(n, (counts.get(n) ?? 0) + 1);
+      }
+      const who = [...counts].map(([n, k]) => (k > 1 ? `${k} ${n}s` : `a ${n}`)).join(', ');
+      return `0 shields after unit support (${plural(up, 'shield')} a turn pay for units from here${who ? `: ${who}` : ''}) — every build shows ∞. Fix: disband or rehome one of them (Rehome in another city with spare shields), or work a forest or hills tile from the city map.`;
+    }
+    return `${city.name} makes no shields, so every build shows ∞. Fix: click a forest, hills or mined tile on the city map to work it.`;
   }
 
   showConfirmDialog(
@@ -7011,7 +7066,9 @@ export class App {
           reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
         });
         P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
-        S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
+        // SETTLER-SENTRY (b177-10): a Settler parked for later is put on Sentry from the main
+        // bar (Skip only lasts a turn and re-prompts every turn).
+        (ut.settler ? P : S).push(btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' }));
       }
       if (ownCityHere && ut.domain === 'land' && u.embarkedOn === null && !(u as { awaitShip?: boolean }).awaitShip && this.isCoastal(u.x, u.y)) {
         S[S.length] = btn('await-ship', 'Wait for ship', glyph('sentry'), {
@@ -8232,6 +8289,13 @@ export class App {
   }
 
   updateHUD(): void {
+    {
+      const ab = this.game?.lastAutoBoard;
+      if (ab && this.game) {
+        this.game.lastAutoBoard = null;
+        this.showToast(ab.text, 3200);
+      }
+    }
     const g = this.game;
     if (!g) return;
     noticeAiLaunches(this);
@@ -10109,6 +10173,23 @@ export class App {
       this.moodOpen = (ev.currentTarget as HTMLDetailsElement).open;
     });
     decorateAdvice(this, overlay, city);
+    // PROD-PENALTY-HINT (b177-4/9): a row whose switch costs shields says so before the click.
+    overlay.querySelectorAll<HTMLElement>('[data-testid="prod-list"] [data-prod]').forEach((row) => {
+      try {
+        const sw = g.productionSwitchPreview(city, row.dataset.prod!);
+        if (!sw.penalty || sw.from <= sw.shields || row.querySelector('.prod-penalty')) return;
+        const lose = sw.from - sw.shields;
+        const tag = document.createElement('span');
+        tag.className = 'prod-penalty';
+        tag.dataset.testid = 'prod-penalty';
+        tag.textContent = `−${lose}`;
+        tag.title = `Switching category loses ${plural(lose, 'shield')} (keeps ${sw.shields}).`;
+        row.appendChild(tag);
+        row.title = row.title ? `${row.title} · ${tag.title}` : tag.title;
+      } catch {
+        /* preview is advisory */
+      }
+    });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
         // NEXTIDLE follow-up3: never let city-panel prod clicks throw .length
