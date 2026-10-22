@@ -932,15 +932,21 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     nameInput.addEventListener('focus', () => {
       if (untouched()) nameInput.select();
     });
+    // SAVENAME-TYPE-DROP (b181): a key typed between the third press and its release replaced
+    // the selection, then the click-time select-all swallowed it ('b181-…' saved as '181-…').
+    // The click only re-selects when nothing was typed since the press.
+    let pressValue: string | null = null;
     nameInput.addEventListener('mousedown', (e) => {
       if (e.detail >= 3) {
         e.preventDefault();
         nameInput.focus();
         nameInput.select();
+        pressValue = nameInput.value;
       }
     });
     nameInput.addEventListener('click', (e) => {
-      if (e.detail >= 3) nameInput.select();
+      if (e.detail >= 3 && (pressValue === null || nameInput.value === pressValue)) nameInput.select();
+      pressValue = null;
     });
   }
   if (draft && nameInput) {

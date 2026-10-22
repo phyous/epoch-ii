@@ -5873,7 +5873,7 @@ export class App {
       if (weAttacked) {
         const mine = `Your ${b.attackerName}`;
         if (b.attackerWins) text = b.defenderDied ? `${mine} destroyed ${foe}.` : `${mine} damaged ${foe}.`;
-        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}.`;
+        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}${b.at ? ` ${g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}.`; // ATTACK-LOSS-LOCATION (b179)
         else text = `${mine} attacked ${foe}; both units survived.`;
       } else {
         const mine = `Your ${b.defenderName}`;
