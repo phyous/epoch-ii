@@ -7388,6 +7388,13 @@ export class App {
         const keep = new Set(ranked.slice(0, room).map((o) => o.i));
         const shown = buttons.filter((_, i) => keep.has(i));
         const overflow = buttons.filter((_, i) => !keep.has(i));
+        // STACK-PANEL-SHIFT (b182): Open City, which appears once the unit stands in its city
+        // (with the "units here" list), goes last so the unit's own orders never slide right
+        // under the pointer (a Fortify click used to land on Open City).
+        {
+          const vc = shown.findIndex((h) => /data-action="view-city"/.test(h));
+          if (vc >= 0) shown.push(...shown.splice(vc, 1));
+        }
         if (buildBtn) shown.splice(Math.min(shown.length, 2), 0, buildBtn);
         html += shown.join('');
         // PLAY86 (MORE-MENU-LAYOUT-SHIFT): core orders keep fixed slots at the top of More
@@ -7446,6 +7453,9 @@ export class App {
     }
     wrap.innerHTML = html;
     wrap.style.setProperty('--act-slots', String(this.actionSlots()));
+    // STACK-PANEL-SHIFT (b182): a unit's orders sit in fixed slots, so a button that appears
+    // (Open City on entering the city) takes an empty slot instead of resizing the others.
+    wrap.classList.toggle('act-fixed-slots', !!g.selectedUnit());
     const moreSlot = this.root.querySelector('[data-testid="action-more-slot"]') as HTMLElement | null;
     if (moreSlot) {
       moreSlot.innerHTML = moreHtml;
