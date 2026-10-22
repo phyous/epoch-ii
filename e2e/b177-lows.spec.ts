@@ -154,3 +154,23 @@ test('IRON-WORKING-LEGION: Iron Working unlocks the Legion (Civ II name), not a 
   });
   expect(r.name).toBe('Legion');
 });
+
+test('SETTLER-SENTRY: a selected Settler has Sentry on the main bar, and Skip stays off the ticker', async ({ page }) => {
+  await tiny(page);
+  const quiet = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId === pid);
+    const u = g.spawnUnit(pid, 'settler', c.x, c.y);
+    const s = g.spawnUnit(pid, 'settler', c.x, c.y);
+    const before = g.statusMessage;
+    g.skipUnit(s);
+    const e = g.logEntries[g.logEntries.length - 1];
+    g.selectedUnitId = u.id;
+    w.__epochApp.updateHUD();
+    return { ticker: g.statusMessage === before };
+  });
+  expect(quiet.ticker).toBe(true);
+  await expect(page.getByTestId('btn-sentry')).toBeVisible();
+});

@@ -6989,7 +6989,9 @@ export class App {
           reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
         });
         P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
-        S[S.length] = btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' });
+        // SETTLER-SENTRY (b177-10): a Settler parked for later is put on Sentry from the main
+        // bar (Skip only lasts a turn and re-prompts every turn).
+        (ut.settler ? P : S).push(btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' }));
       }
       if (ownCityHere && ut.domain === 'land' && u.embarkedOn === null && !(u as { awaitShip?: boolean }).awaitShip && this.isCoastal(u.x, u.y)) {
         S[S.length] = btn('await-ship', 'Wait for ship', glyph('sentry'), {

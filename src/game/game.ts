@@ -4536,7 +4536,8 @@ export class Game {
     unit.orders = 'sleep';
     unit.movesLeft = 0;
     const name = UNIT_TYPES.find((u) => u.id === unit.typeId)?.name ?? unit.typeId;
-    this.log(`${name} skips remaining moves.`, 'info', undefined, [unit.civId]);
+    // SETTLER-SKIP-LOG-SPAM (b177-9): history only; the ticker no longer repeats it every turn.
+    this.logQuiet(`${name} skips remaining moves.`, 'info', undefined, [unit.civId]);
   }
 
   /** Hostile (at war, or barbarian) units within `radius` tiles of (x, y) that `civId` can see. */
