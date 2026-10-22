@@ -295,3 +295,20 @@ test('ENEMY-CITY-HOVER-TIP: hovering a foreign city names it with no unit select
   await page.mouse.move(p.x, p.y);
   await expect(page.locator('canvas[data-hover-city]').first()).toHaveAttribute('data-hover-city', new RegExp(p.name));
 });
+
+test('ZERO-SHIELD-FIX-HINT: a 0-shield city names the units eating its shields and the fix', async ({ page }) => {
+  await tiny(page);
+  const t = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId === pid);
+    for (let i = 0; i < 2; i++) g.spawnUnit(pid, 'warrior', c.x, c.y).homeCityId = c.id;
+    const y0 = g.cityYield.bind(g);
+    g.cityYield = (cc: any) => ({ ...y0(cc), shields: 2, upkeepShields: 2 });
+    g.cityNetShields = () => 0;
+    return w.__epochApp.zeroShieldReason(c);
+  });
+  expect(t).toMatch(/Warriors/);
+  expect(t).toMatch(/Fix: disband or rehome/);
+});

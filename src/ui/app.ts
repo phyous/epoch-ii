@@ -6495,8 +6495,19 @@ export class App {
     if (g.cityNetShields(city, yld, null) > 0) return '';
     if (isInDisorder(city)) return 'No shields while the city is in civil disorder — every build shows ∞.';
     const up = Math.max(0, yld.upkeepShields ?? 0);
-    if (up > 0) return `0 shields after unit support (${plural(up, 'shield')} a turn pay for units from here) — every build shows ∞. Rehome or disband a unit, or work a forest or hills tile.`;
-    return 'This city makes no shields — every build shows ∞. Work a forest, hills or mine tile.';
+    // ZERO-SHIELD-FIX-HINT (b177): name the units eating the shields and the two ways out.
+    const gross = Math.max(0, yld.shields ?? 0);
+    if (up > 0) {
+      const homed = g.units.filter((u) => u.homeCityId === city.id && u.civId === city.civId && this.game!.getUnitType(u.typeId).role !== 'trade');
+      const counts = new Map<string, number>();
+      for (const u of homed) {
+        const n = g.getUnitType(u.typeId).name;
+        counts.set(n, (counts.get(n) ?? 0) + 1);
+      }
+      const who = [...counts].map(([n, k]) => (k > 1 ? `${k} ${n}s` : `a ${n}`)).join(', ');
+      return `${city.name} makes ${plural(gross, 'shield')} and its units take ${up} in support${who ? ` (${who})` : ''}, so every build shows ∞. Fix: disband or rehome one of them (Rehome in another city with spare shields), or work a forest or hills tile from the city map.`;
+    }
+    return `${city.name} makes no shields, so every build shows ∞. Fix: click a forest, hills or mined tile on the city map to work it.`;
   }
 
   showConfirmDialog(
