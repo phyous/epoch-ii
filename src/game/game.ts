@@ -2581,7 +2581,14 @@ export class Game {
     else delete unit.gotoFar;
     this.noteKnownFoes(unit);
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
-    this.log(`${name} ordered to Goto (${gx}, ${gy}).`, 'info', undefined, [unit.civId]);
+    // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
+    let tooClose = '';
+    if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy)) {
+      const near = this.cities.find((c) => cheb(this.map, c.x, c.y, gx, gy) < 2);
+      tooClose = ` Too close to ${near ? near.name : 'another city'} to found a city there.`;
+      this.statusMessage = `${name}: (${gx}, ${gy}) is too close to ${near ? near.name : 'another city'} to found a city.`;
+    }
+    this.log(`${name} ordered to Goto (${gx}, ${gy}).${tooClose}`, 'info', undefined, [unit.civId]);
     const moved = this.advanceGoto(unit);
     if (moved && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
     return true;

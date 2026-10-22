@@ -189,3 +189,19 @@ test('CITY-HOVER-NO-ODDS: hovering an enemy city beside an attacker shows odds v
   const tip = await page.evaluate(() => (window as any).__epochApp.renderer.canvas.title as string);
   expect(tip).toMatch(/at war · \d+% vs \w+/);
 });
+
+test('SETTLER-GOTO-TOO-CLOSE: setting a Settler Goto beside a city warns at once', async ({ page }) => {
+  await tiny(page);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const p = g.config.playerCivId;
+    const city = g.cities.find((c: any) => c.civId === p);
+    const s = g.spawnUnit(p, 'settler', city.x + 4, city.y);
+    s.movesLeft = 1;
+    g.setGoto(s, city.x + 1, city.y);
+    const lines = g.logEntries.map((e: any) => e.text).filter((t: string) => /ordered to Goto/.test(t));
+    return { line: lines[lines.length - 1] ?? '', status: g.statusMessage ?? '', city: city.name };
+  });
+  expect(r.line).toContain(`Too close to ${r.city} to found a city there.`);
+  expect(r.status).toMatch(/too close/i);
+});
