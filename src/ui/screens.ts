@@ -924,6 +924,25 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     }
     if (saveNameLive === null) saveNameLive = nameInput.value;
   }
+  if (nameInput && !nameInput.dataset.selBound) {
+    // SAVENAME-TRIPLECLICK-NOSELECT: a triple-click (after any click) selects the whole name,
+    // and focusing the untouched default selects it, so typing replaces it, never appends.
+    nameInput.dataset.selBound = '1';
+    const untouched = () => !saveNameEdited && (nameInput.value === defaultSaveName(app) || (!!lastSaveName && nameInput.value === lastSaveName));
+    nameInput.addEventListener('focus', () => {
+      if (untouched()) nameInput.select();
+    });
+    nameInput.addEventListener('mousedown', (e) => {
+      if (e.detail >= 3) {
+        e.preventDefault();
+        nameInput.focus();
+        nameInput.select();
+      }
+    });
+    nameInput.addEventListener('click', (e) => {
+      if (e.detail >= 3) nameInput.select();
+    });
+  }
   if (draft && nameInput) {
     nameInput.value = draft.value;
     if (draft.focused) {

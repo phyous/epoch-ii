@@ -78,8 +78,10 @@ test.describe('DIPLO-CARD-PEACE-CEASEFIRE-SILENT', () => {
 
     await back(page);
     before = await rawAttitude(page, id);
-    await page.getByTestId(`diplo-peace-${id}`).click();
-    // At war peace needs a cease-fire first (Civ II): the Audience offers that instead.
+    // DIPLO-DUPLICATE-CEASEFIRE: at war there is no Peace button (a cease-fire comes first,
+    // Civ II); the audience's own Peace pick still offers the cease-fire instead.
+    await expect(page.getByTestId(`diplo-peace-${id}`)).toBeHidden();
+    await page.getByTestId(`diplo-cease-${id}`).click();
     await expect(page.getByTestId('dm-primary')).toHaveText('Propose cease-fire');
     expect(await rawAttitude(page, id)).toBe(before);
     await page.getByTestId('dm-primary').click();
@@ -93,7 +95,7 @@ test.describe('DIPLO-CARD-PEACE-CEASEFIRE-SILENT', () => {
     await expect(page.getByTestId('dm-patience')).toHaveText('Exhausted');
 
     // Patience exhausted: the card button still gives an answer, with no further penalty.
-    for (const kind of ['cease', 'peace']) {
+    for (const kind of ['cease', 'cease']) {
       await back(page);
       before = await rawAttitude(page, id);
       await page.getByTestId(`diplo-${kind}-${id}`).click();
@@ -119,6 +121,8 @@ test.describe('DIPLO-CARD-PEACE-CEASEFIRE-SILENT', () => {
     // Back on the overview the card reads the new status too.
     await back(page);
     await expect(page.getByTestId(`diplo-cease-${id}`)).toBeHidden();
+    // DIPLO-DUPLICATE-CEASEFIRE: in a cease-fire the card offers Peace (one button).
+    await expect(page.getByTestId(`diplo-peace-${id}`)).toBeVisible();
   });
 });
 
