@@ -37,7 +37,7 @@ export function scoreLines(b: Breakdown, opts: { techs?: number } = {}): { key: 
     },
     { key: 'wonders', label: 'Wonders', detail: `${b.wonders} × ${R.wonder}`, pts: b.wonderPts },
     { key: 'future', label: 'Future Technology', detail: `${b.futureTechs} × ${R.futureTech}${known}`, pts: b.futurePts },
-    { key: 'peace', label: 'Peace', detail: `${plural(b.peaceTurns, 'peaceful turn')} × ${R.peacePerTurn} (max ${R.peaceMax})`, pts: b.peacePts },
+    { key: 'peace', label: 'Peace', detail: `${plural(b.peaceTurns, 'peaceful turn')} in all × ${R.peacePerTurn} (max ${R.peaceMax})`, pts: b.peacePts },
     { key: 'pollution', label: 'Pollution', detail: `${plural(b.pollutedTiles, 'polluted tile')} × ${R.pollution}`, pts: b.pollutionPts },
     { key: 'space', label: 'Spaceship', detail: b.colonists ? `${b.colonists.toLocaleString('en-US')} colonists arrived` : 'No colonists arrived', pts: b.spacePts },
     { key: 'barbarians', label: 'Barbarians', detail: BARB_LABEL[b.barbarians] ?? b.barbarians, pts: b.barbarianPts },

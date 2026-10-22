@@ -139,7 +139,10 @@ function nextMilestoneHint(game: Game): string {
   const parts: string[] = [];
   if (nextCity) parts.push(`${nextCity} cities`);
   if (nextTech) parts.push(`${nextTech} advances`);
-  parts.push('each wonder', 'each new era', '40 turns of peace');
+  // PEACE-124-VS-40 (b177-9): the palace counts an unbroken streak, the Civ Score counts all
+  // peaceful turns; say which, so "40" next to "124" reads as a streak, not a total.
+  const streak = Math.max(0, Number(ensurePresentation(game).peaceStreak) || 0);
+  parts.push('each wonder', 'each new era', `every 40 turns of peace in a row (${streak} so far)`);
   return `Your people will honour you again at ${parts.join(', ')}.`;
 }
 
