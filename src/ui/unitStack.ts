@@ -32,14 +32,18 @@ function moves(n: number): string {
   return thirds ? `${whole ? `${whole} ` : ''}${thirds}/3` : String(whole);
 }
 
-/** The player's units on (x, y), selected one first, then by type order. */
+/**
+ * The player's units on (x, y) in a fixed order (oldest first, by id). STACK-ORDER-STABLE
+ * (QA on #142): the selected unit used to jump to the top, so the list reshuffled on every
+ * pick; it now stays put and is marked by the is-current highlight instead.
+ */
 export function unitsOnTile(app: App, x: number, y: number): Unit[] {
   const g = app.game;
   if (!g) return [];
   const pid = g.config.playerCivId;
   return g.units
     .filter((u) => u.civId === pid && sameXY(g.map, u.x, u.y, x, y))
-    .sort((a, b) => (a.id === g.selectedUnitId ? -1 : b.id === g.selectedUnitId ? 1 : a.id - b.id));
+    .sort((a, b) => a.id - b.id);
 }
 
 /** Markup for the list (empty string when fewer than `min` units stand there). */
