@@ -6051,6 +6051,9 @@ export class App {
       }
       case 'fortify':
         g.fortifyUnit(u);
+        // NEXT-UNIT-AFTER-FORTIFY (b178): Civ II hands the orders to the next unit once one
+        // fortifies (as Sentry does); the fortified unit no longer holds the prompt.
+        if (u.fortified || u.orders === 'fortify') this.selectNextMovableUnit();
         break;
       case 'wake':
         delete (u as { awaitShip?: boolean }).awaitShip;

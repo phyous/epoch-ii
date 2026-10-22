@@ -155,3 +155,20 @@ test('SETTLER-ARRIVED-TOO-CLOSE: a Settler Goto ending beside a city says why it
   expect(r.at).toEqual([1, 0]);
   expect(r.line).toContain(`Too close to ${r.city} to found a city here.`);
 });
+
+test('NEXT-UNIT-AFTER-FORTIFY: fortifying hands the orders to the next unit', async ({ page }) => {
+  await tiny(page);
+  const ids = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame; const p = g.config.playerCivId;
+    const c = g.cities.find((c: any) => c.civId === p);
+    const a = g.spawnUnit(p, 'warrior', c.x + 1, c.y + 1);
+    g.spawnUnit(p, 'warrior', c.x - 1, c.y - 1);
+    g.selectedUnitId = a.id; (window as unknown as W).__epochApp.updateHUD();
+    return a.id;
+  });
+  await page.keyboard.press('f');
+  await expect.poll(() => page.evaluate((id) => {
+    const g = (window as unknown as W).__epochGame; const u = g.units.find((x: any) => x.id === id);
+    return { fortifying: !!(u.fortified || u.orders === 'fortify'), moved: g.selectedUnitId !== id };
+  }, ids)).toEqual({ fortifying: true, moved: true });
+});
