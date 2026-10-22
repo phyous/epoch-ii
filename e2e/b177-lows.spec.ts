@@ -190,3 +190,19 @@ test('PROD-PENALTY-HINT: a production row that changes category shows the shield
   });
   await expect(page.locator('[data-testid="prod-list"] [data-prod="barracks"] [data-testid="prod-penalty"]').first()).toHaveText('−5');
 });
+
+test('UNITS-PRESENT: veterans carry a Vet badge and the list is tall enough for a garrison', async ({ page }) => {
+  await tiny(page);
+  await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId === pid);
+    for (let i = 0; i < 6; i++) g.spawnUnit(pid, 'warrior', c.x, c.y).veteran = i === 0 ? 1 : 0;
+    g.selectedCityId = c.id;
+    w.__epochApp.showCity();
+  });
+  await expect(page.getByTestId('present-vet').first()).toHaveText('Vet');
+  const h = await page.locator('.present-list').first().evaluate((el) => parseFloat(getComputedStyle(el).maxHeight) || 9999);
+  expect(h).toBeGreaterThanOrEqual(280);
+});
