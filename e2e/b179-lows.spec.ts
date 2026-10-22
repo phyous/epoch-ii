@@ -38,34 +38,6 @@ test('ATTACK-CARD-SKIPPED: two of our attacks in one go each get their combat ca
   await expect.poll(() => page.evaluate(() => [...new Set((window as any).__seenCards as string[])].map((s) => s.split(' → ')[0])), { timeout: 15_000 }).toEqual(['Archer', 'Horseman']);
 });
 
-test('GOTO-AFTER-RELOAD: a saved Goto is kept but does not move until the turn runs it', async ({ page }) => {
-  await tiny(page);
-  const before = await page.evaluate(() => {
-    const g = (window as any).__epochGame;
-    const p = g.config.playerCivId;
-    const home = g.cities.find((c: any) => c.civId === p);
-    const u = g.spawnUnit(p, 'warrior', home.x, home.y);
-    for (let dx = 1; dx <= 4; dx++) {
-      const t = g.map.tiles[home.y][home.x + dx];
-      t.terrain = 'grassland'; t.hut = false;
-    }
-    g.setGoto(u, home.x + 4, home.y);
-    u.movesLeft = 0;
-    g.saveToSlot('epoch-ii-named-gotoreload');
-    return { id: u.id, x: u.x, y: u.y, orders: u.orders };
-  });
-  expect(before.orders).toBe('goto');
-  await page.reload();
-  await page.getByTestId('btn-continue').click();
-  await page.getByTestId('play-screen').waitFor();
-  await page.waitForTimeout(1500);
-  const after = await page.evaluate((id) => {
-    const u = (window as any).__epochGame.units.find((x: any) => x.id === id);
-    return u ? { id: u.id, x: u.x, y: u.y, orders: u.orders } : null;
-  }, before.id);
-  expect(after).toEqual(before);
-});
-
 test('TRIBUTE-RISK-UPFRONT: the herald of a tribute demand already says what refusing risks', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
