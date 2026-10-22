@@ -788,7 +788,12 @@ export class App {
     } catch {
       this.coachDismissed = false;
     }
-    window.addEventListener('keydown', (e) => this.onKeyDown(e), true);
+    window.addEventListener('keydown', (e) => {
+      // NEXT-UNIT-AFTER-HOTKEY (b178): the key that gives an order (F, …) reaches this window
+      // listener first; the root's "player acted" cancel below must not drop the hop it armed.
+      this.orderKeyEvent = e;
+      this.onKeyDown(e);
+    }, true);
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     // SAVE-NAME-FAST-TYPING: remember which element the player focused themselves (Tab or a
     // press) so Enter / Space on a button that a rebuild or focus slip landed on is not a click.
@@ -2010,7 +2015,11 @@ export class App {
     // who waits. Any press or key after the order (selecting a unit, pressing Goto) is the
     // player acting, so the pending hop is dropped: it must never switch the unit under them.
     // Capture phase: runs before the handler, which may arm a new hop for its own order.
-    for (const type of ['pointerdown', 'keydown'] as const) this.root.addEventListener(type, () => this.cancelAutoAdvance(), true);
+    for (const type of ['pointerdown', 'keydown'] as const)
+      this.root.addEventListener(type, (e) => {
+        if (e === this.orderKeyEvent) return;
+        this.cancelAutoAdvance();
+      }, true);
     this.root.querySelector('[data-testid="coach-mark-x"]')!.addEventListener('click', (ev) => {
       if (this.tipShown) markTipSeen(this.tipShown.id);
       this.hideTip();
@@ -3350,6 +3359,8 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+  /** The keydown being handled by onKeyDown (see NEXT-UNIT-AFTER-HOTKEY). */
+  orderKeyEvent: Event | null = null;
   oddsClearTimer: number | null = null;
 
   cancelAutoAdvance(): void {
@@ -7076,10 +7087,11 @@ export class App {
           disabled: ut.domain === 'air',
           reason: ut.domain === 'air' ? 'Aircraft cannot fortify — rebase to a city instead.' : undefined,
         });
-        P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn' });
+        P[P.length] = btn('skip', 'Skip', glyph('skip'), { key: 'Space', title: 'Skip remaining moves this turn', ...(ut.settler ? { cls: 'act-rank-lo' } : {}) });
         // SETTLER-SENTRY (b177-10): a Settler parked for later is put on Sentry from the main
         // bar (Skip only lasts a turn and re-prompts every turn).
-        (ut.settler ? P : S).push(btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles' }));
+        // SETTLER-SENTRY-390 (b178): on a 4-slot phone bar Sentry outranks Skip (Space still skips).
+        (ut.settler ? P : S).push(btn('sentry', 'Sentry', glyph('sentry'), { key: 'S', title: 'Sentry — stand watch; wakes when an enemy comes within 2 tiles', ...(ut.settler ? { cls: 'act-rank-hi' } : {}) }));
       }
       if (ownCityHere && ut.domain === 'land' && u.embarkedOn === null && !(u as { awaitShip?: boolean }).awaitShip && this.isCoastal(u.x, u.y)) {
         S[S.length] = btn('await-ship', 'Wait for ship', glyph('sentry'), {
@@ -7407,6 +7419,24 @@ export class App {
       sheetHost.innerHTML = sheetHtml + hiddenSheetHtml;
       sheetHost.classList.toggle('hidden', !sheetHtml);
       this.root.querySelector('#game')?.classList.toggle('act-sheet-open', !!sheetHtml);
+      // MORE-SHEET-OFFSCREEN (b178): on a short phone (390x844 at 200% = 195x422) the sheet
+      // above the card ran off the top of the screen; slide it down over the card instead,
+      // and let it scroll if it is taller than the screen.
+      sheetHost.style.bottom = '';
+      sheetHost.style.maxHeight = '';
+      sheetHost.style.overflowY = '';
+      if (sheetHtml) {
+        const top = sheetHost.getBoundingClientRect().top;
+        if (top < 4) {
+          const h = sheetHost.offsetHeight;
+          const vh = typeof innerHeight === 'number' ? innerHeight : 844;
+          sheetHost.style.bottom = `calc(100% + 10px - ${Math.ceil(4 - top)}px)`;
+          if (h > vh - 8) {
+            sheetHost.style.maxHeight = `${vh - 8}px`;
+            sheetHost.style.overflowY = 'auto';
+          }
+        }
+      }
     }
     this.root.querySelector('#game')?.classList.toggle('goto-mode', this.gotoMode);
     // Phone: the disc rides on the panel's top edge; measure now (not a frame late).
@@ -7474,6 +7504,9 @@ export class App {
     const a = m ? m[1]! : '';
     if (a === 'found') return 0;
     if (/aria-disabled="true"|\sdisabled[\s>]/.test(html.split('>')[0]!)) return 20;
+    const open = html.split('>')[0]!;
+    if (/act-rank-hi/.test(open)) return 2;
+    if (/act-rank-lo/.test(open)) return 7.5;
     const R: Record<string, number> = {
       found: 0,
       'spy-menu': 1,

@@ -69,7 +69,7 @@ test.describe('COMBAT-PROMOTED-AMBIGUOUS', () => {
 
   test("a rival's attacker that wins is 'the' Artillery", () => {
     const r = fight({ player: EGYPTIAN, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'artillery', defType: 'rifleman', attackerWins: true, defVet: true });
-    expect(r.lines).toEqual(['Japanese Artillery* defeated Egyptian Rifleman*; the Artillery is now a veteran.']);
+    expect(r.lines).toEqual(['Japanese Artillery* defeated Egyptian Rifleman* near Thebes; the Artillery is now a veteran.']);
   });
 
   test('a defense win names the defender as the one promoted ("defender promoted" is gone)', () => {
@@ -78,7 +78,7 @@ test.describe('COMBAT-PROMOTED-AMBIGUOUS', () => {
     expect(ours.lines).toEqual(['Egyptian Rifleman* repelled Japanese Artillery; your Rifleman is now a veteran.']);
     expect(ours.fb.log).toBe(ours.lines[0]);
     const theirs = fight({ player: JAPANESE, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'artillery', defType: 'rifleman', attackerWins: false });
-    expect(theirs.lines).toEqual(['Egyptian Rifleman* repelled Japanese Artillery; the Rifleman is now a veteran.']);
+    expect(theirs.lines).toEqual(['Egyptian Rifleman* repelled Japanese Artillery near Kyoto; the Rifleman is now a veteran.']);
   });
 
   test('PROMOTED-ENGINEERS-PLURAL: type names that look plural still use "is now a veteran"', () => {

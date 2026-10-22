@@ -125,7 +125,9 @@ export class Notifications {
 
   /** A new turn: last turn's items that were never opened stay, older ones go. */
   newTurn(turn: number): void {
-    this.items = this.items.filter((o) => o.turn >= turn - 1 && o.unread);
+    // STALE-ADVANCE-TOAST (b178): an advance pill is news for the turn it came; the card,
+    // the picker and the turn report already told it, so it does not ride into the next turn.
+    this.items = this.items.filter((o) => o.turn >= turn - 1 && o.unread && !(o.kind === 'science' && o.id.startsWith('tech-') && o.turn < turn));
     this.listOpen = false;
     this.render();
   }

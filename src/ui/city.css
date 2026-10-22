@@ -933,3 +933,6 @@ button.support-unit-row:focus-visible { outline: 2px solid var(--brass-600, #a07
 .city-v2 .prod-unsupported .prod-note,
 .prod-support-flag { color: var(--danger, #9a2f1f); font-weight: 700; cursor: help; }
 .city-v2 .city-support-warn { cursor: default; }
+/* CANT-SUPPORT-TRUNCATED (b178): the flag wraps in a narrow catalogue, never "Can't su…". */
+.prod-row .prod-note.prod-support-flag,
+.prod-row .prod-note[data-testid^="prod-support-flag-"] { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: normal; line-height: 1.15; }
