@@ -183,10 +183,11 @@ test.describe('GOTO-CONFIRM-CLICKTHROUGH', () => {
   const mapTaps = (page: Page) => page.evaluate(() => (window as any).__mapTaps as string[]);
 
   async function preview(page: Page, touch: boolean, dest: { x: number; y: number }) {
-    if (!touch) await page.evaluate(() => (window as unknown as W).__epochApp.beginGotoMode());
+    // GOTO-ONE-CLICK: with a mouse, G + click now sends at once; the desktop banner is
+    // still shown for a far click without Goto mode, so build it directly here.
     const p = await tileClient(page, dest.x, dest.y);
     if (touch) await page.touchscreen.tap(p.x, p.y);
-    else await page.mouse.click(p.x, p.y);
+    else await page.evaluate(([x, y]) => (window as unknown as W).__epochApp.previewGotoTo(x, y), [dest.x, dest.y]);
     await expect(page.getByTestId('btn-goto-confirm')).toBeVisible();
     const pv = await page.evaluate(() => (window as unknown as W).__epochApp.gotoPreview);
     expect({ x: pv.gx, y: pv.gy }).toEqual(dest);

@@ -281,8 +281,9 @@ for (const vp of [
         w.__epochApp.renderer.render(w.__epochGame);
       }, [d.target.x, d.target.y]);
       const tp = await tileClient(page, d.target.x, d.target.y);
+      // GOTO-ONE-CLICK: a mouse click in Goto mode sends at once, so desktop builds the preview.
       if (vp.touch) await page.touchscreen.tap(tp.x, tp.y);
-      else await page.mouse.click(tp.x, tp.y);
+      else await page.evaluate(([x, y]) => (window as unknown as W).__epochApp.previewGotoTo(x, y), [d.target.x, d.target.y]);
       await expect(page.getByTestId('btn-goto-confirm')).toBeVisible();
       const want = await page.evaluate(([x, y, ids]) => {
         const w = window as unknown as W;
