@@ -501,6 +501,13 @@ const RETURN_HOLD_TURNS = 2;
  */
 const STARVED_LEND_COOLDOWN_TURNS = 3;
 
+/**
+ * GOTO-ZOC-NO-ROUTE (b181) / ZOC-RULING-ONE-NOTICE (b188): the one message for a move or
+ * Goto stopped by enemy zones of control, whether found when planning (no route) or on the
+ * way (a step refused). There is no second, generic "zone of control" notice.
+ */
+export const ZOC_PINNED_MSG = 'Enemy units pin this unit: no step from one enemy-adjacent tile to another (zone of control). Attack or move out first.';
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -1625,10 +1632,14 @@ export class Game {
     return ids.length ? { civIds: ids } : {};
   }
 
-  /** "Chinese Catapult" — nation adjective + unit name (+ '*' for veterans). */
+  /**
+   * "Chinese Catapult" — nation adjective + unit name; "French veteran Legion" for veterans.
+   * VETERAN-MARKER-PROSE (b188): report and log prose spells the word out; only compact unit
+   * badges (the odds chip, map shields) keep Civ II's '*'.
+   */
   unitLabel(u: Unit): string {
     const adj = CIVS[u.civId]?.adjective ?? 'Unknown';
-    return `${adj} ${this.getUnitType(u.typeId).name}${u.veteran ? '*' : ''}`;
+    return `${adj} ${u.veteran ? 'veteran ' : ''}${this.getUnitType(u.typeId).name}`;
   }
 
   static logPos(at: unknown, text: string): { x?: number; y?: number; cityId?: number } {
@@ -1753,15 +1764,18 @@ export class Game {
   }
 
   /** "in Rome" / "near Rome" (within 3 tiles) / "at (x,y)": where a battle was. */
-  combatPlaceLabel(x: number, y: number): string {
+  combatPlaceLabel(x: number, y: number, exclude?: City | null): string {
     const here = this.cityAt(x, y);
-    if (here) return `in ${here.name}`;
+    if (here && here !== exclude) return `in ${here.name}`;
     // DEATH-TOAST-NEAR-CITY (b181): 'near' the nearest city the player knows (owns or has
     // explored), however far; raw coordinates only when no city is known at all.
     const p = this.config.playerCivId;
     let best: City | null = null;
     let bd = Infinity;
+    // PLACE-LABEL-SINGLE-SOURCE (b188): only cities that still stand (a razed one has left
+    // this.cities; `exclude` drops one about to go), never raw coordinates while one is known.
     for (const c of this.cities) {
+      if (c === exclude) continue;
       if (c.civId !== p && !tileAt(this.map, c.x, c.y)?.explored[p]) continue;
       const d = cheb(this.map, c.x, c.y, x, y);
       if (d < bd) { bd = d; best = c; }
@@ -2978,7 +2992,7 @@ export class Game {
       return 'Aircraft cannot land in a foreign city.';
     }
     if (cheb(this.map, x, y, unit.x, unit.y) === 1 && this.zocBlocks(unit, unit.x, unit.y, x, y)) {
-      return 'Blocked by an enemy zone of control.';
+      return ZOC_PINNED_MSG;
     }
     if (this.coastBlocked(unit, x, y)) return 'Triremes must stay next to land.';
     return null;
@@ -3021,7 +3035,7 @@ export class Game {
     const adjacent = cheb(this.map, x, y, unit.x, unit.y) === 1;
     if (adjacent && this.zocBlocks(unit, unit.x, unit.y, x, y)) {
       if (unit.civId === this.config.playerCivId) {
-        this.statusMessage = 'Blocked by an enemy zone of control.';
+        this.statusMessage = ZOC_PINNED_MSG;
       }
       return false;
     }
@@ -3258,16 +3272,8 @@ export class Game {
     const t = tileAt(this.map, x, y);
     const visible = !!(t && Array.isArray(t.visible) && t.visible[pid]);
     if (u.civId !== pid && !visible) return;
-    let near: string | null = null;
-    let best = Infinity;
-    for (const c of this.cities) {
-      const d = cheb(this.map, c.x, c.y, x, y);
-      if (d < best) {
-        best = d;
-        near = c.name;
-      }
-    }
-    const where = near != null ? ` near ${near}` : ` at (${x}, ${y})`;
+    // PLACE-LABEL-SINGLE-SOURCE (b188): named like every other player-facing place.
+    const where = ` ${this.combatPlaceLabel(x, y)}`;
     const text = `${this.unitLabel(u)} landed${where}.`;
     this.logFor(text, 'info', { x, y }, [u.civId]);
   }
@@ -3357,7 +3363,7 @@ export class Game {
         }
         u.airTurns = (u.airTurns ?? 0) + 1;
         if (u.airTurns >= this.airRangeTurns(u)) {
-          this.logFor(`${this.unitLabel(u)} ran out of fuel and crashed at (${u.x},${u.y}).`, 'combat', u, [civId]);
+          this.logFor(`${this.unitLabel(u)} ran out of fuel and crashed ${this.combatPlaceLabel(u.x, u.y)}.`, 'combat', u, [civId]);
           this.removeUnit(u, 'fuel');
           if (this.selectedUnitId === u.id) this.selectedUnitId = null;
         }
@@ -3372,7 +3378,7 @@ export class Game {
         const risk = triremeLossRisk(this.civs[civId]!);
         if (this.rng.chance(risk)) {
           const lost = this.landCargo(u).length;
-          this.log(`${this.unitLabel(u)} ${wasWere(this.unitLabel(u))} lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} (${u.x},${u.y}).`, 'combat', u, [civId]);
+          this.log(`${this.unitLabel(u)} ${wasWere(this.unitLabel(u))} lost at sea${lost ? ` with ${lost} unit${lost > 1 ? 's' : ''} aboard` : ''} ${this.combatPlaceLabel(u.x, u.y)}.`, 'combat', u, [civId]);
           this.removeUnit(u, 'sea');
           if (this.selectedUnitId === u.id) this.selectedUnitId = null;
         }
@@ -4054,7 +4060,7 @@ export class Game {
     for (const g of list) if (g.defender && g.at && emptied(g.at)) lastFor.set(g.at, g);
     const lines = list.map((g) => {
       const who = g.n > 1 ? plural(g.n, g.name, unitPlural(g.name)) : g.name;
-      const where = g.at ? `in ${g.at.name}` : `at (${g.x},${g.y})`;
+      const where = g.at ? `in ${g.at.name}` : this.combatPlaceLabel(g.x, g.y, city);
       const bare = lastFor.get(g.at!) === g;
       return { g, text: `${who} ${where} (supported by ${city.name}) disbanded.${bare ? ` ${g.at!.name} is undefended.` : ''}` };
     });

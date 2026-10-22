@@ -6,7 +6,7 @@ import { tileImprovementAdds } from '../src/game/economy';
 
 /**
  * QA on 0520d7b (copy):
- *  - COMBAT-PROMOTED-AMBIGUOUS: "Japanese Artillery* defeated Egyptian Rifleman* (promoted)."
+ *  - COMBAT-PROMOTED-AMBIGUOUS: "Japanese veteran Artillery defeated Egyptian veteran Rifleman (promoted)."
  *    read as if the dead defender was promoted. The promotion is the winner's, named after
  *    the fight: "…; the Artillery is now a veteran." ("your Artillery" for ours).
  *  - PLURAL-SHIELDS: "(-1 shields)", "1 shields", "+1 shields to production", "Its 1 shields
@@ -61,7 +61,7 @@ test.describe('COMBAT-PROMOTED-AMBIGUOUS', () => {
   test("QA's line: our Artillery wins and is promoted; the clause names our Artillery, not the dead Rifleman", () => {
     const r = fight({ player: JAPANESE, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'artillery', defType: 'rifleman', attackerWins: true, defVet: true });
     expect(r.atk.veteran).toBe(1);
-    expect(r.lines).toEqual(['Japanese Artillery* defeated Egyptian Rifleman*; your Artillery is now a veteran.']);
+    expect(r.lines).toEqual(['Japanese veteran Artillery defeated Egyptian veteran Rifleman; your Artillery is now a veteran.']);
     // The combat panel reads the very same line.
     expect(r.fb.log).toBe(r.lines[0]);
     expect(r.fb.log).not.toMatch(/\(promoted\)/);
@@ -69,21 +69,21 @@ test.describe('COMBAT-PROMOTED-AMBIGUOUS', () => {
 
   test("a rival's attacker that wins is 'the' Artillery", () => {
     const r = fight({ player: EGYPTIAN, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'artillery', defType: 'rifleman', attackerWins: true, defVet: true });
-    expect(r.lines).toEqual(['Japanese Artillery* defeated Egyptian Rifleman* near Thebes; the Artillery is now a veteran.']);
+    expect(r.lines).toEqual(['Japanese veteran Artillery defeated Egyptian veteran Rifleman near Thebes; the Artillery is now a veteran.']);
   });
 
   test('a defense win names the defender as the one promoted ("defender promoted" is gone)', () => {
     const ours = fight({ player: EGYPTIAN, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'artillery', defType: 'rifleman', attackerWins: false });
     expect(ours.def.veteran).toBe(1);
-    expect(ours.lines).toEqual(['Egyptian Rifleman* repelled Japanese Artillery; your Rifleman is now a veteran.']);
+    expect(ours.lines).toEqual(['Egyptian veteran Rifleman repelled Japanese Artillery; your Rifleman is now a veteran.']);
     expect(ours.fb.log).toBe(ours.lines[0]);
     const theirs = fight({ player: JAPANESE, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'artillery', defType: 'rifleman', attackerWins: false });
-    expect(theirs.lines).toEqual(['Egyptian Rifleman* repelled Japanese Artillery near Kyoto; the Rifleman is now a veteran.']);
+    expect(theirs.lines).toEqual(['Egyptian veteran Rifleman repelled Japanese Artillery near Kyoto; the Rifleman is now a veteran.']);
   });
 
   test('PROMOTED-ENGINEERS-PLURAL: type names that look plural still use "is now a veteran"', () => {
     const r = fight({ player: JAPANESE, atkCiv: JAPANESE, defCiv: EGYPTIAN, atkType: 'alpine', defType: 'warrior', attackerWins: true });
-    expect(r.lines).toEqual(['Japanese Alpine Troops* defeated Egyptian Warrior; your Alpine Troops is now a veteran.']);
+    expect(r.lines).toEqual(['Japanese veteran Alpine Troops defeated Egyptian Warrior; your Alpine Troops is now a veteran.']);
     expect(promotedClause('Fanatics*')).toBe('the Fanatics is now a veteran');
     expect(promotedClause('Engineers', 'your')).toBe('your Engineers is now a veteran');
     expect(promotedClause('Artillery', 'your')).toBe('your Artillery is now a veteran');
