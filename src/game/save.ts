@@ -47,6 +47,14 @@ export const MANUAL_SLOTS = ['epoch-ii-slot-1', 'epoch-ii-slot-2', 'epoch-ii-slo
 export const AUTO_SLOTS = ['epoch-ii-auto-0', 'epoch-ii-auto-1', 'epoch-ii-auto-2'] as const;
 export const ALL_SLOTS: string[] = [QUICK_SLOT, ...MANUAL_SLOTS, ...AUTO_SLOTS];
 export const NAMED_PREFIX = 'epoch-ii-named-';
+/**
+ * AUTOSAVE-SHARED-ACROSS-GAMES (b181): test scenarios (arena, tiny) autosave into a key of
+ * their own, outside every list (Continue, Save/Load, the autosave ring). Same body format.
+ */
+export const SCENARIO_AUTO_PREFIX = 'epoch-ii-scenario-auto-';
+export function scenarioAutoKey(scenario: string): string {
+  return `${SCENARIO_AUTO_PREFIX}${scenario}`;
+}
 
 export type SaveKind = 'quick' | 'manual' | 'auto' | 'named';
 
