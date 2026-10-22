@@ -176,8 +176,8 @@
 /* Portrait phones: detail is a bottom sheet over the tree (peek ≈120px). */
 @media (max-width: 900px) and (min-height: 501px) {
   .tech-main { flex-direction: column; }
-  .tech-canvas-shell .tech-zoom-sizer { margin-bottom: 132px; }
-  .tech-zoom-ctl { bottom: 130px !important; }
+  .tech-canvas-shell .tech-zoom-sizer { margin-bottom: 156px; }
+  .tech-zoom-ctl { bottom: 154px !important; }
   .tech-main > .tech-detail {
     position: absolute !important;
     left: 0;
@@ -195,6 +195,13 @@
   .tech-main > .tech-detail.sheet-open { max-height: 64% !important; overflow-y: auto !important; }
   .tech-sheet-head { grid-template-columns: auto minmax(0, 1fr) auto; }
   .tech-main > .tech-detail:not(.sheet-open) .tech-sheet-body { opacity: 0.55; pointer-events: none; }
+  /* TECH-PEEK-CLIPPED (b182): the peek is the head plus the advance's own line ("Building:
+     Marketplace"), whole, at any font size or state (a research bar used to push it out of
+     the fixed 120px peek); the rest waits for the open sheet. */
+  .tech-main > .tech-detail:not(.sheet-open) { max-height: none !important; }
+  .tech-main > .tech-detail:not(.sheet-open) .tech-sheet-body > :not(.tech-detail-blurb) { display: none; }
+  .tech-main > .tech-detail:not(.sheet-open) .tech-sheet-body { opacity: 1 !important; }
+  .tech-main > .tech-detail:not(.sheet-open) .tech-detail-blurb { margin-bottom: 0; }
 }
 /* Landscape phones: tree left, details right (header + action pinned). */
 @media (max-height: 500px) {

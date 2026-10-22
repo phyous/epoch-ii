@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { asMainGame } from './b176-helpers';
 import { migrationTests, prefs, OLD_BODIES, type W } from './save-storage-fixture';
 
 /**
@@ -131,6 +132,7 @@ test.describe('SAVE-STORAGE-FULL', () => {
 
   test('autosave on a full store: only older autosaves make room; otherwise a persistent warning until there is room', async ({ page }) => {
     await tiny(page);
+    await asMainGame(page);
     const fill = (leave: number) =>
       page.evaluate((leave) => {
         localStorage.removeItem('epoch-ii-test-rest');

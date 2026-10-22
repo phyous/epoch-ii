@@ -22,3 +22,14 @@ export function headless(): { g: Game; p: number; e: number } {
   const e = g.cities.find((c) => c.civId !== p)!.civId;
   return { g, p, e };
 }
+
+/**
+ * AUTOSAVE-SHARED-ACROSS-GAMES (b182): test scenarios (tiny, arena) autosave apart and never
+ * feed the main ring or Continue. A test of the main save path seeds a normal game: the
+ * loaded tiny map, with the scenario tag dropped.
+ */
+export async function asMainGame(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    delete (window as unknown as W).__epochGame.config.scenario;
+  });
+}

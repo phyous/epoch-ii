@@ -9719,10 +9719,10 @@ export class Game {
 
   /** Autosave hook: write the rotating autosave slot (called by the UI after each turn). */
   autosave(): WriteResult & { key: string } {
-    // AUTOSAVE-SHARED-ACROSS-GAMES (b181): the arena never touches the main ring or
+    // AUTOSAVE-SHARED-ACROSS-GAMES (b181/b182): a test scenario (arena, tiny) never touches the main ring or
     // the title's Continue; it keeps one autosave of its own.
     const sc = this.config.scenario;
-    if (sc === 'arena') {
+    if (sc === 'arena' || sc === 'tiny') {
       const k = scenarioAutoKey(sc);
       return { ...this.saveToSlot(k), key: k };
     }

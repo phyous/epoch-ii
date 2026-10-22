@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { asMainGame } from './b176-helpers';
 import { hudItem } from './hud-helpers'; // design wave 2: file/audio actions live in the ☰ menu
 
 /**
@@ -383,6 +384,7 @@ test.describe('UI wiring (desktop)', () => {
 
   test('autosave every turn, Save/Load slots, title Continue loads the latest', async ({ page }) => {
     await tiny(page);
+    await asMainGame(page);
     await page.evaluate(() => localStorage.clear());
     await page.evaluate(() => {
       const w = window as unknown as W;
@@ -418,6 +420,7 @@ test.describe('UI wiring (desktop)', () => {
 
   test('autosave: full storage is handled with a persistent notice (no crash)', async ({ page }) => {
     await tiny(page);
+    await asMainGame(page);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.evaluate(() => {
