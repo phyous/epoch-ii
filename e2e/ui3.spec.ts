@@ -513,8 +513,8 @@ for (const vp of [PHONES[1]!, PHONES[2]!]) {
       const goal = await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.researchGoal);
       expect(goal).toBeTruthy();
       if (vp.height > 500) {
-        // Portrait: a peeking bottom sheet (~120px), full width, at the bottom of the tree.
-        expect(db.height).toBeLessThanOrEqual(124);
+        // Portrait: a peeking bottom sheet (sized to its blurb, b182: ~160px so "Building: …" is never clipped), full width, at the bottom of the tree.
+        expect(db.height).toBeLessThanOrEqual(168);
         expect(db.y + db.height).toBeGreaterThan(wb.y + wb.height - 4);
         // Scroll to the very bottom: the lowest node sits clear of the sheet and is tappable.
         const res = await page.evaluate(() => {
