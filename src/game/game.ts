@@ -2490,6 +2490,19 @@ export class Game {
     return best.x === unit.x && best.y === unit.y ? null : { x: best.x, y: best.y };
   }
 
+  /**
+   * GOTO-WATER-BOARD-HINT (b177-5): Goto never plans a sea crossing (faithful), but a land
+   * unit refused one is told how to cross when an own ship with room is near.
+   */
+  boardHint(unit: Unit): string {
+    const ship = this.units.find((s) => {
+      if (s.civId !== unit.civId || s.id === unit.id) return false;
+      const room = this.getUnitType(s.typeId).transport ?? 0;
+      return room > (s.cargo?.length ?? 0) && cheb(this.map, s.x, s.y, unit.x, unit.y) <= 3;
+    });
+    return ship ? ` Move onto the ${this.getUnitType(ship.typeId).name} at (${ship.x}, ${ship.y}) to board.` : '';
+  }
+
   setGoto(unit: Unit, gx: number, gy: number): boolean {
     gx = wrapX(this.map, gx);
     if (gx === unit.x && gy === unit.y) return false;
@@ -2510,7 +2523,7 @@ export class Game {
     const goalTile = this.map.tiles[gy]?.[gx];
     if (ut0.domain === 'land' && goalTile && isOcean(goalTile) && Array.isArray(goalTile.visible) && goalTile.visible[unit.civId] && !this.cityAt(gx, gy) && !this.canUnitEnter(unit, gx, gy)) {
       if (unit.civId === this.config.playerCivId) {
-        const msg = `${ut0.name} cannot cross water without a ship.`;
+        const msg = `${ut0.name} cannot cross water without a ship.${this.boardHint(unit)}`;
         this.log(msg, 'info', unit);
         this.statusMessage = msg;
       }
@@ -2530,6 +2543,8 @@ export class Game {
     }
     if (!path.length) {
       this.log('No path to that tile.', 'info', undefined, [unit.civId]);
+      // SETTLER-GOTO-SILENT-DROP: the refusal is said, not only logged.
+      if (unit.civId === this.config.playerCivId) this.statusMessage = `${ut0.name}: no route to (${gx}, ${gy}).${ut0.domain === 'land' ? this.boardHint(unit) : ''}`;
       return false;
     }
     unit.fortified = false;

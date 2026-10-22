@@ -3556,7 +3556,10 @@ export class App {
     const stack = this.stackMove && this.stackMove.ids.includes(u.id) ? this.stackMove.ids : null;
     this.stackMove = null;
     g.lastMoveBlock = null;
-    g.setGoto(u, pv.gx, pv.gy);
+    g.statusMessage = '';
+    const ordered = g.setGoto(u, pv.gx, pv.gy);
+    // SETTLER-GOTO-SILENT-DROP: a refused Goto never leaves the unit idle without a word.
+    if (!ordered && !pv.intent && !g.lastMoveBlock) this.showToast(g.statusMessage || `${g.getUnitType(u.typeId).name} cannot go to (${pv.gx}, ${pv.gy}).`, 3200);
     if (!stack) this.toastMoveBlock(u.id);
     if (pv.intent) this.gotoIntents.set(u.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
     if (stack) {
@@ -3633,7 +3636,8 @@ export class App {
     const g = this.game;
     if (!g) return [];
     const pid = g.config.playerCivId;
-    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null);
+    // STACK-LIST-STABLE (b177-5): a stable order (oldest first), not the order units last moved.
+    const top = g.units.filter((u) => u.civId === pid && u.x === x && u.y === y && u.embarkedOn === null).sort((a, b) => a.id - b.id);
     const out: import('../game/types').Unit[] = [];
     for (const u of top) {
       out.push(u);
@@ -3798,6 +3802,10 @@ export class App {
     }
     const where = ownCity ? escAttr(ownCity.name) : `(${x}, ${y})`;
     delete box.dataset.armed;
+    // STACK-LIST-STABLE (b177-5): a re-render of the same tile keeps the list where it was.
+    const prevList = box.querySelector('.uh-list') as HTMLElement | null;
+    const keepScroll = prevList && box.dataset.at === `${x},${y}` ? prevList.scrollTop : 0;
+    box.dataset.at = `${x},${y}`;
     box.innerHTML = `
       <div class="uh-head">
         <span class="uh-title">${glyph('city')} ${where} <span class="muted">· ${units.length} unit${units.length === 1 ? '' : 's'} here</span></span>
@@ -3813,6 +3821,14 @@ export class App {
       <ul class="uh-list" data-testid="stack-picker">${rows}</ul>
       ${hint}`;
     box.classList.remove('hidden');
+    {
+      const list = box.querySelector('.uh-list') as HTMLElement | null;
+      if (list) {
+        if (keepScroll) list.scrollTop = keepScroll;
+        // The map's wheel zoom never takes a wheel meant for the list.
+        list.addEventListener('wheel', (ev) => ev.stopPropagation(), { passive: true });
+      }
+    }
     if (this.renderer) {
       this.renderer.inspectX = x;
       this.renderer.inspectY = y;
@@ -4069,6 +4085,10 @@ export class App {
         ${canGoto && sel ? `<button type="button" class="tile-info-goto" data-tile-goto="${x},${y}">${glyph('goto')} Route selected unit here</button>` : ''}`;
     }
     delete box.dataset.armed;
+    // STACK-LIST-STABLE (b177-5): a re-render of the same tile keeps the list where it was.
+    const prevList = box.querySelector('.uh-list') as HTMLElement | null;
+    const keepScroll = prevList && box.dataset.at === `${x},${y}` ? prevList.scrollTop : 0;
+    box.dataset.at = `${x},${y}`;
     box.innerHTML = `<button type="button" class="tile-info-x" data-tile-close aria-label="Close">${glyph('close')}</button>${body}`;
     box.classList.remove('hidden');
     // Position near the finger, clamped inside the map stage.
