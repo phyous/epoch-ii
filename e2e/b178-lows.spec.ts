@@ -115,3 +115,26 @@ test('STALE-ADVANCE-TOAST: the "New advance" pill does not linger into the next 
   });
   expect(r).toEqual({ shown: true, after: false });
 });
+
+test('DEATH-NOTICE-LOCATION: the notice that one of our units died names where', async ({ page }) => {
+  await tiny(page);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const p = g.config.playerCivId;
+    const city = g.cities.find((c: any) => c.civId === p);
+    const ours = g.spawnUnit(p, 'warrior', city.x + 1, city.y);
+    const foe = g.spawnUnit(19, 'archer', city.x + 2, city.y);
+    const res: any = { attackerWins: true, defenderDied: true, attackerDied: false, log: '', feedback: {} };
+    g.recordCombat(res, 19, p, { x: ours.x, y: ours.y }, { attacker: foe, defender: ours, stackLost: 0 });
+    const lost = res.log;
+    const res2: any = { attackerWins: false, defenderDied: false, attackerDied: true, log: '', feedback: {} };
+    g.recordCombat(res2, p, 19, { x: foe.x, y: foe.y }, { attacker: ours, defender: foe, stackLost: 0 });
+    const res3: any = { attackerWins: true, defenderDied: true, attackerDied: false, log: '', feedback: {} };
+    g.recordCombat(res3, p, 19, { x: foe.x, y: foe.y }, { attacker: ours, defender: foe, stackLost: 0 });
+    return { lost, repelled: res2.log, won: res3.log, city: city.name };
+  });
+  expect(r.lost).toBe(`Barbarian Archer defeated Roman Warrior near ${r.city}.`.replace('Roman', r.lost.split(' defeated ')[1].split(' ')[0]));
+  expect(r.lost).toContain(`near ${r.city}.`);
+  expect(r.repelled).toContain(`near ${r.city}`);
+  expect(r.won).not.toContain('near');
+});

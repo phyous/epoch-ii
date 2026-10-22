@@ -1574,7 +1574,12 @@ export class Game {
     const player = this.config.playerCivId;
     const playerInvolved = attackerCivId === player || defenderCivId === player;
     this.lastCombatAt = at ? { x: at.x, y: at.y } : null;
-    if (detail?.attacker && detail.defender) result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0);
+    if (detail?.attacker && detail.defender) {
+      // DEATH-NOTICE-LOCATION (b178): a notice that one of our units died says where.
+      const ours = (result.defenderDied && defenderCivId === player) || (result.attackerDied && attackerCivId === player);
+      const where = ours && at ? this.combatPlaceLabel(at.x, at.y) : '';
+      result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0, where);
+    }
     const civIds = [attackerCivId, defenderCivId];
     this.noteCasualties(result, attackerCivId, defenderCivId, at, detail);
     if (playerInvolved) {
@@ -1643,11 +1648,24 @@ export class Game {
     }
   }
 
+  /** "in Rome" / "near Rome" (within 3 tiles) / "at (x,y)": where a battle was. */
+  combatPlaceLabel(x: number, y: number): string {
+    const here = this.cityAt(x, y);
+    if (here) return `in ${here.name}`;
+    let best: City | null = null;
+    let bd = 99;
+    for (const c of this.cities) {
+      const d = cheb(this.map, c.x, c.y, x, y);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best && bd <= 3 ? `near ${best.name}` : `at (${x},${y})`;
+  }
+
   /** Nation-named combat line (see recordCombat). */
-  combatLogText(result: CombatResult, attacker: Unit, defender: Unit, stackLost: number): string {
+  combatLogText(result: CombatResult, attacker: Unit, defender: Unit, stackLost: number, where = ''): string {
     const a = this.unitLabel(attacker);
     const d = this.unitLabel(defender);
-    const stack = stackLost > 0 ? ` (${stackLost + 1} units lost)` : '';
+    const stack = `${where ? ` ${where}` : ''}${stackLost > 0 ? ` (${stackLost + 1} units lost)` : ''}`;
     // COMBAT-PROMOTED-AMBIGUOUS: "(promoted)" after the loser's name read as if the dead unit
     // was promoted; name the winner instead ("…; the Artillery is now a veteran").
     const promoted = (u: Unit) => `; ${promotedClause(this.getUnitType(u.typeId).name, u.civId === this.config.playerCivId ? 'your' : 'the')}`;
@@ -1657,7 +1675,7 @@ export class Game {
     if (result.attackerWins) return `${a} ${result.log.includes('bombed') ? 'bombed' : 'damaged'} ${d}.`;
     if (result.attackerDied) {
       const defPromoted = result.defenderPromoted ?? /is now a veteran|are now veterans|defender promoted/.test(result.log);
-      return `${d} repelled ${a}${defPromoted ? promoted(defender) : ''}.`;
+      return `${d} repelled ${a}${where ? ` ${where}` : ''}${defPromoted ? promoted(defender) : ''}.`;
     }
     return `${a} vs ${d}: ${result.log}`;
   }
