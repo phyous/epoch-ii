@@ -3073,6 +3073,9 @@ export class Game {
     u.movesLeft = 0;
     u.fortified = false;
     u.fortifyTurns = 0;
+    // GOTO-SURVIVES-UNLOAD (b177-7): a Goto queued before the landing must not re-fire next
+    // turn and walk the unit back aboard; landing is a fresh start (player units).
+    if (u.civId === this.config.playerCivId) this.clearGoto(u);
     if (u.orders === 'sentry' || u.orders === 'sleep') u.orders = 'none';
     // AI-DISEMBARK-LEAKS-TO-PLAYER-LOG: bare "Spearman disembarked." used to fire for every
     // civ and hijack the ticker / turn report (often from fog). Only report what the

@@ -98,3 +98,31 @@ test.describe('b177-lows', () => {
     }
   });
 });
+
+test('GOTO-SURVIVES-UNLOAD: Unload all clears the Goto orders the cargo carried', async ({ page }) => {
+  await tiny(page);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const pid = g.config.playerCivId;
+    for (let y = 2; y < g.map.height - 2; y++)
+      for (let x = 2; x < g.map.width - 2; x++) {
+        const t = g.map.tiles[y][x];
+        if (t.terrain !== 'ocean' || g.unitsAt(x, y).length) continue;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const l = g.map.tiles[y + dy]?.[x + dx];
+          if (!l || l.terrain === 'ocean' || g.cityAt(x + dx, y + dy) || g.unitsAt(x + dx, y + dy).length) continue;
+          const ship = g.spawnUnit(pid, 'trireme', x, y);
+          const u = g.spawnUnit(pid, 'warrior', x, y);
+          ship.cargo = [u.id]; u.embarkedOn = ship.id;
+          u.orders = 'goto'; u.gotoPath = [{ x: x, y: y }, { x: x + dx, y: y + dy }];
+          const n = g.unloadAll(ship, x + dx, y + dy);
+          return { n, orders: u.orders, path: u.gotoPath };
+        }
+      }
+    return null;
+  });
+  test.skip(!r, 'no coast');
+  expect(r!.n).toBe(1);
+  expect(r!.orders).not.toBe('goto');
+  expect(r!.path).toBeNull();
+});
