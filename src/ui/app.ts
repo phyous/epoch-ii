@@ -38,7 +38,7 @@ import {
   TECH_NODE_H,
 } from '../game/tech';
 import { scheduleThumbShrink, thumbShrinkDebug } from './thumbShrink';
-import { hasSave, latestSave, listSaves, unsavedNewer, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT } from '../game/save';
+import { hasSave, latestSave, listSaves, unsavedNewer, setSaveThumbProvider, scheduleSaveMigration, saveStoreDebug, slotProblem, QUICK_SLOT, scenarioAutoKey } from '../game/save';
 import { sdiGuard, nukeVictim } from '../game/nukes';
 import {
   showSpaceship,
@@ -545,6 +545,9 @@ const saveWarnObserved = new WeakSet<HTMLElement>();
 
 const ACT_ADVANCE_GUARD_MS = 600;
 
+/** GOTO-ZOC-NO-ROUTE (b181): the toast when only enemy zones of control block the Goto. */
+const ZOC_PINNED_MSG = 'Enemy units pin this unit: no step from one enemy-adjacent tile to another (zone of control). Attack or move out first.';
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -833,6 +836,13 @@ export class App {
   start(): void {
     const params = new URLSearchParams(location.search);
     const scenario = params.get('scenario');
+    const hasSlot = (k: string): boolean => {
+      try {
+        return localStorage.getItem(k) !== null;
+      } catch {
+        return false;
+      }
+    };
     if (scenario === 'tiny' || scenario === 'tiny-duel') {
       this.startGame({
         mapSize: 'tiny',
@@ -843,14 +853,21 @@ export class App {
       });
       return;
     }
-    if (scenario === 'arena') {
-      this.startGame({ mapSize: 'tiny', difficulty: 'chieftain', playerCivId: 0, seed: 42, scenario: 'arena', barbarians: 'off' });
-      // ARENA-URL-RESUME (b180): the arena starts once; ?scenario=arena leaves the URL so a
-      // reload offers Continue (the autosave). ?scenario=tiny keeps restarting on reload.
+    // ARENA-URL-RESUME (b180) / AUTOSAVE-SHARED-ACROSS-GAMES (b181): the arena starts once;
+    // ?scenario=arena becomes ?resume=arena, and a reload resumes the arena's own autosave
+    // (never the main Continue). ?scenario=tiny keeps restarting on reload.
+    const resumeArena = params.get('resume') === 'arena';
+    if (scenario === 'arena' || resumeArena) {
+      const key = scenarioAutoKey('arena');
+      const resumed = resumeArena && scenario !== 'arena' && hasSlot(key) && this.loadFromSlot(key);
+      if (!resumed) {
+        this.startGame({ mapSize: 'tiny', difficulty: 'chieftain', playerCivId: 0, seed: 42, scenario: 'arena', barbarians: 'off' });
+        this.game?.autosave();
+      }
       try {
         params.delete('scenario');
-        const q = params.toString();
-        history.replaceState(history.state, '', `${location.pathname}${q ? `?${q}` : ''}${location.hash}`);
+        params.set('resume', 'arena');
+        history.replaceState(history.state, '', `${location.pathname}?${params.toString()}${location.hash}`);
       } catch {
         /* history blocked: keep the URL */
       }
@@ -3552,7 +3569,7 @@ export class App {
       }
       if (!best) {
         this.clearGotoPreview();
-        this.showToast('No route to that target.');
+        this.showToast(g.routeBlockedOnlyByZoc(u, x, y) ? ZOC_PINNED_MSG : 'No route to that target.');
         return true;
       }
       intent = { x, y };
@@ -3574,7 +3591,7 @@ export class App {
     }
     if (!path.length) {
       this.clearGotoPreview();
-      this.showToast('No route to that tile.');
+      this.showToast(g.routeBlockedOnlyByZoc(u, gx, gy) ? ZOC_PINNED_MSG : 'No route to that tile.');
       return true;
     }
     const ut = UNIT_TYPES.find((t) => t.id === u.typeId)!;

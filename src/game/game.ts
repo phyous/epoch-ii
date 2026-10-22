@@ -181,7 +181,7 @@ import {
 } from './victory';
 import { runAI, autoWorkUnit, siteScore } from './ai';
 import { importWorld, premadeError } from './premade';
-import { saveGame, loadGame, writeSlot, nextAutoSlot, markUnsaved, type SaveMetaInput, type WriteResult } from './save';
+import { saveGame, loadGame, writeSlot, nextAutoSlot, scenarioAutoKey, markUnsaved, type SaveMetaInput, type WriteResult } from './save';
 import {
   startRevolution,
   tickAnarchy,
@@ -1756,13 +1756,17 @@ export class Game {
   combatPlaceLabel(x: number, y: number): string {
     const here = this.cityAt(x, y);
     if (here) return `in ${here.name}`;
+    // DEATH-TOAST-NEAR-CITY (b181): 'near' the nearest city the player knows (owns or has
+    // explored), however far; raw coordinates only when no city is known at all.
+    const p = this.config.playerCivId;
     let best: City | null = null;
-    let bd = 99;
+    let bd = Infinity;
     for (const c of this.cities) {
+      if (c.civId !== p && !tileAt(this.map, c.x, c.y)?.explored[p]) continue;
       const d = cheb(this.map, c.x, c.y, x, y);
       if (d < bd) { bd = d; best = c; }
     }
-    return best && bd <= 3 ? `near ${best.name}` : `at (${x},${y})`;
+    return best ? `near ${best.name}` : `at (${x},${y})`;
   }
 
   /** Nation-named combat line (see recordCombat). */
@@ -2502,6 +2506,22 @@ export class Game {
       // ZOC is judged against current unit positions; Goto re-checks each step.
       (from, to) => !this.zocBlocks(unit, from.x, from.y, to.x, to.y, zoc)
     );
+  }
+
+  /**
+   * GOTO-ZOC-NO-ROUTE (b181): no route exists, but one would without zones of control —
+   * the unit is pinned between enemy units (Civ II: no step from one enemy-adjacent tile to
+   * another), not cut off by terrain or borders.
+   */
+  routeBlockedOnlyByZoc(unit: Unit, gx: number, gy: number): boolean {
+    if (this.findUnitPath(unit, gx, gy, { optimistic: true }).length) return false;
+    const zoc = this.zocBlocks;
+    this.zocBlocks = () => false;
+    try {
+      return this.findUnitPath(unit, gx, gy, { optimistic: true }).length > 0;
+    } finally {
+      this.zocBlocks = zoc;
+    }
   }
 
   moveUnitAlongPath(unit: Unit, gx: number, gy: number): boolean {
@@ -4750,6 +4770,10 @@ export class Game {
     unit.fortifyTurns = 0;
     unit.orders = 'sentry';
     unit.movesLeft = 0;
+    // SENTRY-RESENTRY-NO-WAKE (b181): the player's new Sentry order is a new watch. The
+    // once-per-foe/position dedupe from an earlier wake (WAKE-SPAM) must not carry over,
+    // or a sentry re-posted beside a garrisoned enemy city never wakes again (Civ II wakes it).
+    delete unit.lastWake;
     this.noteKnownFoes(unit);
     this.log(`${this.getUnitType(unit.typeId).name} on sentry duty.`, 'info', unit);
   }
@@ -9695,6 +9719,13 @@ export class Game {
 
   /** Autosave hook: write the rotating autosave slot (called by the UI after each turn). */
   autosave(): WriteResult & { key: string } {
+    // AUTOSAVE-SHARED-ACROSS-GAMES (b181): a test scenario never touches the main ring or
+    // the title's Continue; it keeps one autosave of its own.
+    const sc = this.config.scenario;
+    if (sc === 'arena' || sc === 'tiny') {
+      const k = scenarioAutoKey(sc);
+      return { ...this.saveToSlot(k), key: k };
+    }
     const key = nextAutoSlot();
     const r = this.saveToSlot(key);
     if (r.ok) return { ...r, key };
