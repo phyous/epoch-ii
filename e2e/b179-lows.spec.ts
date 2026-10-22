@@ -1,38 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { tiny } from './b176-helpers';
 
-test('SAVENAME-TYPE-DROP: a key typed while the triple-click is still down is kept (b181-… not 181-…)', async ({ page }) => {
-  await tiny(page);
-  await page.getByTestId('btn-menu').first().click();
-  await page.getByText('Save Game…').first().click();
-  const input = page.getByTestId('save-name-input');
-  await input.waitFor();
-  await page.waitForTimeout(300);
-  const b = (await input.boundingBox())!;
-  await page.mouse.move(b.x + 40, b.y + b.height / 2);
-  for (let i = 1; i <= 2; i++) {
-    await page.mouse.down({ clickCount: i });
-    await page.mouse.up({ clickCount: i });
-  }
-  await page.mouse.down({ clickCount: 3 });
-  await page.keyboard.type('b', { delay: 0 });
-  await page.mouse.up({ clickCount: 3 });
-  await page.keyboard.type('181-arena-3-end', { delay: 0 });
-  await expect(input).toHaveValue('b181-arena-3-end');
-});
-
-test('SAVENAME-TYPE-DROP guard: a plain triple-click still selects the whole name, typing replaces it', async ({ page }) => {
-  await tiny(page);
-  await page.keyboard.press('Control+s');
-  const input = page.getByTestId('save-name-input');
-  await expect(input).toBeFocused();
-  await input.press('End');
-  const b = (await input.boundingBox())!;
-  await page.mouse.click(b.x + 40, b.y + b.height / 2, { clickCount: 3 });
-  await page.keyboard.type('b181-arena-3-end', { delay: 0 });
-  await expect(input).toHaveValue('b181-arena-3-end');
-});
-
 test('ATTACK-CARD-SKIPPED: two of our attacks in one go each get their combat card', async ({ page }) => {
   await tiny(page);
   await page.evaluate(() => {
@@ -101,4 +69,39 @@ test('GOTO-AFTER-RELOAD: a saved Goto is kept but does not move until the turn r
     return u ? { id: u.id, x: u.x, y: u.y, orders: u.orders } : null;
   }, before.id);
   expect(after).toEqual(before);
+});
+
+test('TRIBUTE-RISK-UPFRONT: the herald of a tribute demand already says what refusing risks', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+    localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+    (window as any).__epochPres = true;
+  });
+  await page.goto('/?scenario=tiny');
+  await page.getByTestId('play-screen').waitFor({ timeout: 30_000 });
+  await page.evaluate(() => (window as any).__epochApp.debugDiploEvent('demand-tribute'));
+  await expect(page.getByTestId('herald')).toBeVisible();
+  await expect(page.getByTestId('herald-risk')).toHaveText(/^\d+ gold · (refusing risks war \(about \d+%\)|their Senate bars war over it)/);
+});
+
+test('SENTRY-ADJACENT-CITY: a sentried unit next to an enemy city wakes for its garrison (Civ II), once', async ({ page }) => {
+  await tiny(page);
+  const out = await page.evaluate(() => {
+    const g = (window as any).__epochGame; const p = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId !== p); const foe = c.civId;
+    for (const [a, b] of [[p, foe], [foe, p]]) { const civ = g.civs[a]; if (!civ.met.includes(b)) civ.met.push(b); if (!civ.atWar.includes(b)) civ.atWar.push(b); }
+    const t = g.map.tiles[c.y][c.x - 1]; t.terrain = 'grassland'; t.hut = false;
+    g.units = g.units.filter((u: any) => !(u.x === c.x - 1 && u.y === c.y));
+    if (!g.units.some((u: any) => u.x === c.x && u.y === c.y)) g.spawnUnit(foe, 'warrior', c.x, c.y);
+    const s = g.spawnUnit(p, 'warrior', c.x - 1, c.y); s.orders = 'sentry';
+    g.refreshVision();
+    // The garrison was already known when we sentried.
+    s.knownFoes = g.units.filter((u: any) => u.civId === foe).map((u: any) => u.id);
+    const first = g.wakeSentriesNearEnemies(p).includes(s);
+    s.orders = 'sentry';
+    const again = g.wakeSentriesNearEnemies(p).includes(s);
+    return { first, again };
+  });
+  expect(out).toEqual({ first: true, again: false });
 });

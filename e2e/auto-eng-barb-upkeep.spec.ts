@@ -209,7 +209,7 @@ test.describe('unit-loss grammar: plural unit names', () => {
     expect(out.engVet[0]).toBe('Your Engineers* were destroyed by the Barbarian Cavalry*.');
     expect(out.dmg[0]).toBe('Your Paratroopers were damaged by the Barbarian Cavalry*.');
     expect(out.war[0]).toBe('Your Warrior was destroyed by the Barbarian Cavalry*.');
-    expect(out.atk[0]).toMatch(/^Your Alpine Troops were destroyed attacking the Barbarian Warrior( (in|near) \w+| at \(\d+,\d+\))\.$/);
+    expect(out.atk[0]).toBe('Your Alpine Troops were destroyed attacking the Barbarian Warrior.');
     expect(out.lost.join(' | ')).toContain('Your Engineers were lost at (');
   });
 

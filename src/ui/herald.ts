@@ -11,7 +11,7 @@
  */
 import type { App } from './app';
 import { CIVS } from '../game/types';
-import { pendingEvents } from '../game/diplomacy';
+import { pendingEvents, tributeRefusalWarChance, hasCeasefire } from '../game/diplomacy';
 import { gamePref } from './reportPrefs';
 import { playPreroll, presAnimOn, prerollActive, reduceMotion, sfxFanfare } from './presShared';
 import { escHtml as esc } from './moments';
@@ -101,6 +101,14 @@ export function heraldPreroll(app: App, next: () => boolean): boolean {
   const hostile = HOSTILE.has(ev.kind);
   const ai = g.civs[ev.from];
   const leader = g.leaderOf(ev.from);
+  // TRIBUTE-RISK-UPFRONT (b179): a demand says what refusing risks on the herald itself, so the
+  // war chance is known before the first Skip (it used to appear only on the audience card).
+  let riskLine = '';
+  if (ev.kind === 'demand-tribute') {
+    const pct = Math.round(tributeRefusalWarChance(g, ev.from) * 100);
+    const me = g.civs[g.config.playerCivId];
+    riskLine = `${ev.gold ?? 0} gold · ${pct <= 0 ? 'their Senate bars war over it' : `refusing risks war (about ${pct}%)${me && hasCeasefire(me, ev.from) ? ' and breaks our cease-fire' : ''}`}`;
+  }
   // The audience owns the screen from here (keeps End Turn / map keys quiet under the herald).
   app.screen = 'diplomacy';
   let stop: () => void = () => {};
@@ -122,6 +130,7 @@ export function heraldPreroll(app: App, next: () => boolean): boolean {
       <div class="hr-caption">
         <div class="t-eyebrow hr-eyebrow">Herald of the ${esc(civ.name)}</div>
         <div class="hr-title"><strong>${esc(leader)}</strong> ${esc(heraldLine(ev.kind))}</div>
+        ${riskLine ? `<div class="hr-risk" data-testid="herald-risk">${esc(riskLine)}</div>` : ''}
       </div>`,
     onFrame: (t) => {
       if (!sounded && t > 520) {

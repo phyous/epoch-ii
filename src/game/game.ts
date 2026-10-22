@@ -4709,13 +4709,13 @@ export class Game {
       const foes = this.enemiesNear(civId, u.x, u.y, 2);
       if (!foes.length) continue;
       const known = new Set(u.knownFoes ?? []);
-      // …but a mobile threat stepping adjacent always wakes it (garrisons in their city do not).
+      // …but any threat adjacent always wakes it. SENTRY-ADJACENT-CITY (b179): as in Civ II,
+      // that includes an enemy garrison in a city next door (once per foe and position).
       const foe = foes.find(
         (o) =>
           this.isThreatTo(o, u) &&
           (!known.has(o.id) ||
             (cheb(this.map, o.x, o.y, u.x, u.y) <= 1 &&
-              !this.cityAt(o.x, o.y) &&
               // WAKE-SPAM: the same foe still standing in the same place is reported once.
               u.lastWake !== `${o.id}@${o.x},${o.y}|${u.x},${u.y}`))
       );

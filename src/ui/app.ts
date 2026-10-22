@@ -5886,7 +5886,7 @@ export class App {
       if (weAttacked) {
         const mine = `Your ${b.attackerName}`;
         if (b.attackerWins) text = b.defenderDied ? `${mine} destroyed ${foe}.` : `${mine} damaged ${foe}.`;
-        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}${b.at ? ` ${g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}.`; // ATTACK-LOSS-LOCATION (b179)
+        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}.`;
         else text = `${mine} attacked ${foe}; both units survived.`;
       } else {
         const mine = `Your ${b.defenderName}`;
@@ -5897,7 +5897,7 @@ export class App {
         const killed = sheltered ? 0 : Math.max(0, Number(b.stackLost) || 0);
         const extra = !weWon && b.defenderDied && killed > 0 ? ` — ${killed + 1} units lost in the stack` : '';
         if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
-        else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${extra}.` : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
+        else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${b.at ? ` ${g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}${extra}.` /* DEFENSE-LOSS-LOCATION (b179) */ : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
       }
       // Turn-report battle lines match the log/card: name the winner's promotion.
