@@ -17,7 +17,7 @@ test('SETTLER-SENTRY-390: a Settler has Sentry on the main bar at 390', async ({
   await expect(page.getByTestId('btn-goto')).toBeVisible();
 });
 
-test('FORTIFY-WAKE-EVERY-TURN: a fortified unit in the field holds its post (Civ II wakes sentries only)', async ({ page }) => {
+test('FORTIFY-WAKE-EVERY-TURN / NEXT-UNIT-REPROMPT: a fortified unit in the field holds its post (Civ II wakes sentries only)', async ({ page }) => {
   await tiny(page);
   const r = await page.evaluate(() => {
     const g = (window as unknown as W).__epochGame;
@@ -43,12 +43,15 @@ test('FORTIFY-WAKE-EVERY-TURN: a fortified unit in the field holds its post (Civ
     for (const s of [a, ...nb]) { tile(s.x, s.y).visible[p] = true; tile(s.x, s.y).explored[p] = true; }
     sp.fortified = true; sp.orders = 'fortify';
     let woke = 0;
+    let reprompt = 0;
     for (let i = 0; i < 4; i++) {
       const s = nb[i % 2];
       foe.x = s.x; foe.y = s.y;
+      g.resetUnitMoves(sp, false);
       woke += g.wakeSentriesNearEnemies(p).length;
+      if (g.unitNeedsOrders(sp)) reprompt++;
     }
-    return { woke, fortified: sp.fortified, orders: sp.orders };
+    return { woke, reprompt, fortified: sp.fortified, orders: sp.orders };
   });
-  expect(r).toEqual({ woke: 0, fortified: true, orders: 'fortify' });
+  expect(r).toEqual({ woke: 0, reprompt: 0, fortified: true, orders: 'fortify' });
 });
