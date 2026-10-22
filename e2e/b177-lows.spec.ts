@@ -206,3 +206,13 @@ test('UNITS-PRESENT: veterans carry a Vet badge and the list is tall enough for 
   const h = await page.locator('.present-list').first().evaluate((el) => parseFloat(getComputedStyle(el).maxHeight) || 9999);
   expect(h).toBeGreaterThanOrEqual(280);
 });
+
+test('HISTORIANS-FIRST-MENU-CLICK: the first click on Menu over the Historians card opens the menu', async ({ page }) => {
+  await tiny(page);
+  const box = (await page.getByTestId('btn-menu').boundingBox())!;
+  await page.evaluate(() => void (window as unknown as W).__epochApp.moments.demo('historians'));
+  await expect(page.locator('.mo-layer.mo-k-historians')).toBeVisible();
+  await page.waitForTimeout(900);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.getByTestId('btn-menu')).toHaveAttribute('aria-expanded', 'true');
+});

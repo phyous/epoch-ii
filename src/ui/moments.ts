@@ -451,6 +451,22 @@ export class Moments {
         advance();
         return;
       }
+      // HISTORIANS-FIRST-MENU-CLICK (b177-6): a click on the backdrop over a top-bar control
+      // (Menu, Science…) closes a non-decision card and does what the control says.
+      if (!spec.blocking && !t.closest('button, a, input, select, label, [data-mo-interactive], .mo-card, .mo-hist-card')) {
+        const prev = layer.style.pointerEvents;
+        layer.style.pointerEvents = 'none';
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        layer.style.pointerEvents = prev;
+        const ctl = under?.closest('.hud-top button, .hud-top [role="button"]') as HTMLElement | null;
+        if (ctl && !layer.contains(ctl)) {
+          sfxUiClick();
+          this.queue = this.queue.filter((q) => q.keepOnSkipAll);
+          advance();
+          window.setTimeout(() => ctl.click(), 0);
+          return;
+        }
+      }
       if (t.closest('button, a, input, select, label, [data-mo-interactive]')) return;
       if (toFinal()) return;
       if (!spec.blocking) advance();
