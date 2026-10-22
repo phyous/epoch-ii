@@ -843,6 +843,15 @@ export class App {
     }
     if (scenario === 'arena') {
       this.startGame({ mapSize: 'tiny', difficulty: 'chieftain', playerCivId: 0, seed: 42, scenario: 'arena', barbarians: 'off' });
+      // ARENA-URL-RESUME (b180): the arena starts once; ?scenario=arena leaves the URL so a
+      // reload offers Continue (the autosave). ?scenario=tiny keeps restarting on reload.
+      try {
+        params.delete('scenario');
+        const q = params.toString();
+        history.replaceState(history.state, '', `${location.pathname}${q ? `?${q}` : ''}${location.hash}`);
+      } catch {
+        /* history blocked: keep the URL */
+      }
       return;
     }
     this.showTitle();
@@ -4582,6 +4591,11 @@ export class App {
         // Nothing left to dismiss: Esc opens the game menu (Options), like classic PC games.
         sfxUiOpenModal();
         this.showGameOptions();
+        return;
+      }
+      // CEASEFIRE-NO-X (b180): an envoy's offer waits for an answer; Esc does not dismiss it.
+      if (this.root.querySelector('[data-needs-answer="1"]')) {
+        e.preventDefault();
         return;
       }
       sfxUiCancel();

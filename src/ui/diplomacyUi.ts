@@ -1017,8 +1017,13 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
   const remaining = pendingEvents(g).length;
   const warTone = ev.kind === 'declare-war' || ev.kind === 'demand-tribute';
   overlay.innerHTML = `
-    <div class="modal diplo-event-modal ${warTone ? 'de-hostile' : ''}" data-testid="diplo-event-modal" data-kind="${ev.kind}" role="alertdialog" aria-label="${esc(eventTitle(ev))}">
-      ${host.modalTitlebar(esc(eventTitle(ev)), outcome ? '' : remaining > 1 ? `${remaining} envoys waiting` : '', 'diplo-event-x')}
+    <div class="modal diplo-event-modal ${warTone ? 'de-hostile' : ''}" data-testid="diplo-event-modal" data-kind="${ev.kind}"${!outcome && choices.decline ? ' data-needs-answer="1"' : ''} role="alertdialog" aria-label="${esc(eventTitle(ev))}">
+      ${(() => {
+        const bar = host.modalTitlebar(esc(eventTitle(ev)), outcome ? '' : remaining > 1 ? `${remaining} envoys waiting` : '', 'diplo-event-x');
+        // CEASEFIRE-NO-X (b180): an offer with a real choice has no ✕ (Civ II: the envoy waits
+        // for an answer). Only one-answer notices and the outcome keep it.
+        return !outcome && choices.decline ? bar.replace(/<button[^>]*class="modal-x"[\s\S]*?<\/button>/, '') : bar;
+      })()}
       <div class="modal-body de-body">
         <div class="de-stage">
           ${portraitHtml(ev.from, 'de-portrait', 'de-portrait', g.leaderOf(ev.from))}

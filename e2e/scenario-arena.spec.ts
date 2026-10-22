@@ -61,3 +61,31 @@ test('scenario=arena: two rivals at war, mixed armies, odds vary, a capture does
   await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.turn)).toBe(t0 + 1);
   expect(await page.evaluate(() => (window as unknown as W).__epochGame.victory ?? null)).toBeNull();
 });
+
+test('ARENA-URL-RESUME: after the arena starts, ?scenario=arena leaves the URL and a reload resumes the save', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('epoch2-audio', JSON.stringify({ musicMuted: true, sfxMuted: true }));
+    localStorage.setItem('epoch-ii-coach-dismissed', '1');
+    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: true }));
+    localStorage.setItem('epoch-ii-lp-hint', '9');
+  });
+  await page.goto('/?scenario=arena');
+  await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => new URL(page.url()).searchParams.get('scenario')).toBeNull();
+  const id = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const p = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId === p);
+    const u = g.spawnUnit(p, 'warrior', c.x, c.y);
+    g.saveToSlot('epoch-ii-named-arenareload');
+    return u.id;
+  });
+  await page.reload();
+  await page.getByTestId('btn-continue').click({ timeout: 15_000 });
+  await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+  const back = await page.evaluate((uid) => {
+    const g = (window as unknown as W).__epochGame;
+    return { arena: g.config.scenario, has: g.units.some((u: any) => u.id === uid) };
+  }, id);
+  expect(back).toEqual({ arena: 'arena', has: true });
+});
