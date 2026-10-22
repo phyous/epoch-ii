@@ -836,6 +836,10 @@ export class App {
       });
       return;
     }
+    if (scenario === 'arena') {
+      this.startGame({ mapSize: 'tiny', difficulty: 'chieftain', playerCivId: 0, seed: 42, scenario: 'arena', barbarians: 'off' });
+      return;
+    }
     this.showTitle();
   }
 
@@ -13159,6 +13163,7 @@ export class App {
 
   /** Hall of Fame entry for the finished game (recorded once per game). */
   hallEntry(g: Game): HallEntry | null {
+    if (g.config.scenario === 'arena') return null; // test-only arena: never in the Hall of Fame
     const v = g.victory;
     if (!v) return null;
     const f = g.finalScore();
