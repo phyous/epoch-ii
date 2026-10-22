@@ -210,7 +210,8 @@ test.describe('unit-loss grammar: plural unit names', () => {
     expect(out.dmg[0]).toBe('Your Paratroopers were damaged by the Barbarian Cavalry*.');
     expect(out.war[0]).toBe('Your Warrior was destroyed by the Barbarian Cavalry* near Rome.');
     expect(out.atk[0]).toMatch(/^Your Alpine Troops were destroyed attacking the Barbarian Warrior( (in|near) \w+| at \(\d+,\d+\))\.$/);
-    expect(out.lost.join(' | ')).toContain('Your Engineers were lost at (');
+    // b186 CASUALTY-COORDS: the loss line names the nearest known city, never raw coordinates.
+    expect(out.lost.join(' | ')).toContain('Your Engineers were lost near Rome.');
   });
 
   test('"Engineers have no moves left this turn." (not "has")', async ({ page }) => {

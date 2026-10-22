@@ -1613,6 +1613,8 @@ export class App {
     applyOpeningZoom(this, game);
     this.moments.reset();
     this.reportLogMark = game.logEntries.length ? game.logEntries[game.logEntries.length - 1] : undefined;
+    // b186 REPORT-REPEATS-LAST: everything already in the log has been seen.
+    this.reportedLogs = new WeakSet(game.logEntries.filter((e) => e && typeof e === 'object'));
     this.mountPlayUI();
     this.moments.attach(game);
     // The first HUD render can change the map stage height (fonts, action bar); size the
@@ -5342,8 +5344,11 @@ export class App {
     const turnBefore = g.turn;
     // PLAY83: things the player did during this turn (a village's free advance or gold, a
     // wonder's free tech) belong in this turn's report too, not only End Turn's own log.
-    const markAt = this.reportLogMark ? logs.lastIndexOf(this.reportLogMark) : -1;
-    const midTurn = logs.slice(markAt + 1).filter((e) => e.turn === turnBefore);
+    // b186 REPORT-REPEATS-LAST: which lines a report already covered is kept per entry, not
+    // as one marker entry: trimLog can drop the marker in a long game, and then every line
+    // of this turn (End Turn's own, already in the last report) came back as "mid-turn".
+    const midTurn = logs.filter((e) => e.turn === turnBefore && !this.reportedLogs.has(e));
+    const logsBefore = new Set(logs);
     const gainedNames = [...this.midTurnTechNames];
     this.midTurnTechNames.clear();
     // GOTO-SILENT-DROP: a route still on screen ("tap again to go") when the turn ends is the
@@ -5383,10 +5388,12 @@ export class App {
     this.syncHudResearch();
     this.syncHudGold();
     const after = coerceArrayProp<GameLogEntry>(g, 'logEntries');
-    let idx = lastBefore ? after.lastIndexOf(lastBefore) : -1;
-    if (lastBefore && idx < 0) idx = after.findIndex((e) => e.turn > turnBefore) - 1;
-    const fresh = after.slice(idx + 1).filter((e) => g.logEntryVisible(e));
+    // b186 REPORT-REPEATS-LAST: End Turn's lines are the ones not in the log before it
+    // (a trimmed `lastBefore` no longer turns the whole turn's log into "new").
+    void lastBefore;
+    const fresh = after.filter((e) => !logsBefore.has(e) && g.logEntryVisible(e));
     this.reportLogMark = after.length ? after[after.length - 1] : undefined;
+    for (const e of after) if (e && typeof e === 'object') this.reportedLogs.add(e);
     // Every fight since the last report: your own attacks this turn (after the fact)
     // and everything the AI did to you during End Turn.
     const since = this.reportBattleSeq;
@@ -5415,6 +5422,8 @@ export class App {
 
   /** Last log entry the previous turn report covered (mid-turn events come after it). */
   reportLogMark: GameLogEntry | undefined = undefined;
+  /** b186 REPORT-REPEATS-LAST: log entries a turn report already covered (or that predate the session). */
+  reportedLogs = new WeakSet<GameLogEntry>();
 
   /** Mid-turn log lines worth a report line: the player's own discoveries and village finds. */
   midTurnReportable(entries: GameLogEntry[], gained: string[] = []): GameLogEntry[] {
@@ -5938,7 +5947,8 @@ export class App {
       if (!foes && !(city && city.civId !== pid)) continue;
       const names = us.map((u) => g.getUnitType(u.typeId).name);
       out.push({
-        text: us.length === 1 ? `Your ${names[0]} ${wasWere(names[0]!)} lost at (${x}, ${y}).` : `${us.length} of your units were lost at (${x}, ${y}): ${names.slice(0, 3).join(', ')}${us.length > 3 ? '…' : ''}.`,
+        // b186 CASUALTY-COORDS: 'lost near Rome', like the death toasts.
+        text: us.length === 1 ? `Your ${names[0]} ${wasWere(names[0]!)} lost ${g.combatPlaceLabel(x, y)}.` : `${us.length} of your units were lost ${g.combatPlaceLabel(x, y)}: ${names.slice(0, 3).join(', ')}${us.length > 3 ? '…' : ''}.`,
         kind: 'combat',
         x,
         y,
@@ -9633,11 +9643,29 @@ export class App {
     const unitIconStyle = (typeId: string): string => this.unitSpriteStyle(typeId, 32, city.civId);
     // BUILD-LIST-1T-AFTER-BUY: each row counts the shields switching to it would really keep
     // (category penalty; a purchase made this turn stays with the bought item).
+    // b186 QUEUE-ETA-MISMATCH: one calculation for "turns until built" in a queue: the
+    // current build's remaining shields plus every queued cost up to and including this one,
+    // at the city's rate. The catalog row of a queued item and its queue row both use it
+    // (Library read 13t in the list but 40 turns in the queue).
+    const cumTurns = (shieldsNeeded: number): number | null => (perTurn <= 0 ? null : Math.max(1, Math.ceil(shieldsNeeded / perTurn)));
+    const queuedEtaTurns = (id: string): number | null => {
+      const q = Array.isArray(city.queue) ? city.queue : [];
+      const i = q.indexOf(id);
+      const coin = (x: string | null | undefined) => !!x && !!BUILDINGS.find((b) => b.id === x)?.coinage;
+      if (i < 0 || coin(city.production) || q.slice(0, i).some(coin)) return null;
+      let need = Math.max(0, prodCost - shields);
+      for (let j = 0; j <= i; j++) need += g.prodCost(q[j]!);
+      return cumTurns(need);
+    };
     const etaForCost = (cost: number, id?: string): string => {
       // COINAGE-ETA: Coinage never completes (shields → gold every turn).
       if (id && BUILDINGS.find((b) => b.id === id)?.coinage) return '—';
       // BOUGHT-ETA-INFINITE: the bought build completes at turn end, whatever the rate.
       if (id === city.production && readyNow) return 'next turn';
+      if (id && id !== city.production) {
+        const qn = queuedEtaTurns(id);
+        if (qn !== null) return `${qn}t`;
+      }
       const have = id && id !== city.production ? g.productionSwitchPreview(city, id).shields : shields;
       const remain = Math.max(0, cost - have);
       if (remain === 0) return '1t';
@@ -10080,8 +10108,8 @@ export class App {
         <span class="city-actions-why">${hurry.ok ? '' : escAttr(hurryLabel)}</span>
       </div>`;
     const turnsFor = (cost: number, ahead: number): string => {
-      if (perTurn <= 0) return '—';
-      const n = Math.max(1, Math.ceil((ahead + cost) / perTurn));
+      const n = cumTurns(ahead + cost);
+      if (n === null) return '—';
       return `${n} turn${n === 1 ? '' : 's'}`;
     };
     let ahead = Math.max(0, prodCost - shields);
@@ -10341,27 +10369,29 @@ export class App {
           if (sw.penalty && sw.from > sw.shields && !(btn as HTMLElement).dataset.prodConfirmed) {
             const toName = UNIT_TYPES.find((u) => u.id === prodId)?.name ?? BUILDINGS.find((b) => b.id === prodId)?.name ?? prodId;
             const fromName = UNIT_TYPES.find((u) => u.id === city.production)?.name ?? BUILDINGS.find((b) => b.id === city.production)?.name ?? 'the current build';
-            this.showConfirmDialog(
-              {
-                testid: 'prod-switch-confirm',
-                title: 'Change production?',
-                body: `<p data-testid="prod-switch-confirm-body">Switching ${escAttr(city.name)} from ${escAttr(fromName)} to ${escAttr(toName)} changes category: it keeps ${sw.shields} of ${plural(sw.from, 'shield')} and loses ${plural(sw.from - sw.shields, 'shield')}.</p>`,
-                confirm: `Switch (lose ${sw.from - sw.shields})`,
-                cancel: `Keep ${fromName}`,
-                danger: true,
-              },
-              () => {
-                const before = city.shields;
-                g.setProduction(city.id, prodId);
-                this.cityCatalogPref = false;
-                const lost = Math.max(0, before - city.shields);
-                g.statusMessage = lost ? `${city.name} producing ${toName}: ${plural(lost, 'shield')} lost to the change of category.` : `${city.name} producing ${toName}.`;
-                if (lost) this.showToast(g.statusMessage);
-                this.showCity();
-                this.updateHUD();
-              },
-              () => this.showCity()
-            );
+            // b186 PROD-SWITCH-CLOSES-CITY: the confirm opens on its own layer above the city
+            // screen (Civ II's dialog over the city window); the city stays open behind it.
+            void confirmDialog(this, {
+              testId: 'prod-switch-confirm',
+              title: 'Change production?',
+              body: `Switching ${escAttr(city.name)} from ${escAttr(fromName)} to ${escAttr(toName)} changes category: it keeps ${sw.shields} of ${plural(sw.from, 'shield')} and loses ${plural(sw.from - sw.shields, 'shield')}.`,
+              confirmLabel: `Switch (lose ${sw.from - sw.shields})`,
+              cancelLabel: `Keep ${escAttr(fromName)}`,
+              danger: true,
+            }).then((yes) => {
+              if (!yes) {
+                sfxUiCancel();
+                return;
+              }
+              const before = city.shields;
+              g.setProduction(city.id, prodId);
+              this.cityCatalogPref = false;
+              const lost = Math.max(0, before - city.shields);
+              g.statusMessage = lost ? `${city.name} producing ${toName}: ${plural(lost, 'shield')} lost to the change of category.` : `${city.name} producing ${toName}.`;
+              if (lost) this.showToast(g.statusMessage);
+              if (this.root.querySelector('[data-testid="city-modal"]')) this.showCity();
+              this.updateHUD();
+            });
             return;
           }
           g.setProduction(city.id, prodId);

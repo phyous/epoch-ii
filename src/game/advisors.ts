@@ -51,7 +51,9 @@ function casualtyLines(game: Game): AdvisorLine[] {
   const out = [line(`Casualties: ${total} unit${total === 1 ? '' : 's'} lost`, { tone: 'warn' })];
   for (const c of list.slice(-3).reverse()) {
     const when = formatYear(c.year);
-    out.push(line(`${when}: ${c.unit} lost at (${c.x},${c.y}) to ${c.enemy}`));
+    // b186 CASUALTY-COORDS: where, as the death toasts say it ('near Rome'), not (x,y).
+    const where = typeof game.combatPlaceLabel === 'function' ? game.combatPlaceLabel(c.x, c.y) : `at (${c.x},${c.y})`;
+    out.push(line(`${when}: ${c.unit} lost ${where} to ${c.enemy}`));
   }
   return out;
 }

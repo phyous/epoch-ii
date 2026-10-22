@@ -105,7 +105,7 @@ test.describe('turn report: stack, disband and trade are not losses', () => {
     const texts = await reportTexts(page);
     const card = texts.find((t) => /^Your \w+\*? was destroyed by the \w+ Pikeman\*? (in|near) \w+\.ATK/.test(t));
     expect(card, texts.join(' | ')).toBeTruthy();
-    expect(texts.join(' | ')).not.toMatch(/lost in the stack|was lost at|units were lost/);
+    expect(texts.join(' | ')).not.toMatch(/lost in the stack|was lost (at|near|in) |units were lost/);
   });
 
   test('TURN-REPORT-STACK-LOST-MISCOUNT: the suffix uses the engine stack count, not every unit gone from the tile', async ({ page }) => {
@@ -160,7 +160,7 @@ test.describe('turn report: stack, disband and trade are not losses', () => {
     }, s);
     const texts = await reportTexts(page);
     expect(texts.join(' | ')).toMatch(/cannot support Horseman/);
-    expect(texts.join(' | ')).not.toMatch(/Horseman was lost at|units were lost/);
+    expect(texts.join(' | ')).not.toMatch(/Horseman was lost (at|near|in) |units were lost/);
   });
 
   test('CARAVAN-TRADE-SHOWN-AS-LOST: a delivered Caravan is not "lost at"', async ({ page }) => {
@@ -196,7 +196,7 @@ test.describe('turn report: stack, disband and trade are not losses', () => {
     expect(ok).toBe(true);
     const all = (await reportTexts(page)).join(' | ');
     expect(await page.evaluate(() => (window as unknown as W).__epochGame.units.some((u: any) => u.typeId === 'caravan'))).toBe(false);
-    expect(all).not.toMatch(/Caravan was lost at|units were lost/);
+    expect(all).not.toMatch(/Caravan was lost (at|near|in) |units were lost/);
   });
 
   test('removal reasons: trade, wonder, support, fuel, founding and disband are recorded; combat is a loss', () => {
