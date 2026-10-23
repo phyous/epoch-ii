@@ -12950,6 +12950,15 @@ export class App {
       top = (sr?.top ?? 60) + 64;
       if (sr) left = Math.max(8, sr.left + (sr.width - bw) / 2);
       el.dataset.side = 'none';
+      // B195 TIP-OVER-COACH-1024: the controls strip (and the autosave warning) share the top
+      // centre; a map tip goes below whichever of them it would cover.
+      for (const sel of ['[data-testid="coach-strip"]', '[data-testid="autosave-warning"]']) {
+        const o = this.root.querySelector(sel) as HTMLElement | null;
+        if (!o || o.hidden || getComputedStyle(o).visibility === 'hidden') continue;
+        const r = o.getBoundingClientRect();
+        if (!r.width || r.left >= left + bw || r.right <= left) continue;
+        if (top < r.bottom && top + bh > r.top) top = r.bottom + 8;
+      }
     }
     el.style.left = `${Math.round(left)}px`;
     el.style.top = `${Math.round(Math.max(4, top))}px`;

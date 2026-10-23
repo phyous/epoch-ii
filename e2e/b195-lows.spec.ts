@@ -95,3 +95,18 @@ test('TOAST-OVER-REPORT-390: a toast does not cover the open turn report at 390Ã
     expect(r, JSON.stringify(r)).toMatchObject({ hit: false });
   }
 });
+
+test('TIP-OVER-COACH-1024: a map tip does not cover the controls strip at 1024px', async ({ page }) => {
+  await importEnd(page, 1024, 768);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+  const strip = page.getByTestId('coach-strip');
+  const tip = page.locator('[data-testid="coach-mark"]:not(.hidden)');
+  await expect(strip).toBeVisible();
+  await expect(tip).toBeVisible({ timeout: 10_000 });
+  const r = await page.evaluate(() => {
+    const a = document.querySelector('[data-testid="coach-strip"]')!.getBoundingClientRect();
+    const b = document.querySelector('[data-testid="coach-mark"]')!.getBoundingClientRect();
+    return { strip: [a.left, a.top, a.right, a.bottom].map(Math.round), tip: [b.left, b.top, b.right, b.bottom].map(Math.round), hit: b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top };
+  });
+  expect(r, JSON.stringify(r)).toMatchObject({ hit: false });
+});
