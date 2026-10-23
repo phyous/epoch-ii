@@ -6560,6 +6560,14 @@ export class Game {
     return Math.max(1, Math.ceil(remain / perTurn));
   }
 
+  /**
+   * PROD-ETA-MISMATCH: the one production ETA every surface shows (map label, Cities
+   * advisor, city window): End Turn's net shields (cityNetShields) into productionTurns.
+   */
+  productionEta(city: City, yld: CityYield = this.cityYield(city), prodId: string | null = city.production): number | null {
+    return this.productionTurns(city, this.cityNetShields(city, yld, prodId), prodId);
+  }
+
   /** The current build's box is full (bought this turn): it completes at turn end. */
   productionReadyAtTurnEnd(city: City): boolean {
     const id = city.production;

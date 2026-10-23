@@ -1130,7 +1130,8 @@ export function cityRows(g: Game): CityRow[] {
       const food = y.food;
       const coinage = !!city.production && !!BUILDINGS.find((b) => b.id === city.production)?.coinage;
       // BOUGHT-ETA-INFINITE: productionTurns already nulls Coinage; a full box is 1 (turn end).
-      const turns = g.productionTurns(city, shields);
+      // PROD-ETA-MISMATCH: the shared ETA (End Turn's net shields, Port ×1.5 for ships).
+      const turns = g.productionEta(city, y);
       // FOOD-WLTKD-WORDING: a rapture-growing city grows next turn.
       const grow = city.celebrating && g.raptureOutlook(city, food, disorder)?.grows ? 1 : food > 0 && canGrow(city) ? Math.max(1, Math.ceil(Math.max(0, foodNeeded(city) - city.food) / food)) : null;
       // CITIES-SHRINKS-IGNORES-SETTLER: same pick as processCity / city screen (first supported settler).

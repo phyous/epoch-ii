@@ -1887,8 +1887,8 @@ export class MapRenderer {
     if (civ) {
       try {
         const yld = calcCityYield(city, game.map, civ, game.capitalDistance(city), game.cities);
-        const shields = isInDisorder(city) ? 0 : Math.max(0, yld.shields);
-        if (city.production) prodTurns = turnsFor(game.prodCost(city.production) - city.shields, shields);
+        // PROD-ETA-MISMATCH: same ETA as the city window / Cities advisor (game.productionEta).
+        if (city.production) prodTurns = game.productionEta(city, yld);
         // FOOD-DISPLAY-ZERO-STILL-STARVES: match engine foodGain (rapture ≠ +1 food).
         const food = yld.food;
         foodNet = food;

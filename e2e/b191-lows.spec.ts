@@ -135,3 +135,18 @@ test('REPORT-TITLE-OVERLAP / REPORT-COLLAPSES-AT-6: 8 events all listed, no "+2 
   expect(r.ribbon).toBe(false);
   expect(r.scrolls).toBe(false);
 });
+
+test('PROD-ETA-MISMATCH: the map label ETA is the city window\'s (one shared calculation, Port ×1.5 for ships)', async ({ page }) => {
+  await loadQa(page);
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame;
+    const c = g.cities.find((x: { id: number }) => x.id === 14)!;
+    if (!c.buildings.includes('port')) c.buildings.push('port');
+    c.production = 'trireme'; c.shields = 0;
+    const gross = Math.max(0, g.cityYield(c).shields);
+    const label = w.__epochApp.renderer.cityStatus(g, c).prodTurns;
+    return { gross, label, expected: Math.ceil(40 / Math.floor(gross * 1.5)) };
+  });
+  expect(Math.floor(r.gross * 1.5)).toBeGreaterThan(r.gross);
+  expect(r.label).toBe(r.expected);
+});

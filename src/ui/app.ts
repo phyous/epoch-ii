@@ -9283,7 +9283,7 @@ export class App {
     // BOUGHT-ETA-INFINITE: a full box (bought this turn) completes at turn end whatever the
     // rate (Game.productionTurns), so it reads 'next turn', never '∞'.
     const readyNow = g.productionReadyAtTurnEnd(city);
-    const prodTurnsN = prodId ? g.productionTurns(city, perTurn) : null;
+    const prodTurnsN = prodId ? g.productionEta(city, yld, prodId) : null; // PROD-ETA-MISMATCH: shared ETA
     // SIZE2-NOTICE-SPAM: a Settler-type build held for growth says what it waits for, not '∞'.
     const holdPop = UNIT_TYPES.find((u) => u.id === prodId)?.popCost ?? 0;
     const heldForSize = holdPop > 0 && city.size <= holdPop && prodTurnsN === null;
