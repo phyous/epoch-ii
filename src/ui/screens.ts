@@ -26,7 +26,8 @@ function saveToastText(err: string): string {
   return err.startsWith(STORAGE_FULL_MSG) ? STORAGE_FULL_MSG : err;
 }
 import { sfxUiClick, sfxUiConfirm, sfxUiOpenModal } from '../game/sound';
-import { saveNamed, defaultSaveName, exportSave, pickImportFile, evictedNote } from './saves2';
+import { confirmDialog } from './confirm';
+import { saveNamed, namedSaveFor, defaultSaveName, exportSave, pickImportFile, evictedNote } from './saves2';
 import { emptyState, emptyRow } from './emptyState';
 import { playLaunch } from './launchUi';
 import { plural, nounFor } from '../game/plural';
@@ -632,8 +633,35 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   // first letter, and never a mid-name form submit / rebuild that truncates "fgb114-end"
   // to a toast Saved "fgb". The rebuild after a save keeps the field node: if the player is
   // still in it, their text, caret and focus stay; otherwise it shows the next default.
+  let confirming = false;
   const commitNamed = () => {
     const typed = nameInput.value;
+    // SAVE-OVERWRITE-UNCONFIRMED (b201): a name that matches an existing named save never
+    // replaces it silently; the player confirms the overwrite (Cancel keeps both the old
+    // save and the typed name in the field).
+    const clash = namedSaveFor(app, typed);
+    if (clash) {
+      if (confirming) return;
+      confirming = true;
+      void confirmDialog(app, {
+        title: `Overwrite “${clash}”?`,
+        body: `A save named “${clash}” already exists. Replace it with the current game?`,
+        confirmLabel: 'Overwrite',
+        danger: true,
+        testId: 'save-overwrite-confirm',
+      }).then((yes) => {
+        confirming = false;
+        if (yes) writeNamed(typed);
+        else {
+          app.showToast(`Not saved — “${clash}” kept`, 3500);
+          refocusField();
+        }
+      });
+      return;
+    }
+    writeNamed(typed);
+  };
+  const writeNamed = (typed: string) => {
     const r = saveNamed(app, typed);
     // SAVE-TOAST-MISSED (b176-8): 1.8 s was gone before a slow glance; a save confirms for 3.5 s.
     app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok });

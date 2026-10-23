@@ -6,7 +6,7 @@ import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game, PlayerTechGain, UpkeepPlan } from '../game/game';
 import type { TechDef } from '../game/types';
-import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG } from '../game/game';
+import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG, govPromptName, stackLostList } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
 import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
@@ -4981,7 +4981,7 @@ export class App {
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     sfxUiOpenModal();
-    const names = govs.map((id) => getGovernment(id).name);
+    const names = govs.map((id) => govPromptName(id));
     overlay.innerHTML = `
       <div class="modal prompt-modal" data-testid="revolution-prompt" role="alertdialog" aria-modal="true">
         ${this.modalTitlebar(escAttr(pr.title || 'Revolution?'), '', 'btn-prompt-x')}
@@ -5884,6 +5884,8 @@ export class App {
     defenderDied: boolean;
     /** Units that died with the defender (the engine's stack kill; 0 in a city or fortress). */
     stackLost?: number;
+    /** STACK-KILL-UNCLEAR (b201): the kinds of the units that fell with the defender. */
+    stackNames?: string[];
     /** Winning attacker was promoted (for turn-report battle lines). */
     veteranGained?: boolean;
     /** Winning defender was promoted (for turn-report battle lines). */
@@ -5935,7 +5937,7 @@ export class App {
           number,
           number,
           { x: number; y: number } | null | undefined,
-          { stackLost?: number } | undefined,
+          { stackLost?: number; stackNames?: string[] } | undefined,
         ];
         const pid = game.config.playerCivId;
         if ((a === pid || d === pid) && result?.feedback) {
@@ -5959,6 +5961,7 @@ export class App {
             attackerDied: result.attackerDied,
             defenderDied: result.defenderDied,
             stackLost: Math.max(0, Number(detail?.stackLost) || 0),
+            stackNames: Array.isArray(detail?.stackNames) ? [...detail!.stackNames] : undefined,
             veteranGained: !!result.veteranGained,
             defenderPromoted: !!result.defenderPromoted,
           });
@@ -6036,7 +6039,7 @@ export class App {
         const atTile = b.at ? tileAt(g.map, b.at.x, b.at.y) : undefined;
         const sheltered = !!b.at && (!!g.cityAt(b.at.x, b.at.y) || atTile?.improvement === 'fortress');
         const killed = sheltered ? 0 : Math.max(0, Number(b.stackLost) || 0);
-        const extra = !weWon && b.defenderDied && killed > 0 ? ` — ${killed + 1} units lost in the stack` : '';
+        const extra = !weWon && b.defenderDied && killed > 0 ? ` — ${killed + 1} units lost in the stack${b.stackNames?.length ? ` (${stackLostList([b.defenderName, ...b.stackNames])})` : ''}` : '';
         if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
         else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${b.at ? ` ${b.place || g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}${extra}.` /* DEFENSE-LOSS-LOCATION (b179) */ : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
