@@ -200,7 +200,8 @@ export const HISTORY_TOPICS: Record<HistoryMetric, { title: string; unit: string
   advanced: { title: 'The Most Advanced Civilizations', unit: 'advances', line: 'measured by the advances they have mastered' },
   largest: { title: 'The Largest Civilizations', unit: 'citizens', line: 'measured by the people living in their cities' },
   mightiest: { title: 'The Mightiest Armies', unit: 'strength', line: 'measured by the fighting strength of their forces' },
-  builders: { title: 'The Greatest Builders', unit: 'wonders', line: 'measured by the wonders and great works they raised' },
+  // HISTORIANS-BUILDERS-COUNT: a score (wonder 5, improvement 1), not a wonder count.
+  builders: { title: 'The Greatest Builders', unit: 'points', line: 'measured by the wonders (5 points each) and city improvements (1 each) they raised' },
   happiest: { title: 'The Happiest Peoples', unit: 'content', line: 'measured by how many of their citizens are content or happy' },
 };
 

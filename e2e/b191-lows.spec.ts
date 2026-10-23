@@ -150,3 +150,14 @@ test('PROD-ETA-MISMATCH: the map label ETA is the city window\'s (one shared cal
   expect(Math.floor(r.gross * 1.5)).toBeGreaterThan(r.gross);
   expect(r.label).toBe(r.expected);
 });
+
+test('HISTORIANS-BUILDERS-COUNT: Greatest Builders reads as points (wonders 5, improvements 1), not "wonders"', async ({ page }) => {
+  await loadQa(page);
+  await page.evaluate(() => { (window as unknown as W).__epochGame.turn = 250; });
+  await page.getByTestId('btn-menu').click();
+  await page.getByTestId('menu-historians').click();
+  const rep = page.getByTestId('historians-report');
+  await expect(rep).toContainText('Greatest Builders');
+  await expect(page.getByTestId('hist-val-0')).toContainText('points');
+  await expect(rep).not.toContainText(/\d wonders/);
+});
