@@ -141,7 +141,7 @@ function nextOptions(game: Game, beakers: number): { tech: TechDef; turns: numbe
     const turns = beakers > 0 ? estimateResearchTurns(civ, tech, beakers, game.researchCost(civ, tech.id)) : Infinity;
     const u = techUnlocks(tech.id);
     const leads = TECHS.find((t) => t.requires.includes(tech.id) && t.requires.every((r) => r === tech.id || civ.techs.includes(r)));
-    const caption = u[0]?.name ?? (leads ? `Leads to ${leads.name}` : tech.unlocks);
+    const caption = (tech.id === 'philosophy' && game.philosophyFirstNote?.(civ.id)) || (u[0]?.name ?? (leads ? `Leads to ${leads.name}` : tech.unlocks));
     const value = (tech.aiValue ?? 3) + (u.some((x) => x.kind === 'wonder') ? 2 : 0) + (u.length ? 1 : 0);
     return { tech, turns, caption, value };
   });
@@ -207,7 +207,7 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
     <section class="mo-card mo-tech-card s-parch" data-mo-interactive>
       <h1 class="mo-title mo-in" ${at(550)} data-testid="moment-tech-name">${esc(name)}</h1>
       <p class="mo-quote mo-in" ${at(700)}>“${esc(techFlavor(main.id))}”</p>
-      ${unlocks.length ? `<div class="mo-chips">${unlocks.map((u, i) => `<span class="mo-chip mo-in" ${at(850 + i * 60)}>${unlockIcon(m, u, 28)}<span>${esc(u.name)}</span></span>`).join('')}</div>` : `<p class="mo-effect mo-in" ${at(850)}>${esc(main.unlocks)}</p>`}
+      ${unlocks.length ? `<div class="mo-chips">${unlocks.map((u, i) => `<span class="mo-chip mo-in" ${at(850 + i * 60)}>${unlockIcon(m, u, 28)}<span>${esc(u.name)}</span></span>`).join('')}</div>` : `<p class="mo-effect mo-in" ${at(850)}>${esc((main.id === 'philosophy' && g.philosophyFirstNote?.()) || main.unlocks)}</p>`}
       ${others.length ? `<div class="mo-also mo-in" ${at(900)}><span class="mo-label">Also discovered</span>${others.map((t) => `<span class="mo-also-t">${esc(t.name)}</span>`).join('')}</div>` : ''}
       ${
         needsChoice && opts.length
