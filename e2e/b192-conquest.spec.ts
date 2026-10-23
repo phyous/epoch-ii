@@ -60,3 +60,58 @@ test('CONQUEST-WIN-WHILE-ALIVE: a real conquest (we have no cities and no units)
   expect(v?.type).toBe('conquest');
   expect(v?.winnerCivId).toBe(rid);
 });
+
+/** Our last city falls inside End Turn, so the rival's conquest is decided mid-turn (QA T259→T260). */
+async function fallInEndTurn(page: Page, rid: number, pres: boolean) {
+  await page.evaluate(({ r, pres }) => {
+    const w = window as unknown as W & { __epochPres?: boolean };
+    if (pres) w.__epochPres = true;
+    const g = w.__epochGame;
+    const steps = g.endTurnSteps.bind(g);
+    g.endTurnSteps = () => {
+      const mine = g.cities.filter((x: any) => x.civId === 0);
+      const u = g.spawnUnit(r, 'horseman', mine[0].x, mine[0].y);
+      for (const c of mine) g.captureCity(c, u);
+      g.units = g.units.filter((x: any) => x.civId !== 0);
+      steps();
+    };
+  }, { r: rid, pres });
+  await page.evaluate(() => (window as unknown as W).__epochApp.doEndTurn());
+  await expect(page.getByTestId('defeat-screen')).toBeVisible({ timeout: 20000 });
+}
+
+test('ELIM-DATE-MISMATCH: a fall decided in End Turn has one date on the header, milestones and Hall of Fame', async ({ page }) => {
+  await loadQa(page);
+  const rid = await onlyRival(page);
+  await fallInEndTurn(page, rid, false);
+  await page.getByTestId('btn-continue-playing').click();
+  await expect(page.locator('[data-eliminated="1"]')).toBeVisible();
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    return { elim: g.playerEliminated, fin: [g.victory.final.turn, g.victory.final.year], turn: g.turn, year: g.year,
+      ms: (g.milestones as any[]).filter((m) => m.turn >= 235).map((m) => [m.turn, m.year]) };
+  });
+  expect(r.fin).toEqual([r.turn, r.year]);
+  expect([r.elim.turn, r.elim.year]).toEqual([r.turn, r.year]);
+  for (const m of r.ms) expect(m).toEqual([r.turn, r.year]);
+  const yr = await page.locator('.eg__hero .t-eyebrow').textContent();
+  const y = /AD \d+/.exec(yr ?? '')![0];
+  await expect(page.locator('.hof-current')).toContainText(`Defeated, ${y}`);
+  await expect(page.getByTestId('eliminated-result')).toContainText(`in ${y} (turn ${r.turn})`);
+});
+
+test('ELIM-SCORE-MISMATCH: the Eliminated screen shows the stored score at once, matching its text and the Hall of Fame', async ({ page }) => {
+  await loadQa(page);
+  const rid = await onlyRival(page);
+  await fallInEndTurn(page, rid, true);
+  await page.getByTestId('btn-continue-playing').click();
+  await expect(page.locator('[data-eliminated="1"]')).toBeVisible();
+  const f = await page.evaluate(() => (window as unknown as W).__epochGame.victory.final);
+  const shown = await page.evaluate(() => [
+    document.querySelector('[data-testid="end-final-score"]')?.textContent,
+    document.querySelector('[data-testid="end-rating-pct"]')?.textContent,
+  ]);
+  expect(shown).toEqual([String(f.score), `${f.rating}%`]);
+  await expect(page.getByTestId('eliminated-result')).toContainText(`final score of ${f.score}`);
+  await expect(page.locator('.hof-current')).toContainText(String(f.score));
+});

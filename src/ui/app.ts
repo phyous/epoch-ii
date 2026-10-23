@@ -13552,7 +13552,9 @@ export class App {
     this.runAutosave();
     // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: the disc goes quiet under victory/defeat
     this.syncEndTurnToast();
-    animateEndScreen(overlay, g.scoreHistory, hall.place);
+    // ELIM-SCORE-MISMATCH: the Eliminated screen re-shows a settled tally; no count-up from 0
+    // (a mid-count read showed 10% / 38 beside "your final score of 100").
+    animateEndScreen(overlay, g.scoreHistory, hall.place, { countUp: !elim });
   }
 
   /** World > Civilization Score (Civ II F9): the score breakdown advisor tab. */
