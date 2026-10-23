@@ -59,3 +59,25 @@ test('ATTITUDE-EMBASSY-MISMATCH: the +3 embassy line says whose embassy it is', 
   const part = attitudeBreakdown(g, e, p).parts.find((x) => x.value === 3 && /mbassy/.test(x.label));
   expect(part?.label).toBe('They have an embassy with you');
 });
+
+test('DEFEAT-FLOAT-WRONG-SPOT: the Defeat floater sits on our fight, not on a later AI battle elsewhere', async ({ page }) => {
+  await tiny(page);
+  const fl = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp; const p = g.config.playerCivId;
+    const mine = g.cities.find((c: any) => c.civId === p);
+    const ai = g.cities.find((c: any) => c.civId !== p);
+    const others = g.civs.filter((c: any) => c && c.alive && c.id !== p && c.id !== ai.civId && !c.isBarbarian);
+    const res = (atk: boolean) => ({
+      attackerWins: atk, defenderDied: atk, attackerDied: !atk, log: 'fight',
+      feedback: { attackerName: 'veteran Catapult', defenderName: 'Spearman', attack: 9, defense: 6.8, damageToAttacker: 7, damageToDefender: 10 },
+    });
+    a.renderer.floaters.length = 0;
+    // Ours: a Catapult takes Caesarea's Spearman. Then two AIs fight at another city.
+    g.recordCombat(res(true) as any, ai.civId, p, { x: mine.x, y: mine.y } as any);
+    g.recordCombat(res(true) as any, ai.civId, others[0]?.id ?? 99, { x: ai.x, y: ai.y } as any);
+    a.syncCombatFeedback();
+    const f = a.renderer.floaters.find((x: any) => x.text === 'Defeat');
+    return { f: f && [f.x, f.y], want: [mine.x, mine.y] };
+  });
+  expect(fl.f).toEqual(fl.want);
+});

@@ -8816,7 +8816,10 @@ export class App {
     if (this.shownFeedbackSeqs.size > 50) this.shownFeedbackSeqs = new Set([...this.shownFeedbackSeqs].slice(-20));
     this.shownCombatFeedbackSeq = Math.max(this.shownCombatFeedbackSeq, fb.seq);
     this.clearAttackPreview();
-    if (g?.lastCombatAt && this.renderer) {
+    // DEFEAT-FLOAT-WRONG-SPOT (b180-15): the floater sits on this fight's tile, not on the
+    // latest fight anywhere (an AI-vs-AI battle by Sumer after ours at Caesarea).
+    const fbAt = fb.at ?? g?.lastCombatAt ?? null;
+    if (fbAt && g && this.renderer) {
       const pid = g.config.playerCivId;
       // Win/lose from the player's side (they may be the defender during the AI phase).
       // COMBAT-FLOATER-INVERTED-AFTER-LOAD: read the sides off the entry; the old guess
@@ -8830,10 +8833,10 @@ export class App {
         `${fb.defenderName} −${fb.damageToDefender}`,
       ].join(' · ');
       // Civ II: the losing unit explodes on the map.
-      if (fb.defenderDied || fb.attackerDied) this.renderer.bursts.push({ x: g.lastCombatAt.x, y: g.lastCombatAt.y, born: performance.now() });
+      if (fb.defenderDied || fb.attackerDied) this.renderer.bursts.push({ x: fbAt.x, y: fbAt.y, born: performance.now() });
       this.renderer.floaters.push({
-        x: g.lastCombatAt.x,
-        y: g.lastCombatAt.y,
+        x: fbAt.x,
+        y: fbAt.y,
         text: won ? (fb.defenderDied || fb.attackerDied ? 'Victory!' : 'Won') : 'Defeat',
         sub: `${hp} HP`,
         color: won ? '#6CD07A' : '#F06A58',

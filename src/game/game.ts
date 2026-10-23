@@ -587,6 +587,8 @@ export class Game {
 
   /** Brief combat panel payload (player-involved fights only). Not persisted. */
   lastCombatFeedback: (CombatFeedbackData & {
+    /** DEFEAT-FLOAT-WRONG-SPOT (b180-15): where this fight was (lastCombatAt is any later fight). */
+    at?: { x: number; y: number };
     log: string;
     attackerWins: boolean;
     defenderDied: boolean;
@@ -1706,6 +1708,7 @@ export class Game {
         seq: this.combatFeedbackSeq,
         attackerCivId,
         defenderCivId,
+        ...(at ? { at: { x: at.x, y: at.y } } : {}),
       };
       if (attackerCivId === player) {
         this.playerAttackFeedbackQueue.push(this.lastCombatFeedback);
