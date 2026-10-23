@@ -232,6 +232,21 @@ export function nextTutorial(g: Game, seen: readonly TutorialId[] = readSeen(), 
   return TUTORIALS.find(due) ?? null;
 }
 
+/**
+ * TUTORIAL-AFTER-IMPORT: a game picked up mid-way (load / import, turn > 1) does not teach
+ * what already happened in it ("First contact" at T235). Concepts true the first time this
+ * Game is seen are skipped for it (not marked read: a new game still teaches them).
+ */
+const past = new WeakMap<Game, TutorialId[]>();
+function pastConcepts(g: Game): TutorialId[] {
+  let p = past.get(g);
+  if (!p) {
+    p = g.turn > 1 ? TUTORIALS.filter((t) => { try { return t.when(g); } catch { return false; } }).map((t) => t.id) : [];
+    past.set(g, p);
+  }
+  return p;
+}
+
 let shown: { id: TutorialId; el: HTMLElement; timer: number; deferred?: boolean } | null = null;
 
 const SHOW_MS = 16000;
@@ -288,7 +303,7 @@ export function checkTutorial(app: App): void {
     return;
   }
   if (blocked) return;
-  const t = nextTutorial(g);
+  const t = nextTutorial(g, [...readSeen(), ...pastConcepts(g)]);
   if (!t) return;
   const host = (app.root.querySelector('#game') as HTMLElement | null) ?? app.root;
   const el = document.createElement('aside');

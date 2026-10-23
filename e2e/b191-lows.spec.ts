@@ -161,3 +161,15 @@ test('HISTORIANS-BUILDERS-COUNT: Greatest Builders reads as points (wonders 5, i
   await expect(page.getByTestId('hist-val-0')).toContainText('points');
   await expect(rep).not.toContainText(/\d wonders/);
 });
+
+test('TUTORIAL-AFTER-IMPORT: an imported T235 game does not teach "First contact" / "At war" again', async ({ page }) => {
+  await page.addInitScript(() => { (window as Window & { __epochTutorial?: boolean }).__epochTutorial = true; });
+  await loadQa(page);
+  await page.evaluate(() => { localStorage.removeItem('epoch-ii-tips'); localStorage.removeItem('epoch-ii-tutorial-seen'); });
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => (window as unknown as W).__epochApp.updateHUD());
+    await page.waitForTimeout(300);
+  }
+  // Count now (the card times out on its own after 16s, so a polling toHaveCount(0) would pass).
+  expect(await page.locator('[data-testid="tutorial-card"][data-tutorial="contact"], [data-testid="tutorial-card"][data-tutorial="war"]').count()).toBe(0);
+});
