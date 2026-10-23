@@ -556,7 +556,9 @@ const COINAGE_QUEUE_NOTE = 'Coinage never finishes; change the build to start it
 /** Autosave-warning strips whose height is tracked (STRIP-UNDER-TURN-REPORT). */
 const saveWarnObserved = new WeakSet<HTMLElement>();
 
-const ACT_ADVANCE_GUARD_MS = 600;
+// FORTIFY-SECOND-CLICK-LOST (b182-6): 600 ms after the hand-off (~1 s after the first press)
+// also ate deliberate second presses at the same spot; only a true double press is dropped now.
+const ACT_ADVANCE_GUARD_MS = 250;
 
 
 /** A tech's blurb for this player: Philosophy says so once its free advance is gone. */
