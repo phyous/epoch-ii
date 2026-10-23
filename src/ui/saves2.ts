@@ -342,7 +342,7 @@ export function quitFlow(app: App): void {
   };
   void confirmDialog(app, {
     title: 'Quit to title?',
-    body: `Your game (turn ${g.turn}) will close. Save it first to continue later: Save &amp; Quit writes a named save${g.victory ? '' : ' and your quick save'}.`,
+    body: `Your game${Number(g.turn) >= 1 ? ` (turn ${Math.floor(Number(g.turn))})` : ''} will close. Save it first to continue later: Save &amp; Quit writes a named save${g.victory ? '' : ' and your quick save'}.`,
     cancelLabel: 'Keep playing',
     confirmLabel: 'Quit without saving',
     danger: true,

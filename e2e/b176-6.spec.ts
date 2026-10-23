@@ -195,10 +195,27 @@ test.describe('b176-6', () => {
     const boxes: number[][] = [];
     for (const t of ['units', 'buildings', 'wonders']) {
       await page.locator(`[data-prod-pick-tab="${t}"]`).click();
-      const b = await page.evaluate(() => {
-        const m = document.querySelector('[data-testid="production-picker"]')!.getBoundingClientRect();
-        const tabs = document.querySelector('[data-testid="production-picker-tabs"]')!.getBoundingClientRect();
-        return [Math.round(m.top), Math.round(m.height), Math.round(tabs.top)];
+      // B198 flake: under parallel workers the first read could land mid open-animation or
+      // before fonts settle. Wait for fonts and for the box to hold still over a few frames
+      // (and no running animations), then compare exactly as before.
+      const b = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const read = () => {
+          const m = document.querySelector('[data-testid="production-picker"]')!.getBoundingClientRect();
+          const tabs = document.querySelector('[data-testid="production-picker-tabs"]')!.getBoundingClientRect();
+          return [Math.round(m.top), Math.round(m.height), Math.round(tabs.top)];
+        };
+        const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+        let last = read();
+        let still = 0;
+        for (let i = 0; i < 240 && still < 5; i++) {
+          await frame();
+          const running = document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity);
+          const cur = read();
+          still = !running && cur.join() === last.join() ? still + 1 : 0;
+          last = cur;
+        }
+        return last;
       });
       boxes.push(b);
     }

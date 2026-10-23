@@ -11,6 +11,7 @@ import { researchableTechs, techNodeState } from './tech';
 import type { TechDef } from './types';
 import { dist } from './geo';
 import { plural } from './plural';
+import { researchCostText } from './researchText';
 import { signed, minus } from './numfmt';
 
 /** Card / tip severity — war=danger, warn=attention, ok=all clear. */
@@ -206,7 +207,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     title: 'Science Advisor',
     urgency: scienceUrgency,
     lines: [
-      line(`Researching: ${tech?.name ?? 'Nothing'} (${civ.researchProgress}/${tech ? game.researchCost(civ, tech.id) : 0})`, {
+      line(`Researching: ${tech?.name ?? 'Nothing'}${tech ? ` (${civ.researchProgress}/${researchCostText(game.researchCost(civ, tech.id), null)})` : ''}`, {
         link: techLink,
         tone: !civ.researching ? 'warn' : undefined,
       }),

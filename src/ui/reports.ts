@@ -1,3 +1,4 @@
+import { researchCostText } from '../game/researchText';
 /**
  * Civ II advisor and world reports that were missing (A4 audit):
  *   Advisors: Overview (KPI rework), Attitude (F4), Trade (F5), Intelligence (ADV-03),
@@ -88,7 +89,7 @@ function overviewKpis(app: App, id: AdvisorReport['id']): string {
     try {
       // SCIENCE-ADVISOR-ETA-MISMATCH: scaled cost + engine beakers, like the HUD.
       const n = t ? (g.researchTurns(civ, t.id, app.playerEmpireBeakers()) ?? Infinity) : Infinity;
-      eta = t ? (Number.isFinite(n) ? `${n}t` : '∞') : '—';
+      eta = t ? researchCostText(g.researchCost(civ, t.id), n) : '—';
     } catch {
       eta = '—';
     }

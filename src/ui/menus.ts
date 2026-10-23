@@ -175,6 +175,9 @@ function groupDrawer(app: App, nav: NavEl): void {
     sec.appendChild(h);
     for (const c of cmds) {
       const ex = c.existing ? (nav.querySelector(`[data-testid="${c.existing}"]`) as HTMLElement | null) : null;
+      // SCIENCE-ADVISOR-PHONE (b198): the reused Science toolbar button reads as the menu's
+      // "Science Advisor" (F6) entry in the phone drawer, so the 390px menu names the route.
+      if (ex && c.id === 'science') relabel(ex, c.label);
       sec.appendChild(ex ?? drawerButton(app, c));
     }
     frag.appendChild(sec);
@@ -184,8 +187,26 @@ function groupDrawer(app: App, nav: NavEl): void {
   nav.dataset.grouped = '1';
 }
 
+function relabel(el: HTMLElement, label: string): void {
+  const lbl = el.querySelector('.hud-btn-label') as HTMLElement | null;
+  if (!lbl) return;
+  if (el.dataset.navLabel == null) el.dataset.navLabel = lbl.textContent ?? '';
+  lbl.textContent = label;
+  el.setAttribute('aria-label', label);
+}
+
+function unrelabel(el: HTMLElement): void {
+  const was = el.dataset.navLabel;
+  if (was == null) return;
+  const lbl = el.querySelector('.hud-btn-label') as HTMLElement | null;
+  if (lbl) lbl.textContent = was;
+  el.setAttribute('aria-label', was);
+  delete el.dataset.navLabel;
+}
+
 function ungroupDrawer(nav: NavEl): void {
   if (!nav.__orig) return;
+  nav.querySelectorAll<HTMLElement>('[data-nav-label]').forEach(unrelabel);
   const homes = (nav as NavEl & { __homes?: [Element, Element][] }).__homes ?? [];
   for (const [el, home] of homes) if (home !== nav && el.parentElement !== home) home.appendChild(el);
   for (const el of nav.__orig) nav.appendChild(el);

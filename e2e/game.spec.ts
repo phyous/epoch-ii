@@ -7608,7 +7608,7 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('advisors-modal')).toBeVisible();
 
     const science = page.getByTestId('advisor-science');
-    await expect(science).toContainText(new RegExp(`Researching:\\s*Bronze Working\\s*\\(8\\/${cost}\\)`, 'i'));
+    await expect(science).toContainText(new RegExp(`Researching:\\s*Bronze Working\\s*\\(8\\/${cost} beakers\\)`, 'i'));
     const report = await science.innerText();
     const availLine = report.split('\n').find((l) => /Available next:/i.test(l)) ?? '';
     expect(availLine).toMatch(/Available next:/i);
@@ -7685,10 +7685,10 @@ test.describe('Epoch II', () => {
     await expect(page.getByTestId('advisors-modal')).toBeVisible();
     const science = page.getByTestId('advisor-science');
     await expect(science).toContainText(
-      new RegExp(`Researching:\\s*Bronze Working\\s*\\(${costs.progress}/${costs.scaled}\\)`, 'i')
+      new RegExp(`Researching:\\s*Bronze Working\\s*\\(${costs.progress}/${costs.scaled} beakers\\)`, 'i')
     );
     await expect(science).not.toContainText(
-      new RegExp(`Researching:\\s*Bronze Working\\s*\\(${costs.progress}/${costs.base}\\)`, 'i')
+      new RegExp(`Researching:\\s*Bronze Working\\s*\\(${costs.progress}/${costs.base} beakers\\)`, 'i')
     );
   });
 
@@ -11486,12 +11486,12 @@ test.describe('play82: log fog + advisor ETA', () => {
     const card = page.getByTestId('advisor-science');
     await expect(card).toBeVisible();
     const kpi = card.locator('.kpi').filter({ hasText: 'Alphabet' }).locator('.kpi-v');
-    await expect(kpi).toHaveText(`${seeded.expected}t`);
+    await expect(kpi).toHaveText(`${seeded.cost} beakers · ${seeded.expected} ${seeded.expected === 1 ? 'turn' : 'turns'}`);
     const hudNum = Number(((await hud.textContent()) ?? '').replace(/[^0-9]/g, ''));
-    const kpiNum = Number(((await kpi.textContent()) ?? '').replace(/[^0-9]/g, ''));
+    const kpiNum = Number((((await kpi.textContent()) ?? '').match(/· (\d+) turn/) ?? [])[1]);
     expect(kpiNum).toBe(hudNum);
     // The Researching line shows the same scaled cost the ETA is based on.
-    await expect(card).toContainText(`(3/${seeded.cost})`);
+    await expect(card).toContainText(`(3/${seeded.cost} beakers)`);
   });
 });
 
