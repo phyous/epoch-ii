@@ -10,6 +10,7 @@
  */
 import './diplomacy.css';
 import type { Game } from '../game/game';
+import { govPromptName } from '../game/game';
 import { CIVS, BARBARIAN_CIV_ID, TECHS } from '../game/types';
 import { rulerTitle, governmentLabel } from '../game/government';
 import { meetingGreeting } from '../game/aiDiplo';
@@ -489,7 +490,9 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       title: 'Cease-fire',
       desc: '16 turns without fighting.',
       enabled: atWar,
-      why: 'Only while at war',
+      // CEASEFIRE-GREYED-AT-WAR (b203): with no treaty (e.g. one voided by a refused
+      // withdrawal) there is no war to pause; say so and point at peace instead.
+      why: st === 'none' ? 'Not at war: no treaty stands, so propose peace' : 'Only while at war',
       proposal: { kind: 'ceasefire' },
     },
     {
@@ -730,7 +733,7 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
                 ? `<img class="pix-icon" src="./assets/city-ui/gold.png" alt="" width="16" height="16" /> ${Math.floor(ai.gold)}`
                 : '<span class="au-muted" title="Establish an embassy to see their treasury">Unknown</span>'
             }</dd></div>
-            <div><dt>Government</dt><dd data-testid="dm-government">${esc(governmentLabel(ai))}</dd></div>
+            <div><dt>Government</dt><dd data-testid="dm-government">${esc(ai.anarchyTurns > 0 ? governmentLabel(ai) : govPromptName(ai.government))}</dd></div>
             <div><dt>Our word</dt><dd data-testid="dm-reputation">${reputationLabel(rep)}</dd></div>
             <div><dt>Patience</dt><dd data-testid="dm-patience">${exhausted ? '<span class="au-warn">Exhausted</span>' : `${patience} of ${PATIENCE_LIMIT} proposals`}</dd></div>
           </dl>
