@@ -673,7 +673,12 @@ export class Game {
    * when it still would (or `civId` took it). Names the first civ only if the player knows it.
    */
   philosophyFirstNote(civId: number = this.config.playerCivId): string | null {
-    if (!this.philosophyClaimed || this.philosophyClaimedBy === civId) return null;
+    // PHILOSOPHY-CLAIM-ANY-HOLDER: any other civ that already knows Philosophy took (or
+    // would have taken) the bonus, even when no holder was recorded (older saves).
+    const otherHolder = this.civs.some((c) => c.id !== civId && !c.isBarbarian && c.techs?.includes('philosophy'));
+    if (this.philosophyClaimedBy === civId) return null;
+    if (!this.philosophyClaimed && !otherHolder) return null;
+    if (this.philosophyClaimedBy === null && !otherHolder) return null;
     const by = this.philosophyClaimedBy;
     const who = by !== null && this.playerKnowsCiv(by) && CIVS[by] ? `The ${CIVS[by]!.name}` : 'Another civilization';
     return `${who} reached Philosophy first; no free advance.`;
