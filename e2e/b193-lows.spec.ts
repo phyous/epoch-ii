@@ -115,3 +115,89 @@ test('PALACE-CARD-BLOCKS-ENDTURN: End Turn through the palace card puts it off (
   const pts1 = await page.evaluate(() => (window as unknown as W).__epochGame.presentation?.palace?.points ?? 0);
   expect(pts1).toBeGreaterThanOrEqual(pts0);
 });
+
+/** PLAYER-ELIM-RECORD (b182): every path that leaves us with no city and no Settler records the fall. */
+function lastStand(keep: 'city' | 'settler') {
+  const { g, p, e } = headless();
+  const mine = g.cities.filter((c) => c.civId === p);
+  const city = mine[0]!;
+  g.cities = g.cities.filter((c) => c.civId !== p || (keep === 'city' && c === city));
+  g.units = g.units.filter((u) => u.civId !== p || u.typeId !== 'settler');
+  let settler: any = null;
+  if (keep === 'settler') {
+    const any = g.units.find((u) => u.civId === p)!;
+    settler = { ...any, id: g.nextUnitId++, typeId: 'settler', orders: null, cargo: [], fortified: false };
+    g.units.push(settler);
+  }
+  const att = g.units.find((u) => u.civId === e)!;
+  return { g, p, e, city, settler, att };
+}
+const expectFallen = (g: any, p: number) => {
+  expect(g.playerEliminated, 'record').not.toBeNull();
+  expect(g.playerEliminated.turn).toBe(g.turn);
+  expect(g.civs[p].alive).toBe(false);
+  expect(g.victory, 'a result').not.toBeNull();
+  expect(g.screen).toBe('defeat');
+  expect(g.logEntries.some((l: any) => /You have been eliminated/.test(l.text ?? l.msg ?? ''))).toBe(true);
+};
+
+test('PLAYER-ELIM-RECORD: losing the last city (captured) records the fall', () => {
+  const { g, p, city, att } = lastStand('city');
+  g.units = g.units.filter((u) => !(u.civId === p && u.x === city.x && u.y === city.y));
+  att.x = city.x; att.y = city.y;
+  g.captureCity(city, att);
+  g.evaluateVictory();
+  expectFallen(g, p);
+});
+test('PLAYER-ELIM-RECORD: the last city destroyed records the fall', () => {
+  const { g, p, city } = lastStand('city');
+  g.destroyCity(city, `${city.name} was destroyed.`, [p]);
+  g.evaluateVictory();
+  expectFallen(g, p);
+});
+test('PLAYER-ELIM-RECORD: after the cities, disbanding the last Settler records the fall', () => {
+  const { g, p, settler } = lastStand('settler');
+  g.disbandUnit(settler);
+  g.evaluateVictory();
+  expectFallen(g, p);
+});
+test('PLAYER-ELIM-RECORD: after the cities, the last Settler killed records the fall', () => {
+  const { g, p, settler } = lastStand('settler');
+  g.removeUnit(settler, 'killed' as any);
+  g.checkCivFallen(p);
+  expectFallen(g, p);
+});
+test('PLAYER-ELIM-RECORD: a fall found at turn end (checkAlive) records it', () => {
+  const { g, p } = lastStand('settler');
+  g.units = g.units.filter((u) => !(u.civId === p && u.typeId === 'settler'));
+  g.checkAlive();
+  expectFallen(g, p);
+});
+test('PLAYER-ELIM-RECORD: the last Settler founding a city is no fall', () => {
+  const { g, p, settler } = lastStand('settler');
+  const spot = (() => { for (let y = 0; y < g.map.height; y++) for (let x = 0; x < g.map.width; x++) { const t = g.map.tiles[y][x]; if (t.terrain !== 'ocean' && t.terrain !== 'lake' && !g.tooCloseToCity(x, y) && !g.units.some((u) => u.x === x && u.y === y && u.civId !== p)) return [x, y]; } return null; })()!;
+  settler.x = spot[0]; settler.y = spot[1]; settler.movesLeft = 1;
+  expect(g.foundCity(settler)).toBe(true);
+  g.evaluateVictory();
+  expect(g.playerEliminated).toBeNull();
+  expect(g.civs[p].alive).toBe(true);
+  expect(g.victory).toBeNull();
+});
+
+test('CONQUEST-LABEL / PLAYER-ELIM-RECORD: the T259 QA save plays on to a plain elimination with the fall recorded', async ({ page }) => {
+  test.setTimeout(120_000);
+  await loadSave(page, 'b180-auto-T259.export.json.gz', 259);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame as any;
+    while (!g.victory && g.turn < 280) {
+      for (const u of g.units) if (u.civId === g.config.playerCivId) u.movesLeft = 0;
+      g.endTurn();
+    }
+    return { v: g.victory, elim: g.playerEliminated, turn: g.turn, log: g.logEntries.slice(-12).map((l: any) => l.text) };
+  });
+  expect(r.v?.type).toBe('eliminated');
+  expect(r.v?.winnerCivId).toBe(-1);
+  expect(r.v?.message).not.toMatch(/conquer|Carthaginian/);
+  expect(r.elim?.turn).toBe(r.turn);
+  expect(r.log.join('\n')).toContain('You have been eliminated');
+});

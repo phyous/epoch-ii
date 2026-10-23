@@ -4496,9 +4496,16 @@ export class Game {
    * AI eliminations are not its business. Returns whether the player is eliminated.
    */
   checkPlayerElimination(opts?: { quiet?: boolean }): boolean {
-    if (!this.victory || !this.continuedAfterVictory) return false;
+    // PLAYER-ELIM-RECORD (b182): every fall records itself, with or without a stored result
+    // (the arena's last city then last Settler left it empty: no "You have been eliminated").
+    if (this.victory && !this.continuedAfterVictory && !this.playerEliminated) {
+      // The game already ended (a rival's conquest decided in the same check): still record it.
+      const pid0 = this.config.playerCivId;
+      const holds0 = this.cities.some((c) => Number(c.civId) === pid0) || this.units.some((u) => Number(u.civId) === pid0 && u.typeId === 'settler');
+      if (holds0 || !isPlayerDefeat(this.victory, pid0)) return false;
+    }
     if (this.playerEliminated) {
-      this.screen = 'defeat';
+      if (this.victory) this.screen = 'defeat';
       return true;
     }
     const pid = this.config.playerCivId;
@@ -4523,11 +4530,13 @@ export class Game {
       ...(last ? { lastCity: last.name } : {}),
       ...(last && typeof last.civId === 'number' ? { byCivId: last.civId } : {}),
     };
-    this.screen = 'defeat';
     if (!opts?.quiet) {
       this.log('You have been eliminated. The game is over.', 'victory');
-      stingerDefeat();
+      if (this.victory && this.continuedAfterVictory) stingerDefeat();
     }
+    // No result stored yet: settle it now (a plain elimination, or the last rival's conquest).
+    if (!this.victory && !this.evaluatingVictory) this.evaluateVictory();
+    this.screen = 'defeat';
     return true;
   }
 
@@ -4621,7 +4630,19 @@ export class Game {
     this.checkPlayerElimination({ quiet: true });
   }
 
+  private evaluatingVictory = false;
+
   evaluateVictory(): void {
+    if (this.evaluatingVictory) return;
+    this.evaluatingVictory = true;
+    try {
+      this.evaluateVictoryInner();
+    } finally {
+      this.evaluatingVictory = false;
+    }
+  }
+
+  private evaluateVictoryInner(): void {
     if (this.victory) {
       // A result is stored (the player played on): only the player's own fall still matters.
       this.checkPlayerElimination();
@@ -4642,6 +4663,8 @@ export class Game {
       this.log(v.message, 'victory');
       if (defeat) stingerDefeat();
       else stingerVictory();
+      // PLAYER-ELIM-RECORD (b182): a rival's conquest that ends us records the fall too.
+      if (defeat) this.checkPlayerElimination();
     }
   }
 
