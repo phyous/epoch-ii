@@ -4515,7 +4515,8 @@ export class Game {
         continue;
       }
       if (!civ.alive) continue;
-      civ.score = computeCivScore(civ, this.cities, ctx);
+      // AI-SCORE-CLAMP (b205): Civ II shows no negative score for any civ (rivals were −40).
+      civ.score = Math.max(0, computeCivScore(civ, this.cities, ctx));
     }
     this.sampleScoreHistory();
   }

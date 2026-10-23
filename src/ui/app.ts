@@ -12831,6 +12831,14 @@ export class App {
           }
         };
         let pick: string | null = fin && UNIT_TYPES.some((u) => u.id === fin) && ok(fin) ? fin : null;
+        // LATER-NULL-BUILD (b205): the finished id is no longer valid (obsolete, a building,
+        // unknown) — fall back to a valid build instead of leaving the city on none: the
+        // cheapest unit it can support, else the cheapest improvement, else Coinage.
+        if (!pick && fin && !ok(fin)) {
+          const unitsOk = UNIT_TYPES.filter((u) => ok(u.id)).sort((p, q) => p.cost - q.cost);
+          const bldOk = BUILDINGS.filter((b) => !b.wonder && ok(b.id)).sort((p, q) => Number(!!p.coinage) - Number(!!q.coinage) || p.cost - q.cost);
+          pick = unitsOk.find((u) => !g.unitSupportWarning(c, u.id))?.id ?? bldOk[0]?.id ?? unitsOk[0]?.id ?? null;
+        }
         if (pick) {
           const unset = (c as { autoProd?: string }).autoProd == null;
           g.setProduction(c.id, pick);
@@ -13416,6 +13424,10 @@ export class App {
     if (sel && opening) {
       const selTab = units.includes(sel) ? 'units' : wonderOnly.includes(sel) ? 'wonders' : 'buildings';
       if (selTab !== this.productionPickerTab) this.productionPickerTab = selTab;
+    } else if (!sel && opening && this.productionPickerTab === 'units' && bldOnly.length && units.length && units.every((id) => !!g.unitSupportWarning(city, id))) {
+      // CANT-SUPPORT-ALL-OPTIONS (b205): unit upkeep blocks units only — buildings and Coinage
+      // never need support, so a city that can support no unit opens on its Buildings.
+      this.productionPickerTab = 'buildings';
     }
     const tab = this.productionPickerTab;
     if (tab === 'units') {
@@ -13472,7 +13484,7 @@ export class App {
             <button type="button" data-prod-pick-tab="buildings" class="${tab === 'buildings' ? 'active' : ''}">Buildings</button>
             <button type="button" data-prod-pick-tab="wonders" class="${tab === 'wonders' ? 'active' : ''}">Wonders</button>
           </div>
-          ${noSupport ? `<p class="muted prod-no-support" data-testid="production-no-support">No unit here can be supported by ${escAttr(city.name)}. ${bldOnly.includes('coinage') ? '<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-coinage">Build Coinage</button> ' : ''}<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-keep">${city.production ? `Keep ${escAttr(UNIT_TYPES.find((u) => u.id === city.production)?.name ?? BUILDINGS.find((b) => b.id === city.production)?.name ?? city.production)}` : 'Close, decide later'}</button></p>` : ''}
+          ${noSupport ? `<p class="muted prod-no-support" data-testid="production-no-support">No unit here can be supported by ${escAttr(city.name)}; buildings need no upkeep. ${bldOnly.some((id) => id !== 'coinage') ? '<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-buildings">Show Buildings</button> ' : ''}${bldOnly.includes('coinage') ? '<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-coinage">Build Coinage</button> ' : ''}<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-keep">${city.production ? `Keep ${escAttr(UNIT_TYPES.find((u) => u.id === city.production)?.name ?? BUILDINGS.find((b) => b.id === city.production)?.name ?? city.production)}` : 'Close, decide later'}</button></p>` : ''}
           <div class="science-pick-list" data-testid="production-pick-list">${rows}</div>
           <div class="btn-row science-picker-actions">
             <button type="button" class="btn btn--secondary" data-testid="production-later" title="Decide later (Esc)">Later</button>
@@ -13519,6 +13531,10 @@ export class App {
       this.deferProductionPicker();
     });
     overlay.querySelector('[data-testid="production-no-support-coinage"]')?.addEventListener('click', () => this.beginProductionFromPicker('coinage'));
+    overlay.querySelector('[data-testid="production-no-support-buildings"]')?.addEventListener('click', () => {
+      this.productionPickerTab = 'buildings';
+      this.showProductionPicker();
+    });
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: ✕ defers (does not force a pick)
     overlay.querySelector('[data-testid="production-picker-x"]')?.addEventListener('click', (ev) => {
       ev.preventDefault();
@@ -13678,6 +13694,8 @@ export class App {
       this.updateHUD();
       this.showToast('Playing on — the score is final.');
     };
+    // END-HEADER-FINAL-TURN / RETIRE-ZERO-TRIUMPH (b205): the header shows the final turn and
+    // year (not the turn played on to), and a score-0 retirement is "A retirement", no triumph.
     const heading = elim || v.type === 'eliminated' ? 'Eliminated' : v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
     const leader = g.leaderOf(g.config.playerCivId);
     const fy = fmtYear;
@@ -13728,12 +13746,12 @@ export class App {
       <div class="eg ds ${win ? 'eg--victory' : 'eg--defeat'}" data-testid="${win ? 'victory-screen' : 'defeat-screen'}"${elim ? ' data-eliminated="1"' : ''} role="dialog" aria-label="${heading}">
         <div class="eg__inner">
           <header class="eg__hero">
-            <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : v.type === 'eliminated' ? `Eliminated · ${fy(g.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}`}</div>
+            <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : v.type === 'eliminated' ? `Eliminated · ${fy(g.year)}` : v.type === 'retired' && !(final.score > 0) ? `A retirement · ${fy(final.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(final.year)}`}</div>
             <h1 class="t-hero eg__title">${heading}</h1>
             <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : win || v.type === 'retired' ? v.message : esc(defeatLead(g, v))}</p>
             ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}
             ${standing ? `<p class="eg__msg" data-testid="defeat-cities">${esc(standing)}</p>` : ''}
-            <p class="eg__meta" data-testid="end-meta">${({ conquest: 'Conquest', science: 'Space race', score: 'Time limit', retired: 'Retired', wonder: 'Wonder', eliminated: 'Eliminated' } as Record<string, string>)[v.type] ?? v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
+            <p class="eg__meta" data-testid="end-meta">${({ conquest: 'Conquest', science: 'Space race', score: 'Time limit', retired: 'Retired', wonder: 'Wonder', eliminated: 'Eliminated' } as Record<string, string>)[v.type] ?? v.type} · Turns: ${final.turn} · Year: ${fy(final.year)}</p>
             ${barbNote}
             <div class="eg__rating" data-testid="end-rating">
               <h2 class="t-h2" data-testid="end-ruler-title">${esc(leader)} ${esc(final.title)}</h2>

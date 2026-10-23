@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { headless, tiny, type W } from './b176-helpers';
+import { readFileSync } from 'fs';
+import { loadExport } from './b204-helpers';
 
 /** b205: a late second Save open never clobbers typed text; Goto stall counts from the best distance. */
 
@@ -96,5 +98,86 @@ test.describe('AI-SPY-NEVER-POISONS', () => {
     const line = g.logEntries.map((e: any) => e.text).find((t: string) => /poisoned the water supply/.test(t));
     expect(line).toBe(`${adj} Agent poisoned the water supply of ${city.name}: the city shrinks to size ${city.size}.`);
     expect(city.size).toBeLessThan(5);
+  });
+});
+
+test('CANT-SUPPORT-ALL-OPTIONS: a city that can support no unit opens on Buildings, none flagged', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await loadExport(page, readFileSync('e2e/fixtures/b183-2-end.export.json.gz'), 45);
+  await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame as any;
+    const a = (window as unknown as W).__epochApp as any;
+    for (const c of g.cities) if (c.civId === g.config.playerCivId) c.production = c.name === 'Cumae' ? null : c.production || 'warrior';
+    a.productionPickerTab = 'units';
+    a.productionPickerSelected = null;
+    a.showProductionPicker();
+  });
+  const picker = page.getByTestId('production-picker');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('[data-prod-pick-tab="buildings"]')).toHaveClass(/active/);
+  await expect(page.getByTestId('prod-pick-barracks')).toBeVisible();
+  await expect(picker.locator('.prod-support-flag')).toHaveCount(0);
+  await picker.locator('[data-prod-pick-tab="units"]').click();
+  await expect(page.getByTestId('production-no-support')).toContainText('buildings need no upkeep');
+  await page.getByTestId('production-no-support-buildings').click();
+  await expect(page.getByTestId('prod-pick-temple')).toBeVisible();
+});
+
+test.describe('b205 lows', () => {
+  test('END-HEADER-FINAL-TURN / RETIRE-ZERO-TRIUMPH / HOF-GAME-COLUMN-390', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await tiny(page);
+    const t0 = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame as any;
+      const orig = g.scoreBreakdownFor.bind(g);
+      g.scoreBreakdownFor = (id?: number) => {
+        const b = orig(id);
+        return id === undefined || id === g.config.playerCivId ? { ...b, total: -5 } : b;
+      };
+      g.retire();
+      const t = g.victory.final.turn;
+      g.turn = t + 4; // played on afterwards
+      (window as any).__epochApp.showEndScreen();
+      return t;
+    });
+    await expect(page.getByTestId('end-final-score')).toHaveText('0');
+    await expect(page.getByTestId('end-meta')).toContainText(`Turns: ${t0} ·`);
+    const eyebrow = page.locator('.eg__hero .t-eyebrow');
+    await expect(eyebrow).toContainText(/A retirement/i);
+    await expect(eyebrow).not.toContainText(/triumph/i);
+    const th = page.locator('[data-testid="hof-table"] th').last();
+    await th.scrollIntoViewIfNeeded();
+    await expect(th).toBeVisible();
+    await expect(page.locator('[data-testid="hof-row"] td').last()).toBeVisible();
+  });
+
+  test('AI-SCORE-CLAMP: a rival with a negative breakdown scores 0', async () => {
+    const { g, p } = headless();
+    const gg = g as any;
+    const ai = g.civs.find((c) => c && c.id !== p && c.alive && !c.isBarbarian)!;
+    for (const c of g.cities.filter((x) => x.civId === ai.id))
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const t = gg.map.tiles[c.y + dy]?.[c.x + dx]; if (t) t.pollution = true; }
+    expect(gg.scoreBreakdownFor(ai.id).total).toBeLessThan(0);
+    g.updateCivScores();
+    expect(ai.score).toBe(0);
+  });
+
+  test('LATER-NULL-BUILD: Later with an invalid previous build falls back to a valid one', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await tiny(page);
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame as any; const p = g.config.playerCivId;
+      const c = g.cities.find((x: any) => x.civId === p)!;
+      c.production = null; c.lastBuilt = 'no_such_unit';
+      (window as any).__epochApp.showProductionPicker();
+    });
+    await page.getByTestId('production-later').click();
+    const prod = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame as any; const p = g.config.playerCivId;
+      const c = g.cities.find((x: any) => x.civId === p)!;
+      return { id: c.production, ok: !!c.production && g.cityCanProduce(c, c.production) };
+    });
+    expect(prod.id).toBeTruthy();
+    expect(prod.ok).toBe(true);
   });
 });

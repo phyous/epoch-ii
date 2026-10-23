@@ -971,8 +971,8 @@
 .hof-modal { }
 @media (max-width: 600px) {
   .score-table .score-detail { display: none; }
-  .hof-table td:last-child,
-  .hof-table th:last-child { display: none; }
+  /* HOF-GAME-COLUMN-390 (b205): the Game column (outcome, year) stays; the table tightens. */
+  .hof-table th, .hof-table td { padding: 0.25rem 0.3rem; }
 }
 
 /* ——— build3: spaceship diagram and a Launch button that reads as live ——— */
