@@ -112,3 +112,26 @@ test('TOAST-LINGER: a notice of this turn says "this turn", not a clock-like "no
   const when = page.locator('[data-notif="b191-t"] .notif-when');
   await expect(when).toHaveText('this turn');
 });
+
+test('REPORT-TITLE-OVERLAP / REPORT-COLLAPSES-AT-6: 8 events all listed, no "+2 more", and the year ribbon is off the title', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await tiny(page, { moments: 'full' });
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp; const p = g.config.playerCivId;
+    a.moments.showYearRibbon(g.year - 2, g.year);
+    const entries = Array.from({ length: 8 }, (_, i) => ({ text: `Event number ${i + 1} for us.`, kind: 'city', turn: g.turn, civIds: [p] }));
+    a.lastTurnDiff = null;
+    a.showTurnReport(entries as any, g.turn);
+    const list = document.querySelector('[data-testid="turn-report"] .turn-report-list') as HTMLElement;
+    return {
+      items: document.querySelectorAll('[data-testid="turn-report"] [data-testid="turn-report-item"]').length,
+      more: document.querySelector('[data-testid="btn-turn-report-log"]')?.textContent ?? '',
+      ribbon: !!document.querySelector('.mo-ribbon'),
+      scrolls: list.scrollHeight > list.clientHeight + 2,
+    };
+  });
+  expect(r.items).toBe(8);
+  expect(r.more).not.toMatch(/\+\d+ more/);
+  expect(r.ribbon).toBe(false);
+  expect(r.scrolls).toBe(false);
+});

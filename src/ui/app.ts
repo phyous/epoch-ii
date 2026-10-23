@@ -5685,13 +5685,16 @@ export class App {
         ${emptyState({ compact: true, surface: 'oak', icon: 'quill', line: 'A quiet year. Nothing needs your attention.', testId: 'turn-report-quiet' })}`;
       this.turnReportItems = [];
       el.classList.add('turn-report--quiet');
+      this.root.querySelector('.mo-ribbon')?.remove();
       el.classList.remove('hidden');
       this.armTurnReportFade(3500);
       return;
     }
     el.classList.remove('turn-report--quiet');
     const lastLoss = lossItems.length ? Math.max(...lossItems.map((it) => picks.indexOf(it))) + 1 : 0;
-    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + terrainLines.length + 3, lastLoss));
+    // REPORT-COLLAPSES-AT-6 (b180-15): the list scrolls, so it holds a full turn (12) before
+    // folding the rest into "+N more"; it used to hide 2 of 8 behind the link.
+    const shown = picks.slice(0, Math.max(12, lead.length + battleFollow.length + world.length + terrainLines.length + 3, lastLoss));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
     el.innerHTML = `
@@ -5711,6 +5714,9 @@ export class App {
       </ul>
       ${more > 0 ? `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">+${more} more — open the log</button>` : `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">Open the full log</button>`}`;
     this.turnReportItems = shown;
+    // REPORT-TITLE-OVERLAP (b180-15): the year ribbon has had its moment; it no longer sits on
+    // the report's title.
+    this.root.querySelector('.mo-ribbon')?.remove();
     el.classList.remove('hidden');
     // Auto-fade after a while so it never parks over the map forever.
     this.armTurnReportFade(14000);
