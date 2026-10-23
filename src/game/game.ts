@@ -676,7 +676,12 @@ export class Game {
    * when it still would (or `civId` took it). Names the first civ only if the player knows it.
    */
   philosophyFirstNote(civId: number = this.config.playerCivId): string | null {
-    if (!this.philosophyClaimed || this.philosophyClaimedBy === civId) return null;
+    // PHILOSOPHY-CLAIM-ANY-HOLDER: any other civ that already knows Philosophy took (or
+    // would have taken) the bonus, even when no holder was recorded (older saves).
+    const otherHolder = this.civs.some((c) => c.id !== civId && !c.isBarbarian && c.techs?.includes('philosophy'));
+    if (this.philosophyClaimedBy === civId) return null;
+    if (!this.philosophyClaimed && !otherHolder) return null;
+    if (this.philosophyClaimedBy === null && !otherHolder) return null;
     const by = this.philosophyClaimedBy;
     const who = by !== null && this.playerKnowsCiv(by) && CIVS[by] ? `The ${CIVS[by]!.name}` : 'Another civilization';
     return `${who} reached Philosophy first; no free advance.`;
@@ -4470,7 +4475,8 @@ export class Game {
   /** Add a timeline entry (end screen). `civIds` = who it concerns. */
   addMilestone(kind: Milestone['kind'], text: string, civIds: number[] = []): void {
     if (!Array.isArray(this.milestones)) this.milestones = [];
-    this.milestones.push({ turn: this.turn, year: this.year, kind, text, civIds });
+    // ELIM-DATE-MISMATCH: mid End Turn a milestone is dated like its log line (the turn about to open).
+    this.milestones.push({ turn: this.logTurn(), year: this.logYear(), kind, text, civIds });
     if (this.milestones.length > 200) this.milestones.splice(0, this.milestones.length - 200);
   }
 
@@ -4513,7 +4519,7 @@ export class Game {
     const inTurn = this.endTurnLogTurn != null;
     this.playerEliminated = {
       turn: this.logTurn(),
-      year: inTurn ? this.advanceYear(this.year) : this.year,
+      year: inTurn ? this.logYear() : this.year,
       ...(last ? { lastCity: last.name } : {}),
       ...(last && typeof last.civId === 'number' ? { byCivId: last.civId } : {}),
     };
@@ -4575,8 +4581,10 @@ export class Game {
       title: rulerTitle(rating),
       breakdown,
       conquestBonus: bonus,
-      turn: this.turn,
-      year: this.year,
+      // ELIM-DATE-MISMATCH: a result decided mid End Turn is dated like its log lines and the
+      // fall (the turn about to open), so the header, milestones and Hall of Fame agree.
+      turn: this.logTurn(),
+      year: this.logYear(),
     };
     if (this.victory) this.victory.final = out;
     return out;

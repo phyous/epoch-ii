@@ -552,6 +552,10 @@ const ACT_ADVANCE_GUARD_MS = 600;
 
 
 /** A tech's blurb for this player: Philosophy says so once its free advance is gone. */
+/** A tech's unlock line for this player (tree tooltips, Unlocks section, Civilopedia). */
+function techUnlockText(g: Game | null | undefined, tech: TechDef, text: string): string {
+  return (tech.id === 'philosophy' && g?.philosophyFirstNote?.()) || text;
+}
 function techBlurb(g: Game | null | undefined, tech: TechDef): string {
   return (tech.id === 'philosophy' && g?.philosophyFirstNote?.()) || effectBlurb(tech);
 }
@@ -4196,7 +4200,22 @@ export class App {
       const canGoto = !!sel && sel.civId === pid && !(x === sel.x && y === sel.y) && !hostile;
       const stackHtml = unitLines ? `<ul class="tile-info-units${stackFirst ? ' stack-first' : ''}" data-testid="stack-picker">${unitLines}</ul>` : '';
       if (stackFirst) {
-        body = `<div class="tile-info-title">Choose a unit <span class="muted">(${x}, ${y})</span></div>${stackHtml}${cityLine}`;
+        // ENEMY-CARD-TITLE: a view-only card (none of these units is ours) names the unit and its
+        // owner, and where it stands; "Choose a unit" only when there is one of ours to pick.
+        const mine = units.some((u) => u.civId === pid);
+        const place = esc(g.combatPlaceLabel(x, y));
+        let title: string;
+        if (mine) title = `Choose a unit <span class="muted">${place}</span>`;
+        else {
+          const owners = [...new Set(units.map((u) => u.civId))];
+          const adj = owners.length === 1 ? CIVS[owners[0]!]?.adjective ?? '' : '';
+          const one = units[0];
+          const name = units.length === 1 && one
+            ? `${adj ? `${adj} ` : ''}${one.veteran ? 'veteran ' : ''}${one.barbLeader ? 'Barbarian Leader' : g.getUnitType(one.typeId).name}`
+            : `${adj ? `${adj} stack` : 'Mixed stack'} · ${plural(units.length, 'unit')}`;
+          title = `${esc(name)} <span class="muted">${place}</span>`;
+        }
+        body = `<div class="tile-info-title" data-testid="tile-info-title">${title}</div>${stackHtml}${cityLine}`;
       } else body = `
         <div class="tile-info-title">${capitalizeTerrain(tile.terrain)}${tile.river ? ' · River' : ''}${activeSpecial(tile) ? ` · ${activeSpecial(tile)!.name}` : ''} <span class="muted">(${x}, ${y})</span></div>
         <div class="tile-info-yields">
@@ -10787,7 +10806,7 @@ export class App {
           tech.name,
           `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
-          unlock.text,
+          techUnlockText(g, tech, unlock.text),
         ].join('\n');
         const selected = tech.id === selectedId ? ' selected' : '';
         const onPath = goalPath.has(tech.id) ? ' on-path' : '';
@@ -11138,7 +11157,7 @@ export class App {
           tech.name,
           `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
-          unlock.text,
+          techUnlockText(g, tech, unlock.text),
         ].join('\n');
       });
       // Detail pane cost line (selected tech)
@@ -12020,7 +12039,15 @@ export class App {
     if (!this.pediaSelectedId && entries.length) {
       this.pediaSelectedId = entries[0]!.id;
     }
-    const selected: PediaEntry | undefined = entries.find((e) => e.id === this.pediaSelectedId) ?? entries[0];
+    let selected: PediaEntry | undefined = entries.find((e) => e.id === this.pediaSelectedId) ?? entries[0];
+    // PHILOSOPHY-CLAIM-ANY-HOLDER: the Civilopedia says so once the free advance is gone.
+    const philNote = this.game?.philosophyFirstNote?.();
+    const philFix = (e: PediaEntry): PediaEntry => {
+      if (!philNote || e.category !== 'techs' || e.id !== 'philosophy') return e;
+      const promise = getTech('philosophy')!.unlocks;
+      return { ...e, blurb: e.blurb.replace(promise, philNote), lines: e.lines.map((l) => l.replace(promise, philNote)) };
+    };
+    if (selected) selected = philFix(selected);
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
     overlay.classList.remove('hidden');
     const catBtns = [
@@ -12034,6 +12061,7 @@ export class App {
       .join('');
     const listHtml = entries.length
       ? entries
+          .map(philFix)
           .map(
             (e) =>
               {
@@ -13650,7 +13678,9 @@ export class App {
     this.runAutosave();
     // VICTORY-EOT-OVERLAY / VICTORY-ENDTURN-LAYER: the disc goes quiet under victory/defeat
     this.syncEndTurnToast();
-    animateEndScreen(overlay, g.scoreHistory, hall.place);
+    // ELIM-SCORE-MISMATCH: the Eliminated screen re-shows a settled tally; no count-up from 0
+    // (a mid-count read showed 10% / 38 beside "your final score of 100").
+    animateEndScreen(overlay, g.scoreHistory, hall.place, { countUp: !elim });
   }
 
   /** World > Civilization Score (Civ II F9): the score breakdown advisor tab. */

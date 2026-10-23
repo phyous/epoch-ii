@@ -249,7 +249,12 @@ export function checkVictory(
   opts?: { barbarians?: BarbarianLevel; leaderOf?: (civId: number) => string }
 ): VictoryInfo | null {
   const playable = civs.filter((c) => !c.isBarbarian && c.id !== BARBARIAN_CIV_ID);
-  const alive = playable.filter((c) => c.alive);
+  // CONQUEST-WIN-WHILE-ALIVE: no rival conquest while the player still holds a city or a
+  // Settler (checkAlive's rule), whatever a stale `alive` flag says (the Carthaginians
+  // "won" while we held Caesarea). Rivals keep the engine's own flag.
+  const holds = (id: number) =>
+    cities.some((c) => Number(c.civId) === id) || units.some((u) => Number(u.civId) === id && u.typeId === 'settler');
+  const alive = playable.filter((c) => c.alive || (c.id === playerCivId && holds(c.id)));
   const realCities = cities.filter((c) => c.civId !== BARBARIAN_CIV_ID);
   // BARBARIANS-OFF-ENCLAVE: never report enclaves when Barbs: Off (even if stale state).
   const barbCities =

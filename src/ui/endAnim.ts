@@ -35,7 +35,7 @@ interface Counter {
   suffix: string;
 }
 
-export function animateEndScreen(overlay: HTMLElement, history: Hist, place: number | null): void {
+export function animateEndScreen(overlay: HTMLElement, history: Hist, place: number | null, opts?: { countUp?: boolean }): void {
   const eg = overlay.querySelector('.eg') as HTMLElement | null;
   if (!eg) return;
   const chart = eg.querySelector('[data-testid="eg-chart"]') as SVGSVGElement | null;
@@ -53,7 +53,7 @@ export function animateEndScreen(overlay: HTMLElement, history: Hist, place: num
   eg.classList.add('eg--anim');
   eg.querySelectorAll<HTMLElement>('.eg__timeline li').forEach((li, i) => li.style.setProperty('--i', String(i)));
   const counters: Counter[] = [];
-  for (const id of ['end-final-score', 'end-rating-pct']) {
+  for (const id of opts?.countUp === false ? [] : ['end-final-score', 'end-rating-pct']) {
     const el = eg.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
     if (!el) continue;
     const m = /^(-?\d+)(.*)$/.exec(el.textContent?.trim() ?? '');
