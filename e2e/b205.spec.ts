@@ -69,3 +69,32 @@ test.describe('GOTO-GIVEUP-STALL-RESETS', () => {
     step(x0, y0 + 2); step(x0, y0 + 3); expect(step(x0, y0 + 1)).toBe(0);
   });
 });
+
+test.describe('AI-SPY-NEVER-POISONS', () => {
+  test('an AI Agent at war poisons a size-3+ city; the victim reads "<Adj> Agent poisoned…"', async () => {
+    const { runAiSpies } = await import('../src/game/aiSpy');
+    const { CIVS } = await import('../src/game/types');
+    const { g, p } = headless();
+    const gg = g as any;
+    const me = g.civs[p]!;
+    const ai = g.civs.find((c) => c && c.id !== p && c.alive && !c.isBarbarian)!;
+    const city = g.cities.find((c) => c.civId === p) ?? gg.foundCity?.(p, g.units.find((u) => u.civId === p)!.x, g.units.find((u) => u.civId === p)!.y);
+    expect(city).toBeTruthy();
+    city.size = 5;
+    for (const [a, b] of [[ai, me], [me, ai]]) {
+      if (!a.met.includes(b.id)) a.met.push(b.id);
+      if (!a.atWar.includes(b.id)) a.atWar.push(b.id);
+      if (!a.embassies.includes(b.id)) a.embassies.push(b.id);
+    }
+    const agent = gg.spawnUnit(ai.id, 'agent', city.x, city.y);
+    agent.movesLeft = 3;
+    const rng = gg.rng;
+    // Only the 1-in-4 poison pick succeeds; no defender catch, no exposure.
+    rng.chance = (q: number) => q === 0.25;
+    runAiSpies(g, ai, [agent]);
+    const adj = CIVS[ai.id]?.adjective ?? '';
+    const line = g.logEntries.map((e: any) => e.text).find((t: string) => /poisoned the water supply/.test(t));
+    expect(line).toBe(`${adj} Agent poisoned the water supply of ${city.name}: the city shrinks to size ${city.size}.`);
+    expect(city.size).toBeLessThan(5);
+  });
+});
