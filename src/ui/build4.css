@@ -899,7 +899,7 @@ button.btn.armed {
 .advisors-overview .kpi-row { gap: var(--sp-1); margin: 0 0 var(--sp-2); }
 .advisors-overview .card.kpi { flex-direction: row; align-items: baseline; gap: 6px; padding: 4px 8px; }
 .advisors-overview .kpi-v { font-size: var(--fs-body); }
-.kpi-wrap .kpi-v { font-size: var(--fs-small, 13px); overflow: visible; text-overflow: clip; max-width: none; }
+.kpi-wrap .kpi-v { font-size: var(--fs-small); overflow: visible; text-overflow: clip; max-width: none; }
 .advisors-overview .kpi-l { font-size: var(--fs-micro); }
 /* Phones: three chips share ~260-330px, so a value + label on one line gets cut ("6.. ALPHAB…").
    Stack the value over a label that may wrap to two lines; nothing is ellipsised. */
