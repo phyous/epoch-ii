@@ -150,7 +150,7 @@ test.describe('SILENT-DISBAND-ON-CAPTURE', () => {
       };
       const ids = [mk('warrior', b, a), mk('engineers', b, a), mk('warrior', b, a), mk('warrior', c, a), mk('warrior', c, c), mk('warrior', field, a)];
       const enemy = g.civs.find((v: any) => v.id !== pid && v.alive && !v.isBarbarian).id;
-      return { a: { id: a.id, name: a.name }, b: { id: b.id, name: b.name }, c: { id: c.id, name: c.name }, field, ids, enemy, pid };
+      return { a: { id: a.id, name: a.name }, b: { id: b.id, name: b.name }, c: { id: c.id, name: c.name }, field, near: g.combatPlaceLabel(field.x, field.y, a), ids, enemy, pid };
     });
   }
 
@@ -158,7 +158,8 @@ test.describe('SILENT-DISBAND-ON-CAPTURE', () => {
     `2 Warriors in ${s.b.name} (supported by ${s.a.name}) disbanded. ${s.b.name} is undefended.`,
     `Engineers in ${s.b.name} (supported by ${s.a.name}) disbanded.`,
     `Warrior in ${s.c.name} (supported by ${s.a.name}) disbanded.`,
-    `Warrior at (${s.field.x},${s.field.y}) (supported by ${s.a.name}) disbanded.`,
+    // b188: field units are placed 'near' the nearest standing city (combatPlaceLabel), never raw coords.
+    `Warrior ${s.near} (supported by ${s.a.name}) disbanded.`,
   ];
 
   test('revolt path: one line per unit type and place, "<City> is undefended." once, on the last defender line, only for the emptied city', async ({ page }) => {

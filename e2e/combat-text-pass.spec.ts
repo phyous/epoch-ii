@@ -316,7 +316,7 @@ test.describe('MISSILE-PROMOTED-ON-SUICIDE', () => {
     expect(f.targetAlive).toBe(false);
     expect(f.shooter?.veteran).toBe(1);
     // COMBAT-PROMOTED-AMBIGUOUS: the promotion is the winner's, said after the fight.
-    expect(f.lines[0]).toMatch(/^Greek Fighter\* defeated \w+ Warrior; your Fighter is now a veteran\.$/);
+    expect(f.lines[0]).toMatch(/^Greek veteran Fighter defeated \w+ Warrior; your Fighter is now a veteran\.$/);
   });
 
   test('resolveCombat: no promotion roll for any missile attacker (Nuclear Missile too)', () => {
