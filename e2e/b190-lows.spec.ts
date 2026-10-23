@@ -61,3 +61,16 @@ test('HISTORIANS-EATS-END-TURN: End Turn pressed over the historians report ends
   await page.mouse.click(bb.x + bb.width / 2, bb.y + bb.height / 2);
   await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.turn), { timeout: 15_000 }).toBe(201);
 });
+
+test('ODDS-VET-STAR: the odds badge spells out a veteran defender ("vs veteran X"), no "X*"', async ({ page }) => {
+  await tiny(page);
+  const label = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp; const p = g.config.playerCivId;
+    const ec = g.cities.find((c: any) => c.civId !== p);
+    for (const d of g.units.filter((x: any) => x.x === ec.x && x.y === ec.y)) d.veteran = true;
+    const u = g.spawnUnit(p, 'archer', ec.x - 1, ec.y); g.selectedUnitId = u.id;
+    return a.attackPreviewAt(ec.x, ec.y, true)?.label as string;
+  });
+  expect(label).toMatch(/^vs veteran \S/);
+  expect(label).not.toContain('*');
+});

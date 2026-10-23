@@ -3203,7 +3203,7 @@ export class App {
     const defName = odds.defender ? (odds.defender.barbLeader ? 'Barbarian Leader' : g.getUnitType(odds.defender.typeId).name) : '';
     let label =
       odds.kind === 'fight'
-        ? `vs ${defName}${odds.defender && odds.defender.veteran ? '*' : ''}`
+        ? `vs ${odds.defender?.veteran ? 'veteran ' : ''}${defName}` // ODDS-VET-STAR (b180-13): spelled out, as in the prose
         : odds.kind === 'capture'
           ? odds.reason
           : odds.kind === 'bombard'
