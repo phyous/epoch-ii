@@ -473,7 +473,12 @@ export function eliminationCopy(
       : v.type === 'retired'
       ? `you retired in ${decidedAt}${v.winnerCivId === pid ? ', leading history' : `, with the ${CIVS[v.winnerCivId]?.name ?? 'rivals'} leading history`}`
       : `${winner} won ${kind[v.type] ?? 'a'} victory in ${decidedAt}`;
-  const result = `The game was already decided: ${outcome}. That result and your final score of ${final.score} stand.`;
+  // B195: our fall WAS the conquest (the last rival standing took our last city): say so
+  // plainly, as Civ II does, not "The game was already decided … Type: conquest".
+  const sameFall = v.type === 'conquest' && v.winnerCivId !== pid && final.turn === elim.turn;
+  const result = sameFall
+    ? `The ${CIVS[v.winnerCivId]?.name ?? 'rivals'} conquered the world in ${decidedAt}. Your final score of ${final.score} stands.`
+    : `The game was already decided: ${outcome}. That result and your final score of ${final.score} stand.`;
   const milestone = `The ${CIVS[pid]?.name ?? 'player'} were eliminated${elim.lastCity ? ` (${elim.lastCity} fell)` : ''}`;
   return { lead: esc(lead), result: esc(result), milestone };
 }
@@ -13606,7 +13611,7 @@ export class App {
             <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : win || v.type === 'retired' ? v.message : esc(defeatLead(g, v))}</p>
             ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}
             ${standing ? `<p class="eg__msg" data-testid="defeat-cities">${esc(standing)}</p>` : ''}
-            <p class="eg__meta">Type: ${v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
+            <p class="eg__meta" data-testid="end-meta">${({ conquest: 'Conquest', science: 'Space race', score: 'Time limit', retired: 'Retired', wonder: 'Wonder', eliminated: 'Eliminated' } as Record<string, string>)[v.type] ?? v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
             ${barbNote}
             <div class="eg__rating" data-testid="end-rating">
               <h2 class="t-h2" data-testid="end-ruler-title">${esc(leader)} ${esc(final.title)}</h2>
