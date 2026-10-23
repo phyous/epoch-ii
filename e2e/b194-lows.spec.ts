@@ -145,6 +145,38 @@ test.describe('b194 lows', () => {
     });
     expect(r.cost).toBe(3);
     expect(r.gross, JSON.stringify(r)).toBe(3);
-    expect(r.warn).toMatch(/^.+ makes 3 shields, upkeep would be 4 with a new Warrior \(7 units, 3 free under Monarchy\): /);
+    expect(r.warn).toMatch(/^.+ makes 3 shields, upkeep would be 4 \(7 units, 3 free under Monarchy\): with the new Warrior/);
   });
+});
+
+test('MAP-GHOST-COPY (recheck after #159): the b182-3-end save (T80, 32x24 round world) draws each city once', async ({ page }) => {
+  const { readFileSync } = await import('fs');
+  const { gunzipSync } = await import('zlib');
+  await tiny(page);
+  await page.evaluate(() => (window as unknown as W).__epochApp.showSaves());
+  await page.getByTestId('import-save').waitFor({ state: 'attached' });
+  await page.evaluate(() => {
+    HTMLInputElement.prototype.click = function () {};
+    (document.querySelector('[data-testid="import-save"]') as HTMLElement).click();
+  });
+  const buf = gunzipSync(readFileSync(new URL('./fixtures/b182-3-end.export.json.gz', import.meta.url)));
+  await page.locator('#import-file-input').setInputFiles({ name: 'b182-3-end.export.json', mimeType: 'application/json', buffer: buf });
+  await page.getByTestId('load-confirm-yes').click({ timeout: 15_000 });
+  await page.waitForFunction(() => (window as unknown as W).__epochGame?.turn === 80, null, { timeout: 30_000 });
+  for (const z of [0.35, 0.5, 0.75, 1]) {
+    const r = await page.evaluate(async (z) => {
+      const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp;
+      a.hideOverlay?.();
+      g.zoom = z; if (a.zoom !== undefined) a.zoom = z;
+      a.requestRender(); await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const s = a.renderer.lastLabelStats;
+      const pid = g.config.playerCivId;
+      const known = g.cities.filter((c: any) => { const t = g.map.tiles[c.y][c.x]; return t.explored[pid] && (t.visible[pid] || c.civId === pid || !!c.seen); }).length;
+      return { drawn: s.full + s.chip + s.hidden, known, wrap: g.map.wrap, w: g.map.width, h: g.map.height };
+    }, z);
+    expect(r.wrap).toBe(true);
+    expect([r.w, r.h]).toEqual([32, 24]);
+    expect(r.drawn, `zoom ${z}`).toBeLessThanOrEqual(r.known);
+    if (z === 0.5) await page.screenshot({ path: '/tmp/b194/ghost-0.5.png' });
+  }
 });

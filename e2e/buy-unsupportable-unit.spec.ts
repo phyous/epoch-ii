@@ -121,7 +121,7 @@ test.describe('BUY-UNSUPPORTABLE-UNIT', () => {
     // Fundamentalism: 10 free, all used by Warriors; Fanatics cost no shields, Alpine Troops do.
     c = await heliopolis(page, { gov: 'creed', production: 'alpine', warriors: 10 });
     expect(c.deficit).toBe(0);
-    const alpineWarn = `${c.name} makes 0 shields, upkeep would be 1: with the new Alpine Troops, Warrior can't be supported and will be disbanded next turn unless you work a shield tile.`;
+    const alpineWarn = `${c.name} makes 0 shields, upkeep would be 1 (11 units, 10 free under Creed): with the new Alpine Troops, Warrior can't be supported and will be disbanded next turn unless you work a shield tile.`;
     await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
     await openCity(page, c.id);
     await expect(page.getByTestId('prod-support-warn')).toHaveText(`⚠ ${alpineWarn}`);
