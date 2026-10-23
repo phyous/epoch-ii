@@ -755,6 +755,7 @@ export class App {
   tilePickPointer: number | null = null;
   /** Map target mode for paradrop / air rebase (next tap picks the tile). */
   /** Map targeting: paradrop zone, airbase, or landing tile for cargo (`unitId` = the ship). */
+  cityCamReturn: { x: number; y: number; atX: number; atY: number } | null = null;
   actAdvanceGuard: { action: string; at: number; unitId: number } | null = null;
   lastBarAction: string | null = null;
   targetMode: null | { kind: 'paradrop' | 'rebase' | 'unload' | 'airlift'; unitId: number; targets: { x: number; y: number }[]; cargoId?: number } = null;
@@ -4287,6 +4288,8 @@ export class App {
     this.hideUnitsHere();
     g.selectedCityId = city.id;
     g.selectedUnitId = null;
+    if (this.screen !== 'city') this.cityCamReturn = { x: g.cameraX, y: g.cameraY, atX: city.x, atY: city.y };
+    else if (this.cityCamReturn) this.cityCamReturn = { ...this.cityCamReturn, atX: city.x, atY: city.y };
     g.cameraX = city.x;
     g.cameraY = city.y;
     g.screen = 'city';
@@ -8976,6 +8979,13 @@ export class App {
     // DEFEAT-FLOAT-WRONG-SPOT (b180-15): the floater sits on this fight's tile, not on the
     // latest fight anywhere (an AI-vs-AI battle by Sumer after ours at Caesarea).
     const fbAt = fb.at ?? g?.lastCombatAt ?? null;
+    // VICTORY-TOAST-NO-PLACE (b200): the floater and the fight card say where it happened.
+    let place = '';
+    try {
+      place = fbAt && g ? g.combatPlaceLabel(fbAt.x, fbAt.y) : '';
+    } catch {
+      place = '';
+    }
     if (fbAt && g && this.renderer) {
       const pid = g.config.playerCivId;
       // Win/lose from the player's side (they may be the defender during the AI phase).
@@ -8995,7 +9005,7 @@ export class App {
         x: fbAt.x,
         y: fbAt.y,
         text: won ? (fb.defenderDied || fb.attackerDied ? 'Victory!' : 'Won') : 'Defeat',
-        sub: `${hp} HP`,
+        sub: `${hp} HP${place ? ` · ${place}` : ''}`,
         color: won ? '#6CD07A' : '#F06A58',
         born: performance.now(),
       });
@@ -9009,7 +9019,7 @@ export class App {
     const powers = panel.querySelector('[data-testid="combat-feedback-powers"]');
     const outcome = panel.querySelector('[data-testid="combat-feedback-outcome"]');
     const dmg = panel.querySelector('[data-testid="combat-feedback-dmg"]');
-    if (match) match.textContent = `${fb.attackerName} → ${fb.defenderName}`;
+    if (match) match.textContent = `${fb.attackerName} → ${fb.defenderName}${place ? ` ${place}` : ''}`;
     if (powers) powers.textContent = `ATK ${fb.attack} → DEF ${fb.defense}`;
     if (outcome) {
       outcome.textContent = fb.log;
@@ -13850,6 +13860,18 @@ export class App {
   }
 
   hideOverlay(): void {
+    // CAMERA-JUMP-AFTER-PANEL (b200): opening a city from the map centred the map on it and
+    // closing left it there, so every label moved under the pointer (clicked Ravenna, got
+    // Pompeii). Civ II leaves the map where it was: put the camera back on close.
+    if (this.cityCamReturn && this.screen === 'city' && this.game) {
+      const r = this.cityCamReturn;
+      if (this.game.cameraX === r.atX && this.game.cameraY === r.atY) {
+        this.game.cameraX = r.x;
+        this.game.cameraY = r.y;
+        this.requestRender();
+      }
+    }
+    this.cityCamReturn = null;
     const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
     if (overlay) {
       playExit(overlay);

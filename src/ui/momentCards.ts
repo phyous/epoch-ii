@@ -69,7 +69,7 @@ type Unlock = { kind: 'wonder' | 'unit' | 'building' | 'gov'; id: string; name: 
 export function techUnlocks(techId: string): Unlock[] {
   const out: Unlock[] = [];
   for (const b of BUILDINGS) if (b.requires === techId && b.wonder) out.push({ kind: 'wonder', id: b.id, name: b.name });
-  for (const u of UNIT_TYPES) if (u.requires === techId) out.push({ kind: 'unit', id: u.id, name: u.name });
+  for (const u of UNIT_TYPES) if (u.requires === techId && !u.unbuildable) out.push({ kind: 'unit', id: u.id, name: u.name });
   for (const b of BUILDINGS) if (b.requires === techId && !b.wonder && !b.spacePart) out.push({ kind: 'building', id: b.id, name: b.name });
   for (const b of BUILDINGS) if (b.requires === techId && b.spacePart) out.push({ kind: 'building', id: b.id, name: b.name });
   for (const gv of GOVERNMENTS) if ((gv as { requires?: string | null }).requires === techId) out.push({ kind: 'gov', id: gv.id, name: `${gv.name} government` });
@@ -240,6 +240,9 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
     html,
     // TECH-DISCOVERY-NO-NOTICE: a discovery that needs a research choice survives Skip all.
     keepOnSkipAll: needsChoice,
+    // CAPTURE-DIALOG-BLANK-FLASH (b200): a seized/shared advance or one that asks what to study
+    // next rose in over ~1.1 s and read as blank parchment; it shows its finished state at once.
+    startFinal: needsChoice || !!eyebrowText,
     briefMs: needsChoice ? 0 : 2200,
     onShow: () => {
       if (m.takeStinger('tech')) sfxTech();
