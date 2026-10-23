@@ -103,7 +103,7 @@ test.describe('turn report: stack, disband and trade are not losses', () => {
       w.__epochApp.doEndTurn();
     }, s);
     const texts = await reportTexts(page);
-    const card = texts.find((t) => /^Your \w+\*? was destroyed by the \w+ Pikeman\*? (in|near) \w+\.ATK/.test(t));
+    const card = texts.find((t) => /^Your (veteran )?\w+\*? was destroyed by the \w+ (veteran )?Pikeman\*? (in|near) \w+\.ATK/.test(t));
     expect(card, texts.join(' | ')).toBeTruthy();
     expect(texts.join(' | ')).not.toMatch(/lost in the stack|was lost (at|near|in) |units were lost/);
   });

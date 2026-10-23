@@ -466,8 +466,8 @@ export function resolveCombat(
   attacker.hp = Math.max(0, attacker.hp);
   defender.hp = Math.max(0, defender.hp);
 
-  const atName = `${at.name}${attacker.veteran ? '*' : ''}`;
-  const defName = `${dt.name}${defender.veteran ? '*' : ''}`;
+  const atName = `${attacker.veteran ? 'veteran ' : ''}${at.name}`;
+  const defName = `${defender.veteran ? 'veteran ' : ''}${dt.name}`;
   const feedback: CombatFeedbackData = {
     attackerName: atName,
     defenderName: defName,

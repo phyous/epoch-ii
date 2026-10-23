@@ -439,7 +439,8 @@ export function renderCasualties(app: App): string {
   const timeline = ours
     .map((k) => {
       const ut = UNIT_TYPES.find((t) => t.id === k.typeId)?.name ?? k.unit ?? 'unit';
-      const place = g.cities.find((c) => c.x === k.x && c.y === k.y)?.name ?? (k.x >= 0 ? `(${k.x}, ${k.y})` : '');
+      // PLACE-LABEL-SINGLE-SOURCE (b188): 'in Rome' / 'near Caesarea' (a razed city drops out), never raw coordinates.
+      const place = k.x >= 0 ? g.combatPlaceLabel(k.x, k.y) : '';
       const mine = civOf(k) === pid;
       const more = (k.n ?? 1) > 1 ? ` and ${(k.n ?? 1) - 1} more` : '';
       const text = mine

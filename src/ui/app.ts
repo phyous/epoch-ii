@@ -5,7 +5,7 @@ import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game, PlayerTechGain, UpkeepPlan } from '../game/game';
-import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost } from '../game/game';
+import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
 import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
@@ -547,8 +547,6 @@ const saveWarnObserved = new WeakSet<HTMLElement>();
 
 const ACT_ADVANCE_GUARD_MS = 600;
 
-/** GOTO-ZOC-NO-ROUTE (b181): the toast when only enemy zones of control block the Goto. */
-const ZOC_PINNED_MSG = 'Enemy units pin this unit: no step from one enemy-adjacent tile to another (zone of control). Attack or move out first.';
 
 export class App {
   root: HTMLElement;
@@ -5973,7 +5971,7 @@ export class App {
       const raid = [...here].reverse().find((c) => c.cause === 'pillage');
       if (raid) {
         const what = lost.filter((w) => raid.lost.includes(w));
-        const actor = `${civAdj(raid.civId ?? -1)} ${raid.unitTypeId ? g.getUnitType(raid.unitTypeId).name : 'unit'}${raid.veteran ? '*' : ''}`;
+        const actor = `${civAdj(raid.civId ?? -1)} ${raid.veteran ? 'veteran ' : ''}${raid.unitTypeId ? g.getUnitType(raid.unitTypeId).name : 'unit'}`;
         pil.push({ x, y, what: and(what.length ? what : lost), actor });
         continue;
       }
@@ -5988,7 +5986,7 @@ export class App {
       terrain.set('unknown', [...(terrain.get('unknown') ?? []), { x, y, what: and(lost) }]);
     }
     for (const p of pil.slice(0, 3)) {
-      out.push({ text: `${p.actor} pillaged your ${p.what} at (${p.x}, ${p.y}).`, kind: 'combat', x: p.x, y: p.y, card: true });
+      out.push({ text: `${p.actor} pillaged your ${p.what} ${g.combatPlaceLabel(p.x, p.y)}.`, kind: 'combat', x: p.x, y: p.y, card: true });
     }
     if (pil.length > 3) out.push({ text: `${pil.length - 3} more of your tiles were pillaged.`, kind: 'combat' });
     const verb: Record<string, string> = {
@@ -5997,7 +5995,7 @@ export class App {
       winter: 'Nuclear winter froze out',
     };
     for (const [cause, tiles] of terrain) {
-      const list = tiles.slice(0, 3).map((t) => `your ${t.what} at (${t.x}, ${t.y})`);
+      const list = tiles.slice(0, 3).map((t) => `your ${t.what} ${g.combatPlaceLabel(t.x, t.y)}`);
       const more = tiles.length > 3 ? ` and ${tiles.length - 3} more of your tiles` : '';
       const body = more ? `${list.join(', ')}${more}` : and(list);
       const text = cause === 'unknown' ? `${body.charAt(0).toUpperCase()}${body.slice(1)} ${tiles.length === 1 ? 'is' : 'are'} gone.` : `${verb[cause]} ${body}.`;

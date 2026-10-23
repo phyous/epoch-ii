@@ -103,7 +103,7 @@ test.describe('PILLAGE-MISATTRIBUTION', () => {
     expect(tile.imp).toBeNull();
     const all = texts.join(' | ');
     expect(all).not.toMatch(/pillag/i);
-    expect(all).toContain(`Global warming ruined your irrigation at (${f.x}, ${f.y}).`);
+    expect(all).toMatch(/Global warming ruined your irrigation (in|near) \w+\./); // b188: places, not coordinates
     // A neutral line, not a combat card.
     await expect(page.getByTestId('turn-report-battle').filter({ hasText: `(${f.x}, ${f.y})` })).toHaveCount(0);
     expect(all).toMatch(/Global warming! \d+ fertile tiles?/);
@@ -137,7 +137,7 @@ test.describe('PILLAGE-MISATTRIBUTION', () => {
       const g = (window as unknown as W).__epochGame;
       return g.unitLabel({ civId: id, typeId: 'legion', veteran: false }).replace(/ Legion$/, '');
     }, f.ai);
-    await expect(page.getByTestId('turn-report-battle').filter({ hasText: `${adj} Legion pillaged your irrigation at (${f.x}, ${f.y}).` })).toHaveCount(1);
+    await expect(page.getByTestId('turn-report-battle').filter({ hasText: new RegExp(`${adj} Legion pillaged your irrigation (in|near) \\w+\\.`) })).toHaveCount(1);
     expect(texts.join(' | ')).not.toMatch(/Engineers pillaged|Raiders pillaged/);
   });
 
@@ -178,6 +178,6 @@ test.describe('PILLAGE-MISATTRIBUTION', () => {
     await page.evaluate(() => (window as unknown as W).__epochApp.doEndTurn());
     const all = (await reportTexts(page)).join(' | ');
     expect(all).not.toMatch(/pillag/i);
-    expect(all).toContain(`Your irrigation at (${f.x}, ${f.y}) is gone.`);
+    expect(all).toMatch(/Your irrigation (in|near) \w+ is gone\./);
   });
 });
