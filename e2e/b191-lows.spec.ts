@@ -201,3 +201,20 @@ test('PHILOSOPHY-CLAIMED-PROMISE: the Philosophy card stops promising a free adv
   await open();
   await expect(detail).toContainText(/already claimed by the [A-Z]\w+/);
 });
+
+test('COMBAT-TEXT-LOW-CONTRAST: the combat panel\'s title and damage line are readable on its parchment plate', async ({ page }) => {
+  await tiny(page);
+  const ratios = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp; const p = g.config.playerCivId;
+    const mine = g.cities.find((c: any) => c.civId === p); const ai = g.cities.find((c: any) => c.civId !== p);
+    g.recordCombat({ attackerWins: true, defenderDied: true, attackerDied: false, log: 'fight', feedback: { attackerName: 'veteran Catapult', defenderName: 'Spearman', attack: 9, defense: 6.8, damageToAttacker: 7, damageToDefender: 10 } } as any, ai.civId, p, { x: mine.x, y: mine.y } as any);
+    a.syncCombatFeedback();
+    const lum = (c: string) => { const m = c.match(/[\d.]+/g)!.map(Number); const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(m[0]!) + 0.7152 * f(m[1]!) + 0.0722 * f(m[2]!); };
+    const bg = (e: Element | null): string => { while (e) { const b = getComputedStyle(e).backgroundColor; if (b && !/rgba\(0, 0, 0, 0\)|transparent/.test(b)) return b; e = e.parentElement; } return 'rgb(255,255,255)'; };
+    return ['.combat-feedback-title', '.combat-feedback-dmg'].map((s) => {
+      const e = document.querySelector(`.combat-feedback ${s}`)!; const L1 = lum(getComputedStyle(e).color), L2 = lum(bg(e));
+      return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+    });
+  });
+  for (const r of ratios) expect(r).toBeGreaterThanOrEqual(4.5);
+});
