@@ -3015,7 +3015,14 @@ export class Game {
     // GOTO-NEVER-RESOLVES (b203): the same-landmass exemption is not forever. QA watched a
     // unit keep its Goto 12 turns through unexplored land with no word; after twice the
     // stall limit with no progress at all it stops and says so.
-    if (goal && this.sameLandmass(unit, goal.x, goal.y)) return unit.gotoStall >= GOTO_GIVE_UP_TURNS * 2;
+    // It keeps going (it always has a way there) but reports, once, that it is stuck.
+    if (goal && this.sameLandmass(unit, goal.x, goal.y)) {
+      if (unit.gotoStall === GOTO_GIVE_UP_TURNS * 2) {
+        const n = cheb(this.map, goal.x, goal.y, unit.x, unit.y);
+        this.log(`${this.getUnitType(unit.typeId).name} is ${n} tile${n === 1 ? '' : 's'} short of its Goto ${this.combatPlaceLabel(goal.x, goal.y)}: no progress in ${unit.gotoStall} turns through the unexplored land; still looking for a way round.`, 'info', unit, [unit.civId]);
+      }
+      return false;
+    }
     return true;
   }
 

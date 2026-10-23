@@ -36,7 +36,7 @@ function run(g: Game, u: any, max = 80) {
     u.movesLeft = g.unitMoveAllowance(u);
     g.advanceGoto(u);
   }
-  const gaveUp = g.logEntries.some((e: any) => /gave up its Goto|short of its Goto/.test(e.text));
+  const gaveUp = g.logEntries.some((e: any) => /gave up its Goto|stopped \d+ tiles? short of its Goto/.test(e.text));
   return { turns: t, gaveUp };
 }
 
@@ -124,7 +124,7 @@ test('GOTO-GIVEUP-MSG-HIDDEN: a given-up Goto is in the turn report', async ({ p
   expect(ok).toBe(true);
   await page.evaluate(() => (window as unknown as W).__epochApp.doEndTurn());
   await expect(page.getByTestId('turn-report')).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('[data-testid="turn-report"] .turn-report-text', { hasText: /gave up its Goto|short of its Goto/ }).first()).toBeAttached();
+  await expect(page.locator('[data-testid="turn-report"] .turn-report-text', { hasText: /gave up its Goto|stopped \d+ tiles? short of its Goto/ }).first()).toBeAttached();
 });
 
 test('TECH-PICKER-ADVISED-NO-GOAL: with no research goal and Monarchy known, the advised advance leads, pre-selected and marked', async ({ page }) => {

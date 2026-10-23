@@ -119,7 +119,7 @@ test.describe('IMPORT-DEDUPE-GAP', () => {
 });
 
 test.describe('GOTO-NEVER-RESOLVES', () => {
-  test('a Goto on its own landmass with no progress for 2x the stall limit stops, in the "stopped N tiles short" form', () => {
+  function stage(stall: number) {
     const { g, p } = headless();
     const gg = g as any;
     const s0 = g.units.find((x) => x.civId === p)!;
@@ -129,22 +129,24 @@ test.describe('GOTO-NEVER-RESOLVES', () => {
     for (let x = u.x + 1; x <= goal.x; x++) gg.map.tiles[u.y][x].explored[p] = false;
     u.orders = 'goto';
     u.gotoPath = [{ x: u.x + 1, y: u.y }, { x: u.x + 2, y: u.y }, goal];
-    u.gotoLen = 3; u.gotoBest = 3; u.gotoStall = 7; u.gotoTurn = g.turn - 1;
-    expect(gg.gotoGivesUp(u, true)).toBe(true);
-    expect(gg.gotoGiveUpLine(u, goal, false)).toMatch(/^Warrior stopped 3 tiles short of its Goto (?:near|in) .+: no way there has turned up through the unexplored land \(8 turns without progress\)\.$/);
+    u.gotoLen = 3; u.gotoBest = 3; u.gotoStall = stall; u.gotoTurn = g.turn - 1;
+    return { g, gg, u };
+  }
+  test('a same-landmass Goto with no progress for 2x the stall limit reports it is stuck, in the "N tiles short of its Goto near X: reason" form', () => {
+    const { g, gg, u } = stage(7);
+    const mark = g.logEntries.length;
+    expect(gg.gotoGivesUp(u, true)).toBe(false); // it always has a way there: it keeps looking
+    const lines = g.logEntries.slice(mark).map((e: any) => e.text);
+    expect(lines.some((t: string) => /^Warrior is 3 tiles short of its Goto (?:near|in) .+: no progress in 8 turns through the unexplored land; still looking for a way round\.$/.test(t))).toBe(true);
   });
-  test('below 2x the stall limit, a same-landmass Goto keeps going', () => {
-    const { g, p } = headless();
-    const gg = g as any;
-    const s0 = g.units.find((x) => x.civId === p)!;
-    const u = gg.spawnUnit(p, 'warrior', s0.x, s0.y);
-    const goal = { x: u.x + 3, y: u.y };
-    gg.sameLandmass = () => true;
-    for (let x = u.x + 1; x <= goal.x; x++) gg.map.tiles[u.y][x].explored[p] = false;
-    u.orders = 'goto';
-    u.gotoPath = [{ x: u.x + 1, y: u.y }, { x: u.x + 2, y: u.y }, goal];
-    u.gotoLen = 3; u.gotoBest = 3; u.gotoStall = 4; u.gotoTurn = g.turn - 1;
-    expect(gg.gotoGivesUp(u, true)).toBe(false);
+  test('the stuck report is said once, not every turn', () => {
+    const { g, gg, u } = stage(8);
+    const mark = g.logEntries.length;
+    gg.gotoGivesUp(u, true);
+    expect(g.logEntries.slice(mark).some((e: any) => /short of its Goto/.test(e.text))).toBe(false);
+  });
+  test('a give-up off the landmass uses the "stopped N tiles short of its Goto near X: reason" form', () => {
+    const { gg, u } = stage(4);
+    expect(gg.gotoGiveUpLine(u, u.gotoPath[2], false)).toMatch(/^Warrior stopped 3 tiles short of its Goto (?:near|in) .+: no way there has turned up through the unexplored land \(4 turns without progress\)\.$/);
   });
 });
-

@@ -394,7 +394,7 @@ test.describe('GOTO-UNKNOWN-LANDMASS (b176 T130: a Warrior\'s Goto to an unexplo
     // It stands on the island's east shore, nearest the goal.
     expect([u.x, u.y]).toEqual([14, 11]);
     expect(u.orders).not.toBe('goto');
-    expect(g.logEntries.some((e: any) => /Warrior stopped \d+ tiles? short of its Goto (?:(?:near|in) \w+|far from any known city): no way there has turned up through the unexplored land \(\d+ turns without progress\)\./.test(e.text))).toBe(true);
+    expect(g.logEntries.some((e: any) => /Warrior gave up its Goto (?:(?:near|in) \w+|far from any known city): no way there has turned up through the unexplored land\./.test(e.text))).toBe(true);
     // Nothing leaks: the stand-in is chosen from explored tiles only, the same with any hidden land.
     g.map.tiles[11][20].terrain = 'grassland';
     const { g: g2, u: u2 } = islands();
