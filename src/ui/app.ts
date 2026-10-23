@@ -12804,7 +12804,8 @@ export class App {
       // ENDTURN-REOPENS-PROD-DIALOG (b182-6): Civ II keeps building when the "What shall we
       // build next?" box is closed: the finished unit again (Repeat). A city left idle (Ask,
       // or a finished improvement) is not re-asked by Menu ▸ End Turn this turn.
-      if (c && g && !c.production && this.cityAutoProd(c, coerceArrayProp<{ cityId: number; finishedId: string }>(g, 'playerProductionIdleQueue').find((e) => e.cityId === c.id)?.finishedId ?? c.lastBuilt ?? null) !== 'ask') {
+      // X-CLEARS-BUILD (b182-6): in Ask mode too — the city never sits on an empty build.
+      if (c && g && !c.production) {
         const q = coerceArrayProp<{ cityId: number; finishedId: string }>(g, 'playerProductionIdleQueue');
         const fin = q.find((e) => e.cityId === c.id)?.finishedId ?? c.lastBuilt ?? null;
         const ok = (id: string | null | undefined): id is string => {
