@@ -115,3 +115,28 @@ test('ELIM-SCORE-MISMATCH: the Eliminated screen shows the stored score at once,
   await expect(page.getByTestId('eliminated-result')).toContainText(`final score of ${f.score}`);
   await expect(page.locator('.hof-current')).toContainText(String(f.score));
 });
+
+test('ODDS-VS-WRONG-UNIT: the odds name the defender Civ II would use (defence × HP × firepower) on a mixed stack', async ({ page }) => {
+  await loadQa(page);
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const me = g.units.find((u: any) => u.civId === 0 && g.getUnitType(u.typeId).attack > 0 && g.getUnitType(u.typeId).domain === 'land');
+    const [x, y] = [me.x + 1, me.y];
+    g.units = g.units.filter((u: any) => !(u.x === x && u.y === y));
+    const tile = g.map.tiles[y][x]; tile.terrain = 'grassland'; tile.river = false;
+    if (g.cities.some((c: any) => c.x === x && c.y === y)) return null;
+    if (!g.playerCiv.atWar.includes(12)) g.playerCiv.atWar.push(12);
+    me.movesLeft = 3; g.selectedUnitId = me.id;
+    const add = (t: string, vet: boolean, hp?: number) => { const u = g.spawnUnit(12, t, x, y); u.veteran = vet; if (hp != null) u.hp = hp; u.fortified = false; return u; };
+    const out: string[] = [];
+    add('caravan', false); const cat = add('catapult', true);
+    out.push(w.__epochApp.attackPreviewAt(x, y).label);
+    const can = add('cannon', true);
+    out.push(w.__epochApp.attackPreviewAt(x, y).label);
+    can.hp = 2; cat.hp = 3; // badly hurt: the healthy Caravan now rates best (Civ II rule)
+    out.push(w.__epochApp.attackPreviewAt(x, y).label);
+    return out;
+  });
+  expect(r).toEqual(['vs veteran Catapult', 'vs veteran Cannon', 'vs Caravan']);
+});
