@@ -115,7 +115,7 @@ export function cityRobbedBy(city: City, civId: number): boolean {
 /** Capitals and Democracies (Commonwealth) cannot be incited (Civ II). */
 export function inciteImmune(city: City, target: CivState): string | null {
   if (city.buildings.includes('palace')) return 'A capital cannot be incited to revolt.';
-  if (target.government === 'commonwealth' && target.anarchyTurns <= 0) return 'The citizens of a Commonwealth cannot be incited.';
+  if (target.government === 'commonwealth' && target.anarchyTurns <= 0) return 'The citizens of a Democracy cannot be incited.';
   return null;
 }
 

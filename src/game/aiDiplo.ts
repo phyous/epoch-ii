@@ -118,7 +118,7 @@ export function aiConsiderPeace(game: Game, civ: CivState, other: CivState, camp
     if (senateActs(game, other, 1000 + civ.id)) {
       executeProposal(game, civ.id, pid, { kind: 'ceasefire' });
       ensureDiplo(game).stats.senateForced++;
-      const gov = other.government === 'commonwealth' ? 'Assembly' : 'Senate';
+      const gov = 'Senate';
       queueDiploEvent(game, {
         from: civ.id,
         kind: 'senate-ceasefire',

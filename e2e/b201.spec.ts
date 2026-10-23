@@ -70,7 +70,7 @@ test('REVOLUTION-NAMES-SENATE: the Republic revolution prompt names The Republic
   });
   const p = page.getByTestId('revolution-prompt');
   await expect(p).toBeVisible();
-  await expect(p.locator('.prompt-lead')).toContainText('adopt Senate (The Republic)');
+  await expect(p.locator('.prompt-lead')).toContainText('adopt The Republic');
   expect(await page.evaluate(() => (window as unknown as W).__epochGame.pendingPrompts[0].text)).toContain('The Republic');
 });
 

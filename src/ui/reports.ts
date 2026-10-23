@@ -8,6 +8,7 @@
 import { tileAt } from '../game/geo';
 import type { App } from './app';
 import type { Game } from '../game/game';
+import { govPromptName } from '../game/game';
 import type { City } from '../game/types';
 import { CIVS, BUILDINGS, TECHS, UNIT_TYPES, BARBARIAN_CIV_ID } from '../game/types';
 import { calcCityYield, isInDisorder, cityBuildingMaintenance } from '../game/economy';
@@ -396,7 +397,7 @@ export function renderIntelTab(app: App): string {
         .map((o) => `${civName(o.id)}: ${relationText(c, o.id)}`);
       return `<div class="card intel-card" data-testid="intel-civ-${c.id}">${head}
         <dl class="intel-facts">
-          <dt>Government</dt><dd data-testid="intel-gov">${esc(governmentLabel(c))}</dd>
+          <dt>Government</dt><dd data-testid="intel-gov">${esc(c.anarchyTurns > 0 ? governmentLabel(c) : govPromptName(c.government))}</dd>
           <dt>Treasury</dt><dd data-testid="intel-gold">${c.gold} gold</dd>
           <dt>Researching</dt><dd>${esc(research)}</dd>
           <dt>Advances</dt><dd data-testid="intel-techs">${c.techs.length} known · ${theyHave.length} we lack · ${weHave} they lack</dd>

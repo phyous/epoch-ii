@@ -442,7 +442,7 @@ test.describe('diplomacy and government lines', () => {
         (g as any).pendingDiplomacy = [];
       }
       const lines = g.logEntries.slice(mark).map((l) => l.text);
-      const who = gov === 'commonwealth' ? 'Assembly' : 'Senate';
+      const who = 'Senate'; // Civ II: Democracy has a Senate too (b203)
       if (gov === 'commonwealth') expect(acted).toBe(true);
       if (acted) {
         expect(lines).toContain(`Your ${who} accepts the ${CIVS[e]!.adjective} cease-fire.`);
@@ -476,7 +476,7 @@ test.describe('diplomacy and government lines', () => {
       };
     });
     expect(r.gov).toBe('senate');
-    expect(r.notifs).toEqual(['Order restored: Senate takes effect']);
+    expect(r.notifs).toEqual(['Order restored: The Republic takes effect']);
     expect(r.logs).toBe(1);
   });
 });

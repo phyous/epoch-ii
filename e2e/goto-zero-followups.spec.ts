@@ -285,7 +285,7 @@ test.describe('GOTO-SEA-WANDER', () => {
     expect(tri.orders).not.toBe('goto');
     expect(t).toBeLessThanOrEqual(3);
     expect(longest).toBeLessThanOrEqual(10);
-    expect(g.logEntries.some((x: any) => /Trireme gave up its Goto (?:near|in) \w+: no coastal way there has turned up through the unexplored waters\./.test(x.text))).toBe(true);
+    expect(g.logEntries.some((x: any) => /Trireme stopped \d+ tiles? short of its Goto (?:near|in) \w+: no coastal way there has turned up through the unexplored waters \(\d+ turns without progress\)\./.test(x.text))).toBe(true);
   });
 });
 
