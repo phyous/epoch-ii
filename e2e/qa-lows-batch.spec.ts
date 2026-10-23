@@ -397,7 +397,7 @@ test.describe('PEACE-BORDER-BLOCK-SILENT', () => {
     const u = await page.evaluate((id) => (window as unknown as W).__epochGame.units.find((x: any) => x.id === id), s.id);
     expect({ x: u.x, y: u.y, orders: u.orders }).toEqual({ x: s.a.x, y: s.a.y, orders: 'none' });
     const log = await page.evaluate(() => (window as unknown as W).__epochGame.logEntries.slice(-1)[0].text as string);
-    expect(log).toBe(`Warrior Goto interrupted at (${s.a.x},${s.a.y}): ${want}`);
+    expect(log).toMatch(new RegExp(`^Warrior Goto interrupted (?:near|in) \\w+: ${want.replace(/\./g, '\\.')}$`));
     await expect(page.getByTestId('log-panel')).toHaveText(log);
     await shot(page, 'epoch-ii-long128-10-border-blocked.png');
   });
@@ -417,7 +417,7 @@ test.describe('PEACE-BORDER-BLOCK-SILENT', () => {
     await page.mouse.click(at!.cx, at!.cy, { button: 'right' });
     await expect(page.getByTestId('ui-toast')).toHaveText('Warrior cannot cross water without a ship.');
     const log = await page.evaluate(() => (window as unknown as W).__epochGame.logEntries.slice(-1)[0].text as string);
-    expect(log).toBe(`Warrior Goto blocked at (${s.a.x},${s.a.y}): Warrior cannot cross water without a ship.`);
+    expect(log).toMatch(/^Warrior Goto blocked (?:near|in) \w+: Warrior cannot cross water without a ship\.$/);
     // Direct step (keypad) into the sea: same reason as a toast, the unit stays put.
     await page.evaluate(() => {
       const w = window as unknown as W;

@@ -35,7 +35,7 @@ test('BUILT-STAYS-IN-PRODUCTION: Walls already built leave production, shields g
   g.scrubIllegalProduction(c);
   expect(c.production).toBe('warrior');
   expect(c.shields).toBe(7);
-  expect(g.logEntries.some((l) => /Walls is already built/.test(l.text))).toBe(true);
+  expect(g.logEntries.some((l) => /Walls is already built here/.test(l.text))).toBe(true);
 });
 
 test('PLACE-LABEL-NO-COORDS: a Goto order line names the nearest known city, not coordinates', () => {

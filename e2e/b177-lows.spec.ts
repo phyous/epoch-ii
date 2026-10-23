@@ -62,7 +62,7 @@ test.describe('b177-lows', () => {
       return null;
     });
     test.skip(msg === null, 'no tile to cut off');
-    expect(msg).toMatch(/Move onto the Trireme at \(\d+, \d+\) to board/);
+    expect(msg).toMatch(/Move onto the Trireme (?:near|in) \w+ to board/);
   });
 
   test('PROD-PENALTY-CLOSES-CITY: the city screen stays open after the change-production penalty dialog', async ({ page }) => {

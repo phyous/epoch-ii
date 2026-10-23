@@ -9161,7 +9161,7 @@ export class Game {
     const b = BUILDINGS.find((x) => x.id === prodId);
     if (!b) return null;
     // BUILT-STAYS-IN-PRODUCTION (b189): an improvement this city already has is never built again.
-    if (!b.spacePart && city.buildings.includes(prodId)) return `${b.name} is already built in ${city.name}.`;
+    if (!b.spacePart && city.buildings.includes(prodId)) return `${b.name} is already built here.`;
     // Civ II prerequisite buildings (Bank needs Marketplace …) and one power source per city.
     if (b.needs && !city.buildings.includes(b.needs)) {
       return `${b.name} needs ${aOrAn(BUILDINGS.find((x) => x.id === b.needs)?.name ?? b.needs)} first.`;
@@ -10016,6 +10016,8 @@ export class Game {
     // initialisers never run; every per-session queue must be set here (e2e checks that a
     // loaded game has every own field a new game has).
     g.lastCombatAt = null;
+    g.lastBarbSpot = null;
+    g.scrubCarriedOn = null;
     g.playerHutFinds = [];
     g.playerTechGains = [];
     g.techGainVia = new Map();
