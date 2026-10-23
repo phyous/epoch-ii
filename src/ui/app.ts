@@ -2870,9 +2870,26 @@ export class App {
     const r = this.renderer;
     if (!g || !r) return null;
     const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const t = r.pickTile(sx, sy, g);
+    const t = this.pickMapTile(sx, sy);
     if (t.x < 0 || t.y < 0 || t.x >= g.map.width || t.y >= g.map.height) return null;
     return t;
+  }
+
+  /**
+   * HOVER-ODDS-MISSING (b180-15): a city's name plate covers the tiles below the city, so an
+   * enemy stack standing there was picked as the city: no odds badge, and a tap opened the city.
+   * With an attacker selected and a target under the plate, the target wins (hover and tap).
+   */
+  pickMapTile(sx: number, sy: number): { x: number; y: number; unitId?: number; label?: boolean } {
+    const g = this.game!;
+    const r = this.renderer!;
+    const t = r.pickTile(sx, sy, g);
+    if (!t.label || this.gotoMode || this.targetMode) return t;
+    const raw = r.screenToTile(sx, sy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    if (raw.x === t.x && raw.y === t.y) return t;
+    if (raw.x < 0 || raw.y < 0 || raw.x >= g.map.width || raw.y >= g.map.height) return t;
+    const pv = this.attackPreviewAt(raw.x, raw.y, true);
+    return pv && pv.kind !== 'blocked' ? { x: raw.x, y: raw.y } : t;
   }
 
   onMapTap(e: PointerEvent): void {
@@ -4315,7 +4332,7 @@ export class App {
     // GOTO-HOVER-OFF-BY-ONE (b176-6, Goto to Eridu): the hover took the raw iso tile while a tap
     // takes pickTile (a city's name plate, drawn over the tile below, is the city), so the Goto
     // highlight sat one tile south of where the order would go. Hover what a tap would pick.
-    const picked = r.pickTile(sx, sy, g);
+    const picked = this.pickMapTile(sx, sy);
     const tile = { x: picked.x, y: picked.y };
     if (tile.x !== r.hoverX || tile.y !== r.hoverY) this.requestRender();
     r.hoverX = tile.x;

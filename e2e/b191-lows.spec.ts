@@ -1,0 +1,51 @@
+import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'fs';
+import { gunzipSync } from 'zlib';
+import { tiny, type W } from './b176-helpers';
+
+/** b191 (b180-15 lows). Fixture: QA's b180-14-end (T235, Caesarea at 18,11, at war with the Mongols). */
+const SAVE = gunzipSync(readFileSync(new URL('./fixtures/b180-14-end.export.json.gz', import.meta.url)));
+
+async function loadQa(page: Page): Promise<void> {
+  await tiny(page);
+  await page.evaluate(() => (window as unknown as W).__epochApp.showSaves());
+  await page.getByTestId('import-save').waitFor({ state: 'attached' });
+  await page.evaluate(() => {
+    HTMLInputElement.prototype.click = function () {};
+    (document.querySelector('[data-testid="import-save"]') as HTMLElement).click();
+  });
+  await page.locator('#import-file-input').setInputFiles({ name: 'b180-14-end.export.json', mimeType: 'application/json', buffer: SAVE });
+  await page.getByTestId('load-confirm-yes').click({ timeout: 15_000 });
+  await page.waitForFunction(() => (window as unknown as W).__epochGame?.turn === 235, null, { timeout: 30_000 });
+  await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay?.());
+}
+
+async function tileCenter(page: Page, x: number, y: number) {
+  return page.evaluate(([tx, ty]) => {
+    const w = window as unknown as W; const g = w.__epochGame; const r = w.__epochApp.renderer;
+    const s = r.tileToScreen(tx, ty, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    const rect = r.canvas.getBoundingClientRect();
+    return { x: rect.left + s.x, y: rect.top + s.y };
+  }, [x, y]);
+}
+
+test('HOVER-ODDS-MISSING: an enemy stack under our city\'s name plate still shows the odds badge', async ({ page }) => {
+  await loadQa(page);
+  await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame;
+    for (const u of g.units) if (u.civId === 0) u.hp = u.maxHp;
+    for (let i = 0; i < 3; i++) g.spawnUnit(12, 'catapult', 19, 11).veteran = 1;
+    g.selectedUnitId = 195; g.cameraX = 18; g.cameraY = 11;
+    w.__epochApp.updateHUD(); w.__epochApp.requestRender();
+  });
+  await page.waitForTimeout(300);
+  // The plate really covers that tile's centre (the bug's precondition).
+  expect(await page.evaluate(() => { const w = window as unknown as W; const g = w.__epochGame; const r = w.__epochApp.renderer; const s = r.tileToScreen(19, 11, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20); return r.pickTile(s.x, s.y, g).label ?? false; })).toBe(true);
+  const pt = await tileCenter(page, 19, 11);
+  await page.mouse.move(pt.x, pt.y);
+  await page.mouse.move(pt.x + 1, pt.y);
+  await page.waitForTimeout(700);
+  const op = await page.evaluate(() => (window as unknown as W).__epochApp.renderer.oddsPreview);
+  expect(op).toMatchObject({ x: 19, y: 11 });
+  expect(op.label).toMatch(/^vs /);
+});
