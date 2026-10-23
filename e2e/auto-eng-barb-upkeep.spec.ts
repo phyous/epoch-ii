@@ -97,7 +97,7 @@ test.describe('AUTO-ENGINEERS-WALK-INTO-BARBS', () => {
     expect(r.orders).not.toBe('auto');
     expect(r.activity ?? null).toBeNull();
     expect(r.inCity || r.d > 2, JSON.stringify(r)).toBe(true);
-    expect(r.lines.join(' | ')).toMatch(/Auto-work Engineers at \(\d+,\d+\) stopped: Barbarian Cavalry sighted at \(\d+,\d+\); fell back to /);
+    expect(r.lines.join(' | ')).toMatch(/Auto-work Engineers (?:near|in) \w+ stopped: Barbarian Cavalry sighted (?:near|in) \w+; fell back to /);
   });
 
   test("an automated crew does not walk to a job inside a hostile's reach", async ({ page }) => {
@@ -131,7 +131,7 @@ test.describe('AUTO-ENGINEERS-WALK-INTO-BARBS', () => {
     }, f);
     expect(r.d, JSON.stringify(r)).toBeGreaterThan(2);
     expect(r.orders).not.toBe('auto');
-    expect(r.lines.join(' | ')).toMatch(/Auto-work Engineers at \(\d+,\d+\) stopped: Barbarian Cavalry sighted/);
+    expect(r.lines.join(' | ')).toMatch(/Auto-work Engineers (?:near|in) \w+ stopped: Barbarian Cavalry sighted/);
   });
 
   test('a hostile that comes into view mid-route stops the crew short of its reach', async ({ page }) => {

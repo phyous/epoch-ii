@@ -1763,7 +1763,10 @@ export class Game {
     }
   }
 
-  /** "in Rome" / "near Rome" (within 3 tiles) / "at (x,y)": where a battle was. */
+  /** "in Rome" / "near Rome" / "far from any known city": the one place label for every player-facing line. */
+  /** Where the last barbarian spawn landed (its news line names a city, not a tile). */
+  lastBarbSpot: { x: number; y: number } | null = null;
+
   combatPlaceLabel(x: number, y: number, exclude?: City | null): string {
     const here = this.cityAt(x, y);
     if (here && here !== exclude) return `in ${here.name}`;
@@ -1780,7 +1783,7 @@ export class Game {
       const d = cheb(this.map, c.x, c.y, x, y);
       if (d < bd) { bd = d; best = c; }
     }
-    return best ? `near ${best.name}` : `at (${x},${y})`;
+    return best ? `near ${best.name}` : 'far from any known city';
   }
 
   /** Nation-named combat line (see recordCombat). */
@@ -2577,7 +2580,7 @@ export class Game {
     if (unit.civId !== this.config.playerCivId || !this.hasActiveGoto(unit)) return false;
     const goal = unit.gotoPath![unit.gotoPath!.length - 1]!;
     const name = this.getUnitType(unit.typeId).name;
-    this.log(`${name.endsWith('s') ? `${name}'` : `${name}'s`} Goto to (${goal.x},${goal.y}) ${why}.`, 'info', unit);
+    this.log(`${name.endsWith('s') ? `${name}'` : `${name}'s`} Goto ${this.combatPlaceLabel(goal.x, goal.y)} ${why}.`, 'info', unit);
     return true;
   }
 
@@ -2658,7 +2661,7 @@ export class Game {
       const room = this.getUnitType(s.typeId).transport ?? 0;
       return room > (s.cargo?.length ?? 0) && cheb(this.map, s.x, s.y, unit.x, unit.y) <= 3;
     });
-    return ship ? ` Move onto the ${this.getUnitType(ship.typeId).name} at (${ship.x}, ${ship.y}) to board.` : '';
+    return ship ? ` Move onto the ${this.getUnitType(ship.typeId).name} ${this.combatPlaceLabel(ship.x, ship.y)} to board.` : '';
   }
 
   setGoto(unit: Unit, gx: number, gy: number): boolean {
@@ -2702,7 +2705,7 @@ export class Game {
     if (!path.length) {
       this.log('No path to that tile.', 'info', undefined, [unit.civId]);
       // SETTLER-GOTO-SILENT-DROP: the refusal is said, not only logged.
-      if (unit.civId === this.config.playerCivId) this.statusMessage = `${ut0.name}: no route to (${gx}, ${gy}).${ut0.domain === 'land' ? this.boardHint(unit) : ''}`;
+      if (unit.civId === this.config.playerCivId) this.statusMessage = `${ut0.name}: no route to a spot ${this.combatPlaceLabel(gx, gy)}.${ut0.domain === 'land' ? this.boardHint(unit) : ''}`;
       return false;
     }
     unit.fortified = false;
@@ -2724,9 +2727,9 @@ export class Game {
     if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy)) {
       const near = this.cities.find((c) => cheb(this.map, c.x, c.y, gx, gy) < 2);
       tooClose = ` Too close to ${near ? near.name : 'another city'} to found a city there.`;
-      this.statusMessage = `${name}: (${gx}, ${gy}) is too close to ${near ? near.name : 'another city'} to found a city.`;
+      this.statusMessage = `${name}: that spot is too close to ${near ? near.name : 'another city'} to found a city.`;
     }
-    this.log(`${name} ordered to Goto (${gx}, ${gy}).${tooClose}`, 'info', undefined, [unit.civId]);
+    this.log(`${name} ordered to Goto ${this.combatPlaceLabel(gx, gy)}.${tooClose}`, 'info', { x: gx, y: gy }, [unit.civId]);
     const moved = this.advanceGoto(unit);
     if (moved && unit.civId === this.config.playerCivId) sfxUnitMove(unit.typeId);
     return true;
@@ -2803,7 +2806,7 @@ export class Game {
         const why = this.stepBlockReason(unit, step.x, step.y);
         if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto interrupted at (${unit.x},${unit.y})${why ? `: ${why}` : '.'}`, 'info', unit);
+        this.log(`${ut.name} Goto interrupted ${this.combatPlaceLabel(unit.x, unit.y)}${why ? `: ${why}` : '.'}`, 'info', unit);
         if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why ?? 'The way is blocked.' };
         break;
       }
@@ -2816,7 +2819,7 @@ export class Game {
         const why = this.stepBlockReason(unit, step.x, step.y);
         if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto blocked at (${unit.x},${unit.y})${why ? `: ${why}` : '.'}`, 'info', unit);
+        this.log(`${ut.name} Goto blocked ${this.combatPlaceLabel(unit.x, unit.y)}${why ? `: ${why}` : '.'}`, 'info', unit);
         if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why ?? 'No way through.' };
         break;
       }
@@ -2835,8 +2838,8 @@ export class Game {
       if (revealedBad) {
         if (!repath()) {
           this.clearGoto(unit);
-          this.log(`${ut.name} Goto blocked: no route to (${goal.x},${goal.y}).`, 'info', unit);
-          if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No land route to (${goal.x},${goal.y}): the way turned out to be water.` };
+          this.log(`${ut.name} Goto blocked: no route to a spot ${this.combatPlaceLabel(goal.x, goal.y)}.`, 'info', unit);
+          if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No land route to a spot ${this.combatPlaceLabel(goal.x, goal.y)}: the way turned out to be water.` };
           break;
         }
       }
@@ -2845,9 +2848,9 @@ export class Game {
     if (unit.orders === 'goto' && unit.gotoPath?.length && this.gotoGivesUp(unit, moved)) {
       this.clearGoto(unit);
       const through = ut.domain === 'sea' ? 'no coastal way there has turned up through the unexplored waters' : 'no way there has turned up through the unexplored land';
-      const why = ut.domain === 'sea' ? `No coastal way to (${goal.x},${goal.y}) has turned up through the unexplored waters.` : `No way to (${goal.x},${goal.y}) has turned up through the unexplored land.`;
+      const why = ut.domain === 'sea' ? `No coastal way to a spot ${this.combatPlaceLabel(goal.x, goal.y)} has turned up through the unexplored waters.` : `No way to a spot ${this.combatPlaceLabel(goal.x, goal.y)} has turned up through the unexplored land.`;
       // GOTO-GIVEUP-MSG-HIDDEN: tagged with the owner so the turn report and ticker show it.
-      this.log(`${ut.name} gave up its Goto to (${goal.x},${goal.y}): ${through}.`, 'info', unit, [unit.civId]);
+      this.log(`${ut.name} gave up its Goto ${this.combatPlaceLabel(goal.x, goal.y)}: ${through}.`, 'info', unit, [unit.civId]);
       if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why };
       return moved;
     }
@@ -2862,8 +2865,8 @@ export class Game {
         return this.advanceGoto(unit) || moved;
       }
       this.clearGoto(unit);
-      this.log(`${ut.name} gave up its Goto to (${f.x},${f.y}): no way there has turned up through the unexplored land.`, 'info', unit, [unit.civId]);
-      if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No way to (${f.x},${f.y}) has turned up through the unexplored land.` };
+      this.log(`${ut.name} gave up its Goto ${this.combatPlaceLabel(f.x, f.y)}: no way there has turned up through the unexplored land.`, 'info', unit, [unit.civId]);
+      if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No way to a spot ${this.combatPlaceLabel(f.x, f.y)} has turned up through the unexplored land.` };
       return moved;
     }
     if (unit.orders === 'goto' && (!unit.gotoPath || unit.gotoPath.length === 0)) {
@@ -2876,7 +2879,7 @@ export class Game {
         const foes = this.enemiesNear(unit.civId, unit.x, unit.y, 2);
         const fresh = foes.find((o) => !known.has(o.id) && this.isThreatTo(o, unit)) ?? foes.find((o) => !known.has(o.id));
         unit.knownFoes = [...new Set([...known, ...foes.map((o) => o.id)])].slice(-40);
-        if (fresh) sighted = ` ${CIVS[fresh.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(fresh.typeId).name} sighted at (${fresh.x},${fresh.y}).`;
+        if (fresh) sighted = ` ${CIVS[fresh.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(fresh.typeId).name} sighted ${this.combatPlaceLabel(fresh.x, fresh.y)}.`;
       }
       // SETTLER-ARRIVED-TOO-CLOSE (b178): a Settler that reaches a tile it cannot found on
       // (a city within 1 tile) says why, instead of a bare "arrived".
@@ -3072,7 +3075,7 @@ export class Game {
       this.clearGoto(unit);
       this.log(`${ut.name} embarked on ${this.getUnitType(transport.typeId).name}.`, 'info', undefined, [unit.civId]);
       // AUTO-BOARD-SILENT (b177-6): the UI says so out loud (a toast), not only in the log.
-      if (unit.civId === this.config.playerCivId) this.lastAutoBoard = { unitId: unit.id, text: `${ut.name} boarded the ${this.getUnitType(transport.typeId).name} at (${x}, ${y}). Use Unload to land it.` };
+      if (unit.civId === this.config.playerCivId) this.lastAutoBoard = { unitId: unit.id, text: `${ut.name} boarded the ${this.getUnitType(transport.typeId).name} ${this.combatPlaceLabel(x, y)}. Use Unload to land it.` };
       this.refreshVision(unit.civId);
       return true;
     }
@@ -3985,7 +3988,7 @@ export class Game {
     const gold = this.barbarianLeaderRansom() * leaders.length;
     civ.gold += gold;
     unit.movesLeft = Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
-    const msg = `Barbarian leader captured at (${x},${y})! Ransom paid: ${gold} gold.`;
+    const msg = `Barbarian leader captured ${this.combatPlaceLabel(x, y)}! Ransom paid: ${gold} gold.`;
     if (unit.civId === this.config.playerCivId) this.log(msg, 'combat', { x, y }, [unit.civId]);
     else this.logQuiet(msg, 'combat', { x, y }, [unit.civId]);
   }
@@ -5083,26 +5086,8 @@ export class Game {
    */
   private logTerrainWork(msg: string, x: number, y: number): void {
     const pid = this.config.playerCivId;
-    const here = this.cityAt(x, y);
-    let where: string;
-    if (here) where = `in ${here.name}`;
-    else {
-      const near = (own: boolean) => {
-        let best: City | null = null;
-        let bd = Infinity;
-        for (const c of this.cities) {
-          if (own !== (c.civId === pid)) continue;
-          const d = cheb(this.map, c.x, c.y, x, y);
-          if (d < bd) {
-            bd = d;
-            best = c;
-          }
-        }
-        return best && bd <= 5 ? best : null;
-      };
-      const c = near(true) ?? near(false);
-      where = c ? `near ${c.name}` : `at (${x},${y})`;
-    }
+    // PLACE-LABEL-SINGLE-SOURCE (b189): the same player-known place as every other line.
+    const where = this.combatPlaceLabel(x, y);
     const text = `${msg} ${where}.`;
     // Routine work: ours, but tagged 'work' so it never outlives real news when the log trims.
     this.log(text, 'info', { x, y }, [pid], { tag: 'work' });
@@ -5370,7 +5355,7 @@ export class Game {
     this.autoWorkHalted = u.id;
     const name = this.getUnitType(u.typeId).name;
     const foeName = `${CIVS[foe.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(foe.typeId).name}`;
-    const at = `(${u.x},${u.y})`;
+    const at = this.combatPlaceLabel(u.x, u.y);
     this.clearGoto(u);
     this.clearActivity(u);
     u.orders = 'none';
@@ -5402,7 +5387,7 @@ export class Game {
     if (this.autoWorkStopLogged.size > 400) {
       for (const [id, t] of this.autoWorkStopLogged) if (t < turn) this.autoWorkStopLogged.delete(id);
     }
-    const msg = `Auto-work ${name} at ${at} stopped: ${foeName} sighted at (${foe.x},${foe.y})${fell}.`;
+    const msg = `Auto-work ${name} ${at} stopped: ${foeName} sighted ${this.combatPlaceLabel(foe.x, foe.y)}${fell}.`;
     if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, foe.civId]);
     else this.logQuiet(msg, 'combat', u, [u.civId, foe.civId]);
     return true;
@@ -5431,7 +5416,7 @@ export class Game {
     // GOTO-STOPPED-RESUMES: a stopped Goto drops what it was going to do on arrival (a
     // Caravan's trade route), so a later manual step never finishes the old order.
     u.arrivalAction = null;
-    const msg = `${what} ${name} at (${u.x},${u.y}) stopped: ${foeName} sighted at (${fresh.x},${fresh.y}).`;
+    const msg = `${what} ${name} ${this.combatPlaceLabel(u.x, u.y)} stopped: ${foeName} sighted ${this.combatPlaceLabel(fresh.x, fresh.y)}.`;
     if (u.civId === this.config.playerCivId) this.noteOrderStop(u);
     if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, fresh.civId]);
     else this.logQuiet(msg, 'combat', u, [u.civId, fresh.civId]);
@@ -5580,7 +5565,7 @@ export class Game {
       if (!target || !path.length) {
         u.orders = 'none';
         const name = this.getUnitType(u.typeId).name;
-        const msg = `${name} at (${u.x},${u.y}) has nothing left to explore.`;
+        const msg = `${name} ${this.combatPlaceLabel(u.x, u.y)} has nothing left to explore.`;
         if (u.civId === this.config.playerCivId) this.log(msg, 'info', u);
         return;
       }
@@ -7648,11 +7633,12 @@ export class Game {
     });
 
     this.safely('barbarian spawn', () => {
+      this.lastBarbSpot = null;
       const barbMsg = spawnBarbarians(this);
       // BARB-SEA-RAID-FOG-LEAK (b176-13): a raid on another civ's city is news only under the
       // same fog rule as every log line: its owner known, or the landing spot in view.
-      const target = barbMsg ? this.cities.find((c) => barbMsg.includes(` off ${c.name} (`) || barbMsg.includes(` near ${c.name}`)) : undefined;
-      if (barbMsg) this.log(barbMsg, 'combat', undefined, target ? [BARBARIAN_CIV_ID, target.civId] : [BARBARIAN_CIV_ID]); // "(x,y)" in the text pins the spot
+      const target = barbMsg ? this.cities.find((c) => barbMsg.includes(` off ${c.name}!`) || barbMsg.includes(` near ${c.name}!`) || barbMsg.includes(` in ${c.name}!`)) : undefined;
+      if (barbMsg) this.log(barbMsg, 'combat', this.lastBarbSpot ?? undefined, target ? [BARBARIAN_CIV_ID, target.civId] : [BARBARIAN_CIV_ID]); // "(x,y)" in the text pins the spot
     });
 
     this.safely('diplomacy', () => diplomacyTick(this));
@@ -10012,6 +9998,7 @@ export class Game {
     // initialisers never run; every per-session queue must be set here (e2e checks that a
     // loaded game has every own field a new game has).
     g.lastCombatAt = null;
+    g.lastBarbSpot = null;
     g.playerHutFinds = [];
     g.playerTechGains = [];
     g.techGainVia = new Map();

@@ -95,7 +95,7 @@ test.describe('b176-4', () => {
     expect(g.hasActiveGoto(u)).toBe(true);
     g.wakeUnit(u);
     const wname = g.getUnitType('warrior').name;
-    expect(g.logEntries[g.logEntries.length - 1]!.text).toBe(`${wname}'s Goto to (${c.x - 3},${c.y}) cancelled: the unit is awake and awaits orders.`);
+    expect(g.logEntries[g.logEntries.length - 1]!.text).toBe(`${wname}'s Goto ${g.combatPlaceLabel(c.x - 3, c.y)} cancelled: the unit is awake and awaits orders.`);
     void e;
 
     // UI: a supported-unit row selects the unit and keeps its Goto; End Turn keeps a previewed route.

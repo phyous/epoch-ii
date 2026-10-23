@@ -266,7 +266,7 @@ test.describe('b176-31-36', () => {
       const last = g.logEntries.filter((e: any) => /arrived at destination/.test(e.text)).pop();
       return last?.text ?? '';
     }, id);
-    expect(r).toMatch(/sighted at/);
+    expect(r).toMatch(/sighted (?:near|in) \w+/);
   });
 
   test('NO-ODDS-WHEN-NO-MOVES: hovering an enemy with a spent unit shows greyed odds, labelled', async ({ page }) => {
