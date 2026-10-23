@@ -698,6 +698,9 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
     const deliberate = ev.isTrusted && (ev.detail > 0 || app.isDeliberateFocus(saveBtn));
     if (!deliberate) {
       refocusField();
+      // NAMED-SAVE-SILENT-DROP (b202): a Save press that does not commit says so, so a
+      // name that only "read back" in the field is never mistaken for a saved game.
+      app.showToast('Not saved yet — press Enter or click Save', 3500);
       return;
     }
     commitNamed();

@@ -109,3 +109,16 @@ test.describe('IMPORT-DOUBLE', () => {
     expect(await imported(page)).toBe(1);
   });
 });
+
+test('NAMED-SAVE-SILENT-DROP: a Save press that does not commit says "Not saved yet" and saves nothing', async ({ page }) => {
+  await tiny(page);
+  await page.evaluate(() => (window as unknown as W).__epochApp.showSaves());
+  await page.keyboard.type('b182-14-t230');
+  await expect(page.getByTestId('save-name-input')).toHaveValue('b182-14-t230');
+  await page.evaluate(() => (document.querySelector('[data-testid="save-named-btn"]') as HTMLElement).click());
+  await expect(page.getByTestId('ui-toast')).toContainText('Not saved yet');
+  expect(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('epoch-ii-save-index') || '{}') as Record<string, { name?: string }>).some((m) => m.name === 'b182-14-t230'))).toBe(false);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('ui-toast')).toContainText('Saved “b182-14-t230”');
+  await expect(page.locator('.sv-name', { hasText: 'b182-14-t230' })).toHaveCount(1);
+});
