@@ -417,6 +417,18 @@ const TITLE_GOVS: [string, string, string][] = [
 
 
 
+/**
+ * B196 RESEARCH-COST-TEXT: the one way a research cost is written: "N beakers · T turns"
+ * ("≥N beakers" for a locked advance, "—" when known; turns omitted when null, "∞ turns"
+ * plus `inf` when no science comes in). Tree nodes, tooltips, detail pane and picker share it.
+ */
+export function researchCostText(cost: string | number, turns: number | null, inf = ''): string {
+  const c = String(cost);
+  const head = c === '—' ? c : `${c} beakers`;
+  if (turns === null) return head;
+  return `${head} · ${Number.isFinite(turns) ? plural(turns, 'turn') : `∞ turns${inf}`}`;
+}
+
 /** Tech tree detail: the progress row's time left (∞ when no beakers come in). */
 function techProgEta(turns: number | null): string {
   if (turns === null) return '';
@@ -5339,7 +5351,7 @@ export class App {
   };
 
   /** The next-action disc (click / tap / Enter): perform whatever it currently says. */
-  onEndTurnPressed(ev: Event | null, source: 'header' | 'bar' | 'toast' | 'key' = 'header'): void {
+  onEndTurnPressed(ev: Event | null, source: 'header' | 'bar' | 'toast' | 'key' | 'menu' = 'header'): void {
     unlockAudio();
     const btn = (ev?.currentTarget as HTMLElement | null) ?? null;
     if (this.syncEndGameUi()) {
@@ -5378,6 +5390,26 @@ export class App {
     this.doEndTurn();
     btn?.blur();
     this.focusPlayShell();
+  }
+
+  /**
+   * B196 MENU-END-TURN-SILENT: Menu ▸ End Turn does what the End Turn disc does (research /
+   * production asks first; with units still to move it is Next Unit, as Enter is). From a
+   * menu that used to look like nothing happened, so say why the turn did not end.
+   */
+  menuEndTurn(): void {
+    const na = this.nextAction();
+    if (na.state === 'unit') {
+      const n = na.count;
+      this.onEndTurnPressed(null, 'menu');
+      this.showToast(`${n > 0 ? plural(n, 'unit') : 'Units'} still ${n === 1 ? 'needs' : 'need'} orders: showing the next one. End Turn Now (Ctrl+N) ends the turn anyway.`, 4000);
+      return;
+    }
+    if (na.state === 'waiting') {
+      this.showToast('The other civilizations are still moving.', 2500);
+      return;
+    }
+    this.onEndTurnPressed(null, 'menu');
   }
 
   /** End the turn and surface a compact report of what happened. */
@@ -10802,9 +10834,10 @@ export class App {
             : null;
         const turnsLabel =
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
+        const turnsN = turns;
         const tip = [
           tech.name,
-          `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
+          `Cost ${researchCostText(this.treeCostLabel(civ, tech.id), turnsN)}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           techUnlockText(g, tech, unlock.text),
         ].join('\n');
@@ -10828,7 +10861,7 @@ export class App {
           style="left:${x}px;top:${y}px;width:${TECH_NODE_W}px;height:${TECH_NODE_H}px"
           title="${tip.replace(/"/g, '&quot;')}" aria-pressed="${tech.id === selectedId ? 'true' : 'false'}">
           ${mark}${tech.category ? `<span class="tech-cat tech-cat-${tech.category}" data-testid="tech-cat" title="${TECH_CATEGORY_LABEL[tech.category]!.label} advance">${TECH_CATEGORY_LABEL[tech.category]!.badge}</span>` : ''}<span class="tech-node-name">${tech.name}</span>
-          <span class="tech-node-meta">${costLbl}${turnsLabel}</span>${prog}
+          <span class="tech-node-meta">${researchCostText(costLbl, turnsN)}</span>${prog}
         </button>`;
       })
       .join('');
@@ -10932,6 +10965,7 @@ export class App {
                 : null;
           const turnsTxt =
             turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns at current rate' : ` · ${plural(turns, 'turn')}`;
+          const turnsN = turns;
           // Primary action lives in the sheet header so it is always visible (phones peek).
           let cta = '';
           let goalBox = '';
@@ -10964,7 +10998,7 @@ export class App {
                     <button type="button" class="pedia-help" data-pedia-open="${selectedTech.id}" data-testid="tech-pedia-btn" title="Open ${escAttr(selectedTech.name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(selectedTech.name)}">?</button>
                     <span class="tech-detail-era">${selectedTech.era}</span>
                   </div>
-                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${this.treeCostLabel(civ, selectedTech.id)}${turnsTxt} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
+                  <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${researchCostText(this.treeCostLabel(civ, selectedTech.id), turnsN, ' at current rate')} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
                 </div>
                 <div class="tech-sheet-cta">${cta}</div>
               </div>
@@ -11149,13 +11183,14 @@ export class App {
             : null;
         const turnsLabel =
           turns === null ? '' : !Number.isFinite(turns) ? ' · ∞ turns' : ` · ${plural(turns, 'turn')}`;
+        const turnsN = turns;
         const meta = el.querySelector('.tech-node-meta');
-        if (meta) meta.textContent = `${this.treeCostLabel(civ, tech.id)}${turnsLabel}`;
+        if (meta) meta.textContent = `${researchCostText(this.treeCostLabel(civ, tech.id), turnsN)}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
         const unlock = unlockSummary(tech.id);
         el.title = [
           tech.name,
-          `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
+          `Cost ${researchCostText(this.treeCostLabel(civ, tech.id), turnsN)}`,
           prereqNames ? `Requires: ${prereqNames}` : 'Starting advance',
           techUnlockText(g, tech, unlock.text),
         ].join('\n');
@@ -11179,7 +11214,8 @@ export class App {
               : !Number.isFinite(turns)
                 ? ' · ∞ turns at current rate'
                 : ` · ${plural(turns, 'turn')}`;
-          detailCost.innerHTML = `Cost ${this.treeCostLabel(civ, sel.id)}${turnsTxt} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
+          const turnsN = turns;
+          detailCost.innerHTML = `Cost ${researchCostText(this.treeCostLabel(civ, sel.id), turnsN, ' at current rate')} · <span class="tech-state-pill tech-${selState}">${selState}</span>`;
           // TREE-DETAIL-STALE-ETA: the progress row under it follows the same rate.
           const progEta = overlay.querySelector('[data-testid="tech-detail-prog-eta"]');
           if (progEta && selState === 'researching') progEta.textContent = techProgEta(turns);
@@ -12516,7 +12552,7 @@ export class App {
         return `<button type="button" class="science-pick-row${selected}" data-testid="science-pick-${tech.id}" data-tech="${tech.id}">
           <span class="science-pick-main">
             <span class="science-pick-name">${escAttr(tech.name)}${tech.id === leadId ? ` <span class="science-pick-advised" data-testid="science-pick-advised">${leadCaption}</span>` : ''}</span>
-            <span class="science-pick-meta">${g.researchCost(civ, tech.id)} beakers · <span class="science-pick-eta" data-testid="science-pick-eta"${etaTitle}>${turnsLabel}</span></span>
+            <span class="science-pick-meta">${researchCostText(g.researchCost(civ, tech.id), null)} · <span class="science-pick-eta" data-testid="science-pick-eta"${etaTitle}>${turnsLabel}</span></span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
         </button>`;

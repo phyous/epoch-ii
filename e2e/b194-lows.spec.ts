@@ -145,7 +145,7 @@ test.describe('b194 lows', () => {
     });
     expect(r.cost).toBe(3);
     expect(r.gross, JSON.stringify(r)).toBe(3);
-    expect(r.warn).toMatch(/^.+ makes 3 shields, upkeep would be 4 \(7 units, 3 free under Monarchy\): with the new Warrior/);
+    expect(r.warn).toMatch(/^.+ makes 3 shields, upkeep would be 4 \(7 units incl. the new Warrior, 3 free under Monarchy\): with the new Warrior/);
   });
 });
 
