@@ -2994,8 +2994,13 @@ export class Game {
     // Steps to the goal along both axes, the short way round a round world.
     const goal = path[path.length - 1];
     const d = goal ? Math.abs(dxw(this.map, unit.x, goal.x)) + Math.abs(goal.y - unit.y) : 0;
-    const stalled = throughUnknown && unit.gotoLen !== undefined && path.length >= unit.gotoLen && d >= (unit.gotoBest ?? Infinity);
-    unit.gotoStall = stalled ? (unit.gotoStall ?? 0) + 1 : 0;
+    // GOTO-GIVEUP-STALL-RESETS (b205): progress is a new best distance to the goal, nothing
+    // else. Circling an island coast shortened the route or crossed known tiles every few
+    // turns, and each of those reset the count (0,1,0,1,2,3,0…), so neither the "still
+    // looking" line nor the give-up ever fired. A turn that does not beat the best so far
+    // counts; only a new best resets it. The give-up below still needs an unexplored route.
+    const best = unit.gotoBest ?? Infinity;
+    unit.gotoStall = unit.gotoLen !== undefined && d >= best ? (unit.gotoStall ?? 0) + 1 : 0;
     unit.gotoLen = path.length;
     unit.gotoBest = Math.min(unit.gotoBest ?? Infinity, d);
     unit.gotoTurn = this.turn;
@@ -3006,7 +3011,7 @@ export class Game {
     // always followed.
     const ut = this.getUnitType(unit.typeId);
     if (throughUnknown && ut.domain === 'sea' && ut.coastalOnly && unit.gotoLen0 && path.length > Math.max(SEA_DETOUR_MIN, SEA_DETOUR_FACTOR * unit.gotoLen0)) return true;
-    if (unit.gotoStall < GOTO_GIVE_UP_TURNS) return false;
+    if (unit.gotoStall < GOTO_GIVE_UP_TURNS || !throughUnknown) return false;
     // GOTO-GIVEUP-REACHABLE: a stall alone is not proof. Walking round an unexplored inlet or
     // channel looks exactly like circling an island from the unit's side (the route stays
     // as long and the unit drifts away from the goal for as long as the inlet is deep), so
