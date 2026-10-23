@@ -12450,13 +12450,20 @@ export class App {
         return `<button type="button" class="science-pick-row${selected}" data-testid="science-pick-${tech.id}" data-tech="${tech.id}">
           <span class="science-pick-main">
             <span class="science-pick-name">${escAttr(tech.name)}${tech.id === leadId ? ` <span class="science-pick-advised" data-testid="science-pick-advised">${leadCaption}</span>` : ''}</span>
-            <span class="science-pick-meta">${g.researchCost(civ, tech.id)} · <span class="science-pick-eta" data-testid="science-pick-eta"${etaTitle}>${turnsLabel}</span></span>
+            <span class="science-pick-meta">${g.researchCost(civ, tech.id)} beakers · <span class="science-pick-eta" data-testid="science-pick-eta"${etaTitle}>${turnsLabel}</span></span>
           </span>
           <span class="science-pick-blurb">${escAttr(short)}</span>
         </button>`;
       })
       .join('');
 
+    // SCIENCE-ADVISOR-SAME-LABEL (b194): Civ II prices the next advance by how many the civ
+    // already knows, so every choice costs the same; say so instead of repeating a bare number.
+    const costs = new Set(avail.map((t) => g.researchCost(civ, t.id)));
+    const costNote =
+      avail.length > 1 && costs.size === 1
+        ? `<p class="science-picker-costnote muted" data-testid="science-pick-cost-note">Every advance costs ${[...costs][0]} beakers now: the price depends on how many advances we know, not on which one we pick.</p>`
+        : '';
     const canBegin = !!this.sciencePickerSelected;
     overlay.innerHTML = `
       <div class="modal science-picker-modal" data-testid="science-picker" data-sig="${escAttr(sig)}" role="dialog" aria-modal="true" aria-labelledby="science-picker-title">
@@ -12468,6 +12475,7 @@ export class App {
           ${discoveryPediaHtml(this.sciencePickerDiscovered)}
           ${discTech ? `<p class="science-picker-unlocks" data-testid="science-picker-unlocks">${discTech.category ? `<span class="tech-cat tech-cat-${discTech.category}">${TECH_CATEGORY_LABEL[discTech.category]!.badge}</span> ` : ''}${escAttr(techBlurb(g, discTech))} <button type="button" class="advisor-deep-link" data-testid="science-disc-pedia">Civilopedia…</button></p>` : ''}
           ${beakers <= 0 ? `<p class="science-picker-nosci muted" data-testid="science-picker-nosci">${escAttr(this.noScienceReason(civ))} — turn counts show ∞ until beakers flow again.</p>` : ''}
+          ${costNote}
           <div class="science-pick-list" data-testid="science-pick-list">${rows}</div>
           <p class="science-picker-hint" data-testid="science-picker-hint" role="status">Choose a research goal to continue.</p>
           <div class="btn-row science-picker-actions">
@@ -12923,9 +12931,14 @@ export class App {
    * that never chose one follows Options → Ask for production: Always = Ask, else the
    * advisor picks. What this returns is what happens (the city screen shows it).
    */
-  cityAutoProd(city: import('../game/types').City): 'ask' | 'repeat' | 'advisor' {
+  cityAutoProd(city: import('../game/types').City, unitId?: string | null): 'ask' | 'repeat' | 'advisor' {
     const v = (city as { autoProd?: string }).autoProd;
     if (v === 'repeat' || v === 'advisor' || v === 'ask') return v;
+    // SETTLER-DEFAULT-REPEAT (b194): units that cost population (Settlers, Engineers) default
+    // to Ask, so a city never drains itself building them over and over. Stored choices stand.
+    const uid = unitId === undefined ? city.production ?? city.lastBuilt ?? null : unitId;
+    const ut = uid ? UNIT_TYPES.find((u) => u.id === uid) : undefined;
+    if (ut && (ut.popCost ?? 0) > 0) return 'ask';
     // REPEAT-DEFAULT (b179): a city and an Options setting that were never chosen default to
     // Repeat (a finished unit is built again; improvements and wonders still ask). An Options
     // choice the player made, Ask included, is honoured as before.
@@ -13018,7 +13031,7 @@ export class App {
     const done: { city: import('../game/types').City; name: string; lead?: string }[] = [];
     for (const city of idle) {
       const entry = queue.find((e) => e.cityId === city.id);
-      const flag = this.cityAutoProd(city);
+      const flag = this.cityAutoProd(city, entry?.finishedId ?? null);
       let pick: string | null = null;
       if (flag === 'repeat' && entry?.finishedId && UNIT_TYPES.some((u) => u.id === entry.finishedId)) {
         try {

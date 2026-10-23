@@ -520,6 +520,8 @@ export interface CivState {
   id: number;
   /** MAP-20: this revolution ends on an Oedo year (missing: fixed length, old saves). */
   anarchyOedo?: boolean;
+  /** Turns of anarchy this revolution lasts (for the Order restored line). */
+  anarchyLength?: number;
   /** Leader is a woman (GEN-17 titles). Missing (old saves) = the civ's default leader. */
   leaderFemale?: boolean;
   /** Player's own government titles (GEN-19), by government id ('anarchy' too). */

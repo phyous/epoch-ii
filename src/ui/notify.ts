@@ -191,15 +191,35 @@ export class Notifications {
       if (n.unread && isImportantNotif(n.text)) unfold.add(n);
     }
     if (unfold.size < 3 && shown[0]) unfold.add(shown.includes(this.items[0]!) ? this.items[0]! : shown[0]);
-    el.innerHTML = shown.length
-      ? `<ul class="notif-list">${shown.map((n) => this.row(n, unfold.has(n))).join('')}</ul>${
-          extra > 0
-            ? `<button type="button" class="notif-more" data-notif-more data-testid="notif-more" aria-label="${extra} more notifications">+${extra}</button>`
-            : this.listOpen && this.items.length > MAX_SHOWN
-              ? `<button type="button" class="notif-more" data-notif-less aria-label="Fewer notifications">${glyph('chevup')}</button>`
-              : ''
-        }`
-      : '';
+    const paint = (list: Notif[], more: number) => {
+      el.innerHTML = list.length
+        ? `<ul class="notif-list">${list.map((n) => this.row(n, unfold.has(n))).join('')}</ul>${
+            more > 0
+              ? `<button type="button" class="notif-more" data-notif-more data-testid="notif-more" aria-label="${more} more notifications">+${more}</button>`
+              : this.listOpen && this.items.length > MAX_SHOWN
+                ? `<button type="button" class="notif-more" data-notif-less aria-label="Fewer notifications">${glyph('chevup')}</button>`
+                : ''
+          }`
+        : '';
+    };
+    paint(shown, extra);
+    // TOAST-TRUNCATED (b194): desktop notices wrap to whole lines, so a tall stack could run
+    // under the Next Unit disc (1024 wide). Fold the oldest into "+N" until it clears the disc.
+    if (!this.listOpen && !this.host.isCompact() && shown.length > 1) {
+      const disc = document.querySelector<HTMLElement>('.hud2 .next-disc');
+      const d = disc && disc.offsetParent ? disc.getBoundingClientRect() : null;
+      if (d && d.height > 0) {
+        let list = shown.slice();
+        const clash = () => {
+          const r = el.getBoundingClientRect();
+          return r.height > 0 && r.bottom > d.top - 8 && r.left < d.right && r.right > d.left;
+        };
+        while (list.length > 1 && clash()) {
+          list = list.slice(0, -1);
+          paint(list, this.items.length - list.length);
+        }
+      }
+    }
     el.classList.toggle('hidden', !shown.length);
     el.classList.toggle('is-list', this.listOpen);
     if (fresh) {

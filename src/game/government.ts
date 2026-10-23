@@ -312,8 +312,13 @@ export function startRevolution(civ: CivState, next: GovernmentId, turn?: number
   civ.anarchyOedo = !liberty;
   civ.government = 'autocracy'; // interim chaos modeled as autocracy penalties
   const name = getGovernment(next).name;
-  const oedo = !liberty && turn !== undefined ? ' (order returns after the next Oedo year)' : '';
-  return `Revolution! Anarchy begins — ${name} in ${plural(civ.anarchyTurns, 'turn')}${oedo}.`;
+  civ.anarchyLength = civ.anarchyTurns;
+  // ANARCHY-MSGS-SAME-TURN (b194): say when the new government arrives, so a one-turn
+  // anarchy (start and end in the same report) reads as one turn, not a glitch.
+  const n = civ.anarchyTurns;
+  const when = n === 1 ? 'one turn of anarchy, it takes effect next turn' : `${n} turns of anarchy`;
+  const oedo = !liberty && turn !== undefined ? ', ending on the next Oedo year' : '';
+  return `Revolution! Anarchy begins — ${name} after ${when}${oedo}.`;
 }
 
 export function tickAnarchy(civ: CivState, turn?: number): string | null {
@@ -330,7 +335,9 @@ export function tickAnarchy(civ: CivState, turn?: number): string | null {
     civ.government = civ.pendingGovernment;
     const name = getGovernment(civ.government).name;
     civ.pendingGovernment = null;
-    return `Order restored: now under ${name}.`;
+    const len = civ.anarchyLength;
+    civ.anarchyLength = undefined;
+    return len ? `Order restored after ${plural(len, 'turn')} of anarchy: now under ${name}.` : `Order restored: now under ${name}.`;
   }
   return civ.anarchyOedo && turn !== undefined
     ? `Anarchy continues until the next Oedo year (${4 - (turn % 4)} turn${4 - (turn % 4) === 1 ? '' : 's'}).`

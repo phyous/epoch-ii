@@ -6550,7 +6550,15 @@ export class Game {
     if (!short) return '';
     const { plan, ghost } = short;
     const name = this.getUnitType(typeId).name;
-    const head = `${city.name} makes ${plural(plan.gross, 'shield')}, upkeep would be ${plan.upkeep}`;
+    // MONARCHY-UPKEEP (b194): the figure counts the new unit; say so, with the free allowance,
+    // so "upkeep would be 4" beside six supported units under Monarchy does not read as a miscount.
+    const civ = this.civs[city.civId]!;
+    const free = freeUnitsPerCity(civ);
+    const allowance =
+      free > 0 && plan.upkeep > 0
+        ? ` with a new ${name} (${plan.upkeep + free} units, ${free} free under ${activeGovernment(civ).name})`
+        : '';
+    const head = `${city.name} makes ${plural(plan.gross, 'shield')}, upkeep would be ${plan.upkeep}${allowance}`;
     const fix = `unless you work ${plan.deficit === 1 ? 'a shield tile' : 'more shield tiles'}`;
     const others = plan.disband.filter((u) => u !== ghost);
     const newGoes = plan.disband.includes(ghost);
@@ -9250,7 +9258,7 @@ export class Game {
     // PROD-PROMPT-EVERY-ENVOY / ZERO-SHIELD-PROD-REPROMPT: picking the unit just finished
     // again means "keep building it" (Civ II repeats a unit build): the city's When done
     // becomes Repeat (shown, and changeable, on the city screen) unless one was chosen.
-    if (!fromId && city.lastBuilt === prod && UNIT_TYPES.some((u) => u.id === prod) && (city as { autoProd?: string }).autoProd == null) {
+    if (!fromId && city.lastBuilt === prod && UNIT_TYPES.some((u) => u.id === prod && !((u.popCost ?? 0) > 0)) && (city as { autoProd?: string }).autoProd == null) {
       (city as { autoProd?: string }).autoProd = 'repeat';
     }
     this.undoPurchaseOnSwitch(city, prod);
