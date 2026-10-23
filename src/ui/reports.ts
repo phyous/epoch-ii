@@ -89,11 +89,11 @@ function overviewKpis(app: App, id: AdvisorReport['id']): string {
       // SCIENCE-ADVISOR-ETA-MISMATCH: scaled cost + engine beakers, like the HUD.
       const n = t ? (g.researchTurns(civ, t.id, app.playerEmpireBeakers()) ?? Infinity) : Infinity;
       // SCIENCE-CHIP-AMBIGUOUS (b182-6): "157 beakers · 6 turns" read as beakers made and was
-      // clipped; say what is left ("94 beakers left · 6 turns") and let the chip wrap.
+      // clipped; say what is left ("94 left · 6 turns", full count in its tooltip) in a smaller face that fits.
       if (t) {
         const cost = g.researchCost(civ, t.id);
         const left = Math.max(0, cost - (civ.researchProgress ?? 0));
-        eta = `${left} beaker${left === 1 ? '' : 's'} left · ${Number.isFinite(n) ? `${n} turn${n === 1 ? '' : 's'}` : '∞ turns'}`;
+        eta = `<span title="${left} of ${cost} beakers still to research">${left} left · ${Number.isFinite(n) ? `${n} turn${n === 1 ? '' : 's'}` : '∞ turns'}</span>`;
       } else eta = '—';
     } catch {
       eta = '—';

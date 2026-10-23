@@ -193,7 +193,8 @@ test.describe('b182-6 b', () => {
     });
     await page.getByTestId('btn-advisors').click();
     const chip = page.locator('[data-testid="kpi-research"] .kpi-v');
-    await expect(chip).toContainText(/beakers? left · /);
+    await expect(chip).toHaveText(/^94 left · (\d+ turns?|∞ turns)$/);
+    await expect(chip.locator('span[title]')).toHaveAttribute('title', /^94 of \d+ beakers still to research$/);
     expect(await chip.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   });
 });

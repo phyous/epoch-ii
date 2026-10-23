@@ -11490,7 +11490,7 @@ test.describe('play82: log fog + advisor ETA', () => {
     const card = page.getByTestId('advisor-science');
     await expect(card).toBeVisible();
     const kpi = card.locator('.kpi').filter({ hasText: 'Alphabet' }).locator('.kpi-v');
-    await expect(kpi).toHaveText(`${seeded.cost} beakers · ${seeded.expected} ${seeded.expected === 1 ? 'turn' : 'turns'}`);
+    await expect(kpi).toHaveText(`${seeded.cost - 3} left · ${seeded.expected} ${seeded.expected === 1 ? 'turn' : 'turns'}`);
     const hudNum = Number(((await hud.textContent()) ?? '').replace(/[^0-9]/g, ''));
     const kpiNum = Number((((await kpi.textContent()) ?? '').match(/· (\d+) turn/) ?? [])[1]);
     expect(kpiNum).toBe(hudNum);
