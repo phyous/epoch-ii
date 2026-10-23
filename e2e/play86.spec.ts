@@ -72,16 +72,11 @@ test.describe('play86 production', () => {
     expect(d.prod).toBeNull();
     const picker = page.getByTestId('production-picker');
     await expect(picker).toBeVisible();
+    // X-CLEARS-BUILD (Civ II): ✕ keeps the finished unit as the build, Ask or not.
     await page.getByTestId('production-picker-x').click();
     await expect(picker).toHaveCount(0);
-    const disc = page.getByTestId('btn-endturn');
-    await expect(disc).toContainText(/Choose production/i);
-    await expect(disc).toContainText(d.name);
-    await disc.click();
-    await expect(picker).toBeVisible();
-    expect(await page.evaluate((id) => (window as unknown as W).__epochGame.cities.find((c: any) => c.id === id).production, d.id)).toBeNull();
+    expect(await page.evaluate((id) => (window as unknown as W).__epochGame.cities.find((c: any) => c.id === id).production, d.id)).toBe('warrior');
     // The city screen says Ask for this city.
-    await page.getByTestId('production-picker-x').click();
     await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), d.id);
     await expect(page.getByTestId('auto-prod-ask')).toHaveAttribute('aria-checked', 'true');
   });
