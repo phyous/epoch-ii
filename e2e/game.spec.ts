@@ -2204,7 +2204,8 @@ test.describe('Epoch II', () => {
       }).__epochGame;
       return g.cities.find((c) => c.civId === g.config.playerCivId)!.production;
     });
-    expect(afterClose).toBeNull();
+    // ENDTURN-REOPENS-PROD-DIALOG (b182-6): closing keeps the finished unit (Civ II repeat), not Idle.
+    expect(afterClose).toBe('warrior');
 
     // HUD / Advisors reachable (was blocked behind modal)
     await page.getByTestId('btn-advisors').click();
@@ -2228,6 +2229,9 @@ test.describe('Epoch II', () => {
         u.fortified = true;
         u.orders = 'sleep';
       }
+      // b182-6: ✕ kept the warrior; idle the city again so the box re-surfaces.
+      const city = (g as unknown as { cities: { civId: number; production: string | null }[] }).cities.find((c) => c.civId === p)!;
+      city.production = null;
       w.__epochApp.updateHUD();
       w.__epochApp.maybeShowProductionPicker();
     });
@@ -11486,7 +11490,7 @@ test.describe('play82: log fog + advisor ETA', () => {
     const card = page.getByTestId('advisor-science');
     await expect(card).toBeVisible();
     const kpi = card.locator('.kpi').filter({ hasText: 'Alphabet' }).locator('.kpi-v');
-    await expect(kpi).toHaveText(`${seeded.cost} beakers · ${seeded.expected} ${seeded.expected === 1 ? 'turn' : 'turns'}`);
+    await expect(kpi).toHaveText(`${seeded.cost - 3} left · ${seeded.expected} ${seeded.expected === 1 ? 'turn' : 'turns'}`);
     const hudNum = Number(((await hud.textContent()) ?? '').replace(/[^0-9]/g, ''));
     const kpiNum = Number((((await kpi.textContent()) ?? '').match(/· (\d+) turn/) ?? [])[1]);
     expect(kpiNum).toBe(hudNum);

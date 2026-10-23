@@ -556,7 +556,9 @@ const COINAGE_QUEUE_NOTE = 'Coinage never finishes; change the build to start it
 /** Autosave-warning strips whose height is tracked (STRIP-UNDER-TURN-REPORT). */
 const saveWarnObserved = new WeakSet<HTMLElement>();
 
-const ACT_ADVANCE_GUARD_MS = 600;
+// FORTIFY-SECOND-CLICK-LOST (b182-6): 600 ms after the hand-off (~1 s after the first press)
+// also ate deliberate second presses at the same spot; only a true double press is dropped now.
+const ACT_ADVANCE_GUARD_MS = 250;
 
 
 /** A tech's blurb for this player: Philosophy says so once its free advance is gone. */
@@ -795,6 +797,8 @@ export class App {
   pendingSciencePickerAfterCity = false;
   /** Production picker open after Idle complete; Close/Esc may defer (leave Idle). */
   productionPickerGate = false;
+  /** b182-6: cities whose production box was closed (✕/Esc) this turn → turn. Menu ▸ End Turn does not reopen it. */
+  prodDeferredTurn = new Map<number, number>();
   productionPickerCityId: number | null = null;
   /** Log-once flag for NEXTIDLE repair catch (never spam console). */
   productionPickerFinishedName: string | null = null;
@@ -5402,14 +5406,22 @@ export class App {
       this.showToast('The other civilizations are still moving.', 2500);
       return;
     }
-    if (na.state === 'research' || na.state === 'production') {
+    // ENDTURN-REOPENS-PROD-DIALOG (b182-6): a production box the player closed this turn is
+    // not reopened by End Player Turn; the city simply waits (Civ II does not block on it).
+    const g = this.game;
+    const deferredOnly = (): boolean => {
+      if (!g) return false;
+      const idle = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
+      return idle.length > 0 && idle.every((c) => this.prodDeferredTurn.get(c.id) === g.turn);
+    };
+    if (na.state === 'research' || (na.state === 'production' && !deferredOnly())) {
       this.onEndTurnPressed(null, 'menu');
       return;
     }
     if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
     this.clearGotoPreview();
     this.autoChooseProduction();
-    if (this.maybeShowProductionPicker()) return;
+    if (!deferredOnly() && this.maybeShowProductionPicker()) return;
     this.doEndTurn();
     this.focusPlayShell();
   }
@@ -12789,7 +12801,32 @@ export class App {
     {
       const g = this.game;
       const c = g && this.productionPickerCityId !== null ? g.cities.find((o) => o.id === this.productionPickerCityId) : undefined;
-      if (c) this.notifs?.push({ id: `needprod-${c.id}`, kind: 'shield', text: `${c.name} needs production`, cityId: c.id, x: c.x, y: c.y });
+      // ENDTURN-REOPENS-PROD-DIALOG (b182-6): Civ II keeps building when the "What shall we
+      // build next?" box is closed: the finished unit again (Repeat). A city left idle (Ask,
+      // or a finished improvement) is not re-asked by Menu ▸ End Turn this turn.
+      if (c && g && !c.production && this.cityAutoProd(c, coerceArrayProp<{ cityId: number; finishedId: string }>(g, 'playerProductionIdleQueue').find((e) => e.cityId === c.id)?.finishedId ?? c.lastBuilt ?? null) !== 'ask') {
+        const q = coerceArrayProp<{ cityId: number; finishedId: string }>(g, 'playerProductionIdleQueue');
+        const fin = q.find((e) => e.cityId === c.id)?.finishedId ?? c.lastBuilt ?? null;
+        const ok = (id: string | null | undefined): id is string => {
+          try {
+            return !!id && canProduce(g.playerCiv, id) && g.cityCanProduce(c, id);
+          } catch {
+            return false;
+          }
+        };
+        let pick: string | null = fin && UNIT_TYPES.some((u) => u.id === fin) && ok(fin) ? fin : null;
+        if (pick) {
+          const unset = (c as { autoProd?: string }).autoProd == null;
+          g.setProduction(c.id, pick);
+          if (unset) delete (c as { autoProd?: string }).autoProd;
+          if (c.production === pick) {
+            const name = UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick;
+            g.statusMessage = `${c.name} producing ${name}.`;
+          }
+        }
+      }
+      if (c && g && !c.production) this.prodDeferredTurn.set(c.id, g.turn);
+      if (c && !c.production) this.notifs?.push({ id: `needprod-${c.id}`, kind: 'shield', text: `${c.name} needs production`, cityId: c.id, x: c.x, y: c.y });
     }
     this.dismissProductionPickerGate();
     this.hideOverlay();

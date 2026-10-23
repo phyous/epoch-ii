@@ -438,7 +438,17 @@ export class Moments {
     layer.dataset.armedAt = String(Math.round(openedAt));
     layer.onclick = (e) => {
       const t = e.target as HTMLElement;
-      if (performance.now() - openedAt < MOMENT_CLICK_GRACE_MS && !t.closest('button, a, input, select, label, [data-mo-interactive]')) {
+      // PALACE-SWALLOWS-NEXT-CLICK (b182-6): a press on the backdrop over a top-bar control or
+      // the End Turn disc is not swallowed by the grace; it is forwarded below.
+      const overCtl = (): boolean => {
+        if (t.closest('.mo-card, .mo-hist-card')) return false;
+        const prev = layer.style.pointerEvents;
+        layer.style.pointerEvents = 'none';
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        layer.style.pointerEvents = prev;
+        return !!under?.closest('.hud-top button, .hud-top [role="button"], [data-testid="btn-endturn"]') && !layer.contains(under);
+      };
+      if (performance.now() - openedAt < MOMENT_CLICK_GRACE_MS && !t.closest('button, a, input, select, label, [data-mo-interactive]') && !overCtl()) {
         e.stopPropagation();
         return;
       }
@@ -499,6 +509,13 @@ export class Moments {
           } else {
             this.app.showToast('Answer this first, then end the turn.');
           }
+          return;
+        }
+        const ctl = under?.closest('.hud-top button, .hud-top [role="button"]') as HTMLElement | null;
+        const later = layer.querySelector('[data-testid="palace-later"]:not(:disabled)') as HTMLButtonElement | null;
+        if (ctl && !layer.contains(ctl) && later) {
+          later.click();
+          window.setTimeout(() => ctl.click(), 0);
           return;
         }
       }

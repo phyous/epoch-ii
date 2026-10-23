@@ -6583,9 +6583,35 @@ export class Game {
    * free units per government, units that cost no shields), and names the unit that would
    * really be disbanded: the new one, or another the city supports.
    */
+  /**
+   * UPKEEP-WARN-MISSING-ON-SWITCH (b182-6): upkeep the city can still pay, but that leaves it
+   * 0 shields a turn (Antium T120: 4 shields, upkeep 3 → 4 with a Horseman). The next build
+   * would never finish, so warn when the new unit takes net shields to ≤ 0.
+   */
+  private unitZeroNetWarning(city: City, typeId: string): string {
+    const civ = this.civs[city.civId];
+    const ut = UNIT_TYPES.find((u) => u.id === typeId);
+    if (!civ || !ut || civ.isBarbarian) return '';
+    const ghost = { id: Number.MAX_SAFE_INTEGER, typeId, civId: city.civId, homeCityId: city.id, x: city.x, y: city.y } as unknown as Unit;
+    const before = this.cityUpkeepPlan(city);
+    this.units.push(ghost);
+    let plan: UpkeepPlan;
+    try {
+      plan = this.cityUpkeepPlan(city, { extra: ghost });
+    } finally {
+      const i = this.units.indexOf(ghost);
+      if (i >= 0) this.units.splice(i, 1);
+    }
+    if (plan.deficit || plan.upkeep <= before.upkeep || plan.gross - plan.upkeep > 0) return '';
+    const name = ut.name;
+    const free = freeUnitsPerCity(civ);
+    const allowance = free > 0 ? ` (${plan.upkeep + free} units incl. the new ${name}, ${free} free under ${activeGovernment(civ).name})` : '';
+    return `${city.name} makes ${plural(plan.gross, 'shield')}, upkeep would be ${plan.upkeep}${allowance}: with the new ${name} the city has 0 shields a turn left to build with, so every build would show ∞, unless you work ${plan.gross > 0 ? 'more shield tiles' : 'a shield tile'}.`;
+  }
+
   unitSupportWarning(city: City, typeId: string): string {
     const short = this.upkeepShortfallIfCompleted(city, typeId);
-    if (!short) return '';
+    if (!short) return this.unitZeroNetWarning(city, typeId);
     const { plan, ghost } = short;
     const name = this.getUnitType(typeId).name;
     // MONARCHY-UPKEEP (b194): the figure counts the new unit; say so, with the free allowance,

@@ -1,4 +1,3 @@
-import { researchCostText } from '../game/researchText';
 /**
  * Civ II advisor and world reports that were missing (A4 audit):
  *   Advisors: Overview (KPI rework), Attitude (F4), Trade (F5), Intelligence (ADV-03),
@@ -89,11 +88,17 @@ function overviewKpis(app: App, id: AdvisorReport['id']): string {
     try {
       // SCIENCE-ADVISOR-ETA-MISMATCH: scaled cost + engine beakers, like the HUD.
       const n = t ? (g.researchTurns(civ, t.id, app.playerEmpireBeakers()) ?? Infinity) : Infinity;
-      eta = t ? researchCostText(g.researchCost(civ, t.id), n) : '—';
+      // SCIENCE-CHIP-AMBIGUOUS (b182-6): "157 beakers · 6 turns" read as beakers made and was
+      // clipped; say what is left ("94 left · 6 turns", full count in its tooltip) in a smaller face that fits.
+      if (t) {
+        const cost = g.researchCost(civ, t.id);
+        const left = Math.max(0, cost - (civ.researchProgress ?? 0));
+        eta = `<span title="${left} of ${cost} beakers still to research">${left} left · ${Number.isFinite(n) ? `${n} turn${n === 1 ? '' : 's'}` : '∞ turns'}</span>`;
+      } else eta = '—';
     } catch {
       eta = '—';
     }
-    return kpi('advances', String(civ.techs.length)) + kpi(t ? t.name : 'no research', eta, t ? '' : 'bad') + kpi('science rate', `${civ.scienceRate * 10}%`);
+    return kpi('advances', String(civ.techs.length)) + kpi(t ? t.name : 'no research', eta, t ? 'wrap' : 'bad', 'kpi-research') + kpi('science rate', `${civ.scienceRate * 10}%`);
   }
   if (id === 'military') {
     const mil = units.filter((u) => (UNIT_TYPES.find((t) => t.id === u.typeId)?.attack ?? 0) > 0).length;

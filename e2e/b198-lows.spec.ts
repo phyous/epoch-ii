@@ -18,7 +18,7 @@ test.describe('b198 lows', () => {
     await expect(card).toBeVisible();
     await expect(card).toContainText(/Researching: .+ \(3\/\d+ beakers\)/);
     const kpi = card.locator('.kpi-v').nth(1);
-    await expect(kpi).toHaveText(/^\d+ beakers · (\d+ turns?|∞ turns)$/);
+    await expect(kpi).toHaveText(/^\d+ left · (\d+ turns?|∞ turns)$/);
     await expect(card).not.toContainText(/\d+t\b/);
   });
 

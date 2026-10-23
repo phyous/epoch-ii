@@ -359,5 +359,9 @@ function nearScienceHint(civ: { researchGoal?: string | null }, tech: TechDef | 
   const goal = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : null;
   const pick = tech && tech.unlocks && tech.unlocks !== '—' ? tech : goal && goal.unlocks && goal.unlocks !== '—' ? goal : null;
   if (!pick) return line(tech ? `${tech.name} leads on to new advances.` : 'Choose an advance to research.', { link: techLink });
-  return line(`${pick === goal && pick !== tech ? `Goal ${pick.name}` : pick.name} opens ${((pick.id === 'philosophy' && game?.philosophyFirstNote()) || pick.unlocks).replace(/ \/ /g, ', ')}.`, { link: techLink });
+  const head = pick === goal && pick !== tech ? `Goal ${pick.name}` : pick.name;
+  // PHILOSOPHY-NOTE-NO-SEPARATOR (b182-6): "Philosophy opens The Indians reached…first; no free advance.."
+  const note = pick.id === 'philosophy' ? game?.philosophyFirstNote() : null;
+  if (note) return line(`${head}: ${note.replace(/\.+$/, '')}.`, { link: techLink });
+  return line(`${head} opens ${pick.unlocks.replace(/ \/ /g, ', ')}.`, { link: techLink });
 }
