@@ -260,15 +260,6 @@ export function checkVictory(
   const barbCities =
     (opts?.barbarians ?? 'restless') === 'off' ? 0 : countBarbarianCities(cities);
 
-  const pickDefeatWinner = (): number => {
-    const rivals = alive.filter((c) => c.id !== playerCivId);
-    if (rivals.length) {
-      rivals.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.id - b.id);
-      return rivals[0]!.id;
-    }
-    return playable.find((c) => c.id !== playerCivId)?.id ?? 1;
-  };
-
   // Conquest: sole surviving playable civ (must still be alive — settlers count via checkAlive).
   // Barbarian-held cities do not block conquest; they are noted in the message (Barbs on only).
   // CONQUEST-VICTORY-RAGING-RIVAL-COLLAPSE: player conquest also requires having met every
@@ -297,35 +288,22 @@ export function checkVictory(
   // Science victory is decided by spaceship arrival (Game.tickSpaceRace), not here:
   // the Epoch Spire only opens the space race.
 
-  // Player wiped out while multiple rivals remain → defeat
-  // DEFEAT-GRAMMAR: demonyms are plural (Greeks, Romans, …) → "prevail" not "prevails".
-  const playerStillIn = alive.some((c) => c.id === playerCivId);
-  if (!playerStillIn) {
-    const winner = pickDefeatWinner();
-    const def = CIVS[winner]!;
-    return {
-      type: 'conquest',
-      winnerCivId: winner,
-      message: `Your civilization has fallen. ${def.name} prevail.`,
-    };
-  }
-
-  // Also detect mid-turn wipe before checkAlive marks the player dead
+  // CONQUEST-LABEL (b180-16): the player wiped out while two or more rivals remain is a
+  // plain elimination (Civ II: "your civilization has been destroyed"), not a rival's
+  // conquest victory: nobody has conquered the world. A sole survivor is handled above.
   const playerCities = realCities.filter((c) => c.civId === playerCivId);
-  const playerSettlers = units.filter(
-    (u) => u.civId === playerCivId && u.typeId === 'settler'
-  );
-  if (playerCities.length === 0 && playerSettlers.length === 0) {
-    const winner = pickDefeatWinner();
-    const def = CIVS[winner]!;
-    return {
-      type: 'conquest',
-      winnerCivId: winner,
-      message: `Your civilization has fallen. ${def.name} prevail.`,
-    };
-  }
+  const playerSettlers = units.filter((u) => u.civId === playerCivId && u.typeId === 'settler');
+  const playerStillIn = alive.some((c) => c.id === playerCivId);
+  // Also a mid-turn wipe before checkAlive marks the player dead.
+  if (!playerStillIn || (playerCities.length === 0 && playerSettlers.length === 0)) return eliminatedResult(alive.filter((c) => c.id !== playerCivId).length);
 
   return null;
+}
+
+/** CONQUEST-LABEL: the stored result for a player eliminated while rivals remain. */
+export function eliminatedResult(rivalsLeft: number): VictoryInfo {
+  const left = rivalsLeft === 1 ? '1 rival civilization remains' : `${rivalsLeft} rival civilizations remain`;
+  return { type: 'eliminated', winnerCivId: -1, message: `Your civilization has been destroyed. ${left}.` };
 }
 
 export function isPlayerDefeat(v: VictoryInfo, playerCivId: number): boolean {

@@ -468,7 +468,9 @@ export function eliminationCopy(
   const decidedAt = `${fmtYear(final.year)} (turn ${final.turn})`;
   const winner = v.winnerCivId === pid ? 'you' : `the ${CIVS[v.winnerCivId]?.name ?? 'rivals'}`;
   const outcome =
-    v.type === 'retired'
+    v.type === 'eliminated'
+      ? `your civilization was destroyed in ${decidedAt}`
+      : v.type === 'retired'
       ? `you retired in ${decidedAt}${v.winnerCivId === pid ? ', leading history' : `, with the ${CIVS[v.winnerCivId]?.name ?? 'rivals'} leading history`}`
       : `${winner} won ${kind[v.type] ?? 'a'} victory in ${decidedAt}`;
   const result = `The game was already decided: ${outcome}. That result and your final score of ${final.score} stand.`;
@@ -1977,6 +1979,12 @@ export class App {
         this.showSheetReason(btn);
       }
     });
+    {
+      // REPORT-COVERS-TOASTS (b182): a toast arriving or leaving re-places the report.
+      const stack = this.root.querySelector('[data-testid="notif-stack"]');
+      if (stack && typeof MutationObserver !== 'undefined') new MutationObserver(() => this.layoutTurnReport()).observe(stack, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      window.addEventListener('resize', () => this.layoutTurnReport());
+    }
     this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('click', (ev) => this.onTurnReportClick(ev));
     // REPORT-X-CLICKTHROUGH: a slow press on the X while the report re-renders ends on a
     // fresh X node (the click then targets the report itself): it still closes the report.
@@ -5739,6 +5747,7 @@ export class App {
       </ul>
       ${more > 0 ? `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">+${more} more — open the log</button>` : `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">Open the full log</button>`}`;
     this.turnReportItems = shown;
+    this.wireTurnReportCue(el);
     // REPORT-TITLE-OVERLAP (b180-15): the year ribbon has had its moment; it no longer sits on
     // the report's title.
     this.root.querySelector('.mo-ribbon')?.remove();
@@ -6061,6 +6070,63 @@ export class App {
       out.push({ text, kind: cause === 'unknown' ? 'info' : 'pollution', x: tiles[0]!.x, y: tiles[0]!.y, terrain: true });
     }
     return out;
+  }
+
+  /**
+   * REPORT-NO-SCROLL-CUE (b182): a report longer than its box says so: a fade at the foot and
+   * a "+N below" chip (the lines not yet in view) that scrolls on. Both go once the end shows.
+   */
+  wireTurnReportCue(el: HTMLElement): void {
+    const list = el.querySelector('.turn-report-list') as HTMLElement | null;
+    if (!list) return;
+    list.insertAdjacentHTML('afterend', '<button type="button" class="turn-report-below hidden" data-testid="turn-report-below" aria-label="Scroll the report"></button>');
+    const chip = el.querySelector('[data-testid="turn-report-below"]') as HTMLElement;
+    const update = () => {
+      const bottom = list.getBoundingClientRect().bottom;
+      const below = [...list.children].filter((li) => (li as HTMLElement).getBoundingClientRect().bottom > bottom + 2).length;
+      el.classList.toggle('turn-report--more-below', below > 0);
+      chip.classList.toggle('hidden', below === 0);
+      chip.textContent = below ? `+${below} below` : '';
+    };
+    list.addEventListener('scroll', update, { passive: true });
+    chip.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      list.scrollBy({ top: list.clientHeight * 0.8, behavior: 'smooth' });
+    });
+    requestAnimationFrame(update);
+    update();
+    this.layoutTurnReport();
+  }
+
+  /**
+   * REPORT-COVERS-TOASTS (b182): the centred report (desktop) slid over the top-right toast
+   * stack and cut it off. It moves left of the stack, and narrows if it must; the phone layout
+   * places it on its own.
+   */
+  layoutTurnReport(): void {
+    const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
+    const stack = this.root.querySelector('[data-testid="notif-stack"]') as HTMLElement | null;
+    if (!el || el.classList.contains('hidden')) return;
+    el.style.removeProperty('left');
+    el.style.removeProperty('width');
+    el.style.removeProperty('transform');
+    el.style.removeProperty('animation-name');
+    if (!stack || stack.classList.contains('hidden') || getComputedStyle(el).transform === 'none') return; // phone: own layout
+    const items = [...stack.querySelectorAll('.notif-item')] as HTMLElement[];
+    if (!items.length) return;
+    const host = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect() ?? { left: 0 };
+    // Items slide in (transform), so measure from the stack's right edge by layout width.
+    const sLeft = stack.getBoundingClientRect().right - Math.max(...items.map((i) => i.offsetWidth));
+    const r = el.getBoundingClientRect();
+    const gap = 12;
+    if (r.right <= sLeft - gap) return;
+    const edge = 12;
+    const width = Math.min(r.width, Math.max(280, sLeft - gap - host.left - edge));
+    const left = Math.max(edge, sLeft - gap - host.left - width);
+    el.style.left = `${left}px`;
+    el.style.width = `${width}px`;
+    el.style.transform = 'none';
+    el.style.animationName = 'none'; // its slide-in keyframes would put the centring back
   }
 
   hideTurnReport(byUser = false): void {
@@ -7178,7 +7244,7 @@ export class App {
           : cityHere
             ? 'Tile already has a city'
             : tooClose
-              ? 'Too close to another city (including diagonals)'
+              ? g.tooCloseReason(u.x, u.y)
               : 'Cannot found city on this tile';
         const FB = P;
         FB[FB.length] = btn('found', foundLabel, glyph('found'), {
@@ -8068,7 +8134,7 @@ export class App {
     if (this.screen === 'victory' || this.screen === 'defeat') return true;
     // POSTGAME-ELIMINATION-NO-SCREEN: when the player falls after playing on, the City Lost
     // dialog for the city that ended it comes first; the end screen follows when it closes.
-    if (g.playerEliminated) {
+    if (g.playerEliminated && g.continuedAfterVictory) {
       if (this.root.querySelector('[data-testid="city-loss-alert"]')) return true;
       const losses = (Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []).filter(
         (m) => m && !this.shownLossAlerts.has(m)
@@ -13412,7 +13478,7 @@ export class App {
           ? won ? 'Led history at 2020' : 'Outscored at 2020'
           : v.type === 'science'
             ? won ? 'Reached the Far Star' : 'Lost the space race'
-            : won ? 'Conquered the world' : 'Defeated';
+            : v.type === 'eliminated' ? 'Eliminated' : won ? 'Conquered the world' : 'Defeated';
     return {
       id: `${g.config.seed}-${g.config.playerCivId}-${f.turn}-${v.type}`,
       leader: g.leaderOf(g.config.playerCivId),
@@ -13485,7 +13551,7 @@ export class App {
       this.updateHUD();
       this.showToast('Playing on — the score is final.');
     };
-    const heading = elim ? 'Eliminated' : v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
+    const heading = elim || v.type === 'eliminated' ? 'Eliminated' : v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
     const leader = g.leaderOf(g.config.playerCivId);
     const fy = fmtYear;
     const kindLabel: Record<string, string> = { conquest: 'A conquest', science: 'A science', score: 'A time', retired: 'A retirement', wonder: 'A wonder' };
@@ -13535,7 +13601,7 @@ export class App {
       <div class="eg ds ${win ? 'eg--victory' : 'eg--defeat'}" data-testid="${win ? 'victory-screen' : 'defeat-screen'}"${elim ? ' data-eliminated="1"' : ''} role="dialog" aria-label="${heading}">
         <div class="eg__inner">
           <header class="eg__hero">
-            <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}`}</div>
+            <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : v.type === 'eliminated' ? `Eliminated · ${fy(g.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}`}</div>
             <h1 class="t-hero eg__title">${heading}</h1>
             <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : win || v.type === 'retired' ? v.message : esc(defeatLead(g, v))}</p>
             ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}

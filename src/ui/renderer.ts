@@ -397,18 +397,11 @@ export class MapRenderer {
   }
 
   /** Screen offsets of the map copies that can be on screen (round worlds; see `copies`). */
-  private mapCopies(game: Game, w: number, h: number, tw: number, th: number): { x: number; y: number }[] {
-    const out = [{ x: 0, y: 0 }];
-    if (!game.map.wrap) return out;
-    const W = game.map.width;
-    const stepX = (W * tw) / 2;
-    const stepY = (W * th) / 2;
-    const K = Math.min(4, Math.ceil(Math.max(w / stepX, h / stepY)) + 1);
-    for (let k = 1; k <= K; k++) {
-      out.push({ x: k * stepX, y: k * stepY }, { x: -k * stepX, y: -k * stepY });
-    }
-    return out;
+  private mapCopies(_game: Game, _w: number, _h: number, _tw: number, _th: number): { x: number; y: number }[] {
+    // WRAP-DUPLICATES (b182): one copy only; the render band lays a round world out once.
+    return [{ x: 0, y: 0 }];
   }
+
 
   screenToTile(
     sx: number,
@@ -466,8 +459,13 @@ export class MapRenderer {
     const span = Math.max(8, Math.ceil(((w / tw + h / th) / 2) * 1.15) + 3);
     // Round worlds: columns are virtual (unwrapped) around the camera; wrapX finds the tile.
     const wrap = !!game.map.wrap;
-    const minX = wrap ? Math.floor(game.cameraX - span) : Math.max(0, Math.floor(game.cameraX - span));
-    const maxX = wrap ? Math.ceil(game.cameraX + span) : Math.min(game.map.width - 1, Math.ceil(game.cameraX + span));
+    // WRAP-LABEL-GHOSTS / WRAP-DUPLICATES (b182): a round world is laid out once, one world
+    // width centred on the camera (each tile on its copy nearest the view centre, as
+    // tileToScreen places cities and units). A view wider than a small world used to repeat
+    // it, so the same city, unit and label showed twice at the screen edges.
+    const band0 = Math.ceil(game.cameraX - game.map.width / 2);
+    const minX = wrap ? Math.max(band0, Math.floor(game.cameraX - span)) : Math.max(0, Math.floor(game.cameraX - span));
+    const maxX = wrap ? Math.min(band0 + game.map.width - 1, Math.ceil(game.cameraX + span)) : Math.min(game.map.width - 1, Math.ceil(game.cameraX + span));
     this.copies = this.mapCopies(game, w, h, tw, th);
     const minY = Math.max(0, Math.floor(game.cameraY - span));
     const maxY = Math.min(game.map.height - 1, Math.ceil(game.cameraY + span));

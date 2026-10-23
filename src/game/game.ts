@@ -168,6 +168,7 @@ import {
 import {
   checkVictory,
   isPlayerDefeat,
+  eliminatedResult,
   computeCivScore,
   scoreVictory,
   scoreBreakdown,
@@ -507,6 +508,12 @@ const STARVED_LEND_COOLDOWN_TURNS = 3;
  * way (a step refused). There is no second, generic "zone of control" notice.
  */
 export const ZOC_PINNED_MSG = 'Enemy units pin this unit: no step from one enemy-adjacent tile to another (zone of control). Attack or move out first.';
+
+/** Games inside evaluateVictory (a fall found there settles the result once, not twice). */
+const evaluatingVictory = new WeakSet<object>();
+
+/** Civ II city spacing: a new city needs at least this many tiles (Chebyshev, diagonals count) to the nearest one. */
+export const CITY_MIN_SPACING = 2;
 
 export class Game {
   config: GameConfig;
@@ -2746,9 +2753,8 @@ export class Game {
     // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
     let tooClose = '';
     if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy)) {
-      const near = this.cities.find((c) => cheb(this.map, c.x, c.y, gx, gy) < 2);
-      tooClose = ` Too close to ${near ? near.name : 'another city'} to found a city there.`;
-      this.statusMessage = `${name}: that spot is too close to ${near ? near.name : 'another city'} to found a city.`;
+      tooClose = ` ${this.tooCloseReason(gx, gy)}`;
+      this.statusMessage = `${name}: ${this.tooCloseReason(gx, gy)}`;
     }
     this.log(`${name} ordered to Goto ${this.combatPlaceLabel(gx, gy)}.${tooClose}`, 'info', { x: gx, y: gy }, [unit.civId]);
     const moved = this.advanceGoto(unit);
@@ -2906,8 +2912,7 @@ export class Game {
       // (a city within 1 tile) says why, instead of a bare "arrived".
       let why = '';
       if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) {
-        const near = this.cities.find((c) => cheb(this.map, c.x, c.y, unit.x, unit.y) < 2);
-        why = ` Too close to ${near ? near.name : 'another city'} to found a city here.`;
+        why = ` ${this.tooCloseReason(unit.x, unit.y)}`;
       }
       this.log(`${ut.name} arrived at destination.${why}${sighted}`, sighted ? 'combat' : 'info', unit);
       if (this.units.includes(unit)) this.noteArrival(unit);
@@ -4495,9 +4500,17 @@ export class Game {
    * AI eliminations are not its business. Returns whether the player is eliminated.
    */
   checkPlayerElimination(opts?: { quiet?: boolean }): boolean {
-    if (!this.victory || !this.continuedAfterVictory) return false;
+    // PLAYER-ELIM-RECORD (b182): every fall records itself, with or without a stored result
+    // (the arena's last city then last Settler left it empty: no "You have been eliminated").
+    if (this.victory && !this.continuedAfterVictory && !this.playerEliminated) {
+      // The game already ended (a rival's conquest decided in the same check): still record it.
+      const pid0 = this.config.playerCivId;
+      const holds0 = this.cities.some((c) => Number(c.civId) === pid0) || this.units.some((u) => Number(u.civId) === pid0 && u.typeId === 'settler');
+      if (holds0 || !isPlayerDefeat(this.victory, pid0)) return false;
+    }
     if (this.playerEliminated) {
-      this.screen = 'defeat';
+      if (!this.victory && !evaluatingVictory.has(this)) this.evaluateVictory();
+      if (this.victory) this.screen = 'defeat';
       return true;
     }
     const pid = this.config.playerCivId;
@@ -4522,11 +4535,13 @@ export class Game {
       ...(last ? { lastCity: last.name } : {}),
       ...(last && typeof last.civId === 'number' ? { byCivId: last.civId } : {}),
     };
-    this.screen = 'defeat';
     if (!opts?.quiet) {
       this.log('You have been eliminated. The game is over.', 'victory');
-      stingerDefeat();
+      if (this.victory && this.continuedAfterVictory) stingerDefeat();
     }
+    // No result stored yet: settle it now (a plain elimination, or the last rival's conquest).
+    if (!this.victory && !evaluatingVictory.has(this)) this.evaluateVictory();
+    this.screen = 'defeat';
     return true;
   }
 
@@ -4621,6 +4636,16 @@ export class Game {
   }
 
   evaluateVictory(): void {
+    if (evaluatingVictory.has(this)) return;
+    evaluatingVictory.add(this);
+    try {
+      this.evaluateVictoryInner();
+    } finally {
+      evaluatingVictory.delete(this);
+    }
+  }
+
+  private evaluateVictoryInner(): void {
     if (this.victory) {
       // A result is stored (the player played on): only the player's own fall still matters.
       this.checkPlayerElimination();
@@ -4641,7 +4666,18 @@ export class Game {
       this.log(v.message, 'victory');
       if (defeat) stingerDefeat();
       else stingerVictory();
+      // PLAYER-ELIM-RECORD (b182): a rival's conquest that ends us records the fall too.
+      if (defeat) this.checkPlayerElimination();
     }
+  }
+
+  /**
+   * TOO-CLOSE-STATES-RULE (b182): why a Settler cannot found at (x,y), with the rule:
+   * "Too close to Rome (cities must be at least 2 tiles apart)."
+   */
+  tooCloseReason(x: number, y: number): string {
+    const near = this.cities.find((c) => cheb(this.map, c.x, c.y, x, y) < CITY_MIN_SPACING);
+    return `Too close to ${near ? near.name : 'another city'} (cities must be at least ${CITY_MIN_SPACING} tiles apart).`;
   }
 
   /** True if (x,y) is within Chebyshev distance < 2 of any city (ortho/diagonal adjacent or same tile). */
@@ -4655,7 +4691,7 @@ export class Game {
       const cy = Number(c?.y);
       if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
       // Chebyshev: max(|dx|,|dy|) — MUST include diagonals (not Manhattan).
-      if (cheb(this.map, cx, cy, tx, ty) < 2) return true;
+      if (cheb(this.map, cx, cy, tx, ty) < CITY_MIN_SPACING) return true;
     }
     return false;
   }
@@ -10071,8 +10107,21 @@ export class Game {
     if (!Array.isArray(g.milestones)) g.milestones = [];
     ensurePresentation(g);
     g.continuedAfterVictory = !!g.continuedAfterVictory;
-    g.screen = data.victory && !g.continuedAfterVictory
-      ? data.victory.winnerCivId === data.config.playerCivId
+    // CONQUEST-LABEL: an older save stored the player's fall (several rivals left) as a rival
+    // "conquest". Re-label it a plain elimination; the stored score stays.
+    {
+      const v = g.victory;
+      const pid = g.config.playerCivId;
+      const rivals = g.civs.filter((c) => c.id !== pid && c.alive && !c.isBarbarian && c.id !== BARBARIAN_CIV_ID && c.inGame !== false).length;
+      if (v && v.type === 'conquest' && v.winnerCivId !== pid && rivals >= 2) {
+        const e = eliminatedResult(rivals);
+        v.type = e.type;
+        v.winnerCivId = e.winnerCivId;
+        v.message = e.message;
+      }
+    }
+    g.screen = g.victory && !g.continuedAfterVictory
+      ? g.victory.winnerCivId === data.config.playerCivId
         ? 'victory'
         : 'defeat'
       : 'playing';
