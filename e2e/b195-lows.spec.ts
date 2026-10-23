@@ -73,3 +73,25 @@ test('ELIM-CONQUEST-WORDING: a 2-civ fall that is the rival\'s conquest says "Th
   await expect(page.locator('.eg__hero')).not.toContainText('Type: conquest');
   await expect(page.getByTestId('end-meta')).toContainText('Conquest');
 });
+
+test('TOAST-OVER-REPORT-390: a toast does not cover the open turn report at 390×844', async ({ page }) => {
+  await importEnd(page, 390, 844);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+  await page.evaluate(() => (window as any).__epochApp.doEndTurn());
+  await expect(page.getByTestId('turn-report')).toBeVisible();
+  for (const before of [false, true]) {
+    if (before) {
+      // Toast first, then the report opens under it.
+      await page.evaluate(() => { const a = (window as any).__epochApp; a.hideTurnReport(); a.showToast('Game saved "b182-3-on159".', 8000); a.doEndTurn(); });
+      await expect(page.getByTestId('turn-report')).toBeVisible();
+    } else await page.evaluate(() => (window as any).__epochApp.showToast('Game saved "b182-3-on159".', 6000));
+    if (!(await page.getByTestId('turn-report').isVisible())) continue;
+    await page.waitForTimeout(400);
+    const r = await page.evaluate(() => {
+      const a = document.querySelector('[data-testid="turn-report"]')!.getBoundingClientRect();
+      const b = document.querySelector('[data-testid="ui-toast"]')!.getBoundingClientRect();
+      return { rep: [a.top, a.bottom], toast: [b.top, b.bottom], hit: b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top };
+    });
+    expect(r, JSON.stringify(r)).toMatchObject({ hit: false });
+  }
+});

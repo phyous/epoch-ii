@@ -6112,6 +6112,8 @@ export class App {
     const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
     const stack = this.root.querySelector('[data-testid="notif-stack"]') as HTMLElement | null;
     if (!el || el.classList.contains('hidden')) return;
+    const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
+    if (toast && !toast.classList.contains('hidden')) requestAnimationFrame(() => this.placeToast(toast));
     el.style.removeProperty('left');
     el.style.removeProperty('width');
     el.style.removeProperty('transform');
@@ -8853,6 +8855,12 @@ export class App {
           .filter(visible)
           .map((el) => el.getBoundingClientRect())
           .filter((r) => r.width > 60);
+    // B195 TOAST-OVER-REPORT-390: on a phone the toast's top spot is the turn report's title
+    // bar; a toast stacks below the open report instead of covering it.
+    if (!visible(modal)) {
+      const rep = this.root.querySelector('[data-testid="turn-report"]');
+      if (visible(rep) && !rep.classList.contains('hidden') && getComputedStyle(rep).visibility !== 'hidden') controls.push(rep.getBoundingClientRect());
+    }
     if (!controls.length) return;
     const hits = (r: DOMRect) => controls.some((c) => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
     let tr = toast.getBoundingClientRect();
