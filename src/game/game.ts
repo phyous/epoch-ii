@@ -665,6 +665,19 @@ export class Game {
   nextPromptId = 1;
   /** Civ II: set once a civ has taken Philosophy's free advance. Persisted. */
   philosophyClaimed = false;
+  /** Who took Philosophy's free advance (null: unknown, e.g. an older save). Persisted. */
+  philosophyClaimedBy: number | null = null;
+
+  /**
+   * PHILOSOPHY-NO-BONUS-SILENT (b180-13): why Philosophy brings `civId` no free advance, or null
+   * when it still would (or `civId` took it). Names the first civ only if the player knows it.
+   */
+  philosophyFirstNote(civId: number = this.config.playerCivId): string | null {
+    if (!this.philosophyClaimed || this.philosophyClaimedBy === civId) return null;
+    const by = this.philosophyClaimedBy;
+    const who = by !== null && this.playerKnowsCiv(by) && CIVS[by] ? `The ${CIVS[by]!.name}` : 'Another civilization';
+    return `${who} reached Philosophy first; no free advance.`;
+  }
   saveVersion = 2;
   /** Turns with no combat anywhere (Civ II peace score, VIC-07). Persisted. */
   /** Transient (not saved): the player's last walk-on boarding, for the UI to announce. */
@@ -7796,12 +7809,16 @@ export class Game {
       // Civ II: the first civilization to discover Philosophy gains a free advance.
       if (done === 'philosophy' && !this.philosophyClaimed) {
         this.philosophyClaimed = true;
+        this.philosophyClaimedBy = civ.id;
         const got = this.grantFreeTech(civ);
         if (got) {
           const msg = `${CIVS[civ.id]!.name}: Philosophy's first discoverers gain ${got} for free!`;
           if (civ.id === this.config.playerCivId) this.log(msg, 'tech', undefined, [civ.id]);
           else this.logQuiet(msg, 'tech', null, [civ.id]);
         }
+      } else if (done === 'philosophy' && civ.id === this.config.playerCivId) {
+        const note = this.philosophyFirstNote(civ.id);
+        if (note) this.log(note, 'tech', undefined, [civ.id]);
       }
       // Multi-step research goal: continue along the path without the picker.
       const goalStep = advanceResearchGoal(civ);
@@ -9681,6 +9698,7 @@ export class Game {
       retiredCityNames: Array.isArray(this.retiredCityNames) ? this.retiredCityNames : [],
       milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
+      philosophyClaimedBy: this.philosophyClaimedBy,
       presentation: this.presentation,
       treatySince: this.treatySince,
     };
@@ -9960,6 +9978,11 @@ export class Game {
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.
     if (typeof g.philosophyClaimed !== 'boolean') g.philosophyClaimed = g.civs.some((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));
+    if (typeof g.philosophyClaimedBy !== 'number') {
+      // An older save: the first is only certain when one civ alone holds it.
+      const holders = g.civs.filter((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));
+      g.philosophyClaimedBy = g.philosophyClaimed && holders.length === 1 ? holders[0]!.id : null;
+    }
     if (!Array.isArray(g.knownGovernments)) {
       const pc = g.civs[g.config.playerCivId];
       g.knownGovernments = pc ? availableGovernments(pc).map((x) => x.id) : [];

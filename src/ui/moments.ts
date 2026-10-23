@@ -135,6 +135,8 @@ export class Moments {
   app: App;
   /** True from End Turn until the report shows (swallows repeated End Turn presses). */
   busy = false;
+  /** HISTORIANS-EATS-END-TURN (b180-13): End Turn pressed through a card; run it once the cards close. */
+  endTurnPending = false;
   /** A moment is on screen. */
   active = false;
   private queue: MomentSpec[] = [];
@@ -239,6 +241,7 @@ export class Moments {
       this.setWaiting(false);
       finish();
       if (mode !== 'off' && g && !g.gameOver && gamePref('instantAdvice')) maybeVolunteerAdvice(this);
+      this.flushEndTurn();
     };
     if (!g || !before) {
       done();
@@ -458,6 +461,17 @@ export class Moments {
         layer.style.pointerEvents = 'none';
         const under = document.elementFromPoint(e.clientX, e.clientY);
         layer.style.pointerEvents = prev;
+        // HISTORIANS-EATS-END-TURN (b180-13): the End Turn disc too; the turn ends once the
+        // cards close (pressing it now would find the turn still busy and do nothing).
+        const disc = under?.closest('[data-testid="btn-endturn"]') as HTMLElement | null;
+        if (disc && !layer.contains(disc)) {
+          sfxUiClick();
+          this.queue = this.queue.filter((q) => q.keepOnSkipAll);
+          this.endTurnPending = true;
+          advance();
+          this.flushEndTurn();
+          return;
+        }
         const ctl = under?.closest('.hud-top button, .hud-top [role="button"]') as HTMLElement | null;
         if (ctl && !layer.contains(ctl)) {
           sfxUiClick();
@@ -649,6 +663,16 @@ export class Moments {
     this.clearAnchored();
   }
 
+  /** Press End Turn for a press a card took, once no card or turn is in the way. */
+  private flushEndTurn(): void {
+    if (!this.endTurnPending) return;
+    window.setTimeout(() => {
+      if (!this.endTurnPending || this.busy || this.active) return;
+      this.endTurnPending = false;
+      if (this.game && !this.game.gameOver) this.app.onEndTurnPressed(null);
+    }, 0);
+  }
+
   private close(): void {
     this.active = false;
     this.current = null;
@@ -660,6 +684,7 @@ export class Moments {
       window.removeEventListener('keydown', this.keyHandler, true);
       this.keyHandler = null;
     }
+    this.flushEndTurn();
     const r = this.resolveAll;
     this.resolveAll = null;
     r?.();
