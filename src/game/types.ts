@@ -350,6 +350,8 @@ export interface Unit {
   /** GOTO-UNKNOWN-LANDMASS: the unexplored goal a Goto heads for when no way there is known yet
    *  (the route ends at the nearest reachable tile; arriving there gives the order up, said). */
   gotoFar?: { x: number; y: number };
+  /** GOTO-ARRIVED-SHORT (b200): the tile the player sent the unit to. */
+  gotoGoal?: { x: number; y: number };
   /** Cargo unit ids aboard this transport */
   cargo: number[];
   /** Transport unit id if embarked */

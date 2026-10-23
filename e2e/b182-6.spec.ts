@@ -105,6 +105,32 @@ test.describe('b182-6', () => {
     expect(await page.evaluate((i) => (window as unknown as W).__epochGame.cities.find((c: any) => c.id === i).production, id)).toBe('warrior');
   });
 
+  test('X-CLEARS-BUILD: ✕ on an Ask city keeps the finished Warrior, and the box does not come back next turn', async ({ page }) => {
+    await tiny(page);
+    const id = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+      c.autoProd = 'ask';
+      c.production = 'warrior';
+      c.queue = [];
+      c.shields = g.prodCost('warrior') + 5;
+      return c.id;
+    });
+    const turn0 = await page.evaluate(() => (window as unknown as W).__epochGame.turn);
+    await menuEndTurn(page);
+    await expect(page.getByTestId('production-picker')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('production-picker-x').click();
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
+    expect(await page.evaluate((i) => (window as unknown as W).__epochGame.cities.find((c: any) => c.id === i).production, id)).toBe('warrior');
+    // Not finished again next turn: no completion, so no reason to ask.
+    await page.evaluate((i) => { (window as unknown as W).__epochGame.cities.find((c: any) => c.id === i).shields = 0; }, id);
+    await menuEndTurn(page);
+    await page.waitForFunction((t) => (window as unknown as W).__epochGame.turn >= t + 2, turn0, { timeout: 15_000 });
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('production-picker')).toHaveCount(0);
+    expect(await page.evaluate((i) => (window as unknown as W).__epochGame.cities.find((c: any) => c.id === i).production, id)).toBe('warrior');
+  });
+
   test('PALACE-SWALLOWS-NEXT-CLICK: a press on Advisors as the palace card opens puts it off and opens Advisors', async ({ page }) => {
     await tiny(page);
     const box = await page.getByTestId('btn-advisors').boundingBox();
