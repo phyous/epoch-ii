@@ -6,8 +6,6 @@ import { ensureDiplo, patienceLeft } from '../src/game/diplomacy';
  * b189 (b180-11 lows):
  *  PATIENCE-CARRIES-OVER       Civ II: a leader's patience is per turn; envoys spent last turn
  *                              no longer count (only an exhausted leader stays closed for a while).
- *  BUILT-STAYS-IN-PRODUCTION   an improvement the city already has is dropped from production and
- *                              its shields carry to the next queued item; it cannot be chosen again.
  *  PLACE-LABEL-NO-COORDS       Goto / sighted / barbarian lines name a place, never "(x, y)".
  *  PLACE-LABEL-SAME-MOMENT     a fight's report card names the same place as its log line.
  */
@@ -22,20 +20,6 @@ test('PATIENCE-CARRIES-OVER: patience spent last turn is whole again; an exhaust
   d.patience = { [e]: { refused: 3, since: g.turn } };
   g.turn += 2;
   expect(patienceLeft(g, e)).toBe(0);
-});
-
-test('BUILT-STAYS-IN-PRODUCTION: Walls already built leave production, shields go to the next item', () => {
-  const { g, p } = headless();
-  const c = g.cities.find((x) => x.civId === p)!;
-  c.buildings = [...c.buildings.filter((b) => b !== 'walls'), 'walls'];
-  c.production = 'walls';
-  c.shields = 7;
-  c.queue = ['warrior'];
-  expect(g.cityCanProduce(c, 'walls')).toBe(false);
-  g.scrubIllegalProduction(c);
-  expect(c.production).toBe('warrior');
-  expect(c.shields).toBe(7);
-  expect(g.logEntries.some((l) => /Walls is already built here/.test(l.text))).toBe(true);
 });
 
 test('PLACE-LABEL-NO-COORDS: a Goto order line names the nearest known city, not coordinates', () => {

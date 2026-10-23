@@ -1766,8 +1766,6 @@ export class Game {
   /** "in Rome" / "near Rome" / "far from any known city": the one place label for every player-facing line. */
   /** Where the last barbarian spawn landed (its news line names a city, not a tile). */
   lastBarbSpot: { x: number; y: number } | null = null;
-  /** A city whose built improvement was just dropped for the next queued item (keeps building this turn). */
-  scrubCarriedOn: number | null = null;
 
   combatPlaceLabel(x: number, y: number, exclude?: City | null): string {
     const here = this.cityAt(x, y);
@@ -8134,12 +8132,9 @@ export class Game {
     // (checkGovernmentCollapse) and invites spies to incite.
 
     if (city.production) {
-      if (this.scrubIllegalProduction(city) && !(this.scrubCarriedOn === city.id && city.production)) {
+      if (this.scrubIllegalProduction(city)) {
         return;
       }
-      this.scrubCarriedOn = null;
-    }
-    if (city.production) {
       const shields = this.cityNetShields(city, yld, city.production, disorder);
       // Coinage: this turn's shields become gold; stored shields wait untouched.
       if (BUILDINGS.find((b) => b.id === city.production)?.coinage) {
@@ -9160,8 +9155,6 @@ export class Game {
     }
     const b = BUILDINGS.find((x) => x.id === prodId);
     if (!b) return null;
-    // BUILT-STAYS-IN-PRODUCTION (b189): an improvement this city already has is never built again.
-    if (!b.spacePart && city.buildings.includes(prodId)) return `${b.name} is already built here.`;
     // Civ II prerequisite buildings (Bank needs Marketplace …) and one power source per city.
     if (b.needs && !city.buildings.includes(b.needs)) {
       return `${b.name} needs ${aOrAn(BUILDINGS.find((x) => x.id === b.needs)?.name ?? b.needs)} first.`;
@@ -9297,17 +9290,6 @@ export class Game {
       if (holder) {
         // Lost the wonder race: shields stay (free to another wonder; see loseWonderRace).
         this.loseWonderRace(city, holder, prodId);
-        return true;
-      }
-      if (BUILDINGS.some((b) => b.id === prodId && !b.spacePart) && city.buildings.includes(prodId)) {
-        // BUILT-STAYS-IN-PRODUCTION (b189): Civ II drops a finished improvement and its shields
-        // go, whole, to the next item (same category, no switch penalty).
-        city.production = null;
-        this.scrubCarriedOn = city.id;
-        if (city.civId === this.config.playerCivId) {
-          this.log(`${city.name}: ${worldBlock} Dropped from production (${city.shields} shields kept).`, 'city', city);
-          if (!this.startQueuedProduction(city)) this.notePlayerProductionIdle(city, 'idle', name);
-        } else this.startQueuedProduction(city);
         return true;
       }
       if (this.lostWonders?.includes(prodId)) {
@@ -10017,7 +9999,6 @@ export class Game {
     // loaded game has every own field a new game has).
     g.lastCombatAt = null;
     g.lastBarbSpot = null;
-    g.scrubCarriedOn = null;
     g.playerHutFinds = [];
     g.playerTechGains = [];
     g.techGainVia = new Map();
