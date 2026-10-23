@@ -468,7 +468,9 @@ export function eliminationCopy(
   const decidedAt = `${fmtYear(final.year)} (turn ${final.turn})`;
   const winner = v.winnerCivId === pid ? 'you' : `the ${CIVS[v.winnerCivId]?.name ?? 'rivals'}`;
   const outcome =
-    v.type === 'retired'
+    v.type === 'eliminated'
+      ? `your civilization was destroyed in ${decidedAt}`
+      : v.type === 'retired'
       ? `you retired in ${decidedAt}${v.winnerCivId === pid ? ', leading history' : `, with the ${CIVS[v.winnerCivId]?.name ?? 'rivals'} leading history`}`
       : `${winner} won ${kind[v.type] ?? 'a'} victory in ${decidedAt}`;
   const result = `The game was already decided: ${outcome}. That result and your final score of ${final.score} stand.`;
@@ -13384,7 +13386,7 @@ export class App {
           ? won ? 'Led history at 2020' : 'Outscored at 2020'
           : v.type === 'science'
             ? won ? 'Reached the Far Star' : 'Lost the space race'
-            : won ? 'Conquered the world' : 'Defeated';
+            : v.type === 'eliminated' ? 'Eliminated' : won ? 'Conquered the world' : 'Defeated';
     return {
       id: `${g.config.seed}-${g.config.playerCivId}-${f.turn}-${v.type}`,
       leader: g.leaderOf(g.config.playerCivId),
@@ -13457,7 +13459,7 @@ export class App {
       this.updateHUD();
       this.showToast('Playing on — the score is final.');
     };
-    const heading = elim ? 'Eliminated' : v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
+    const heading = elim || v.type === 'eliminated' ? 'Eliminated' : v.type === 'retired' ? 'Retirement' : win ? 'Victory' : 'Defeat';
     const leader = g.leaderOf(g.config.playerCivId);
     const fy = fmtYear;
     const kindLabel: Record<string, string> = { conquest: 'A conquest', science: 'A science', score: 'A time', retired: 'A retirement', wonder: 'A wonder' };
@@ -13507,7 +13509,7 @@ export class App {
       <div class="eg ds ${win ? 'eg--victory' : 'eg--defeat'}" data-testid="${win ? 'victory-screen' : 'defeat-screen'}"${elim ? ' data-eliminated="1"' : ''} role="dialog" aria-label="${heading}">
         <div class="eg__inner">
           <header class="eg__hero">
-            <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}`}</div>
+            <div class="t-eyebrow">${elim ? `Eliminated · ${fy(elim.year)}` : v.type === 'eliminated' ? `Eliminated · ${fy(g.year)}` : `${kindLabel[v.type] ?? 'The'} ${win || v.type === 'retired' ? 'triumph' : 'defeat'} · ${fy(g.year)}`}</div>
             <h1 class="t-hero eg__title">${heading}</h1>
             <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : win || v.type === 'retired' ? v.message : esc(defeatLead(g, v))}</p>
             ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}

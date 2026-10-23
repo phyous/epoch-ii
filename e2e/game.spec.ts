@@ -6515,7 +6515,7 @@ test.describe('Epoch II', () => {
 
   // DEFEAT-GRAMMAR [LOW]: plural demonym + prevail (not "Greeks prevails.")
   // Note: "prevail" path requires multiple living rivals; sole survivor uses conquest copy.
-  test('DEFEAT-GRAMMAR: defeat message uses plural prevail', async ({ page }) => {
+  test('DEFEAT-GRAMMAR: defeat with several rivals left reads as an elimination', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -6567,12 +6567,10 @@ test.describe('Epoch II', () => {
     expect(result.ok, JSON.stringify(result)).toBeTruthy();
     if (!result.ok) return;
     expect(result.screen).toBe('defeat');
-    expect(result.msg).toMatch(/Your civilization has fallen\./);
-    expect(result.msg).toMatch(/\bprevail\./);
-    expect(result.msg).not.toMatch(/prevails/);
-    expect(result.msg).toMatch(
-      /\b(Romans|Egyptians|Chinese|Greeks|Americans|English|French|Germans|Indians|Japanese|Mongols|Persians|Russians|Spanish|Zulus|Vikings|Celts|Aztecs|Babylonians)\s+prevail\./
-    );
+    // CONQUEST-LABEL (b193): several rivals alive is a plain elimination, no rival "prevails".
+    expect(result.victoryType).toBe('eliminated');
+    expect(result.msg).toMatch(/^Your civilization has been destroyed\. \d+ rival civilizations remain\.$/);
+    expect(result.msg).not.toMatch(/prevail/);
   });
 
 

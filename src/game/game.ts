@@ -168,6 +168,7 @@ import {
 import {
   checkVictory,
   isPlayerDefeat,
+  eliminatedResult,
   computeCivScore,
   scoreVictory,
   scoreBreakdown,
@@ -10063,8 +10064,21 @@ export class Game {
     if (!Array.isArray(g.milestones)) g.milestones = [];
     ensurePresentation(g);
     g.continuedAfterVictory = !!g.continuedAfterVictory;
-    g.screen = data.victory && !g.continuedAfterVictory
-      ? data.victory.winnerCivId === data.config.playerCivId
+    // CONQUEST-LABEL: an older save stored the player's fall (several rivals left) as a rival
+    // "conquest". Re-label it a plain elimination; the stored score stays.
+    {
+      const v = g.victory;
+      const pid = g.config.playerCivId;
+      const rivals = g.civs.filter((c) => c.id !== pid && c.alive && !c.isBarbarian && c.id !== BARBARIAN_CIV_ID && c.inGame !== false).length;
+      if (v && v.type === 'conquest' && v.winnerCivId !== pid && rivals >= 2) {
+        const e = eliminatedResult(rivals);
+        v.type = e.type;
+        v.winnerCivId = e.winnerCivId;
+        v.message = e.message;
+      }
+    }
+    g.screen = g.victory && !g.continuedAfterVictory
+      ? g.victory.winnerCivId === data.config.playerCivId
         ? 'victory'
         : 'defeat'
       : 'playing';
