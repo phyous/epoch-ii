@@ -2635,6 +2635,19 @@ export class Game {
     return true;
   }
 
+  /**
+   * GOTO-STOP-WORDING-UNEVEN (b202): every Goto stop reads the b200 way: "Spearman stopped
+   * 2 tiles short of its Goto near Rome: it cannot cross water without a ship."
+   */
+  gotoStopLine(unit: Unit, goal: { x: number; y: number } | null | undefined, why: string | null | undefined, fallback: string): string {
+    const name = this.getUnitType(unit.typeId).name;
+    let r = (why ?? '').trim().replace(/\.$/, '');
+    if (r.startsWith(`${name} `)) r = `it ${r.slice(name.length + 1)}`;
+    if (!goal || (goal.x === unit.x && goal.y === unit.y)) return `${name} ${fallback} ${this.combatPlaceLabel(unit.x, unit.y)}${r ? `: ${r}` : ''}.`;
+    const n = cheb(this.map, goal.x, goal.y, unit.x, unit.y);
+    return `${name} stopped ${n} tile${n === 1 ? '' : 's'} short of its Goto ${this.combatPlaceLabel(goal.x, goal.y)}: ${r || 'the way is blocked'}.`;
+  }
+
   clearGoto(unit: Unit): void {
     if (unit.gotoPath) unit.gotoPath = null;
     if (unit.orders === 'goto') unit.orders = 'none';
@@ -2831,6 +2844,7 @@ export class Game {
     }
     const ut = this.getUnitType(unit.typeId);
     const goal = unit.gotoPath[unit.gotoPath.length - 1]!;
+    const gotoAim = unit.gotoGoal ? { ...unit.gotoGoal } : { x: goal.x, y: goal.y };
     let moved = false;
     let repaths = 0;
     const repath = (avoid?: { x: number; y: number }): boolean => {
@@ -2858,7 +2872,7 @@ export class Game {
         const why = this.stepBlockReason(unit, step.x, step.y);
         if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto interrupted ${this.combatPlaceLabel(unit.x, unit.y)}${why ? `: ${why}` : '.'}`, 'info', unit);
+        this.log(this.gotoStopLine(unit, gotoAim, why, 'Goto interrupted'), 'info', unit);
         if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why ?? 'The way is blocked.' };
         break;
       }
@@ -2871,7 +2885,7 @@ export class Game {
         const why = this.stepBlockReason(unit, step.x, step.y);
         if (repath(step)) continue;
         this.clearGoto(unit);
-        this.log(`${ut.name} Goto blocked ${this.combatPlaceLabel(unit.x, unit.y)}${why ? `: ${why}` : '.'}`, 'info', unit);
+        this.log(this.gotoStopLine(unit, gotoAim, why, 'Goto blocked'), 'info', unit);
         if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why ?? 'No way through.' };
         break;
       }
@@ -2890,7 +2904,7 @@ export class Game {
       if (revealedBad) {
         if (!repath()) {
           this.clearGoto(unit);
-          this.log(`${ut.name} Goto blocked: no route to a spot ${this.combatPlaceLabel(goal.x, goal.y)}.`, 'info', unit);
+          this.log(this.gotoStopLine(unit, gotoAim, 'no route there: the way turned out to be water', 'Goto blocked'), 'info', unit);
           if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: `No land route to a spot ${this.combatPlaceLabel(goal.x, goal.y)}: the way turned out to be water.` };
           break;
         }
@@ -5514,6 +5528,7 @@ export class Game {
     u.knownFoes = [...known].slice(-40);
     if (!fresh) return false;
     const what = u.orders === 'explore' ? 'Exploring' : u.orders === 'auto' ? 'Auto-work' : 'Goto';
+    const aim = u.orders === 'goto' ? (u.gotoGoal ? { ...u.gotoGoal } : u.gotoPath?.length ? { ...u.gotoPath[u.gotoPath.length - 1]! } : null) : null;
     const name = this.getUnitType(u.typeId).name;
     const foeName = `${CIVS[fresh.civId]?.adjective ?? 'Enemy'} ${this.getUnitType(fresh.typeId).name}`;
     this.clearGoto(u);
@@ -5522,7 +5537,9 @@ export class Game {
     // GOTO-STOPPED-RESUMES: a stopped Goto drops what it was going to do on arrival (a
     // Caravan's trade route), so a later manual step never finishes the old order.
     u.arrivalAction = null;
-    const msg = `${what} ${name} ${this.combatPlaceLabel(u.x, u.y)} stopped: ${foeName} sighted ${this.combatPlaceLabel(fresh.x, fresh.y)}.`;
+    const msg = aim && (aim.x !== u.x || aim.y !== u.y)
+      ? this.gotoStopLine(u, aim, `${foeName} sighted ${this.combatPlaceLabel(fresh.x, fresh.y)}`, 'stopped')
+      : `${what} ${name} ${this.combatPlaceLabel(u.x, u.y)} stopped: ${foeName} sighted ${this.combatPlaceLabel(fresh.x, fresh.y)}.`;
     if (u.civId === this.config.playerCivId) this.noteOrderStop(u);
     if (u.civId === this.config.playerCivId) this.log(msg, 'combat', u, [u.civId, fresh.civId]);
     else this.logQuiet(msg, 'combat', u, [u.civId, fresh.civId]);

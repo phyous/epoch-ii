@@ -309,6 +309,14 @@ export function importSaveText(text: string, filename = 'save.json'): { ok: bool
   return r.ok ? { ok: true, key } : { ok: false, error: r.error ?? 'Could not store the save.' };
 }
 
+/**
+ * IMPORT-DOUBLE (b202): one file pick imports once. A repeated change event on the picker,
+ * or a second picker opened by a doubled click whose dialog returns the same file, reuses
+ * the slot the first import made instead of writing a second "Imported:" save.
+ */
+let lastImport: { sig: string; at: number; key?: string; pending: boolean } | null = null;
+const IMPORT_DEDUPE_MS = 8000;
+
 /** Open a file picker; on a valid save, store it and load it (asking first mid-game). */
 export function pickImportFile(app: App, fromTitle: boolean, onStored?: () => void): void {
   // FORM-FIELD-IMPORT-INPUT-NO-NAME: an on-demand field still needs an id/name (Chrome's
@@ -323,11 +331,19 @@ export function pickImportFile(app: App, fromTitle: boolean, onStored?: () => vo
   input.name = 'import-file-input';
   input.setAttribute('aria-label', 'Saved game file');
   input.style.display = 'none';
+  let handled = false;
   input.addEventListener('change', async () => {
+    if (handled) return;
     const f = input.files?.[0];
     input.remove();
     if (!f) return;
+    handled = true;
+    const sig = `${f.name}|${f.size}|${f.lastModified}`;
+    const now = Date.now();
+    if (lastImport && lastImport.sig === sig && now - lastImport.at < IMPORT_DEDUPE_MS) return;
+    lastImport = { sig, at: now, pending: true };
     const r = importSaveText(await f.text(), f.name);
+    lastImport = { sig, at: Date.now(), key: r.key, pending: false };
     if (!r.ok) {
       app.showToast(r.error ?? 'Import failed');
       return;

@@ -9,7 +9,7 @@ async function tiny(page: Page, size = { width: 1280, height: 800 }) {
 }
 
 const LONG = [
-  'Settler Goto blocked near Tenochtitlan: Settler cannot cross water without a ship.',
+  'Settler stopped 2 tiles short of its Goto near Tenochtitlan: it cannot cross water without a ship.',
   'Too close to Bangalore to found a city (cities must be at least 2 tiles apart).',
   'Rome switched from Settler to Library: a change of category keeps 0 of 1 shields (1 lost).',
   'Settler arrived at destination. Too close to Bangalore to found a city (cities must be at least 2 tiles apart).',

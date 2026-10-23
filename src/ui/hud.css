@@ -1529,3 +1529,11 @@
 
 /* MOVE-ALL-NEXT-TO-DISBAND: a full-width rule before Disband in the More sheet. */
 .hud2 .act-sheet-grid > .act-sheet-divider { grid-column: 1 / -1; height: 0; border-top: 1px solid var(--war-200, #c55); opacity: 0.5; margin: 4px 0; }
+
+/* HUD-RESEARCH-CLIPPED-PHONE (b202): at 380-419 px the research chip is ~65-100 px wide, so a
+   long advance ("Theory of Gravity", "The Republic") wraps to two short lines instead of
+   ending in "…". */
+@media (max-width: 419px) {
+  .hud2 .hud-science-copy { align-items: center; }
+  .hud2 .hud-science-label { white-space: normal; overflow-wrap: normal; line-height: 1.05; font-size: var(--fs-caption); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
