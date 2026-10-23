@@ -6592,7 +6592,7 @@ export class Game {
     const free = freeUnitsPerCity(civ);
     const allowance =
       free > 0 && plan.upkeep > 0
-        ? `${plan.disband.some((u) => u !== ghost) ? '' : ` with a new ${name}`} (${plan.upkeep + free} units, ${free} free under ${activeGovernment(civ).name})`
+        ? ` (${plan.upkeep + free} units incl. the new ${name}, ${free} free under ${activeGovernment(civ).name})`
         : '';
     const head = `${city.name} makes ${plural(plan.gross, 'shield')}, upkeep would be ${plan.upkeep}${allowance}`;
     const fix = `unless you work ${plan.deficit === 1 ? 'a shield tile' : 'more shield tiles'}`;
