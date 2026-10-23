@@ -227,3 +227,22 @@ test('SAVE-NAME-STALE-PREFILL: another game\'s last save name is never prefilled
   await page.evaluate(() => { const a = (window as unknown as W).__epochApp; a.hideOverlay(); a.showSaves(); });
   await expect(page.getByTestId('save-name-input')).toHaveValue('Rome T259');
 });
+
+test('WRAP-LABEL-GHOSTS / WRAP-DUPLICATES: a round world wider on screen than itself draws each city (and its label) once', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await loadSave(page, 'b180-auto-T259.export.json.gz', 259);
+  for (const z of [0.5, 0.75, 1]) {
+    const r = await page.evaluate(async (z) => {
+      const w = window as unknown as W; const g = w.__epochGame as any; const a = w.__epochApp as any;
+      a.hideOverlay?.();
+      g.zoom = z; if (a.zoom !== undefined) a.zoom = z;
+      a.requestRender(); await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const s = a.renderer.lastLabelStats;
+      const pid = g.config.playerCivId;
+      const known = g.cities.filter((c: any) => { const t = g.map.tiles[c.y][c.x]; return t.explored[pid] && (t.visible[pid] || c.civId === pid || !!c.seen); }).length;
+      return { drawn: s.full + s.chip + s.hidden, known, wrap: g.map.wrap, width: g.map.width };
+    }, z);
+    expect(r.wrap).toBe(true);
+    expect(r.drawn, `zoom ${z}`).toBeLessThanOrEqual(r.known);
+  }
+});
