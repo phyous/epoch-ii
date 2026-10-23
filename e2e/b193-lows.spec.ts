@@ -48,3 +48,49 @@ test('CONQUEST-LABEL: QA\'s T260 save loads as an elimination; the end screen na
   await expect(screen.locator('.eg__hero')).not.toContainText(/conquest|Carthaginians|prevail/i);
   await expect(screen.locator('.eg__title')).toHaveText('Eliminated');
 });
+
+const longReport = (page: Page, n: number) =>
+  page.evaluate((n) => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp; const p = g.config.playerCivId;
+    const entries = Array.from({ length: n }, (_, i) => ({ text: `Event number ${i + 1} for us, a fairly long line of text.`, kind: 'city', turn: g.turn, civIds: [p] }));
+    a.lastTurnDiff = null;
+    a.showTurnReport(entries as any, g.turn);
+  }, n);
+
+test('REPORT-NO-SCROLL-CUE: a report taller than its box shows "+N below" and a fade, gone at the end', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await tiny(page);
+  await longReport(page, 12);
+  const chip = page.getByTestId('turn-report-below');
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveText(/^\+\d+ below$/);
+  await expect(page.getByTestId('turn-report')).toHaveClass(/turn-report--more-below/);
+  await page.evaluate(() => { const l = document.querySelector('.turn-report-list') as HTMLElement; l.scrollTop = l.scrollHeight; });
+  await expect(chip).toBeHidden();
+  await expect(page.getByTestId('turn-report')).not.toHaveClass(/turn-report--more-below/);
+  // A short report has no cue.
+  await longReport(page, 2);
+  await expect(page.getByTestId('turn-report-below')).toBeHidden();
+});
+
+test('REPORT-COVERS-TOASTS: the turn report sits clear of the top-right toast stack', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await tiny(page);
+  await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp;
+    for (let i = 0; i < 3; i++) a.notifs.push({ id: `b193-${i}`, kind: 'info', text: `The French completed Caravanserai of Envoys in Rome ${i}.` });
+  });
+  await expect(page.locator('[data-notif="b193-0"]')).toBeVisible();
+  await longReport(page, 9);
+  await expect(page.getByTestId('turn-report')).toBeVisible();
+  await page.waitForTimeout(400);
+  const o = await page.evaluate(() => {
+    const r = document.querySelector('[data-testid="turn-report"]')!.getBoundingClientRect();
+    const ts = [...document.querySelectorAll('[data-testid="notif-stack"] .notif-item')].map((e) => e.getBoundingClientRect());
+    (window as any).__dbg = JSON.stringify({ r, ts, st: (document.querySelector("[data-testid=turn-report]") as HTMLElement).style.cssText, tf: getComputedStyle(document.querySelector("[data-testid=turn-report]")!).transform });
+    return { r: { l: r.left, r: r.right, w: r.width }, overlap: ts.some((t) => t.left < r.right && t.right > r.left && t.top < r.bottom && t.bottom > r.top) };
+  });
+  expect(o.overlap, await page.evaluate(() => (window as any).__dbg)).toBe(false);
+  expect(o.r.l).toBeGreaterThanOrEqual(0);
+  expect(o.r.w).toBeGreaterThanOrEqual(280);
+});

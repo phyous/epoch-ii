@@ -1975,6 +1975,12 @@ export class App {
         this.showSheetReason(btn);
       }
     });
+    {
+      // REPORT-COVERS-TOASTS (b182): a toast arriving or leaving re-places the report.
+      const stack = this.root.querySelector('[data-testid="notif-stack"]');
+      if (stack && typeof MutationObserver !== 'undefined') new MutationObserver(() => this.layoutTurnReport()).observe(stack, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      window.addEventListener('resize', () => this.layoutTurnReport());
+    }
     this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('click', (ev) => this.onTurnReportClick(ev));
     // REPORT-X-CLICKTHROUGH: a slow press on the X while the report re-renders ends on a
     // fresh X node (the click then targets the report itself): it still closes the report.
@@ -5722,6 +5728,7 @@ export class App {
       </ul>
       ${more > 0 ? `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">+${more} more — open the log</button>` : `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">Open the full log</button>`}`;
     this.turnReportItems = shown;
+    this.wireTurnReportCue(el);
     // REPORT-TITLE-OVERLAP (b180-15): the year ribbon has had its moment; it no longer sits on
     // the report's title.
     this.root.querySelector('.mo-ribbon')?.remove();
@@ -6044,6 +6051,63 @@ export class App {
       out.push({ text, kind: cause === 'unknown' ? 'info' : 'pollution', x: tiles[0]!.x, y: tiles[0]!.y, terrain: true });
     }
     return out;
+  }
+
+  /**
+   * REPORT-NO-SCROLL-CUE (b182): a report longer than its box says so: a fade at the foot and
+   * a "+N below" chip (the lines not yet in view) that scrolls on. Both go once the end shows.
+   */
+  wireTurnReportCue(el: HTMLElement): void {
+    const list = el.querySelector('.turn-report-list') as HTMLElement | null;
+    if (!list) return;
+    list.insertAdjacentHTML('afterend', '<button type="button" class="turn-report-below hidden" data-testid="turn-report-below" aria-label="Scroll the report"></button>');
+    const chip = el.querySelector('[data-testid="turn-report-below"]') as HTMLElement;
+    const update = () => {
+      const bottom = list.getBoundingClientRect().bottom;
+      const below = [...list.children].filter((li) => (li as HTMLElement).getBoundingClientRect().bottom > bottom + 2).length;
+      el.classList.toggle('turn-report--more-below', below > 0);
+      chip.classList.toggle('hidden', below === 0);
+      chip.textContent = below ? `+${below} below` : '';
+    };
+    list.addEventListener('scroll', update, { passive: true });
+    chip.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      list.scrollBy({ top: list.clientHeight * 0.8, behavior: 'smooth' });
+    });
+    requestAnimationFrame(update);
+    update();
+    this.layoutTurnReport();
+  }
+
+  /**
+   * REPORT-COVERS-TOASTS (b182): the centred report (desktop) slid over the top-right toast
+   * stack and cut it off. It moves left of the stack, and narrows if it must; the phone layout
+   * places it on its own.
+   */
+  layoutTurnReport(): void {
+    const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
+    const stack = this.root.querySelector('[data-testid="notif-stack"]') as HTMLElement | null;
+    if (!el || el.classList.contains('hidden')) return;
+    el.style.removeProperty('left');
+    el.style.removeProperty('width');
+    el.style.removeProperty('transform');
+    el.style.removeProperty('animation-name');
+    if (!stack || stack.classList.contains('hidden') || getComputedStyle(el).transform === 'none') return; // phone: own layout
+    const items = [...stack.querySelectorAll('.notif-item')] as HTMLElement[];
+    if (!items.length) return;
+    const host = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect() ?? { left: 0 };
+    // Items slide in (transform), so measure from the stack's right edge by layout width.
+    const sLeft = stack.getBoundingClientRect().right - Math.max(...items.map((i) => i.offsetWidth));
+    const r = el.getBoundingClientRect();
+    const gap = 12;
+    if (r.right <= sLeft - gap) return;
+    const edge = 12;
+    const width = Math.min(r.width, Math.max(280, sLeft - gap - host.left - edge));
+    const left = Math.max(edge, sLeft - gap - host.left - width);
+    el.style.left = `${left}px`;
+    el.style.width = `${width}px`;
+    el.style.transform = 'none';
+    el.style.animationName = 'none'; // its slide-in keyframes would put the centring back
   }
 
   hideTurnReport(byUser = false): void {
