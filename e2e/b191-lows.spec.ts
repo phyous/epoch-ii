@@ -49,3 +49,13 @@ test('HOVER-ODDS-MISSING: an enemy stack under our city\'s name plate still show
   expect(op).toMatchObject({ x: 19, y: 11 });
   expect(op.label).toMatch(/^vs /);
 });
+
+test('ATTITUDE-EMBASSY-MISMATCH: the +3 embassy line says whose embassy it is', async () => {
+  const { attitudeBreakdown } = await import('../src/game/diplomacy');
+  const { headless } = await import('./b176-helpers');
+  const { g, p, e } = headless();
+  g.civs[e]!.embassies = [p];
+  g.civs[p]!.embassies = [];
+  const part = attitudeBreakdown(g, e, p).parts.find((x) => x.value === 3 && /mbassy/.test(x.label));
+  expect(part?.label).toBe('They have an embassy with you');
+});
