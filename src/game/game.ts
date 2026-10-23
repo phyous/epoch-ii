@@ -2623,6 +2623,7 @@ export class Game {
     delete unit.gotoTurn;
     delete unit.gotoLen0;
     delete unit.gotoFar;
+    delete unit.gotoGoal;
   }
 
   /**
@@ -2750,6 +2751,7 @@ export class Game {
     unit.gotoLen0 = path.length;
     if (far) unit.gotoFar = far;
     else delete unit.gotoFar;
+    unit.gotoGoal = { x: gx, y: gy };
     this.noteKnownFoes(unit);
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
@@ -2916,7 +2918,24 @@ export class Game {
       if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) {
         why = ` ${this.tooCloseReason(unit.x, unit.y)}`;
       }
-      this.log(`${ut.name} arrived at destination.${why}${sighted}`, sighted ? 'combat' : 'info', unit);
+      // GOTO-ARRIVED-SHORT / GOTO-ARRIVAL-NO-CITY (b200): "arrived" only on the goal tile, and
+      // the line names the place; a Goto whose path ended short says so and why.
+      const goal = unit.gotoGoal;
+      delete unit.gotoGoal;
+      const short = goal && this.units.includes(unit) && (goal.x !== unit.x || goal.y !== unit.y) ? cheb(this.map, goal.x, goal.y, unit.x, unit.y) : 0;
+      if (short > 0 && goal) {
+        const held = this.cityAt(goal.x, goal.y);
+        const foe = this.unitsAt(goal.x, goal.y).find((o) => o.civId !== unit.civId);
+        const reason = held && held.civId !== unit.civId
+          ? `${held.name} is not ours`
+          : foe
+            ? `a ${CIVS[foe.civId]?.adjective ?? 'foreign'} ${this.getUnitType(foe.typeId).name} holds the tile`
+            : this.canUnitEnter(unit, goal.x, goal.y) ? 'no way on was found' : 'the tile cannot be entered';
+        this.log(`${ut.name} stopped ${short} tile${short === 1 ? '' : 's'} short of its Goto ${this.combatPlaceLabel(goal.x, goal.y)}: ${reason}.${sighted}`, sighted ? 'combat' : 'info', unit, [unit.civId]);
+      } else {
+        const place = this.units.includes(unit) ? ` ${this.combatPlaceLabel(unit.x, unit.y)}` : '';
+        this.log(`${ut.name} arrived at destination${place}.${why}${sighted}`, sighted ? 'combat' : 'info', unit);
+      }
       if (this.units.includes(unit)) this.noteArrival(unit);
     }
     return moved;

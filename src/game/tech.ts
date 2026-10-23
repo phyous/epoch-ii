@@ -232,7 +232,7 @@ export function unlockSummary(techId: string): {
   govs: string[];
   text: string;
 } {
-  const units = UNIT_TYPES.filter((u) => u.requires === techId).map((u) => u.name);
+  const units = UNIT_TYPES.filter((u) => u.requires === techId && !u.unbuildable).map((u) => u.name);
   const buildings = BUILDINGS.filter((b) => b.requires === techId).map((b) => b.name);
   const govs = GOVERNMENTS.filter((g) => g.requires === techId).map((g) => g.name);
   const tech = getTech(techId);
