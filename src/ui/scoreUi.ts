@@ -65,8 +65,13 @@ export function scoreTableHtml(b: Breakdown, opts: { total?: number; conquestBon
     ? `<p class="score-note" data-testid="score-conquest-note">World conquest scores ${opts.conquestBonus} <em>instead of</em> the lines above (${base}); they are not added together.</p>`
     : '';
   const total = opts.total ?? b.total;
+  // SCORE-FLOOR-LINE (b197): Civ II never shows a negative score, so the Total is floored at
+  // 0 (e.g. Barbarians −50 early on). Show the floor as its own line so the lines add up.
+  const floor = !replaced && total > base
+    ? `<tr data-testid="score-row-floor" class="is-floor"><th scope="row">No negative score</th><td class="score-detail">a score is never below 0</td><td class="score-pts">+${total - base}</td></tr>`
+    : '';
   return `<table class="score-table" data-testid="score-table">
-    <tbody>${rows}${bonus}</tbody>
+    <tbody>${rows}${bonus}${floor}</tbody>
     <tfoot><tr><th scope="row">Total</th><td class="score-detail"></td><td class="score-pts" data-testid="score-total">${total}</td></tr></tfoot>
   </table>${note}`;
 }

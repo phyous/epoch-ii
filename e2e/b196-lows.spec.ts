@@ -36,26 +36,19 @@ test.describe('b196 #160 follow-ups', () => {
     expect(r.detail).toMatch(/^Cost \d+ beakers · /);
   });
 
-  test('MENU-END-TURN-SILENT: Menu ▸ End Turn with units still to move says why the turn did not end; with none, it ends the turn', async ({ page }) => {
+  test('END-PLAYER-TURN (b197): Menu ▸ End Turn ends the turn with 3 units still waiting, without a "need orders" toast', async ({ page }) => {
     await importEnd(page);
-    const pending = await page.evaluate(() => (window as any).__epochApp.nextAction().state);
-    expect(pending).toBe('unit');
+    const na = await page.evaluate(() => (window as any).__epochApp.nextAction());
+    expect(na.state).toBe('unit');
+    expect(na.count).toBe(3);
+    // A real blocker (an open modal) still stops it.
+    await page.evaluate(() => { const a = (window as any).__epochApp; a.showSaves(); a.menuEndTurn(); });
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as any).__epochGame.turn)).toBe(80);
+    await page.evaluate(() => (window as any).__epochApp.hideOverlay());
     await page.getByTestId('btn-menu').click();
     await page.getByTestId('menu-endturn').click();
-    await expect(page.getByTestId('ui-toast')).toContainText('need orders');
-    await expect(page.getByTestId('ui-toast')).toContainText('End Turn Now');
-    expect(await page.evaluate(() => (window as any).__epochGame.turn)).toBe(80);
-    // Everyone sentried: Menu ▸ End Turn advances like the disc.
-    await page.evaluate(() => {
-      const g = (window as any).__epochGame;
-      for (const u of g.units) if (u.civId === g.config.playerCivId) { u.sentried = true; u.order = 'sentry'; u.movesLeft = 0; }
-      (window as any).__epochApp.updateHUD();
-    });
-    const st = await page.evaluate(() => (window as any).__epochApp.nextAction().state);
-    if (st === 'endturn') {
-      await page.getByTestId('btn-menu').click();
-      await page.getByTestId('menu-endturn').click();
-      await page.waitForFunction(() => (window as any).__epochGame.turn === 81, null, { timeout: 20_000 });
-    }
+    await page.waitForFunction(() => (window as any).__epochGame.turn === 81, null, { timeout: 30_000 });
+    await expect(page.getByTestId('ui-toast').filter({ hasText: 'need orders' })).toHaveCount(0);
   });
 });

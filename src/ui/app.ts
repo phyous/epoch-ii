@@ -5398,23 +5398,29 @@ export class App {
   }
 
   /**
-   * B196 MENU-END-TURN-SILENT: Menu ▸ End Turn does what the End Turn disc does (research /
-   * production asks first; with units still to move it is Next Unit, as Enter is). From a
-   * menu that used to look like nothing happened, so say why the turn did not end.
+   * B197 END-PLAYER-TURN: Menu ▸ End Turn is Civ II's "End Player Turn": it ends the turn even
+   * with units still waiting for orders (it skips the Next Unit path the End Turn disc and
+   * Enter take), but still respects the real blockers: a choose-research or production
+   * prompt, an open modal, and the other civilizations still moving.
    */
   menuEndTurn(): void {
+    if (this.syncEndGameUi()) return;
     const na = this.nextAction();
-    if (na.state === 'unit') {
-      const n = na.count;
-      this.onEndTurnPressed(null, 'menu');
-      this.showToast(`${n > 0 ? plural(n, 'unit') : 'Units'} still ${n === 1 ? 'needs' : 'need'} orders: showing the next one. End Turn Now (Ctrl+N) ends the turn anyway.`, 4000);
-      return;
-    }
+    if (na.state === 'over') return;
     if (na.state === 'waiting') {
       this.showToast('The other civilizations are still moving.', 2500);
       return;
     }
-    this.onEndTurnPressed(null, 'menu');
+    if (na.state === 'research' || na.state === 'production') {
+      this.onEndTurnPressed(null, 'menu');
+      return;
+    }
+    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
+    this.clearGotoPreview();
+    this.autoChooseProduction();
+    if (this.maybeShowProductionPicker()) return;
+    this.doEndTurn();
+    this.focusPlayShell();
   }
 
   /** End the turn and surface a compact report of what happened. */
