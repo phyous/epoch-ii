@@ -903,7 +903,8 @@ button.btn.armed {
 .advisors-overview .kpi-l { font-size: var(--fs-micro); }
 /* SCIENCE-LABEL-CLIPPED (b200): the long research chip pushed the advance's name to 'TH…'.
    The research card gets the wider column; it wraps its name only when even that is short. */
-.advisors-overview .kpi-row:has(.kpi-wrap) { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.5fr) minmax(0, 0.75fr); }
+/* SCIENCE-RATE-CHIP-CLIPPED (b202): the side chips (advances, science rate) take their own width; the research card takes the rest (wrapping its two lines if it must). */
+.advisors-overview .kpi-row:has(.kpi-wrap) { grid-template-columns: max-content minmax(0, 1fr) max-content; }
 .advisors-overview .card.kpi-wrap { flex-wrap: wrap; }
 .kpi-wrap .kpi-l { flex-shrink: 0; overflow: visible; text-overflow: clip; max-width: none; }
 /* Phones: three chips share ~260-330px, so a value + label on one line gets cut ("6.. ALPHAB…").

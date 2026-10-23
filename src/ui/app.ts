@@ -3477,7 +3477,7 @@ export class App {
       if (t.gx !== undefined && t.gy !== undefined && (u.x !== t.gx || u.y !== t.gy)) {
         this.gotoIntents.delete(id);
         // GOTO-DROPPED-NEAR-DEST: never drop the order on arrival in silence.
-        if (u.civId === g.config.playerCivId) g.log(`${g.getUnitType(u.typeId).name} stopped ${g.combatPlaceLabel(u.x, u.y)}, short of its Goto ${g.combatPlaceLabel(t.gx, t.gy)}: its order on arrival is cancelled.`, 'info', u);
+        if (u.civId === g.config.playerCivId) g.log(g.gotoStopLine(u, { x: t.gx, y: t.gy }, 'its order on arrival is cancelled', 'stopped'), 'info', u);
         continue;
       }
       const dist = cheb(g.map, u.x, u.y, t.x, t.y);
