@@ -730,7 +730,8 @@ export type Screen =
 
 export interface VictoryInfo {
   /** 'retired': the player retired early (Game > Retire, VIC-20). */
-  type: 'conquest' | 'science' | 'wonder' | 'score' | 'retired';
+  type: 'conquest' | 'science' | 'wonder' | 'score' | 'retired' | 'eliminated';
+  /** CONQUEST-LABEL: -1 for 'eliminated' (the player fell with several rivals left: no winner). */
   winnerCivId: number;
   message: string;
   /** Final standings (score / time victory), best first. */

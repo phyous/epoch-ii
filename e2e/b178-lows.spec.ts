@@ -153,7 +153,7 @@ test('SETTLER-ARRIVED-TOO-CLOSE: a Settler Goto ending beside a city says why it
     return { at: [s.x - city.x, s.y - city.y], line: lines[lines.length - 1] ?? '', city: city.name };
   });
   expect(r.at).toEqual([1, 0]);
-  expect(r.line).toContain(`Too close to ${r.city} to found a city here.`);
+  expect(r.line).toContain(`Too close to ${r.city} (cities must be at least 2 tiles apart).`);
 });
 
 test('NEXT-UNIT-AFTER-FORTIFY: fortifying with the F key hands the orders to the next unit', async ({ page }) => {
@@ -185,6 +185,6 @@ test('SETTLER-GOTO-TOO-CLOSE: setting a Settler Goto beside a city warns at once
     const lines = g.logEntries.map((e: any) => e.text).filter((t: string) => /ordered to Goto/.test(t));
     return { line: lines[lines.length - 1] ?? '', status: g.statusMessage ?? '', city: city.name };
   });
-  expect(r.line).toContain(`Too close to ${r.city} to found a city there.`);
+  expect(r.line).toContain(`Too close to ${r.city} (cities must be at least 2 tiles apart).`);
   expect(r.status).toMatch(/too close/i);
 });

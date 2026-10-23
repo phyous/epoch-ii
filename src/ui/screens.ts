@@ -491,7 +491,18 @@ let saveNameLive: string | null = null;
 /** SAVENAME-DROPS-LEADING-CHARS: the player has typed in the name field since Save/Load opened. */
 let saveNameEdited = false;
 /** SAVE-NAME-RESETS: the name of the last named save this session — the next seed (Civ II). */
-let lastSaveName: string | null = null;
+const lastSaveNames = new Map<string, string>();
+/**
+ * SAVE-NAME-STALE-PREFILL (b182): the last name is per game. Another game's last name
+ * ('b180-157-end' over a fresh game) is never offered; that game gets a fresh default.
+ */
+function saveGameKey(app: App): string {
+  const g = app.game;
+  return g ? `${g.config.seed}|${g.config.playerCivId}|${g.config.mapSize}|${g.config.scenario ?? ''}` : '';
+}
+function lastSaveNameFor(app: App): string | null {
+  return lastSaveNames.get(saveGameKey(app)) ?? null;
+}
 /** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
 let saveErrorLive: string | null = null;
 /** LOAD-FAIL-SILENT: why the last Load did not open the save, shown at the top of the list. */
@@ -639,7 +650,8 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
     // After a save the next default name is the seed; clear the live draft so a rebuild
     // does not keep the just-saved string as the only seed when the field is not focused.
     // SAVE-NAME-RESETS: the field keeps the name just used (the next save offers it again).
-    lastSaveName = typed.trim() || null;
+    if (typed.trim()) lastSaveNames.set(saveGameKey(app), typed.trim());
+    else lastSaveNames.delete(saveGameKey(app));
     saveNameLive = typed;
     showSaves(app, { ...opts(), focusName: false });
     if (nameInput.isConnected && nameInput.value !== typed) nameInput.value = typed;
@@ -804,7 +816,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
             ? `<form class="save-named-form sv-form" data-testid="save-named-form">
             <label class="sv-section" for="save-name-input">Save game as</label>
             <div class="save-named-row sv-form-row">
-              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? lastSaveName ?? defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
+              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? lastSaveNameFor(app) ?? defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
               <button type="button" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
           </form>
@@ -936,7 +948,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     // SAVENAME-TRIPLECLICK-NOSELECT: a triple-click (after any click) selects the whole name,
     // and focusing the untouched default selects it, so typing replaces it, never appends.
     nameInput.dataset.selBound = '1';
-    const untouched = () => !saveNameEdited && (nameInput.value === defaultSaveName(app) || (!!lastSaveName && nameInput.value === lastSaveName));
+    const untouched = () => !saveNameEdited && (nameInput.value === defaultSaveName(app) || (!!lastSaveNameFor(app) && nameInput.value === lastSaveNameFor(app)));
     nameInput.addEventListener('focus', () => {
       if (untouched()) nameInput.select();
     });
@@ -975,7 +987,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     // field is still the untouched default suggestion.
     const def = defaultSaveName(app);
     nameInput.focus();
-    if (nameInput.value === def || (lastSaveName && nameInput.value === lastSaveName)) nameInput.select();
+    if (nameInput.value === def || (lastSaveNameFor(app) && nameInput.value === lastSaveNameFor(app))) nameInput.select();
   }
   host.querySelector('[data-testid="named-sort"]')?.addEventListener('change', (ev) => {
     namedSort = (ev.target as HTMLSelectElement).value as NamedSort;

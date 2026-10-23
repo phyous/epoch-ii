@@ -4593,7 +4593,7 @@ test.describe('Epoch II', () => {
     if (!setup.ok) return;
     expect(setup.adjCan).toBe(false);
     expect(setup.adjFound).toBe(false);
-    expect(setup.adjTitle).toMatch(/Too close to another city/i);
+    expect(setup.adjTitle).toMatch(/^Too close to .+ \(cities must be at least 2 tiles apart\)\.$/);
     expect(setup.adjText).toMatch(/Too Close/i);
     expect(setup.farCan).toBe(true);
     expect(setup.farTitle).toBe('Found a city here');
@@ -5698,7 +5698,7 @@ test.describe('Epoch II', () => {
     expect(result.selectedUnitId).toBeNull();
     expect(result.citiesStat).toMatch(/Cities\s*0/);
     expect(result.unitsStat).toMatch(/Units\s*0/);
-    expect(result.endgameOrders).toMatch(/Defeat/i);
+    expect(result.endgameOrders).toMatch(/Defeat|Eliminated/i);
     expect(result.panelAfter).not.toMatch(/Fortify|Skip \(Space\)|Wake/i);
     expect(result.panelBefore.length).toBeGreaterThan(0);
   });
@@ -6515,7 +6515,7 @@ test.describe('Epoch II', () => {
 
   // DEFEAT-GRAMMAR [LOW]: plural demonym + prevail (not "Greeks prevails.")
   // Note: "prevail" path requires multiple living rivals; sole survivor uses conquest copy.
-  test('DEFEAT-GRAMMAR: defeat message uses plural prevail', async ({ page }) => {
+  test('DEFEAT-GRAMMAR: defeat with several rivals left reads as an elimination', async ({ page }) => {
     await page.goto('/?scenario=tiny');
     await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
 
@@ -6551,13 +6551,12 @@ test.describe('Epoch II', () => {
       g.evaluateVictory();
       app.updateHUD();
 
-      const msg =
-        document.querySelector('[data-testid="victory-message"]')?.textContent ??
-        g.victory?.message ??
-        '';
+      const msg = g.victory?.message ?? '';
+      const shown = document.querySelector('[data-testid="victory-message"]')?.textContent ?? '';
       return {
         ok: true as const,
         msg,
+        shown,
         screen: app.screen,
         victoryType: g.victory?.type ?? null,
         aliveCount: g.civs.filter((c: any) => c.alive && !c.isBarbarian).length,
@@ -6567,12 +6566,13 @@ test.describe('Epoch II', () => {
     expect(result.ok, JSON.stringify(result)).toBeTruthy();
     if (!result.ok) return;
     expect(result.screen).toBe('defeat');
-    expect(result.msg).toMatch(/Your civilization has fallen\./);
-    expect(result.msg).toMatch(/\bprevail\./);
-    expect(result.msg).not.toMatch(/prevails/);
-    expect(result.msg).toMatch(
-      /\b(Romans|Egyptians|Chinese|Greeks|Americans|English|French|Germans|Indians|Japanese|Mongols|Persians|Russians|Spanish|Zulus|Vikings|Celts|Aztecs|Babylonians)\s+prevail\./
-    );
+    // CONQUEST-LABEL (b193): several rivals alive is a plain elimination, no rival "prevails".
+    expect(result.victoryType).toBe('eliminated');
+    expect(result.msg).toMatch(/^Your civilization has been destroyed\. \d+ rival civilizations remain\.$/);
+    expect(result.msg).not.toMatch(/prevail/);
+    // PLAYER-ELIM-RECORD (b193): every fall lands on the Eliminated screen.
+    expect(result.shown).toMatch(/^You have been eliminated\./);
+    expect(result.shown).not.toMatch(/prevail/);
   });
 
 

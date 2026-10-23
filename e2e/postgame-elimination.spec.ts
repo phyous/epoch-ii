@@ -329,7 +329,7 @@ test.describe('POSTGAME-ELIMINATION-NO-SCREEN', () => {
     await expect(page.getByTestId('defeat-screen')).toHaveAttribute('data-eliminated', '1');
   });
 
-  test('before any result, losing the last city still ends in the normal Defeat screen', async ({ page }) => {
+  test('before any result, losing the last city ends on Eliminated with the record set', async ({ page }) => {
     await boot(page);
     const s = await stage(page, { size: 3, victory: false });
     await page.evaluate(({ cityId, attackerId }) => {
@@ -338,17 +338,14 @@ test.describe('POSTGAME-ELIMINATION-NO-SCREEN', () => {
       g.captureCity(g.cities.find((c: any) => c.id === cityId), g.units.find((u: any) => u.id === attackerId));
       w.__epochApp.updateHUD();
     }, s);
+    // PLAYER-ELIM-RECORD (b193): every elimination path sets the record; a fallen player
+    // cannot "play on", so there is no Continue Playing detour.
     const screen = page.getByTestId('defeat-screen');
     await expect(screen).toBeVisible();
-    await expect(screen).not.toHaveAttribute('data-eliminated', '1');
-    await expect(screen.locator('.eg__title')).toHaveText('Defeat');
-    await expect(page.getByTestId('eliminated-result')).toHaveCount(0);
-    await expect(page.getByTestId('btn-continue-playing')).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as W).__epochGame.playerEliminated ?? null)).toBeNull();
-    // A fallen player cannot "play on" into a live HUD: Continue Playing lands on Eliminated.
-    await page.getByTestId('btn-continue-playing').click();
-    await expect(page.getByTestId('defeat-screen')).toHaveAttribute('data-eliminated', '1');
+    await expect(screen).toHaveAttribute('data-eliminated', '1');
     await expect(page.getByTestId('btn-continue-playing')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.playerEliminated ?? null)).not.toBeNull();
     await expect(endTurnDisc(page)).toBeDisabled();
   });
+
 });
