@@ -12225,10 +12225,12 @@ export class App {
     const rating = civilizationRating(total, g.config.difficulty);
     const rivals = g.civs
       .filter((c) => c.alive && !c.isBarbarian && c.inGame !== false && (c.id === pid || g.playerCiv.met.includes(c.id)))
-      .sort((a, b2) => b2.score - a.score || a.id - b2.id)
+      // SCORE-MISMATCH-POSTGAME (b204): the player's row is the same number as the total.
+      .map((c) => ({ c, s: c.id === pid ? total : c.score }))
+      .sort((a, b2) => b2.s - a.s || a.c.id - b2.c.id)
       .map(
-        (c) =>
-          `<li class="chip${c.id === pid ? ' chip--go' : ''}"><span class="civ-swatch" style="background:${CIVS[c.id]!.color}"></span>${esc(CIVS[c.id]!.name)} <span class="num">${c.score}</span></li>`
+        ({ c, s }) =>
+          `<li class="chip${c.id === pid ? ' chip--go' : ''}" data-testid="score-rival-${c.id}"><span class="civ-swatch" style="background:${CIVS[c.id]!.color}"></span>${esc(CIVS[c.id]!.name)} <span class="num">${s}</span></li>`
       )
       .join('');
     const diffLabel = DIFFICULTY_OPTIONS.find((d) => d.id === g.config.difficulty)?.label ?? g.config.difficulty;
@@ -13473,6 +13475,7 @@ export class App {
           ${noSupport ? `<p class="muted prod-no-support" data-testid="production-no-support">No unit here can be supported by ${escAttr(city.name)}. ${bldOnly.includes('coinage') ? '<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-coinage">Build Coinage</button> ' : ''}<button type="button" class="btn btn--secondary btn--sm" data-testid="production-no-support-keep">${city.production ? `Keep ${escAttr(UNIT_TYPES.find((u) => u.id === city.production)?.name ?? BUILDINGS.find((b) => b.id === city.production)?.name ?? city.production)}` : 'Close, decide later'}</button></p>` : ''}
           <div class="science-pick-list" data-testid="production-pick-list">${rows}</div>
           <div class="btn-row science-picker-actions">
+            <button type="button" class="btn btn--secondary" data-testid="production-later" title="Decide later (Esc)">Later</button>
             <button type="button" class="advisor-deep-link" data-testid="production-open-city">Open City…</button>
             <button type="button" class="menu-btn-primary" data-testid="production-begin"${canBegin ? '' : ' disabled'}>Begin Production</button>
           </div>
@@ -13510,6 +13513,11 @@ export class App {
         true
       );
     overlay.querySelector('[data-testid="production-no-support-keep"]')?.addEventListener('click', () => this.deferProductionPicker());
+    // CITY-PROMPT-NO-LATER (b204): like the other prompts, the 'what next' box has a Later.
+    overlay.querySelector('[data-testid="production-later"]')?.addEventListener('click', () => {
+      sfxUiCancel();
+      this.deferProductionPicker();
+    });
     overlay.querySelector('[data-testid="production-no-support-coinage"]')?.addEventListener('click', () => this.beginProductionFromPicker('coinage'));
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: ✕ defers (does not force a pick)
     overlay.querySelector('[data-testid="production-picker-x"]')?.addEventListener('click', (ev) => {
@@ -13841,7 +13849,21 @@ export class App {
   /** Title screen: the Hall of Fame (top 5 games in this browser). */
   showHallOfFame(): void {
     const host = this.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null;
-    if (!host) return;
+    if (!host) {
+      // HOF-NOT-IN-MENU (b204): in a game it opens from the World menu, over the map.
+      if (!this.game) return;
+      const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement;
+      overlay.classList.remove('hidden');
+      if ((this as unknown as { screen: string }).screen !== 'hof') sfxUiOpenModal();
+      (this as unknown as { screen: string }).screen = 'hof';
+      overlay.innerHTML = `
+        <div class="modal hof-win" data-testid="hof-modal" role="dialog" aria-modal="true" aria-label="Hall of Fame">
+          ${this.modalTitlebar('Hall of Fame', 'top 5 by rating')}
+          <div class="modal-body">${hallOfFameHtml(loadHallOfFame())}</div>
+        </div>`;
+      this.bindModalClose(overlay);
+      return;
+    }
     host.hidden = false;
     host.innerHTML = `
       <div class="title-modal-backdrop">
