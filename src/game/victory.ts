@@ -249,7 +249,11 @@ export function checkVictory(
   opts?: { barbarians?: BarbarianLevel; leaderOf?: (civId: number) => string }
 ): VictoryInfo | null {
   const playable = civs.filter((c) => !c.isBarbarian && c.id !== BARBARIAN_CIV_ID);
-  const alive = playable.filter((c) => c.alive);
+  // CONQUEST-WIN-WHILE-ALIVE: Civ II conquest needs every other civ gone — no cities and no
+  // units. A civ still holding a city or a unit stands, whatever a stale `alive` flag says
+  // (the Carthaginians "won" at T259 while we held Caesarea).
+  const holds = (id: number) => cities.some((c) => Number(c.civId) === id) || units.some((u) => Number(u.civId) === id);
+  const alive = playable.filter((c) => c.alive || holds(c.id));
   const realCities = cities.filter((c) => c.civId !== BARBARIAN_CIV_ID);
   // BARBARIANS-OFF-ENCLAVE: never report enclaves when Barbs: Off (even if stale state).
   const barbCities =
