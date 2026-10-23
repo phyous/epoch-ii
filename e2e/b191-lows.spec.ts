@@ -173,3 +173,31 @@ test('TUTORIAL-AFTER-IMPORT: an imported T235 game does not teach "First contact
   // Count now (the card times out on its own after 16s, so a polling toHaveCount(0) would pass).
   expect(await page.locator('[data-testid="tutorial-card"][data-tutorial="contact"], [data-testid="tutorial-card"][data-tutorial="war"]').count()).toBe(0);
 });
+
+test('PHILOSOPHY-CLAIMED-PROMISE: the Philosophy card stops promising a free advance once it is claimed, naming the holder', async ({ page }) => {
+  await loadQa(page);
+  const detail = page.getByTestId('tech-detail');
+  const open = async () => {
+    await page.evaluate(() => { const a = (window as unknown as W).__epochApp; a.techSelectedId = 'philosophy'; a.showTech(); });
+    await expect(detail).toBeVisible();
+  };
+  // Old save: claimed, no holder recorded.
+  await page.evaluate(() => { const g = (window as unknown as W).__epochGame; g.philosophyClaimed = true; g.philosophyClaimedBy = null; });
+  await open();
+  await expect(detail).toContainText('already claimed by another civilization');
+  await expect(detail).not.toContainText('First civilization to learn it gains a free advance');
+  // Fresh claim by an AI civ through the engine records and names it.
+  const name = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame;
+    const civ = g.civs.find((c: { id: number; alive: boolean; isBarbarian?: boolean }) => c.id !== 0 && c.alive && !c.isBarbarian)!;
+    civ.techs = civ.techs.filter((t: string) => t !== 'philosophy');
+    for (const t of ['literacy', 'mysticism']) if (!civ.techs.includes(t)) civ.techs.push(t);
+    g.philosophyClaimed = false; g.philosophyClaimedBy = null;
+    civ.researching = 'philosophy'; civ.researchProgress = 99999;
+    g.processCivEconomy(civ);
+    return { by: g.philosophyClaimedBy, id: civ.id };
+  });
+  expect(name.by).toBe(name.id);
+  await open();
+  await expect(detail).toContainText(/already claimed by the [A-Z]\w+/);
+});

@@ -7,7 +7,8 @@ import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from
 import { countGlobalPollution, countCivPollution } from './pollution';
 import { COMMODITIES, citySupplies, cityDemands, routesOf, uniqueRoutesTouching, commodityKnown } from './trade';
 import { relationLabel } from './diplomacy';
-import { researchableTechs, techNodeState } from './tech';
+import { researchableTechs, techNodeState, techUnlocksText } from './tech';
+import type { TechDef } from './types';
 import { dist } from './geo';
 import { plural } from './plural';
 import { signed, minus } from './numfmt';
@@ -225,7 +226,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
             tone: 'ok',
             link: techLink,
           })
-        : nearScienceHint(civ, tech),
+        : nearScienceHint(civ, tech, game),
     ],
     links: [techLink],
   };
@@ -352,10 +353,10 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
  * OVERVIEW-SCIENCE-HINT-FAR: what the current research (else the research goal) brings —
  * not the end-game Epoch Spire from the first turns. Read from the advance's own unlocks.
  */
-function nearScienceHint(civ: { researchGoal?: string | null }, tech: { id: string; name: string; unlocks: string } | null | undefined): AdvisorLine {
+function nearScienceHint(civ: { researchGoal?: string | null }, tech: TechDef | null | undefined, game?: Game): AdvisorLine {
   const techLink: AdvisorLink = { label: 'Open Tech', panel: 'tech' };
   const goal = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : null;
   const pick = tech && tech.unlocks && tech.unlocks !== '—' ? tech : goal && goal.unlocks && goal.unlocks !== '—' ? goal : null;
   if (!pick) return line(tech ? `${tech.name} leads on to new advances.` : 'Choose an advance to research.', { link: techLink });
-  return line(`${pick === goal && pick !== tech ? `Goal ${pick.name}` : pick.name} opens ${pick.unlocks.replace(/ \/ /g, ', ')}.`, { link: techLink });
+  return line(`${pick === goal && pick !== tech ? `Goal ${pick.name}` : pick.name} opens ${techUnlocksText(pick, game).replace(/ \/ /g, ', ')}.`, { link: techLink });
 }

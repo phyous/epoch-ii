@@ -10701,7 +10701,7 @@ export class App {
       .map(({ tech, x, y }) => {
         const state = techNodeState(civ, tech.id);
         if (this.techHideDiscovered && state === 'discovered') return '';
-        const unlock = unlockSummary(tech.id);
+        const unlock = unlockSummary(tech.id, g);
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
         const turns =
           state === 'available' || state === 'researching'
@@ -10804,7 +10804,7 @@ export class App {
 
     const detailHtml = selectedTech
       ? (() => {
-          const unlock = unlockSummary(selectedTech.id);
+          const unlock = unlockSummary(selectedTech.id, g);
           const prereqs = selectedTech.requires.length
             ? selectedTech.requires
                 .map((id) => {
@@ -10884,7 +10884,7 @@ export class App {
                     : ''
                 }
                 ${goalBox}
-                <p class="tech-detail-blurb">${effectBlurb(selectedTech)}</p>
+                <p class="tech-detail-blurb">${effectBlurb(selectedTech, g)}</p>
                 <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
                 <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
                 <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${unlock.text}</span>`}</div></div>
@@ -11061,7 +11061,7 @@ export class App {
         const meta = el.querySelector('.tech-node-meta');
         if (meta) meta.textContent = `${this.treeCostLabel(civ, tech.id)}${turnsLabel}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
-        const unlock = unlockSummary(tech.id);
+        const unlock = unlockSummary(tech.id, g);
         el.title = [
           tech.name,
           `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
@@ -12409,7 +12409,7 @@ export class App {
           beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : Infinity;
         const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `${plural(turns, 'turn')}`;
         const etaTitle = !Number.isFinite(turns) ? ` title="${escAttr(this.noScienceReason(civ))}"` : '';
-        const blurb = effectBlurb(tech);
+        const blurb = effectBlurb(tech, g);
         const short =
           blurb.length > 60 ? `${blurb.slice(0, 57).trimEnd()}…` : blurb;
         const selected = tech.id === this.sciencePickerSelected ? ' selected' : '';
@@ -12432,7 +12432,7 @@ export class App {
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="science-picker-lead">${escAttr(lead)}</p>
           ${discoveryPediaHtml(this.sciencePickerDiscovered)}
-          ${discTech ? `<p class="science-picker-unlocks" data-testid="science-picker-unlocks">${discTech.category ? `<span class="tech-cat tech-cat-${discTech.category}">${TECH_CATEGORY_LABEL[discTech.category]!.badge}</span> ` : ''}${escAttr(effectBlurb(discTech))} <button type="button" class="advisor-deep-link" data-testid="science-disc-pedia">Civilopedia…</button></p>` : ''}
+          ${discTech ? `<p class="science-picker-unlocks" data-testid="science-picker-unlocks">${discTech.category ? `<span class="tech-cat tech-cat-${discTech.category}">${TECH_CATEGORY_LABEL[discTech.category]!.badge}</span> ` : ''}${escAttr(effectBlurb(discTech, g))} <button type="button" class="advisor-deep-link" data-testid="science-disc-pedia">Civilopedia…</button></p>` : ''}
           ${beakers <= 0 ? `<p class="science-picker-nosci muted" data-testid="science-picker-nosci">${escAttr(this.noScienceReason(civ))} — turn counts show ∞ until beakers flow again.</p>` : ''}
           <div class="science-pick-list" data-testid="science-pick-list">${rows}</div>
           <p class="science-picker-hint" data-testid="science-picker-hint" role="status">Choose a research goal to continue.</p>

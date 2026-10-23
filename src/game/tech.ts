@@ -1,4 +1,4 @@
-import { TECHS, UNIT_TYPES, BUILDINGS } from './types';
+import { TECHS, UNIT_TYPES, BUILDINGS, CIVS } from './types';
 import type { TechDef, CivState } from './types';
 import { GOVERNMENTS } from './government';
 
@@ -226,7 +226,7 @@ export function estimateResearchTurns(civ: CivState, tech: TechDef, beakersPerTu
   return Math.ceil(remaining / beakersPerTurn);
 }
 
-export function unlockSummary(techId: string): {
+export function unlockSummary(techId: string, st?: FreeAdvanceState | null): {
   units: string[];
   buildings: string[];
   govs: string[];
@@ -244,21 +244,41 @@ export function unlockSummary(techId: string): {
   const text = parts.length
     ? parts.join(' · ')
     : tech?.unlocks && tech.unlocks !== '—'
-      ? tech.unlocks
+      ? techUnlocksText(tech, st)
       : 'No direct unlocks';
   return { units, buildings, govs, text };
+}
+
+/** What a game knows about Philosophy's one free advance (Game satisfies it). */
+export interface FreeAdvanceState {
+  philosophyClaimed?: boolean;
+  philosophyClaimedBy?: number | null;
+  config?: { playerCivId: number };
+}
+
+/**
+ * PHILOSOPHY-CLAIMED-PROMISE: an advance's own unlocks line, with Philosophy's "first to
+ * learn it gains a free advance" (Civ II: once per game) told as claimed once it is.
+ */
+export function techUnlocksText(tech: TechDef, st?: FreeAdvanceState | null): string {
+  if (tech.id === 'philosophy' && st?.philosophyClaimed) {
+    const by = st.philosophyClaimedBy;
+    const who = by == null ? 'another civilization' : by === st.config?.playerCivId ? 'you' : CIVS[by] ? `the ${CIVS[by]!.name}` : 'another civilization';
+    return `Free advance already claimed by ${who} (only the first to learn it gains one)`;
+  }
+  return tech.unlocks;
 }
 
 export function leadsTo(techId: string): TechDef[] {
   return TECHS.filter((t) => t.requires.includes(techId));
 }
 
-export function effectBlurb(tech: TechDef): string {
-  const unlock = unlockSummary(tech.id);
+export function effectBlurb(tech: TechDef, st?: FreeAdvanceState | null): string {
+  const unlock = unlockSummary(tech.id, st);
   if (unlock.units.length || unlock.buildings.length || unlock.govs.length) {
     return unlock.text;
   }
-  if (tech.unlocks && tech.unlocks !== '—') return tech.unlocks;
+  if (tech.unlocks && tech.unlocks !== '—') return techUnlocksText(tech, st);
   return 'Advances your civilization toward later discoveries.';
 }
 

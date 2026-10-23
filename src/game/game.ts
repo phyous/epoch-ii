@@ -667,6 +667,8 @@ export class Game {
   nextPromptId = 1;
   /** Civ II: set once a civ has taken Philosophy's free advance. Persisted. */
   philosophyClaimed = false;
+  /** PHILOSOPHY-CLAIMED-PROMISE: who took it (null on saves from before it was recorded). */
+  philosophyClaimedBy: number | null = null;
   saveVersion = 2;
   /** Turns with no combat anywhere (Civ II peace score, VIC-07). Persisted. */
   /** Transient (not saved): the player's last walk-on boarding, for the UI to announce. */
@@ -7807,6 +7809,7 @@ export class Game {
       // Civ II: the first civilization to discover Philosophy gains a free advance.
       if (done === 'philosophy' && !this.philosophyClaimed) {
         this.philosophyClaimed = true;
+        this.philosophyClaimedBy = civ.id;
         const got = this.grantFreeTech(civ);
         if (got) {
           const msg = `${CIVS[civ.id]!.name}: Philosophy's first discoverers gain ${got} for free!`;
@@ -9692,6 +9695,7 @@ export class Game {
       retiredCityNames: Array.isArray(this.retiredCityNames) ? this.retiredCityNames : [],
       milestones: this.milestones,
       philosophyClaimed: this.philosophyClaimed,
+      philosophyClaimedBy: this.philosophyClaimedBy,
       presentation: this.presentation,
       treatySince: this.treatySince,
     };
@@ -9970,6 +9974,7 @@ export class Game {
     g.landChangeSeq = 0;
     if (typeof g.nextPromptId !== 'number') g.nextPromptId = 1;
     // Older saves: Philosophy's bonus counts as taken once anyone knows it.
+    if (typeof g.philosophyClaimedBy !== 'number') g.philosophyClaimedBy = null;
     if (typeof g.philosophyClaimed !== 'boolean') g.philosophyClaimed = g.civs.some((c) => Array.isArray(c.techs) && c.techs.includes('philosophy'));
     if (!Array.isArray(g.knownGovernments)) {
       const pc = g.civs[g.config.playerCivId];
