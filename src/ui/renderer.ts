@@ -1,5 +1,18 @@
 import type { Game } from '../game/game';
 import { dxw, tileAt, wrapX } from '../game/geo';
+
+/**
+ * MAP-GHOST-COPY (b195): x offset from the camera of tile (tx, ty) on a round world, taking
+ * the copy whose screen x is nearest the view's centre line (screen x ∝ dx − dy), so every
+ * row is laid out once, contiguously, centred on the screen.
+ */
+export function rowDx(map: { width: number }, camX: number, camY: number, tx: number, ty: number): number {
+  const dy = ty - camY;
+  const W = map.width;
+  let s = tx - camX - dy;
+  s -= W * Math.ceil((s - W / 2) / W);
+  return s + dy;
+}
 import { CIVS, UNIT_TYPES, BUILDINGS, activeSpecial, grassShieldAt, type Tile, type City } from '../game/types';
 import { wonderSpriteX } from '../game/wonders';
 import type { AssetPack } from './assets';
@@ -365,8 +378,8 @@ export class MapRenderer {
     cy: number
   ): { x: number; y: number } {
     const map = this.mapRef;
-    const dx = map?.wrap ? dxw(map, camX, tx) : tx - camX;
     const dy = ty - camY;
+    const dx = map?.wrap ? rowDx(map, camX, camY, tx, ty) : tx - camX;
     const x = (dx - dy) * (TILE_W / 2) * zoom + cx;
     const y = (dx + dy) * (TILE_H / 2) * zoom + cy;
     return { x, y };
@@ -387,7 +400,7 @@ export class MapRenderer {
   private pathToScreen(game: Game, pts: { x: number; y: number }[], zoom: number, cx: number, cy: number): { x: number; y: number }[] {
     if (!pts.length) return [];
     const map = game.map;
-    let vx = game.cameraX + (map.wrap ? dxw(map, game.cameraX, pts[0]!.x) : pts[0]!.x - game.cameraX);
+    let vx = game.cameraX + (map.wrap ? rowDx(map, game.cameraX, game.cameraY, pts[0]!.x, pts[0]!.y) : pts[0]!.x - game.cameraX);
     const out = [this.vToScreen(vx, pts[0]!.y, game.cameraX, game.cameraY, zoom, cx, cy)];
     for (let i = 1; i < pts.length; i++) {
       vx += map.wrap ? dxw(map, pts[i - 1]!.x, pts[i]!.x) : pts[i]!.x - pts[i - 1]!.x;
@@ -463,9 +476,24 @@ export class MapRenderer {
     // width centred on the camera (each tile on its copy nearest the view centre, as
     // tileToScreen places cities and units). A view wider than a small world used to repeat
     // it, so the same city, unit and label showed twice at the screen edges.
-    const band0 = Math.ceil(game.cameraX - game.map.width / 2);
-    const minX = wrap ? Math.max(band0, Math.floor(game.cameraX - span)) : Math.max(0, Math.floor(game.cameraX - span));
-    const maxX = wrap ? Math.min(band0 + game.map.width - 1, Math.ceil(game.cameraX + span)) : Math.min(game.map.width - 1, Math.ceil(game.cameraX + span));
+    // MAP-GHOST-COPY (b195): the round world is laid out once per ROW, each tile on the copy
+    // nearest the screen's vertical centre line (|screen x - cx| <= W/2 tiles). A single
+    // column band (the b182 fix) is a diagonal strip in iso, so with the seam inside the
+    // view the world split into two halves at opposite corners, beyond a dark gap.
+    const Wm = game.map.width;
+    const minY0 = Math.max(0, Math.floor(game.cameraY - span));
+    const maxY0 = Math.min(game.map.height - 1, Math.ceil(game.cameraY + span));
+    const minX = wrap
+      ? Math.floor(game.cameraX + Math.max(-span, minY0 - game.cameraY - Wm / 2)) - 1
+      : Math.max(0, Math.floor(game.cameraX - span));
+    const maxX = wrap
+      ? Math.ceil(game.cameraX + Math.min(span, maxY0 - game.cameraY + Wm / 2)) + 1
+      : Math.min(game.map.width - 1, Math.ceil(game.cameraX + span));
+    const inBand = (vx: number, y: number): boolean => {
+      if (!wrap) return true;
+      const s = vx - game.cameraX - (y - game.cameraY);
+      return s > -Wm / 2 && s <= Wm / 2;
+    };
     this.copies = this.mapCopies(game, w, h, tw, th);
     const minY = Math.max(0, Math.floor(game.cameraY - span));
     const maxY = Math.min(game.map.height - 1, Math.ceil(game.cameraY + span));
@@ -476,10 +504,19 @@ export class MapRenderer {
     for (let d = minX + minY; d <= maxX + maxY; d++) {
       const y0 = Math.max(minY, d - maxX);
       const y1 = Math.min(maxY, d - minX);
-      for (let y = y0; y <= y1; y++) order.push({ x: d - y, y });
+      for (let y = y0; y <= y1; y++) if (inBand(d - y, y)) order.push({ x: d - y, y });
     }
 
-    if (!this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h)) {
+    // Chunks are square in tiles: clip them to the one-world strip (the per-row band above).
+    if (wrap) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cx - (Wm * tw) / 4, -1e5, (Wm * tw) / 2, 2e5);
+      ctx.clip();
+    }
+    const chunked = this.drawTerrainChunks(game, minX, maxX, minY, maxY, cx, cy, zoom, tw, th, w, h);
+    if (wrap) ctx.restore();
+    if (!chunked) {
       const items: { t: Tile; x: number; y: number }[] = [];
       // Lay tiles out exactly as the chunks would (each chunk's origin snapped to the device
       // grid), so a directly drawn frame samples the art at the same phase as a cached one.
