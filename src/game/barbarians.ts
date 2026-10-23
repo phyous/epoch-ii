@@ -225,7 +225,8 @@ function spawnLandBand(game: Game, level: BarbarianLevel): string | null {
   if (!candidates.length) return null;
   const spot = pickWeighted(game, candidates, weights);
   spawnBand(game, level, bandSize(game, level), spot.x, spot.y);
-  return `Barbarians spotted near (${spot.x},${spot.y})! The ${tribeName(game)} are on the move.`;
+  game.lastBarbSpot = { x: spot.x, y: spot.y };
+  return `Barbarians spotted ${game.combatPlaceLabel(spot.x, spot.y)}! The ${tribeName(game)} are on the move.`;
 }
 
 /**
@@ -252,7 +253,8 @@ function spawnUprising(game: Game, level: BarbarianLevel): string | null {
   if (!candidates.length) return null;
   const spot = pickWeighted(game, candidates, weights);
   spawnBand(game, level, Math.max(1, bandSize(game, level) - 1), spot.x, spot.y);
-  return `An uprising! Barbarians rise in the hills near (${spot.x},${spot.y})! The ${tribeName(game)} threaten our lands.`;
+  game.lastBarbSpot = { x: spot.x, y: spot.y };
+  return `An uprising! Barbarians rise in the hills ${game.combatPlaceLabel(spot.x, spot.y)}! The ${tribeName(game)} threaten our lands.`;
 }
 
 /** Civ II sea-borne raid: a barbarian boat carrying 2–4 raiders appears off a coastal city. */
@@ -286,7 +288,8 @@ function spawnSeaRaid(game: Game, level: BarbarianLevel): string | null {
     u.embarkedOn = boat.id;
     boat.cargo.push(u.id);
   }
-  return `Barbarian ships sighted off ${city.name} (${spot.x},${spot.y})! The ${tribeName(game)} come by sea.`;
+  game.lastBarbSpot = { x: spot.x, y: spot.y };
+  return `Barbarian ships sighted off ${city.name}! The ${tribeName(game)} come by sea.`;
 }
 
 export function spawnBarbarians(game: Game): string | null {

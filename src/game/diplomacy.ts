@@ -1482,10 +1482,22 @@ export function patienceExhausted(game: Game, aiId: number): boolean {
   return pt.refused >= PATIENCE_LIMIT;
 }
 
+/**
+ * b180-11 PATIENCE-CARRIES-OVER: as in Civ II, a leader's patience is spent by envoys sent in
+ * one turn and is whole again on the next; only an exhausted leader (all of it spent in one
+ * turn) holds the grudge for PATIENCE_WINDOW turns. A partly spent window from an earlier turn
+ * no longer counts.
+ */
+function patienceSpent(game: Game, pt: { refused: number; since: number } | undefined): pt is { refused: number; since: number } {
+  if (!pt) return false;
+  if (game.turn - pt.since >= PATIENCE_WINDOW) return false;
+  return pt.since === game.turn || pt.refused >= PATIENCE_LIMIT;
+}
+
 /** Proposals the human may still make to `aiId` before it loses patience. */
 export function patienceLeft(game: Game, aiId: number): number {
   const pt = ensureDiplo(game).patience?.[aiId];
-  if (!pt || game.turn - pt.since >= PATIENCE_WINDOW) return PATIENCE_LIMIT;
+  if (!patienceSpent(game, pt)) return PATIENCE_LIMIT;
   return Math.max(0, PATIENCE_LIMIT - pt.refused);
 }
 
@@ -1493,7 +1505,7 @@ function notePatience(game: Game, aiId: number): void {
   const d = ensureDiplo(game);
   if (!d.patience) d.patience = {};
   const pt = d.patience[aiId];
-  if (!pt || game.turn - pt.since >= PATIENCE_WINDOW) d.patience[aiId] = { refused: 1, since: game.turn };
+  if (!patienceSpent(game, pt)) d.patience[aiId] = { refused: 1, since: game.turn };
   else pt.refused += 1;
 }
 

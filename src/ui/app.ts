@@ -3423,7 +3423,7 @@ export class App {
       if (t.gx !== undefined && t.gy !== undefined && (u.x !== t.gx || u.y !== t.gy)) {
         this.gotoIntents.delete(id);
         // GOTO-DROPPED-NEAR-DEST: never drop the order on arrival in silence.
-        if (u.civId === g.config.playerCivId) g.log(`${g.getUnitType(u.typeId).name} stopped at (${u.x},${u.y}), short of (${t.gx},${t.gy}): its order on arrival is cancelled.`, 'info', u);
+        if (u.civId === g.config.playerCivId) g.log(`${g.getUnitType(u.typeId).name} stopped ${g.combatPlaceLabel(u.x, u.y)}, short of its Goto ${g.combatPlaceLabel(t.gx, t.gy)}: its order on arrival is cancelled.`, 'info', u);
         continue;
       }
       const dist = cheb(g.map, u.x, u.y, t.x, t.y);
@@ -3653,7 +3653,7 @@ export class App {
     g.statusMessage = '';
     const ordered = g.setGoto(u, pv.gx, pv.gy);
     // SETTLER-GOTO-SILENT-DROP: a refused Goto never leaves the unit idle without a word.
-    if (!ordered && !pv.intent && !g.lastMoveBlock) this.showToast(g.statusMessage || `${g.getUnitType(u.typeId).name} cannot go to (${pv.gx}, ${pv.gy}).`, 3200);
+    if (!ordered && !pv.intent && !g.lastMoveBlock) this.showToast(g.statusMessage || `${g.getUnitType(u.typeId).name} cannot go to that spot ${g.combatPlaceLabel(pv.gx, pv.gy)}.`, 3200);
     if (!stack) this.toastMoveBlock(u.id);
     if (pv.intent) this.gotoIntents.set(u.id, { ...pv.intent, gx: pv.gx, gy: pv.gy });
     if (stack) {
@@ -5362,7 +5362,7 @@ export class App {
       }
     } else if (pv?.intent) {
       const pu = g.units.find((x) => x.id === pv.unitId);
-      if (pu) g.log(`${g.getUnitType(pu.typeId).name}: the Goto to (${pv.gx},${pv.gy}) was not confirmed, so no order was given.`, 'info', pu);
+      if (pu) g.log(`${g.getUnitType(pu.typeId).name}: the Goto ${g.combatPlaceLabel(pv.gx, pv.gy)} was not confirmed, so no order was given.`, 'info', pu);
     }
     this.clearGotoPreview();
     this.gotoMode = false;
@@ -5759,6 +5759,8 @@ export class App {
     attackerCivId: number;
     defenderCivId: number;
     at: { x: number; y: number } | null;
+    /** The place label at the moment of the fight: the same string the engine's log line used. */
+    place?: string;
     attackerName: string;
     defenderName: string;
     attack: number;
@@ -5832,6 +5834,9 @@ export class App {
             attackerCivId: a,
             defenderCivId: d,
             at: at ? { x: at.x, y: at.y } : null,
+            // PLACE-LABEL-SAME-MOMENT (b189): fixed now, as the log line is; a city founded,
+            // explored or razed before the report must not move the fight elsewhere.
+            place: at && typeof game.combatPlaceLabel === 'function' ? game.combatPlaceLabel(at.x, at.y) : '',
             attackerName: fb.attackerName,
             defenderName: fb.defenderName,
             attack: fb.attack,
@@ -5910,7 +5915,7 @@ export class App {
       if (weAttacked) {
         const mine = `Your ${b.attackerName}`;
         if (b.attackerWins) text = b.defenderDied ? `${mine} destroyed ${foe}.` : `${mine} damaged ${foe}.`;
-        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}${b.at ? ` ${g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}.`; // ATTACK-LOSS-LOCATION (b179)
+        else if (b.attackerDied) text = `${mine} ${wasWere(b.attackerName)} destroyed attacking ${foe}${b.at ? ` ${b.place || g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}.`; // ATTACK-LOSS-LOCATION (b179)
         else text = `${mine} attacked ${foe}; both units survived.`;
       } else {
         const mine = `Your ${b.defenderName}`;
@@ -5921,7 +5926,7 @@ export class App {
         const killed = sheltered ? 0 : Math.max(0, Number(b.stackLost) || 0);
         const extra = !weWon && b.defenderDied && killed > 0 ? ` — ${killed + 1} units lost in the stack` : '';
         if (weWon) text = b.attackerDied ? `${mine} repelled ${foe}.` : `${mine} held against ${foe}.`;
-        else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${b.at ? ` ${g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}${extra}.` /* DEFENSE-LOSS-LOCATION (b179) */ : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
+        else text = b.defenderDied ? `${mine} ${wasWere(b.defenderName)} destroyed by ${foe}${b.at ? ` ${b.place || g.combatPlaceLabel(b.at.x, b.at.y)}` : ''}${extra}.` /* DEFENSE-LOSS-LOCATION (b179) */ : `${mine} ${wasWere(b.defenderName)} damaged by ${foe}.`;
         if (!weWon && k) explained.add(k);
       }
       // Turn-report battle lines match the log/card: name the winner's promotion.
