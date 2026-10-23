@@ -155,7 +155,8 @@ export class Notifications {
 
   private when(n: Notif): string {
     const t = this.host.game?.turn ?? n.turn;
-    return n.turn >= t ? 'now' : `T${n.turn}`;
+    // TOAST-LINGER (b180-15): turns, not clock time; 'now' read as stuck for the whole turn.
+    return n.turn >= t ? 'this turn' : `T${n.turn}`;
   }
 
   private row(n: Notif, unfold = false): string {

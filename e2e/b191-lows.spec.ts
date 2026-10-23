@@ -105,3 +105,10 @@ test('ENEMY-CLICK-NO-INFO: clicking a foreign unit with nothing selected opens i
   await expect(box).toBeVisible();
   await expect(box).toContainText('Catapult');
 });
+
+test('TOAST-LINGER: a notice of this turn says "this turn", not a clock-like "now"', async ({ page }) => {
+  await tiny(page);
+  await page.evaluate(() => (window as unknown as W).__epochApp.notifs.push({ id: 'b191-t', kind: 'info', text: 'The French completed Caravanserai of Envoys in Rome.' }));
+  const when = page.locator('[data-notif="b191-t"] .notif-when');
+  await expect(when).toHaveText('this turn');
+});
