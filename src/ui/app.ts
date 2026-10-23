@@ -5,6 +5,7 @@ import './screens2.css';
 import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game, PlayerTechGain, UpkeepPlan } from '../game/game';
+import type { TechDef } from '../game/types';
 import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
@@ -547,6 +548,11 @@ const saveWarnObserved = new WeakSet<HTMLElement>();
 
 const ACT_ADVANCE_GUARD_MS = 600;
 
+
+/** A tech's blurb for this player: Philosophy says so once its free advance is gone. */
+function techBlurb(g: Game | null | undefined, tech: TechDef): string {
+  return (tech.id === 'philosophy' && g?.philosophyFirstNote?.()) || effectBlurb(tech);
+}
 
 export class App {
   root: HTMLElement;
@@ -3220,7 +3226,7 @@ export class App {
     const defName = odds.defender ? (odds.defender.barbLeader ? 'Barbarian Leader' : g.getUnitType(odds.defender.typeId).name) : '';
     let label =
       odds.kind === 'fight'
-        ? `vs ${defName}${odds.defender && odds.defender.veteran ? '*' : ''}`
+        ? `vs ${odds.defender?.veteran ? 'veteran ' : ''}${defName}` // ODDS-VET-STAR (b180-13): spelled out, as in the prose
         : odds.kind === 'capture'
           ? odds.reason
           : odds.kind === 'bombard'
@@ -10701,7 +10707,7 @@ export class App {
       .map(({ tech, x, y }) => {
         const state = techNodeState(civ, tech.id);
         if (this.techHideDiscovered && state === 'discovered') return '';
-        const unlock = unlockSummary(tech.id, g);
+        const unlock = unlockSummary(tech.id);
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
         const turns =
           state === 'available' || state === 'researching'
@@ -10804,7 +10810,7 @@ export class App {
 
     const detailHtml = selectedTech
       ? (() => {
-          const unlock = unlockSummary(selectedTech.id, g);
+          const unlock = unlockSummary(selectedTech.id);
           const prereqs = selectedTech.requires.length
             ? selectedTech.requires
                 .map((id) => {
@@ -10884,10 +10890,10 @@ export class App {
                     : ''
                 }
                 ${goalBox}
-                <p class="tech-detail-blurb">${effectBlurb(selectedTech, g)}</p>
+                <p class="tech-detail-blurb">${techBlurb(this.game, selectedTech)}</p>
                 <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
                 <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
-                <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${unlock.text}</span>`}</div></div>
+                <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${techBlurb(g, selectedTech)}</span>`}</div></div>
               </div>
             </div>`;
         })()
@@ -11061,7 +11067,7 @@ export class App {
         const meta = el.querySelector('.tech-node-meta');
         if (meta) meta.textContent = `${this.treeCostLabel(civ, tech.id)}${turnsLabel}`;
         const prereqNames = tech.requires.map((id) => getTech(id)?.name ?? id).join(', ');
-        const unlock = unlockSummary(tech.id, g);
+        const unlock = unlockSummary(tech.id);
         el.title = [
           tech.name,
           `Cost ${this.treeCostLabel(civ, tech.id)}${turnsLabel}`,
@@ -12409,7 +12415,7 @@ export class App {
           beakers > 0 ? estimateResearchTurns(civ, tech, beakers, g.researchCost(civ, tech.id)) : Infinity;
         const turnsLabel = !Number.isFinite(turns) ? '∞ turns' : `${plural(turns, 'turn')}`;
         const etaTitle = !Number.isFinite(turns) ? ` title="${escAttr(this.noScienceReason(civ))}"` : '';
-        const blurb = effectBlurb(tech, g);
+        const blurb = techBlurb(g, tech);
         const short =
           blurb.length > 60 ? `${blurb.slice(0, 57).trimEnd()}…` : blurb;
         const selected = tech.id === this.sciencePickerSelected ? ' selected' : '';
@@ -12432,7 +12438,7 @@ export class App {
         <div class="modal-body science-picker-body">
           <p class="science-picker-lead" data-testid="science-picker-lead">${escAttr(lead)}</p>
           ${discoveryPediaHtml(this.sciencePickerDiscovered)}
-          ${discTech ? `<p class="science-picker-unlocks" data-testid="science-picker-unlocks">${discTech.category ? `<span class="tech-cat tech-cat-${discTech.category}">${TECH_CATEGORY_LABEL[discTech.category]!.badge}</span> ` : ''}${escAttr(effectBlurb(discTech, g))} <button type="button" class="advisor-deep-link" data-testid="science-disc-pedia">Civilopedia…</button></p>` : ''}
+          ${discTech ? `<p class="science-picker-unlocks" data-testid="science-picker-unlocks">${discTech.category ? `<span class="tech-cat tech-cat-${discTech.category}">${TECH_CATEGORY_LABEL[discTech.category]!.badge}</span> ` : ''}${escAttr(techBlurb(g, discTech))} <button type="button" class="advisor-deep-link" data-testid="science-disc-pedia">Civilopedia…</button></p>` : ''}
           ${beakers <= 0 ? `<p class="science-picker-nosci muted" data-testid="science-picker-nosci">${escAttr(this.noScienceReason(civ))} — turn counts show ∞ until beakers flow again.</p>` : ''}
           <div class="science-pick-list" data-testid="science-pick-list">${rows}</div>
           <p class="science-picker-hint" data-testid="science-picker-hint" role="status">Choose a research goal to continue.</p>

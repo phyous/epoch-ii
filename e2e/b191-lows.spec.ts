@@ -184,12 +184,12 @@ test('PHILOSOPHY-CLAIMED-PROMISE: the Philosophy card stops promising a free adv
   // Old save: claimed, no holder recorded.
   await page.evaluate(() => { const g = (window as unknown as W).__epochGame; g.philosophyClaimed = true; g.philosophyClaimedBy = null; });
   await open();
-  await expect(detail).toContainText('already claimed by another civilization');
+  await expect(detail).toContainText('Another civilization reached Philosophy first; no free advance.');
   await expect(detail).not.toContainText('First civilization to learn it gains a free advance');
   // Fresh claim by an AI civ through the engine records and names it.
   const name = await page.evaluate(() => {
     const g = (window as unknown as W).__epochGame;
-    const civ = g.civs.find((c: { id: number; alive: boolean; isBarbarian?: boolean }) => c.id !== 0 && c.alive && !c.isBarbarian)!;
+    const civ = g.civs.find((c: { id: number; alive: boolean; isBarbarian?: boolean }) => c.id !== 0 && c.alive && !c.isBarbarian && g.playerKnowsCiv(c.id))!;
     civ.techs = civ.techs.filter((t: string) => t !== 'philosophy');
     for (const t of ['literacy', 'mysticism']) if (!civ.techs.includes(t)) civ.techs.push(t);
     g.philosophyClaimed = false; g.philosophyClaimedBy = null;
@@ -199,7 +199,8 @@ test('PHILOSOPHY-CLAIMED-PROMISE: the Philosophy card stops promising a free adv
   });
   expect(name.by).toBe(name.id);
   await open();
-  await expect(detail).toContainText(/already claimed by the [A-Z]\w+/);
+  await expect(detail).toContainText(/The [A-Z]\w+ reached Philosophy first; no free advance\./);
+  await expect(detail).not.toContainText('First civilization to learn it gains a free advance');
 });
 
 test('COMBAT-TEXT-LOW-CONTRAST: the combat panel\'s title and damage line are readable on its parchment plate', async ({ page }) => {
