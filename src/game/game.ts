@@ -509,6 +509,9 @@ const STARVED_LEND_COOLDOWN_TURNS = 3;
  */
 export const ZOC_PINNED_MSG = 'Enemy units pin this unit: no step from one enemy-adjacent tile to another (zone of control). Attack or move out first.';
 
+/** Games inside evaluateVictory (a fall found there settles the result once, not twice). */
+const evaluatingVictory = new WeakSet<object>();
+
 /** Civ II city spacing: a new city needs at least this many tiles (Chebyshev, diagonals count) to the nearest one. */
 export const CITY_MIN_SPACING = 2;
 
@@ -4506,6 +4509,7 @@ export class Game {
       if (holds0 || !isPlayerDefeat(this.victory, pid0)) return false;
     }
     if (this.playerEliminated) {
+      if (!this.victory && !evaluatingVictory.has(this)) this.evaluateVictory();
       if (this.victory) this.screen = 'defeat';
       return true;
     }
@@ -4536,7 +4540,7 @@ export class Game {
       if (this.victory && this.continuedAfterVictory) stingerDefeat();
     }
     // No result stored yet: settle it now (a plain elimination, or the last rival's conquest).
-    if (!this.victory && !this.evaluatingVictory) this.evaluateVictory();
+    if (!this.victory && !evaluatingVictory.has(this)) this.evaluateVictory();
     this.screen = 'defeat';
     return true;
   }
@@ -4631,15 +4635,13 @@ export class Game {
     this.checkPlayerElimination({ quiet: true });
   }
 
-  private evaluatingVictory = false;
-
   evaluateVictory(): void {
-    if (this.evaluatingVictory) return;
-    this.evaluatingVictory = true;
+    if (evaluatingVictory.has(this)) return;
+    evaluatingVictory.add(this);
     try {
       this.evaluateVictoryInner();
     } finally {
-      this.evaluatingVictory = false;
+      evaluatingVictory.delete(this);
     }
   }
 

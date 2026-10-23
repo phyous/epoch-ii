@@ -5698,7 +5698,7 @@ test.describe('Epoch II', () => {
     expect(result.selectedUnitId).toBeNull();
     expect(result.citiesStat).toMatch(/Cities\s*0/);
     expect(result.unitsStat).toMatch(/Units\s*0/);
-    expect(result.endgameOrders).toMatch(/Defeat/i);
+    expect(result.endgameOrders).toMatch(/Defeat|Eliminated/i);
     expect(result.panelAfter).not.toMatch(/Fortify|Skip \(Space\)|Wake/i);
     expect(result.panelBefore.length).toBeGreaterThan(0);
   });
@@ -6551,13 +6551,12 @@ test.describe('Epoch II', () => {
       g.evaluateVictory();
       app.updateHUD();
 
-      const msg =
-        document.querySelector('[data-testid="victory-message"]')?.textContent ??
-        g.victory?.message ??
-        '';
+      const msg = g.victory?.message ?? '';
+      const shown = document.querySelector('[data-testid="victory-message"]')?.textContent ?? '';
       return {
         ok: true as const,
         msg,
+        shown,
         screen: app.screen,
         victoryType: g.victory?.type ?? null,
         aliveCount: g.civs.filter((c: any) => c.alive && !c.isBarbarian).length,
@@ -6571,6 +6570,9 @@ test.describe('Epoch II', () => {
     expect(result.victoryType).toBe('eliminated');
     expect(result.msg).toMatch(/^Your civilization has been destroyed\. \d+ rival civilizations remain\.$/);
     expect(result.msg).not.toMatch(/prevail/);
+    // PLAYER-ELIM-RECORD (b193): every fall lands on the Eliminated screen.
+    expect(result.shown).toMatch(/^You have been eliminated\./);
+    expect(result.shown).not.toMatch(/prevail/);
   });
 
 

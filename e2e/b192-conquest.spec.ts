@@ -84,7 +84,8 @@ test('ELIM-DATE-MISMATCH: a fall decided in End Turn has one date on the header,
   await loadQa(page);
   const rid = await onlyRival(page);
   await fallInEndTurn(page, rid, false);
-  await page.getByTestId('btn-continue-playing').click();
+  // PLAYER-ELIM-RECORD (b193): the fall goes straight to Eliminated (no Continue Playing).
+  await expect(page.getByTestId('btn-continue-playing')).toHaveCount(0);
   await expect(page.locator('[data-eliminated="1"]')).toBeVisible();
   const r = await page.evaluate(() => {
     const g = (window as unknown as W).__epochGame;
@@ -104,7 +105,8 @@ test('ELIM-SCORE-MISMATCH: the Eliminated screen shows the stored score at once,
   await loadQa(page);
   const rid = await onlyRival(page);
   await fallInEndTurn(page, rid, true);
-  await page.getByTestId('btn-continue-playing').click();
+  // PLAYER-ELIM-RECORD (b193): the fall goes straight to Eliminated (no Continue Playing).
+  await expect(page.getByTestId('btn-continue-playing')).toHaveCount(0);
   await expect(page.locator('[data-eliminated="1"]')).toBeVisible();
   const f = await page.evaluate(() => (window as unknown as W).__epochGame.victory.final);
   const shown = await page.evaluate(() => [

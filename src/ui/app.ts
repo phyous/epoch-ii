@@ -8134,7 +8134,7 @@ export class App {
     if (this.screen === 'victory' || this.screen === 'defeat') return true;
     // POSTGAME-ELIMINATION-NO-SCREEN: when the player falls after playing on, the City Lost
     // dialog for the city that ended it comes first; the end screen follows when it closes.
-    if (g.playerEliminated) {
+    if (g.playerEliminated && g.continuedAfterVictory) {
       if (this.root.querySelector('[data-testid="city-loss-alert"]')) return true;
       const losses = (Array.isArray(g.playerCityLossAlerts) ? g.playerCityLossAlerts : []).filter(
         (m) => m && !this.shownLossAlerts.has(m)
