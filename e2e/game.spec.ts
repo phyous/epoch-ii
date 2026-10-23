@@ -2204,7 +2204,8 @@ test.describe('Epoch II', () => {
       }).__epochGame;
       return g.cities.find((c) => c.civId === g.config.playerCivId)!.production;
     });
-    expect(afterClose).toBeNull();
+    // ENDTURN-REOPENS-PROD-DIALOG (b182-6): closing keeps the finished unit (Civ II repeat), not Idle.
+    expect(afterClose).toBe('warrior');
 
     // HUD / Advisors reachable (was blocked behind modal)
     await page.getByTestId('btn-advisors').click();
@@ -2228,6 +2229,9 @@ test.describe('Epoch II', () => {
         u.fortified = true;
         u.orders = 'sleep';
       }
+      // b182-6: ✕ kept the warrior; idle the city again so the box re-surfaces.
+      const city = (g as unknown as { cities: { civId: number; production: string | null }[] }).cities.find((c) => c.civId === p)!;
+      city.production = null;
       w.__epochApp.updateHUD();
       w.__epochApp.maybeShowProductionPicker();
     });

@@ -12800,8 +12800,8 @@ export class App {
       const g = this.game;
       const c = g && this.productionPickerCityId !== null ? g.cities.find((o) => o.id === this.productionPickerCityId) : undefined;
       // ENDTURN-REOPENS-PROD-DIALOG (b182-6): Civ II keeps building when the "What shall we
-      // build next?" box is closed: the finished unit again (Repeat), else the advisor's
-      // pick. The city is not left idle, so End Turn advances instead of reopening the box.
+      // build next?" box is closed: the finished unit again (Repeat). A city left idle (Ask,
+      // or a finished improvement) is not re-asked by Menu ▸ End Turn this turn.
       if (c && g && !c.production && this.cityAutoProd(c, coerceArrayProp<{ cityId: number; finishedId: string }>(g, 'playerProductionIdleQueue').find((e) => e.cityId === c.id)?.finishedId ?? c.lastBuilt ?? null) !== 'ask') {
         const q = coerceArrayProp<{ cityId: number; finishedId: string }>(g, 'playerProductionIdleQueue');
         const fin = q.find((e) => e.cityId === c.id)?.finishedId ?? c.lastBuilt ?? null;
@@ -12813,10 +12813,6 @@ export class App {
           }
         };
         let pick: string | null = fin && UNIT_TYPES.some((u) => u.id === fin) && ok(fin) ? fin : null;
-        if (!pick) {
-          const s = this.suggestProduction(c);
-          pick = ok(s) ? s : null;
-        }
         if (pick) {
           const unset = (c as { autoProd?: string }).autoProd == null;
           g.setProduction(c.id, pick);
