@@ -587,6 +587,8 @@ export class Game {
 
   /** Brief combat panel payload (player-involved fights only). Not persisted. */
   lastCombatFeedback: (CombatFeedbackData & {
+    /** DEFEAT-FLOAT-WRONG-SPOT (b180-15): where this fight was (lastCombatAt is any later fight). */
+    at?: { x: number; y: number };
     log: string;
     attackerWins: boolean;
     defenderDied: boolean;
@@ -1724,6 +1726,7 @@ export class Game {
         seq: this.combatFeedbackSeq,
         attackerCivId,
         defenderCivId,
+        ...(at ? { at: { x: at.x, y: at.y } } : {}),
       };
       if (attackerCivId === player) {
         this.playerAttackFeedbackQueue.push(this.lastCombatFeedback);
@@ -6576,6 +6579,14 @@ export class Game {
     }
     if (perTurn <= 0) return null;
     return Math.max(1, Math.ceil(remain / perTurn));
+  }
+
+  /**
+   * PROD-ETA-MISMATCH: the one production ETA every surface shows (map label, Cities
+   * advisor, city window): End Turn's net shields (cityNetShields) into productionTurns.
+   */
+  productionEta(city: City, yld: CityYield = this.cityYield(city), prodId: string | null = city.production): number | null {
+    return this.productionTurns(city, this.cityNetShields(city, yld, prodId), prodId);
   }
 
   /** The current build's box is full (bought this turn): it completes at turn end. */

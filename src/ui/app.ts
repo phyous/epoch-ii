@@ -2880,9 +2880,26 @@ export class App {
     const r = this.renderer;
     if (!g || !r) return null;
     const { sx, sy } = this.canvasPoint(e.clientX, e.clientY);
-    const t = r.pickTile(sx, sy, g);
+    const t = this.pickMapTile(sx, sy);
     if (t.x < 0 || t.y < 0 || t.x >= g.map.width || t.y >= g.map.height) return null;
     return t;
+  }
+
+  /**
+   * HOVER-ODDS-MISSING (b180-15): a city's name plate covers the tiles below the city, so an
+   * enemy stack standing there was picked as the city: no odds badge, and a tap opened the city.
+   * With an attacker selected and a target under the plate, the target wins (hover and tap).
+   */
+  pickMapTile(sx: number, sy: number): { x: number; y: number; unitId?: number; label?: boolean } {
+    const g = this.game!;
+    const r = this.renderer!;
+    const t = r.pickTile(sx, sy, g);
+    if (!t.label || this.gotoMode || this.targetMode) return t;
+    const raw = r.screenToTile(sx, sy, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    if (raw.x === t.x && raw.y === t.y) return t;
+    if (raw.x < 0 || raw.y < 0 || raw.x >= g.map.width || raw.y >= g.map.height) return t;
+    const pv = this.attackPreviewAt(raw.x, raw.y, true);
+    return pv && pv.kind !== 'blocked' ? { x: raw.x, y: raw.y } : t;
   }
 
   onMapTap(e: PointerEvent): void {
@@ -3002,6 +3019,12 @@ export class App {
     if (own.length === 1) {
       g.selectTile(x, y, { unitId: own[0]!.id });
       this.updateHUD();
+      return;
+    }
+    // ENEMY-CLICK-NO-INFO (b180-15): with nothing of ours selected, a click on a foreign unit
+    // tells what it is (the tile info card: nation, unit, ATK/DEF, HP), as Civ II's unit info does.
+    if (!mine && !city && own.length === 0 && tile?.visible[pid] && g.unitsAt(x, y).some((u) => u.civId !== pid && u.embarkedOn === null && g.unitVisibleTo(u, pid))) {
+      this.showTileInfo(x, y, clientX, clientY, true);
       return;
     }
     const before = mine ? { x: mine.x, y: mine.y, moves: mine.movesLeft } : null;
@@ -4340,7 +4363,7 @@ export class App {
     // GOTO-HOVER-OFF-BY-ONE (b176-6, Goto to Eridu): the hover took the raw iso tile while a tap
     // takes pickTile (a city's name plate, drawn over the tile below, is the city), so the Goto
     // highlight sat one tile south of where the order would go. Hover what a tap would pick.
-    const picked = r.pickTile(sx, sy, g);
+    const picked = this.pickMapTile(sx, sy);
     const tile = { x: picked.x, y: picked.y };
     if (tile.x !== r.hoverX || tile.y !== r.hoverY) this.requestRender();
     r.hoverX = tile.x;
@@ -5687,13 +5710,16 @@ export class App {
         ${emptyState({ compact: true, surface: 'oak', icon: 'quill', line: 'A quiet year. Nothing needs your attention.', testId: 'turn-report-quiet' })}`;
       this.turnReportItems = [];
       el.classList.add('turn-report--quiet');
+      this.root.querySelector('.mo-ribbon')?.remove();
       el.classList.remove('hidden');
       this.armTurnReportFade(3500);
       return;
     }
     el.classList.remove('turn-report--quiet');
     const lastLoss = lossItems.length ? Math.max(...lossItems.map((it) => picks.indexOf(it))) + 1 : 0;
-    const shown = picks.slice(0, Math.max(6, lead.length + battleFollow.length + world.length + terrainLines.length + 3, lastLoss));
+    // REPORT-COLLAPSES-AT-6 (b180-15): the list scrolls, so it holds a full turn (12) before
+    // folding the rest into "+N more"; it used to hide 2 of 8 behind the link.
+    const shown = picks.slice(0, Math.max(12, lead.length + battleFollow.length + world.length + terrainLines.length + 3, lastLoss));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
     el.innerHTML = `
@@ -5713,6 +5739,9 @@ export class App {
       </ul>
       ${more > 0 ? `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">+${more} more — open the log</button>` : `<button type="button" class="turn-report-more" data-testid="btn-turn-report-log">Open the full log</button>`}`;
     this.turnReportItems = shown;
+    // REPORT-TITLE-OVERLAP (b180-15): the year ribbon has had its moment; it no longer sits on
+    // the report's title.
+    this.root.querySelector('.mo-ribbon')?.remove();
     el.classList.remove('hidden');
     // Auto-fade after a while so it never parks over the map forever.
     this.armTurnReportFade(14000);
@@ -8824,7 +8853,10 @@ export class App {
     if (this.shownFeedbackSeqs.size > 50) this.shownFeedbackSeqs = new Set([...this.shownFeedbackSeqs].slice(-20));
     this.shownCombatFeedbackSeq = Math.max(this.shownCombatFeedbackSeq, fb.seq);
     this.clearAttackPreview();
-    if (g?.lastCombatAt && this.renderer) {
+    // DEFEAT-FLOAT-WRONG-SPOT (b180-15): the floater sits on this fight's tile, not on the
+    // latest fight anywhere (an AI-vs-AI battle by Sumer after ours at Caesarea).
+    const fbAt = fb.at ?? g?.lastCombatAt ?? null;
+    if (fbAt && g && this.renderer) {
       const pid = g.config.playerCivId;
       // Win/lose from the player's side (they may be the defender during the AI phase).
       // COMBAT-FLOATER-INVERTED-AFTER-LOAD: read the sides off the entry; the old guess
@@ -8838,10 +8870,10 @@ export class App {
         `${fb.defenderName} −${fb.damageToDefender}`,
       ].join(' · ');
       // Civ II: the losing unit explodes on the map.
-      if (fb.defenderDied || fb.attackerDied) this.renderer.bursts.push({ x: g.lastCombatAt.x, y: g.lastCombatAt.y, born: performance.now() });
+      if (fb.defenderDied || fb.attackerDied) this.renderer.bursts.push({ x: fbAt.x, y: fbAt.y, born: performance.now() });
       this.renderer.floaters.push({
-        x: g.lastCombatAt.x,
-        y: g.lastCombatAt.y,
+        x: fbAt.x,
+        y: fbAt.y,
         text: won ? (fb.defenderDied || fb.attackerDied ? 'Victory!' : 'Won') : 'Defeat',
         sub: `${hp} HP`,
         color: won ? '#6CD07A' : '#F06A58',
@@ -9276,7 +9308,7 @@ export class App {
     // BOUGHT-ETA-INFINITE: a full box (bought this turn) completes at turn end whatever the
     // rate (Game.productionTurns), so it reads 'next turn', never '∞'.
     const readyNow = g.productionReadyAtTurnEnd(city);
-    const prodTurnsN = prodId ? g.productionTurns(city, perTurn) : null;
+    const prodTurnsN = prodId ? g.productionEta(city, yld, prodId) : null; // PROD-ETA-MISMATCH: shared ETA
     // SIZE2-NOTICE-SPAM: a Settler-type build held for growth says what it waits for, not '∞'.
     const holdPop = UNIT_TYPES.find((u) => u.id === prodId)?.popCost ?? 0;
     const heldForSize = holdPop > 0 && city.size <= holdPop && prodTurnsN === null;
@@ -10880,7 +10912,7 @@ export class App {
                 <p class="tech-detail-blurb">${techBlurb(this.game, selectedTech)}</p>
                 <div class="tech-detail-section"><span class="lbl">Prerequisites</span><div class="tech-chip-row">${prereqs}</div></div>
                 <div class="tech-detail-section"><span class="lbl">Leads to</span><div class="tech-chip-row">${leads}</div></div>
-                <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${techUnlockText(this.game, selectedTech, unlock.text)}</span>`}</div></div>
+                <div class="tech-detail-section"><span class="lbl">Unlocks</span><div class="tech-unlocks">${unlockBits || `<span class="muted">${techBlurb(g, selectedTech)}</span>`}</div></div>
               </div>
             </div>`;
         })()

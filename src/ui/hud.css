@@ -885,7 +885,7 @@
 .hud2 .turn-report-year { margin-left: auto; font-size: var(--fs-caption); color: var(--ink-on-oak-muted); }
 .hud2 .turn-report-x { width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; color: var(--brass-200); background: transparent; border: 0; box-shadow: none; }
 .hud2 .turn-report-x .glyph { width: 18px; height: 18px; }
-.hud2 .turn-report-list { list-style: none; margin: 0; padding: 4px 6px; max-height: min(40dvh, 19rem); overflow: auto; }
+.hud2 .turn-report-list { list-style: none; margin: 0; padding: 4px 6px; max-height: min(56dvh, 30rem); overflow: auto; } /* REPORT-LIST-SCROLLS (b180-15) */
 .hud2 .turn-report-item {
   display: flex;
   align-items: center;
