@@ -757,11 +757,20 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
 export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boolean } = {}): void {
   const g = app.game;
   const canSave = !!g && !opts.fromTitle && !g.gameOver;
+  // SAVE-NAME-FIRST-CHAR-DROP (b205): a second open that lands while the player is already
+  // typing in a showing name field (a late or doubled open, or the screen flag changed under
+  // it) is a rebuild of that screen, not a fresh open: it never re-prefills the default, which
+  // used to overwrite the first typed letter and select the default ('b183-1-end' saved as
+  // '183-1-end').
+  const liveOverlay = opts.fromTitle ? null : (app.root.querySelector('[data-testid="overlay"]') as HTMLElement | null);
+  const typingLive =
+    !!liveOverlay && !liveOverlay.classList.contains('hidden') && saveNameEdited &&
+    !!(liveOverlay.querySelector('[data-testid="saves-modal"] [data-testid="save-name-input"]') as HTMLInputElement | null)?.isConnected;
   const host = opts.fromTitle
     ? (app.root.querySelector('[data-testid="title-modal-host"]') as HTMLElement | null)
     : overlayEl(app);
   if (!host) return;
-  const wasOpen = !opts.fromTitle && app.screen === 'saves' && !host.hidden;
+  const wasOpen = (!opts.fromTitle && app.screen === 'saves' && !host.hidden) || typingLive;
   if (!opts.fromTitle) app.screen = 'saves';
   host.hidden = false;
   // SAVE-NAME-GARBLED-TYPING: opening fresh (not a mid-edit rebuild) starts from the default.

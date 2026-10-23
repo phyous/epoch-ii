@@ -26,7 +26,7 @@ export function isSpyUnit(u: Unit): boolean {
 }
 
 /** What an AI spy would do in `city` right now (null: nothing worth the trip). */
-export function aiSpyMission(game: Game, civ: CivState, city: City): SpyAction | null {
+export function aiSpyMission(game: Game, civ: CivState, city: City, unit?: Unit): SpyAction | null {
   const target = game.civs[city.civId];
   if (!target || !target.alive || target.isBarbarian || city.civId === civ.id) return null;
   if (!civ.met.includes(target.id)) return null;
@@ -34,8 +34,19 @@ export function aiSpyMission(game: Game, civ: CivState, city: City): SpyAction |
   const hostile = areAtWar(civ, target) || (treatyState(game, civ, target.id) === 'none' && effectiveAttitude(game, civ.id, target.id) < -40);
   if (!hostile) return null;
   const lack = target.techs.filter((t) => !civ.techs.includes(t)).length;
+  // AI-SPY-NEVER-POISONS (b205): as in Civ II, an AI Agent at war sometimes poisons a
+  // grown enemy city's water instead (it never did: only embassy / steal / sabotage).
+  if (poisonPick(game, civ, target, city, unit)) return 'poison';
   if (lack > 0) return 'steal_tech';
   return 'sabotage';
+}
+
+/** An Agent (not an Envoy) at open war, a city of size 3+, about one mission in four. */
+function poisonPick(game: Game, civ: CivState, target: CivState, city: City, unit?: Unit): boolean {
+  // Only decided on arrival (with the unit), so choosing a target city spends no rolls.
+  if (!unit || unit.typeId !== 'agent') return false;
+  if (!areAtWar(civ, target) || city.size < 3) return false;
+  return game.rng.chance(0.25);
 }
 
 /** Wanted Envoys/Agents: one while embassies are missing, one more in wartime. */
@@ -94,7 +105,8 @@ export function aiSpyAct(game: Game, u: Unit, city: City, action: SpyAction): vo
     adjustAttitude(target, actor.id, -10);
   } else if (action === 'poison' && r.success) {
     // RAVENNA-SHRINK-UNEXPLAINED (b204): a poisoned water supply shrank the city with no line.
-    logSpy(game, actor, target, city, `${aOrAn(who, true)} poisoned the water supply of ${city.name}: the city shrinks to size ${city.size}.`);
+    // AI-POISON-LOG-VIEW (b205): the victim's view, "Babylonian Agent poisoned…".
+    logSpy(game, actor, target, city, `${who} poisoned the water supply of ${city.name}: the city shrinks to size ${city.size}.`);
     adjustAttitude(target, actor.id, -10);
   } else if (!r.success && r.consumed) {
     logSpy(game, actor, target, city, `${aOrAn(who, true)} was caught in ${city.name}.`);
@@ -115,7 +127,7 @@ export function runAiSpies(game: Game, civ: CivState, spies: Unit[]): void {
     // Standing in a foreign city: act now.
     const here = game.cityAt(u.x, u.y);
     if (here && here.civId !== civ.id) {
-      const act = aiSpyMission(game, civ, here);
+      const act = aiSpyMission(game, civ, here, u);
       if (act) {
         aiSpyAct(game, u, here, act);
         continue;

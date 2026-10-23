@@ -273,7 +273,9 @@
   .ds .score-table tfoot tr { border-bottom: 0; border-top: 2px solid var(--brass-500); }
   .ds .score-table tfoot th, .ds .score-table tfoot td { border-top: 0; }
   .ds .score-table tfoot .score-detail { display: none; }
-  .ds .hof-table td:last-child, .ds .hof-table th:last-child { display: none; }
+  /* HOF-GAME-COLUMN-390 (b205): keep the Game column; tighten the cells instead of dropping it. */
+  .ds .hof-table th, .ds .hof-table td { padding: var(--sp-1); letter-spacing: 0.04em; }
+  .ds .hof-table td:first-child { width: 1.6em; }
 }
 
 /* Hall of Fame window on the title screen */

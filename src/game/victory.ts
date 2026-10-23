@@ -203,7 +203,7 @@ export function computeEmpireStats(civ: CivState, cities: City[], units: Unit[])
   const techs = new Set(civ.techs).size;
   const myUnits = units.filter((u) => u.civId === civ.id);
   return {
-    score: computeCivScore(civ, cities),
+    score: Math.max(0, computeCivScore(civ, cities)),
     cities: mine.length,
     techs,
     units: myUnits.length,
@@ -318,7 +318,8 @@ export function scoreVictory(civs: CivState[], cities: City[], year: number, ctx
   const alive = civs.filter((c) => c.alive && !c.isBarbarian && c.id !== BARBARIAN_CIV_ID && isInGameCiv(c));
   if (!alive.length) return null;
   const scores = alive
-    .map((c) => ({ civId: c.id, score: computeCivScore(c, cities, ctx) }))
+    // AI-SCORE-CLAMP (b205): every civ's shown score is floored at 0, like the player's.
+    .map((c) => ({ civId: c.id, score: Math.max(0, computeCivScore(c, cities, ctx)) }))
     .sort((a, b) => b.score - a.score || a.civId - b.civId);
   const top = scores[0]!;
   const def = CIVS[top.civId]!;
