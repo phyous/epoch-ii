@@ -201,3 +201,29 @@ test('CONQUEST-LABEL / PLAYER-ELIM-RECORD: the T259 QA save plays on to a plain 
   expect(r.elim?.turn).toBe(r.turn);
   expect(r.log.join('\n')).toContain('You have been eliminated');
 });
+
+test('SAVE-NAME-STALE-PREFILL: another game\'s last save name is never prefilled; the loaded game gets a fresh default', async ({ page }) => {
+  await tiny(page);
+  await page.evaluate(() => (window as unknown as W).__epochApp.showSaves());
+  const input = page.getByTestId('save-name-input');
+  await input.fill('b180-157-end');
+  await page.getByTestId('save-named-btn').click();
+  await expect(input).toHaveValue('b180-157-end');
+  await page.evaluate(() => (window as unknown as W).__epochApp.hideOverlay());
+  // Another game.
+  await page.evaluate(() => (window as unknown as W).__epochApp.showSaves());
+  await page.getByTestId('import-save').waitFor({ state: 'attached' });
+  await page.evaluate(() => { HTMLInputElement.prototype.click = function () {}; (document.querySelector('[data-testid="import-save"]') as HTMLElement).click(); });
+  await page.locator('#import-file-input').setInputFiles({ name: 'b180-auto-T259.export.json', mimeType: 'application/json', buffer: fx('b180-auto-T259.export.json.gz') });
+  await page.getByTestId('load-confirm-yes').click({ timeout: 15_000 });
+  await page.waitForFunction(() => (window as unknown as W).__epochGame?.turn === 259, null, { timeout: 30_000 });
+  await page.evaluate(() => { const a = (window as unknown as W).__epochApp; a.hideOverlay(); a.showSaves(); });
+  const v = await page.getByTestId('save-name-input').inputValue();
+  expect(v).not.toBe('b180-157-end');
+  expect(v).toMatch(/^Romans /);
+  // Its own name, once used, is offered again.
+  await page.getByTestId('save-name-input').fill('Rome T259');
+  await page.getByTestId('save-named-btn').click();
+  await page.evaluate(() => { const a = (window as unknown as W).__epochApp; a.hideOverlay(); a.showSaves(); });
+  await expect(page.getByTestId('save-name-input')).toHaveValue('Rome T259');
+});
