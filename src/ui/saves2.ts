@@ -180,6 +180,16 @@ function drawThumbCityMarkers(
   ctx.restore();
 }
 
+/**
+ * SAVE-OVERWRITE-UNCONFIRMED (b201): the named save a typed name would replace, if any
+ * (same rule as saveNamed: trimmed, case-insensitive), so the form can ask first.
+ */
+export function namedSaveFor(app: App, rawName: string): string | null {
+  const name = rawName.trim().slice(0, 48) || defaultSaveName(app);
+  const existing = listSaves().find((m) => m.kind === 'named' && (m.name ?? '').toLowerCase() === name.toLowerCase());
+  return existing ? (existing.name ?? name) : null;
+}
+
 /** Save the running game under a player-chosen name. Same name = overwrite that save. */
 export function saveNamed(app: App, rawName: string): { ok: boolean; key?: string; error?: string; evicted?: string[] } {
   const g = app.game;

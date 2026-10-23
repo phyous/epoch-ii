@@ -515,6 +515,27 @@ const evaluatingVictory = new WeakSet<object>();
 /** Civ II city spacing: a new city needs at least this many tiles (Chebyshev, diagonals count) to the nearest one. */
 export const CITY_MIN_SPACING = 2;
 
+/**
+ * REVOLUTION-NAMES-SENATE (b201): a government named apart from the advance that brings it
+ * (Senate ← The Republic) is named with that advance too, so the prompt reads as Civ II's
+ * "adopt The Republic?": "Senate (The Republic)".
+ */
+export function govPromptName(id: GovernmentId): string {
+  const gv = getGovernment(id);
+  const tech = gv.requires ? TECHS.find((t) => t.id === gv.requires)?.name : undefined;
+  return tech && !tech.toLowerCase().includes(gv.name.toLowerCase()) && !gv.name.toLowerCase().includes(tech.toLowerCase()) ? `${gv.name} (${tech})` : gv.name;
+}
+
+/**
+ * STACK-KILL-UNCLEAR (b201): the units a stack kill took, by kind ("Spearman, 2 Warriors,
+ * Archer"), so "5 units lost" says what died beyond the defender the player watched.
+ */
+export function stackLostList(names: string[]): string {
+  const n = new Map<string, number>();
+  for (const x of names) n.set(x, (n.get(x) ?? 0) + 1);
+  return [...n].map(([k, c]) => (c > 1 ? `${c} ${k.endsWith('s') ? k : `${k}s`}` : k)).join(', ');
+}
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -1707,7 +1728,7 @@ export class Game {
     attackerCivId: number,
     defenderCivId: number,
     at?: LogAt,
-    detail?: { attacker?: Unit; defender?: Unit; stackLost?: number }
+    detail?: { attacker?: Unit; defender?: Unit; stackLost?: number; stackNames?: string[] }
   ): void {
     const player = this.config.playerCivId;
     const playerInvolved = attackerCivId === player || defenderCivId === player;
@@ -1716,7 +1737,7 @@ export class Game {
       // DEATH-NOTICE-LOCATION (b178): a notice that one of our units died says where.
       const ours = (result.defenderDied && defenderCivId === player) || (result.attackerDied && attackerCivId === player);
       const where = ours && at ? this.combatPlaceLabel(at.x, at.y) : '';
-      result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0, where);
+      result.log = this.combatLogText(result, detail.attacker, detail.defender, detail.stackLost ?? 0, where, detail.stackNames);
     }
     const civIds = [attackerCivId, defenderCivId];
     this.noteCasualties(result, attackerCivId, defenderCivId, at, detail);
@@ -1817,10 +1838,10 @@ export class Game {
   }
 
   /** Nation-named combat line (see recordCombat). */
-  combatLogText(result: CombatResult, attacker: Unit, defender: Unit, stackLost: number, where = ''): string {
+  combatLogText(result: CombatResult, attacker: Unit, defender: Unit, stackLost: number, where = '', stackNames?: string[]): string {
     const a = this.unitLabel(attacker);
     const d = this.unitLabel(defender);
-    const stack = `${where ? ` ${where}` : ''}${stackLost > 0 ? ` (${stackLost + 1} units lost)` : ''}`;
+    const stack = `${where ? ` ${where}` : ''}${stackLost > 0 ? ` (${stackLost + 1} units lost${stackNames?.length ? `: ${stackLostList([this.getUnitType(defender.typeId).name, ...stackNames])}` : ''})` : ''}`;
     // COMBAT-PROMOTED-AMBIGUOUS: "(promoted)" after the loser's name read as if the dead unit
     // was promoted; name the winner instead ("…; the Artillery is now a veteran").
     const promoted = (u: Unit) => `; ${promotedClause(this.getUnitType(u.typeId).name, u.civId === this.config.playerCivId ? 'your' : 'the')}`;
@@ -3526,15 +3547,17 @@ export class Game {
       // Bombers end their turn; Fighters spend one move point and may fly home.
       unit.movesLeft = ut.bombard ? 0 : Math.max(0, Math.round((unit.movesLeft - 1) * 3) / 3);
       let stackLost = 0;
+      let stackNames: string[] = [];
       if (result.defenderDied) {
         this.removeUnit(defender, 'combat');
         if (!city && airTile.improvement !== 'fortress') {
           const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
+          stackNames = rest.map((u) => this.getUnitType(u.typeId).name);
           for (const u of rest) this.removeUnit(u, 'combat');
           stackLost = rest.length;
         }
       }
-      this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
+      this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost, stackNames });
       if (result.attackerDied || consumedOnAttack(unit)) {
         // Cruise missiles are spent on impact (and never promoted: see consumedOnAttack).
         this.removeUnit(unit, result.attackerDied ? 'combat' : 'spent');
@@ -3761,17 +3784,19 @@ export class Game {
     unit.fortifyTurns = 0;
 
     let stackLost = 0;
+    let stackNames: string[] = [];
     if (result.defenderDied) {
       this.removeUnit(defender, 'combat');
       // Stack kill: outside a city or fortress, every unit on the tile dies with its defender.
       if (!city && tile.improvement !== 'fortress') {
         const rest = this.unitsAt(x, y).filter((u) => u.civId === defender.civId);
+        stackNames = rest.map((u) => this.getUnitType(u.typeId).name);
         for (const u of rest) this.removeUnit(u, 'combat');
         stackLost = rest.length;
       }
     }
     // One nation-named line per fight, stack losses included ("… (6 units lost)").
-    this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost });
+    this.recordCombat(result, unit.civId, defender.civId, { x, y }, { attacker: unit, defender, stackLost, stackNames });
     // LOG-ORDER-POP-LOSS-BEFORE-KILL: the fight's line first, then what it cost the city
     // (the newest-first log used to show the pop loss under the next fight's line).
     if (result.defenderDied && defCity) this.cityLosesDefender(defCity, unit);
@@ -5844,7 +5869,7 @@ export class Game {
     this.pendingPrompts = this.pendingPrompts.filter((p) => p !== prev);
     const techId = getGovernment(choices[0]!).requires ?? null;
     const techLabel = techId ? (TECHS.find((t) => t.id === techId)?.name ?? techId) : 'new ideas';
-    const names = governments.map((g) => getGovernment(g).name).join(' or ');
+    const names = governments.map((g) => govPromptName(g)).join(' or ');
     this.pendingPrompts.push({
       id: this.nextPromptId++,
       turn: this.turn,
