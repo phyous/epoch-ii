@@ -74,7 +74,7 @@ import {
   type GameMap,
 } from './map';
 import { findPath, landStepCost } from './pathfinding';
-import { tileAt, wrapX, cheb, dist, inMap, dxw, wrapCamX } from './geo';
+import { tileAt, wrapX, cheb, dist, dist2, inMap, dxw, wrapCamX } from './geo';
 import {
   resolveCombat,
   resolveBombard,
@@ -1808,7 +1808,9 @@ export class Game {
     for (const c of this.cities) {
       if (c === exclude) continue;
       if (c.civId !== p && !tileAt(this.map, c.x, c.y)?.explored[p]) continue;
-      const d = cheb(this.map, c.x, c.y, x, y);
+      // GOTO-NEAR-WRONG-CITY (b198): Chebyshev ties (3 east vs 3 diagonal) went to whichever
+      // city came first; break them by real (Euclidean) distance so the closer one is named.
+      const d = cheb(this.map, c.x, c.y, x, y) + dist2(this.map, c.x, c.y, x, y) / 1e6;
       if (d < bd) { bd = d; best = c; }
     }
     return best ? `near ${best.name}` : 'far from any known city';

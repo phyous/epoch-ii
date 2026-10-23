@@ -417,17 +417,8 @@ const TITLE_GOVS: [string, string, string][] = [
 
 
 
-/**
- * B196 RESEARCH-COST-TEXT: the one way a research cost is written: "N beakers · T turns"
- * ("≥N beakers" for a locked advance, "—" when known; turns omitted when null, "∞ turns"
- * plus `inf` when no science comes in). Tree nodes, tooltips, detail pane and picker share it.
- */
-export function researchCostText(cost: string | number, turns: number | null, inf = ''): string {
-  const c = String(cost);
-  const head = c === '—' ? c : `${c} beakers`;
-  if (turns === null) return head;
-  return `${head} · ${Number.isFinite(turns) ? plural(turns, 'turn') : `∞ turns${inf}`}`;
-}
+export { researchCostText } from '../game/researchText';
+import { researchCostText } from '../game/researchText';
 
 /** Tech tree detail: the progress row's time left (∞ when no beakers come in). */
 function techProgEta(turns: number | null): string {
@@ -13908,11 +13899,14 @@ export class App {
     layer.className = 'confirm-layer';
     layer.dataset.testid = 'load-confirm';
     const year = fmtYear(g.year);
+    // LOAD-CONFIRM-TURN-BLANK (b198): a missing or 0 turn printed "(turn , 4000 BC)".
+    const tn = Number(g.turn);
+    const when = Number.isFinite(tn) && tn >= 1 ? `turn ${Math.floor(tn)}, ${year}` : year;
     layer.innerHTML = `
       <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="load-confirm-title">
         <div class="civ2-titlebar"><span class="title-text" id="load-confirm-title">Load saved game?</span></div>
         <div class="modal-body">
-          <p>The game in progress (turn ${g.turn}, ${year}) will be replaced. Anything since your last save is lost.</p>
+          <p>The game in progress (<span data-testid="load-confirm-when">${when}</span>) will be replaced. Anything since your last save is lost.</p>
           <div class="btn-row">
             <button type="button" data-testid="load-confirm-no">Keep playing</button>
             <button type="button" class="primary" data-testid="load-confirm-yes">Load</button>
