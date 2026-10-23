@@ -4593,7 +4593,7 @@ test.describe('Epoch II', () => {
     if (!setup.ok) return;
     expect(setup.adjCan).toBe(false);
     expect(setup.adjFound).toBe(false);
-    expect(setup.adjTitle).toMatch(/Too close to another city/i);
+    expect(setup.adjTitle).toMatch(/^Too close to .+ \(cities must be at least 2 tiles apart\)\.$/);
     expect(setup.adjText).toMatch(/Too Close/i);
     expect(setup.farCan).toBe(true);
     expect(setup.farTitle).toBe('Found a city here');

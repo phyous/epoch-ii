@@ -7244,7 +7244,7 @@ export class App {
           : cityHere
             ? 'Tile already has a city'
             : tooClose
-              ? 'Too close to another city (including diagonals)'
+              ? g.tooCloseReason(u.x, u.y)
               : 'Cannot found city on this tile';
         const FB = P;
         FB[FB.length] = btn('found', foundLabel, glyph('found'), {

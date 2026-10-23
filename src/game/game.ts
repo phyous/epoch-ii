@@ -509,6 +509,9 @@ const STARVED_LEND_COOLDOWN_TURNS = 3;
  */
 export const ZOC_PINNED_MSG = 'Enemy units pin this unit: no step from one enemy-adjacent tile to another (zone of control). Attack or move out first.';
 
+/** Civ II city spacing: a new city needs at least this many tiles (Chebyshev, diagonals count) to the nearest one. */
+export const CITY_MIN_SPACING = 2;
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -2747,9 +2750,8 @@ export class Game {
     // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
     let tooClose = '';
     if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy)) {
-      const near = this.cities.find((c) => cheb(this.map, c.x, c.y, gx, gy) < 2);
-      tooClose = ` Too close to ${near ? near.name : 'another city'} to found a city there.`;
-      this.statusMessage = `${name}: that spot is too close to ${near ? near.name : 'another city'} to found a city.`;
+      tooClose = ` ${this.tooCloseReason(gx, gy)}`;
+      this.statusMessage = `${name}: ${this.tooCloseReason(gx, gy)}`;
     }
     this.log(`${name} ordered to Goto ${this.combatPlaceLabel(gx, gy)}.${tooClose}`, 'info', { x: gx, y: gy }, [unit.civId]);
     const moved = this.advanceGoto(unit);
@@ -2907,8 +2909,7 @@ export class Game {
       // (a city within 1 tile) says why, instead of a bare "arrived".
       let why = '';
       if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) {
-        const near = this.cities.find((c) => cheb(this.map, c.x, c.y, unit.x, unit.y) < 2);
-        why = ` Too close to ${near ? near.name : 'another city'} to found a city here.`;
+        why = ` ${this.tooCloseReason(unit.x, unit.y)}`;
       }
       this.log(`${ut.name} arrived at destination.${why}${sighted}`, sighted ? 'combat' : 'info', unit);
       if (this.units.includes(unit)) this.noteArrival(unit);
@@ -4668,6 +4669,15 @@ export class Game {
     }
   }
 
+  /**
+   * TOO-CLOSE-STATES-RULE (b182): why a Settler cannot found at (x,y), with the rule:
+   * "Too close to Rome (cities must be at least 2 tiles apart)."
+   */
+  tooCloseReason(x: number, y: number): string {
+    const near = this.cities.find((c) => cheb(this.map, c.x, c.y, x, y) < CITY_MIN_SPACING);
+    return `Too close to ${near ? near.name : 'another city'} (cities must be at least ${CITY_MIN_SPACING} tiles apart).`;
+  }
+
   /** True if (x,y) is within Chebyshev distance < 2 of any city (ortho/diagonal adjacent or same tile). */
   tooCloseToCity(x: number, y: number): boolean {
     const cities = Array.isArray(this.cities) ? this.cities : [];
@@ -4679,7 +4689,7 @@ export class Game {
       const cy = Number(c?.y);
       if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
       // Chebyshev: max(|dx|,|dy|) — MUST include diagonals (not Manhattan).
-      if (cheb(this.map, cx, cy, tx, ty) < 2) return true;
+      if (cheb(this.map, cx, cy, tx, ty) < CITY_MIN_SPACING) return true;
     }
     return false;
   }
