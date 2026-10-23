@@ -81,3 +81,27 @@ test('DEFEAT-FLOAT-WRONG-SPOT: the Defeat floater sits on our fight, not on a la
   });
   expect(fl.f).toEqual(fl.want);
 });
+
+test('ENEMY-CLICK-NO-INFO: clicking a foreign unit with nothing selected opens its info card', async ({ page }) => {
+  await tiny(page);
+  const t = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const p = g.config.playerCivId;
+    const mc = g.cities.find((c: any) => c.civId === p);
+    const ai = g.cities.find((c: any) => c.civId !== p);
+    let spot: any = null;
+    for (let dy = -2; dy <= 2 && !spot; dy++) for (let dx = -2; dx <= 2 && !spot; dx++) {
+      const x = mc.x + dx, y = mc.y + dy; const tl = g.map.tiles[y]?.[x];
+      if (Math.max(Math.abs(dx), Math.abs(dy)) === 2 && tl && tl.terrain !== 'ocean' && tl.terrain !== 'coast' && !g.unitsAt(x, y).length && !g.cityAt(x, y)) spot = { x, y };
+    }
+    g.spawnUnit(ai.civId, 'catapult', spot.x, spot.y);
+    g.refreshVision?.();
+    g.selectedUnitId = null; g.cameraX = spot.x; g.cameraY = spot.y; w.__epochApp.updateHUD(); w.__epochApp.requestRender();
+    return spot;
+  });
+  await page.waitForTimeout(300);
+  const pt = await tileCenter(page, t.x, t.y);
+  await page.mouse.click(pt.x, pt.y);
+  const box = page.getByTestId('tile-info');
+  await expect(box).toBeVisible();
+  await expect(box).toContainText('Catapult');
+});

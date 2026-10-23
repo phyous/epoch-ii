@@ -3011,6 +3011,12 @@ export class App {
       this.updateHUD();
       return;
     }
+    // ENEMY-CLICK-NO-INFO (b180-15): with nothing of ours selected, a click on a foreign unit
+    // tells what it is (the tile info card: nation, unit, ATK/DEF, HP), as Civ II's unit info does.
+    if (!mine && !city && own.length === 0 && tile?.visible[pid] && g.unitsAt(x, y).some((u) => u.civId !== pid && u.embarkedOn === null && g.unitVisibleTo(u, pid))) {
+      this.showTileInfo(x, y, clientX, clientY, true);
+      return;
+    }
     const before = mine ? { x: mine.x, y: mine.y, moves: mine.movesLeft } : null;
     const prevStatus = g.statusMessage;
     g.statusMessage = '';
