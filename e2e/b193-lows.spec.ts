@@ -94,3 +94,24 @@ test('REPORT-COVERS-TOASTS: the turn report sits clear of the top-right toast st
   expect(o.r.l).toBeGreaterThanOrEqual(0);
   expect(o.r.w).toBeGreaterThanOrEqual(280);
 });
+
+test('PALACE-CARD-BLOCKS-ENDTURN: End Turn through the palace card puts it off (Later) and ends the turn', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await tiny(page, { moments: 'full' });
+  const t0 = await page.evaluate(() => (window as unknown as W).__epochGame.turn);
+  const pts0 = await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp;
+    void a.moments.demo('palace');
+    return (window as unknown as W).__epochGame.presentation?.palace?.points ?? 0;
+  });
+  await expect(page.getByTestId('moment-palace')).toBeVisible();
+  // End Turn needs nothing else first (no unit waiting).
+  await page.evaluate(() => { const g = (window as unknown as W).__epochGame; for (const u of g.units) if (u.civId === g.config.playerCivId) u.movesLeft = 0; (window as unknown as W).__epochApp.updateHUD(); });
+  await page.waitForTimeout(1500);
+  const b = await page.getByTestId('btn-endturn').boundingBox();
+  await page.mouse.click(b!.x + b!.width / 2, b!.y + b!.height / 2);
+  await expect(page.getByTestId('moment-palace')).toBeHidden({ timeout: 5000 });
+  await page.waitForFunction((t) => (window as unknown as W).__epochGame.turn === t + 1, t0, { timeout: 30_000 });
+  const pts1 = await page.evaluate(() => (window as unknown as W).__epochGame.presentation?.palace?.points ?? 0);
+  expect(pts1).toBeGreaterThanOrEqual(pts0);
+});

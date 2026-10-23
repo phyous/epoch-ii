@@ -481,6 +481,27 @@ export class Moments {
           return;
         }
       }
+      // PALACE-CARD-BLOCKS-ENDTURN (b182): a decision card (the palace) took the End Turn press
+      // and nothing happened. A card that can be put off (its Later) is put off and the turn
+      // ends; one that must be answered says so.
+      if (spec.blocking && !t.closest('button, a, input, select, label, [data-mo-interactive], .mo-card, .mo-hist-card')) {
+        const prev = layer.style.pointerEvents;
+        layer.style.pointerEvents = 'none';
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        layer.style.pointerEvents = prev;
+        const disc = under?.closest('[data-testid="btn-endturn"]') as HTMLElement | null;
+        if (disc && !layer.contains(disc)) {
+          const later = layer.querySelector('[data-testid="palace-later"]:not(:disabled)') as HTMLButtonElement | null;
+          if (later) {
+            this.endTurnPending = true;
+            later.click();
+            this.flushEndTurn();
+          } else {
+            this.app.showToast('Answer this first, then end the turn.');
+          }
+          return;
+        }
+      }
       if (t.closest('button, a, input, select, label, [data-mo-interactive]')) return;
       if (toFinal()) return;
       if (!spec.blocking) advance();
