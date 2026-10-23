@@ -775,6 +775,10 @@
 .combat-feedback-outcome.win { color: #1f6a2c; }
 .combat-feedback-outcome.lose { color: var(--chrome-war); }
 .combat-feedback-dmg { color: var(--chrome-oak-lo); }
+/* COMBAT-TEXT-LOW-CONTRAST: the plate is parchment, but .combat-feedback inherits the oak
+   palette (light --ink-muted / --ink); dark ink for the title and the muted damage line. */
+.combat-feedback .combat-feedback-title,
+.combat-feedback .combat-feedback-dmg.muted { color: var(--chrome-oak-lo); }
 @keyframes combat-feedback-in2 {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
