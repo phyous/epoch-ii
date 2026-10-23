@@ -92,6 +92,10 @@ export function aiSpyAct(game: Game, u: Unit, city: City, action: SpyAction): vo
   } else if (action === 'sabotage' && r.success) {
     logSpy(game, actor, target, city, `${aOrAn(who, true)} sabotaged production in ${city.name}!`);
     adjustAttitude(target, actor.id, -10);
+  } else if (action === 'poison' && r.success) {
+    // RAVENNA-SHRINK-UNEXPLAINED (b204): a poisoned water supply shrank the city with no line.
+    logSpy(game, actor, target, city, `${aOrAn(who, true)} poisoned the water supply of ${city.name}: the city shrinks to size ${city.size}.`);
+    adjustAttitude(target, actor.id, -10);
   } else if (!r.success && r.consumed) {
     logSpy(game, actor, target, city, `${aOrAn(who, true)} was caught in ${city.name}.`);
     if (action !== 'embassy') adjustAttitude(target, actor.id, -6);

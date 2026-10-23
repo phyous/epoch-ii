@@ -4679,6 +4679,9 @@ export class Game {
       year: this.logYear(),
     };
     if (this.victory) this.victory.final = out;
+    // SCORE-MISMATCH-POSTGAME (b204): the Known-civilizations row is CivState.score, refreshed
+    // at a different point of End Turn than this tally; the player's row is the frozen final.
+    if (this.victory) this.civs[pid]!.score = score;
     return out;
   }
 
@@ -10235,6 +10238,9 @@ export class Game {
         v.message = e.message;
       }
     }
+    // SCORE-MISMATCH-POSTGAME (b204): a save from before the fix keeps a stale running score
+    // beside the frozen final; the final wins everywhere.
+    if (g.victory?.final && g.civs[data.config.playerCivId]) g.civs[data.config.playerCivId]!.score = g.victory.final.score;
     g.screen = g.victory && !g.continuedAfterVictory
       ? g.victory.winnerCivId === data.config.playerCivId
         ? 'victory'

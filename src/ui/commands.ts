@@ -229,6 +229,7 @@ export const COMMANDS: Command[] = [
   { id: 'historians', group: 'world', label: "Historians' Report", run: (a) => showHistorians(a) },
   { id: 'top5', group: 'world', label: 'Top 5 Cities', keys: [k('F8')], run: (a) => showWorldReport(a, 'top5') },
   { id: 'score', group: 'world', label: 'Civilization Score', keys: [k('F9')], visible: (a) => typeof x(a).showScore === 'function', run: (a) => x(a).showScore?.() },
+  { id: 'hof', group: 'world', label: 'Hall of Fame', run: (a) => a.showHallOfFame() },
   { id: 'demographics', group: 'world', label: 'Demographics', keys: [k('F11')], run: (a) => showWorldReport(a, 'demographics') },
   { id: 'space', group: 'world', label: 'Spaceships', keys: [k('F12')], existing: 'btn-space', run: (a) => a.showSpaceship() },
   // Cheat (shown while cheat mode is on)
