@@ -473,7 +473,12 @@ export function eliminationCopy(
       : v.type === 'retired'
       ? `you retired in ${decidedAt}${v.winnerCivId === pid ? ', leading history' : `, with the ${CIVS[v.winnerCivId]?.name ?? 'rivals'} leading history`}`
       : `${winner} won ${kind[v.type] ?? 'a'} victory in ${decidedAt}`;
-  const result = `The game was already decided: ${outcome}. That result and your final score of ${final.score} stand.`;
+  // B195: our fall WAS the conquest (the last rival standing took our last city): say so
+  // plainly, as Civ II does, not "The game was already decided … Type: conquest".
+  const sameFall = v.type === 'conquest' && v.winnerCivId !== pid && final.turn === elim.turn;
+  const result = sameFall
+    ? `The ${CIVS[v.winnerCivId]?.name ?? 'rivals'} conquered the world in ${decidedAt}. Your final score of ${final.score} stands.`
+    : `The game was already decided: ${outcome}. That result and your final score of ${final.score} stand.`;
   const milestone = `The ${CIVS[pid]?.name ?? 'player'} were eliminated${elim.lastCity ? ` (${elim.lastCity} fell)` : ''}`;
   return { lead: esc(lead), result: esc(result), milestone };
 }
@@ -6107,6 +6112,8 @@ export class App {
     const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
     const stack = this.root.querySelector('[data-testid="notif-stack"]') as HTMLElement | null;
     if (!el || el.classList.contains('hidden')) return;
+    const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
+    if (toast && !toast.classList.contains('hidden')) requestAnimationFrame(() => this.placeToast(toast));
     el.style.removeProperty('left');
     el.style.removeProperty('width');
     el.style.removeProperty('transform');
@@ -8848,6 +8855,12 @@ export class App {
           .filter(visible)
           .map((el) => el.getBoundingClientRect())
           .filter((r) => r.width > 60);
+    // B195 TOAST-OVER-REPORT-390: on a phone the toast's top spot is the turn report's title
+    // bar; a toast stacks below the open report instead of covering it.
+    if (!visible(modal)) {
+      const rep = this.root.querySelector('[data-testid="turn-report"]');
+      if (visible(rep) && !rep.classList.contains('hidden') && getComputedStyle(rep).visibility !== 'hidden') controls.push(rep.getBoundingClientRect());
+    }
     if (!controls.length) return;
     const hits = (r: DOMRect) => controls.some((c) => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
     let tr = toast.getBoundingClientRect();
@@ -12945,6 +12958,15 @@ export class App {
       top = (sr?.top ?? 60) + 64;
       if (sr) left = Math.max(8, sr.left + (sr.width - bw) / 2);
       el.dataset.side = 'none';
+      // B195 TIP-OVER-COACH-1024: the controls strip (and the autosave warning) share the top
+      // centre; a map tip goes below whichever of them it would cover.
+      for (const sel of ['[data-testid="coach-strip"]', '[data-testid="autosave-warning"]']) {
+        const o = this.root.querySelector(sel) as HTMLElement | null;
+        if (!o || o.hidden || getComputedStyle(o).visibility === 'hidden') continue;
+        const r = o.getBoundingClientRect();
+        if (!r.width || r.left >= left + bw || r.right <= left) continue;
+        if (top < r.bottom && top + bh > r.top) top = r.bottom + 8;
+      }
     }
     el.style.left = `${Math.round(left)}px`;
     el.style.top = `${Math.round(Math.max(4, top))}px`;
@@ -13619,7 +13641,7 @@ export class App {
             <p class="t-lead eg__msg" data-testid="victory-message">${elimHtml ? elimHtml.lead : win || v.type === 'retired' ? v.message : esc(defeatLead(g, v))}</p>
             ${elimHtml ? `<p class="eg__msg" data-testid="eliminated-result">${elimHtml.result}</p>` : ''}
             ${standing ? `<p class="eg__msg" data-testid="defeat-cities">${esc(standing)}</p>` : ''}
-            <p class="eg__meta">Type: ${v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
+            <p class="eg__meta" data-testid="end-meta">${({ conquest: 'Conquest', science: 'Space race', score: 'Time limit', retired: 'Retired', wonder: 'Wonder', eliminated: 'Eliminated' } as Record<string, string>)[v.type] ?? v.type} · Turns: ${g.turn} · Year: ${fy(g.year)}</p>
             ${barbNote}
             <div class="eg__rating" data-testid="end-rating">
               <h2 class="t-h2" data-testid="end-ruler-title">${esc(leader)} ${esc(final.title)}</h2>
