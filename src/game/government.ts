@@ -18,7 +18,7 @@ import { plural } from './plural';
 export const GOVERNMENTS: GovernmentDef[] = [
   {
     id: 'autocracy',
-    name: 'Autocracy',
+    name: 'Despotism',
     corruption: 1.4,
     production: 1.0,
     science: 1.0,
@@ -79,7 +79,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
   },
   {
     id: 'senate',
-    name: 'Senate',
+    name: 'The Republic',
     corruption: 0.7,
     production: 1.0,
     science: 1.0,
@@ -112,7 +112,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
   },
   {
     id: 'commonwealth',
-    name: 'Commonwealth',
+    name: 'Democracy',
     corruption: 0.3,
     production: 1.0,
     science: 1.0,
@@ -141,7 +141,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
   },
   {
     id: 'collective',
-    name: 'Collective',
+    name: 'Communism',
     corruption: 0.5,
     production: 1.0,
     science: 1.0,
@@ -172,7 +172,7 @@ export const GOVERNMENTS: GovernmentDef[] = [
   },
   {
     id: 'creed',
-    name: 'Creed',
+    name: 'Fundamentalism',
     corruption: 0.6,
     production: 1.0,
     science: 0.5,

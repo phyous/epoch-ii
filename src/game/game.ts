@@ -2912,11 +2912,11 @@ export class Game {
       if (unit.civId === this.config.playerCivId && unit.gotoPath?.length && this.checkOrderInterrupt(unit)) break;
     }
     if (unit.orders === 'goto' && unit.gotoPath?.length && this.gotoGivesUp(unit, moved)) {
+      const line = this.gotoGiveUpLine(unit, gotoAim ?? goal, ut.domain === 'sea');
       this.clearGoto(unit);
-      const through = ut.domain === 'sea' ? 'no coastal way there has turned up through the unexplored waters' : 'no way there has turned up through the unexplored land';
       const why = ut.domain === 'sea' ? `No coastal way to a spot ${this.combatPlaceLabel(goal.x, goal.y)} has turned up through the unexplored waters.` : `No way to a spot ${this.combatPlaceLabel(goal.x, goal.y)} has turned up through the unexplored land.`;
       // GOTO-GIVEUP-MSG-HIDDEN: tagged with the owner so the turn report and ticker show it.
-      this.log(`${ut.name} gave up its Goto ${this.combatPlaceLabel(goal.x, goal.y)}: ${through}.`, 'info', unit, [unit.civId]);
+      this.log(line, 'info', unit, [unit.civId]);
       if (unit.civId === this.config.playerCivId) this.lastMoveBlock = { unitId: unit.id, reason: why };
       return moved;
     }
@@ -3012,7 +3012,18 @@ export class Game {
     // as long and the unit drifts away from the goal for as long as the inlet is deep), so
     // no turn count tells them apart. A land unit whose goal is on its own landmass always
     // has a way there; it keeps following the coast and arrives (as before #123).
-    return !(goal && this.sameLandmass(unit, goal.x, goal.y));
+    // GOTO-NEVER-RESOLVES (b203): the same-landmass exemption is not forever. QA watched a
+    // unit keep its Goto 12 turns through unexplored land with no word; after twice the
+    // stall limit with no progress at all it stops and says so.
+    if (goal && this.sameLandmass(unit, goal.x, goal.y)) return unit.gotoStall >= GOTO_GIVE_UP_TURNS * 2;
+    return true;
+  }
+
+  /** The give-up line for a stalled Goto, in the "stopped N tiles short" form. */
+  gotoGiveUpLine(unit: Unit, goal: { x: number; y: number }, sea: boolean): string {
+    const turns = unit.gotoStall ?? GOTO_GIVE_UP_TURNS;
+    const why = `${sea ? 'no coastal way there has turned up through the unexplored waters' : 'no way there has turned up through the unexplored land'} (${turns} turns without progress)`;
+    return this.gotoStopLine(unit, goal, why, 'gave up its Goto');
   }
 
   /** A land unit standing on land, with the goal on the same landmass (always walkable). */

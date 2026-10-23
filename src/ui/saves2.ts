@@ -340,10 +340,15 @@ export function pickImportFile(app: App, fromTitle: boolean, onStored?: () => vo
     handled = true;
     const sig = `${f.name}|${f.size}|${f.lastModified}`;
     const now = Date.now();
-    if (lastImport && lastImport.sig === sig && now - lastImport.at < IMPORT_DEDUPE_MS) return;
+    if (lastImport && lastImport.sig === sig && (lastImport.pending || now - lastImport.at < IMPORT_DEDUPE_MS)) {
+      // IMPORT-DEDUPE-GAP (b203): a skipped duplicate says so.
+      app.showToast('Already imported');
+      return;
+    }
     lastImport = { sig, at: now, pending: true };
     const r = importSaveText(await f.text(), f.name);
-    lastImport = { sig, at: Date.now(), key: r.key, pending: false };
+    // Only a successful import is remembered: a bad file picked again is read again.
+    lastImport = r.ok ? { sig, at: Date.now(), key: r.key, pending: false } : null;
     if (!r.ok) {
       app.showToast(r.error ?? 'Import failed');
       return;

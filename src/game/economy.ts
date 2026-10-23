@@ -2019,7 +2019,7 @@ export function updateHappiness(
   step('buildings', `Buildings: ${bNames.join(', ') || '—'}`, bNames.length > 0);
   if (b.includes('courthouse') && (c.courthouseHappy ?? 0) > 0) {
     cheer(c.courthouseHappy ?? 0);
-    step('courthouse', `Courthouse: +${c.courthouseHappy} happy (Commonwealth)`);
+    step('courthouse', `Courthouse: +${c.courthouseHappy} happy (Democracy)`);
   }
   // 3. Units
   calm(c.martialLaw);
@@ -2048,7 +2048,7 @@ export function updateHappiness(
   // 5. Creed / Grand Playhouse
   if (c.noUnhappy || c.allContent) {
     calm(unhappy + 2 * angry);
-    step('creed', c.noUnhappy ? 'Creed: no unhappy citizens' : 'Grand Playhouse: no unhappy citizens');
+    step('creed', c.noUnhappy ? 'Fundamentalism: no unhappy citizens' : 'Grand Playhouse: no unhappy citizens');
   }
 
   city.happy = happy;

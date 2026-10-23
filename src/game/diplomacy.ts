@@ -637,7 +637,7 @@ export function hasSenate(gov: GovernmentId | string): boolean {
 }
 
 function senateName(gov: GovernmentId | string): string {
-  return gov === 'commonwealth' ? 'Assembly' : 'Senate';
+  return 'Senate'; // Civ II: The Republic and Democracy both have a Senate
 }
 
 /**

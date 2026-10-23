@@ -476,7 +476,7 @@ test.describe('diplomacy and government lines', () => {
       };
     });
     expect(r.gov).toBe('senate');
-    expect(r.notifs).toEqual(['Order restored: Senate takes effect']);
+    expect(r.notifs).toEqual(['Order restored: The Republic takes effect']);
     expect(r.logs).toBe(1);
   });
 });

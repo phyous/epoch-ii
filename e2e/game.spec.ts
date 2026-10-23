@@ -673,7 +673,7 @@ test.describe('Epoch II', () => {
 
     await page.getByTestId('btn-gov').click();
     await expect(page.getByTestId('gov-modal')).toBeVisible();
-    await expect(page.getByTestId('gov-current')).toContainText('Commonwealth');
+    await expect(page.getByTestId('gov-current')).toContainText('Democracy');
 
     const result = await page.evaluate(() => {
       const w = window as unknown as {
@@ -5941,12 +5941,12 @@ test.describe('Epoch II', () => {
     expect(labels.anarchy).toBeGreaterThan(0);
     expect(labels.pending).toBe('senate');
     expect(labels.hudGold).toMatch(/Anarchy/);
-    expect(labels.hudGold).not.toMatch(/Autocracy/);
+    expect(labels.hudGold).not.toMatch(/Despotism/);
     expect(labels.unitGov).toMatch(/Gov:\s*Anarchy/);
-    expect(labels.unitGov).not.toMatch(/Autocracy/);
+    expect(labels.unitGov).not.toMatch(/Despotism/);
     expect(labels.govCurrent).toMatch(/Current:\s*Anarchy/);
-    expect(labels.govCurrent).toMatch(/Senate/);
-    expect(labels.govCurrent).not.toMatch(/Current:\s*Autocracy/);
+    expect(labels.govCurrent).toMatch(/The Republic/);
+    expect(labels.govCurrent).not.toMatch(/Current:\s*Despotism/);
     expect(labels.hasCurrentPip).toBe(false);
   });
 
