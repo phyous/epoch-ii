@@ -114,3 +114,64 @@ test('CAMERA-JUMP-AFTER-PANEL: closing a city panel puts the camera back where i
     expect(await cam()).toEqual(before);
   }
 });
+
+test('X-CLEARS-BUILD: ✕ on a city with no When-done setting keeps the finished Warrior, without saving Repeat', async ({ page }) => {
+  // The Options default is Ask (as in QA's game): the city itself has no setting.
+  await page.addInitScript(() => localStorage.setItem('epoch-ii-prefs', JSON.stringify({ prodAsk: 'always' })));
+  await tiny(page);
+  const id = await page.evaluate(() => {
+    const w = window as unknown as W;
+    const g = w.__epochGame;
+    const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+    delete c.autoProd;
+    c.production = 'warrior';
+    c.queue = [];
+    c.shields = 100;
+    g.completeProduction(c);
+    c.production = null;
+    w.__epochApp.maybeShowProductionPicker();
+    return c.id;
+  });
+  await expect(page.getByTestId('production-picker')).toBeVisible();
+  await page.getByTestId('production-picker-x').click();
+  const r = await page.evaluate((i) => { const c = (window as unknown as W).__epochGame.cities.find((x: any) => x.id === i); return [c.production, c.autoProd ?? null]; }, id);
+  expect(r).toEqual(['warrior', null]);
+});
+
+
+for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 768 }, { width: 390, height: 844 }]) {
+  test(`SCIENCE-LABEL-CLIPPED: the overview Science card shows the advance's whole name (${vp.width}px)`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    await tiny(page);
+    await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const civ = g.playerCiv;
+      civ.techs = civ.techs.filter((t: string) => t !== 'theory_of_gravity');
+      civ.researching = 'theory_of_gravity';
+      civ.researchProgress = 0;
+    });
+    await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors('overview'));
+    const l = page.locator('[data-testid="kpi-research"] .kpi-l');
+    await expect(l).toHaveText(/Theory of Gravity/i);
+    expect(await l.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).textOverflow !== 'ellipsis')).toBe(true);
+  });
+}
+
+test('BUY-STALE-CITY: after Buy the city screen shows the purchase at once and one ✕ closes it', async ({ page }) => {
+  await tiny(page);
+  const gold0 = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame;
+    const c = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+    c.production = 'warrior'; c.queue = []; c.shields = 0; delete c.boughtTurn; delete c.boughtFrom;
+    g.playerCiv.gold = 1000;
+    w.__epochApp.openCityById(c.id);
+    return g.playerCiv.gold;
+  });
+  await page.getByTestId('btn-hurry').click();
+  await page.getByTestId('buy-confirm-yes').click();
+  await expect(page.getByTestId('buy-confirm')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold)).toBeLessThan(gold0);
+  await expect(page.getByTestId('btn-hurry')).toBeDisabled();
+  await page.locator('[data-testid="city-modal"] [data-testid="btn-modal-close"]').click();
+  await expect(page.getByTestId('city-modal')).toHaveCount(0);
+});

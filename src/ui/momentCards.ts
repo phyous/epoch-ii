@@ -240,9 +240,10 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
     html,
     // TECH-DISCOVERY-NO-NOTICE: a discovery that needs a research choice survives Skip all.
     keepOnSkipAll: needsChoice,
-    // CAPTURE-DIALOG-BLANK-FLASH (b200): a seized/shared advance or one that asks what to study
-    // next rose in over ~1.1 s and read as blank parchment; it shows its finished state at once.
-    startFinal: needsChoice || !!eyebrowText,
+    // CAPTURE-DIALOG-BLANK-FLASH (b200): an advance taken from a rival (seized, stolen, given)
+    // shows its content at once (it rose in over ~1.1 s and read as blank parchment); a
+    // discovery keeps its stagger.
+    startFinal: /^(seized|stolen|surrendered|bought|traded|a gift)\b/i.test(eyebrowText ?? ''),
     briefMs: needsChoice ? 0 : 2200,
     onShow: () => {
       if (m.takeStinger('tech')) sfxTech();
