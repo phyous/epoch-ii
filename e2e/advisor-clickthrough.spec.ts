@@ -77,6 +77,9 @@ for (const vp of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) 
     await page.setViewportSize(vp);
     await page.clock.install();
     await importSave(page);
+    // FLAKE (b202): an installed clock still runs on its own, so under load the card's 16 s
+    // had partly gone by before runFor and the press landed > 1.2 s after the fade. Freeze it.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await page.evaluate((line) => {
       const w = window as any;
       const a = w.__epochApp;
@@ -94,7 +97,8 @@ for (const vp of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) 
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     // The card fades after 16 s on screen; the press arrives 0.6 s into the fade-out.
     await page.mouse.move(5, 300);
-    await page.clock.runFor(16_400);
+    // Step to the moment the card is gone, then press 0.6 s later.
+    for (let i = 0; i < 200 && (await page.getByTestId('advisor-popup').count()); i++) await page.clock.runFor(100);
     await expect(page.getByTestId('advisor-popup')).toHaveCount(0);
     await page.clock.runFor(600);
     await armSpy(page);

@@ -481,7 +481,7 @@ for (const vp of VIEWPORTS) {
         return { id: cv.id, hit, log, orders: cv.orders, arrival: cv.arrivalAction, dest };
       });
       expect(setup.hit).toContain(setup.id);
-      expect(setup.log).toMatch(/Goto Caravan .* stopped: Barbarian Archer sighted/);
+      expect(setup.log).toMatch(/Caravan stopped \d+ tiles? short of its Goto .*: Barbarian Archer sighted/);
       expect(setup.orders).toBe('none');
       expect(setup.arrival).toBeNull();
       // A new Goto preview, cancelled with the banner X.
