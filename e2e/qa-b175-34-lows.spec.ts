@@ -186,8 +186,10 @@ test.describe('390 polish', () => {
       a.updateHUD();
       a.doEndTurn();
     });
-    await expect(page.getByTestId('year-ribbon')).toBeVisible();
     await expect(page.getByTestId('turn-report')).toBeVisible();
+    // REPORT-TITLE-OVERLAP (b191): the ribbon now leaves once the report shows; if it is
+    // still up it must not cover the report.
+    if (!(await page.getByTestId('year-ribbon').count())) return;
     const r = (await rect(page, '[data-testid="year-ribbon"]'))!;
     const t = (await rect(page, '[data-testid="turn-report"]'))!;
     expect(overlaps(r, t), JSON.stringify({ r, t })).toBe(false);
