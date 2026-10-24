@@ -131,12 +131,17 @@ function logMoment(kind: string): void {
 export const MOMENT_CLICK_GRACE_MS = 600;
 const PRIORITY: Record<string, number> = { intro: 0, era: 1, wonder: 2, 'rival-wonder': 3, tech: 4, 'rival-start': 5, palace: 6, historians: 7 };
 
+/** A second End Turn press this soon after the first is a double click, not a new press. */
+const ENDTURN_DOUBLE_MS = 700;
+
 export class Moments {
   app: App;
   /** True from End Turn until the report shows (swallows repeated End Turn presses). */
   busy = false;
   /** HISTORIANS-EATS-END-TURN (b180-13): End Turn pressed through a card; run it once the cards close. */
   endTurnPending = false;
+  /** When the current End Turn began (ENDTURN-CLICK-IGNORED: a double click is not a second press). */
+  endTurnBegunAt = -Infinity;
   /** A moment is on screen. */
   active = false;
   private queue: MomentSpec[] = [];
@@ -187,7 +192,17 @@ export class Moments {
    */
   beginEndTurn(run: () => void): boolean {
     if (this.mode === 'off') return false;
-    if (this.busy || this.active) return true;
+    if (this.busy || this.active) {
+      // ENDTURN-CLICK-IGNORED (b208): once the engine turn is done the disc no longer says
+      // "Waiting…", but the ribbon / moment queue still held `busy`, and a press then was
+      // dropped without a word (a second click was needed). Keep it and press End Turn when
+      // the queue finishes. A press while the turn itself runs ("Waiting…" up), or a double
+      // click on the press that began it, is still ignored, so no turn is ever skipped.
+      const waitingUp = !!this.app.root.querySelector('[data-testid="btn-endturn"].is-waiting');
+      if (!waitingUp && performance.now() - this.endTurnBegunAt > ENDTURN_DOUBLE_MS) this.endTurnPending = true;
+      return true;
+    }
+    this.endTurnBegunAt = performance.now();
     this.busy = true;
     holdStingers(true);
     this.setWaiting(true);

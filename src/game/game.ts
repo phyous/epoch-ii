@@ -7652,10 +7652,15 @@ export class Game {
     const stood = lastDefender ? this.cityAt(u.x, u.y) : undefined;
     this.removeUnit(u, 'support');
     if (this.selectedUnitId === u.id) this.selectedUnitId = null;
+    // DISBAND-MSG-SAME-TYPE (b208): with more of that type still supported, say one went and how
+    // many stay, so the Archers still in Neapolis do not read as the one disbanded.
+    const left = this.units.filter((o) => o.homeCityId === city.id && o.civId === u.civId && o.typeId === u.typeId).length;
+    const who = left > 0 ? `one ${name}` : name;
+    const rest = left > 0 ? ` (${left} more ${left === 1 ? 'stays' : 'stay'})` : '';
     const msg =
       why === 'shields'
-        ? `${city.name} cannot support ${name} — unit disbanded.${stood ? ` ${stood.name} is undefended.` : ''}`
-        : `${city.name} cannot feed ${name} — unit disbanded.`;
+        ? `${city.name} cannot support ${who} — unit disbanded${rest}.${stood ? ` ${stood.name} is undefended.` : ''}`
+        : `${city.name} cannot feed ${who} — unit disbanded${rest}.`;
     if (city.civId === this.config.playerCivId) this.log(msg, 'city', city);
     else this.logQuiet(msg, 'city', city);
   }
@@ -8180,7 +8185,7 @@ export class Game {
     civ.pendingGovernment = was;
     civ.government = 'autocracy';
     for (const c of this.cities) if (c.civId === civ.id) c.celebrating = false;
-    const msg = `Riots in ${rioting.name} topple the ${gov.name}! The ${CIVS[civ.id]!.name} fall into anarchy.`;
+    const msg = `Riots in ${rioting.name} topple ${/^the /i.test(gov.name) ? gov.name.replace(/^the /i, 'the ') : `the ${gov.name}`}! The ${CIVS[civ.id]!.name} fall into anarchy.`;
     if (civ.id === this.config.playerCivId) this.log(msg, 'city', rioting);
     else this.logQuiet(msg, 'info', rioting);
   }
