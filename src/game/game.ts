@@ -4882,7 +4882,16 @@ export class Game {
       if (u.orders !== 'sentry') continue;
       // Wake only for new threats: a static enemy garrison next door does not wake the
       // same sentry every turn (the foes seen at wake-up are remembered).
-      const foes = this.enemiesNear(civId, u.x, u.y, 2);
+      // SENTRY-IN-CITY-GARRISON (b206): a sentry inside one of our own cities does not wake for
+      // a rival's garrison sitting in its own city (Settler in Pisae woke for 'Greek Spearman
+      // spotted in Athens'); a foe in the open still wakes it.
+      const home = this.cityAt(u.x, u.y);
+      const inOwnCity = !!home && home.civId === civId;
+      const foes = this.enemiesNear(civId, u.x, u.y, 2).filter((o) => {
+        if (!inOwnCity) return true;
+        const at = this.cityAt(o.x, o.y);
+        return !(at && at.civId === o.civId);
+      });
       if (!foes.length) continue;
       const known = new Set(u.knownFoes ?? []);
       // …but any threat adjacent always wakes it. SENTRY-ADJACENT-CITY (b179): as in Civ II,
@@ -6634,6 +6643,21 @@ export class Game {
       return `${head}: ${who} will be disbanded next turn.`;
     }
     return `${head}.`;
+  }
+
+  /**
+   * UPKEEP-ECONOMY (b206): the early warning, a turn before a shortfall. Upkeep is paid but
+   * takes every shield (net 0), so one shield less (the city shrinks, a worked tile is taken,
+   * a celebration ends) disbands a unit at End Turn. '' when there is a shield to spare.
+   */
+  upkeepAtRiskText(city: City): string {
+    const civ = this.civs[city.civId];
+    if (!civ || civ.isBarbarian || isInDisorder(city)) return '';
+    const plan = this.cityUpkeepPlan(city);
+    if (plan.deficit || plan.upkeep <= 0 || plan.net > 0) return '';
+    const next = this.upkeepDisbandPick(city, 1)[0];
+    const who = next ? this.getUnitType(next.typeId).name : 'a unit';
+    return `${city.name} spends all ${plural(plan.gross, 'shield')} on unit upkeep: one shield less (the city shrinks or loses a worked tile) and ${who} is disbanded at End Turn. Work a shield tile, rehome or disband a unit.`;
   }
 
   /** "Warrior, its only defender," / "Warrior, Settlers": the units a plan disbands, the lone defender marked. */

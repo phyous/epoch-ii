@@ -773,6 +773,8 @@ export class App {
   }
   coachDismissed = false;
   cityProdTab: 'units' | 'buildings' | 'wonders' = 'units';
+  /** The city the catalogue tab was last chosen for (a new city re-checks unit support). */
+  cityProdTabFor: number | null = null;
   /** City screen v2: the tab shown on narrow layouts (task 20). */
   cityTab: 'production' | 'citizens' | 'buildings' | 'units' = 'production';
   /** City screen v2: the production catalogue is open (Change), or forced open while Idle. */
@@ -5140,6 +5142,10 @@ export class App {
       // actually disband, from the plan End Turn itself follows (Game.cityUpkeepPlan).
       const plan = plans.get(c);
       if (plan?.deficit) (plan.undefended ? urgent : out).push({ text: g.upkeepPlanText(c, plan), x: c.x, y: c.y, cityId: c.id });
+      else {
+        const risk = g.upkeepAtRiskText(c);
+        if (risk) out.push({ text: risk, x: c.x, y: c.y, cityId: c.id });
+      }
       if (y.food < 0) {
         // GROWTH-REPORT-STARVING-MISMATCH: the same net food as the city list (calcCityYield,
         // after upkeep and the tiles as they are now), with the turns until the granary runs
@@ -9894,7 +9900,7 @@ export class App {
     const upkeepHint = upkeepPlanLine
       ? `<p class="city-upkeep-hint${upkeepPlan!.undefended ? ' city-upkeep-hint--undefended' : ''}" data-testid="upkeep-hint" data-undefended="${upkeepPlan!.undefended ? '1' : '0'}" title="${upkeepTip}">⚠ ${escAttr(upkeepPlanLine)}</p>`
       : upkeepSh && !disorder && yld.shields <= 0
-        ? `<p class="city-upkeep-hint" data-testid="upkeep-hint" title="${upkeepTip}">⚠ Unit upkeep uses all shields</p>`
+        ? `<p class="city-upkeep-hint" data-testid="upkeep-hint" title="${upkeepTip}">⚠ ${escAttr(g.upkeepAtRiskText(city) || 'Unit upkeep uses all shields')}</p>`
         : '';
 
     // Pollution chance, commodities and trade routes (Civ II city screen readouts).
@@ -10007,6 +10013,10 @@ export class App {
         : '';
     })();
 
+    // CANT-SUPPORT-PICKER-REAL (b206): the city screen's catalogue (Change) is the real path
+    // QA hit: a city whose shields cannot carry one more unit opens it on Buildings (buildings
+    // never need unit support), and its Units tab says so with a way out.
+    const catUnitsUnsupported = (list: string[]) => list.length > 0 && list.every((id) => !!g.unitSupportWarning(city, id));
     const catalogList = (() => {
                   const worldWonders = new Set(
                     g.cities.flatMap((c) =>
@@ -10127,7 +10137,14 @@ export class App {
                   const boughtNote = bought
                     ? `<p class="prod-bought-note muted" data-testid="prod-bought-note">Bought this turn: switching cancels the purchase (${bought.gold} gold back) and ${keeps}.</p>`
                     : '';
-                  if (this.cityProdTab === 'units') return boughtNote + (unitBtns || '<span class="muted">No units</span>');
+                  if (this.cityProdTabFor !== city.id) {
+                    this.cityProdTabFor = city.id;
+                    if (this.cityProdTab === 'units' && bldOnly.length && catUnitsUnsupported(units)) this.cityProdTab = 'buildings';
+                  }
+                  const noSup = catUnitsUnsupported(units)
+                    ? `<p class="muted prod-no-support" data-testid="city-no-support">No unit here can be supported by ${escAttr(city.name)}; buildings need no upkeep. <button type="button" class="btn btn--secondary btn--sm" data-prod-tab="buildings" data-testid="city-no-support-buildings">Show Buildings</button></p>`
+                    : '';
+                  if (this.cityProdTab === 'units') return boughtNote + noSup + (unitBtns || '<span class="muted">No units</span>');
                   if (this.cityProdTab === 'wonders') return boughtNote + (wonderBtns || '<span class="muted">No wonders available</span>') + wondersBuilt;
                   return boughtNote + (bldBtns || '<span class="muted">No buildings</span>');
                 })();
@@ -13148,6 +13165,8 @@ export class App {
     const civ = g.playerCiv;
     const ok = (id: string) => {
       try {
+        // UPKEEP-ECONOMY (b206): the advisor never queues a unit the city could not support.
+        if (UNIT_TYPES.some((u) => u.id === id) && g.unitSupportWarning(city, id)) return false;
         return canProduce(civ, id) && g.cityCanProduce(city, id) && !coerceCityArray(city, 'buildings').includes(id) && !g.worldProductionBlock(city, id);
       } catch {
         return false;
@@ -13215,9 +13234,18 @@ export class App {
       const entry = queue.find((e) => e.cityId === city.id);
       const flag = this.cityAutoProd(city, entry?.finishedId ?? null);
       let pick: string | null = null;
+      let repeatBlocked = false;
       if (flag === 'repeat' && entry?.finishedId && UNIT_TYPES.some((u) => u.id === entry.finishedId)) {
         try {
           if (canProduce(g.playerCiv, entry.finishedId) && g.cityCanProduce(city, entry.finishedId)) pick = entry.finishedId;
+          // REBUILD-AFTER-DISBAND (b206): Repeat skips a unit the city can no longer support
+          // (Pompeii rebuilt the Warrior upkeep had just disbanded); the advisor picks instead.
+          if (pick && g.unitSupportWarning(city, pick)) {
+            const nm = UNIT_TYPES.find((u) => u.id === pick)?.name ?? pick;
+            g.log(`${city.name} stops repeating ${nm}: it could not support another one.`, 'info', city, [pid]);
+            pick = null;
+            repeatBlocked = true;
+          }
         } catch {
           pick = null;
         }
@@ -13226,7 +13254,7 @@ export class App {
       if (flag === 'ask') continue;
       // REPEAT-DEFAULT: the default Repeat only repeats units; a finished improvement or
       // wonder (or nothing to repeat) still asks.
-      if (!pick && flag === 'repeat' && (city as { autoProd?: string }).autoProd == null && this.storedProdAsk() === null) continue;
+      if (!pick && !repeatBlocked && flag === 'repeat' && (city as { autoProd?: string }).autoProd == null && this.storedProdAsk() === null) continue;
       if (!pick) pick = this.suggestProduction(city);
       if (!pick && mode === 'never') {
         pick = canProduce(g.playerCiv, 'coinage') ? 'coinage' : null;
