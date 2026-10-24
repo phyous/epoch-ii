@@ -353,7 +353,7 @@ export function performSpyAction(
       city.size -= 1;
       city.food = 0;
       city.worked = city.worked.slice(0, city.size);
-      return { success: true, ...getaway(unit, rng), message: `Our ${name} poisoned the water supply of ${city.name}: the city shrinks to ${city.size}.` };
+      return { success: true, ...getaway(unit, rng), message: `Our ${name} poisoned the water supply of ${city.name}: the city shrinks to size ${city.size}.` };
     }
     case 'plant_nuke': {
       if (!agent) return { success: false, consumed: false, message: 'Only Agents can plant a nuclear device.' };
