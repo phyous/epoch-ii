@@ -10139,7 +10139,7 @@ export class App {
                     : '';
                   if (this.cityProdTabFor !== city.id) {
                     this.cityProdTabFor = city.id;
-                    if (this.cityProdTab === 'units' && bldOnly.length && catUnitsUnsupported(units)) this.cityProdTab = 'buildings';
+                    if (this.cityProdTab === 'units' && bldOnly.length && !UNIT_TYPES.some((u) => u.id === city.production) && catUnitsUnsupported(units)) this.cityProdTab = 'buildings';
                   }
                   const noSup = catUnitsUnsupported(units)
                     ? `<p class="muted prod-no-support" data-testid="city-no-support">No unit here can be supported by ${escAttr(city.name)}; buildings need no upkeep. <button type="button" class="btn btn--secondary btn--sm" data-prod-tab="buildings" data-testid="city-no-support-buildings">Show Buildings</button></p>`

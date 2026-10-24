@@ -6657,7 +6657,7 @@ export class Game {
     if (plan.deficit || plan.upkeep <= 0 || plan.net > 0) return '';
     const next = this.upkeepDisbandPick(city, 1)[0];
     const who = next ? this.getUnitType(next.typeId).name : 'a unit';
-    return `${city.name} spends all ${plural(plan.gross, 'shield')} on unit upkeep: one shield less (the city shrinks or loses a worked tile) and ${who} is disbanded at End Turn. Work a shield tile, rehome or disband a unit.`;
+    return `${city.name} spends all ${plural(plan.gross, 'shield')} supporting its units: one shield less (the city shrinks or loses a worked tile) and ${who} is disbanded at End Turn. Work a shield tile, rehome or disband a unit.`;
   }
 
   /** "Warrior, its only defender," / "Warrior, Settlers": the units a plan disbands, the lone defender marked. */
