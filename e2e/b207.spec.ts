@@ -88,7 +88,8 @@ test('CAESAREA-MINUS-27: the catalogue says the −N is a switch cost, and a 0-s
     g.selectedCityId = c.id;
     a.cityCatalog = true;
     a.cityProdTab = 'units';
-    a.cityProdTabFor = c.id;
+    a.showCity();
+    a.cityProdTab = 'units';
     a.showCity();
   });
   await expect(page.locator('[data-testid="prod-row-settler"] [data-testid="prod-penalty"]')).toHaveText(/^−\d+ to switch$/);

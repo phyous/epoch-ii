@@ -5073,7 +5073,7 @@ test.describe('Epoch II', () => {
         if (c.civId === g.config.playerCivId) c.buildings = c.buildings.filter((b) => b !== 'palace');
       w.__epochApp.updateHUD();
     });
-    await expect(page.getByTestId('hud-science-eta')).toHaveAttribute('title', 'No science output');
+    await expect(page.getByTestId('hud-science-eta')).toHaveAttribute('title', 'Science at 0%: raise the science rate (Tax Rates)');
     // The map is clickable again (trial click fails if the overlay still intercepts pointer events).
     await page.getByTestId('map-canvas').click({ position: { x: 200, y: 200 }, trial: true, timeout: 5_000 });
 

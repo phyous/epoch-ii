@@ -722,6 +722,11 @@ export class Moments {
     window.setTimeout(() => {
       if (!this.endTurnPending || this.busy || this.active) return;
       this.endTurnPending = false;
+      // T350-REPORT-SKIPPED (b209): a press taken while the cards played never ends the new
+      // turn over a report of battles (a city lost): that report stays up to be read
+      // (b183-19 went T349 → T351 with no T350 report when Pisae fell). The next press ends it.
+      const rep = this.app.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
+      if (rep && rep.getClientRects().length > 0 && rep.querySelector('[data-testid="turn-report-battle"], .log-kind-combat')) return;
       if (this.game && !this.game.gameOver) this.app.onEndTurnPressed(null);
     }, 0);
   }
