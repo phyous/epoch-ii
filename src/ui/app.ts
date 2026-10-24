@@ -727,6 +727,8 @@ export class App {
   } = null;
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
+  /** A mouse / touch press is down (DISBAND-CANCEL-RACES-CONFIRM). */
+  pointerIsDown = false;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
   upkeepRiskSeen = new Map<number, { text: string; turn: number }>();
   /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
@@ -832,6 +834,11 @@ export class App {
     // SAVE-NAME-FAST-TYPING: remember which element the player focused themselves (Tab or a
     // press) so Enter / Space on a button that a rebuild or focus slip landed on is not a click.
     window.addEventListener('pointerdown', () => (this.focusIntentAt = performance.now()), true);
+    window.addEventListener('pointerdown', () => (this.pointerIsDown = true), true);
+    for (const t of ['pointerup', 'pointercancel'] as const) window.addEventListener(t, () => window.setTimeout(() => (this.pointerIsDown = false), 0), true);
+    window.addEventListener('blur', (e) => {
+      if (e.target === window) this.pointerIsDown = false;
+    });
     // PANEL-X-CLICKTHROUGH-MAP: one guard for every panel over the map (mapShield.ts).
     installMapShield((t) => t instanceof HTMLCanvasElement && t.id === 'map-canvas');
     window.addEventListener(
@@ -2256,6 +2263,9 @@ export class App {
   /** Tick the armed Disband countdown in place (bar and More sheet); revert stale labels. */
   syncDisbandCountdown(): void {
     // DISBAND-CONFIRM-TOAST: selecting another unit (or losing this one) cancels the arm.
+    // DISBAND-CANCEL-RACES-CONFIRM (b209): never cancel while a press is down (it may be the
+    // Confirm click itself); the next tick after release decides.
+    if (this.pointerIsDown) return;
     if (this.disbandArmedId !== null && this.disbandArmTick !== null && this.game?.selectedUnitId !== this.disbandArmedId) {
       this.expireDisbandArm();
       return;
@@ -4440,6 +4450,14 @@ export class App {
         }
         if (!cur || cur.x !== tile.x || cur.y !== tile.y || cur.pct !== pv.pct) this.showAttackPreview(tile.x, tile.y, pv, false);
         canvas.style.cursor = 'crosshair';
+        // ODDS-TOOLTIP-MISSING (b209): the odds also ride on the pointer's tooltip over an enemy
+        // unit (a city's tip already carries them), so hovering never shows only a tile tip.
+        if (!canvas.dataset.hoverCity) {
+          const sel = g.selectedUnit();
+          const tip = pv.kind === 'fight' ? `${sel ? g.getUnitType(sel.typeId).name + ' ' : ''}${pv.pct}% ${pv.label}` : pv.label;
+          if (canvas.title !== tip) canvas.title = tip;
+          canvas.dataset.reachHint = '';
+        }
         return;
       }
       // ODDS-BADGE-FLICKER: passing over a gap between hostile tiles (or a sprite edge) no
@@ -8376,7 +8394,7 @@ export class App {
           // ANARCHY-HUD-INFINITY: Anarchy makes no beakers; say research is paused, not '∞'.
           const paused = turns === Infinity && (civ.anarchyTurns ?? 0) > 0;
           prog =
-            paused ? ' (paused in Anarchy)' : turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
+            paused ? ' (paused in Anarchy)' : turns === Infinity && (civ.scienceRate ?? 1) <= 0 ? ' (∞ turns: science at 0%)' : turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
           // '∞' alone is cryptic — say why research is stalled.
           if (turns === Infinity) noSci = this.noScienceReason(civ);
           // SCIENCE-ETA-JUMPS: say what the turns-left is made of. It is re-read every turn
@@ -9482,6 +9500,9 @@ export class App {
     if (this.screen !== 'city') {
       sfxUiOpenModal();
       this.cityCatalogPref = false;
+      // FIRST-OPEN-TAB (b209): every opening of the city screen picks the catalogue tab
+      // afresh (reopening the same city kept the Units tab from last time).
+      this.cityProdTabFor = null;
     }
     if (this.cityOpenId !== city.id) {
       this.cityOpenId = city.id;
@@ -12520,8 +12541,11 @@ export class App {
   }
 
   /** Why the player's research ETA is ∞ (shown as a tooltip / hint next to '∞'). */
-  noScienceReason(civ: { anarchyTurns: number }): string {
-    return civ.anarchyTurns > 0 ? 'No science during anarchy' : 'No science output';
+  noScienceReason(civ: { anarchyTurns: number; scienceRate?: number }): string {
+    // SCIENCE-ZERO-RATE (b209): at 0% science say so and what to do, not just "no output".
+    if (civ.anarchyTurns > 0) return 'No science during anarchy';
+    if ((civ.scienceRate ?? 1) <= 0) return 'Science at 0%: raise the science rate (Tax Rates)';
+    return 'No science output';
   }
 
   /**
