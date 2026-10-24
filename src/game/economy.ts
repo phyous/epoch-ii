@@ -121,6 +121,8 @@ export interface CityRulesProvider {
   blocked?(city: City): BlockedTiles;
   /** Owner lookup (trade-route partners). */
   civOf?(civId: number): CivState | undefined;
+  /** A city's name by id (CONTESTED-TILE-NAME: "Athens works that tile."). */
+  cityName?(cityId: number): string | undefined;
   /**
    * The mood and net food a city would have with this arrangement (AUTOASSIGN-CAUSES-DISORDER):
    * the engine's own calcCityYield + updateHappiness (content limit, empire size, martial law,
@@ -470,7 +472,11 @@ export function tileBlockReason(city: City, map: GameMap, dx: number, dy: number
   const why = tileWorkBlock(city, map, dx, dy, keeping, b);
   if (!why) return null;
   if (why.kind === 'unit') return 'A foreign unit stands on that tile.';
-  if (why.kind === 'city') return why.cityId < 0 ? 'Another city stands on that tile.' : 'Another city works that tile.';
+  if (why.kind === 'city') {
+    if (why.cityId < 0) return 'Another city stands on that tile.';
+    const nm = rulesByMap.get(map)?.cityName?.(why.cityId);
+    return nm ? `${nm} works that tile.` : 'Another city works that tile.';
+  }
   const adj = CIVS[why.civId]?.adjective;
   return adj ? `That tile is inside ${adj} land.` : 'That tile is inside foreign land.';
 }

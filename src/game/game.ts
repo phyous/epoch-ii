@@ -815,6 +815,7 @@ export class Game {
       mood: (c) => this.cityMoodContext(c),
       blocked: (c) => this.blockedTiles(c),
       civOf: (id) => this.civs[id],
+      cityName: (id) => this.cities.find((c) => c.id === id)?.name,
       moodOf: (c) => this.arrangementMood(c),
     });
     for (const civ of this.civs) registerCivWonderHook(civ, (id) => this.hasWonder(civ.id, id));
