@@ -188,7 +188,7 @@ test('PROD-PENALTY-HINT: a production row that changes category shows the shield
     w.__epochApp.cityProdTab = 'buildings';
     w.__epochApp.showCity();
   });
-  await expect(page.locator('[data-testid="prod-list"] [data-prod="barracks"] [data-testid="prod-penalty"]').first()).toHaveText('−5');
+  await expect(page.locator('[data-testid="prod-list"] [data-prod="barracks"] [data-testid="prod-penalty"]').first()).toHaveText('−5 to switch');
 });
 
 test('UNITS-PRESENT: veterans carry a Vet badge and the list is tall enough for a garrison', async ({ page }) => {

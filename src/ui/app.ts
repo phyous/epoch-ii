@@ -5604,6 +5604,9 @@ export class App {
         continue;
       }
       if (seen.has(text)) continue;
+      // NOTIF-SPAM (b207): the player's own Sentry order and a city taking back a tile a
+      // passing unit had blocked are routine — kept in the log, not the report or the stack.
+      if (/ on sentry duty\.$| again: the unit that blocked it has left\.$/.test(text)) continue;
       // WARMING-EVENT-INVISIBLE: global world events (no position, no city of ours) lead.
       if (e.tag === 'world') {
         seen.add(text);
@@ -5724,6 +5727,9 @@ export class App {
     for (const w of this.foresightWarnings().reverse()) {
       if (seen.has(w.text)) continue;
       seen.add(w.text);
+      // DISORDER-MSG-TRIPLED: the warning says what the log's "X is in civil disorder! (…)" says.
+      const riot = /^(.+) is in civil disorder\b/.exec(w.text);
+      if (riot) for (let i = picks.length - 1; i >= 0; i--) if (picks[i]!.text.startsWith(`${riot[1]} is in civil disorder`)) picks.splice(i, 1);
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
     // World events (global warming, nuclear winter) come right after the battles.
@@ -5742,6 +5748,13 @@ export class App {
       ordered.splice(at, 0, f);
     }
     picks.unshift(...ordered);
+    // COMBAT-BEFORE-DECLARATION: a war declared this turn heads the report — the engine logs it
+    // before the attacks it opened, so the battle cards under it read in that order.
+    const declared = picks.filter((p) => p.kind === 'diplomacy' && /\bdeclare[sd]? war\b/i.test(p.text));
+    if (declared.length && ordered.length) {
+      for (const d of declared) picks.splice(picks.indexOf(d), 1);
+      picks.unshift(...declared);
+    }
     // World events also land on the right-edge notification stack (task 25).
     if (this.notifs) {
       this.notifs.newTurn(g.turn);
@@ -8260,7 +8273,7 @@ export class App {
       goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${signed(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
       goldEl.setAttribute(
         'title',
-        `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${signed(ng.net)}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''} · ${governmentLabel(civ)}`
+        `Treasury ${civ.gold} gold · income ${ng.income} − upkeep ${ng.upkeep} = ${signed(ng.net)}/turn${warn ? ` · empty in ${runway} turn${runway === 1 ? '' : 's'}: buildings will be sold` : ''}${(civ.anarchyTurns ?? 0) > 0 ? ' · Anarchy: no taxes or science until the new government' : ''} · ${governmentLabel(civ)}`
       );
     }
   }
@@ -8294,8 +8307,10 @@ export class App {
           const beakers = this.playerEmpireBeakers();
           const turns =
             beakers > 0 ? estimateResearchTurns(civ, techDef, beakers, g.researchCost(civ, techDef.id)) : Infinity;
+          // ANARCHY-HUD-INFINITY: Anarchy makes no beakers; say research is paused, not '∞'.
+          const paused = turns === Infinity && (civ.anarchyTurns ?? 0) > 0;
           prog =
-            turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
+            paused ? ' (paused in Anarchy)' : turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
           // '∞' alone is cryptic — say why research is stalled.
           if (turns === Infinity) noSci = this.noScienceReason(civ);
           // SCIENCE-ETA-JUMPS: say what the turns-left is made of. It is re-read every turn
@@ -8307,7 +8322,7 @@ export class App {
         }
       }
       const fullLabel = `${techFull}${prog}${noSci ? ` — ${noSci}` : ''}${etaWhy}`;
-      const etaShort = prog ? prog.replace(/[()\s~]|turns?/g, '') + 't' : '';
+      const etaShort = /paused/.test(prog) ? 'paused' : prog ? prog.replace(/[()\s~]|turns?/g, '') + 't' : '';
       sciEl.setAttribute('title', fullLabel);
       const pct = (() => {
         if (!civ.researching) return 0;
@@ -10062,7 +10077,7 @@ export class App {
                       // BUY-UNSUPPORTABLE-UNIT: flag a unit this city could not support once
                       // built (the reason in the tooltip; choosing it shows it on the city screen).
                       const sup = g.unitSupportWarning(city, id);
-                      return prodRow(id, u.name, u.cost, icon, blurb, sup ? ' prod-unsupported' : '', sup ? "⚠ Can't support" : '', false, sup);
+                      return prodRow(id, u.name, u.cost, icon, blurb, sup ? ' prod-unsupported' : '', sup ? (/ 0 shields a turn left /.test(sup) ? '⚠ Leaves 0 shields' : "⚠ Can't support") : '', false, sup);
                     })
                     .join('');
                   const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
@@ -10545,7 +10560,7 @@ export class App {
         const tag = document.createElement('span');
         tag.className = 'prod-penalty';
         tag.dataset.testid = 'prod-penalty';
-        tag.textContent = `−${lose}`;
+        tag.textContent = `−${lose} to switch`; // CAESAREA-MINUS-27 (b207): say what the number is
         tag.title = `Switching category loses ${plural(lose, 'shield')} (keeps ${sw.shields}).`;
         row.appendChild(tag);
         row.title = row.title ? `${row.title} · ${tag.title}` : tag.title;
