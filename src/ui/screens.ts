@@ -664,7 +664,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
   const writeNamed = (typed: string) => {
     const r = saveNamed(app, typed);
     // SAVE-TOAST-MISSED (b176-8): 1.8 s was gone before a slow glance; a save confirms for 3.5 s.
-    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok });
+    app.showToast(r.ok ? `Saved “${typed.trim() || defaultSaveName(app)}”${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok, hold: r.ok });
     app.saveArmed = null;
     if (!r.ok) {
       // SAVE-STORAGE-FULL (a): a failed save keeps the typed name (and says why, in place).
@@ -958,7 +958,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       app.saveArmed = null;
       const r = key === QUICK_SLOT ? g!.save() : g!.saveToSlot(key);
       if (r.ok) sfxUiConfirm();
-      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok });
+      app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok, hold: r.ok });
       saveErrorLive = r.ok ? null : r.error || 'Save failed';
       showSaves(app, opts);
     })

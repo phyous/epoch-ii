@@ -727,6 +727,8 @@ export class App {
   } = null;
   /** Disband needs a second tap within a short window. */
   disbandArmedId: number | null = null;
+  /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
+  upkeepRiskSeen = new Map<number, { text: string; turn: number }>();
   /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
   joinArmedId: number | null = null;
   joinArmTimer: number | null = null;
@@ -1624,6 +1626,7 @@ export class App {
     this.cityTileFocus = null;
     this.cityTilePending = false;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
+    this.upkeepRiskSeen.clear();
     this.game = game;
     this.captureCombats(game);
     (window as unknown as { __epochGame: Game; __epochApp: App }).__epochGame = game;
@@ -2146,7 +2149,7 @@ export class App {
       // LOAD-STATUS-STALE follow-up: refresh ticker so prior lines (e.g. barb spot)
       // do not remain visible after Save — statusMessage is already "Game saved."
       this.updateHUD();
-      this.showToast(`Game saved${evictedNote(r.evicted)}`, r.evicted?.length ? 5000 : undefined);
+      this.showToast(`Game saved${evictedNote(r.evicted)}`, r.evicted?.length ? 5000 : 3500, { hold: true });
     });
     this.root.querySelector('[data-testid="autosave-warning-open"]')?.addEventListener('click', () => {
       sfxUiOpenModal();
@@ -2264,6 +2267,8 @@ export class App {
       const want = armed ? this.disbandArmLabel() : 'Disband';
       if (label.textContent !== want) label.textContent = want;
       b.classList.toggle('armed', armed);
+      if (armed) b.dataset.armedFor = String(this.disbandArmedId);
+      else delete b.dataset.armedFor;
       if (armed) b.style.setProperty('--arm-left', String(Math.max(0, (this.disbandArmUntil - performance.now()) / DISBAND_ARM_MS)));
       else b.style.removeProperty('--arm-left');
     });
@@ -4450,11 +4455,39 @@ export class App {
         }, 300);
       }
     }
+    // HOVER-NO-ODDS-FEEDBACK (b208): over a foe the selected attacker cannot reach, say why
+    // there are no odds (Civ II attacks only an adjacent tile) instead of showing nothing.
+    {
+      const why = this.outOfReachHint(tile.x, tile.y);
+      if ((canvas.dataset.reachHint ?? '') !== why) {
+        canvas.dataset.reachHint = why;
+        if (!canvas.dataset.hoverCity) canvas.title = why;
+      }
+    }
     const hit = r.hitTest(sx, sy, g);
     canvas.style.cursor =
       hit.kind === 'unit' || hit.kind === 'city-label' || hit.kind === 'city-sprite'
         ? 'pointer'
         : 'default';
+  }
+
+  /** Why the selected unit shows no odds over a visible foe at (x,y), or ''. */
+  outOfReachHint(x: number, y: number): string {
+    const g = this.game;
+    if (!g) return '';
+    const u = g.selectedUnit();
+    const pid = g.config.playerCivId;
+    if (!u || u.civId !== pid) return '';
+    const ut = g.getUnitType(u.typeId);
+    if (!ut || !(ut.attack > 0) || (ut.domain !== 'land' && ut.domain !== 'sea')) return '';
+    const t = g.map.tiles[y]?.[x];
+    if (!t?.visible?.[pid]) return '';
+    const foeCity = g.cityAt(x, y);
+    const foe = g.unitsAt(x, y).some((o: { civId: number }) => o.civId !== pid) || (!!foeCity && foeCity.civId !== pid);
+    if (!foe) return '';
+    const d = cheb(g.map, u.x, u.y, x, y);
+    if (d <= 1) return '';
+    return `${ut.name} attacks only an adjacent tile (this one is ${d} tiles away)${u.fortified ? '; it is fortified — moving it ends the fortification' : ''}.`;
   }
 
   onMapWheel(e: WheelEvent): void {
@@ -5144,7 +5177,16 @@ export class App {
       if (plan?.deficit) (plan.undefended ? urgent : out).push({ text: g.upkeepPlanText(c, plan), x: c.x, y: c.y, cityId: c.id });
       else {
         const risk = g.upkeepAtRiskText(c);
-        if (risk) out.push({ text: risk, x: c.x, y: c.y, cityId: c.id });
+        // UPKEEP-WARN-REPEATS (b208): the early "spends all N shields" warning is a standing
+        // condition, not news: it shows the turn it appears (or changes), not every turn after
+        // (Rome, Neapolis … repeated T301-315 while nothing was ever disbanded). The city
+        // screen's hint keeps saying it for as long as it holds.
+        const seen = this.upkeepRiskSeen.get(c.id);
+        if (risk && (!seen || seen.text !== risk || seen.turn === g.turn)) {
+          out.push({ text: risk, x: c.x, y: c.y, cityId: c.id });
+          if (!seen || seen.text !== risk) this.upkeepRiskSeen.set(c.id, { text: risk, turn: g.turn });
+        }
+        if (!risk) this.upkeepRiskSeen.delete(c.id);
       }
       if (y.food < 0) {
         // GROWTH-REPORT-STARVING-MISMATCH: the same net food as the city list (calcCityYield,
@@ -5223,14 +5265,23 @@ export class App {
           const dirs = [...new Set(w.map((x) => x.dir))];
           const dirList = dirs.length > 1 ? `${dirs.slice(0, -1).join(', ')} and ${dirs[dirs.length - 1]}` : dirs[0];
           const whoMany = w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units';
-          const by_ =
+          let by_ =
             w.length === 1
               ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.unit)}`
               : dirs.length === w.length
                 ? `its tiles to the ${dirList} are blocked by ${whoMany}`
                 : `${w.length} of its tiles, to the ${dirList}, are blocked by ${whoMany}`;
           // LENDER-CITY-STARVES: a tile it could fall back on that a neighbour needs is named too.
-          const taken = fed ? '' : takenPhrase();
+          let taken = fed ? '' : takenPhrase();
+          // STARVE-TWO-EASTS (b208): a blocked tile and a neighbour's tile in the same direction
+          // (one step and two steps out) read as one tile; say how far out each is.
+          const tk = g.starvingTakenTiles(c);
+          if (taken && w.length === 1 && tk.length === 1 && where(tk[0]!).dir === first.dir) {
+            const far = (o: { dx: number; dy: number }) => Math.max(Math.abs(o.dx), Math.abs(o.dy));
+            const out = (n: number) => (n === 1 ? 'next to the city' : `${n} tiles out`);
+            by_ = by_.replace(`to the ${first.dir} is`, `to the ${first.dir} (${out(far(blocked[0]!))}) is`);
+            taken = taken.replace(`to the ${first.dir} is`, `to the ${first.dir} (${out(far(tk[0]!))}) is`);
+          }
           cause = `${by_}, ${fed ? 'but Auto-assign can feed it' : taken ? `and ${taken}` : 'and no layout feeds it'}`;
         } else {
           const taken = takenPhrase();
@@ -6417,6 +6468,19 @@ export class App {
         if (ev) this.afterOrdersUi(ev);
         return;
       case 'disband': {
+        // DISBAND-CONFIRM-LOOPS (b208): a click on the "Confirm? (Ns)" button itself confirms
+        // the unit it was armed for, even when the selection moved under it between the two
+        // clicks (the 250 ms countdown tick had not yet cancelled the arm), so Confirm never
+        // just restarts the countdown on whatever is selected now.
+        const armedFor = btn?.dataset.armedFor ? Number(btn.dataset.armedFor) : null;
+        if (armedFor !== null && armedFor === this.disbandArmedId && armedFor !== u.id && performance.now() < this.disbandArmUntil) {
+          const au = g.units.find((x) => x.id === armedFor && x.civId === g.config.playerCivId);
+          if (au) {
+            g.selectedUnitId = au.id;
+            this.runUnitAction('disband', ev, btn);
+            return;
+          }
+        }
         if (this.disbandArmedId !== u.id) {
           // Two-tap confirm (no native dialogs on touch)
           this.disbandArmedId = u.id;
@@ -6432,6 +6496,7 @@ export class App {
           this.disbandArmTimer = window.setTimeout(() => this.expireDisbandArm(), DISBAND_ARM_MS);
           this.disbandArmTick = window.setInterval(() => this.syncDisbandCountdown(), 250);
           this.renderActionBar();
+          this.syncDisbandCountdown();
           // DISBAND-HINT-TOAST-SHORT: the hint stays for the whole arm window (success, cancel
           // and expiry hide it early: hideToast(isDisbandArmHint)).
           this.showToast(`Disband again (tap, or Shift+D) within ${Math.round(DISBAND_ARM_MS / 1000)} s to dismiss ${ut?.name ?? 'the unit'}.`, DISBAND_ARM_MS);
@@ -7589,6 +7654,7 @@ export class App {
         cls: `act-danger${this.disbandArmedId === u.id ? ' armed' : ''}`,
         title: 'Disband this unit (Shift+D)',
       });
+      if (this.disbandArmedId === u.id) S[S.length - 1] = S[S.length - 1].replace(/^(\s*<[a-z]+)/, `$1 data-armed-for="${u.id}"`);
       {
         // One tile row on every layout (DIRECTION §6.1–6.2): the best orders as tiles, the
         // rest behind More. Desktop keeps its Build ▾ grid; phones use the Build sheet.
@@ -8871,9 +8937,29 @@ export class App {
   }
 
   /** Brief toast; `ms` keeps it up longer (e.g. for as long as a confirm window lasts). */
-  showToast(message: string, ms = 1800, opts: { danger?: boolean } = {}): void {
+  /** SAVE-NO-TOAST (b208): a save confirmation is not overwritten in its first moments. */
+  private toastHeldUntil = 0;
+  private toastDeferred: number | null = null;
+  showToast(message: string, ms = 1800, opts: { danger?: boolean; hold?: boolean } = {}): void {
     const toast = this.root.querySelector('[data-testid="ui-toast"]') as HTMLElement | null;
     if (!toast) return;
+    // SAVE-NO-TOAST (b208): a toast raised in the same moment as a save ("Saved …") replaced it
+    // before it painted, so the save looked unconfirmed. A held toast keeps the screen for
+    // 1.5 s; anything else asked for then shows right after it instead of over it.
+    const now = performance.now();
+    if (!opts.hold && !opts.danger && now < this.toastHeldUntil) {
+      if (this.toastDeferred !== null) window.clearTimeout(this.toastDeferred);
+      this.toastDeferred = window.setTimeout(() => {
+        this.toastDeferred = null;
+        this.showToast(message, ms, opts);
+      }, this.toastHeldUntil - now);
+      return;
+    }
+    if (opts.hold) {
+      this.toastHeldUntil = now + 1500;
+      if (this.toastDeferred !== null) window.clearTimeout(this.toastDeferred);
+      this.toastDeferred = null;
+    }
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     toast.textContent = message;
     toast.classList.toggle('ui-toast--danger', !!opts.danger);
@@ -10155,6 +10241,10 @@ export class App {
                   if (this.cityProdTabFor !== city.id) {
                     this.cityProdTabFor = city.id;
                     if (this.cityProdTab === 'units' && bldOnly.length && !UNIT_TYPES.some((u) => u.id === city.production) && catUnitsUnsupported(units)) this.cityProdTab = 'buildings';
+                    // FIRST-OPEN-TAB (b208): a city building an improvement or wonder opens on that
+                    // tab, not on the Units tab left over from the last city.
+                    else if (city.production && wonderOnly.includes(city.production)) this.cityProdTab = 'wonders';
+                    else if (city.production && bldOnly.includes(city.production)) this.cityProdTab = 'buildings';
                   }
                   const noSup = catUnitsUnsupported(units)
                     ? `<p class="muted prod-no-support" data-testid="city-no-support">No unit here can be supported by ${escAttr(city.name)}; buildings need no upkeep. <button type="button" class="btn btn--secondary btn--sm" data-prod-tab="buildings" data-testid="city-no-support-buildings">Show Buildings</button></p>`
