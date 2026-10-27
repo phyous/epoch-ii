@@ -101,7 +101,7 @@ import { startCombatBeat } from './combatBeat';
 import { renderOverview, renderAttitudeTab, renderTradeTab, renderIntelTab, renderCasualties, bindReportCommon } from './reports';
 import { quitFlow, saveThumbnail, evictedNote } from './saves2';
 import { checkTutorial, firstRunHelpOn, setFirstRunHelp } from './tutorial';
-import { decorateAdvice } from './advice';
+import { decorateAdvice, productionAdvice } from './advice';
 import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
@@ -729,6 +729,9 @@ export class App {
   disbandArmedId: number | null = null;
   /** A mouse / touch press is down (DISBAND-CANCEL-RACES-CONFIRM). */
   pointerIsDown = false;
+  /** DISBAND-CONFIRM-DROPPED (b210): the unit a press on an armed Confirm will disband. */
+  disbandPress: number | null = null;
+  disbandClickSwallowUntil = 0;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
   upkeepRiskSeen = new Map<number, { text: string; turn: number }>();
   /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
@@ -1768,6 +1771,7 @@ export class App {
           <span class="next-disc-face">${glyph('endturn', 'glyph next-disc-glyph')}<span class="next-disc-label">End turn</span><span class="next-disc-sub"></span></span>
           <span class="next-disc-badge hidden" aria-hidden="true"></span>
         </button>
+        <button type="button" class="end-anyway hidden" data-testid="btn-endturn-anyway" title="End the turn now; units left without orders wait (Shift+Enter)">End turn <kbd>⇧↵</kbd></button>
         <aside class="hud-mini" id="hud-side" data-testid="hud-side" aria-label="World map">
           <div class="hud-mini-head">
             <span class="hud-mini-title">World</span>
@@ -1973,9 +1977,30 @@ export class App {
 
     // Unit orders: one delegated handler for the action bar (desktop panel + phone bar)
     const actionBar = this.root.querySelector('[data-testid="action-bar"]') as HTMLElement;
+    // DISBAND-CONFIRM-DROPPED (b210): Confirm commits on the press itself (pointerdown on the
+    // armed button, pointerup anywhere), so a re-render that swaps the button node between
+    // mousedown and mouseup (no click is then fired) can never drop it. The click that follows
+    // is swallowed so it does not arm the next unit.
+    actionBar.addEventListener('pointerdown', (ev) => {
+      const b = (ev.target as HTMLElement).closest('[data-action="disband"]') as HTMLElement | null;
+      const armedFor = b?.dataset.armedFor ? Number(b.dataset.armedFor) : null;
+      this.disbandPress = b && ev.button === 0 && armedFor !== null && armedFor === this.disbandArmedId && performance.now() < this.disbandArmUntil ? armedFor : null;
+    }, true);
+    window.addEventListener('pointerup', (ev) => {
+      const id = this.disbandPress;
+      this.disbandPress = null;
+      if (id === null || ev.button !== 0 || id !== this.disbandArmedId || performance.now() >= this.disbandArmUntil) return;
+      const g = this.game;
+      const au = g?.units.find((x) => x.id === id && x.civId === g.config.playerCivId);
+      if (!g || !au) return;
+      this.disbandClickSwallowUntil = performance.now() + 700;
+      g.selectedUnitId = au.id;
+      this.runUnitAction('disband', ev);
+    }, true);
     actionBar.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
       if (!btn || (btn as HTMLButtonElement).disabled) return;
+      if (btn.dataset.action === 'disband' && performance.now() < this.disbandClickSwallowUntil) return;
       if (btn.getAttribute('aria-disabled') === 'true') {
         // Disabled-with-reason: explain instead of silently ignoring the tap.
         this.showToast(btn.dataset.reason || 'Not available.');
@@ -4674,6 +4699,13 @@ export class App {
       }
     }
 
+    // END-TURN-HIDDEN-MIDTURN (b210): Shift+Enter is End Player Turn (units left waiting).
+    if (k === 'enter' && e.shiftKey && this.screen === 'playing') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden') !== false) this.menuEndTurn();
+      return;
+    }
     if (k === 'enter' && this.screen === 'playing') {
       e.preventDefault();
       e.stopPropagation();
@@ -6499,7 +6531,9 @@ export class App {
             return;
           }
         }
-        if (this.disbandArmedId !== u.id) {
+        // DISBAND-ARM-LEAKS (b210): the arm belongs to one unit and one window; a lapsed or
+        // foreign arm never makes a single press disband.
+        if (this.disbandArmedId !== u.id || performance.now() >= this.disbandArmUntil) {
           // Two-tap confirm (no native dialogs on touch)
           this.disbandArmedId = u.id;
           // DISBAND-CONFIRM-HIDDEN-IN-MORE-SHEET: when Disband lives in More, keep (or open)
@@ -8216,6 +8250,25 @@ export class App {
     return { state: 'endturn', label: 'End turn', sub: fmtYear(g!.year), glyph: 'endturn', count: 0 };
   }
 
+  /** END-TURN-HIDDEN-MIDTURN (b210): a small End Turn chip above the disc while it says Next unit. */
+  placeEndAnyway(show: boolean): void {
+    const chip = this.root.querySelector('[data-testid="btn-endturn-anyway"]') as HTMLElement | null;
+    const disc = this.root.querySelector('[data-testid="btn-endturn"]') as HTMLElement | null;
+    if (!chip || !disc) return;
+    if (!chip.dataset.bound) {
+      chip.dataset.bound = '1';
+      chip.addEventListener('click', () => this.menuEndTurn());
+      window.addEventListener('resize', () => this.placeEndAnyway(chip.dataset.want === '1'));
+    }
+    chip.dataset.want = show ? '1' : '';
+    const r = disc.getBoundingClientRect();
+    const on = show && r.width > 0;
+    chip.classList.toggle('hidden', !on);
+    if (!on) return;
+    chip.style.left = `${Math.round(r.left + r.width / 2)}px`;
+    chip.style.top = `${Math.round(r.top - 8)}px`;
+  }
+
   /** Paint the next-action disc (kept under its historical name: many callers). */
   syncEndTurnToast(): void {
     const disc = this.root.querySelector('[data-testid="btn-endturn"]') as HTMLButtonElement | null;
@@ -8224,6 +8277,7 @@ export class App {
     const waiting = disc.classList.contains('is-waiting');
     const state = waiting ? 'waiting' : na.state;
     this.root.querySelector('#game')?.classList.toggle('turn-idle', state === 'endturn');
+    this.placeEndAnyway(state === 'unit');
     if (disc.dataset.state === state && disc.dataset.count === String(na.count) && disc.dataset.sub === na.sub) return;
     const prev = disc.dataset.state;
     disc.dataset.state = state;
@@ -8767,7 +8821,9 @@ export class App {
           unhappy += c.unhappy ?? 0;
           if (isInDisorder(c)) riot++;
         }
-        moodEl.innerHTML = `${this.sheetIcon('happy', 'Happy')}<span class="hud-num">${happy}</span>${this.sheetIcon('unhappy', 'Unhappy')}<span class="hud-num">${unhappy}</span>`;
+        // HUD-MOOD-UNLABELLED (b210): each number says what it counts on hover, and the well is labelled.
+        moodEl.innerHTML = `<span class="hud-mood-part" title="${happy} happy ${nounFor(happy, 'citizen')}" data-testid="hud-mood-happy">${this.sheetIcon('happy', 'Happy')}<span class="hud-num">${happy}</span></span><span class="hud-mood-part" title="${unhappy} unhappy ${nounFor(unhappy, 'citizen')}" data-testid="hud-mood-unhappy">${this.sheetIcon('unhappy', 'Unhappy')}<span class="hud-num">${unhappy}</span></span>`;
+        moodEl.setAttribute('aria-label', `City moods: ${happy} happy, ${unhappy} unhappy`);
         moodEl.classList.toggle('hud-mood-riot', riot > 0);
         // HUD-MOOD-AFTER-ANARCHY: the counts are live; in anarchy all trade goes to luxuries
         // (happy faces), which ends with the new government's rates — said so they read right.
@@ -9503,6 +9559,9 @@ export class App {
       // FIRST-OPEN-TAB (b209): every opening of the city screen picks the catalogue tab
       // afresh (reopening the same city kept the Units tab from last time).
       this.cityProdTabFor = null;
+      // CITY-OPENS-UNITS (b210): the city screen opens on its Production section, not the
+      // Units section picked in the last city.
+      this.cityTab = 'production';
     }
     if (this.cityOpenId !== city.id) {
       this.cityOpenId = city.id;
@@ -12855,7 +12914,9 @@ export class App {
       }
       // Work on a shallow local slice — NEVER shift g.playerProductionIdleQueue in-loop
       // (double property read Array.isArray(q)&&q.length can throw on poison getters).
-      const queue = idleQueue.slice();
+      // ARENA-T117-STALL (b210): a city whose box was closed this turn goes behind the cities not
+      // yet asked; else the first one reopened forever and End Player Turn never got past it.
+      const queue = idleQueue.slice().sort((a, b) => Number(this.prodDeferredTurn.get(a.cityId) === g.turn) - Number(this.prodDeferredTurn.get(b.cityId) === g.turn));
       let dropped = 0;
       while (queue.length) {
         const next = queue[0]!;
@@ -13581,6 +13642,21 @@ export class App {
     if (sel && opening) {
       const selTab = units.includes(sel) ? 'units' : wonderOnly.includes(sel) ? 'wonders' : 'buildings';
       if (selTab !== this.productionPickerTab) this.productionPickerTab = selTab;
+    } else if (!sel && opening && (city.production || this.productionPickerTab === 'units')) {
+      // PICKER-OPENS-UNITS (b210): the box opens on the tab of what the city builds, else the
+      // tab the advisers point to (Neapolis finished a Temple: Buildings), not Units every time.
+      const cur = city.production;
+      let want: 'units' | 'buildings' | 'wonders' | null = cur ? (units.includes(cur) ? 'units' : wonderOnly.includes(cur) ? 'wonders' : bldOnly.includes(cur) ? 'buildings' : null) : null;
+      if (!want) {
+        try {
+          const a = gamePref('instantAdvice') ? productionAdvice(this, city)[0] : undefined;
+          if (a) want = units.includes(a.id) ? 'units' : wonderOnly.includes(a.id) ? 'wonders' : bldOnly.includes(a.id) ? 'buildings' : null;
+        } catch {
+          /* no advice */
+        }
+      }
+      if (want) this.productionPickerTab = want;
+      if (this.productionPickerTab === 'units' && bldOnly.length && units.length && units.every((id) => !!g.unitSupportWarning(city, id))) this.productionPickerTab = 'buildings';
     } else if (!sel && opening && this.productionPickerTab === 'units' && bldOnly.length && units.length && units.every((id) => !!g.unitSupportWarning(city, id))) {
       // CANT-SUPPORT-ALL-OPTIONS (b205): unit upkeep blocks units only — buildings and Coinage
       // never need support, so a city that can support no unit opens on its Buildings.

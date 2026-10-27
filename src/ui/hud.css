@@ -170,6 +170,8 @@
 .hud2 .hud-num { font-variant-numeric: lining-nums tabular-nums; }
 .hud2 .hud-mood-well { gap: 5px; }
 .hud2 .hud-mood-well .hud-num + .sheet-icon { margin-left: 4px; }
+.hud2 .hud-mood-part { display: inline-flex; align-items: center; gap: 5px; }
+.hud2 .hud-mood-part + .hud-mood-part { margin-left: 4px; }
 .hud2 .hud-mood-riot { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--war-400); }
 
 /* Research well: name + turns over a thin science bar. HUD-TECH-PILL-TRUNCATED: it sizes to
@@ -1537,3 +1539,14 @@
   .hud2 .hud-science-copy { align-items: center; }
   .hud2 .hud-science-label { white-space: normal; overflow-wrap: normal; line-height: 1.05; font-size: var(--fs-caption); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 }
+
+/* END-TURN-HIDDEN-MIDTURN (b210): small End Turn chip above the Next-unit disc. */
+.end-anyway {
+  position: fixed; z-index: 19; transform: translate(-50%, -100%);
+  min-height: 0; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--brass-400, #a8863a);
+  background: rgba(20, 16, 10, 0.86); color: var(--brass-100, #f3e2b0); line-height: 16px; font-size: var(--fs-micro);
+  white-space: nowrap; cursor: pointer;
+}
+.end-anyway kbd { font: inherit; opacity: 0.7; margin-left: 2px; }
+.end-anyway.hidden { display: none; }
+@media (max-width: 480px) { .end-anyway kbd { display: none; } }

@@ -248,8 +248,11 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
   const firstUngarrisoned = ungarrisoned[0] ?? null;
   const diploLink: AdvisorLink = { label: 'Open Diplo', panel: 'diplomacy' };
   const militaryUrgency: AdvisorUrgency =
-    wars.length > 0 || ungarrisoned.length > 0
+    // MIL-URGENT-AT-PEACE (b210): Urgent is for a war; an empty city at peace needs attention.
+    wars.length > 0
       ? 'war'
+      : ungarrisoned.length > 0
+        ? 'warn'
       : militaryUnits.length === 0
         ? 'warn'
         : 'ok';
@@ -274,8 +277,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         link: diploLink,
       }),
       ungarrisoned.length
-        ? line('Warning: some cities have no military units present!', {
-            tone: 'war',
+        ? line(`${plural(ungarrisoned.length, 'city', 'cities')} without a garrison: ${ungarrisoned.slice(0, 3).map((c) => c.name).join(', ')}${ungarrisoned.length > 3 ? ', …' : ''}.`, {
+            tone: wars.length ? 'war' : 'warn',
             link: firstUngarrisoned
               ? {
                   label: `Open ${firstUngarrisoned.name}`,
@@ -288,6 +291,22 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       line(
         `Naval: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'sea').length} · Air: ${units.filter((u) => UNIT_TYPES.find((t) => t.id === u.typeId)?.domain === 'air').length}`
       ),
+      // OBSOLETE-UNITS (b210): the Defense Minister names units our advances have outdated.
+      ...(() => {
+        const old = new Map<string, number>();
+        for (const u of militaryUnits) {
+          let up: unknown = null;
+          try {
+            up = game.upgradeTarget(u);
+          } catch {
+            up = null;
+          }
+          if (up) old.set(u.typeId, (old.get(u.typeId) ?? 0) + 1);
+        }
+        if (!old.size) return [];
+        const names = [...old].sort((a, b) => b[1] - a[1]).map(([id, n]) => `${n} ${UNIT_TYPES.find((t) => t.id === id)?.name ?? id}`);
+        return [line(`Obsolete: ${names.join(', ')}. Newer units are available: upgrade or disband them to save upkeep.`, { tone: 'warn' })];
+      })(),
       line(`Barbarians: ${BARBARIAN_LEVEL_LABELS[game.config.barbarians ?? 'restless']}`),
       // Civ II Defense Minister casualty list: our latest losses with date, place and enemy.
       ...casualtyLines(game),

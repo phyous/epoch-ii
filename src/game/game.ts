@@ -536,6 +536,11 @@ export function stackLostList(names: string[]): string {
   return [...n].map(([k, c]) => (c > 1 ? `${c} ${k.endsWith('s') ? k : `${k}s`}` : k)).join(', ');
 }
 
+/** BLOCKER-LEFT-REPEATS (b210): last turn each city's "blocked tile retaken" line was logged (per game, not saved). */
+const blockerLeftSaid = new WeakMap<object, Map<number, number>>();
+/** TILE-PING-PONG (b210): "turn:lender>borrower:kind" tile hand-backs already logged (per game). */
+const tileReturnSaid = new WeakMap<object, Set<string>>();
+
 export class Game {
   config: GameConfig;
   rng: RNG;
@@ -1644,7 +1649,9 @@ export class Game {
         // LOG-OWN-LINES-LOST: lines the player can't see go first, then routine news.
         let pick = idx.findIndex((k, n) => n < older && !this.logEntryVisible(this.logEntries[k]!));
         if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
-        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!));
+        // REPORT-LINES-NOT-IN-LOG (b210): never the lines this turn just wrote (they were
+        // being dropped as soon as they were logged once old protected lines filled the log).
+        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!) && !((this.logEntries[k]!.turn ?? 0) >= this.turn));
         // Only protected lines left: while the whole log is under its total, the bucket may
         // borrow room (our own history is never dropped under the cap).
         // LOG-DIPLOMACY-HISTORY-LOST: but no single kind may flood past the bucket cap
@@ -7188,7 +7195,14 @@ export class Game {
       if (reclaimed) lender.reclaimedTurn = this.turn;
     } else arrangeCity(borrower, this.map!);
     this.refreshCityMood(borrower);
-    if (lender && borrower.civId === this.config.playerCivId) {
+    // TILE-PING-PONG (b210): two tiles handed back between the same pair in one turn are one
+    // event in the log, not the same two lines twice.
+    const pairKey = lender ? `${this.turn}:${lender.id}>${borrower.id}:${reclaimed ? 'r' : 'g'}` : '';
+    let saidPairs = tileReturnSaid.get(this);
+    if (!saidPairs) tileReturnSaid.set(this, (saidPairs = new Set()));
+    const said = saidPairs.has(pairKey);
+    saidPairs.add(pairKey);
+    if (lender && !said && borrower.civId === this.config.playerCivId) {
       if (reclaimed) {
         this.logQuiet(`${lender.name} took back its tile from ${borrower.name} to avoid starvation.`, 'city', lender);
         this.logQuiet(`${borrower.name} gave the tile back to ${lender.name}, which needs it to eat.`, 'city', borrower);
@@ -7336,6 +7350,8 @@ export class Game {
         for (const o of lender.worked.slice()) {
           const tx = wrapX(map, lender.x + o.dx);
           const ty = lender.y + o.dy;
+          // TILE-PING-PONG (b210): a tile changes hands at most once per turn.
+          if (this.loggedTileMoves?.has(`${tx},${ty}`)) continue;
           if (!isWorkableOffset(dxw(map, city.x, tx), ty - city.y)) continue;
           const m = tryMove(lender, o, cur, false);
           if (!m) continue;
@@ -7383,12 +7399,12 @@ export class Game {
    * across a worked tile during the AI phase blocks it only for a moment; the city puts the
    * citizen back on its own, and that is no news.
    */
-  private blockedAtTurnStart(): Map<number, { blocked: WorkedOffset[]; worked: Set<string> }> {
-    const out = new Map<number, { blocked: WorkedOffset[]; worked: Set<string> }>();
+  private blockedAtTurnStart(): Map<number, { blocked: WorkedOffset[]; worked: Set<string>; starving?: boolean }> {
+    const out = new Map<number, { blocked: WorkedOffset[]; worked: Set<string>; starving?: boolean }>();
     const pid = this.config.playerCivId;
     for (const c of this.cities) {
       if (c.civId !== pid || !Array.isArray(c.displaced) || !c.displaced.length || !Array.isArray(c.worked)) continue;
-      out.set(c.id, { blocked: c.displaced.map((o) => ({ dx: o.dx, dy: o.dy })), worked: new Set(c.worked.map((w) => `${w.dx},${w.dy}`)) });
+      out.set(c.id, { blocked: c.displaced.map((o) => ({ dx: o.dx, dy: o.dy })), worked: new Set(c.worked.map((w) => `${w.dx},${w.dy}`)), starving: (() => { try { return this.cityYield(c).food < 0; } catch { return false; } })() });
     }
     return out;
   }
@@ -7397,7 +7413,7 @@ export class Game {
    * LENDER-STARVES-3 (c) / BLOCKER-LEFT-SPURIOUS: after End Turn, each tile that was blocked by
    * a unit when the player pressed it, and that the city works again now, is said once.
    */
-  private logBlockedTilesRetaken(before: Map<number, { blocked: WorkedOffset[]; worked: Set<string> }>): void {
+  private logBlockedTilesRetaken(before: Map<number, { blocked: WorkedOffset[]; worked: Set<string>; starving?: boolean }>): void {
     if (!this.map) return;
     const said = new Set<string>();
     for (const [id, b] of before) {
@@ -7413,6 +7429,19 @@ export class Game {
         // Two blocked tiles in one direction (north-east and the knight's step beyond it) are one line.
         if (said.has(line)) continue;
         said.add(line);
+        // BLOCKER-LEFT-REPEATS (b210): a tile a passing unit keeps blocking is said once per
+        // city every 10 turns, not every turn (Athens T416-T427).
+        let saidAt = blockerLeftSaid.get(this);
+        if (!saidAt) blockerLeftSaid.set(this, (saidAt = new Map()));
+        let last = saidAt.get(city.id);
+        if (last === undefined) {
+          // After a load: the log remembers when it was last said.
+          const prev = [...(Array.isArray(this.logEntries) ? this.logEntries : [])].reverse().find((e) => typeof e.text === 'string' && e.text.startsWith(`${city.name} works its `) && e.text.endsWith('the unit that blocked it has left.'));
+          if (prev) last = prev.turn;
+        }
+        // A starving city fed again by the tile always says why (LENDER-STARVES-3 (c)).
+        if (!b.starving && last !== undefined && this.turn - last < 10) continue;
+        saidAt.set(city.id, this.turn);
         this.logQuiet(line, 'city', city);
       }
     }
