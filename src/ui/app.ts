@@ -5353,13 +5353,15 @@ export class App {
         let text = show ? `${head}: ${cause} — ${tail}.` : '';
         // STARVE-WARN-REPEATS (b212): the same starvation cause is a standing condition: said
         // the turn it appears (or changes), then once every 10 turns (b210's throttle), unless
-        // it bites next turn or the city just began starving (Antium / Athens T533-T538).
+        // it bites next turn or the city just began starving (Antium / Athens T533-T538); repeated
+        // only when the cause changes.
         if (text && opts.throttle) {
           const key = `${stalled ? 'stall' : 'starve'}: ${cause}`;
           const seen = this.starveSeen.get(c.id);
-          const repeat = seen && seen.key === key && seen.turn !== g.turn && g.turn - seen.turn < 10;
+          // Repeated only when it changes (or bites next turn).
+          const repeat = seen && seen.key === key && seen.turn !== g.turn;
           if (repeat && !fresh && turns > 1) text = '';
-          else if (!seen || seen.key !== key || g.turn - seen.turn >= 10) this.starveSeen.set(c.id, { key, turn: g.turn });
+          else if (!seen || seen.key !== key) this.starveSeen.set(c.id, { key, turn: g.turn });
         } else if (!text) this.starveSeen.delete(c.id);
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
