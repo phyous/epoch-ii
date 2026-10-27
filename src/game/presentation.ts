@@ -165,7 +165,7 @@ export function checkPalaceMilestones(game: Game): string[] {
     if (p.peaceStreak >= PEACE_STEP) {
       p.peaceStreak = 0;
       p.peaceAwards += 1;
-      grant(`peace-${p.peaceAwards}`, `${PEACE_STEP} turns of peace have filled the treasury and the hearts of the people.`);
+      grant(`peace-${p.peaceAwards}`, `${PEACE_STEP} turns without war have filled the treasury and the hearts of the people.`);
     }
   }
   if (p.palace.reasons.length > 12) p.palace.reasons.splice(0, p.palace.reasons.length - 12);
