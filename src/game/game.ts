@@ -1639,12 +1639,17 @@ export class Game {
     // anything older is left (b183 #177 QA: T526-T528 vanished by T529 because routine news of
     // recent turns went before old protected lines). Older entries go oldest-first.
     const cutoff = this.logTurn() - Game.LOG_KEEP_TURNS + 1;
-    const recent = (e: GameLogEntry) => (e?.turn ?? 0) >= cutoff;
+    const isRecent = (e: GameLogEntry) => (e?.turn ?? 0) >= cutoff;
+    // The protection holds while the recent turns fit in half a bucket (a flood of one turn's
+    // lines still trims oldest-first).
+    let guard = true;
+    const recent = (e: GameLogEntry) => guard && isRecent(e);
     // Fast path: well under every cap.
     if (this.logEntries.length <= Math.min(...Object.values(Game.LOG_CAPS))) return;
     for (const bucket of Object.keys(Game.LOG_CAPS) as (keyof typeof Game.LOG_CAPS)[]) {
       const cap = Game.LOG_CAPS[bucket];
       let idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
+      guard = idx.filter((k) => isRecent(this.logEntries[k]!)).length <= cap / 2;
       while (idx.length > cap) {
         const older = idx.length - Math.floor(cap / 2);
         // The player's own entries and rare global world events (global warming, its
@@ -1682,6 +1687,7 @@ export class Game {
     }
     // Belt: never more than the sum of the caps.
     // Borrowed room is given back first, so diplomacy/combat/victory never pay for it.
+    guard = this.logEntries.filter(isRecent).length <= total / 2;
     while (this.logEntries.length > total) {
       let k = this.logEntries.findIndex((e) => Game.logBucket(e?.kind) === 'general' && !recent(e));
       if (k < 0) k = this.logEntries.findIndex((e) => !recent(e));

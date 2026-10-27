@@ -5208,7 +5208,7 @@ export class App {
   }
 
   /** Warnings the player should see before the next turn goes wrong. */
-  foresightWarnings(): { text: string; x?: number; y?: number; cityId?: number }[] {
+  foresightWarnings(opts: { throttle?: boolean } = {}): { text: string; x?: number; y?: number; cityId?: number }[] {
     const g = this.game;
     if (!g) return [];
     const out: { text: string; x?: number; y?: number; cityId?: number }[] = [];
@@ -5354,13 +5354,13 @@ export class App {
         // STARVE-WARN-REPEATS (b212): the same starvation cause is a standing condition: said
         // the turn it appears (or changes), then once every 10 turns (b210's throttle), unless
         // it bites next turn or the city just began starving (Antium / Athens T533-T538).
-        if (text) {
+        if (text && opts.throttle) {
           const key = `${stalled ? 'stall' : 'starve'}: ${cause}`;
           const seen = this.starveSeen.get(c.id);
           const repeat = seen && seen.key === key && seen.turn !== g.turn && g.turn - seen.turn < 10;
           if (repeat && !fresh && turns > 1) text = '';
           else if (!seen || seen.key !== key || g.turn - seen.turn >= 10) this.starveSeen.set(c.id, { key, turn: g.turn });
-        } else this.starveSeen.delete(c.id);
+        } else if (!text) this.starveSeen.delete(c.id);
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
@@ -5392,7 +5392,7 @@ export class App {
   notifyUpkeepForesight(): void {
     const g = this.game;
     if (!g || !this.notifs) return;
-    for (const w of this.foresightWarnings().reverse()) {
+    for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (!/cannot pay unit upkeep/.test(w.text)) continue;
       this.notifs.push({ id: `t${g.turn}-${w.text.slice(0, 60)}`, kind: notifKindFor(w.text, 'warn'), text: w.text, x: w.x, y: w.y, cityId: w.cityId });
     }
@@ -5848,7 +5848,7 @@ export class App {
       }
     }
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
-    for (const w of this.foresightWarnings().reverse()) {
+    for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (seen.has(w.text)) continue;
       seen.add(w.text);
       // DISORDER-MSG-TRIPLED: the warning says what the log's "X is in civil disorder! (…)" says.

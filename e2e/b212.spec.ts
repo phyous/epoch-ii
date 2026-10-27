@@ -139,8 +139,8 @@ test('STARVE-WARN-REPEATS: a standing starvation / blocked-tile warning is not s
     // The same standing condition over the next turns (nothing moves): said once, not each turn.
     for (let i = 0; i < 8; i++) {
       if (i) g.turn++;
-      a.foresightWarnings();
-      for (const w of a.foresightWarnings()) if (/is starving/.test(w.text)) out.push({ turn: g.turn, text: w.text });
+      a.foresightWarnings({ throttle: true });
+      for (const w of a.foresightWarnings({ throttle: true })) if (/is starving/.test(w.text)) out.push({ turn: g.turn, text: w.text });
     }
     return out;
   });
