@@ -152,3 +152,25 @@ test('STARVE-WARN-REPEATS: a standing starvation / blocked-tile warning is not s
   expect(said.length, JSON.stringify(said)).toBeGreaterThan(0);
   for (const [k, turns] of byKey) expect(turns.length, `${k}: ${turns}`).toBeLessThanOrEqual(3);
 });
+
+test('END-TURN-CHIP-390: after loading a save with units waiting, the End turn chip is visible and a tap ends the turn', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/qa177-end.export.json.gz'), 545);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press('Escape');
+  const t0 = await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp as any;
+    const g = a.game;
+    a.hideOverlay?.();
+    a.needsSciencePicker = () => false;
+    for (const c of g.cities) if (c.civId === g.config.playerCivId && !c.production) c.production = 'warrior';
+    g.playerProductionIdleQueue = [];
+    const u = g.units.find((x: any) => x.civId === g.config.playerCivId && x.typeId !== 'settler');
+    u.fortified = false; u.orders = null; u.sentry = false; u.movesLeft = 1;
+    a.updateHUD();
+    return g.turn;
+  });
+  const chip = page.getByTestId('btn-endturn-anyway');
+  await expect(chip).toBeVisible();
+  await chip.tap().catch(async () => chip.click());
+  await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.turn), { timeout: 15000 }).toBe(t0 + 1);
+});
