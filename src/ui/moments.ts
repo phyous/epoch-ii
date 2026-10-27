@@ -18,6 +18,7 @@
  * stay synchronous; tests opt in with `window.__epochMoments = 'full' | 'brief'`.
  */
 import './moments.css';
+import { noteSurfaceAutoClosed } from './mapShield';
 import { formatYear } from '../game/year';
 import type { App } from './app';
 import type { Game } from '../game/game';
@@ -735,6 +736,9 @@ export class Moments {
     this.active = false;
     this.current = null;
     if (this.layer) {
+      // PALACE-LATER-CLICKTHROUGH (b211): a card's buttons stay map-shielded for a beat after
+      // it goes (a second tap on Later, aimed while the card was leaving, is not a map tap).
+      noteSurfaceAutoClosed(this.layer);
       this.layer.remove();
       this.layer = null;
     }

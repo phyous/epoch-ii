@@ -8251,6 +8251,7 @@ export class App {
   }
 
   /** END-TURN-HIDDEN-MIDTURN (b210): a small End Turn chip above the disc while it says Next unit. */
+  private endAnywayResizeBound = false;
   placeEndAnyway(show: boolean): void {
     const chip = this.root.querySelector('[data-testid="btn-endturn-anyway"]') as HTMLElement | null;
     const disc = this.root.querySelector('[data-testid="btn-endturn"]') as HTMLElement | null;
@@ -8258,7 +8259,15 @@ export class App {
     if (!chip.dataset.bound) {
       chip.dataset.bound = '1';
       chip.addEventListener('click', () => this.menuEndTurn());
-      window.addEventListener('resize', () => this.placeEndAnyway(chip.dataset.want === '1'));
+    }
+    // END-TURN-CHIP-RACE (b211): one resize listener for the app, reading the chip on screen
+    // now; a listener per chip kept the first HUD's chip (want '') and hid the loaded game's.
+    if (!this.endAnywayResizeBound) {
+      this.endAnywayResizeBound = true;
+      window.addEventListener('resize', () => {
+        const cur = this.root.querySelector('[data-testid="btn-endturn-anyway"]') as HTMLElement | null;
+        if (cur) this.placeEndAnyway(cur.dataset.want === '1');
+      });
     }
     chip.dataset.want = show ? '1' : '';
     const r = disc.getBoundingClientRect();
@@ -8448,7 +8457,7 @@ export class App {
           // ANARCHY-HUD-INFINITY: Anarchy makes no beakers; say research is paused, not '∞'.
           const paused = turns === Infinity && (civ.anarchyTurns ?? 0) > 0;
           prog =
-            paused ? ' (paused in Anarchy)' : turns === Infinity && (civ.scienceRate ?? 1) <= 0 ? ' (∞ turns: science at 0%)' : turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
+            paused ? ' (paused in Anarchy)' : turns === Infinity && (civ.scienceRate ?? 1) <= 0 ? ' (∞ turns: science at 0%, research stops)' : turns === Infinity ? ' (∞ turns)' : ` (${plural(turns, 'turn')})`;
           // '∞' alone is cryptic — say why research is stalled.
           if (turns === Infinity) noSci = this.noScienceReason(civ);
           // SCIENCE-ETA-JUMPS: say what the turns-left is made of. It is re-read every turn
@@ -11153,9 +11162,12 @@ export class App {
       })
       .join('');
 
-    const libraryHint = civ.techs.includes('writing')
-      ? 'Raise science rate or build Libraries'
-      : 'Raise science rate or grow cities';
+    // SCIENCE-ZERO-WORDING (b211): at 0% science the hint says so, as the HUD chip does.
+    const libraryHint = (civ.scienceRate ?? 1) <= 0
+      ? 'Science is at 0%: research stops (∞ turns). Raise the science rate.'
+      : civ.techs.includes('writing')
+        ? 'Raise science rate or build Libraries'
+        : 'Raise science rate or grow cities';
     const zeroHint =
       beakers <= 0
         ? empireYield.trade <= 0
@@ -11378,9 +11390,11 @@ export class App {
         const msg =
           yld.trade <= 0
             ? 'Need trade from cities/tiles'
-            : civ.techs.includes('writing')
-              ? 'Raise science rate or build Libraries'
-              : 'Raise science rate or grow cities';
+            : (civ.scienceRate ?? 1) <= 0
+              ? 'Science is at 0%: research stops (∞ turns). Raise the science rate.'
+              : civ.techs.includes('writing')
+                ? 'Raise science rate or build Libraries'
+                : 'Raise science rate or grow cities';
         if (!hint && rates) {
           hint = document.createElement('span');
           hint.className = 'tech-zero-hint';
@@ -12126,6 +12140,11 @@ export class App {
         }
       }
       if (next.tax > max || next.lux > max || next.sci > max) return;
+      // SCIENCE-ZERO-WORDING (b211): tax taking up what another slider gave up is said.
+      if (key !== 'tax' && next.tax > cur.tax) {
+        const what = key === 'sci' ? 'science' : 'luxuries';
+        this.showToast(`Tax rises to ${next.tax * 10}%: it takes the share ${what} gave up.${next.sci <= 0 ? ' Science is at 0%: research stops.' : ''}`);
+      }
       civ.scienceRate = next.sci;
       civ.luxRate = next.lux;
       normalizedRates(civ);

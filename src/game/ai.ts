@@ -1987,6 +1987,7 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
     const workedSet = ctx.workArea.worked;
     const radius = ctx.workArea.radius;
     const taken = new Set([...mem.workerJob.values()].map((j) => j.idx));
+    const crewLand = landId(game, unit.x, unit.y);
     let best: { idx: number; kind: ImproveKind } | null = null;
     let bs = 0;
     for (const idx of radius) {
@@ -1997,6 +1998,9 @@ function aiWorker(ctx: Ctx, unit: Unit, own: City[]): void {
       if (taken.has(idx) || (mem.badJobs.get(idx) ?? -1) > game.turn) continue;
       const t = tileAt(game.map, tx0, ty0)!;
       if (!isLand(t)) continue;
+      // AI-POLLUTION-ISLANDS: a crew only works its own landmass (walking to another one
+      // failed and marked the tile bad for every crew, the island's own included).
+      if (landId(game, tx0, ty0) !== crewLand) continue;
       const worked = workedSet.has(idx);
       for (const kind of ['clean', 'irrigation', 'mine', 'road'] as ImproveKind[]) {
         const v = jobValue(t, kind, worked);
@@ -2213,6 +2217,15 @@ function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   if (threat >= 3 && can('walls') && (city.size >= 3 || hasPalace)) {
     tryHurry(ctx, city, 'walls');
     if (!city.buildings.includes('walls')) return 'walls';
+  }
+
+  // 1a. AI-POLLUTION-ISLANDS (b211): Civ II AIs clean pollution near their cities. Crews
+  //     cannot reach another landmass, so an island with polluted tiles in our cities' land
+  //     and no crew of its own raises one here (b183-28: 35 polluted tiles on China's
+  //     islands, all 12 crews on the mainland marking them unreachable).
+  if (threat === 0 && city.size >= 2) {
+    const crew = islandCleanupCrew(ctx, city, info);
+    if (crew) return crew;
   }
 
   // Civ II switch penalty: finish a half-built improvement or wonder instead of
@@ -2455,6 +2468,43 @@ function wantWorkerCount(ctx: Ctx): number {
   }
   const cleanup = Math.min(n, Math.ceil(polluted / 2));
   return (ctx.civ.techs.includes('explosives') ? base + Math.ceil(n / 4) : base) + cleanup;
+}
+
+/** AI-POLLUTION-ISLANDS: a crew for this city's landmass when its polluted land has none. */
+function islandCleanupCrew(ctx: Ctx, city: City, info: ProdInfo): string | null {
+  const { game } = ctx;
+  const map = game.map;
+  const land = landId(game, city.x, city.y);
+  const mates = ctx.cities.filter((c) => landId(game, c.x, c.y) === land);
+  // Another city on the island already builds one.
+  if (mates.some((c) => c.id !== city.id && (c.production === 'engineers' || c.production === 'settler'))) return null;
+  let polluted = 0;
+  const seen = new Set<string>();
+  for (const c of mates) {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (!isWorkableOffset(dx, dy)) continue;
+        const x = wrapX(map, c.x + dx);
+        const y = c.y + dy;
+        const k = `${x},${y}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const t = tileAt(map, x, y);
+        if (t?.pollution && isLand(t) && landId(game, x, y) === land) polluted++;
+      }
+    }
+  }
+  if (polluted < 2) return null;
+  const crews = game.units.filter(
+    (u) => u.civId === ctx.civ.id && ctx.mem.workerIds.has(u.id) && landId(game, u.x, u.y) === land
+  ).length;
+  // One crew per 3 polluted tiles on the island, at most one per city there.
+  if (crews >= Math.min(mates.length, Math.ceil(polluted / 3))) return null;
+  // The island city with the least work in hand builds it (a half-built improvement is not
+  // thrown away), the larger first.
+  const best = [...mates].filter((c) => c.size >= 2).sort((a, b) => a.shields - b.shields || b.size - a.size || a.id - b.id)[0];
+  if (best?.id !== city.id) return null;
+  return workerChoice(ctx, city, info);
 }
 
 /** Engineers when buildable, else a settler, queued as a terrain crew. */
