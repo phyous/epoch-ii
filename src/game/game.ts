@@ -1632,6 +1632,8 @@ export class Game {
     if (!Array.isArray(this.logEntries)) return;
     const pid = this.config.playerCivId;
     const total = Object.values(Game.LOG_CAPS).reduce((a, b) => a + b, 0);
+    const cutoff = this.logTurn() - 1;
+    const recent = (e: GameLogEntry) => (e?.turn ?? 0) >= cutoff;
     // Fast path: well under every cap.
     if (this.logEntries.length <= Math.min(...Object.values(Game.LOG_CAPS))) return;
     for (const bucket of Object.keys(Game.LOG_CAPS) as (keyof typeof Game.LOG_CAPS)[]) {
@@ -1651,7 +1653,9 @@ export class Game {
         if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
         // REPORT-LINES-NOT-IN-LOG (b210): never the lines this turn just wrote (they were
         // being dropped as soon as they were logged once old protected lines filled the log).
-        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!) && !((this.logEntries[k]!.turn ?? 0) >= this.turn));
+        // LOG-TURN-SECTION-DROPPED (b212): nor the turn before it (b183 #176 QA: the whole TURN 522
+        // section went after the next End Turn while older protected lines stayed).
+        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!) && !recent(this.logEntries[k]!));
         // Only protected lines left: while the whole log is under its total, the bucket may
         // borrow room (our own history is never dropped under the cap).
         // LOG-DIPLOMACY-HISTORY-LOST: but no single kind may flood past the bucket cap
@@ -1660,10 +1664,12 @@ export class Game {
           const counts = new Map<string, number>();
           for (const k of idx) { const kd = String(this.logEntries[k]!.kind); counts.set(kd, (counts.get(kd) ?? 0) + 1); }
           const flood = [...counts].find(([, c]) => c > cap)?.[0];
-          if (flood !== undefined) pick = idx.findIndex((k) => String(this.logEntries[k]!.kind) === flood);
-          else if (this.logEntries.length <= total) break;
+          if (flood !== undefined) pick = idx.findIndex((k) => String(this.logEntries[k]!.kind) === flood && !recent(this.logEntries[k]!));
+          if (pick < 0 && this.logEntries.length <= total) break;
         }
-        if (pick < 0) pick = 0;
+        // Then oldest-first by entry, protected or not, but never the last two turns.
+        if (pick < 0) pick = idx.findIndex((k) => !recent(this.logEntries[k]!));
+        if (pick < 0) break;
         this.logEntries.splice(idx[pick]!, 1);
         idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
       }
@@ -1671,8 +1677,10 @@ export class Game {
     // Belt: never more than the sum of the caps.
     // Borrowed room is given back first, so diplomacy/combat/victory never pay for it.
     while (this.logEntries.length > total) {
-      const k = this.logEntries.findIndex((e) => Game.logBucket(e?.kind) === 'general');
-      this.logEntries.splice(k >= 0 ? k : 0, 1);
+      let k = this.logEntries.findIndex((e) => Game.logBucket(e?.kind) === 'general' && !recent(e));
+      if (k < 0) k = this.logEntries.findIndex((e) => !recent(e));
+      if (k < 0) break;
+      this.logEntries.splice(k, 1);
     }
   }
 

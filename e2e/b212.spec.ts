@@ -65,3 +65,31 @@ test('RESEARCH-PICKER-ENDS-TURN: an End Turn press queued during the cards, Ente
   expect(r.turn).toBe(t0);
   expect(r.picker).toBe(true);
 });
+
+test('LOG-TURN-SECTION-DROPPED: a full log trims oldest-first and never drops the previous turn', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/qa176-end.export.json.gz'), 525);
+  const r = await page.evaluate(() => {
+    const g = (window as unknown as W).__epochGame as any;
+    const p = g.config.playerCivId;
+    const T = g.turn;
+    g.logEntries = [];
+    for (let i = 0; i < 268; i++) g.logEntries.push({ turn: 300 + Math.floor(i / 4), text: `Old own line ${i}.`, kind: 'info', civIds: [p] });
+    // The previous turn: routine lines (no civ of ours), like "Canton built Engineers".
+    for (let i = 0; i < 4; i++) g.logEntries.push({ turn: T - 1, text: `Prev turn line ${i}.`, kind: 'info', civIds: [1] , seen: true });
+    for (let i = 0; i < 20; i++) g.log(`This turn line ${i}.`, 'info', undefined, [p]);
+    const prev = g.logEntries.filter((e: any) => e.turn === T - 1).length;
+    const oldest = g.logEntries[0].text;
+    return { prev, oldest, n: g.logEntries.length, now: g.logEntries.filter((e: any) => e.turn === T).length };
+  });
+  expect(r.prev).toBe(4);
+  expect(r.now).toBe(20);
+  expect(r.oldest).not.toBe('Old own line 0.');
+  expect(r.n).toBeLessThanOrEqual(270);
+});
+
+test('MIL-ATTENTION-BARBARIANS: Military names the barbarians when they are the only war', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/qa176-end.export.json.gz'), 525);
+  await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors());
+  await expect(page.getByText('At war with: only the Barbarians (no civilization)')).toBeVisible();
+  await expect(page.getByText(/without a garrison: Pompeii \(Barbarians are hostile\)\./)).toBeVisible();
+});

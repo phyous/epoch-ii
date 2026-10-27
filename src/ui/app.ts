@@ -822,6 +822,7 @@ export class App {
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
     this.assets = assets;
+    installPointerDebug(this);
     try {
       this.coachDismissed = localStorage.getItem('epoch-ii-coach-dismissed') === '1';
     } catch {
@@ -14407,3 +14408,28 @@ export class App {
     showSaves(this, { fromTitle });
   }
 }
+
+/** DISBAND-SINGLE-CLICK (b212): temporary ?debugPointer=1 pointer log for QA captures. */
+function installPointerDebug(app: App): void {
+  if (installPointerDebugDone) return;
+  installPointerDebugDone = true;
+    // DISBAND-SINGLE-CLICK (b212) debug: ?debugPointer=1 logs every pointer / mouse / click
+    // event with its target and the Disband arm state to the console and window.__pointerLog
+    // (copy it with copy(JSON.stringify(__pointerLog))). Temporary, for QA captures.
+  if (/[?&]debugPointer=1\b/.test(location.search)) {
+      const log: string[] = [];
+      (window as unknown as { __pointerLog: string[] }).__pointerLog = log;
+      for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick']) {
+        window.addEventListener(t, (e) => {
+          const me = e as MouseEvent;
+          const el = e.target as HTMLElement | null;
+          const act = el?.closest?.('[data-action]') as HTMLElement | null;
+          const line = `${Math.round(performance.now())} ${t} btn=${me.button} detail=${me.detail} trusted=${e.isTrusted} at=${Math.round(me.clientX)},${Math.round(me.clientY)} target=${el?.tagName ?? '?'}${el?.dataset?.testid ? '#' + el.dataset.testid : ''} action=${act?.dataset.action ?? '-'} armedFor=${act?.dataset.armedFor ?? '-'} armedId=${app.disbandArmedId} left=${Math.round(app.disbandArmUntil - performance.now())} press=${app.disbandPress} swallow=${Math.round(app.disbandClickSwallowUntil - performance.now())} sel=${app.game?.selectedUnitId ?? '-'} prevented=${e.defaultPrevented}`;
+          log.push(line);
+          if (log.length > 400) log.shift();
+          console.log('[pointer]', line);
+        }, true);
+      }
+    }
+}
+let installPointerDebugDone = false;
