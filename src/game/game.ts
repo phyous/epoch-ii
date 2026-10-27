@@ -1624,6 +1624,9 @@ export class Game {
     general: 100,
   };
 
+  /** LOG-TURN-SECTION-DROPPED (b212): recent turns the trim leaves whole. */
+  static readonly LOG_KEEP_TURNS = 10;
+
   static logBucket(kind: GameLogEntry['kind'] | undefined): keyof typeof Game.LOG_CAPS {
     return kind === 'diplomacy' || kind === 'combat' || kind === 'victory' ? kind : 'general';
   }
@@ -1632,7 +1635,10 @@ export class Game {
     if (!Array.isArray(this.logEntries)) return;
     const pid = this.config.playerCivId;
     const total = Object.values(Game.LOG_CAPS).reduce((a, b) => a + b, 0);
-    const cutoff = this.logTurn() - 1;
+    // LOG-TURN-SECTION-DROPPED (b212): the last LOG_KEEP_TURNS turns are never trimmed while
+    // anything older is left (b183 #177 QA: T526-T528 vanished by T529 because routine news of
+    // recent turns went before old protected lines). Older entries go oldest-first.
+    const cutoff = this.logTurn() - Game.LOG_KEEP_TURNS + 1;
     const recent = (e: GameLogEntry) => (e?.turn ?? 0) >= cutoff;
     // Fast path: well under every cap.
     if (this.logEntries.length <= Math.min(...Object.values(Game.LOG_CAPS))) return;
@@ -1649,8 +1655,8 @@ export class Game {
           // OWN-LOG-GAPS: an old untagged line of ours (pre-#132 saves) outlasts routine news too.
           (e.legacy === true && !(Array.isArray(e.civIds) && e.civIds.length) && e.tag !== 'work' && this.untaggedIsOurs(e));
         // LOG-OWN-LINES-LOST: lines the player can't see go first, then routine news.
-        let pick = idx.findIndex((k, n) => n < older && !this.logEntryVisible(this.logEntries[k]!));
-        if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
+        let pick = idx.findIndex((k, n) => n < older && !this.logEntryVisible(this.logEntries[k]!) && !recent(this.logEntries[k]!));
+        if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!) && !recent(this.logEntries[k]!));
         // REPORT-LINES-NOT-IN-LOG (b210): never the lines this turn just wrote (they were
         // being dropped as soon as they were logged once old protected lines filled the log).
         // LOG-TURN-SECTION-DROPPED (b212): nor the turn before it (b183 #176 QA: the whole TURN 522

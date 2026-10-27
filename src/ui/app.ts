@@ -733,6 +733,8 @@ export class App {
   disbandPress: number | null = null;
   disbandClickSwallowUntil = 0;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
+  /** STARVE-WARN-REPEATS (b212): last starvation warning said per city (cause, turn). */
+  starveSeen = new Map<number, { key: string; turn: number }>();
   upkeepRiskSeen = new Map<number, { text: string; turn: number }>();
   /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
   joinArmedId: number | null = null;
@@ -1636,6 +1638,7 @@ export class App {
     this.techGainPickerPending = null;
     this.cityTileFocus = null;
     this.cityTilePending = false;
+    this.starveSeen.clear();
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.upkeepRiskSeen.clear();
     this.game = game;
@@ -5347,7 +5350,17 @@ export class App {
         // feed it, nothing shrinks or is disbanded — no threat to forecast.
         const endTurnFeeds = fed && g.turnCheckFeeds(c);
         const show = endTurnFeeds ? false : foodUnit || c.size > 1 ? soon : fresh;
-        const text = show ? `${head}: ${cause} — ${tail}.` : '';
+        let text = show ? `${head}: ${cause} — ${tail}.` : '';
+        // STARVE-WARN-REPEATS (b212): the same starvation cause is a standing condition: said
+        // the turn it appears (or changes), then once every 10 turns (b210's throttle), unless
+        // it bites next turn or the city just began starving (Antium / Athens T533-T538).
+        if (text) {
+          const key = `${stalled ? 'stall' : 'starve'}: ${cause}`;
+          const seen = this.starveSeen.get(c.id);
+          const repeat = seen && seen.key === key && seen.turn !== g.turn && g.turn - seen.turn < 10;
+          if (repeat && !fresh && turns > 1) text = '';
+          else if (!seen || seen.key !== key || g.turn - seen.turn >= 10) this.starveSeen.set(c.id, { key, turn: g.turn });
+        } else this.starveSeen.delete(c.id);
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
@@ -5792,6 +5805,10 @@ export class App {
         // The engine's own 'Pollution near X.' line says the same thing.
         for (let i = picks.length - 1; i >= 0; i--) if (picks[i]!.text === `Pollution near ${name}.`) picks.splice(i, 1);
         seen.add(text);
+        // LOG-TURN-SECTION-DROPPED (b212): a report-only line is written to the Log too, so the
+        // turn's section is there (T527 "Pollution appeared near Athens." had no Log line).
+        const logT = g.logTurn();
+        if (!coerceArrayProp<GameLogEntry>(g, 'logEntries').some((le) => le.turn === logT && le.text === text)) g.logQuiet(text, 'pollution', { x: tiles[0]!.x, y: tiles[0]!.y }, [g.config.playerCivId]);
         picks.push({ text, kind: 'pollution', x: tiles[0]!.x, y: tiles[0]!.y, sub: 'Polluted tiles yield less and feed global warming: Settlers or Engineers clean them (p).' });
       }
     }

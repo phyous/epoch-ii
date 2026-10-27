@@ -93,3 +93,62 @@ test('MIL-ATTENTION-BARBARIANS: Military names the barbarians when they are the 
   await expect(page.getByText('At war with: only the Barbarians (no civilization)')).toBeVisible();
   await expect(page.getByText(/without a garrison: Pompeii \(Barbarians are hostile\)\./)).toBeVisible();
 });
+
+test('LOG-TURN-SECTION-DROPPED: ten turns with a full log keep every recent turn in storage and in the Log view', async ({ page }) => {
+  test.setTimeout(180_000);
+  await loadExport(page, readFileSync('e2e/fixtures/qa176-end.export.json.gz'), 525);
+  await page.evaluate(() => { ((window as unknown as W).__epochApp as any).needsSciencePicker = () => false; });
+  const made: Record<number, string[]> = {};
+  for (let i = 0; i < 10; i++) {
+    const r = await page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp as any;
+      const g = a.game;
+      g.endTurn();
+      a.showAdvisors('log');
+      const vis = g.logEntries.filter((e: any) => e.turn === g.turn && g.logEntryVisible(e)).map((e: any) => e.text);
+      return { turn: g.turn, vis };
+    });
+    made[r.turn] = r.vis;
+  }
+  const end = await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp as any;
+    a.showAdvisors('log');
+    return {
+      turn: a.game.turn,
+      n: a.game.logEntries.length,
+      heads: [...document.querySelectorAll('.log-turn-head')].map((h) => h.textContent),
+      rows: [...document.querySelectorAll('[data-testid="log-row"] .log-text')].map((x) => x.textContent),
+    };
+  });
+  expect(end.n).toBeLessThanOrEqual(270);
+  for (const [t, lines] of Object.entries(made)) {
+    if (!lines.length) continue;
+    expect(end.heads, `turn ${t}`).toContain(`Turn ${t}`);
+    for (const l of lines) expect(end.rows, `turn ${t}: ${l}`).toContain(l);
+  }
+});
+
+test('STARVE-WARN-REPEATS: a standing starvation / blocked-tile warning is not said every turn', async ({ page }) => {
+  test.setTimeout(180_000);
+  await loadExport(page, readFileSync('e2e/fixtures/qa176-end.export.json.gz'), 525);
+  const said = await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp as any;
+    const g = a.game;
+    const out: { turn: number; text: string }[] = [];
+    g.endTurn(); g.endTurn(); g.endTurn(); g.endTurn(); g.endTurn(); g.endTurn(); g.endTurn(); g.endTurn(); // to T533: Antium starving, its tile blocked
+    // The same standing condition over the next turns (nothing moves): said once, not each turn.
+    for (let i = 0; i < 8; i++) {
+      if (i) g.turn++;
+      a.foresightWarnings();
+      for (const w of a.foresightWarnings()) if (/is starving/.test(w.text)) out.push({ turn: g.turn, text: w.text });
+    }
+    return out;
+  });
+  const byKey = new Map<string, number[]>();
+  for (const s of said) {
+    const key = s.text.replace(/ — .*$/, '');
+    byKey.set(key, [...(byKey.get(key) ?? []), s.turn]);
+  }
+  expect(said.length, JSON.stringify(said)).toBeGreaterThan(0);
+  for (const [k, turns] of byKey) expect(turns.length, `${k}: ${turns}`).toBeLessThanOrEqual(3);
+});
