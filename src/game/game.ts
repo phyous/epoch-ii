@@ -2798,7 +2798,7 @@ export class Game {
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
     let tooClose = '';
-    if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy)) {
+    if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy) && !this.settlerJobTile(gx, gy)) {
       tooClose = ` ${this.tooCloseReason(gx, gy)}`;
       this.statusMessage = `${name}: ${this.tooCloseReason(gx, gy)}`;
     }
@@ -2958,7 +2958,7 @@ export class Game {
       // SETTLER-ARRIVED-TOO-CLOSE (b178): a Settler that reaches a tile it cannot found on
       // (a city within 1 tile) says why, instead of a bare "arrived".
       let why = '';
-      if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) {
+      if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y) && !this.settlerJobTile(unit.x, unit.y)) {
         why = ` ${this.tooCloseReason(unit.x, unit.y)}`;
       }
       // GOTO-ARRIVED-SHORT / GOTO-ARRIVAL-NO-CITY (b200): "arrived" only on the goal tile, and
@@ -4770,6 +4770,15 @@ export class Game {
    * TOO-CLOSE-STATES-RULE (b182): why a Settler cannot found at (x,y), with the rule:
    * "Too close to Rome (cities must be at least 2 tiles apart)."
    */
+  /**
+   * SETTLER-GOTO-TOO-CLOSE-NOISE (b212): a Settler sent to clean pollution or fallout is not
+   * going there to found a city, so its Goto and arrival lines carry no "Too close" rule.
+   */
+  settlerJobTile(x: number, y: number): boolean {
+    const t = tileAt(this.map, x, y);
+    return !!(t && (t.pollution || t.fallout));
+  }
+
   tooCloseReason(x: number, y: number): string {
     const near = this.cities.find((c) => cheb(this.map, c.x, c.y, x, y) < CITY_MIN_SPACING);
     return `Too close to ${near ? near.name : 'another city'} (cities must be at least ${CITY_MIN_SPACING} tiles apart).`;

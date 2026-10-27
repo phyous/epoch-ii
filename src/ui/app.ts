@@ -5469,6 +5469,11 @@ export class App {
       return;
     }
     void source;
+    // RESEARCH-PICKER-ENDS-TURN (b212): no press ends the turn while the research picker is up.
+    if (this.screen === 'science-picker' && this.sciencePickerGate) {
+      this.flashSciencePickerHint();
+      return;
+    }
     const na = this.nextAction();
     if (na.state === 'waiting' || na.state === 'over') return;
     if (na.state === 'research') {
