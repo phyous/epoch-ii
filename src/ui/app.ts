@@ -733,6 +733,22 @@ export class App {
   disbandPress: number | null = null;
   disbandClickSwallowUntil = 0;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
+  /**
+   * TAX-SHIFT-TOAST (b212): a Science or Luxury slider that moves the tax rate says so, from
+   * every slider (the Science screen's too, which QA's 60→50→60 never toasted).
+   */
+  toastTaxShift(taxWas: number, what: 'science' | 'luxuries', next?: { tax: number; sci: number }): void {
+    const civ = this.game?.playerCiv;
+    if (!civ) return;
+    const tax = next ? next.tax : 10 - civ.scienceRate - civ.luxRate;
+    const sci = next ? next.sci : civ.scienceRate;
+    if (tax === taxWas) return;
+    if (tax > taxWas) this.showToast(`Tax rises to ${tax * 10}%: it takes the share ${what} gave up.${sci <= 0 ? ' Science is at 0%: research stops.' : ''}`);
+    else this.showToast(`Tax falls to ${tax * 10}%: it gives its share to ${what}.`);
+  }
+
+  /** STARVE-WARN-REPEATS (b212): last starvation warning said per city (cause, turn). */
+  starveSeen = new Map<number, { key: string; turn: number }>();
   upkeepRiskSeen = new Map<number, { text: string; turn: number }>();
   /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
   joinArmedId: number | null = null;
@@ -822,6 +838,7 @@ export class App {
   constructor(root: HTMLElement, assets: AssetPack) {
     this.root = root;
     this.assets = assets;
+    installPointerDebug(this);
     try {
       this.coachDismissed = localStorage.getItem('epoch-ii-coach-dismissed') === '1';
     } catch {
@@ -1635,6 +1652,8 @@ export class App {
     this.techGainPickerPending = null;
     this.cityTileFocus = null;
     this.cityTilePending = false;
+    this.starveSeen.clear();
+    this.prodDeferredTurn.clear();
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.upkeepRiskSeen.clear();
     this.game = game;
@@ -4601,6 +4620,26 @@ export class App {
     this.drawerOpen = false;
     this.root.querySelector('#game')?.classList.remove('drawer-open');
     this.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'false');
+    this.flushPromptsAfterMenu();
+  }
+
+  /** PROMPT-CLOSES-MENU (b212): a turn-start production prompt waits while the menu is open. */
+  promptAfterMenu = false;
+  menuIsOpen(): boolean {
+    return this.root.querySelector('[data-testid="btn-menu"]')?.getAttribute('aria-expanded') === 'true';
+  }
+  flushPromptsAfterMenu(): void {
+    if (!this.promptAfterMenu) return;
+    this.promptAfterMenu = false;
+    // After the menu's own command has run: it may have opened a dialog, which goes first.
+    window.setTimeout(() => {
+      if (this.menuIsOpen() || !this.game || this.game.gameOver) return;
+      if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) {
+        this.promptAfterMenu = true;
+        return;
+      }
+      this.maybeShowProductionPicker(true);
+    }, 0);
   }
 
   onKeyDown(e: KeyboardEvent): void {
@@ -5029,7 +5068,8 @@ export class App {
     g.playerJustDiscovered = null;
     if ((discovered || this.needsSciencePicker()) && this.maybeShowSciencePicker(discovered)) return;
     this.autoChooseProduction();
-    if (this.maybeShowProductionPicker()) return;
+    // PROD-PROMPT-REPEATS (b212): a city the player answered "Later" is not asked again each turn.
+    if (this.maybeShowProductionPicker(true)) return;
     this.checkGotoIntents();
     // A Goto that ended in a foreign city (Envoy/Agent) or trade city (Caravan) asks now.
     this.handlePendingArrival();
@@ -5204,7 +5244,7 @@ export class App {
   }
 
   /** Warnings the player should see before the next turn goes wrong. */
-  foresightWarnings(): { text: string; x?: number; y?: number; cityId?: number }[] {
+  foresightWarnings(opts: { throttle?: boolean } = {}): { text: string; x?: number; y?: number; cityId?: number }[] {
     const g = this.game;
     if (!g) return [];
     const out: { text: string; x?: number; y?: number; cityId?: number }[] = [];
@@ -5224,8 +5264,14 @@ export class App {
       // UPKEEP-DISBANDS-NEW-UNIT / UPKEEP-DISBANDS-LAST-DEFENDER: the units processCity will
       // actually disband, from the plan End Turn itself follows (Game.cityUpkeepPlan).
       const plan = plans.get(c);
-      if (plan?.deficit) (plan.undefended ? urgent : out).push({ text: g.upkeepPlanText(c, plan), x: c.x, y: c.y, cityId: c.id });
-      else {
+      if (plan?.deficit) {
+        // STARVE-WARN-REPEATS (b212): the same "spends all N shields … is disbanded" line is
+        // said once per change, like the starvation line (Antium repeated it every turn).
+        const text = g.upkeepPlanText(c, plan);
+        const seen = this.upkeepRiskSeen.get(c.id);
+        if (!opts.throttle || !seen || seen.text !== text || seen.turn === g.turn) (plan.undefended ? urgent : out).push({ text, x: c.x, y: c.y, cityId: c.id });
+        if (opts.throttle && (!seen || seen.text !== text)) this.upkeepRiskSeen.set(c.id, { text, turn: g.turn });
+      } else {
         const risk = g.upkeepAtRiskText(c);
         // UPKEEP-WARN-REPEATS (b208): the early "spends all N shields" warning is a standing
         // condition, not news: it shows the turn it appears (or changes), not every turn after
@@ -5346,7 +5392,19 @@ export class App {
         // feed it, nothing shrinks or is disbanded — no threat to forecast.
         const endTurnFeeds = fed && g.turnCheckFeeds(c);
         const show = endTurnFeeds ? false : foodUnit || c.size > 1 ? soon : fresh;
-        const text = show ? `${head}: ${cause} — ${tail}.` : '';
+        let text = show ? `${head}: ${cause} — ${tail}.` : '';
+        // STARVE-WARN-REPEATS (b212): the same starvation cause is a standing condition: said
+        // the turn it appears (or changes), then once every 10 turns (b210's throttle), unless
+        // it bites next turn or the city just began starving (Antium / Athens T533-T538); repeated
+        // only when the cause changes.
+        if (text && opts.throttle) {
+          const key = `${stalled ? 'stall' : 'starve'}: ${cause}`;
+          const seen = this.starveSeen.get(c.id);
+          // Repeated only when it changes (or bites next turn).
+          const repeat = seen && seen.key === key && seen.turn !== g.turn;
+          if (repeat && !fresh && turns > 1) text = '';
+          else if (!seen || seen.key !== key) this.starveSeen.set(c.id, { key, turn: g.turn });
+        } else if (!text) this.starveSeen.delete(c.id);
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
@@ -5378,7 +5436,7 @@ export class App {
   notifyUpkeepForesight(): void {
     const g = this.game;
     if (!g || !this.notifs) return;
-    for (const w of this.foresightWarnings().reverse()) {
+    for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (!/cannot pay unit upkeep/.test(w.text)) continue;
       this.notifs.push({ id: `t${g.turn}-${w.text.slice(0, 60)}`, kind: notifKindFor(w.text, 'warn'), text: w.text, x: w.x, y: w.y, cityId: w.cityId });
     }
@@ -5469,6 +5527,11 @@ export class App {
       return;
     }
     void source;
+    // RESEARCH-PICKER-ENDS-TURN (b212): no press ends the turn while the research picker is up.
+    if (this.screen === 'science-picker' && this.sciencePickerGate) {
+      this.flashSciencePickerHint();
+      return;
+    }
     const na = this.nextAction();
     if (na.state === 'waiting' || na.state === 'over') return;
     if (na.state === 'research') {
@@ -5522,7 +5585,7 @@ export class App {
     const deferredOnly = (): boolean => {
       if (!g) return false;
       const idle = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
-      return idle.length > 0 && idle.every((c) => this.prodDeferredTurn.get(c.id) === g.turn);
+      return idle.length > 0 && idle.every((c) => this.prodDeferredTurn.has(c.id));
     };
     if (na.state === 'research' || (na.state === 'production' && !deferredOnly())) {
       this.onEndTurnPressed(null, 'menu');
@@ -5748,6 +5811,9 @@ export class App {
         e.kind === 'victory' ||
         e.kind === 'combat' ||
         (e.kind === 'city' && (!!mentionsMine || (!rivalCityOnly && important.test(text) && !mentionsRival) || /captur|destroy/i.test(text))) ||
+        // SILENT-SHRINK (b212, b183 #31 Pisae 4 → 3 at T555): a rival city the player can see
+        // that loses population (a Settlers/Engineers build) is reported, not only logged.
+        (e.kind === 'city' && rivalCityOnly && /\(size \d+ → \d+\)/.test(text) && g.logEntryVisible(e)) ||
         ((e.kind === 'info' || e.kind === 'pollution' || e.kind === 'spy') && !!mentionsMine && important.test(text)) ||
         // LOG-AUDIT: a positionless pollution line that names no rival is world news, not noise.
         (e.kind === 'pollution' && !eAt && !mentionsRival && !rivalCityOnly);
@@ -5786,6 +5852,10 @@ export class App {
         // The engine's own 'Pollution near X.' line says the same thing.
         for (let i = picks.length - 1; i >= 0; i--) if (picks[i]!.text === `Pollution near ${name}.`) picks.splice(i, 1);
         seen.add(text);
+        // LOG-TURN-SECTION-DROPPED (b212): a report-only line is written to the Log too, so the
+        // turn's section is there (T527 "Pollution appeared near Athens." had no Log line).
+        const logT = g.logTurn();
+        if (!coerceArrayProp<GameLogEntry>(g, 'logEntries').some((le) => le.turn === logT && le.text === text)) g.logQuiet(text, 'pollution', { x: tiles[0]!.x, y: tiles[0]!.y }, [g.config.playerCivId]);
         picks.push({ text, kind: 'pollution', x: tiles[0]!.x, y: tiles[0]!.y, sub: 'Polluted tiles yield less and feed global warming: Settlers or Engineers clean them (p).' });
       }
     }
@@ -5825,7 +5895,7 @@ export class App {
       }
     }
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
-    for (const w of this.foresightWarnings().reverse()) {
+    for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (seen.has(w.text)) continue;
       seen.add(w.text);
       // DISORDER-MSG-TRIPLED: the warning says what the log's "X is in civil disorder! (…)" says.
@@ -11510,7 +11580,9 @@ export class App {
     const sciRange = overlay.querySelector('[data-testid="sci-rate"]') as HTMLInputElement;
     sciRange.addEventListener('keydown', stopRateKeyPan);
     sciRange.addEventListener('input', () => {
+      const taxWas = 10 - civ.scienceRate - civ.luxRate;
       setScienceRate(civ, Number(sciRange.value));
+      this.toastTaxShift(taxWas, 'science');
       syncRateLabels();
       // Moods first: a city tipping into disorder changes the beakers the HUD will show.
       refreshCityHappiness();
@@ -11522,7 +11594,9 @@ export class App {
     const luxRange = overlay.querySelector('[data-testid="lux-rate"]') as HTMLInputElement;
     luxRange.addEventListener('keydown', stopRateKeyPan);
     luxRange.addEventListener('input', () => {
+      const taxWas = 10 - civ.scienceRate - civ.luxRate;
       setLuxRate(civ, Number(luxRange.value));
+      this.toastTaxShift(taxWas, 'luxuries');
       syncRateLabels();
       // Moods first: a city tipping into disorder changes the beakers the HUD will show.
       refreshCityHappiness();
@@ -12141,10 +12215,7 @@ export class App {
       }
       if (next.tax > max || next.lux > max || next.sci > max) return;
       // SCIENCE-ZERO-WORDING (b211): tax taking up what another slider gave up is said.
-      if (key !== 'tax' && next.tax > cur.tax) {
-        const what = key === 'sci' ? 'science' : 'luxuries';
-        this.showToast(`Tax rises to ${next.tax * 10}%: it takes the share ${what} gave up.${next.sci <= 0 ? ' Science is at 0%: research stops.' : ''}`);
-      }
+      if (key !== 'tax' && next.tax !== cur.tax) this.toastTaxShift(cur.tax, key === 'sci' ? 'science' : 'luxuries', next);
       civ.scienceRate = next.sci;
       civ.luxRate = next.lux;
       normalizedRates(civ);
@@ -12935,7 +13006,7 @@ export class App {
       // (double property read Array.isArray(q)&&q.length can throw on poison getters).
       // ARENA-T117-STALL (b210): a city whose box was closed this turn goes behind the cities not
       // yet asked; else the first one reopened forever and End Player Turn never got past it.
-      const queue = idleQueue.slice().sort((a, b) => Number(this.prodDeferredTurn.get(a.cityId) === g.turn) - Number(this.prodDeferredTurn.get(b.cityId) === g.turn));
+      const queue = idleQueue.slice().sort((a, b) => Number(this.prodDeferredTurn.has(a.cityId)) - Number(this.prodDeferredTurn.has(b.cityId)));
       let dropped = 0;
       while (queue.length) {
         const next = queue[0]!;
@@ -13003,9 +13074,10 @@ export class App {
    * Open blocking production picker for an Idle player city. Returns true if opened.
    * NEXTIDLE play44h: throw-free hydrate + try/catch belt (QA console).
    */
-  maybeShowProductionPicker(): boolean {
+  maybeShowProductionPicker(hold = false): boolean {
     try {
       const g = this.game;
+      if (g) for (const [id] of this.prodDeferredTurn) if (g.cities.find((c) => c.id === id)?.production) this.prodDeferredTurn.delete(id);
       if (g) {
         const cities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities');
         for (const c of cities) {
@@ -13018,6 +13090,16 @@ export class App {
         coerceArrayProp(g, 'playerProductionIdleQueue');
       }
       if (!this.needsProductionPicker()) return false;
+      // PROD-PROMPT-REPEATS (b212, b183 #31 Antium): the turn-start prompt asks once; a city
+      // put off with Later holds (its "needs production" notice stays) until it gets a build.
+      if (hold) {
+        const t = this.nextIdleProductionTarget();
+        if (t && this.prodDeferredTurn.has(t.cityId)) return false;
+      }
+      if (hold && this.menuIsOpen()) {
+        this.promptAfterMenu = true;
+        return false;
+      }
       this.showProductionPicker();
       return true;
     } catch {
@@ -14402,3 +14484,28 @@ export class App {
     showSaves(this, { fromTitle });
   }
 }
+
+/** DISBAND-SINGLE-CLICK (b212): temporary ?debugPointer=1 pointer log for QA captures. */
+function installPointerDebug(app: App): void {
+  if (installPointerDebugDone) return;
+  installPointerDebugDone = true;
+    // DISBAND-SINGLE-CLICK (b212) debug: ?debugPointer=1 logs every pointer / mouse / click
+    // event with its target and the Disband arm state to the console and window.__pointerLog
+    // (copy it with copy(JSON.stringify(__pointerLog))). Temporary, for QA captures.
+  if (/[?&]debugPointer=1\b/.test(location.search)) {
+      const log: string[] = [];
+      (window as unknown as { __pointerLog: string[] }).__pointerLog = log;
+      for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick']) {
+        window.addEventListener(t, (e) => {
+          const me = e as MouseEvent;
+          const el = e.target as HTMLElement | null;
+          const act = el?.closest?.('[data-action]') as HTMLElement | null;
+          const line = `${Math.round(performance.now())} ${t} btn=${me.button} detail=${me.detail} trusted=${e.isTrusted} at=${Math.round(me.clientX)},${Math.round(me.clientY)} target=${el?.tagName ?? '?'}${el?.dataset?.testid ? '#' + el.dataset.testid : ''} action=${act?.dataset.action ?? '-'} armedFor=${act?.dataset.armedFor ?? '-'} armedId=${app.disbandArmedId} left=${Math.round(app.disbandArmUntil - performance.now())} press=${app.disbandPress} swallow=${Math.round(app.disbandClickSwallowUntil - performance.now())} sel=${app.game?.selectedUnitId ?? '-'} prevented=${e.defaultPrevented}`;
+          log.push(line);
+          if (log.length > 400) log.shift();
+          console.log('[pointer]', line);
+        }, true);
+      }
+    }
+}
+let installPointerDebugDone = false;

@@ -237,6 +237,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     return t && (t.role === 'military' || t.role === 'naval' || t.role === 'air');
   });
   const wars = (Array.isArray(civ.atWar) ? civ.atWar : []).filter((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive);
+  const barbWar = (Array.isArray(civ.atWar) ? civ.atWar : []).includes(BARBARIAN_CIV_ID);
   const hasGarrison = (c: (typeof cities)[number]) =>
     game.unitsAt(c.x, c.y).some((u) => {
       if (u.civId !== pid) return false;
@@ -269,15 +270,16 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
       line(`Forces: ${plural(militaryUnits.length, 'combat unit')} · ${units.length} total`, {
         tone: militaryUnits.length === 0 ? 'warn' : undefined,
       }),
-      line(`At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {
-        tone: wars.length ? 'war' : 'ok',
+      // MIL-ATTENTION-BARBARIANS (b212): a war with the barbarians alone is named, not "none".
+      line(`At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || (barbWar ? 'only the Barbarians (no civilization)' : 'none')}`, {
+        tone: wars.length ? 'war' : barbWar ? 'warn' : 'ok',
         link: wars.length ? diploLink : undefined,
       }),
       line(`Alliances: ${(Array.isArray(civ.alliances) ? civ.alliances : []).map((id) => CIVS[id]!.name).join(', ') || 'none'}`, {
         link: diploLink,
       }),
       ungarrisoned.length
-        ? line(`${plural(ungarrisoned.length, 'city', 'cities')} without a garrison: ${ungarrisoned.slice(0, 3).map((c) => c.name).join(', ')}${ungarrisoned.length > 3 ? ', …' : ''}.`, {
+        ? line(`${plural(ungarrisoned.length, 'city', 'cities')} without a garrison: ${ungarrisoned.slice(0, 3).map((c) => c.name).join(', ')}${ungarrisoned.length > 3 ? ', …' : ''}${!wars.length && barbWar ? ' (Barbarians are hostile)' : ''}.`, {
             tone: wars.length ? 'war' : 'warn',
             link: firstUngarrisoned
               ? {

@@ -723,6 +723,11 @@ export class Moments {
     window.setTimeout(() => {
       if (!this.endTurnPending || this.busy || this.active) return;
       this.endTurnPending = false;
+      // RESEARCH-PICKER-ENDS-TURN (b212): a press taken while the cards played never ends the
+      // turn under a dialog the cards' finish opened (the research picker after a discovery):
+      // b183-30 went T531 → T532 behind "We have discovered Electronics. What next?".
+      const ov = this.app.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+      if (ov && !ov.classList.contains('hidden')) return;
       // T350-REPORT-SKIPPED (b209): a press taken while the cards played never ends the new
       // turn over a report of battles (a city lost): that report stays up to be read
       // (b183-19 went T349 → T351 with no T350 report when Pisae fell). The next press ends it.

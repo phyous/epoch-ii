@@ -1624,6 +1624,9 @@ export class Game {
     general: 100,
   };
 
+  /** LOG-TURN-SECTION-DROPPED (b212): recent turns the trim leaves whole. */
+  static readonly LOG_KEEP_TURNS = 10;
+
   static logBucket(kind: GameLogEntry['kind'] | undefined): keyof typeof Game.LOG_CAPS {
     return kind === 'diplomacy' || kind === 'combat' || kind === 'victory' ? kind : 'general';
   }
@@ -1632,11 +1635,21 @@ export class Game {
     if (!Array.isArray(this.logEntries)) return;
     const pid = this.config.playerCivId;
     const total = Object.values(Game.LOG_CAPS).reduce((a, b) => a + b, 0);
+    // LOG-TURN-SECTION-DROPPED (b212): the last LOG_KEEP_TURNS turns are never trimmed while
+    // anything older is left (b183 #177 QA: T526-T528 vanished by T529 because routine news of
+    // recent turns went before old protected lines). Older entries go oldest-first.
+    const cutoff = this.logTurn() - Game.LOG_KEEP_TURNS + 1;
+    const isRecent = (e: GameLogEntry) => (e?.turn ?? 0) >= cutoff;
+    // The protection holds while the recent turns fit in half a bucket (a flood of one turn's
+    // lines still trims oldest-first).
+    let guard = true;
+    const recent = (e: GameLogEntry) => guard && isRecent(e);
     // Fast path: well under every cap.
     if (this.logEntries.length <= Math.min(...Object.values(Game.LOG_CAPS))) return;
     for (const bucket of Object.keys(Game.LOG_CAPS) as (keyof typeof Game.LOG_CAPS)[]) {
       const cap = Game.LOG_CAPS[bucket];
       let idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
+      guard = idx.filter((k) => isRecent(this.logEntries[k]!)).length <= cap / 2;
       while (idx.length > cap) {
         const older = idx.length - Math.floor(cap / 2);
         // The player's own entries and rare global world events (global warming, its
@@ -1647,11 +1660,13 @@ export class Game {
           // OWN-LOG-GAPS: an old untagged line of ours (pre-#132 saves) outlasts routine news too.
           (e.legacy === true && !(Array.isArray(e.civIds) && e.civIds.length) && e.tag !== 'work' && this.untaggedIsOurs(e));
         // LOG-OWN-LINES-LOST: lines the player can't see go first, then routine news.
-        let pick = idx.findIndex((k, n) => n < older && !this.logEntryVisible(this.logEntries[k]!));
-        if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!));
+        let pick = idx.findIndex((k, n) => n < older && !this.logEntryVisible(this.logEntries[k]!) && !recent(this.logEntries[k]!));
+        if (pick < 0) pick = idx.findIndex((k, n) => n < older && !keep(this.logEntries[k]!) && !recent(this.logEntries[k]!));
         // REPORT-LINES-NOT-IN-LOG (b210): never the lines this turn just wrote (they were
         // being dropped as soon as they were logged once old protected lines filled the log).
-        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!) && !((this.logEntries[k]!.turn ?? 0) >= this.turn));
+        // LOG-TURN-SECTION-DROPPED (b212): nor the turn before it (b183 #176 QA: the whole TURN 522
+        // section went after the next End Turn while older protected lines stayed).
+        if (pick < 0) pick = idx.findIndex((k) => !keep(this.logEntries[k]!) && !recent(this.logEntries[k]!));
         // Only protected lines left: while the whole log is under its total, the bucket may
         // borrow room (our own history is never dropped under the cap).
         // LOG-DIPLOMACY-HISTORY-LOST: but no single kind may flood past the bucket cap
@@ -1660,19 +1675,24 @@ export class Game {
           const counts = new Map<string, number>();
           for (const k of idx) { const kd = String(this.logEntries[k]!.kind); counts.set(kd, (counts.get(kd) ?? 0) + 1); }
           const flood = [...counts].find(([, c]) => c > cap)?.[0];
-          if (flood !== undefined) pick = idx.findIndex((k) => String(this.logEntries[k]!.kind) === flood);
-          else if (this.logEntries.length <= total) break;
+          if (flood !== undefined) pick = idx.findIndex((k) => String(this.logEntries[k]!.kind) === flood && !recent(this.logEntries[k]!));
+          if (pick < 0 && this.logEntries.length <= total) break;
         }
-        if (pick < 0) pick = 0;
+        // Then oldest-first by entry, protected or not, but never the last two turns.
+        if (pick < 0) pick = idx.findIndex((k) => !recent(this.logEntries[k]!));
+        if (pick < 0) break;
         this.logEntries.splice(idx[pick]!, 1);
         idx = this.logEntries.map((e, k) => (Game.logBucket(e?.kind) === bucket ? k : -1)).filter((k) => k >= 0);
       }
     }
     // Belt: never more than the sum of the caps.
     // Borrowed room is given back first, so diplomacy/combat/victory never pay for it.
+    guard = this.logEntries.filter(isRecent).length <= total / 2;
     while (this.logEntries.length > total) {
-      const k = this.logEntries.findIndex((e) => Game.logBucket(e?.kind) === 'general');
-      this.logEntries.splice(k >= 0 ? k : 0, 1);
+      let k = this.logEntries.findIndex((e) => Game.logBucket(e?.kind) === 'general' && !recent(e));
+      if (k < 0) k = this.logEntries.findIndex((e) => !recent(e));
+      if (k < 0) break;
+      this.logEntries.splice(k, 1);
     }
   }
 
@@ -2798,7 +2818,7 @@ export class Game {
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
     let tooClose = '';
-    if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy)) {
+    if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy) && !this.settlerJobTile(gx, gy)) {
       tooClose = ` ${this.tooCloseReason(gx, gy)}`;
       this.statusMessage = `${name}: ${this.tooCloseReason(gx, gy)}`;
     }
@@ -2958,7 +2978,7 @@ export class Game {
       // SETTLER-ARRIVED-TOO-CLOSE (b178): a Settler that reaches a tile it cannot found on
       // (a city within 1 tile) says why, instead of a bare "arrived".
       let why = '';
-      if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) {
+      if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y) && !this.settlerJobTile(unit.x, unit.y)) {
         why = ` ${this.tooCloseReason(unit.x, unit.y)}`;
       }
       // GOTO-ARRIVED-SHORT / GOTO-ARRIVAL-NO-CITY (b200): "arrived" only on the goal tile, and
@@ -4770,6 +4790,15 @@ export class Game {
    * TOO-CLOSE-STATES-RULE (b182): why a Settler cannot found at (x,y), with the rule:
    * "Too close to Rome (cities must be at least 2 tiles apart)."
    */
+  /**
+   * SETTLER-GOTO-TOO-CLOSE-NOISE (b212): a Settler sent to clean pollution or fallout is not
+   * going there to found a city, so its Goto and arrival lines carry no "Too close" rule.
+   */
+  settlerJobTile(x: number, y: number): boolean {
+    const t = tileAt(this.map, x, y);
+    return !!(t && (t.pollution || t.fallout));
+  }
+
   tooCloseReason(x: number, y: number): string {
     const near = this.cities.find((c) => cheb(this.map, c.x, c.y, x, y) < CITY_MIN_SPACING);
     return `Too close to ${near ? near.name : 'another city'} (cities must be at least ${CITY_MIN_SPACING} tiles apart).`;

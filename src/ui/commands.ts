@@ -609,6 +609,7 @@ export function closeMenuPanel(app: App): void {
   if (p && !p.hidden) {
     p.hidden = true;
     app.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'false');
+    app.flushPromptsAfterMenu();
   }
 }
 
