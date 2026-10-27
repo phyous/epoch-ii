@@ -233,6 +233,7 @@ export function renderAttitudeTab(app: App): string {
       <span>${faceIcon(g, 'happy')} ${tot.happy} happy</span>
       <span>${faceIcon(g, 'content')} ${tot.content} content</span>
       <span>${faceIcon(g, 'unhappy')} ${tot.unhappy} unhappy</span>
+      ${(() => { const n = cities.reduce((a, c) => a + spec(c), 0); return n ? `<span data-testid="attitude-specialists">${n} ${n === 1 ? 'specialist' : 'specialists'}</span>` : ''; })()}
       <span class="muted">· luxuries ${pc.luxRate * 10}%</span>
     </div>
     <table class="city-table att-table">

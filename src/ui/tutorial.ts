@@ -16,6 +16,7 @@ import { isWonderId } from '../game/wonders';
 import { gamePref, setGamePref } from './reportPrefs';
 import { tipsEnabled, setTipsEnabled } from './tips';
 import { glyph } from './glyphs';
+import { celebrationName } from '../game/government';
 import { openPediaEntry } from './commands';
 import './tutorial.css';
 
@@ -36,7 +37,8 @@ export type TutorialId =
 
 export interface TutorialDef {
   id: TutorialId;
-  title: string;
+  /** CELEBRATION-TITLE (b210): may name the ruler, as the reports do. */
+  title: string | ((g: Game) => string);
   body: string;
   /** Civilopedia entry for "Learn more". */
   pedia?: string;
@@ -87,7 +89,7 @@ export const TUTORIALS: TutorialDef[] = [
   },
   {
     id: 'celebrate',
-    title: 'We Love the King Day',
+    title: (g) => celebrationName(g.playerCiv),
     body: 'Half or more of the citizens are happy and none unhappy, so the city celebrates. Under Monarchy and Communism celebrating cities get extra trade; under Republic and Democracy they grow each turn (rapture).',
     pedia: 'rules_happiness',
     when: (g) => mine(g).some((c) => c.celebrating && c.size >= 3),
@@ -316,7 +318,7 @@ export function checkTutorial(app: App): void {
       <span class="t-eyebrow">Tutorial</span>
       <button type="button" class="btn btn--icon tutorial-x" data-testid="tutorial-close" aria-label="Got it">${glyph('close')}</button>
     </div>
-    <h3 class="t-h3 tutorial-title">${t.title}</h3>
+    <h3 class="t-h3 tutorial-title">${typeof t.title === 'function' ? t.title(g) : t.title}</h3>
     <p class="tutorial-body">${t.body}</p>
     <div class="tutorial-actions">
       ${t.pedia ? `<button type="button" class="btn btn--ghost btn--sm" data-testid="tutorial-more">Learn more</button>` : ''}
