@@ -139,7 +139,13 @@ test('BUILD-DISBAND-LOOP: AI cities do not build a unit their shields cannot sup
         let ut: any = null;
         try { ut = g.getUnitType(c.production); } catch { ut = null; }
         if (!ut || ut.id !== c.production) continue;
-        if (g.upkeepShortfallIfCompleted(c, c.production)) out.push(`T${g.turn} ${c.name}: ${c.production}`);
+        // Undefended cities still raise their defender (the last defender goes last).
+        const defended = g.units.some((u: any) => u.civId === c.civId && u.x === c.x && u.y === c.y && g.getUnitType(u.typeId).defense > 0 && !g.getUnitType(u.typeId).settler);
+        if (!defended && ut.role === 'military') continue;
+        const s = g.upkeepShortfallIfCompleted(c, c.production);
+        // The new unit, a military unit or a crew would be disbanded for support.
+        const lost = s?.units.filter((u: any) => u === s.ghost || g.getUnitType(u.typeId).role === 'military' || g.getUnitType(u.typeId).settler) ?? [];
+        if (lost.length) out.push(`T${g.turn} ${c.name}: ${c.production} (loses ${lost.map((u: any) => u.typeId).join(',')})`);
       }
       return out;
     })));
