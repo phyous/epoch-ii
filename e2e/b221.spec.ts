@@ -55,3 +55,79 @@ test.describe('b221 TURN-CARD-LAG', () => {
     expect(r.text).not.toContain('Zzyzx');
   });
 });
+
+import { gunzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import { loadExport } from './b204-helpers';
+const QA186 = gunzipSync(readFileSync(new URL('./fixtures/qa186-t604.export.json.gz', import.meta.url)));
+
+test.describe('b221 QA186 starve countdown and upkeep disband', () => {
+  test('Caesarea: every turn it is short food the card says when it shrinks, the shrink turn included', async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loadExport(page, QA186, 604);
+    // Grow Caesarea and hang Settlers on it so it stays short through a shrink (QA T602: starved
+    // to size 4, still short, and the card carried no countdown).
+    const setup = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const c = g.cities.find((x: any) => x.name === 'Caesarea');
+      c.size = 5;
+      c.food = 0;
+      for (let k = 0; k < 4; k++) {
+        const u = g.spawnUnit(c.civId, 'settler', c.x, c.y);
+        u.homeCityId = c.id;
+        u.fortified = true;
+      }
+      return g.cityYield(c).food;
+    });
+    expect(setup).toBeLessThan(0);
+    const seen: any[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = await endTurn(page);
+      const info = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const c = g.cities.find((x: any) => x.name === 'Caesarea');
+        const net = g.cityYield(c).food;
+        return { size: c.size, food: c.food, net, left: net < 0 ? Math.max(1, Math.ceil((Math.max(0, c.food) + 1) / -net)) : 0 };
+      });
+      const lines = r.text.split('\n').filter((l: string) => l.includes('Caesarea') && /shrink|starv/.test(l)).join(' | ');
+      const m = lines.match(/shrink (?:in (\d+) turns|next turn)/);
+      seen.push({ turn: r.turn, ...info, n: m ? (m[1] ? +m[1] : 1) : null, lines });
+    }
+    expect(seen.some((x) => /starved to size/.test(x.lines))).toBe(true);
+    for (const x of seen) {
+      if (x.net < 0 && x.size > 1) expect(x.n, `T${x.turn}: ${x.lines}`).toBe(x.left);
+    }
+  });
+
+  test('Neapolis: a unit disbanded for upkeep says none are left, and the card has no "Nothing is disbanded" line that turn', async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loadExport(page, QA186, 604);
+    const before = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const c = g.cities.find((x: any) => x.name === 'Neapolis');
+      const sh = g.cityYield(c).shields;
+      // Exactly one Archer over what the shields pay for (QA T595).
+      const n = g.units.filter((u: any) => u.homeCityId === c.id).length;
+      for (let k = 0; k < sh + 1 - n + 3; k++) {
+        const u = g.spawnUnit(c.civId, 'archer', c.x, c.y);
+        u.homeCityId = c.id;
+        u.fortified = true;
+      }
+      return { sh, n };
+    });
+    const r = await endTurn(page);
+    const log = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      return g.logEntries.filter((e: any) => e.turn >= 604 && /^Neapolis cannot support/.test(e.text)).map((e: any) => e.text);
+    });
+    expect(log.length).toBeGreaterThan(0);
+    for (const t of log) expect(t).toMatch(/; (no \w+|\d+ \w+) left\.$/);
+    expect(log.some((t: string) => /no Archers left/.test(t))).toBe(true);
+    expect(r.text).not.toContain('Nothing is disbanded while it keeps them');
+  });
+});

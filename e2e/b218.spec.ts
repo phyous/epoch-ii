@@ -61,6 +61,6 @@ test.describe('b218', () => {
       await expect.poll(() => page.evaluate(() => (window as unknown as W).__epochGame.turn), { timeout: 60_000 }).toBe(t + 1);
       line = await page.evaluate(() => (window as any).__epochGame.logEntries.filter((e: any) => e.turn > 531).map((e: any) => e.text).find((s: string) => / starved to size \d+/.test(s)) ?? '');
     }
-    expect(line).toMatch(/starved to size \d+ \(it was short \d+ food\/turn; (now fed|still short \d+ food\/turn)\)\./);
+    expect(line).toMatch(/starved to size \d+ \(it was short \d+ food\/turn; (now fed|still short \d+ food\/turn( — [^)]*)?)\)\./);
   });
 });
