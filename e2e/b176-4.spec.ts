@@ -482,7 +482,7 @@ test.describe('b176-4', () => {
       return ai.id as number;
     });
     const primary = page.getByTestId('dm-primary');
-    await expect(primary).toHaveText('Propose peace');
+    await expect(primary).toHaveText('Propose peace treaty');
     await expect(page.getByTestId('dm-patience')).toHaveText('3 of 3 proposals');
     await page.waitForTimeout(600); // past the Audience's entrance animation
     const at = (await primary.boundingBox())!;

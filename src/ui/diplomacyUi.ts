@@ -624,7 +624,8 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
   const primaryKind = [ladder, 'embassy', 'swap'].find((k) => k && byKind.get(k)?.enabled) ?? null;
   const primaryLabel: Record<string, string> = {
     ceasefire: 'Propose cease-fire',
-    peace: 'Propose peace',
+    // DIPLO-WORDING (b217): with no treaty and no war there is no peace to restore; name the treaty.
+    peace: 'Propose peace treaty',
     alliance: 'Propose alliance',
     embassy: 'Propose embassies',
     maps: 'Propose map exchange',
