@@ -6091,6 +6091,9 @@ export class App {
       // TOAST-IN-REPORT (b222): a refused order ("No moves left.") was a toast for that moment,
       // not news for the next turn's card.
       if (TRANSIENT_REFUSAL.test(text)) continue;
+      // FOREIGN-EVENT-IN-REPORT (b224): a rival city's internal news (growth, upkeep disbands)
+      // that an embassy shows stays in the Log; the turn report is our own news.
+      if (e.tag !== 'world' && Array.isArray(e.civIds) && e.civIds.length && !e.civIds.includes(g.config.playerCivId) && (e.kind === 'city' || GameClass.CITY_LOG.test(text))) continue;
       if (e.tag === 'work') {
         const wAt = logTarget(g, e);
         const key = `${text}@${wAt?.x ?? ''},${wAt?.y ?? ''}`;
@@ -7974,7 +7977,7 @@ export class App {
         const noMoves = u.movesLeft <= 0;
         const canFound = g.canFoundCity(u) && !noMoves;
         const tooClose = !cityHere && g.tooCloseToCity(u.x, u.y);
-        const foundLabel = canFound ? 'Found City' : tooClose ? 'Too Close' : cityHere ? 'Tile Occupied' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
+        const foundLabel = canFound ? 'Found City' : cityHere ? 'Tile Occupied' : tooClose ? 'Found City' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
         const foundTitle = canFound
           ? 'Found a city here'
           : noMoves && g.canFoundCity(u)
@@ -10921,7 +10924,9 @@ export class App {
                       return prodRow(id, u.name, u.cost, icon, blurb, sup ? ' prod-unsupported' : '', sup ? (/ 0 shields a turn left /.test(sup) ? '⚠ Leaves 0 shields' : "⚠ Can't support") : '', false, sup);
                     })
                     .join('');
-                  const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+                  const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+                  // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
+                  const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
                   const wonderOnly = buildings.filter((id) => {
                     const b = BUILDINGS.find((x) => x.id === id);
                     return b?.wonder && !worldWonders.has(id);
@@ -14357,7 +14362,9 @@ export class App {
         return blds.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
       })
     );
-    const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+    const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+    // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
+    const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
       return b?.wonder && !worldWonders.has(id);
@@ -14398,7 +14405,7 @@ export class App {
       ? `${this.productionPickerLead} What shall we build next?`
       : this.productionPickerFinishedName
       ? `${city.name} finished ${this.productionPickerFinishedName}. What shall we build next?`
-      : `Sire, ${city.name} is idle. What shall we produce?`;
+      : `Sire, ${city.name} is idle. What shall we produce?${canProduce(g.playerCiv, 'coinage') ? ' (Coinage turns its shields into gold until you choose.)' : ''}`;
 
     const row = (id: string, name: string, cost: number, blurb: string) => {
       const selected = id === this.productionPickerSelected ? ' selected' : '';

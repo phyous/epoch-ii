@@ -2843,7 +2843,8 @@ export class Game {
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
     let tooClose = '';
-    if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy) && !this.settlerJobTile(gx, gy)) {
+    // GOTO-FOUNDCITY-WORDING (b224): a move order is not a founding order: no city-spacing rule.
+    if (false && ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy) && !this.settlerJobTile(gx, gy)) {
       tooClose = ` ${this.tooCloseReason(gx, gy)}`;
       this.statusMessage = `${name}: ${this.tooCloseReason(gx, gy)}`;
     }
@@ -3003,7 +3004,8 @@ export class Game {
       // SETTLER-ARRIVED-TOO-CLOSE (b178): a Settler that reaches a tile it cannot found on
       // (a city within 1 tile) says why, instead of a bare "arrived".
       let why = '';
-      if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y) && !this.settlerJobTile(unit.x, unit.y)) {
+      // GOTO-FOUNDCITY-WORDING (b224): arriving is not founding; the Found City button says why.
+      if (false && ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y) && !this.settlerJobTile(unit.x, unit.y)) {
         why = ` ${this.tooCloseReason(unit.x, unit.y)}`;
       }
       // GOTO-ARRIVED-SHORT / GOTO-ARRIVAL-NO-CITY (b200): "arrived" only on the goal tile, and

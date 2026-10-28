@@ -206,3 +206,93 @@ test('b224 #10: Pompeii\'s production prompt has an Advised row, preselected; it
   });
   await expect(page.locator('[data-testid="notif"]', { hasText: 'Pompeii needs production' })).toHaveCount(0);
 });
+
+const T684 = () => readFileSync(new URL('./fixtures/b183-40x-t684.export.json.gz', import.meta.url));
+const load684 = async (page: Page) => {
+  test.setTimeout(120_000);
+  await loadExport(page, T684(), 684);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+};
+
+/** b224 #11 FOREIGN-EVENT-IN-REPORT: rival city news (via embassy) stays in the Log, off the card. */
+test('b224 #11: Peking\'s disband and Pisae\'s growth are not on our turn report; the embassy Log keeps them', async ({ page }) => {
+  await load684(page);
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
+    const ents = g.logEntries.filter((e: any) => e.turn === 682);
+    a.showTurnReport(ents.map((e: any) => ({ ...e, turn: g.turn })), g.turn);
+    const el = document.querySelector('[data-testid="turn-report"]') as HTMLElement;
+    return { card: el.innerText, log: g.logEntries.filter((e: any) => g.logEntryVisible(e)).map((e: any) => e.text).join('\n'), own: ents.filter((e: any) => (e.civIds ?? []).includes(g.config.playerCivId)).length };
+  });
+  expect(r.card).not.toContain('Peking cannot feed');
+  expect(r.card).not.toContain('Pisae grew');
+  expect(r.log).toContain('Pisae grew to size 4.');
+});
+
+/** b224 #12 GOTO-FOUNDCITY-WORDING: a Goto beside a city carries no founding rule. */
+test('b224 #12: Engineers sent beside Athens log a plain Goto; the Found City button keeps its reason', async ({ page }) => {
+  await load684(page);
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
+    const pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.name === 'Athens');
+    const land = (x: number, y: number) => { const t = g.map.tiles[y]?.[(x + g.map.width) % g.map.width]; return t && t.terrain !== 'ocean' && !g.cityAt((x + g.map.width) % g.map.width, y) && !g.unitsAt((x + g.map.width) % g.map.width, y).some((o: any) => o.civId !== pid); };
+    let goal: any = null, start: any = null;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]) {
+      if (!land(c.x + dx, c.y + dy)) continue;
+      for (const k of [3, 2]) if (land(c.x + dx * k, c.y + dy * k)) { goal = { x: (c.x + dx + g.map.width) % g.map.width, y: c.y + dy }; start = { x: (c.x + dx * k + g.map.width) % g.map.width, y: c.y + dy * k }; break; }
+      if (goal) break;
+    }
+    const u = g.spawnUnit(pid, 'engineers', start.x, start.y);
+    u.movesLeft = 0;
+    const n0 = g.logEntries.length;
+    g.statusMessage = '';
+    const ok = g.setGoto(u, goal.x, goal.y);
+    const dbg = JSON.stringify({ ok, st: g.statusMessage, start, goal, n: g.logEntries.length - n0, last: g.logEntries.at(-1)?.text });
+    const lines = g.logEntries.slice(-2).filter((e: any) => /Engineers/.test(e.text)).map((e: any) => e.text);
+    u.x = goal.x; u.y = goal.y; u.movesLeft = 2; u.goto = null; u.gotoGoal = undefined; g.selectedUnitId = u.id;
+    a.updateHUD?.(); a.renderActionBar?.();
+    return { lines, status: g.statusMessage, dbg };
+  });
+  expect(r.lines.join(' '), r.dbg).toContain('ordered to Goto');
+  expect(r.lines.join(' ')).not.toContain('Too close');
+  expect(r.status ?? '').not.toContain('Too close');
+  const found = page.locator('[data-action="found"], [data-testid="act-found"]').first();
+  if (await found.count()) {
+    await expect(found).not.toContainText('Too Close');
+    await expect(found).toHaveAttribute('title', /Too close to Athens/);
+  }
+});
+
+/** b224 #13 BEAKER-COST-MISMATCH: the tree and the Science Advisor give one cost. */
+test('b224 #13: the tech tree cost of the current research matches the advisor\'s cost note', async ({ page }) => {
+  await load684(page);
+  const r = await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
+    const civ = g.playerCiv;
+    return { tree: a.treeCostLabel(civ, civ.researching), cost: g.researchCost(civ, civ.researching), other: a.treeCostLabel(civ, 'refining') };
+  });
+  expect(r.tree).toBe(String(r.cost));
+  await page.keyboard.press('F6');
+  await expect(page.getByTestId('tech-current')).toContainText(`/${r.cost}`);
+});
+
+/** b224 #14 IDLE-COINAGE: an idle city's picker leads with Coinage and says what it does. */
+test('b224 #14: an idle city sees Coinage first in Buildings, with a nudge in the prompt', async ({ page }) => {
+  await load684(page);
+  await page.evaluate(() => {
+    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
+    const pid = g.config.playerCivId;
+    for (const c of g.cities) if (c.civId === pid && !c.production) c.production = 'coinage';
+    const p = g.cities.find((x: any) => x.name === 'Pompeii');
+    p.production = null;
+    a.productionPickerSelected = null; a.productionPickerFinishedName = null; a.productionPickerLead = null;
+    a.productionPickerTab = 'buildings';
+    a.showProductionPicker();
+  });
+  await expect(page.getByTestId('production-picker')).toContainText('Coinage turns its shields into gold');
+  const tab = page.locator('[data-testid="production-picker"] [data-tab="buildings"], [data-testid="prod-tab-buildings"]').first();
+  if (await tab.count()) await tab.click();
+  const first = await page.locator('[data-testid="production-picker"] [data-prod]').first().getAttribute('data-prod');
+  expect(first).toBe('coinage');
+});
