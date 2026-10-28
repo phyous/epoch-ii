@@ -915,7 +915,7 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
   // Standing relations.
   if (a.alliances.includes(bId)) add('treaty', 'Alliance', 15);
   else if (ensureDiplo(game).treaties[pairKey(aId, bId)] === 'peace') add('treaty', 'Peace treaty', 5);
-  if (a.embassies.includes(bId)) add('embassy', 'They have an embassy with you', 3); // ATTITUDE-EMBASSY-MISMATCH (b180-15): their embassy, not ours
+  if (a.embassies.includes(bId)) add('embassy', 'They have an embassy with you (theirs, not ours)', 3); // ATTITUDE-EMBASSY-MISMATCH (b180-15): their embassy, not ours
   // Iron Lattice Tower (Eiffel Tower, WON-30): the world thinks better of its owner.
   if (game.hasWonder?.(bId, 'eiffel')) add('wonder', 'Admires your Iron Lattice Tower', 15);
   // DIP-22: a vendetta outlasts every other grievance.

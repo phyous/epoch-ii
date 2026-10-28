@@ -143,7 +143,7 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         tone: civ.anarchyTurns ? 'warn' : undefined,
       }),
       line(`Cities: ${cities.length} · Pop: ${cities.reduce((s, c) => s + c.size, 0)}`),
-      line(`Net food ${signed(foodNet)} · Shields ${signed(shieldNet)}`, {
+      line(`Net food ${signed(foodNet)} · Shields ${signed(shieldNet)} after unit upkeep`, {
         tone: foodNet < 0 ? 'warn' : undefined,
         link: domesticCityLink ?? undefined,
       }),

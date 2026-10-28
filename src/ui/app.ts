@@ -12440,7 +12440,7 @@ export class App {
           <div class="dl-medal" data-medal="${c.id}" aria-hidden="true">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
           <div class="dl-body">
             <h3 class="dl-name">${escAttr(g.leaderOf(c.id))}</h3>
-            <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}" data-testid="diplo-treaty-${c.id}">${rel}${ceaseLeft ? ` · <span class="dl-pill__left" data-testid="diplo-cease-left-${c.id}">${ceaseLeft}</span>` : ''}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
+            <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}" data-testid="diplo-treaty-${c.id}">${rel}${ceaseLeft ? ` · <span class="dl-pill__left" data-testid="diplo-cease-left-${c.id}">${ceaseLeft}</span>` : ''}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}${g.civs[c.id]?.embassies?.includes(civ.id) ? ` <span class="dl-pill" data-testid="diplo-their-embassy-${c.id}" title="They have an embassy with us (we have ${hasEmbassy ? 'one' : 'none'} with them)">Their embassy</span>` : ''}</div>
             ${since ? `<div class="dl-since muted" data-testid="diplo-since-${c.id}">${escAttr(since)}</div>` : ''}
             <div class="dl-traits">${traitLabels(c.id).join(' · ')}</div>
             ${
@@ -13022,6 +13022,7 @@ export class App {
         <h3 class="t-h2">${esc(g.leaderOf(pid))} ${esc(ratingTitle(rating))}</h3>
         <span class="chip chip--lapis">Civilization Rating <span class="num" data-testid="score-rating">${rating}%</span></span>
       </div>
+      ${g.victory?.final ? `<p class="t-caption score-frozen" data-testid="score-frozen-note">These rows are the final score from turn ${g.victory.final.turn}: citizens, pollution and peace as they were then, not today (the other advisors show today).</p>` : ''}
       ${scoreTableHtml(b, { total })}
       <hr class="rule" />
       <div class="t-eyebrow">Known civilizations</div>

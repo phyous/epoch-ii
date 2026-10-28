@@ -262,4 +262,29 @@ test.describe('b219', () => {
     await expect.poll(() => page.evaluate((i) => (window as any).__epochGame.units.some((u: any) => u.id === i), id)).toBe(false);
     await expect(page.locator('[data-testid="ui-toast"]:visible').filter({ hasText: 'Disband again' })).toHaveCount(0);
   });
+
+  test('ADVISOR-NUMBERS: frozen Civ Score says it is not today; Domestic shields say after upkeep', async ({ page }) => {
+    await loadExport(page, readFileSync('e2e/fixtures/b183-31x-t577.export.json.gz'), 577);
+    const t = await page.evaluate(() => {
+      const a = (window as any).__epochApp;
+      document.querySelectorAll('.confirm-layer').forEach((e) => e.remove());
+      a.showAdvisors('score');
+      const frozen = document.querySelector('[data-testid="score-frozen-note"]')?.textContent ?? '';
+      a.showAdvisors('overview');
+      return { frozen, dom: document.querySelector('[data-testid="overlay"]')?.textContent ?? '' };
+    });
+    expect(t.frozen).toContain('not today');
+    expect(t.dom).toContain('after unit upkeep');
+  });
+
+  test('EMBASSY-DIRECTION: the Diplomacy card shows their embassy with us', async ({ page }) => {
+    await loadExport(page, readFileSync('e2e/fixtures/b183-31x-t577.export.json.gz'), 577);
+    await page.evaluate(() => {
+      const a = (window as any).__epochApp;
+      document.querySelectorAll('.confirm-layer').forEach((e) => e.remove());
+      a.hideOverlay?.();
+      a.showDiplo();
+    });
+    await expect(page.getByTestId('diplo-their-embassy-3')).toHaveCount(1);
+  });
 });
