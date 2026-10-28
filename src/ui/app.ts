@@ -4473,8 +4473,21 @@ export class App {
         if (pv && pv.kind === 'fight') tip += ` · ${pv.pct}% ${pv.label.replace(/ — declares war.*$/, '')}`;
         else if (pv && pv.kind === 'capture') tip += ` · ${pv.label}`;
       }
-      if (canvas.title !== tip) canvas.title = tip;
       canvas.dataset.hoverCity = tip;
+      // TILE-HOVER-TIP (b213): any charted tile names its terrain on hover, and the skull
+      // markers say what they are (pollution / fallout: yields cut, warming, Engineers clean).
+      if (!tip) {
+        const t = g.map.tiles[tile.y]?.[tile.x];
+        if (t?.explored?.[pid]) {
+          const bits = [capitalizeTerrain(t.terrain)];
+          if (t.river) bits.push('River');
+          if (t.pollution) bits.push('Pollution: food, shields and trade cut, feeds global warming; Settlers or Engineers clean it (P)');
+          if (t.fallout) bits.push('Nuclear fallout: yields cut, feeds nuclear winter; Settlers or Engineers clean it (P)');
+          tip = bits.join(' · ');
+        }
+      }
+      if (canvas.title !== tip) canvas.title = tip;
+      canvas.dataset.hoverTile = tip;
     }
     if (viewHover(this, tile.x, tile.y)) {
       canvas.style.cursor = 'help';

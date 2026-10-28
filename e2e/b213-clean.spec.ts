@@ -78,3 +78,28 @@ test('DISBAND-RECENTRES: disbanding keeps the camera when the next unit is alrea
   expect(r.onScreen).toBe(true);
   expect(r.after, 'camera stays on the city').toEqual(r.cam);
 });
+
+/** b213 TILE-HOVER-TIP / SPIRE-OWNER (b183-41, T685). */
+test('TILE-HOVER-TIP: hovering a polluted tile explains the skull; hovering plain land names it', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/b183-41-end.export.json.gz'), 685);
+  await page.keyboard.press('Escape');
+  const tips = await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp as any; a.hideOverlay?.();
+    const out: string[] = [];
+    for (const [x, y] of [[9, 11], [9, 12]]) {
+      a.pickMapTile = () => ({ x, y });
+      const c = a.renderer.canvas.getBoundingClientRect();
+      a.onMapHover(new MouseEvent('mousemove', { clientX: c.x + c.width / 2, clientY: c.y + c.height / 2 }));
+      out.push(a.renderer.canvas.title);
+    }
+    return out;
+  });
+  expect(tips[0]).toMatch(/^Forest · Pollution: .*clean it/);
+  expect(tips[1]).toMatch(/^Hills/);
+});
+
+test('SPIRE-OWNER: the Space Race screen says who owns the Epoch Spire', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/b183-41-end.export.json.gz'), 685);
+  await page.evaluate(() => (window as unknown as W).__epochApp.showSpaceship());
+  await expect(page.getByTestId('ss-spire-owner')).toContainText(/Shanghai \(Chinese\)/);
+});
