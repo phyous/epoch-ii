@@ -6191,6 +6191,12 @@ export class App {
     {
       const standing = /^(?:⚠ )?(.+?) (is starving|cannot grow|spends all \d+ shields)/;
       const kept = new Set<string>();
+      // STARVED-AND-WARNED (b219): the turn a city starved, its "starved to size" line is the
+      // news; the standing "is starving… shrink next turn" warning is not shown beside it.
+      for (const p of picks) {
+        const sm = /^(.+?) starved to size \d+/.exec(p.text);
+        if (sm) kept.add(`${sm[1]}|food`);
+      }
       for (let i = 0; i < picks.length; i++) {
         const m = standing.exec(picks[i]!.text);
         if (!m) continue;
