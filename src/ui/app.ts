@@ -5996,6 +5996,7 @@ export class App {
     const g = this.game;
     const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
     if (!g || !el) return;
+    g.refreshStarveLines();
     const pid = g.config.playerCivId;
     const myCities = g.cities.filter((c) => c.civId === pid);
     const allCities = g.cities;

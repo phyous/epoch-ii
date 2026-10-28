@@ -5923,6 +5923,31 @@ export class Game {
   }
 
   /** Make the city the unit stands in its new home (Civ II "Home city"). */
+  /**
+   * STARVE-NOW-FED-WRONG (b219): the shrink line's "now fed" / "still short N" was measured
+   * inside processCity, before the rest of End Turn (foreign units stepping onto or off its
+   * tiles, global warming, the take-back of lent tiles) changed the city's food. When the new
+   * turn opens, this turn's lines are restated from the food the city really has now.
+   */
+  refreshStarveLines(): void {
+    const re = /^(.+?) starved to size (\d+) \(it was short (\d+) food\/turn(?:; (?:still short \d+ food\/turn|now fed))?\)\.$/;
+    for (const e of this.logEntries ?? []) {
+      if (!e || e.turn < this.turn - 1) continue;
+      const m = re.exec(String(e.text));
+      if (!m) continue;
+      const city = this.cities.find((c) => c.name === m[1] && c.civId === this.config.playerCivId);
+      const civ = city ? this.civs[city.civId] : undefined;
+      if (!city || !civ) continue;
+      let net: number;
+      try {
+        net = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food;
+      } catch {
+        continue;
+      }
+      e.text = `${m[1]} starved to size ${m[2]} (it was short ${m[3]} food/turn${net < 0 ? `; still short ${-net} food/turn` : '; now fed'}).`;
+    }
+  }
+
   rehomeUnit(unit: Unit): boolean {
     const city = this.cityAt(unit.x, unit.y);
     if (!city || city.civId !== unit.civId) {
