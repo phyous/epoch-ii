@@ -1109,7 +1109,12 @@ export function renderLogTab(app: App): string {
     ? entries
         .map(({ e, i }) => {
           const t = logTarget(g, e);
-          const head = e.turn !== lastTurn ? `<li class="log-turn-head">Turn ${e.turn}</li>` : '';
+          // LOG-SKIPS-QUIET-TURNS (b214): every turn gets its header, a quiet one says so, so a
+          // line always sits under its own turn and no turn seems to be missing.
+          let gap = '';
+          if (f === 'all' && lastTurn > 0) for (let q = lastTurn - 1; q > e.turn; q--) gap += `<li class="log-turn-head" data-testid="log-turn-head">Turn ${q}</li><li class="log-quiet muted" data-testid="log-quiet">A quiet year.</li>`;
+          if (f === 'all' && lastTurn < 0) for (let q = g.turn; q > e.turn; q--) gap += `<li class="log-turn-head" data-testid="log-turn-head">Turn ${q}</li><li class="log-quiet muted" data-testid="log-quiet">A quiet year.</li>`;
+          const head = gap + (e.turn !== lastTurn ? `<li class="log-turn-head" data-testid="log-turn-head">Turn ${e.turn}</li>` : '');
           lastTurn = e.turn;
           return `${head}<li><button type="button" class="log-row log-kind-${e.kind}" data-log-idx="${i}" ${t ? '' : 'data-no-jump'} data-testid="log-row">
             <span class="turn-report-dot" aria-hidden="true"></span><span class="log-text">${esc(e.text)}</span>${t ? `<span class="log-go" aria-hidden="true">${glyph('next')}</span>` : ''}

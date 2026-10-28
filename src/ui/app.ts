@@ -2056,6 +2056,12 @@ export class App {
       window.addEventListener('resize', () => this.layoutTurnReport());
     }
     this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('click', (ev) => this.onTurnReportClick(ev));
+    // REPORT-OUTSIDE-CLICK (b214): a press anywhere outside the turn report closes it at the
+    // press (as the player's own close, so no click-through shield is armed) and the press
+    // goes on to its target: map, HUD or menu, every time. Before, a press on the map acted
+    // and left the report up (T726), and a game-side close during the press could leave the
+    // report gone and the click spent (T729).
+    this.installDocHandlersOnce();
     // REPORT-X-CLICKTHROUGH: a slow press on the X while the report re-renders ends on a
     // fresh X node (the click then targets the report itself): it still closes the report.
     this.root.querySelector('[data-testid="turn-report"]')!.addEventListener('pointerdown', (ev) => {
@@ -4340,6 +4346,9 @@ export class App {
   }
 
   openCityById(id: number): void {
+    // An explicit open (a notice, a list row, a jump) is the player's command: it is not deferred.
+    this.lastUserInputAt = performance.now();
+    if (this.menuIsOpen()) this.closeAnyMenu();
     const g = this.game;
     if (!g) return;
     const city = g.cities.find((c) => c.id === id);
@@ -4637,10 +4646,105 @@ export class App {
     this.flushPromptsAfterMenu();
   }
 
+  private docHandlersInstalled = false;
+  private lastUserInputAt = -1e9;
+  private installDocHandlersOnce(): void {
+    if (this.docHandlersInstalled) return;
+    this.docHandlersInstalled = true;
+    document.addEventListener('pointerdown', (ev) => {
+      this.lastUserInputAt = performance.now();
+      const rep = this.root.querySelector('[data-testid="turn-report"]');
+      if (!rep || rep.classList.contains('hidden')) return;
+      // Only a report on screen (not one parked behind the Goto banner or a picker).
+      const rr = rep.getBoundingClientRect();
+      if (rr.width === 0 || rr.height === 0 || getComputedStyle(rep).visibility === 'hidden') return;
+      const t = ev.target as Node | null;
+      if (t && rep.contains(t)) return;
+      // A press in a popup over the report (an audience, a City lost dialog) answers that popup;
+      // the report stays to be read. Only the map and the HUD dismiss it.
+      const el = t instanceof Element ? t : (t?.parentElement ?? null);
+      if (el?.closest('.modal, [role="dialog"], [data-testid="overlay"], .confirm-layer, [data-testid="moment-layer"], [data-testid="advisor-popup"], .diplo-event, [data-testid="diplo-event-modal"]')) return;
+      this.hideTurnReport(true);
+    }, true);
+    document.addEventListener('keydown', () => {
+      this.lastUserInputAt = performance.now();
+    }, true);
+    // MENU-DEAD-UNDER-PICKER (b214): the Science Advisor's research picker covers the ☰ button
+    // with its backdrop, so a click there did nothing. It now closes the picker (the choice is
+    // still asked at End Turn) and opens the menu: the menu button is never dead.
+    document.addEventListener('click', (ev) => {
+      if (!this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="science-picker"]')) return;
+      const t = ev.target as HTMLElement | null;
+      if (t?.closest('.modal') || t?.closest('[data-testid="btn-menu"]')) return;
+      const mb = this.root.querySelector('[data-testid="btn-menu"]')?.getBoundingClientRect();
+      if (!mb || mb.width === 0 || ev.clientX < mb.left || ev.clientX > mb.right || ev.clientY < mb.top || ev.clientY > mb.bottom) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.hideOverlay();
+      sfxUiClick();
+      this.toggleDrawer();
+    }, true);
+    this.installMenuModalDeferral();
+  }
+
+  /**
+   * MODALS-OVER-MENU-ALL (b214): one deferral for every modal surface, whoever opens it (an
+   * advisor such as the Science Advisor's research picker, an engine prompt, a card, a
+   * confirm). A surface that appears while the ☰ menu / drawer is open and that the player did
+   * not just ask for waits, hidden, until the menu closes; then it shows as it was. A modal
+   * the player opened (a press or key a moment ago) closes the menu instead.
+   */
+  static readonly MENU_DEFER_SURFACES = '[data-testid="overlay"], [data-testid="advisor-popup"], [data-testid="moment-layer"], [data-testid="herald"], .confirm-layer, .title-modal-host';
+  private menuDeferVisible = new Set<Element>();
+  private installMenuModalDeferral(): void {
+    if (typeof MutationObserver === 'undefined') return;
+    const shown = (el: Element): boolean => el.isConnected && !el.classList.contains('hidden') && !el.hasAttribute('hidden') && !el.classList.contains('is-out') && el.getBoundingClientRect().width + el.getBoundingClientRect().height > 0;
+    const check = () => {
+      const now = new Set<Element>();
+      for (const el of this.root.querySelectorAll(App.MENU_DEFER_SURFACES)) {
+        if (el.classList.contains('menu-deferred') || shown(el)) now.add(el);
+      }
+      const fresh = [...now].filter((el) => !this.menuDeferVisible.has(el) && !el.classList.contains('menu-deferred'));
+      this.menuDeferVisible = now;
+      // However the menu closed (Esc, a code path, the drawer's own close), what waited shows.
+      if (!this.menuIsOpen()) {
+        if (this.root.querySelector('.menu-deferred')) this.releaseMenuDeferred();
+        return;
+      }
+      if (!fresh.length) return;
+      if (performance.now() - this.lastUserInputAt < 500) {
+        // The player's own command: the menu gives way.
+        this.closeAnyMenu();
+        return;
+      }
+      for (const el of fresh) el.classList.add('menu-deferred');
+    };
+    new MutationObserver(check).observe(this.root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-expanded'] });
+  }
+  private closeAnyMenu(): void {
+    const p = this.root.querySelector('[data-testid="menu-panel"]') as HTMLElement | null;
+    if (p && !p.hidden) {
+      p.hidden = true;
+      this.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'false');
+    }
+    if (this.drawerOpen) {
+      this.drawerOpen = false;
+      this.root.querySelector('#game')?.classList.remove('drawer-open');
+      this.root.querySelector('[data-testid="btn-menu"]')?.setAttribute('aria-expanded', 'false');
+    }
+    this.flushPromptsAfterMenu();
+  }
+  private releaseMenuDeferred(): void {
+    this.root.querySelectorAll('.menu-deferred').forEach((el) => el.classList.remove('menu-deferred'));
+  }
+
   /** PROMPT-CLOSES-MENU (b212): a turn-start production prompt waits while the menu is open. */
   promptAfterMenu = false;
   menuIsOpen(): boolean {
-    return this.root.querySelector('[data-testid="btn-menu"]')?.getAttribute('aria-expanded') === 'true';
+    if (this.root.querySelector('[data-testid="btn-menu"]')?.getAttribute('aria-expanded') !== 'true') return false;
+    // A stale aria-expanded (the drawer closed by a code path) is not an open menu.
+    const p = this.root.querySelector('[data-testid="menu-panel"]') as HTMLElement | null;
+    return this.drawerOpen || (!!p && !p.hidden);
   }
   /** MODALS-OVER-MENU (b213): cards, reports and pickers due while the menu is open wait for it. */
   afterMenuQueue: (() => void)[] = [];
@@ -4652,6 +4756,7 @@ export class App {
     this.afterMenuQueue.push(fn);
   }
   flushPromptsAfterMenu(): void {
+    this.releaseMenuDeferred();
     if (this.afterMenuQueue.length) {
       const q = this.afterMenuQueue.splice(0);
       window.setTimeout(() => {
@@ -4901,9 +5006,9 @@ export class App {
       e.stopPropagation();
       const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
       if (overlayOpen || this.syncEndGameUi()) return;
-      if (this.maybeShowSciencePicker()) return;
+      if (this.endTurnBlockedByResearch()) return;
       if (this.maybeShowProductionPicker(true)) return;
-      this.doEndTurn();
+      this.requestEndTurn();
       this.focusPlayShell();
       return;
     }
@@ -5601,8 +5706,8 @@ export class App {
     const na = this.nextAction();
     if (na.state === 'waiting' || na.state === 'over') return;
     if (na.state === 'research') {
-      sfxUiClick();
-      this.maybeShowSciencePicker();
+      // END-TURN-RESEARCH-GUARD (b214): the same guard (picker + why) as every end-turn path.
+      this.endTurnBlockedByResearch();
       btn?.blur();
       return;
     }
@@ -5629,7 +5734,7 @@ export class App {
       btn?.blur();
       return;
     }
-    this.doEndTurn();
+    this.requestEndTurn();
     btn?.blur();
     this.focusPlayShell();
   }
@@ -5675,8 +5780,37 @@ export class App {
       this.endTurnAfterPrompts = true;
       return;
     }
-    this.doEndTurn(true);
+    this.requestEndTurn(true);
     this.focusPlayShell();
+  }
+
+  /**
+   * END-TURN-RESEARCH-GUARD (b214): the one player end-turn entry. Every way a player ends the
+   * turn (the disc, Enter, Shift+Enter, the End Turn chip, Menu > End Turn, Menu > End Turn Now,
+   * Ctrl+N, and the last production prompt answered) comes through here, so none of them can
+   * end the turn while a research choice is pending: the picker opens (or stays) and the
+   * player is told why. doEndTurn() below is the engine step (auto end, tests) behind it.
+   */
+  endTurnBlockedByResearch(): boolean {
+    if (this.screen === 'science-picker' && this.sciencePickerGate) {
+      this.flashSciencePickerHint();
+      this.showToast('Choose research first: pick an advance (or Later), then End Turn.', 3000);
+      return true;
+    }
+    const g = this.game;
+    if (!g || g.gameOver) return false;
+    if (!g.cities.some((c) => c.civId === g.config.playerCivId) || !this.needsSciencePicker()) return false;
+    sfxUiClick();
+    this.maybeShowSciencePicker();
+    this.showToast('Choose research first: pick an advance (or Later), then End Turn.', 3000);
+    return true;
+  }
+
+  requestEndTurn(endPlayerTurn = false): boolean {
+    if (!this.game || this.syncEndGameUi()) return false;
+    if (this.endTurnBlockedByResearch()) return false;
+    this.doEndTurn(endPlayerTurn);
+    return true;
   }
 
   /** End the turn and surface a compact report of what happened. */
@@ -5998,6 +6132,12 @@ export class App {
         picks.unshift(...group);
       }
     }
+    // IDLE-CITY-REMINDER (b214): Later stops the prompt repeating; every 5th turn the report
+    // names the cities still building nothing, so they are not forgotten.
+    if (g.turn % 5 === 0) {
+      const idle = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
+      if (idle.length) picks.push({ text: `Idle: ${idle.map((c) => c.name).join(', ')} ${idle.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: idle[0]!.x, y: idle[0]!.y, cityId: idle[0]!.id });
+    }
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
     for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (seen.has(w.text)) continue;
@@ -6051,6 +6191,9 @@ export class App {
         });
       }
     }
+    // QUIET-WITH-WARNING (b214): a warning still standing (shown once in an earlier report)
+    // means the turn is not quiet: it is repeated rather than "Nothing needs your attention".
+    if (!picks.length) for (const w of this.foresightWarnings()) picks.push({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     if (!picks.length) {
       // A quiet turn still gets a beat: a short, non-blocking note that fades by itself.
       el.innerHTML = `
@@ -8814,6 +8957,8 @@ export class App {
     const onDown = (e: PointerEvent) => {
       if (!layer.isConnected) { document.removeEventListener('pointerdown', onDown, true); return; }
       if ((layer.querySelector('.modal') as HTMLElement).contains(e.target as Node)) return;
+      // MODALS-OVER-MENU-ALL (b214): a card still waiting for the menu has not been seen yet.
+      if (layer.classList.contains('menu-deferred')) return;
       document.removeEventListener('pointerdown', onDown, true);
       close();
     };
@@ -11007,6 +11152,7 @@ export class App {
             BUILDINGS.find((b) => b.id === prodId)?.name ??
             prodId;
           g.statusMessage = `${city.name} producing ${chosenName}.`;
+          if (this.zeroShieldReason(city)) this.showToast(`⚠ ${chosenName} in ${city.name} will never finish. ${this.zeroShieldReason(city)}`);
           // Choosing from city satisfies the idle production gate for this city
           if (this.productionPickerGate && this.productionPickerCityId === city.id) {
             this.dismissProductionPickerGate();
@@ -13331,7 +13477,7 @@ export class App {
       this.endTurnAfterPrompts = true;
       return;
     }
-    this.doEndTurn(true);
+    this.requestEndTurn(true);
     this.focusPlayShell();
   }
 
@@ -13380,6 +13526,12 @@ export class App {
       BUILDINGS.find((b) => b.id === prodId)?.name ??
       prodId;
     g.statusMessage = `${city.name} producing ${prodName}.`;
+    // ZERO-SHIELD-BEGIN (b214): a build started with no shields coming in never finishes; say so.
+    const zero = this.zeroShieldReason(city);
+    if (zero) {
+      g.statusMessage = `${city.name} producing ${prodName}, but it will never finish: ${zero}`;
+      this.showToast(`⚠ ${prodName} in ${city.name} will never finish. ${zero}`);
+    }
     this.dismissProductionPickerGate();
     this.hideOverlay();
     g.screen = 'playing';
