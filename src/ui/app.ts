@@ -6285,7 +6285,7 @@ export class App {
         ${shown
           .map(
             (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
-              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="Open the city to see the units it supports and rehome or disband one">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
           .join('')}
@@ -6715,6 +6715,17 @@ export class App {
     if (!item) return;
     const p = this.turnReportItems[Number(item.dataset.reportIdx)];
     const g = this.game;
+    // NO-SPARE-SHIELDS-NO-ACTION (b217): the upkeep warnings' quick fix opens the city, whose
+    // supported-units list rehomes or disbands a unit.
+    if (p && g && t.closest('[data-report-open-city]')) {
+      const city = g.cities.find((c) => c.id === (p as { cityId?: number }).cityId && c.civId === g.config.playerCivId);
+      if (city) {
+        this.hideTurnReport(true);
+        g.selectedCityId = city.id;
+        this.showCity();
+      }
+      return;
+    }
     if (!p || !g || p.x === undefined || p.y === undefined) return;
     const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
     if (overlayOpen) return;

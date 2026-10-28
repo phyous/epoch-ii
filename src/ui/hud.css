@@ -1550,3 +1550,6 @@
 .end-anyway kbd { font: inherit; opacity: 0.7; margin-left: 2px; }
 .end-anyway.hidden { display: none; }
 @media (max-width: 480px) { .end-anyway kbd { display: none; } }
+/* NO-SPARE-SHIELDS-NO-ACTION (b217): quick fix on upkeep warnings */
+.hud2 .turn-report-fix { flex: none; align-self: center; margin-left: 6px; padding: 2px 8px; border: 1px solid var(--brass-300); border-radius: 4px; font-size: 12px; color: var(--brass-300); cursor: pointer; white-space: nowrap; }
+.hud2 .turn-report-fix:hover { background: rgba(255, 255, 255, 0.08); }
