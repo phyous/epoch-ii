@@ -184,6 +184,25 @@ export function wheelToHorizontal(el: HTMLElement): void {
   );
 }
 
+/** Re-render the city screen keeping every scrolled box where it was (b221). */
+function keepScroll(overlay: HTMLElement, render: () => void): void {
+  const pos: [number, number, number][] = [];
+  const all = [...overlay.querySelectorAll<HTMLElement>('*')];
+  all.forEach((e, i) => {
+    if (e.scrollTop || e.scrollLeft) pos.push([i, e.scrollTop, e.scrollLeft]);
+  });
+  render();
+  const host = overlay.isConnected ? overlay : (document.querySelector<HTMLElement>('[data-testid="city-modal"]')?.parentElement ?? overlay);
+  const now = [...host.querySelectorAll<HTMLElement>('*')];
+  for (const [i, t, l] of pos) {
+    const e = now[i];
+    if (e) {
+      e.scrollTop = t;
+      e.scrollLeft = l;
+    }
+  }
+}
+
 export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void {
   const g = app.game!;
   overlay.querySelectorAll<HTMLElement>('.town-row, .prod-list, .city-q-list, .prod-tabs').forEach(wheelToHorizontal);
@@ -210,15 +229,38 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
       if (act !== 'disband') presentDisbandArmed = null;
       if (act === 'disband') {
         // PRESENT-DISBAND (b219): the first click arms (Confirm), the second disbands.
-        if (presentDisbandArmed !== u.id) {
+        // CITY-TRASH-DISBAND-NO-CONFIRM (b221): the first press arms in place (no re-render, so
+        // a scrolled list does not jump and the next press lands on Confirm) and says so.
+        const name = UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? 'the unit';
+        if (presentDisbandArmed !== u.id || el.dataset.armed !== '1') {
+          overlay.querySelectorAll<HTMLElement>('[data-present-act="disband"][data-armed="1"]').forEach((o) => {
+            delete o.dataset.armed;
+            o.classList.remove('danger', 'on');
+            o.setAttribute('aria-label', 'Disband');
+            o.innerHTML = glyph('disband');
+          });
           presentDisbandArmed = u.id;
+          el.dataset.armed = '1';
+          el.classList.add('danger', 'on');
+          el.title = 'Click again to disband';
+          el.setAttribute('aria-label', 'Confirm disband');
+          el.textContent = 'Confirm';
+          const id = u.id;
+          window.setTimeout(() => {
+            if (presentDisbandArmed !== id || !el.isConnected) return;
+            presentDisbandArmed = null;
+            delete el.dataset.armed;
+            el.classList.remove('danger', 'on');
+            el.setAttribute('aria-label', 'Disband');
+            el.innerHTML = glyph('disband');
+          }, 8000);
           sfxUiClick();
-          app.showCity();
+          app.showToast(`Press Confirm within 8 s to disband ${name}.`);
           return;
         }
         presentDisbandArmed = null;
         app.showToast(g.disbandUnit(u));
-        app.showCity();
+        keepScroll(overlay, () => app.showCity());
         app.updateHUD();
         app.requestRender?.();
         return;
@@ -239,19 +281,29 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
         app.centerOnSelection();
         return;
       }
+      // ORDER-NO-FEEDBACK (b221): each order says what it did.
+      const uname = UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? 'Unit';
       if (act === 'sentry') {
-        if (u.orders === 'sentry') g.wakeUnit(u);
-        else {
+        if (u.orders === 'sentry') {
+          g.wakeUnit(u);
+          app.showToast(`${uname} woken: no longer on sentry.`);
+        } else {
           g.clearGoto(u);
           u.fortified = false;
           u.orders = 'sentry';
+          app.showToast(`${uname} on sentry: it wakes when an enemy comes near.`);
         }
       } else if (act === 'fortify') {
-        if (u.fortified) g.wakeUnit(u);
-        else g.fortifyUnit(u);
+        if (u.fortified) {
+          g.wakeUnit(u);
+          app.showToast(`${uname} no longer fortified.`);
+        } else {
+          g.fortifyUnit(u);
+          app.showToast(`${uname} fortified: +50% defense.`);
+        }
       }
       sfxUiClick();
-      app.showCity();
+      keepScroll(overlay, () => app.showCity());
       app.updateHUD();
     })
   );

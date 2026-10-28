@@ -102,7 +102,7 @@ test.describe('blocked worked tile: wording and starvation warning', () => {
     // The granary (20 food) lasts 10+ turns — beyond the 5-turn look-ahead — yet it is named now.
     const warn = s.warnings.find((t) => t.startsWith('Hastings is starving'));
     expect(warn, s.warnings.join(' | ')).toBeTruthy();
-    expect(warn).toMatch(/^Hastings is starving \(-2 food\/turn\): its tiles to the south-west and south are blocked by [A-Z][a-z]+ units, and no layout feeds it — it will shrink in \d+ turns\.$/);
+    expect(warn).toMatch(/^Hastings is starving \(-2 food\/turn\): its tiles to the south-west and south are blocked by [A-Z][a-z]+ units \([A-Z][A-Za-z, ]+\), and no layout feeds it — it will shrink in \d+ turns\.$/);
     expect(warn).not.toMatch(/enemy/);
     await page.evaluate((id) => (window as unknown as W).__epochApp.openCityById(id), id);
     const cell = page.locator('[data-testid="worked-tile"][data-dx="-1"][data-dy="1"]');

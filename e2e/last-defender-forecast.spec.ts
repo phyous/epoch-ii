@@ -110,7 +110,7 @@ test.describe('LAST-DEFENDER-NO-WARNING', () => {
       return { alive: g.units.some((u: any) => u.id === f.warrior), lines: g.logEntries.slice(before).map((e: any) => e.text) };
     }, f);
     expect(r.alive).toBe(false);
-    expect(r.lines).toContain(`${f.name} cannot support Warrior — unit disbanded. ${f.name} is undefended.`);
+    expect(r.lines).toContain(`${f.name} cannot support Warrior — unit disbanded; no Warriors left. ${f.name} is undefended.`);
   });
 
   test('Civ II: a full treasury does not keep the last defender; it is disbanded, with the warning the turn before', async ({ page }) => {

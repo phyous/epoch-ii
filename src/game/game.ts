@@ -129,6 +129,7 @@ import {
   buildingCalm,
   growthBlocker,
   PLANT_IDS,
+  starveTurnsLeft,
   type BlockedTiles,
   type CityYield,
   type HappinessContext,
@@ -5933,7 +5934,7 @@ export class Game {
    * turn opens, this turn's lines are restated from the food the city really has now.
    */
   refreshStarveLines(): void {
-    const re = /^(.+?) starved to size (\d+) \(it was short (\d+) food\/turn(?:; (?:still short \d+ food\/turn|now fed))?\)\.$/;
+    const re = /^(.+?) starved to size (\d+) \(it was short (\d+) food\/turn(?:; (?:still short \d+ food\/turn(?: — [^)]*)?|now fed))?\)\.$/;
     for (const e of this.logEntries ?? []) {
       if (!e || e.turn < this.turn - 1) continue;
       const m = re.exec(String(e.text));
@@ -5947,7 +5948,14 @@ export class Game {
       } catch {
         continue;
       }
-      e.text = `${m[1]} starved to size ${m[2]} (it was short ${m[3]} food/turn${net < 0 ? `; still short ${-net} food/turn` : '; now fed'}).`;
+      // b221 (Caesarea T602): still short on the shrink turn, the countdown rides on this line
+      // (the separate "is starving" warning is folded into it).
+      let tail = '';
+      if (net < 0 && e.turn === this.turn) {
+        const n = starveTurnsLeft(city.food, net);
+        tail = city.size > 1 ? ` — it will shrink ${n === 1 ? 'next turn' : `in ${n} turns`}` : ' — at size 1 it does not shrink';
+      }
+      e.text = `${m[1]} starved to size ${m[2]} (it was short ${m[3]} food/turn${net < 0 ? `; still short ${-net} food/turn${tail}` : '; now fed'}).`;
     }
   }
 
@@ -6746,7 +6754,11 @@ export class Game {
     const who = next ? this.getUnitType(next.typeId).name : 'a unit';
     // NEAPOLIS-UPKEEP-WORDING (b220): after units were disbanded this turn, "Nothing is
     // disbanded while it keeps them" contradicted the lines just above it.
-    const justLost = supportDisbandTurn.get(this)?.get(city.id) === this.turn;
+    // b221 (T595): End Turn disbands while the turn number is still the old one; the warning is
+    // read on the new turn (and after a reload), so it goes by this turn's Log lines.
+    const justLost =
+      supportDisbandTurn.get(this)?.get(city.id) === this.logTurn() ||
+      (this.logEntries ?? []).some((e) => e && e.turn === this.logTurn() && String(e.text).startsWith(`${city.name} cannot support `) && /unit disbanded/.test(String(e.text)));
     const keep = justLost
       ? `After this turn's disbanding the units left use every shield: with one shield less (the city shrinks or loses a worked tile) ${who} would be disbanded too.`
       : `with one shield less (the city shrinks or loses a worked tile) ${who} would be disbanded. Nothing is disbanded while it keeps them.`;
@@ -7771,10 +7783,10 @@ export class Game {
     const left = this.units.filter((o) => o.homeCityId === city.id && o.civId === u.civId && o.typeId === u.typeId).length;
     const who = left > 0 ? `one ${name}` : name;
     // NEAPOLIS-UPKEEP-WORDING (b220): "(2 more stays)" read oddly; say how many are left.
-    const rest = left > 0 ? `; ${plural(left, name)} left` : '';
+    const rest = left > 0 ? `; ${plural(left, name)} left` : `; no ${name}${name.endsWith('s') ? '' : 's'} left`;
     let sd = supportDisbandTurn.get(this);
     if (!sd) supportDisbandTurn.set(this, (sd = new Map()));
-    sd.set(city.id, this.turn);
+    sd.set(city.id, this.logTurn());
     const msg =
       why === 'shields'
         ? `${city.name} cannot support ${who} — unit disbanded${rest}.${stood ? ` ${stood.name} is undefended.` : ''}`
