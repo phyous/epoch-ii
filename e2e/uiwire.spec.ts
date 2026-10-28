@@ -99,8 +99,16 @@ test.describe('UI wiring (desktop)', () => {
       const w = window as unknown as W;
       const g = w.__epochGame;
       const p = g.config.playerCivId;
-      const x = 7;
-      const y = 8;
+      // PILLAGE-OWN-LAND (b217): a tile outside our borders (our own land asks first).
+      let x = 7;
+      let y = 8;
+      for (let yy = 1; yy < g.map.height - 1 && g.tileOwner(x, y) === p; yy++)
+        for (let xx = 0; xx < g.map.width; xx++)
+          if (g.tileOwner(xx, yy) !== p && g.map.tiles[yy][xx].terrain !== 'ocean' && !g.cities.some((c: any) => c.x === xx && c.y === yy)) {
+            x = xx;
+            y = yy;
+            break;
+          }
       g.units = g.units.filter((u: any) => !(u.x === x && u.y === y));
       const t = g.map.tiles[y][x];
       t.road = true;
