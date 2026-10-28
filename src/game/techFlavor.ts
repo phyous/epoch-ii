@@ -110,6 +110,12 @@ export const ERA_TITLE: Record<EraId, { title: string; line: string }> = {
   modern: { title: 'The Modern Age', line: 'Wires, wings and the atom: the world grows small.' },
 };
 
+/** ERA-NAME-MISMATCH (b216): one name per era everywhere ("Modern Age"), as on the era card. */
+export function eraName(era: string | undefined): string {
+  const t = ERA_TITLE[(era ?? 'ancient') as EraId]?.title;
+  return t ? t.replace(/^The /, '') : `${(era ?? '')[0]?.toUpperCase() ?? ''}${(era ?? '').slice(1)} Age`;
+}
+
 export function eraRank(era: string | undefined): number {
   const i = ERA_ORDER.indexOf((era ?? 'ancient') as EraId);
   return i < 0 ? 0 : i;

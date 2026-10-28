@@ -11,7 +11,7 @@ import type { City, TechDef } from '../game/types';
 import { BUILDINGS, CIVS, TECHS, UNIT_TYPES } from '../game/types';
 import { GOVERNMENTS } from '../game/government';
 import { researchableTechs, estimateResearchTurns, FUTURE_TECH_ID, adviseResearch, nextGoalStep } from '../game/tech';
-import { techFlavor, wonderFlavor, ERA_TITLE, type EraId } from '../game/techFlavor';
+import { techFlavor, wonderFlavor, ERA_TITLE, eraName, type EraId } from '../game/techFlavor';
 import { historiansReport, markHistoriansShown, HISTORY_TOPICS, ensurePresentation } from '../game/presentation';
 import { sfxTech, stingerWonder, sfxUiConfirm, sfxUiClick, playEraBed } from '../game/sound';
 import { wonderSpriteX } from '../game/wonders';
@@ -189,7 +189,7 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
   const beakers = m.app.playerEmpireBeakers();
   const opts = needsChoice ? nextOptions(g, beakers) : [];
   let pick: string | null = opts[0]?.tech.id ?? null;
-  const eraName = main.era[0]!.toUpperCase() + main.era.slice(1);
+  const eraLabel = eraName(main.era);
   const current = civ.researching ? TECHS.find((t) => t.id === civ.researching) : null;
   const curTurns = current && beakers > 0 ? estimateResearchTurns(civ, current, beakers, g.researchCost(civ, current.id)) : Infinity;
   const eyebrow = eyebrowText ?? (techs.length > 1 ? `${techs.length} advances discovered` : 'Your scholars have discovered');
@@ -198,7 +198,7 @@ export function techMoment(m: Moments, learned: string[], eyebrowText?: string):
     <div class="mo-glow" aria-hidden="true"></div>
     <header class="mo-tech-head">
       <div class="mo-eyebrow mo-in" ${at(450)}>${esc(eyebrow)}</div>
-      <div class="mo-era mo-in" ${at(500)}>${esc(eraName)} era · ${yearLabel(g.year)}</div>
+      <div class="mo-era mo-in" ${at(500)}>${esc(eraLabel)} · ${yearLabel(g.year)}</div>
     </header>
     <div class="mo-plate-wrap mo-pop" ${at(250)}>
       <div class="mo-plate">${techPlateArt(m, main, compact)}</div>
