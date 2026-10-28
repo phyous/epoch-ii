@@ -1656,6 +1656,7 @@ export class App {
     this.midTurnTechNames.clear();
     this.techGainPickerPending = null;
     this.cityTileFocus = null;
+    this.cityTileJustToggled = null;
     this.cityTilePending = false;
     this.starveSeen.clear();
     this.prodDeferredTurn.clear();
@@ -3523,6 +3524,8 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+  /** TILE-TIP-NOT-WORKED (b219): the city tile the last click toggled. */
+  cityTileJustToggled: { cityId: number; dx: number; dy: number } | null = null;
   /** The keydown being handled by onKeyDown (see NEXT-UNIT-AFTER-HOTKEY). */
   orderKeyEvent: Event | null = null;
   oddsClearTimer: number | null = null;
@@ -9913,6 +9916,7 @@ export class App {
       const { dx, dy } = pos(el);
       this.cityTileFocus = { cityId: city.id, dx, dy };
       this.cityTilePending = false;
+      this.cityTileJustToggled = { cityId: city.id, dx, dy };
       // Unwork turns the freed citizen into an entertainer inside toggleWorkedTile.
       const result = toggleWorkedTile(city, g.map, dx, dy);
       g.statusMessage = result.message;
@@ -9947,6 +9951,9 @@ export class App {
       });
     };
     const setFocus = (el: HTMLElement, pending: boolean) => {
+      const p0 = pos(el);
+      const jt = this.cityTileJustToggled;
+      if (jt && (jt.cityId !== city.id || jt.dx !== p0.dx || jt.dy !== p0.dy)) this.cityTileJustToggled = null;
       cells.forEach((c) => c.classList.toggle('is-focus', c === el));
       this.cityTileFocus = { cityId: city.id, ...pos(el) };
       this.cityTilePending = pending;
@@ -10275,10 +10282,14 @@ export class App {
         }
         // — Detail panel content (plain language) —
         const label = state === 'fog' ? 'Unexplored' : tilePlainLabel(t);
+        // TILE-TIP-NOT-WORKED (b219): right after a click the tip names the change just made
+        // ("Freed: not worked now"), not a bare state that reads like the tile was never worked.
+        const jt = this.cityTileJustToggled;
+        const just = !!jt && jt.cityId === city.id && jt.dx === dx && jt.dy === dy;
         const stateChip: Record<GridState, string> = {
           center: 'City centre',
-          worked: 'Worked',
-          free: 'Not worked',
+          worked: just ? 'Now worked' : 'Worked',
+          free: just ? 'Freed: not worked now' : 'Not worked',
           locked: `Worked by ${worker?.name ?? 'another city'}`,
           blocked: 'Can’t work',
           fog: 'Unexplored',
