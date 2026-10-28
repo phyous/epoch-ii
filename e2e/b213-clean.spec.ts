@@ -55,3 +55,26 @@ test('UPKEEP-WARN-STALE: a city with no shield to spare is warned it would lose 
   expect(r.risk, 'Rome is at net 0').toMatch(/Rome spends all .* would be disbanded/);
   expect(r.after, 'nothing was disbanded').toBe(r.units);
 });
+
+/** b213 DISBAND-RECENTRES: after a disband the map stays put when the next unit is in view. */
+test('DISBAND-RECENTRES: disbanding keeps the camera when the next unit is already on screen', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/b183-41-end.export.json.gz'), 685);
+  await page.keyboard.press('Escape');
+  const r = await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp as any; a.hideOverlay?.(); const g = a.game; const p = g.config.playerCivId;
+    const mine = g.units.filter((u: any) => u.civId === p && u.typeId !== 'engineers');
+    const u = mine.find((x: any) => g.cities.some((c: any) => c.x === x.x && c.y === x.y))!;
+    const near = mine.find((x: any) => x !== u && x.domain !== 'sea' && (x.x !== u.x || x.y !== u.y))!;
+    near.x = u.x; near.y = u.y + 1;
+    for (const x of g.units) if (x.civId === p) x.fortified = true;
+    u.fortified = false; near.fortified = false; near.orders = 'none'; near.movesLeft = 1; u.movesLeft = 1;
+    g.selectedUnitId = u.id; g.cameraX = u.x; g.cameraY = u.y; a.updateHUD();
+    const cam = [g.cameraX, g.cameraY];
+    a.runUnitAction('disband'); a.runUnitAction('disband');
+    return { gone: !g.units.includes(u), sel: g.selectedUnitId, near: near.id, cam, after: [g.cameraX, g.cameraY], onScreen: a.tileComfortablyOnScreen(near.x, near.y) };
+  });
+  expect(r.gone, JSON.stringify(r)).toBe(true);
+  expect(r.sel).toBe(r.near);
+  expect(r.onScreen).toBe(true);
+  expect(r.after, 'camera stays on the city').toEqual(r.cam);
+});

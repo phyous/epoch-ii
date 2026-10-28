@@ -6724,7 +6724,8 @@ export class App {
         const dmsg = g.disbandUnit(u);
         g.selectedUnitId = null;
         g.statusMessage = dmsg;
-        this.selectNextMovableUnit();
+        // DISBAND-RECENTRES (b213): the map stays on the city unless the next unit is off screen.
+        this.selectNextMovableUnit({ keepCameraIfVisible: true });
         break;
       }
       case 'irrigate':
