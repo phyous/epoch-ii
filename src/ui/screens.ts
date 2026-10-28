@@ -225,11 +225,15 @@ export function showSpaceship(app: App): void {
         <strong>${met ? esc(def.name) : 'Unknown civilization'}</strong> <span class="ss-rival-state">${state}</span></li>`;
     })
     .join('');
+  // SPACE-HEADER-STALE (b215): once a rival's ship has landed the race is not "open".
+  const rivalArrivedCiv = g.civs.find((c) => c.id !== civ.id && !c.isBarbarian && g.spaceshipStatus(c.id).arrived);
+  const rivalArrived = rivalArrivedCiv ? (CIVS[rivalArrivedCiv.id]?.adjective ?? 'Rival') : '';
+  const rivalArrivedTurn = (rivalArrivedCiv?.space as { arrivalTurn?: number | null } | undefined)?.arrivalTurn ?? null;
   const armed = app.launchArmed;
   const nextKind = civ.space ? nextModuleKind(civ.space) : 'habitation';
   overlay.innerHTML = `
     <div class="modal space-modal ds" data-testid="space-modal">
-      ${app.modalTitlebar('Space Race', st.arrived ? 'Arrived' : st.launched ? 'In flight' : st.raceOpen ? 'Race open' : 'Closed')}
+      ${app.modalTitlebar('Space Race', st.arrived ? 'Arrived' : st.launched ? 'In flight' : rivalArrived ? `Race over: ${rivalArrived} arrived${rivalArrivedTurn ? ` T${rivalArrivedTurn}` : ''}` : st.raceOpen ? 'Race open' : 'Closed')}
       <div class="modal-body space-body">
         <p class="ss-status" data-testid="ss-status">${statusLine}</p>${spireLine}
         ${shipViewportHtml(st.layout, st.structure, st.launched, (id) => app.buildingIconStyle(id, 32))}
