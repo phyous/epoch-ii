@@ -2157,7 +2157,7 @@ function manageCities(ctx: Ctx): void {
   );
   for (const city of ordered) {
     const queuedBefore = info.workersQueued;
-    const choice = chooseProduction(ctx, city, info);
+    const choice = supportableChoice(ctx, city, chooseProduction(ctx, city, info));
     if ((choice === 'settler' || choice === 'engineers') && info.workersQueued === queuedBefore) {
       // An expansion settler (terrain crews are counted by workerChoice).
       info.settlersQueued++;
@@ -2181,6 +2181,28 @@ const WONDER_ORDER = [
   'ironworks',
   'apollo',
 ];
+
+/**
+ * BUILD-DISBAND-LOOP (b216): a unit whose upkeep the city's shields cannot pay is disbanded
+ * at End Turn (Canton built Engineers T521-531, shrinking each time, then lost them or a
+ * Musketman to support). Pick a building or Coinage instead; an undefended city still gets
+ * its defender (the last defender is disbanded last).
+ */
+function supportableChoice(ctx: Ctx, city: City, choice: string): string {
+  const { game } = ctx;
+  const ut = UNIT_TYPES.find((u) => u.id === choice);
+  if (!ut || !game.upkeepShortfallIfCompleted(city, choice)) return choice;
+  const defended = game.units.some((u) => u.civId === city.civId && u.x === city.x && u.y === city.y && game.getUnitType(u.typeId).defense > 0 && !game.getUnitType(u.typeId).settler);
+  if (!defended && ut.role === 'military') return choice;
+  for (const b of ['factory', 'power_plant', 'mass_transit', 'granary', 'harbor', 'temple', 'library', 'marketplace', 'aqueduct', 'courthouse', 'university', 'bank', 'colosseum']) {
+    const bd = BUILDINGS.find((x) => x.id === b);
+    if (!bd || !ctx.unlockedBuildings.has(b) || city.buildings.includes(b) || !game.cityCanProduce(city, b)) continue;
+    if (!affordableUpkeep(ctx, bd.maintenance, bd.id)) continue;
+    return b;
+  }
+  if (game.cityCanProduce(city, 'coinage')) return 'coinage';
+  return choice;
+}
 
 function chooseProduction(ctx: Ctx, city: City, info: ProdInfo): string {
   const { game } = ctx;
