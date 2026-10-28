@@ -2024,7 +2024,9 @@ export class App {
       if (!g || !au) return;
       this.disbandClickSwallowUntil = performance.now() + 700;
       g.selectedUnitId = au.id;
-      this.runUnitAction('disband', ev);
+      // The pressed Confirm button goes along, so a lapsed-but-shown arm still confirms.
+      const shown = this.root.querySelector<HTMLElement>(`[data-action="disband"][data-armed-for="${id}"]`) ?? undefined;
+      this.runUnitAction('disband', ev, shown);
     }, true);
     actionBar.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
@@ -6276,7 +6278,17 @@ export class App {
     if (!picks.length) {
       for (const e of entries) if (e && e.turn === turn && g.logEntryVisible(e) && !/^Game loaded/.test(String(e.text))) picks.push({ text: String(e.text), kind: e.kind, x: e.x, y: e.y, cityId: e.cityId });
     }
-    if (!picks.length && idleNow.length) picks.push({ text: `Idle: ${idleNow.map((c) => c.name).join(', ')} ${idleNow.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: idleNow[0]!.x, y: idleNow[0]!.y, cityId: idleNow[0]!.id });
+    if (!picks.length && idleNow.length) {
+      const text = `Idle: ${idleNow.map((c) => c.name).join(', ')} ${idleNow.length === 1 ? 'has' : 'have'} nothing in production.`;
+      picks.push({ text, kind: 'city', x: idleNow[0]!.x, y: idleNow[0]!.y, cityId: idleNow[0]!.id });
+      // REPORT-VS-LOG (b219): the Idle line is in the Log too.
+      const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+      if (!logged.some((e) => e && e.turn >= g.logTurn() - 1 && e.text === text)) {
+        g.logQuiet(text, 'city', idleNow[0]!, [pid]);
+        const last = logged[logged.length - 1];
+        if (last && last.text === text) this.reportedLogs.add(last);
+      }
+    }
     if (!picks.length) {
       try {
         for (const r of buildAdvisorReports(g)) for (const l of r.lines) if ((l.tone === 'warn' || l.tone === 'war') && picks.length < 3) picks.push({ text: `⚠ ${l.text}`, kind: 'warn' });
