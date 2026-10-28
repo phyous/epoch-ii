@@ -110,3 +110,85 @@ test('SCIENCE-PICKER-LATER: the new-advance research prompt has Later, which clo
   await page.getByTestId('science-later').click();
   await expect(page.getByTestId('science-picker')).toBeHidden();
 });
+
+test('LOG-WARN-DURING-CARDS: End Turn while the cards play still logs each turn\'s starvation / upkeep warnings', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => { (window as any).__epochMoments = 'full'; });
+  await loadExport(page, B32(), 565);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    a.hideOverlay?.(); a.needsSciencePicker = () => false;
+    for (const c of g.cities) if (c.civId === g.config.playerCivId && !c.production) a.prodDeferredTurn.set(c.id, g.turn); // put off with Later
+    for (const u of g.units) if (u.civId === g.config.playerCivId) u.fortified = true;
+    a.updateHUD();
+  });
+  const warned: { turn: number; text: string }[] = [];
+  for (let i = 0; i < 4; i++) {
+    const t0 = await page.evaluate(() => (window as any).__epochGame.turn);
+    await page.evaluate(() => (window as any).__epochApp.menuEndTurn());
+    // End Turn asks once about a city that just finished its build: Later ends the turn.
+    for (let k = 0; k < 60 && (await page.evaluate((t) => (window as any).__epochGame.turn === t, t0)); k++) {
+      await page.waitForTimeout(500);
+      const later = page.getByTestId('production-later');
+      if (await later.isVisible().catch(() => false)) await later.evaluate((b: HTMLElement) => b.click());
+      else if (k % 4 === 1 && (await page.locator('.mo-layer').isVisible().catch(() => false))) await page.keyboard.press('Escape');
+      else if (k % 4 === 3) await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); a.menuEndTurn(); });
+    }
+    await page.waitForFunction((t) => (window as any).__epochGame.turn > t, t0, { timeout: 30_000 });
+    await page.waitForTimeout(300);
+    // Pressed again while this turn's cards play: their report never shows.
+    const w = await page.evaluate(() => { const a = (window as any).__epochApp; const g = a.game; return a.foresightWarnings().filter((x: any) => /is starving|spends all|cannot pay/.test(x.text)).map((x: any) => ({ turn: g.turn, text: x.text })); });
+    warned.push(...w);
+  }
+  const log = await page.evaluate(() => (window as any).__epochGame.logEntries.map((e: any) => `${e.turn}|${e.text}`));
+  expect(warned.length, 'some standing warning in four turns').toBeGreaterThan(0);
+  for (const w of new Map(warned.map((x) => [x.text, x])).values()) expect(log.some((l: string) => l.endsWith(`|${w.text}`)), w.text).toBe(true);
+});
+
+test('MODALS-WAIT-FOR-MENU: a turn\'s cards, report and prompts wait while the menu is open', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => { (window as any).__epochMoments = 'full'; });
+  await loadExport(page, B32(), 565);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    a.hideOverlay?.(); a.needsSciencePicker = () => false;
+    for (const c of g.cities) if (c.civId === g.config.playerCivId && !c.production) a.prodDeferredTurn.set(c.id, g.turn);
+    a.updateHUD();
+  });
+  await page.getByTestId('btn-menu').click();
+  await expect(page.getByTestId('btn-menu')).toHaveAttribute('aria-expanded', 'true');
+  await page.evaluate(() => (window as any).__epochApp.menuEndTurn());
+  await page.waitForFunction(() => (window as any).__epochGame.turn === 566, null, { timeout: 30_000 });
+  await page.waitForTimeout(5000);
+  await expect(page.getByTestId('btn-menu')).toHaveAttribute('aria-expanded', 'true');
+  const shown = await page.evaluate(() => ({
+    overlay: !document.querySelector('[data-testid="overlay"]')?.classList.contains('hidden'),
+    report: !!(document.querySelector('[data-testid="turn-report"]') as HTMLElement | null)?.offsetParent,
+  }));
+  expect(shown).toEqual({ overlay: false, report: false });
+  await page.getByTestId('btn-menu').click();
+  await expect(page.locator('[data-testid="turn-report"]:visible, .mo-layer:visible, [data-testid="production-later"]:visible').first()).toBeVisible({ timeout: 30_000 });
+});
+
+test('RESEARCH-FIRST-TOAST: End Turn under the research picker says to choose research first', async ({ page }) => {
+  await loadExport(page, B32(), 565);
+  await page.evaluate(() => { const a = (window as unknown as W).__epochApp as any; a.hideOverlay?.(); a.game.playerCiv.researching = null; a.maybeShowSciencePicker('chivalry'); });
+  await expect(page.getByTestId('science-picker')).toBeVisible();
+  await page.evaluate(() => ((window as unknown as W).__epochApp as any).menuEndTurn());
+  await expect(page.getByText(/Choose research first/).first()).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__epochGame.turn)).toBe(565);
+});
+
+test('LATER-HOLDS-NEXT-TURN: Antium put off with Later is not asked when another city\'s prompt chains on a later turn', async ({ page }) => {
+  await loadExport(page, B32(), 565);
+  await watchPrompts(page);
+  await page.evaluate(() => { const a = (window as unknown as W).__epochApp as any; a.needsSciencePicker = () => false; a.hideOverlay?.(); a.maybeShowProductionPicker(true); });
+  await expect(page.getByText(/Antium .*What shall we/).first()).toBeVisible();
+  await page.getByTestId('production-later').click();
+  await page.evaluate(() => { const a = (window as unknown as W).__epochApp as any; a.game.turn++; a.maybeShowProductionPicker(true); });
+  await expect(page.getByText(/Athens .*What shall we/).first()).toBeVisible();
+  await page.evaluate(() => ((window as unknown as W).__epochApp as any).beginProductionFromPicker('coinage'));
+  await page.waitForTimeout(500);
+  const leads: string[] = await page.evaluate(() => (window as any).__leads);
+  expect(leads.filter((l) => /^Antium/.test(l)).length, leads.join(' | ')).toBe(1);
+});

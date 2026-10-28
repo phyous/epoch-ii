@@ -4628,7 +4628,32 @@ export class App {
   menuIsOpen(): boolean {
     return this.root.querySelector('[data-testid="btn-menu"]')?.getAttribute('aria-expanded') === 'true';
   }
+  /** MODALS-OVER-MENU (b213): cards, reports and pickers due while the menu is open wait for it. */
+  afterMenuQueue: (() => void)[] = [];
+  whenMenuClosed(fn: () => void): void {
+    if (!this.menuIsOpen()) {
+      fn();
+      return;
+    }
+    this.afterMenuQueue.push(fn);
+  }
   flushPromptsAfterMenu(): void {
+    if (this.afterMenuQueue.length) {
+      const q = this.afterMenuQueue.splice(0);
+      window.setTimeout(() => {
+        for (let i = 0; i < q.length; i++) {
+          if (this.menuIsOpen()) {
+            this.afterMenuQueue.push(...q.slice(i));
+            return;
+          }
+          try {
+            q[i]!();
+          } catch (err) {
+            console.error(err);
+          }
+        }
+      }, 0);
+    }
     if (!this.promptAfterMenu) return;
     this.promptAfterMenu = false;
     // After the menu's own command has run: it may have opened a dialog, which goes first.
@@ -5551,6 +5576,8 @@ export class App {
     // RESEARCH-PICKER-ENDS-TURN (b212): no press ends the turn while the research picker is up.
     if (this.screen === 'science-picker' && this.sciencePickerGate) {
       this.flashSciencePickerHint();
+      // END-TURN-SILENT-UNDER-PICKER (b213): say why the turn did not end.
+      this.showToast('Choose research first: pick an advance (or Later), then End Turn.', 3000);
       return;
     }
     const na = this.nextAction();
@@ -5699,9 +5726,31 @@ export class App {
     const pollution = [...this.pollutedNearMine()].filter(([k]) => !pollBefore.has(k)).map(([, v]) => v);
     this.lastTurnDiff = { snap, battles: this.combatHistory.filter((b) => b.seq > since), pollution };
     this.reportBattleSeq = this.battleSeq;
+    // LOG-TURN-SECTION-DROPPED (b213, T566 / T573): the turn's report-only lines (new pollution,
+    // standing starvation / upkeep warnings) are logged now, not when the report shows: an End
+    // Turn pressed while the cards play skipped that report and its Log section with it.
+    try {
+      if (!g.gameOver) {
+        const byCity = new Map<number, { name: string; tiles: { x: number; y: number }[] }>();
+        for (const p of pollution) {
+          const e = byCity.get(p.cityId) ?? { name: p.cityName, tiles: [] };
+          e.tiles.push({ x: p.x, y: p.y });
+          byCity.set(p.cityId, e);
+        }
+        const logT = g.logTurn();
+        for (const { name, tiles } of byCity.values()) {
+          const text = tiles.length === 1 ? `Pollution appeared near ${name}.` : `Pollution appeared near ${name} (${tiles.length} tiles).`;
+          if (!cityReportAllows(text)) continue;
+          if (!coerceArrayProp<GameLogEntry>(g, 'logEntries').some((le) => le.turn === logT && le.text === text)) g.logQuiet(text, 'pollution', { x: tiles[0]!.x, y: tiles[0]!.y }, [g.config.playerCivId]);
+        }
+        this.foresightWarnings({ throttle: true });
+      }
+    } catch {
+      /* belt: logging never blocks End Turn */
+    }
     this.runAutosave();
     // Year ribbon and queued moments (tech, wonder, era, palace…) play before the report.
-    this.moments.afterEndTurn(momentSnap, () => {
+    this.moments.afterEndTurn(momentSnap, () => this.whenMenuClosed(() => {
       // "Tech tree" on a discovery card: the tree opens last, over any picker, to plan from.
       const tree = this.techTreeAfterMoments;
       this.techTreeAfterMoments = false;
@@ -5716,7 +5765,7 @@ export class App {
         if (govNow && govNow !== govBefore) this.notifyGovernment(govNow);
       }
       if (tree && !g.gameOver) this.showTech();
-    });
+    }));
   }
 
   /** Last log entry the previous turn report covered (mid-turn events come after it). */

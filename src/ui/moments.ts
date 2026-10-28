@@ -399,6 +399,11 @@ export class Moments {
   }
 
   private next(): void {
+    // MODALS-OVER-MENU (b213): the next card waits while the player has the menu open.
+    if (this.queue.length && this.app.menuIsOpen()) {
+      this.app.whenMenuClosed(() => this.next());
+      return;
+    }
     const spec = this.queue.shift();
     if (!spec) {
       this.close();
