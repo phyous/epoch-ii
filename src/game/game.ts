@@ -7231,13 +7231,12 @@ export class Game {
     if (!saidPairs) tileReturnSaid.set(this, (saidPairs = new Set()));
     const said = saidPairs.has(pairKey);
     saidPairs.add(pairKey);
+    // TILE-TAKEBACK-DOUBLE-LINE (b218): one line per tile transfer, as lending logs.
     if (lender && !said && borrower.civId === this.config.playerCivId) {
       if (reclaimed) {
         this.logQuiet(`${lender.name} took back its tile from ${borrower.name} to avoid starvation.`, 'city', lender);
-        this.logQuiet(`${borrower.name} gave the tile back to ${lender.name}, which needs it to eat.`, 'city', borrower);
       } else {
         this.logQuiet(`${borrower.name} gave its borrowed tile back to ${lender.name}.`, 'city', borrower);
-        this.logQuiet(`${lender.name} works its tile again, now that ${borrower.name} no longer needs it.`, 'city', lender);
       }
     }
   }
@@ -7576,7 +7575,6 @@ export class Game {
       const t = map.tiles[y]?.[x];
       const name = t ? String(TERRAIN_NAMES[t.terrain as keyof typeof TERRAIN_NAMES] ?? 'a').toLowerCase() : 'a';
       this.logQuiet(`${to.name} now works the ${name} tile ${from.name} worked.`, 'city', to);
-      this.logQuiet(`${from.name}: ${to.name} now works one of its tiles (${name}).`, 'city', from);
     }
   }
 
@@ -8407,7 +8405,17 @@ export class Game {
         city.size -= 1;
         onCityShrinkAssign(city, this.map);
         this.refreshCityMood(city);
-        this.log(`${city.name} starved to size ${city.size}.`, 'city', city);
+        // MISSING-STARVE-LINE (b218): the shrink line carries the starvation it ends (the
+        // report's standing ⚠ line is throttled), and says whether the smaller city is fed.
+        let after = '';
+        try {
+          const civ = this.civs[city.civId];
+          const net = civ ? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food : 0;
+          after = net < 0 ? `; still short ${-net} food/turn` : '; now fed';
+        } catch {
+          /* belt */
+        }
+        this.log(`${city.name} starved to size ${city.size} (it was short ${-foodGain} food/turn${after}).`, 'city', city);
       }
     }
 
