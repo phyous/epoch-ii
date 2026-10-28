@@ -2010,12 +2010,14 @@ export class App {
     actionBar.addEventListener('pointerdown', (ev) => {
       const b = (ev.target as HTMLElement).closest('[data-action="disband"]') as HTMLElement | null;
       const armedFor = b?.dataset.armedFor ? Number(b.dataset.armedFor) : null;
-      this.disbandPress = b && ev.button === 0 && armedFor !== null && armedFor === this.disbandArmedId && performance.now() < this.disbandArmUntil ? armedFor : null;
+      // DISBAND-CONFIRM-REGRESSION (b219): a button still showing Confirm is a Confirm, even when
+      // a throttled (background / screenshotted) tab has not yet run the 8 s expiry timer.
+      this.disbandPress = b && ev.button === 0 && armedFor !== null && armedFor === this.disbandArmedId ? armedFor : null;
     }, true);
     window.addEventListener('pointerup', (ev) => {
       const id = this.disbandPress;
       this.disbandPress = null;
-      if (id === null || ev.button !== 0 || id !== this.disbandArmedId || performance.now() >= this.disbandArmUntil) return;
+      if (id === null || ev.button !== 0 || id !== this.disbandArmedId) return;
       const g = this.game;
       const au = g?.units.find((x) => x.id === id && x.civId === g.config.playerCivId);
       if (!g || !au) return;
@@ -6912,7 +6914,8 @@ export class App {
         // clicks (the 250 ms countdown tick had not yet cancelled the arm), so Confirm never
         // just restarts the countdown on whatever is selected now.
         const armedFor = btn?.dataset.armedFor ? Number(btn.dataset.armedFor) : null;
-        if (armedFor !== null && armedFor === this.disbandArmedId && armedFor !== u.id && performance.now() < this.disbandArmUntil) {
+        const shownArmed = armedFor !== null && armedFor === this.disbandArmedId;
+        if (shownArmed && armedFor !== u.id) {
           const au = g.units.find((x) => x.id === armedFor && x.civId === g.config.playerCivId);
           if (au) {
             g.selectedUnitId = au.id;
@@ -6922,7 +6925,7 @@ export class App {
         }
         // DISBAND-ARM-LEAKS (b210): the arm belongs to one unit and one window; a lapsed or
         // foreign arm never makes a single press disband.
-        if (this.disbandArmedId !== u.id || performance.now() >= this.disbandArmUntil) {
+        if (this.disbandArmedId !== u.id || (performance.now() >= this.disbandArmUntil && !shownArmed)) {
           // Two-tap confirm (no native dialogs on touch)
           this.disbandArmedId = u.id;
           // DISBAND-CONFIRM-HIDDEN-IN-MORE-SHEET: when Disband lives in More, keep (or open)

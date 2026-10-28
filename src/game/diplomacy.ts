@@ -1224,7 +1224,9 @@ function coldReason(game: Game, toId: number, fromId: number, name: string, tail
     .filter((p) => p.value < 0 && p.key !== 'clamp' && p.key !== 'reputation')
     .sort((x, y) => x.value - y.value)
     .slice(0, 2)
-    .map((p) => p.label.charAt(0).toLowerCase() + p.label.slice(1));
+    .map((p) => p.label.charAt(0).toLowerCase() + p.label.slice(1))
+    // b219: spoken by the refusing ruler, the troops are near *our* cities.
+    .map((l) => l.replace('of their cities', 'of our cities'));
   return `Our mood toward you is ${b.label}, ${name}${why.length ? `: ${why.join(' and ')}` : ''}. ${tail}`;
 }
 
