@@ -127,7 +127,9 @@ export class Notifications {
   newTurn(turn: number): void {
     // STALE-ADVANCE-TOAST (b178): an advance pill is news for the turn it came; the card,
     // the picker and the turn report already told it, so it does not ride into the next turn.
-    this.items = this.items.filter((o) => o.turn >= turn - 1 && o.unread && !(o.kind === 'science' && o.id.startsWith('tech-') && o.turn < turn));
+    // STALE-TOASTS (b214): last turn's pills leave when a new turn opens; only an audience
+    // request still waiting on an answer carries over.
+    this.items = this.items.filter((o) => o.unread && (o.turn >= turn || (o.kind === 'leader' && o.turn >= turn - 1)));
     this.listOpen = false;
     this.render();
   }
