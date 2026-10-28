@@ -222,12 +222,18 @@ test('b224 #11: Peking\'s disband and Pisae\'s growth are not on our turn report
   const r = await page.evaluate(() => {
     const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
     const ents = g.logEntries.filter((e: any) => e.turn === 682);
-    a.showTurnReport(ents.map((e: any) => ({ ...e, turn: g.turn })), g.turn);
+    const pis = g.cities.find((c: any) => c.name === 'Pisae'); const pek = g.cities.find((c: any) => c.name === 'Peking');
+    const fresh = [g.makeLogEntry('Pisae grew to size 5.', 'city', pis), g.makeLogEntry('Peking cannot feed one Settlers — unit disbanded; no Settlers left.', 'city', pek)];
+    // As after a real End Turn: our units stood next to both cities (the turn diff).
+    const mine = g.units.filter((u: any) => u.civId === g.config.playerCivId).slice(0, 2);
+    a.lastTurnDiff = { snap: { units: [{ ...mine[0], x: pis.x, y: pis.y }, { ...mine[1], x: pek.x, y: pek.y }], land: new Map(), landSeq: Infinity }, battles: [], pollution: [] };
+    a.showTurnReport(fresh, g.turn);
     const el = document.querySelector('[data-testid="turn-report"]') as HTMLElement;
     return { card: el.innerText, log: g.logEntries.filter((e: any) => g.logEntryVisible(e)).map((e: any) => e.text).join('\n'), own: ents.filter((e: any) => (e.civIds ?? []).includes(g.config.playerCivId)).length };
   });
   expect(r.card).not.toContain('Peking cannot feed');
   expect(r.card).not.toContain('Pisae grew');
+  expect(r.card).toContain('Turn');
   expect(r.log).toContain('Pisae grew to size 4.');
 });
 

@@ -543,7 +543,7 @@ export function cityLossFootnotes(messages: string[]): string[] {
 const ORDER_LINE = / disbanded(?: in |\.)| (?:begins|will begin) | founded!$| awake\.$| on sentry duty\.$| fortif(?:y|ies|ied)\b|\bGoto\b| rehomed?\b| joins | helps build | sold\b| bought\b| producing | hurried\b|[Pp]illag| unloads?\b| lands\b| boards?\b|^Trade route:| sold in | now home(?:d)? |^Production in |switched to /;
 
 /** REPORT-POPUP-EATS-MAP-CLICKS (b224): how long a fresh report lets clicks through. */
-const REPORT_ARM_MS = 600;
+const REPORT_ARM_MS = 350;
 
 /** TOAST-IN-REPORT (b222): order refusals said as a toast, kept off the turn report. */
 const TRANSIENT_REFUSAL = /^(?:No moves left\b|Not available\.|Cannot work here\.|Disembark first\.|Only (?:Settlers|Engineers)\b|No pollution here\.|Cannot (?:irrigate|mine|improve|change terrain|build a fortress)\b|[A-Z][a-z]+ (?:already present|tech required|required for)\b|Build a road first\.|Already irrigated\.|Irrigation needs\b|Move into one of your cities to rehome\.|This unit cannot attack\.)/;
@@ -6093,7 +6093,7 @@ export class App {
       if (TRANSIENT_REFUSAL.test(text)) continue;
       // FOREIGN-EVENT-IN-REPORT (b224): a rival city's internal news (growth, upkeep disbands)
       // that an embassy shows stays in the Log; the turn report is our own news.
-      if (e.tag !== 'world' && Array.isArray(e.civIds) && e.civIds.length && !e.civIds.includes(g.config.playerCivId) && (e.kind === 'city' || GameClass.CITY_LOG.test(text))) continue;
+      if (e.tag !== 'world' && Array.isArray(e.civIds) && e.civIds.length && !e.civIds.includes(g.config.playerCivId) && (e.kind === 'city' || GameClass.CITY_LOG.test(text)) && !/\(size \d+ → \d+\)/.test(text)) continue;
       if (e.tag === 'work') {
         const wAt = logTarget(g, e);
         const key = `${text}@${wAt?.x ?? ''},${wAt?.y ?? ''}`;
@@ -6425,7 +6425,21 @@ export class App {
    * 'Open the full log' or a line.
    */
   private reportArmTimer: number | null = null;
+  /** The mouse's last spot: while arming the card takes no hover, so :hover can stay stale after. */
+  private lastPtr: { x: number; y: number } | null = null;
+  private lastPtrBound = false;
+  private pointerOverReport(): boolean {
+    const p = this.lastPtr;
+    const el = this.root.querySelector('[data-testid="turn-report"]:not(.hidden)') as HTMLElement | null;
+    if (!p || !el) return false;
+    const r = el.getBoundingClientRect();
+    return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+  }
   private armReportClicks(el: HTMLElement): void {
+    if (!this.lastPtrBound) {
+      this.lastPtrBound = true;
+      document.addEventListener('pointermove', (e) => { this.lastPtr = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; }, { passive: true, capture: true });
+    }
     el.classList.add('turn-report--arming');
     if (this.reportArmTimer !== null) window.clearTimeout(this.reportArmTimer);
     this.reportArmTimer = window.setTimeout(() => {
@@ -6470,7 +6484,7 @@ export class App {
         left = ms;
       } else if (!readable) {
         readable = true;
-      } else if (this.root.querySelector('[data-testid="turn-report"]:hover')) {
+      } else if (this.root.querySelector('[data-testid="turn-report"]:hover') || this.pointerOverReport()) {
         // TURNREPORT-X-CLICKTHROUGH: never fade out from under the mouse (it may be on the X);
         // after it leaves, a short grace before the fade.
         left = Math.max(left, 1500);
@@ -11698,7 +11712,7 @@ export class App {
     let lines: AdvisorLine[] = [];
     try { lines = buildAdvisorReports(g).find((r) => r.id === 'science')?.lines ?? []; } catch { return ''; }
     if (!lines.length) return '';
-    return `<details class="tech-advice" data-testid="tech-advice"${window.innerWidth < 600 ? '' : ' open'}><summary>Science Advisor</summary><ul>${lines
+    return `<details class="tech-advice" data-testid="tech-advice"${window.innerWidth < 600 || window.innerHeight < 500 ? '' : ' open'}><summary>Science Advisor</summary><ul>${lines
       .map((l) => `<li class="tech-advice-line${l.tone ? ` tone-${l.tone}` : ''}" data-testid="tech-advice-line">${escAttr(l.text)}</li>`)
       .join('')}</ul></details>`;
   }
