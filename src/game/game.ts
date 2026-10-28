@@ -5038,20 +5038,30 @@ export class Game {
     if (here && kind === 'irrigation' && here.improvement === 'irrigation' && this.jobCheck(unit, 'farmland').ok) kind = 'farmland';
     const chk = this.jobCheck(unit, kind);
     if (!chk.ok) {
-      if (chk.reason) this.log(chk.reason, 'info', undefined, [unit.civId]);
+      // TOAST-IN-REPORT (b222): a refusal is a toast, not a Log/report line.
+      if (chk.reason) this.statusMessage = chk.reason;
       return false;
     }
     this.clearGoto(unit);
     unit.fortified = false;
     unit.fortifyTurns = 0;
+    const queued = unit.movesLeft <= 0 && unit.activity !== kind;
     if (unit.activity !== kind) unit.workTurns = 0;
+    if (queued) unit.workFrom = this.turn + 1;
+    else if (unit.activity !== kind) delete unit.workFrom;
     if (unit.movesLeft > 0) this.rememberMoves(unit);
     unit.activity = kind;
     unit.orders = 'work';
     unit.movesLeft = 0;
     const turns = this.jobTurnsLeft(unit, kind);
     const name = this.getUnitType(unit.typeId).name;
-    this.log(`${name} begins ${JOB_LABEL[kind]} (${turns} turn${turns === 1 ? '' : 's'}).`, 'info', unit);
+    this.log(
+      queued
+        ? `${name} will begin ${JOB_LABEL[kind]} next turn (no moves left now; ${turns} turn${turns === 1 ? '' : 's'}).`
+        : `${name} begins ${JOB_LABEL[kind]} (${turns} turn${turns === 1 ? '' : 's'}).`,
+      'info',
+      unit
+    );
     return true;
   }
 
@@ -5141,7 +5151,8 @@ export class Game {
     const civ = this.civs[unit.civId];
     if (!civ) return no('');
     if (unit.embarkedOn !== null) return no('Disembark first.');
-    if (unit.movesLeft <= 0 && unit.activity !== kind) return no('No moves left.');
+    // ZERO-MOVES-ORDER (b222): Civ II takes a terrain order with no moves left; the work starts
+    // next turn (improveTile sets workFrom).
     const tile = tileAt(this.map, unit.x, unit.y)!;
     if (kind === 'clean') return tile.pollution || tile.fallout ? { ok: true, reason: '' } : no('No pollution here.');
     if (tile.terrain === 'ocean') return no('Cannot improve ocean.');
@@ -5270,6 +5281,10 @@ export class Game {
         u.activity = null;
         u.workTurns = 0;
         continue;
+      }
+      if (u.workFrom !== undefined) {
+        if (this.turn < u.workFrom) continue;
+        delete u.workFrom;
       }
       u.workTurns = (u.workTurns ?? 0) + this.workRate(u);
       const k = `${u.civId}:${u.x},${u.y}:${u.activity}`;

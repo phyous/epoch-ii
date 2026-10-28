@@ -539,6 +539,9 @@ export function cityLossFootnotes(messages: string[]): string[] {
   return notes;
 }
 
+/** TOAST-IN-REPORT (b222): order refusals said as a toast, kept off the turn report. */
+const TRANSIENT_REFUSAL = /^(?:No moves left\b|Not available\.|Cannot work here\.|Disembark first\.|Only (?:Settlers|Engineers)\b|No pollution here\.|Cannot (?:irrigate|mine|improve|change terrain|build a fortress)\b|[A-Z][a-z]+ (?:already present|tech required|required for)\b|Build a road first\.|Already irrigated\.|Irrigation needs\b|Move into one of your cities to rehome\.)/;
+
 /** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
 const DISBAND_ARM_MS = 8000;
 /** SETTLER-JOIN-CITY-NO-CONFIRM: how long a first Join City tap waits for the second. */
@@ -6077,6 +6080,9 @@ export class App {
     for (const e of entries) {
       const text = String(e.text ?? '').trim();
       if (!text) continue;
+      // TOAST-IN-REPORT (b222): a refused order ("No moves left.") was a toast for that moment,
+      // not news for the next turn's card.
+      if (TRANSIENT_REFUSAL.test(text)) continue;
       if (e.tag === 'work') {
         const wAt = logTarget(g, e);
         const key = `${text}@${wAt?.x ?? ''},${wAt?.y ?? ''}`;
@@ -7075,7 +7081,11 @@ export class App {
       case 'transform': {
         // Multi-turn Civ II job: the unit is busy, move on to the next unit.
         const kind = action === 'irrigate' ? 'irrigation' : action;
-        if (g.improveTile(u, kind as 'irrigation')) this.selectNextMovableUnit();
+        if (g.improveTile(u, kind as 'irrigation')) {
+          // ZERO-MOVES-ORDER (b222): an order taken with no moves left says when it starts.
+          if (u.workFrom !== undefined) this.showToast(g.statusMessage);
+          this.selectNextMovableUnit();
+        }
         else this.showToast(g.statusMessage || 'Cannot work here.');
         break;
       }
@@ -8116,9 +8126,8 @@ export class App {
             key: 'P',
             testid: 'btn-clean-direct',
             sub: jt('clean').replace(/^ · /, '') || undefined,
-            title: `Clean ${tile.pollution ? 'pollution' : 'fallout'}${jt('clean')}`,
-            disabled: u.movesLeft <= 0,
-            reason: 'No moves left this turn.',
+            // ZERO-MOVES-ORDER (b222): with no moves left the order is taken and starts next turn.
+            title: `Clean ${tile.pollution ? 'pollution' : 'fallout'}${jt('clean')}${u.movesLeft <= 0 && u.activity !== 'clean' ? ' — starts next turn (no moves left)' : ''}`,
             cls: 'act-primary-soft',
           }));
         }
