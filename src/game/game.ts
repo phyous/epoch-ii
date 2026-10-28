@@ -513,6 +513,9 @@ export const SEA_DETOUR_MIN = 9;
 
 /** LENDER-CITY-STARVES: turns a city that took a lent tile back is not asked to lend again. */
 const LEND_COOLDOWN_TURNS = 10;
+/** NEAPOLIS-UPKEEP-WORDING (b220): city id -> turn its units were last disbanded for support. */
+const supportDisbandTurn = new WeakMap<object, Map<number, number>>();
+
 /** TILE-PINGPONG: End Turn checks in a row a borrowed tile must be unneeded before it goes back. */
 const RETURN_HOLD_TURNS = 2;
 /**
@@ -6741,7 +6744,15 @@ export class Game {
     if (plan.deficit || plan.upkeep <= 0 || plan.net > 0) return '';
     const next = this.upkeepDisbandPick(city, 1)[0];
     const who = next ? this.getUnitType(next.typeId).name : 'a unit';
-    return `${city.name} spends all ${plural(plan.gross, 'shield')} supporting its units, none to spare: with one shield less (the city shrinks or loses a worked tile) ${who} would be disbanded. Nothing is disbanded while it keeps them. Work a shield tile, rehome or disband a unit.`;
+    // NEAPOLIS-UPKEEP-WORDING (b220): after units were disbanded this turn, "Nothing is
+    // disbanded while it keeps them" contradicted the lines just above it.
+    const justLost = supportDisbandTurn.get(this)?.get(city.id) === this.turn;
+    const keep = justLost
+      ? `After this turn's disbanding the units left use every shield: with one shield less (the city shrinks or loses a worked tile) ${who} would be disbanded too.`
+      : `with one shield less (the city shrinks or loses a worked tile) ${who} would be disbanded. Nothing is disbanded while it keeps them.`;
+    return justLost
+      ? `${city.name} spends all ${plural(plan.gross, 'shield')} supporting its units, none to spare. ${keep} Work a shield tile, rehome or disband a unit.`
+      : `${city.name} spends all ${plural(plan.gross, 'shield')} supporting its units, none to spare: ${keep} Work a shield tile, rehome or disband a unit.`;
   }
 
   /** "Warrior, its only defender," / "Warrior, Settlers": the units a plan disbands, the lone defender marked. */
@@ -7759,7 +7770,11 @@ export class Game {
     // many stay, so the Archers still in Neapolis do not read as the one disbanded.
     const left = this.units.filter((o) => o.homeCityId === city.id && o.civId === u.civId && o.typeId === u.typeId).length;
     const who = left > 0 ? `one ${name}` : name;
-    const rest = left > 0 ? ` (${left} more ${left === 1 ? 'stays' : 'stay'})` : '';
+    // NEAPOLIS-UPKEEP-WORDING (b220): "(2 more stays)" read oddly; say how many are left.
+    const rest = left > 0 ? `; ${plural(left, name)} left` : '';
+    let sd = supportDisbandTurn.get(this);
+    if (!sd) supportDisbandTurn.set(this, (sd = new Map()));
+    sd.set(city.id, this.turn);
     const msg =
       why === 'shields'
         ? `${city.name} cannot support ${who} — unit disbanded${rest}.${stood ? ` ${stood.name} is undefended.` : ''}`
