@@ -4862,7 +4862,11 @@ export class Game {
   }
 
   foundCity(unit: Unit): boolean {
-    if (!this.canFoundCity(unit)) return false;
+    if (!this.canFoundCity(unit)) {
+      // GOTO-FOUNDCITY-WORDING (b224): the spacing rule is said when a Settler tries to found.
+      if (Number(unit.civId) === Number(this.config.playerCivId) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) this.statusMessage = this.tooCloseReason(unit.x, unit.y);
+      return false;
+    }
     // FOUND-CITY-MID-CLEAN (b223): as in Civ II, Build City needs movement points left — a
     // Settlers/Engineers that has spent its turn (moving, or starting a job) founds next turn.
     if (unit.civId === this.config.playerCivId && !(Number(unit.movesLeft) > 0)) {

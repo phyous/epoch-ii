@@ -11458,7 +11458,7 @@ export class App {
                 return;
               }
               const before = city.shields;
-              this.keepAutoProd(city);
+              this.keepAutoProd(city, prodId);
               g.setProduction(city.id, prodId);
               this.cityCatalogPref = false;
               const lost = Math.max(0, before - city.shields);
@@ -11469,7 +11469,7 @@ export class App {
             });
             return;
           }
-          this.keepAutoProd(city);
+          this.keepAutoProd(city, prodId);
           g.setProduction(city.id, prodId);
           this.cityCatalogPref = false;
           // PROD-IDLE-STATUS-STALE: replace sticky idle status when changing production
@@ -13865,7 +13865,7 @@ export class App {
     // TECH-GATE + coastal gate: owning player civ techs only; sea needs coast
     if (!allowed || !canProduce(g.playerCiv, prodId) || !g.cityCanProduce(city, prodId)) return;
     sfxUiConfirm();
-    this.keepAutoProd(city);
+    this.keepAutoProd(city, prodId);
     g.setProduction(city.id, prodId);
     // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
     const prodName =
@@ -14091,8 +14091,10 @@ export class App {
    * they were looking at — a default Repeat no longer turns into Ask because the new build is
    * Engineers (SETTLER-DEFAULT-REPEAT applies to a city never set, not to a switch).
    */
-  keepAutoProd(city: import('../game/types').City): void {
+  keepAutoProd(city: import('../game/types').City, nextId?: string): void {
     const c = city as { autoProd?: string };
+    // SETTLER-DEFAULT-REPEAT (b194) stands: a switch to Engineers or Settlers keeps its Ask default.
+    if (nextId && (UNIT_TYPES.find((u) => u.id === nextId)?.popCost ?? 0) > 0) return;
     if (c.autoProd !== 'repeat' && c.autoProd !== 'advisor' && c.autoProd !== 'ask') c.autoProd = this.cityAutoProd(city);
   }
 

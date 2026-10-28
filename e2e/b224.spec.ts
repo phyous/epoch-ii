@@ -33,31 +33,33 @@ test('b224 #1: the turn report lets clicks through to the map while it is still 
   expect(later).toBe(true);
 });
 
-/** b224 #2 BUILD-SWITCH-FLIPS-WHEN-DONE: Colosseum → Engineers keeps Repeat (and the penalty). */
-test('b224 #2: switching Athens from Colosseum to Engineers keeps When done on Repeat', async ({ page }) => {
-  await load672(page);
-  await page.evaluate(() => {
-    const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
-    const c = g.cities.find((x: any) => x.name === 'Athens');
-    c.production = 'colosseum'; c.shields = 40; c.shieldCat = 'improvement'; c.preSwitchShields = null; c.lastBuilt = null;
-    delete c.autoProd;
-    g.selectedCityId = c.id; a.cityCatalog = true; a.cityProdTab = 'units'; a.cityProdTabFor = c.id; a.showCity();
+/** b224 #2 BUILD-SWITCH-FLIPS-WHEN-DONE: a switch keeps Repeat, except to Engineers/Settlers (Ask, b194). */
+for (const [to, want] of [['rifleman', 'repeat'], ['engineers', 'ask']] as const) {
+  test(`b224 #2: switching Athens from Colosseum to ${to} leaves When done on ${want}`, async ({ page }) => {
+    await load672(page);
+    await page.evaluate(() => {
+      const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
+      const c = g.cities.find((x: any) => x.name === 'Athens');
+      c.production = 'colosseum'; c.shields = 40; c.shieldCat = 'improvement'; c.preSwitchShields = null; c.lastBuilt = null;
+      delete c.autoProd;
+      g.selectedCityId = c.id; a.cityCatalog = true; a.cityProdTab = 'units'; a.cityProdTabFor = c.id; a.showCity();
+    });
+    await page.locator('[data-testid="prod-tabs"] [data-prod-tab="units"]').click();
+    const row = page.locator(`[data-testid="prod-list"] [data-prod="${to}"]`).first();
+    await row.scrollIntoViewIfNeeded();
+    await row.click();
+    await page.getByTestId('prod-switch-confirm-yes').click();
+    await page.waitForTimeout(300);
+    const r = await page.evaluate(() => {
+      const c = (window as unknown as W).__epochGame.cities.find((x: any) => x.name === 'Athens');
+      return { prod: c.production, shields: c.shields, auto: c.autoProd ?? null };
+    });
+    expect(r.prod).toBe(to);
+    expect(r.shields).toBeLessThan(40);
+    await expect(page.getByTestId(`auto-prod-${want}`)).toHaveAttribute('aria-checked', 'true');
+    if (want === 'repeat') expect(r.auto).toBe('repeat');
   });
-  await expect(page.getByTestId('auto-prod-repeat')).toHaveAttribute('aria-checked', 'true');
-  await page.locator('[data-testid="prod-tabs"] [data-prod-tab="units"]').click();
-  const eng = page.locator('[data-testid="prod-list"] [data-prod="engineers"]').first();
-  await eng.scrollIntoViewIfNeeded();
-  await eng.click();
-  await page.getByTestId('prod-switch-confirm-yes').click();
-  await page.waitForTimeout(300);
-  const r = await page.evaluate(() => {
-    const c = (window as unknown as W).__epochGame.cities.find((x: any) => x.name === 'Athens');
-    return { prod: c.production, shields: c.shields };
-  });
-  expect(r.prod).toBe('engineers');
-  expect(r.shields).toBeLessThan(40);
-  await expect(page.getByTestId('auto-prod-repeat')).toHaveAttribute('aria-checked', 'true');
-});
+}
 
 /** b224 #3 NO-LAYOUT-FEEDS-IT: the starving hint names remedies that apply to the city. */
 test('b224 #3: a starving city with no feeding layout is told concrete remedies, not a generic one', async ({ page }) => {
@@ -252,11 +254,17 @@ test('b224 #12: Engineers sent beside Athens log a plain Goto; the Found City bu
     const lines = g.logEntries.slice(-2).filter((e: any) => /Engineers/.test(e.text)).map((e: any) => e.text);
     u.x = goal.x; u.y = goal.y; u.movesLeft = 2; u.goto = null; u.gotoGoal = undefined; g.selectedUnitId = u.id;
     a.updateHUD?.(); a.renderActionBar?.();
-    return { lines, status: g.statusMessage, dbg };
+    const status = g.statusMessage;
+    g.statusMessage = '';
+    const founded = g.foundCity(u);
+    return { lines, status, dbg, founded, foundMsg: g.statusMessage };
   });
   expect(r.lines.join(' '), r.dbg).toContain('ordered to Goto');
   expect(r.lines.join(' ')).not.toContain('Too close');
   expect(r.status ?? '').not.toContain('Too close');
+  // Founding there still states the rule.
+  expect(r.founded).toBe(false);
+  expect(r.foundMsg).toContain('Too close to Athens');
   const found = page.locator('[data-action="found"], [data-testid="act-found"]').first();
   if (await found.count()) {
     await expect(found).not.toContainText('Too Close');
