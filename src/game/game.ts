@@ -8405,7 +8405,17 @@ export class Game {
         city.size -= 1;
         onCityShrinkAssign(city, this.map);
         this.refreshCityMood(city);
-        this.log(`${city.name} starved to size ${city.size}.`, 'city', city);
+        // MISSING-STARVE-LINE (b218): the shrink line carries the starvation it ends (the
+        // report's standing ⚠ line is throttled), and says whether the smaller city is fed.
+        let after = '';
+        try {
+          const civ = this.civs[city.civId];
+          const net = civ ? calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).food : 0;
+          after = net < 0 ? `; still short ${-net} food/turn` : '; now fed';
+        } catch {
+          /* belt */
+        }
+        this.log(`${city.name} starved to size ${city.size} (it was short ${-foodGain} food/turn${after}).`, 'city', city);
       }
     }
 
