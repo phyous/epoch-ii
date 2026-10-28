@@ -6240,6 +6240,8 @@ export class App {
           x: p.x,
           y: p.y,
           cityId: p.cityId ?? cityAt?.id,
+          // Standing warnings are about now; logged events happened at the end of last turn.
+          newsTurn: p.kind === 'warn' ? undefined : turn - 1,
         });
       }
     }
