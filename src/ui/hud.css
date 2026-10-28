@@ -1559,3 +1559,6 @@
 .uc-disband.armed { background: var(--war, #b3402a); color: #fff; }
 /* Under ~260 CSS px (a 390 phone at 200% zoom) the card has no room clear of the Next disc: Disband stays in More. */
 @media (max-width: 260px) { .uc-disband { display: none; } }
+
+/* TURN-CARD-LAG (b221): a turn heading inside the report list. */
+.turn-report-sec { font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 8px 2px; list-style: none; }

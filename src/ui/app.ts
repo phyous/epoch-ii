@@ -6008,6 +6008,19 @@ export class App {
 
   /** Pick report-worthy lines from this turn's log and show a tappable summary. */
   showTurnReport(entries: GameLogEntry[], turn: number): void {
+    // TURN-CARD-LAG (b221): lines the report itself writes to the Log (new pollution, Idle,
+    // refreshed starvation) are this card's; the next card must not take them as mid-turn news.
+    const g0 = this.game;
+    const log0 = g0 ? coerceArrayProp<GameLogEntry>(g0, 'logEntries') : [];
+    const before = new Set(log0);
+    try {
+      this.showTurnReportInner(entries, turn);
+    } finally {
+      if (g0) for (const e of coerceArrayProp<GameLogEntry>(g0, 'logEntries')) if (e && typeof e === 'object' && !before.has(e)) this.reportedLogs.add(e);
+    }
+  }
+
+  private showTurnReportInner(entries: GameLogEntry[], turn: number): void {
     const g = this.game;
     const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
     if (!g || !el) return;
@@ -6038,7 +6051,10 @@ export class App {
       }
     }
     const important = /grew|built|complete|disorder|discover|learn|captur|destroy|attack|defeat|killed|lost|contact|meet|met |war|peace|treaty|famine|starv|revolt|celebrat|pollution|barbarian|wonder|hut|village|found|disband|sold|treasury|cannot support|cannot feed/i;
-    const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; work?: boolean }[] = [];
+    const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; work?: boolean; prev?: number }[] = [];
+    // TURN-CARD-LAG (b221): a line the Log files under an earlier turn (the player's own orders
+    // before End Turn) is shown under that turn's heading, as in the Log.
+    const prevOf = (e: GameLogEntry) => (typeof e.turn === 'number' && e.turn < turn ? e.turn : undefined);
     const seen = new Set<string>();
     // TERRAIN-WORK-REPORT: the player's finished terrain jobs (one log line each).
     const work: { text: string; kind: string; x?: number; y?: number }[] = [];
@@ -6087,7 +6103,7 @@ export class App {
       }
       if (taggedMe) {
         seen.add(text);
-        picks.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y, cityId: eAt?.cityId });
+        picks.push({ text, kind: e.kind, x: eAt?.x, y: eAt?.y, cityId: eAt?.cityId, prev: prevOf(e) });
         continue;
       }
       const mentionsMine = myCities.find((c) => text.includes(c.name));
@@ -6125,8 +6141,8 @@ export class App {
       const city = at ? undefined : mentionsMine ?? allCities.find((c) => text.includes(c.name));
       picks.push(
         at
-          ? { text, kind: e.kind, x: at.x, y: at.y, cityId: at.cityId }
-          : { text, kind: e.kind, x: city?.x, y: city?.y, cityId: city?.id }
+          ? { text, kind: e.kind, x: at.x, y: at.y, cityId: at.cityId, prev: prevOf(e) }
+          : { text, kind: e.kind, x: city?.x, y: city?.y, cityId: city?.id, prev: prevOf(e) }
       );
     }
     // QUIET-YEAR-WITH-POLLUTION: new pollution near our cities is a report item (from the
@@ -6326,6 +6342,15 @@ export class App {
     const lastLoss = lossItems.length ? Math.max(...lossItems.map((it) => picks.indexOf(it))) + 1 : 0;
     // REPORT-COLLAPSES-AT-6 (b180-15): the list scrolls, so it holds a full turn (12) before
     // folding the rest into "+N more"; it used to hide 2 of 8 behind the link.
+    {
+      // TURN-CARD-LAG (b221): last turn's own lines first, under their turn's heading.
+      const prevPicks = picks.filter((p) => p.prev !== undefined);
+      if (prevPicks.length) {
+        const rest = picks.filter((p) => p.prev === undefined);
+        picks.length = 0;
+        picks.push(...prevPicks, ...rest);
+      }
+    }
     const shown = picks.slice(0, Math.max(12, lead.length + battleFollow.length + world.length + terrainLines.length + 3, lastLoss));
     const more = picks.length - shown.length;
     const year = fmtYear(g.year);
@@ -6338,7 +6363,13 @@ export class App {
       <ul class="turn-report-list">
         ${shown
           .map(
-            (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
+            (p, i) => `${(() => {
+              const pv = (p as { prev?: number }).prev;
+              const prior = i > 0 ? (shown[i - 1] as { prev?: number }).prev : null;
+              if (pv !== undefined && (i === 0 || prior !== pv)) return `<li class="turn-report-sec muted" data-testid="turn-report-sec-prev">Turn ${pv} · your orders (in the Log under turn ${pv})</li>`;
+              if (pv === undefined && i > 0 && prior !== undefined) return `<li class="turn-report-sec muted" data-testid="turn-report-sec-now">Turn ${turn}</li>`;
+              return '';
+            })()}<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
               <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="Open the city to see the units it supports and rehome or disband one">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
