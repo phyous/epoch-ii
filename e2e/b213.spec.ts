@@ -192,3 +192,55 @@ test('LATER-HOLDS-NEXT-TURN: Antium put off with Later is not asked when another
   const leads: string[] = await page.evaluate(() => (window as any).__leads);
   expect(leads.filter((l) => /^Antium/.test(l)).length, leads.join(' | ')).toBe(1);
 });
+
+const B35 = () => readFileSync('e2e/fixtures/b183-35-end.export.json.gz');
+
+test('ENDTURN-FIRST-CLICK: Menu > End Turn pressed while the cards hold the turn ends the turn once they close (not Next Unit)', async ({ page }) => {
+  await page.addInitScript(() => { (window as any).__epochMoments = 'full'; });
+  await loadExport(page, B35(), 595);
+  await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); a.needsSciencePicker = () => false; const g = a.game; for (const c of g.cities) if (c.civId === g.config.playerCivId && !c.production) g.setProduction(c.id, 'coinage'); a.moments.busy = true; a.moments.endTurnBegunAt = -Infinity; a.updateHUD(); });
+  expect(await page.evaluate(() => (window as any).__epochApp.nextAction().state)).toBe('unit');
+  await page.getByTestId('btn-menu').click();
+  await page.getByTestId('menu-endturn').click();
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => (window as any).__epochGame.turn), 'held while the cards play').toBe(595);
+  // The cards finish: the held press is End Player Turn, as pressed.
+  await page.evaluate(() => { const m = (window as any).__epochApp.moments; m.busy = false; m.flushEndTurn(); });
+  await page.waitForFunction(() => (window as any).__epochGame.turn === 596, null, { timeout: 30_000 });
+});
+
+test('ROME-PROMPT-EVERY-TURN: a city put off with Later is not asked again by the End Turn disc on later turns', async ({ page }) => {
+  await loadExport(page, B35(), 595);
+  await watchPrompts(page);
+  await page.evaluate(() => { const a = (window as any).__epochApp; const g = a.game; a.needsSciencePicker = () => false; a.hideOverlay?.(); for (const u of g.units) if (u.civId === g.config.playerCivId) u.fortified = true; a.maybeShowProductionPicker(true); });
+  for (let k = 0; k < 4; k++) {
+    const later = page.getByTestId('production-later');
+    if (!(await later.isVisible().catch(() => false))) break;
+    await later.click();
+    await page.waitForTimeout(300);
+  }
+  for (let t = 0; t < 2; t++) {
+    const t0 = await page.evaluate(() => (window as any).__epochGame.turn);
+    await page.evaluate(() => { const a = (window as any).__epochApp; const g = a.game; for (const u of g.units) if (u.civId === g.config.playerCivId) u.fortified = true; a.hideOverlay?.(); a.onEndTurnPressed(null); });
+    for (let k = 0; k < 12 && (await page.evaluate((x) => (window as any).__epochGame.turn === x, t0)); k++) {
+      await page.waitForTimeout(400);
+      const later = page.getByTestId('production-later');
+      if (await later.isVisible().catch(() => false)) await later.evaluate((b: HTMLElement) => b.click());
+      else await page.evaluate(() => { const a = (window as any).__epochApp; if (a.nextAction().state !== 'waiting') { a.hideOverlay?.(); a.onEndTurnPressed(null); } });
+    }
+    await page.waitForFunction((x) => (window as any).__epochGame.turn > x, t0, { timeout: 30_000 });
+    await page.waitForTimeout(500);
+  }
+  const leads: string[] = await page.evaluate(() => (window as any).__leads);
+  expect(leads.filter((l) => /^Rome/.test(l)).length, leads.join(' | ')).toBe(1);
+});
+
+test('ATHENS-ENTERTAINERS-HINT: the auto-assign starvation hint says unhappiness forces the entertainers and names blocked tiles', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/b183-36-end.export.json.gz'), 610);
+  await page.evaluate(() => { const a = (window as any).__epochApp; const g = a.game; a.hideOverlay?.(); const c = g.cities.find((x: any) => x.name === 'Athens');
+    // A foreign unit on one of Athens' tiles, as at T601-602.
+    const foe = g.units.find((u: any) => u.civId !== g.config.playerCivId); foe.x = c.x + 1; foe.y = c.y; a.openCityById(c.id); });
+  await page.getByTestId('btn-city-autoassign').click();
+  await expect(page.getByTestId('ui-toast')).toContainText(/food deficit|Order needs/);
+  await expect(page.getByTestId('ui-toast')).toContainText(/Blocked: \d+ tiles? under a foreign unit/);
+});

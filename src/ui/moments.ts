@@ -141,6 +141,8 @@ export class Moments {
   busy = false;
   /** HISTORIANS-EATS-END-TURN (b180-13): End Turn pressed through a card; run it once the cards close. */
   endTurnPending = false;
+  /** ENDTURN-FIRST-CLICK (b213): the held press was Menu > End Turn (End Player Turn). */
+  endTurnPendingMenu = false;
   /** When the current End Turn began (ENDTURN-CLICK-IGNORED: a double click is not a second press). */
   endTurnBegunAt = -Infinity;
   /** A moment is on screen. */
@@ -191,9 +193,10 @@ export class Moments {
    * paints, then runs `run` (the synchronous engine turn). Returns false when moments are
    * off (the caller runs the turn itself, synchronously, exactly as before).
    */
-  beginEndTurn(run: () => void): boolean {
+  beginEndTurn(run: () => void, endPlayerTurn = false): boolean {
     if (this.mode === 'off') return false;
     if (this.busy || this.active) {
+      if (endPlayerTurn) this.endTurnPendingMenu = true;
       // ENDTURN-CLICK-IGNORED (b208): once the engine turn is done the disc no longer says
       // "Waiting…", but the ribbon / moment queue still held `busy`, and a press then was
       // dropped without a word (a second click was needed). Keep it and press End Turn when
@@ -728,6 +731,8 @@ export class Moments {
     window.setTimeout(() => {
       if (!this.endTurnPending || this.busy || this.active) return;
       this.endTurnPending = false;
+      const menu = this.endTurnPendingMenu;
+      this.endTurnPendingMenu = false;
       // RESEARCH-PICKER-ENDS-TURN (b212): a press taken while the cards played never ends the
       // turn under a dialog the cards' finish opened (the research picker after a discovery):
       // b183-30 went T531 → T532 behind "We have discovered Electronics. What next?".
@@ -738,7 +743,10 @@ export class Moments {
       // (b183-19 went T349 → T351 with no T350 report when Pisae fell). The next press ends it.
       const rep = this.app.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
       if (rep && rep.getClientRects().length > 0 && rep.querySelector('[data-testid="turn-report-battle"], .log-kind-combat')) return;
-      if (this.game && !this.game.gameOver) this.app.onEndTurnPressed(null);
+      if (this.game && !this.game.gameOver) {
+        if (menu) this.app.menuEndTurn();
+        else this.app.onEndTurnPressed(null);
+      }
     }, 0);
   }
 

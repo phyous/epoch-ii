@@ -4888,7 +4888,7 @@ export class App {
       const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
       if (overlayOpen || this.syncEndGameUi()) return;
       if (this.maybeShowSciencePicker()) return;
-      if (this.maybeShowProductionPicker()) return;
+      if (this.maybeShowProductionPicker(true)) return;
       this.doEndTurn();
       this.focusPlayShell();
       return;
@@ -5604,7 +5604,10 @@ export class App {
       return;
     }
     this.autoChooseProduction();
-    if (this.maybeShowProductionPicker()) {
+    // ROME-PROMPT-EVERY-TURN (b213 #9): End Turn asks each idle city once; a city put off with
+    // Later stays put off on later turns too, and answering the last prompt ends the turn.
+    if (this.maybeShowProductionPicker(true, true)) {
+      this.endTurnAfterPrompts = true;
       btn?.blur();
       return;
     }
@@ -5649,15 +5652,17 @@ export class App {
       this.endTurnAfterPrompts = true;
       return;
     }
-    this.doEndTurn();
+    this.doEndTurn(true);
     this.focusPlayShell();
   }
 
   /** End the turn and surface a compact report of what happened. */
-  doEndTurn(): void {
+  doEndTurn(endPlayerTurn = false): void {
     if (!this.game) return;
     // Moments on: "Waiting…" paints first, then the turn runs (moments.ts, task 23).
-    if (this.moments.beginEndTurn(() => this.doEndTurnNow())) return;
+    // ENDTURN-FIRST-CLICK (b213 #8): a Menu > End Turn press the cards hold is replayed as
+    // End Player Turn once they close, not as the disc (which then only picked the next unit).
+    if (this.moments.beginEndTurn(() => this.doEndTurnNow(), endPlayerTurn)) return;
     this.doEndTurnNow();
   }
 
@@ -8387,7 +8392,8 @@ export class App {
     if (this.root.querySelector('[data-testid="btn-endturn"].is-waiting')) return { state: 'waiting', label: 'Waiting…', sub: 'other civilizations', glyph: 'endturn', count: 0 };
     if (g!.cities.some((c) => c.civId === g!.config.playerCivId) && this.needsSciencePicker()) return { state: 'research', label: 'Choose research', sub: 'scholars wait', glyph: 'tech', count: 0 };
     const idle = this.needsProductionPicker() ? this.nextIdleProductionTarget() : null;
-    if (idle) {
+    // ROME-PROMPT-EVERY-TURN (b213 #9): a city put off with Later no longer heads the disc.
+    if (idle && !this.prodDeferredTurn.has(idle.cityId)) {
       const c = g!.cities.find((o) => o.id === idle.cityId);
       return { state: 'production', label: 'Choose production', sub: c?.name ?? '', glyph: 'build', count: 0, cityName: c?.name };
     }
@@ -12890,7 +12896,7 @@ export class App {
     g.screen = 'playing';
     this.screen = 'playing';
     this.updateHUD();
-    this.maybeShowProductionPicker();
+    this.maybeShowProductionPicker(true);
   }
 
   showSciencePicker(discovered: string | null = null): void {
@@ -13275,7 +13281,7 @@ export class App {
       this.endTurnAfterPrompts = true;
       return;
     }
-    this.doEndTurn();
+    this.doEndTurn(true);
     this.focusPlayShell();
   }
 
