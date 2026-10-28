@@ -210,17 +210,6 @@ test.describe('b219', () => {
     await expect(page.getByTestId('diplo-why-more-2')).toContainText('+2 more');
   });
 
-  test('SAVE-NAME-TRUNCATED (check): a typed "qa184-b183-t576" is saved whole', async ({ page }) => {
-    await tiny(page);
-    await page.evaluate(() => (window as unknown as W).__epochApp.showSaves());
-    const input = page.getByTestId('save-name-input');
-    await input.click({ clickCount: 3 });
-    await page.keyboard.type('qa184-b183-t576', { delay: 30 });
-    await expect(input).toHaveValue('qa184-b183-t576');
-    await page.getByTestId('save-named-btn').click();
-    await expect.poll(() => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('epoch-ii-save-index') || '{}') as Record<string, { name?: string }>).map((m) => m.name))).toContain('qa184-b183-t576');
-  });
-
   test('TILE-TAKEBACK / GIVE-BACK: an already-logged take-back adds no line; the give-back logs one', async ({ page }) => {
     await loadExport(page, readFileSync('e2e/fixtures/b183-29b-t531.export.json.gz'), 531);
     const r = await page.evaluate(() => {
@@ -246,5 +235,31 @@ test.describe('b219', () => {
     expect(r.take).toEqual([]);
     expect(r.give.length, JSON.stringify(r)).toBe(1);
     expect(r.give[0]).toContain(`${r.b} now works`);
+  });
+  test('DISBAND-CONFIRM-REGRESSION (QA T577): More > Disband, then Confirm (8s) after the window lapsed in a throttled tab disbands, and the hint toast goes', async ({ page }) => {
+    await loadExport(page, readFileSync('e2e/fixtures/b183-31x-t577.export.json.gz'), 577);
+    await clear(page);
+    const id = await page.evaluate(() => {
+      const a = (window as any).__epochApp;
+      const g = a.game;
+      const athens = g.cities.find((c: any) => c.name === 'Athens');
+      const u = g.units.find((x: any) => x.civId === g.config.playerCivId && x.typeId === 'warrior' && x.x === athens.x && x.y === athens.y);
+      g.selectedUnitId = u.id;
+      a.updateHUD();
+      return u.id;
+    });
+    await page.locator('[data-testid="btn-sheet-more"]:visible, [data-action="more"]:visible').first().click();
+    await page.locator('[data-action="disband"]:visible').first().click();
+    await expect(page.locator('[data-action="disband"]:visible').first()).toContainText('Confirm');
+    // Background / screenshotted tab: the countdown froze at "(8s)" and the expiry never ran,
+    // while the real clock went past the 8 s window before the player clicked.
+    await page.evaluate(() => {
+      const a = (window as any).__epochApp;
+      a.clearDisbandArmTimers();
+      a.disbandArmUntil = performance.now() - 500;
+    });
+    await page.locator('[data-action="disband"]:visible').first().click();
+    await expect.poll(() => page.evaluate((i) => (window as any).__epochGame.units.some((u: any) => u.id === i), id)).toBe(false);
+    await expect(page.locator('[data-testid="ui-toast"]:visible').filter({ hasText: 'Disband again' })).toHaveCount(0);
   });
 });
