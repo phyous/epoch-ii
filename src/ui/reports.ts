@@ -72,6 +72,13 @@ function kpi(label: string, value: string, tone = '', testId = ''): string {
   return `<div class="card kpi${tone ? ` kpi-${tone}` : ''}"${testId ? ` data-testid="${testId}"` : ''}><span class="kpi-v">${value}</span><span class="kpi-l">${label}</span></div>`;
 }
 
+/** IDLE-CITY-REMINDER (b214): cities with nothing in production, so one put off with Later is not forgotten. */
+function idleCitiesList(g: App['game'] & object): string {
+  const idle = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
+  if (!idle.length) return '';
+  return `<p class="advisor-idle" data-testid="advisor-idle-cities">Idle cities (nothing in production): ${idle.map((c) => esc(c.name)).join(', ')}.</p>`;
+}
+
 function overviewKpis(app: App, id: AdvisorReport['id']): string {
   const g = app.game!;
   const civ = g.playerCiv;
@@ -164,6 +171,7 @@ export function renderOverview(app: App): string {
         <div class="kpi-row">${overviewKpis(app, r.id)}</div>
         <div class="advisor-lines">${rest.map(renderLine).join('')}</div>
         ${cityList ? `<details class="advisor-more" data-testid="advisor-more-${r.id}"><summary>Cities (${perCity.length})</summary>${cityList}</details>` : ''}
+        ${r.id === 'domestic' ? idleCitiesList(g) : ''}
         ${r.id === 'science' ? knownAdvances(g) : ''}
         <div class="advisor-links" data-testid="advisor-links-${r.id}">${r.links.map((link, i) => renderLinkBtn(link, i)).join('')}</div>
       </div>`;

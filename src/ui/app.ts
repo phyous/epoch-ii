@@ -4346,6 +4346,8 @@ export class App {
   }
 
   openCityById(id: number): void {
+    // An explicit open (a notice, a list row, a jump) is the player's command: it is not deferred.
+    this.lastUserInputAt = performance.now();
     const g = this.game;
     if (!g) return;
     const city = g.cities.find((c) => c.id === id);
@@ -4657,6 +4659,10 @@ export class App {
       if (rr.width === 0 || rr.height === 0 || getComputedStyle(rep).visibility === 'hidden') return;
       const t = ev.target as Node | null;
       if (t && rep.contains(t)) return;
+      // A press in a popup over the report (an audience, a City lost dialog) answers that popup;
+      // the report stays to be read. Only the map and the HUD dismiss it.
+      const el = t instanceof Element ? t : (t?.parentElement ?? null);
+      if (el?.closest('.modal, [role="dialog"], [data-testid="overlay"], .confirm-layer, [data-testid="moment-layer"], [data-testid="advisor-popup"], .diplo-event, [data-testid="diplo-event-modal"]')) return;
       this.hideTurnReport(true);
     }, true);
     document.addEventListener('keydown', () => {
@@ -4699,7 +4705,12 @@ export class App {
       }
       const fresh = [...now].filter((el) => !this.menuDeferVisible.has(el) && !el.classList.contains('menu-deferred'));
       this.menuDeferVisible = now;
-      if (!fresh.length || !this.menuIsOpen()) return;
+      // However the menu closed (Esc, a code path, the drawer's own close), what waited shows.
+      if (!this.menuIsOpen()) {
+        if (this.root.querySelector('.menu-deferred')) this.releaseMenuDeferred();
+        return;
+      }
+      if (!fresh.length) return;
       if (performance.now() - this.lastUserInputAt < 500) {
         // The player's own command: the menu gives way.
         this.closeAnyMenu();
@@ -4707,7 +4718,7 @@ export class App {
       }
       for (const el of fresh) el.classList.add('menu-deferred');
     };
-    new MutationObserver(check).observe(this.root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+    new MutationObserver(check).observe(this.root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-expanded'] });
   }
   private closeAnyMenu(): void {
     const p = this.root.querySelector('[data-testid="menu-panel"]') as HTMLElement | null;
@@ -6117,6 +6128,12 @@ export class App {
         picks.unshift(...group);
       }
     }
+    // IDLE-CITY-REMINDER (b214): Later stops the prompt repeating; every 5th turn the report
+    // names the cities still building nothing, so they are not forgotten.
+    if (g.turn % 5 === 0) {
+      const idle = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
+      if (idle.length) picks.push({ text: `Idle: ${idle.map((c) => c.name).join(', ')} ${idle.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: idle[0]!.x, y: idle[0]!.y, cityId: idle[0]!.id });
+    }
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
     for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (seen.has(w.text)) continue;
@@ -6170,6 +6187,9 @@ export class App {
         });
       }
     }
+    // QUIET-WITH-WARNING (b214): a warning still standing (shown once in an earlier report)
+    // means the turn is not quiet: it is repeated rather than "Nothing needs your attention".
+    if (!picks.length) for (const w of this.foresightWarnings()) picks.push({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     if (!picks.length) {
       // A quiet turn still gets a beat: a short, non-blocking note that fades by itself.
       el.innerHTML = `
@@ -11128,6 +11148,7 @@ export class App {
             BUILDINGS.find((b) => b.id === prodId)?.name ??
             prodId;
           g.statusMessage = `${city.name} producing ${chosenName}.`;
+          if (this.zeroShieldReason(city)) this.showToast(`⚠ ${chosenName} in ${city.name} will never finish. ${this.zeroShieldReason(city)}`);
           // Choosing from city satisfies the idle production gate for this city
           if (this.productionPickerGate && this.productionPickerCityId === city.id) {
             this.dismissProductionPickerGate();
@@ -13501,6 +13522,12 @@ export class App {
       BUILDINGS.find((b) => b.id === prodId)?.name ??
       prodId;
     g.statusMessage = `${city.name} producing ${prodName}.`;
+    // ZERO-SHIELD-BEGIN (b214): a build started with no shields coming in never finishes; say so.
+    const zero = this.zeroShieldReason(city);
+    if (zero) {
+      g.statusMessage = `${city.name} producing ${prodName}, but it will never finish: ${zero}`;
+      this.showToast(`⚠ ${prodName} in ${city.name} will never finish. ${zero}`);
+    }
     this.dismissProductionPickerGate();
     this.hideOverlay();
     g.screen = 'playing';
