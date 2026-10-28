@@ -4348,6 +4348,7 @@ export class App {
   openCityById(id: number): void {
     // An explicit open (a notice, a list row, a jump) is the player's command: it is not deferred.
     this.lastUserInputAt = performance.now();
+    if (this.menuIsOpen()) this.closeAnyMenu();
     const g = this.game;
     if (!g) return;
     const city = g.cities.find((c) => c.id === id);
@@ -4740,7 +4741,10 @@ export class App {
   /** PROMPT-CLOSES-MENU (b212): a turn-start production prompt waits while the menu is open. */
   promptAfterMenu = false;
   menuIsOpen(): boolean {
-    return this.root.querySelector('[data-testid="btn-menu"]')?.getAttribute('aria-expanded') === 'true';
+    if (this.root.querySelector('[data-testid="btn-menu"]')?.getAttribute('aria-expanded') !== 'true') return false;
+    // A stale aria-expanded (the drawer closed by a code path) is not an open menu.
+    const p = this.root.querySelector('[data-testid="menu-panel"]') as HTMLElement | null;
+    return this.drawerOpen || (!!p && !p.hidden);
   }
   /** MODALS-OVER-MENU (b213): cards, reports and pickers due while the menu is open wait for it. */
   afterMenuQueue: (() => void)[] = [];
