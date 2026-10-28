@@ -8776,9 +8776,18 @@ export class App {
       sfxUiClick();
       close();
     });
-    layer.addEventListener('click', (e) => {
-      if (e.target === layer) close();
-    });
+    // FIRST-CLICK-DROPPED (b213): the climate card is news, not a question. A press outside
+    // it closes it and still reaches what was pressed (Menu, Disband, a Goto tile), so the
+    // first click after End Turn is never spent dismissing a card the player did not look at.
+    layer.style.pointerEvents = 'none';
+    (layer.querySelector('.modal') as HTMLElement).style.pointerEvents = 'auto';
+    const onDown = (e: PointerEvent) => {
+      if (!layer.isConnected) { document.removeEventListener('pointerdown', onDown, true); return; }
+      if ((layer.querySelector('.modal') as HTMLElement).contains(e.target as Node)) return;
+      document.removeEventListener('pointerdown', onDown, true);
+      close();
+    };
+    document.addEventListener('pointerdown', onDown, true);
     (layer.querySelector(`[data-testid="${id}-ok"]`) as HTMLButtonElement).focus();
   }
 
