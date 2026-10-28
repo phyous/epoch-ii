@@ -570,6 +570,9 @@ function techBlurb(g: Game | null | undefined, tech: TechDef): string {
   return (tech.id === 'philosophy' && g?.philosophyFirstNote?.()) || effectBlurb(tech);
 }
 
+/** HOF-NEW-ENTRY-ON-REPLAY (b216): whether this game's ending added its Hall of Fame row. */
+const hallAddedBy = new WeakMap<object, { id: string; score: number; added: boolean }>();
+
 export class App {
   root: HTMLElement;
   assets: AssetPack;
@@ -8786,8 +8789,10 @@ export class App {
       const risk = warmingRisk(g.map, g.warming);
       const polluted = g.map.tiles.reduce((n, row) => n + row.filter((t) => t.pollution).length, 0);
       const level = risk >= 0.66 ? 'red' : risk >= 0.33 ? 'orange' : polluted > 0 ? 'yellow' : '';
+      // POLLUTION-COUNT-UNCLEAR (b216): the world count drives warming; only own land is scored.
+      const ownPolluted = level ? (g.scoreContext().pollutedTiles as (id: number) => number)(civ.id) : 0;
       const sun = level
-        ? `<span class="hud-warming hud-sun hud-sun-${level}" data-testid="hud-warming" data-level="${level}" title="Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world">☀</span>`
+        ? `<span class="hud-warming hud-sun hud-sun-${level}" data-testid="hud-warming" data-level="${level}" title="Global warming risk ${Math.round(risk * 100)}% · ${polluted} polluted tile${polluted === 1 ? '' : 's'} in the world, ${ownPolluted} on your cities' land (scored)">☀</span>`
         : '';
       goldEl.innerHTML = `<span class="hud-resource-well">${this.sheetIcon('gold', 'Gold')}</span> <span class="hud-gold-num">${civ.gold}</span><span class="hud-gold-net${ng.net < 0 ? ' neg' : ''}" data-testid="hud-gold-net">${signed(ng.net)}</span><span class="hud-gold-gov"> · ${governmentLabel(civ)}</span>${sun}`;
       goldEl.setAttribute(
@@ -9076,7 +9081,24 @@ export class App {
       </div>`;
     (this.root.querySelector('#game') ?? this.root).appendChild(layer);
     layer.querySelector(`[data-testid="${id}-keep"]`)!.addEventListener('click', () => { sfxUiClick(); layer.remove(); });
-    layer.querySelector(`[data-testid="${id}-hall"]`)!.addEventListener('click', () => { sfxUiClick(); layer.remove(); this.showHallOfFame(); });
+    // FARSTAR-HOF-CLOSES-CARD (b216): the Hall of Fame opens over the card and closing it
+    // brings the card back, so Keep playing stays reachable.
+    layer.querySelector(`[data-testid="${id}-hall"]`)!.addEventListener('click', () => {
+      sfxUiClick();
+      const overlay = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+      this.showHallOfFame();
+      if (!overlay || overlay.classList.contains('hidden') || !overlay.querySelector('[data-testid="hof-modal"]')) return;
+      layer.style.display = 'none';
+      const mo = new MutationObserver(() => {
+        if (!layer.isConnected) return mo.disconnect();
+        if (overlay.classList.contains('hidden') || !overlay.querySelector('[data-testid="hof-modal"]')) {
+          mo.disconnect();
+          layer.style.display = '';
+          (layer.querySelector(`[data-testid="${id}-keep"]`) as HTMLElement | null)?.focus();
+        }
+      });
+      mo.observe(overlay, { attributes: true, attributeFilter: ['class'], childList: true });
+    });
   }
 
   /**
@@ -14401,7 +14423,15 @@ export class App {
     // Civ II final tally for the player: score, Civilization Rating, title, Hall of Fame.
     const final = g.finalScore();
     const entry = this.hallEntry(g);
-    const hall = entry ? recordHallOfFame(entry) : { entries: loadHallOfFame(), place: null };
+    const hall = entry ? recordHallOfFame(entry) : { entries: loadHallOfFame(), place: null, added: false };
+    // HOF-NEW-ENTRY-ON-REPLAY (b216): the end screen is drawn more than once for one ending;
+    // this game keeps its first verdict ("New entry" when it added the row). A loaded save is
+    // a new Game, so replaying an ending already in the Hall of Fame is not new.
+    if (entry) {
+      const prev = hallAddedBy.get(g);
+      if (prev && prev.id === entry.id && prev.score === entry.score) hall.added = prev.added || hall.added;
+      hallAddedBy.set(g, { id: entry.id, score: entry.score, added: hall.added });
+    }
     // BARBARIANS-OFF-ENCLAVE: never claim enclaves remain when Barbs: Off.
     const barbCities =
       (g.config.barbarians ?? 'restless') === 'off' ? 0 : countBarbarianCities(g.cities);
@@ -14567,7 +14597,7 @@ export class App {
     this.syncEndTurnToast();
     // ELIM-SCORE-MISMATCH: the Eliminated screen re-shows a settled tally; no count-up from 0
     // (a mid-count read showed 10% / 38 beside "your final score of 100").
-    animateEndScreen(overlay, g.scoreHistory, hall.place, { countUp: !elim });
+    animateEndScreen(overlay, g.scoreHistory, hall.place, { countUp: !elim, added: hall.added });
   }
 
   /** World > Civilization Score (Civ II F9): the score breakdown advisor tab. */

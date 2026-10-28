@@ -35,12 +35,12 @@ interface Counter {
   suffix: string;
 }
 
-export function animateEndScreen(overlay: HTMLElement, history: Hist, place: number | null, opts?: { countUp?: boolean }): void {
+export function animateEndScreen(overlay: HTMLElement, history: Hist, place: number | null, opts?: { countUp?: boolean; added?: boolean }): void {
   const eg = overlay.querySelector('.eg') as HTMLElement | null;
   if (!eg) return;
   const chart = eg.querySelector('[data-testid="eg-chart"]') as SVGSVGElement | null;
   addReplayButton(eg, chart, history);
-  markHallEntry(eg, place);
+  markHallEntry(eg, place, opts?.added ?? true);
   // DEFEAT-SCORE-CHART-EMPTY: a hidden tab runs no animation frames — the chart would stay
   // clipped at its first year. Show the final state at once instead.
   if (!presAnimOn() || reduceMotion() || document.hidden) {
@@ -131,13 +131,13 @@ export function animateEndScreen(overlay: HTMLElement, history: Hist, place: num
 }
 
 /** "New entry — #n" on this game's Hall of Fame row. */
-function markHallEntry(eg: HTMLElement, place: number | null): void {
+function markHallEntry(eg: HTMLElement, place: number | null, added: boolean): void {
   const row = eg.querySelector('.hof-current') as HTMLElement | null;
   if (!row || row.querySelector('.hof-new')) return;
   const cell = row.children[1] as HTMLElement | undefined;
   cell?.insertAdjacentHTML(
     'beforeend',
-    ` <span class="hof-new" data-testid="hof-new">${place ? `New entry · #${place}` : 'This game'}</span>`
+    ` <span class="hof-new" data-testid="hof-new">${place ? (added ? `New entry · #${place}` : `This game · #${place}`) : 'This game'}</span>`
   );
 }
 
