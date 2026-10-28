@@ -106,7 +106,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
-import { plural, nounFor, aOrAn, wasWere, hasHave } from '../game/plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount } from '../game/plural';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, commodityKnown, routesOf } from '../game/trade';
@@ -3462,7 +3462,7 @@ export class App {
       ).length;
       if (mates >= 2 && cm.stackKillChance) {
         const k = cm.stackKillChance(u, d, tile, defCity, mates, techAttackBonus(g.civs[u.civId]!, u), techDefenseBonus(g.civs[d.civId]!, d, !!defCity));
-        outlook += `${outlook ? ' · ' : ''}all ${mates} ${ut.name}s: ${Math.round(k * 100)}% to kill it`;
+        outlook += `${outlook ? ' · ' : ''}all ${unitCount(mates, ut.name)}: ${Math.round(k * 100)}% to kill it`;
       }
     } catch {
       /* optional */
@@ -6094,7 +6094,10 @@ export class App {
       if (seen.has(text)) continue;
       // NOTIF-SPAM (b207): the player's own Sentry order and a city taking back a tile a
       // passing unit had blocked are routine — kept in the log, not the report or the stack.
-      if (/ on sentry duty\.$| again: the unit that blocked it has left\.$/.test(text)) continue;
+      // SENTRY-ORDER-NOT-ON-CARD (b223): an order the player gave last turn is listed under
+      // "your orders" with the rest of them (its Wake was), as in the Log.
+      if (/ again: the unit that blocked it has left\.$/.test(text)) continue;
+      if (/ on sentry duty\.$/.test(text) && prevOf(e) === undefined) continue;
       // WARMING-EVENT-INVISIBLE: global world events (no position, no city of ours) lead.
       if (e.tag === 'world') {
         seen.add(text);
@@ -7083,7 +7086,7 @@ export class App {
         const kind = action === 'irrigate' ? 'irrigation' : action;
         if (g.improveTile(u, kind as 'irrigation')) {
           // ZERO-MOVES-ORDER (b222): an order taken with no moves left says when it starts.
-          if (u.workFrom !== undefined) this.showToast(g.statusMessage);
+          if (u.workFrom !== undefined || / that order already /.test(g.statusMessage)) this.showToast(g.statusMessage);
           this.selectNextMovableUnit();
         }
         else this.showToast(g.statusMessage || 'Cannot work here.');
@@ -7457,7 +7460,7 @@ export class App {
         const n = g.getUnitType(u.typeId).name;
         counts.set(n, (counts.get(n) ?? 0) + 1);
       }
-      const who = [...counts].map(([n, k]) => (k > 1 ? `${k} ${n}s` : `a ${n}`)).join(', ');
+      const who = [...counts].map(([n, k]) => (k > 1 ? unitCount(k, n) : aOrAn(n))).join(', ');
       return `0 shields after unit support (${plural(up, 'shield')} a turn pay for units from here${who ? `: ${who}` : ''}) — every build shows ∞. Fix: disband or rehome one of them (Rehome in another city with spare shields), or work a forest or hills tile from the city map.`;
     }
     return `${city.name} makes no shields, so every build shows ∞. Fix: click a forest, hills or mined tile on the city map to work it.`;
