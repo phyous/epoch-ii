@@ -972,7 +972,12 @@ export function showNextDiploEvent(host: DiploUiHost, onDone?: () => void): bool
   const list = pendingEvents(g);
   // CALL-TO-ARMS-AGAIN (b219): an envoy already answered never comes back (a second,
   // deferred showDiploEvents chain re-opened it once after Continue).
-  for (let i = list.length - 1; i >= 0; i--) if (answeredOf(g).has(list[i]!.id)) list.splice(i, 1);
+  // A duplicate of an answered ask (same envoy, same request, same turn) is dropped too.
+  const done = answeredOf(g);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i]!;
+    if (done.has(e.id) || done.has(dupKey(e))) list.splice(i, 1);
+  }
   const ev = list[0];
   if (!ev) return false;
   // Already on screen (a second chain): keep it, do not rebuild under the player's press.
@@ -982,8 +987,9 @@ export function showNextDiploEvent(host: DiploUiHost, onDone?: () => void): bool
   return true;
 }
 
-const answeredByGame = new WeakMap<Game, Set<number>>();
-function answeredOf(g: Game): Set<number> {
+const answeredByGame = new WeakMap<Game, Set<number | string>>();
+const dupKey = (e: DiploEvent) => `${e.turn}|${e.from}|${e.kind}|${e.enemyId ?? ''}`;
+function answeredOf(g: Game): Set<number | string> {
   let s = answeredByGame.get(g);
   if (!s) answeredByGame.set(g, (s = new Set()));
   return s;
@@ -1078,6 +1084,7 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
   const answer = (accept: boolean) => {
     if (answeredOf(g).has(ev.id)) return;
     answeredOf(g).add(ev.id);
+    if (ev.kind !== 'demand-tribute') answeredOf(g).add(dupKey(ev));
     const msg = resolveDiploEvent(g, ev, accept);
     host.updateHUD();
     if (msg) renderEvent(host, overlay, ev, onDone, msg);
