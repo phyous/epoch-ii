@@ -34,3 +34,24 @@ for (const width of [1280, 390]) {
     expect(cleaned, 'tile clean within a few turns').toBe(true);
   });
 }
+
+/**
+ * b213 UPKEEP-WARN-STALE: Rome (b183-36, T610) pays its Musketmen with every shield it has,
+ * none to spare. Nothing is disbanded at End Turn, so the line no longer says one is.
+ */
+test('UPKEEP-WARN-STALE: a city with no shield to spare is warned it would lose a unit, never that one is disbanded at End Turn', async ({ page }) => {
+  await loadExport(page, readFileSync('e2e/fixtures/b183-36-end.export.json.gz'), 610);
+  const r = await page.evaluate(() => {
+    const a = (window as unknown as W).__epochApp as any; const g = a.game;
+    const rome = g.cities.find((c: any) => c.name === 'Rome');
+    const mine = () => g.units.filter((u: any) => u.homeCityId === rome.id);
+    const units = g.units.filter((u: any) => u.homeCityId === rome.id).length;
+    const before = g.turn;
+    const risk = g.upkeepAtRiskText(rome);
+    g.endTurn();
+    return { units, risk, after: g.units.filter((u: any) => u.homeCityId === rome.id).length, turned: g.turn > before };
+  });
+  if (r.risk) expect(r.risk).not.toMatch(/is disbanded at End Turn/);
+  expect(r.risk, 'Rome is at net 0').toMatch(/Rome spends all .* would be disbanded/);
+  expect(r.after, 'nothing was disbanded').toBe(r.units);
+});
