@@ -1213,6 +1213,20 @@ function exploredCount(game: Game, civId: number): number {
 }
 
 /**
+ * DISTRUST-REASON (b214): a refusal on attitude says what sours it (their mood and its worst
+ * causes), not "we do not trust you" while your word reads Excellent.
+ */
+function coldReason(game: Game, toId: number, fromId: number, name: string): string {
+  const b = attitudeBreakdown(game, toId, fromId);
+  const why = b.parts
+    .filter((p) => p.value < 0 && p.key !== 'clamp' && p.key !== 'reputation')
+    .sort((x, y) => x.value - y.value)
+    .slice(0, 2)
+    .map((p) => p.label.charAt(0).toLowerCase() + p.label.slice(1));
+  return `Our mood toward you is ${b.label}, ${name}${why.length ? `: ${why.join(' and ')}` : ''}. We will not bind ourselves to you.`;
+}
+
+/**
  * How the target (`toId`) responds to a proposal from `fromId`.
  * Weighs attitude, power ratio, personality and the proposer's reputation.
  */
@@ -1247,7 +1261,7 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
       if (rep < 30) return { accept: false, reason: `A treaty with you is worth nothing, ${name}. We do not trust you.` };
       const need = 5 + pers.aggression * 12 - (senate ? 15 : 0) - (st === 'ceasefire' ? 10 : 0);
       if (att + (rep - 60) / 3 >= need) return { accept: true, reason: `Peace between our peoples, ${name}. May it last.` };
-      if (att < -20) return { accept: false, reason: `We do not trust you, ${name}.` };
+      if (att < -20) return { accept: false, reason: coldReason(game, toId, fromId, name) };
       return { accept: false, reason: `We are not ready for a lasting treaty, ${name}.` };
     }
     case 'withdraw': {
@@ -1274,7 +1288,7 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
         return { accept: true, reason: common ? 'Together we will crush our common foe!' : `An alliance it is, ${name}.` };
       return {
         accept: false,
-        reason: att < 0 ? `We do not trust you, ${name}.` : `We see no need for an alliance, ${name}.`,
+        reason: att < 0 ? coldReason(game, toId, fromId, name) : `We see no need for an alliance, ${name}.`,
       };
     }
     case 'tech-swap': {
