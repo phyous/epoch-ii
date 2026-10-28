@@ -5423,6 +5423,11 @@ export class App {
     const t = g.logTurn();
     if (coerceArrayProp<GameLogEntry>(g, 'logEntries').some((e) => e.turn === t && e.text === text)) return;
     g.logQuiet(text, 'city', c as any, [g.config.playerCivId]);
+    // STALE-DUP-REPORT-LINES (b217): a standing warning is shown live (⚠) by the report; its log
+    // copy is history, never picked up later as this turn's news.
+    const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+    const last = logged[logged.length - 1];
+    if (last && last.text === text) this.reportedLogs.add(last);
   }
 
   foresightWarnings(opts: { throttle?: boolean } = {}): { text: string; x?: number; y?: number; cityId?: number }[] {
@@ -5912,6 +5917,9 @@ export class App {
     // LOG-TURN-SECTION-DROPPED (b213, T566 / T573): the turn's report-only lines (new pollution,
     // standing starvation / upkeep warnings) are logged now, not when the report shows: an End
     // Turn pressed while the cards play skipped that report and its Log section with it.
+    // STALE-DUP-REPORT-LINES (b217): the lines logged here are this turn's standing warnings,
+    // shown live (⚠) in this report; next turn's report must not pick them up as mid-turn news.
+    const logLenBeforeWarn = coerceArrayProp<GameLogEntry>(g, 'logEntries').length;
     try {
       if (!g.gameOver) {
         const byCity = new Map<number, { name: string; tiles: { x: number; y: number }[] }>();
@@ -5931,6 +5939,7 @@ export class App {
     } catch {
       /* belt: logging never blocks End Turn */
     }
+    for (const e of coerceArrayProp<GameLogEntry>(g, 'logEntries').slice(logLenBeforeWarn)) if (e && typeof e === 'object') this.reportedLogs.add(e);
     // SPACE-CHIP-STALE (b215): the arrival countdown is the new turn's from its first frame,
     // not last turn's until the opening cards clear.
     try { this.syncSpaceChip(g); } catch { /* belt */ }
@@ -6171,6 +6180,19 @@ export class App {
       const riot = /^(.+) is in civil disorder\b/.exec(w.text);
       if (riot) for (let i = picks.length - 1; i >= 0; i--) if (picks[i]!.text.startsWith(`${riot[1]} is in civil disorder`)) picks.splice(i, 1);
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
+    }
+    // STALE-DUP-REPORT-LINES (b217): one current starvation / no-spare-shields line per city
+    // (the live ⚠ line leads; an older or conflicting copy is dropped).
+    {
+      const standing = /^(?:⚠ )?(.+?) (is starving|cannot grow|spends all \d+ shields)/;
+      const kept = new Set<string>();
+      for (let i = 0; i < picks.length; i++) {
+        const m = standing.exec(picks[i]!.text);
+        if (!m) continue;
+        const k = `${m[1]}|${m[2]!.startsWith('spends') ? 'shields' : 'food'}`;
+        if (kept.has(k)) picks.splice(i--, 1);
+        else kept.add(k);
+      }
     }
     // World events (global warming, nuclear winter) come right after the battles.
     picks.unshift(...world, ...terrainLines);
