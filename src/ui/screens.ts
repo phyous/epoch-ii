@@ -513,6 +513,31 @@ function saveGameKey(app: App): string {
 function lastSaveNameFor(app: App): string | null {
   return lastSaveNames.get(saveGameKey(app)) ?? null;
 }
+/**
+ * SAVE-NAME-PREFILL-OVERWRITE-RISK (b224): reopening Save offers a NEW name, the last one
+ * auto-incremented ('b183-39x-t672' → 'b183-39x-t672-2', 'run-2' → 'run-3') until no save
+ * has it, so one click never overwrites; replacing a save stays an explicit Overwrite.
+ */
+export function bumpSaveName(name: string, taken: (n: string) => boolean): string {
+  const m = /^(.*?)-(\d+)$/.exec(name);
+  let stem = name;
+  let n = 2;
+  // A trailing '-N' counts up; a '-tNNN' turn tag or other text gets a fresh '-2'.
+  if (m && m[2]!.length <= 3) {
+    stem = m[1]!;
+    n = Number(m[2]) + 1;
+  }
+  for (let i = 0; i < 999; i++, n++) {
+    const cand = `${stem}-${n}`.slice(0, 48);
+    if (!taken(cand)) return cand;
+  }
+  return `${stem}-${Date.now() % 100000}`.slice(0, 48);
+}
+function suggestedSaveName(app: App): string {
+  const last = lastSaveNameFor(app);
+  if (!last) return defaultSaveName(app);
+  return bumpSaveName(last, (n) => !!namedSaveFor(app, n));
+}
 /** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
 let saveErrorLive: string | null = null;
 /** LOAD-FAIL-SILENT: why the last Load did not open the save, shown at the top of the list. */
@@ -865,7 +890,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
             ? `<form class="save-named-form sv-form" data-testid="save-named-form">
             <label class="sv-section" for="save-name-input">Save game as</label>
             <div class="save-named-row sv-form-row">
-              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? lastSaveNameFor(app) ?? defaultSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
+              <input type="text" id="save-name-input" class="save-name-input" data-testid="save-name-input" name="epoch-save-as" maxlength="48" value="${esc(saveNameLive ?? suggestedSaveName(app))}" autocomplete="off" autocorrect="off" spellcheck="false" />
               <button type="button" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
           </form>
@@ -997,7 +1022,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     // SAVENAME-TRIPLECLICK-NOSELECT: a triple-click (after any click) selects the whole name,
     // and focusing the untouched default selects it, so typing replaces it, never appends.
     nameInput.dataset.selBound = '1';
-    const untouched = () => !saveNameEdited && (nameInput.value === defaultSaveName(app) || (!!lastSaveNameFor(app) && nameInput.value === lastSaveNameFor(app)));
+    const untouched = () => !saveNameEdited && (nameInput.value === defaultSaveName(app) || nameInput.value === suggestedSaveName(app));
     nameInput.addEventListener('focus', () => {
       if (untouched()) nameInput.select();
     });
@@ -1036,7 +1061,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     // field is still the untouched default suggestion.
     const def = defaultSaveName(app);
     nameInput.focus();
-    if (nameInput.value === def || (lastSaveNameFor(app) && nameInput.value === lastSaveNameFor(app))) nameInput.select();
+    if (nameInput.value === def || nameInput.value === suggestedSaveName(app)) nameInput.select();
   }
   host.querySelector('[data-testid="named-sort"]')?.addEventListener('change', (ev) => {
     namedSort = (ev.target as HTMLSelectElement).value as NamedSort;

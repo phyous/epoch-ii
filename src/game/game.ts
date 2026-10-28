@@ -4885,6 +4885,9 @@ export class Game {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
     }
+    // NEW-CITY-DEFAULT-UNSUPPORTABLE (b224): a new city that could not keep a Warrior (0
+    // shields to spare, as Mediolanum) starts on something it can hold instead.
+    if (Number(civId) === Number(this.config.playerCivId)) this.pickSupportableStart(city);
     this.log(`${city.name} founded!`, 'city', city);
     if (this.cities.filter((c) => c.civId === civId).length === 1 && civId === this.config.playerCivId) {
       this.addMilestone('city', `${city.name} founded, the first city of the ${CIVS[civId]?.name ?? ''}`, [civId]);
@@ -4892,6 +4895,21 @@ export class Game {
     if (civId === this.config.playerCivId) sfxCityFounded();
     this.refreshVision();
     return true;
+  }
+
+  /** NEW-CITY-DEFAULT-UNSUPPORTABLE (b224): the first build, one the city can support. */
+  pickSupportableStart(city: City): void {
+    const civ = this.civs[city.civId];
+    if (!civ || !city.production || !UNIT_TYPES.some((u) => u.id === city.production)) return;
+    let warn = '';
+    try { warn = this.unitSupportWarning(city, city.production); } catch { return; }
+    if (!warn) return;
+    const ok = (id: string) => canProduce(civ, id) && this.cityCanProduce(city, id);
+    const prefer = ['temple', 'granary', 'library', 'marketplace', 'harbor', 'barracks'];
+    const pick = prefer.find(ok)
+      ?? BUILDINGS.filter((b) => !b.wonder && !(b as { coinage?: boolean }).coinage && ok(b.id)).sort((a, b) => a.cost - b.cost)[0]?.id
+      ?? (ok('coinage') ? 'coinage' : undefined);
+    if (pick) city.production = pick;
   }
 
   fortifyUnit(unit: Unit): void {
