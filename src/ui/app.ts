@@ -5449,10 +5449,10 @@ export class App {
     if (last && last.text === text) this.reportedLogs.add(last);
   }
 
-  foresightWarnings(opts: { throttle?: boolean } = {}): { text: string; x?: number; y?: number; cityId?: number }[] {
+  foresightWarnings(opts: { throttle?: boolean } = {}): { text: string; x?: number; y?: number; cityId?: number; sub?: string }[] {
     const g = this.game;
     if (!g) return [];
-    const out: { text: string; x?: number; y?: number; cityId?: number }[] = [];
+    const out: { text: string; x?: number; y?: number; cityId?: number; sub?: string }[] = [];
     const civ = g.playerCiv;
     const { net } = this.netGold();
     if (net < 0) {
@@ -5563,7 +5563,7 @@ export class App {
         if (blocked.length) {
           const w = blocked.map((o) => {
             const p = where(o);
-            return { ...p, unit: this.unitOnTileLabel(c, p.x, p.y) };
+            return { ...p, unit: this.unitOnTileLabel(c, p.x, p.y), typed: this.unitOnTileLabel(c, p.x, p.y, true) };
           });
           const first = w[0]!;
           const lower = (u: string) => u.charAt(0).toLowerCase() + u.slice(1);
@@ -5571,10 +5571,12 @@ export class App {
           // east"); when tiles share a direction the count leads ("4 of its tiles, to the …").
           const dirs = [...new Set(w.map((x) => x.dir))];
           const dirList = dirs.length > 1 ? `${dirs.slice(0, -1).join(', ')} and ${dirs[dirs.length - 1]}` : dirs[0];
-          const whoMany = w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units';
+          // FOREIGN-UNIT-STARVES-CITY (b221): name the unit types too ("Chinese units (Warrior, Engineers)").
+          const types = [...new Set(w.map((x) => x.typed.replace(x.unit.replace(/ unit$/, ''), '').trim()).filter((t) => t && t !== 'unit'))];
+          const whoMany = (w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units') + (types.length ? ` (${types.join(', ')})` : '');
           let by_ =
             w.length === 1
-              ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.unit)}`
+              ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.typed)}`
               : dirs.length === w.length
                 ? `its tiles to the ${dirList} are blocked by ${whoMany}`
                 : `${w.length} of its tiles, to the ${dirList}, are blocked by ${whoMany}`;
@@ -5620,7 +5622,15 @@ export class App {
             this.logWarningOnce(text, c);
           }
         } else if (!text) this.starveSeen.delete(c.id);
-        if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
+        // FOREIGN-UNIT-STARVES-CITY / NO-LAYOUT-NO-FIX (b221): say what the player can do.
+        let sub: string | undefined;
+        if (text && !fed) {
+          const fixes = ['open the city and move a worker to another food tile (or rearrange tiles)'];
+          if (blocked.length) fixes.push(blocked.length > 1 ? 'wait for the units to move on' : 'wait for the unit to move on', 'or use Diplomacy (a treaty) to keep foreign units off your land');
+          else fixes.push('irrigate a worked tile or build a Harbor', foodUnitName ? `rehome or disband the ${foodUnitName}` : 'or let it shrink to a size its tiles feed');
+          sub = `Fix: ${fixes.join(', ')}.`;
+        }
+        if (text) out.push(sub ? { text, x: c.x, y: c.y, cityId: c.id, sub } : { text, x: c.x, y: c.y, cityId: c.id });
       }
       if (isInDisorder(c)) {
         const why = g.disorderReason(c);
@@ -6216,7 +6226,7 @@ export class App {
       // DISORDER-MSG-TRIPLED: the warning says what the log's "X is in civil disorder! (…)" says.
       const riot = /^(.+) is in civil disorder\b/.exec(w.text);
       if (riot) for (let i = picks.length - 1; i >= 0; i--) if (picks[i]!.text.startsWith(`${riot[1]} is in civil disorder`)) picks.splice(i, 1);
-      picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
+      picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId, ...(w.sub ? { sub: w.sub } : {}) });
     }
     // STALE-DUP-REPORT-LINES (b217): one current starvation / no-spare-shields line per city
     // (the live ⚠ line leads; an older or conflicting copy is dropped).
@@ -6300,7 +6310,7 @@ export class App {
     }
     // QUIET-WITH-WARNING (b214): a warning still standing (shown once in an earlier report)
     // means the turn is not quiet: it is repeated rather than "Nothing needs your attention".
-    if (!picks.length) for (const w of this.foresightWarnings()) picks.push({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
+    if (!picks.length) for (const w of this.foresightWarnings()) picks.push({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId, ...(w.sub ? { sub: w.sub } : {}) });
     // QUIET-YEAR-WITH-WARNING (b215): a turn is quiet only when nothing was logged and nothing
     // stands. This turn's other lines (a rival's space part, a discovery), idle cities and the
     // advisors' warnings keep the report from reading "A quiet year".
@@ -6370,7 +6380,7 @@ export class App {
               if (pv === undefined && i > 0 && prior !== undefined) return `<li class="turn-report-sec muted" data-testid="turn-report-sec-now">Turn ${turn}</li>`;
               return '';
             })()}<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
-              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="Open the city to see the units it supports and rehome or disband one">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep| is starving \(| cannot grow \(/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="${/ is starving \(| cannot grow \(/.test(p.text) ? 'Open the city to move workers or rearrange its tiles' : 'Open the city to see the units it supports and rehome or disband one'}">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
           .join('')}
@@ -14855,7 +14865,7 @@ export class App {
    * PEACE-UNIT-LABELLED-ENEMY: who blocks a city tile — "An enemy Egyptian unit" only at war
    * (or barbarians), else "An Egyptian unit"; "A foreign unit" when it cannot be told.
    */
-  unitOnTileLabel(city: { civId: number }, x: number, y: number): string {
+  unitOnTileLabel(city: { civId: number }, x: number, y: number, typed = false): string {
     const g = this.game;
     const u = g?.units.find((v) => v.x === x && v.y === y && v.civId !== city.civId && v.embarkedOn === null);
     if (!g || !u) return 'A foreign unit';
@@ -14865,7 +14875,9 @@ export class App {
     const adj = barb ? 'barbarian' : CIVS[u.civId]?.adjective;
     if (!adj) return 'A foreign unit';
     const war = barb || (!!me && !!them && areAtWar(me, them));
-    return aOrAn(`${war && !barb ? 'enemy ' : ''}${adj} unit`, true);
+    // FOREIGN-UNIT-STARVES-CITY (b221): the starvation warning names the unit type too.
+    const tn = typed ? g.getUnitType(u.typeId)?.name : undefined;
+    return aOrAn(`${war && !barb ? 'enemy ' : ''}${adj} ${tn ?? 'unit'}`, true);
   }
 
   /** Close the current modal and return to the map. */

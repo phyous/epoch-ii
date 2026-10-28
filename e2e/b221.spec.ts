@@ -165,4 +165,103 @@ test.describe('b221 QA186 starve countdown and upkeep disband', () => {
       for (const d of r.disband) expect(d, `T${r.turn}`).toMatch(/; (no \w+|\d+ \w+) left\.$/);
     }
   });
+
+  test('FOREIGN-UNIT-STARVES-CITY: a Chinese unit on Pompeii\'s worked tile moves the citizen to the best free tile (or a specialist), never chained lending', async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const raw = gunzipSync(readFileSync(new URL('./fixtures/qa-b183-34x-t618.export.json.gz', import.meta.url)));
+    await loadExport(page, raw, 618);
+    const r = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame;
+      const c = g.cities.find((x: any) => x.name === 'Pompeii');
+      const cu = g.units.find((x: any) => /^Chinese/.test(g.unitLabel(x)));
+      const was = c.worked.map((o: any) => `${o.dx},${o.dy}`);
+      const o = c.worked[0];
+      const u = g.spawnUnit(cu.civId, 'warrior', c.x + o.dx, c.y + o.dy);
+      u.fortified = true;
+      const got = g.cityYield(c).food;
+      const now = c.worked.map((q: any) => `${q.dx},${q.dy}`);
+      // Every one-citizen option the city has now: each tile it may legally work, or a specialist.
+      const keep = JSON.stringify([c.worked, c.specialists]);
+      let best = -99;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        if ((!dx && !dy) || Math.abs(dx) + Math.abs(dy) > 3) continue;
+        c.worked = [{ dx, dy }];
+        c.specialists = { entertainer: 0, taxman: 0, scientist: 0 };
+        const f = g.cityYield(c).food;
+        if (c.worked.length === 1 && c.worked[0].dx === dx && c.worked[0].dy === dy) best = Math.max(best, f);
+      }
+      c.worked = [];
+      c.specialists = { entertainer: 1, taxman: 0, scientist: 0 };
+      best = Math.max(best, g.cityYield(c).food);
+      const [w, sp] = JSON.parse(keep);
+      c.worked = w;
+      c.specialists = sp;
+      return { was, now, got, best, blockedNow: now.includes(was[0]) };
+    });
+    expect(r.blockedNow).toBe(false);
+    expect(r.got).toBe(r.best);
+  });
+});
+
+const QA34 = () => gunzipSync(readFileSync(new URL('./fixtures/qa-b183-34x-t618.export.json.gz', import.meta.url)));
+
+test.describe('b221 QA b183-34x: blocked-tile wording, city unit orders', () => {
+  test('C/F: a starving line names the blocking unit (civ and type) and the tile, says how to fix it, and has Open city', async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loadExport(page, QA34(), 618);
+    const r = await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const cu = g.units.find((x: any) => /^Chinese/.test(g.unitLabel(x)));
+      // Block every food tile Arretium works (size 2, empty box: it shrinks next turn).
+      const c = g.cities.find((x: any) => x.name === 'Arretium');
+      for (const o of [...c.worked]) {
+        const u = g.spawnUnit(cu.civId, 'warrior', c.x + o.dx, c.y + o.dy);
+        u.fortified = true;
+      }
+      g.cities.find((x: any) => x.name === 'Ravenna').food = 2;
+      const ws = w.__epochApp.foresightWarnings().filter((x: any) => x.text.startsWith('Arretium') || x.text.startsWith('Ravenna'));
+      return ws;
+    });
+    const p = r.find((x: any) => x.text.startsWith('Arretium is starving'));
+    expect(p?.text).toMatch(/(tile to the [a-z-]+ is blocked by a Chinese Warrior\b|tiles to the [a-z -]+ are blocked by Chinese units \(Warrior)/);
+    expect(p?.sub).toMatch(/^Fix: open the city and move a worker .*Diplomacy/);
+    const rv = r.find((x: any) => x.text.startsWith('Ravenna'));
+    expect(rv?.text).toContain('no layout feeds it');
+    expect(rv?.sub).toMatch(/^Fix: open the city/);
+    // The card shows the fix and an Open city button for the starving line.
+    const card = await endTurn(page);
+    expect(card.html).toMatch(/Ravenna is starving[\s\S]*?turn-report-sub">Fix: [\s\S]*?data-testid="turn-report-open-city"/);
+  });
+
+  test('D/E: city unit trash asks to Confirm (first press arms in place, list keeps its scroll); Fortify / Sentry toast', async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loadExport(page, QA34(), 618);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      const g = w.__epochGame;
+      const c = g.cities.find((x: any) => x.name === 'Athens');
+      for (let k = 0; k < 8; k++) g.spawnUnit(c.civId, 'warrior', c.x, c.y);
+      g.selectedCityId = c.id;
+      w.__epochApp.showCity();
+    });
+    const btns = page.getByTestId('present-disband');
+    const n0 = await btns.count();
+    const target = btns.nth(n0 - 1);
+    await target.scrollIntoViewIfNeeded();
+    const units0 = await page.evaluate(() => (window as any).__epochGame.units.length);
+    await target.click();
+    expect(await page.evaluate(() => (window as any).__epochGame.units.length)).toBe(units0);
+    await expect(target).toHaveText('Confirm');
+    await expect(page.getByTestId('ui-toast')).toContainText('Press Confirm');
+    await target.click();
+    expect(await page.evaluate(() => (window as any).__epochGame.units.length)).toBe(units0 - 1);
+    await page.getByTestId('present-fortify').first().click();
+    await expect(page.getByTestId('ui-toast')).toContainText(/fortified|no longer fortified/);
+    await page.getByTestId('present-sentry').first().click();
+    await expect(page.getByTestId('ui-toast')).toContainText(/sentry/);
+  });
 });
