@@ -110,7 +110,8 @@ test.describe('LENDER-STARVES-STILL', () => {
     // TILE-PINGPONG: once taken, nothing changes hands while every city stays fed.
     expect(new Set(owners).size).toBe(1);
     const s = await state(page, ids);
-    expect(s.log.filter((t) => /^Nottingham: a tile was taken over from (Canterbury|Liverpool) to avoid starvation\.$/.test(t)).length).toBeGreaterThan(0);
+    // TILE-LEND-DOUBLE-MSG (b217): the lend is one line, no "taken over" twin.
+    expect(s.log.filter((t) => /^Nottingham: a tile was taken over from/.test(t)).length).toBe(0);
     expect(s.log.some((t) => /^(Canterbury|Liverpool) lent a tile to Nottingham, which was starving\.$/.test(t))).toBe(true);
     expect(s.warnings.some((t) => t.startsWith('Nottingham is starving'))).toBe(false);
   });

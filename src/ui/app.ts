@@ -5423,6 +5423,11 @@ export class App {
     const t = g.logTurn();
     if (coerceArrayProp<GameLogEntry>(g, 'logEntries').some((e) => e.turn === t && e.text === text)) return;
     g.logQuiet(text, 'city', c as any, [g.config.playerCivId]);
+    // STALE-DUP-REPORT-LINES (b217): a standing warning is shown live (⚠) by the report; its log
+    // copy is history, never picked up later as this turn's news.
+    const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+    const last = logged[logged.length - 1];
+    if (last && last.text === text) this.reportedLogs.add(last);
   }
 
   foresightWarnings(opts: { throttle?: boolean } = {}): { text: string; x?: number; y?: number; cityId?: number }[] {
@@ -5912,6 +5917,9 @@ export class App {
     // LOG-TURN-SECTION-DROPPED (b213, T566 / T573): the turn's report-only lines (new pollution,
     // standing starvation / upkeep warnings) are logged now, not when the report shows: an End
     // Turn pressed while the cards play skipped that report and its Log section with it.
+    // STALE-DUP-REPORT-LINES (b217): the lines logged here are this turn's standing warnings,
+    // shown live (⚠) in this report; next turn's report must not pick them up as mid-turn news.
+    const logLenBeforeWarn = coerceArrayProp<GameLogEntry>(g, 'logEntries').length;
     try {
       if (!g.gameOver) {
         const byCity = new Map<number, { name: string; tiles: { x: number; y: number }[] }>();
@@ -5931,6 +5939,7 @@ export class App {
     } catch {
       /* belt: logging never blocks End Turn */
     }
+    for (const e of coerceArrayProp<GameLogEntry>(g, 'logEntries').slice(logLenBeforeWarn)) if (e && typeof e === 'object') this.reportedLogs.add(e);
     // SPACE-CHIP-STALE (b215): the arrival countdown is the new turn's from its first frame,
     // not last turn's until the opening cards clear.
     try { this.syncSpaceChip(g); } catch { /* belt */ }
@@ -6172,6 +6181,19 @@ export class App {
       if (riot) for (let i = picks.length - 1; i >= 0; i--) if (picks[i]!.text.startsWith(`${riot[1]} is in civil disorder`)) picks.splice(i, 1);
       picks.unshift({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
     }
+    // STALE-DUP-REPORT-LINES (b217): one current starvation / no-spare-shields line per city
+    // (the live ⚠ line leads; an older or conflicting copy is dropped).
+    {
+      const standing = /^(?:⚠ )?(.+?) (is starving|cannot grow|spends all \d+ shields)/;
+      const kept = new Set<string>();
+      for (let i = 0; i < picks.length; i++) {
+        const m = standing.exec(picks[i]!.text);
+        if (!m) continue;
+        const k = `${m[1]}|${m[2]!.startsWith('spends') ? 'shields' : 'food'}`;
+        if (kept.has(k)) picks.splice(i--, 1);
+        else kept.add(k);
+      }
+    }
     // World events (global warming, nuclear winter) come right after the battles.
     picks.unshift(...world, ...terrainLines);
     // Attacks on us, stack losses and pillage always lead (never trimmed away); each
@@ -6263,7 +6285,7 @@ export class App {
         ${shown
           .map(
             (p, i) => `<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
-              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="Open the city to see the units it supports and rehome or disband one">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
           .join('')}
@@ -6693,6 +6715,17 @@ export class App {
     if (!item) return;
     const p = this.turnReportItems[Number(item.dataset.reportIdx)];
     const g = this.game;
+    // NO-SPARE-SHIELDS-NO-ACTION (b217): the upkeep warnings' quick fix opens the city, whose
+    // supported-units list rehomes or disbands a unit.
+    if (p && g && t.closest('[data-report-open-city]')) {
+      const city = g.cities.find((c) => c.id === (p as { cityId?: number }).cityId && c.civId === g.config.playerCivId);
+      if (city) {
+        this.hideTurnReport(true);
+        g.selectedCityId = city.id;
+        this.showCity();
+      }
+      return;
+    }
     if (!p || !g || p.x === undefined || p.y === undefined) return;
     const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
     if (overlayOpen) return;
@@ -6845,7 +6878,9 @@ export class App {
           {
             testid: 'pillage-confirm',
             title: 'Pillage?',
-            body: `<p>Destroy the ${escAttr(pillageLabel(pi.target))} on this tile? This ends the unit's turn.</p>`,
+            body: g.tileOwner(u.x, u.y) === u.civId
+              ? `<p data-testid="pillage-own-land">This is our own land. Destroy our ${escAttr(pillageLabel(pi.target))} on this tile? This ends the unit's turn.</p>`
+              : `<p>Destroy the ${escAttr(pillageLabel(pi.target))} on this tile? This ends the unit's turn.</p>`,
             confirm: 'Pillage',
             danger: true,
           },
@@ -6975,6 +7010,11 @@ export class App {
         break;
       }
       case 'pillage':
+        // PILLAGE-OWN-LAND (b217): wrecking our own land always asks first.
+        if (g.tileOwner(u.x, u.y) === u.civId) {
+          this.runUnitAction('pillage-ask', ev, btn);
+          return;
+        }
         if (g.pillage(u)) sfxUiConfirm();
         else this.showToast(g.pillageInfo(u).reason || 'Cannot pillage here.');
         break;
@@ -7856,11 +7896,13 @@ export class App {
       {
         const pi = g.pillageInfo(u);
         const what = pi.target ? { farmland: 'Farmland', irrigation: 'Irrigation', mine: 'Mine', fortress: 'Fortress', rail: 'Railroad', road: 'Road' }[pi.target] ?? pi.target : '';
-        const PB = pi.ok ? P : S;
+        // PILLAGE-OWN-LAND (b217): on our own land it stays in More, marked, and asks first.
+        const own = pi.ok && g.tileOwner(u.x, u.y) === u.civId;
+        const PB = pi.ok && !own ? P : S;
         PB[PB.length] = btn('pillage', 'Pillage', glyph('pillage'), {
           key: 'Shift+P',
-          sub: pi.ok ? what : undefined,
-          title: pi.ok ? `Pillage the ${what.toLowerCase()} here (ends turn)` : 'Pillage',
+          sub: pi.ok ? (own ? `${what} · our land` : what) : undefined,
+          title: pi.ok ? (own ? `Pillage our own ${what.toLowerCase()} here (asks first; ends turn)` : `Pillage the ${what.toLowerCase()} here (ends turn)`) : 'Pillage',
           disabled: !pi.ok,
           reason: pi.reason || 'Nothing to pillage.',
         });

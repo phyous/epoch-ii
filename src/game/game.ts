@@ -7403,8 +7403,8 @@ export class Game {
       (city.borrowed ??= []).push({ from: m.lender.id, x: m.tx, y: m.ty, turn: this.turn });
       this.refreshCityMood(m.lender);
       if (city.civId === this.config.playerCivId) {
-        this.logQuiet(`${city.name}: a tile was taken over from ${m.lender.name} to avoid starvation.`, 'city', city);
-        this.logQuiet(`${m.lender.name} lent a tile to ${city.name}, which was starving.`, 'city', m.lender);
+        // TILE-LEND-DOUBLE-MSG (b217): one event, one line.
+        this.logQuiet(`${m.lender.name} lent a tile to ${city.name}, which was starving.`, 'city', city);
       }
     }
     this.refreshCityMood(city);

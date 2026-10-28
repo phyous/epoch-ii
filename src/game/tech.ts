@@ -569,7 +569,19 @@ export function adviseResearch(civ: CivState): { step: string; toward: string } 
   // goals first. So the picker always has an advised advance to lead with and pre-select.
   const goals = known.includes('electricity') ? [...SPACE_GOALS, ...RESEARCH_GOALS] : RESEARCH_GOALS;
   const cands: { step: string; toward: string }[] = [];
-  for (const g of goals) {
+  // TECH-ADVICE-ANACHRONISM (b217): an advance of an earlier era than ours (Chivalry after
+  // Steel, AD 2045) is not advised while a goal of our era or later is open.
+  const ERAS = ['ancient', 'classical', 'medieval', 'industrial', 'modern'];
+  const eraOf = (id: string) => Math.max(0, ERAS.indexOf(TECHS.find((t) => t.id === id)?.era ?? 'ancient'));
+  const ourEra = known.reduce((m, id) => Math.max(m, eraOf(id)), 0);
+  // An advance more than one era behind ours (as goal or as the step toward one) is skipped.
+  const floor = ourEra - 1;
+  const fresh = (g: string) => {
+    const st = nextGoalStep(civ, g);
+    return !!st && eraOf(g) >= floor && eraOf(st) >= floor;
+  };
+  const pool = goals.some((g) => !known.includes(g) && fresh(g)) ? goals.filter((g) => !known.includes(g) && fresh(g)) : goals;
+  for (const g of pool) {
     if (known.includes(g)) continue;
     const step = nextGoalStep(civ, g);
     if (step && !cands.some((c) => c.step === step)) cands.push({ step, toward: g });

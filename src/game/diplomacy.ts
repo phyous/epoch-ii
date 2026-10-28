@@ -889,10 +889,12 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
       if (u.civId !== bId || u.embarkedOn !== null) continue;
       const t = UNIT_BY_ID.get(u.typeId);
       if (!t || t.attack < 2 || t.role === 'civilian') continue;
+      // DIPLO-WORDING (b217): garrisons at home are not a buildup near their cities.
+      if (theirs.some((c) => c.x === u.x && c.y === u.y)) continue;
       if (mine.some((c) => cheb(game.map, c.x, c.y, u.x, u.y) <= 3)) near++;
     }
   }
-  add('troops', `Your troops near their cities (${near})`, -Math.min(25, near * 4));
+  add('troops', `Your troops within 3 tiles of their cities (${near})`, -Math.min(25, near * 4));
   // Common enemy.
   const common = a.atWar.some(
     (e) => e !== BARBARIAN_CIV_ID && e !== bId && b.atWar.includes(e) && game.civs[e]?.alive
