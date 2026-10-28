@@ -1002,3 +1002,6 @@
 .prod-row[disabled] { opacity: 0.55; filter: grayscale(0.7); cursor: not-allowed; }
 .prod-row.prod-locked .prod-note,
 .prod-row.prod-idle .prod-note { color: var(--warning, #c08020); font-weight: 700; }
+
+/* MODALS-OVER-MENU-ALL (b214): a modal due while the menu is open waits for it to close. */
+.menu-deferred { display: none !important; }
