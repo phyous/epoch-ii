@@ -108,7 +108,10 @@ test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
     await expect(toast).toContainText('Disband again (tap, or Shift+D)');
     await page.keyboard.press('Shift+D');
     await expect.poll(() => alive(page, id)).toBe(false);
-    await expect(toast).toBeHidden({ timeout: 400 });
+    // DISBAND-NO-FEEDBACK (b220): the hint is replaced by the result at once.
+    await expect(toast.filter({ hasText: 'Disband again' })).toHaveCount(0, { timeout: 400 });
+    await expect(toast).toContainText('disbanded');
+    await page.evaluate(() => (window as unknown as W).__epochApp.hideToast?.());
     // Cancelled by selecting another unit: the hint goes with the arm.
     id = await spawnWarrior(page);
     const other = await spawnWarrior(page);

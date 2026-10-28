@@ -6370,17 +6370,20 @@ export class App {
     // the player has answered it the report stays closed (its lines stay in the Log): only an
     // audience, herald or prompt that interrupted it gives it back its reading time.
     let pickerCover = false;
+    // PROD-CHOICE-REOPENS-REPORT keeps a production picker's rule: answered, the report stays closed.
+    let prodCover = false;
     const picker = () => !!this.root.querySelector('[data-testid="overlay"]:not(.hidden) .science-picker-modal');
     const step = 250;
     const tick = () => {
       if (this.turnReportCovered()) {
         covered = true;
         if (picker()) pickerCover = true;
+        if (this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="production-picker"]')) prodCover = true;
       } else if (covered) {
         covered = false;
         // MISSING-REPORT (b220, T587): on a discovery turn the research picker opens before the
         // report was ever readable; then the report comes back once it is answered.
-        if (pickerCover && readable) {
+        if (pickerCover && (readable || prodCover)) {
           this.turnReportTimer = null;
           this.hideTurnReport();
           return;
@@ -6405,6 +6408,7 @@ export class App {
     };
     covered = this.turnReportCovered();
     pickerCover = covered && picker();
+    prodCover = covered && !!this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="production-picker"]');
     // Readable once a tick passes with nothing over it.
     let readable = !covered;
     this.turnReportTimer = window.setTimeout(tick, step);
@@ -9435,10 +9439,10 @@ export class App {
             <div class="uc-main">
               <div class="uc-titlerow">
                 <h3 class="uc-name" data-testid="unit-name">${ut.name}</h3>
+                <button type="button" class="uc-chip uc-disband act-danger${this.disbandArmedId === u.id ? ' armed' : ''}" data-testid="unit-panel-disband" data-panel-disband="${u.id}"${this.disbandArmedId === u.id ? ` data-armed-for="${u.id}"` : ''} title="Disband this unit (Shift+D)">${this.disbandArmedId === u.id ? 'Confirm' : 'Disband'}</button>
                 ${u.veteran > 0 ? `<span class="uc-chip">${vet}</span>` : ''}
                 ${state.map((t) => `<span class="uc-chip uc-chip-state">${t}</span>`).join('')}
                 <span class="uc-home" data-testid="unit-home" title="Home city (supports this unit)">${home ? `Home: ${escAttr(home.name)}` : 'No home city'}</span>
-                <button type="button" class="uc-chip uc-disband act-danger${this.disbandArmedId === u.id ? ' armed' : ''}" data-testid="unit-panel-disband" data-panel-disband="${u.id}"${this.disbandArmedId === u.id ? ` data-armed-for="${u.id}"` : ''} title="Disband this unit (Shift+D)">${this.disbandArmedId === u.id ? 'Confirm' : 'Disband'}</button>
               </div>
               <div class="uc-stats">
                 <span>ATK <b>${ut.attack}</b></span><span>DEF <b>${ut.defense}</b></span>

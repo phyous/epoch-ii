@@ -1557,3 +1557,5 @@
 /* NO-PANEL-DISBAND (b220): the unit card's own Disband chip. */
 .uc-disband { cursor: pointer; border: 1px solid var(--war, #b3402a); color: var(--war, #b3402a); background: transparent; font: inherit; min-height: 28px; }
 .uc-disband.armed { background: var(--war, #b3402a); color: #fff; }
+/* Under ~260 CSS px (a 390 phone at 200% zoom) the card has no room clear of the Next disc: Disband stays in More. */
+@media (max-width: 260px) { .uc-disband { display: none; } }
