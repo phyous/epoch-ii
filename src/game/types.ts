@@ -712,6 +712,8 @@ export interface EnginePrompt {
   governments: GovernmentId[];
   /** Tech that unlocked them (null if unknown). */
   techId: string | null;
+  /** How the tech came (b219 GOV-PROMPT-MASTERED): 'bought', 'traded'…; absent = researched. */
+  techVia?: string;
 }
 
 /** Where a log event happened: a tile, a city or a unit (anything with x/y). */

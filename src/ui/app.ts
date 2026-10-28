@@ -6,7 +6,7 @@ import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game, PlayerTechGain, UpkeepPlan } from '../game/game';
 import type { TechDef } from '../game/types';
-import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG, govPromptName, stackLostList } from '../game/game';
+import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG, govPromptName, stackLostList, techGainLead } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
 import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
@@ -5252,7 +5252,7 @@ export class App {
   maybeShowEnginePrompt(onDone?: () => void): boolean {
     const g = this.game;
     if (!g) return false;
-    const list = (g as unknown as { pendingPrompts?: { id: number; kind: string; title?: string; text?: string; governments?: GovernmentId[]; techId?: string | null }[] }).pendingPrompts;
+    const list = (g as unknown as { pendingPrompts?: { id: number; kind: string; title?: string; text?: string; governments?: GovernmentId[]; techId?: string | null; techVia?: string }[] }).pendingPrompts;
     if (!Array.isArray(list) || !list.length) return false;
     const pr = list[0]!;
     const resolve = (accept: boolean, choice?: GovernmentId) => {
@@ -5281,7 +5281,7 @@ export class App {
       <div class="modal prompt-modal" data-testid="revolution-prompt" role="alertdialog" aria-modal="true">
         ${this.modalTitlebar(escAttr(pr.title || 'Revolution?'), '', 'btn-prompt-x')}
         <div class="modal-body">
-          <p class="prompt-lead">${tech ? `Our scholars have mastered <strong>${escAttr(tech)}</strong>. ` : ''}Start a revolution to adopt <strong>${escAttr(names.join(' or '))}</strong>?</p>
+          <p class="prompt-lead">${tech ? `${techGainLead(pr.techVia)} <strong>${escAttr(tech)}</strong>. ` : ''}Start a revolution to adopt <strong>${escAttr(names.join(' or '))}</strong>?</p>
           <p class="muted">${escAttr(first.desc)}</p>
           <p class="muted">Currently: ${escAttr(governmentLabel(civ))}. A revolution now means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy.</p>
           <div class="btn-row">

@@ -398,6 +398,27 @@ export const EXPLAINED_REMOVALS: ReadonlySet<UnitRemovalReason> = new Set<UnitRe
   'expelled',
 ]);
 
+/** GOV-PROMPT-MASTERED (b219): how the player got each tech this session (kept off the save). */
+const TECH_VIA = new WeakMap<object, Map<string, string>>();
+function techViaOf(g: object): Map<string, string> {
+  let m = TECH_VIA.get(g);
+  if (!m) TECH_VIA.set(g, (m = new Map()));
+  return m;
+}
+
+/** GOV-PROMPT-MASTERED (b219): "Our scholars have mastered" only for research. */
+export function techGainLead(via?: string): string {
+  switch (via) {
+    case 'bought': return 'We have bought';
+    case 'traded': return 'We have traded for';
+    case 'gift': return 'We were given';
+    case 'stolen': return 'Our spies have stolen';
+    case 'seized': case 'surrender': return 'We have taken';
+    case 'village': return 'A tribe has taught us';
+    default: return 'Our scholars have mastered';
+  }
+}
+
 export type TechGainVia = 'bought' | 'traded' | 'gift' | 'surrender' | 'seized' | 'stolen' | 'village' | 'free' | 'archive' | 'cheat';
 
 /** A city the player's units took or razed, waiting for the UI to announce it (toast). */
@@ -5965,9 +5986,10 @@ export class Game {
       turn: this.turn,
       kind: 'revolution',
       title: 'Revolution?',
-      text: `Our scholars have mastered ${techLabel}. Shall we start a revolution for ${names}?`,
+      text: `${techGainLead(techId ? techViaOf(this).get(techId) : undefined)} ${techLabel}. Shall we start a revolution for ${names}?`,
       governments,
       techId,
+      ...(techId && techViaOf(this).has(techId) ? { techVia: techViaOf(this).get(techId) } : {}),
     });
   }
 
@@ -8886,6 +8908,7 @@ export class Game {
     if (!id || civ.techs.includes(id) || !TECHS.some((t) => t.id === id)) return false;
     const player = civ.id === this.config.playerCivId;
     const wasResearching = civ.researching === id;
+    if (player) techViaOf(this).set(id, via);
     civ.techs.push(id);
     if (wasResearching) civ.researching = null;
     // A goal reached outright is cleared; an emptied slot takes the goal's next step.
