@@ -6867,7 +6867,9 @@ export class App {
           {
             testid: 'pillage-confirm',
             title: 'Pillage?',
-            body: `<p>Destroy the ${escAttr(pillageLabel(pi.target))} on this tile? This ends the unit's turn.</p>`,
+            body: g.tileOwner(u.x, u.y) === u.civId
+              ? `<p data-testid="pillage-own-land">This is our own land. Destroy our ${escAttr(pillageLabel(pi.target))} on this tile? This ends the unit's turn.</p>`
+              : `<p>Destroy the ${escAttr(pillageLabel(pi.target))} on this tile? This ends the unit's turn.</p>`,
             confirm: 'Pillage',
             danger: true,
           },
@@ -6997,6 +6999,11 @@ export class App {
         break;
       }
       case 'pillage':
+        // PILLAGE-OWN-LAND (b217): wrecking our own land always asks first.
+        if (g.tileOwner(u.x, u.y) === u.civId) {
+          this.runUnitAction('pillage-ask', ev, btn);
+          return;
+        }
         if (g.pillage(u)) sfxUiConfirm();
         else this.showToast(g.pillageInfo(u).reason || 'Cannot pillage here.');
         break;
@@ -7878,11 +7885,13 @@ export class App {
       {
         const pi = g.pillageInfo(u);
         const what = pi.target ? { farmland: 'Farmland', irrigation: 'Irrigation', mine: 'Mine', fortress: 'Fortress', rail: 'Railroad', road: 'Road' }[pi.target] ?? pi.target : '';
-        const PB = pi.ok ? P : S;
+        // PILLAGE-OWN-LAND (b217): on our own land it stays in More, marked, and asks first.
+        const own = pi.ok && g.tileOwner(u.x, u.y) === u.civId;
+        const PB = pi.ok && !own ? P : S;
         PB[PB.length] = btn('pillage', 'Pillage', glyph('pillage'), {
           key: 'Shift+P',
-          sub: pi.ok ? what : undefined,
-          title: pi.ok ? `Pillage the ${what.toLowerCase()} here (ends turn)` : 'Pillage',
+          sub: pi.ok ? (own ? `${what} · our land` : what) : undefined,
+          title: pi.ok ? (own ? `Pillage our own ${what.toLowerCase()} here (asks first; ends turn)` : `Pillage the ${what.toLowerCase()} here (ends turn)`) : 'Pillage',
           disabled: !pi.ok,
           reason: pi.reason || 'Nothing to pillage.',
         });
