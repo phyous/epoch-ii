@@ -1218,14 +1218,14 @@ function exploredCount(game: Game, civId: number): number {
  * DISTRUST-REASON (b214): a refusal on attitude says what sours it (their mood and its worst
  * causes), not "we do not trust you" while your word reads Excellent.
  */
-function coldReason(game: Game, toId: number, fromId: number, name: string): string {
+function coldReason(game: Game, toId: number, fromId: number, name: string, tail = 'We will not bind ourselves to you.'): string {
   const b = attitudeBreakdown(game, toId, fromId);
   const why = b.parts
     .filter((p) => p.value < 0 && p.key !== 'clamp' && p.key !== 'reputation')
     .sort((x, y) => x.value - y.value)
     .slice(0, 2)
     .map((p) => p.label.charAt(0).toLowerCase() + p.label.slice(1));
-  return `Our mood toward you is ${b.label}, ${name}${why.length ? `: ${why.join(' and ')}` : ''}. We will not bind ourselves to you.`;
+  return `Our mood toward you is ${b.label}, ${name}${why.length ? `: ${why.join(' and ')}` : ''}. ${tail}`;
 }
 
 /**
@@ -1264,7 +1264,8 @@ export function evaluateProposal(game: Game, fromId: number, toId: number, p: Pr
       const need = 5 + pers.aggression * 12 - (senate ? 15 : 0) - (st === 'ceasefire' ? 10 : 0);
       if (att + (rep - 60) / 3 >= need) return { accept: true, reason: `Peace between our peoples, ${name}. May it last.` };
       if (att < -20) return { accept: false, reason: coldReason(game, toId, fromId, name) };
-      return { accept: false, reason: `We are not ready for a lasting treaty, ${name}.` };
+      // PEACE-REFUSAL-NO-REASONS (b218): a milder refusal still names the mood and its causes.
+      return { accept: false, reason: coldReason(game, toId, fromId, name, 'We are not ready for a lasting treaty.') };
     }
     case 'withdraw': {
       if (st === 'war') return { accept: false, reason: `We are at war, ${name}. Our armies go where they please.` };
