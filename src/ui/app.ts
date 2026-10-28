@@ -6229,6 +6229,21 @@ export class App {
       for (const d of declared) picks.splice(picks.indexOf(d), 1);
       picks.unshift(...declared);
     }
+    // REPORT-VS-LOG (b219): every line the report shows is in the Log for this turn too
+    // (standing warnings and the Idle line were report-only), once, never as next turn's news.
+    {
+      const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+      const t = g.logTurn();
+      for (const p of picks) {
+        const text = p.text.replace(/^⚠\s*/, '');
+        if (!text || logged.some((e) => e && e.turn >= t - 1 && String(e.text).replace(/[!.]$/, '') === text.replace(/[!.]$/, ''))) continue;
+        const at = p.cityId !== undefined ? g.cities.find((c) => c.id === p.cityId) : p.x !== undefined ? { x: p.x, y: p.y! } : undefined;
+        const kinds = ['info', 'combat', 'diplomacy', 'tech', 'city', 'victory', 'spy', 'pollution'];
+        g.logQuiet(text, (kinds.includes(String(p.kind)) ? p.kind : 'city') as GameLogEntry['kind'], at as any, [pid]);
+        const last = logged[logged.length - 1];
+        if (last && last.text === text) this.reportedLogs.add(last);
+      }
+    }
     // World events also land on the right-edge notification stack (task 25).
     if (this.notifs) {
       this.notifs.newTurn(g.turn);
