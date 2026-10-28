@@ -130,4 +130,39 @@ test.describe('b221 QA186 starve countdown and upkeep disband', () => {
     expect(log.some((t: string) => /no Archers left/.test(t))).toBe(true);
     expect(r.text).not.toContain('Nothing is disbanded while it keeps them');
   });
+
+  test('QA replay T592→T604: Caesarea warns every turn within 5 of shrinking, the countdown matches its food, the shrink turn included', async ({ page }) => {
+    test.setTimeout(300_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const raw = gunzipSync(readFileSync(new URL('./fixtures/qa186-t592.export.json.gz', import.meta.url)));
+    await loadExport(page, raw, 592);
+    for (let i = 0; i < 12; i++) {
+      const r = await page.evaluate(() => {
+        const w = window as unknown as W;
+        const g = w.__epochGame;
+        const app = w.__epochApp;
+        for (const u of g.units.filter((x: any) => x.civId === g.config.playerCivId)) u.movesLeft = 0;
+        document.querySelectorAll('.confirm-layer').forEach((e) => e.remove());
+        app.hideOverlay?.();
+        app.doEndTurnNow();
+        const el = document.querySelector('[data-testid="turn-report"]') as HTMLElement;
+        const c = g.cities.find((x: any) => x.name === 'Caesarea');
+        const net = g.cityYield(c).food;
+        return {
+          turn: g.turn,
+          size: c.size,
+          left: net < 0 ? Math.max(1, Math.ceil((Math.max(0, c.food) + 1) / -net)) : 0,
+          lines: [...el.querySelectorAll('li')].map((x) => (x.textContent ?? '').trim()).filter((t) => t.startsWith('⚠ Caesarea is starving') || t.startsWith('Caesarea starved')),
+          disband: [...el.querySelectorAll('li')].map((x) => (x.textContent ?? '').trim()).filter((t) => /^Neapolis cannot support/.test(t)),
+        };
+      });
+      const txt = r.lines.join(' | ');
+      if (r.left > 0 && r.left <= 5 && r.size > 1) {
+        const m = txt.match(/shrink (?:in (\d+) turns|next turn)/);
+        expect(m, `T${r.turn}: ${txt}`).not.toBeNull();
+        expect(m![1] ? +m![1] : 1, `T${r.turn}: ${txt}`).toBe(r.left);
+      }
+      for (const d of r.disband) expect(d, `T${r.turn}`).toMatch(/; (no \w+|\d+ \w+) left\.$/);
+    }
+  });
 });
