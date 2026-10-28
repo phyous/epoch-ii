@@ -1654,6 +1654,7 @@ export class App {
     this.cityTilePending = false;
     this.starveSeen.clear();
     this.prodDeferredTurn.clear();
+    this.warnLogFromTurn = (game as { turn?: number }).turn ?? 0;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.upkeepRiskSeen.clear();
     this.game = game;
@@ -5273,9 +5274,13 @@ export class App {
    * STARVE-WARN-NOT-LOGGED (b213): a standing warning (starvation, a blocked tile, unit upkeep)
    * goes to the Log once per city each time it changes, not only to toasts and the report.
    */
+  warnLogFromTurn = 0;
   logWarningOnce(text: string, c: { x: number; y: number; id: number; name: string; civId: number }): void {
     const g = this.game;
     if (!g) return;
+    // The turn a game is loaded on was logged when it was played: only turns played (or
+    // changed) in this session add lines, so a load never trims older lines for repeats.
+    if (g.turn <= this.warnLogFromTurn) return;
     const t = g.logTurn();
     if (coerceArrayProp<GameLogEntry>(g, 'logEntries').some((e) => e.turn === t && e.text === text)) return;
     g.logQuiet(text, 'city', c as any, [g.config.playerCivId]);
@@ -5644,7 +5649,12 @@ export class App {
     }
     if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
     this.clearGotoPreview();
-    this.autoChooseProduction();
+    // An idle city not put off is asked before any automatic choice (as the disc does).
+    if (!this.maybeShowProductionPicker(true, true)) this.autoChooseProduction();
+    else {
+      this.endTurnAfterPrompts = true;
+      return;
+    }
     // END-TURN-OPENS-PROMPT (b213): each idle city not put off is asked once; answering the
     // last one (a build or Later) ends the turn. Cities put off with Later are not asked.
     void deferredOnly;
@@ -8393,6 +8403,7 @@ export class App {
     if (g!.cities.some((c) => c.civId === g!.config.playerCivId) && this.needsSciencePicker()) return { state: 'research', label: 'Choose research', sub: 'scholars wait', glyph: 'tech', count: 0 };
     const idle = this.needsProductionPicker() ? this.nextIdleProductionTarget() : null;
     // ROME-PROMPT-EVERY-TURN (b213 #9): a city put off with Later no longer heads the disc.
+    if (idle && this.prodDeferredTurn.has(idle.cityId) && g!.cities.find((o) => o.id === idle.cityId)?.production) this.prodDeferredTurn.delete(idle.cityId);
     if (idle && !this.prodDeferredTurn.has(idle.cityId)) {
       const c = g!.cities.find((o) => o.id === idle.cityId);
       return { state: 'production', label: 'Choose production', sub: c?.name ?? '', glyph: 'build', count: 0, cityName: c?.name };
@@ -13294,6 +13305,8 @@ export class App {
       (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
     );
     if (!city) return;
+    // A build chosen ends the city's Later hold.
+    this.prodDeferredTurn.delete(city.id);
     hydrateCity(city);
     const bldArr = coerceCityArray(city, 'buildings');
     coerceArrayProp<string>(g.playerCiv, 'techs');
