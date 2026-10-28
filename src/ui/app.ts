@@ -12410,7 +12410,10 @@ export class App {
         const att = effectiveAttitude(g, c.id, civ.id);
         const hasEmbassy = civ.embassies.includes(c.id);
         const atWar = civ.atWar.includes(c.id);
-        const parts = attitudeParts(g, c.id).slice(0, 3);
+        const allParts = attitudeParts(g, c.id);
+        const parts = allParts.slice(0, 3);
+        // DIPLO-FACTOR-COUNT (b219): the card shows the top 3 and says how many more the audience lists.
+        const moreParts = allParts.length - parts.length;
         const treasury = Math.max(0, Math.floor(civ.gold));
         // DIPLO-GIFT-DEFAULT (b176-12): the same amounts as the audience, smallest first and
         // selected; the whole treasury only as "All (n)" (it was the default: 31, 10, All (31)).
@@ -12432,7 +12435,7 @@ export class App {
               parts.length
                 ? `<div class="diplo-row-why" data-testid="diplo-why-${c.id}">${parts
                     .map((p) => `<span class="dl-why"><span class="dl-why__v ${p.value > 0 ? 'is-pos' : 'is-neg'}">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)}</span><span>${escAttr(p.label)}</span></span>`)
-                    .join('')}</div>`
+                    .join('')}${moreParts > 0 ? `<span class="dl-why dl-why--more muted" data-testid="diplo-why-more-${c.id}" title="Meet them for every reason">Top 3 · +${moreParts} more in the audience</span>` : ''}</div>`
                 : ''
             }
           </div>
