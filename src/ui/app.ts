@@ -825,6 +825,8 @@ export class App {
   productionPickerGate = false;
   /** b182-6: cities whose production box was closed (✕/Esc) this turn → turn. Menu ▸ End Turn does not reopen it. */
   prodDeferredTurn = new Map<number, number>();
+  /** Turn each player city was first left with nothing in production (IDLE-CITY-REMINDER). */
+  idleSince = new Map<number, number>();
   productionPickerCityId: number | null = null;
   /** Log-once flag for NEXTIDLE repair catch (never spam console). */
   productionPickerFinishedName: string | null = null;
@@ -1654,6 +1656,7 @@ export class App {
     this.cityTilePending = false;
     this.starveSeen.clear();
     this.prodDeferredTurn.clear();
+    this.idleSince.clear();
     this.warnLogFromTurn = (game as { turn?: number }).turn ?? 0;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.upkeepRiskSeen.clear();
@@ -4653,6 +4656,8 @@ export class App {
     this.docHandlersInstalled = true;
     document.addEventListener('pointerdown', (ev) => {
       this.lastUserInputAt = performance.now();
+      const mb = this.root.querySelector('[data-testid="btn-menu"]')?.getBoundingClientRect();
+      this.lastInputOnMenuBtn = !!mb && mb.width > 0 && ev.clientX >= mb.left && ev.clientX <= mb.right && ev.clientY >= mb.top && ev.clientY <= mb.bottom;
       const rep = this.root.querySelector('[data-testid="turn-report"]');
       if (!rep || rep.classList.contains('hidden')) return;
       // Only a report on screen (not one parked behind the Goto banner or a picker).
@@ -4668,6 +4673,7 @@ export class App {
     }, true);
     document.addEventListener('keydown', () => {
       this.lastUserInputAt = performance.now();
+      this.lastInputOnMenuBtn = false;
     }, true);
     // MENU-DEAD-UNDER-PICKER (b214): the Science Advisor's research picker covers the ☰ button
     // with its backdrop, so a click there did nothing. It now closes the picker (the choice is
@@ -4696,6 +4702,8 @@ export class App {
    */
   static readonly MENU_DEFER_SURFACES = '[data-testid="overlay"], [data-testid="advisor-popup"], [data-testid="moment-layer"], [data-testid="herald"], .confirm-layer, .title-modal-host';
   private menuDeferVisible = new Set<Element>();
+  private menuWasOpen = false;
+  private lastInputOnMenuBtn = false;
   private installMenuModalDeferral(): void {
     if (typeof MutationObserver === 'undefined') return;
     const shown = (el: Element): boolean => el.isConnected && !el.classList.contains('hidden') && !el.hasAttribute('hidden') && !el.classList.contains('is-out') && el.getBoundingClientRect().width + el.getBoundingClientRect().height > 0;
@@ -4708,11 +4716,21 @@ export class App {
       this.menuDeferVisible = now;
       // However the menu closed (Esc, a code path, the drawer's own close), what waited shows.
       if (!this.menuIsOpen()) {
+        this.menuWasOpen = false;
         if (this.root.querySelector('.menu-deferred')) this.releaseMenuDeferred();
         return;
       }
+      // POPUP-OVER-MENU (b215): the menu opening is the player's newest choice: whatever was up
+      // (a card raised under the research picker, a report) steps behind it until it closes.
+      const justOpened = !this.menuWasOpen;
+      this.menuWasOpen = true;
+      if (justOpened) {
+        for (const el of now) if (!el.classList.contains('menu-deferred')) el.classList.add('menu-deferred');
+        return;
+      }
       if (!fresh.length) return;
-      if (performance.now() - this.lastUserInputAt < 500) {
+      // A press on ☰ itself is not a request for a modal: it never makes the menu give way.
+      if (performance.now() - this.lastUserInputAt < 500 && !this.lastInputOnMenuBtn) {
         // The player's own command: the menu gives way.
         this.closeAnyMenu();
         return;
@@ -6132,12 +6150,13 @@ export class App {
         picks.unshift(...group);
       }
     }
-    // IDLE-CITY-REMINDER (b214): Later stops the prompt repeating; every 5th turn the report
-    // names the cities still building nothing, so they are not forgotten.
-    if (g.turn % 5 === 0) {
-      const idle = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
-      if (idle.length) picks.push({ text: `Idle: ${idle.map((c) => c.name).join(', ')} ${idle.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: idle[0]!.x, y: idle[0]!.y, cityId: idle[0]!.id });
-    }
+    // IDLE-CITY-REMINDER (b214/b215): Later stops the prompt repeating; 5 turns after a city
+    // was left idle (and every 5 after that, per city) the report names it.
+    const idleNow = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
+    for (const id of [...this.idleSince.keys()]) if (!idleNow.some((c) => c.id === id)) this.idleSince.delete(id);
+    for (const c of idleNow) if (!this.idleSince.has(c.id)) this.idleSince.set(c.id, this.prodDeferredTurn.get(c.id) ?? turn);
+    const due = idleNow.filter((c) => { const d = turn - this.idleSince.get(c.id)!; return d > 0 && d % 5 === 0; });
+    if (due.length) picks.push({ text: `Idle: ${due.map((c) => c.name).join(', ')} ${due.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: due[0]!.x, y: due[0]!.y, cityId: due[0]!.id });
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
     for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (seen.has(w.text)) continue;
@@ -6194,6 +6213,18 @@ export class App {
     // QUIET-WITH-WARNING (b214): a warning still standing (shown once in an earlier report)
     // means the turn is not quiet: it is repeated rather than "Nothing needs your attention".
     if (!picks.length) for (const w of this.foresightWarnings()) picks.push({ text: `⚠ ${w.text}`, kind: 'warn', x: w.x, y: w.y, cityId: w.cityId });
+    // QUIET-YEAR-WITH-WARNING (b215): a turn is quiet only when nothing was logged and nothing
+    // stands. This turn's other lines (a rival's space part, a discovery), idle cities and the
+    // advisors' warnings keep the report from reading "A quiet year".
+    if (!picks.length) {
+      for (const e of entries) if (e && e.turn === turn && g.logEntryVisible(e) && !/^Game loaded/.test(String(e.text))) picks.push({ text: String(e.text), kind: e.kind, x: e.x, y: e.y, cityId: e.cityId });
+    }
+    if (!picks.length && idleNow.length) picks.push({ text: `Idle: ${idleNow.map((c) => c.name).join(', ')} ${idleNow.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: idleNow[0]!.x, y: idleNow[0]!.y, cityId: idleNow[0]!.id });
+    if (!picks.length) {
+      try {
+        for (const r of buildAdvisorReports(g)) for (const l of r.lines) if ((l.tone === 'warn' || l.tone === 'war') && picks.length < 3) picks.push({ text: `⚠ ${l.text}`, kind: 'warn' });
+      } catch { /* belt */ }
+    }
     if (!picks.length) {
       // A quiet turn still gets a beat: a short, non-blocking note that fades by itself.
       el.innerHTML = `
@@ -8622,7 +8653,9 @@ export class App {
     const waiting = disc.classList.contains('is-waiting');
     const state = waiting ? 'waiting' : na.state;
     this.root.querySelector('#game')?.classList.toggle('turn-idle', state === 'endturn');
-    this.placeEndAnyway(state === 'unit');
+    // RESEARCH-GATE-PILL (b215): at a research gate the End turn pill stays where it was; a
+    // press says "Choose research first" and opens the picker (the one end-turn guard).
+    this.placeEndAnyway(state === 'unit' || state === 'research');
     if (disc.dataset.state === state && disc.dataset.count === String(na.count) && disc.dataset.sub === na.sub) return;
     const prev = disc.dataset.state;
     disc.dataset.state = state;
@@ -8938,6 +8971,8 @@ export class App {
       document.removeEventListener('keydown', onKey, true);
     };
     const onKey = (e: KeyboardEvent) => {
+      // A card waiting behind the menu is not on screen: its keys belong to the menu.
+      if (layer.classList.contains('menu-deferred')) return;
       if (e.key === 'Escape' || e.key === 'Enter') {
         e.stopPropagation();
         e.preventDefault();
@@ -13446,7 +13481,10 @@ export class App {
           }
         }
       }
-      if (c && g && !c.production) this.prodDeferredTurn.set(c.id, g.turn);
+      if (c && g && !c.production) {
+        this.prodDeferredTurn.set(c.id, g.turn);
+        if (!this.idleSince.has(c.id)) this.idleSince.set(c.id, g.turn);
+      }
       if (c && !c.production) this.notifs?.push({ id: `needprod-${c.id}`, kind: 'shield', text: `${c.name} needs production`, cityId: c.id, x: c.x, y: c.y });
     }
     this.dismissProductionPickerGate();
