@@ -5928,6 +5928,9 @@ export class App {
     } catch {
       /* belt: logging never blocks End Turn */
     }
+    // SPACE-CHIP-STALE (b215): the arrival countdown is the new turn's from its first frame,
+    // not last turn's until the opening cards clear.
+    try { this.syncSpaceChip(g); } catch { /* belt */ }
     this.runAutosave();
     // Year ribbon and queued moments (tech, wonder, era, palace…) play before the report.
     this.moments.afterEndTurn(momentSnap, () => this.whenMenuClosed(() => {
@@ -9020,6 +9023,7 @@ export class App {
     if (!g || !Array.isArray(g.playerSpaceArrivals) || !g.playerSpaceArrivals.length) return;
     const lines = g.playerSpaceArrivals.splice(0);
     this.showToast(lines.join(' '), 5000);
+    this.showPostGameArrival(lines);
     for (const text of lines) {
       this.notifs?.push({
         id: `space-arriv-${g.turn}-${text.slice(0, 48)}`,
@@ -9028,6 +9032,49 @@ export class App {
         onOpen: () => this.showSpaceship(),
       });
     }
+  }
+
+  /**
+   * SPACE-LOSS-NO-SCREEN (b215): a colony ship that lands after the game's end gets a small
+   * result screen, not only a log line. The stored result stands (it is shown, not changed);
+   * Keep playing closes it; a Hall of Fame entry is written only if this game has none yet.
+   * Deliberately small: the design call on post-game arrivals may replace it.
+   */
+  showPostGameArrival(lines: string[]): void {
+    const g = this.game;
+    if (!g || !lines.length) return;
+    const id = 'space-arrival-card';
+    this.root.querySelector(`[data-testid="${id}"]`)?.remove();
+    const entry = this.hallEntry(g);
+    let hallNote = '';
+    if (entry) {
+      const known = loadHallOfFame().some((e) => e.id === entry.id);
+      if (!known) recordHallOfFame(entry);
+      hallNote = known ? '' : 'It has been entered in the Hall of Fame.';
+    }
+    // Civ II: a landing after the end year is news; the end-year result and score stand.
+    const fin = (g.victory as { final?: { year?: number } } | null)?.final;
+    const endYear = fin?.year ?? entry?.year;
+    const stands = g.victory ? `Your game already ended${endYear != null ? ` in ${fmtYear(endYear)}` : ''}; the final score stands.` : '';
+    const layer = document.createElement('div');
+    layer.className = 'confirm-layer';
+    layer.dataset.testid = id;
+    layer.innerHTML = `
+      <div class="modal confirm-modal b4-win-sm" role="alertdialog" aria-modal="true" aria-labelledby="${id}-title">
+        <div class="civ2-titlebar"><span class="title-text" id="${id}-title">The Far Star</span></div>
+        <div class="modal-body">
+          ${lines.map((l) => `<p class="confirm-body" data-testid="${id}-line">${escAttr(l.replace(/\s*\(after the game's end: the result stands\)/, ''))}</p>`).join('')}
+          ${stands ? `<p class="confirm-body muted" data-testid="${id}-result">${escAttr(stands)} ${escAttr(hallNote)}</p>` : ''}
+          <div class="win__foot">
+            <button type="button" class="btn" data-testid="${id}-hall">Hall of Fame</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn--primary" data-testid="${id}-keep">Keep playing</button>
+          </div>
+        </div>
+      </div>`;
+    (this.root.querySelector('#game') ?? this.root).appendChild(layer);
+    layer.querySelector(`[data-testid="${id}-keep"]`)!.addEventListener('click', () => { sfxUiClick(); layer.remove(); });
+    layer.querySelector(`[data-testid="${id}-hall"]`)!.addEventListener('click', () => { sfxUiClick(); layer.remove(); this.showHallOfFame(); });
   }
 
   /**
@@ -9331,6 +9378,9 @@ export class App {
       // Not a stat well while hidden (keeps HUD row measurements honest).
       el.classList.add('hidden');
       el.classList.remove('hud-stat-well');
+      // A landed ship's countdown does not linger in the chip or its tooltip.
+      el.innerHTML = '';
+      el.title = '';
       return;
     }
     el.classList.add('hud-stat-well');
