@@ -57,7 +57,7 @@ test('SUPPORT-DISBAND-WORDING: the disband line says one of several, so the othe
     g.disbandForSupport(u, c, 'shields');
     return g.logEntries[g.logEntries.length - 1].text ?? g.logEntries[g.logEntries.length - 1].message;
   });
-  expect(msg).toMatch(/Neapolis cannot support one Archer — unit disbanded \(\d+ more stays?\)/);
+  expect(msg).toMatch(/Neapolis cannot support one Archer — unit disbanded; \d+ Archers? left/);
 });
 
 test('RIOT-WORDING: riots topple "the Republic", never "the The Republic"', async () => {

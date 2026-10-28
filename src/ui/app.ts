@@ -2002,6 +2002,18 @@ export class App {
       }
     });
 
+    // NO-PANEL-DISBAND (b220): the unit card has its own Disband (same two-press confirm).
+    this.root.querySelector('[data-testid="unit-panel"]')?.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest('[data-panel-disband]') as HTMLElement | null;
+      if (!b) return;
+      ev.stopPropagation();
+      const g = this.game;
+      const id = Number(b.dataset.panelDisband);
+      if (!g || !g.units.some((x) => x.id === id && x.civId === g.config.playerCivId)) return;
+      g.selectedUnitId = id;
+      this.runUnitAction('disband', ev, b);
+      this.updateHUD();
+    });
     // Unit orders: one delegated handler for the action bar (desktop panel + phone bar)
     const actionBar = this.root.querySelector('[data-testid="action-bar"]') as HTMLElement;
     // DISBAND-CONFIRM-DROPPED (b210): Confirm commits on the press itself (pointerdown on the
@@ -5601,7 +5613,8 @@ export class App {
           const seen = this.starveSeen.get(c.id);
           // Repeated only when it changes (or bites next turn).
           const repeat = seen && seen.key === key && seen.turn !== g.turn;
-          if (repeat && !fresh && turns > 1) text = '';
+          // MISSING-STARVE-LINE (b220): within 5 turns of shrinking the countdown is said every turn.
+          if (repeat && !fresh && turns > 5) text = '';
           else if (!seen || seen.key !== key) {
             this.starveSeen.set(c.id, { key, turn: g.turn });
             this.logWarningOnce(text, c);
@@ -6357,20 +6370,27 @@ export class App {
     // the player has answered it the report stays closed (its lines stay in the Log): only an
     // audience, herald or prompt that interrupted it gives it back its reading time.
     let pickerCover = false;
+    // PROD-CHOICE-REOPENS-REPORT keeps a production picker's rule: answered, the report stays closed.
+    let prodCover = false;
     const picker = () => !!this.root.querySelector('[data-testid="overlay"]:not(.hidden) .science-picker-modal');
     const step = 250;
     const tick = () => {
       if (this.turnReportCovered()) {
         covered = true;
         if (picker()) pickerCover = true;
+        if (this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="production-picker"]')) prodCover = true;
       } else if (covered) {
         covered = false;
-        if (pickerCover) {
+        // MISSING-REPORT (b220, T587): on a discovery turn the research picker opens before the
+        // report was ever readable; then the report comes back once it is answered.
+        if (pickerCover && (readable || prodCover)) {
           this.turnReportTimer = null;
           this.hideTurnReport();
           return;
         }
         left = ms;
+      } else if (!readable) {
+        readable = true;
       } else if (this.root.querySelector('[data-testid="turn-report"]:hover')) {
         // TURNREPORT-X-CLICKTHROUGH: never fade out from under the mouse (it may be on the X);
         // after it leaves, a short grace before the fade.
@@ -6388,6 +6408,9 @@ export class App {
     };
     covered = this.turnReportCovered();
     pickerCover = covered && picker();
+    prodCover = covered && !!this.root.querySelector('[data-testid="overlay"]:not(.hidden) [data-testid="production-picker"]');
+    // Readable once a tick passes with nothing over it.
+    let readable = !covered;
     this.turnReportTimer = window.setTimeout(tick, step);
   }
 
@@ -6996,6 +7019,8 @@ export class App {
         g.statusMessage = dmsg;
         // DISBAND-RECENTRES (b213): the map stays on the city unless the next unit is off screen.
         this.selectNextMovableUnit({ keepCameraIfVisible: true });
+        // DISBAND-NO-FEEDBACK (b220): say it now, not only in the next turn's report.
+        this.showToast(dmsg);
         break;
       }
       case 'irrigate':
@@ -9414,6 +9439,7 @@ export class App {
             <div class="uc-main">
               <div class="uc-titlerow">
                 <h3 class="uc-name" data-testid="unit-name">${ut.name}</h3>
+                <button type="button" class="uc-chip uc-disband act-danger${this.disbandArmedId === u.id ? ' armed' : ''}" data-testid="unit-panel-disband" data-panel-disband="${u.id}"${this.disbandArmedId === u.id ? ` data-armed-for="${u.id}"` : ''} title="Disband this unit (Shift+D)">${this.disbandArmedId === u.id ? 'Confirm' : 'Disband'}</button>
                 ${u.veteran > 0 ? `<span class="uc-chip">${vet}</span>` : ''}
                 ${state.map((t) => `<span class="uc-chip uc-chip-state">${t}</span>`).join('')}
                 <span class="uc-home" data-testid="unit-home" title="Home city (supports this unit)">${home ? `Home: ${escAttr(home.name)}` : 'No home city'}</span>
