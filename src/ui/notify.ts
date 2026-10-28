@@ -23,6 +23,8 @@ export interface Notif {
   civId?: number;
   unread?: boolean;
   born?: number;
+  /** STALE-TOAST-LABEL (b219): the turn the news happened in (turn-end processing), when older than `turn`. */
+  newsTurn?: number;
   /** What a tap does when there is no place to jump to (e.g. a new advance opens the tech tree). */
   onOpen?: () => void;
 }
@@ -158,7 +160,10 @@ export class Notifications {
   private when(n: Notif): string {
     const t = this.host.game?.turn ?? n.turn;
     // TOAST-LINGER (b180-15): turns, not clock time; 'now' read as stuck for the whole turn.
-    return n.turn >= t ? 'this turn' : `T${n.turn}`;
+    // STALE-TOAST-LABEL (b219): the end-of-turn news pushed as the new turn opens happened last
+    // turn; it no longer reads 'this turn'.
+    const at = Math.min(n.turn, n.newsTurn ?? n.turn);
+    return at >= t ? 'this turn' : at === t - 1 ? 'last turn' : `T${at}`;
   }
 
   private row(n: Notif, unfold = false): string {

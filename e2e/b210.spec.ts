@@ -65,13 +65,14 @@ test('DISBAND-CONFIRM-DROPPED: a Confirm press whose button is re-rendered befor
   expect(await page.evaluate(() => ((window as unknown as W).__epochApp as any).disbandArmedId)).toBeNull();
 });
 
-test('DISBAND-ARM-LEAKS: a lapsed arm never makes one Disband press remove the unit', async ({ page }) => {
+test('DISBAND-ARM-LEAKS (b219 rule): a lapsed arm whose button still shows Confirm disbands on one press', async ({ page }) => {
   const { ids, btn } = await armCatapult(page);
-  // The arm lapsed but its timer has not fired yet (a busy tab).
+  // The arm lapsed but its timer has not fired yet (a busy tab). b219 DISBAND-CONFIRM-REGRESSION:
+  // the player sees Confirm, so the press confirms (it used to re-arm: "a single click cancels").
   await page.evaluate(() => { const a = (window as unknown as W).__epochApp as any; a.clearDisbandArmTimers(); a.disbandArmUntil = performance.now() - 1; });
-  await btn.click();
-  expect(await alive(page, ids[0])).toBe(true);
   await expect(btn).toContainText('Confirm');
+  await btn.click();
+  await expect.poll(() => alive(page, ids[0])).toBe(false);
 });
 
 test('CITY-OPENS-UNITS: the city screen opens on Production (not the Units section used last), on the tab of its build', async ({ page }) => {

@@ -57,7 +57,7 @@ test('ATTITUDE-EMBASSY-MISMATCH: the +3 embassy line says whose embassy it is', 
   g.civs[e]!.embassies = [p];
   g.civs[p]!.embassies = [];
   const part = attitudeBreakdown(g, e, p).parts.find((x) => x.value === 3 && /mbassy/.test(x.label));
-  expect(part?.label).toBe('They have an embassy with you');
+  expect(part?.label).toContain('They have an embassy with you');
 });
 
 test('DEFEAT-FLOAT-WRONG-SPOT: the Defeat floater sits on our fight, not on a later AI battle elsewhere', async ({ page }) => {

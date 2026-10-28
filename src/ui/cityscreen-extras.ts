@@ -63,6 +63,9 @@ export function cityNavHtml(app: App, city: City): string {
   </div>`;
 }
 
+/** PRESENT-DISBAND (b219): the unit whose Disband button in Units present shows Confirm. */
+let presentDisbandArmed: number | null = null;
+
 /** Units standing in the city (Civ II "units present"), with quick orders. */
 export function unitsPresentHtml(app: App, city: City): string {
   const g = app.game!;
@@ -82,6 +85,10 @@ export function unitsPresentHtml(app: App, city: City): string {
           <button type="button" data-present-act="activate" data-unit-id="${u.id}" data-testid="present-activate" title="Activate (select on the map)">Activate</button>
           <button type="button" data-present-act="sentry" data-unit-id="${u.id}" data-testid="present-sentry" title="Sentry" aria-pressed="${u.orders === 'sentry'}"${u.orders === 'sentry' ? ' class="on"' : ''}>${glyph('sentry')}</button>
           ${canFort ? `<button type="button" data-present-act="fortify" data-unit-id="${u.id}" data-testid="present-fortify" title="${u.fortified ? 'Unfortify' : 'Fortify'}" aria-pressed="${u.fortified}"${u.fortified ? ' class="on"' : ''}>${glyph('fortify')}</button>` : ''}
+          ${u.homeCityId !== city.id ? `<button type="button" data-present-act="rehome" data-unit-id="${u.id}" data-testid="present-rehome" title="Rehome: ${esc(city.name)} supports this unit">${glyph('home')}</button>` : ''}
+          ${presentDisbandArmed === u.id
+            ? `<button type="button" class="danger on" data-present-act="disband" data-armed="1" data-unit-id="${u.id}" data-testid="present-disband" title="Click again to disband" aria-label="Confirm disband">Confirm</button>`
+            : `<button type="button" data-present-act="disband" data-unit-id="${u.id}" data-testid="present-disband" title="Disband (asks to confirm; half its cost goes to production)" aria-label="Disband">${glyph('disband')}</button>`}
         </span>
       </li>`;
     })
@@ -200,6 +207,29 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
       const u = g.units.find((x) => x.id === Number(el.dataset.unitId));
       if (!u) return;
       const act = el.dataset.presentAct;
+      if (act !== 'disband') presentDisbandArmed = null;
+      if (act === 'disband') {
+        // PRESENT-DISBAND (b219): the first click arms (Confirm), the second disbands.
+        if (presentDisbandArmed !== u.id) {
+          presentDisbandArmed = u.id;
+          sfxUiClick();
+          app.showCity();
+          return;
+        }
+        presentDisbandArmed = null;
+        app.showToast(g.disbandUnit(u));
+        app.showCity();
+        app.updateHUD();
+        app.requestRender?.();
+        return;
+      }
+      if (act === 'rehome') {
+        if (g.rehomeUnit(u)) app.showToast(`${UNIT_TYPES.find((t) => t.id === u.typeId)?.name ?? 'Unit'} now supported by ${city.name}.`);
+        sfxUiClick();
+        app.showCity();
+        app.updateHUD();
+        return;
+      }
       if (act === 'activate') {
         g.wakeUnit(u);
         g.selectedUnitId = u.id;

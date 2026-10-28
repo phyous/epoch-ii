@@ -6,7 +6,7 @@ import { wonderSpriteX, landmassLabel } from '../game/wonders';
 import { activeSpecial } from '../game/types';
 import type { Game, PlayerTechGain, UpkeepPlan } from '../game/game';
 import type { TechDef } from '../game/types';
-import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG, govPromptName, stackLostList } from '../game/game';
+import { Game as GameClass, productionRequiresCoast, EXPLAINED_REMOVALS, landLost, ZOC_PINNED_MSG, govPromptName, stackLostList, techGainLead } from '../game/game';
 import type { Difficulty, MapSize, GovernmentId, BarbarianLevel, WorldChoice, GameConfig } from '../game/types';
 import { DEFAULT_WORLD } from '../game/types';
 import { gamePref, moreOptionsHtml, bindMoreOptions, cityReportAllows } from './reportPrefs';
@@ -1656,6 +1656,7 @@ export class App {
     this.midTurnTechNames.clear();
     this.techGainPickerPending = null;
     this.cityTileFocus = null;
+    this.cityTileJustToggled = null;
     this.cityTilePending = false;
     this.starveSeen.clear();
     this.prodDeferredTurn.clear();
@@ -2010,18 +2011,22 @@ export class App {
     actionBar.addEventListener('pointerdown', (ev) => {
       const b = (ev.target as HTMLElement).closest('[data-action="disband"]') as HTMLElement | null;
       const armedFor = b?.dataset.armedFor ? Number(b.dataset.armedFor) : null;
-      this.disbandPress = b && ev.button === 0 && armedFor !== null && armedFor === this.disbandArmedId && performance.now() < this.disbandArmUntil ? armedFor : null;
+      // DISBAND-CONFIRM-REGRESSION (b219): a button still showing Confirm is a Confirm, even when
+      // a throttled (background / screenshotted) tab has not yet run the 8 s expiry timer.
+      this.disbandPress = b && ev.button === 0 && armedFor !== null && armedFor === this.disbandArmedId ? armedFor : null;
     }, true);
     window.addEventListener('pointerup', (ev) => {
       const id = this.disbandPress;
       this.disbandPress = null;
-      if (id === null || ev.button !== 0 || id !== this.disbandArmedId || performance.now() >= this.disbandArmUntil) return;
+      if (id === null || ev.button !== 0 || id !== this.disbandArmedId) return;
       const g = this.game;
       const au = g?.units.find((x) => x.id === id && x.civId === g.config.playerCivId);
       if (!g || !au) return;
       this.disbandClickSwallowUntil = performance.now() + 700;
       g.selectedUnitId = au.id;
-      this.runUnitAction('disband', ev);
+      // The pressed Confirm button goes along, so a lapsed-but-shown arm still confirms.
+      const shown = this.root.querySelector<HTMLElement>(`[data-action="disband"][data-armed-for="${id}"]`) ?? undefined;
+      this.runUnitAction('disband', ev, shown);
     }, true);
     actionBar.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
@@ -3521,6 +3526,8 @@ export class App {
   }
 
   autoAdvanceTimer: number | null = null;
+  /** TILE-TIP-NOT-WORKED (b219): the city tile the last click toggled. */
+  cityTileJustToggled: { cityId: number; dx: number; dy: number } | null = null;
   /** The keydown being handled by onKeyDown (see NEXT-UNIT-AFTER-HOTKEY). */
   orderKeyEvent: Event | null = null;
   oddsClearTimer: number | null = null;
@@ -5247,7 +5254,7 @@ export class App {
   maybeShowEnginePrompt(onDone?: () => void): boolean {
     const g = this.game;
     if (!g) return false;
-    const list = (g as unknown as { pendingPrompts?: { id: number; kind: string; title?: string; text?: string; governments?: GovernmentId[]; techId?: string | null }[] }).pendingPrompts;
+    const list = (g as unknown as { pendingPrompts?: { id: number; kind: string; title?: string; text?: string; governments?: GovernmentId[]; techId?: string | null; techVia?: string }[] }).pendingPrompts;
     if (!Array.isArray(list) || !list.length) return false;
     const pr = list[0]!;
     const resolve = (accept: boolean, choice?: GovernmentId) => {
@@ -5276,7 +5283,7 @@ export class App {
       <div class="modal prompt-modal" data-testid="revolution-prompt" role="alertdialog" aria-modal="true">
         ${this.modalTitlebar(escAttr(pr.title || 'Revolution?'), '', 'btn-prompt-x')}
         <div class="modal-body">
-          <p class="prompt-lead">${tech ? `Our scholars have mastered <strong>${escAttr(tech)}</strong>. ` : ''}Start a revolution to adopt <strong>${escAttr(names.join(' or '))}</strong>?</p>
+          <p class="prompt-lead">${tech ? `${techGainLead(pr.techVia)} <strong>${escAttr(tech)}</strong>. ` : ''}Start a revolution to adopt <strong>${escAttr(names.join(' or '))}</strong>?</p>
           <p class="muted">${escAttr(first.desc)}</p>
           <p class="muted">Currently: ${escAttr(governmentLabel(civ))}. A revolution now means ${anarchyLen} turn${anarchyLen > 1 ? 's' : ''} of anarchy.</p>
           <div class="btn-row">
@@ -5991,6 +5998,7 @@ export class App {
     const g = this.game;
     const el = this.root.querySelector('[data-testid="turn-report"]') as HTMLElement | null;
     if (!g || !el) return;
+    g.refreshStarveLines();
     const pid = g.config.playerCivId;
     const myCities = g.cities.filter((c) => c.civId === pid);
     const allCities = g.cities;
@@ -6186,6 +6194,12 @@ export class App {
     {
       const standing = /^(?:⚠ )?(.+?) (is starving|cannot grow|spends all \d+ shields)/;
       const kept = new Set<string>();
+      // STARVED-AND-WARNED (b219): the turn a city starved, its "starved to size" line is the
+      // news; the standing "is starving… shrink next turn" warning is not shown beside it.
+      for (const p of picks) {
+        const sm = /^(.+?) starved to size \d+/.exec(p.text);
+        if (sm) kept.add(`${sm[1]}|food`);
+      }
       for (let i = 0; i < picks.length; i++) {
         const m = standing.exec(picks[i]!.text);
         if (!m) continue;
@@ -6217,6 +6231,21 @@ export class App {
       for (const d of declared) picks.splice(picks.indexOf(d), 1);
       picks.unshift(...declared);
     }
+    // REPORT-VS-LOG (b219): every line the report shows is in the Log for this turn too
+    // (standing warnings and the Idle line were report-only), once, never as next turn's news.
+    {
+      const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+      const t = g.logTurn();
+      for (const p of picks) {
+        const text = p.text.replace(/^⚠\s*/, '');
+        if (!text || logged.some((e) => e && e.turn >= t - 1 && String(e.text).replace(/[!.]$/, '') === text.replace(/[!.]$/, ''))) continue;
+        const at = p.cityId !== undefined ? g.cities.find((c) => c.id === p.cityId) : p.x !== undefined ? { x: p.x, y: p.y! } : undefined;
+        const kinds = ['info', 'combat', 'diplomacy', 'tech', 'city', 'victory', 'spy', 'pollution'];
+        g.logQuiet(text, (kinds.includes(String(p.kind)) ? p.kind : 'city') as GameLogEntry['kind'], at as any, [pid]);
+        const last = logged[logged.length - 1];
+        if (last && last.text === text) this.reportedLogs.add(last);
+      }
+    }
     // World events also land on the right-edge notification stack (task 25).
     if (this.notifs) {
       this.notifs.newTurn(g.turn);
@@ -6235,6 +6264,8 @@ export class App {
           x: p.x,
           y: p.y,
           cityId: p.cityId ?? cityAt?.id,
+          // Standing warnings are about now; logged events happened at the end of last turn.
+          newsTurn: p.kind === 'warn' ? undefined : turn - 1,
         });
       }
     }
@@ -6247,7 +6278,17 @@ export class App {
     if (!picks.length) {
       for (const e of entries) if (e && e.turn === turn && g.logEntryVisible(e) && !/^Game loaded/.test(String(e.text))) picks.push({ text: String(e.text), kind: e.kind, x: e.x, y: e.y, cityId: e.cityId });
     }
-    if (!picks.length && idleNow.length) picks.push({ text: `Idle: ${idleNow.map((c) => c.name).join(', ')} ${idleNow.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: idleNow[0]!.x, y: idleNow[0]!.y, cityId: idleNow[0]!.id });
+    if (!picks.length && idleNow.length) {
+      const text = `Idle: ${idleNow.map((c) => c.name).join(', ')} ${idleNow.length === 1 ? 'has' : 'have'} nothing in production.`;
+      picks.push({ text, kind: 'city', x: idleNow[0]!.x, y: idleNow[0]!.y, cityId: idleNow[0]!.id });
+      // REPORT-VS-LOG (b219): the Idle line is in the Log too.
+      const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
+      if (!logged.some((e) => e && e.turn >= g.logTurn() - 1 && e.text === text)) {
+        g.logQuiet(text, 'city', idleNow[0]!, [pid]);
+        const last = logged[logged.length - 1];
+        if (last && last.text === text) this.reportedLogs.add(last);
+      }
+    }
     if (!picks.length) {
       try {
         for (const r of buildAdvisorReports(g)) for (const l of r.lines) if ((l.tone === 'warn' || l.tone === 'war') && picks.length < 3) picks.push({ text: `⚠ ${l.text}`, kind: 'warn' });
@@ -6912,7 +6953,8 @@ export class App {
         // clicks (the 250 ms countdown tick had not yet cancelled the arm), so Confirm never
         // just restarts the countdown on whatever is selected now.
         const armedFor = btn?.dataset.armedFor ? Number(btn.dataset.armedFor) : null;
-        if (armedFor !== null && armedFor === this.disbandArmedId && armedFor !== u.id && performance.now() < this.disbandArmUntil) {
+        const shownArmed = armedFor !== null && armedFor === this.disbandArmedId;
+        if (shownArmed && armedFor !== u.id) {
           const au = g.units.find((x) => x.id === armedFor && x.civId === g.config.playerCivId);
           if (au) {
             g.selectedUnitId = au.id;
@@ -6922,7 +6964,7 @@ export class App {
         }
         // DISBAND-ARM-LEAKS (b210): the arm belongs to one unit and one window; a lapsed or
         // foreign arm never makes a single press disband.
-        if (this.disbandArmedId !== u.id || performance.now() >= this.disbandArmUntil) {
+        if (this.disbandArmedId !== u.id || (performance.now() >= this.disbandArmUntil && !shownArmed)) {
           // Two-tap confirm (no native dialogs on touch)
           this.disbandArmedId = u.id;
           // DISBAND-CONFIRM-HIDDEN-IN-MORE-SHEET: when Disband lives in More, keep (or open)
@@ -9910,6 +9952,7 @@ export class App {
       const { dx, dy } = pos(el);
       this.cityTileFocus = { cityId: city.id, dx, dy };
       this.cityTilePending = false;
+      this.cityTileJustToggled = { cityId: city.id, dx, dy };
       // Unwork turns the freed citizen into an entertainer inside toggleWorkedTile.
       const result = toggleWorkedTile(city, g.map, dx, dy);
       g.statusMessage = result.message;
@@ -9944,6 +9987,9 @@ export class App {
       });
     };
     const setFocus = (el: HTMLElement, pending: boolean) => {
+      const p0 = pos(el);
+      const jt = this.cityTileJustToggled;
+      if (jt && (jt.cityId !== city.id || jt.dx !== p0.dx || jt.dy !== p0.dy)) this.cityTileJustToggled = null;
       cells.forEach((c) => c.classList.toggle('is-focus', c === el));
       this.cityTileFocus = { cityId: city.id, ...pos(el) };
       this.cityTilePending = pending;
@@ -10272,10 +10318,14 @@ export class App {
         }
         // — Detail panel content (plain language) —
         const label = state === 'fog' ? 'Unexplored' : tilePlainLabel(t);
+        // TILE-TIP-NOT-WORKED (b219): right after a click the tip names the change just made
+        // ("Freed: not worked now"), not a bare state that reads like the tile was never worked.
+        const jt = this.cityTileJustToggled;
+        const just = !!jt && jt.cityId === city.id && jt.dx === dx && jt.dy === dy;
         const stateChip: Record<GridState, string> = {
           center: 'City centre',
-          worked: 'Worked',
-          free: 'Not worked',
+          worked: just ? 'Now worked' : 'Worked',
+          free: just ? 'Freed: not worked now' : 'Not worked',
           locked: `Worked by ${worker?.name ?? 'another city'}`,
           blocked: 'Can’t work',
           fog: 'Unexplored',
@@ -12372,7 +12422,10 @@ export class App {
         const att = effectiveAttitude(g, c.id, civ.id);
         const hasEmbassy = civ.embassies.includes(c.id);
         const atWar = civ.atWar.includes(c.id);
-        const parts = attitudeParts(g, c.id).slice(0, 3);
+        const allParts = attitudeParts(g, c.id);
+        const parts = allParts.slice(0, 3);
+        // DIPLO-FACTOR-COUNT (b219): the card shows the top 3 and says how many more the audience lists.
+        const moreParts = allParts.length - parts.length;
         const treasury = Math.max(0, Math.floor(civ.gold));
         // DIPLO-GIFT-DEFAULT (b176-12): the same amounts as the audience, smallest first and
         // selected; the whole treasury only as "All (n)" (it was the default: 31, 10, All (31)).
@@ -12387,14 +12440,14 @@ export class App {
           <div class="dl-medal" data-medal="${c.id}" aria-hidden="true">${bust(c)}<span class="dl-att">${attitudeLabel(att)}</span></div>
           <div class="dl-body">
             <h3 class="dl-name">${escAttr(g.leaderOf(c.id))}</h3>
-            <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}" data-testid="diplo-treaty-${c.id}">${rel}${ceaseLeft ? ` · <span class="dl-pill__left" data-testid="diplo-cease-left-${c.id}">${ceaseLeft}</span>` : ''}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}</div>
+            <div class="dl-civ">${escAttr(c.name)} <span class="dl-pill ${pillFor(rel)}" data-testid="diplo-treaty-${c.id}">${rel}${ceaseLeft ? ` · <span class="dl-pill__left" data-testid="diplo-cease-left-${c.id}">${ceaseLeft}</span>` : ''}</span>${hasEmbassy ? ' <span class="dl-pill dl-pill--murex">Embassy</span>' : ''}${g.civs[c.id]?.embassies?.includes(civ.id) ? ` <span class="dl-pill" data-testid="diplo-their-embassy-${c.id}" title="They have an embassy with us (we have ${hasEmbassy ? 'one' : 'none'} with them)">Their embassy</span>` : ''}</div>
             ${since ? `<div class="dl-since muted" data-testid="diplo-since-${c.id}">${escAttr(since)}</div>` : ''}
             <div class="dl-traits">${traitLabels(c.id).join(' · ')}</div>
             ${
               parts.length
                 ? `<div class="diplo-row-why" data-testid="diplo-why-${c.id}">${parts
                     .map((p) => `<span class="dl-why"><span class="dl-why__v ${p.value > 0 ? 'is-pos' : 'is-neg'}">${p.value > 0 ? '+' : '−'}${Math.abs(p.value)}</span><span>${escAttr(p.label)}</span></span>`)
-                    .join('')}</div>`
+                    .join('')}${moreParts > 0 ? `<span class="dl-why dl-why--more muted" data-testid="diplo-why-more-${c.id}" title="Meet them for every reason">Top 3 · +${moreParts} more in the audience</span>` : ''}</div>`
                 : ''
             }
           </div>
@@ -12969,6 +13022,7 @@ export class App {
         <h3 class="t-h2">${esc(g.leaderOf(pid))} ${esc(ratingTitle(rating))}</h3>
         <span class="chip chip--lapis">Civilization Rating <span class="num" data-testid="score-rating">${rating}%</span></span>
       </div>
+      ${g.victory?.final ? `<p class="t-caption score-frozen" data-testid="score-frozen-note">These rows are the final score from turn ${g.victory.final.turn}: citizens, pollution and peace as they were then, not today (the other advisors show today).</p>` : ''}
       ${scoreTableHtml(b, { total })}
       <hr class="rule" />
       <div class="t-eyebrow">Known civilizations</div>

@@ -915,7 +915,7 @@ export function structuralAttitudeParts(game: Game, aId: number, bId: number): A
   // Standing relations.
   if (a.alliances.includes(bId)) add('treaty', 'Alliance', 15);
   else if (ensureDiplo(game).treaties[pairKey(aId, bId)] === 'peace') add('treaty', 'Peace treaty', 5);
-  if (a.embassies.includes(bId)) add('embassy', 'They have an embassy with you', 3); // ATTITUDE-EMBASSY-MISMATCH (b180-15): their embassy, not ours
+  if (a.embassies.includes(bId)) add('embassy', 'They have an embassy with you (theirs, not ours)', 3); // ATTITUDE-EMBASSY-MISMATCH (b180-15): their embassy, not ours
   // Iron Lattice Tower (Eiffel Tower, WON-30): the world thinks better of its owner.
   if (game.hasWonder?.(bId, 'eiffel')) add('wonder', 'Admires your Iron Lattice Tower', 15);
   // DIP-22: a vendetta outlasts every other grievance.
@@ -1224,7 +1224,9 @@ function coldReason(game: Game, toId: number, fromId: number, name: string, tail
     .filter((p) => p.value < 0 && p.key !== 'clamp' && p.key !== 'reputation')
     .sort((x, y) => x.value - y.value)
     .slice(0, 2)
-    .map((p) => p.label.charAt(0).toLowerCase() + p.label.slice(1));
+    .map((p) => p.label.charAt(0).toLowerCase() + p.label.slice(1))
+    // b219: spoken by the refusing ruler, the troops are near *our* cities.
+    .map((l) => l.replace('of their cities', 'of our cities'));
   return `Our mood toward you is ${b.label}, ${name}${why.length ? `: ${why.join(' and ')}` : ''}. ${tail}`;
 }
 
