@@ -970,10 +970,23 @@ export function showNextDiploEvent(host: DiploUiHost, onDone?: () => void): bool
   const overlay = overlayOf(host);
   if (!g || !overlay) return false;
   const list = pendingEvents(g);
+  // CALL-TO-ARMS-AGAIN (b219): an envoy already answered never comes back (a second,
+  // deferred showDiploEvents chain re-opened it once after Continue).
+  for (let i = list.length - 1; i >= 0; i--) if (answeredOf(g).has(list[i]!.id)) list.splice(i, 1);
   const ev = list[0];
   if (!ev) return false;
+  // Already on screen (a second chain): keep it, do not rebuild under the player's press.
+  const open = overlay.querySelector<HTMLElement>('[data-testid="diplo-event-modal"]');
+  if (open && open.dataset.evId === String(ev.id) && !overlay.classList.contains('hidden')) return true;
   renderEvent(host, overlay, ev, onDone);
   return true;
+}
+
+const answeredByGame = new WeakMap<Game, Set<number>>();
+function answeredOf(g: Game): Set<number> {
+  let s = answeredByGame.get(g);
+  if (!s) answeredByGame.set(g, (s = new Set()));
+  return s;
 }
 
 function eventDetails(g: Game, ev: DiploEvent): string {
@@ -1021,7 +1034,7 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
   const remaining = pendingEvents(g).length;
   const warTone = ev.kind === 'declare-war' || ev.kind === 'demand-tribute';
   overlay.innerHTML = `
-    <div class="modal diplo-event-modal ${warTone ? 'de-hostile' : ''}" data-testid="diplo-event-modal" data-kind="${ev.kind}"${!outcome && choices.decline ? ' data-needs-answer="1"' : ''} role="alertdialog" aria-label="${esc(eventTitle(ev))}">
+    <div class="modal diplo-event-modal ${warTone ? 'de-hostile' : ''}" data-testid="diplo-event-modal" data-ev-id="${outcome ? '' : ev.id}" data-kind="${ev.kind}"${!outcome && choices.decline ? ' data-needs-answer="1"' : ''} role="alertdialog" aria-label="${esc(eventTitle(ev))}">
       ${(() => {
         const bar = host.modalTitlebar(esc(eventTitle(ev)), outcome ? '' : remaining > 1 ? `${remaining} envoys waiting` : '', 'diplo-event-x');
         // CEASEFIRE-NO-X (b180): an offer with a real choice has no ✕ (Civ II: the envoy waits
@@ -1051,7 +1064,10 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
       </div>
     </div>`;
   bindPortraits(host, overlay);
+  let finished = false;
   const finish = () => {
+    if (finished) return;
+    finished = true;
     if (showNextDiploEvent(host, onDone)) return;
     host.hideOverlay();
     g.screen = 'playing';
@@ -1060,6 +1076,8 @@ function renderEvent(host: DiploUiHost, overlay: HTMLElement, ev: DiploEvent, on
     onDone?.();
   };
   const answer = (accept: boolean) => {
+    if (answeredOf(g).has(ev.id)) return;
+    answeredOf(g).add(ev.id);
     const msg = resolveDiploEvent(g, ev, accept);
     host.updateHUD();
     if (msg) renderEvent(host, overlay, ev, onDone, msg);
