@@ -38,7 +38,7 @@ export function scoreLines(b: Breakdown, opts: { techs?: number } = {}): { key: 
     { key: 'wonders', label: 'Wonders', detail: `${b.wonders} × ${R.wonder}`, pts: b.wonderPts },
     { key: 'future', label: 'Future Technology', detail: `${b.futureTechs} × ${R.futureTech}${known}`, pts: b.futurePts },
     { key: 'peace', label: 'Peace', detail: `${plural(b.peaceTurns, 'turn')} with no battle anywhere × ${R.peacePerTurn} (max ${R.peaceMax})`, pts: b.peacePts },
-    { key: 'pollution', label: 'Pollution', detail: `${plural(b.pollutedTiles, 'polluted tile')} × ${R.pollution}`, pts: b.pollutionPts },
+    { key: 'pollution', label: 'Pollution', detail: `${plural(b.pollutedTiles, 'polluted tile')} in your cities' land × ${R.pollution}`, pts: b.pollutionPts },
     { key: 'space', label: 'Spaceship', detail: b.colonists ? `${b.colonists.toLocaleString('en-US')} colonists arrived` : 'No colonists arrived', pts: b.spacePts },
     { key: 'barbarians', label: 'Barbarians', detail: BARB_LABEL[b.barbarians] ?? b.barbarians, pts: b.barbarianPts },
   ];
@@ -125,9 +125,17 @@ const rank = (a: HallEntry, b: HallEntry) => b.rating - a.rating || b.score - a.
  * HOF-STALE-ON-REPLAY: the same game ending again (a save from before the ending loaded and
  * played out) replaces its row, so the Hall of Fame shows the result the end screen shows.
  */
-export function recordHallOfFame(entry: HallEntry): { entries: HallEntry[]; place: number | null } {
-  const list = loadHallOfFame().filter((e) => e.id !== entry.id);
-  list.push(entry);
+export function recordHallOfFame(entry: HallEntry): { entries: HallEntry[]; place: number | null; added: boolean } {
+  const before = loadHallOfFame();
+  // HOF-NEW-ENTRY-ON-REPLAY (b216): the same result recorded again (a replayed ending) adds
+  // no row, so it is not a "new entry".
+  const same = (e: HallEntry) =>
+    e.id === entry.id && e.score === entry.score && e.rating === entry.rating && e.outcome === entry.outcome &&
+    e.year === entry.year && e.turn === entry.turn && !!e.cheated === !!entry.cheated;
+  const prior = before.find((e) => e.id === entry.id);
+  const added = !(prior && same(prior));
+  const list = before.filter((e) => e.id !== entry.id);
+  list.push(added ? entry : prior!);
   list.sort(rank);
   const top = list.slice(0, HALL_SIZE);
   const st = storage();
@@ -137,7 +145,7 @@ export function recordHallOfFame(entry: HallEntry): { entries: HallEntry[]; plac
     /* storage full / blocked: the Hall of Fame simply is not kept */
   }
   const i = top.findIndex((e) => e.id === entry.id);
-  return { entries: top, place: i >= 0 ? i + 1 : null };
+  return { entries: top, place: i >= 0 ? i + 1 : null, added: added && i >= 0 };
 }
 
 const fmtYear = formatYear;

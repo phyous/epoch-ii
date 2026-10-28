@@ -94,13 +94,15 @@ export function placePollution(
   return tile;
 }
 
-/** Polluted tiles inside the work radius (5×5) of a civ's cities — "your" pollution. */
+/** Polluted tiles inside the 21-tile work radius of a civ's cities — "your" pollution (Civ II score). */
 export function countCivPollution(map: GameMap, cities: City[], civId: number): number {
   const seen = new Set<number>();
   for (const c of cities) {
     if (c.civId !== civId) continue;
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
+        // POLLUTION-COUNT-UNCLEAR (b216): the 21-tile city radius, without the 5×5 corners.
+        if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
         const x = wrapX(map, c.x + dx);
         const y = c.y + dy;
         if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;

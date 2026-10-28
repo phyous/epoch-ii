@@ -7,7 +7,7 @@
 import type { Game } from './game';
 import type { CivState } from './types';
 import { BUILDINGS, CIVS, TECHS, BARBARIAN_CIV_ID } from './types';
-import { ERA_ORDER, eraRank, type EraId } from './techFlavor';
+import { ERA_ORDER, eraRank, eraName, type EraId } from './techFlavor';
 
 export const PALACE_AREAS = ['throne', 'floor', 'pillars', 'walls', 'windows', 'hangings'] as const;
 export type PalaceArea = (typeof PALACE_AREAS)[number];
@@ -155,7 +155,7 @@ export function checkPalaceMilestones(game: Game): string[] {
   const era = civEra(civ);
   for (let i = 1; i <= eraRank(era); i++) {
     const e = ERA_ORDER[i]!;
-    grant(`era-${e}`, `Your people have entered the ${e[0]!.toUpperCase()}${e.slice(1)} era.`);
+    grant(`era-${e}`, `Your people have entered the ${eraName(e)}.`);
   }
   // Peace: every 40 turns in a row without a war against another civilization.
   const atWar = (civ.atWar ?? []).some((id) => id !== BARBARIAN_CIV_ID && game.civs[id]?.alive && !game.civs[id]?.isBarbarian);
