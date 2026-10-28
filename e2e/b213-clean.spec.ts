@@ -1,0 +1,36 @@
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'fs';
+import { type W } from './b176-helpers';
+import { loadExport } from './b204-helpers';
+
+/**
+ * b213 CLEAN-AS-TRANSFORM: Engineers on a polluted tile (b183-41, T685, forest north of Rome's
+ * crew) had only Transform in view at 1280; Clean hid in the Build grid. Clean is now a direct
+ * order (bar and Menu > Orders), one click starts it, and the tile ends up clean.
+ */
+for (const width of [1280, 390]) {
+  test(`CLEAN-DIRECT ${width}: one click on Clean pollution starts the job and the tile is cleaned`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await loadExport(page, readFileSync('e2e/fixtures/b183-41-end.export.json.gz'), 685);
+    await page.setViewportSize({ width, height: 844 });
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const a = (window as unknown as W).__epochApp as any; a.hideOverlay?.(); const g = a.game;
+      const u = g.units.find((x: any) => x.id === 694); u.x = 9; u.y = 11; u.movesLeft = 2;
+      g.selectedUnitId = 694; a.updateHUD();
+    });
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.map.tiles[11][9].pollution)).toBe(true);
+    const btn = page.locator('[data-testid="btn-clean-direct"]:visible').first();
+    await expect(btn).toBeVisible();
+    await expect(btn).not.toHaveAttribute('aria-disabled', 'true');
+    const b = (await btn.boundingBox())!;
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    expect(await page.evaluate(() => (window as unknown as W).__epochGame.units.find((x: any) => x.id === 694).activity)).toBe('clean');
+    const cleaned = await page.evaluate(() => {
+      const g = (window as unknown as W).__epochGame as any;
+      for (let i = 0; i < 4 && g.map.tiles[11][9].pollution; i++) g.endTurn();
+      return !g.map.tiles[11][9].pollution;
+    });
+    expect(cleaned, 'tile clean within a few turns').toBe(true);
+  });
+}

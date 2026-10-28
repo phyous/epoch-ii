@@ -7764,6 +7764,20 @@ export class App {
           });
           P[P.length] = `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">${gridInner}</div>`;
         }
+        // CLEAN-AS-TRANSFORM (b213): on a polluted tile Clean is a direct order on the bar (and
+        // so in Menu > Orders), ahead of Transform, instead of hiding in the Build grid where
+        // the first press went to Transform, the only terrain order in view.
+        if (tile?.pollution || tile?.fallout) {
+          P.unshift(btn('clean', tile.pollution ? 'Clean pollution' : 'Clean fallout', glyph('build'), {
+            key: 'P',
+            testid: 'btn-clean-direct',
+            sub: jt('clean').replace(/^ · /, '') || undefined,
+            title: `Clean ${tile.pollution ? 'pollution' : 'fallout'}${jt('clean')}`,
+            disabled: u.movesLeft <= 0,
+            reason: 'No moves left this turn.',
+            cls: 'act-primary-soft',
+          }));
+        }
         if (ut.engineer) {
           const fullMoves = u.movesLeft > 0;
           const tName = (tf.transform ?? '').replace(/ · \d+\s*t(?:urns?)?$/, '');
@@ -8075,6 +8089,8 @@ export class App {
       'to-ship': 6,
       goto: 7,
       transform: 7,
+      // CLEAN-AS-TRANSFORM (b213): a direct Clean on a polluted tile is the job at hand.
+      clean: 1,
       'cargo-pick': 3,
     };
     return R[a] ?? 8;
