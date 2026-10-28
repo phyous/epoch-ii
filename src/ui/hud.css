@@ -1561,4 +1561,4 @@
 @media (max-width: 260px) { .uc-disband { display: none; } }
 
 /* TURN-CARD-LAG (b221): a turn heading inside the report list. */
-.turn-report-sec { font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 8px 2px; list-style: none; }
+.turn-report-sec { font-size: var(--fs-micro); letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 8px 2px; list-style: none; }
