@@ -9045,7 +9045,9 @@ export class App {
     if (!g || !lines.length) return;
     const id = 'space-arrival-card';
     this.root.querySelector(`[data-testid="${id}"]`)?.remove();
-    const entry = this.hallEntry(g);
+    // Only a result already scored at the end year goes to the Hall of Fame here (finalScore
+    // would otherwise score the post-game turn and write it into the stored result).
+    const entry = (g.victory as { final?: unknown } | null)?.final ? this.hallEntry(g) : null;
     let hallNote = '';
     if (entry) {
       const known = loadHallOfFame().some((e) => e.id === entry.id);
