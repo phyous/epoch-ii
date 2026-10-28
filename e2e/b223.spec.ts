@@ -77,28 +77,58 @@ test('b223 #3: ordering Clean twice logs "begins cleaning" once', async ({ page 
   await expect(page.getByTestId('ui-toast')).toContainText('that order already');
 });
 
-/** b223 #4: founding keeps its own rules — never next to a city (Civ II); a one-tile gap is allowed. */
-test('b223 #4: Found City is refused next to Athens with a reason; two tiles off it is allowed', async ({ page }) => {
+/** b223 #4 FOUND-CITY-MID-CLEAN: Engineers at 0 moves on a Clean job cannot found (Civ II), nor next to a city. */
+test('b223 #4: Found City is off at 0 moves mid-Clean and next to Athens; allowed two tiles off with moves', async ({ page }) => {
   test.setTimeout(120_000);
   await loadExport(page, QA188(), 655);
   const r = await page.evaluate(() => {
     const w = window as unknown as W; const g = w.__epochGame; const a = w.__epochApp as any;
+    a.hideOverlay?.();
     const c = g.cities.find((x: any) => x.name === 'Athens');
-    const land = (x: number, y: number) => { const t = g.map.tiles[y]?.[x]; return t && t.terrain !== 'ocean' && t.terrain !== 'coast'; };
-    let adj: any = null;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (land(c.x + dx, c.y + dy) && !g.cityAt(c.x + dx, c.y + dy)) { adj = [c.x + dx, c.y + dy]; break; }
-    const e = g.spawnUnit(c.civId, 'engineers', adj[0], adj[1]); e.movesLeft = 0;
-    g.selectedUnitId = e.id; a.updateHUD?.();
-    const n = g.cities.length;
-    const canAdj = g.canFoundCity(e);
+    const land = (x: number, y: number) => { const t = g.map.tiles[y]?.[x]; return !!t && !/ocean|coast|sea|lake/i.test(t.terrain); };
+    const btnInfo = () => { a.updateHUD?.(); const b = document.querySelector('[data-action="found"]') as HTMLElement | null; return { off: b?.getAttribute('aria-disabled') === 'true' || (b as HTMLButtonElement | null)?.disabled === true, title: b?.getAttribute('title') ?? '' }; };
+    const n0 = g.cities.length;
+    // (a) 0 moves, two tiles off Athens (where QA founded Mediolanum), mid-Clean.
+    let two: number[] = [];
+    for (let dy = -2; dy <= 2 && !two.length; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = c.x + dx, y = c.y + dy;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) === 2 && land(x, y) && !g.cityAt(x, y) && !g.tooCloseToCity(x, y)) { two = [x, y]; break; }
+    }
+    const t = g.map.tiles[two[1]][two[0]]; t.pollution = true;
+    const e = g.spawnUnit(c.civId, 'engineers', two[0], two[1]); e.movesLeft = 2;
+    g.selectedUnitId = e.id;
+    a.runUnitAction('clean');
+    const cleanToast = document.querySelector('[data-testid="ui-toast"]')?.textContent ?? '';
+    g.selectedUnitId = e.id;
+    const zero = { moves: e.movesLeft, act: e.activity, ...btnInfo() };
     a.runUnitAction('found');
-    const btn = document.querySelector('[data-action="found"]') as HTMLElement | null;
-    return { canAdj, founded: g.cities.length - n, alive: g.units.includes(e), btnTitle: btn?.getAttribute('title') ?? btn?.getAttribute('aria-label') ?? '', toast: document.querySelector('[data-testid="ui-toast"]')?.textContent ?? '' };
+    const zeroToast = document.querySelector('[data-testid="ui-toast"]')?.textContent ?? '';
+    const zeroRes = { founded: g.cities.length - n0, alive: g.units.includes(e), act: e.activity, toast: zeroToast };
+    // (b) next to Athens, with moves.
+    let adj: number[] = [];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (land(c.x + dx, c.y + dy) && !g.cityAt(c.x + dx, c.y + dy)) { adj = [c.x + dx, c.y + dy]; break; }
+    const f = g.spawnUnit(c.civId, 'engineers', adj[0], adj[1]); f.movesLeft = 2;
+    g.selectedUnitId = f.id;
+    const near = btnInfo();
+    a.runUnitAction('found');
+    const nearRes = { founded: g.cities.length - n0, alive: g.units.includes(f) };
+    // (c) two tiles off with moves: allowed.
+    e.movesLeft = 2; g.selectedUnitId = e.id;
+    const okBtn = btnInfo();
+    const ok = g.foundCity(e);
+    return { cleanToast, zero, zeroRes, near, nearRes, okBtn, ok };
   });
-  expect(r.canAdj).toBe(false);
-  expect(r.founded).toBe(0);
-  expect(r.alive).toBe(true);
-  expect(`${r.btnTitle} ${r.toast}`).toMatch(/too close|next to|adjacent/i);
+  expect(r.cleanToast).toMatch(/begins cleaning|will begin cleaning/);
+  expect(r.zero.moves).toBe(0);
+  expect(r.zero.off).toBe(true);
+  expect(r.zero.title).toMatch(/No moves left/);
+  expect(r.zeroRes).toMatchObject({ founded: 0, alive: true, act: 'clean' });
+  expect(r.zeroRes.toast).toMatch(/no moves left/i);
+  expect(r.near.off).toBe(true);
+  expect(r.near.title).toMatch(/close|next to|adjacent|within/i);
+  expect(r.nearRes).toEqual({ founded: 0, alive: true });
+  expect(r.okBtn.off).toBe(false);
+  expect(r.ok).toBe(true);
 });
 
 /** b223 #5 UNIT-PLURALS: one helper names unit counts — Musketmen, Riflemen, Engineers, Alpine Troops. */

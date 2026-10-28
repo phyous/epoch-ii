@@ -6906,7 +6906,9 @@ export class App {
         const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
           (c) => c.civId === g.config.playerCivId
         ).length;
+        g.statusMessage = '';
         const ok = g.foundCity(u);
+        if (!ok && g.statusMessage) this.showToast(g.statusMessage);
         if (ok) this.namePromptCityId = g.selectedCityId;
         if (ok) this.centerAbovePanel(u.x, u.y);
         if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
@@ -7086,7 +7088,7 @@ export class App {
         const kind = action === 'irrigate' ? 'irrigation' : action;
         if (g.improveTile(u, kind as 'irrigation')) {
           // ZERO-MOVES-ORDER (b222): an order taken with no moves left says when it starts.
-          if (u.workFrom !== undefined || / that order already /.test(g.statusMessage)) this.showToast(g.statusMessage);
+          if (u.workFrom !== undefined || kind === 'clean' || / that order already /.test(g.statusMessage)) this.showToast(g.statusMessage);
           this.selectNextMovableUnit();
         }
         else this.showToast(g.statusMessage || 'Cannot work here.');
@@ -7942,11 +7944,15 @@ export class App {
         ${status === 'Awaiting orders' ? '' : `<span class="act-sum-status">${status}</span>`}`;
 
       if (ut.settler) {
-        const canFound = g.canFoundCity(u);
+        // FOUND-CITY-MID-CLEAN (b223): no moves left, no city this turn (Civ II).
+        const noMoves = u.movesLeft <= 0;
+        const canFound = g.canFoundCity(u) && !noMoves;
         const tooClose = !cityHere && g.tooCloseToCity(u.x, u.y);
-        const foundLabel = canFound ? 'Found City' : tooClose ? 'Too Close' : cityHere ? 'Tile Occupied' : 'Cannot Found';
+        const foundLabel = canFound ? 'Found City' : tooClose ? 'Too Close' : cityHere ? 'Tile Occupied' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
         const foundTitle = canFound
           ? 'Found a city here'
+          : noMoves && g.canFoundCity(u)
+            ? 'No moves left this turn: found the city next turn.'
           : cityHere
             ? 'Tile already has a city'
             : tooClose

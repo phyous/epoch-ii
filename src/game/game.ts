@@ -4861,6 +4861,12 @@ export class Game {
 
   foundCity(unit: Unit): boolean {
     if (!this.canFoundCity(unit)) return false;
+    // FOUND-CITY-MID-CLEAN (b223): as in Civ II, Build City needs movement points left — a
+    // Settlers/Engineers that has spent its turn (moving, or starting a job) founds next turn.
+    if (unit.civId === this.config.playerCivId && !(Number(unit.movesLeft) > 0)) {
+      this.statusMessage = `${this.getUnitType(unit.typeId).name} ${hasHave(this.getUnitType(unit.typeId).name)} no moves left: found the city next turn.`;
+      return false;
+    }
     // Consume settler before spawning the city so a later throw cannot leave a
     // living settler on the newly founded tile (UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND).
     const civId = unit.civId;
