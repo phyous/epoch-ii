@@ -1654,6 +1654,7 @@ export class App {
     this.cityTilePending = false;
     this.starveSeen.clear();
     this.prodDeferredTurn.clear();
+    this.warnLogFromTurn = (game as { turn?: number }).turn ?? 0;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.upkeepRiskSeen.clear();
     this.game = game;
@@ -4472,8 +4473,21 @@ export class App {
         if (pv && pv.kind === 'fight') tip += ` · ${pv.pct}% ${pv.label.replace(/ — declares war.*$/, '')}`;
         else if (pv && pv.kind === 'capture') tip += ` · ${pv.label}`;
       }
-      if (canvas.title !== tip) canvas.title = tip;
       canvas.dataset.hoverCity = tip;
+      // TILE-HOVER-TIP (b213): any charted tile names its terrain on hover, and the skull
+      // markers say what they are (pollution / fallout: yields cut, warming, Engineers clean).
+      if (!tip) {
+        const t = g.map.tiles[tile.y]?.[tile.x];
+        if (t?.explored?.[pid]) {
+          const bits = [capitalizeTerrain(t.terrain)];
+          if (t.river) bits.push('River');
+          if (t.pollution) bits.push('Pollution: food, shields and trade cut, feeds global warming; Settlers or Engineers clean it (P)');
+          if (t.fallout) bits.push('Nuclear fallout: yields cut, feeds nuclear winter; Settlers or Engineers clean it (P)');
+          tip = bits.join(' · ');
+        }
+      }
+      if (canvas.title !== tip) canvas.title = tip;
+      canvas.dataset.hoverTile = tip;
     }
     if (viewHover(this, tile.x, tile.y)) {
       canvas.style.cursor = 'help';
@@ -4628,7 +4642,32 @@ export class App {
   menuIsOpen(): boolean {
     return this.root.querySelector('[data-testid="btn-menu"]')?.getAttribute('aria-expanded') === 'true';
   }
+  /** MODALS-OVER-MENU (b213): cards, reports and pickers due while the menu is open wait for it. */
+  afterMenuQueue: (() => void)[] = [];
+  whenMenuClosed(fn: () => void): void {
+    if (!this.menuIsOpen()) {
+      fn();
+      return;
+    }
+    this.afterMenuQueue.push(fn);
+  }
   flushPromptsAfterMenu(): void {
+    if (this.afterMenuQueue.length) {
+      const q = this.afterMenuQueue.splice(0);
+      window.setTimeout(() => {
+        for (let i = 0; i < q.length; i++) {
+          if (this.menuIsOpen()) {
+            this.afterMenuQueue.push(...q.slice(i));
+            return;
+          }
+          try {
+            q[i]!();
+          } catch (err) {
+            console.error(err);
+          }
+        }
+      }, 0);
+    }
     if (!this.promptAfterMenu) return;
     this.promptAfterMenu = false;
     // After the menu's own command has run: it may have opened a dialog, which goes first.
@@ -4863,7 +4902,7 @@ export class App {
       const overlayOpen = !this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden');
       if (overlayOpen || this.syncEndGameUi()) return;
       if (this.maybeShowSciencePicker()) return;
-      if (this.maybeShowProductionPicker()) return;
+      if (this.maybeShowProductionPicker(true)) return;
       this.doEndTurn();
       this.focusPlayShell();
       return;
@@ -5244,6 +5283,22 @@ export class App {
   }
 
   /** Warnings the player should see before the next turn goes wrong. */
+  /**
+   * STARVE-WARN-NOT-LOGGED (b213): a standing warning (starvation, a blocked tile, unit upkeep)
+   * goes to the Log once per city each time it changes, not only to toasts and the report.
+   */
+  warnLogFromTurn = 0;
+  logWarningOnce(text: string, c: { x: number; y: number; id: number; name: string; civId: number }): void {
+    const g = this.game;
+    if (!g) return;
+    // The turn a game is loaded on was logged when it was played: only turns played (or
+    // changed) in this session add lines, so a load never trims older lines for repeats.
+    if (g.turn <= this.warnLogFromTurn) return;
+    const t = g.logTurn();
+    if (coerceArrayProp<GameLogEntry>(g, 'logEntries').some((e) => e.turn === t && e.text === text)) return;
+    g.logQuiet(text, 'city', c as any, [g.config.playerCivId]);
+  }
+
   foresightWarnings(opts: { throttle?: boolean } = {}): { text: string; x?: number; y?: number; cityId?: number }[] {
     const g = this.game;
     if (!g) return [];
@@ -5270,7 +5325,10 @@ export class App {
         const text = g.upkeepPlanText(c, plan);
         const seen = this.upkeepRiskSeen.get(c.id);
         if (!opts.throttle || !seen || seen.text !== text || seen.turn === g.turn) (plan.undefended ? urgent : out).push({ text, x: c.x, y: c.y, cityId: c.id });
-        if (opts.throttle && (!seen || seen.text !== text)) this.upkeepRiskSeen.set(c.id, { text, turn: g.turn });
+        if (opts.throttle && (!seen || seen.text !== text)) {
+          this.upkeepRiskSeen.set(c.id, { text, turn: g.turn });
+          this.logWarningOnce(text, c);
+        }
       } else {
         const risk = g.upkeepAtRiskText(c);
         // UPKEEP-WARN-REPEATS (b208): the early "spends all N shields" warning is a standing
@@ -5280,7 +5338,10 @@ export class App {
         const seen = this.upkeepRiskSeen.get(c.id);
         if (risk && (!seen || seen.text !== risk || seen.turn === g.turn)) {
           out.push({ text: risk, x: c.x, y: c.y, cityId: c.id });
-          if (!seen || seen.text !== risk) this.upkeepRiskSeen.set(c.id, { text: risk, turn: g.turn });
+          if (!seen || seen.text !== risk) {
+            this.upkeepRiskSeen.set(c.id, { text: risk, turn: g.turn });
+            if (opts.throttle) this.logWarningOnce(risk, c);
+          }
         }
         if (!risk) this.upkeepRiskSeen.delete(c.id);
       }
@@ -5403,7 +5464,10 @@ export class App {
           // Repeated only when it changes (or bites next turn).
           const repeat = seen && seen.key === key && seen.turn !== g.turn;
           if (repeat && !fresh && turns > 1) text = '';
-          else if (!seen || seen.key !== key) this.starveSeen.set(c.id, { key, turn: g.turn });
+          else if (!seen || seen.key !== key) {
+            this.starveSeen.set(c.id, { key, turn: g.turn });
+            this.logWarningOnce(text, c);
+          }
         } else if (!text) this.starveSeen.delete(c.id);
         if (text) out.push({ text, x: c.x, y: c.y, cityId: c.id });
       }
@@ -5530,6 +5594,8 @@ export class App {
     // RESEARCH-PICKER-ENDS-TURN (b212): no press ends the turn while the research picker is up.
     if (this.screen === 'science-picker' && this.sciencePickerGate) {
       this.flashSciencePickerHint();
+      // END-TURN-SILENT-UNDER-PICKER (b213): say why the turn did not end.
+      this.showToast('Choose research first: pick an advance (or Later), then End Turn.', 3000);
       return;
     }
     const na = this.nextAction();
@@ -5556,7 +5622,10 @@ export class App {
       return;
     }
     this.autoChooseProduction();
-    if (this.maybeShowProductionPicker()) {
+    // ROME-PROMPT-EVERY-TURN (b213 #9): End Turn asks each idle city once; a city put off with
+    // Later stays put off on later turns too, and answering the last prompt ends the turn.
+    if (this.maybeShowProductionPicker(true, true)) {
+      this.endTurnAfterPrompts = true;
       btn?.blur();
       return;
     }
@@ -5587,23 +5656,36 @@ export class App {
       const idle = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
       return idle.length > 0 && idle.every((c) => this.prodDeferredTurn.has(c.id));
     };
-    if (na.state === 'research' || (na.state === 'production' && !deferredOnly())) {
+    if (na.state === 'research') {
       this.onEndTurnPressed(null, 'menu');
       return;
     }
     if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
     this.clearGotoPreview();
-    this.autoChooseProduction();
-    if (!deferredOnly() && this.maybeShowProductionPicker()) return;
-    this.doEndTurn();
+    // An idle city not put off is asked before any automatic choice (as the disc does).
+    if (!this.maybeShowProductionPicker(true, true)) this.autoChooseProduction();
+    else {
+      this.endTurnAfterPrompts = true;
+      return;
+    }
+    // END-TURN-OPENS-PROMPT (b213): each idle city not put off is asked once; answering the
+    // last one (a build or Later) ends the turn. Cities put off with Later are not asked.
+    void deferredOnly;
+    if (this.maybeShowProductionPicker(true, true)) {
+      this.endTurnAfterPrompts = true;
+      return;
+    }
+    this.doEndTurn(true);
     this.focusPlayShell();
   }
 
   /** End the turn and surface a compact report of what happened. */
-  doEndTurn(): void {
+  doEndTurn(endPlayerTurn = false): void {
     if (!this.game) return;
     // Moments on: "Waiting…" paints first, then the turn runs (moments.ts, task 23).
-    if (this.moments.beginEndTurn(() => this.doEndTurnNow())) return;
+    // ENDTURN-FIRST-CLICK (b213 #8): a Menu > End Turn press the cards hold is replayed as
+    // End Player Turn once they close, not as the disc (which then only picked the next unit).
+    if (this.moments.beginEndTurn(() => this.doEndTurnNow(), endPlayerTurn)) return;
     this.doEndTurnNow();
   }
 
@@ -5672,9 +5754,31 @@ export class App {
     const pollution = [...this.pollutedNearMine()].filter(([k]) => !pollBefore.has(k)).map(([, v]) => v);
     this.lastTurnDiff = { snap, battles: this.combatHistory.filter((b) => b.seq > since), pollution };
     this.reportBattleSeq = this.battleSeq;
+    // LOG-TURN-SECTION-DROPPED (b213, T566 / T573): the turn's report-only lines (new pollution,
+    // standing starvation / upkeep warnings) are logged now, not when the report shows: an End
+    // Turn pressed while the cards play skipped that report and its Log section with it.
+    try {
+      if (!g.gameOver) {
+        const byCity = new Map<number, { name: string; tiles: { x: number; y: number }[] }>();
+        for (const p of pollution) {
+          const e = byCity.get(p.cityId) ?? { name: p.cityName, tiles: [] };
+          e.tiles.push({ x: p.x, y: p.y });
+          byCity.set(p.cityId, e);
+        }
+        const logT = g.logTurn();
+        for (const { name, tiles } of byCity.values()) {
+          const text = tiles.length === 1 ? `Pollution appeared near ${name}.` : `Pollution appeared near ${name} (${tiles.length} tiles).`;
+          if (!cityReportAllows(text)) continue;
+          if (!coerceArrayProp<GameLogEntry>(g, 'logEntries').some((le) => le.turn === logT && le.text === text)) g.logQuiet(text, 'pollution', { x: tiles[0]!.x, y: tiles[0]!.y }, [g.config.playerCivId]);
+        }
+        this.foresightWarnings({ throttle: true });
+      }
+    } catch {
+      /* belt: logging never blocks End Turn */
+    }
     this.runAutosave();
     // Year ribbon and queued moments (tech, wonder, era, palace…) play before the report.
-    this.moments.afterEndTurn(momentSnap, () => {
+    this.moments.afterEndTurn(momentSnap, () => this.whenMenuClosed(() => {
       // "Tech tree" on a discovery card: the tree opens last, over any picker, to plan from.
       const tree = this.techTreeAfterMoments;
       this.techTreeAfterMoments = false;
@@ -5689,7 +5793,7 @@ export class App {
         if (govNow && govNow !== govBefore) this.notifyGovernment(govNow);
       }
       if (tree && !g.gameOver) this.showTech();
-    });
+    }));
   }
 
   /** Last log entry the previous turn report covered (mid-turn events come after it). */
@@ -6633,7 +6737,8 @@ export class App {
         const dmsg = g.disbandUnit(u);
         g.selectedUnitId = null;
         g.statusMessage = dmsg;
-        this.selectNextMovableUnit();
+        // DISBAND-RECENTRES (b213): the map stays on the city unless the next unit is off screen.
+        this.selectNextMovableUnit({ keepCameraIfVisible: true });
         break;
       }
       case 'irrigate':
@@ -7673,6 +7778,20 @@ export class App {
           });
           P[P.length] = `<div class="improve-grid${this.improveMenuOpen ? '' : ' hidden'}" data-testid="improve-grid">${gridInner}</div>`;
         }
+        // CLEAN-AS-TRANSFORM (b213): on a polluted tile Clean is a direct order on the bar (and
+        // so in Menu > Orders), ahead of Transform, instead of hiding in the Build grid where
+        // the first press went to Transform, the only terrain order in view.
+        if (tile?.pollution || tile?.fallout) {
+          P.unshift(btn('clean', tile.pollution ? 'Clean pollution' : 'Clean fallout', glyph('build'), {
+            key: 'P',
+            testid: 'btn-clean-direct',
+            sub: jt('clean').replace(/^ · /, '') || undefined,
+            title: `Clean ${tile.pollution ? 'pollution' : 'fallout'}${jt('clean')}`,
+            disabled: u.movesLeft <= 0,
+            reason: 'No moves left this turn.',
+            cls: 'act-primary-soft',
+          }));
+        }
         if (ut.engineer) {
           const fullMoves = u.movesLeft > 0;
           const tName = (tf.transform ?? '').replace(/ · \d+\s*t(?:urns?)?$/, '');
@@ -7984,6 +8103,8 @@ export class App {
       'to-ship': 6,
       goto: 7,
       transform: 7,
+      // CLEAN-AS-TRANSFORM (b213): a direct Clean on a polluted tile is the job at hand.
+      clean: 1,
       'cargo-pick': 3,
     };
     return R[a] ?? 8;
@@ -8311,7 +8432,9 @@ export class App {
     if (this.root.querySelector('[data-testid="btn-endturn"].is-waiting')) return { state: 'waiting', label: 'Waiting…', sub: 'other civilizations', glyph: 'endturn', count: 0 };
     if (g!.cities.some((c) => c.civId === g!.config.playerCivId) && this.needsSciencePicker()) return { state: 'research', label: 'Choose research', sub: 'scholars wait', glyph: 'tech', count: 0 };
     const idle = this.needsProductionPicker() ? this.nextIdleProductionTarget() : null;
-    if (idle) {
+    // ROME-PROMPT-EVERY-TURN (b213 #9): a city put off with Later no longer heads the disc.
+    if (idle && this.prodDeferredTurn.has(idle.cityId) && g!.cities.find((o) => o.id === idle.cityId)?.production) this.prodDeferredTurn.delete(idle.cityId);
+    if (idle && !this.prodDeferredTurn.has(idle.cityId)) {
       const c = g!.cities.find((o) => o.id === idle.cityId);
       return { state: 'production', label: 'Choose production', sub: c?.name ?? '', glyph: 'build', count: 0, cityName: c?.name };
     }
@@ -8683,9 +8806,18 @@ export class App {
       sfxUiClick();
       close();
     });
-    layer.addEventListener('click', (e) => {
-      if (e.target === layer) close();
-    });
+    // FIRST-CLICK-DROPPED (b213): the climate card is news, not a question. A press outside
+    // it closes it and still reaches what was pressed (Menu, Disband, a Goto tile), so the
+    // first click after End Turn is never spent dismissing a card the player did not look at.
+    layer.style.pointerEvents = 'none';
+    (layer.querySelector('.modal') as HTMLElement).style.pointerEvents = 'auto';
+    const onDown = (e: PointerEvent) => {
+      if (!layer.isConnected) { document.removeEventListener('pointerdown', onDown, true); return; }
+      if ((layer.querySelector('.modal') as HTMLElement).contains(e.target as Node)) return;
+      document.removeEventListener('pointerdown', onDown, true);
+      close();
+    };
+    document.addEventListener('pointerdown', onDown, true);
     (layer.querySelector(`[data-testid="${id}-ok"]`) as HTMLButtonElement).focus();
   }
 
@@ -12814,7 +12946,7 @@ export class App {
     g.screen = 'playing';
     this.screen = 'playing';
     this.updateHUD();
-    this.maybeShowProductionPicker();
+    this.maybeShowProductionPicker(true);
   }
 
   showSciencePicker(discovered: string | null = null): void {
@@ -12914,6 +13046,7 @@ export class App {
           <p class="science-picker-hint" data-testid="science-picker-hint" role="status">Choose a research goal to continue.</p>
           <div class="btn-row science-picker-actions">
             <button type="button" class="advisor-deep-link" data-testid="science-open-tree">Open full tree…</button>
+            <button type="button" class="btn btn--secondary" data-testid="science-later" title="Decide later: End Turn asks again (Esc)">Later</button>
             <button type="button" class="menu-btn-primary" data-testid="science-begin"${canBegin ? '' : ' disabled'}>Begin Research</button>
           </div>
         </div>
@@ -12930,6 +13063,16 @@ export class App {
         const id = (el as HTMLElement).dataset.tech;
         if (id) this.beginResearchFromPicker(id);
       });
+    });
+    // SCIENCE-PICKER-LATER (b213): the new-advance prompt can be put off like a build prompt;
+    // research waits and End Turn asks again before the turn ends.
+    overlay.querySelector('[data-testid="science-later"]')?.addEventListener('click', () => {
+      sfxUiCancel();
+      this.dismissSciencePickerGate();
+      this.hideOverlay();
+      if (this.game) this.game.screen = 'playing';
+      this.screen = 'playing';
+      this.updateHUD();
     });
     overlay.querySelector('[data-testid="science-begin"]')?.addEventListener('click', () => {
       if (!this.sciencePickerSelected) return;
@@ -13074,7 +13217,7 @@ export class App {
    * Open blocking production picker for an Idle player city. Returns true if opened.
    * NEXTIDLE play44h: throw-free hydrate + try/catch belt (QA console).
    */
-  maybeShowProductionPicker(hold = false): boolean {
+  maybeShowProductionPicker(hold = false, fromMenu = false): boolean {
     try {
       const g = this.game;
       if (g) for (const [id] of this.prodDeferredTurn) if (g.cities.find((c) => c.id === id)?.production) this.prodDeferredTurn.delete(id);
@@ -13096,7 +13239,7 @@ export class App {
         const t = this.nextIdleProductionTarget();
         if (t && this.prodDeferredTurn.has(t.cityId)) return false;
       }
-      if (hold && this.menuIsOpen()) {
+      if (!fromMenu && this.menuIsOpen()) {
         this.promptAfterMenu = true;
         return false;
       }
@@ -13169,6 +13312,27 @@ export class App {
     } catch {
       /* belt */
     }
+    if (this.endTurnAfterPrompts && this.maybeShowProductionPicker(true, true)) return;
+    this.continueEndTurnAfterPrompts();
+  }
+
+  /**
+   * END-TURN-OPENS-PROMPT (b213, b183 #32 T565): End Turn asks once about each idle city not
+   * yet put off (Civ II); when the player has answered (a build or Later), the turn ends.
+   */
+  endTurnAfterPrompts = false;
+  continueEndTurnAfterPrompts(): void {
+    if (!this.endTurnAfterPrompts) return;
+    this.endTurnAfterPrompts = false;
+    const g = this.game;
+    if (!g || g.gameOver) return;
+    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
+    if (this.maybeShowProductionPicker(true, true)) {
+      this.endTurnAfterPrompts = true;
+      return;
+    }
+    this.doEndTurn(true);
+    this.focusPlayShell();
   }
 
   beginProductionFromPicker(prodId: string): void {
@@ -13180,6 +13344,8 @@ export class App {
       (c) => c.id === this.productionPickerCityId && c.civId === g.config.playerCivId
     );
     if (!city) return;
+    // A build chosen ends the city's Later hold.
+    this.prodDeferredTurn.delete(city.id);
     hydrateCity(city);
     const bldArr = coerceCityArray(city, 'buildings');
     coerceArrayProp<string>(g.playerCiv, 'techs');
@@ -13230,9 +13396,9 @@ export class App {
     try {
       const citiesNow = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities');
       const playerCityCount = citiesNow.filter((c) => c.civId === g.config.playerCivId).length;
-      if (playerCityCount <= 1) return;
-      const more = this.nextIdleProductionTarget();
-      if (more) this.maybeShowProductionPicker();
+      // PROD-PROMPT-REPEATS (b213): a city put off with Later is not asked again this turn.
+      if (playerCityCount > 1 && this.nextIdleProductionTarget() && this.maybeShowProductionPicker(true, this.endTurnAfterPrompts)) return;
+      this.continueEndTurnAfterPrompts();
     } catch {
       /* belt — production already applied */
     }

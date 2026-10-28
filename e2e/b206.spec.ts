@@ -63,7 +63,7 @@ test('UPKEEP-ECONOMY early warning: a city whose upkeep takes every shield is na
     return { name: c.name, rows };
   });
   expect(r).not.toBeNull();
-  expect(r!.rows.join(' ')).toMatch(new RegExp(`${r!.name} spends all \\d+ shields? supporting its units: one shield less .* is disbanded at End Turn`));
+  expect(r!.rows.join(' ')).toMatch(new RegExp(`${r!.name} spends all \\d+ shields? supporting its units, none to spare: with one shield less .* would be disbanded`));
 });
 
 test('SENTRY-IN-CITY-GARRISON: a sentry in our city ignores a rival garrison in its own city, not a foe in the open', async () => {

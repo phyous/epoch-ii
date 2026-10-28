@@ -162,6 +162,11 @@ export function showSpaceship(app: App): void {
         : st.canLaunch
           ? '<span class="ss-good">Ready for launch.</span>'
           : esc(st.reason);
+  // SPIRE-OWNER (b213): say who raised the Epoch Spire (it lets every civ see every city).
+  const spireCity = g.cities.find((c) => c.buildings.includes('apollo'));
+  const spireLine = spireCity
+    ? `<p class="ss-spire muted" data-testid="ss-spire-owner">The Epoch Spire stands in <strong>${esc(spireCity.name)}</strong> (${spireCity.civId === pid ? 'ours' : esc(CIVS[spireCity.civId]?.name ?? 'a rival')}).</p>`
+    : '';
   const partRow = (
     id: 'structure' | 'component' | 'module',
     label: string,
@@ -226,7 +231,7 @@ export function showSpaceship(app: App): void {
     <div class="modal space-modal ds" data-testid="space-modal">
       ${app.modalTitlebar('Space Race', st.arrived ? 'Arrived' : st.launched ? 'In flight' : st.raceOpen ? 'Race open' : 'Closed')}
       <div class="modal-body space-body">
-        <p class="ss-status" data-testid="ss-status">${statusLine}</p>
+        <p class="ss-status" data-testid="ss-status">${statusLine}</p>${spireLine}
         ${shipViewportHtml(st.layout, st.structure, st.launched, (id) => app.buildingIconStyle(id, 32))}
         <div class="ss-odds" data-testid="ss-odds">
           <span class="t-eyebrow">Odds of arrival</span>

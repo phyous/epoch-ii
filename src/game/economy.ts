@@ -459,6 +459,34 @@ export function tileWorkBlock(city: City, map: GameMap, dx: number, dy: number, 
   return null;
 }
 
+/**
+ * ATHENS-ENTERTAINERS-HINT (b213 #10): the radius tiles the city cannot work now, in words
+ * (" Blocked: 1 tile under a foreign unit, 2 worked by Corinth."), or ''.
+ */
+export function blockedNote(city: City, map: GameMap): string {
+  const b = blockedFor(city, map);
+  if (!b) return '';
+  let units = 0;
+  let foreign = 0;
+  const byCity = new Map<number, number>();
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if ((dx === 0 && dy === 0) || !isWorkableOffset(dx, dy) || !tileAtOffset(city, map, dx, dy)) continue;
+      const why = tileWorkBlock(city, map, dx, dy, (city.worked ?? []).some((t) => t.dx === dx && t.dy === dy), b);
+      if (!why) continue;
+      if (why.kind === 'unit') units++;
+      else if (why.kind === 'foreign') foreign++;
+      else if (why.cityId >= 0) byCity.set(why.cityId, (byCity.get(why.cityId) ?? 0) + 1);
+    }
+  }
+  const n = (k: number) => `${k} tile${k === 1 ? '' : 's'}`;
+  const parts: string[] = [];
+  if (units) parts.push(`${n(units)} under a foreign unit`);
+  if (foreign) parts.push(`${n(foreign)} inside foreign land`);
+  for (const [id, k] of byCity) parts.push(`${n(k)} worked by ${rulesByMap.get(map)?.cityName?.(id) ?? 'another city'}`);
+  return parts.length ? ` Blocked: ${parts.join(', ')}.` : '';
+}
+
 /** AUTOASSIGN-FOREIGN-TILE: the shared yes/no form of {@link tileWorkBlock}. */
 export function canWorkTile(city: City, map: GameMap, dx: number, dy: number, keeping = false, b?: BlockedTiles | null): boolean {
   return !tileWorkBlock(city, map, dx, dy, keeping, b);
@@ -924,8 +952,8 @@ function arrangeCityNow(city: City, map: GameMap, opts: { civ?: CivState }): Arr
     const warning =
       m.food < 0
         ? ents === 0
-          ? `${city.name} has a food deficit (${m.food} / turn) on its best tiles: ${outlook('it')}.`
-          : `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, ${outlook(city.name)}.`
+          ? `${city.name} has a food deficit (${m.food} / turn) on its best tiles: ${outlook('it')}.${blockedNote(city, map)}`
+          : `Order needs ${ents} entertainer${ents === 1 ? '' : 's'}: food ${m.food} / turn, ${outlook(city.name)}. Unhappiness forces ${ents === 1 ? 'it' : 'them'} off the land (more luxuries, a temple or a marketplace frees them).${blockedNote(city, map)}`
         : null;
     return { entertainers: pick.spec.entertainer, order: true, food: m.food, warning };
   };
