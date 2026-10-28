@@ -365,6 +365,8 @@ export interface Unit {
   activity?: TerrainJob | null;
   /** Work points this unit has put into `activity` (settlers 1/turn, engineers 2/turn). */
   workTurns?: number;
+  /** ZERO-MOVES-ORDER (b222): a job ordered with no moves left starts adding work this turn number. */
+  workFrom?: number;
   /** Hostile unit ids already in view when an explore/goto/sentry order was last checked. */
   knownFoes?: number[];
   /** WAKE-SPAM: the last wake-up (foe id and both positions), not repeated while unchanged. */

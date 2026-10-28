@@ -241,12 +241,15 @@
   background: rgba(255, 250, 235, 0.55);
   box-shadow: var(--e1), 0 0 0 1px rgba(90, 65, 15, 0.18);
   text-align: center;
+  /* PRESENT-TRASH-OVERLAP (b222): a card never spills its buttons onto the next card. */
+  min-width: 0;
+  overflow: hidden;
 }
 .city-v2 .present-row.current { box-shadow: var(--e1), 0 0 0 2px var(--brass-500); }
 .city-v2 .present-ico { transform: scale(1.5); margin: 8px 0; }
 .city-v2 .present-name { display: flex; flex-direction: column; font-weight: 800; color: var(--ink-900); }
 .city-v2 .present-name .muted { font-weight: 500; font-size: var(--fs-caption); color: var(--ink-500); opacity: 1; }
-.city-v2 .present-acts { display: flex; gap: 4px; margin-top: 4px; }
+.city-v2 .present-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 4px; max-width: 100%; }
 .city-v2 .present-acts button { min-height: 32px; min-width: 32px; padding: 0 var(--sp-2); font-size: var(--fs-caption); }
 .city-v2 .present-acts .glyph { width: 16px; height: 16px; }
 .city-v2 .present-empty { grid-column: 1 / -1; padding: var(--sp-3); text-align: center; font-family: var(--font-serif); font-style: italic; color: var(--ink-500); }
