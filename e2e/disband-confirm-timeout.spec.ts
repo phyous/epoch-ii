@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 /**
- * DISBAND-CONFIRM-TIMEOUT — the first Disband press arms an 8 s window that is visible
+ * DISBAND-CONFIRM-TIMEOUT — the first Disband press arms a 12 s window (b229: one shared window) that is visible
  * (the button reads 'Confirm? (Ns)' and counts down, with a draining bar); a second press
  * inside it disbands; when it lapses the button reverts and a toast says Disband was
  * cancelled; a press after that re-arms with the same feedback instead of doing nothing.
@@ -44,9 +44,9 @@ test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
     const id = await spawnWarrior(page);
     await page.getByTestId('btn-sheet-more').click();
     await disbandBtn(page).click();
-    await expect(disbandBtn(page)).toContainText(/Confirm\? \(8s\)/);
+    await expect(disbandBtn(page)).toContainText(/Confirm\? \(12s\)/);
     await expect(disbandBtn(page)).toHaveClass(/armed/);
-    await expect(page.getByTestId('ui-toast')).toContainText('within 8 s');
+    await expect(page.getByTestId('ui-toast')).toContainText('within 12 s');
     const first = await secondsLeft(page);
     await page.waitForTimeout(2200);
     const later = await secondsLeft(page);
@@ -66,16 +66,16 @@ test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
     const id = await spawnWarrior(page);
     await page.evaluate(() => (window as unknown as W).__epochApp.focusPlayShell?.());
     await page.keyboard.press('Shift+D');
-    await expect(disbandBtn(page)).toContainText('Confirm? (8s)');
+    await expect(disbandBtn(page)).toContainText('Confirm? (12s)');
     // Lapse: the toast says so and no Confirm? is left anywhere.
-    await expect(page.getByTestId('ui-toast')).toContainText('Disband cancelled', { timeout: 11_000 });
+    await expect(page.getByTestId('ui-toast')).toContainText('Disband cancelled', { timeout: 15_000 });
     await expect(page.locator('[data-testid="btn-disband"]').filter({ hasText: 'Confirm?' })).toHaveCount(0);
     await expect(page.locator('[data-testid="btn-disband"].armed')).toHaveCount(0);
     expect(await alive(page, id)).toBe(true);
     // A press after expiry re-arms (countdown + hint), it does not silently do nothing.
     await page.evaluate(() => (window as unknown as W).__epochApp.focusPlayShell?.());
     await page.keyboard.press('Shift+D');
-    await expect(disbandBtn(page)).toContainText('Confirm? (8s)');
+    await expect(disbandBtn(page)).toContainText('Confirm? (12s)');
     await expect(page.getByTestId('ui-toast')).toContainText('Disband again');
     expect(await alive(page, id)).toBe(true);
     await page.keyboard.press('Shift+D');
@@ -139,7 +139,7 @@ test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
       w.__epochApp.focusPlayShell?.();
     }, id);
     await page.keyboard.press('Shift+D');
-    await expect(disbandBtn(page)).toContainText('Confirm? (8s)');
+    await expect(disbandBtn(page)).toContainText('Confirm? (12s)');
     expect(await alive(page, id)).toBe(true);
   });
 });

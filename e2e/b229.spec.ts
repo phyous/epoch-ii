@@ -81,3 +81,44 @@ test('b229 #3: "stops repeating Settler" is never followed by building a Settler
   const babylon = await page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production);
   if (stops.some((t) => /Babylon stops repeating Settler.* instead\./.test(t))) expect(babylon).not.toBe('settler');
 });
+
+const B184_2 = () => fx('b184-2-end.export.json.gz');
+const selectUnit = (page: Page, id: number) => page.evaluate((uid) => {
+  const a = (window as any).__epochApp, g = a.game;
+  g.selectedUnitId = uid; a.updateHUD?.(); a.renderActionBar?.();
+}, id);
+const away = async (page: Page) => { await page.mouse.move(5, 300); };
+
+test('b229 A: Join City confirms on a plain click of "Join? Tap again" after a slow 7 s read; Build City in a city says to Join', async ({ page }) => {
+  await load(page, B184_2(), 75);
+  await selectUnit(page, 115);
+  const size = () => page.evaluate(() => (window as any).__epochGame.cities.find((c: any) => c.name === 'Sumer').size as number);
+  const s0 = await size();
+  const found = page.locator('[data-action="found"]:visible').first();
+  await expect(found).not.toContainText('Tile Occupied');
+  expect(await found.getAttribute('title')).toMatch(/Sumer is already here: use Join City/);
+  await page.getByTestId('btn-sheet-more').click();
+  const join = page.locator('[data-action="join"]:visible').first();
+  await join.click();
+  await expect(join).toContainText('Tap again');
+  expect(await size()).toBe(s0);
+  await away(page);
+  await page.waitForTimeout(7000);
+  await page.locator('[data-action="join"]:visible').first().click();
+  await expect.poll(size).toBe(s0 + 1);
+});
+
+test('b229 A: map Disband Confirm takes a plain click after a slow 9.5 s read (one shared 12 s window)', async ({ page }) => {
+  await load(page, B184_2(), 75);
+  await selectUnit(page, 36);
+  const alive = () => page.evaluate(() => (window as any).__epochGame.units.some((u: any) => u.id === 36));
+  const vis = page.locator('[data-action="disband"]:visible');
+  if (!(await vis.count())) await page.getByTestId('btn-sheet-more').click();
+  await vis.first().click();
+  await expect(vis.first()).toContainText('Confirm');
+  await away(page);
+  await page.waitForTimeout(9500);
+  await expect(vis.first()).toContainText('Confirm');
+  await vis.first().click();
+  await expect.poll(alive).toBe(false);
+});

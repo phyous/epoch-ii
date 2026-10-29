@@ -42,7 +42,7 @@ test.describe('DISBAND-HINT-TOAST-SHORT', () => {
     expect(await toast.isVisible()).toBe(true);
     expect(await toast.textContent()).toContain('Disband again');
     // Lapse: replaced by the cancel toast.
-    await expect(toast).toContainText('Disband cancelled', { timeout: 6000 });
+    await expect(toast).toContainText('Disband cancelled', { timeout: 10_000 });
   });
 });
 
@@ -228,19 +228,19 @@ test.describe('BUY-CONFIRM-WINDOW-SHORT (phone)', () => {
     });
   const gold = (page: Page) => page.evaluate(() => (window as unknown as W).__epochGame.playerCiv.gold as number);
 
-  test('the armed Buy counts down from 8 s, the hint lasts, and a tap 5 s later still buys', async ({ page }) => {
+  test('the armed Buy counts down from 12 s (b229), the hint lasts, and a tap 5 s later still buys', async ({ page }) => {
     await boot(page);
     await openBuy(page);
     const buy = page.getByTestId('btn-hurry');
     await buy.scrollIntoViewIfNeeded();
     await buy.tap();
-    await expect(buy).toContainText(/Confirm\? \(8s\) · \d+ gold/);
+    await expect(buy).toContainText(/Confirm\? \(12s\) · \d+ gold/);
     const toast = page.getByTestId('ui-toast');
-    await expect(toast).toContainText('Tap Buy again within 8 s');
+    await expect(toast).toContainText('Tap Buy again within 12 s');
     const g0 = await gold(page);
     await page.waitForTimeout(5000);
     expect(await toast.isVisible()).toBe(true);
-    expect(await buy.textContent()).toMatch(/Confirm\? \([1-3]s\)/);
+    expect(await buy.textContent()).toMatch(/Confirm\? \([5-7]s\)/);
     expect(await gold(page)).toBe(g0);
     await buy.tap();
     await expect.poll(() => gold(page)).toBeLessThan(g0);
@@ -254,7 +254,7 @@ test.describe('BUY-CONFIRM-WINDOW-SHORT (phone)', () => {
     const g0 = await gold(page);
     await buy.tap();
     await expect(buy).toContainText('Confirm?');
-    await expect(page.getByTestId('ui-toast')).toContainText('Purchase not made', { timeout: 10_000 });
+    await expect(page.getByTestId('ui-toast')).toContainText('Purchase not made', { timeout: 15_000 });
     await expect(buy).not.toContainText('Confirm?');
     await expect(buy).not.toHaveClass(/armed/);
     expect(await gold(page)).toBe(g0);

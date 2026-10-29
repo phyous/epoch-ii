@@ -76,7 +76,7 @@ import { bindTabOverflow } from './tabScroll';
 import { emptyState } from './emptyState';
 import { citizenSrc } from './eraArt';
 import { playExit, watchEnter } from './motion';
-import { confirmAction, confirmDialog } from './confirm';
+import { confirmAction, confirmDialog, lapseUnlessHovered, TWO_STEP_ARM_MS } from './confirm';
 import { cityNavHtml, unitsPresentHtml, foodBoxHtml, bindCityExtras } from './cityscreen-extras';
 import { cityViewButtonHtml, bindCityViewButton } from './cityView';
 import { pediaLineHtml, bindPediaLinks, handleHotkey, optionsExtrasHtml, bindOptionsExtras, aboutHtml, discoveryPediaHtml } from './commands';
@@ -550,13 +550,13 @@ const REPORT_ARM_MS = 350;
 const TRANSIENT_REFUSAL = /^(?:No moves left\b|Not available\.|Cannot work here\.|Disembark first\.|Only (?:Settlers|Engineers)\b|No pollution here\.|Cannot (?:irrigate|mine|improve|change terrain|build a fortress)\b|[A-Z][a-z]+ (?:already present|tech required|required for)\b|Build a road first\.|Already irrigated\.|Irrigation needs\b|Move into one of your cities to rehome\.|This unit cannot attack\.)/;
 
 /** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
-const DISBAND_ARM_MS = 8000;
+const DISBAND_ARM_MS = TWO_STEP_ARM_MS;
 /** SETTLER-JOIN-CITY-NO-CONFIRM: how long a first Join City tap waits for the second. */
-const JOIN_ARM_MS = 5000;
+const JOIN_ARM_MS = TWO_STEP_ARM_MS;
 /** b183 JOIN-TOAST-SHORT: the "grows to size" confirmation outlasts the 1.8s default. */
 const JOIN_DONE_TOAST_MS = 4000;
 /** BUY-CONFIRM-WINDOW-SHORT: the touch Buy tap-again window (same as Disband). */
-const BUY_ARM_MS = 8000;
+const BUY_ARM_MS = TWO_STEP_ARM_MS;
 /** DISBAND-CONFIRM-TOAST: the toast shown on the first Disband press. */
 const isDisbandArmHint = (t: string) => t.startsWith('Disband again (tap, or Shift+D)');
 
@@ -744,6 +744,8 @@ export class App {
   pointerIsDown = false;
   /** DISBAND-CONFIRM-DROPPED (b210): the unit a press on an armed Confirm will disband. */
   disbandPress: number | null = null;
+  joinPress: number | null = null;
+  joinClickSwallowUntil = 0;
   disbandClickSwallowUntil = 0;
   /** REPORT-SUMMARY-REPEATS (b226): advisor warnings standing when the last report was built. */
   advisorWarnShown = new Set<string>();
@@ -2045,8 +2047,25 @@ export class App {
       // DISBAND-CONFIRM-REGRESSION (b219): a button still showing Confirm is a Confirm, even when
       // a throttled (background / screenshotted) tab has not yet run the 8 s expiry timer.
       this.disbandPress = b && ev.button === 0 && armedFor !== null && armedFor === this.disbandArmedId ? armedFor : null;
+      // JOIN-CITY-CONFIRM-DEAD (b229): the armed "Join? Tap again" commits on the press too.
+      const j = (ev.target as HTMLElement).closest('[data-action="join"][data-armed-for]') as HTMLElement | null;
+      this.joinPress = j && ev.button === 0 ? Number(j.dataset.armedFor) : null;
     }, true);
     window.addEventListener('pointerup', (ev) => {
+      const jid = this.joinPress;
+      this.joinPress = null;
+      if (jid !== null && ev.button === 0) {
+        const g = this.game;
+        const ju = g?.units.find((x) => x.id === jid && x.civId === g.config.playerCivId);
+        if (g && ju) {
+          this.joinClickSwallowUntil = performance.now() + 700;
+          g.selectedUnitId = ju.id;
+          const shown = this.root.querySelector<HTMLElement>(`[data-action="join"][data-armed-for="${jid}"]`) ?? undefined;
+          this.runUnitAction('join', ev, shown);
+          this.updateHUD();
+        }
+        return;
+      }
       const id = this.disbandPress;
       this.disbandPress = null;
       if (id === null || ev.button !== 0 || id !== this.disbandArmedId) return;
@@ -2063,6 +2082,7 @@ export class App {
       const btn = (ev.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
       if (!btn || (btn as HTMLButtonElement).disabled) return;
       if (btn.dataset.action === 'disband' && performance.now() < this.disbandClickSwallowUntil) return;
+      if (btn.dataset.action === 'join' && performance.now() < this.joinClickSwallowUntil) return;
       if (btn.getAttribute('aria-disabled') === 'true') {
         // Disabled-with-reason: explain instead of silently ignoring the tap.
         this.showToast(btn.dataset.reason || 'Not available.');
@@ -7334,17 +7354,20 @@ export class App {
         const city = g.cityAt(u.x, u.y);
         // SETTLER-JOIN-CITY-NO-CONFIRM: a tap (or click) arms; the second tap within a few
         // seconds joins. The J key (no event) joins at once, as Civ II does.
-        if (ev && this.joinArmedId !== u.id && u.movesLeft > 0 && city) {
+        // JOIN-CITY-CONFIRM-DEAD (b229): a button still showing "Join? Tap again" for this
+        // unit is the confirm, even when the arm lapsed under a slow (screenshot-paced) player.
+        const shownJoin = btn?.dataset.armedFor === String(u.id);
+        if (ev && this.joinArmedId !== u.id && !shownJoin && u.movesLeft > 0 && city) {
           this.joinArmedId = u.id;
           if (this.joinArmTimer !== null) window.clearTimeout(this.joinArmTimer);
-          this.joinArmTimer = window.setTimeout(() => {
+          this.joinArmTimer = window.setTimeout(() => lapseUnlessHovered(() => !!this.root.querySelector('[data-action="join"][data-armed-for]:hover'), () => {
             this.joinArmTimer = null;
             if (this.joinArmedId === null) return;
             this.joinArmedId = null;
             if (this.actionSheet === 'more' && this.joinOpenedSheet) this.actionSheet = null;
             this.joinOpenedSheet = false;
             this.renderActionBar();
-          }, JOIN_ARM_MS);
+          }), JOIN_ARM_MS);
           const onBar = !!this.root.querySelector('[data-testid="action-buttons"] [data-action="join"]');
           if (!onBar) this.actionSheet = 'more';
           this.joinOpenedSheet = !onBar && sheetWas !== 'more';
@@ -8050,6 +8073,7 @@ export class App {
         cls?: string;
         style?: string;
         sub?: string;
+        armedFor?: number;
       } = {}
     ) => {
       const tid = opts.testid ?? `btn-${action}`;
@@ -8069,7 +8093,7 @@ export class App {
           : `<kbd class="act-key">${opts.key === 'Space' ? 'Sp' : opts.key}</kbd>`;
       const dis = soft ? ` aria-disabled="true" data-reason="${escAttr(reason)}"` : '';
       const sub = opts.sub ? `<span class="act-sub">${escAttr(opts.sub)}</span>` : '';
-      return `<button type="button" class="act-btn${opts.cls ? ` ${opts.cls}` : ''}${soft ? ' act-disabled' : ''}" data-action="${action}" data-testid="${tid}" title="${title}"${opts.key ? ` aria-keyshortcuts="${opts.key === 'Space' ? 'Space' : opts.key}"` : ''}${dis}>
+      return `<button type="button" class="act-btn${opts.cls ? ` ${opts.cls}` : ''}${soft ? ' act-disabled' : ''}" data-action="${action}" data-testid="${tid}" title="${title}"${opts.armedFor != null ? ` data-armed-for="${opts.armedFor}"` : ''}${opts.key ? ` aria-keyshortcuts="${opts.key === 'Space' ? 'Space' : opts.key}"` : ''}${dis}>
         <span class="act-ico"${opts.style ? ` style="${opts.style}"` : ''}>${icon}</span><span class="act-text"><span class="act-label">${label}</span>${sub}</span>${key}</button>`;
     };
     // improvements.png: 64×32 iso overlays in improvements.json order (x = legacy 64-px offset) — scale a tile to 40×20
@@ -8139,13 +8163,14 @@ export class App {
         const noMoves = u.movesLeft <= 0;
         const canFound = g.canFoundCity(u) && !noMoves;
         const tooClose = !cityHere && g.tooCloseToCity(u.x, u.y);
-        const foundLabel = canFound ? 'Found City' : cityHere ? 'Tile Occupied' : tooClose ? 'Found City' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
+        const foundLabel = canFound ? 'Found City' : cityHere ? 'City Here' : tooClose ? 'Found City' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
         const foundTitle = canFound
           ? 'Found a city here'
           : noMoves && g.canFoundCity(u)
             ? 'No moves left this turn: found the city next turn.'
           : cityHere
-            ? 'Tile already has a city'
+            // b229: in a city Build City is not "Tile Occupied": say what to do instead.
+            ? (ownCityHere && ut.popCost ? `${cityHere.name} is already here: use Join City (More, or J) to add ${plural(ut.popCost, 'citizen')}.` : `${cityHere.name} is already on this tile.`)
             : tooClose
               ? g.tooCloseReason(u.x, u.y)
               : 'Cannot found city on this tile';
@@ -8208,6 +8233,7 @@ export class App {
           disabled: !room,
           reason: room ? undefined : 'No moves left this turn.',
           cls: armed ? 'act-primary-soft armed' : 'act-primary-soft',
+          armedFor: armed ? u.id : undefined,
         });
       }
       // Pillage (land military; PLAY99: every unit keeps the slot, disabled with the reason)
