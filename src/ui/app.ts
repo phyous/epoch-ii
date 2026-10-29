@@ -747,6 +747,12 @@ export class App {
   disbandClickSwallowUntil = 0;
   /** REPORT-SUMMARY-REPEATS (b226): advisor warnings standing when the last report was built. */
   advisorWarnShown = new Set<string>();
+  /** STALE-WARN-BADGE (b228): each standing warning in the last report, and the turn it first showed. */
+  reportWarnSince = new Map<string, number>();
+  reportWarnGame: unknown = null;
+  /** REPEAT-STOP-EVERY-TURN (b228): the unit each idle city last said it stops repeating. */
+  repeatStopSaid = new Map<number, string>();
+  repeatStopGame: unknown = null;
   advisorWarnGame: unknown = null;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
   /**
@@ -6356,6 +6362,21 @@ export class App {
       this.notifs.newTurn(g.turn);
       // Finished terrain work stays in the report and log, not the notification stack.
       const worth = picks.filter((p) => !p.work && (p.kind !== 'tech' || p.x !== undefined)).slice(0, 12);
+      // STALE-WARN-BADGE (b228): a line unchanged since the previous report (T737's "Pompeii
+      // stops repeating Rifleman" again in T738, a standing warning) is not this turn's news;
+      // its chip keeps the turn it first showed ('last turn', 'T737'). Only an unbroken run
+      // of reports carries it.
+      if (this.reportWarnGame !== g) {
+        this.reportWarnGame = g;
+        this.reportWarnSince = new Map();
+      }
+      const since = new Map<string, number>();
+      for (const p of picks) {
+        const k = p.text.replace(/^⚠\s*/, '');
+        const prev = this.reportWarnSince.get(k);
+        since.set(k, prev !== undefined && prev < g.turn ? prev : g.turn);
+      }
+      this.reportWarnSince = since;
       for (let i = worth.length - 1; i >= 0; i--) {
         const p = worth[i]!;
         const text = p.text.replace(/^⚠\s*/, '');
@@ -6367,6 +6388,7 @@ export class App {
           // REPORT-TOAST-DUPLICATE (b227 #7): the same line was on screen twice (report and
           // stack). It joins the stack hidden while the report shows it, and stays there after.
           fromReport: true,
+          ...((since.get(text) ?? g.turn) < g.turn ? { newsTurn: since.get(text)! } : {}),
           kind: p.kind === 'warn' && /starv|famine/i.test(text) ? 'food' : notifKindFor(text, p.kind),
           text,
           x: p.x,
@@ -14410,6 +14432,11 @@ export class App {
     const pid = g.config.playerCivId;
     const queue = coerceArrayProp<{ cityId: number; finishedId: string; finishedName: string; lead?: string }>(g, 'playerProductionIdleQueue').slice();
     const idle = g.cities.filter((c) => c.civId === pid && !c.production);
+    if (this.repeatStopGame !== g) {
+      this.repeatStopGame = g;
+      this.repeatStopSaid = new Map();
+    }
+    for (const c of g.cities) if (c.production) this.repeatStopSaid.delete(c.id);
     const done: { city: import('../game/types').City; name: string; lead?: string }[] = [];
     for (const city of idle) {
       const entry = queue.find((e) => e.cityId === city.id);
@@ -14423,7 +14450,10 @@ export class App {
           // (Pompeii rebuilt the Warrior upkeep had just disbanded); the advisor picks instead.
           if (pick && g.unitSupportWarning(city, pick)) {
             const nm = UNIT_TYPES.find((u) => u.id === pick)?.name ?? pick;
-            g.log(`${city.name} stops repeating ${nm}: it could not support another one.`, 'info', city, [pid]);
+            // REPEAT-STOP-EVERY-TURN (b228): an idle city that stays idle said this every turn
+            // (Pompeii T737-T740); it is said once until the city builds something again.
+            if (this.repeatStopSaid.get(city.id) !== pick) g.log(`${city.name} stops repeating ${nm}: it could not support another one.`, 'info', city, [pid]);
+            this.repeatStopSaid.set(city.id, pick);
             pick = null;
             repeatBlocked = true;
           }
